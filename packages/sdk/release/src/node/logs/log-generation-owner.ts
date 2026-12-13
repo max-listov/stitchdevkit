@@ -123,7 +123,7 @@ export async function initializeOwnedLogGenerations(
 }
 
 /** What a rotation needs beyond the ledger: where the writer's logs live and how it reopens them. */
-export type OwnedRouteLogRotation = OwnedLogGenerationBinding & {
+type OwnedRouteLogRotation = OwnedLogGenerationBinding & {
   logRoot: string;
   reopen: () => Promise<void>;
   inspect?: typeof inspectRouteLogWriters;

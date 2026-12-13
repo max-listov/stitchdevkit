@@ -14,7 +14,7 @@ import type { NodeRouteDomainPolicy } from './domain-policy.ts';
  * the site's own locations are its `serving` properties, and only what they do not explain is a
  * loss.
  */
-export interface PredecessorReading {
+interface PredecessorReading {
   /** The grant fields the vhost's behaviour maps onto. */
   proposed: {
     redirectHttpToHttps: boolean;
@@ -35,7 +35,7 @@ export interface PredecessorReading {
 }
 
 /** The contents of a file the vhost includes, or null when it cannot be read. */
-export type IncludedFile = (file: string) => NginxDirective[] | null;
+type IncludedFile = (file: string) => NginxDirective[] | null;
 
 const text = (directive: NginxDirective): string =>
   directive.children

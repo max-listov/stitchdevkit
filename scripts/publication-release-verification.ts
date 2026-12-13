@@ -35,7 +35,7 @@ const ALLOWED_UNLISTED_ASSETS = new Set([
   RELEASE_KEYS_SIG_FILE,
 ]);
 
-export interface PublicReleaseArtifactDigest {
+interface PublicReleaseArtifactDigest {
   readonly name: string;
   readonly bytes: number;
   readonly sha256: string;

@@ -41,7 +41,7 @@ export function matchesHostAppsRestartObservation(
   );
 }
 
-export function matchesHostAppsRestartBinding(
+function matchesHostAppsRestartBinding(
   expected: Pick<HostAppsRestartObservation, 'selector' | 'releaseSha' | 'binding'>,
   row: HostAppRow,
 ): boolean {

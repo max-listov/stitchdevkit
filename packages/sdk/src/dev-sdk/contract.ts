@@ -82,6 +82,8 @@ export interface DevSdkStatus {
 export type DevSdkRefusalCode =
   | 'dev-sdk-invalid-argument'
   | 'dev-sdk-unsafe-path'
+  | 'dev-sdk-source-missing'
+  | 'dev-sdk-source-unreadable'
   | 'dev-sdk-pack-failed'
   | 'dev-sdk-integrity-mismatch'
   | 'dev-sdk-manifest-invalid'

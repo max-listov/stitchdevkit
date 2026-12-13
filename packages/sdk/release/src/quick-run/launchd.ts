@@ -11,6 +11,10 @@ import {
 } from '../dev-stand/host-driver.ts';
 import { readBoundedRegularFileNoFollow } from '../dev-stand/ownership.ts';
 import {
+  existingLaunchdOwner,
+  launchdCommandOwner,
+} from '../supervisor/launchd-application.ts';
+import {
   LaunchdAgentRefusal,
   loadAndStartLaunchdAgent,
   restartLaunchdAgent,
@@ -23,11 +27,13 @@ import {
   waitForLaunchdStartSettlement,
 } from '../supervisor/launchd-managed-inspect.ts';
 import {
+  type ManagedLaunchdLauncher,
   quickRunLaunchdLabel,
   quickRunLaunchdPlistFilename,
   renderManagedLaunchdPlist,
   stampManagedLaunchdPlist,
 } from '../supervisor/launchd-managed-plist.ts';
+import { requireConsistentLaunchdJob } from '../supervisor/launchd-signed-launcher.ts';
 import {
   assertQuickRunName,
   assertQuickRunStopTimeoutMs,
@@ -36,6 +42,7 @@ import {
   QuickRunRefusal,
   type QuickRunRestartPolicy,
 } from './contract.ts';
+import { signQuickRunLaunchd } from './launchd-signing.ts';
 import type {
   DeleteQuickRunResult,
   RestartQuickRunResult,
@@ -78,6 +85,7 @@ async function renderQuickRunLaunchdPlist(input: {
   stopTimeoutMs: number;
   homeDir: string;
   launchdLogRoot: string;
+  launcher: ManagedLaunchdLauncher;
 }): Promise<{
   label: string;
   logPath: string;
@@ -123,6 +131,7 @@ async function renderQuickRunLaunchdPlist(input: {
     const plistXml = await renderManagedLaunchdPlist({
       label,
       programArguments,
+      launcher: input.launcher,
       workingDirectory: input.cwd,
       homeDir: input.homeDir,
       ...(input.envFile !== null ? { envFiles: [input.envFile] } : {}),
@@ -196,6 +205,17 @@ export async function startQuickRunLaunchd(input: {
     existingStopTimeoutMs = existingOwnership.stopTimeoutMs;
   }
 
+  const fallback = await driver.signedLaunchdLauncher();
+  let launcher: ManagedLaunchdLauncher;
+  try {
+    if (existingRead.status === 'present') {
+      const xml = new TextDecoder().decode(existingRead.bytes);
+      requireConsistentLaunchdJob(xml, await existingLaunchdOwner(xml, fallback));
+    }
+    launcher = await launchdCommandOwner(input.resolvedExecutable, fallback);
+  } catch (error) {
+    mapLaunchdRefusal(error);
+  }
   const rendered = await renderQuickRunLaunchdPlist({
     name,
     cwd: input.cwd,
@@ -211,6 +231,7 @@ export async function startQuickRunLaunchd(input: {
     stopTimeoutMs: input.stopTimeoutMs,
     homeDir: driver.homeDir,
     launchdLogRoot: driver.launchdLogRoot,
+    launcher,
   });
 
   const domain = await resolveQuickRunLaunchdDomain(driver);
@@ -325,6 +346,42 @@ export async function restartQuickRunLaunchd(
   owned: OwnedQuickRunUnitFile,
 ): Promise<RestartQuickRunResult> {
   const domain = await resolveQuickRunLaunchdDomain(driver);
+  if (await signQuickRunLaunchd(driver, owned)) {
+    /* launchd reads a plist only when the job is loaded: a kickstart would run the old command. */
+    let migratedInspection: LaunchdAgentInspection;
+    try {
+      await loadAndStartLaunchdAgent({
+        domain,
+        label: owned.unit,
+        plistPath: owned.path,
+        stopTimeoutMs: owned.ownership.stopTimeoutMs,
+        runLaunchctl: driver.runLaunchctl,
+        ...(driver.sleep !== undefined ? { sleep: driver.sleep } : {}),
+        startNow: false,
+      });
+      migratedInspection = await waitForLaunchdStartSettlement({
+        domain,
+        label: owned.unit,
+        mode: 'bootstrap',
+        runLaunchctl: driver.runLaunchctl,
+        readProcessMetrics: driver.readLaunchdProcessMetrics,
+        ...(driver.now !== undefined ? { now: driver.now } : {}),
+        ...(driver.sleep !== undefined ? { sleep: driver.sleep } : {}),
+      });
+    } catch (error) {
+      mapLaunchdRefusal(error);
+    }
+    return {
+      name: owned.ownership.name,
+      unit: owned.unit,
+      process: await inspectQuickRunLaunchdEntry({
+        driver,
+        domain,
+        owned,
+        inspection: migratedInspection,
+      }),
+    };
+  }
   let settledInspection: LaunchdAgentInspection;
   try {
     const restarted = await restartLaunchdAgent({

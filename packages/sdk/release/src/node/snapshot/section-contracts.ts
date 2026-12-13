@@ -12,6 +12,7 @@ import {
 } from '../../contract/node-contract-primitives.ts';
 import {
   type ContractShape,
+  contractAdded,
   contractArray,
   contractNullable,
   contractObject,
@@ -21,6 +22,10 @@ import {
   type ReaderOf,
   type WriterOf,
 } from '../../contract/node-contract-shape.ts';
+import {
+  NodeMemoryPauseHistoryEntryContract,
+  RunKindContract,
+} from '../../contract/node-memory-pause-contract.ts';
 import { NodeEventRefContract } from '../events/contract.ts';
 
 /*
@@ -124,6 +129,28 @@ const AppProbeContract = contractObject({
   checkedAt: contractNullable(contractUtcInstant()),
 });
 
+/** The last start, stop, restart or remove of the application, from the node's control journal. */
+const AppLastControlContract = contractObject({
+  at: contractUtcInstant(),
+  action: openEnum(['start', 'stop', 'restart', 'remove']),
+  surface: openEnum([
+    'apps-console',
+    'devkit-dev',
+    'quick-run',
+    'apps-restart',
+    'typed-call',
+    'node-dev-stand',
+    'auto-park',
+  ]),
+  outcome: openEnum(['ok', 'failed', 'cancelled', 'unsupported', 'refused']),
+  actorKind: openEnum(['agent', 'human', 'ci', 'unknown']),
+  /** Who, in words: a person's name, an agent's harness and session, a CI provider. */
+  actor: contractNullable(contractNonEmptyString(256)),
+  /** The StitchWire service of a typed call, as the node verified it. */
+  caller: contractNullable(contractNonEmptyString(256)),
+  detail: contractNullable(contractNonEmptyString(512)),
+});
+
 const AppLastFailureContract = contractObject({
   at: contractNullable(contractUtcInstant()),
   kind: openEnum([
@@ -184,6 +211,7 @@ const NodeSnapshotAppItemContract = contractObject({
   routes: contractArray(AppRouteContract),
   probe: AppProbeContract,
   lastFailure: contractNullable(AppLastFailureContract),
+  lastControl: contractAdded(contractNullable(AppLastControlContract)),
 });
 
 const AppsSectionDataContractDef = contractObject(
@@ -252,6 +280,11 @@ const ReleasesSectionDataContractDef = contractObject(
         environment: contractNonEmptyString(64),
         releaseSha: contractNullable(contractGitSha()),
         updatedAt: contractNullable(contractUtcInstant()),
+        /** What a publication is: the registry, the package, its version and the stage it reached. */
+        registry: contractAdded(contractNonEmptyString(64)),
+        packageName: contractAdded(contractNonEmptyString(214)),
+        version: contractAdded(contractNonEmptyString(64)),
+        stage: contractAdded(contractNonEmptyString(64)),
       }),
     ),
     databases: contractArray(
@@ -331,6 +364,12 @@ const MemoryPauseItemContract = contractObject({
   resumedAt: contractNullable(contractUtcInstant()),
   active: contractBoolean(),
   runId: contractNullable(contractNonEmptyString(128)),
+  /** The run that holds the pause: its process, its task and when it is expected to give the stand back. */
+  pid: contractAdded(contractNullable(contractInt({ min: 1 }))),
+  label: contractAdded(contractNullable(contractString({ min: 1 }))),
+  project: contractAdded(contractNullable(contractString({ min: 1 }))),
+  kind: contractAdded(contractNullable(RunKindContract)),
+  expectedReturnAt: contractAdded(contractNullable(contractUtcInstant())),
 });
 
 const MemoryPauseHistoryItemContract = contractObject({
@@ -364,6 +403,12 @@ const MemorySectionDataContractDef = contractObject(
       keep: contractArray(contractNonEmptyString(256)),
     }),
     drift: contractArray(MemoryDriftItemContract),
+    /**
+     * Each run's closed pause as the node recorded it (`node-stand-pauses-read`): the stands with
+     * their reasons, when it ended, whether the run was interrupted and how the stands came back.
+     * `history` above flattens the same records to one line per unit.
+     */
+    pauseRuns: contractAdded(contractArray(NodeMemoryPauseHistoryEntryContract)),
   },
   { title: 'memory-section/v1' },
 );

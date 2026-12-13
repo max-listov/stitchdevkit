@@ -51,7 +51,7 @@ async function resolveDeclaredBuildData(
   return { snapshots, names };
 }
 
-export interface StableBuildExecutionHook {
+interface StableBuildExecutionHook {
   buildRoot: string;
   transferOutputs: () => Promise<void>;
 }

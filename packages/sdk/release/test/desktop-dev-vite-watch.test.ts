@@ -305,3 +305,66 @@ describe('stale-module recovery & broken-page anti-loop keyed by kind:path', () 
     expect(sleepAfterGate).toBe(false);
   });
 });
+
+describe('a step of the watch that fails is retried, never the end of the supervision', () => {
+  test('a CPU share that cannot be read is an unknown, and the watch goes on', async () => {
+    let reads = 0;
+    const sim = simulate({
+      horizonMs: 300_000,
+      cpu: () => {
+        reads += 1;
+        if (reads <= 3) throw new Error('CommandBoundError: command-timeout-exceeded');
+        return 0;
+      },
+    });
+    await sim.run();
+    expect(sim.restarts).toEqual([]);
+    expect(reads).toBeGreaterThan(10);
+    expect(
+      sim.logs.filter((line) => line.includes('watch step cpu-share failed')),
+    ).toEqual([
+      'watch step cpu-share failed (1 in a row): Error: CommandBoundError: command-timeout-exceeded; read as unknown',
+      'watch step cpu-share failed (2 in a row): Error: CommandBoundError: command-timeout-exceeded; read as unknown',
+    ]);
+  });
+
+  test('a step that always fails waits longer each time and says so once per doubling', async () => {
+    let now = 0;
+    const sleeps: number[] = [];
+    const logs: string[] = [];
+    const failures: number[] = [];
+    const abort = new AbortController();
+    const horizonMs = 3 * 60 * 60 * 1_000;
+    const ports: ViteWatchPorts = {
+      now: () => now,
+      async sleep(ms) {
+        sleeps.push(ms);
+        now += ms;
+        if (now >= horizonMs) abort.abort();
+      },
+      probe: async () => true,
+      cpuShare: () => 0,
+      walk: async () => {
+        throw new Error('ps -axo pid=,ppid= did not answer in 5000 ms');
+      },
+      gate: () => null,
+      releaseGate: () => undefined,
+      restart: async () => undefined,
+      log: (message) => logs.push(message),
+      stepFailed: (failure) => failures.push(failure.retryInMs),
+    };
+    await watchVite(ports, VITE_WATCH_LIMITS, abort.signal);
+    expect(failures.slice(0, 7)).toEqual([
+      15_000, 30_000, 60_000, 120_000, 240_000, 300_000, 300_000,
+    ]);
+    expect(sleeps.filter((ms) => ms > VITE_WATCH_LIMITS.probeIntervalMs)).toEqual(
+      failures.filter((ms) => ms > VITE_WATCH_LIMITS.probeIntervalMs),
+    );
+    /* Three hours of a step failing every attempt: 40 attempts, a line on the 1st, 2nd, 4th, 8th, 16th and 32nd. */
+    expect(failures).toHaveLength(40);
+    expect(logs).toHaveLength(6);
+    expect(logs[0]).toBe(
+      'watch step watch failed (1 in a row): Error: ps -axo pid=,ppid= did not answer in 5000 ms; retry in 15 s',
+    );
+  });
+});

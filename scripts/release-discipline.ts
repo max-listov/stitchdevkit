@@ -10,7 +10,7 @@ import { git } from './release-readiness.ts';
  * on a tree whose commits do not exist yet. Nothing here rewrites a commit; a
  * refusal names the rule and what to change before the release is run again.
  */
-export const COMMIT_TYPES: readonly string[] = [
+const COMMIT_TYPES: readonly string[] = [
   'feat',
   'fix',
   'test',
@@ -34,7 +34,7 @@ const ATTRIBUTION = [
   /generated with/i,
 ];
 
-export type DisciplineRule =
+type DisciplineRule =
   | 'commit-subject-format'
   | 'commit-scope-required'
   | 'commit-subject-vague'
@@ -42,14 +42,14 @@ export type DisciplineRule =
   | 'commit-no-attribution'
   | 'release-commit-is-the-bump';
 
-export interface DisciplineViolation {
+interface DisciplineViolation {
   rule: DisciplineRule;
   /** Short commit id, or the commit the rule is about. */
   commit: string;
   message: string;
 }
 
-export interface ReleaseCommit {
+interface ReleaseCommit {
   sha: string;
   message: string;
   files: string[];
@@ -111,9 +111,9 @@ export function commitViolations(commit: ReleaseCommit): DisciplineViolation[] {
 }
 
 /** `git log` output as `parseReleaseCommits` reads it: record, sha, message, files. */
-export const RELEASE_LOG_FORMAT = '%x1e%H%x1f%B%x1f';
+const RELEASE_LOG_FORMAT = '%x1e%H%x1f%B%x1f';
 
-export function parseReleaseCommits(log: string): ReleaseCommit[] {
+function parseReleaseCommits(log: string): ReleaseCommit[] {
   return log
     .split('\x1e')
     .filter((record) => record.trim() !== '')
@@ -145,7 +145,7 @@ async function versionAt(root: string, revision: string): Promise<string | null>
  * commit that moved the version only when the candidate is that commit; a release
  * cut from a later fix would carry a tag that points at the fix.
  */
-export async function releaseCommitViolation(
+async function releaseCommitViolation(
   root: string,
   revision = 'HEAD',
 ): Promise<DisciplineViolation | null> {

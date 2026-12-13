@@ -435,13 +435,17 @@ describe('managed application runtimeStatePaths and role dependsOn', () => {
   });
 
   test('exports DEFAULT_MANAGED_LOG_LIFECYCLE, ManagedLogLifecycleSchema and ManagedLogLifecycle from release/adapters', () => {
-    const preset: ManagedLogLifecycle = DEFAULT_MANAGED_LOG_LIFECYCLE;
-    expect(ManagedLogLifecycleSchema.parse(preset)).toEqual(
-      DEFAULT_MANAGED_LOG_LIFECYCLE,
-    );
-    expect(preset.authority).toBe('systemd-journal-namespace');
     expect(
-      ManagedLogLifecycleSchema.safeParse({ ...preset, maxUseBytes: 1 }).success,
+      ManagedLogLifecycleSchema.parse(
+        DEFAULT_MANAGED_LOG_LIFECYCLE satisfies ManagedLogLifecycle,
+      ),
+    ).toEqual(DEFAULT_MANAGED_LOG_LIFECYCLE);
+    expect(DEFAULT_MANAGED_LOG_LIFECYCLE.authority).toBe('systemd-journal-namespace');
+    expect(
+      ManagedLogLifecycleSchema.safeParse({
+        ...DEFAULT_MANAGED_LOG_LIFECYCLE,
+        maxUseBytes: 1,
+      }).success,
     ).toBe(false);
   });
 

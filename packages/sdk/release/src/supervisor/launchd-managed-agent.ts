@@ -27,10 +27,8 @@ const DEFAULT_LAUNCHCTL_TIMEOUT_MS = 30_000;
 const DEFAULT_LAUNCHCTL_MAX_BYTES = 8 * 1024 * 1024;
 
 /** Typed refusal codes thrown by managed LaunchAgent lifecycle and inspection helpers. */
-export type LaunchdAgentRefusalCode =
-  | 'launchd-foreign-label'
-  | 'launchd-command-failed'
-  | 'launchd-bootout-timeout';
+type LaunchdAgentRefusalCode =
+  'launchd-foreign-label' | 'launchd-command-failed' | 'launchd-bootout-timeout';
 
 /** Structured failure thrown when a LaunchAgent operation refuses fail-closed. */
 export class LaunchdAgentRefusal extends Error {
@@ -51,7 +49,7 @@ export type LaunchctlRunner = (
 ) => Promise<CommandOutcome>;
 
 /** Result of loading and optionally starting a LaunchAgent. */
-export interface LoadLaunchdAgentResult {
+interface LoadLaunchdAgentResult {
   readonly domain: string;
   readonly label: string;
   readonly service: string;
@@ -60,7 +58,7 @@ export interface LoadLaunchdAgentResult {
 }
 
 /** Result of restarting a LaunchAgent via `kickstart -k` or fresh `bootstrap`. */
-export interface RestartLaunchdAgentResult {
+interface RestartLaunchdAgentResult {
   readonly domain: string;
   readonly label: string;
   readonly service: string;

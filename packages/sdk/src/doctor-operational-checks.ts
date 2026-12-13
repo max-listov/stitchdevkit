@@ -10,6 +10,11 @@ import { parseJsonOrNull } from './json-text.ts';
 import { nodeTargetRoot } from './node-target-root.ts';
 import { TargetBindingStrategySchema } from './release-availability.ts';
 import {
+  READ_RELEASE_PROJECT,
+  resolveDeclarationAppModule,
+  resolveDeclarationBun,
+} from './release-declaration-read.ts';
+import {
   PROJECT_CONFIG_MODULE,
   RELEASE_PROJECT_MODULES,
   resolveReleaseProjectModule,
@@ -61,45 +66,6 @@ export function declaresStaticSiteReleaseContract(source: string): boolean {
  * way the release commands expand it (`releaseDeclarationOf`, from `process.argv[2]`, against the
  * project root in `process.argv[3]`); one that does not expand is answered as `declarationRefused`.
  */
-const READ_RELEASE_PROJECT =
-  'const loaded=await import(process.argv[1]); let m=loaded; if(loaded.default!==undefined){if(!process.argv[2]){console.log(JSON.stringify({declarationRefused:"stitchdevkit is not installed in this project; run bun install to inspect defineApp declarations"}));process.exit(0);}try{m=await (await import(process.argv[2])).releaseDeclarationOf(loaded,process.argv[3]);}catch(error){console.log(JSON.stringify({declarationRefused:String(error?.message??error)}));process.exit(0);}} const hasAppExport="releaseProject" in m||"managedApplicationRelease" in m||"staticSiteRelease" in m||"releaseDeployConfig" in m; const p=m.releaseProject??m.managedApplicationRelease?.project??m.staticSiteRelease?.project??m.releaseDeployConfig?.project; const u=p?.productRelease?.unit??m.productUnit; const sb=p?.processSupervisor?.runtimeBindings?.kind==="systemd"?p.processSupervisor.runtimeBindings.processes:undefined; const isLib=(v)=>Boolean(v&&typeof v==="object"&&typeof v.stageEntry==="string"&&v.stageEntry.length>0&&typeof v.forge?.repository==="string"&&v.forge.repository.length>0&&typeof v.journal?.projectId==="string"&&v.journal.projectId.length>0&&Array.isArray(v.tags)&&v.tags.length>0&&Array.isArray(v.proofs)&&v.proofs.length>0); const hasLibraryObjectExport=!hasAppExport&&Object.values(m).some(isLib); const hasExportedFunction=!hasAppExport&&Object.values(m).some((v)=>typeof v==="function"); const buildCommands=p?.componentCommands?.builds&&typeof p.componentCommands.builds==="object"?Object.entries(p.componentCommands.builds).map(([id,cmd])=>({id,...(typeof cmd?.executable==="string"?{executable:cmd.executable}:{}),args:Array.isArray(cmd?.args)?cmd.args.filter((a)=>typeof a==="string"):[],...(typeof cmd?.cwd==="string"?{cwd:cmd.cwd}:{})})):undefined; console.log(JSON.stringify({hasAppExport,hasLibraryObjectExport,hasExportedFunction,id:p?.id,observation:p?.observation,runtimeManifest:p?.runtimeManifest,hostApps:p?.hostApps,runtimeRoot:p?.runtimeRoot,supervisorId:typeof p?.processSupervisor?.id==="string"?p.processSupervisor.id:undefined,processes:Array.isArray(p?.processes)?p.processes.map((pr)=>{const b=typeof pr?.name==="string"?sb?.[pr.name]?.boot:undefined;const interp=typeof pr?.interpreter==="string"?pr.interpreter:typeof b?.launcher==="string"?b.launcher:undefined;const interpArgs=Array.isArray(b?.launcherArgs)?b.launcherArgs:undefined;const args=Array.isArray(pr?.args)?pr.args:Array.isArray(b?.args)?b.args:undefined;return {name:pr?.name,executable:pr?.executable,...(interp!==undefined?{interpreter:interp}:{}),...(interpArgs!==undefined?{interpreterArgs:interpArgs}:{}),...(args!==undefined?{args}:{}),outputs:Array.isArray(pr?.outputs)?pr.outputs:[],runtimeStatePaths:Array.isArray(pr?.runtimeStatePaths)?pr.runtimeStatePaths:[]};}):[],...(buildCommands!==undefined?{buildCommands}:{}),hasAvailabilityMeasurement:p?.availabilityMeasurement!==undefined,availabilityMeasurementNotApplicable:typeof p?.availabilityMeasurementNotApplicable==="string"?p.availabilityMeasurementNotApplicable:undefined,targetBindingStrategy:p?.processActivation?.targetBindingStrategy,hasHttpSurface:(Array.isArray(p?.runtimeManifest?.routes)&&p.runtimeManifest.routes.length>0)||(Array.isArray(p?.runtimeManifest?.targets)&&p.runtimeManifest.targets.some((t)=>t?.kind==="static"))||(Array.isArray(p?.environmentNames?.ports)&&p.environmentNames.ports.length>0)||(Array.isArray(p?.processes)&&p.processes.some((pr)=>Array.isArray(pr?.portEnv)&&pr.portEnv.length>0))||(Array.isArray(p?.probes)&&p.probes.some((pr)=>pr?.phase==="public")),productUnit:u&&typeof u==="object"?{kind:typeof u.kind==="string"?u.kind:undefined,versionStrategyKind:typeof u.versionStrategy?.kind==="string"?u.versionStrategy.kind:null}:undefined}))';
-
-/** Resolve `bun` for child inspection; inside a compiled `$bunfs` binary `process.execPath` is not `bun`. */
-function resolveDoctorBunExecutable(): string | null {
-  return Bun.main.includes('$bunfs') ? Bun.which('bun') : process.execPath;
-}
-
-/**
- * Resolve the `app-module` expander for `defineApp` declarations. Inside a compiled `$bunfs`
- * binary, `import.meta.dir` is virtual and cannot be imported by a child `bun -e` process, so we
- * locate the project's installed `stitchdevkit` package on disk instead.
- */
-function resolveDoctorAppModule(root: string, moduleFile: string): string {
-  if (!Bun.main.includes('$bunfs')) {
-    return Bun.resolveSync('../release/src/app/app-module.js', import.meta.dir);
-  }
-  const searchDirs = [...new Set([path.dirname(moduleFile), root])];
-  for (const dir of searchDirs) {
-    try {
-      const pkgJson = Bun.resolveSync('stitchdevkit/package.json', dir);
-      const pkgDir = path.dirname(pkgJson);
-      for (const candidate of [
-        './release/src/app/app-module.js',
-        './release/src/app/app-module.ts',
-      ]) {
-        try {
-          return Bun.resolveSync(candidate, pkgDir);
-        } catch {
-          // tolerates: source vs built stitchdevkit layouts carry .ts or .js app-module entrypoints.
-        }
-      }
-    } catch {
-      // tolerates: stitchdevkit may not be installed in this directory when running standalone host doctor.
-    }
-  }
-  return '';
-}
-
 /** What a failed node-catalog check says, from how the catalog read ended and what it held. */
 export function catalogRowDetail(input: {
   read: Presence<string>;
@@ -141,7 +107,7 @@ export async function operationalChecks(
   const module = resolvedModule.status === 'found' ? resolvedModule.module : null;
   let operationalRead: Awaited<ReturnType<typeof metadataOutput>> | null = null;
   if (module !== null) {
-    const bunExecutable = resolveDoctorBunExecutable();
+    const bunExecutable = resolveDeclarationBun();
     if (bunExecutable === null) {
       checks.push({
         id: 'release-engine',
@@ -158,7 +124,7 @@ export async function operationalChecks(
         '-e',
         READ_RELEASE_PROJECT,
         moduleFile,
-        resolveDoctorAppModule(root, moduleFile),
+        resolveDeclarationAppModule(root, moduleFile),
         root,
       ],
       root,

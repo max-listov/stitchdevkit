@@ -19,7 +19,7 @@ import {
   gateRunWait,
 } from '../scripts/gate-run-admission.ts';
 import type { ScopeMemoryVerdict } from '../scripts/gate-scope-memory.ts';
-import { GATE_STAGES } from '../scripts/gates.ts';
+import { GATE_STAGES } from '../scripts/gate-stages.ts';
 import { AVAILABLE_RUN_MANAGER } from './fixtures/available-run-manager.ts';
 import { testRequiring } from './fixtures/native-required.ts';
 import {

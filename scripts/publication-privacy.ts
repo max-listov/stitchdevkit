@@ -8,7 +8,7 @@ import {
 } from './publication-privacy-bytes.ts';
 import type { PublishedDependencyBytes } from './publication-upstream.ts';
 
-export type PublicationScope = 'working-tree' | 'tracked' | 'packed';
+type PublicationScope = 'working-tree' | 'tracked' | 'packed';
 
 export interface PublicationPrivacyFinding {
   file: string;
@@ -27,7 +27,7 @@ export interface PublicationPrivacyFinding {
  * widened until the strict reader stops being strict. Granting the exemption at
  * the occurrence keeps the reason attached to the line it excuses.
  */
-export interface PublicationPrivacyExemption {
+interface PublicationPrivacyExemption {
   file: string;
   rule: string;
   because: string;
@@ -47,13 +47,13 @@ export interface PublicationPrivacyExemption {
  * the list is the disclosure. These are the names allowed to look private,
  * never the names known to be.
  */
-export interface PublicationPrivacyConventions {
+interface PublicationPrivacyConventions {
   linuxHomeNames: readonly string[];
   macHomeNames: readonly string[];
   credentialPairs: readonly string[];
 }
 
-export const DEFAULT_PUBLICATION_CONVENTIONS: PublicationPrivacyConventions = {
+const DEFAULT_PUBLICATION_CONVENTIONS: PublicationPrivacyConventions = {
   linuxHomeNames: ['example-user', 'fixture-user', 'runner', 'build'],
   macHomeNames: ['example-user', 'fixture-user'],
   credentialPairs: ['example-user:example-password'],

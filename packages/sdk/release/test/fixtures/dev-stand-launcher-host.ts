@@ -91,7 +91,7 @@ export async function createFakeExecutable(dir: string, name = 'bun'): Promise<s
   return execPath;
 }
 
-export interface MockHost {
+interface MockHost {
   root: string;
   repoRoot: string;
   unitDir: string;

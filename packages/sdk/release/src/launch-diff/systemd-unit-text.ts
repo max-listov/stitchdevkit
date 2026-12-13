@@ -1,4 +1,4 @@
-export interface ParsedUnitFileDirectives {
+interface ParsedUnitFileDirectives {
   readonly execStartArgv: string[] | null;
   readonly workingDirectory: string | null;
   readonly environment: Record<string, string>;

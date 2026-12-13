@@ -4,7 +4,7 @@ description: One node slot, workload lifetime and enforcement envelope for all c
 type: architecture
 status: active
 created: 2026-10-01 22:54 +07:00
-updated: 2026-12-09 19:54 +04:00
+updated: 2026-12-12 14:20 +04:00
 ---
 
 # Shared admission of resource-bounded runs
@@ -541,7 +541,9 @@ in the `systemd-run` wrapper and in `DEVKIT_RUN_PROGRESS`, while holder `launche
 live in `run-places/launcher-<admissionId>.json` and waiter metadata live in
 `run-places/waiter-<waitId>.json` so `run-admissions/v2` and `run-queue/v1` remain readable by
 earlier DevKit installations sharing the host. Direct CLI invocations of `runner.ts check`,
-`runner.ts gate` and direct/local forward `runner.ts deploy` enter the same re-entrant queue automatically, `devkit-run` and host
+`runner.ts gate` and direct/local forward `runner.ts deploy` enter the same re-entrant queue automatically, and so do
+`devkit release check|gate|deploy`: the CLI takes `release` off before the runner sees its command, and the run is
+started again under the place with that word said back (`runner/runner-run-place.ts`). `devkit-run` and host
 `devkit run` accept `--kind <quality|gate|verify|release|build|test|acceptance>` and declarative
 `--plan <file.json|->` (`run-step-plan/v1`), `stitchdevkit/release/run-observation` exports
 `openRunProgress` and `summarizeRunProgress`, and `devkit-doctor --run-queue` audits

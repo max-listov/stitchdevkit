@@ -25,7 +25,7 @@ const HostAppPresentationUnavailableReasonSchema = z.union([
   z.literal('asset-unreadable'),
 ]);
 
-export const HostAppPresentationAssetSchema = z.discriminatedUnion('status', [
+const HostAppPresentationAssetSchema = z.discriminatedUnion('status', [
   z.strictObject({
     status: z.literal('available'),
     sha256: Sha256HexSchema,

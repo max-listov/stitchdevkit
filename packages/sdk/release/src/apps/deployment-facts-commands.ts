@@ -1,6 +1,11 @@
 import { defineCliCommand } from 'stitchkit/cli';
 import { z } from 'zod';
+import { NodeDirectoryCapabilitySchema } from '../contract/node-directories.ts';
 import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
+import {
+  DeploymentDirectoriesReadSchema,
+  readThisNodeDeploymentDirectories,
+} from '../deployment/deployment-directories.ts';
 import {
   DeploymentFactsReadSchema,
   readThisNodeDeploymentFacts,
@@ -38,6 +43,31 @@ export function appsDeploymentFactsCommands() {
       present: ({ result }) => `${JSON.stringify(result)}\n`,
     }),
     defineCliCommand({
+      name: 'deployment-directories',
+      description:
+        'Answer the directories this node grants a deployment, with owner and mode, and the accounts its units run as.',
+      input: ReleaseObservationIdentitySchema.omit({ schemaVersion: true }).extend({
+        capabilities: z.string().default(''),
+        accounts: z.string().default(''),
+      }),
+      output: DeploymentDirectoriesReadSchema,
+      handler: async ({ input }) => {
+        const capabilities = listOf(input.capabilities).map((capability) =>
+          NodeDirectoryCapabilitySchema.parse(capability),
+        );
+        const accounts = listOf(input.accounts).map((account) => {
+          const [user = '', group = user] = account.split(':');
+          return { user, group };
+        });
+        try {
+          return await readThisNodeDeploymentDirectories({ capabilities, accounts });
+        } catch (error) {
+          throw refusedByNode(error);
+        }
+      },
+      present: ({ result }) => `${JSON.stringify(result)}\n`,
+    }),
+    defineCliCommand({
       name: 'deployment-layout',
       description:
         'Record the environment file a running deployment uses where its layout names none, and answer its facts.',
@@ -60,4 +90,11 @@ export function appsDeploymentFactsCommands() {
       present: ({ result }) => `${JSON.stringify(result)}\n`,
     }),
   ];
+}
+
+function listOf(text: string): string[] {
+  return text
+    .split(',')
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
 }

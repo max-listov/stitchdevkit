@@ -40,6 +40,10 @@ import {
   quickRunLaunchdLabel,
   quickRunLaunchdPlistFilename,
 } from '../src/supervisor/launchd-managed-plist.ts';
+import {
+  directLaunchdPlist,
+  fixtureLaunchdLauncher,
+} from './fixtures/direct-launchd-plist.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -129,6 +133,7 @@ async function createDarwinHost(options?: { guiSession?: boolean }) {
   const driver: DevStandHostDriver = createDefaultDevStandHostDriver({
     platform: 'darwin',
     homeDir,
+    signedLaunchdLauncher: async () => fixtureLaunchdLauncher(homeDir),
     launchdAgentsDir: agentsDir,
     launchdLogRoot: logRoot,
     policyDir,
@@ -414,6 +419,76 @@ describe('quick-run native macOS launchd backend', () => {
     );
   });
 
+  test('starts its job through the signed launcher and moves a direct plist to it on restart', async () => {
+    const host = await createDarwinHost();
+    const workerFile = path.join(host.projectDir, 'signed.ts');
+    await writeFile(workerFile, 'console.log("signed");\n');
+    await chmod(workerFile, 0o644);
+    const created = await host.runCliJson(
+      'run --name signed-app --json ./signed.ts'.split(' '),
+    );
+    const launcher = path.join(
+      host.homeDir,
+      'Applications/StitchDevKit.app/Contents/MacOS/stitchdevkit-launcher',
+    );
+    const program = (xml: string) => {
+      const value = parsePlistDict(xml).get('ProgramArguments');
+      return value?.kind === 'array'
+        ? value.items.map((item) => (item.kind === 'string' ? item.value : '?'))
+        : [];
+    };
+    const signedXml = await readFile(created.unitPath, 'utf8');
+    expect(program(signedXml)).toEqual([launcher, process.execPath, './signed.ts']);
+    expect(parsePlistDict(signedXml).get('AssociatedBundleIdentifiers')).toEqual({
+      kind: 'array',
+      items: [{ kind: 'string', value: 'com.stitchdevkit.agent' }],
+    });
+
+    const mismatch = directLaunchdPlist(
+      signedXml,
+      'quick-run',
+      fixtureLaunchdLauncher(host.homeDir),
+      true,
+    );
+    await writeFile(created.unitPath, mismatch, { mode: 0o600 });
+    await expect(
+      runQuickRunCli({
+        cwd: host.projectDir,
+        args: 'run --name signed-app --json ./signed.ts'.split(' '),
+        driver: host.driver,
+        write: () => {},
+      }),
+    ).rejects.toThrow(
+      'quick-run-command-failed: launchd-plist-invalid: AssociatedBundleIdentifiers names',
+    );
+    expect(await readFile(created.unitPath, 'utf8')).toBe(mismatch);
+
+    /* The plist an earlier release wrote: the same job, started directly. */
+    const direct = directLaunchdPlist(
+      signedXml,
+      'quick-run',
+      fixtureLaunchdLauncher(host.homeDir),
+    );
+    await writeFile(created.unitPath, direct, { mode: 0o600 });
+    expect(program(direct)).toEqual([process.execPath, './signed.ts']);
+
+    const callsBefore = host.launchctlCalls.length;
+    await restartQuickRun({ name: 'signed-app', driver: host.driver });
+    const restartCalls = host.launchctlCalls.slice(callsBefore).map((call) => call[0]);
+    /* launchd reads a plist only on load, so the moved job is loaded again, not kickstarted. */
+    expect(restartCalls).toContain('bootstrap');
+    expect(restartCalls).not.toContain('kickstart');
+    expect(await readFile(created.unitPath, 'utf8')).toBe(signedXml);
+
+    /* Signed already: a restart is a kickstart and leaves the file alone. */
+    const signedCallsBefore = host.launchctlCalls.length;
+    await restartQuickRun({ name: 'signed-app', driver: host.driver });
+    expect(host.launchctlCalls.slice(signedCallsBefore).map((call) => call[0])).toContain(
+      'kickstart',
+    );
+    expect(await readFile(created.unitPath, 'utf8')).toBe(signedXml);
+  });
+
   test('supports start alias, KeepAlive policies, idempotent re-runs, updates, and user/<uid> fallback', async () => {
     const host = await createDarwinHost({ guiSession: false });
     const workerFile = path.join(host.projectDir, 'worker.ts');
@@ -666,6 +741,8 @@ describe('quick-run native macOS launchd backend', () => {
     const host = await createDarwinHost();
     const ownerFile = path.join(host.projectDir, 'owner.ts');
     await writeFile(ownerFile, 'console.log("desktop-dev-owner");\n');
+    /* The target account reads the script whatever the umask of the run that wrote it. */
+    await chmod(ownerFile, 0o644);
 
     const runLines: string[] = [];
     expect(

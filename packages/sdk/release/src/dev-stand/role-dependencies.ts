@@ -9,7 +9,7 @@ const DEPENDENCY_ROLE_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
  * neither is healthy once started), or that it ran to the end with exit status 0 — the one
  * condition a job role (`job`) answers.
  */
-export const DevStandDependencyConditionSchema = z.enum([
+const DevStandDependencyConditionSchema = z.enum([
   'started',
   'healthy',
   'completed-successfully',
@@ -34,7 +34,7 @@ export const DevStandDependencySchema = z.union([
     condition: DevStandDependencyConditionSchema.optional(),
   }),
 ]);
-export type DevStandDependency = z.infer<typeof DevStandDependencySchema>;
+type DevStandDependency = z.infer<typeof DevStandDependencySchema>;
 
 /**
  * A role that runs to its end, as a migration or a seed does: `Type=oneshot` with

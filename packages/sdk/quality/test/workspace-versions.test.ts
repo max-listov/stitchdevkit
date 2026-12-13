@@ -224,7 +224,7 @@ describe('workspace package version enforcement', () => {
         version: '0.1.0',
         private: true,
       }),
-      'packages/app/src/index.ts': 'export const value = 1;\n',
+      'packages/app/src/index.ts': 'console.log(1);\n',
       'biome.json': JSON.stringify({
         root: true,
         formatter: { enabled: false },

@@ -16,7 +16,7 @@ const NextjsRuntimePolicySubjectSchema = z.strictObject({
   supervisorId: z.string().optional(),
   processes: z.array(NextjsRuntimeProcessSubjectSchema),
 });
-export type NextjsRuntimePolicySubject = z.infer<typeof NextjsRuntimePolicySubjectSchema>;
+type NextjsRuntimePolicySubject = z.infer<typeof NextjsRuntimePolicySubjectSchema>;
 
 const NextjsRuntimeFindingSchema = z.strictObject({
   code: z.enum(['missing-route-cache-runtime-state']),
@@ -31,7 +31,7 @@ const NextjsRuntimePolicyVerdictSchema = z.strictObject({
   findings: z.array(NextjsRuntimeFindingSchema),
   detail: z.string().min(1),
 });
-export type NextjsRuntimePolicyVerdict = z.infer<typeof NextjsRuntimePolicyVerdictSchema>;
+type NextjsRuntimePolicyVerdict = z.infer<typeof NextjsRuntimePolicyVerdictSchema>;
 
 function normalizeComparablePath(value: string): string {
   const normalized = normalizePosixPath(value.replaceAll('\\', '/'));

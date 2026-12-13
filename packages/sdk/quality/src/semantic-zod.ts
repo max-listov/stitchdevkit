@@ -8,7 +8,6 @@ import { zodProvenance } from './zod-provenance.ts';
 
 const REPLACEMENTS: Readonly<Record<string, string>> = {
   nativeEnum: 'z.enum()',
-  cuid: 'z.cuid2()',
   merge: '.extend(extension.shape)',
   passthrough: '.loose() or z.looseObject()',
   safe: '.int()',
@@ -59,27 +58,18 @@ export function legacyZodCalls(
       const method = memberName(callee);
       const receiver = resolve(callee.object);
       let replacement: string | undefined;
-      if (
-        receiver?.kind === 'namespace' &&
-        (method === 'nativeEnum' || method === 'cuid')
-      ) {
+      if (receiver?.kind === 'namespace' && method === 'nativeEnum') {
         replacement = REPLACEMENTS[method];
       } else if (receiver?.kind === 'schema' && method) {
         replacement = REPLACEMENTS[method];
         if (receiver.name === 'string' && STRING_FORMATS.has(method)) {
-          replacement =
-            method === 'cuid'
-              ? 'z.cuid2()'
-              : ['datetime', 'date', 'time', 'duration'].includes(method)
-                ? `z.iso.${method}()`
-                : `z.${method}()`;
+          replacement = ['datetime', 'date', 'time', 'duration'].includes(method)
+            ? `z.iso.${method}()`
+            : `z.${method}()`;
         }
       } else {
         const factory = resolve(callee);
-        if (
-          factory?.kind === 'factory' &&
-          (factory.name === 'nativeEnum' || factory.name === 'cuid')
-        )
+        if (factory?.kind === 'factory' && factory.name === 'nativeEnum')
           replacement = REPLACEMENTS[factory.name];
       }
       if (replacement) findings.push({ node, detail: `Use ${replacement} with Zod v4.` });

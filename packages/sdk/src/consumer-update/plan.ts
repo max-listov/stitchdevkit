@@ -157,6 +157,7 @@ export async function createConsumerUpdatePlan(input: {
    */
   try {
     await assertConsumerSdkTopology({
+      consumerRoot,
       items,
       packageRoots: topology.packageRoots,
       packageContents: Object.fromEntries(packageContents),

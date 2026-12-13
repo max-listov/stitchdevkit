@@ -18,7 +18,7 @@ export const DependencyStorePruneSchema = z.strictObject({
   /** Why nothing was examined, when nothing was: no isolated store, or no lockfile to read it against. */
   skipped: z.enum(['no-store', 'no-lockfile']).nullable(),
 });
-export type DependencyStorePrune = z.infer<typeof DependencyStorePruneSchema>;
+type DependencyStorePrune = z.infer<typeof DependencyStorePruneSchema>;
 
 /**
  * Remove the package versions a project's dependency store still holds and no longer installs.

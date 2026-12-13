@@ -8,7 +8,10 @@ import {
   parseBunLockText,
 } from './bun-lockfile.ts';
 import { verifyDevTarballFileSri } from './consumer-dev-delivery.ts';
-import type { ActiveConsumerDevDelivery } from './consumer-dev-delivery-spec.ts';
+import {
+  type ActiveConsumerDevDelivery,
+  CONSUMER_PREVIEW_RECEIPT_REL,
+} from './consumer-dev-delivery-spec.ts';
 import { resolveConsumerInstallRoots } from './consumer-install-roots.ts';
 import { isMissing } from './fs-presence.ts';
 import {
@@ -38,8 +41,9 @@ export interface NpmInstalledRelease {
   packageFiles: string[];
   installRoots: string[];
   installedPaths: string[];
-  /** Present only when a verified temporary working-tree dev-delivery tarball is active. */
+  /** Present only when a verified working-tree DevKit is active: a temporary delivery or a preview. */
   devDelivery?: {
+    kind: ActiveConsumerDevDelivery['kind'];
     buildHash: string;
     backedUpVersion: string;
     tarballRelativePath: string;
@@ -256,7 +260,7 @@ async function verifyLockfileBinding(input: {
       if (!boundaryHasNpmSpec || resolvedId !== expectedResolution) {
         throw new InstalledReleaseRefusal(
           'npm-lockfile-mismatch',
-          `${lockRelative} resolves "${key}" to "${String(resolvedId ?? '')}", expected "${expectedResolution}"`,
+          `${lockRelative} resolves "${key}" to "${String(resolvedId ?? '')}", expected "${expectedResolution}"${archiveResolutionHint(resolvedId)}`,
         );
       }
       const registry = tuple[1];
@@ -413,6 +417,16 @@ async function verifyInstalledNpmModules(input: {
 }
 
 /**
+ * An archive in the lockfile that no dev-delivery receipt names was put there by hand (an `overrides`
+ * entry, a `file:` spec): nothing records which tree it was packed from, so no verifier can say the
+ * bytes are a preview of anything. The refusal names the form that does carry that record.
+ */
+function archiveResolutionHint(resolvedId: unknown): string {
+  if (typeof resolvedId !== 'string' || !/\.tgz$/.test(resolvedId)) return '';
+  return `; an archive is admitted only as a DevKit preview, which records its tree and SHA-256 in ${CONSUMER_PREVIEW_RECEIPT_REL}: from the DevKit checkout run \`bun run dev:deliver --consumer <dir> --preview --confirm\` instead of pointing a manifest or \`overrides\` at the archive`;
+}
+
+/**
  * Verify an npm-installed `stitchdevkit` consumer without requiring `.devkit/dependencies.json`,
  * a local `.tgz` archive or `/etc/stitchdevkit/origin-profile.json`.
  */
@@ -462,6 +476,7 @@ export async function verifyInstalledNpmRelease(
       ? {}
       : {
           devDelivery: {
+            kind: discovery.devDelivery.kind,
             buildHash: discovery.devDelivery.buildHash,
             backedUpVersion: discovery.devDelivery.backedUpVersion,
             tarballRelativePath: discovery.devDelivery.tarballRelativePath,

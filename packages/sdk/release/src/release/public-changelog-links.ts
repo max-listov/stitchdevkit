@@ -1,6 +1,6 @@
 import { findInlineCodeClose, stripTrailingCr } from './public-changelog-fences.ts';
 
-export interface ParsedInlineLink {
+interface ParsedInlineLink {
   readonly line: number;
   readonly start: number;
   readonly end: number;
@@ -11,7 +11,7 @@ export interface ParsedInlineLink {
   readonly angleBracketed: boolean;
 }
 
-export interface ExtractedRelativeLink {
+interface ExtractedRelativeLink {
   readonly line: number;
   readonly label: string;
   readonly rawTarget: string;

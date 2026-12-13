@@ -19,7 +19,7 @@ export const TARGET_SHA = '2'.repeat(40);
 
 const PROCESS_NAMES = ['api', 'worker', 'web'];
 
-export interface OrderedFakeUnitRecord {
+interface OrderedFakeUnitRecord {
   state: SystemdUnitState;
   pid: number;
   restartCount: number;

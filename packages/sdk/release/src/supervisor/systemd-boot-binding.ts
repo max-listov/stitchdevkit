@@ -99,7 +99,7 @@ function managedUnitLogRelativePath(process: { logs: { combined: string } }): st
   return process.logs.combined;
 }
 
-export function managedUnitOperatorLog(process: {
+function managedUnitOperatorLog(process: {
   logs: { combined: string };
 }): RuntimeOperatorLog {
   return RuntimeOperatorLogSchema.parse({

@@ -23,11 +23,7 @@ import { GATE_SCRATCH_ENVIRONMENT } from './gate-scratch-environment.ts';
  * the signed release binaries with it, so a compiler someone else placed is refused by name before
  * anything runs it.
  */
-export type GoHostPlatform =
-  | 'linux-amd64'
-  | 'linux-arm64'
-  | 'darwin-amd64'
-  | 'darwin-arm64';
+type GoHostPlatform = 'linux-amd64' | 'linux-arm64' | 'darwin-amd64' | 'darwin-arm64';
 
 export const GO_TOOLCHAIN: {
   readonly version: string;
@@ -49,7 +45,7 @@ const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 /** A holder that downloads and unpacks past this is taken for stuck. */
 const HOLD_LIMIT_MS = 15 * 60_000;
 
-export type GoToolchainRefusalCode =
+type GoToolchainRefusalCode =
   | 'go-toolchain-digest-mismatch'
   | 'go-toolchain-unavailable'
   | 'go-toolchain-platform-unsupported'

@@ -34,7 +34,7 @@ import { bundledEngine } from './loopback-engine.ts';
 import { staticSiteFixture, staticSitePlan } from './static-site.ts';
 
 export const envInstallNodeId = 'env-install-node';
-export const envInstallTarget = 'receiver';
+const envInstallTarget = 'receiver';
 export const envInstallDeployment = {
   schemaVersion: 1,
   projectId: 'fixture',

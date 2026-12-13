@@ -32,7 +32,7 @@ import {
  * the tests that name it; a document nothing names is judged by the documentation stages, which
  * always run; anything else nothing names makes the run whole.
  */
-export const GateSelectionSchema = z.discriminatedUnion('mode', [
+const GateSelectionSchema = z.discriminatedUnion('mode', [
   z.object({ mode: z.literal('full'), reason: z.string().min(1) }),
   z.object({
     mode: z.literal('selective'),

@@ -152,7 +152,9 @@ test('a real packed source gate failure delivers candidate and the predecessor, 
   expect(error).toBeInstanceOf(ReleaseInvocationFailure);
   if (!(error instanceof ReleaseInvocationFailure))
     throw new Error('source gate unexpectedly succeeded');
-  expect(error.message).toBe('Release gate wave 1 failed');
+  expect(error.message).toBe(
+    "Release gate wave 1 failed: service-gate: Command failed (1): bun -e throw new Error('fixture gate failed')",
+  );
   expect(error.cause).toBeInstanceOf(AggregateError);
   if (error.cause instanceof AggregateError)
     expect(

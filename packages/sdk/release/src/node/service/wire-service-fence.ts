@@ -1,9 +1,9 @@
 import path from 'node:path';
+import { ServiceDescriptorSchema } from '@stitchwire/client/contracts';
 import { createManagedFileBoundary, ManagedFileError } from 'stitchkit/files';
 import { z } from 'zod';
 import { canonicalDigest, lstatOrNull, Sha256HexSchema } from '../../../../src/index.ts';
 import { withNodeStateLock } from '../state-lock.ts';
-import { WireServiceDescriptorSchema } from './wire-service-policy.ts';
 
 /**
  * Which published binding a caller owns: the socket its application listens on, and, when it names them,
@@ -11,14 +11,14 @@ import { WireServiceDescriptorSchema } from './wire-service-policy.ts';
  * keeps one socket for its whole life while each revision brings its own descriptor, so the unit names
  * the socket alone.
  */
-export const WireServiceFenceSchema = z.strictObject({
+const WireServiceFenceSchema = z.strictObject({
   socketPath: z.string().min(1),
   endpointPath: z.string().min(1).optional(),
   descriptorSha256: Sha256HexSchema.optional(),
 });
 export type WireServiceFence = z.infer<typeof WireServiceFenceSchema>;
 
-export class WireServiceBindingConflict extends Error {
+class WireServiceBindingConflict extends Error {
   constructor(service: string) {
     super(`wire-service-binding-changed: ${service} belongs to a different generation`);
     this.name = 'WireServiceBindingConflict';
@@ -64,7 +64,7 @@ async function readJson(
 export async function readWireDescriptor(file: string, root = path.dirname(file)) {
   const value = await readJson(root, path.relative(root, file));
   if (value === null) throw new Error('wire-service-descriptor-absent');
-  const parsed = WireServiceDescriptorSchema.safeParse(value.value);
+  const parsed = ServiceDescriptorSchema.safeParse(value.value);
   if (parsed.success) return parsed.data;
   const [issue] = parsed.error.issues;
   throw new Error(
@@ -106,7 +106,7 @@ export async function assertWireServiceFence(input: {
         (fence) =>
           fence.descriptorSha256 === undefined ||
           fence.descriptorSha256 ===
-            canonicalDigest(WireServiceDescriptorSchema.parse(descriptor.value)),
+            canonicalDigest(ServiceDescriptorSchema.parse(descriptor.value)),
       )
     )
       throw new WireServiceBindingConflict(input.service);

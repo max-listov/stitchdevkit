@@ -17,7 +17,7 @@ import {
   ServiceUnitSchema,
 } from './primitives.ts';
 
-export const ManagedApplicationRuntimeBindingSchema = z.strictObject({
+const ManagedApplicationRuntimeBindingSchema = z.strictObject({
   targetId: KebabIdentifierSchema,
   /** Retained for reading sealed systemd passports emitted prior to runtime mode removal. */
   mode: z.literal('systemd').optional(),
@@ -144,7 +144,7 @@ const ManagedApplicationRuntimeTargetIdentitySchema =
     targetId: KebabIdentifierSchema,
   }).strict();
 
-export const ManagedApplicationRuntimeShutdownStatusSchema = z.strictObject({
+const ManagedApplicationRuntimeShutdownStatusSchema = z.strictObject({
   state: z.enum([
     'clean',
     'closing-realtime',

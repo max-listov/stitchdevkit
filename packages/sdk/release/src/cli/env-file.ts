@@ -9,7 +9,7 @@ import {
   validatePrivateRuntimeEnvironmentContent,
 } from '../engine/env.ts';
 
-export const EnvKeyNameSchema = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/u);
+const EnvKeyNameSchema = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/u);
 
 /** Validate a single environment key name without ever echoing secret values. */
 export function parseEnvKeyName(raw: string): string {
@@ -66,9 +66,7 @@ function formatDotenvValue(value: string): string {
 }
 
 /** Serialize key/value pairs deterministically as valid dotenv syntax. */
-export function serializeDotenvEntries(
-  entries: Readonly<Record<string, string>>,
-): string {
+function serializeDotenvEntries(entries: Readonly<Record<string, string>>): string {
   const keys = Object.keys(entries).sort();
   if (keys.length === 0) return '';
   const lines = keys.map((key) => {

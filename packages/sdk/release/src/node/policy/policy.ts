@@ -28,7 +28,7 @@ const MAX_HISTORY_SNAPSHOTS_PER_FILE = 50;
 const PolicySchemaTagSchema = z.object({ schema: z.string() });
 
 /** How `check` or `write` locates the candidate policy file(s) on this machine. */
-export type NodePolicySource =
+type NodePolicySource =
   | { kind: 'in-place' }
   | { kind: 'directory'; directory: string }
   | { kind: 'file'; file: string };
@@ -63,7 +63,7 @@ interface JudgedFile {
   text: string;
 }
 
-export interface NodePolicyShowEntry {
+interface NodePolicyShowEntry {
   name: PolicyEntryName;
   path: string;
   present: boolean;
@@ -72,7 +72,7 @@ export interface NodePolicyShowEntry {
   document: unknown;
 }
 
-export interface NodePolicyShowResult {
+interface NodePolicyShowResult {
   schema: 'node-policy-show/v1';
   configDir: string;
   layoutFile: string;
@@ -188,7 +188,7 @@ export async function installNodePolicyFile(
 }
 
 /** Judge one entry: a deployment binding by its path, any other file by its name. */
-export function judgePolicyEntry(
+function judgePolicyEntry(
   name: PolicyEntryName,
   text: string,
   layoutFile: string,

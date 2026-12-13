@@ -28,11 +28,11 @@ const SUBPATH_DESCRIPTIONS: Readonly<Record<string, string>> = {
   './vendored-archives':
     'Vendored archive declaration, inspection and checksum-verified updates',
   './dev-sdk':
-    'Private content-addressed local dev-SDK tarball cache, integrity/freshness status, rotation and reversible consumer use/restore primitive',
+    'Private content-addressed local dev-SDK tarball cache, its content key (`computeSdkContentHash`), integrity/freshness status, rotation and reversible consumer use/restore primitive',
   './batch-land':
     'Dependency-ordered, locked, format/post-checked atomic batch landing with third-party-safe rollback and observer retouch verification',
   './app':
-    'Short application declaration helpers (defineApp, bunApi, nextApp, bunWorker, telegramBot, prisma)',
+    'Short application declaration helpers (defineApp, bunApi, nextApp, bunWorker, telegramBot, prisma) and its expansion (expandApp)',
   './cli':
     'Unified devkit CLI Zod output schema registry (DevkitCliOutputSchemas), environment/agent detection, structured error formatting and release/rollback/env/setup contracts',
   './runtime': 'Zero-weight application runtime heartbeat and release identity binding',
@@ -99,14 +99,14 @@ function formatSize(bytes: number): string {
   return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
 }
 
-export interface SurfaceCounts {
+interface SurfaceCounts {
   readonly entrypoints: number;
   readonly clis: number;
   readonly architectureDocs: number;
   readonly examples: number;
 }
 
-export interface SurfaceInventory {
+interface SurfaceInventory {
   readonly manifest: z.infer<typeof SdkManifestSchema>;
   readonly exportKeys: readonly string[];
   readonly binNames: readonly string[];

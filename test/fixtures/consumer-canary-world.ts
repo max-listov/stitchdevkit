@@ -1,16 +1,18 @@
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
+import { MINIMUM_CONSUMER_RELEASE } from '../../packages/sdk/src/consumer-update/owner-protocol.ts';
 import {
   createTestOrigin,
   publishSuite,
   type TestOrigin,
 } from '../../packages/sdk/test/fixtures/signed-origin.ts';
+import { releaseAfterMinimum } from '../../packages/sdk/test/fixtures/suite-fixture.ts';
 import { createConsumer } from './consumer-canary-consumer.ts';
 import { canaryTreeDigest, packSuite } from './consumer-canary-suite.ts';
 import type { temporaryRoots } from './temp-root.ts';
 
 /** The suites, the origin that signed them and the consumer that starts on the oldest of them. */
-export interface CanaryWorld {
+interface CanaryWorld {
   temporaryRoot: string;
   /** The release the consumer moves to. */
   suiteManifestPath: string;
@@ -38,16 +40,28 @@ export async function createCanaryWorld(input: {
   const tree = await canaryTreeDigest();
   const [suiteManifestPath, historicalSuiteManifestPath, upgradeSuiteManifestPath] =
     await Promise.all([
-      packSuite(path.join(temporaryRoot, 'wave-0.235.0'), '0.235.0', {
-        treeDigest: tree,
-      }),
-      packSuite(path.join(temporaryRoot, 'wave-0.234.0'), '0.234.0', {
-        treeDigest: tree,
-      }),
+      packSuite(
+        path.join(temporaryRoot, `wave-${releaseAfterMinimum(1)}`),
+        releaseAfterMinimum(1),
+        {
+          treeDigest: tree,
+        },
+      ),
+      packSuite(
+        path.join(temporaryRoot, `wave-${MINIMUM_CONSUMER_RELEASE}`),
+        MINIMUM_CONSUMER_RELEASE,
+        {
+          treeDigest: tree,
+        },
+      ),
       input.upgrade
-        ? packSuite(path.join(temporaryRoot, 'wave-0.235.1'), '0.235.1', {
-            treeDigest: tree,
-          })
+        ? packSuite(
+            path.join(temporaryRoot, `wave-${releaseAfterMinimum(1, 1)}`),
+            releaseAfterMinimum(1, 1),
+            {
+              treeDigest: tree,
+            },
+          )
         : Promise.resolve(''),
     ]);
   if ((await canaryTreeDigest()) !== tree)

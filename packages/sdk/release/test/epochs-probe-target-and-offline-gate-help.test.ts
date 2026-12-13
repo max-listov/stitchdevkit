@@ -6,6 +6,11 @@ import { suggestNextCommand } from '../src/cli/errors.ts';
 import { readEpochProbeContext, runEpochProbe } from '../src/epochs/probe.ts';
 import { runEpochCli } from '../src/epochs/repo-cli.ts';
 import { defineManagedApplicationRelease } from '../src/managed-application/managed-application-release.ts';
+import {
+  COMPONENT_SELECTION_NEXT_COMMANDS,
+  ComponentSelectionRefusal,
+  ComponentSelectionRefusalReasonSchema,
+} from '../src/plan/component-selection.ts';
 import { runReleaseProjectCommand } from '../src/release/project-command.ts';
 import { releaseCommandHalf } from '../src/release/project-command-half.ts';
 import { createEpochHost } from './epochs-host-fixture.ts';
@@ -325,5 +330,25 @@ describe('offline devkit release gate, subcommand --help, and Next: hints', () =
     expect(suggestNextCommand('explain', new Error('cli-error: bad option'))).toBe(
       'devkit explain --help',
     );
+  });
+
+  test('a component selection refusal names the command that resolves it, each reason its own', () => {
+    for (const reason of ComponentSelectionRefusalReasonSchema.options) {
+      const next = COMPONENT_SELECTION_NEXT_COMMANDS[reason];
+      const refusal = new ComponentSelectionRefusal(reason, ['site'], 'detail');
+      expect({ reason, next: suggestNextCommand('deploy', refusal) }).toEqual({
+        reason,
+        next,
+      });
+      expect(next).not.toContain('--help');
+      expect(suggestNextCommand('deploy', new Error(refusal.message))).toBe(next);
+    }
+    /* Negative control: a reason the list does not hold keeps the command's help. */
+    expect(
+      suggestNextCommand(
+        'deploy',
+        new Error('component-selection-refused: invented: detail'),
+      ),
+    ).toBe('devkit deploy --help');
   });
 });

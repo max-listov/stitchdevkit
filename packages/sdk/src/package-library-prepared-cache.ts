@@ -104,7 +104,7 @@ const EmbeddedSchema = z.record(z.string(), Sha256HexSchema);
  * `node_modules` by its real path, with the manifest and the notices of the package it belongs to.
  * Files of the package being prepared are named by the key instead.
  */
-export async function embeddedInstalledFiles(read: readonly string[]): Promise<string[]> {
+async function embeddedInstalledFiles(read: readonly string[]): Promise<string[]> {
   const files = new Set<string>();
   for (const file of read) {
     const real = await realpath(file);

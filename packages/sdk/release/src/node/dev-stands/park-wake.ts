@@ -1,11 +1,18 @@
 import { ambientEnvironmentWithoutInspector } from '../../../../src/command.ts';
 import { commandText, runFiniteCommand } from '../../../../src/index.ts';
+import type { ReleaseActor } from '../../../../src/release-actor.ts';
+import type {
+  AppsControlSurface,
+  AppsControlTarget,
+} from '../../apps-control/contract.ts';
+import { auditedAppsControl } from '../../apps-control/journal.ts';
 import { measureFilesystemCapacity } from '../../release/capacity.ts';
 import { measureReleaseHeadroom } from '../../release/headroom.ts';
 import {
   computeDevStandState,
   inspectNodeActiveRuns,
   measureStandActivity,
+  standRuns,
 } from './activity.ts';
 import { verifyRegularFileInsideRoot } from './anchored-walk.ts';
 import {
@@ -109,6 +116,9 @@ export async function parkDevStand(input: {
   ownCgroup?: string | null;
   systemdUnitDir?: string | null;
   roleOptions?: RoleControlOptions;
+  /** Who asks: the node CLI by default; DevKit's own sweep says `auto-park`. */
+  surface?: AppsControlSurface;
+  actor?: ReleaseActor;
 }): Promise<DevStandParkOutcome> {
   const rawPolicy = await readNodeDevStandsPolicy(input.profileFile, {
     systemdUnitDir: input.systemdUnitDir,
@@ -117,94 +127,128 @@ export async function parkDevStand(input: {
   const stateRoot = await resolveDevStandsStateRoot(input);
   const now = () => (input.now ?? (() => new Date()))();
 
-  return withDevStandLock(stateRoot, stand.id, async () => {
-    if (isStandPermanent(policy, stand)) {
-      throw new DevStandError(
-        'stand-permanent',
-        `dev stand "${stand.id}" is protected as a permanent service and cannot be parked`,
+  return auditedAppsControl(
+    standControl(stateRoot, 'stop', stand, input),
+    () => parkLocked(),
+    (outcome) => ({
+      outcome: 'ok',
+      detail: `parked; freed ${outcome.park.freedBytes} bytes`,
+    }),
+  );
+  function parkLocked() {
+    return withDevStandLock(stateRoot, stand.id, async () => {
+      if (isStandPermanent(policy, stand)) {
+        throw new DevStandError(
+          'stand-permanent',
+          `dev stand "${stand.id}" is protected as a permanent service and cannot be parked`,
+        );
+      }
+      const storedState = await readDevStandsState(stateRoot);
+      const existing = storedState.stands[stand.id];
+      const nowDate = now();
+      if (existing?.pin && Date.parse(existing.pin.until) > nowDate.getTime()) {
+        throw new DevStandError(
+          'stand-pinned',
+          `dev stand "${stand.id}" is pinned until ${existing.pin.until} (${existing.pin.reason})`,
+        );
+      }
+      const runsBefore = await inspectNodeActiveRuns({
+        stateRoot,
+        ...(input.profileFile ? { profileFile: input.profileFile } : {}),
+        ...(input.cgroupRoot ? { cgroupRoot: input.cgroupRoot } : {}),
+        ...(input.ownCgroup !== undefined ? { ownCgroup: input.ownCgroup } : {}),
+      });
+      if (runsBefore.status === 'unavailable') {
+        throw new DevStandError(
+          'activity-unavailable',
+          `active run admission state is unavailable (${runsBefore.reason}); parking refused fail-closed`,
+        );
+      }
+      const standRunsBefore = await standRuns(stand, runsBefore, true);
+      if (standRunsBefore.count > 0) {
+        throw new DevStandError(
+          'stand-active-run',
+          `${standRunsBefore.count} active run(s) work in the stand's tree; parking refused`,
+        );
+      }
+      await assertRecoverablePathsSafeOnDisk(stand.projectRoot, stand.recoverablePaths);
+      await stopStandRoles(stand, input.roleOptions);
+      const runsAfterStop = await inspectNodeActiveRuns({
+        stateRoot,
+        ...(input.profileFile ? { profileFile: input.profileFile } : {}),
+        ...(input.cgroupRoot ? { cgroupRoot: input.cgroupRoot } : {}),
+        ...(input.ownCgroup !== undefined ? { ownCgroup: input.ownCgroup } : {}),
+      });
+      if (runsAfterStop.status === 'unavailable') {
+        throw new DevStandError(
+          'activity-unavailable',
+          `active run admission state became unavailable (${runsAfterStop.reason}) before deletion`,
+        );
+      }
+      const standRunsAfterStop = await standRuns(stand, runsAfterStop, true);
+      if (standRunsAfterStop.count > 0) {
+        throw new DevStandError(
+          'stand-active-run',
+          `an active run appeared in the stand's tree (${standRunsAfterStop.count}) before deletion`,
+        );
+      }
+      const dfBefore = await measureFilesystemCapacity(stand.projectRoot);
+      const { removedPaths, removedDirectoryBytes } = await removeRecoverablePaths(
+        stand.projectRoot,
+        stand.recoverablePaths,
       );
-    }
-    const storedState = await readDevStandsState(stateRoot);
-    const existing = storedState.stands[stand.id];
-    const nowDate = now();
-    if (existing?.pin && Date.parse(existing.pin.until) > nowDate.getTime()) {
-      throw new DevStandError(
-        'stand-pinned',
-        `dev stand "${stand.id}" is pinned until ${existing.pin.until} (${existing.pin.reason})`,
-      );
-    }
-    const runsBefore = await inspectNodeActiveRuns({
-      stateRoot,
-      ...(input.profileFile ? { profileFile: input.profileFile } : {}),
-      ...(input.cgroupRoot ? { cgroupRoot: input.cgroupRoot } : {}),
-      ...(input.ownCgroup !== undefined ? { ownCgroup: input.ownCgroup } : {}),
-    });
-    if (runsBefore.status === 'unavailable') {
-      throw new DevStandError(
-        'activity-unavailable',
-        `active run admission state is unavailable (${runsBefore.reason}); parking refused fail-closed`,
-      );
-    }
-    if (runsBefore.count > 0) {
-      throw new DevStandError(
-        'stand-active-run',
-        `node holds ${runsBefore.count} active admitted run(s); parking refused`,
-      );
-    }
-    await assertRecoverablePathsSafeOnDisk(stand.projectRoot, stand.recoverablePaths);
-    await stopStandRoles(stand, input.roleOptions);
-    const runsAfterStop = await inspectNodeActiveRuns({
-      stateRoot,
-      ...(input.profileFile ? { profileFile: input.profileFile } : {}),
-      ...(input.cgroupRoot ? { cgroupRoot: input.cgroupRoot } : {}),
-      ...(input.ownCgroup !== undefined ? { ownCgroup: input.ownCgroup } : {}),
-    });
-    if (runsAfterStop.status === 'unavailable') {
-      throw new DevStandError(
-        'activity-unavailable',
-        `active run admission state became unavailable (${runsAfterStop.reason}) before deletion`,
-      );
-    }
-    if (runsAfterStop.count > 0) {
-      throw new DevStandError(
-        'stand-active-run',
-        `active admitted run appeared (${runsAfterStop.count}) before deletion`,
-      );
-    }
-    const dfBefore = await measureFilesystemCapacity(stand.projectRoot);
-    const { removedPaths, removedDirectoryBytes } = await removeRecoverablePaths(
-      stand.projectRoot,
-      stand.recoverablePaths,
-    );
-    const dfAfter = await measureFilesystemCapacity(stand.projectRoot);
-    const completedAt = now().toISOString();
-    const park: DevStandParkRecord = {
-      at: completedAt,
-      dfBeforeFreeBytes: dfBefore.freeBytes,
-      dfAfterFreeBytes: dfAfter.freeBytes,
-      freedBytes: Math.max(0, dfAfter.freeBytes - dfBefore.freeBytes),
-      removedDirectoryBytes,
-    };
-    await mutateDevStandsState(stateRoot, (state) => {
-      const prior = state.stands[stand.id];
-      state.stands[stand.id] = {
+      const dfAfter = await measureFilesystemCapacity(stand.projectRoot);
+      const completedAt = now().toISOString();
+      const park: DevStandParkRecord = {
+        at: completedAt,
+        dfBeforeFreeBytes: dfBefore.freeBytes,
+        dfAfterFreeBytes: dfAfter.freeBytes,
+        freedBytes: Math.max(0, dfAfter.freeBytes - dfBefore.freeBytes),
+        removedDirectoryBytes,
+      };
+      await mutateDevStandsState(stateRoot, (state) => {
+        const prior = state.stands[stand.id];
+        state.stands[stand.id] = {
+          state: 'cold',
+          since: completedAt,
+          pin: prior?.pin ?? null,
+          extendedUntil: null,
+          lastPark: park,
+          lastWake: prior?.lastWake ?? null,
+        };
+      });
+      return DevStandParkOutcomeSchema.parse({
+        schema: 'dev-stand-park-outcome/v1',
+        standId: stand.id,
         state: 'cold',
         since: completedAt,
-        pin: prior?.pin ?? null,
-        extendedUntil: null,
-        lastPark: park,
-        lastWake: prior?.lastWake ?? null,
-      };
+        removedPaths,
+        park,
+      });
     });
-    return DevStandParkOutcomeSchema.parse({
-      schema: 'dev-stand-park-outcome/v1',
-      standId: stand.id,
-      state: 'cold',
-      since: completedAt,
-      removedPaths,
-      park,
-    });
-  });
+  }
+}
+
+/** The journal request of a park or wake: the stand, its roles and their units. */
+function standControl(
+  stateRoot: string,
+  action: 'start' | 'stop',
+  stand: { id: string; roles: readonly { id: string; unit: string }[] },
+  input: { surface?: AppsControlSurface; actor?: ReleaseActor },
+) {
+  const target: AppsControlTarget = {
+    kind: 'dev-stand',
+    id: stand.id,
+    roles: stand.roles.map((role) => role.id),
+    units: stand.roles.map((role) => role.unit),
+  };
+  return {
+    stateRoot,
+    action,
+    surface: input.surface ?? 'node-dev-stand',
+    target,
+    ...(input.actor ? { actor: input.actor } : {}),
+  };
 }
 
 /**
@@ -221,6 +265,9 @@ export async function wakeDevStand(input: {
   measureHeadroom?: typeof measureReleaseHeadroom;
   systemdUnitDir?: string | null;
   roleOptions?: RoleControlOptions;
+  /** Who asks: the node CLI by default. */
+  surface?: AppsControlSurface;
+  actor?: ReleaseActor;
 }): Promise<DevStandWakeOutcome> {
   const rawPolicy = await readNodeDevStandsPolicy(input.profileFile, {
     systemdUnitDir: input.systemdUnitDir,
@@ -230,66 +277,73 @@ export async function wakeDevStand(input: {
   const now = () => (input.now ?? (() => new Date()))();
   const wake = resolveWakeDeclaration(stand);
 
-  return withDevStandLock(stateRoot, stand.id, async () => {
-    await readDevStandsState(stateRoot);
-    const headroom = await (input.measureHeadroom ?? measureReleaseHeadroom)(
-      stand.projectRoot,
-    );
-    if (
-      headroom.freeDiskBytes < wake.requiredDiskBytes ||
-      headroom.availableMemoryBytes < wake.requiredMemoryBytes
-    ) {
-      throw new DevStandError(
-        'insufficient-headroom',
-        `insufficient headroom to wake "${stand.id}": disk ${headroom.freeDiskBytes}/${wake.requiredDiskBytes} B, memory ${headroom.availableMemoryBytes}/${wake.requiredMemoryBytes} B`,
+  return auditedAppsControl(
+    standControl(stateRoot, 'start', stand, input),
+    () => wakeLocked(),
+    () => ({ outcome: 'ok', detail: 'woke' }),
+  );
+  function wakeLocked() {
+    return withDevStandLock(stateRoot, stand.id, async () => {
+      await readDevStandsState(stateRoot);
+      const headroom = await (input.measureHeadroom ?? measureReleaseHeadroom)(
+        stand.projectRoot,
       );
-    }
-    await verifyRegularFileInsideRoot(stand.projectRoot, wake.lockfile);
-    await runDeclaredWakeCommand({
-      label: 'install',
-      argv: wake.install,
-      cwd: stand.projectRoot,
-      timeoutMs: wake.commandTimeoutMs,
-    });
-    if (wake.build) {
+      if (
+        headroom.freeDiskBytes < wake.requiredDiskBytes ||
+        headroom.availableMemoryBytes < wake.requiredMemoryBytes
+      ) {
+        throw new DevStandError(
+          'insufficient-headroom',
+          `insufficient headroom to wake "${stand.id}": disk ${headroom.freeDiskBytes}/${wake.requiredDiskBytes} B, memory ${headroom.availableMemoryBytes}/${wake.requiredMemoryBytes} B`,
+        );
+      }
+      await verifyRegularFileInsideRoot(stand.projectRoot, wake.lockfile);
       await runDeclaredWakeCommand({
-        label: 'build',
-        argv: wake.build,
+        label: 'install',
+        argv: wake.install,
         cwd: stand.projectRoot,
         timeoutMs: wake.commandTimeoutMs,
       });
-    }
-    await startStandRoles(stand, input.roleOptions);
-    const verifiedUrls = await verifyStandReadinessAndRoutes({
-      readinessUrls: wake.readinessUrls,
-      externalUrls: wake.externalUrls,
-      timeoutMs: wake.probeTimeoutMs,
-      intervalMs: wake.probeIntervalMs,
-    });
-    const completedAt = now().toISOString();
-    const wakeRecord = { at: completedAt, verifiedUrls };
-    await mutateDevStandsState(stateRoot, (state) => {
-      const prior = state.stands[stand.id];
-      state.stands[stand.id] = {
+      if (wake.build) {
+        await runDeclaredWakeCommand({
+          label: 'build',
+          argv: wake.build,
+          cwd: stand.projectRoot,
+          timeoutMs: wake.commandTimeoutMs,
+        });
+      }
+      await startStandRoles(stand, input.roleOptions);
+      const verifiedUrls = await verifyStandReadinessAndRoutes({
+        readinessUrls: wake.readinessUrls,
+        externalUrls: wake.externalUrls,
+        timeoutMs: wake.probeTimeoutMs,
+        intervalMs: wake.probeIntervalMs,
+      });
+      const completedAt = now().toISOString();
+      const wakeRecord = { at: completedAt, verifiedUrls };
+      await mutateDevStandsState(stateRoot, (state) => {
+        const prior = state.stands[stand.id];
+        state.stands[stand.id] = {
+          state: 'hot',
+          since: completedAt,
+          pin: prior?.pin ?? null,
+          extendedUntil: prior?.extendedUntil ?? null,
+          lastPark: prior?.lastPark ?? null,
+          lastWake: wakeRecord,
+        };
+      });
+      return DevStandWakeOutcomeSchema.parse({
+        schema: 'dev-stand-wake-outcome/v1',
+        standId: stand.id,
         state: 'hot',
         since: completedAt,
-        pin: prior?.pin ?? null,
-        extendedUntil: prior?.extendedUntil ?? null,
-        lastPark: prior?.lastPark ?? null,
-        lastWake: wakeRecord,
-      };
+        wake: wakeRecord,
+      });
     });
-    return DevStandWakeOutcomeSchema.parse({
-      schema: 'dev-stand-wake-outcome/v1',
-      standId: stand.id,
-      state: 'hot',
-      since: completedAt,
-      wake: wakeRecord,
-    });
-  });
+  }
 }
 
-export interface SweepStandAction {
+interface SweepStandAction {
   standId: string;
   action:
     | 'skipped-permanent'
@@ -431,6 +485,9 @@ export async function sweepIdleDevStands(
             ? { systemdUnitDir: input.systemdUnitDir }
             : {}),
           ...(input.roleOptions ? { roleOptions: input.roleOptions } : {}),
+          /* DevKit parks on its own: no person or agent asked. */
+          surface: 'auto-park',
+          actor: { kind: 'unknown' },
         });
         actions.push({ standId: stand.id, action: 'parked', park: outcome.park });
       } catch (error) {

@@ -10,12 +10,10 @@ import {
   assertInstalledSdkFiles,
   extractFrozenPackageArchive,
 } from '../src/frozen-package-archive.ts';
-import {
-  assertInstalledSdkDependencyPins,
-  SdkMetadataSchema,
-} from '../src/installed-sdk-provider.ts';
+import { assertInstalledSdkDependencyPins } from '../src/installed-sdk-provider.ts';
 import { CURRENT_PACKAGE_SUPPLY } from '../src/package-supply-contract.ts';
 import { assertPackedPackageContract } from '../src/packed-package.ts';
+import { SdkMetadataSchema } from '../src/sdk-provider-resolution.ts';
 
 const roots = temporaryRoots();
 const dependencies = { stitchkit: '0.109.1', zod: '4.6.5', ky: '2.1.0' };

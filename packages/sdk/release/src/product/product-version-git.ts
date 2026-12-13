@@ -13,7 +13,7 @@ interface GitResult {
   error: string;
 }
 
-export const DEFAULT_PRODUCT_VERSION_GIT_TIMEOUT_MS = 60_000;
+const DEFAULT_PRODUCT_VERSION_GIT_TIMEOUT_MS = 60_000;
 export const DEFAULT_PRODUCT_VERSION_PUSH_TIMEOUT_MS = 300_000;
 
 export async function runProductVersionGit(

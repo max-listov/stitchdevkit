@@ -169,7 +169,7 @@ export async function gateSource(input: DigestScope): Promise<GateSource> {
 }
 
 /** Why a gate attestation does not prove a candidate. */
-export type CandidateGateRefusalCode =
+type CandidateGateRefusalCode =
   | 'absent'
   | 'devkit-unknown'
   | 'devkit-changed'

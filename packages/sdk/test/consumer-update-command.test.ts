@@ -18,9 +18,9 @@ import { inspectConsumerUpdateAdoptionRequirement } from '../src/consumer-update
 import {
   createSuiteManifest,
   DEVKIT_PACKAGE_NAME,
-  type DevKitPackageName,
   extractTargetUpdater,
   fileSha256,
+  type SuitePackage,
   SuiteVerificationResultSchema,
 } from '../src/index.ts';
 import { createTestOrigin, publishSuite } from './fixtures/signed-origin.ts';
@@ -35,16 +35,15 @@ async function temporary(): Promise<string> {
 /** A single-package suite contains its archive, artifact manifest and suite manifest. */
 async function stageSuite(staging: string, version: string) {
   const sourceSha = 'a'.repeat(40);
-  const packages = [];
-  const name: DevKitPackageName = DEVKIT_PACKAGE_NAME;
-  const archive = `${name.replace(/^@/, '').replaceAll('/', '-')}-${version}.tgz`;
+  const packages: SuitePackage[] = [];
+  const archive = `${DEVKIT_PACKAGE_NAME}-${version}.tgz`;
   const archivePath = path.join(staging, archive);
-  await writeFile(archivePath, `archive:${name}`);
+  await writeFile(archivePath, `archive:${DEVKIT_PACKAGE_NAME}`);
   const manifestPath = `${archivePath}.manifest.json`;
   await writeFile(
     manifestPath,
     `${JSON.stringify({
-      name,
+      name: DEVKIT_PACKAGE_NAME,
       version,
       sourceSha,
       archive,
@@ -52,7 +51,7 @@ async function stageSuite(staging: string, version: string) {
     })}\n`,
   );
   packages.push({
-    name,
+    name: DEVKIT_PACKAGE_NAME,
     version,
     archive,
     manifest: path.basename(manifestPath),

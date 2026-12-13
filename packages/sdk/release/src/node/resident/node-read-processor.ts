@@ -54,7 +54,7 @@ const MAX_CONCURRENT_REQUESTS = 8;
 /** Dedicated pool for long-polling reads (`waitMs > 0`); excess callers get `waitMs: 0` immediately. */
 export const MAX_WAITING_READ_REQUESTS = 4;
 
-export interface ResidentNodeReadMeta {
+interface ResidentNodeReadMeta {
   readonly peerCredentials?: UnixPeerCredentials | null;
 }
 

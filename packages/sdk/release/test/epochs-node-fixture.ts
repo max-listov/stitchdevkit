@@ -13,7 +13,7 @@ import { readSystemdResources } from '../src/epochs/systemd-resources.ts';
 import type { EpochHost } from './epochs-host-fixture.ts';
 
 const ROOT_UID = 0;
-const UNPRIVILEGED_UID = 1000;
+export const UNPRIVILEGED_UID = 1000;
 
 /** A project whose identity is the staged node's deployment and whose host is never dialled. */
 export const stagedProject: Pick<
@@ -25,7 +25,7 @@ export const stagedProject: Pick<
   observation: { enabled: true, deploymentId: 'primary', environment: 'production' },
 };
 
-export const NO_RELEASE_RUNS: ReleaseRunsRead = {
+const NO_RELEASE_RUNS: ReleaseRunsRead = {
   runs: [],
   coverageStartsAt: null,
   gap: true,
@@ -60,8 +60,6 @@ export function stagedNodeEnvironment(
     ...(host.inspectWriters ? { inspectWriters: host.inspectWriters } : {}),
   };
 }
-
-export const unprivilegedUid = UNPRIVILEGED_UID;
 
 /** One `node-epoch` invocation through its argument grammar, the way ssh would deliver it. */
 export async function callNodeEpoch(

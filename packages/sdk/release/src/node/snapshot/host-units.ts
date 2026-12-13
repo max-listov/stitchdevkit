@@ -11,7 +11,7 @@ import type { UnitsSectionDataWriter } from './section-contracts-extra.ts';
 
 type HostUnitItemWriter = UnitsSectionDataWriter['items'][number];
 
-export interface RawSystemdUnitRow {
+interface RawSystemdUnitRow {
   readonly unit: string;
   readonly loadState: string;
   readonly activeState: string;
@@ -21,6 +21,64 @@ export interface RawSystemdUnitRow {
 
 export type ListSystemdUnits = () => Promise<RawSystemdUnitRow[]>;
 
+/** Whether each unit starts at boot: enabled `true`, disabled `false`, anything else `null`. */
+export type ReadUnitBootStarts = (
+  units: readonly string[],
+) => Promise<ReadonlyMap<string, boolean | null>>;
+
+function bootStartOf(state: string | undefined): boolean | null {
+  if (state === 'enabled' || state === 'enabled-runtime') return true;
+  if (state === 'disabled') return false;
+  return null;
+}
+
+/**
+ * Read `UnitFileState` of every unit, and of the timer of a service that has none of its own
+ * (`static`): a scheduled role starts at boot through its timer. One `systemctl show` for all.
+ */
+export async function readUnitBootStartsDefault(
+  units: readonly string[],
+  capture: StageCapture = runStageCommand,
+): Promise<ReadonlyMap<string, boolean | null>> {
+  const starts = new Map<string, boolean | null>();
+  if (units.length === 0) return starts;
+  const timerOf = (unit: string) => unit.replace(/\.service$/, '.timer');
+  const asked = [...new Set(units.flatMap((unit) => [unit, timerOf(unit)]))];
+  const result = await capture({
+    command: 'systemctl',
+    args: ['show', '--property=Id,UnitFileState', '--', ...asked],
+    cwd: '/',
+    pathPolicy: 'bounded-system',
+    descendants: 'terminate-after-leader',
+    timeoutMs: Math.min(STAGE_QUERY_TIMEOUT_MS, 10_000),
+    output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
+  });
+  if (result.exitCode !== 0) {
+    throw new Error(`systemctl show failed with exit code ${result.exitCode}`);
+  }
+  const states = new Map<string, string>();
+  for (const block of result.stdout.split(/\n\s*\n/)) {
+    const fields = new Map(
+      block
+        .split('\n')
+        .map((line) => [
+          line.slice(0, line.indexOf('=')),
+          line.slice(line.indexOf('=') + 1),
+        ]),
+    );
+    const id = fields.get('Id');
+    if (id) states.set(id, fields.get('UnitFileState') ?? '');
+  }
+  for (const unit of units) {
+    const own = states.get(unit);
+    starts.set(
+      unit,
+      own === 'static' ? bootStartOf(states.get(timerOf(unit))) : bootStartOf(own),
+    );
+  }
+  return starts;
+}
+
 function unitKindOf(unit: string): HostUnitItemWriter['kind'] {
   if (unit.endsWith('.service')) return 'service';
   if (unit.endsWith('.timer')) return 'timer';
@@ -29,7 +87,7 @@ function unitKindOf(unit: string): HostUnitItemWriter['kind'] {
   return 'other';
 }
 
-export function conditionFromSystemdStates(
+function conditionFromSystemdStates(
   loadState: string,
   activeState: string,
   subState: string,
@@ -59,7 +117,7 @@ export function conditionFromSystemdStates(
   return 'unknown';
 }
 
-export function parseSystemdListUnitsOutput(stdout: string): RawSystemdUnitRow[] {
+function parseSystemdListUnitsOutput(stdout: string): RawSystemdUnitRow[] {
   const rows: RawSystemdUnitRow[] = [];
   for (const rawLine of stdout.split('\n')) {
     const trimmed = rawLine.trim();

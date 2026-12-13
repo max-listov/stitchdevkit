@@ -8,6 +8,7 @@ import {
   offerUpdateRelease,
 } from '../release/test/fixtures/node-update-origin.ts';
 import { prepareConsumerUpdateTarget } from '../src/consumer-update/owner-launch.ts';
+import { MINIMUM_CONSUMER_RELEASE } from '../src/consumer-update/owner-protocol.ts';
 
 const temp = temporaryRoots();
 
@@ -43,7 +44,7 @@ test('a signed target refuses a receipt of an earlier layout, naming no release 
   );
   await expect(refusal).rejects.toThrow('consumer-update-source-too-old');
   await expect(refusal).rejects.toThrow('before schema 6');
-  await expect(refusal).rejects.not.toThrow('0.234.0 first');
+  await expect(refusal).rejects.not.toThrow(`${MINIMUM_CONSUMER_RELEASE} first`);
   expect(await readFile(receipt, 'utf8')).toBe(before);
   expect(await readdir(root)).toEqual(['.devkit']);
   expect(await readdir(path.join(root, '.devkit'))).toEqual(['dependencies.json']);

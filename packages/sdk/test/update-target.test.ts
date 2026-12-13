@@ -17,19 +17,15 @@ import {
 } from '../src/consumer-update/update-target.ts';
 import { compareSemanticVersions } from '../src/semantic-version.ts';
 import { readInstalledSuiteVersion } from './fixtures/installed-suite-version.ts';
+import { releaseAfterMinimum, releaseBeforeMinimum } from './fixtures/suite-fixture.ts';
 
 const tempRoot = temporaryRoots();
 
 test('controller identity remains readable when the current updater cannot migrate that release', async () => {
-  const root = await consumerAt('0.227.5');
-  expect(await readInstalledSuite(root)).toEqual({
-    status: 'too-old',
-    version: '0.227.5',
-  });
-  expect(await readConsumerSuiteIdentity(root)).toEqual({
-    status: 'installed',
-    version: '0.227.5',
-  });
+  const version = releaseBeforeMinimum();
+  const root = await consumerAt(version);
+  expect(await readInstalledSuite(root)).toEqual({ status: 'too-old', version });
+  expect(await readConsumerSuiteIdentity(root)).toEqual({ status: 'installed', version });
 });
 
 async function scratch(): Promise<string> {
@@ -85,7 +81,9 @@ describe('semantic suite ordering', () => {
 
 describe('installed suite version', () => {
   test('is read from the consumer receipt', async () => {
-    expect(await readInstalledSuiteVersion(await consumerAt('0.234.5'))).toBe('0.234.5');
+    expect(
+      await readInstalledSuiteVersion(await consumerAt(releaseAfterMinimum(0, 5))),
+    ).toBe(releaseAfterMinimum(0, 5));
   });
 
   test('is absent for a consumer that never adopted a suite', async () => {

@@ -11,7 +11,7 @@ import { z } from 'zod';
  * run as, and where the private half of the release signing key lives. Both are machine-local, so
  * they sit beside the node's other policy files and are never stored in a DevKit repository.
  */
-export const ReleasePublisherProfileSchema = z.strictObject({
+const ReleasePublisherProfileSchema = z.strictObject({
   schema: z.literal('release-publisher/v1'),
   /** The unprivileged account the gate stages run as when the gates are started as root. */
   gateUser: z
@@ -24,7 +24,7 @@ export const ReleasePublisherProfileSchema = z.strictObject({
 export type ReleasePublisherProfile = z.infer<typeof ReleasePublisherProfileSchema>;
 
 /** Beside the node's host profile: `/etc/stitchdevkit/release-publisher.json` on Linux. */
-export function releasePublisherProfileFile(): string {
+function releasePublisherProfileFile(): string {
   return path.join(
     path.dirname(hostAppsPlatformPaths({}).profileFile),
     'release-publisher.json',

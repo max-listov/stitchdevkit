@@ -218,13 +218,13 @@ nativeTest(
       ports: async () => ({}),
       routes: async () => ({}),
       databases: async () => ({}),
-      publications: async () => ({}),
       receipt: async () => ({}),
       log: async () => ({}),
       nodeSnapshot: (req) =>
         assembleNodeSnapshot(req, {
           stateRoot: root,
           catalogFile: path.join(root, 'catalog.json'),
+          publicationRoot: path.join(root, 'publications'),
           devkitVersion: '0.320.0',
           readHostAppsSnapshot: async () =>
             HostAppsSnapshotSchema.parse({

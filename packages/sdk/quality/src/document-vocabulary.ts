@@ -69,7 +69,7 @@ export const TASK_OUTCOME_KEYS: readonly TaskOutcomeKey[] = TaskOutcomeKeySchema
 export type VocabularySpellings = string | readonly string[];
 
 /** Labels for epoch journal attribution rows (opening, conducting a slice, closing). */
-export interface EpochAttributionLabels {
+interface EpochAttributionLabels {
   readonly openedBy: string;
   readonly conductedBy: string;
   readonly closedBy: string;

@@ -45,7 +45,7 @@ export const SIGNATURE_TYPE =
   'the type a public function returns or takes: it stays exported so the signature can be written';
 
 /** The runtime entry is one contract: its types and constants are the signatures of what consumers import from it. */
-export const RUNTIME_CONTRACT =
+const RUNTIME_CONTRACT =
   'the runtime entry is one contract: its types and constants are the signatures of what consumers import from it';
 
 /** A consumer imports the name and reported its loss when it left the root. */
@@ -63,13 +63,6 @@ export const ARTIFACT_DELIVERY =
 /** What a host can carry of a release, asked before a write, so a consumer reads the answer instead of deriving it. */
 export const EXECUTION_CAPABILITY =
   'execution capability: which way of releasing a host can carry, and how firmly each resource is held, asked before anything is written';
-
-/** The library half of `devkit-vendored`, for a project that checks its archives in its own tooling. */
-export const VENDORED_ARCHIVES =
-  'the library half of devkit-vendored: a project reads where its vendored archives stand from its own scripts';
-
-/** A subpath that serves a closed directory of data files, not modules. */
-export const CLOSED_DATA = 'a closed directory of grit plugin files, not modules';
 
 /**
  * The producer half of evidence the engine reads. An application writes it through this name

@@ -42,7 +42,7 @@ export interface WireKitDescriptorCommand {
  */
 const RUN_AS_BUN = { BUN_BE_BUN: '1' };
 
-export interface WireKitDescriptorWrite {
+interface WireKitDescriptorWrite {
   service: WireService;
   out: string;
   command: WireKitDescriptorCommand;

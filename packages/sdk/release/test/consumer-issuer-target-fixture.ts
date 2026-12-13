@@ -5,12 +5,12 @@ import {
   consumerUpdaterRuntimeDigest,
   createSuiteManifest,
   DEVKIT_PACKAGE_NAME,
-  type DevKitPackageName,
   extractTargetUpdater,
   fileSha256,
   promoteReleaseOrigin,
   requireExitZero,
   runFiniteCommand,
+  type SuitePackage,
   stageReleaseOrigin,
   verifyDevKitSuite,
 } from 'stitchdevkit';
@@ -27,36 +27,28 @@ export async function createConsumerIssuerTargetFixture(
   await mkdir(staging);
   const version = proof.lease.launch.suite.version;
   const sourceSha = proof.lease.launch.suite.sourceSha;
-  const packages = [];
-  const name: DevKitPackageName = DEVKIT_PACKAGE_NAME;
-  const packageRoot = path.join(root, `target-${name.split('/')[1]}`);
+  const packages: SuitePackage[] = [];
+  const packageRoot = path.join(root, `target-${DEVKIT_PACKAGE_NAME}`);
   await mkdir(path.join(packageRoot, 'src'), { recursive: true });
   await writeFile(
     path.join(packageRoot, 'src/index.js'),
     'export const neutral = true;\n',
   );
-  const isDevkit = name === 'stitchdevkit';
   await writeFile(
     path.join(packageRoot, 'package.json'),
     JSON.stringify({
-      name,
+      name: DEVKIT_PACKAGE_NAME,
       version,
       type: 'module',
-      ...(isDevkit
-        ? {
-            entrypoints: { update: './lib/entrypoints/update.js' },
-            devkitSupply: CURRENT_PACKAGE_SUPPLY,
-          }
-        : {}),
+      entrypoints: { update: './lib/entrypoints/update.js' },
+      devkitSupply: CURRENT_PACKAGE_SUPPLY,
     }),
   );
-  if (isDevkit) {
-    await mkdir(path.join(packageRoot, 'lib/entrypoints'), { recursive: true });
-    await writeFile(
-      path.join(packageRoot, 'lib/entrypoints/update.js'),
-      '#!/usr/bin/env bun\nconsole.log("neutral fixture");\n',
-    );
-  }
+  await mkdir(path.join(packageRoot, 'lib/entrypoints'), { recursive: true });
+  await writeFile(
+    path.join(packageRoot, 'lib/entrypoints/update.js'),
+    '#!/usr/bin/env bun\nconsole.log("neutral fixture");\n',
+  );
   const pack = await runFiniteCommand({
     argv: [
       process.execPath,
@@ -74,15 +66,15 @@ export async function createConsumerIssuerTargetFixture(
     timeoutMs: 120_000,
   });
   requireExitZero(pack, 'bun pm pack');
-  const archive = `${name.replace(/^@/, '').replaceAll('/', '-')}-${version}.tgz`;
+  const archive = `${DEVKIT_PACKAGE_NAME}-${version}.tgz`;
   const sha256 = await fileSha256(path.join(staging, archive));
   const packageManifest = `${archive}.manifest.json`;
   await writeFile(
     path.join(staging, packageManifest),
-    JSON.stringify({ name, version, sourceSha, archive, sha256 }),
+    JSON.stringify({ name: DEVKIT_PACKAGE_NAME, version, sourceSha, archive, sha256 }),
   );
   packages.push({
-    name,
+    name: DEVKIT_PACKAGE_NAME,
     version,
     archive,
     manifest: packageManifest,

@@ -35,7 +35,7 @@ export class UnitPathHiddenByIsolationRefusal extends Error {
   }
 }
 
-export interface HiddenRoot {
+interface HiddenRoot {
   root: string;
   directive: string;
 }
@@ -53,7 +53,7 @@ export function hiddenRootsOf(contents: string): HiddenRoot[] {
 }
 
 /** Refuses the first of `paths` that lies under one of `hidden`. */
-export function refusePathsHiddenByIsolation(
+function refusePathsHiddenByIsolation(
   unit: string,
   paths: readonly { field: string; path: string }[],
   hidden: readonly HiddenRoot[],

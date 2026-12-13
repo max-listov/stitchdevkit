@@ -19,10 +19,10 @@ export const QUICK_RUN_LAUNCHD_LABEL_PREFIX = 'com.stitchdevkit.process.';
 export const DEV_STAND_LAUNCHD_LABEL_PREFIX = 'com.stitchdevkit.dev.';
 
 /** Managed LaunchAgent owner families that stamp XML ownership comments onto plists. */
-export type ManagedLaunchdKind = 'quick-run' | 'dev-stand';
+type ManagedLaunchdKind = 'quick-run' | 'dev-stand';
 
 /** Canonical macOS LaunchAgent, log, policy, and state paths derived from `hostAppsPlatformPaths`. */
-export interface DarwinLaunchdPaths {
+interface DarwinLaunchdPaths {
   readonly agentsDir: string;
   readonly logRoot: string;
   readonly policyDir: string;
@@ -30,16 +30,14 @@ export interface DarwinLaunchdPaths {
 }
 
 /** Stamped LaunchAgent plist contents paired with its body and full-file SHA-256 digests. */
-export interface StampedLaunchdPlist {
+interface StampedLaunchdPlist {
   readonly contents: string;
   readonly bodyDigest: string;
   readonly contentSha256: string;
 }
 
 /** Typed failure codes thrown when rendering or validating a managed LaunchAgent plist. */
-export type LaunchdPlistRefusalCode =
-  | 'launchd-plist-invalid'
-  | 'launchd-env-file-invalid';
+type LaunchdPlistRefusalCode = 'launchd-plist-invalid' | 'launchd-env-file-invalid';
 
 /** Structured failure thrown when a managed LaunchAgent plist cannot be rendered safely. */
 export class LaunchdPlistRefusal extends Error {
@@ -53,10 +51,31 @@ export class LaunchdPlistRefusal extends Error {
   }
 }
 
+/**
+ * The signed program a managed LaunchAgent starts its command through, and the app it belongs to.
+ *
+ * macOS gives a background job, its Login Items row and every permission its processes ask for to
+ * the program launchd starts. A command started directly (`bun`, `node`) is filed under whoever
+ * signed that interpreter, and every project's job shares that row and its network grant. Started
+ * through the signed StitchDevKit launcher, which spawns the command without disclaiming, with
+ * `AssociatedBundleIdentifiers` naming the bundle, the job and its children are the app's.
+ */
+export interface ManagedLaunchdLauncher {
+  /** The launcher inside the signed bundle (`…/StitchDevKit.app/Contents/MacOS/stitchdevkit-launcher`). */
+  readonly executable: string;
+  /** The bundle's `CFBundleIdentifier`, written as the job's `AssociatedBundleIdentifiers`. */
+  readonly bundleIdentifier: string;
+  /** The command is the verified application's main executable and needs no wrapper. */
+  readonly ownsCommand?: true;
+}
+
 /** Input contract for rendering a managed macOS LaunchAgent `.plist` XML document. */
-export interface RenderManagedLaunchdPlistInput {
+interface RenderManagedLaunchdPlistInput {
   readonly label: string;
+  /** The command the job runs; the launcher, when there is one, is put before it. */
   readonly programArguments: readonly [string, ...string[]];
+  /** The signed launcher, or null for a job started directly (a plist read back for its contents). */
+  readonly launcher: ManagedLaunchdLauncher | null;
   readonly workingDirectory: string;
   readonly homeDir?: string;
   readonly repoRoot?: string;
@@ -246,8 +265,41 @@ export function parseManagedLaunchdPlistOwnership<T extends { readonly digest: s
   return sha256Hex(plistWithoutMarker) === checked.data.digest ? checked.data : null;
 }
 
+/**
+ * The body and the metadata of a plist owned as `kind`, the inverse of `stampManagedLaunchdPlist`:
+ * stamping the body again with the metadata gives the same file. Null when the plist is not owned.
+ */
+export function unstampManagedLaunchdPlist(
+  contents: string,
+  kind: ManagedLaunchdKind,
+): { body: string; metadata: Record<string, unknown> } | null {
+  const marker = new RegExp(`<!-- ${markerPrefix(kind)}([A-Za-z0-9+/=]+) -->\\n?`, 'u');
+  const found = marker.exec(contents);
+  const encoded = found?.[1];
+  if (found === null || encoded === undefined) return null;
+  const jsonText = decodeStrictUtf8Base64(encoded);
+  if (jsonText === null) return null;
+  const body =
+    contents.slice(0, found.index) + contents.slice(found.index + found[0].length);
+  let payload: unknown;
+  try {
+    payload = JSON.parse(jsonText);
+  } catch {
+    // tolerates: a marker whose JSON does not parse belongs to no owner.
+    return null;
+  }
+  if (typeof payload !== 'object' || payload === null || Array.isArray(payload))
+    return null;
+  const metadata: Record<string, unknown> = {};
+  let digest: unknown;
+  for (const [key, value] of Object.entries(payload))
+    if (key === 'digest') digest = value;
+    else metadata[key] = value;
+  return digest === sha256Hex(body) ? { body, metadata } : null;
+}
+
 /** Build a deterministic macOS `PATH` covering runtime binaries, repo shims, Homebrew, and system dirs. */
-export function buildDarwinLaunchdPathEnvironment(input: {
+function buildDarwinLaunchdPathEnvironment(input: {
   readonly executable: string;
   readonly cwd: string;
   readonly repoRoot?: string;
@@ -278,7 +330,7 @@ export function buildDarwinLaunchdPathEnvironment(input: {
  * Load and merge dotenv files strictly without following symlinks.
  * Missing, symlinked, non-regular, oversized, or syntactically invalid files fail closed.
  */
-export async function loadLaunchdEnvFiles(
+async function loadLaunchdEnvFiles(
   envFiles: readonly string[],
 ): Promise<Record<string, string>> {
   const merged: Record<string, string> = {};
@@ -322,6 +374,12 @@ export async function renderManagedLaunchdPlist(
 ): Promise<string> {
   const homeDir = input.homeDir ?? os.homedir();
   const executable = input.programArguments[0];
+  if (input.launcher?.ownsCommand && executable !== input.launcher.executable) {
+    throw new LaunchdPlistRefusal(
+      'launchd-plist-invalid',
+      'Only the verified main executable may run under its application identifier',
+    );
+  }
   const fileEnv =
     input.envFiles !== undefined && input.envFiles.length > 0
       ? await loadLaunchdEnvFiles(input.envFiles)
@@ -369,7 +427,13 @@ export async function renderManagedLaunchdPlist(
   try {
     xml = renderLaunchdPlist({
       label: input.label,
-      programArguments: [...input.programArguments],
+      programArguments:
+        input.launcher === null || input.launcher.ownsCommand
+          ? [...input.programArguments]
+          : [input.launcher.executable, ...input.programArguments],
+      ...(input.launcher === null
+        ? {}
+        : { associatedBundleIdentifiers: [input.launcher.bundleIdentifier] }),
       workingDirectory: input.workingDirectory,
       environmentVariables: sortedEnv,
       runAtLoad: input.runAtLoad,

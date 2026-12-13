@@ -13,6 +13,7 @@ import {
   recordDeploymentLayout,
   releaseEnvironmentLink,
 } from '../deployment/running-layout.ts';
+import { parseCurrentReleaseSha } from '../product/production-lineage.ts';
 import { assertReleaseEnvironmentFile } from './env.ts';
 import type { ReleaseOptions } from './options-schema.ts';
 
@@ -322,7 +323,7 @@ export async function getActiveReleaseSha(
   if (path.dirname(target) !== layout.releasesRoot) {
     throw new Error(`Current link points outside releases root: ${target}`);
   }
-  return GitShaSchema.parse(path.basename(target));
+  return parseCurrentReleaseSha(path.basename(target), layout.currentLink);
 }
 
 export async function pathExists(target: string): Promise<boolean> {

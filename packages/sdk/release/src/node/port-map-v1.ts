@@ -30,7 +30,7 @@ export type NodePortMapV1 = z.infer<typeof NodePortMapV1Schema>;
  * role's standby key, which is what such a reader would list from the registry itself; none of them
  * is offered as free.
  */
-export function nodePortMapV1(map: NodePortMap): NodePortMapV1 {
+function nodePortMapV1(map: NodePortMap): NodePortMapV1 {
   return {
     ...map,
     schema: 'node-port-map/v1',

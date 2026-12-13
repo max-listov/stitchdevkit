@@ -46,10 +46,6 @@ export const DesktopDevLaunchdManagerSchema = z.strictObject({
 });
 export type DesktopDevLaunchdManager = z.infer<typeof DesktopDevLaunchdManagerSchema>;
 
-/** Supported process manager for a desktop-dev stack owner. */
-export const DesktopDevManagerSchema = DesktopDevLaunchdManagerSchema;
-export type DesktopDevManager = z.infer<typeof DesktopDevManagerSchema>;
-
 /** Companion binary bundled beside the main desktop executable during thin `.app` staging. */
 export const DesktopDevExtraBinarySchema = z.strictObject({
   sourcePath: absolutePath('extraBinary.sourcePath must be absolute'),
@@ -103,7 +99,7 @@ export const DesktopDevStackDataSchema = z.strictObject({
     .optional(),
   lockfiles: z.array(absolutePath('lockfiles entry must be absolute')).optional(),
   sealDirectory: absolutePath('restartGate.sealDirectory must be absolute'),
-  manager: DesktopDevManagerSchema,
+  manager: DesktopDevLaunchdManagerSchema,
   singleInstanceSocketPath: absolutePath(
     'singleInstanceSocketPath must be absolute',
   ).optional(),
@@ -151,7 +147,7 @@ export interface DesktopDevStackInput {
   readonly cargoLockFiles?: readonly string[];
   readonly lockfiles?: readonly string[];
   readonly restartGate: DesktopDevRestartGateDeclaration;
-  readonly manager: DesktopDevManager;
+  readonly manager: DesktopDevLaunchdManager;
   readonly runtimeProcessMatcher?: (row: ProcessTableEntry, appPid: number) => boolean;
   readonly singleInstanceSocketPath?: string;
   readonly inspectRuntime?: (appPid: number) => string | null | Promise<string | null>;
@@ -190,7 +186,7 @@ export interface DesktopDevStack {
   readonly cargoLockFiles: readonly string[];
   readonly lockfiles: readonly string[];
   readonly restartGate: DesktopDevRestartGateDeclaration;
-  readonly manager: DesktopDevManager;
+  readonly manager: DesktopDevLaunchdManager;
   readonly runtimeProcessMatcher:
     | ((row: ProcessTableEntry, appPid: number) => boolean)
     | undefined;

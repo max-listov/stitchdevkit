@@ -28,7 +28,7 @@ export const Pm2RatchetSchema = z.strictObject({
   reason: z.string().min(1),
   files: z.record(z.string().min(1), z.number().int().positive()),
 });
-export type Pm2Ratchet = z.infer<typeof Pm2RatchetSchema>;
+type Pm2Ratchet = z.infer<typeof Pm2RatchetSchema>;
 
 /** How many times `text` names PM2, in any case. */
 export function pm2Mentions(text: string): number {
@@ -100,7 +100,7 @@ export function ratchetFindings(
 }
 
 /** Write the record of the current tree, keeping the stated reason; a step runs it after its cut. */
-export async function writePm2Ratchet(root: string): Promise<Pm2Ratchet> {
+async function writePm2Ratchet(root: string): Promise<Pm2Ratchet> {
   const previous = Pm2RatchetSchema.parse(
     JSON.parse(await readFile(RATCHET_FILE, 'utf8')),
   );

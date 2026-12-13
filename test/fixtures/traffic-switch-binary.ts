@@ -26,7 +26,7 @@ export async function buildTrafficSwitch(
 const StartLineSchema = z.object({ event: z.literal('start'), listen: z.string() });
 
 /** A switch started on a free loopback port, with the address it reported. */
-export interface StartedTrafficSwitch {
+interface StartedTrafficSwitch {
   readonly process: ReturnType<typeof spawnUnderTest<'ignore', 'pipe', 'pipe'>>;
   readonly address: string;
   readonly controlSocket: string;

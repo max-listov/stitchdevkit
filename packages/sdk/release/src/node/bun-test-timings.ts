@@ -15,7 +15,7 @@ export const BunTestTimingsSchema = z.strictObject({
   files: z.record(z.string(), z.number().nonnegative()),
 });
 
-export type BunTestTimings = z.infer<typeof BunTestTimingsSchema>;
+type BunTestTimings = z.infer<typeof BunTestTimingsSchema>;
 
 const errorDetail = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);

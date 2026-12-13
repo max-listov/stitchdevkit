@@ -94,7 +94,7 @@ function probeSshRetiredHandoff(input: {
  * declares no observation identity or the node reports `active` / `absent` / `incomplete` (or is
  * unreachable over headless SSH). Throws on structured node corruption.
  */
-export async function probeProjectRetiredDeploymentHandoff(input: {
+async function probeProjectRetiredDeploymentHandoff(input: {
   readonly project: RepositoryReleaseProject;
   readonly target: ProjectRetiredHandoffTarget;
   readonly signal?: AbortSignal;

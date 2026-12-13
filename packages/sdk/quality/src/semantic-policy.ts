@@ -1,10 +1,17 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { relative, resolve } from 'node:path';
 import { parseSync } from 'oxc-parser';
 import { gitQuery } from './git-query.ts';
 import type { StrictSignalsProfile } from './passport-rules-schema.ts';
-import { lineOf, semanticNode, snippetAt } from './semantic-ast.ts';
+import { lineOf, type SourceComment, semanticNode, snippetAt } from './semantic-ast.ts';
+import { attachedComments } from './semantic-attached-comments.ts';
 import { findCalendarVersionZoneHits } from './semantic-calendar-version-zone.ts';
+import {
+  judgeEmptyDefault,
+  TypeDeclarations,
+  type TypeModule,
+} from './semantic-empty-default-types.ts';
+import { nameAliases } from './semantic-name-aliases.ts';
 import { runtimeNamespaces } from './semantic-namespaces.ts';
 import {
   SEMANTIC_RULES,
@@ -14,6 +21,7 @@ import {
 import {
   findStrictSignalFindings,
   isStrictSignalSubject,
+  TOLERATES_MARKER,
 } from './semantic-strict-signals.ts';
 import { TEST_FILE } from './semantic-test-weakening.ts';
 import { legacyZodCalls } from './semantic-zod.ts';
@@ -44,7 +52,11 @@ export function semanticRule(id: SemanticRuleId): SemanticRule {
 
 export interface SemanticFinding {
   rule: SemanticRuleId;
-  severity: 'warning' | 'error';
+  /**
+   * `unchecked`: the rule could not judge the line (its type is not readable here). It is not a
+   * finding, and it is said as a count, so «not known» never reads as «clean» nor as «defect».
+   */
+  severity: 'warning' | 'error' | 'unchecked';
   file: string;
   line: number;
   snippet: string;
@@ -71,40 +83,25 @@ function hasExplanation(source: string, block: AstNode): boolean {
 }
 
 /**
- * Whether the declared type says, where it is written, that the empty object is a whole value
- * of it: `Partial<…>` (also under `Readonly<…>`), an inline type whose every member is
- * optional or an index signature, or an intersection of those. The finding exists for a
- * default that leaves a reader asking whether callers owed data. These types answer the
- * question in the signature. Two consumers heard the same line on every release for
- * `overrides: Partial<SendInput<…>> = {}` and for `{ height = 3, floor = … }: { height?:
- * number; floor?: string } = {}`, and nothing in either was missing. A named type is not
- * read through, because the reader of the signature cannot see it.
+ * An empty handler whose statement carries `// tolerates: <reason>` (above it, at the end of its
+ * line, or inside the call) is explained, as it is to the strict signals: one marker says an outcome
+ * is accepted on purpose, wherever a rule meets it.
  */
-function emptyObjectIsWholeValue(type: unknown): boolean {
-  if (!isNode(type)) return false;
-  if (type.type === 'TSTypeAnnotation')
-    return emptyObjectIsWholeValue(type.typeAnnotation);
-  if (type.type === 'TSTypeLiteral')
-    return (
-      Array.isArray(type.members) &&
-      type.members.every(
-        (member) =>
-          isNode(member) &&
-          (member.type === 'TSIndexSignature' || member.optional === true),
-      )
-    );
-  if (type.type === 'TSIntersectionType')
-    return Array.isArray(type.types) && type.types.every(emptyObjectIsWholeValue);
-  if (type.type !== 'TSTypeReference' || !isNode(type.typeName)) return false;
-  const name = type.typeName.type === 'Identifier' ? type.typeName.name : null;
-  if (name === 'Partial') return true;
-  const typeArguments = isNode(type.typeArguments) ? type.typeArguments.params : null;
-  return (
-    name === 'Readonly' &&
-    Array.isArray(typeArguments) &&
-    typeArguments.length === 1 &&
-    emptyObjectIsWholeValue(typeArguments[0])
+function toleratedAt(
+  source: string,
+  node: AstNode,
+  comments: readonly SourceComment[],
+): boolean {
+  const start = node.start ?? 0;
+  return attachedComments(source, comments, start, node.end ?? start).some((comment) =>
+    TOLERATES_MARKER.test(comment.value),
   );
+}
+
+/** What a scan of one file reads its named types through. */
+interface TypeScope {
+  module: TypeModule;
+  types: TypeDeclarations;
 }
 
 function inspectParameters(
@@ -112,6 +109,7 @@ function inspectParameters(
   source: string,
   file: string,
   findings: SemanticFinding[],
+  scope: TypeScope,
 ): void {
   for (const rawParameter of parameters) {
     const parameter =
@@ -137,13 +135,19 @@ function inspectParameters(
       Array.isArray(parameter.right.elements) &&
       parameter.right.elements.length === 0;
     if (!isTyped || OPTIONS_BAG.test(name) || (!isEmptyObject && !isEmptyArray)) continue;
-    if (isEmptyObject && emptyObjectIsWholeValue(parameter.left.typeAnnotation)) continue;
+    const judgement = judgeEmptyDefault(
+      parameter.left.typeAnnotation,
+      isEmptyObject ? 'object' : 'array',
+      scope.module,
+      scope.types,
+    );
+    if (judgement === 'whole') continue;
 
     const start = parameter.start ?? 0;
     const end = parameter.end ?? start;
     findings.push({
       rule: 'domain-empty-default',
-      severity: 'warning',
+      severity: judgement === 'partial' ? 'warning' : 'unchecked',
       file,
       line: lineOf(source, start),
       snippet: snippetAt(source, start, end),
@@ -160,33 +164,43 @@ function inspectParameters(
  * Renaming the parameter to `options` to quiet the rule would bend a name to a
  * check. Production code is held exactly as before.
  */
-function holdsDomainDefaults(file: string): boolean {
-  return !TEST_FILE.test(file);
+function holdsDomainDefaults(relative: string): boolean {
+  return !TEST_FILE.test(relative) && !TEST_SUPPORT_FILE.test(relative);
 }
+
+/**
+ * A module that is not itself a test but exists for tests, by the names the family gives one:
+ * `*.test-support.*`, `*.fixture.*`, `testing/`, `fixtures/`, `test-support/`. Its empty default
+ * is the fixture as much as a test file's is: a consumer's eight remaining findings of the rule
+ * outside production code were all factories in such modules (`runtimeSession(over = {})`).
+ */
+const TEST_SUPPORT_FILE =
+  /(?:\.(?:test-support|test-helpers?|fixtures?)\.[cm]?[jt]sx?$)|(?:^|\/)(?:testing|test-support|fixtures|__fixtures__|__mocks__)\/|(?:^|\/)testing-[^/]+\.[cm]?[jt]sx?$/;
 
 function inspectNode(
   node: unknown,
   source: string,
   file: string,
   findings: SemanticFinding[],
+  scope: TypeScope & { domain: boolean; comments: readonly SourceComment[] },
 ): void {
   if (Array.isArray(node)) {
-    for (const child of node) inspectNode(child, source, file, findings);
+    for (const child of node) inspectNode(child, source, file, findings, scope);
     return;
   }
   if (!isNode(node)) return;
 
-  if (
-    FUNCTION_TYPES.has(node.type) &&
-    Array.isArray(node.params) &&
-    holdsDomainDefaults(file)
-  ) {
-    inspectParameters(node.params, source, file, findings);
+  if (FUNCTION_TYPES.has(node.type) && Array.isArray(node.params) && scope.domain) {
+    inspectParameters(node.params, source, file, findings, scope);
   }
 
   let block: AstNode | undefined;
-  if (node.type === 'CatchClause' && isEmptyBlock(node.body)) {
-    block = node.body;
+  if (
+    node.type === 'TryStatement' &&
+    isNode(node.handler) &&
+    isEmptyBlock(node.handler.body)
+  ) {
+    block = node.handler.body;
   } else if (node.type === 'CallExpression' && isNode(node.callee)) {
     const property =
       node.callee.type === 'MemberExpression' ? node.callee.property : undefined;
@@ -204,7 +218,11 @@ function inspectNode(
     }
   }
 
-  if (block && !hasExplanation(source, block)) {
+  if (
+    block &&
+    !hasExplanation(source, block) &&
+    !toleratedAt(source, node, scope.comments)
+  ) {
     const start = block.start ?? 0;
     const end = block.end ?? start;
     findings.push({
@@ -218,7 +236,7 @@ function inspectNode(
 
   for (const key of Object.keys(node)) {
     if (key === 'type' || key === 'start' || key === 'end') continue;
-    inspectNode(node[key], source, file, findings);
+    inspectNode(node[key], source, file, findings, scope);
   }
 }
 
@@ -319,6 +337,7 @@ export function findSemanticFindings(
 ): SemanticFinding[] {
   const findings: SemanticFinding[] = [];
   const root = options.root === undefined ? undefined : resolve(options.root);
+  const types = new TypeDeclarations();
   for (const file of files) {
     const source = readFileSync(file, 'utf8');
     const parsed = parseSync(file, source);
@@ -327,7 +346,13 @@ export function findSemanticFindings(
         `Cannot inspect ${file}: ${parsed.errors.map(parseErrorMessage).join('; ')}`,
       );
     }
-    if (ORIGINAL_SOURCE.test(file)) inspectNode(parsed.program, source, file, findings);
+    if (ORIGINAL_SOURCE.test(file))
+      inspectNode(parsed.program, source, file, findings, {
+        module: types.module(file, parsed.program.body) ?? { file, body: [] },
+        types,
+        domain: holdsDomainDefaults(root === undefined ? file : relative(root, file)),
+        comments: parsed.comments,
+      });
     if (!semanticNode(parsed.program))
       throw new Error(`Cannot inspect ${file}: program missing`);
     if (
@@ -354,6 +379,27 @@ export function findSemanticFindings(
         line: lineOf(source, node.start ?? 0),
         snippet: snippetAt(source, node.start ?? 0, node.end ?? 0),
         detail,
+      });
+    }
+    const aliases = nameAliases(parsed.program, source, parsed.comments);
+    for (const { node, detail } of aliases.aliases) {
+      findings.push({
+        rule: 'name-alias',
+        severity: 'error',
+        file,
+        line: lineOf(source, node.start ?? 0),
+        snippet: snippetAt(source, node.start ?? 0, node.end ?? 0),
+        detail,
+      });
+    }
+    for (const comment of aliases.idleExemptions) {
+      findings.push({
+        rule: 'name-alias',
+        severity: 'error',
+        file,
+        line: lineOf(source, comment.start),
+        snippet: snippetAt(source, comment.start, comment.end),
+        detail: 'This // alias: reason excuses no second name: remove it.',
       });
     }
     for (const node of runtimeNamespaces(parsed.program, /\.d\.[cm]?ts$/.test(file))) {

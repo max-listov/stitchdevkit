@@ -14,7 +14,7 @@ import { z } from 'zod';
  * unprivileged user inside a sandbox; systemd gives it its state directory (`StateDirectory=`).
  */
 
-export const TRAFFIC_SWITCH_UNIT = 'devkit-switch';
+const TRAFFIC_SWITCH_UNIT = 'devkit-switch';
 export const TRAFFIC_SWITCH_POLICY_SCHEMA = 'node-traffic-switch/v1';
 
 /**

@@ -58,7 +58,7 @@ export interface SshTarget {
 }
 
 /** A command that never waits for a person: no prompt, and a bound on the connection itself. */
-export interface HeadlessSsh {
+interface HeadlessSsh {
   connectTimeoutSeconds: number;
 }
 

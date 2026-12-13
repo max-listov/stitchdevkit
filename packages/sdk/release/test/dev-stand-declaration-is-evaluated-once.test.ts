@@ -93,6 +93,7 @@ describe('a dev stand declaration', () => {
     expect([...reached].map((file) => path.relative(PACKAGE_ROOT, file)).sort()).toEqual([
       'release/src/contract/boot-probe.ts',
       'release/src/contract/http-headers.ts',
+      'release/src/contract/macos-application.ts',
       'release/src/contract/node-directories.ts',
       'release/src/contract/node-sockets.ts',
       'release/src/contract/paths.ts',
@@ -115,6 +116,7 @@ describe('a dev stand declaration', () => {
       'src/canonical-json-policy.ts',
       'src/canonical-json.ts',
       'src/canonical-serialization.ts',
+      'src/coded-error.ts',
       'src/posix-path.ts',
     ]);
   });

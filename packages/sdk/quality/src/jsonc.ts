@@ -54,9 +54,7 @@ export function stripJsonc(text: string): string {
 
 /** What a JSONC file says: not there, there but not JSONC, or its value. */
 type JsoncRead =
-  | { status: 'absent' }
-  | { status: 'malformed' }
-  | { status: 'ok'; value: unknown };
+  { status: 'absent' } | { status: 'malformed' } | { status: 'ok'; value: unknown };
 
 /**
  * Reads a JSONC file. Absence and malformed text are answers about the file; a file that is

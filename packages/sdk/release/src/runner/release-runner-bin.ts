@@ -13,7 +13,7 @@ import {
   resolveReleaseProjectModule,
 } from '../../../src/release-project-modules.ts';
 import { releaseDeclarationOf } from '../app/app-module.ts';
-import { extractEnvironmentFlag } from '../app/release-env-flag.ts';
+import { extractEnvironmentFlag, targetEnvironmentOf } from '../app/release-env-flag.ts';
 import { runReleaseProjectCommand } from '../release/project-command.ts';
 import type { ReleaseProjectDeclaration } from '../release/project-declaration.ts';
 import type { ReleaseNodeBindingContext } from '../release/project-node-binding.ts';
@@ -195,14 +195,7 @@ export async function runDevkitRelease(input: {
   if (extractedEnv.error !== undefined) {
     throw new Error(extractedEnv.error);
   }
-  const bindEnv =
-    extractedEnv.environment === undefined &&
-    extractedEnv.args[0] === 'bind' &&
-    extractedEnv.args[1] !== undefined &&
-    !extractedEnv.args[1].startsWith('-')
-      ? extractedEnv.args[1]
-      : undefined;
-  const targetEnvironment = extractedEnv.environment ?? bindEnv;
+  const targetEnvironment = targetEnvironmentOf(extractedEnv);
   const module: ReleaseProjectDeclaration = await releaseDeclarationOf(
     await loadOnDemand(() => import(declaration)),
     projectRoot,

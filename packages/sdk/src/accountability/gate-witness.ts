@@ -41,7 +41,7 @@ const QualityWitnessSchema = z.strictObject({
 });
 export type QualityWitnessRecord = z.infer<typeof QualityWitnessSchema>;
 
-export type GateRun = {
+type GateRun = {
   /** What the witnesses of this run, and only this run, say once its commands have finished. */
   quality(): Promise<GateQuality>;
   /** All valid witness records appended for this run and root, in append order. */

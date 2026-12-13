@@ -27,7 +27,7 @@ const ReleaseAssetsSchema = z.object({
   ),
 });
 
-export interface HostedArchiveOutcome {
+interface HostedArchiveOutcome {
   /** `current`: the release already held these bytes under this name, and nothing was sent. */
   status: 'published' | 'current';
   repository: string;

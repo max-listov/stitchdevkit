@@ -194,6 +194,131 @@ describe('cumulative process-tree CPU share meter (macOS & Linux formats)', () =
 });
 
 describe('startViteSupervisor end-to-end supervision in live process', () => {
+  /*
+   * On a desktop stand of a loaded machine `ps` took longer than its five seconds, the CPU read of
+   * the watch threw, the supervision exited 1 and the whole stand restarted with every window. Here
+   * every process table read is out of time: the watch reads the share as unknown and goes on, Vite
+   * keeps serving, and a stop that cannot read the tree still ends Vite through its own pid.
+   */
+  test('Vite exiting by itself still ends the supervision with its own code', async () => {
+    const root = await tempRoot('desktop-dev-vite-exit-');
+    const serverScript = path.join(root, 'fake-vite.ts');
+    await writeFile(serverScript, 'process.exit(3);\n');
+    const logs: string[] = [];
+    const supervisor = startViteSupervisor({
+      command: [process.execPath, serverScript],
+      cwd: root,
+      env: { ...Bun.env },
+      url: `http://127.0.0.1:${await freeUnusedPort()}/`,
+      limits: {
+        probeIntervalMs: 30,
+        probeTimeoutMs: 200,
+        silenceLimitMs: 10_000,
+        minUnansweredProbes: 3,
+        maxSilenceLimitMs: 30_000,
+        walkIntervalMs: 60_000,
+        brokenLimitMs: 80,
+        busyShare: 0.1,
+      },
+      journal: createDevEventJournal(path.join(root, 'events')),
+      captureDir: path.join(root, 'captures'),
+      sampleSeconds: 1,
+      gate: () => null,
+      releaseGate: () => undefined,
+      log: (message) => logs.push(message),
+      captureStack: async () => 'synthetic-sample',
+    });
+    expect(await supervisor.done).toBe(3);
+    expect(logs.some((line) => /exited code=3 .*the supervision exits/u.test(line))).toBe(
+      true,
+    );
+  });
+
+  test('a process table that never answers in time stops neither the watch nor the stop', async () => {
+    const root = await tempRoot('desktop-dev-vite-ps-');
+    const eventsDir = path.join(root, 'events');
+    const port = await freeUnusedPort();
+    const url = `http://127.0.0.1:${port}/`;
+    const serverScript = path.join(root, 'fake-vite.ts');
+    await writeFile(
+      serverScript,
+      [
+        `const server = Bun.serve({ port: ${port}, hostname: '127.0.0.1', fetch: () => new Response('ok') });`,
+        'process.on("SIGTERM", () => { server.stop(true); process.exit(0); });',
+      ].join('\n'),
+    );
+    const logs: string[] = [];
+    const supervisor = startViteSupervisor({
+      command: [process.execPath, serverScript],
+      cwd: root,
+      env: { ...Bun.env },
+      url,
+      limits: {
+        probeIntervalMs: 30,
+        probeTimeoutMs: 500,
+        silenceLimitMs: 10_000,
+        minUnansweredProbes: 3,
+        maxSilenceLimitMs: 30_000,
+        walkIntervalMs: 60_000,
+        brokenLimitMs: 80,
+        busyShare: 0.1,
+        processTableTimeoutMs: 1,
+      },
+      journal: createDevEventJournal(eventsDir),
+      captureDir: path.join(root, 'captures'),
+      sampleSeconds: 1,
+      gate: () => null,
+      releaseGate: () => undefined,
+      log: (message) => logs.push(message),
+      captureStack: async () => 'synthetic-sample',
+      walkPorts: {
+        get: async () => ({
+          status: 200,
+          statusText: 'OK',
+          contentType: 'text/html',
+          etag: null,
+          body: '<p>no modules</p>',
+        }),
+        exists: () => true,
+        statDisk: async () => ({ size: 1, mtimeMs: 1_000 }),
+        readDisk: async () => '',
+        now: () => 10_000,
+      },
+    });
+    let settled: number | null = null;
+    void supervisor.done.then((code) => {
+      settled = code;
+    });
+    const vitePid = async () => {
+      const started = logs.find((line) => line.startsWith('vite started pid='));
+      return Number(started?.match(/pid=(\d+)/u)?.[1]);
+    };
+    try {
+      await until(
+        () =>
+          logs.filter((line) => line.includes('watch step cpu-share failed')).length >= 3,
+      );
+      expect(settled).toBeNull();
+      expect(await httpAnswers(url, 500)).toBe(true);
+    } finally {
+      await supervisor.stop();
+    }
+    expect(await supervisor.done).toBe(0);
+    expect(
+      logs.some((line) => line.includes('the vite process tree could not be read')),
+    ).toBe(true);
+    const pid = await vitePid();
+    expect(() => process.kill(pid, 0)).toThrow();
+    expect(logs.some((line) => line.startsWith('watch failed'))).toBe(false);
+    const eventFiles = await readdir(eventsDir);
+    const { facts } = readDevFacts(
+      (await readFile(path.join(eventsDir, eventFiles[0] ?? ''), 'utf8')).split('\n'),
+    );
+    expect(
+      facts.filter((fact) => fact.code === 'DEV_VITE_WATCH_STEP_FAILED').length,
+    ).toBeGreaterThanOrEqual(4);
+  });
+
   test('restarts a broken-page server with stale-module, clears cache, records metrics, and stops cleanly', async () => {
     const root = await tempRoot('desktop-dev-vite-sup-');
     const eventsDir = path.join(root, 'events');

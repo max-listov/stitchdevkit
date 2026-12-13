@@ -26,6 +26,7 @@ import {
   createLoopbackDeployFixture,
   loopbackReleasePlan,
 } from './fixtures/loopback-host.ts';
+import { retainAnOlderRunner } from './fixtures/older-retained-runner.ts';
 
 /** SHA A released, then SHA B released over it; returns B. */
 async function releaseTwice(
@@ -215,7 +216,42 @@ describe('operator rollback command', () => {
      */
   }, 120_000);
 
+  test('a release whose runner an older DevKit built is rolled back by the runner of this invocation', async () => {
+    const fixture = await createLoopbackDeployFixture();
+    await releaseTwice(fixture);
+    const olderRunnerStarted = await retainAnOlderRunner(
+      fixture.runtimeRoot,
+      fixture.sha,
+    );
+
+    const result = await rollbackProject(
+      fixture.config,
+      fixture.sha,
+      fixture.executables,
+    );
+
+    expect(result.status).toBe('succeeded');
+    expect(result.sha).toBe(fixture.sha);
+    expect(
+      requireProcessSync(
+        ['readlink', '-f', path.join(fixture.runtimeRoot, 'current')],
+        process.cwd(),
+      ),
+    ).toContain(fixture.sha);
+    /* The runner frozen at the target's release is not asked to read what a later DevKit wrote. */
+    expect(await Bun.file(olderRunnerStarted).exists()).toBeFalse();
+  }, 120_000);
+
   test('refuses identity mismatch, missing runner and already-active rollback, then collects serving garbage', async () => {
+    /*
+     * Staged runners are named by this process, and another file in the same worker may keep one on
+     * purpose (a rollback whose node outcome is unknown): only what this test's calls staged counts.
+     */
+    const stagedHere = async () =>
+      (await readdir('/tmp')).filter((name) =>
+        name.startsWith(`stitchdevkit-release-control-${process.pid}-`),
+      );
+    const stagedBefore = new Set(await stagedHere());
     const fixture = await createLoopbackDeployFixture();
     const secondSha = await releaseTwice(fixture);
 
@@ -241,11 +277,7 @@ describe('operator rollback command', () => {
     });
     expect(collection.cleanups.length).toBeGreaterThan(0);
     /* The shipped runner is removed with its directory; nothing is left in /tmp. */
-    expect(
-      (await readdir('/tmp')).filter((name) =>
-        name.startsWith(`stitchdevkit-release-control-${process.pid}-`),
-      ),
-    ).toEqual([]);
+    expect((await stagedHere()).filter((name) => !stagedBefore.has(name))).toEqual([]);
   }, 180_000);
 
   test('deploy verify proves an unrecorded serving release and finishes an interrupted rollback', async () => {

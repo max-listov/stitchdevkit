@@ -33,7 +33,6 @@ import {
   NodePlaneReadResultSchema,
 } from '../read/plane-read.ts';
 import { NodeTargetsReadResultSchema } from '../read/targets-contract.ts';
-import { NodePublicationRegistrySchema } from '../release/publication-registry.ts';
 import { NodeRoutesReadResultSchema } from '../route/routes-read.ts';
 import { NODE_SNAPSHOT_READ, NodeSnapshotWriterSchema } from '../snapshot/contract.ts';
 import {
@@ -115,11 +114,6 @@ export const ResidentNodeReadResponseSchema = z.union([
     status: z.literal('ok'),
     operation: z.literal('node-databases-read'),
     result: NodeDatabasesReadResultSchema,
-  }).strict(),
-  ResponseBaseSchema.extend({
-    status: z.literal('ok'),
-    operation: z.literal('node-publications-read'),
-    result: NodePublicationRegistrySchema,
   }).strict(),
   ResponseBaseSchema.extend({
     status: z.literal('ok'),
@@ -208,7 +202,6 @@ export const ResidentNodeReadAuditRecordSchema = z.strictObject({
     'node-ports-read',
     'node-routes-read',
     'node-databases-read',
-    'node-publications-read',
     'node-execution-capability-read',
     NODE_DEV_STANDS_READ,
     NODE_TRAFFIC_SWITCH_READ,

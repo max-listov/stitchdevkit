@@ -111,8 +111,7 @@ export const BacklogRefusalSchema = z.strictObject({
 export type BacklogRefusal = z.infer<typeof BacklogRefusalSchema>;
 
 export type BacklogReferenceResult =
-  | { ok: true; reference: BacklogReference }
-  | { ok: false; refusal: BacklogRefusal };
+  { ok: true; reference: BacklogReference } | { ok: false; refusal: BacklogRefusal };
 
 /** The bare task name a reference points at, when it points at a task at all. */
 export function referencedTaskName(reference: BacklogReference): string | null {

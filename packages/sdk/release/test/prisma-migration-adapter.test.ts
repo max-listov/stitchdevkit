@@ -127,7 +127,6 @@ describe('createPrismaMigrationAdapter configuration and policy', () => {
   });
 
   test('rejects invalid schema, migrationsRoot, databaseUrlEnv, regex, and unknown keys', () => {
-    const schema = DEFAULT_SCHEMA;
     for (const bad of [
       '',
       '../foo',
@@ -142,19 +141,28 @@ describe('createPrismaMigrationAdapter configuration and policy', () => {
     ]) {
       expect(() => createPrismaMigrationAdapter({ schema: bad })).toThrow();
       expect(() =>
-        createPrismaMigrationAdapter({ schema, migrationsRoot: bad }),
+        createPrismaMigrationAdapter({ schema: DEFAULT_SCHEMA, migrationsRoot: bad }),
       ).toThrow();
     }
     for (const databaseUrlEnv of ['', 'database_url', '1DB_URL', 'DB-URL', 'DB URL']) {
-      expect(() => createPrismaMigrationAdapter({ schema, databaseUrlEnv })).toThrow();
+      expect(() =>
+        createPrismaMigrationAdapter({ schema: DEFAULT_SCHEMA, databaseUrlEnv }),
+      ).toThrow();
     }
-    expect(() => createPrismaMigrationAdapter({ schema, id: '   ' })).toThrow();
     expect(() =>
-      createPrismaMigrationAdapter({ schema, unsafeSqlPattern: '[unterminated' }),
+      createPrismaMigrationAdapter({ schema: DEFAULT_SCHEMA, id: '   ' }),
+    ).toThrow();
+    expect(() =>
+      createPrismaMigrationAdapter({
+        schema: DEFAULT_SCHEMA,
+        unsafeSqlPattern: '[unterminated',
+      }),
     ).toThrow('Invalid Prisma migration unsafeSqlPattern');
     expect(
-      PrismaMigrationAdapterInputSchema.safeParse({ schema, unexpectedKey: true })
-        .success,
+      PrismaMigrationAdapterInputSchema.safeParse({
+        schema: DEFAULT_SCHEMA,
+        unexpectedKey: true,
+      }).success,
     ).toBe(false);
   });
 });

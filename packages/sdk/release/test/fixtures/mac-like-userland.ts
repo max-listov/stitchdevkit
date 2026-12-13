@@ -12,7 +12,7 @@ import { temporaryRoots } from '../../../../../test/fixtures/temp-root.ts';
 const tempRoot = temporaryRoots();
 
 /** What a host without the GNU tools has and the node scripts need; absent names are the point. */
-export const MAC_LIKE_TOOLS = [
+const MAC_LIKE_TOOLS = [
   'awk',
   'basename',
   'bash',

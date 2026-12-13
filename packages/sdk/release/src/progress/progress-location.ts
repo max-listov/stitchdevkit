@@ -7,7 +7,7 @@ import {
 } from '../engine/command.ts';
 
 /** Streams a repository keeps when the operator names no file; older ones are removed. */
-export const RELEASE_PROGRESS_RETAINED = 50;
+const RELEASE_PROGRESS_RETAINED = 50;
 
 /**
  * The directory of a repository's progress streams: inside its git directory, which no

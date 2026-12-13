@@ -4,7 +4,7 @@ import { isGitSha } from '../../../src/wire-primitives.ts';
 export const CANONICAL_RELEASE_ENV_PREFIX = 'DEVKIT';
 
 /** The four fixed environment variable names a release generation binds to its process. */
-export interface ReleaseEnvironmentNames {
+interface ReleaseEnvironmentNames {
   readonly prefix: string;
   readonly sha: string;
   readonly root: string;
@@ -14,7 +14,7 @@ export interface ReleaseEnvironmentNames {
 }
 
 /** Observed release identity extracted from a live process environment or retained binding. */
-export interface ObservedReleaseBinding {
+interface ObservedReleaseBinding {
   readonly sha: string;
   readonly releaseRoot: string;
   readonly stateRoot?: string;

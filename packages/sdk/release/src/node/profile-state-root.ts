@@ -6,8 +6,7 @@ import { parseJsonOrNull } from '../../../src/json-text.ts';
 import { RunWorkloadError } from '../run/workload/errors.ts';
 
 type ProfileStateRootErrorCode =
-  | 'run-envelope-unreadable'
-  | 'run-queue-policy-unreadable';
+  'run-envelope-unreadable' | 'run-queue-policy-unreadable';
 
 /**
  * Minimal forward-compatible view of `host-apps-profile/v1` for run-policy and queue readers.

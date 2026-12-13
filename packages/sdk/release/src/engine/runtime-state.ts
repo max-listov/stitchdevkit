@@ -84,12 +84,11 @@ function intermediateDirectories(rootDir: string, leafParent: string): string[] 
   return directories;
 }
 
-/**
- * The mode of every directory between a release's runtime state root and a unit's runtime state:
- * its owner reads and writes, the unit's group may cross it, nobody else enters. Above it the
- * deployment's barrier (`DEPLOYMENT_BARRIER_MODE`, the same mode) keeps every other account out.
+/*
+ * Every directory between a release's runtime state root and a unit's runtime state takes the
+ * deployment barrier's mode (`DEPLOYMENT_BARRIER_MODE`): its owner reads and writes, the unit's
+ * group may cross it, nobody else enters.
  */
-export const RUNTIME_STATE_CHAIN_MODE = DEPLOYMENT_BARRIER_MODE;
 
 async function ensureTraverseParents(
   runtimeStateRoot: string,
@@ -98,11 +97,11 @@ async function ensureTraverseParents(
   chownTarget: (targetPath: string, uid: number, gid: number) => Promise<void>,
 ): Promise<void> {
   for (const shared of sharedStateAncestors(runtimeStateRoot))
-    await mkdirExactMode(shared, { mode: RUNTIME_STATE_CHAIN_MODE, recursive: true });
+    await mkdirExactMode(shared, { mode: DEPLOYMENT_BARRIER_MODE, recursive: true });
   for (const directory of intermediateDirectories(runtimeStateRoot, leafParent)) {
-    await mkdirExactMode(directory, { mode: RUNTIME_STATE_CHAIN_MODE, recursive: true });
+    await mkdirExactMode(directory, { mode: DEPLOYMENT_BARRIER_MODE, recursive: true });
     await chownTarget(directory, (await stat(directory)).uid, gid);
-    await chmod(directory, RUNTIME_STATE_CHAIN_MODE);
+    await chmod(directory, DEPLOYMENT_BARRIER_MODE);
   }
 }
 

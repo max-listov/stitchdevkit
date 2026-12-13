@@ -15,7 +15,7 @@ export const URL_WITH_SECRET =
   'postgresql://example-user:example-password@db.invalid:6543/product?sslmode=require';
 export const PENDING = '20260102000000_add_status';
 
-export interface Call {
+interface Call {
   program: string;
   args: string[];
   environment: Record<string, string>;

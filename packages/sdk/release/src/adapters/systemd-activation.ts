@@ -77,7 +77,7 @@ export function systemdStopProcesses(
 }
 
 /** Fail-closed set of processes currently running or not proven stopped. */
-export function systemdRunningProcesses(
+function systemdRunningProcesses(
   project: ReleaseProject,
   input: Pick<ReleaseProcessActivationInput, 'before'>,
   observations: Readonly<Record<string, SystemdUnitObservation>>,
@@ -230,6 +230,36 @@ function interruptionMsOf(activation: Activation): number | null {
     : Date.now() - activation.interruptionStartedAt;
 }
 
+/** Undo every host mutation `activateSystemd` performed: current link, access, schedules, units. */
+async function undoSystemdActivation(
+  runtime: SystemdRuntime,
+  context: ReleaseProcessContext,
+  input: ReleaseProcessActivationInput,
+  activation: Activation,
+): Promise<void> {
+  if (activation.currentSwitchAttempted) {
+    activation.currentSwitchAttempted = false;
+    await input.restoreCurrent?.();
+  }
+  if (activation.access)
+    await runtime.driver.restoreDeploymentAccess?.(activation.access);
+  if (activation.schedules && runtime.driver.schedules)
+    await restoreSystemdSchedules({
+      stateRoot: context.stateRoot,
+      checkpoint: activation.schedules,
+      host: runtime.driver.schedules,
+    });
+  await recoverSystemdActivation(
+    runtime,
+    context,
+    input,
+    activation.mutated,
+    activation.lifecycleMutated,
+    activation.installedUnits,
+    activation.stopProcesses,
+  );
+}
+
 /** What a failed activation leaves: recovered if recovery worked, unknown if it did not. */
 async function failedActivation(
   runtime: SystemdRuntime,
@@ -251,24 +281,7 @@ async function failedActivation(
   }
   let result: ProcessActivationResult;
   try {
-    if (activation.currentSwitchAttempted) await input.restoreCurrent?.();
-    if (activation.access)
-      await runtime.driver.restoreDeploymentAccess?.(activation.access);
-    if (activation.schedules && runtime.driver.schedules)
-      await restoreSystemdSchedules({
-        stateRoot: context.stateRoot,
-        checkpoint: activation.schedules,
-        host: runtime.driver.schedules,
-      });
-    await recoverSystemdActivation(
-      runtime,
-      context,
-      input,
-      activation.mutated,
-      activation.lifecycleMutated,
-      activation.installedUnits,
-      activation.stopProcesses,
-    );
+    await undoSystemdActivation(runtime, context, input, activation);
     await activation.disruptivePause?.resumeAfterRecovery();
     const trafficPauses = activation.disruptivePause?.records ?? [];
     const pausedGeneration: Pick<ProcessActivationResult, 'servingGeneration'> =
@@ -431,6 +444,9 @@ export async function activateSystemd(
           path.dirname(context.currentLink),
           group,
           context.project.deploymentReaders,
+          context.project.webServerTraversal === 'state'
+            ? { stateReaders: context.project.deploymentReaders }
+            : undefined,
         )) ?? null;
     if (activation.mutated.length > 0) {
       await input.beforeCandidateStart?.(activation.mutated);
@@ -470,6 +486,9 @@ export async function activateSystemd(
       await input.switchCurrent();
     }
     await activation.disruptivePause?.resume();
+    input.onRollbackActivation?.(() =>
+      undoSystemdActivation(runtime, context, input, activation),
+    );
     operations.push({ id: 'save', durationMs: 0 });
     const trafficPauses = activation.disruptivePause?.records ?? [];
     return {

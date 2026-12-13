@@ -75,8 +75,7 @@ export async function readBoundedResponseText(
 
 /** Result of checking whether a manifest HTTP response matches an unpublished-channel rule. */
 export type UnpublishedResponseMatch =
-  | { readonly matched: true }
-  | { readonly matched: false; readonly bodyText?: string };
+  { readonly matched: true } | { readonly matched: false; readonly bodyText?: string };
 
 /**
  * Evaluate a manifest HTTP response against a declared `unpublishedState` matcher.

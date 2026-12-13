@@ -234,7 +234,8 @@ export function systemdObservation(
     oomPolicy: scalarProperty(fields, 'OOMPolicy') ?? 'unknown',
     killMode: scalarProperty(fields, 'KillMode') ?? 'unknown',
     restart: scalarProperty(fields, 'Restart') ?? 'unknown',
-    workingDirectory: scalarProperty(fields, 'WorkingDirectory') ?? null,
+    /* systemd prints `WorkingDirectory=` for a unit that sets none and for one it does not have. */
+    workingDirectory: scalarProperty(fields, 'WorkingDirectory') || null,
     restartDelayMs: restartUsec === null ? null : restartUsec / 1_000,
     nextRestartDelayMs: nextRestartUsec === null ? null : nextRestartUsec / 1_000,
     restartSteps: nullableInteger(scalarProperty(fields, 'RestartSteps')),

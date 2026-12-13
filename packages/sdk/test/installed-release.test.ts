@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
+import { MINIMUM_CONSUMER_RELEASE } from '../src/consumer-update/owner-protocol.ts';
 import {
   createConsumerInstallPlan,
   InstalledReleaseRefusal,
@@ -91,7 +92,7 @@ test('a changed archive byte, a foreign key and a forged field are three differe
 });
 
 test('a revoked release is refused, and a machine without an approved key says so instead of passing', async () => {
-  const fixture = await createSuiteFixture(tempRoot, '0.234.0');
+  const fixture = await createSuiteFixture(tempRoot, MINIMUM_CONSUMER_RELEASE);
   await applyPlanUnderTest(await createConsumerInstallPlan(fixture));
   const root = fixture.consumerRoot;
   const { origin } = fixture;
@@ -106,7 +107,7 @@ test('a revoked release is refused, and a machine without an approved key says s
   ).toBe('accepted');
   await revokeReleaseOrigin({
     originRoot: origin.originRoot,
-    version: '0.234.0',
+    version: MINIMUM_CONSUMER_RELEASE,
     releaseDigest: fixture.record.releaseDigest,
     reason: 'fixture revocation',
     privateKeyPem: origin.privateKeyPem,

@@ -39,6 +39,22 @@ describe('the dev delivery command line', () => {
     expect(parseCliArgs(['status', '--help'])).toEqual({ command: 'help' });
   });
 
+  test('a preview goes to consumer checkouts only', () => {
+    expect(
+      parseCliArgs(['deliver', '--consumer', '/tmp/app', '--preview', '--confirm']),
+    ).toMatchObject({ preview: true, local: false, consumers: ['/tmp/app'] });
+    expect(parseCliArgs(['deliver', '--consumer', '/tmp/app'])).toMatchObject({
+      preview: false,
+    });
+    for (const args of [
+      ['deliver', '--preview'],
+      ['deliver', '--local', '--consumer', '/tmp/app', '--preview'],
+      ['deliver', '--ssh', 'node-a', '--consumer', '/tmp/app', '--preview'],
+      ['restore', '--consumer', '/tmp/app', '--preview'],
+    ])
+      expect(() => parseCliArgs(args)).toThrow('dev-delivery-preview-consumers-only');
+  });
+
   test('an unknown option or a flag without its value is refused, not ignored', () => {
     expect(() => parseCliArgs(['deliver', '--confrim'])).toThrow(
       'Unknown option: --confrim',

@@ -136,7 +136,6 @@ export function withManagedApplicationProjectDefaults(
   project: ManagedApplicationProjectShorthand,
   context: ManagedApplicationDefaultsContext,
 ): ManagedApplicationReleaseProjectInput {
-  const defaults = MANAGED_APPLICATION_PROJECT_DEFAULTS;
   const { productRelease: release, candidate, commands, ...declared } = project;
   const productRelease = release
     ? {
@@ -156,25 +155,35 @@ export function withManagedApplicationProjectDefaults(
     : undefined;
   return {
     ...declared,
-    environmentLink: project.environmentLink ?? defaults.environmentLink,
+    environmentLink:
+      project.environmentLink ?? MANAGED_APPLICATION_PROJECT_DEFAULTS.environmentLink,
     verificationReportFile:
-      project.verificationReportFile ?? defaults.verificationReportFile,
-    attemptReportFile: project.attemptReportFile ?? defaults.attemptReportFile,
+      project.verificationReportFile ??
+      MANAGED_APPLICATION_PROJECT_DEFAULTS.verificationReportFile,
+    attemptReportFile:
+      project.attemptReportFile ?? MANAGED_APPLICATION_PROJECT_DEFAULTS.attemptReportFile,
     bootstrapSeedMarkerFile:
-      project.bootstrapSeedMarkerFile ?? defaults.bootstrapSeedMarkerFile,
-    retainedReleases: project.retainedReleases ?? defaults.retainedReleases,
-    lockWaitSeconds: project.lockWaitSeconds ?? defaults.lockWaitSeconds,
+      project.bootstrapSeedMarkerFile ??
+      MANAGED_APPLICATION_PROJECT_DEFAULTS.bootstrapSeedMarkerFile,
+    retainedReleases:
+      project.retainedReleases ?? MANAGED_APPLICATION_PROJECT_DEFAULTS.retainedReleases,
+    lockWaitSeconds:
+      project.lockWaitSeconds ?? MANAGED_APPLICATION_PROJECT_DEFAULTS.lockWaitSeconds,
     runtime:
       project.runtime ??
       createBunRuntimeAdapter({ packageFile: 'package.json', lockfile: 'bun.lock' }),
     candidate: {
-      ttlSeconds: defaults.candidate.ttlSeconds,
-      identityFiles: [...defaults.candidate.identityFiles],
+      ttlSeconds: MANAGED_APPLICATION_PROJECT_DEFAULTS.candidate.ttlSeconds,
+      identityFiles: [...MANAGED_APPLICATION_PROJECT_DEFAULTS.candidate.identityFiles],
       ...candidate,
     },
-    impact: project.impact ?? { ignoredPaths: [...defaults.impact.ignoredPaths] },
+    impact: project.impact ?? {
+      ignoredPaths: [...MANAGED_APPLICATION_PROJECT_DEFAULTS.impact.ignoredPaths],
+    },
     recovery: project.recovery ?? {
-      verificationFailure: { ...defaults.recovery.verificationFailure },
+      verificationFailure: {
+        ...MANAGED_APPLICATION_PROJECT_DEFAULTS.recovery.verificationFailure,
+      },
     },
     /*
      * A managed application always releases through its component plan, so the
@@ -185,9 +194,11 @@ export function withManagedApplicationProjectDefaults(
      */
     commands: {
       install: {
-        ...defaults.install,
-        args: [...defaults.install.args],
-        buildResourceLimits: { ...defaults.install.buildResourceLimits },
+        ...MANAGED_APPLICATION_PROJECT_DEFAULTS.install,
+        args: [...MANAGED_APPLICATION_PROJECT_DEFAULTS.install.args],
+        buildResourceLimits: {
+          ...MANAGED_APPLICATION_PROJECT_DEFAULTS.install.buildResourceLimits,
+        },
       },
       gates: releaseCommandOf(context.test),
       build: releaseCommandOf(context.build),

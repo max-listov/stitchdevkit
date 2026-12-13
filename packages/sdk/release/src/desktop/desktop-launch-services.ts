@@ -10,7 +10,7 @@ import type { DesktopStepRunner } from './desktop-release-steps.ts';
 const LAUNCHSERVICES_TIMEOUT_MS = 60_000;
 
 /** Adapts `DesktopStepRunner` for `stitchkit/service-host/macos` so tests stay isolated from host `lsregister`. */
-export function desktopMacosRunner(run: DesktopStepRunner): MacosCommandRunner {
+function desktopMacosRunner(run: DesktopStepRunner): MacosCommandRunner {
   return {
     async runCommand(executable, args, options) {
       return await run({

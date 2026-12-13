@@ -31,7 +31,7 @@ export const ProbeTlsOptionsSchema = z
     },
   );
 
-export type ProbeTlsOptions = z.infer<typeof ProbeTlsOptionsSchema>;
+type ProbeTlsOptions = z.infer<typeof ProbeTlsOptionsSchema>;
 
 /** TLS overrides belong only to HTTPS requests. */
 export function refineProbeTlsUrl(
@@ -49,7 +49,7 @@ export function refineProbeTlsUrl(
 }
 
 /** Resolved TLS handshake options forwarded to `fetch`. */
-export interface ProbeTlsInit {
+interface ProbeTlsInit {
   tls: { serverName?: string; ca?: string };
 }
 
@@ -102,11 +102,12 @@ function retryAfterMs(response: Response): number | undefined {
 export async function fetchProbeResponse(
   url: string,
   init?: Omit<RequestInit, 'signal'> & Partial<ProbeTlsInit>,
+  deadline?: AbortSignal,
 ): Promise<Response> {
   try {
     return await fetch(url, {
       ...init,
-      signal: AbortSignal.timeout(PROBE_REQUEST_TIMEOUT_MS),
+      signal: deadline ?? AbortSignal.timeout(PROBE_REQUEST_TIMEOUT_MS),
     });
   } catch (error) {
     throw transientTransportFailure({

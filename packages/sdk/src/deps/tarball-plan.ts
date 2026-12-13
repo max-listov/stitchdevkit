@@ -47,14 +47,14 @@ export interface TarballArchiveUpdateReport {
 }
 
 /** One verified archive file to write atomically and its superseded archive paths to remove after install. */
-export interface PlannedTarballWrite {
+interface PlannedTarballWrite {
   readonly packageName: string;
   readonly head: VerifiedTarballReleaseHead;
   readonly targetPath: string;
   readonly replacedPaths: readonly string[];
 }
 
-export interface PlannedTarballUpgrades {
+interface PlannedTarballUpgrades {
   readonly changesByRoot: ReadonlyMap<number, PlannedDependencyChange[]>;
   readonly heldByRoot: ReadonlyMap<number, HeldDependencyReport[]>;
   readonly writes: readonly PlannedTarballWrite[];

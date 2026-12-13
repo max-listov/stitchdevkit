@@ -1,12 +1,6 @@
-import { lstat, readFile, realpath } from 'node:fs/promises';
+import { readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { z } from 'zod';
 import type { LoadedReleaseContext } from './accountability/inspect.ts';
-import {
-  ambientEnvironmentWithoutInspector,
-  commandText,
-  runFiniteCommand,
-} from './command.ts';
 import { sdkDependencyPins, sdkPeerRanges } from './consumer-dependency-overrides.ts';
 import { resolveConsumerInstallRoots } from './consumer-install-roots.ts';
 import {
@@ -24,12 +18,10 @@ import {
   extractFrozenPackageArchive,
   listSdkOwnedFiles,
 } from './frozen-package-archive.ts';
-import { isMissing } from './fs-presence.ts';
 import {
   assertApplicationSharesPeers,
   assertInstalledSdkDependencyPins,
   installedSdk,
-  SdkMetadataSchema,
 } from './installed-sdk-provider.ts';
 import { DEVKIT_PACKAGE_NAME } from './package-identity.ts';
 import { readPackageImportInventory } from './package-import-inventory.ts';
@@ -42,130 +34,21 @@ import {
   assertPackedPackageContract,
   readPackedPackageManifest,
 } from './packed-package.ts';
+import {
+  nearestPackage,
+  requiredOnThisHost,
+  resolveInFreshProcess,
+  SdkMetadataSchema,
+  type SdkResolveRequest,
+  verifyProviderResolution,
+} from './sdk-provider-resolution.ts';
 import type { DevKitSuiteManifest } from './suite.ts';
 
 type ResolvedSdk = Awaited<ReturnType<typeof installedSdk>>;
 
-const PackageNameSchema = z.object({ name: z.string().optional() });
-const RESOLVER_PROGRAM =
-  'console.log(JSON.stringify(JSON.parse(process.argv[1]).map(({ specifier, from }) => { try { return Bun.resolveSync(specifier, from); } catch { return null; } })));';
-const RESOLVER_TIMEOUT_MS = 30_000;
-const RESOLVER_OUTPUT_MAX_BYTES = 1024 * 1024;
-
-interface ResolveRequest {
-  readonly specifier: string;
-  readonly from: string;
-}
-
 interface WantedSpecifier {
   readonly name: string;
   readonly specifier: string;
-}
-
-async function nearestPackage(name: string, requester: string): Promise<string> {
-  let directory = requester;
-  while (true) {
-    const candidate = path.join(directory, 'node_modules', name);
-    try {
-      await lstat(candidate);
-    } catch (cause) {
-      if (!isMissing(cause)) throw cause;
-      const parent = path.dirname(directory);
-      if (parent === directory)
-        throw new Error(`devkit-sdk-package-unavailable: ${name} from ${requester}`);
-      directory = parent;
-      continue;
-    }
-    return await realpath(candidate);
-  }
-}
-
-async function packageOwner(entry: string, name: string) {
-  let directory = path.dirname(entry);
-  while (true) {
-    try {
-      const manifest: unknown = JSON.parse(
-        await readFile(path.join(directory, 'package.json'), 'utf8'),
-      );
-      if (PackageNameSchema.parse(manifest).name === name)
-        return { root: directory, metadata: SdkMetadataSchema.parse(manifest) };
-    } catch (cause) {
-      if (!isMissing(cause)) throw cause;
-    }
-    const parent = path.dirname(directory);
-    if (parent === directory) throw new Error(`devkit-sdk-owner-not-found: ${name}`);
-    directory = parent;
-  }
-}
-
-async function resolveInFreshProcess(
-  requests: readonly ResolveRequest[],
-  cwd: string,
-  bunExecutable: string,
-): Promise<Array<string | null>> {
-  if (!path.isAbsolute(bunExecutable))
-    throw new Error('devkit-sdk-resolver-runtime-must-be-absolute');
-  if (requests.length === 0) return [];
-  const resolved = await runFiniteCommand({
-    argv: [
-      await realpath(bunExecutable),
-      '--no-install',
-      '--eval',
-      RESOLVER_PROGRAM,
-      '--',
-      JSON.stringify(requests),
-    ],
-    cwd,
-    environment: ambientEnvironmentWithoutInspector(),
-    descendants: 'terminate-after-leader',
-    output: { capture: { maxBytes: RESOLVER_OUTPUT_MAX_BYTES } },
-    timeoutMs: RESOLVER_TIMEOUT_MS,
-  });
-  if (resolved.exitCode !== 0) throw new Error(`devkit-sdk-resolver-failed: from ${cwd}`);
-  return z
-    .array(z.string().nullable())
-    .parse(JSON.parse(commandText(resolved, 'stdout', { trim: true })));
-}
-
-function requiredOnThisHost(name: string): boolean {
-  const target = /binding-(linux|darwin)-(x64|arm64)(?:-|$)/.exec(name);
-  if (target && (target[1] !== process.platform || target[2] !== process.arch))
-    return false;
-  const libc = z
-    .object({ header: z.object({ glibcVersionRuntime: z.string().optional() }) })
-    .safeParse(process.report?.getReport());
-  if (process.platform !== 'linux' || !libc.success) return true;
-  if (name.endsWith('-musl')) return !libc.data.header.glibcVersionRuntime;
-  if (name.endsWith('-gnu')) return Boolean(libc.data.header.glibcVersionRuntime);
-  return true;
-}
-
-async function verifyProviderResolution(input: {
-  name: string;
-  specifier: string;
-  requester: string;
-  expectedRoot: string;
-  own: string | null | undefined;
-  seen: string | null | undefined;
-}): Promise<ResolvedSdk> {
-  if (!input.own || !input.seen)
-    throw new Error(
-      `devkit-sdk-package-unavailable: ${input.specifier} from ${input.requester}`,
-    );
-  const [entry, provider] = await Promise.all([
-    realpath(input.own),
-    realpath(input.seen),
-  ]);
-  const owner = await packageOwner(entry, input.name);
-  if (owner.root !== input.expectedRoot || provider !== entry)
-    throw new Error(
-      `devkit-sdk-shadow-provider-or-stale-resolution: ${input.specifier} from ${input.requester} resolves to ${provider}, ${
-        provider.split(path.sep).includes('node_modules')
-          ? 'a closer or stale copy of the package'
-          : 'a path alias outside any installed package'
-      }, instead of ${entry}`,
-    );
-  return { entry, ...owner };
 }
 
 /** Resolve every declaring boundary's installed SDK in one fresh Bun process. */
@@ -198,7 +81,7 @@ async function resolveInstalledSdks<T extends { name: string; packageFile: strin
   }
   const resolved = await resolveInFreshProcess(
     items.flatMap((item, index) => [
-      { specifier: item.name, from: roots[index] ?? '' },
+      { specifier: item.name, exportsOf: { name: item.name, root: roots[index] ?? '' } },
       { specifier: item.name, from: requesters[index] ?? '' },
     ]),
     consumerRoot,
@@ -482,7 +365,7 @@ async function verifyInstalledSdkPinsAndPeers(input: {
 
   const pinPlansByRoot = new Map<string, PromiseSettledResult<SdkPinPlan>>();
   const pinSlices = new Map<string, { start: number; count: number }>();
-  const requests: ResolveRequest[] = [];
+  const requests: SdkResolveRequest[] = [];
   for (const [index, sdk] of uniqueSdks.entries()) {
     const outcome = pinPlanOutcomes[index];
     if (!outcome) continue;
@@ -493,7 +376,10 @@ async function verifyInstalledSdkPinsAndPeers(input: {
     for (const { name, specifier } of plan.wanted) {
       const root = plan.roots.get(name);
       if (root === undefined) continue;
-      requests.push({ specifier, from: root }, { specifier, from: sdk.root });
+      requests.push(
+        { specifier, exportsOf: { name, root } },
+        { specifier, from: sdk.root },
+      );
     }
     pinSlices.set(sdk.root, { start, count: requests.length - start });
   }
@@ -660,6 +546,7 @@ async function assertNpmConsumerSdkDependencies(
 
   const [topologyOutcome, importsOutcome] = await Promise.allSettled([
     assertConsumerSdkTopology({
+      consumerRoot: loaded.root,
       items,
       packageRoots: topology.packageRoots,
       packageContents: {},
@@ -750,6 +637,7 @@ export async function assertConsumerSdkDependencies(
     const [topologyOutcome, importsOutcome, resolvedSdksOutcome] =
       await Promise.allSettled([
         assertConsumerSdkTopology({
+          consumerRoot: loaded.root,
           items,
           packageRoots: topology.packageRoots,
           packageContents: {},

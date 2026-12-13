@@ -72,7 +72,7 @@ export const PublicationEvidenceSchema = z.object({
   /** Provider/registry coordination, when a declared observer owns the run. */
   coordination: PublicationCoordinationEvidenceSchema.nullable().default(null),
 });
-export const StrictPublicationEvidenceSchema = z.strictObject({
+const StrictPublicationEvidenceSchema = z.strictObject({
   ...PublicationEvidenceBaseShape,
   coordination: StrictPublicationCoordinationEvidenceSchema.nullable().default(null),
 });
@@ -133,7 +133,7 @@ export const ReleasePublicationEventPayloadSchema = z
   })
   .superRefine(refinePublicationEventPayload);
 
-export const StrictReleasePublicationEventPayloadSchema = z
+const StrictReleasePublicationEventPayloadSchema = z
   .strictObject({
     ...ReleasePublicationEventPayloadCommonShape,
     releaseContent: StrictReleaseContentSchema.optional(),

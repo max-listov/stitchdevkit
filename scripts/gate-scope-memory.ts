@@ -27,7 +27,7 @@ const UNIT_STARTED = '39f53479d3a045ac8e11786248231fbf';
 const UNIT_OOM_KILLED = 'fe6faa94e7774663a0da52717891d8ef';
 
 /** A process the kernel killed in the scope, and the cgroup whose limit it was killed for. */
-export interface ScopeOomKill {
+interface ScopeOomKill {
   task: string;
   pid: number;
   /** `oom_memcg`: the scope itself, or a slice above it whose own limit was reached first. */

@@ -16,7 +16,7 @@ const HASH_BATCH_SIZE = 64;
 const GIT_QUERY_TIMEOUT_MS = 60_000;
 const GIT_QUERY_MAX_BYTES = 1024 * 1024;
 
-export const GateFreshnessModeSchema = z.enum(['full', 'selective']);
+const GateFreshnessModeSchema = z.enum(['full', 'selective']);
 export type GateFreshnessMode = z.infer<typeof GateFreshnessModeSchema>;
 
 const GateFreshnessFileEntrySchema = z.strictObject({
@@ -49,7 +49,7 @@ export interface GateWorktreeSnapshot {
   readonly files: Readonly<Record<string, GateFreshnessFileEntry>>;
 }
 
-export interface GitBoundaries {
+interface GitBoundaries {
   readonly realRoot: string;
   readonly toplevel: string;
   readonly gitDir: string;

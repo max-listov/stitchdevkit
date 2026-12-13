@@ -27,7 +27,7 @@ export const BacklogClassificationSchema = z.strictObject({
   schema: z.literal('backlog-classification/v1'),
   projects: z.array(ProjectSchema),
 });
-export type BacklogClassification = z.infer<typeof BacklogClassificationSchema>;
+type BacklogClassification = z.infer<typeof BacklogClassificationSchema>;
 
 function missing(value: unknown): boolean {
   return value === undefined || value === null || value === '';

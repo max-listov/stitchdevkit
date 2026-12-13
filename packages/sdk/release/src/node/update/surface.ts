@@ -103,9 +103,7 @@ export const CURRENT_NODE_SURFACE: NodeSurface = NodeSurfaceSchema.parse({
 export type NodeSurfaceEnforcement = 'vendored-engine' | 'node-owned-engine';
 
 export type NodeSurfaceRefusalReason =
-  | 'project-newer'
-  | 'project-older-than-supported'
-  | 'not-declared';
+  'project-newer' | 'project-older-than-supported' | 'not-declared';
 
 export type NodeSurfaceVerdict =
   | { status: 'compatible'; node: NodeSurface; project: ProjectSurfaceRequirement }

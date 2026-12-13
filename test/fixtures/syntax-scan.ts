@@ -16,7 +16,7 @@ export interface Finding {
   reason: string;
 }
 
-export type Inspect = (file: string, sourceFile: SourceFile) => Finding[];
+type Inspect = (file: string, sourceFile: SourceFile) => Finding[];
 
 export const repositoryRoot = path.resolve(import.meta.dir, '..', '..');
 

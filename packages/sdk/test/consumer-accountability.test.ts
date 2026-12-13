@@ -12,7 +12,9 @@ import {
 import path from 'node:path';
 import { requireProcess } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
+import { ConsumerCheckFailure } from '../src/accountability/consumer-check-failure.ts';
 import { RELEASE_STATE_ROOT_ENV } from '../src/application-state-root.ts';
+import { consumerCheckFailureExit } from '../src/consumer-verify-cli.ts';
 import { doctorConsumer } from '../src/doctor.ts';
 import { publishGateAttestation, readGateAttestation } from '../src/gate-attestation.ts';
 import { inspectGateFreshness } from '../src/gate-freshness.ts';
@@ -897,6 +899,28 @@ describe('self accountability', () => {
     const value = await accountabilityConsumer(['exit 3']);
     await expect(verifySelf(keyed(value))).rejects.toThrow('Consumer check failed');
     expect(await Bun.file(value.attestationPath).exists()).toBeFalse();
+  });
+
+  /*
+   * A red step is the gate's verdict. `devkit verify` once ended it as an uncaught error, so the
+   * operator read the source lines of the bundle that threw it and its stack under the step's
+   * own output, as if the verifier had crashed.
+   */
+  test('a failed check ends the command as one error line and its next step, exit 1', async () => {
+    const value = await accountabilityConsumer(['exit 3']);
+    const failure = await verifySelf(keyed(value)).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(failure).toBeInstanceOf(ConsumerCheckFailure);
+    const lines: string[] = [];
+    expect(consumerCheckFailureExit(failure, (line) => lines.push(line))).toBe(1);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toStartWith('error: Consumer check failed: ');
+    expect(lines[1]).toStartWith('Next: fix what the ');
+    expect(lines.join('\n')).not.toContain('    at ');
+    const defect = new TypeError('broken verifier');
+    expect(() => consumerCheckFailureExit(defect, () => undefined)).toThrow(defect);
   });
 
   test('a drifting run preserves previous evidence and legacy post-run-only evidence is not reusable', async () => {

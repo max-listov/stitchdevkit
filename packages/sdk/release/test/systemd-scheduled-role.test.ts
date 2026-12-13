@@ -86,17 +86,17 @@ describe('the units of a scheduled role', () => {
      * Timestamps derive milliseconds from full 9-digit `%N` instead of `%3N`, because uutils `date`
      * drops leading zeros before truncating `%3N`.
      */
-    expect(start).toContain('$(($(date +%%s%%N)/1000000))');
+    expect(start).toContain('$$(($$(date +%%s%%N)/1000000))');
     expect(start).not.toContain('%%3N');
-    expect(stop).toContain('\\"$SERVICE_RESULT\\"');
-    expect(stop).toContain('\\"$EXIT_STATUS\\"');
-    expect(stop).toContain('$(($(date +%%s%%N)/1000000))');
+    expect(stop).toContain('\\"$$SERVICE_RESULT\\"');
+    expect(stop).toContain('\\"$$EXIT_STATUS\\"');
+    expect(stop).toContain('$$(($$(date +%%s%%N)/1000000))');
     expect(stop).not.toContain('%%3N');
     expect(stop).toContain('%%s');
     expect(stop).not.toContain('${');
     /* The end carries its own start, read from the start record only when it names this run. */
     expect(stop).toContain(
-      `grep -q \\"$INVOCATION_ID\\" '/srv/example-service/state/runtime/systemd/devkit-probe-sweep.service.run-started.json'`,
+      `grep -q \\"$$INVOCATION_ID\\" '/srv/example-service/state/runtime/systemd/devkit-probe-sweep.service.run-started.json'`,
     );
     expect(stop).toContain('\\"startedAtMs\\":%%s');
     expect(service.some((line) => line.startsWith('Restart='))).toBe(false);
@@ -130,8 +130,8 @@ describe('the units of a scheduled role', () => {
       .find((entry) => entry.startsWith('ExecStartPre=+/bin/sh -c '));
     if (!line) throw new Error('ExecStartPre missing');
     const quoted = line.slice('ExecStartPre=+/bin/sh -c '.length);
-    /* Reverse systemd's argv quoting and `%%` specifier escape before handing the script to `/bin/sh`. */
-    const script = JSON.parse(quoted).replaceAll('%%', '%');
+    /* Reverse systemd's argv quoting and its `%%` and `$$` escapes before handing the script to `/bin/sh`. */
+    const script = JSON.parse(quoted).replaceAll('%%', '%').replaceAll('$$', '$');
     const ran = await runProcess(['/bin/sh', '-c', script], root, {
       environmentWith: {
         PATH: `${bin}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`,

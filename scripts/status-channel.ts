@@ -14,7 +14,7 @@ import type { FleetNode, Line, ReadCommand } from './status-line.ts';
 const GithubReleaseSchema = z.object({ tagName: z.string().regex(/^v\d+\.\d+\.\d+$/) });
 const NpmLatestSchema = z.object({ version: ReleaseVersionSchema });
 
-export type RegistryRead = (url: string) => Promise<unknown>;
+type RegistryRead = (url: string) => Promise<unknown>;
 
 const readRegistry: RegistryRead = async (url) => {
   const response = await fetch(url, { signal: AbortSignal.timeout(15_000) });

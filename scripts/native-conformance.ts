@@ -30,11 +30,11 @@ import { describeSuiteTiming, junitFileTimes } from './junit-summary.ts';
  * run that measures them, and it writes them here when `DEVKIT_NATIVE_TIMINGS_OUT` names a path
  * outside the checkout — refreshing the schedule is copying that file over this one.
  */
-export const NATIVE_TIMINGS_FILE = path.resolve(
+const NATIVE_TIMINGS_FILE = path.resolve(
   import.meta.dir,
   '../test/native-test-timings.json',
 );
-export const NATIVE_TIMINGS_OUT_ENVIRONMENT = 'DEVKIT_NATIVE_TIMINGS_OUT';
+const NATIVE_TIMINGS_OUT_ENVIRONMENT = 'DEVKIT_NATIVE_TIMINGS_OUT';
 
 /**
  * What the lane measured of itself: its parallelism, and its schedule when asked. The verdict is the

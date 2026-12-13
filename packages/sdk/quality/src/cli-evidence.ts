@@ -50,20 +50,10 @@ async function resolveEvidenceTarget(
   const parentDir = path.dirname(absolute);
   const parentName = path.basename(parentDir);
 
-  if (baseName === 'proof-of-work') {
-    const docDir = parentDir;
-    const repoRoot = (await findRepositoryRootUpwards(docDir)) ?? path.dirname(docDir);
-    const relativeDoc = path.relative(repoRoot, docDir).split(path.sep).join('/');
-    return {
-      root: repoRoot,
-      documentationRoots: [relativeDoc === '' ? '.' : relativeDoc],
-      ...(explicitBacklog ? { backlogRoots: explicitBacklog } : {}),
-    };
-  }
-  if (baseName === 'evidence') {
-    const docDir = parentDir;
-    const repoRoot = (await findRepositoryRootUpwards(docDir)) ?? path.dirname(docDir);
-    const relativeDoc = path.relative(repoRoot, docDir).split(path.sep).join('/');
+  if (baseName === 'proof-of-work' || baseName === 'evidence') {
+    const repoRoot =
+      (await findRepositoryRootUpwards(parentDir)) ?? path.dirname(parentDir);
+    const relativeDoc = path.relative(repoRoot, parentDir).split(path.sep).join('/');
     return {
       root: repoRoot,
       documentationRoots: [relativeDoc === '' ? '.' : relativeDoc],

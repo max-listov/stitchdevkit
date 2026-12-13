@@ -4,7 +4,7 @@ description: One declaration, verified producer artifacts and exact runtime bind
 type: architecture
 status: active
 created: 2026-10-12 10:55 +07:00
-updated: 2026-12-09 19:54 +04:00
+updated: 2026-12-13 00:06 +04:00
 ---
 
 # The single managed deployment contract
@@ -470,10 +470,11 @@ export default defineApp({
 });
 ```
 
-`defineApp` derives gates (`check`, `test`, optional `gates.lifecycle`, and `gates.source`) and builds
-from `package.json`, readiness from each role's preset (`bunApi`, `nextApp`, `bunWorker`,
-`telegramBot`), ports and host roots from the node profile, HTTP routes and `availabilityMeasurement`
-from `.passport.json`, and local DEV stand roles for `devkit-dev` from `roles` and their optional
+By default, `defineApp` derives gates and builds from `package.json`, readiness from the role
+presets, ports and host roots from the node profile, and HTTP routes and availability targets
+from `.passport.json`. The [short declaration](managed-application-runtime.md) can order or
+customize those gates, reuse a role probe for readiness, name several routes on one role and
+provide an explicit `availabilityMeasurement`. Local DEV stands use `roles` and their optional
 `dev` overrides. Lower-level declarations (`scripts/release/declaration.ts` or
 `scripts/release/project-config.ts` exporting `managedApplicationRelease`, `staticSiteRelease`, or a
 canonical `releaseDeployConfig`) continue to work through the same `devkit-release` entrypoint.

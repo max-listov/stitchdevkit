@@ -12,7 +12,7 @@ export interface ManagedApplicationGate {
 }
 
 /** Kinds of derived gates a managed application, role, or part may declare. */
-export type ComponentGateKind = 'check' | 'test' | 'lifecycle';
+type ComponentGateKind = 'check' | 'test' | 'lifecycle';
 
 /** Canonical derived gate id for a managed application, role, or part component. */
 export function componentGateId(componentId: string, kind: ComponentGateKind): string {

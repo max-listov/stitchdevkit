@@ -1,8 +1,10 @@
 import { lstatSync, readdirSync, type Stats } from 'node:fs';
+import { readFile, readlink, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { isMissing } from '../../../../src/index.ts';
 import { readRunAdmissions } from '../../run/admission.ts';
 import { admissionProcessIsHeld } from '../../run/admission-process.ts';
+import { sliceCgroupPath } from '../../run/envelope.ts';
 import { liveRunScopes } from '../../run/scope-census.ts';
 import { ownCgroup } from '../../system/cgroup-memory.ts';
 import { canonicalRepositoryPath } from '../../system/repository-path.ts';
@@ -81,7 +83,9 @@ export async function inspectNodeActiveRuns(input: {
   profileFile?: string;
   cgroupRoot?: string;
   ownCgroup?: string | null;
-}): Promise<{ status: 'ok'; count: number } | { status: 'unavailable'; reason: string }> {
+  /** Where processes are read (`/proc`); a test names its own. */
+  procRoot?: string;
+}): Promise<NodeActiveRunsResult> {
   let admissionRoot = input.stateRoot;
   let slice: string | undefined;
   try {
@@ -95,27 +99,126 @@ export async function inspectNodeActiveRuns(input: {
   }
   try {
     const registry = await readRunAdmissions(admissionRoot);
-    let living = 0;
+    const procRoot = input.procRoot ?? '/proc';
+    const admitted: NodeActiveRun[] = [];
     for (const entry of registry.admissions) {
-      if (await admissionProcessIsHeld(entry, {})) living += 1;
+      if (!(await admissionProcessIsHeld(entry, {}))) continue;
+      admitted.push({
+        startedAt: entry.admittedAt,
+        cwd: await processDirectory(procRoot, entry.pid),
+      });
     }
-    const scopes =
+    const cgroupRoot = input.cgroupRoot ?? '/sys/fs/cgroup';
+    const scopeNames =
       slice === undefined
         ? []
         : await liveRunScopes({
             slice,
             own: input.ownCgroup === undefined ? ownCgroup() : input.ownCgroup,
-            ...(input.cgroupRoot ? { cgroupRoot: input.cgroupRoot } : {}),
+            cgroupRoot,
           });
-    return { status: 'ok', count: Math.max(living, scopes.length) };
+    const scopes: NodeActiveRun[] = [];
+    for (const name of scopeNames) {
+      const leader = await scopeLeader(
+        path.join(cgroupRoot, sliceCgroupPath(slice ?? ''), name),
+      );
+      scopes.push({
+        startedAt: null,
+        cwd: leader === null ? null : await processDirectory(procRoot, leader),
+      });
+    }
+    return { status: 'ok', ...countRuns(admitted, scopes), admitted, scopes };
   } catch {
     return { status: 'unavailable', reason: 'run-admissions-unreadable' };
   }
 }
 
-export type NodeActiveRunsResult =
-  | { status: 'ok'; count: number }
+/** One live run: when it was admitted (null for a scope nobody admitted) and the directory it runs in. */
+interface NodeActiveRun {
+  readonly startedAt: string | null;
+  /** The run's working directory, resolved; null when the node cannot read it. */
+  readonly cwd: string | null;
+}
+
+/**
+ * The node's live runs, counted, and when the earliest of them was admitted (null when one is
+ * unrecorded). `admitted` and `scopes` are the runs themselves, so a stand counts only its own.
+ */
+type NodeActiveRunsResult =
+  | {
+      status: 'ok';
+      count: number;
+      earliestStartedAt: string | null;
+      admitted: readonly NodeActiveRun[];
+      scopes: readonly NodeActiveRun[];
+    }
   | { status: 'unavailable'; reason: string };
+
+/**
+ * How many runs there are and since when. A run holds an admission, a scope in the run slice, or
+ * both, so the count is the larger of the two; a live scope beyond the admissions is a run whose
+ * start nobody recorded, and then no start is claimed.
+ */
+function countRuns(
+  admitted: readonly NodeActiveRun[],
+  scopes: readonly NodeActiveRun[],
+): { count: number; earliestStartedAt: string | null } {
+  let earliestMs: number | null = null;
+  for (const run of admitted) {
+    const ms = run.startedAt === null ? null : Date.parse(run.startedAt);
+    if (ms !== null && (earliestMs === null || ms < earliestMs)) earliestMs = ms;
+  }
+  const startKnown = scopes.length <= admitted.length;
+  return {
+    count: Math.max(admitted.length, scopes.length),
+    earliestStartedAt:
+      startKnown && earliestMs !== null ? new Date(earliestMs).toISOString() : null,
+  };
+}
+
+async function processDirectory(procRoot: string, pid: number): Promise<string | null> {
+  try {
+    return await readlink(path.join(procRoot, String(pid), 'cwd'));
+  } catch {
+    // tolerates: a process that ended, or one this account may not read, cannot be placed in a stand.
+    return null;
+  }
+}
+
+async function scopeLeader(cgroup: string): Promise<number | null> {
+  // tolerates: a scope that emptied between the census and this read has no process to place.
+  const procs = await readFile(path.join(cgroup, 'cgroup.procs'), 'utf8').catch(() => '');
+  const first = Number.parseInt(procs.split('\n')[0] ?? '', 10);
+  return Number.isInteger(first) && first > 0 ? first : null;
+}
+
+/**
+ * Whether a run belongs to the stand: its directory is the stand's root or under it. A run whose
+ * directory the node cannot read is the stand's only when `unknown` says so.
+ */
+function runsInStand(root: string, cwd: string | null, unknown: boolean): boolean {
+  if (cwd === null) return unknown;
+  return cwd === root || cwd.startsWith(`${root}/`);
+}
+
+/**
+ * The runs of the node that run inside the stand's tree, counted like the node's. A run elsewhere
+ * on the node is not the stand's activity: it neither keeps the stand hot, dates its `since`, nor
+ * holds its park. Reading activity leaves a run of unknown directory out (`unknown: false`);
+ * parking, which deletes files, counts it in (`unknown: true`).
+ */
+export async function standRuns(
+  stand: Pick<NodeDevStandDeclaration, 'projectRoot'>,
+  runs: Extract<NodeActiveRunsResult, { status: 'ok' }>,
+  unknown: boolean,
+): Promise<{ count: number; earliestStartedAt: string | null }> {
+  // tolerates: a root that no longer resolves is compared as declared.
+  const root = await realpath(stand.projectRoot).catch(() => stand.projectRoot);
+  return countRuns(
+    runs.admitted.filter((run) => runsInStand(root, run.cwd, unknown)),
+    runs.scopes.filter((run) => runsInStand(root, run.cwd, unknown)),
+  );
+}
 
 export type StandSourceScanResult =
   | { status: 'measured'; lastSourceChangeMs: number; sourceFileCount: number }
@@ -215,16 +318,18 @@ export async function measureStandActivity(input: {
   activeRuns?: NodeActiveRunsResult;
   sourceScan?: StandSourceScanResult;
 }): Promise<DevStandActivityObservation> {
-  const runs = input.activeRuns ?? (await inspectNodeActiveRuns(input));
-  if (runs.status === 'unavailable') {
+  const nodeRuns = input.activeRuns ?? (await inspectNodeActiveRuns(input));
+  if (nodeRuns.status === 'unavailable') {
     return {
       status: 'unavailable',
       lastSourceChangeAt: null,
       sourceFileCount: null,
       activeRuns: null,
-      reason: runs.reason,
+      activeRunsSince: null,
+      reason: nodeRuns.reason,
     };
   }
+  const runs = await standRuns(input.stand, nodeRuns, false);
   const source = input.sourceScan ?? (await scanStandSources(input.stand));
   if (source.status === 'unavailable') {
     return {
@@ -232,6 +337,7 @@ export async function measureStandActivity(input: {
       lastSourceChangeAt: null,
       sourceFileCount: null,
       activeRuns: runs.count,
+      activeRunsSince: runs.earliestStartedAt,
       reason: source.reason,
     };
   }
@@ -240,8 +346,38 @@ export async function measureStandActivity(input: {
     lastSourceChangeAt: new Date(source.lastSourceChangeMs).toISOString(),
     sourceFileCount: source.sourceFileCount,
     activeRuns: runs.count,
+    activeRunsSince: runs.earliestStartedAt,
     reason: null,
   };
+}
+
+/**
+ * When a stand held hot by node runs became hot: the earliest moment it was already hot — a run's
+ * admission, a source change still inside the idle window, a stored hot `since` while extended.
+ * A scope can outlive its admission. Without a recorded start or a known hot interval,
+ * the start is unknown on every read.
+ */
+function hotWithRunsSince(
+  input: {
+    stand: NodeDevStandDeclaration;
+    stored: DevStandStoredState | undefined;
+    activity: DevStandActivityObservation;
+    defaultIdleAfterSeconds: number;
+    now: Date;
+  },
+  lastSourceMs: number,
+): string | null {
+  const nowMs = input.now.getTime();
+  const idleAfterMs =
+    (input.stand.activity?.idleAfterSeconds ?? input.defaultIdleAfterSeconds) * 1_000;
+  const starts: number[] = [];
+  if (input.activity.activeRunsSince !== null)
+    starts.push(Date.parse(input.activity.activeRunsSince));
+  const lastWakeMs = input.stored?.lastWake ? Date.parse(input.stored.lastWake.at) : 0;
+  const lastActiveMs = Math.max(lastSourceMs, lastWakeMs);
+  if (nowMs - lastActiveMs < idleAfterMs) starts.push(lastActiveMs);
+  if (starts.length > 0) return new Date(Math.min(...starts)).toISOString();
+  return input.stored?.state === 'hot' ? input.stored.since : null;
 }
 
 /**
@@ -257,7 +393,9 @@ export function computeDevStandState(input: {
   activity: DevStandActivityObservation;
   defaultIdleAfterSeconds: number;
   now: Date;
-}): { state: DevStandState; since: string } {
+}):
+  | { state: 'hot'; since: string | null }
+  | { state: Exclude<DevStandState, 'hot'>; since: string } {
   const nowMs = input.now.getTime();
   const nowIso = input.now.toISOString();
   const pin = input.stored?.pin ?? null;
@@ -283,10 +421,10 @@ export function computeDevStandState(input: {
   ) {
     return { state: 'unknown', since: input.stored?.since ?? nowIso };
   }
-  if ((input.activity.activeRuns ?? 0) > 0) {
-    return { state: 'hot', since: nowIso };
-  }
   const lastSourceMs = Date.parse(input.activity.lastSourceChangeAt);
+  if ((input.activity.activeRuns ?? 0) > 0) {
+    return { state: 'hot', since: hotWithRunsSince(input, lastSourceMs) };
+  }
   const lastWakeMs = input.stored?.lastWake ? Date.parse(input.stored.lastWake.at) : 0;
   const extendedMs = input.stored?.extendedUntil
     ? Date.parse(input.stored.extendedUntil)

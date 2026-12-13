@@ -18,6 +18,17 @@ export const DeploymentReaderSchema = z.union([
 ]);
 export type DeploymentReader = z.infer<typeof DeploymentReaderSchema>;
 
+/**
+ * How far the node's web server may traverse (`--x` POSIX ACL) a deployment that has no `static`
+ * target of its own (for example a host-owned web server serving distribution files under
+ * `<runtimeRoot>` or proxying a Unix socket under `<runtimeRoot>/state/`).
+ *
+ * - `'runtime-root'`: lets the web server cross `<runtimeRoot>` alone (`state` stays closed).
+ * - `'state'`: lets the web server cross `<runtimeRoot>` and `<runtimeRoot>/state` (keeping
+ *   `state/runtime` and private files/subdirectories closed).
+ */
+export const WebServerTraversalScopeSchema = z.enum(['runtime-root', 'state']);
+
 /** The ACL entry that lets `reader` across a directory and no further. */
 export function deploymentReaderAclEntry(reader: DeploymentReader): string {
   return 'user' in reader ? `user:${reader.user}:--x` : `group:${reader.group}:--x`;

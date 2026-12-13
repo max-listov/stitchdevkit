@@ -8,7 +8,7 @@ import {
 } from './stable-registry.ts';
 import { lookupDependencyPin, type ManifestDocument } from './upgrade-plan.ts';
 
-export type OutdatedDependencySection = 'dependencies' | 'dev' | 'optional' | 'peer';
+type OutdatedDependencySection = 'dependencies' | 'dev' | 'optional' | 'peer';
 
 export interface OutdatedPackageRow {
   /** The dependency's name in the manifest: the alias of an `npm:` alias. */
@@ -34,7 +34,7 @@ export interface ExemptedOutdatedRow {
   readonly reason: string;
 }
 
-export interface OutdatedEvaluation {
+interface OutdatedEvaluation {
   readonly remainingUnpinnedStable: OutdatedPackageRow[];
   readonly exempted: ExemptedOutdatedRow[];
 }

@@ -4,7 +4,7 @@ description: Unified multi-section node snapshot, segmented event stream, statel
 type: architecture
 status: active
 created: 2026-12-09
-updated: 2026-12-11 17:52 +04:00
+updated: 2026-12-13 00:34 +04:00
 ---
 
 # Node Observation Contract
@@ -21,10 +21,15 @@ socket (`/run/stitchdevkit/node-read.sock`) or the StitchWire observation servic
 2. **`node-events-read` (`node-event-page/v1`, `node-event/v1`)** — segmented on-disk event stream
    (`ne1_<epoch>_<sequence>`) with long polling (`waitMs <= 25_000`) and reference pointers (`ref`)
    to detailed read operations (`host-app-failure-read`, `node-release-observation-read`,
-   `node-release-receipt-read`, `node-release-log-read`, `node-target-log-read`).
+   `node-release-receipt-read`, `node-release-log-read`, `node-target-log-read`,
+   `node-snapshot-read`).
 3. **`node-target-log-read` (`node-target-log-page/v1`)** — journald log reader for declared DevKit
    targets using stateless cursors (`tl1_<base64url>`), byte budgets (`maxBytes <= 1 MiB`), and
    `not-found` refusal for undeclared host units.
+   The byte limit starts at the requested boundary. Tail and older reads keep the newest
+   adjacent entries, head and newer reads keep the oldest. All pages return lines in chronological
+   order. Only an oversized first entry is marked `truncated`. The page's `omittedBytes` counts
+   both the truncated suffix and whole lines deferred to the next page.
 4. **Capabilities** — `node.capabilities` lists versioned `{ id, version }` pairs so observers check
    explicit capability declarations instead of inferring support from package versions or error
    strings.
@@ -85,6 +90,51 @@ health accurately when a newer node introduces a new state value.
   separate from unary concurrency (`MAX_CONCURRENT_REQUESTS = 8`). Excess waiters have `waitMs`
   clamped to `0` and answer immediately so unary `node-snapshot-read` calls are never blocked.
 
+## What the sections and the stream carry
+
+- **`apps`** names, per application, its last finished start, stop, restart or remove as
+  `lastControl`: when, the action, the surface, the outcome, who asked (`actorKind` and `actor` in
+  words), the StitchWire `caller` of a typed call and the detail; `null` when the control journal
+  holds none. A stand's or quick run's record is matched by unit, a catalog restart by selector.
+- **`stands`** has, besides one item per role (`items`, each with the root the stand is declared
+  in as `projectRoot`, and the repository, working directory and active time of its unit from
+  `apps`; a stand the declaration does not name makes the section unavailable), whether the node declares stands at all
+  (`policyConfigured`), whether it parks idle ones by itself (`autoParkEnabled`) and one entry per
+  stand (`stands`): its lifecycle (`hot | idle | cold | pinned`), since when, whether it is
+  permanent, its pin with reason, author and time, and the bytes a park would free and last freed —
+  what `node-dev-stands-read` answers. A stand held hot by a run is hot since the earliest of the
+  run's admission (`activity.activeRunsSince`) and a source change still inside the idle window,
+  never since the read. A run without an admission keeps a stored hot `since` when available.
+  If none of these times is known, `since` is null. Only a run whose working
+  directory is in the stand's tree counts (`activity.activeRuns`).
+- **`app.control`** in `apps` is one request to start, stop, restart or remove an application of
+  the node, as the control journal recorded it: phase `requested` before it runs and `finished`
+  with its outcome, the target, who asked and from where (subject `app` with id
+  `<target kind>:<target id>`). Section "Control journal" of
+  [dev-stands.md](./dev-stands.md#control-journal) names the record.
+- **`memory`** names, for each held pause, the run that holds it (`pid`, `label`, `project`, `kind`,
+  `expectedReturnAt`), and lists each run's closed pause as the node recorded it (`pauseRuns`: the
+  stands with their reasons, `endedAt`, `interrupted`, the outcome `returned | started-again |
+  left-down | started-externally`). These are the records `node-stand-pauses-read --json` writes;
+  the command, the section and the published reader (`CompatibleNodeMemoryPauseSnapshotSchema`) take
+  them from one declaration, `release/src/contract/node-memory-pause-contract.ts`.
+- **`releases.publications`** are this machine's publications, from the journal
+  `publication-observe` writes; a publication has no deployment, so `deploymentId` and `environment`
+  carry its package and registry, and `packageName`, `registry`, `version` and `stage` name them.
+- **The stream** carries `run.queued`, `run.started` and `run.finished` for every run the node admits
+  (`ref`: `node-snapshot-read` of `runs`), `memory.paused` and `memory.resumed`, and one
+  `release.transition` in `releases` for each transition of a publication (`data.publication: true`,
+  `ref`: `node-snapshot-read` of `releases`). The snapshot and the stream share the same queue
+  selection. Default discovery includes the account queue. An explicitly named profile confines
+  discovery to its own directory, even if its path matches the installed profile.
+
+The node retains the latest queue entries and admissions in `run-arrivals.json` beside the live
+queue (at most 256 records and 256 KiB). The first read establishes a baseline. Later reads merge
+new arrivals with live holders and waiters, so a command that finished between reads still emits
+its start and finish. The live queue alone decides whether a place is held. A reader that falls
+behind retention or loses access to this file can miss short runs. The node watches committed
+inputs in the selected queue and ignores its own catalog and release index locks.
+
 ## Metric availability evidence
 
 When cgroup metrics (such as `IOReadBytes`, `IOWriteBytes`, or run scope `CPUUsageNSec` /
@@ -92,6 +142,12 @@ When cgroup metrics (such as `IOReadBytes`, `IOWriteBytes`, or run scope `CPUUsa
 `null` alongside `metricEvidence: { status: 'unavailable', reason }` and never substitutes `0`.
 
 ## Socket access and peer audit
+
+The local read client, resident service and installation use the same platform paths.
+With no `socketPath`, `createLocalResidentNodeReadDelivery()` uses the account's
+`Library/Application Support/StitchDevKit/apps/run/resident-read.sock` on macOS and
+`/run/stitchdevkit/node-read.sock` on Linux. A staged node resolves the default
+under its own root. An explicit socket path is used as given.
 
 - On Linux hosts, installation ensures system group `stitchdevkit-read`.
 - The resident service runs as `root:root` so StitchWire owner sockets (`node-observation.sock`,

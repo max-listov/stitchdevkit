@@ -557,6 +557,31 @@ describe('npm-installed stitchdevkit verification and doctor', () => {
       'npm-lockfile-mismatch',
     );
 
+    // An archive put in by `overrides` carries no record of its tree: the refusal names the preview form.
+    const overriddenToArchive = await createNpmConsumer({
+      rootOverrides: { stitchdevkit: 'file:./vendor/stitchdevkit-0.293.1.tgz' },
+      lockResolvedVersion: './vendor/stitchdevkit-0.293.1.tgz',
+    });
+    const archiveRefusal = await verifyInstalledRelease({
+      root: overriddenToArchive,
+    }).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(archiveRefusal).toBeInstanceOf(InstalledReleaseRefusal);
+    expect(archiveRefusal).toMatchObject({ code: 'npm-lockfile-mismatch' });
+    expect(String(archiveRefusal)).toContain(
+      'bun run dev:deliver --consumer <dir> --preview --confirm',
+    );
+    expect(String(archiveRefusal)).toContain('.devkit/devkit-preview.json');
+    const wrongResolvedRefusal = await verifyInstalledRelease({
+      root: wrongResolved,
+    }).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(String(wrongResolvedRefusal)).not.toContain('dev:deliver');
+
     const noIntegrity = await createNpmConsumer({ lockIntegrity: null });
     expect(await refusalCode(verifyInstalledRelease({ root: noIntegrity }))).toBe(
       'npm-lockfile-mismatch',

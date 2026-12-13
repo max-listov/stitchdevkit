@@ -15,7 +15,7 @@ import { backlogSettingsFromPassport } from './passport-content.ts';
 import { resolveBacklogRoots } from './repository-layout.ts';
 
 /** What a repository reads in the vocabulary its passport declares. */
-export type VocabularyReader = 'task-bodies' | 'epoch-journals';
+type VocabularyReader = 'task-bodies' | 'epoch-journals';
 
 /**
  * The `rules.vocabulary` declaration a passport owes, decided the way `backlog --write` decides it.
@@ -24,7 +24,7 @@ export type VocabularyReader = 'task-bodies' | 'epoch-journals';
  * the labels belong to several or to none; `contents` is the passport text declaring it, or `null`
  * when nothing is decided or the text cannot be changed by insertion alone.
  */
-export interface OwedVocabularyDeclaration {
+interface OwedVocabularyDeclaration {
   readonly readers: readonly VocabularyReader[];
   readonly vocabulary: string | null;
   readonly contents: string | null;

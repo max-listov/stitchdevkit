@@ -52,7 +52,7 @@ const DevStandWakeDeclarationSchema = z.strictObject({
   probeTimeoutMs: z.number().int().min(200).max(120_000).default(15_000),
   probeIntervalMs: z.number().int().min(50).max(5_000).default(150),
 });
-export type DevStandWakeDeclaration = z.infer<typeof DevStandWakeDeclarationSchema>;
+type DevStandWakeDeclaration = z.infer<typeof DevStandWakeDeclarationSchema>;
 
 const DevStandActivityDeclarationSchema = z.strictObject({
   idleAfterSeconds: z
@@ -128,7 +128,7 @@ const DevStandPinRecordSchema = z.strictObject({
   setAt: UtcInstantSchema,
 });
 
-export const DevStandParkRecordSchema = z.strictObject({
+const DevStandParkRecordSchema = z.strictObject({
   at: UtcInstantSchema,
   dfBeforeFreeBytes: z.number().int().nonnegative(),
   dfAfterFreeBytes: z.number().int().nonnegative(),
@@ -137,12 +137,12 @@ export const DevStandParkRecordSchema = z.strictObject({
 });
 export type DevStandParkRecord = z.infer<typeof DevStandParkRecordSchema>;
 
-export const DevStandWakeRecordSchema = z.strictObject({
+const DevStandWakeRecordSchema = z.strictObject({
   at: UtcInstantSchema,
   verifiedUrls: z.array(z.string().min(1)).max(32),
 });
 
-export const DevStandStoredStateSchema = z.strictObject({
+const DevStandStoredStateSchema = z.strictObject({
   state: DevStandStateSchema,
   since: UtcInstantSchema,
   pin: DevStandPinRecordSchema.nullable(),
@@ -173,6 +173,8 @@ const DevStandActivityObservationSchema = z.strictObject({
   lastSourceChangeAt: UtcInstantSchema.nullable(),
   sourceFileCount: z.number().int().nonnegative().nullable(),
   activeRuns: z.number().int().nonnegative().nullable(),
+  /** When the earliest live run was admitted; null when none runs or one has no recorded start. */
+  activeRunsSince: UtcInstantSchema.nullable(),
   reason: z.string().min(1).nullable(),
 });
 export type DevStandActivityObservation = z.infer<
@@ -183,7 +185,7 @@ const DevStandStatusViewSchema = z.strictObject({
   id: DevStandIdSchema,
   projectId: z.string().min(1).max(128),
   state: DevStandStateSchema,
-  since: UtcInstantSchema,
+  since: UtcInstantSchema.nullable(),
   permanent: z.boolean(),
   pin: DevStandPinRecordSchema.nullable(),
   reclaimableBytes: z.number().int().nonnegative().nullable(),

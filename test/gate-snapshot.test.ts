@@ -14,6 +14,7 @@ import {
 import path from 'node:path';
 import { describeSnapshotAgreement, takeGateSnapshot } from '../scripts/gate-snapshot.ts';
 import { git } from './fixtures/git.ts';
+import { startPackageRegistry } from './fixtures/package-registry.ts';
 import { requireProcess } from './fixtures/run-process.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
@@ -95,6 +96,77 @@ test('the snapshot holds what the gates read in the checkout, and nothing else',
     'the working tree changed while the gates ran',
   );
   expect(await readFile(path.join(target, 'tracked.txt'), 'utf8')).toBe('working\n');
+}, 120_000);
+
+/*
+ * The snapshot's dependencies are its own files. Linked from Bun's cache they would share its
+ * inodes, and the mode another install gives a cached bin, or the owner the gate account takes,
+ * would reach into the snapshot (and back into the cache) while the run reads it.
+ */
+test('the snapshot installs copies of the cached files, so a later install elsewhere cannot change them', async () => {
+  const work = await tempRoot('gate-snapshot-cache-');
+  const source = path.join(work, 'tool-pkg');
+  await mkdir(path.join(source, 'bin'), { recursive: true });
+  await writeFile(
+    path.join(source, 'package.json'),
+    '{"name":"fixture-tool","version":"1.0.0","bin":{"fixture-tool":"bin/tool.js"}}\n',
+  );
+  await writeFile(path.join(source, 'bin/tool.js'), '#!/usr/bin/env bun\n');
+  await chmod(path.join(source, 'bin/tool.js'), 0o755);
+  await requireProcess([process.execPath, 'pm', 'pack', '--destination', work], source);
+  const registry = await startPackageRegistry({
+    archives: [
+      {
+        archivePath: path.join(work, 'fixture-tool-1.0.0.tgz'),
+        name: 'fixture-tool',
+        version: '1.0.0',
+      },
+    ],
+    upstream: null,
+  });
+  try {
+    const root = path.join(work, 'checkout');
+    const cache = path.join(work, 'bun-cache');
+    await mkdir(root);
+    await writeFile(
+      path.join(root, 'bunfig.toml'),
+      `[install]\nregistry = "${registry.url}/"\n\n[install.cache]\ndir = "${cache}"\n`,
+    );
+    await writeFile(
+      path.join(root, 'package.json'),
+      '{"name":"fixture","private":true,"dependencies":{"fixture-tool":"1.0.0"}}\n',
+    );
+    await writeFile(path.join(root, '.gitignore'), 'node_modules\n');
+    await requireProcess([process.execPath, 'install'], root);
+    await git(root, 'init', '-q', '-b', 'main');
+    await git(root, 'add', '.');
+    await git(
+      root,
+      '-c',
+      'user.name=f',
+      '-c',
+      'user.email=f@example.invalid',
+      'commit',
+      '-qm',
+      'base',
+    );
+    const target = path.join(await tempRoot('gate-snapshot-cache-target-'), 'tree');
+    await takeGateSnapshot({ checkout: root, target });
+    const installed = path.join(target, 'node_modules/fixture-tool/bin/tool.js');
+    expect((await stat(installed)).nlink).toBe(1);
+    expect((await stat(installed)).mode & 0o777).toBe(0o755);
+    /* Another install under a private umask gives the cached bin its mode: the snapshot keeps its own. */
+    /* The cache the install used: the run's own when the environment names one, else bunfig's. */
+    const used = (await requireProcess([process.execPath, 'pm', 'cache'], root)).trim();
+    const cached = (
+      await Array.fromAsync(new Bun.Glob('fixture-tool@1.0.0*/bin/tool.js').scan(used))
+    ).map((entry) => path.join(used, entry));
+    expect(cached).toHaveLength(1);
+    for (const entry of cached) await chmod(entry, 0o700);
+    expect((await stat(installed)).mode & 0o777).toBe(0o755);
+  } finally {
+    registry.close();
+  }
 }, 120_000);
 
 /*

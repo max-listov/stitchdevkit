@@ -20,7 +20,7 @@ export interface JournalJsonEntry {
   readonly message: string;
 }
 
-export interface TargetLogJournalQuery {
+interface TargetLogJournalQuery {
   readonly unit: string;
   readonly namespace: string | null;
   readonly cursor?: string;

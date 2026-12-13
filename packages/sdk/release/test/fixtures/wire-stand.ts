@@ -21,7 +21,7 @@ export const WIRE: WireService = {
   socketEnvironment: 'FIXTURE_WIRE_SOCKET',
 };
 
-export function wireDescriptor(revision = '1', service = WIRE.id) {
+function wireDescriptor(revision = '1', service = WIRE.id) {
   return {
     service,
     revision,

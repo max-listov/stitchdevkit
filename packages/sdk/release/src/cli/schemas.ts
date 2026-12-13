@@ -6,6 +6,7 @@ import {
 } from '../../../src/batch-land/contract.ts';
 import { RunQueueAuditSchema } from '../../../src/doctor-run-queue.ts';
 import { ConsumerDoctorResultSchema } from '../../../src/doctor-schema.ts';
+import { DevkitPreviewOutputSchema } from '../../../src/package-preview-cli.ts';
 import { DevkitVendoredOutputSchema } from '../../../src/vendored-archives-cli.ts';
 import { DevkitArtifactGateOutputSchema } from '../artifact-channel/gate-cli.ts';
 import { ConsumerUpdateIssuerConfigureResultSchema } from '../consumer-update/authority-configure.ts';
@@ -26,6 +27,7 @@ import {
   LocalCheckCacheReceiptSchema,
 } from '../runner/local-check-cache.ts';
 import { DevkitCheckOutputSchema } from '../runner/runner-repository-commands.ts';
+import { SiteOutputSchema } from '../site/contract.ts';
 import { DevkitEnvOutputSchema } from './env-contract.ts';
 import { DevkitReleasesOutputSchema } from './releases.ts';
 import { DevkitRollbackOutputSchema } from './rollback.ts';
@@ -151,9 +153,11 @@ export const DevkitHostedArchiveOutputSchema = z.strictObject({
 export const DevkitCliOutputSchemas = {
   doctor: DevkitDoctorOutputSchema,
   verify: DevkitVerifyOutputSchema,
+  site: SiteOutputSchema,
   quality: DevkitQualityOutputSchema,
   update: NodeUpdateResultSchema,
   vendored: DevkitVendoredOutputSchema,
+  preview: DevkitPreviewOutputSchema,
   run: DevkitRunOutputSchema,
   'apps-install': DevkitAppsInstallOutputSchema,
   apps: DevkitAppsOutputSchema,
@@ -193,9 +197,11 @@ export type DevkitSubcommandName = keyof typeof DevkitCliOutputSchemas;
 export const DEVKIT_SUBCOMMANDS: readonly DevkitSubcommandName[] = Object.freeze([
   'doctor',
   'verify',
+  'site',
   'quality',
   'update',
   'vendored',
+  'preview',
   'run',
   'apps-install',
   'apps',

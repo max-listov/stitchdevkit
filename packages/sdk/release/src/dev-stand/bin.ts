@@ -1,3 +1,6 @@
+import type { ReleaseActor } from '../../../src/release-actor.ts';
+import type { AppsControlAction, AppsControlSurface } from '../apps-control/contract.ts';
+import { auditedAppsControl } from '../apps-control/journal.ts';
 import { releaseDeploymentReservations } from '../deployment/reservation-release.ts';
 import {
   tryDirectQuickRunDispatch,
@@ -36,6 +39,13 @@ export async function runDevkitDev(input: {
   write?: (line: string) => void;
   skipDevkitCheck?: boolean;
   hostSurface?: boolean;
+  /** The surface the control journal names; `devkit-dev` when a person types it. */
+  surface?: AppsControlSurface;
+  /** Who asks, when the caller knows it; resolved from the process otherwise. */
+  actor?: ReleaseActor;
+  /** The StitchWire service that made a typed call, as the node verified it. */
+  caller?: string;
+  env?: Readonly<Record<string, string | undefined>>;
 }): Promise<number> {
   const write = input.write ?? ((line: string) => console.log(line));
   const directCode = await tryDirectQuickRunDispatch({
@@ -91,6 +101,33 @@ export async function runDevkitDev(input: {
     throw error;
   }
 
+  /* `up`, `down`, `restart` and `remove` are written to the node's application control journal. */
+  const audited = <Result>(
+    action: AppsControlAction,
+    run: () => Promise<Result>,
+  ): Promise<Result> =>
+    auditedAppsControl(
+      {
+        stateRoot: input.driver?.stateRoot ?? createDefaultDevStandHostDriver().stateRoot,
+        action,
+        surface: input.surface ?? 'devkit-dev',
+        ...(input.actor ? { actor: input.actor } : {}),
+        ...(input.caller ? { caller: input.caller } : {}),
+        ...(input.env ? { env: input.env } : {}),
+        target: {
+          kind: 'dev-stand',
+          id: loaded.declaration.id,
+          roles:
+            parsed.roles.length > 0
+              ? [...parsed.roles]
+              : loaded.declaration.roles.map((role) => role.id),
+          units: [],
+        },
+      },
+      run,
+      () => ({ outcome: 'ok' }),
+    );
+
   const commonIdentity = {
     ...(parsed.user !== undefined ? { user: parsed.user } : {}),
     ...(parsed.group !== undefined ? { group: parsed.group } : {}),
@@ -123,44 +160,51 @@ export async function runDevkitDev(input: {
   }
 
   if (parsed.command === 'up') {
-    const result = await upDevStand({
-      declaration: loaded.declaration,
-      repoRoot: loaded.projectRoot,
-      ...(parsed.roles.length > 0 ? { roles: parsed.roles } : {}),
-      ...commonIdentity,
-      apply: parsed.apply,
-      noApply: parsed.noApply,
-      force: parsed.force,
-      syncMemoryPolicy: parsed.syncMemoryPolicy,
-    });
+    const result = await audited('start', () =>
+      upDevStand({
+        declaration: loaded.declaration,
+        repoRoot: loaded.projectRoot,
+        ...(parsed.roles.length > 0 ? { roles: parsed.roles } : {}),
+        ...commonIdentity,
+        apply: parsed.apply,
+        noApply: parsed.noApply,
+        force: parsed.force,
+        syncMemoryPolicy: parsed.syncMemoryPolicy,
+      }),
+    );
     if (parsed.json) write(JSON.stringify(result, null, 2));
     else for (const line of formatUpText(result)) write(line);
     return 0;
   }
 
   if (parsed.command === 'down') {
-    const result = await downDevStand({
-      declaration: loaded.declaration,
-      repoRoot: loaded.projectRoot,
-      ...(parsed.roles.length > 0 ? { roles: parsed.roles } : {}),
-      ...(input.driver !== undefined ? { driver: input.driver } : {}),
-    });
+    const result = await audited('stop', () =>
+      downDevStand({
+        declaration: loaded.declaration,
+        repoRoot: loaded.projectRoot,
+        ...(parsed.roles.length > 0 ? { roles: parsed.roles } : {}),
+        ...(input.driver !== undefined ? { driver: input.driver } : {}),
+        persist: parsed.persist,
+      }),
+    );
     if (parsed.json) write(JSON.stringify(result, null, 2));
     else for (const line of formatDownText(result)) write(line);
     return 0;
   }
 
   if (parsed.command === 'restart') {
-    const result = await restartDevStand({
-      declaration: loaded.declaration,
-      repoRoot: loaded.projectRoot,
-      ...(parsed.roles.length > 0 ? { roles: parsed.roles } : {}),
-      ...commonIdentity,
-      apply: parsed.apply,
-      noApply: parsed.noApply,
-      force: parsed.force,
-      syncMemoryPolicy: parsed.syncMemoryPolicy,
-    });
+    const result = await audited('restart', () =>
+      restartDevStand({
+        declaration: loaded.declaration,
+        repoRoot: loaded.projectRoot,
+        ...(parsed.roles.length > 0 ? { roles: parsed.roles } : {}),
+        ...commonIdentity,
+        apply: parsed.apply,
+        noApply: parsed.noApply,
+        force: parsed.force,
+        syncMemoryPolicy: parsed.syncMemoryPolicy,
+      }),
+    );
     if (parsed.json) write(JSON.stringify(result, null, 2));
     else for (const line of formatRestartText(result)) write(line);
     return 0;
@@ -242,12 +286,14 @@ export async function runDevkitDev(input: {
     return result.exitCode;
   }
 
-  const result = await removeDevStand({
-    declaration: loaded.declaration,
-    repoRoot: loaded.projectRoot,
-    ...(input.driver !== undefined ? { driver: input.driver } : {}),
-    syncMemoryPolicy: parsed.syncMemoryPolicy,
-  });
+  const result = await audited('remove', () =>
+    removeDevStand({
+      declaration: loaded.declaration,
+      repoRoot: loaded.projectRoot,
+      ...(input.driver !== undefined ? { driver: input.driver } : {}),
+      syncMemoryPolicy: parsed.syncMemoryPolicy,
+    }),
+  );
   if (loaded.fromApp && loaded.developmentIdentity !== undefined) {
     const stateRoot =
       input.driver?.stateRoot ?? createDefaultDevStandHostDriver().stateRoot;

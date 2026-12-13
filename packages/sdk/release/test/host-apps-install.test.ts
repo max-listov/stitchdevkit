@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { needs, testRequiring } from '../../../../test/fixtures/native-required.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { installHostApps } from '../src/host-apps/install.ts';
-import { hostAppsPlatformPaths, residentNodeReadSocket } from '../src/host-apps/paths.ts';
+import { hostAppsPlatformPaths } from '../src/host-apps/paths.ts';
 import { startResidentNodeReadService } from '../src/node/resident/node-read-service.ts';
 import { cachedBuildBinary } from './fixtures/compiled-binary.ts';
 
@@ -17,11 +17,23 @@ const buildBinary = cachedBuildBinary({
 });
 
 describe('host apps installation', () => {
-  test('the Linux installer asks the same default endpoint the service and client use', () => {
+  test('each installation keeps its resident socket under the target root', () => {
     for (const targetRoot of ['/', '/tmp/projected-host']) {
       expect(
         hostAppsPlatformPaths({ platform: 'linux', targetRoot }).residentReadSocket,
-      ).toBe(residentNodeReadSocket(targetRoot));
+      ).toBe(path.join(targetRoot, 'run/stitchdevkit/node-read.sock'));
+      expect(
+        hostAppsPlatformPaths({
+          platform: 'darwin',
+          targetRoot,
+          homeDirectory: '/fixture-home',
+        }).residentReadSocket,
+      ).toBe(
+        path.join(
+          targetRoot,
+          'fixture-home/Library/Application Support/StitchDevKit/apps/run/resident-read.sock',
+        ),
+      );
     }
   });
 

@@ -99,27 +99,46 @@ function addAdmittedMarker(
   };
 }
 
+/**
+ * The words before the runner's command that a CLI takes off before it calls the runner:
+ * `devkit release gate` reaches it as `gate` (`cli/dispatch.ts`). Running it again has to say them.
+ */
+const CLI_COMMAND_PREFIXES: readonly (readonly string[])[] = [[], ['release']];
+
+function withoutEnvironmentFlag(words: readonly string[]): {
+  words: readonly string[];
+  environment: string | undefined;
+} {
+  const extracted = extractEnvironmentFlag(words);
+  return extracted.error === undefined
+    ? { words: extracted.args, environment: extracted.environment }
+    : { words, environment: undefined };
+}
+
+/**
+ * The arguments that run this invocation again, when the process is the CLI whose command is
+ * `args[0]` (first, or after `devkit release`), with the environment flag carried across; null
+ * when the process is something else (a library call, a test), which runs the action in place.
+ * The words before the command are said again only to the program that took them off.
+ */
 function directCliInvocationArgs(
   args: readonly string[],
   cliArgv: readonly string[],
+  rerunsThisProgram: boolean,
 ): string[] | null {
-  const command = args[0];
-  if (command === undefined) return null;
-  const rawCli = cliArgv.slice(2);
-  if (rawCli[0] === command) {
-    const extracted = extractEnvironmentFlag(rawCli);
-    if (extracted.environment !== undefined && !args.includes('-e')) {
-      return [...args, '-e', extracted.environment];
-    }
-    return [...args];
-  }
-  const extracted = extractEnvironmentFlag(rawCli);
-  if (extracted.error === undefined && extracted.args[0] === command) {
-    return extracted.environment !== undefined && !args.includes('-e')
-      ? [...args, '-e', extracted.environment]
-      : [...args];
-  }
-  return null;
+  if (args[0] === undefined) return null;
+  const raw = withoutEnvironmentFlag(cliArgv.slice(2));
+  const own = withoutEnvironmentFlag(args);
+  const prefix = CLI_COMMAND_PREFIXES.find((words) =>
+    [...words, args[0]].every((word, index) => raw.words[index] === word),
+  );
+  if (prefix === undefined) return null;
+  const environment = own.environment ?? raw.environment;
+  return [
+    ...(rerunsThisProgram ? prefix : []),
+    ...own.words,
+    ...(environment !== undefined ? ['-e', environment] : []),
+  ];
 }
 
 /**
@@ -158,18 +177,19 @@ export async function withRunnerNodeRunPlace(input: {
     return;
   }
   const cliArgv = input.deps?.cliArgv ?? Bun.argv;
-  const rerunArgs = directCliInvocationArgs(input.args, cliArgv);
+  const program = input.invocation ?? [input.deps?.mainScript ?? Bun.main];
+  const rerunArgs = directCliInvocationArgs(
+    input.args,
+    cliArgv,
+    program.length === 1 && program[0] === cliArgv[1],
+  );
   if (rerunArgs === null) {
     await input.action();
     return;
   }
   const report = input.deps?.report ?? ((line: string) => console.error(line));
   const execPath = input.deps?.execPath ?? process.execPath;
-  const runnerArgv = rerunArgv(
-    execPath,
-    input.invocation ?? [input.deps?.mainScript ?? Bun.main],
-    rerunArgs,
-  );
+  const runnerArgv = rerunArgv(execPath, program, rerunArgs);
   const execute = input.deps?.execute ?? runNodeRunCommand;
   try {
     const outcome = await (input.deps?.withPlace ?? withNodeRunPlace)({

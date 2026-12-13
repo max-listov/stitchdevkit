@@ -24,7 +24,7 @@ import {
 } from './stages/activation-bindings.ts';
 import { captureLogOffsets } from './stages/logs.ts';
 
-export type UnsettledActivationRecoveryResult =
+type UnsettledActivationRecoveryResult =
   | {
       status: 'already-settled';
       sha: string;

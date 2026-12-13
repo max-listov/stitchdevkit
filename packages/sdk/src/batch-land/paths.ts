@@ -31,7 +31,7 @@ export function rootsOverlap(leftReal: string, rightReal: string): boolean {
   return isContainedInRoot(rightReal, leftReal) || isContainedInRoot(leftReal, rightReal);
 }
 
-export type RootResolution =
+type RootResolution =
   | { readonly ok: true; readonly realPath: string }
   | { readonly ok: false; readonly detail: string };
 

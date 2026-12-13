@@ -37,9 +37,7 @@ import {
  * Where a transaction stages, in the node's own consumer update state rather than in the consumer
  * tree; a rollback that could not finish leaves its recovery files here, named in its error.
  */
-export function consumerUpdateStagingBase(
-  context: ConsumerUpdateOwnerContext = {},
-): string {
+function consumerUpdateStagingBase(context: ConsumerUpdateOwnerContext = {}): string {
   return path.join(consumerUpdateOwnerDirectory(context), 'update-stages');
 }
 

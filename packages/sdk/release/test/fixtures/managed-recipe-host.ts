@@ -20,9 +20,9 @@ import { openSshStandIn, STAND_IN_SCP } from './openssh-stand-in.ts';
  * root.
  */
 
-export const RECIPE_APPLICATION_ID = 'recipe-worker';
+const RECIPE_APPLICATION_ID = 'recipe-worker';
 
-export interface ManagedRecipeHost {
+interface ManagedRecipeHost {
   root: string;
   projectRoot: string;
   runtimeRoot: string;
@@ -41,7 +41,7 @@ export interface ManagedRecipeHost {
   headOfCleanTree: () => Promise<string>;
 }
 
-export const MANAGED_RECIPE_SSH = openSshStandIn('exec bash -c "$2"');
+const MANAGED_RECIPE_SSH = openSshStandIn('exec bash -c "$2"');
 
 export const MANAGED_RECIPE_SYSTEMD_RUN = `#!/usr/bin/env bash
 set -euo pipefail
@@ -63,7 +63,7 @@ setsid nohup "$@" >/dev/null 2>&1 &
 `;
 
 /** A program that runs until it is stopped; the supervisor starts the file itself. */
-export function recipeApplicationSource(greeting: string): string {
+function recipeApplicationSource(greeting: string): string {
   return `#!/usr/bin/env bun\nsetInterval(() => {}, 1000);\nconsole.log(${JSON.stringify(greeting)});\n`;
 }
 
@@ -72,7 +72,7 @@ export function recipeApplicationSource(greeting: string): string {
  * an API and a web front, each with its own unit, port name and readiness — which is the shape a
  * consumer declares when it splits one.
  */
-export type ManagedRecipeApplication = 'systemd-two-http-roles';
+type ManagedRecipeApplication = 'systemd-two-http-roles';
 
 /* Assembled, not written: the boundary gate reads a literal URL as a host. */
 const loopbackUrl = (port: number, route: string) =>

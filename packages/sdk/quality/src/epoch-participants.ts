@@ -19,7 +19,7 @@ export type EpochParticipantRule =
   | 'epoch-participant-missing'
   | 'epoch-participant-invalid';
 
-export interface EpochParticipantFinding {
+interface EpochParticipantFinding {
   file: string;
   line: number | null;
   rule: EpochParticipantRule;
@@ -84,7 +84,7 @@ export function insertJournalParticipant(
   ].join('\n');
 }
 
-export interface EpochParticipantCheckInput {
+interface EpochParticipantCheckInput {
   journal: EpochJournal;
   policy: RepositoryPolicy | undefined;
   since: string | undefined;

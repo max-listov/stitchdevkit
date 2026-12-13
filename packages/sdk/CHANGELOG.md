@@ -1,5 +1,173 @@
 # Changelog
 
+## 0.313.0 — 2026-12-13
+
+Adds previews from the tree, fixes the deploy failures and unclear refusals met with 0.312.0, and retires a node read of a registry nothing writes.
+
+### ⚠️ Breaking changes
+
+**Who must act:** Consumers that parse the start time of a development stand.
+
+- Allow `since: null` for a hot stand whose run has no recorded start and no known hot interval. Display an unknown start until the node can supply one ([node contract](../../docs/architecture/node-contract.md)).
+
+### Added
+
+- Verify a dynamic site on a local stand with `devkit site verify --full` and compare two reports with `devkit site compare` ([site verification](../../docs/architecture/site-verification.md)).
+  - Follow nested sitemaps, check canonical and language links in server-rendered HTML, compare crawler rules and measure response times and sizes. Resume completed pages only when the build, profile and maps still agree.
+- Add `computeSdkContentHash` to `stitchdevkit/dev-sdk`: the `sdkContentHash` of a local SDK build from the files and build inputs the product names.
+  - Gives one key for the same content from any root, working directory, file order and key order; a rename, a changed byte or a changed input moves it.
+  - Refuses a missing or unreadable file, a path outside the root and a link that leaves it by name (`dev-sdk-source-missing`, `dev-sdk-source-unreadable`, `dev-sdk-unsafe-path`).
+- Refuse an export no module imports and no package publishes as `unused-export` ([README](quality/README.md#exports-nobody-imports)).
+  - Reads every Git-listed file; re-exports, namespace/dynamic imports, `.d.ts` imports, types referenced by used exports, and package `exports`/`main`/`bin` count as used.
+  - Leaves tests, default exports, tool configs, stories, and Next.js / Expo Router framework routes unjudged; `// unused-export: <reason>` preserves an intentional export, and non-Git trees are skipped.
+- Refuse a locale whose keys differ from its catalog's reference locale as `locale-key-parity`, for the catalogs `.passport.json` declares under `rules.i18n` ([README](quality/README.md#locale-keys)).
+- Refuse a type declared again under a name a workspace dependency publishes as `shadowed-contract-type` ([README](quality/README.md#copied-contract-types)); keeps one with `// shadowed-contract-type: <reason>`.
+- Refuse a second name for one binding in the semantic scanner as `name-alias` ([README](quality/README.md#second-names)).
+  - Refuses un-reassigned `const A = B`, `type A = B`, and collision-free local renames on import/export; allows `let`/param/catch copies, external/JSON renames, and explicit structural type annotations.
+  - Keeps a second name with `// alias: <reason>` and refuses unused `alias:` comments.
+- Judge DevKit's own source with the semantic rules it ships, as the gate stage `quality:scan`.
+- Add DevKit previews, so consumers release with a DevKit version before it is published ([dev-delivery.md](../../docs/architecture/dev-delivery.md)).
+  - `bun run dev:deliver --consumer <dir> --preview --confirm` commits the working-tree archive into the consumer as `vendor/stitchdevkit/stitchdevkit-preview-<12hex>.tgz` with a `.devkit/devkit-preview.json` receipt.
+  - Verifies the preview in `devkit doctor`, `devkit verify`, release checks and `devkit deploy` (receipt, archive SHA-256, lockfile integrity and installed version agree), reports `devkit-preview-active` as a doctor warning, and refuses a broken one with `release-devkit-preview-invalid`.
+  - Returns the consumer to npm with `devkit consumer-update . --version <version>`, which retires the receipt and the archive in the same transaction.
+- Add `devkit preview` for every other family package, so a consumer releases with an unpublished StitchKit or StitchWire client the same way ([dev-delivery.md](../../docs/architecture/dev-delivery.md)).
+  - `devkit preview add <package-dir> --confirm` packs the package tree with its own `prepack` into `vendor/<package>/` and records `.devkit/previews/<package>.json`; `devkit preview retire <name> --version <version> --confirm` pins the published version and removes both.
+  - Reports each preview in `devkit doctor` and refuses a release whose preview archive or pin disagrees with its receipt (`release-package-preview-invalid`).
+- Add `restarts` and `startedAt` to each role of `devkit dev status` and its `--json` ([dev-stands.md](../../docs/architecture/dev-stands.md)).
+  - `restarts` counts the restarts the supervisor made by itself since the role was last started by hand, the same on systemd and launchd; `null` when the supervisor does not say.
+  - `startedAt` is when the running process started, ISO-8601; `null` when the role runs no process.
+- Add full release capabilities to `defineApp` ([managed-application-runtime.md](../../docs/architecture/managed-application-runtime.md)).
+  - Customize root/part/role gates and `gates.graph` (`dir`, `phase`, `dependsOn`, `reads`, `memoryMb`), declare route ids/prefixes, override `readiness`, and forward `content`, `restorePoint`, `preflight`, `install`, `caches`, `migrate.ordering`, and per-role `resourceLimits`.
+  - Declare non-process `parts` with independent `check`/`test`/`build` (and optional `dependsOn` / `runs`, refusing idle parts as `app-part-runs-nothing` and dependency cycles).
+- Journal every start, stop, restart, remove, park and wake request in `<stateRoot>/apps-control` (`apps-control-record/v1`) across `devkit apps`, `devkit dev`, `devkit process`, `node-dev-stand` and `auto-park` ([dev-stands.md](../../docs/architecture/dev-stands.md#control-journal)).
+  - Records `requested` and `finished` (`ok`, `failed`, `refused`, `cancelled`, `unsupported`) with actor and caller metadata, fails closed with `apps-control-audit-unwritable`, streams `app.control` via `node-events-read`, and surfaces `apps.items[].lastControl`.
+- Add the typed call `app-control` to the runtime owner, under its own scope `app-control` granted per unit, so a StitchWire service starts, stops, restarts and removes dev stands and quick runs by the same methods as the console ([dev-stands.md](../../docs/architecture/dev-stands.md#node-interfaces)).
+  - The journal records the verified `caller` beside the `actor` the call names, and `app.control` events carry it.
+  - `createRuntimeOwnerWireClient().controlApps` calls it.
+- Add `devkit dev down --persist`, which keeps the roles down after a reboot; `up` starts them at boot again, and `node-snapshot-read` names it per role as `stands.items[].startsAtBoot` ([dev-stands.md](../../docs/architecture/dev-stands.md#control-from-every-surface)).
+- Let a managed application part only check: `scripts.build` and `outputs` are optional together, a part without them runs its gates and builds nothing, and the builds that depend on it do not wait for it ([managed-application-runtime.md](../../docs/architecture/managed-application-runtime.md)).
+  - `expandApp` is exported from `stitchdevkit/app`, so a project's tests read the expanded release in process.
+- Add `runtime.webServerTraversal` (`'runtime-root' | 'state'`) to `defineApp` and managed apps so host-owned web servers cross `<runtimeRoot>` or `<runtimeRoot>/state` via `--x` ACLs across releases and rollbacks (`deployment-readers-missing` if `webServer` is unset).
+
+### Changed
+
+- On larger hosts the whole repository gate now runs the main suite alongside the native, installed and conformance checks. The checks share the admitted worker pool and keep the existing time and coverage limits.
+- Upgrade the bundled pins to `stitchkit@0.143.2`, `stitchkit-tui@0.5.17`, `@stitchwire/client@0.36.0`, `ky@2.3.0`, `oxc-parser@0.162.0` and `@modelcontextprotocol/client@2.5.0`; the `stitchkit` floor stays `>=0.142.2 <1`, and the presets are proved on Biome `2.6.11`.
+- Let `silent-catch` accept `// tolerates: <reason>` attached to the statement of an empty handler, the marker the strict signals already read.
+- Open the applications of the node with `devkit` alone, the same as `devkit apps`: a live view in a terminal, a list elsewhere; flags without a command go to it, and `--help` and `--version` stay `devkit`'s own ([node-update.md](../../docs/architecture/node-update.md)).
+- Write `devkit status` to be read: a headline saying what runs here, one aligned field per question in words instead of state names such as `unavailable` and `held`, the command to run under the field it concerns, and times on the machine's clock with how far they are from now.
+- Take a managed application's `runtime.policy` field by field: a declaration names what it changes (`policy: { isolation: { relax: [...] } }`) and the rest stays DevKit's default, instead of a declared policy replacing the default whole and the declaration copying six defaults to relax one setting.
+- Run the tree checks of `devkit check` (passport, committed release files, product version and release notes, runner packaging, migrations) before the local candidate build, so a missing release note is refused in seconds instead of after the build.
+- Start, stop, restart and remove a dev stand from `devkit apps` through `devkit dev` in the stand's root, and a quick run through its lifecycle, instead of calling `systemctl` on their units ([dev-stands.md](../../docs/architecture/dev-stands.md#control-from-every-surface)).
+  - The console keeps the stand's dependency order, memory-pause guard and refusals: stopping a role a running dependent needs is refused with `dev-stand-dependency-refused` there as in the terminal.
+  - Removing every unit of a stand removes the stand; a stand whose repository is gone can still be removed by its units, and is refused for start, stop and restart (`dev-stand-declaration-missing`).
+- Say `remove` instead of `delete` in `devkit apps` (keys `d` and Delete, `CONFIRM REMOVE`).
+- Group a project's dev stands as one group in `devkit apps`, so stands the node policy splits for parking no longer show as two applications.
+- Enable at boot only the units `devkit dev apply` installs, keeping the enablement of the units already there, so reconciling a stand no longer turns a role kept down back on.
+- Count a run as a dev stand's activity only when its working directory is in the stand's tree: a run elsewhere on the node no longer keeps every stand hot, dates its `since` or refuses its park ([dev-stands.md](../../docs/architecture/dev-stands.md#states-and-transitions)).
+  - A run whose directory the node cannot read heats no stand and still refuses every park.
+- Carry in `node-snapshot-read` what an observer read from `node-dev-stands-read` and `node-stand-pauses-read` ([node-contract.md](../../docs/architecture/node-contract.md)).
+  - `stands` names each stand's lifecycle, pin, reclaimable bytes and the node's stand policy.
+  - `memory` names the run that holds each pause and lists each run's closed pause (`pauseRuns`).
+- Read `releases.publications` of `node-snapshot-read` from the journal `publication-observe` writes, naming `registry`, `packageName`, `version` and `stage` of each publication.
+- Print `cache=not-configured (the declaration names no prepareCache)` in the local check line, and say in `devkit check` that the execution capability it prints is this host's and which node the deployment is bound to; an invalid binding is refused there as `devkit deploy` refuses it.
+- Stop naming in `domain-empty-default` an empty default its declared type already accepts ([quality-adoption.md](../../docs/architecture/quality-adoption.md)).
+  - Accepts `= {}` for all-optional types, `Record`, and indexed accesses; `= []` for array types; test fixtures/factories; and reports unreadable external types as `uncheckedFindings` instead of blocking findings.
+- Name the preview form in the refusal of `devkit verify` and `devkit doctor` when `bun.lock` resolves DevKit to an archive no preview receipt names (an `overrides` entry pointing at a packed tree), instead of only the npm version they expected ([dev-delivery.md](../../docs/architecture/dev-delivery.md)).
+- Stop naming in `test-weakening-in-diff` a skip that decides at run time (`test.skip(condition, reason)`, `test.skipIf(condition)`) in an added test file; its unconditional `skip`, `only` and `todo` are still named.
+
+### Removed
+
+- Remove the consumer-update bridge to releases before 0.239.0: the controller no longer starts a target that declares no owner protocol, and a consumer must run 0.295.0 or later to be read ([consumer-adoption.md](../../docs/architecture/consumer-adoption.md)).
+  - The owner proof is `consumer-update-owner-proof/v2` only; the `v1` and `v1-invocations` forms and their frozen record of releases 0.227.0–0.238.4 are gone.
+  - `readsConsumersFrom` of this release is `0.295.0`: a consumer below it is refused with `devkit consumer-update . --version 0.295.0`, the release whose updater still reads it.
+- Remove `DesktopDevManagerSchema` and `DesktopDevManager` from `stitchdevkit/release/desktop-dev`, second names for `DesktopDevLaunchdManagerSchema` and `DesktopDevLaunchdManager`.
+- Remove the node read `node-publications-read` (`node-publications/v1`), whose registry nothing has written since the owner transaction was retired ([node-control-plane.md](../../docs/architecture/node-control-plane.md)).
+  - Every node answered it with an empty list; a caller that asks now gets `unsupported-operation`.
+  - A node's publications are read from `releases.publications` of `node-snapshot-read`.
+  - A node plane manifest a node of 0.312 wrote still advertises it; it is read with that name passed over, so the node's own status before its update and a peer's snapshot in `devkit apps` stay readable.
+
+### Fixed
+
+- Keep the release intent and attempt already recorded for a publication when another registry retries the same commit. New observer runs can still pick up the latest attempt.
+- Use the installed resident socket by default for local node reads on macOS and Linux, including staged nodes. An explicit socket path still takes precedence.
+- Follow the account run queue when the node has no explicit profile. Retain short runs across resident reads and ignore filesystem changes from the reader's own locks.
+- Refuse console-only remote and overlay requests in a local `apps list` before reading a snapshot. Honor an explicit `apps --node local` even with a saved overlay.
+- Normalize generated and bundled SDK files after a fresh build or cache restore so the same files produce the same archive hash across build hosts and umasks.
+- Keep target log pages adjacent to their cursors under byte limits, including tail reads. Preserve whole UTF-8 characters when truncating a single oversized entry.
+- Count creation of the gate state directory in workspace preparation time.
+- Refuse to overwrite a managed LaunchAgent whose bundle association and launcher disagree during `dev apply` and `process run`. A coherent legacy job can still migrate.
+- Fix removing a dev stand leaving its declaration in `dev-stands.json`, which `devkit apps` then showed as `missing` roles ([dev-stands.md](../../docs/architecture/dev-stands.md#removal)).
+  - `devkit dev remove` and `remove` in `devkit apps` withdraw the stand once none of its units remain, archiving the previous file under `<stateRoot>/node-policy-history/`.
+  - A declared role whose unit is already gone is removed instead of refused with `owned unit file not found`.
+- Fix `stands` of `node-snapshot-read` naming `/` as every role's `projectRoot`: it names the root the stand is declared in, with the repository, working directory and active time of its unit, and a stand the declaration does not name makes the section unavailable with the reason.
+- Read a role whose unit systemd no longer has as one without a working directory, so `node-snapshot-read` and `readNodeApps` keep answering after a stand is removed while still declared, instead of refusing the whole `apps` section as `operation-failed`.
+- Launch macOS `devkit process` and `devkit dev` jobs through signed StitchDevKit with its own bundle association. A signed application's main executable can run as its own job ([quick run](../../docs/architecture/quick-run.md)).
+  - Migrate earlier direct jobs on `process run`, `start`, `restart` or `dev up`. Refuse a bundle association that does not match the program and preserve the original command, environment and logs.
+- Inspect processes during a dead run's scratch cleanup only while its directory still exists. Do not warn about a missing directory when an unrelated short-lived process hides its descriptors.
+- Pin every copy of a previewed package to its archive. `devkit preview add` sets `overrides.<name>` in each install root that resolves the package, including dependencies of the SDK ([dev delivery](../../docs/architecture/dev-delivery.md)).
+  - `devkit doctor` identifies any lockfile copy outside the archive. A pre-existing override is preserved and its conflict reported. Retiring a preview removes the overrides it created.
+- Accept a verified package preview in `devkit doctor` and consumer updates. `--align` keeps the preview pin. Any other override of that package still fails with `devkit-sdk-dependency-override`.
+- Make the `devkit release` commands `check`, `gate` and `deploy` wait for the node's run place. Restore the command prefix when starting the admitted runner.
+- Stop refusing `z.cuid()` as legacy Zod and stop sending `z.string().cuid()` to `z.cuid2()`: `z.cuid()` is current Zod 4 API, the method form now moves to `z.cuid()`, and a CUID v1 id (a Prisma `@default(cuid())`) keeps validating as one.
+- Keep a dev stand's `since` while a node run holds it hot: it is the run's admission (`activity.activeRunsSince`, new in the snapshot) or an earlier source change, not the moment of the read, so two reads during one run answer the same time.
+- Show the required `file:` pin and `bun run dev:deliver --consumer <dir> --preview --confirm` when a package override or npm version disagrees with `.devkit/devkit-preview.json`.
+- Name why `devkit doctor` answers `stale`: a non-blocking `dependency-state` warning gives the stale dependency and the inspection's reason (such as `gate reuse blocked: gate-impacting source changed`), so the headline no longer stands alone above passed checks.
+- Fix `devkit deploy` of a project declared with `defineApp` in `devkit.config.ts` stopping on the node with `the release declaration exports none of managedApplicationRelease, staticSiteRelease and releaseDeployConfig` after the local half had passed.
+  - Expands the short declaration inside `runReleaseProjectCommand` for the command's `-e` (or `bind <environment>`) environment, so the runner generated for the node releases it exactly as `devkit release` does on the operator's checkout.
+  - Carries what that expansion reads of the repository (package manifests, workspace globs, `.passport.json`, shipping paths) inside the generated runner, because the node holds the runner and not the repository; the release, its journal record (`observation-operator-record`) and every other node command no longer stop with `app-package-missing: package.json is not readable`, and a read the runner did not record is refused as `app-tree-unrecorded`.
+- Fix the first systemd release of a PM2 application that serves a Wire service failing at `activate` with `wire-service-binding-changed: <service> belongs to a different generation` ([release-engine.md](../../docs/architecture/release-engine.md)).
+  - The handoff takes back the service the PM2 release published on its release socket under the deployment's `runtime/wire`, so the unit publishes it on its own socket.
+- Fix a systemd release refused at activation, and its automatic rollback refused, with `Process executable is outside its binding` when its declared interpreter is a link to the installed runtime (`/root/.bun/bin/bun` pointing into `/usr/local/lib/bun`).
+  - The kernel's executable is compared with the interpreter both as declared and through its links.
+- Fix a release refused at verify, and its automatic rollback refused, when the program writes its title over its arguments (`next start` under node reads `next-server (v16.5.1)` in `/proc/<pid>/cmdline`).
+  - The arguments are read from the installed unit's `ExecStart` while the kernel's executable is the declared interpreter.
+- Fix `ExecStart` arguments containing `$` reaching the unit unescaped, so systemd substituted an argument `$NAME`, or `${NAME}` anywhere in one, from the environment instead of passing it literally.
+- Fix `devkit quality check` passing a changelog whose release notes lack the summary paragraph its release unit requires, which `devkit deploy` then refused with `release-content-summary-missing` ([product-release.md](../../docs/architecture/product-release.md)).
+  - The `changelog` step reads the unit's `summaryPolicy` from the project's declaration and reports the deploy's refusal at the line of its section.
+- Fix every refusal of a failed `devkit deploy` ending in `Next: devkit deploy --help`: the refusal's own code chooses the next command, so a refusal about the release notes names `devkit check` and a component selection refusal its own command.
+- Fix `release-content-notes-not-declared` and `product-notes-must-describe-the-release` naming only their code; they name the unit, the version and the section the release reads.
+- Fix `devkit rollback` to a release whose runner an older DevKit built failing with `rollback-failed: The retained runner exited 1 before recording an attempt`, because that runner could not read the records a later DevKit left on the node ([release-engine.md](../../docs/architecture/release-engine.md)).
+  - The runner this invocation builds with the node's current DevKit leads the rollback, remote and `--local`; the target's retained runner is not started.
+  - The public probes run once, in the verification under the operator's attempt, not first in the activation.
+- Fix a release switching to a unit that cannot enter a node directory it declared, which then failed its startup after the switch ([managed-application-runtime.md](../../docs/architecture/managed-application-runtime.md)).
+  - Release admission compares the unit's account with the directory's owner, group and mode and refuses with `node-directory-unreachable` before it changes anything.
+  - A root unit passes any mode only when its isolation relaxes `capabilities`; under the default sandbox a directory another account keeps at `700` is closed to it.
+  - `devkit check` asks the bound node the same question through `apps deployment-directories` and refuses in the same words before the tag; what it cannot read it says it did not check.
+- Fix the output of `devkit deploy` run from another machine omitting the lines the engine printed on the node, such as `⚠ supervisor handoff: stopped web in PM2 before systemd starts this release` and `↺ supervisor handoff: started web again in PM2`.
+  - The node hands each such line to the operator as an `engine.said` event of `release-progress/v1` ([release-observation.md](../../docs/architecture/release-observation.md)), and the terminal prints it under its stage.
+- Fix a refused first systemd release leaving the application without processes: the handoff now stops the PM2 predecessor (`pm2 stop`) and removes it only after the target started; when the target does not start, it starts the predecessor again and publishes its Wire services again, and says so.
+- Fix `devkit deploy` refusing with `component-selection-refused: serving-binding-missing` when a declared process is not run by the serving release, such as a PM2 process renamed by its move to a systemd service or a newly added role.
+  - Measures such a component from every input it tracks at the target and publishes it, instead of requiring a manual `--force-full`.
+- Fix `Next:` of a `component-selection-refused` refusal pointing at `devkit deploy --help`; each refusal reason now names the command that resolves it.
+- Fix the generated release runner ending a refusal as an uncaught error, which printed the minified line of the bundle and its stack before the reason; it writes `error:` with `Next:` and exits 1, and a defect keeps its stack.
+  - Bounds each line and the whole of a node child's error output quoted in a refusal (journal record, verification, transition delivery, garbage collection, node questions).
+- Fix `devkit deploy` of a project built in the stable build workspace stopping at its build with `wire-service-descriptor-refused: … managed file has multiple links`.
+  - Moves the built outputs into `releases/<sha>` instead of hard-linking them, so every file the node reads as a managed file belongs to the release alone.
+- Fix `devkit doctor` and `devkit verify` refusing with `devkit-sdk-shadow-provider-or-stale-resolution` in a workspace that holds a package DevKit depends on at the same version.
+  - Reads the package through its exports, as every importer does, instead of from inside it, where its own `tsconfig.json` paths pointed a public subpath at its sources.
+- Fix `CompatibleNodeMemoryPauseSnapshotSchema` refusing every answer of `node-stand-pauses-read --json` that had a history (`history.0.stands.0 Invalid input: expected string, received object`); the command and the reader take the record from one declaration.
+- Fix `node-events-read` never carrying `run.queued`, `run.started`, `run.finished`, `memory.paused` or a publication on a node whose resident service names no profile; the run and pause sources read the default profile, and every publication transition is an event in `releases`.
+- Fix the desktop dev Vite supervisor exiting with code 1, and taking the whole dev stand down with it, when `ps` did not answer within five seconds on a loaded machine.
+  - Reads a CPU share it cannot measure as unknown, and retries any other failed step of the watch after a wait that doubles up to `maxFailureBackoffMs`, logging the 1st, 2nd, 4th… failure in a row and recording `DEV_VITE_WATCH_STEP_FAILED`.
+  - Signals the Vite pid directly when its process tree cannot be read during a stop.
+- Fix `devkit release gate` (and `devkit verify --gate`) failing on a fresh checkout with `Cannot find module '.prisma/client/default'` while the same commit released green on the node ([release-adoption.md](../../docs/architecture/release-adoption.md)).
+  - Runs the declared `commands.generate` in the checkout before the gates, as the node does after its install, and refuses a generation that changes a tracked file with `gate-generation-changed-tracked`.
+- Fix the desktop dev bundle runner ending with code 143 and leaving the app it started running when `SIGTERM` arrived just after the app was up.
+  - Installs its shutdown listeners before it starts the parent-exit watcher, so a signal is always handled through the stop gate.
+  - Adds `processTableTimeoutMs`, `failureBackoffMs` and `maxFailureBackoffMs` to `ViteWatchLimits`, each defaulting to `VITE_WATCH_LIMITS`.
+- Fix `followNodeEvents` over the local node socket answering `transport-error timeout` on every quiet page when `waitMs` exceeded two seconds; the read now waits `waitMs` beyond its own bound.
+- Fix `bun run dev:deliver --preview` with several consumers leaving the first ones delivered when a later one is refused; every consumer is judged before the first is written.
+- Fix a run in a public checkout without its own `.passport.json`, or in a local clone of one, entering the node's run line with no project.
+  - Takes the project from the private checkout beside it that declares the repository as its `source.repositoryId`, and a clone whose `origin` is a local path from the checkout it was cloned from; two conflicting claims or a clone of a clone name none.
+- Fix `devkit verify --gate` ending a red step of the consumer's gate as an uncaught error that printed the source lines of the bundle and its stack under the step's output; it writes `error: Consumer check failed: …` with `Next:` and exits 1, and a defect of the verifier keeps its stack.
+- Fix `stitchdevkit-apps-update.service` ending `failed` on every tick of a node whose update is held or already running, and skipping its stand sweep and abandoned-run reconciliation then; `SuccessExitStatus` names the held and busy exit codes.
+- Fix stage log redaction replacing systemd unit names with `[redacted]` from non-secret `.env` values; `releaseRedactionValues` now redacts only secrets, credentials and URL passwords.
+- Fix `darwinProgramNativePackaging` refusing Linux-only targets (`linux-x64`) with `NATIVE_ASSET_MISSING` when Darwin `.node` addons are absent, while keeping Darwin fail-closed and warning in `devkit preview add` on incomplete `native-assets.json`.
+- Fix first deploys over legacy layouts and missing systemd accounts: admission verifies every unit's `User=`/`Group=` before `prepare`/`migrate`, legacy `current` links fail with `legacy-current-release-link`, `first-host` flags legacy `releases/*`, and empty `repo.git` gets a full bundle.
+- Fix automatic rollback failing with `Revision-bound systemd unit is missing` after a failed `verify` on a first `pm2 -> systemd` release: defers `pm2 delete`/`save` until `verify` passes, restores PM2/Wire/routes on failure, and refuses retained PM2 manifests without handoff.
+- Fix `devkit apps` and `readNodeApps` flagging monorepo systemd roles with relative `boot.cwd` as `process-binding-drift`; `systemdOperatorRow` now checks `WorkingDirectory` against `path.resolve(releaseRoot, boot.cwd ?? '.')` confined to `releaseRoot`.
+
 ## 0.312.0 — 2026-12-11
 
 Adds native macOS launchd supervision for quick-run and DEV stands, multi-node apps TUI with release analytics, dev-sdk primitives and upgrade fixes.

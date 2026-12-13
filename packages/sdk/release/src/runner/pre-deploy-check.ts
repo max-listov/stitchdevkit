@@ -176,6 +176,7 @@ export async function runPreDeployChecks(
     await buildRuntimeProgram({
       entrypoint: runner.entrypoint,
       ...(runner.files ? { files: runner.files, graphEntry: runner.graphRoot } : {}),
+      ...(runner.targets === undefined ? {} : { targets: runner.targets }),
       root: scratch.root,
       entry: 'release-runner.js',
       minify: true,
@@ -229,7 +230,8 @@ export async function runPreDeployChecks(
   announce(`✓ migrations since ${tag.stdout} carry the verdicts production asks for`);
 }
 
-async function isGitCheckout(root: string): Promise<boolean> {
+/** Whether `root` lies inside a Git working tree. */
+export async function isGitCheckout(root: string): Promise<boolean> {
   const inside = await runStageCommand({
     command: 'git',
     args: ['rev-parse', '--is-inside-work-tree'],

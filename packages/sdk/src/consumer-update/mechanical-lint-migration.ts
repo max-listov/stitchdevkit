@@ -179,7 +179,7 @@ function insertUniversalGateEdit(
   };
 }
 
-export type LintMigrationOutcome =
+type LintMigrationOutcome =
   | { status: 'unchanged'; detail: string }
   | { status: 'changed'; nextSource: string; script: string; detail: string }
   | { status: 'warning'; detail: string };

@@ -326,7 +326,7 @@ export function evaluateCoverage(input: {
  * and writing it in place dropped this very layer from 83.2% to 81.4% without
  * touching a branch — the trap the layer exists to catch, sprung by its own fix.
  */
-export function describeShortfall(input: {
+function describeShortfall(input: {
   layer: string;
   floor: number;
   percent: number;
@@ -402,6 +402,15 @@ async function runCoverageGate(held: HeldNodeRun | null): Promise<number> {
       const scope = await readGateSelection();
       await runTestsWithCoverage(coverageDir, scratch, held, {
         ...(scope.mode === 'selective' ? { onlyFiles: scope.suite } : {}),
+        // This proof requires a complete process census. A sibling worker can start a
+        // process whose descriptors the gate account cannot read during cleanup.
+        ...(ownsSdkTests && scope.mode === 'full'
+          ? {
+              separateFiles: [
+                'packages/sdk/release/test/a-gate-workspace-borrows-the-history.test.ts',
+              ],
+            }
+          : {}),
         ...(preparesHere
           ? {
               prepare: async ({ signal, environment }) => {

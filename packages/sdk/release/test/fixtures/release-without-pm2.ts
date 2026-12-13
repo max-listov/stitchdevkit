@@ -5,8 +5,8 @@ import { supervisorHandoffCapture } from '../../src/engine/stages/supervisor-han
 
 /*
  * A release fixture whose supervisor is a test double still declares PM2 targets in its
- * runtime manifest, so the release after it hands those targets off: `pm2 delete` and
- * `pm2 save` from the engine. Sent to the host's PM2 they made an activation test depend on
+ * runtime manifest, so the release after it hands those targets off: `pm2 stop`, then `pm2 delete`
+ * and `pm2 save`, or `pm2 start` again, from the engine. Sent to the host's PM2 they made an activation test depend on
  * a daemon it never meant to use, shared by every worker of the run and started lazily by
  * whichever command came first. This runner answers them here and keeps what was asked.
  */

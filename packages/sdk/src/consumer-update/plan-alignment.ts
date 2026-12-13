@@ -2,6 +2,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { readBoundedRegularFileOrNull } from '../bounded-file.ts';
 import { workspaceManifestFiles } from '../consumer-install-roots.ts';
+import { packagePreviewPins } from '../package-preview.ts';
 import {
   applyAlignment,
   type ConsumerAlignment,
@@ -64,6 +65,8 @@ export async function alignManifests(input: {
     boundaries: new Set(input.boundaries),
     pins: input.pins,
     ...(root ? { root } : {}),
+    consumerRoot: input.consumerRoot,
+    previews: await packagePreviewPins(input.consumerRoot),
   });
   /* A catalog entry is a finding in a file no declaration came from; applying it needs that file's text. */
   if (

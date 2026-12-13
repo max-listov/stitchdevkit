@@ -75,7 +75,7 @@ export function isAppDeclarationCandidate(candidate: unknown): boolean {
 }
 
 /** The reservation identity a `defineApp` stand owns in the node's reservation registry. */
-export function devStandIdentityForApp(appId: string): ReleaseObservationIdentity {
+function devStandIdentityForApp(appId: string): ReleaseObservationIdentity {
   return {
     schemaVersion: 1,
     projectId: appId,

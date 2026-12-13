@@ -1,10 +1,10 @@
 import { cpus, loadavg } from 'node:os';
 
 /** Load-per-CPU ratio at or above which the machine is treated as saturated for update steps. */
-export const NODE_UPDATE_HIGH_LOAD_PER_CPU = 1;
+const NODE_UPDATE_HIGH_LOAD_PER_CPU = 1;
 
 /** Upper bound on load-based timeout scaling so a genuine hang still terminates inside the install budget. */
-export const NODE_UPDATE_LOAD_TIMEOUT_MAX_MULTIPLIER = 4;
+const NODE_UPDATE_LOAD_TIMEOUT_MAX_MULTIPLIER = 4;
 
 export interface NodeLoadSnapshot {
   readonly load1: number;
@@ -14,7 +14,7 @@ export interface NodeLoadSnapshot {
   readonly loadPerCpu: number;
 }
 
-export interface NodeLoadDeps {
+interface NodeLoadDeps {
   readonly loadavg?: () => readonly number[];
   readonly cpuCount?: () => number;
 }

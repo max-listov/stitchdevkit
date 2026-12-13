@@ -22,7 +22,7 @@ const WorkspacePackageManifestSchema = z.looseObject({
   publishConfig: z.unknown().optional(),
 });
 
-export interface WorkspaceVersionFinding {
+interface WorkspaceVersionFinding {
   kind:
     | 'private-package-has-version'
     | 'package-version-is-not-the-product-version'
@@ -33,7 +33,7 @@ export interface WorkspaceVersionFinding {
   detail: string;
 }
 
-export interface WorkspacePackageVersionRecord {
+interface WorkspacePackageVersionRecord {
   path: string;
   manifestFile: string;
   private: boolean;
@@ -41,7 +41,7 @@ export interface WorkspacePackageVersionRecord {
   status: 'clean' | 'product' | 'published' | 'allowlisted' | 'violation';
 }
 
-export interface WorkspaceVersionsReport {
+interface WorkspaceVersionsReport {
   status: 'no-workspaces' | 'checked';
   packages: WorkspacePackageVersionRecord[];
   findings: WorkspaceVersionFinding[];

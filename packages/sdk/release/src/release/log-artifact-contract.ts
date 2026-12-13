@@ -48,6 +48,12 @@ export const StageLogEntrySchema = z.object({
   stream: z.enum(['engine', 'stdout', 'stderr', 'combined']).default('combined'),
   /** Bounded output fragment, or explicitly marked truncation of structural text. */
   fragment: z.boolean().default(false),
+  /**
+   * The sentence the engine printed for this evidence to whoever watched the release
+   * (`recordEngineEvidence`). Only such an entry reaches an operator who watches the release from
+   * another machine; evidence without it is a record for readers of the log.
+   */
+  said: z.string().optional(),
 });
 export type StageLogEntry = z.infer<typeof StageLogEntrySchema>;
 

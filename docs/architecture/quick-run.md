@@ -4,7 +4,7 @@ description: Single-command process launcher backed by Linux systemd and macOS l
 type: architecture
 status: active
 created: 2026-12-09 13:52 +04:00
-updated: 2026-12-11 19:34 +04:00
+updated: 2026-12-13 00:12 +04:00
 ---
 
 # Running a process without a declaration file
@@ -25,6 +25,53 @@ to `KeepAlive` + `ThrottleInterval`, sets `RunAtLoad`, writes combined chronolog
 `~/Library/Application Support/StitchDevKit/apps/logs/process/<name>.log`, and reloads cleanly via
 `launchctl bootstrap`/`bootout`/`kickstart`. On both platforms, owned processes appear automatically
 in the shared node inventory (`apps list`, `apps status`, `apps top`, and read-only node snapshots).
+
+### The signed launcher on macOS
+
+By default a LaunchAgent of `devkit process` and of `devkit dev` starts its command through the signed
+StitchDevKit launcher (`~/Applications/StitchDevKit.app/Contents/MacOS/stitchdevkit-launcher`),
+with `AssociatedBundleIdentifiers` naming the bundle (`com.stitchdevkit.agent`). macOS gives a
+background job, its Login Items row and the permissions its processes ask for (local network,
+files) to the program launchd starts. Started directly, every project's job would be filed under the
+interpreter's signer and share its row and grants.
+
+- **Launch.** The launcher spawns the command without disclaiming responsibility, forwards signals
+  and waits for it, so `stop`, readiness and memory reads reach the same process tree as before.
+- **Bundle.** The driver verifies the installed bundle before rendering and installs it again when
+  it is missing or stale (`ensureSignedBundle`); tests stub it as `signedLaunchdLauncher`.
+- **Migration.** A plist an earlier version wrote, started directly, is moved to the launcher in
+  place: the launcher goes before the command, the association is added, every other key and the
+  ownership marker stay (`signOwnedLaunchdPlist`). `devkit process run`/`start` re-render it,
+  `restart` moves it and loads the job again, and `devkit dev` reads it as drift and rewrites it.
+- **Refusal.** A plist that names the bundle without starting the launcher, or starts the launcher
+  under another identifier, is refused with the reason instead of rewritten (`launchdJobLaunch`).
+
+### A product application as the job
+
+For a service implemented by an application, pass the absolute path of its main executable as
+the command. On macOS, quote the entire path if it contains spaces.
+
+```bash
+devkit process run --name example-service -- "/Applications/Example App.app/Contents/MacOS/Example App" --service
+```
+
+The program must implement the service itself or manage its own child, forward termination
+and wait for exit. The job starts the program exactly once. DevKit reads `CFBundleExecutable`
+and `CFBundleIdentifier` from the enclosing bundle, checks the main executable's location and
+requires a strict signature check against the Apple trust anchor and the same identifier.
+An unsigned command, a different executable inside that bundle, or a conflicting identifier
+fails this check. A plist with a separate `Program` key cannot override the verified command.
+No CLI argument assigns an application's identity to an interpreter.
+
+Before changing an existing job, save its original plist and running state. Check the owner
+and the exact command, switch one job at a time, and compare the reported state, logs and
+child processes. To reverse a change, stop the changed job, verify it is still yours and
+restore that job's original file and load state. A launch change does not transfer privacy
+permissions. Do not reset system-wide privacy or background-item settings.
+
+The Login Items row and the responsible process are read on the Mac (`sfltool dumpbtm`,
+`responsibility_get_pid_responsible_for_pid`); a record macOS cached under the interpreter keeps its
+old parent until the executable path changes, which the launcher's path does.
 
 When a single-command process grows into a project with roles and dependencies, `export` writes a
 validated `devkit.dev.ts` declaration that launches the exact same command, environment, and limits.

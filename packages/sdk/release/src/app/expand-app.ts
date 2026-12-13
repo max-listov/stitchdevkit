@@ -1,13 +1,17 @@
 import path from 'node:path';
 import { createPrismaMigrationAdapter } from '../adapters/prisma-migrations.ts';
+import { assertNoGateRunsTwice } from '../contract/component-command-coverage.ts';
+import { getRootDirectory } from '../contract/paths.ts';
 import {
   type DefineManagedApplicationReleaseInput,
   defineManagedApplicationRelease,
   type ManagedApplicationRelease,
 } from '../managed-application/managed-application-release.ts';
+import { appParts, appScriptCommand } from './app-capabilities.ts';
+import { appGates } from './app-gates.ts';
+import { type AppTree, liveAppTree } from './app-tree.ts';
 import {
   type AppPackageManifest,
-  deriveShippingPaths,
   readAppManifest,
   readOptionalAppPassportPlacements,
   requireAppScript,
@@ -31,12 +35,13 @@ function defaultOsIdentity(appId: string): string {
   return /^[0-9]/.test(appId) ? `app-${appId}` : appId;
 }
 
-function sourceGateId(script: string): string {
-  const sanitized = script
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/gu, '-')
-    .replace(/^-+|-+$/gu, '');
-  return `source-${sanitized || 'gate'}`;
+/** The top directory of each cache's state path, which the node keeps across releases. */
+function cacheStateRoots(app: AppDeclaration): string[] {
+  const statePaths = [
+    ...(app.caches?.prepare !== undefined ? [app.caches.prepare.statePath] : []),
+    ...(app.caches?.builds ?? []).map((cache) => cache.statePath),
+  ];
+  return statePaths.map(getRootDirectory);
 }
 
 function prismaDatabaseInputs(
@@ -56,10 +61,10 @@ function prismaDatabaseInputs(
 
 async function resolveCodegenAndMigrations(input: {
   app: AppDeclaration;
-  projectRoot: string;
+  tree: AppTree;
   root: AppPackageManifest;
 }) {
-  const { app, projectRoot, root } = input;
+  const { app, tree, root } = input;
   const migrate = app.migrate;
   const prismaSchemaPath = migrate
     ? path.posix.normalize(
@@ -70,29 +75,32 @@ async function resolveCodegenAndMigrations(input: {
     ? path.posix.join(path.posix.dirname(prismaSchemaPath), 'migrations')
     : null;
   const prismaWhy = 'prisma() generates its client and deploys its migrations with it';
+  const generateLocation = migrate
+    ? await resolveAppScriptLocation({
+        tree,
+        root,
+        packageDir: migrate.dir,
+        script: 'db:generate',
+        why: prismaWhy,
+      })
+    : null;
   const generateCmd =
     app.generate !== undefined
-      ? {
-          script: requireAppScript(
-            root,
-            app.generate,
-            '.',
-            'the release runs code generation before builds with it',
-          ),
-          cwd: undefined,
-        }
-      : migrate
-        ? await resolveAppScriptLocation({
-            projectRoot,
-            root,
-            packageDir: migrate.dir,
-            script: 'db:generate',
-            why: prismaWhy,
-          })
+      ? appScriptCommand(
+          root,
+          app.generate,
+          'the release runs code generation before builds with it',
+        )
+      : generateLocation !== null
+        ? {
+            executable: 'bun',
+            args: ['run', generateLocation.script],
+            ...(generateLocation.cwd !== undefined ? { cwd: generateLocation.cwd } : {}),
+          }
         : null;
   const deployCmd = migrate
     ? await resolveAppScriptLocation({
-        projectRoot,
+        tree,
         root,
         packageDir: migrate.dir,
         script: 'db:deploy',
@@ -104,6 +112,8 @@ async function resolveCodegenAndMigrations(input: {
 
 export interface ExpandAppOptions {
   readonly environment?: string;
+  /** What the repository is read through; the repository at `projectRoot` by default. */
+  readonly tree?: AppTree;
 }
 
 /**
@@ -119,23 +129,22 @@ export async function expandApp(
   options: ExpandAppOptions = {},
 ): Promise<ManagedApplicationRelease> {
   const environment = options.environment ?? 'production';
-  const root = await readAppManifest(projectRoot, '.');
-  const gateWhy = 'the release gates every candidate with it';
-
-  const [expandedRoles, codegen, shippingPaths, passport] = await Promise.all([
-    resolveExpandedRoles({ app, projectRoot, root, environment }),
-    resolveCodegenAndMigrations({ app, projectRoot, root }),
-    app.ship ? Promise.resolve([...app.ship]) : deriveShippingPaths(projectRoot),
-    readOptionalAppPassportPlacements(projectRoot),
+  const tree = options.tree ?? liveAppTree(projectRoot);
+  const root = await readAppManifest(tree, '.');
+  const [expandedRoles, codegen, shippingPaths, passport, parts] = await Promise.all([
+    resolveExpandedRoles({ app, tree, root, environment }),
+    resolveCodegenAndMigrations({ app, tree, root }),
+    app.ship ? Promise.resolve([...app.ship]) : tree.shippingPaths(),
+    readOptionalAppPassportPlacements(tree),
+    app.parts ? appParts({ parts: app.parts, tree, root }) : [],
   ]);
-
-  const sourceGateScripts = Array.isArray(app.gates?.source) ? app.gates.source : [];
-  const universalGates: Array<{ id: string; script: string; execution: 'source' }> =
-    sourceGateScripts.map((script) => ({
-      id: sourceGateId(script),
-      script: requireAppScript(root, script, '.', gateWhy),
-      execution: 'source',
-    }));
+  const { scripts, ...gates } = await appGates({
+    app,
+    tree,
+    root,
+    parts,
+    roles: expandedRoles.mode === 'roles' ? expandedRoles.roles : [],
+  });
 
   const derivedTraffic = deriveRoutesAndAvailability({
     app,
@@ -150,6 +159,9 @@ export async function expandApp(
   const runtime = singleRole
     ? {
         ...baseRuntime,
+        ...(singleRole.interpreter !== undefined
+          ? { launcher: singleRole.interpreter }
+          : {}),
         ...(singleRole.unit !== undefined ? { unit: singleRole.unit } : {}),
         ...(singleRole.args !== undefined ? { args: [...singleRole.args] } : {}),
         ...(singleRole.readiness !== undefined ? { probe: singleRole.readiness } : {}),
@@ -165,9 +177,30 @@ export async function expandApp(
     : undefined;
 
   const installCommand =
-    root.scripts?.['install:boundaries'] !== undefined
-      ? undefined
-      : { executable: 'bun', args: ['install', '--frozen-lockfile'] };
+    app.install !== undefined
+      ? appScriptCommand(
+          root,
+          app.install,
+          'the release installs every candidate with it',
+        )
+      : root.scripts?.['install:boundaries'] !== undefined
+        ? undefined
+        : { executable: 'bun', args: ['install', '--frozen-lockfile'] };
+  const declaredCommands = {
+    ...(app.preflight !== undefined
+      ? {
+          preflight: appScriptCommand(
+            root,
+            app.preflight,
+            'the release checks the node before preparing a candidate with it',
+          ),
+        }
+      : {}),
+  };
+  const resourceLimits =
+    singleRole?.resourceLimits !== undefined
+      ? { ...app.resourceLimits, ...singleRole.resourceLimits }
+      : app.resourceLimits;
 
   const availabilityMeasurementNotApplicable =
     derivedTraffic.availabilityMeasurement !== undefined
@@ -179,27 +212,29 @@ export async function expandApp(
 
   const { migrate, prismaSchemaPath, prismaMigrationsRoot, generateCmd, deployCmd } =
     codegen;
+  const releaseTarget = app.releaseTarget ?? environment;
 
   const input: DefineManagedApplicationReleaseInput = {
     observation: { deploymentId: 'primary', environment },
+    ...(app.readiness !== undefined ? { readiness: app.readiness } : {}),
     ...(app.releaseTransition !== undefined
       ? { releaseTransition: app.releaseTransition }
       : {}),
     application: {
       id: app.id,
       scripts: {
-        check: requireAppScript(root, 'check', '.', gateWhy),
-        test: requireAppScript(root, 'test', '.', gateWhy),
+        ...scripts,
         ...(rootBuildScript !== undefined ? { build: rootBuildScript } : {}),
-        ...(app.gates?.lifecycle
-          ? { lifecycle: requireAppScript(root, app.gates.lifecycle, '.', gateWhy) }
-          : {}),
       },
+      ...gates,
       ...(app.gates?.source === true ? { gateExecution: 'source' } : {}),
-      ...(universalGates.length > 0 ? { universalGates } : {}),
-      ...(app.resourceLimits !== undefined ? { resourceLimits: app.resourceLimits } : {}),
+      ...(app.universalProbes !== undefined
+        ? { universalProbes: app.universalProbes }
+        : {}),
+      ...(parts.length > 0 ? { parts } : {}),
+      ...(resourceLimits !== undefined ? { resourceLimits } : {}),
       runtime,
-      resourceBudget: app.budget ?? DEFAULT_RESOURCE_BUDGET,
+      resourceBudget: singleRole?.resourceBudget ?? app.budget ?? DEFAULT_RESOURCE_BUDGET,
       ...(app.stateExporter !== undefined ? { stateExporter: app.stateExporter } : {}),
       ...(app.shutdown !== undefined ? { shutdown: app.shutdown } : {}),
       ...(expandedRoles.mode === 'single-app'
@@ -217,6 +252,12 @@ export async function expandApp(
             ...(expandedRoles.role.logs !== undefined
               ? { logs: expandedRoles.role.logs }
               : {}),
+            ...(expandedRoles.role.runtimeStatePaths !== undefined
+              ? { runtimeStatePaths: expandedRoles.role.runtimeStatePaths }
+              : {}),
+            ...(expandedRoles.role.componentDependencies !== undefined
+              ? { dependencies: [...expandedRoles.role.componentDependencies] }
+              : {}),
             roles: [],
           }
         : {
@@ -226,11 +267,13 @@ export async function expandApp(
       ...(derivedTraffic.routes.length > 0 ? { routes: derivedTraffic.routes } : {}),
       ...(migrate && prismaSchemaPath && prismaMigrationsRoot
         ? {
-            databaseInputs: prismaDatabaseInputs(
-              prismaSchemaPath,
-              prismaMigrationsRoot,
-              migrate.config,
-            ),
+            databaseInputs:
+              migrate.inputs ??
+              prismaDatabaseInputs(
+                prismaSchemaPath,
+                prismaMigrationsRoot,
+                migrate.config,
+              ),
             release: {
               migrations: {
                 engine: 'prisma',
@@ -243,11 +286,20 @@ export async function expandApp(
     },
     project: {
       branch: app.branch,
+      ...(app.retainedReleases !== undefined
+        ? { retainedReleases: app.retainedReleases }
+        : {}),
+      ...(app.lockWaitSeconds !== undefined
+        ? { lockWaitSeconds: app.lockWaitSeconds }
+        : {}),
+      ...(app.candidate !== undefined ? { candidate: app.candidate } : {}),
       ...(app.sshAgent !== undefined ? { sshAgent: app.sshAgent } : {}),
       ...(app.processActivation !== undefined
         ? { processActivation: { targetBindingStrategy: app.processActivation } }
         : {}),
-      stateDirectories: ['logs', 'runtime', ...(app.state ?? [])],
+      stateDirectories: [
+        ...new Set(['logs', 'runtime', ...(app.state ?? []), ...cacheStateRoots(app)]),
+      ],
       runtimeErrorSignals: {
         errorLog: [],
         combinedLog: [...(app.errors ?? DEFAULT_RUNTIME_ERRORS)],
@@ -258,7 +310,7 @@ export async function expandApp(
         ? { probes: [...expandedRoles.probes] }
         : {}),
       productRelease: {
-        target: environment,
+        target: releaseTarget,
         unit: {
           id: app.id,
           kind: 'application',
@@ -267,7 +319,7 @@ export async function expandApp(
           tagPrefix: 'v',
           shippingPaths,
           versionStrategy: { kind: 'calendar', timeZone: 'UTC' },
-          targets: [environment],
+          targets: [releaseTarget],
         },
       },
       ...(derivedTraffic.availabilityMeasurement !== undefined
@@ -285,21 +337,30 @@ export async function expandApp(
             },
           }
         : {}),
-      ...(installCommand !== undefined || generateCmd !== null
+      ...(installCommand !== undefined ||
+      generateCmd !== null ||
+      Object.keys(declaredCommands).length > 0
         ? {
             commands: {
               ...(installCommand !== undefined ? { install: installCommand } : {}),
-              ...(generateCmd
-                ? {
-                    generate: {
-                      executable: 'bun',
-                      args: ['run', generateCmd.script],
-                      ...(generateCmd.cwd !== undefined ? { cwd: generateCmd.cwd } : {}),
-                    },
-                  }
-                : {}),
+              ...(generateCmd !== null ? { generate: generateCmd } : {}),
+              ...declaredCommands,
             },
           }
+        : {}),
+      ...(app.restorePoint !== undefined
+        ? {
+            restorePoint: appScriptCommand(
+              root,
+              app.restorePoint,
+              'the release takes a restore point before a migration with it',
+            ),
+          }
+        : {}),
+      ...(app.content !== undefined ? { content: app.content } : {}),
+      ...(app.caches?.prepare !== undefined ? { prepareCache: app.caches.prepare } : {}),
+      ...(app.caches?.builds !== undefined
+        ? { buildCaches: [...app.caches.builds] }
         : {}),
       ...(migrate && prismaSchemaPath && deployCmd
         ? {
@@ -325,10 +386,14 @@ export async function expandApp(
                 args: ['run', deployCmd.script],
                 ...(deployCmd.cwd !== undefined ? { cwd: deployCmd.cwd } : {}),
               },
+              ...(migrate.ordering !== undefined ? { ordering: migrate.ordering } : {}),
             },
           }
         : {}),
     },
   };
-  return defineManagedApplicationRelease(input);
+  const release = defineManagedApplicationRelease(input);
+  if (app.gates?.graph && release.project.componentCommands)
+    assertNoGateRunsTwice(release.project.componentCommands);
+  return release;
 }

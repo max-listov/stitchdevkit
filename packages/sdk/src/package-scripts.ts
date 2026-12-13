@@ -14,7 +14,7 @@ export const PackageScriptNameSchema = z
   );
 
 /** What the `package.json` at a root says about its scripts. */
-export type PackageScripts =
+type PackageScripts =
   | { status: 'absent'; file: string }
   | { status: 'unreadable'; file: string; reason: string }
   | { status: 'read'; file: string; scripts: Readonly<Record<string, string>> };

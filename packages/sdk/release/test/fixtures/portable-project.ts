@@ -26,7 +26,7 @@ import {
  */
 
 /** The node the portable project is released to, and what that node answers for it. */
-export const PORTABLE_NODE = 'production-host';
+const PORTABLE_NODE = 'production-host';
 export const portableNodeFacts = {
   repositoryRoot: '/srv/example-service/repository.git',
   runtimeRoot: '/srv/example-service',

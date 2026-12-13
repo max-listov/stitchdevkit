@@ -74,6 +74,8 @@ export function renderReleaseProgress(event: Renderable): string | null {
       return renderBuildAdmission(event);
     case 'failure':
       return `✗ ${event.stage ?? 'release'}: ${event.message}`;
+    case 'engine.said':
+      return `  ${event.stage ?? 'release'} ${event.line}`;
     case 'step.started':
       return event.outage ? `  ${event.stage ?? 'release'} · ${event.step}` : null;
     case 'step.finished':

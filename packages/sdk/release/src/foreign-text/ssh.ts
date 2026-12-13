@@ -9,10 +9,7 @@
  */
 
 export type SshFailure =
-  | 'authentication'
-  | 'host-key'
-  | 'unreachable'
-  | 'remote-path-missing';
+  'authentication' | 'host-key' | 'unreachable' | 'remote-path-missing';
 
 /**
  * The first reason ssh gave, in the order a connection fails: the key or password is refused,

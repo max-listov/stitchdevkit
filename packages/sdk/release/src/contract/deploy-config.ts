@@ -1,6 +1,7 @@
 import path from 'node:path';
 import type { z } from 'zod';
 import { ReleasePublicSummarySourceSchema } from '../../../src/release-transition.ts';
+import type { AppTreeSnapshot } from '../app/app-tree.ts';
 import { type ComponentGraph, ComponentGraphSchema } from '../plan/component-plan.ts';
 import {
   type OperatorDeployMode,
@@ -23,7 +24,7 @@ import type {
  * run declares `{ default: 'actions' }` once instead of remembering a flag on
  * every deploy. Any other transport stays one explicit flag away.
  */
-export interface ReleaseTransportDeclaration {
+interface ReleaseTransportDeclaration {
   default: OperatorDeployMode;
 }
 
@@ -67,7 +68,7 @@ export function defineReleaseTransitionDeclaration(
  * What a site's release compares before its files travel: the addresses the live site answers
  * at must answer in the candidate, unless the declaration retires them.
  */
-export interface ReleaseSiteAddressDeclaration {
+interface ReleaseSiteAddressDeclaration {
   retiredAddresses: readonly string[];
 }
 
@@ -81,6 +82,8 @@ export interface GeneratedReleaseRunner {
   declaration: string;
   /** Absolute path of the program that runs the generated runner with other arguments. */
   program: string;
+  /** What expanding a short declaration read of the repository; the runner carries it to the node. */
+  appTree?: AppTreeSnapshot;
 }
 
 /**
@@ -109,7 +112,7 @@ export interface ReleaseDeployConfig<
   operatorStateRoot?: string;
 }
 
-export interface ReleaseDeployConfigInput<
+interface ReleaseDeployConfigInput<
   Project extends RepositoryReleaseProject = ReachableReleaseProject,
 > {
   project: Project;
@@ -341,6 +344,9 @@ export function defineReleaseDeployConfig<
           generatedRunner: {
             declaration: config.generatedRunner.declaration,
             program: config.generatedRunner.program,
+            ...(config.generatedRunner.appTree !== undefined
+              ? { appTree: config.generatedRunner.appTree }
+              : {}),
           },
         }
       : {}),

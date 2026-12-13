@@ -13,7 +13,7 @@ import type { LaunchPathContext } from './normalize-paths.ts';
 import { parseSystemdLaunchDefinition } from './systemd-parse.ts';
 
 /** Read-only systemd properties queried via `systemctl show`. */
-export const SYSTEMD_LAUNCH_SHOW_PROPERTIES: readonly string[] = [
+const SYSTEMD_LAUNCH_SHOW_PROPERTIES: readonly string[] = [
   'Id',
   'LoadState',
   'FragmentPath',
@@ -34,7 +34,7 @@ export const SYSTEMD_LAUNCH_SHOW_PROPERTIES: readonly string[] = [
   'EnvironmentFiles',
 ];
 
-export interface LiveSystemdUnitRequest {
+interface LiveSystemdUnitRequest {
   readonly processName: string;
   readonly unit: string;
 }

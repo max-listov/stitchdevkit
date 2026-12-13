@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AbsolutePathSchema } from '../../../src/absolute-path.ts';
 import { TargetBindingStrategySchema } from '../../../src/release-availability.ts';
 import { ReleasePublicSummarySourceSchema } from '../../../src/release-transition.ts';
 import { Sha256HexSchema } from '../../../src/wire-primitives.ts';
@@ -11,18 +12,35 @@ import {
 } from '../contract/paths.ts';
 import {
   EnvironmentNameSchema,
+  KebabIdentifierSchema,
   LeadingAlnumIdentifierSchema,
   PortSchema,
   ServiceUnitSchema,
 } from '../contract/primitives.ts';
 import { isReleaseProbe } from '../contract/project-capability-guards.ts';
-import { SshAgentPolicySchema } from '../contract/project-schema.ts';
+import {
+  ReleaseProjectBaseSchema,
+  SshAgentPolicySchema,
+} from '../contract/project-schema.ts';
+import { CanonicalProcessLogsSchema } from '../contract/release-process.ts';
 import { ReleaseRefusal } from '../contract/release-refusal.ts';
-import { RouteTlsDeclarationSchema } from '../contract/routing.ts';
+import {
+  DeploymentRouteRoleSchema,
+  RouteTlsDeclarationSchema,
+} from '../contract/routing.ts';
+import { RuntimeResourceBudgetSchema } from '../contract/runtime-manifest.ts';
 import { ExclusiveResourceSchema } from '../managed-application/application-role.ts';
 import { ManagedApplicationReleaseDeclarationSchema } from '../managed-application/managed-application-release-schema.ts';
+import { ManagedApplicationResourceLimitsSchema } from '../managed-application/managed-application-universal-gates.ts';
+import { ReleaseUnitKeySchema } from '../release/unit-contract.ts';
+import {
+  AppCapabilityShape,
+  AppGateGraphSchema,
+  AppPartSchema,
+  AppScriptCommandSchema,
+  AppScriptSchema,
+} from './app-capabilities.ts';
 
-const ScriptSchema = z.string().regex(/^[A-Za-z0-9:_.-]+$/);
 const HealthPathSchema = z
   .string()
   .startsWith('/')
@@ -35,7 +53,7 @@ const JsonPrimitiveSchema = z.union([z.string(), z.number(), z.boolean(), z.null
 const StopMsSchema = z.number().int().min(1_000).max(600_000);
 const SliceSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.@:-]*\.slice$/);
 
-export const AppHealthSchema = z.union([
+const AppHealthSchema = z.union([
   HealthPathSchema,
   z.strictObject({
     path: HealthPathSchema,
@@ -102,7 +120,7 @@ const AppRoleDevConfigSchema = z.strictObject({
     .optional(),
 });
 
-export const AppRoleDevSchema = z.union([z.string().min(1), AppRoleDevConfigSchema]);
+const AppRoleDevSchema = z.union([z.string().min(1), AppRoleDevConfigSchema]);
 export type AppRoleDev = z.infer<typeof AppRoleDevSchema>;
 
 const RoleProbeListSchema = z.array(
@@ -116,6 +134,14 @@ const RoleCommon = {
   entry: RelativePathSchema.optional(),
   /** Explicit systemd `.service` unit override for this role. */
   unit: ServiceUnitSchema.optional(),
+  /** Absolute production launcher for this role, overriding the application's launcher. */
+  launcher: AbsolutePathSchema.optional(),
+  /** The running role's memory and CPU budget, independent of build limits. */
+  budget: RuntimeResourceBudgetSchema.optional(),
+  /** Custom log files relative to the deployment state root. */
+  logs: CanonicalProcessLogsSchema.optional(),
+  /** Writable directories inside the role's outputs, relative to the release root. */
+  runtimeStatePaths: z.array(CanonicalRelativePosixPathSchema).optional(),
   /** Role-specific non-secret environment variables merged on top of `app.env.plain`. */
   env: z.record(EnvironmentNameSchema, z.string()).optional(),
   /** Paths whose change selects this role, beside its own directory and workspace dependencies. */
@@ -128,17 +154,37 @@ const RoleCommon = {
   probes: RoleProbeListSchema.optional(),
   /** Local DEV stand configuration for `devkit-dev`. */
   dev: AppRoleDevSchema.optional(),
+  /** What this role's own build and gates need, overriding the app's `resourceLimits`. */
+  resourceLimits: ManagedApplicationResourceLimitsSchema.optional(),
+};
+
+const ListeningRole = {
+  /** The environment variable the node fills with this role's issued port. */
+  portEnvironmentName: EnvironmentNameSchema.default('PORT'),
+  /** A post-activation probe id from this role's probes, in place of its derived release probe. */
+  readiness: KebabIdentifierSchema.optional(),
+  /** Routes on this role's passport placements. Omission derives one route named after the role. */
+  routes: z
+    .array(
+      DeploymentRouteRoleSchema.pick({
+        id: true,
+        pathPrefix: true,
+        logging: true,
+        exposure: true,
+      }),
+    )
+    .min(1)
+    .optional(),
+  /** The certificate owner for every route on the role's domains. */
+  tls: RouteTlsDeclarationSchema.optional(),
 };
 
 const BunApiSchema = z.strictObject({
   preset: z.literal('bunApi'),
   ...RoleCommon,
-  /** The environment variable the node fills with this role's issued port; defaults to `PORT`. */
-  portEnvironmentName: EnvironmentNameSchema.default('PORT'),
+  ...ListeningRole,
   /** The path (or path + expected JSON fields / headers / timeoutMs) the role answers its readiness on. */
   health: AppHealthSchema.default('/health'),
-  /** Optional TLS certificate ownership for this role's derived route. */
-  tls: RouteTlsDeclarationSchema.optional(),
   /** The external session the role alone may hold, such as a bot's polling. */
   polls: z.literal('telegram').optional(),
   /** Explicit exclusive resource override (for example a fixed bot polling resource key). */
@@ -147,11 +193,8 @@ const BunApiSchema = z.strictObject({
 const NextAppSchema = z.strictObject({
   preset: z.literal('nextApp'),
   ...RoleCommon,
-  /** The environment variable the node fills with this role's issued port; defaults to `PORT`. */
-  portEnvironmentName: EnvironmentNameSchema.default('PORT'),
+  ...ListeningRole,
   health: AppHealthSchema.default('/'),
-  /** Optional TLS certificate ownership for this role's derived route. */
-  tls: RouteTlsDeclarationSchema.optional(),
   /** Use Next.js `output: 'standalone'` instead of `next start`. */
   standalone: z.boolean().optional(),
   /** Arguments passed to the launcher before Next.js (for example `['--bun']`). */
@@ -238,6 +281,10 @@ const PrismaMigrationSchema = z.strictObject({
   unsafeSqlPattern: z.string().min(1).optional(),
   maintenanceVerdicts: z.array(PrismaMaintenanceVerdictSchema).optional(),
   compatibilityVerdicts: z.array(PrismaCompatibilityVerdictSchema).optional(),
+  /** Where the migration runs relative to the candidate's builds; after them by default. */
+  ordering: z.enum(['build-before-migrate', 'migrate-before-build']).optional(),
+  /** Globs selecting database work in place of the inferred schema and config paths. */
+  inputs: z.array(z.string().min(1)).min(1).optional(),
 });
 export type PrismaMigration = z.infer<typeof PrismaMigrationSchema>;
 
@@ -261,6 +308,8 @@ export const AppDeclarationSchema = z.strictObject({
     },
     { message: 'declares between one and thirty-two roles' },
   ),
+  /** Workspace packages no process runs, each a component of its own, keyed by id. */
+  parts: z.record(KebabIdentifierSchema, AppPartSchema).optional(),
   /** Optional runtime override; when omitted, the node supplies the launcher and OS identity defaults to the app id. */
   runtime: ApplicationShape.runtime.optional(),
   /** Optional resource budget override; defaults to 512 MiB / 100% CPU when omitted. */
@@ -277,6 +326,15 @@ export const AppDeclarationSchema = z.strictObject({
   releaseTransition: AppReleaseTransitionSchema.optional(),
   /** Optional process activation strategy (`'zero-downtime'` or `'disruptive'`). */
   processActivation: TargetBindingStrategySchema.optional(),
+  /** Explicit monitoring of availability during activation, replacing the HTTP default. */
+  availabilityMeasurement: ReleaseProjectBaseSchema.shape.availabilityMeasurement,
+  /** Run these probes on every release and the others with their owning component. */
+  universalProbes: ApplicationShape.universalProbes,
+  retainedReleases: ReleaseProjectBaseSchema.shape.retainedReleases.optional(),
+  lockWaitSeconds: ReleaseProjectBaseSchema.shape.lockWaitSeconds.optional(),
+  candidate: ReleaseProjectBaseSchema.shape.candidate.partial().optional(),
+  /** Product release target when its name differs from the deployment environment. */
+  releaseTarget: ReleaseUnitKeySchema.optional(),
   /** Secret environment names required from the node's env file and non-secret plain variables. */
   env: z
     .strictObject({
@@ -285,16 +343,20 @@ export const AppDeclarationSchema = z.strictObject({
     })
     .optional(),
   /** Optional root package script run for code generation before builds, independent of `migrate: prisma()`. */
-  generate: ScriptSchema.optional(),
+  generate: AppScriptCommandSchema.optional(),
   migrate: PrismaMigrationSchema.optional(),
   gates: z
     .strictObject({
       /** A root script run with the gates, beside `check` and `test`. */
-      lifecycle: ScriptSchema.optional(),
+      lifecycle: AppScriptSchema.optional(),
       /** `true` runs declared gates on the source checkout; a script list adds universal source gates. */
-      source: z.union([z.boolean(), z.array(ScriptSchema).min(1)]).optional(),
+      source: z.union([z.boolean(), z.array(AppScriptSchema).min(1)]).optional(),
       /** Attach each subpackage role's own `check`/`test` scripts as per-role gates; defaults to `true`. */
-      perRole: z.boolean().optional(),
+      perRole: z
+        .union([z.boolean(), z.array(z.enum(['check', 'test'])).min(1)])
+        .optional(),
+      /** Gates of the repository ordered by their dependencies, each with its package and memory. */
+      graph: AppGateGraphSchema.optional(),
     })
     .optional(),
   /** Directories under the runtime root the deployment keeps across releases. */
@@ -305,6 +367,14 @@ export const AppDeclarationSchema = z.strictObject({
   /** Patterns that mark a line of the combined log as a runtime error; defaults to fatal JS signals. */
   errors: z.array(z.string().min(1)).min(1).optional(),
   onFailedVerification: z.enum(['rollback', 'manual']).optional(),
+  /**
+   * The probe that judges the primary role after activation, in place of the one its preset
+   * derives; its id, phase and process are the role's.
+   */
+  readiness: z
+    .custom<ReleaseProbe>(isReleaseProbe, { error: 'readiness probe is invalid' })
+    .optional(),
+  ...AppCapabilityShape,
   /** Optional defaults for `devkit-dev` when running this app as a local DEV stand. */
   dev: z
     .strictObject({

@@ -111,7 +111,7 @@ function namesTheInvocation(name: string): boolean {
  * without the variables that name the invocation, and the gates' state names pointed at one
  * stand-in root, since the real one is new for every run.
  */
-export function sourceGateEnvironment(
+function sourceGateEnvironment(
   project: RepositoryReleaseProject,
   ambient: Readonly<Record<string, string | undefined>> = Bun.env,
 ): Record<string, string> {
@@ -153,7 +153,7 @@ function proofFile(stateRoot: string, tree: string): string {
 }
 
 /** Source gates of the set that read the network, which no record stands for. */
-export function networkReadingGates(
+function networkReadingGates(
   project: RepositoryReleaseProject,
   gates: readonly string[],
 ) {
@@ -210,8 +210,7 @@ export async function recordSourceGateProof(input: {
 }
 
 export type SourceGateProofLookup =
-  | { status: 'reused'; proof: SourceGateProof }
-  | { status: 'miss'; reason: string };
+  { status: 'reused'; proof: SourceGateProof } | { status: 'miss'; reason: string };
 
 function differingNames(
   recorded: Record<string, string>,

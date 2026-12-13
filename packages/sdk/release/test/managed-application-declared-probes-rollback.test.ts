@@ -146,8 +146,8 @@ describe('managed application declared release probes rollback', () => {
             runtimeRoot: fixture.runtimeRoot,
             environmentFile: fixture.environmentFile,
             launcher: process.execPath,
-            user: 'app',
-            group: 'app',
+            user: 'root',
+            group: 'root',
           },
         },
         project: {

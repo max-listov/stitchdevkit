@@ -21,9 +21,29 @@ export interface ViteWatchLimits {
   readonly walkIntervalMs: number;
   readonly brokenLimitMs: number;
   readonly busyShare: number;
+  /**
+   * How long one read of the process table (`ps`) or of a port's listener (`lsof`) may take. On a
+   * machine with a load average of 48 one took longer than five seconds; a read that does not
+   * answer in time is an unknown, never the end of the supervision.
+   */
+  readonly processTableTimeoutMs?: number;
+  /** The wait after the first failed step of the watch; it doubles with each failure in a row. */
+  readonly failureBackoffMs?: number;
+  /** The longest wait between two attempts of a step that keeps failing. */
+  readonly maxFailureBackoffMs?: number;
 }
 
-export const VITE_WATCH_LIMITS: ViteWatchLimits = {
+/** Limits with every bound named; a caller's limits are read through `resolvedViteWatchLimits`. */
+type ResolvedViteWatchLimits = Required<ViteWatchLimits>;
+
+/** The caller's limits, each bound it leaves out taken from `VITE_WATCH_LIMITS`. */
+export function resolvedViteWatchLimits(
+  limits: ViteWatchLimits,
+): ResolvedViteWatchLimits {
+  return { ...VITE_WATCH_LIMITS, ...limits };
+}
+
+export const VITE_WATCH_LIMITS: ResolvedViteWatchLimits = {
   probeIntervalMs: 15_000,
   probeTimeoutMs: 30_000,
   silenceLimitMs: 120_000,
@@ -32,6 +52,9 @@ export const VITE_WATCH_LIMITS: ViteWatchLimits = {
   walkIntervalMs: 30_000,
   brokenLimitMs: 60_000,
   busyShare: 0.1,
+  processTableTimeoutMs: 5_000,
+  failureBackoffMs: 15_000,
+  maxFailureBackoffMs: 300_000,
 };
 
 export interface ViteWatchState {
@@ -249,6 +272,36 @@ export interface ViteWatchPorts {
   releaseGate(): void | Promise<void>;
   restart(verdict: ViteRestartVerdict): Promise<void>;
   log(message: string): void;
+  /** One failed step of the watch, after it is logged: for the supervisor's event journal. */
+  stepFailed?(failure: ViteWatchStepFailure): void;
+}
+
+export interface ViteWatchStepFailure {
+  readonly step: 'cpu-share' | 'watch';
+  readonly error: string;
+  /** Failures of this step in a row, this one included. */
+  readonly inARow: number;
+  /** How long the watch waits before the next attempt; `0` for a measurement read as unknown. */
+  readonly retryInMs: number;
+}
+
+/** The wait after the `inARow`-th failure in a row: `failureBackoffMs`, doubling, capped. */
+function failureBackoff(
+  inARow: number,
+  limits: Pick<ResolvedViteWatchLimits, 'failureBackoffMs' | 'maxFailureBackoffMs'>,
+): number {
+  return Math.min(
+    limits.failureBackoffMs * 2 ** Math.max(0, inARow - 1),
+    limits.maxFailureBackoffMs,
+  );
+}
+
+/*
+ * A failure is said on the first, second, fourth, eighth… in a row, so a step that never recovers
+ * leaves a line per doubling rather than one per attempt.
+ */
+function sayFailure(inARow: number): boolean {
+  return (inARow & (inARow - 1)) === 0;
 }
 
 function describedFailures(failures: readonly ModuleFailure[]): string {
@@ -284,6 +337,42 @@ export async function watchVite(
   let lastGateLine: string | null = null;
   let workingSaid = false;
   let answersUnderSeal: number | null = null;
+  const bounds = resolvedViteWatchLimits(limits);
+  let cpuFailures = 0;
+  let watchFailures = 0;
+  let lastWatchFailureAt = 0;
+
+  function failed(failure: ViteWatchStepFailure): void {
+    if (sayFailure(failure.inARow)) {
+      const retry =
+        failure.retryInMs > 0
+          ? `; retry in ${Math.round(failure.retryInMs / 1_000)} s`
+          : '; read as unknown';
+      ports.log(
+        `watch step ${failure.step} failed (${failure.inARow} in a row): ${failure.error}${retry}`,
+      );
+    }
+    ports.stepFailed?.(failure);
+  }
+
+  /** The tree's CPU share, or `null` when it cannot be read: an unknown, not a reason to stop. */
+  async function cpuShare(): Promise<number | null> {
+    try {
+      const share = await ports.cpuShare();
+      cpuFailures = 0;
+      return share;
+    } catch (error) {
+      if (signal.aborted) throw error;
+      cpuFailures += 1;
+      failed({
+        step: 'cpu-share',
+        error: String(error),
+        inARow: cpuFailures,
+        retryInMs: 0,
+      });
+      return null;
+    }
+  }
 
   async function restartThroughGate(verdict: ViteRestartVerdict): Promise<boolean> {
     const refusal = await ports.gate();
@@ -305,7 +394,7 @@ export async function watchVite(
       const askedAt = ports.now();
       const answered = await ports.probe(limits.probeTimeoutMs);
       if (signal.aborted) return;
-      const share = await ports.cpuShare();
+      const share = await cpuShare();
       if (signal.aborted) return;
       if (answered) workingSaid = false;
       if (answered && answersUnderSeal !== null) {
@@ -387,12 +476,45 @@ export async function watchVite(
         }
       }
       if (signal.aborted) return;
+      /*
+       * Failures in a row end only after a quiet `maxFailureBackoffMs`: a step attempted less often
+       * than the probe (the page walk) fails between clean iterations, and counting those as
+       * recoveries kept its wait at the first step for ever.
+       */
+      if (
+        watchFailures > 0 &&
+        ports.now() - lastWatchFailureAt >= bounds.maxFailureBackoffMs
+      ) {
+        watchFailures = 0;
+      }
       await ports.sleep(Math.max(0, askedAt + limits.probeIntervalMs - ports.now()));
     }
   }
 
+  /*
+   * A step of the watch that throws — a process table read under load, a listener lookup, a gate —
+   * is logged and tried again after a growing wait. It once ended the supervision with code 1, and
+   * the desktop stand around it restarted whole, closing every window, because `ps` took longer
+   * than five seconds on a loaded machine.
+   */
+  async function guardedWatch(): Promise<void> {
+    while (!signal.aborted) {
+      try {
+        await watchLoop();
+        return;
+      } catch (error) {
+        if (signal.aborted) throw error;
+        watchFailures += 1;
+        lastWatchFailureAt = ports.now();
+        const retryInMs = failureBackoff(watchFailures, bounds);
+        failed({ step: 'watch', error: String(error), inARow: watchFailures, retryInMs });
+        await ports.sleep(retryInMs);
+      }
+    }
+  }
+
   try {
-    await watchLoop();
+    await guardedWatch();
   } finally {
     if (answersUnderSeal !== null) await ports.releaseGate();
   }

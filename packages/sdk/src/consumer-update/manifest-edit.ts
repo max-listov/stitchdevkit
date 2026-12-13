@@ -110,7 +110,7 @@ function matchesExpectedJson(
 
 function spliceSectionEntry(input: {
   text: string;
-  section: DependencySection;
+  section: DependencySection | 'overrides';
   name: string;
   spec: string;
   expected: Record<string, unknown>;
@@ -161,7 +161,7 @@ function spliceSectionEntry(input: {
  */
 export function updateManifestDependencySpec(input: {
   text: string;
-  section: DependencySection;
+  section: DependencySection | 'overrides';
   name: string;
   spec: string;
   expected: Record<string, unknown>;

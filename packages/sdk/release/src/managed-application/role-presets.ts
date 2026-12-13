@@ -19,12 +19,12 @@ import {
 import { isReleaseProbe } from '../contract/project-capability-guards.ts';
 import { CanonicalProcessLogsSchema } from '../contract/release-process.ts';
 import { ReleaseRefusal } from '../contract/release-refusal.ts';
+import { RuntimeResourceBudgetSchema } from '../contract/runtime-manifest.ts';
 import { SingleInstanceSchema } from '../contract/single-instance.ts';
 import { StopTimeoutMsSchema } from '../contract/stop-timeout.ts';
 import { createTelegramProbe } from '../probes/telegram.ts';
 import {
   type ApplicationRole,
-  ApplicationRoleResourceBudgetSchema,
   ApplicationRoleSchema,
   ExclusiveResourceSchema,
 } from './application-role.ts';
@@ -111,7 +111,7 @@ const CommonRoleFields = {
   stopTimeoutMs: StopTimeoutMsSchema.optional(),
   logs: CanonicalProcessLogsSchema.optional(),
   resourceLimits: ManagedApplicationResourceLimitsSchema.optional(),
-  resourceBudget: ApplicationRoleResourceBudgetSchema.optional(),
+  resourceBudget: RuntimeResourceBudgetSchema.optional(),
   unit: ServiceUnitSchema.optional(),
   runtimeStatePaths: z.array(CanonicalRelativePosixPathSchema).optional(),
   dependsOn: z.array(KebabIdentifierSchema).optional(),
@@ -163,6 +163,7 @@ function commonRoleForwardFields(parsed: z.infer<z.ZodObject<typeof CommonRoleFi
 export const BunApiRoleInputSchema = z
   .strictObject({
     ...CommonRoleFields,
+    readinessProbeId: ApplicationRoleSchema.shape.readinessProbeId,
     portEnvironmentName: EnvironmentNameSchema.default('PORT'),
     healthPath: HealthPathSchema.default('/health'),
     healthJson: HealthJsonSchema.optional(),
@@ -213,6 +214,9 @@ export function bunApiRole(
     id: parsed.id,
     entrypoint: parsed.entrypoint ?? joinRolePath(dir, 'dist/index.js'),
     portEnvironmentName: parsed.portEnvironmentName,
+    ...(parsed.readinessProbeId !== undefined
+      ? { readinessProbeId: parsed.readinessProbeId }
+      : {}),
     readiness: {
       kind: 'http',
       path: parsed.healthPath,
@@ -238,6 +242,7 @@ export function bunApiRole(
 export const NextAppRoleInputSchema = z
   .strictObject({
     ...CommonRoleFields,
+    readinessProbeId: ApplicationRoleSchema.shape.readinessProbeId,
     portEnvironmentName: EnvironmentNameSchema.default('PORT'),
     healthPath: HealthPathSchema.default('/api/health'),
     healthJson: HealthJsonSchema.optional(),
@@ -303,6 +308,9 @@ export function nextAppRole(
     id: parsed.id,
     entrypoint,
     portEnvironmentName: parsed.portEnvironmentName,
+    ...(parsed.readinessProbeId !== undefined
+      ? { readinessProbeId: parsed.readinessProbeId }
+      : {}),
     readiness: {
       kind: 'http',
       path: parsed.healthPath,

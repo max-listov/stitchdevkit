@@ -1,3 +1,4 @@
+import type { AppsControlAnswer, AppsControlCall } from '../../apps-control/contract.ts';
 import type { RuntimeDefinition } from '../../contract/runtime-owner.ts';
 import { DevStandPinOutcomeSchema } from '../../node/dev-stands/contract.ts';
 import type { RuntimeCatalogOwner } from '../target/catalog.ts';
@@ -209,6 +210,13 @@ export function createRuntimeOwner(input: RuntimeOwnerInput) {
               reason: 'dev stands management is not configured on this node',
             }),
           ),
+    controlApps: (request: AppsControlCall & { readonly caller: string }) =>
+      input.appsControl
+        ? input.appsControl(request)
+        : Promise.resolve<AppsControlAnswer>({
+            status: 'unsupported',
+            detail: 'this node offers no application control',
+          }),
     cancel: (operationId: string) => input.operations.cancel(operationId),
     async observe(
       operationId: string,

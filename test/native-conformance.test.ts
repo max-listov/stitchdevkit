@@ -4,7 +4,7 @@ import { chmod, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { commandText, runFiniteCommand } from 'stitchdevkit';
 import { MANAGED_RECIPE_SYSTEMD_RUN } from '../packages/sdk/release/test/fixtures/managed-recipe-host.ts';
-import { GATE_STAGES } from '../scripts/gates.ts';
+import { GATE_STAGES } from '../scripts/gate-stages.ts';
 import { NATIVE_LANE_FILES, runNativeRecipe } from '../scripts/native-conformance.ts';
 import { NATIVE_LANE_ENVIRONMENT } from './fixtures/native-required.ts';
 import { runProcess } from './fixtures/run-process.ts';

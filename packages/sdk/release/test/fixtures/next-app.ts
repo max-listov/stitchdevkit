@@ -1,6 +1,5 @@
 import { cp, mkdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import nextPackage from 'next/package.json';
 import workspace from '../../../../../package.json';
 import { NATIVE_NEXT_TEMPLATE } from '../../../../../test/fixtures/linux-cgroup.ts';
 import { requireProcess } from '../../../../../test/fixtures/run-process.ts';
@@ -8,8 +7,7 @@ import { temporaryRoots } from '../../../../../test/fixtures/temp-root.ts';
 import { withKernelFileLock } from '../../src/system/kernel-file-lock.ts';
 
 /** The Next the workspace declares; the app runs the installed one, which must be it. */
-export const declaredNext = workspace.devDependencies.next;
-export const installedNext = nextPackage.version;
+const declaredNext = workspace.devDependencies.next;
 
 const builds = temporaryRoots({ outsideRunner: 'caller-owns' });
 

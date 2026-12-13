@@ -1,7 +1,7 @@
 import type { CommandSpec, runFiniteCommand } from 'stitchdevkit';
 
 /** What a stubbed host command was asked, in the shape a test reads: the executable apart from its arguments. */
-export interface HostCall {
+interface HostCall {
   readonly command: string;
   readonly args: string[];
   readonly cwd: string | undefined;
@@ -12,7 +12,7 @@ export interface HostCall {
 }
 
 /** What a stubbed host command answers, as text; the stub encodes it the way the runner returns bytes. */
-export interface HostReply {
+interface HostReply {
   readonly exitCode: number | null;
   readonly stdout?: string;
   readonly stderr?: string;

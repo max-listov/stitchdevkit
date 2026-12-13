@@ -10,6 +10,7 @@ import { measuredRowMetric } from './console-metrics.ts';
 import type { AppsRowOrigin } from './console-nodes.ts';
 import { type AppsReleaseEntry, findLatestProjectRelease } from './console-releases.ts';
 import type {
+  AppsLastControlFact,
   AppsNodeActivity,
   AppsPauseFact,
   AppsRowNodeFact,
@@ -68,6 +69,13 @@ function formatTrafficValue(traffic: HostAppRow['traffic']): string | null {
     })
     .join(paint(', ', TUI_ANSI.muted));
   return `${paint('switch', TUI_ANSI.cyan)} ${paint('·', TUI_ANSI.muted)} ${routes || paint('no routes', TUI_ANSI.muted)}`;
+}
+
+/** `stop · ok · 5m ago · ml via apps-console`, or `… · operator via ops-panel (typed-call)`. */
+function formatLastControl(last: AppsLastControlFact, nowMs: number): string {
+  const tone = last.outcome === 'ok' ? TUI_ANSI.green : TUI_ANSI.yellow;
+  const via = last.caller ? `${last.caller} (${last.surface})` : last.surface;
+  return `${paint(`${last.action} · ${last.outcome}`, tone)} ${paint(`· ${formatRelativeAge(last.at, nowMs)} · ${last.actor ?? 'unknown'} via ${via}`, TUI_ANSI.softText)}`;
 }
 
 export function buildInspectorRows(input: {
@@ -327,6 +335,9 @@ export function buildInspectorRows(input: {
     lines.push(
       kvLine('Last fail', paint(`${fact.lastFailureKind}${failAge}`, TUI_ANSI.red)),
     );
+  }
+  if (fact?.lastControl) {
+    lines.push(kvLine('Last action', formatLastControl(fact.lastControl, nowMs)));
   }
   if (row.schedule) {
     const schedule = row.schedule;

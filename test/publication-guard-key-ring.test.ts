@@ -8,6 +8,7 @@ import {
   type ReleaseKeyRing,
   signReleaseKeyRing,
 } from '../packages/sdk/release/src/node/update/release-key-ring.ts';
+import { DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM } from '../packages/sdk/release/src/node/update/source-github-releases.ts';
 import { sha256Hex } from '../packages/sdk/src/canonical-json.ts';
 import { THIRD_PARTY_NOTICES_FILE } from '../scripts/dependency-inventory.ts';
 import {
@@ -17,7 +18,6 @@ import {
   PUBLIC_RELEASE_KEY_ROTATION_POLICY,
   PUBLIC_RELEASE_MANIFEST_FILE,
   PUBLIC_RELEASE_PLATFORMS,
-  PUBLIC_RELEASE_PUBLIC_KEY_PEM,
   PUBLIC_RELEASE_REPOSITORY,
   PublicReleaseManifestSchema,
   runPublicationGuardCli,
@@ -135,7 +135,7 @@ async function writeMinimalReleaseDirectory(input: {
     version: '0.297.0',
     tag: 'v0.297.0',
     keyId: PUBLIC_RELEASE_KEY_ID,
-    publicKeyPem: PUBLIC_RELEASE_PUBLIC_KEY_PEM.trim(),
+    publicKeyPem: DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM.trim(),
     keyRotationPolicy: PUBLIC_RELEASE_KEY_ROTATION_POLICY,
     platforms: [...PUBLIC_RELEASE_PLATFORMS],
     artifacts: [
@@ -760,7 +760,7 @@ describe('publication guard release key ring verification', () => {
           privateKeyPem: foreignPair.privateKeyPem,
         }),
       ).rejects.toThrow('publication-guard-signing-key-mismatch'),
-      // Negative control: CLI --assemble --sign with a foreign key refuses against PUBLIC_RELEASE_PUBLIC_KEY_PEM.
+      // Negative control: CLI --assemble --sign with a foreign key refuses against DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM.
       runProcess(
         [
           'bun',
@@ -832,7 +832,7 @@ describe('publication guard release key ring verification', () => {
         ['bun', GUARD_SCRIPT, '--verify', okReleaseDir, '--pubkey', pinnedPubPath],
         REPOSITORY_ROOT,
       ),
-      // Negative control: CLI --verify without --pubkey refuses against PUBLIC_RELEASE_PUBLIC_KEY_PEM.
+      // Negative control: CLI --verify without --pubkey refuses against DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM.
       runProcess(['bun', GUARD_SCRIPT, '--verify', okReleaseDir], REPOSITORY_ROOT),
       // Negative control: CLI --verify --pubkey with a different public key refuses.
       runProcess(

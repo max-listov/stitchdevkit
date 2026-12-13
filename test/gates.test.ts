@@ -15,12 +15,10 @@ import {
 import { RUN_PROGRESS_ENVIRONMENT } from '../packages/sdk/src/run-progress-contract.ts';
 import { isolatedTestEnvironment } from '../scripts/coverage-test-run.ts';
 import { GATE_SCRATCH_ENVIRONMENT } from '../scripts/gate-scratch-environment.ts';
+import { GATE_STAGES, type GateStage, gateWaves } from '../scripts/gate-stages.ts';
 import {
   formatGateTimings,
-  GATE_STAGES,
-  type GateStage,
   gateStageCompilerProfileEnvironment,
-  gateWaves,
   runGateStages,
   runScopePeakBytes,
 } from '../scripts/gates.ts';
@@ -50,6 +48,7 @@ test('the stages are the ones the gate has always run, with the archive prepared
     ['install:idempotent'],
     [
       'quality:policy',
+      'quality:scan',
       'docs:check',
       'release:readiness',
       'biome:latest',
@@ -112,7 +111,7 @@ function stageOf(name: string, wave: number): GateStage {
 
 test('a green run runs every stage and records each one with its time and the peak after it', async () => {
   const ran: string[] = [];
-  const peaks = [10, 20, 20, 20, 20, 20, 20, 20, 30, 30, 30, 30, 30, 30];
+  const peaks = [10, 20, 20, 20, 20, 20, 20, 20, 20, 30, 30, 30, 30, 30, 30];
   const { rows, waves, exitCode, wallSeconds } = await runGateStages(
     GATE_STAGES,
     async (entry) => {
@@ -128,7 +127,7 @@ test('a green run runs every stage and records each one with its time and the pe
   for (const row of rows) expect(row.seconds, row.stage).toBeGreaterThan(0);
   expect(wallSeconds).toBeGreaterThan(0);
   expect(rows.map((row) => row.scopePeakBytes)).toEqual([
-    10, 20, 20, 20, 20, 20, 20, 20, 30, 30, 30, 30, 30, 30,
+    10, 20, 20, 20, 20, 20, 20, 20, 20, 30, 30, 30, 30, 30, 30,
   ]);
   /* One account per wave, in order; outside a run scope it is not measured, never zero. */
   expect(waves.map((wave) => wave.stages)).toEqual(

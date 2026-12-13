@@ -1,4 +1,5 @@
 import { AppError } from 'stitchkit/contract';
+import { NodeDirectoryRefusal } from '../contract/node-directories.ts';
 import { DeploymentEvidenceRefusal } from '../deployment/deployment-evidence.ts';
 import { ReleaseNodeFactsRefusal } from '../deployment/node-facts.ts';
 
@@ -6,7 +7,8 @@ import { ReleaseNodeFactsRefusal } from '../deployment/node-facts.ts';
 export function refusedByNode(error: unknown): unknown {
   if (
     !(error instanceof ReleaseNodeFactsRefusal) &&
-    !(error instanceof DeploymentEvidenceRefusal)
+    !(error instanceof DeploymentEvidenceRefusal) &&
+    !(error instanceof NodeDirectoryRefusal)
   )
     return error;
   return new AppError(error.code, {

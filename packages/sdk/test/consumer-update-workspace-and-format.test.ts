@@ -4,16 +4,17 @@ import path from 'node:path';
 import { requireProcess } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import { updateManifestDependencySpec } from '../src/consumer-update/manifest-edit.ts';
+import { MINIMUM_CONSUMER_RELEASE } from '../src/consumer-update/owner-protocol.ts';
 import { createConsumerUpdatePlan } from '../src/consumer-update/plan.ts';
 import { createConsumerInstallPlan, DEVKIT_PACKAGE_NAME } from '../src/index.ts';
 import { applyPlanUnderTest } from './fixtures/apply-plan.ts';
-import { createSuiteFixture } from './fixtures/suite-fixture.ts';
+import { createSuiteFixture, releaseAfterMinimum } from './fixtures/suite-fixture.ts';
 
 const tempRoot = temporaryRoots();
 
 describe('locked-transaction and origin-suite consumer-update regressions', () => {
   test('installs nested standalone boundaries deepest-first so root prepare frozen-lockfile check succeeds', async () => {
-    const input = await createSuiteFixture(tempRoot, '0.234.0');
+    const input = await createSuiteFixture(tempRoot, MINIMUM_CONSUMER_RELEASE);
     const templateDir = path.join(input.consumerRoot, 'packages/starter/template');
     await mkdir(templateDir, { recursive: true });
     await writeFile(
@@ -44,7 +45,12 @@ describe('locked-transaction and origin-suite consumer-update regressions', () =
     const installPlan = await createConsumerInstallPlan(input);
     expect((await applyPlanUnderTest(installPlan)).mode).toBe('applied');
 
-    const next = await createSuiteFixture(tempRoot, '0.235.0', {}, input.origin);
+    const next = await createSuiteFixture(
+      tempRoot,
+      releaseAfterMinimum(0, 1),
+      {},
+      input.origin,
+    );
     const updatePlan = await createConsumerUpdatePlan({
       consumerRoot: input.consumerRoot,
       suiteManifestPath: next.suiteManifestPath,
@@ -52,15 +58,15 @@ describe('locked-transaction and origin-suite consumer-update regressions', () =
     });
     expect((await applyPlanUnderTest(updatePlan)).mode).toBe('applied');
     expect(await readFile(path.join(templateDir, 'package.json'), 'utf8')).toContain(
-      'stitchdevkit-0.235.0.tgz',
+      `stitchdevkit-${releaseAfterMinimum(0, 1)}.tgz`,
     );
     expect(
       await readFile(path.join(input.consumerRoot, 'package.json'), 'utf8'),
-    ).toContain('stitchdevkit-0.235.0.tgz');
+    ).toContain(`stitchdevkit-${releaseAfterMinimum(0, 1)}.tgz`);
   });
 
   test('initial install preserves compact single-line arrays when adding a new or empty devDependencies section', async () => {
-    const input = await createSuiteFixture(tempRoot, '0.234.0');
+    const input = await createSuiteFixture(tempRoot, MINIMUM_CONSUMER_RELEASE);
     const compactWithoutSection = `{
   "name": "compact-fixture",
   "private": true,
@@ -97,7 +103,7 @@ describe('locked-transaction and origin-suite consumer-update regressions', () =
   });
 
   test('initial install succeeds on a monorepo with workspace-relative vendored file:../../ tarballs and cold cache', async () => {
-    const input = await createSuiteFixture(tempRoot, '0.234.0');
+    const input = await createSuiteFixture(tempRoot, MINIMUM_CONSUMER_RELEASE);
     const vendorDir = path.join(input.consumerRoot, 'data/vendor/bundle');
     const viewerDir = path.join(input.consumerRoot, 'packages/aaa-viewer');
     const frontendDir = path.join(input.consumerRoot, 'packages/frontend');
@@ -188,7 +194,7 @@ describe('locked-transaction and origin-suite consumer-update regressions', () =
   "version": "1.0.0",
   "keywords": ["alpha", "beta"],
   "devDependencies": {
-    "stitchdevkit": "0.296.0"
+    "stitchdevkit": "${releaseAfterMinimum(1)}"
   }
 }
 `;
@@ -197,31 +203,40 @@ describe('locked-transaction and origin-suite consumer-update regressions', () =
       text: collidingSection,
       section: 'devDependencies',
       name: DEVKIT_PACKAGE_NAME,
-      spec: '0.297.0',
+      spec: releaseAfterMinimum(2),
       expected: {
         ...parsedSection,
-        devDependencies: { ...parsedSection.devDependencies, stitchdevkit: '0.297.0' },
+        devDependencies: {
+          ...parsedSection.devDependencies,
+          stitchdevkit: releaseAfterMinimum(2),
+        },
       },
     });
     expect(updatedSection.match(/"devDependencies"\s*:/gu)?.length).toBe(1);
-    expect(updatedSection).toBe(collidingSection.replace('"0.296.0"', '"0.297.0"'));
+    expect(updatedSection).toBe(
+      collidingSection.replace(
+        `"${releaseAfterMinimum(1)}"`,
+        `"${releaseAfterMinimum(2)}"`,
+      ),
+    );
 
     /* Defensive negative control: an existing non-empty section that setJsonMember cannot splice falls back without duplicating the key. */
-    const compactExistingSection =
-      '{\n  "name": "consumer",\n  "devDependencies": {"stitchdevkit": "0.296.0"},\n  "keywords": ["alpha", "beta"]\n}\n';
+    const compactExistingSection = `{\n  "name": "consumer",\n  "devDependencies": {"stitchdevkit": "${releaseAfterMinimum(1)}"},\n  "keywords": ["alpha", "beta"]\n}\n`;
     const parsedCompact = JSON.parse(compactExistingSection);
     const updatedCompact = updateManifestDependencySpec({
       text: compactExistingSection,
       section: 'devDependencies',
       name: DEVKIT_PACKAGE_NAME,
-      spec: '0.297.0',
+      spec: releaseAfterMinimum(2),
       expected: {
         ...parsedCompact,
-        devDependencies: { stitchdevkit: '0.297.0' },
+        devDependencies: { stitchdevkit: releaseAfterMinimum(2) },
       },
     });
     expect(updatedCompact.match(/"devDependencies"\s*:/gu)?.length).toBe(1);
-    expect(JSON.parse(updatedCompact).devDependencies.stitchdevkit).toBe('0.297.0');
+    expect(JSON.parse(updatedCompact).devDependencies.stitchdevkit).toBe(
+      releaseAfterMinimum(2),
+    );
 
     /* Existing non-object section cannot be duplicated by spliceSectionEntry either. */
     const nonObjectSection =
@@ -230,22 +245,24 @@ describe('locked-transaction and origin-suite consumer-update regressions', () =
       text: nonObjectSection,
       section: 'devDependencies',
       name: DEVKIT_PACKAGE_NAME,
-      spec: '0.297.0',
+      spec: releaseAfterMinimum(2),
       expected: {
         name: 'consumer',
-        devDependencies: { stitchdevkit: '0.297.0' },
+        devDependencies: { stitchdevkit: releaseAfterMinimum(2) },
         keywords: ['alpha', 'beta'],
       },
     });
     expect(updatedFromNull.match(/"devDependencies"\s*:/gu)?.length).toBe(1);
-    expect(JSON.parse(updatedFromNull).devDependencies.stitchdevkit).toBe('0.297.0');
+    expect(JSON.parse(updatedFromNull).devDependencies.stitchdevkit).toBe(
+      releaseAfterMinimum(2),
+    );
 
     const crlfManifest = [
       '{',
       '  "name": "crlf-consumer",',
       '  "keywords": ["alpha", "beta"],',
       '  "devDependencies": {',
-      '    "stitchdevkit": "0.296.0"',
+      `    "stitchdevkit": "${releaseAfterMinimum(1)}"`,
       '  }',
       '}',
       '',
@@ -255,18 +272,20 @@ describe('locked-transaction and origin-suite consumer-update regressions', () =
       text: crlfManifest,
       section: 'devDependencies',
       name: DEVKIT_PACKAGE_NAME,
-      spec: '0.297.0',
+      spec: releaseAfterMinimum(2),
       expected: {
         ...parsedCrlf,
-        devDependencies: { stitchdevkit: '0.297.0' },
+        devDependencies: { stitchdevkit: releaseAfterMinimum(2) },
       },
     });
-    expect(updatedCrlf).toBe(crlfManifest.replace('"0.296.0"', '"0.297.0"'));
+    expect(updatedCrlf).toBe(
+      crlfManifest.replace(`"${releaseAfterMinimum(1)}"`, `"${releaseAfterMinimum(2)}"`),
+    );
     expect(updatedCrlf.replaceAll('\r\n', '')).not.toContain('\n');
   });
 
   test('refuses a symlinked bunfig.toml escaping consumerRoot during workspace tarball cache warmup', async () => {
-    const input = await createSuiteFixture(tempRoot, '0.234.0');
+    const input = await createSuiteFixture(tempRoot, MINIMUM_CONSUMER_RELEASE);
     const vendorDir = path.join(input.consumerRoot, 'data/vendor/bundle');
     const frontendDir = path.join(input.consumerRoot, 'packages/frontend');
     await mkdir(vendorDir, { recursive: true });
@@ -314,7 +333,7 @@ describe('locked-transaction and origin-suite consumer-update regressions', () =
   });
 
   test('rolls back both nested standalone boundary and root cleanly when root prepare fails after nested boundary installed', async () => {
-    const input = await createSuiteFixture(tempRoot, '0.234.0');
+    const input = await createSuiteFixture(tempRoot, MINIMUM_CONSUMER_RELEASE);
     const templateDir = path.join(input.consumerRoot, 'packages/starter/template');
     await mkdir(templateDir, { recursive: true });
     await writeFile(
@@ -344,9 +363,8 @@ describe('locked-transaction and origin-suite consumer-update regressions', () =
 
     const rootPkgPath = path.join(input.consumerRoot, 'package.json');
     const rootParsed = JSON.parse(await readFile(rootPkgPath, 'utf8'));
-    /* Fail only on the upgraded 0.235.0 manifest so restoring 0.234.0 rolls back cleanly. */
-    const conditionalFailPrepare =
-      "bun -e \"process.exit(require('./package.json').devDependencies.stitchdevkit.includes('0.235.0') ? 19 : 0)\"";
+    /* Fail only on the upgraded manifest so restoring the minimum's rolls back cleanly. */
+    const conditionalFailPrepare = `bun -e "process.exit(require('./package.json').devDependencies.stitchdevkit.includes('${releaseAfterMinimum(0, 1)}') ? 19 : 0)"`;
     await writeFile(
       rootPkgPath,
       `${JSON.stringify({ ...rootParsed, scripts: { prepare: conditionalFailPrepare } }, null, 2)}\n`,
@@ -360,7 +378,12 @@ describe('locked-transaction and origin-suite consumer-update regressions', () =
     const templatePkgBefore = await readFile(templatePkgPath, 'utf8');
     const templateLockBefore = await readFile(path.join(templateDir, 'bun.lock'), 'utf8');
 
-    const next = await createSuiteFixture(tempRoot, '0.235.0', {}, input.origin);
+    const next = await createSuiteFixture(
+      tempRoot,
+      releaseAfterMinimum(0, 1),
+      {},
+      input.origin,
+    );
     const updatePlan = await createConsumerUpdatePlan({
       consumerRoot: input.consumerRoot,
       suiteManifestPath: next.suiteManifestPath,
@@ -401,7 +424,7 @@ describe('locked-transaction and origin-suite consumer-update regressions', () =
         'utf8',
       ),
     );
-    expect(restoredTemplateDevkit.version).toBe('0.234.0');
-    expect(restoredRootDevkit.version).toBe('0.234.0');
+    expect(restoredTemplateDevkit.version).toBe(MINIMUM_CONSUMER_RELEASE);
+    expect(restoredRootDevkit.version).toBe(MINIMUM_CONSUMER_RELEASE);
   });
 });

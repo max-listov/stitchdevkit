@@ -17,8 +17,7 @@ export const TAR_ENVIRONMENT = { PATH: '/usr/bin:/bin' };
 
 /** The environment a command runs in; there is no default, because either answer is a decision. */
 export type CommandEnvironment =
-  | 'ambient'
-  | { readonly declared: Readonly<Record<string, string>> };
+  'ambient' | { readonly declared: Readonly<Record<string, string>> };
 
 /**
  * What the command leaves running in its process group once the leader exits. A helper

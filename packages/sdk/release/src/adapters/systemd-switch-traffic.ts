@@ -5,7 +5,7 @@ import type {
 } from '../traffic-switch/contract.ts';
 
 /** Which release a handoff finds behind the switch. */
-export type SwitchTrafficGeneration = 'previous' | 'candidate' | 'final' | 'unknown';
+type SwitchTrafficGeneration = 'previous' | 'candidate' | 'final' | 'unknown';
 
 /** One role the node's traffic switch serves on its canonical port. */
 export interface SwitchCanonicalService {
@@ -49,7 +49,7 @@ export interface SwitchTrafficMove {
   drain: { completed: number; forced: number } | null;
 }
 
-export interface SwitchTrafficCapabilities<Context extends SwitchTrafficContext> {
+interface SwitchTrafficCapabilities<Context extends SwitchTrafficContext> {
   switchTrafficToCandidate(context: Context): Promise<void>;
   switchTrafficToFinal(context: Context): Promise<void>;
   observeTraffic(context: Context): Promise<SwitchTrafficGeneration>;

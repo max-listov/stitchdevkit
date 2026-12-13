@@ -7,6 +7,7 @@ import type { StageCapture } from '../../engine/command.ts';
 import { DEFAULT_HOST_APPS_CATALOG_FILE } from '../../host-apps/catalog.ts';
 import type { HostAppsSnapshot } from '../../host-apps/contract.ts';
 import type { HostAppsDriver } from '../../host-apps/driver-contract.ts';
+import { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
 import { RunWorkloadError } from '../../run/workload/errors.ts';
 import { KernelFileLockTimeoutError } from '../../system/kernel-file-lock.ts';
 import type { NodeEventCursor } from '../events/cursor.ts';
@@ -45,7 +46,10 @@ import {
   buildReleasesSection,
   buildRunsSection,
 } from './providers-releases-runs.ts';
-import type { MemorySectionDataWriter } from './section-contracts.ts';
+import type {
+  AppsSectionDataWriter,
+  MemorySectionDataWriter,
+} from './section-contracts.ts';
 
 const SUPPORTED_MAJOR_V1: SectionMajorsWriter = {
   served: 1,
@@ -57,10 +61,12 @@ const KNOWN_SECTIONS = new Map<string, NodeSnapshotSectionName>(
   NODE_SNAPSHOT_SECTION_NAMES.map((name) => [name, name]),
 );
 
-export interface AssembleNodeSnapshotOptions extends ExtraProvidersOptions {
+interface AssembleNodeSnapshotOptions extends ExtraProvidersOptions {
   readonly profileFile?: string;
   readonly stateRoot?: string;
   readonly catalogFile?: string;
+  /** The publication journal; the platform's own (`hostAppsPlatformPaths`) when none is named. */
+  readonly publicationRoot?: string;
   readonly devkitVersion: string;
   readonly now?: () => Date;
   readonly driver?: HostAppsDriver;
@@ -234,6 +240,7 @@ export async function assembleNodeSnapshot(
     profile,
     stateRoot,
     catalogFile,
+    publicationRoot: options.publicationRoot ?? hostAppsPlatformPaths({}).publicationRoot,
     devkitVersion: options.devkitVersion,
     observedAt,
     now,
@@ -363,6 +370,7 @@ export async function assembleNodeSnapshot(
   }
 
   let memoryDataForStands: MemorySectionDataWriter | null = null;
+  let appsDataForStands: AppsSectionDataWriter | null = null;
   const activeRunScopes = new Map<string, string>();
 
   // Phase 1: independent core sections + memory/runs (which feed stands/units joins).
@@ -376,6 +384,7 @@ export async function assembleNodeSnapshot(
     runIsolated('apps', async () => {
       const hostApps = await getHostAppsSnapshot();
       const data = await buildAppsSection(context, hostApps);
+      appsDataForStands = data;
       return { status: 'ok', data };
     }),
     runIsolated('releases', async () => ({
@@ -409,7 +418,12 @@ export async function assembleNodeSnapshot(
 
   // Phase 2: sections that join memory pauses or active run scopes.
   await Promise.all([
-    runIsolated('stands', async () => buildStandsSection(options, memoryDataForStands)),
+    runIsolated('stands', async () =>
+      buildStandsSection(context, options, {
+        memory: memoryDataForStands,
+        apps: appsDataForStands,
+      }),
+    ),
     runIsolated('units', async () => {
       // tolerates: failed host-apps snapshot still allows listing and attributing host systemd units.
       const hostApps = await getHostAppsSnapshot().catch(() => null);

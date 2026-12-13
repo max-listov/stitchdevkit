@@ -1,3 +1,4 @@
+import { controlAppsByCall } from '../../apps/typed-control.ts';
 import type { RuntimeResource } from '../../contract/runtime-owner.ts';
 import type { DeploymentReservationRegistry } from '../../deployment/reservation-contract.ts';
 import { readDeploymentReservations } from '../../deployment/reservation-registry.ts';
@@ -186,6 +187,7 @@ export async function createInstalledRuntimeOwner(input: {
      * simply does not ask, which is what the option's absence means.
      */
     ...(platform === 'linux' ? { probePort: probeLocalPort } : {}),
+    appsControl: controlAppsByCall(platform, { stateRoot: input.profile.stateRoot }),
     nodeId: input.profile.nodeId,
     bootId: await currentBoot(),
     catalog,

@@ -248,37 +248,36 @@ export async function readReleaseOrigin(input: {
     requestedVersion: channel?.version ?? requestedVersion,
   });
   if ('status' in validated) return ReleaseOriginReadOutcomeSchema.parse(validated);
-  const manifest = validated;
-  if (channel && channel.releaseDigest !== manifest.releaseDigest) {
-    return { status: 'corrupt-manifest', version: manifest.version };
+  if (channel && channel.releaseDigest !== validated.releaseDigest) {
+    return { status: 'corrupt-manifest', version: validated.version };
   }
-  if (input.expectedSuiteDigest && manifest.suiteDigest !== input.expectedSuiteDigest) {
+  if (input.expectedSuiteDigest && validated.suiteDigest !== input.expectedSuiteDigest) {
     return {
       status: 'digest-mismatch',
       expectedSuiteDigest: input.expectedSuiteDigest,
-      observedSuiteDigest: manifest.suiteDigest,
+      observedSuiteDigest: validated.suiteDigest,
     };
   }
   const now = input.now ?? new Date();
-  if (now.getTime() >= Date.parse(manifest.expiresAt)) {
+  if (now.getTime() >= Date.parse(validated.expiresAt)) {
     return {
       status: 'expired',
-      version: manifest.version,
-      expiredAt: manifest.expiresAt,
+      version: validated.version,
+      expiredAt: validated.expiresAt,
     };
   }
   const revocation = await readReleaseOriginRevocation({
     originRoot: input.originRoot,
-    manifest,
+    manifest: validated,
     publicKeyPem: input.publicKeyPem,
   });
   if (revocation) return ReleaseOriginReadOutcomeSchema.parse(revocation);
 
   const objectPaths: Record<string, string> = {};
   const objects = [
-    manifest.suiteManifest,
-    ...manifest.suiteAssets,
-    manifest.sourceArchive,
+    validated.suiteManifest,
+    ...validated.suiteAssets,
+    validated.sourceArchive,
   ];
   for (const object of objects) {
     input.signal?.throwIfAborted();
@@ -288,14 +287,14 @@ export async function readReleaseOrigin(input: {
     if (inspected.status === 'missing') {
       return {
         status: 'partial-publication',
-        version: manifest.version,
+        version: validated.version,
         object: object.name,
       };
     }
     if (inspected.status === 'size-mismatch') {
       return {
         status: 'corrupt-object-size',
-        version: manifest.version,
+        version: validated.version,
         object: object.name,
         expectedBytes: object.bytes,
         observedBytes: inspected.observedBytes,
@@ -304,7 +303,7 @@ export async function readReleaseOrigin(input: {
     if (inspected.status === 'corrupt') {
       return {
         status: 'corrupt-object',
-        version: manifest.version,
+        version: validated.version,
         object: object.name,
         expectedSha256: object.sha256,
         observedSha256: inspected.observedSha256,
@@ -312,13 +311,13 @@ export async function readReleaseOrigin(input: {
     }
     objectPaths[object.name] = inspected.path;
   }
-  const suite = await readSuiteManifest(objectPaths[manifest.suiteManifest.name] ?? '');
-  if (!releaseOriginSuiteMatches(manifest, suite)) {
-    return { status: 'corrupt-manifest', version: manifest.version };
+  const suite = await readSuiteManifest(objectPaths[validated.suiteManifest.name] ?? '');
+  if (!releaseOriginSuiteMatches(validated, suite)) {
+    return { status: 'corrupt-manifest', version: validated.version };
   }
   return ReleaseOriginReadOutcomeSchema.parse({
     status: 'ok',
-    manifest,
+    manifest: validated,
     objectPaths,
     channel,
     historyVerifiedFrom: verifiedFrom,

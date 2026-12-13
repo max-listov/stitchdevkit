@@ -59,6 +59,9 @@ export function formatDownText(result: DownDevStandResult): string[] {
   if (result.alreadyStoppedUnits.length > 0) {
     lines.push(`  already stopped: ${result.alreadyStoppedUnits.join(', ')}`);
   }
+  if (result.offAtBoot.length > 0) {
+    lines.push(`  stays down after a reboot: ${result.offAtBoot.join(', ')}`);
+  }
   return lines;
 }
 
@@ -92,14 +95,16 @@ export function formatStatusText(result: DevStandStatusResult): string[] {
       role.memoryCurrentBytes !== null
         ? ` mem=${Math.round(role.memoryCurrentBytes / (1024 * 1024))}MiB`
         : '';
+    const restarts = role.restarts !== null ? ` restarts=${role.restarts}` : '';
+    const since = role.startedAt !== null ? ` since=${role.startedAt}` : '';
     const pause =
       role.pausedByRun !== null
         ? ` PAUSED(pid=${role.pausedByRun.pid}${role.pausedByRun.label ? ` ${role.pausedByRun.label}` : ''})`
         : '';
     lines.push(
       role.timer === null
-        ? `  ${role.roleId} (${role.unit}): ${role.activeState}/${role.subState} file=${role.unitFileState}${pid}${mem}${pause}`
-        : `  ${role.roleId} (${role.timer.unit}): ${timerVerdict(role.timer)} file=${role.timer.unitFileState}; run ${role.activeState}/${role.subState} file=${role.unitFileState}${pid}${mem}${pause}`,
+        ? `  ${role.roleId} (${role.unit}): ${role.activeState}/${role.subState} file=${role.unitFileState}${pid}${restarts}${since}${mem}${pause}`
+        : `  ${role.roleId} (${role.timer.unit}): ${timerVerdict(role.timer)} file=${role.timer.unitFileState}; run ${role.activeState}/${role.subState} file=${role.unitFileState}${pid}${restarts}${since}${mem}${pause}`,
     );
   }
   for (const stale of result.staleUnits) {
@@ -117,6 +122,9 @@ export function formatRemoveText(result: RemoveDevStandResult): string[] {
     lines.push(`  already absent: ${result.alreadyAbsentUnits.join(', ')}`);
   }
   lines.push(`  release-memory.json: ${result.memoryPolicy.status}`);
+  if (result.withdrawnDeclarations.length > 0) {
+    lines.push(`  dev-stands.json: withdrew ${result.withdrawnDeclarations.join(', ')}`);
+  }
   for (const warning of result.warnings) lines.push(`  warning: ${warning}`);
   return lines;
 }

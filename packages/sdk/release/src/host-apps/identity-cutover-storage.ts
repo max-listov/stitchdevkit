@@ -4,11 +4,7 @@ import { writeFileAtomic } from 'stitchkit/files';
 import { isMissing, mkdirExactMode, orNullWhenAbsent } from '../../../src/index.ts';
 
 export type HostAppsIdentityCutoverStateName =
-  | 'active-manifest'
-  | 'catalog'
-  | 'roots'
-  | 'reservations'
-  | 'receipt';
+  'active-manifest' | 'catalog' | 'roots' | 'reservations' | 'receipt';
 
 interface HostAppsIdentityCutoverSnapshot {
   target: string;

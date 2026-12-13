@@ -46,6 +46,7 @@ const RUNTIME_OWNER_OPERATIONS_BY_SCOPE = Object.entries(
     'runtime-force': [],
     'runtime-job': [],
     'dev-stand-pin': [],
+    'app-control': [],
     'runtime-edit': [],
   },
 );

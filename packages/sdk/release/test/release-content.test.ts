@@ -113,7 +113,7 @@ test('empty and missing notes, unavailable descriptions and undeclared units rem
   const empty = await readReleaseContent(input);
   expect(empty.status === 'declared' && empty.units[0]?.notes.status).toBe('empty');
   expect(() => assertReleaseContentNotes(empty)).toThrow(
-    'release-content-notes-not-declared',
+    `release-content-notes-not-declared: widget 1.2.3: "## 1.2.3" in ${packageUnit.changelog} holds no notes; describe the release under it`,
   );
   await writeFile(
     path.join(root, packageUnit.changelog),
@@ -127,6 +127,10 @@ test('empty and missing notes, unavailable descriptions and undeclared units rem
   });
   expect(missing.status === 'declared' && missing.units[0]?.notes.status).toBe(
     'not-declared',
+  );
+  /* The refusal names the unit, the version and where the notes go, not only its code. */
+  expect(() => assertReleaseContentNotes(missing)).toThrow(
+    `release-content-notes-not-declared: widget 1.2.3: ${packageUnit.changelog} has no "## 1.2.3" section; the release carries 1.2.3, so its notes go under "## 1.2.3" (a version the manifest names before it has a tag is released as named, and "## Unreleased" is not read)`,
   );
   await writeFile(path.join(root, 'package.json'), '{"version":"1.2.3"}');
   await git(root, 'add', '--', 'package.json');

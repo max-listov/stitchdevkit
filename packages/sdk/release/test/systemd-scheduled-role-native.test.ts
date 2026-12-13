@@ -1,6 +1,7 @@
 import { expect } from 'bun:test';
 import { readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { writeFileAtomic } from 'stitchkit/files';
 import {
   missingFrom,
   needs,
@@ -13,7 +14,6 @@ import {
 import { requireProcess, runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { untilRead } from '../../../../test/fixtures/until.ts';
-import { writeFileExactMode } from '../../src/index.ts';
 import { systemdTimerOf } from '../src/contract/systemd-schedule.ts';
 import { readHostAppSchedule, scheduledState } from '../src/host-apps/scheduled-row.ts';
 import { createDefaultHostAppsDriver } from '../src/host-apps/systemd-driver.ts';
@@ -159,7 +159,7 @@ nativeTest(
       // sleeps: hold the first run past the 1 s timer interval to prove systemd never overlaps runs.
       await Bun.sleep(2_500);
       expect((await runsOf(first)).length).toBe(1);
-      await writeFileExactMode(gateFile, '', { mode: 0o644 });
+      await writeFileAtomic(gateFile, '', { mode: 0o644 });
       await untilRead(
         () => runsOf(first),
         (runs) => runs[0]?.end !== null,
@@ -229,23 +229,24 @@ nativeTest(
       ).find((run) => run.end === null);
       if (!going) throw new Error('no run in progress');
       await activateProbeRelease(second, secondRelease);
-      const activatedAt = Date.now();
       expect(await installed(timer)).toContain('OnUnitActiveSec=3000ms');
       expect(
         (await runsOf(first)).find((run) => run.invocation === going.invocation)?.end,
       ).toBeNull();
-      await writeFileExactMode(gateFile, '', { mode: 0o644 });
-      const goingEnded = (
-        await untilRead(
-          () => runsOf(first),
-          (runs) =>
-            runs.some((run) => run.invocation === going.invocation && run.end !== null),
-          20_000,
-          'the run the release met ended',
-        )
-      ).find((run) => run.invocation === going.invocation);
+      /* Only a run alive after activation can echo this token, even in the same millisecond. */
+      const releasedBy = crypto.randomUUID();
+      await writeFileAtomic(gateFile, releasedBy, { mode: 0o644 });
+      const goingEnded = await untilRead(
+        async () =>
+          (await scheduleLines(first.runtimeRoot, 'tick')).find(
+            (line) => line.invocation === going.invocation && line.what === 'end',
+          ),
+        (line) => line !== undefined,
+        20_000,
+        'the run the release met ended',
+      );
       expect(goingEnded?.release).toBe(FIRST);
-      expect(goingEnded?.end ?? 0).toBeGreaterThan(activatedAt);
+      expect(goingEnded?.releasedBy).toBe(releasedBy);
 
       const failed = (
         await untilRead(
@@ -303,7 +304,7 @@ nativeTest(
       expect((await readRow(third, unit)).state).toBe('missing');
     } finally {
       // tolerates: cleanup after a test failure before `schedule-log` existed.
-      await writeFileExactMode(gateFile, '', { mode: 0o644 }).catch(() => undefined);
+      await writeFileAtomic(gateFile, '', { mode: 0o644 }).catch(() => undefined);
       await removeProbeUnits([first.unitOf('api'), unit, timer]);
     }
   },

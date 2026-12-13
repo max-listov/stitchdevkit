@@ -29,7 +29,7 @@ const PRESERVED_CACHE_DIR_NAME = '.build-workspace-preserved';
 const FILE_LINK_CONCURRENCY = 64;
 const DIR_WALK_CONCURRENCY = 8;
 
-export interface StableBuildPlan {
+interface StableBuildPlan {
   workspaceRoot: string;
   lockFile: string;
   /** Next `.next/cache` directories kept directly in the workspace (not owned by `buildCaches`). */
@@ -150,13 +150,15 @@ function cannotLink(error: unknown): boolean {
 /**
  * Replicate a file or directory tree using hard links where possible, falling back to copies on
  * cross-device errors and preserving symlink targets verbatim. Regular files copied with `copyOnly`
- * get their own inode (used for worktree `.git` pointers).
+ * get their own inode (used for worktree `.git` pointers). With `move` each file is renamed into the
+ * target instead, so the target owns its inode alone (falling back to a copy across devices).
  */
 async function linkOrCopyTree(input: {
   source: string;
   target: string;
   excludeRelative?: ReadonlySet<string>;
   copyNamesAtRoot?: ReadonlySet<string>;
+  move?: boolean;
 }): Promise<void> {
   const excluded = input.excludeRelative ?? new Set<string>();
   const copyAtRoot = input.copyNamesAtRoot ?? new Set<string>();
@@ -169,7 +171,7 @@ async function linkOrCopyTree(input: {
   ): Promise<void> => {
     if (!mustCopy && !forceCopy) {
       try {
-        await link(from, to);
+        await (input.move ? rename(from, to) : link(from, to));
         return;
       } catch (error) {
         if (!cannotLink(error)) throw error;
@@ -301,6 +303,12 @@ async function syncCandidateIntoWorkspace(
  * Materialize built outputs (and managed build caches) from the stable workspace back into the
  * candidate's `releases/<sha>` directory, omitting unmanaged `.next/cache` directories so they stay
  * owned by the stable workspace.
+ *
+ * The outputs are moved, not linked: the next release rebuilds the workspace from its own candidate,
+ * so nothing reads them there again, and a file the node reads as a managed file (a Wire service
+ * descriptor, read through a reader that refuses a file with more than one link) must be the release's
+ * alone. Linked, every build-workspace release of a project with a Wire service stopped at its build
+ * with `wire-service-descriptor-refused: … managed file has multiple links`.
  */
 export async function transferWorkspaceOutputs(input: {
   workspaceRoot: string;
@@ -319,7 +327,7 @@ export async function transferWorkspaceOutputs(input: {
       }
     }
     await rm(target, { recursive: true, force: true });
-    await linkOrCopyTree({ source, target, excludeRelative });
+    await linkOrCopyTree({ source, target, excludeRelative, move: true });
   }
 }
 

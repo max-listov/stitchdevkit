@@ -8,7 +8,7 @@ import { type TrafficSwitchError, TrafficSwitchErrorSchema } from './contract.ts
 
 /** The host's `systemctl` as the switch's installer uses it, and the refusal an install ends with. */
 
-export type TrafficSwitchInstallRefusalCode =
+type TrafficSwitchInstallRefusalCode =
   | 'traffic-switch-asset-digest-mismatch'
   | 'traffic-switch-asset-foreign-architecture'
   | 'traffic-switch-asset-not-an-executable'

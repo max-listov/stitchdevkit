@@ -1,4 +1,4 @@
-export type TsTokenKind = 'ident' | 'string' | 'number' | 'punct';
+type TsTokenKind = 'ident' | 'string' | 'number' | 'punct';
 
 export interface TsToken {
   readonly kind: TsTokenKind;
@@ -394,7 +394,7 @@ export function parseObjectProperties(
   return props;
 }
 
-export interface ArrayElementSpan {
+interface ArrayElementSpan {
   readonly tokenStart: number;
   readonly tokenEnd: number;
   readonly charStart: number;

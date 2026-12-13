@@ -11,6 +11,11 @@ import {
 } from '../../../src/index.ts';
 import { releaseRuntimeRoot } from '../contract/project-schema.ts';
 import { FirstHostPrepareResultSchema } from '../node/first-host-prepare.ts';
+import {
+  auditFirstHostRuntimeLayout,
+  type FirstHostRuntimeLayoutAudit,
+  formatLegacyRuntimeLayoutConflict,
+} from '../node/first-host-runtime-layout.ts';
 import { readProductReleaseRegistry } from '../product/product-release-registry.ts';
 import { gitVersionCheck, readGitVersionOutput } from '../system/git-version.ts';
 import {
@@ -74,6 +79,8 @@ export interface ManagedApplicationFirstHostDriver {
   >;
   /** The node's traffic switch; a node without one when absent. */
   trafficSwitch?: () => Promise<NodeTrafficSwitchAnswer>;
+  /** Inspect existing `<runtimeRoot>` for legacy `current` / non-DevKit `releases/` entries. */
+  runtimeLayout?: (runtimeRoot: string) => Promise<FirstHostRuntimeLayoutAudit>;
 }
 
 async function observePath(target: string): Promise<PathObservation> {
@@ -151,6 +158,7 @@ function defaultDriver(targetRoot?: string): ManagedApplicationFirstHostDriver {
       observeNodeTrafficSwitch(
         targetRoot === undefined ? undefined : trafficSwitchNodeLayout({ targetRoot }),
       ),
+    runtimeLayout: auditFirstHostRuntimeLayout,
   };
 }
 
@@ -382,6 +390,24 @@ export async function inspectManagedApplicationFirstHost(input: {
       repositoryCheck.detail = 'Trusted bare production repository is readable';
     }
   }
+  const runtimeRootPath = releaseRuntimeRoot(project);
+  const runtimeRootCheck = pathCheck({
+    id: 'runtime-root',
+    observation: runtimeRoot,
+    expected: 'directory',
+    readyDetail: 'Persistent runtime root is present',
+    missingDetail: 'Persistent runtime root is missing',
+    missingRemediation: `Run \`first-host --prepare\` or provision the declared runtime directory at ${runtimeRootPath}`,
+  });
+  if (runtimeRootCheck.status === 'ready' && driver.runtimeLayout) {
+    const audit = await driver.runtimeLayout(runtimeRootPath);
+    if (audit.issues.length > 0) {
+      const conflict = formatLegacyRuntimeLayoutConflict(runtimeRootPath, audit.issues);
+      runtimeRootCheck.status = 'conflicting';
+      runtimeRootCheck.detail = conflict.detail;
+      runtimeRootCheck.remediation = conflict.remediation;
+    }
+  }
   const productRegistry = project.productRelease
     ? await productRegistryCheck(project.productRelease.registryFile, driver)
     : null;
@@ -401,14 +427,7 @@ export async function inspectManagedApplicationFirstHost(input: {
       missingRemediation: `Provision the root-owned environment file at ${project.environmentFile}`,
     }),
     repositoryCheck,
-    pathCheck({
-      id: 'runtime-root',
-      observation: runtimeRoot,
-      expected: 'directory',
-      readyDetail: 'Persistent runtime root is present',
-      missingDetail: 'Persistent runtime root is missing',
-      missingRemediation: `Run \`first-host --prepare\` or provision the declared runtime directory at ${releaseRuntimeRoot(project)}`,
-    }),
+    runtimeRootCheck,
     pathCheck({
       id: 'state-root',
       observation: state,

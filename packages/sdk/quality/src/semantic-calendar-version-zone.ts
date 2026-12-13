@@ -8,7 +8,7 @@ import { TEST_FILE } from './semantic-test-weakening.ts';
  * identifiers across the family; changing an operator's location must never shift release dates.
  */
 
-export interface CalendarVersionZoneHit {
+interface CalendarVersionZoneHit {
   readonly line: number;
   readonly snippet: string;
   readonly detail: string;

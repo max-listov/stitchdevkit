@@ -153,7 +153,7 @@ export interface CacheEntry {
   kind: 'binary' | 'scratch';
 }
 
-export interface CacheBudget {
+interface CacheBudget {
   retainedBinaries: number;
   retainedBytes: number;
   /**
@@ -255,7 +255,7 @@ async function scratchBytes(directory: string): Promise<number> {
  * cache nobody writes to, which is precisely the state a cache full of
  * unreachable entries is in.
  */
-export async function evict(input: { root: string; incoming: boolean }): Promise<void> {
+async function evict(input: { root: string; incoming: boolean }): Promise<void> {
   const names = await readdir(input.root).catch((): string[] => []);
   const entries: CacheEntry[] = [];
   let largestBinary = 0;
@@ -309,7 +309,7 @@ async function reuseCompiled(root: string, cached: string): Promise<boolean> {
  * Writes one binary to `staged`. `scratch` is the build's private directory, removed after the
  * build, for whatever the compile needs beside its output (an installation it compiles from).
  */
-export type CompileInto = (staged: string, scratch: string) => Promise<void>;
+type CompileInto = (staged: string, scratch: string) => Promise<void>;
 
 /** Compile privately and publish the binary under its name by one rename. */
 async function compileAndPublish(root: string, compileInto: CompileInto, cached: string) {

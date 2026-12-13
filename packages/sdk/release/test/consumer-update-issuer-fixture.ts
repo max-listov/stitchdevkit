@@ -39,7 +39,7 @@ export async function consumerUpdateIssuerFixture() {
   const capturedAt = new Date().toISOString();
   const digest = 'a'.repeat(64);
   const proof = ConsumerUpdateOwnerProofSchema.parse({
-    schema: 'consumer-update-owner-proof/v1',
+    schema: 'consumer-update-owner-proof/v2',
     capturedAt,
     supportedMutatorRevision: digest,
     lease: {

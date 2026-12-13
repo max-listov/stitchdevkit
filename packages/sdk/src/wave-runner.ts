@@ -29,18 +29,18 @@ export interface WaveStepSpec {
   readonly wave?: number;
   readonly skip?: boolean;
 }
-export interface WaveStepFailure {
+interface WaveStepFailure {
   readonly name: string;
   readonly exitCode: number;
 }
-export type WaveRunResult =
+type WaveRunResult =
   | { readonly ok: true }
   | {
       readonly ok: false;
       readonly firstFailure: WaveStepFailure;
       readonly failedSteps: readonly WaveStepFailure[];
     };
-export interface RunParallelWavesInput {
+interface RunParallelWavesInput {
   readonly steps: readonly WaveStepSpec[];
   readonly maxConcurrency?: number;
   readonly signal?: AbortSignal;

@@ -125,7 +125,7 @@ export async function runLocalReleaseCheck(input: {
     reviewBufferChangedDuringCheck: observed.changed,
   };
   console.log(
-    `✓ local release check: tracked=${result.trackedChanges} untracked=${result.untrackedFiles} cache=${result.cache.decision}`,
+    `✓ local release check: tracked=${result.trackedChanges} untracked=${result.untrackedFiles} cache=${result.cache.decision}${result.cache.decision === 'not-configured' ? ' (the declaration names no prepareCache)' : ''}`,
   );
   if (result.reviewBufferChangedDuringCheck)
     console.log(

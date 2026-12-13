@@ -1,19 +1,12 @@
-import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { commandText, runFiniteCommand } from '../../../src/command.ts';
-import {
-  presenceOf,
-  readdirOrEmpty,
-  readTextOrNull,
-  statOrNull,
-} from '../../../src/fs-presence.ts';
 import { ReleaseRefusal } from '../contract/release-refusal.ts';
 import {
   type DeclaredPlacement,
   passportFacts,
   RELEASE_PASSPORT_FILE,
 } from '../release/passport-read.ts';
+import type { AppTree } from './app-tree.ts';
 
 const PackageManifestSchema = z.looseObject({
   name: z.string().optional(),
@@ -30,46 +23,32 @@ const PackageManifestSchema = z.looseObject({
 });
 export type AppPackageManifest = z.infer<typeof PackageManifestSchema>;
 
-const NON_SHIPPING_TOP_LEVEL = new Set([
-  'docs',
-  'node_modules',
-  'CHANGELOG.md',
-  'README.md',
-  'LICENSE',
-  'LICENSE.md',
-  '.git',
-  '.github',
-  '.devkit',
-  '.release-artifacts',
-  '.gitignore',
-  '.gitattributes',
-  '.DS_Store',
-]);
-
 /** The `package.json` of a directory, refused by name when it is absent or not a manifest. */
 export async function readAppManifest(
-  projectRoot: string,
+  tree: AppTree,
   dir: string,
 ): Promise<AppPackageManifest> {
-  const file = path.join(projectRoot, dir, 'package.json');
-  const read = await presenceOf(() => readFile(file, 'utf8'));
-  if (read.status !== 'ok') {
-    const reason =
-      read.status === 'absent'
-        ? 'ENOENT: no such file or directory'
-        : read.cause instanceof Error
-          ? read.cause.message
-          : String(read.cause);
+  const file = path.posix.join(dir, 'package.json');
+  let text: string | null;
+  try {
+    text = await tree.text(file);
+  } catch (cause) {
+    if (cause instanceof ReleaseRefusal) throw cause;
     throw new ReleaseRefusal(
       'app-package-missing',
-      `${path.relative(projectRoot, file)} is not readable (${reason}): a role's gates and build are its package's scripts`,
+      `${file} is not readable (${cause instanceof Error ? cause.message : String(cause)}): a role's gates and build are its package's scripts`,
     );
   }
-  const parsed = PackageManifestSchema.safeParse(JSON.parse(read.value));
+  if (text === null)
+    throw new ReleaseRefusal(
+      'app-package-missing',
+      `${file} is not readable (ENOENT: no such file or directory): a role's gates and build are its package's scripts`,
+    );
+  const parsed = PackageManifestSchema.safeParse(JSON.parse(text));
   if (!parsed.success) {
     throw new ReleaseRefusal(
       'app-package-unreadable',
-      `${path.relative(projectRoot, file)} is not a package manifest: ${parsed.error.issues.map((issue) => issue.message).join('; ')}`,
+      `${file} is not a package manifest: ${parsed.error.issues.map((issue) => issue.message).join('; ')}`,
     );
   }
   return parsed.data;
@@ -90,7 +69,7 @@ export function requireAppScript(
 
 /** Resolves a script in root `package.json`, falling back to `packageDir/package.json` when `packageDir !== '.'`. */
 export async function resolveAppScriptLocation(input: {
-  projectRoot: string;
+  tree: AppTree;
   root: AppPackageManifest;
   packageDir: string;
   script: string;
@@ -100,7 +79,7 @@ export async function resolveAppScriptLocation(input: {
     return { script: input.script };
   }
   if (input.packageDir !== '.') {
-    const pkg = await readAppManifest(input.projectRoot, input.packageDir);
+    const pkg = await readAppManifest(input.tree, input.packageDir);
     if (pkg.scripts?.[input.script] !== undefined) {
       return { script: input.script, cwd: input.packageDir };
     }
@@ -133,7 +112,7 @@ function directWorkspaceDependencyNames(manifest: AppPackageManifest): string[] 
  * each returned as `<dir>/**` for selective release impact inputs.
  */
 export async function transitiveWorkspaceInputs(input: {
-  projectRoot: string;
+  tree: AppTree;
   root: AppPackageManifest;
   roleDir: string;
   roleManifest: AppPackageManifest;
@@ -146,11 +125,9 @@ export async function transitiveWorkspaceInputs(input: {
   if (globs.length === 0) return [];
   const byName = new Map<string, { dir: string; manifest: AppPackageManifest }>();
   for (const glob of globs) {
-    for await (const manifestPath of new Bun.Glob(`${glob}/package.json`).scan({
-      cwd: input.projectRoot,
-    })) {
+    for (const manifestPath of await input.tree.glob(`${glob}/package.json`)) {
       const dir = path.posix.dirname(manifestPath);
-      const manifest = await readAppManifest(input.projectRoot, dir);
+      const manifest = await readAppManifest(input.tree, dir);
       if (manifest.name) byName.set(manifest.name, { dir, manifest });
     }
   }
@@ -173,82 +150,17 @@ export async function transitiveWorkspaceInputs(input: {
   return [...new Set(found)].sort();
 }
 
-function isShippingTopLevel(entry: string): boolean {
-  if (entry === '' || entry === '.' || entry === '..') return false;
-  if (NON_SHIPPING_TOP_LEVEL.has(entry)) return false;
-  if (entry.startsWith('.') && entry !== RELEASE_PASSPORT_FILE) return false;
-  return true;
-}
-
-/**
- * Derives default `productRelease.unit.shippingPaths` as tracked top-level paths minus `docs`
- * and non-shipping metadata. Falls back to top-level directory entries outside a Git checkout.
- */
-export async function deriveShippingPaths(projectRoot: string): Promise<string[]> {
-  const gitEntry = await statOrNull(path.join(projectRoot, '.git'));
-  if (gitEntry !== null) {
-    let listed = null;
-    try {
-      listed = await runFiniteCommand({
-        argv: ['git', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'],
-        cwd: projectRoot,
-        environment: 'ambient',
-        timeoutMs: 10_000,
-        descendants: 'terminate-after-leader',
-        output: { capture: { maxBytes: 4_194_304 } },
-      });
-    } catch {
-      // tolerates: git may be unavailable or the worktree unreadable; fall back to top-level directory scan.
-      listed = null;
-    }
-    if (listed && listed.exitCode === 0) {
-      const deleted = new Set<string>();
-      try {
-        const deletedResult = await runFiniteCommand({
-          argv: ['git', 'ls-files', '--deleted', '-z'],
-          cwd: projectRoot,
-          environment: 'ambient',
-          timeoutMs: 10_000,
-          descendants: 'terminate-after-leader',
-          output: { capture: { maxBytes: 4_194_304 } },
-        });
-        if (deletedResult.exitCode === 0) {
-          for (const entry of commandText(deletedResult, 'stdout', { trim: false }).split(
-            '\0',
-          )) {
-            if (entry.length > 0) deleted.add(entry);
-          }
-        }
-      } catch {
-        // tolerates: git deleted-file listing may fail on partial checkouts; keep tracked list intact.
-      }
-      const topLevels = [
-        ...new Set(
-          commandText(listed, 'stdout', { trim: false })
-            .split('\0')
-            .filter((file) => file.length > 0 && !deleted.has(file))
-            .map((file) => file.split('/')[0] ?? '')
-            .filter(isShippingTopLevel),
-        ),
-      ].sort();
-      if (topLevels.length > 0) return topLevels;
-    }
-  }
-  const entries = (await readdirOrEmpty(projectRoot)).filter(isShippingTopLevel).sort();
-  return entries.length > 0 ? entries : ['package.json'];
-}
-
-export interface AppPassportPlacements {
+interface AppPassportPlacements {
   readonly placements: readonly DeclaredPlacement[];
   readonly routesNotApplicable: string | undefined;
 }
 
 /** Reads `.passport.json` placements when the file exists and parses cleanly; returns empty otherwise. */
 export async function readOptionalAppPassportPlacements(
-  projectRoot: string,
+  tree: AppTree,
 ): Promise<AppPassportPlacements> {
-  const file = path.join(projectRoot, RELEASE_PASSPORT_FILE);
-  const text = await readTextOrNull(file);
+  const file = path.join(tree.root, RELEASE_PASSPORT_FILE);
+  const text = await tree.text(RELEASE_PASSPORT_FILE);
   if (text === null) return { placements: [], routesNotApplicable: undefined };
   try {
     const facts = passportFacts(JSON.parse(text), file);

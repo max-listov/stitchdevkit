@@ -25,7 +25,7 @@ interface SourceCacheEntry {
   expiresAt: number;
 }
 
-export interface DevStandsReadCacheOptions {
+interface DevStandsReadCacheOptions {
   /** How long a measured reclaimable byte count stays fresh before triggering a background refresh. */
   reclaimableTtlMs?: number;
   /** Short TTL for source tree scans across consecutive resident reads. */

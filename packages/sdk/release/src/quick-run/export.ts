@@ -39,7 +39,7 @@ function relativeEnvFileInsideCwd(cwd: string, envFile: string): string | null {
 }
 
 /** Build and validate the `DevStandDeclaration` corresponding to a quick-run ownership record. */
-export function buildDeclarationFromQuickRun(input: {
+function buildDeclarationFromQuickRun(input: {
   ownership: QuickRunOwnershipRecord;
   slice?: string;
 }): { declaration: DevStandDeclaration; warnings: string[] } {

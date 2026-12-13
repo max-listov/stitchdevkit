@@ -1,21 +1,23 @@
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { z } from 'zod';
+import type { z } from 'zod';
 import { orNullWhenAbsent } from '../../../src/fs-presence.ts';
 import {
   type NodeRunProgress,
   type RunProgressHistoryFile,
   type RunProgressKind,
-  RunProgressKindSchema,
   resolveRunProgressRoot,
   summarizeRunProgress,
 } from '../../../src/run-progress-contract.ts';
 import { readAllRunProgressHistory } from '../../../src/run-progress-files.ts';
-import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
+import {
+  NodeMemoryPauseConfiguredStandContract,
+  NodeMemoryPauseEntryContract,
+  NodeMemoryPauseSnapshotContract,
+} from '../contract/node-memory-pause-contract.ts';
 import {
   DEFAULT_PAUSE_HISTORY_WINDOW_MS,
   type NodeMemoryPauseHistoryEntry,
-  NodeMemoryPauseHistoryEntrySchema,
   PauseHistoryReadError,
   readPauseHistory,
 } from '../node/memory/pause-history.ts';
@@ -35,53 +37,21 @@ import { readNodeRunProgress } from './node-progress.ts';
 import { type NodeQueueHolder, readNodeQueue } from './node-queue.ts';
 
 /** A development stand declared pausable in `release-memory.json`, with the machine's stated reason. */
-export const NodeMemoryPauseConfiguredStandSchema = z.strictObject({
-  name: z.string().min(1),
-  reason: z.string(),
-});
+export const NodeMemoryPauseConfiguredStandSchema =
+  NodeMemoryPauseConfiguredStandContract.writer;
 export type NodeMemoryPauseConfiguredStand = z.infer<
   typeof NodeMemoryPauseConfiguredStandSchema
 >;
 
 /** One recorded stand pause on this node, either currently held paused or awaiting settle after return. */
-export const NodeMemoryPauseEntrySchema = z.strictObject({
-  pid: z.int().positive(),
-  stands: z.array(z.string().min(1)).min(1),
-  pausedAt: UtcInstantSchema,
-  returnedAt: UtcInstantSchema.nullable(),
-  state: z.enum(['active', 'returned', 'orphaned', 'unknown']),
-  admissionId: z.uuid().nullable(),
-  label: z.string().min(1).nullable(),
-  project: z.string().min(1).nullable(),
-  kind: RunProgressKindSchema.nullable(),
-  reasons: z.record(z.string().min(1), z.string()),
-  expectedDurationMs: z.int().positive().nullable(),
-  expectedReturnAt: UtcInstantSchema.nullable(),
-});
+export const NodeMemoryPauseEntrySchema = NodeMemoryPauseEntryContract.writer;
 export type NodeMemoryPauseEntry = z.infer<typeof NodeMemoryPauseEntrySchema>;
 
-const NodeMemoryPauseUnavailableReasonSchema = z.enum([
-  'policy-unreadable',
-  'records-unreadable',
-  'record-invalid',
-]);
+type NodeMemoryPauseUnavailableReason =
+  'policy-unreadable' | 'records-unreadable' | 'record-invalid';
 
-export const NodeMemoryPauseSnapshotSchema = z.discriminatedUnion('status', [
-  z.strictObject({
-    status: z.literal('ok'),
-    observedAt: UtcInstantSchema,
-    pauses: z.array(NodeMemoryPauseEntrySchema),
-    history: z.array(NodeMemoryPauseHistoryEntrySchema),
-    configuredStands: z.array(NodeMemoryPauseConfiguredStandSchema),
-  }),
-  z.strictObject({ status: z.literal('unmanaged'), observedAt: UtcInstantSchema }),
-  z.strictObject({
-    status: z.literal('unavailable'),
-    observedAt: UtcInstantSchema,
-    reason: NodeMemoryPauseUnavailableReasonSchema,
-    detail: z.string().min(1),
-  }),
-]);
+/** What `node-stand-pauses-read --json` writes; observers read it with `CompatibleNodeMemoryPauseSnapshotSchema`. */
+export const NodeMemoryPauseSnapshotSchema = NodeMemoryPauseSnapshotContract.writer;
 export type NodeMemoryPauseSnapshot = z.infer<typeof NodeMemoryPauseSnapshotSchema>;
 
 function isPermissionError(error: unknown): boolean {
@@ -186,10 +156,7 @@ export async function readNodeMemoryPauses(
   const nowDate = (input.now ?? (() => new Date()))();
   const nowMs = nowDate.getTime();
   const observedAt = nowDate.toISOString();
-  const unavailable = (
-    reason: z.infer<typeof NodeMemoryPauseUnavailableReasonSchema>,
-    error: unknown,
-  ) =>
+  const unavailable = (reason: NodeMemoryPauseUnavailableReason, error: unknown) =>
     NodeMemoryPauseSnapshotSchema.parse({
       status: 'unavailable',
       observedAt,
@@ -411,7 +378,7 @@ export async function readNodeMemoryPauses(
 }
 
 /** A stand whose newest pause history event is an unresolved `left-down` failure (excluding `left-systemd`). */
-export interface UnresolvedLeftDownStand {
+interface UnresolvedLeftDownStand {
   name: string;
   endedAt: string;
   detail: string | null;

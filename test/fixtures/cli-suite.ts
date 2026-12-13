@@ -3,12 +3,12 @@ import path from 'node:path';
 import {
   createSuiteManifest,
   DEVKIT_PACKAGE_NAME,
-  type DevKitPackageName,
   fileSha256,
   generateReleaseOriginIdentity,
   promoteReleaseOrigin,
   readReleaseOriginPrivateKey,
   readReleaseOriginPublicKey,
+  type SuitePackage,
   stageReleaseOrigin,
 } from 'stitchdevkit';
 
@@ -16,20 +16,19 @@ import {
 export async function cliSuiteFixture(root: string, archives: string, version: string) {
   const suiteRoot = path.join(root, 'synthetic-suite');
   await mkdir(suiteRoot);
-  const packages = [];
+  const packages: SuitePackage[] = [];
   const sourceSha = 'a'.repeat(40);
-  const name: DevKitPackageName = DEVKIT_PACKAGE_NAME;
-  const archive = `${name.replace('@', '').replace('/', '-')}-${version}.tgz`;
+  const archive = `${DEVKIT_PACKAGE_NAME}-${version}.tgz`;
   const archivePath = path.join(suiteRoot, archive);
   await cp(path.join(archives, archive), archivePath);
   const manifest = `${archive}.manifest.json`;
   const sha256 = await fileSha256(archivePath);
   await writeFile(
     path.join(suiteRoot, manifest),
-    JSON.stringify({ name, version, sourceSha, archive, sha256 }),
+    JSON.stringify({ name: DEVKIT_PACKAGE_NAME, version, sourceSha, archive, sha256 }),
   );
   packages.push({
-    name,
+    name: DEVKIT_PACKAGE_NAME,
     version,
     archive,
     manifest,

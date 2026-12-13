@@ -43,8 +43,7 @@ import {
   ManagedApplicationResourceLimitsSchema,
 } from './managed-application-universal-gates.ts';
 
-export const ApplicationRoleResourceBudgetSchema = RuntimeResourceBudgetSchema;
-type ApplicationRoleResourceBudget = z.infer<typeof ApplicationRoleResourceBudgetSchema>;
+type RuntimeResourceBudget = z.infer<typeof RuntimeResourceBudgetSchema>;
 
 /**
  * The external resource only one consumer may hold at a time: a bot's polling session, a
@@ -83,6 +82,8 @@ export const ApplicationRoleSchema = z
      * nothing and reads the state the engine already owns.
      */
     readiness: DeclaredBootProbeSchema.optional(),
+    /** A probe on this role that judges the release while the unit keeps its boot probe. */
+    readinessProbeId: KebabIdentifierSchema.optional(),
     /**
      * The role's process says itself when it is ready, and its unit waits for that (`Type=notify`):
      * a start counts only after `bindReleasedApplication(...).ready()`, and a process that does not
@@ -90,7 +91,7 @@ export const ApplicationRoleSchema = z
      */
     handshake: SystemdHandshakeSchema.optional(),
     /** Absent means the application's budget: a role does not have to differ. */
-    resourceBudget: ApplicationRoleResourceBudgetSchema.optional(),
+    resourceBudget: RuntimeResourceBudgetSchema.optional(),
     /** The systemd unit this role runs as, when the node supervises it that way. */
     unit: ServiceUnitSchema.optional(),
     /** The resource this role alone may hold; see `ExclusiveResourceSchema`. */
@@ -155,6 +156,20 @@ export const ApplicationRoleSchema = z
         `role ${value.id} declares no port and an HTTP readiness probe: a role that opens no port has nothing to answer it with`,
       );
     }
+    if (value.readinessProbeId !== undefined) {
+      const probe = value.probes?.find(
+        (candidate) => candidate.id === value.readinessProbeId,
+      );
+      if (
+        probe?.phase !== 'post-activation' ||
+        probe.availability?.requirement === 'optional'
+      ) {
+        add(
+          ['readinessProbeId'],
+          `role ${value.id} readiness must name a required post-activation probe on that role: ${value.readinessProbeId}`,
+        );
+      }
+    }
     if ((value.inputs !== undefined) !== (value.outputs !== undefined)) {
       add(
         [value.inputs === undefined ? 'inputs' : 'outputs'],
@@ -176,9 +191,10 @@ export interface ResolvedApplicationRole {
   processName: string;
   portEnvironmentName: string | null;
   readiness: DeclaredBootProbe | null;
+  readinessProbeId?: string;
   /** The readiness handshake this role's unit waits for; omitted when it waits for none. */
   handshake?: SystemdHandshake;
-  resourceBudget: ApplicationRoleResourceBudget;
+  resourceBudget: RuntimeResourceBudget;
   unit: string;
   exclusive: ExclusiveResource | null;
   /** Single-instance switch-pause declaration for this role; omitted when dual-slot overlap applies. */
@@ -282,7 +298,7 @@ export function resolveApplicationRoles(input: {
   applicationId: string;
   entrypoint: string;
   roles: readonly ApplicationRole[];
-  resourceBudget: ApplicationRoleResourceBudget;
+  resourceBudget: RuntimeResourceBudget;
   observation?: { deploymentId: string; environment: string } | undefined;
   unit?: string | undefined;
   readiness?: DeclaredBootProbe | undefined;
@@ -341,6 +357,9 @@ export function resolveApplicationRoles(input: {
       processName: `${prefix}-${role.id}`,
       portEnvironmentName: role.portEnvironmentName ?? null,
       readiness: role.readiness ?? null,
+      ...(role.readinessProbeId !== undefined
+        ? { readinessProbeId: role.readinessProbeId }
+        : {}),
       ...(role.handshake ? { handshake: { ...role.handshake } } : {}),
       resourceBudget: role.resourceBudget ?? input.resourceBudget,
       /* One role and no unit of its own reads as the application's unit, or derives `<prefix>-<role>.service`. */

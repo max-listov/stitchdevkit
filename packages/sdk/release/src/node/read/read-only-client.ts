@@ -8,6 +8,7 @@ import {
 import {
   type ResidentNodeReadRequest,
   ResidentNodeReadRequestSchema,
+  residentNodeReadHoldMs,
 } from '../resident/node-read-request.ts';
 import { expandHostAppsSnapshot } from '../resident/node-read-snapshot-encoding.ts';
 import {
@@ -321,7 +322,8 @@ export function createNodeReadOnlyClient(input: {
       };
       const cancel = () => controller.abort(options.signal?.reason);
       options.signal?.addEventListener('abort', cancel, { once: true });
-      const timer = setTimeout(expire, timeoutMs);
+      const deadlineMs = timeoutMs + residentNodeReadHoldMs(request);
+      const timer = setTimeout(expire, deadlineMs);
       let response: CompatibleResidentNodeRead;
       let stopWaiting: (() => void) | undefined;
       try {
@@ -341,7 +343,7 @@ export function createNodeReadOnlyClient(input: {
             )
             .then(resolve, reject);
         });
-        if (performance.now() - startedAt >= timeoutMs) expire();
+        if (performance.now() - startedAt >= deadlineMs) expire();
         controller.signal.throwIfAborted();
       } catch (error) {
         return deliveryFailure(error, {

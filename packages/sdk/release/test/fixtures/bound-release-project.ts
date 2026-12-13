@@ -88,7 +88,7 @@ type DeclaredProductRelease = NonNullable<
 >;
 
 /** The node's facts as a test writes them beside a declaration. */
-export interface ManagedNodeFacts {
+interface ManagedNodeFacts {
   sshHost?: string;
   runtimeRoot?: string;
   environmentFile?: string;

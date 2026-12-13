@@ -112,7 +112,7 @@ export function journalHeadCursor(
   return head > 0 ? cursorOf(head) : null;
 }
 
-export type ObservationJournalTail =
+type ObservationJournalTail =
   | {
       status: 'ok';
       names: string[];

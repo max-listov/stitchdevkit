@@ -25,7 +25,7 @@ const WorkflowRunsPageSchema = z.looseObject({
   ),
 });
 
-export type WorkflowRunsPage = z.infer<typeof WorkflowRunsPageSchema>;
+type WorkflowRunsPage = z.infer<typeof WorkflowRunsPageSchema>;
 export type WorkflowRunCandidate = WorkflowRunsPage['workflow_runs'][number];
 
 export interface FindWorkflowRunInput {

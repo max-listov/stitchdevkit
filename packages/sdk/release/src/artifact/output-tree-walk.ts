@@ -4,17 +4,17 @@ import { lstatOrNull } from '../../../src/fs-presence.ts';
 import { compareCodeUnits } from './artifact-path.ts';
 
 /** Upper bound for exact counting once an entry limit has already been exceeded. */
-export const OUTPUT_TREE_COUNT_CEILING = 500_000;
+const OUTPUT_TREE_COUNT_CEILING = 500_000;
 
-export type OutputTreeEntry =
+type OutputTreeEntry =
   | { kind: 'file'; path: string }
   | { kind: 'symlink'; path: string; target: string }
   | { kind: 'absent'; path: string }
   | { kind: 'special'; path: string };
 
-export type OutputTreeVisitAction = 'continue' | 'stop';
+type OutputTreeVisitAction = 'continue' | 'stop';
 
-export interface WalkOutputTreeOptions {
+interface WalkOutputTreeOptions {
   /** Root directory that `startPaths` are resolved against. */
   root: string;
   /** Relative paths under `root` to walk in order. Defaults to `['']` (the root itself). */
@@ -48,7 +48,7 @@ export interface WalkOutputTreeOptions {
     | Promise<void>;
 }
 
-export interface WalkOutputTreeResult {
+interface WalkOutputTreeResult {
   truncated: boolean;
 }
 

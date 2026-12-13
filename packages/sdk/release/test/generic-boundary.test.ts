@@ -73,6 +73,8 @@ describe('generic package boundary', () => {
       'json-schema.org',
       'registry.npmjs.org',
       'slsa.dev',
+      // The public Sitemap XML namespace, like the JSON Schema identifier above.
+      'www.sitemaps.org',
     ]);
     for (const file of await textFiles(repositoryRoot)) {
       if (isAdapterLayer(repositoryRoot, file)) continue;

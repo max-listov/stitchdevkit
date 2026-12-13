@@ -45,7 +45,7 @@ export const DEVKIT_SETUP_USAGE = [
   '  --json               Print structured JSON (devkit-setup/v1)',
 ].join('\n');
 
-export interface ParsedSetupArgs {
+interface ParsedSetupArgs {
   readonly help: boolean;
   readonly node?: string;
   readonly local: boolean;

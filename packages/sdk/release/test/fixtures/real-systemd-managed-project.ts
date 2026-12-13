@@ -5,7 +5,7 @@ import type { ComponentReleasePlan } from '../../src/plan/component-plan-contrac
 import { boundManagedApplicationRelease } from './bound-release-project.ts';
 
 /** What the release-path runner knows of its deployment, handed over rather than imported. */
-export interface ManagedReleasePathInput {
+interface ManagedReleasePathInput {
   role: string;
   unit: string;
   statePath: string;

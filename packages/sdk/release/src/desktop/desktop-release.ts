@@ -33,7 +33,7 @@ import {
 
 const BUILD_TIMEOUT_MS = 60 * 60_000;
 const QUERY_TIMEOUT_MS = 60_000;
-export const PREPARED_UPDATE_RECEIPT = 'prepared-update.json';
+const PREPARED_UPDATE_RECEIPT = 'prepared-update.json';
 
 function assertMacos(host: DesktopReleaseHost): void {
   if (host.platform !== 'darwin')
@@ -77,7 +77,7 @@ async function sha256(file: string): Promise<string> {
   return hasher.digest('hex');
 }
 
-export function desktopUpdatePackageFile(input: {
+function desktopUpdatePackageFile(input: {
   id: string;
   version: string;
   platform: string;

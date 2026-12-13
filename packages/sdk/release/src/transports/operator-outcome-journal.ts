@@ -21,6 +21,7 @@ import type {
   ReleaseObserverOutcome,
 } from '../release/result-schema.ts';
 import { nodeObservationStateRootOfThisMachine } from '../runner/runner-node-context.ts';
+import { childFailureText } from './child-failure-text.ts';
 import {
   forgetOperatorOutcome,
   operatorOutcomeQueueDirectory,
@@ -48,7 +49,7 @@ const EVENTS_FILE = 'release-operator-outcomes.json';
  * reached costs at most the delivery budget and leaves the outcome for the next release from this
  * checkout, which delivers it first.
  */
-export interface OperatorOutcomeJournal {
+interface OperatorOutcomeJournal {
   /** Deliver what earlier releases from this checkout could not; says what it did. */
   catchUp(): Promise<void>;
   /** Record a terminal result the node never saw, and say how that went in the result. */
@@ -154,7 +155,7 @@ export function operatorOutcomeJournal(input: {
       });
       if (run.exitCode !== 0)
         throw new Error(
-          `observation-operator-record exited ${run.exitCode}: ${run.stderr.trim() || 'no output'}`,
+          `observation-operator-record exited ${run.exitCode}: ${childFailureText(run.stderr, 'no output')}`,
         );
       const line = run.stdout.trim().split('\n').at(-1) ?? '';
       return OperatorOutcomeRecordAnswerSchema.parse(JSON.parse(line));

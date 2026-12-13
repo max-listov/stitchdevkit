@@ -99,7 +99,7 @@ export async function rollbackProject(
   const observed = await runServingRunner({
     config,
     sha: targetSha,
-    command: rollbackNodeCommand(releaseRuntimeRoot(config.project), request),
+    command: rollbackNodeCommand(request),
     lock: true,
     answerFile: ROLLBACK_ANSWER_FILE,
     purpose: 'manual rollback',
@@ -146,38 +146,39 @@ export async function rollbackProject(
   }
 }
 
-/** Bash owns the lock descriptor and passes it directly to both runners. */
-export function retainedRollbackCommand(
-  runnerRoot: string,
+/**
+ * The activation of a rollback, run by the runner beside it: the one this invocation built with the
+ * node's current DevKit. The runner retained with the target was frozen at that release, and the
+ * records it would read (the serving release's activation intent, its runtime generations) were
+ * written by whatever DevKit released since: a runner two generations older refused a field it did
+ * not know and left the node unrolled. The engine's rollback restores the target from its own
+ * activation evidence, so the newest engine that reads every record leads it. Bash owns the lock
+ * descriptor and the runner inherits it.
+ */
+export function rollbackActivationArguments(
   request: Pick<RollbackRequest, 'sha' | 'previousSha'>,
 ): string {
-  return [
-    buildRemoteShellCommand(['cd', runnerRoot]),
-    'devkit_sha256_check_quiet checksums.sha256',
-    'RETAINED_LOCK=$(bun release-runner.js lock-file)',
-    '[ "$RETAINED_LOCK" = "$LOCK_FILE" ] || { echo "rollback-lock-mismatch: retained runner names another deployment lock" >&2; exit 1; }',
-    buildRemoteShellCommand([
-      'bun',
-      'release-runner.js',
-      'rollback',
-      '--sha',
-      request.sha,
-      '--expected-current',
-      request.previousSha,
-    ]),
-  ].join(' && ');
+  return buildRemoteShellCommand([
+    'rollback',
+    '--sha',
+    request.sha,
+    '--expected-current',
+    request.previousSha,
+    '--public-verification',
+    'deferred',
+  ]);
 }
 
-function rollbackNodeCommand(runtimeRoot: string, request: RollbackRequest): string {
-  const runner = path.join(releaseRunnersRoot(runtimeRoot), request.sha);
+/** What the node runs for a manual rollback: prepare, the activation, and the record of what it left. */
+export function rollbackNodeCommand(request: RollbackRequest): string {
   const command = ['manual-rollback', JSON.stringify(request)];
   return [
     `${buildRemoteShellCommand([...command, 'prepare'])} "$BASHPID"`,
     [
       `if [ -f ${ROLLBACK_STAGE_FILE} ]; then`,
-      'RETAINED_EXIT=0',
-      `(${retainedRollbackCommand(runner, request)}) || RETAINED_EXIT=$?`,
-      `bun release-runner.js ${buildRemoteShellCommand([...command, 'finish'])} "$RETAINED_EXIT"`,
+      'ROLLBACK_EXIT=0',
+      `bun release-runner.js ${rollbackActivationArguments(request)} || ROLLBACK_EXIT=$?`,
+      `bun release-runner.js ${buildRemoteShellCommand([...command, 'finish'])} "$ROLLBACK_EXIT"`,
       'fi',
     ].join('\n'),
   ].join(' && ');

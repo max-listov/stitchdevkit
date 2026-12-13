@@ -1,7 +1,7 @@
 import { matchesReleasePath } from '../plan/release-path-pattern.ts';
 
 /** One entry of `git status --porcelain=v1 -z`: its two status letters and the path it names. */
-export interface ReleaseTreeEntry {
+interface ReleaseTreeEntry {
   code: string;
   path: string;
 }

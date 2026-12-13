@@ -22,7 +22,7 @@ function isClosingFence(line: string, open: { char: string; length: number }): b
   return true;
 }
 
-export interface MarkdownFenceScan {
+interface MarkdownFenceScan {
   /** Whether each line is prose outside any CommonMark fenced code block. */
   prose: boolean[];
   /** True when a fenced code block remained open at end of input. */

@@ -7,7 +7,7 @@
  * the engine abandons the search and returns the text unchanged — a slower gate that also
  * answers differently. This scan reads every run once and keeps one cursor per run length.
  */
-export interface InlineCodeSpan {
+interface InlineCodeSpan {
   /** Index of the opening backtick. */
   readonly start: number;
   /** Index just past the closing backtick run. */

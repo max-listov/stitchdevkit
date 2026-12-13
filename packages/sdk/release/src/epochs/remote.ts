@@ -32,10 +32,7 @@ import {
 export type EpochTransport = (request: NodeEpochRequest) => Promise<NodeEpochResponse>;
 
 type EpochRemoteFailure =
-  | 'node-unreachable'
-  | 'node-timeout'
-  | 'node-output-too-large'
-  | 'malformed-response';
+  'node-unreachable' | 'node-timeout' | 'node-output-too-large' | 'malformed-response';
 
 /** The node could not be asked, or what it answered is not a response. */
 export class EpochRemoteError extends Error {

@@ -82,15 +82,15 @@ export const NODE_SNAPSHOT_SECTION_NAMES: readonly NodeSnapshotSectionName[] = [
   'units',
 ];
 
-export const NODE_SNAPSHOT_SECTION_NAME_PATTERN = /^[a-zA-Z][a-zA-Z0-9-]{0,63}$/;
+const NODE_SNAPSHOT_SECTION_NAME_PATTERN = /^[a-zA-Z][a-zA-Z0-9-]{0,63}$/;
 
-export const SectionRetiringMajorContract = contractObject({
+const SectionRetiringMajorContract = contractObject({
   major: contractInt({ min: 1 }),
   lastRelease: contractNonEmptyString(64),
   removedAfter: contractUtcInstant(),
 });
 
-export const SectionMajorsContract = contractObject({
+const SectionMajorsContract = contractObject({
   served: contractInt({ min: 1 }),
   supported: contractArray(contractInt({ min: 1 })),
   retiring: contractArray(SectionRetiringMajorContract),
@@ -99,7 +99,7 @@ export const SectionMajorsSchema = SectionMajorsContract.reader;
 export type SectionMajors = ReaderOf<typeof SectionMajorsContract>;
 export type SectionMajorsWriter = WriterOf<typeof SectionMajorsContract>;
 
-export const SectionEnvelopeStatusContract = closedEnum([
+const SectionEnvelopeStatusContract = closedEnum([
   'ok',
   'unchanged',
   'unavailable',
@@ -109,7 +109,7 @@ export const SectionEnvelopeStatusContract = closedEnum([
 export const SectionEnvelopeStatusSchema = SectionEnvelopeStatusContract.reader;
 export type SectionEnvelopeStatus = ReaderOf<typeof SectionEnvelopeStatusContract>;
 
-export const SectionUnavailableReasonContract = openEnum([
+const SectionUnavailableReasonContract = openEnum([
   'read-failed',
   'corrupt-state',
   'permission-denied',
@@ -118,7 +118,7 @@ export const SectionUnavailableReasonContract = openEnum([
   'unknown',
 ]);
 
-export const SectionNotApplicableReasonContract = openEnum([
+const SectionNotApplicableReasonContract = openEnum([
   'no-scheduled-roles',
   'not-declared',
   'unsupported-platform',
@@ -126,7 +126,7 @@ export const SectionNotApplicableReasonContract = openEnum([
   'unknown',
 ]);
 
-export const SectionUnsupportedReasonContract = openEnum([
+const SectionUnsupportedReasonContract = openEnum([
   'unknown-section',
   'unsupported-major',
 ]);

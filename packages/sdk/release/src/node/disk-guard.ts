@@ -23,7 +23,7 @@ export const PROJECT_BUILD_DIRECTORIES_FILE = path.join(
   'build-directories.json',
 );
 /** The quota of a build directory when neither the project nor the node names one. */
-export const DEFAULT_BUILD_DIRECTORY_QUOTA_GB = 20;
+const DEFAULT_BUILD_DIRECTORY_QUOTA_GB = 20;
 
 const GIB = 1024 ** 3;
 /** Projects one refusal names. */
@@ -37,18 +37,16 @@ const MEASURE_TIMEOUT_MS = 120_000;
  * read strictly by every DevKit installed on the node, and a key an older one does not know would
  * make its runs refuse the whole policy.
  */
-export const NodeDiskGuardSchema = z.strictObject({
+const NodeDiskGuardSchema = z.strictObject({
   schema: z.literal('node-disk-guard/v1'),
   /** Free space on the filesystem a run works in, below which the run is not started. */
   minFreeGb: z.number().int().min(1),
   /** The quota of a build directory whose project names none. */
   buildDirectoryQuotaGb: z.number().int().min(1).optional(),
 });
-export type NodeDiskGuard = z.infer<typeof NodeDiskGuardSchema>;
+type NodeDiskGuard = z.infer<typeof NodeDiskGuardSchema>;
 
-export async function readNodeDiskGuard(
-  policyDirectory: string,
-): Promise<NodeDiskGuard | null> {
+async function readNodeDiskGuard(policyDirectory: string): Promise<NodeDiskGuard | null> {
   const file = path.join(policyDirectory, NODE_DISK_GUARD_FILE);
   const raw = await orNullWhenAbsent(() => readFile(file, 'utf8'));
   if (raw === null) return null;
@@ -77,7 +75,7 @@ const RelativeDirectorySchema = z
  * 30 GiB free, none had a limit, and they were emptied by hand. The project names them, because
  * only the project knows which directory is a cache it can lose and which is its source.
  */
-export const ProjectBuildDirectoriesSchema = z.strictObject({
+const ProjectBuildDirectoriesSchema = z.strictObject({
   schema: z.literal('devkit-build-directories/v1'),
   directories: z
     .array(
@@ -128,7 +126,7 @@ const NodeBuildDirectoriesSchema = z.strictObject({
     }),
   ),
 });
-export type NodeBuildDirectories = z.infer<typeof NodeBuildDirectoriesSchema>;
+type NodeBuildDirectories = z.infer<typeof NodeBuildDirectoriesSchema>;
 
 function registryFile(stateRoot: string, root: string): string {
   return path.join(
@@ -172,7 +170,7 @@ export async function readNodeBuildDirectories(
   return found;
 }
 
-export interface DiskGuardDeps {
+interface DiskGuardDeps {
   /** Free bytes on the filesystem holding `directory`. */
   freeBytes?: (directory: string) => Promise<number>;
   /** Kibibytes each path holds, by `du`. */

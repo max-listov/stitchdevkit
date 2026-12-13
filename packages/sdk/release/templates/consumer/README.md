@@ -349,11 +349,11 @@ otherwise: a file there that is not the installed archive refuses the update by 
 transaction restores its controlled previous bytes, and an incomplete installation requires an
 explicit first-adoption path rather than inferred ownership.
 
-**Moving from an earlier installation.** The updater reads consumers that run 0.234.0 or later. A
-project on 0.227.x–0.233.x moves in two steps with the node's controller:
-`devkit consumer-update . --version 0.234.0 && devkit consumer-update .`; without `--version` it is
-refused with `consumer-update-source-too-old` and that command. A receipt of a schema before 6 is not
-read by this generation.
+**Moving from an earlier installation.** The updater reads consumers that run 0.295.0 or later. A
+project on 0.239.0–0.294.x moves in two steps with the node's controller:
+`devkit consumer-update . --version 0.295.0 && devkit consumer-update .`; without `--version` it is
+refused with `consumer-update-source-too-old` and that command. A release before 0.239.0 is not a
+target this controller starts, and a receipt of a schema before 6 is not read by this generation.
 
 **Declare what your own code imports.** DevKit now installs its own StitchKit, Zod, Ky and the rest of
 its dependencies, and your application keeps whatever versions it chooses. If your code imports one of

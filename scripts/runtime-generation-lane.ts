@@ -1,5 +1,7 @@
-import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { presenceOf, withRunScratch } from 'stitchdevkit';
+import { requireProcess } from '../test/fixtures/run-process.ts';
 import {
   bindInstalledTestImports,
   bindSharedTestSupport,
@@ -179,7 +181,7 @@ export const CORE_SUBSTITUTIONS: Record<string, Substitution[]> = {
 };
 
 /** The copied Next fixture retains the source workspace's declared test versions. */
-export const RELEASE_SUBSTITUTIONS: Record<string, Substitution[]> = {
+const RELEASE_SUBSTITUTIONS: Record<string, Substitution[]> = {
   'fixtures/next-app.ts': [
     {
       literal: "'../../../../../package.json'",
@@ -239,26 +241,76 @@ export function adaptLaneFile(input: {
   return adapted;
 }
 
+const CORE_TEST_ROOT = 'packages/sdk/test';
+const RELEASE_TEST_ROOT = 'packages/sdk/release/test';
+
 /**
- * Copy a package's whole test directory into the consumer and rebind every TypeScript
- * file in it. Copying the directory rather than a hand-kept list of fixtures means a
- * fixture a test starts to use is present without a second list to keep in step.
- * Every declared substitution must have met its file.
+ * Concurrent tests create and remove ignored directories in the source tree. Ask Git once
+ * for the inputs to both packages, including untracked fixtures. With -t a deleted path
+ * also has an R record beside its cached record. A listed file lost during copying is fatal.
  */
+async function laneInputs(source: string): Promise<string[]> {
+  const list = (options: string[]) =>
+    requireProcess(
+      [
+        'git',
+        ...options,
+        '-c',
+        'core.fsmonitor=false',
+        'ls-files',
+        '--cached',
+        '--others',
+        '--exclude-standard',
+        '--deleted',
+        '-t',
+        '-z',
+        '--',
+        CORE_TEST_ROOT,
+        RELEASE_TEST_ROOT,
+      ],
+      source,
+      { exact: true },
+    );
+  const metadata = await presenceOf(() => lstat(path.join(source, '.git')));
+  if (metadata.status === 'unavailable') throw metadata.cause;
+  const output =
+    metadata.status === 'ok'
+      ? await list(['-c', `safe.directory=${source}`])
+      : await withRunScratch({ prefix: 'lane-list' }, async ({ root }) => {
+          // A source archive has ignore rules but no repository. Keep its temporary Git
+          // metadata separate so the source tree and any enclosing checkout stay untouched.
+          const git = path.join(root, 'repository');
+          await requireProcess(['git', 'init', '--bare', '--quiet', git], root);
+          return list([`--git-dir=${git}`, `--work-tree=${source}`]);
+        });
+  const listed = new Set<string>();
+  const deleted = new Set<string>();
+  for (const record of output.split('\0')) {
+    if (!record) continue;
+    const name = record.slice(2);
+    if (record.startsWith('R ')) deleted.add(name);
+    else listed.add(name);
+  }
+  return [...listed].filter((file) => !deleted.has(file));
+}
+
+/** Copy and rebind the same inventory, including every fixture and non-TypeScript asset. */
 async function installTestDirectory(input: {
   from: string;
   to: string;
+  files: readonly string[];
   sourceRoots: readonly InstalledSourceRoot[];
   substitutions: Record<string, Substitution[]>;
   layout: InstalledLayout;
   shared: readonly SharedTestSupport[];
 }): Promise<void> {
-  await mkdir(input.to, { recursive: true });
-  await cp(input.from, input.to, { recursive: true });
-  const typescript = new Bun.Glob('**/*.ts');
   const applied = new Set<string>();
-  for await (const name of typescript.scan({ cwd: input.from })) {
-    const original = await readFile(path.join(input.from, name), 'utf8');
+  for (const name of input.files) {
+    const destination = path.join(input.to, name);
+    await mkdir(path.dirname(destination), { recursive: true });
+    await cp(path.join(input.from, name), destination);
+    if (!name.endsWith('.ts')) continue;
+    const original = await readFile(destination, 'utf8');
     const adapted = adaptLaneFile({
       ...input,
       fromDirectory: path.dirname(path.join(input.from, name)),
@@ -270,7 +322,7 @@ async function installTestDirectory(input: {
       name,
     });
     if (name in input.substitutions) applied.add(name);
-    if (adapted !== original) await writeFile(path.join(input.to, name), adapted);
+    if (adapted !== original) await writeFile(destination, adapted);
   }
   const unmet = Object.keys(input.substitutions).filter((name) => !applied.has(name));
   if (unmet.length > 0)
@@ -319,8 +371,19 @@ export async function installLaneTests(input: {
       installed: path.join(layout.installedRelease, 'src'),
     },
   ];
+  const files = await laneInputs(source);
+  const packageFiles = (directory: string, required: readonly string[]) => {
+    const names = files
+      .filter((name) => name.startsWith(`${directory}/`))
+      .map((name) => name.slice(directory.length + 1));
+    const missing = required.filter((name) => !names.includes(name));
+    if (missing.length)
+      throw new Error(`Missing installed lane tests in ${directory}: ${missing}`);
+    return names;
+  };
   await installTestDirectory({
-    from: path.join(source, 'packages/sdk/test'),
+    from: path.join(source, CORE_TEST_ROOT),
+    files: packageFiles(CORE_TEST_ROOT, CORE_LANE_TESTS),
     to: path.join(layout.consumer, CORE_TESTS_DIRECTORY),
     sourceRoots,
     substitutions: CORE_SUBSTITUTIONS,
@@ -328,7 +391,8 @@ export async function installLaneTests(input: {
     shared: installedImports,
   });
   await installTestDirectory({
-    from: path.join(source, 'packages/sdk/release/test'),
+    from: path.join(source, RELEASE_TEST_ROOT),
+    files: packageFiles(RELEASE_TEST_ROOT, RELEASE_LANE_TESTS),
     to: layout.consumer,
     sourceRoots,
     substitutions: RELEASE_SUBSTITUTIONS,

@@ -13,7 +13,7 @@ import { installNodePolicyFile } from './policy.ts';
  * A running deployment keeps the file its link already names (`resolveReleaseNodeFacts`), so this
  * places only deployments the node has not run yet.
  */
-export const DEFAULT_ENVIRONMENT_ROOT = '/etc';
+const DEFAULT_ENVIRONMENT_ROOT = '/etc';
 
 /**
  * The profile a node that predates `node-profile/v1` already lives by: the base it has issued

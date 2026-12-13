@@ -3,20 +3,23 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { requireProcess } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
+import { MINIMUM_CONSUMER_RELEASE } from '../src/consumer-update/owner-protocol.ts';
 import { createConsumerUpdatePlan } from '../src/consumer-update/plan.ts';
 import { createConsumerInstallPlan } from '../src/index.ts';
 import { applyPlanUnderTest } from './fixtures/apply-plan.ts';
-import { createSuiteFixture } from './fixtures/suite-fixture.ts';
+import { createSuiteFixture, releaseAfterMinimum } from './fixtures/suite-fixture.ts';
 
 const tempRoot = temporaryRoots();
 
-/** A consumer on 0.234.0 whose manifest disagrees with what the 0.235.0 suite installs for itself. */
+/** A consumer at the minimum whose manifest disagrees with what the next release's suite installs for itself. */
 async function divergentConsumer() {
-  const current = await createSuiteFixture(tempRoot, '0.234.0', { stitchkit: '0.109.0' });
+  const current = await createSuiteFixture(tempRoot, MINIMUM_CONSUMER_RELEASE, {
+    stitchkit: '0.109.0',
+  });
   await applyPlanUnderTest(await createConsumerInstallPlan(current));
   const next = await createSuiteFixture(
     tempRoot,
-    '0.235.0',
+    releaseAfterMinimum(1),
     { stitchkit: '0.109.1' },
     current.origin,
   );

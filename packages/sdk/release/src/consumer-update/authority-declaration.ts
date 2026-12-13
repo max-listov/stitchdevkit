@@ -20,7 +20,7 @@ import {
 } from './authority-policy.ts';
 import type { ConsumerUpdateIssuerProfile } from './issuer-contract.ts';
 
-export function consumerUpdateAuthorityDeclaration(input: {
+function consumerUpdateAuthorityDeclaration(input: {
   descriptorPath: string;
   socketPath: string;
   callers: readonly string[];

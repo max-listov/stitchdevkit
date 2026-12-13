@@ -21,8 +21,7 @@ export type ArtifactUnpublishedPreset = 'stitchkit-cli-distribution';
 
 /** Unpublished channel matcher: explicit status + body marker, or a named preset. */
 export type ArtifactUnpublishedStateInput =
-  | ArtifactUnpublishedState
-  | ArtifactUnpublishedPreset;
+  ArtifactUnpublishedState | ArtifactUnpublishedPreset;
 
 /** Arguments handed to a command builder when publishing from an isolated repository clone. */
 export interface ArtifactPublicationCommandInput {

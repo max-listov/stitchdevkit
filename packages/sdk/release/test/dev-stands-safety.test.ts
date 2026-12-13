@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { chmod, mkdir, readFile, symlink, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import {
+  spawnUnderTest,
+  stopProcessGroup,
+} from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { runNodeDevStandCli } from '../src/node/dev-stands/cli.ts';
 import { DevStandError } from '../src/node/dev-stands/errors.ts';
@@ -306,10 +310,18 @@ describe('dev stands path safety and fail-closed guards', () => {
       projectRoot,
       policy: basePolicy(projectRoot),
     });
+    /* The run works in the stand's tree; a run elsewhere on the node does not hold its park. */
+    const standWork = spawnUnderTest(['sleep', '300'], {
+      cwd: fixture.projectRoot,
+      stdin: 'ignore',
+      stdout: 'ignore',
+      stderr: 'ignore',
+    });
     const admitted = await admitRun({
       stateRoot: fixture.stateRoot,
       concurrentRuns: 2,
       label: 'active-test-run',
+      pid: standWork.pid,
     });
     expect(admitted.status).toBe('admitted');
     if (admitted.status !== 'admitted') throw new Error('expected admitted run');
@@ -324,6 +336,7 @@ describe('dev stands path safety and fail-closed guards', () => {
       ).toBe(true);
     } finally {
       await admitted.release();
+      await stopProcessGroup(standWork);
     }
 
     // Corrupt run-admissions.json -> fail-closed: activity unavailable, state unknown, park refused.

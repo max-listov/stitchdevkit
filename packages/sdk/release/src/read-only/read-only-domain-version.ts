@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export type CompatibleDomainVersionRead =
+type CompatibleDomainVersionRead =
   | { status: 'current' }
   | { status: 'later' }
   | { status: 'invalid'; issue: z.core.$ZodIssue };

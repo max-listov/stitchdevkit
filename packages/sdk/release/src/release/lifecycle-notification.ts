@@ -83,10 +83,7 @@ export type ReleaseLifecycleNotifier = (
 ) => Promise<void>;
 
 type ReleaseLifecycleDelivery =
-  | 'not-configured'
-  | 'not-applicable'
-  | 'delivered'
-  | 'failed';
+  'not-configured' | 'not-applicable' | 'delivered' | 'failed';
 
 const DEFAULT_LIFECYCLE_NOTIFICATION_TIMEOUT_MS = 1_000;
 

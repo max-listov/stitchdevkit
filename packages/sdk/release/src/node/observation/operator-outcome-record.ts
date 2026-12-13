@@ -12,7 +12,7 @@ import { observationJournalRegressionRefusal } from './journal-regression.ts';
 export const OPERATOR_OUTCOMES_PER_DELIVERY = 50;
 
 /** What the operator hands the node: the lifecycle records of releases the node never saw. */
-export const OperatorOutcomeDeliverySchema = z.strictObject({
+const OperatorOutcomeDeliverySchema = z.strictObject({
   schema: z.literal('release-operator-outcomes/v1'),
   events: z.array(z.unknown()).min(1).max(OPERATOR_OUTCOMES_PER_DELIVERY),
 });
@@ -40,7 +40,7 @@ const OperatorOutcomeRecordedSchema = z.discriminatedUnion('status', [
     detail: z.string().min(1),
   }),
 ]);
-export type OperatorOutcomeRecorded = z.infer<typeof OperatorOutcomeRecordedSchema>;
+type OperatorOutcomeRecorded = z.infer<typeof OperatorOutcomeRecordedSchema>;
 
 /** The node's answer, one entry per event in the order they were delivered. */
 export const OperatorOutcomeRecordAnswerSchema = z.strictObject({

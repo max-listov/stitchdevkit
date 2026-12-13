@@ -22,7 +22,7 @@ import {
   validateJournalEntries,
 } from './npm-update-backup-inspect.ts';
 
-export interface NpmUpdateModuleTarget {
+interface NpmUpdateModuleTarget {
   installRoot: string;
   modulesPath: string;
   backupPath: string;

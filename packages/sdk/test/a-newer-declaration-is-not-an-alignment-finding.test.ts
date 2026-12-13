@@ -14,6 +14,8 @@ const align = (dependencies: Record<string, string>) =>
   findAlignment({
     manifests: manifest(dependencies),
     boundaries: new Set(['package.json']),
+    consumerRoot: '/project',
+    previews: new Map(),
     pins: { dotenv: '18.0.7', zod: '^4.6.7' },
   }).map((finding) => `${finding.name} ${finding.current} -> ${finding.required}`);
 
@@ -42,6 +44,8 @@ const memberAlign = (spec: string, root: ReturnType<typeof rootWith> | undefined
   findAlignment({
     manifests: { 'app/package.json': JSON.stringify({ dependencies: { dotenv: spec } }) },
     boundaries: new Set(['app/package.json']),
+    consumerRoot: '/project',
+    previews: new Map(),
     pins: { dotenv: '18.0.7' },
     ...(root ? { root } : {}),
   });
@@ -84,6 +88,8 @@ test('a catalog reference whose entry disagrees is a finding on the entry, named
       'b/package.json': JSON.stringify({ devDependencies: { dotenv: 'catalog:' } }),
     },
     boundaries: new Set(['a/package.json', 'b/package.json']),
+    consumerRoot: '/project',
+    previews: new Map(),
     pins: { dotenv: '18.0.7' },
     root,
   });

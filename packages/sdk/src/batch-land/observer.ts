@@ -282,7 +282,7 @@ function probeObserver(
     : probeCommandObserver(observer, checkoutRoot, callerSignal);
 }
 
-export interface VerifyObserversOptions {
+interface VerifyObserversOptions {
   readonly checkoutRoot: string;
   readonly writeOrder: readonly string[];
   readonly observers: readonly BatchLandObserver[];
@@ -292,7 +292,7 @@ export interface VerifyObserversOptions {
   readonly signal?: AbortSignal;
 }
 
-export interface VerifyObserversResult {
+interface VerifyObserversResult {
   readonly observerStatus: BatchLandObserverStatus;
   readonly retouchedAfterMiss: boolean;
   readonly observations: BatchLandObservation[];

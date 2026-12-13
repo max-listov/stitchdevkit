@@ -44,6 +44,8 @@ export function stageLogProgress(event: LauncherProgressEvent): ReleaseProgressB
       };
     case 'failure':
       return { kind: 'failure', phase, stage: event.stage, message: event.text };
+    case 'said':
+      return { kind: 'engine.said', phase, stage: event.stage, line: event.text };
     case 'step-start':
       return {
         kind: 'step.started',

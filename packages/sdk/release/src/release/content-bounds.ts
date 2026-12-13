@@ -24,7 +24,7 @@ export const ReleasePassportIdentitySchema = z.object({
 const PRE_COMMIT_SHA = '0'.repeat(40);
 const FALLBACK_REPOSITORY_ID = 'example/repository';
 
-export function releaseSourceFileIdentity(file: string, bytes: string) {
+function releaseSourceFileIdentity(file: string, bytes: string) {
   return {
     path: file,
     sha256: sha256Hex(bytes),

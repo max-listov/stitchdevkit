@@ -1,7 +1,11 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import path from 'node:path';
+import type { BunPlugin } from 'bun';
 import { createNativePackaging } from 'stitchkit/files/packaging';
 import { z } from 'zod';
+import { targetsRequireDarwinNative } from './darwin-native-targets.ts';
+import { isMissing } from './fs-presence.ts';
 import { resolveStitchkitFromProgram } from './program-stitchkit.ts';
 import {
   describeStitchkitInstallations,
@@ -10,6 +14,117 @@ import {
 } from './stitchkit-installations.ts';
 
 type NativePackagingFactory = typeof createNativePackaging;
+
+const LINUX_ONLY_DARWIN_LOADER_STUB = [
+  'module.exports = function loadDarwinAddon() {',
+  "  const refusal = new Error('This runtime artifact was built for Linux-only targets without Darwin native addons');",
+  "  refusal.code = 'STITCHKIT_NATIVE_NOT_PACKAGED';",
+  '  throw refusal;',
+  '};',
+  '',
+].join('\n');
+
+const NativeAssetLoaderSchema = z.object({ loader: z.string().min(1) }).loose();
+
+function realpathOrSelf(filePath: string): string {
+  try {
+    return realpathSync(filePath);
+  } catch (error) {
+    // tolerates: missing loader path cannot be canonicalized; compare against resolved path instead.
+    if (isMissing(error)) return filePath;
+    throw error;
+  }
+}
+
+function readStitchkitLoaderName(root: string): string {
+  const manifestPath = path.join(root, 'native-assets.json');
+  if (!existsSync(manifestPath)) return 'darwin-native.cjs';
+  const parsed = NativeAssetLoaderSchema.safeParse(
+    JSON.parse(readFileSync(manifestPath, 'utf8')),
+  );
+  return parsed.success ? parsed.data.loader : 'darwin-native.cjs';
+}
+
+function foreignLoaderInstallation(
+  filePath: string,
+  loaderName: string,
+): { root: string; version: string } | undefined {
+  const suffix = `/${loaderName}`;
+  if (!filePath.endsWith(suffix)) return undefined;
+  const root = filePath.slice(0, -suffix.length);
+  const manifest = path.join(root, 'package.json');
+  if (!existsSync(manifest)) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(manifest, 'utf8'));
+    if (typeof parsed !== 'object' || parsed === null) return undefined;
+    if (Reflect.get(parsed, 'name') !== 'stitchkit') return undefined;
+    const version = Reflect.get(parsed, 'version');
+    return { root, version: typeof version === 'string' ? version : 'unknown' };
+  } catch {
+    // tolerates: unreadable foreign package manifest cannot confirm a StitchKit installation.
+    return undefined;
+  }
+}
+
+interface LinuxOnlyProgramNativePackaging {
+  readonly state: 'ready';
+  readonly platform: 'linux';
+  readonly architecture: readonly [];
+  readonly packageVersion: string;
+  readonly assets: ReadonlyArray<{
+    readonly architecture: 'arm64' | 'x64';
+    readonly outputPath: string;
+    readonly size: number;
+    readonly sha256: string;
+    readonly bytes: Uint8Array;
+  }>;
+  readonly plugin: BunPlugin;
+}
+
+function linuxOnlyProgramNativePackaging(
+  entrypoint: string,
+): LinuxOnlyProgramNativePackaging {
+  const provider = programStitchkitImports(entrypoint);
+  const manifestPath =
+    provider?.manifest ??
+    createRequire(import.meta.url).resolve('stitchkit/package.json');
+  const ownerRoot = path.dirname(manifestPath);
+  const ownerVersion = InstalledStitchkitSchema.parse(
+    JSON.parse(readFileSync(manifestPath, 'utf8')),
+  ).version;
+  const loaderName = readStitchkitLoaderName(ownerRoot);
+  const ownerLoaderPath = path.resolve(ownerRoot, loaderName);
+  const ownerLoaderReal = realpathOrSelf(ownerLoaderPath);
+  const loaderFile = path.basename(loaderName);
+
+  const plugin: BunPlugin = {
+    name: 'stitchdevkit-linux-only-native-packaging',
+    setup(build) {
+      if (provider !== null) resolveStitchkitFromProgram(build, provider);
+      build.onLoad({ filter: /\.[cm]?js$/ }, (args) => {
+        if (args.path === ownerLoaderPath)
+          return { contents: LINUX_ONLY_DARWIN_LOADER_STUB, loader: 'js' };
+        if (path.basename(args.path) !== loaderFile) return undefined;
+        if (realpathOrSelf(args.path) === ownerLoaderReal)
+          return { contents: LINUX_ONLY_DARWIN_LOADER_STUB, loader: 'js' };
+        const foreign = foreignLoaderInstallation(args.path, loaderName);
+        if (!foreign) return undefined;
+        throw new Error(
+          `Native packaging of stitchkit ${ownerVersion} (${ownerRoot}) met the Darwin loader of stitchkit ${foreign.version} (${foreign.root}): the entry imports another installation, whose loader this plugin cannot package.`,
+        );
+      });
+    },
+  };
+
+  return {
+    state: 'ready',
+    platform: 'linux',
+    architecture: [],
+    packageVersion: ownerVersion,
+    assets: [],
+    plugin,
+  };
+}
 
 function isNativePackagingFactory(value: unknown): value is NativePackagingFactory {
   return typeof value === 'function';
@@ -85,7 +200,11 @@ export function darwinProgramNativePackaging(input: {
   entrypoint: string;
   entryPath: string;
   directory: string;
+  /** Declared release targets; Darwin `.node` addons are omitted only when every target is strictly Linux. */
+  targets?: readonly string[];
 }) {
+  if (!targetsRequireDarwinNative(input.targets))
+    return linuxOnlyProgramNativePackaging(input.entrypoint);
   const provider = programStitchkitImports(input.entrypoint);
   if (!provider) return darwinNativePackaging(input);
   const { from, manifest, packaging } = provider;

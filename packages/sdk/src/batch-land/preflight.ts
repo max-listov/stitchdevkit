@@ -20,7 +20,7 @@ import {
   inspectContainedPath,
 } from './paths.ts';
 
-export interface ReplacePlan {
+interface ReplacePlan {
   readonly path: string;
   readonly livePath: string;
   readonly stagedPath: string;
@@ -29,7 +29,7 @@ export interface ReplacePlan {
   readonly expectedSourceSha256?: string;
 }
 
-export interface AddPlan {
+interface AddPlan {
   readonly path: string;
   readonly livePath: string;
   readonly stagedPath: string;
@@ -37,7 +37,7 @@ export interface AddPlan {
   readonly expectedSourceSha256?: string;
 }
 
-export interface RemovePlan {
+interface RemovePlan {
   readonly path: string;
   readonly livePath: string;
   readonly liveStat: Stats;
@@ -50,7 +50,7 @@ export interface BatchLandPreflightResult {
   readonly refusals: BatchLandRefusal[];
 }
 
-export interface ValidatableLandOptions {
+interface ValidatableLandOptions {
   readonly manifest: BatchLandManifest;
   readonly observers?: readonly BatchLandObserver[];
   readonly formatCheck?: BatchLandCheckSpec;

@@ -72,7 +72,7 @@ async function installedConsumer(): Promise<string> {
     workspaces: ['packages/*'],
   });
   await mkdir(path.join(consumer, 'src'), { recursive: true });
-  await writeFile(path.join(consumer, 'src/a.ts'), 'export const a = 1;\n');
+  await writeFile(path.join(consumer, 'src/a.ts'), 'console.log(1);\n');
   await writeFile(path.join(consumer, 'load-exports.mjs'), LOAD_EXPORTS);
   await writeFile(path.join(consumer, 'report.mjs'), REPORT);
   await writeFile(

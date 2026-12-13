@@ -25,6 +25,7 @@ import { nodePolicyDirectory } from '../src/deployment/node-facts.ts';
 import { getActiveReleaseSha } from '../src/engine/layout.ts';
 import { NODE_PROFILE_FILE } from '../src/node/policy/node-profile-contract.ts';
 import { cachedCompilation } from './fixtures/compiled-binary.ts';
+import { retainAnOlderRunner } from './fixtures/older-retained-runner.ts';
 import { sourceDigest } from './fixtures/source-digest.ts';
 
 const tempRoot = temporaryRoots();
@@ -446,7 +447,9 @@ describe('compiled devkit binary: setup, releases, argumentless rollback and env
       parsedReleases2.releases.find((entry) => entry.sha === sha1)?.rollbackCapable,
     ).toBe(true);
 
-    // 9. `devkit rollback --local --json` WITHOUT SHA automatically rolls back to sha1!
+    // 9. `devkit rollback --local --json` WITHOUT SHA automatically rolls back to sha1, led by this
+    //    DevKit even though the runner sha1 retained belongs to an older one that cannot read the node.
+    const olderRunnerStarted = await retainAnOlderRunner(runtimeRoot, sha1);
     const rollbackAuto = await runCompiled(['rollback', '--local', '--json']);
     expect(
       rollbackAuto.exitCode,
@@ -457,6 +460,7 @@ describe('compiled devkit binary: setup, releases, argumentless rollback and env
     expect(autoJson.selectedAutomatically).toBe(true);
     expect(autoJson.activeSha).toBe(sha2);
     expect(autoJson.targetSha).toBe(sha1);
+    expect(await Bun.file(olderRunnerStarted).exists()).toBeFalse();
 
     const activeAfterRollback = await getActiveReleaseSha({
       currentLink: path.join(runtimeRoot, 'current'),

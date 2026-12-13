@@ -19,7 +19,7 @@ export const PublicationEvidenceSchema = z.object({
   publishDeferred: z.boolean(),
   failure: z.string().nullable(),
 });
-export type PublicationEvidence = z.infer<typeof PublicationEvidenceSchema>;
+type PublicationEvidence = z.infer<typeof PublicationEvidenceSchema>;
 
 const DeferredPublicationSchema = z.object({
   schemaVersion: z.literal(1),

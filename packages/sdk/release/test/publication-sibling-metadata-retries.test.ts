@@ -15,6 +15,7 @@ import { findSiblingReleaseMetadata } from '../src/publication/sibling-metadata.
 import { producerNotDeclared } from '../src/release/content-contract.ts';
 import {
   AGENT_ACTOR,
+  CLI_RUN,
   createContentFixture,
   githubDefinition,
   HUMAN_ACTOR,
@@ -136,7 +137,7 @@ describe('publication coordination sibling metadata retries, replays, and negati
     expect(githubRun?.attemptNumber).toBe(3);
   });
 
-  test('freshest sibling attempt supersedes an earlier failed attempt on the same sha and version', async () => {
+  test('a retry on the same commit supplies a new observer run but cannot rewrite the first one', async () => {
     const root = await tempRoot('devkit-sibling-freshest-');
     const { sha, releaseContent } = await createContentFixture();
     const attempt1Intent = makeIntent(
@@ -170,6 +171,18 @@ describe('publication coordination sibling metadata retries, replays, and negati
       },
     });
 
+    const declaration = makeDeclaration(sha);
+    await declarePublicationCandidate({ root, declaration });
+    const first = {
+      releaseContent,
+      releaseIntent: attempt1Intent,
+      actor: HUMAN_ACTOR,
+      attemptNumber: 1,
+    };
+    const observerRun = async (id: string) =>
+      (await readRuns(root)).find((run) => run.invocationId === id);
+    expect(await observerRun(declaration.invocationId)).toMatchObject(first);
+
     await appendPublicationEvent({
       root,
       run: {
@@ -198,12 +211,54 @@ describe('publication coordination sibling metadata retries, replays, and negati
       sha,
       version: VERSION,
     });
-    expect(found).toEqual({
+    const latest = {
       releaseContent,
       releaseIntent: attempt3Intent,
       actor: AGENT_ACTOR,
       attemptNumber: 3,
+    };
+    expect(found).toEqual(latest);
+    // The sibling is visible, but this window cannot establish the observer's prior intent.
+    const window = {
+      root,
+      identity: declaration.identity,
+      sha,
+      version: VERSION,
+      tailLimit: 1,
+    };
+    expect(
+      await findSiblingReleaseMetadata({
+        ...window,
+        observer: { invocationId: declaration.invocationId, initial: false },
+      }),
+    ).toEqual({});
+    expect(
+      await findSiblingReleaseMetadata({
+        ...window,
+        observer: { invocationId: CLI_RUN, initial: true },
+      }),
+    ).toEqual(latest);
+
+    const verifiedAt = '2026-10-10T10:06:00.000Z';
+    await reconcilePublicationCandidate({
+      root,
+      observerId: declaration.observerId,
+      observer: { observe: async () => publishedSnapshot(verifiedAt) },
+      now: new Date(verifiedAt),
+      ignoreSchedule: true,
     });
+    expect(await observerRun(declaration.invocationId)).toMatchObject({
+      ...first,
+      state: 'verified',
+    });
+    await declarePublicationCandidate({
+      root,
+      declaration: makeDeclaration(sha, {
+        invocationId: CLI_RUN,
+        declaredAt: verifiedAt,
+      }),
+    });
+    expect(await observerRun(CLI_RUN)).toMatchObject(latest);
   });
 
   test('negative control: absent, unavailable, mismatched or malformed sibling metadata is never fabricated', async () => {

@@ -92,10 +92,14 @@ test('the final guard read preserves both transitions and ignores an admission p
   });
   const { events } = await readLauncherProgress(logFile, 0);
   expect(
-    events.filter((event) => event.commandId === queued).map((event) => event.type),
+    events
+      .filter((event) => 'commandId' in event && event.commandId === queued)
+      .map((event) => event.type),
   ).toEqual(['build-admission', 'build-admission', 'command-start', 'command-finish']);
   expect(
-    events.filter((event) => event.commandId === other).map((event) => event.type),
+    events
+      .filter((event) => 'commandId' in event && event.commandId === other)
+      .map((event) => event.type),
   ).toEqual(['command-start', 'command-finish']);
 });
 

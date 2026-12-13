@@ -1,4 +1,5 @@
 import type { HostAppRow } from '../host-apps/contract.ts';
+import { DEV_STAND_ZERO_RELEASE_SHA } from '../host-apps/dev-stand-discovery.ts';
 import { formatTerminalBytes } from '../terminal/terminal-presentation.ts';
 import {
   measuredRowMetric,
@@ -12,7 +13,7 @@ import {
   isCompletedOneshot,
 } from './console-telemetry.ts';
 
-export const APPS_GROUP_KEY_PREFIX = 'group:';
+const APPS_GROUP_KEY_PREFIX = 'group:';
 
 export interface AppsGroupSummary {
   readonly key: string;
@@ -67,7 +68,7 @@ export function appsGroupKey(alias: string): string {
   return `${APPS_GROUP_KEY_PREFIX}${alias}`;
 }
 
-export function summarizeAppsGroup(input: {
+function summarizeAppsGroup(input: {
   readonly alias: string;
   readonly rows: readonly HostAppRow[];
   readonly rowKeys?: readonly string[];
@@ -199,6 +200,17 @@ export function formatGroupRestartsCell(group: AppsGroupSummary): string {
 }
 
 /**
+ * A row of a development stand. A project's stands are one group whatever the stands are called:
+ * a project that splits its roles over two stands is still one project on the node.
+ */
+function isDevelopmentStandRow(row: HostAppRow): boolean {
+  return (
+    row.releaseSha === DEV_STAND_ZERO_RELEASE_SHA &&
+    row.identity.environment === 'development'
+  );
+}
+
+/**
  * Group multi-role applications under a foldable summary header while keeping single-role
  * applications as compact 1-line rows. Live daemons appear before completed oneshot jobs.
  */
@@ -247,7 +259,9 @@ export function buildVisibleAppsItems(
   >();
   for (const entry of located) {
     const groupId =
-      groupBy === 'project' ? entry.row.identity.projectId : entry.row.alias;
+      groupBy === 'project' || isDevelopmentStandRow(entry.row)
+        ? entry.row.identity.projectId
+        : entry.row.alias;
     const existing = buckets.get(groupId);
     if (existing) existing.push(entry);
     else buckets.set(groupId, [entry]);
@@ -325,7 +339,7 @@ export function buildVisibleAppsItems(
   return items;
 }
 
-export type AppsGroupStateSeverity = 'bad' | 'warn' | 'good' | 'done' | 'muted';
+type AppsGroupStateSeverity = 'bad' | 'warn' | 'good' | 'done' | 'muted';
 
 /** Concise group state summary shared by live TUI and static plain tables. */
 export function describeAppsGroupState(

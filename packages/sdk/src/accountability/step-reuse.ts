@@ -22,7 +22,7 @@ const PassportScanRootsSchema = z.object({
   }),
 });
 
-export interface StepReuseDecision {
+interface StepReuseDecision {
   readonly step: ConsumerGateStep;
   readonly stepDigest: string;
   readonly status: 'execute' | 'reuse';

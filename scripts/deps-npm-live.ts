@@ -21,9 +21,9 @@ import {
  */
 
 /** Packages whose `latest` is a stable release: one without a scope and one with. */
-export const LIVE_PROBES: readonly string[] = ['zod', '@prisma/client'];
+const LIVE_PROBES: readonly string[] = ['zod', '@prisma/client'];
 
-export interface LiveVerdict {
+interface LiveVerdict {
   readonly ok: boolean;
   readonly lines: readonly string[];
 }

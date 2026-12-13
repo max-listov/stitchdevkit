@@ -15,7 +15,7 @@ export const NODE_TRAFFIC_SWITCH_READ = 'node-traffic-switch-read';
 
 export const TRAFFIC_SWITCH_NODE_REPORT_SCHEMA = 'traffic-switch-node/v1';
 
-export const TrafficSwitchNodeFindingSchema = z.enum([
+const TrafficSwitchNodeFindingSchema = z.enum([
   'not-installed',
   'socket-inactive',
   'not-answering',
@@ -97,7 +97,7 @@ const TrafficSwitchNodeRoutesSchema = z.discriminatedUnion('status', [
   }),
 ]);
 
-export const TrafficSwitchNodeAnswerSchema = z.discriminatedUnion('status', [
+const TrafficSwitchNodeAnswerSchema = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('answering'), switch: TrafficSwitchStatusSchema }),
   z.strictObject({
     status: z.enum([

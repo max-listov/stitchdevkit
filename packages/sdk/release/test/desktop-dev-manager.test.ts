@@ -3,7 +3,7 @@ import {
   createDesktopDevManagerDriver,
   createLaunchdManagerDriver,
   type DesktopDevLaunchdManager,
-  DesktopDevManagerSchema,
+  DesktopDevLaunchdManagerSchema,
   isDesktopDevError,
   launchdServiceTarget,
 } from '../src/desktop-dev/index.ts';
@@ -125,7 +125,7 @@ describe('launchd manager driver', () => {
       'launchd',
     );
     expect(
-      DesktopDevManagerSchema.safeParse({
+      DesktopDevLaunchdManagerSchema.safeParse({
         kind: 'pm2',
         name: 'example-desktop-dev',
         configFile: '/tmp/ecosystem.config.cjs',

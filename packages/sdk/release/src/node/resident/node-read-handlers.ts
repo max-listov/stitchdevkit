@@ -18,7 +18,6 @@ import { readNodeDatabases } from '../read/databases-read.ts';
 import { readNodePlane } from '../read/plane-read.ts';
 import { readNodeTargets } from '../read/targets-read.ts';
 import { readNodeTrafficSwitch } from '../read/traffic-switch-read.ts';
-import { readNodePublications } from '../release/publication-registry.ts';
 import { readNodeRoutes } from '../route/routes-read.ts';
 import { assembleNodeSnapshot } from '../snapshot/assemble.ts';
 import type { ResidentNodeReadHandlers } from './node-read-dispatch.ts';
@@ -37,9 +36,8 @@ export async function installedNodeReadHandlers(input: {
   devStandSystemdUnitDir?: string | null;
   devStandRoleOptions?: RoleControlOptions;
 }): Promise<{ handlers: ResidentNodeReadHandlers; profile: HostAppsProfile }> {
-  const resolvedProfileFile = await resolveHostAppsProfileFile(
-    input.profileFile ? { profileFile: input.profileFile } : {},
-  );
+  const selection = input.profileFile ? { profileFile: input.profileFile } : {};
+  const resolvedProfileFile = await resolveHostAppsProfileFile(selection);
   const profile = await readHostAppsProfile({ profileFile: resolvedProfileFile });
   const operator = await createInstalledHostAppsOperator({
     profileFile: resolvedProfileFile,
@@ -56,7 +54,7 @@ export async function installedNodeReadHandlers(input: {
   const eventIndexer = createNodeEventIndexer({
     journal: eventJournal,
     stateRoot: profile.stateRoot,
-    ...(input.profileFile ? { profileFile: input.profileFile } : {}),
+    runSource: selection,
     readObservations: (req) => exporter.reconcileAndRead(req, lifetime),
   });
   eventIndexer.start();
@@ -66,14 +64,13 @@ export async function installedNodeReadHandlers(input: {
     readNodeDevStands({
       stateRoot: profile.stateRoot,
       cache: devStandsCache,
-      ...(input.profileFile ? { profileFile: input.profileFile } : {}),
+      ...selection,
       ...(input.devStandSystemdUnitDir !== undefined
         ? { systemdUnitDir: input.devStandSystemdUnitDir }
         : {}),
       ...(input.devStandRoleOptions ? { roleOptions: input.devStandRoleOptions } : {}),
     });
-  const readTrafficSwitch = () =>
-    readNodeTrafficSwitch(input.profileFile ? { profileFile: input.profileFile } : {});
+  const readTrafficSwitch = () => readNodeTrafficSwitch(selection);
   const systemdDriver =
     profile.mode === 'systemd' ? createDefaultHostAppsDriver() : undefined;
 
@@ -95,11 +92,7 @@ export async function installedNodeReadHandlers(input: {
     ports: () => readNodePortMap({ stateRoot: profile.stateRoot }),
     routes: () => readNodeRoutes({ profile }),
     databases: () => readNodeDatabases(profile.stateRoot),
-    publications: () => readNodePublications(profile.stateRoot),
-    executionCapability: () =>
-      readNodeExecutionCapability(
-        input.profileFile ? { profileFile: input.profileFile } : {},
-      ),
+    executionCapability: () => readNodeExecutionCapability(selection),
     devStands: readDevStands,
     trafficSwitch: readTrafficSwitch,
     receipt: async (request) => {
@@ -120,7 +113,7 @@ export async function installedNodeReadHandlers(input: {
     },
     nodeSnapshot: (request) =>
       assembleNodeSnapshot(request, {
-        ...(input.profileFile ? { profileFile: input.profileFile } : {}),
+        ...selection,
         stateRoot: profile.stateRoot,
         catalogFile,
         devkitVersion: devkitVersion(),

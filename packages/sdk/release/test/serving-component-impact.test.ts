@@ -43,3 +43,25 @@ test('unknown inputs from an older process baseline cannot disappear behind the 
   expect(equal?.kind).toBe('no-op');
   expect(equal?.selection?.published).toEqual([]);
 });
+
+/*
+ * A supervisor move renames the process (a `site` under the former supervisor becomes the systemd `site-frontend`), and a
+ * new role adds one: the serving release runs no such process, so there is no revision to compare
+ * with. The plan once refused with `serving-binding-missing` and pointed at nothing; the component
+ * is measured from nothing instead, and published.
+ */
+test('a process the serving release does not run yet is published from all of its inputs', async () => {
+  const fixture = await createSuiteAdoptionFixture();
+  const plan = await resolveDeploymentPlan({
+    config: fixture.config,
+    activeSha: fixture.targetSha,
+    targetSha: fixture.targetSha,
+    servingComposition: ServingCompositionSchema.parse({
+      releaseSha: fixture.targetSha,
+      processes: {},
+    }),
+  });
+  expect(plan?.kind).not.toBe('no-op');
+  expect(plan?.selection?.published).toContain('backend');
+  expect(plan?.processes).toContain('fixture-api');
+});

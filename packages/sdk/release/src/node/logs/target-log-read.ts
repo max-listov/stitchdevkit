@@ -12,6 +12,7 @@ import {
   type NodeTargetLogReadInput,
   NodeTargetLogReadInputSchema,
 } from './contract.ts';
+import { budgetTargetLogEntries } from './target-log-budget.ts';
 import {
   decodeTargetLogCursor,
   encodeTargetLogCursor,
@@ -28,7 +29,7 @@ import {
   resolveDeclaredTargetLogBinding,
 } from './target-log-resolve.ts';
 
-export interface ReadNodeTargetLogOptions {
+interface ReadNodeTargetLogOptions {
   readonly catalogFile: string;
   readonly profileFile?: string;
   readonly systemdUnitDir?: string | null;
@@ -49,72 +50,27 @@ function instantFromUsec(raw: string | null): string | null {
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
-function truncateUtf8(
-  text: string,
-  maxBytes: number,
-): { value: string; droppedBytes: number } {
-  const full = Buffer.from(text, 'utf8');
-  if (full.byteLength <= maxBytes) return { value: text, droppedBytes: 0 };
-  const sliced = full.subarray(0, maxBytes).toString('utf8');
-  return {
-    value: sliced,
-    droppedBytes: full.byteLength - Buffer.byteLength(sliced, 'utf8'),
-  };
-}
-
 function applyByteBudget(
   entries: readonly JournalJsonEntry[],
   binding: TargetLogBinding,
   maxBytes: number,
-): {
-  lines: NodeTargetLogLine[];
-  returnedBytes: number;
-  omittedBytes: number;
-} {
-  const lines: NodeTargetLogLine[] = [];
-  let returnedBytes = 0;
-  let omittedBytes = 0;
-  let budgetExhausted = false;
-
-  for (const entry of entries) {
-    const messageBytes = Buffer.byteLength(entry.message, 'utf8');
-    if (budgetExhausted) {
-      omittedBytes += messageBytes;
-      continue;
-    }
-    if (returnedBytes + messageBytes > maxBytes) {
-      if (lines.length === 0) {
-        const { value, droppedBytes } = truncateUtf8(entry.message, maxBytes);
-        const keptBytes = Buffer.byteLength(value, 'utf8');
-        lines.push({
-          cursor: encodeTargetLogCursor(entry.cursor, binding),
-          at: instantFromUsec(entry.realtimeTimestampUsec),
-          stream: entry.stream,
-          priority: entry.priority,
-          pid: entry.pid,
-          message: value,
-          truncated: true,
-        });
-        returnedBytes += keptBytes;
-        omittedBytes += droppedBytes;
-      } else {
-        omittedBytes += messageBytes;
-      }
-      budgetExhausted = true;
-      continue;
-    }
-    lines.push({
-      cursor: encodeTargetLogCursor(entry.cursor, binding),
-      at: instantFromUsec(entry.realtimeTimestampUsec),
-      stream: entry.stream,
-      priority: entry.priority,
-      pid: entry.pid,
-      message: entry.message,
-      truncated: false,
-    });
-    returnedBytes += messageBytes;
-  }
-
+  newestFirst: boolean,
+) {
+  const { kept, returnedBytes, omittedBytes } = budgetTargetLogEntries(
+    entries,
+    (entry) => entry.message,
+    maxBytes,
+    newestFirst,
+  );
+  const lines: NodeTargetLogLine[] = kept.map(({ entry, message, truncated }) => ({
+    cursor: encodeTargetLogCursor(entry.cursor, binding),
+    at: instantFromUsec(entry.realtimeTimestampUsec),
+    stream: entry.stream,
+    priority: entry.priority,
+    pid: entry.pid,
+    message,
+    truncated,
+  }));
   return { lines, returnedBytes, omittedBytes };
 }
 
@@ -327,7 +283,12 @@ export async function readNodeTargetLog(
       }
       const chronological =
         input.direction === 'older' ? [...afterAnchor].reverse() : afterAnchor;
-      const budgeted = applyByteBudget(chronological, binding, maxBytes);
+      const budgeted = applyByteBudget(
+        chronological,
+        binding,
+        maxBytes,
+        input.direction === 'older',
+      );
       return NodeTargetLogPageWriterSchema.parse({
         schema: NODE_TARGET_LOG_PAGE_SCHEMA_ID,
         status: 'lines',
@@ -371,7 +332,7 @@ export async function readNodeTargetLog(
     limit,
   );
   const chronological = reverse ? [...filteredEntries].reverse() : filteredEntries;
-  const budgeted = applyByteBudget(chronological, binding, maxBytes);
+  const budgeted = applyByteBudget(chronological, binding, maxBytes, reverse);
   return NodeTargetLogPageWriterSchema.parse({
     schema: NODE_TARGET_LOG_PAGE_SCHEMA_ID,
     status: budgeted.lines.length > 0 ? 'lines' : 'idle',

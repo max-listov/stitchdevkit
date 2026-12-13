@@ -57,7 +57,7 @@ export function isStandPermanent(
 }
 
 /** Resolves the sibling `dev-stands.json` path next to the node's `apps-profile.json`. */
-export async function devStandsPolicyFile(profileFile?: string): Promise<string> {
+async function devStandsPolicyFile(profileFile?: string): Promise<string> {
   const resolvedProfile = await resolveHostAppsProfileFile(
     profileFile ? { profileFile } : {},
   );

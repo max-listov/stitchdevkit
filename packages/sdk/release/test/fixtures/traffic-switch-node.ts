@@ -15,6 +15,10 @@ import {
   requireHostTrafficSwitchArchitecture,
   TRAFFIC_SWITCH_SOURCE,
 } from '../../../../../scripts/traffic-switch.ts';
+import {
+  adoptProbeUnits,
+  removeProbeUnits,
+} from '../../../../../test/fixtures/probe-units.ts';
 import { requireProcess, runProcess } from '../../../../../test/fixtures/run-process.ts';
 import type { TemporaryRoot } from '../../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../../test/fixtures/until.ts';
@@ -165,7 +169,7 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-export interface ProbeNode {
+interface ProbeNode {
   readonly unit: string;
   readonly port: number;
   readonly layout: TrafficSwitchNodeLayout;
@@ -203,22 +207,14 @@ async function probeNode(
     }),
   );
   const units = [`${unit}.service`, `${unit}.socket`, `${unit}-control.socket`];
+  await adoptProbeUnits(units);
   return {
     unit,
     port,
     layout,
     stateFile: path.join('/var/lib/private', unit, 'state.json'),
     async remove() {
-      /* The installer enabled the units, which links them into the targets under /etc. */
-      await runProcess(['systemctl', 'disable', '--now', ...units], '/');
-      for (const file of [
-        layout.socketUnitFile,
-        layout.controlSocketUnitFile,
-        layout.serviceUnitFile,
-      ])
-        await rm(file, { force: true });
-      await runProcess(['systemctl', 'daemon-reload'], '/');
-      await runProcess(['systemctl', 'reset-failed', ...units], '/');
+      await removeProbeUnits(units);
       /* The state directory systemd made for the dynamic user outlives the unit by design. */
       await rm(path.join('/var/lib/private', unit), { recursive: true, force: true });
       await rm(path.join('/var/lib', unit), { force: true });
@@ -287,7 +283,7 @@ export async function serviceProperty(unit: string, property: string): Promise<s
   );
 }
 
-export interface CountingTarget {
+interface CountingTarget {
   readonly port: number;
   /** How many times each request id reached the target. */
   readonly seen: Map<string, number>;
@@ -351,7 +347,7 @@ export function countingTarget(): CountingTarget {
   };
 }
 
-export interface PostLoad {
+interface PostLoad {
   readonly ok: () => number;
   /** Waits until `count` more requests were answered 200. */
   progress(count: number, timeoutMs?: number): Promise<void>;

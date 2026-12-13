@@ -32,6 +32,7 @@ import {
   runAdmissionsFile,
   writeRunAdmissions,
 } from './admission-registry.ts';
+import { recordRunArrival } from './queue-arrivals.ts';
 import {
   acquireRunHolderLease,
   probeRunHolderLease,
@@ -322,6 +323,15 @@ export async function admitRun(input: {
         await releaseLease?.();
         input.signal.throwIfAborted();
       }
+      await recordRunArrival(input.stateRoot, {
+        type: 'started',
+        token: entry.admissionId,
+        occurredAt: entry.admittedAt,
+        label: entry.label,
+        pid: entry.pid,
+        kind: input.kind ?? null,
+        memoryMb: entry.budget?.memoryMb ?? null,
+      });
       return { held: living.length + 1, releaseLease };
     } catch (error) {
       await releaseLease?.();

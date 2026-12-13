@@ -13,7 +13,7 @@ import { attachedComments } from './semantic-attached-comments.ts';
 import { TEST_FILE } from './semantic-test-weakening.ts';
 import { zodProvenance } from './zod-provenance.ts';
 
-export interface StrictSignalFinding {
+interface StrictSignalFinding {
   rule: 'strict-object-on-external-reader' | 'unexplained-collector-fallback';
   severity: 'error';
   file: string;
@@ -24,7 +24,8 @@ export interface StrictSignalFinding {
 
 const STRICT_EXTERNAL_MARKER = /(?:^|[\s*])strict-external\s*:\s*\S/;
 /** A collector fallback is excused by saying what it tolerates, as `// tolerates: <reason>`; any other comment is not a reason. */
-const TOLERATES_MARKER = /(?:^|[\s*])tolerates\s*:\s*\S/;
+/** `// tolerates: <reason>`: the one way a source says an outcome is accepted on purpose. */
+export const TOLERATES_MARKER = /(?:^|[\s*])tolerates\s*:\s*\S/;
 const PROFILE_FIELDS: readonly (keyof StrictSignalsProfile)[] = [
   'externalReaders',
   'collectors',

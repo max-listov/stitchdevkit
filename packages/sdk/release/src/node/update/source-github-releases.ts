@@ -104,9 +104,7 @@ async function resolveGithubReleaseRootPublicKeyPem(
 }
 
 /** Resolve the trusted Ed25519 public key for public GitHub Releases verification. */
-export async function resolveGithubReleasePublicKeyPem(
-  publicKeyFile?: string,
-): Promise<string> {
+async function resolveGithubReleasePublicKeyPem(publicKeyFile?: string): Promise<string> {
   const pem = publicKeyFile
     ? await readBoundedRegularFile(publicKeyFile, PUBLIC_KEY_MAX_BYTES)
     : DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM;

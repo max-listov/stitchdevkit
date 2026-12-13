@@ -10,7 +10,7 @@ const DIGEST_READ_BATCH = 64;
 const PACKAGE_MANIFEST_PATH = 'package.json';
 const PASSPORT_PATH = '.passport.json';
 
-export interface GateStepDigestInput {
+interface GateStepDigestInput {
   readonly root: string;
   readonly steps: readonly ConsumerGateStep[];
   readonly sharedInputs?: readonly string[];

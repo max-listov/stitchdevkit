@@ -16,7 +16,7 @@ type RuntimeExecutionResult = {
 };
 
 /** What the owner lends one execution: the driver, the durable write and the target lock. */
-export interface ExecutionServices {
+interface ExecutionServices {
   driver: RuntimeEffectDriver;
   save(operation: RuntimeOperation): Promise<RuntimeOperation>;
   withTargetLock<T>(key: string, effect: () => Promise<T>): Promise<T>;

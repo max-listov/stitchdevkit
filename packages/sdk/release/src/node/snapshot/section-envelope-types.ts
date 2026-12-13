@@ -24,7 +24,7 @@ import type {
   UnitsSectionDataWriter,
 } from './section-contracts-extra.ts';
 
-export type SectionUnavailableReasonValue =
+type SectionUnavailableReasonValue =
   | 'read-failed'
   | 'corrupt-state'
   | 'permission-denied'
@@ -32,16 +32,16 @@ export type SectionUnavailableReasonValue =
   | 'timeout'
   | 'unknown';
 
-export type SectionNotApplicableReasonValue =
+type SectionNotApplicableReasonValue =
   | 'no-scheduled-roles'
   | 'not-declared'
   | 'unsupported-platform'
   | 'feature-disabled'
   | 'unknown';
 
-export type SectionUnsupportedReasonValue = 'unknown-section' | 'unsupported-major';
+type SectionUnsupportedReasonValue = 'unknown-section' | 'unsupported-major';
 
-export type SectionMajorsShape = {
+type SectionMajorsShape = {
   served: number;
   supported: number[];
   retiring: {
@@ -51,12 +51,8 @@ export type SectionMajorsShape = {
   }[];
 };
 
-export type SectionEnvelopeStatusValue =
-  | 'ok'
-  | 'unchanged'
-  | 'unavailable'
-  | 'not-applicable'
-  | 'unsupported';
+type SectionEnvelopeStatusValue =
+  'ok' | 'unchanged' | 'unavailable' | 'not-applicable' | 'unsupported';
 
 export type SectionEnvelopeWriter<SchemaId extends string, Data> =
   | {
@@ -134,7 +130,7 @@ export type SectionEnvelopeReader<SchemaId extends string, Data> =
       observedAt: string;
     };
 
-export type UnknownSectionEnvelopeWriter = {
+type UnknownSectionEnvelopeWriter = {
   status: 'unsupported';
   reason?: SectionUnsupportedReasonValue;
   requestedMajors?: number[];
@@ -142,7 +138,7 @@ export type UnknownSectionEnvelopeWriter = {
   observedAt: string;
 };
 
-export type UnknownSectionEnvelopeReader = {
+type UnknownSectionEnvelopeReader = {
   status: 'unsupported';
   reason?: OpenEnumValue<SectionUnsupportedReasonValue>;
   requestedMajors?: number[];

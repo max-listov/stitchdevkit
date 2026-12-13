@@ -4,6 +4,7 @@ import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { CONSUMER_UPDATE_LOCK_FILE } from '../../src/consumer-update/owner-state.ts';
 import { ACTION_REQUIRED_EXIT, DEVKIT_PACKAGE_NAME } from '../../src/index.ts';
+import { releaseAfterMinimum } from '../../test/fixtures/suite-fixture.ts';
 import { presentConsumerUpdate } from '../src/consumer-update/cli.ts';
 import { runConsumerUpdate } from '../src/consumer-update/run.ts';
 import type { HostAppsProfile } from '../src/host-apps/profile.ts';
@@ -29,7 +30,7 @@ function makeGithubHostProfile(stateRoot: string): HostAppsProfile {
 }
 
 describe('devkit consumer-update on github-releases machines without origin-profile', () => {
-  test('migrates a legacy 0.294.1 origin-suite consumer to public npm, supports dry-run and npm->npm updates, and lets devkit-run read github-releases profile', async () => {
+  test(`migrates a legacy ${releaseAfterMinimum(0, 1)} origin-suite consumer to public npm, supports dry-run and npm->npm updates, and lets devkit-run read github-releases profile`, async () => {
     const workRoot = await tempRoot('consumer-npm-migrate-');
     const consumerRoot = path.join(workRoot, 'consumer');
     const registryRoot = path.join(workRoot, 'registry');
@@ -37,9 +38,12 @@ describe('devkit consumer-update on github-releases machines without origin-prof
     await mkdir(path.join(consumerRoot, '.devkit/archives'), { recursive: true });
     await mkdir(stateRoot, { recursive: true });
 
-    const registry = await startLocalNpmRegistry(registryRoot, ['0.296.0', '0.297.0']);
+    const registry = await startLocalNpmRegistry(registryRoot, [
+      releaseAfterMinimum(1),
+      releaseAfterMinimum(2),
+    ]);
     try {
-      const legacyArchiveRel = '.devkit/archives/stitchdevkit-0.294.1.tgz';
+      const legacyArchiveRel = `.devkit/archives/stitchdevkit-${releaseAfterMinimum(0, 1)}.tgz`;
       await writeFile(path.join(consumerRoot, legacyArchiveRel), 'legacy-archive-bytes');
       await writeFile(
         path.join(consumerRoot, '.devkit/gate.json'),
@@ -60,7 +64,7 @@ describe('devkit consumer-update on github-releases machines without origin-prof
             schemaVersion: 6,
             archive: legacyArchiveRel,
             packageFiles: ['package.json'],
-            release: { version: '0.294.1' },
+            release: { version: releaseAfterMinimum(0, 1) },
           },
           null,
           2,
@@ -91,7 +95,7 @@ describe('devkit consumer-update on github-releases machines without origin-prof
       const commonInput = {
         readOriginProfile: missingOrigin,
         readProfile: async () => makeGithubHostProfile(stateRoot),
-        readGithubHead: registry.githubHead('0.296.0'),
+        readGithubHead: registry.githubHead(releaseAfterMinimum(1)),
         npmRegistry: registry.url,
       };
 
@@ -100,8 +104,10 @@ describe('devkit consumer-update on github-releases machines without origin-prof
         request: { root: consumerRoot, check: true },
       });
       expect(preview.status).toBe('dry-run');
-      expect(preview.npmRelease?.version).toBe('0.296.0');
-      expect(preview.detail).toContain('migrate 0.294.1 (origin-suite) -> public npm');
+      expect(preview.npmRelease?.version).toBe(releaseAfterMinimum(1));
+      expect(preview.detail).toContain(
+        `migrate ${releaseAfterMinimum(0, 1)} (origin-suite) -> public npm`,
+      );
       expect(
         await Bun.file(path.join(consumerRoot, '.devkit/dependencies.json')).exists(),
       ).toBe(true);
@@ -114,7 +120,7 @@ describe('devkit consumer-update on github-releases machines without origin-prof
         status: 'applied',
       });
       expect(migrated.exitCode).toBe(0);
-      expect(migrated.npmRelease?.version).toBe('0.296.0');
+      expect(migrated.npmRelease?.version).toBe(releaseAfterMinimum(1));
       expect(migrated.npmRelease?.integrity).toStartWith('sha512-');
       expect(
         await Bun.file(path.join(consumerRoot, '.devkit/dependencies.json')).exists(),
@@ -125,15 +131,19 @@ describe('devkit consumer-update on github-releases machines without origin-prof
       const updatedPkg = JSON.parse(
         await readFile(path.join(consumerRoot, 'package.json'), 'utf8'),
       );
-      expect(updatedPkg.devDependencies[DEVKIT_PACKAGE_NAME]).toBe('0.296.0');
+      expect(updatedPkg.devDependencies[DEVKIT_PACKAGE_NAME]).toBe(
+        releaseAfterMinimum(1),
+      );
 
       const upgraded = await runConsumerUpdate({
         ...commonInput,
-        request: { root: consumerRoot, version: '0.297.0' },
+        request: { root: consumerRoot, version: releaseAfterMinimum(2) },
       });
       expect(upgraded.status).toBe('applied');
-      expect(upgraded.npmRelease?.version).toBe('0.297.0');
-      expect(presentConsumerUpdate(upgraded)).toContain('applied · 0.297.0');
+      expect(upgraded.npmRelease?.version).toBe(releaseAfterMinimum(2));
+      expect(presentConsumerUpdate(upgraded)).toContain(
+        `applied · ${releaseAfterMinimum(2)}`,
+      );
 
       // State root forwarding: readGithubHead receives hostProfile.stateRoot for key-ring floor enforcement.
       let receivedStateRoot: string | undefined;
@@ -141,7 +151,7 @@ describe('devkit consumer-update on github-releases machines without origin-prof
         ...commonInput,
         readGithubHead: async (headInput) => {
           receivedStateRoot = headInput.stateRoot;
-          return registry.githubHead('0.297.0')(headInput);
+          return registry.githubHead(releaseAfterMinimum(2))(headInput);
         },
         request: { root: consumerRoot, check: true },
       });
@@ -150,7 +160,7 @@ describe('devkit consumer-update on github-releases machines without origin-prof
 
       const downgrade = await runConsumerUpdate({
         ...commonInput,
-        request: { root: consumerRoot, version: '0.296.0' },
+        request: { root: consumerRoot, version: releaseAfterMinimum(1) },
       });
       expect(downgrade.status).toBe('failed');
       expect(downgrade.detail).toContain('downgrade-refused');
@@ -211,11 +221,11 @@ describe('devkit consumer-update on github-releases machines without origin-prof
     });
     await mkdir(stateRoot, { recursive: true });
 
-    const registry = await startLocalNpmRegistry(registryRoot, ['0.296.0'], {
-      unlisted: ['0.299.0'],
+    const registry = await startLocalNpmRegistry(registryRoot, [releaseAfterMinimum(1)], {
+      unlisted: [releaseAfterMinimum(4)],
     });
     try {
-      const legacyArchiveRel = '.devkit/archives/stitchdevkit-0.294.1.tgz';
+      const legacyArchiveRel = `.devkit/archives/stitchdevkit-${releaseAfterMinimum(0, 1)}.tgz`;
       await writeFile(path.join(consumerRoot, legacyArchiveRel), 'legacy-bytes');
       await writeFile(
         path.join(consumerRoot, 'node_modules/sentinel-pkg/index.js'),
@@ -226,7 +236,7 @@ describe('devkit consumer-update on github-releases machines without origin-prof
           schemaVersion: 6,
           archive: legacyArchiveRel,
           packageFiles: ['package.json'],
-          release: { version: '0.294.1' },
+          release: { version: releaseAfterMinimum(0, 1) },
         },
         null,
         2,
@@ -255,13 +265,13 @@ describe('devkit consumer-update on github-releases machines without origin-prof
 
       // 1. Rollback without bun.lock restores moved-aside node_modules, manifests, receipt, and archive.
       const failed = await runConsumerUpdate({
-        request: { root: consumerRoot, version: '0.299.0' },
+        request: { root: consumerRoot, version: releaseAfterMinimum(4) },
         readOriginProfile: async () => ({
           status: 'missing',
           profilePath: path.join(workRoot, 'missing-origin.json'),
         }),
         readProfile: async () => makeGithubHostProfile(stateRoot),
-        readGithubHead: registry.githubHead('0.296.0'),
+        readGithubHead: registry.githubHead(releaseAfterMinimum(1)),
         npmRegistry: registry.url,
       });
       expect(failed.status).toBe('failed');
@@ -283,26 +293,26 @@ describe('devkit consumer-update on github-releases machines without origin-prof
 
       // 2. Rollback with existing bun.lock restores the exact original bun.lock content.
       const migrated = await runConsumerUpdate({
-        request: { root: consumerRoot, version: '0.296.0' },
+        request: { root: consumerRoot, version: releaseAfterMinimum(1) },
         readOriginProfile: async () => ({
           status: 'missing',
           profilePath: path.join(workRoot, 'missing-origin.json'),
         }),
         readProfile: async () => makeGithubHostProfile(stateRoot),
-        readGithubHead: registry.githubHead('0.296.0'),
+        readGithubHead: registry.githubHead(releaseAfterMinimum(1)),
         npmRegistry: registry.url,
       });
       expect(migrated.status).toBe('applied');
       const lockBefore = await readFile(path.join(consumerRoot, 'bun.lock'), 'utf8');
       const pkgBefore = await readFile(path.join(consumerRoot, 'package.json'), 'utf8');
       const failedUpgrade = await runConsumerUpdate({
-        request: { root: consumerRoot, version: '0.299.0' },
+        request: { root: consumerRoot, version: releaseAfterMinimum(4) },
         readOriginProfile: async () => ({
           status: 'missing',
           profilePath: path.join(workRoot, 'missing-origin.json'),
         }),
         readProfile: async () => makeGithubHostProfile(stateRoot),
-        readGithubHead: registry.githubHead('0.296.0'),
+        readGithubHead: registry.githubHead(releaseAfterMinimum(1)),
         npmRegistry: registry.url,
       });
       expect(failedUpgrade.status).toBe('failed');
@@ -325,11 +335,11 @@ describe('devkit consumer-update on github-releases machines without origin-prof
     await mkdir(path.join(consumerRoot, '.devkit/archives'), { recursive: true });
     await mkdir(stateRoot, { recursive: true });
 
-    const registry = await startLocalNpmRegistry(registryRoot, ['0.296.0'], {
-      unlisted: ['0.299.0'],
+    const registry = await startLocalNpmRegistry(registryRoot, [releaseAfterMinimum(1)], {
+      unlisted: [releaseAfterMinimum(4)],
     });
     try {
-      const legacyArchiveRel = '.devkit/archives/stitchdevkit-0.294.1.tgz';
+      const legacyArchiveRel = `.devkit/archives/stitchdevkit-${releaseAfterMinimum(0, 1)}.tgz`;
       await writeFile(path.join(consumerRoot, legacyArchiveRel), 'legacy-bytes');
       await writeFile(
         path.join(consumerRoot, '.devkit/archives/unowned-extra.tgz'),
@@ -349,7 +359,7 @@ describe('devkit consumer-update on github-releases machines without origin-prof
           schemaVersion: 6,
           archive: legacyArchiveRel,
           packageFiles: ['package.json'],
-          release: { version: '0.294.1' },
+          release: { version: releaseAfterMinimum(0, 1) },
         }),
       );
       await writeFile(
@@ -369,13 +379,13 @@ describe('devkit consumer-update on github-releases machines without origin-prof
 
       // Unowned archive file is refused before migration.
       const unowned = await runConsumerUpdate({
-        request: { root: consumerRoot, version: '0.296.0' },
+        request: { root: consumerRoot, version: releaseAfterMinimum(1) },
         readOriginProfile: async () => ({
           status: 'missing',
           profilePath: path.join(workRoot, 'missing-origin.json'),
         }),
         readProfile: async () => makeGithubHostProfile(stateRoot),
-        readGithubHead: registry.githubHead('0.296.0'),
+        readGithubHead: registry.githubHead(releaseAfterMinimum(1)),
         npmRegistry: registry.url,
       });
       expect(unowned.status).toBe('failed');
@@ -386,13 +396,13 @@ describe('devkit consumer-update on github-releases machines without origin-prof
         path.join(consumerRoot, '.devkit/archives/unowned-extra.tgz'),
       ).delete();
       const stale = await runConsumerUpdate({
-        request: { root: consumerRoot, version: '0.296.0' },
+        request: { root: consumerRoot, version: releaseAfterMinimum(1) },
         readOriginProfile: async () => ({
           status: 'missing',
           profilePath: path.join(workRoot, 'missing-origin.json'),
         }),
         readProfile: async () => makeGithubHostProfile(stateRoot),
-        readGithubHead: registry.githubHead('0.296.0'),
+        readGithubHead: registry.githubHead(releaseAfterMinimum(1)),
         npmRegistry: registry.url,
       });
       expect(stale.status).toBe('applied-action-required');
@@ -460,7 +470,7 @@ describe('devkit consumer-update on github-releases machines without origin-prof
     expect(unconfigured.detail).toContain('devkit source --github-releases');
 
     const noGate = await runConsumerUpdate({
-      request: { root: consumerRoot, version: '0.297.0' },
+      request: { root: consumerRoot, version: releaseAfterMinimum(2) },
       readOriginProfile: async () => ({
         status: 'missing',
         profilePath: path.join(workRoot, 'missing-origin.json'),
@@ -493,7 +503,7 @@ describe('devkit consumer-update on github-releases machines without origin-prof
           name: 'example-offline-rollback',
           private: true,
           devDependencies: {
-            [DEVKIT_PACKAGE_NAME]: '0.296.0',
+            [DEVKIT_PACKAGE_NAME]: releaseAfterMinimum(1),
           },
         },
         null,
@@ -501,9 +511,13 @@ describe('devkit consumer-update on github-releases machines without origin-prof
       )}\n`,
     );
 
-    const registry = await startLocalNpmRegistry(registryRoot, ['0.296.0', '0.297.0'], {
-      unlisted: ['0.299.0'],
-    });
+    const registry = await startLocalNpmRegistry(
+      registryRoot,
+      [releaseAfterMinimum(1), releaseAfterMinimum(2)],
+      {
+        unlisted: [releaseAfterMinimum(4)],
+      },
+    );
     let lockHeldAtCanonicalPath = false;
     try {
       const missingOrigin = async (): Promise<{
@@ -522,23 +536,23 @@ describe('devkit consumer-update on github-releases machines without origin-prof
           lockHeldAtCanonicalPath = await Bun.file(
             path.join(consumerRoot, CONSUMER_UPDATE_LOCK_FILE),
           ).exists();
-          return registry.githubHead('0.296.0')(headInput);
+          return registry.githubHead(releaseAfterMinimum(1))(headInput);
         },
         npmRegistry: registry.url,
       });
       expect(initial.status).toBe('applied');
       expect(lockHeldAtCanonicalPath).toBe(true);
 
-      /* Positive control: upgrading from 0.296.0 -> 0.297.0 with bun.lock + node_modules succeeds cleanly. */
+      /* Positive control: upgrading one release further with bun.lock + node_modules succeeds cleanly. */
       const upgraded = await runConsumerUpdate({
-        request: { root: consumerRoot, version: '0.297.0' },
+        request: { root: consumerRoot, version: releaseAfterMinimum(2) },
         readOriginProfile: missingOrigin,
         readProfile: async () => makeGithubHostProfile(stateRoot),
-        readGithubHead: registry.githubHead('0.296.0'),
+        readGithubHead: registry.githubHead(releaseAfterMinimum(1)),
         npmRegistry: registry.url,
       });
       expect(upgraded.status).toBe('applied');
-      expect(upgraded.npmRelease?.version).toBe('0.297.0');
+      expect(upgraded.npmRelease?.version).toBe(releaseAfterMinimum(2));
       const devkitEntriesAfterUpgrade = await readdir(path.join(consumerRoot, '.devkit'));
       expect(
         devkitEntriesAfterUpgrade.filter((name) =>
@@ -569,10 +583,10 @@ describe('devkit consumer-update on github-releases machines without origin-prof
 
       /* Negative control: failing install with bun.lock present rolls back node_modules completely offline. */
       const failedOffline = await runConsumerUpdate({
-        request: { root: consumerRoot, version: '0.299.0' },
+        request: { root: consumerRoot, version: releaseAfterMinimum(4) },
         readOriginProfile: missingOrigin,
         readProfile: async () => makeGithubHostProfile(stateRoot),
-        readGithubHead: registry.githubHead('0.296.0'),
+        readGithubHead: registry.githubHead(releaseAfterMinimum(1)),
         npmRegistry: registry.url,
       });
       expect(failedOffline.status).toBe('failed');
@@ -623,12 +637,12 @@ describe('devkit consumer-update on github-releases machines without origin-prof
       JSON.stringify({
         name: 'example-signed-archive',
         private: true,
-        devDependencies: { [DEVKIT_PACKAGE_NAME]: '0.296.0' },
+        devDependencies: { [DEVKIT_PACKAGE_NAME]: releaseAfterMinimum(1) },
       }),
     );
     const registry = await startLocalNpmRegistry(path.join(workRoot, 'registry'), [
-      '0.296.0',
-      '0.297.0',
+      releaseAfterMinimum(1),
+      releaseAfterMinimum(2),
     ]);
     try {
       const common = {
@@ -640,13 +654,13 @@ describe('devkit consumer-update on github-releases machines without origin-prof
           profilePath: path.join(workRoot, 'missing-origin.json'),
         }),
         readProfile: async () => makeGithubHostProfile(stateRoot),
-        readGithubHead: registry.githubHead('0.297.0'),
+        readGithubHead: registry.githubHead(releaseAfterMinimum(2)),
         npmRegistry: registry.url,
       };
       /* Positive control: the signed archive installs, and bun.lock records its integrity. */
       const signed = await runConsumerUpdate({
         ...common,
-        request: { root: consumerRoot, version: '0.296.0' },
+        request: { root: consumerRoot, version: releaseAfterMinimum(1) },
       });
       expect({ status: signed.status, detail: signed.detail }).toMatchObject({
         status: 'applied',
@@ -659,14 +673,17 @@ describe('devkit consumer-update on github-releases machines without origin-prof
       expect(lockBefore).toContain(signed.npmRelease?.integrity ?? 'no integrity');
 
       /* The registry is consistent with itself: only the signature tells the bytes apart. */
-      registry.replaceArchive('0.297.0', new TextEncoder().encode('a replaced archive'));
+      registry.replaceArchive(
+        releaseAfterMinimum(2),
+        new TextEncoder().encode('a replaced archive'),
+      );
       const replaced = await runConsumerUpdate({
         ...common,
         request: { root: consumerRoot },
       });
       expect(replaced.status).toBe('failed');
       expect(replaced.detail).toContain('consumer-update-npm-archive-not-signed');
-      expect(replaced.detail).toContain('stitchdevkit-0.297.0.tgz');
+      expect(replaced.detail).toContain(`stitchdevkit-${releaseAfterMinimum(2)}.tgz`);
       expect(await readFile(path.join(consumerRoot, 'package.json'), 'utf8')).toBe(
         packageBefore,
       );
@@ -697,7 +714,7 @@ describe('devkit consumer-update on github-releases machines without origin-prof
       JSON.stringify({
         name: 'example-routing-seams',
         private: true,
-        devDependencies: { [DEVKIT_PACKAGE_NAME]: '0.296.0' },
+        devDependencies: { [DEVKIT_PACKAGE_NAME]: releaseAfterMinimum(1) },
       }),
     );
 
@@ -716,11 +733,13 @@ describe('devkit consumer-update on github-releases machines without origin-prof
       readProfile: async () => makeGithubHostProfile(stateRoot),
       readGithubHead: async () => ({
         repository: 'example/stitchdevkit',
-        tagName: 'v0.297.0',
-        version: '0.297.0',
-        archiveName: 'stitchdevkit-0.297.0.tgz',
+        tagName: `v${releaseAfterMinimum(2)}`,
+        version: releaseAfterMinimum(2),
+        archiveName: `stitchdevkit-${releaseAfterMinimum(2)}.tgz`,
         archiveSha256: 'a'.repeat(64),
-        archiveUrl: new URL('https://example.invalid/stitchdevkit-0.297.0.tgz'),
+        archiveUrl: new URL(
+          `https://example.invalid/stitchdevkit-${releaseAfterMinimum(2)}.tgz`,
+        ),
         archiveBytes: 100,
         metadataBytes: 100,
       }),
@@ -742,7 +761,7 @@ describe('devkit consumer-update on github-releases machines without origin-prof
     expect(originProfileReads).toBe(1);
     expect(seamInvoked).toBe(false);
     expect(routedToNpm.status).toBe('dry-run');
-    expect(routedToNpm.npmRelease?.version).toBe('0.297.0');
+    expect(routedToNpm.npmRelease?.version).toBe(releaseAfterMinimum(2));
 
     /* Positive control: explicit request.issuer routes to signed-origin without consulting readOriginProfile. */
     let profileReadsWithIssuer = 0;
@@ -760,7 +779,7 @@ describe('devkit consumer-update on github-releases machines without origin-prof
         schema: 'consumer-update-controller/v1',
         executable: process.execPath,
         digest: 'a'.repeat(64),
-        version: '0.297.0',
+        version: releaseAfterMinimum(2),
         workerExecutable: process.execPath,
         workerExecutableDigest: 'a'.repeat(64),
       }),

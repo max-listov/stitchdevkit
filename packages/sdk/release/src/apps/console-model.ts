@@ -30,15 +30,9 @@ import {
 import { type AppsVisibleItem, buildVisibleAppsItems } from './console-tree.ts';
 
 type AppsConsoleView =
-  | 'list'
-  | 'status'
-  | 'logs'
-  | 'failures'
-  | 'help'
-  | 'releases'
-  | 'nodes';
+  'list' | 'status' | 'logs' | 'failures' | 'help' | 'releases' | 'nodes';
 export const APPS_SPLIT_MIN_COLUMNS = 100;
-export const APPS_BORDERED_MIN_COLUMNS = 34;
+const APPS_BORDERED_MIN_COLUMNS = 34;
 
 interface AppsFeedState {
   key: string | null;

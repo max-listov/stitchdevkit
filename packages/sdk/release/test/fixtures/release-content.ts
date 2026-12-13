@@ -26,7 +26,7 @@ export const applicationUnit = ReleaseUnitSchema.parse({
   members: [],
   versionStrategy: { kind: 'calendar', timeZone: 'UTC' },
 });
-export const suiteUnit = ReleaseUnitSchema.parse({
+const suiteUnit = ReleaseUnitSchema.parse({
   id: 'all',
   kind: 'suite',
   manifest: 'release.json',

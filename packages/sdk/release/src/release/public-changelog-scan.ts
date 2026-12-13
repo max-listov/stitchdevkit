@@ -6,14 +6,14 @@ import {
   stripTrailingCr,
 } from './public-changelog-fences.ts';
 
-export interface TopLevelHeading {
+interface TopLevelHeading {
   readonly index: number;
   readonly line: number;
   readonly version: string;
   readonly date: string | null;
 }
 
-export interface ScannedBulletItem {
+interface ScannedBulletItem {
   readonly line: number;
   readonly text: string;
 }
@@ -26,7 +26,7 @@ export interface ScannedSubsection {
 }
 
 export const SUBSECTION_HEADING_RE = /^###(?:[ \t]+(.*?))?[ \t]*$/;
-export const AREA_HEADING_RE = /^####(?:[ \t]+(.*?))?[ \t]*$/;
+const AREA_HEADING_RE = /^####(?:[ \t]+(.*?))?[ \t]*$/;
 export const TOP_BULLET_RE = /^[-*][ \t]+(.*)$/;
 export const SUB_BULLET_RE = /^[ \t]+[-*][ \t]+/;
 const VERSION_HEADING_RE = /^##[ \t]+(?:\[([^\]\s]+)\](?:\([^)]*\))?|([^\s[\]()]+))(.*)$/;
@@ -34,7 +34,7 @@ const ISO_DATE_IN_HEADING_RE = /(?:^|[\s—–(-])(\d{4}-\d{2}-\d{2})(?=$|[\s)�
 const PLACEHOLDER_ONLY_RE =
   /^(?:todo|tbd|wip|tba|pending|none|n\/a|placeholder|coming soon|\.\.\.|…)[.!\s]*$/i;
 
-export function scanTopLevelHeadings(
+function scanTopLevelHeadings(
   lines: readonly string[],
   prose: readonly boolean[],
 ): TopLevelHeading[] {

@@ -25,7 +25,7 @@ export interface ReleaseMemoryPauseRestoreOptions {
 }
 
 /** Minimal supervisor control surface required to return or recover paused stands. */
-export interface RestorePausedStandsControl {
+interface RestorePausedStandsControl {
   online(names: readonly string[]): Promise<string[]>;
   held(names?: readonly string[]): Promise<string[] | null>;
   start(names: readonly string[]): Promise<void>;

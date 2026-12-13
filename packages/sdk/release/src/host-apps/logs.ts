@@ -56,7 +56,7 @@ function operatorLogSource(
     : null;
 }
 
-export interface CatalogLogCandidate {
+interface CatalogLogCandidate {
   readonly deployment: HostAppsCatalog['deployments'][number];
   readonly identity: HostAppIdentity;
   readonly releaseSha: string;

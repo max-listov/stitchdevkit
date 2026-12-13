@@ -74,7 +74,7 @@ function normalizePathCandidate(raw: string): string | null {
  * sentence around a path says about it is not read: whether a path the work removed was real
  * is a question for the repository's history (`inspectEvidencePaths`).
  */
-export function extractEvidencePaths(value: string): string[] {
+function extractEvidencePaths(value: string): string[] {
   const paths = new Set<string>();
   for (const match of value.matchAll(BACKTICK_SPAN)) {
     const raw = (match[1] ?? '').trim();

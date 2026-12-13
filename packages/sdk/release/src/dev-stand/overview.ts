@@ -31,7 +31,7 @@ function roleKind(role: DevStandRole): RoleKind {
 }
 
 /** One role's answer to «is it ready», with what holds it when it is not. */
-export interface DevStandRoleReadiness {
+interface DevStandRoleReadiness {
   id: string;
   kind: RoleKind;
   unit: string;
@@ -207,7 +207,7 @@ export async function portsDevStand(input: {
 }
 
 /** One role in the start graph, with when the supervisor saw it start and become active. */
-export interface DevStandGraphRole {
+interface DevStandGraphRole {
   id: string;
   kind: RoleKind;
   unit: string;

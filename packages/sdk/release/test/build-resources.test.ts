@@ -852,18 +852,18 @@ describe('what the build actually used', () => {
  * measurement result.
  */
 describe('a build that could not be measured says so', () => {
-  const guard = BUILD_RESOURCE_GUARD;
-
   test('both outcomes are written to the file the parent reads', () => {
-    const writes = [...guard.matchAll(/buildResources[\s\S]{0,400}?> "\$outcome_file"/g)];
+    const writes = [
+      ...BUILD_RESOURCE_GUARD.matchAll(/buildResources[\s\S]{0,400}?> "\$outcome_file"/g),
+    ];
     expect(writes).toHaveLength(2);
-    expect(guard).toContain('"buildResources":"finished"');
-    expect(guard).toContain('"buildResources":"unmeasured"');
+    expect(BUILD_RESOURCE_GUARD).toContain('"buildResources":"finished"');
+    expect(BUILD_RESOURCE_GUARD).toContain('"buildResources":"unmeasured"');
   });
 
   test('the unmeasured line names the file it could not read', () => {
-    expect(guard).toContain('"path":"%s"');
-    expect(guard).toContain('"$slice_group/$unit/memory.peak"');
+    expect(BUILD_RESOURCE_GUARD).toContain('"path":"%s"');
+    expect(BUILD_RESOURCE_GUARD).toContain('"$slice_group/$unit/memory.peak"');
   });
 
   /*
@@ -874,14 +874,14 @@ describe('a build that could not be measured says so', () => {
    */
   test('the unmeasured line separates the three causes and counts what was there', () => {
     for (const cause of ['no-cgroup-directory', 'no-memory-peak', 'unreadable']) {
-      expect(guard).toContain(`why=${cause}`);
+      expect(BUILD_RESOURCE_GUARD).toContain(`why=${cause}`);
     }
-    expect(guard).toContain('"scopesInSlice":%d');
+    expect(BUILD_RESOURCE_GUARD).toContain('"scopesInSlice":%d');
   });
 
   test('the guard is a script bash accepts', async () => {
     const check = await runProcess(['bash', '-n'], process.cwd(), {
-      stdin: new TextEncoder().encode(guard),
+      stdin: new TextEncoder().encode(BUILD_RESOURCE_GUARD),
     });
     expect(check.exitCode).toBe(0);
   });

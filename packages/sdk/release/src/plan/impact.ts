@@ -9,6 +9,22 @@ import {
 import { assertReleaseMovesForward } from '../product/production-forwardness.ts';
 import { matchesReleasePath } from './release-path-pattern.ts';
 
+/** Every file the commit `sha` tracks: the inputs of a release measured from nothing. */
+export async function listTrackedPathsAtSha(
+  projectRoot: string,
+  sha: string,
+): Promise<string[]> {
+  const output = await runStageCommand({
+    command: 'git',
+    args: ['ls-tree', '-r', '--name-only', GitShaSchema.parse(sha)],
+    cwd: projectRoot,
+    descendants: 'terminate-after-leader',
+    timeoutMs: STAGE_QUERY_TIMEOUT_MS,
+    output: { capture: { maxBytes: REPOSITORY_CONTENT_MAX_BYTES }, exit: 'require-zero' },
+  });
+  return output.stdout ? output.stdout.split('\n').filter(Boolean) : [];
+}
+
 type ReleaseImpact =
   | { decision: 'release'; changedPaths: string[] }
   | { decision: 'no-op'; changedPaths: string[] };

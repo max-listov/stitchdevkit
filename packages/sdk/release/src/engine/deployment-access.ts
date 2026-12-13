@@ -161,20 +161,26 @@ export async function adoptDeploymentAccess(
   runtimeRoot: string,
   gid: number,
   readers: readonly DeploymentReader[],
+  options?: { stateReaders?: readonly DeploymentReader[] },
 ): Promise<DeploymentAccessRecord[]> {
   const previous: DeploymentAccessRecord[] = [];
   const root = path.resolve(runtimeRoot);
+  const stateDir = path.join(root, 'state');
+  const stateReaders = options?.stateReaders ?? [];
   for (const directory of deploymentBarrier(runtimeRoot)) {
     const before = await orNullWhenAbsent(() => stat(directory));
     if (before === null) continue;
+    const directoryReaders =
+      directory === root ? readers : directory === stateDir ? stateReaders : undefined;
     previous.push({
       path: directory,
       gid: before.gid,
       mode: before.mode & 0o7777,
-      ...(directory === root ? { acl: await extendedAcl(directory) } : {}),
+      ...(directoryReaders !== undefined ? { acl: await extendedAcl(directory) } : {}),
     });
     await chown(directory, before.uid, gid);
-    if (directory === root) await setDeploymentReaders(directory, readers);
+    if (directoryReaders !== undefined)
+      await setDeploymentReaders(directory, directoryReaders);
     await chmod(directory, DEPLOYMENT_BARRIER_MODE);
   }
   return previous;

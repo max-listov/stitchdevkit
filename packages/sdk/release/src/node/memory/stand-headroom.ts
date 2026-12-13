@@ -45,7 +45,7 @@ import { type SystemdStandControl, systemSystemd } from './systemd-stand-control
  */
 export const STAND_WARMUP_MS = 120_000;
 
-export interface PreparedHeadroomStands {
+interface PreparedHeadroomStands {
   /** Orphaned pausable stands adopted directly into this process's pause record without restarting them. */
   adopted: string[];
   /** Online pausable stands started by DevKit within `STAND_WARMUP_MS` whose cold RSS cannot be trusted. */

@@ -113,7 +113,7 @@ describe('the quality verdict is computed on the spot', () => {
     const root = await fixture();
     await writeFile(
       path.join(root, 'src/index.ts'),
-      'export function rows(items: Row[] = []) { return items; }\n',
+      "function rows(counts: Record<'a' | 'b', number> = {}) { return counts; }\nrows();\n",
     );
     const run = await cli(['check'], root);
     expect(run.code).toBe(0);

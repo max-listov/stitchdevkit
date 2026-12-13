@@ -13,18 +13,16 @@ import { describeFailure } from '../terminal/failure-text.ts';
  * zone is assigned by the owner and written onto the machine when it joins the fleet, so the
  * mark is shared by every tool on it and DevKit keeps no file of its own for the same fact.
  */
-export const NODE_ZONE_FILE = 'etc/stitch/zone';
+const NODE_ZONE_FILE = 'etc/stitch/zone';
 
-export const NodeZoneSchema = z.enum(['inner', 'outer']);
+const NodeZoneSchema = z.enum(['inner', 'outer']);
 export type NodeZone = z.infer<typeof NodeZoneSchema>;
 
 /** One word and a newline at most; anything longer is not a zone mark. */
 const NODE_ZONE_MAX_BYTES = 64;
 
-export type NodeZoneRefusalCode =
-  | 'node-zone-missing'
-  | 'node-zone-invalid'
-  | 'node-zone-unreadable';
+type NodeZoneRefusalCode =
+  'node-zone-missing' | 'node-zone-invalid' | 'node-zone-unreadable';
 
 /** A zone that could not be read. A machine without a zone is refused, never taken for an inner one. */
 export class NodeZoneRefusal extends Error {

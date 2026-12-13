@@ -80,9 +80,7 @@ export function ownerFilePath(environment: StampEnvironment): string | null {
 }
 
 export type OwnerFileErrorCode =
-  | 'owner-file-missing'
-  | 'owner-file-unreadable'
-  | 'owner-file-invalid';
+  'owner-file-missing' | 'owner-file-unreadable' | 'owner-file-invalid';
 
 /** Typed refusal from strict owner-file reading (`readOwnerFile`) with the resolved path and cause. */
 export class OwnerFileError extends CodedError<OwnerFileErrorCode> {

@@ -33,7 +33,7 @@ const OutputRow = z.strictObject({
 });
 type OutputRow = z.infer<typeof OutputRow>;
 
-export function runtimeProgramNaming(entry: string) {
+function runtimeProgramNaming(entry: string) {
   return {
     entry,
     chunk: 'runtime-assets/[name]-[hash].[ext]',
@@ -158,6 +158,8 @@ interface RuntimeProgramInput {
   plugins?: Bun.BunPlugin[];
   minify?: boolean;
   metafile?: boolean;
+  /** Declared release targets; Darwin `.node` addons are omitted only when every target is strictly Linux. */
+  targets?: readonly string[];
 }
 
 /**
@@ -212,6 +214,7 @@ export async function bundleRuntimeProgram(input: RuntimeProgramInput): Promise<
     entrypoint: graphEntry,
     entryPath: entry,
     directory: 'runtime-assets',
+    ...(input.targets === undefined ? {} : { targets: input.targets }),
   });
   const useCache =
     Bun.env.DEVKIT_TEST_SCRATCH_OWNED === '1' && (input.plugins?.length ?? 0) === 0;

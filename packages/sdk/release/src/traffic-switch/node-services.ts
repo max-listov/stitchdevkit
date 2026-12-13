@@ -28,7 +28,7 @@ export interface ExpectedSwitchService {
   upstreamAlias?: string | null;
 }
 
-export type SwitchServiceFinding =
+type SwitchServiceFinding =
   /** The node sends a route to the switch, and the switch holds no service for it. */
   | 'switch-service-missing'
   /** The switch routes the service to an address that is not its deployment's port. */
@@ -129,7 +129,7 @@ export function switchServiceFindings(
 }
 
 /** Where the switch sends a route now, said against the deployment's own two ports. */
-export type SwitchRouteSlot = 'canonical' | 'standby' | 'foreign' | 'absent';
+type SwitchRouteSlot = 'canonical' | 'standby' | 'foreign' | 'absent';
 
 /** One route of the node through its switch, as the switch holds it now. */
 export interface SwitchRouteView {

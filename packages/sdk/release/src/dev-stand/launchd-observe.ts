@@ -30,6 +30,7 @@ import {
   resolveLaunchdDomain,
   rethrowLaunchdRefusal,
 } from './launchd-plan.ts';
+import { launchdRestarts, readLaunchdStart } from './launchd-start-baseline.ts';
 import type {
   DevStandPauseHold,
   DevStandStatusResult,
@@ -274,6 +275,12 @@ export async function statusLaunchdDevStand(input: {
       subState: live.subState,
       mainPid: live.mainPid,
       memoryCurrentBytes: live.memoryCurrentBytes,
+      /* launchd counts every spawn since the job was loaded, DevKit's own kickstarts included. */
+      restarts: launchdRestarts(
+        inspected.inspection.runs,
+        await readLaunchdStart(driver.stateRoot, entry.unit),
+      ),
+      startedAt: live.mainPid === null ? null : inspected.inspection.startedAt,
       unitFileState,
       installedSha256,
       desiredSha256: entry.contentSha256,

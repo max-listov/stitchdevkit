@@ -97,11 +97,7 @@ export interface SystemdUnitInstallCheckpoint {
 }
 
 export type SystemdUnitState =
-  | 'inactive'
-  | 'activating'
-  | 'active'
-  | 'failed'
-  | 'unknown';
+  'inactive' | 'activating' | 'active' | 'failed' | 'unknown';
 
 export interface SystemdUnitObservation {
   unit: string;
@@ -116,6 +112,11 @@ export interface SystemdUnitObservation {
   epochStart?: ProcessEpochStartEvidence;
   /** Digest of the exact installed unit bytes, when safely observable. */
   definitionSha256?: string;
+  /**
+   * The argv of the installed unit's `ExecStart`, when this encoder wrote it: what systemd executed, for
+   * a process that has since renamed itself and no longer shows it in `/proc/<pid>/cmdline`.
+   */
+  definitionArgv?: readonly string[];
   runtime: {
     environment: Readonly<Record<string, string>>;
     cwd: string;
@@ -156,6 +157,7 @@ export interface SystemdSupervisorDriver {
     runtimeRoot: string,
     gid: number,
     readers: readonly DeploymentReader[],
+    options?: { stateReaders?: readonly DeploymentReader[] },
   ): Promise<DeploymentAccessRecord[]>;
   restoreDeploymentAccess?(previous: readonly DeploymentAccessRecord[]): Promise<void>;
   /** What the scheduled roles need of the host (`adapters/systemd-schedules.ts`). */

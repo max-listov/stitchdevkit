@@ -86,7 +86,6 @@ test('ENOSPC is isolated from observation, receipt and log reads over the declar
       ports: async () => ({}),
       routes: async () => ({}),
       databases: async () => ({}),
-      publications: async () => ({}),
       observations: async () => ({
         schema: 'node-release-observation-page/v1',
         status: 'ok',

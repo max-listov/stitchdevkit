@@ -4,7 +4,7 @@ description: Canonical release passport, component gates and bounded application
 type: architecture
 status: active
 created: 2026-08-23
-updated: 2026-12-09 14:14 +04:00
+updated: 2026-12-13 00:10 +04:00
 ---
 
 # Managed application runtime
@@ -148,6 +148,10 @@ build waits for theirs. A part named like the application or another part, a dep
 declared, an output that equals or contains another component's, a `targetId` without `serving`, a
 `serving.root` outside the part's declared outputs, and a static target id colliding with a role or
 another static target are refused. Adoption checks every part's scripts with the application's.
+
+A part that only checks (a schema package, shared types read from source) declares neither `build`
+nor `outputs`; the two come together or not at all. It becomes a component with its gates and no
+build, and a build that depends on it does not wait for it.
 The node's web server reads a served part as its own account, which the deployment's barrier does
 not admit: an application with a `serving` part names that account in `project.deploymentReaders`
 (for example `[{ user: 'www-data' }]`), which lets it across the runtime root and no further, and
@@ -165,10 +169,11 @@ card stay with the application and are no readiness dependency of its required w
 `project.probes` accepts additional `ReleaseProbe` definitions (such as `createJsonProbe` with
 `releasePath`, `createHttpProbe` with optional `tls` and `redirect`, or `createStaticSiteProbe`
 targeting a served static part) alongside the role readiness probes derived from `application.roles`.
-`defineManagedApplicationRelease` appends declared probes after derived probes without overwriting
-derived readiness probes (such as `<role>-readiness`), propagates every probe id into
-`componentGraph.universalProbes` and `explainReleaseProject`, and binds process-scoped declared
-probes onto the matching role target in `runtimeManifest.targets`. Duplicate probe ids, unknown
+`defineManagedApplicationRelease` appends project probes after the role probes, records them in
+`explainReleaseProject` and binds process-scoped probes to their targets in `runtimeManifest.targets`.
+A role can name one of its own post-activation probes as `readinessProbeId`. This replaces the
+derived `<role>-readiness` release probe and keeps the unit's boot check. The application can
+select probes for every release with `universalProbes`. Duplicate probe ids, unknown
 dependencies, cross-phase cycles, and non-HTTPS `tls` probe overrides are refused fail-closed.
 Declaring any `phase: 'public'` probe marks the application as HTTP-surfaced so non-HTTP automatic
 availability exemptions are not applied. During verification, a failing public probe (including a
@@ -215,12 +220,12 @@ A project that fits the presets declares itself in one file at the repository ro
 every other declaration path:
 
 ```ts
-import { defineApp, prisma, telegramBot } from 'stitchdevkit/release';
+import { defineApp, prisma, telegramBot } from 'stitchdevkit/app';
 
 export default defineApp({
   id: 'anon-bot',
   branch: 'master',
-  runtime: { mode: 'systemd', launcher: '/usr/local/bin/bun', user: 'svc', group: 'svc' },
+  runtime: { launcher: '/usr/local/bin/bun', user: 'svc', group: 'svc' },
   budget: { memoryMb: 512, cpuPercent: 50 },
   roles: { bot: telegramBot({ apiRoot: 'https://api.telegram.org' }) },
   env: { secret: ['BOT_TOKEN', 'DATABASE_URL'] },
@@ -235,7 +240,7 @@ rather than read as a role. Where it is loaded, `devkit-release` expands it into
 `defineManagedApplicationRelease`; there is no second model behind it. It derives the rest from the
 repository:
 
-- `check` and `test` (and `gates.lifecycle`) are scripts of the root `package.json`.
+- `check` and `test` are the default root scripts. `gates.lifecycle` names an additional root script.
 - `build` is the script of each role's package.
 - A role's inputs are its directory, the workspace packages its package depends on (`workspace:`
   versions), `package.json` and `bun.lock`.
@@ -246,6 +251,66 @@ repository:
   roles none of them keeps inputs, outputs or scripts of its own, and the application is selected
   and built whole. Two roles that would run the same file are refused (`app-roles-share-entry`);
   each names its `entry`.
+
+What the repository cannot answer is declared beside the roles, in the shape the lower level would
+take, and reaches the expanded release unchanged:
+
+| Field | Expands to |
+|---|---|
+| `gates.graph` | a new universal gate or settings for an existing gate, keyed by gate id |
+| `gates.perRole` | both `check` and `test` when present in each role's package by default, a chosen list such as `['check']`, or `false` to omit both |
+| `generate`, `install`, `preflight`, `restorePoint` | the root script as the release command; `{ script, memoryMb }` admits it under that memory |
+| `content` | the content capability the release fingerprints, backs up and applies |
+| `caches.prepare`, `caches.builds` | the dependency cache and the build caches; the top directory of each `statePath` is kept across releases |
+| `migrate.ordering`, `migrate.inputs` | when migrations run relative to builds and which changed paths select them |
+| `retainedReleases`, `lockWaitSeconds`, `candidate` | project retention, lock wait and candidate settings such as `identityFiles` |
+| `releaseTarget` | the product release target when its name differs from the deployment environment |
+| `availabilityMeasurement` | the activation measurement policy in place of the default HTTP measurement |
+| `universalProbes` | probe ids selected on every plan alongside the selected components' probes |
+| a role's `resourceLimits` | that role's build and gate admission, over the app's |
+| a role's `unit`, `launcher`, `budget` and `logs` | service name, absolute executable, runtime memory and CPU, and log files for that process |
+| a role's `runtimeStatePaths` | writable paths relative to the release root, replacing the preset's list |
+| an HTTP role's `routes` and `tls` | named routes on the role's passport domains and their shared certificate policy |
+| an HTTP role's `readiness` | the id of a post-activation probe from the role's own `probes` |
+| `readiness` | the probe that judges the primary role after activation, in place of the preset's |
+| `parts` | a component per workspace package no process runs, with the package's `check`, `test` and `build` (or those its `runs` names; `dependsOn` replaces the parts its package names); a role or part whose package depends on it depends on it as a component, not on its files |
+
+`expandApp` (`stitchdevkit/app`) is the expansion itself, so a project's tests read the release the
+node will run instead of a copy of it.
+
+For example, an app named `shop` can check the release scripts once at the root and run the
+root test suite after the API and database checks.
+
+```ts
+gates: {
+  perRole: ['check'],
+  graph: {
+    'shop-check': { script: 'check:scripts' },
+    'api-check': { dependsOn: ['db-check'] },
+    'shop-test': { dependsOn: ['api-check', 'db-check'], reads: ['database'], memoryMb: 2048 },
+    'audit-data': { script: 'audit', dependsOn: ['shop-test'], reads: ['database'] },
+  },
+},
+```
+
+The keys `<app>-check` and `<app>-test` can replace their root scripts. A derived role or part
+gate keeps its package, script and component selection. Referencing it by id adds settings
+without running it twice. A selected gate pulls in all its dependencies, so the universal
+`shop-test` above also runs `api-check` and `db-check` on a change to another component.
+A new id requires a `script` in the package at `dir` (default `.`).
+The graph can also set `phase` to `prepare` or `validate`. Unknown dependencies, cycles and
+duplicate commands are refused. With `gates.source: true`, gates that read the database
+still run on the target.
+
+An HTTP role with `routes: [{ id: 'api' }, { id: 'events', pathPrefix: '/events/' }]`
+keeps both traffic keys on the same target. Each route accepts its own `logging` and
+`exposure`. An explicit route needs a passport site targeting that role. The release includes
+only routes placed in the selected environment.
+Set `tls: { owner: 'external', certificateFile, keyFile }` on the role when
+another service manages the certificate. Without `routes`, the role id names a single route
+at `/`. The role's `health` still defines its boot check and the default public sampling path
+when `readiness` names an existing release probe. Choose one readiness declaration for the
+primary role, either its probe id or the app's top-level probe.
 
 The presets are `bunApi` (readiness `/health`), `nextApp` (readiness `/`), `bunWorker` (no
 listener) and `telegramBot` (the polling session held by this role alone; the Bot API is named, never
@@ -452,6 +517,28 @@ one more `ReadWritePaths`, the manifest `operator.boot.nodeDirectoryPaths`, the 
 `node-directory-capability-unavailable`, `node-directory-absent` (the path is not a directory or does not exist),
 `node-directory-grants-unresolved`. They are resolved by the same two entries — `runRelease` and
 `verifyCurrentReleaseEvidence` (`engine/node-directories.ts`).
+
+`ReadWritePaths` lifts the sandbox's read-only mount over the directory, not the directory's own mode. Before
+it changes anything, release admission asks the node whether each process that declares a directory can list
+it, read its files and remove them (`engine/node-directory-reach.ts`): the unit's account (`User=`, its
+supplementary groups and `Group=`, from `id` and `getent`) against the directory's owner, group and mode. A
+unit that runs as root passes any mode only when its isolation relaxes `capabilities`; under the default
+sandbox (`CapabilityBoundingSet=`) root is judged by owner, group and others like any account, so a directory
+another account keeps at `700` is closed to it. The refusal is `node-directory-unreachable`, naming the
+process, the directory with its owner and mode, the account, what the sandbox holds back and what to declare
+(the directory through its owner or group, or `isolation.relax: [{ setting: 'capabilities', reason }]` for
+root).
+
+`devkit check` says the same before the tag. It asks the node the deployment is bound to with
+`apps deployment-directories <project> <deployment> <environment> --capabilities <list> --accounts
+<user:group,...>`. The node answers facts only (`deployment-directories-read/v1`): the directory its
+profile grants each capability, with owner, group and mode, and the uid and groups of each account.
+The check judges them with the admission's own judgement (`release/check-node-directories.ts`), so an
+unreachable directory is refused there as `node-directory-unreachable` in the admission's words, and
+a node that refuses the capability (`node-directory-absent`, `node-directory-capability-unavailable`)
+refuses the check. What the check cannot read is said as `→ node directories: not checked`, with the
+reason: a deployment bound to no node on this machine, a node out of reach, a node whose DevKit
+predates the question. It never reads as reachable.
 
 ## Boot readiness
 

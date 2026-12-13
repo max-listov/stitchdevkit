@@ -16,7 +16,7 @@ const KitPackageSchema = z.looseObject({
   stitchdevkit: z.object({ wireService: z.unknown() }).partial().optional(),
 });
 
-export interface WireKit {
+interface WireKit {
   name: string;
   version: string;
   manifest: WireKitManifest;
@@ -80,7 +80,7 @@ function parseWireKit(kit: string, file: string): WireKit {
  * Where a kit's descriptor is written: `.wire/<service>.json` inside `home`, the output that holds
  * the process. `.` is the root the descriptor is read against itself.
  */
-export function wireKitDescriptorPath(home: string, service: string): string {
+function wireKitDescriptorPath(home: string, service: string): string {
   return `${home === '.' ? '' : `${home}/`}.wire/${service}.json`;
 }
 
@@ -94,7 +94,7 @@ export interface WireServiceProcess {
 }
 
 /** The output directory holding the process's executable; a kit's descriptor is written there. */
-export function wireKitHome(process: WireServiceProcess): string {
+function wireKitHome(process: WireServiceProcess): string {
   const home = process.outputs.find((output) =>
     process.executable.startsWith(`${path.posix.normalize(output).replace(/\/$/, '')}/`),
   );

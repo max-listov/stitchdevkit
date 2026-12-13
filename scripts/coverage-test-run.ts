@@ -276,6 +276,10 @@ export function isolatedTestEnvironment(
      * files there, and three such tests waited out their timeouts on exactly that.
      */
     [GATE_SELECTION_FILE_ENVIRONMENT]: undefined,
+    // The gate allocates workers to its stages. Nested fixture runs have their own budgets.
+    ...(base[GATE_SELECTION_FILE_ENVIRONMENT]
+      ? { [TEST_WORKERS_ENVIRONMENT]: undefined }
+      : {}),
     /*
      * The enclosing gate run's progress stream and unmanaged named-run parent belong to that gate,
      * not to fixture releases or quality checks executed by tests inside it; inheriting them lets

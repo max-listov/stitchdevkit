@@ -5,7 +5,7 @@
  * wildcard (`*`) have no such shape, and are left as written.
  */
 
-export type RangeOperator = '^' | '~' | '=' | '';
+type RangeOperator = '^' | '~' | '=' | '';
 
 export interface RangeForm {
   readonly operator: RangeOperator;

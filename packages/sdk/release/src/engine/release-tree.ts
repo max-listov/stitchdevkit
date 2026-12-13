@@ -218,7 +218,7 @@ export async function releaseTreeFilesMissing(
 }
 
 /** A requirement the commit lacks, by where it stands in the working tree, which decides the remedy. */
-export interface UncommittedTreeFile {
+interface UncommittedTreeFile {
   file: string;
   /** Nowhere; there and ignored by Git, so no commit takes it; or there and a commit away. */
   state: 'absent' | 'ignored' | 'uncommitted';

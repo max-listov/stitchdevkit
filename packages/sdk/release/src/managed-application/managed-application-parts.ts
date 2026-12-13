@@ -12,33 +12,41 @@ import { ManagedApplicationResourceLimitsSchema } from './managed-application-un
 /**
  * A part of a managed application that no process runs: a static bundle the routes serve, a
  * library the server imports. It is a component of its own, so a change to it rebuilds it alone
- * and restarts nothing, and its outputs are never the outputs of a process.
+ * and restarts nothing, and its outputs are never the outputs of a process. A part that only
+ * checks (a schema package, shared types read from source) declares no build and no outputs: a
+ * change to it runs its gates and selects what depends on it.
  *
  * When `serving` is declared, the part also produces a `static` runtime target beside the
  * application's supervised process targets (under `targetId` when given, otherwise `id`).
  */
-export const ManagedApplicationPartSchema = z.strictObject({
-  id: KebabIdentifierSchema,
-  /** Where its scripts run; the application's package root when absent. */
-  packageRoot: RelativePathSchema.optional(),
-  inputs: z.array(z.string().min(1)).min(1),
-  /** Other parts, or the application itself, whose change selects this part too. */
-  dependencies: z.array(KebabIdentifierSchema).default([]),
-  outputs: z.array(RelativePathSchema).min(1),
-  scripts: z.strictObject({
-    build: PackageScriptSchema,
-    check: PackageScriptSchema.optional(),
-    test: PackageScriptSchema.optional(),
-  }),
-  /** How the node serves this part's built files when it is a static web target. */
-  serving: StaticServingSchema.optional(),
-  /** Runtime target id for a served static part; defaults to `id` when `serving` is declared. */
-  targetId: KebabIdentifierSchema.optional(),
-  /** Per-part build and gate resource limits overriding `application.resourceLimits`. */
-  resourceLimits: ManagedApplicationResourceLimitsSchema.optional(),
-  /** Declared probe ids attached selectively to this part's component when `universalProbes` is set. */
-  componentProbes: z.array(KebabIdentifierSchema).optional(),
-});
+export const ManagedApplicationPartSchema = z
+  .strictObject({
+    id: KebabIdentifierSchema,
+    /** Where its scripts run; the application's package root when absent. */
+    packageRoot: RelativePathSchema.optional(),
+    inputs: z.array(z.string().min(1)).min(1),
+    /** Other parts, or the application itself, whose change selects this part too. */
+    dependencies: z.array(KebabIdentifierSchema).default([]),
+    outputs: z.array(RelativePathSchema).default([]),
+    scripts: z.strictObject({
+      build: PackageScriptSchema.optional(),
+      check: PackageScriptSchema.optional(),
+      test: PackageScriptSchema.optional(),
+    }),
+    /** How the node serves this part's built files when it is a static web target. */
+    serving: StaticServingSchema.optional(),
+    /** Runtime target id for a served static part; defaults to `id` when `serving` is declared. */
+    targetId: KebabIdentifierSchema.optional(),
+    /** Per-part build and gate resource limits overriding `application.resourceLimits`. */
+    resourceLimits: ManagedApplicationResourceLimitsSchema.optional(),
+    /** Declared probe ids attached selectively to this part's component when `universalProbes` is set. */
+    componentProbes: z.array(KebabIdentifierSchema).optional(),
+  })
+  .refine((part) => (part.scripts.build === undefined) === (part.outputs.length === 0), {
+    message:
+      'a part builds exactly when it declares outputs: scripts.build and outputs together',
+    path: ['outputs'],
+  });
 export type ManagedApplicationPart = z.infer<typeof ManagedApplicationPartSchema>;
 
 type PartRefusal = { path: (string | number)[]; message: string };
@@ -171,6 +179,7 @@ export function managedApplicationPartRefusals(input: {
 export function managedApplicationPartComponents(input: {
   parts: readonly ManagedApplicationPart[];
   applicationPackageRoot: string;
+  gateExecution?: 'source' | 'target' | undefined;
   resourceLimits?: {
     gates?: z.infer<typeof BuildResourceLimitsSchema>;
     builds?: z.infer<typeof BuildResourceLimitsSchema>;
@@ -179,6 +188,7 @@ export function managedApplicationPartComponents(input: {
 }) {
   const gates: Record<string, ReleaseGateCommand> = {};
   const builds: Record<string, ReleaseBuildCommand> = {};
+  const buildless = buildlessPartIds(input.parts);
   const components = input.parts.map((part) => {
     const effectiveGateLimits = part.resourceLimits?.gates ?? input.resourceLimits?.gates;
     const effectiveBuildLimits =
@@ -198,29 +208,47 @@ export function managedApplicationPartComponents(input: {
         cwd,
         phase: 'validate',
         dependsOn: [],
+        ...(input.gateExecution ? { execution: input.gateExecution } : {}),
         ...gateLimits,
       };
       partGates.push(id);
     }
-    builds[partBuildId(part.id)] = {
-      executable: 'bun',
-      args: ['run', part.scripts.build],
-      cwd,
-      dependsOn: part.dependencies.map(partBuildId),
-      ...buildLimits,
-    };
+    const build = part.scripts.build;
+    if (build !== undefined)
+      builds[partBuildId(part.id)] = {
+        executable: 'bun',
+        args: ['run', build],
+        cwd,
+        dependsOn: partBuildDependencies(part.dependencies, buildless),
+        ...buildLimits,
+      };
     return {
       id: part.id,
       inputs: part.inputs,
       dependencies: part.dependencies,
       gates: partGates.sort(),
-      builds: [partBuildId(part.id)],
+      builds: build !== undefined ? [partBuildId(part.id)] : [],
       outputs: [...part.outputs].sort(),
       processes: [],
       probes: [...new Set(input.partProbes?.[part.id] ?? [])].sort(),
     };
   });
-  return { components, commands: { gates, builds } };
+  return { components, commands: { gates, builds }, buildless };
+}
+
+/** The parts that only check: a build that depends on one waits for nothing. */
+function buildlessPartIds(parts: readonly ManagedApplicationPart[]): Set<string> {
+  return new Set(
+    parts.filter((part) => part.scripts.build === undefined).map((part) => part.id),
+  );
+}
+
+/** The builds a component's build waits for: those of its dependencies that build. */
+export function partBuildDependencies(
+  dependencies: readonly string[],
+  buildless: ReadonlySet<string>,
+): string[] {
+  return dependencies.filter((dependency) => !buildless.has(dependency)).map(partBuildId);
 }
 
 /** The build of a part, or of the application itself, by the component's id. */

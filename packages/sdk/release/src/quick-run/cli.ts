@@ -1,4 +1,9 @@
-import type { DevStandHostDriver } from '../dev-stand/host-driver.ts';
+import type { AppsControlAction } from '../apps-control/contract.ts';
+import { auditedAppsControl } from '../apps-control/journal.ts';
+import {
+  createDefaultDevStandHostDriver,
+  type DevStandHostDriver,
+} from '../dev-stand/host-driver.ts';
 import {
   formatQuickRunDeleteText,
   formatQuickRunExportText,
@@ -283,6 +288,27 @@ export async function runQuickRunCli(input: {
   const write = input.write ?? ((line: string) => console.log(line));
   const program = input.program ?? 'devkit process';
   const [command, ...rest] = input.args;
+  /* `start`, `restart`, `stop` and `remove` are written to the node's application control journal. */
+  const audited = <Result>(
+    action: AppsControlAction,
+    name: string,
+    run: () => Promise<Result>,
+  ): Promise<Result> =>
+    auditedAppsControl(
+      {
+        stateRoot: (input.driver ?? createDefaultDevStandHostDriver()).stateRoot,
+        action,
+        surface: 'quick-run',
+        target: {
+          kind: 'quick-run',
+          id: name,
+          roles: [],
+          units: [],
+        },
+      },
+      run,
+      () => ({ outcome: 'ok' }),
+    );
 
   if (
     command === undefined ||
@@ -307,25 +333,27 @@ export async function runQuickRunCli(input: {
       write(renderQuickRunHelpText(program));
       return 0;
     }
-    const result = await startQuickRun({
-      command: parsed.command,
-      cwd: parsed.cwd ?? input.cwd,
-      ...(parsed.name !== undefined ? { name: parsed.name } : {}),
-      env: parsed.env,
-      ...(parsed.envFile !== undefined ? { envFile: parsed.envFile } : {}),
-      ...(parsed.port !== undefined ? { port: parsed.port } : {}),
-      ...(parsed.memoryMb !== undefined ? { memoryMb: parsed.memoryMb } : {}),
-      ...(parsed.cpuPercent !== undefined ? { cpuPercent: parsed.cpuPercent } : {}),
-      ...(parsed.user !== undefined ? { user: parsed.user } : {}),
-      ...(parsed.group !== undefined ? { group: parsed.group } : {}),
-      allowRoot: parsed.allowRoot,
-      ...(parsed.bunPath !== undefined ? { bunPath: parsed.bunPath } : {}),
-      ...(parsed.restart !== undefined ? { restart: parsed.restart } : {}),
-      ...(parsed.stopTimeoutMs !== undefined
-        ? { stopTimeoutMs: parsed.stopTimeoutMs }
-        : {}),
-      ...(input.driver !== undefined ? { driver: input.driver } : {}),
-    });
+    const result = await audited('start', parsed.name ?? parsed.command.join(' '), () =>
+      startQuickRun({
+        command: parsed.command,
+        cwd: parsed.cwd ?? input.cwd,
+        ...(parsed.name !== undefined ? { name: parsed.name } : {}),
+        env: parsed.env,
+        ...(parsed.envFile !== undefined ? { envFile: parsed.envFile } : {}),
+        ...(parsed.port !== undefined ? { port: parsed.port } : {}),
+        ...(parsed.memoryMb !== undefined ? { memoryMb: parsed.memoryMb } : {}),
+        ...(parsed.cpuPercent !== undefined ? { cpuPercent: parsed.cpuPercent } : {}),
+        ...(parsed.user !== undefined ? { user: parsed.user } : {}),
+        ...(parsed.group !== undefined ? { group: parsed.group } : {}),
+        allowRoot: parsed.allowRoot,
+        ...(parsed.bunPath !== undefined ? { bunPath: parsed.bunPath } : {}),
+        ...(parsed.restart !== undefined ? { restart: parsed.restart } : {}),
+        ...(parsed.stopTimeoutMs !== undefined
+          ? { stopTimeoutMs: parsed.stopTimeoutMs }
+          : {}),
+        ...(input.driver !== undefined ? { driver: input.driver } : {}),
+      }),
+    );
     if (parsed.json) write(JSON.stringify(result, null, 2));
     else for (const line of formatQuickRunStartText(result)) write(line);
     return 0;
@@ -375,30 +403,36 @@ export async function runQuickRunCli(input: {
   }
 
   if (command === 'restart') {
-    const result = await restartQuickRun({
-      name,
-      ...(input.driver !== undefined ? { driver: input.driver } : {}),
-    });
+    const result = await audited('restart', name, () =>
+      restartQuickRun({
+        name,
+        ...(input.driver !== undefined ? { driver: input.driver } : {}),
+      }),
+    );
     if (parsed.json) write(JSON.stringify(result, null, 2));
     else for (const line of formatQuickRunRestartText(result)) write(line);
     return 0;
   }
 
   if (command === 'stop') {
-    const result = await stopQuickRun({
-      name,
-      ...(input.driver !== undefined ? { driver: input.driver } : {}),
-    });
+    const result = await audited('stop', name, () =>
+      stopQuickRun({
+        name,
+        ...(input.driver !== undefined ? { driver: input.driver } : {}),
+      }),
+    );
     if (parsed.json) write(JSON.stringify(result, null, 2));
     else for (const line of formatQuickRunStopText(result)) write(line);
     return 0;
   }
 
   if (command === 'delete' || command === 'remove') {
-    const result = await deleteQuickRun({
-      name,
-      ...(input.driver !== undefined ? { driver: input.driver } : {}),
-    });
+    const result = await audited('remove', name, () =>
+      deleteQuickRun({
+        name,
+        ...(input.driver !== undefined ? { driver: input.driver } : {}),
+      }),
+    );
     if (parsed.json) write(JSON.stringify(result, null, 2));
     else for (const line of formatQuickRunDeleteText(result)) write(line);
     return 0;

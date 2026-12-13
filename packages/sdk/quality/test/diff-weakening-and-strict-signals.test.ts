@@ -28,7 +28,15 @@ async function createRepo(
   options: { commit?: boolean } = {},
 ): Promise<string> {
   const root = await tempRoot('devkit-strict-signals-');
-  for (const [relative, content] of Object.entries(files)) {
+  /*
+   * The package publishes every module under src, so what a fixture exports is the package's own:
+   * the subject here is what the detectors say of the code, not who imports it. It declares the
+   * zod the fixtures import, so the import boundary has nothing to say either.
+   */
+  const published = {
+    'package.json': `${JSON.stringify({ name: 'collector', private: true, exports: { './*': './src/**' }, dependencies: { zod: '^4.0.0' } })}\n`,
+  };
+  for (const [relative, content] of Object.entries({ ...published, ...files })) {
     const full = path.join(root, relative);
     await mkdir(path.dirname(full), { recursive: true });
     await writeFile(full, content);

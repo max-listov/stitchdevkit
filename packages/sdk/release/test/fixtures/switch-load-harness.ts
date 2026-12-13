@@ -1,6 +1,6 @@
 import { HandoffSystemdDriver, seedStandbyUnits } from './systemd-handoff-fixture.ts';
 
-export const SWITCH_LOAD_CLIENTS = 16;
+const SWITCH_LOAD_CLIENTS = 16;
 /** How long a role is down between the previous release stopping and the next one listening. */
 export const SWITCH_RESTART_GAP_MS = 400;
 export const SWITCH_LOAD_HOST = 'api.example.invalid';

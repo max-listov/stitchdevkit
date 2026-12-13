@@ -406,7 +406,7 @@ that parse Markdown frontmatter or read files through Bun built-ins — `Bun.YAM
 | `z.nativeEnum(E)` | `z.enum(E)` |
 | `z.string().email()`, `.url()`, `.uuid()`, `.jwt()`, `.emoji()`, `.guid()`, `.nanoid()`, `.cuid2()`, `.ulid()`, `.base64()`, `.base64url()`, `.xid()`, `.ksuid()`, `.ipv4()`, `.ipv6()`, `.cidrv4()`, `.cidrv6()`, `.e164()` | the top-level `z.email()`, `z.url()`, … of the same name |
 | `z.string().uuidv4()`, `.uuidv6()`, `.uuidv7()` | `z.uuidv4()`, `z.uuidv6()`, `z.uuidv7()` |
-| `z.string().cuid()`, `z.cuid()` (CUID v1) | `z.cuid2()` |
+| `z.string().cuid()` | `z.cuid()`: a CUID v1 stays v1 (a Prisma `@default(cuid())` id is one); `z.cuid()` itself is current Zod 4 API, and moving to `z.cuid2()` is a change of id format, not of API |
 | `z.string().datetime()`, `.date()`, `.time()`, `.duration()` | `z.iso.datetime()`, `z.iso.date()`, `z.iso.time()`, `z.iso.duration()` |
 | `.passthrough()` | `.loose()` or `z.looseObject()` |
 | `.merge(other)` | `.extend(other.shape)` |
@@ -424,6 +424,38 @@ The normal consumer update removes the retired plugin reference from root/overri
 `no-runtime-namespace` in the shared semantic scanner accepts namespaces only in ambient context, with recursively type-only members: interfaces, type aliases, type exports and nested type-only namespaces. Ambient context includes `declare global`, explicit declarations and declaration files. Prisma JSON typing uses this common policy without a name/path exception. Value members, functions, classes, enums and executable namespaces are rejected, including inside ambient namespaces. Ordinary global and string-literal module augmentations retain their TypeScript meaning.
 
 The scan covers JavaScript/TypeScript, including module and declaration extensions in declared scan roots. The existing empty-default and catch checks retain their original non-declaration `.ts`/`.tsx` scope. Biome `noNamespace` is not enabled by the shared preset; namespace policy has one owner. Semantic rule deferrals use their IDs in `rules.deferred`, preserve the reason, and are reflected in the quality verdict.
+
+## Second names
+
+`name-alias` in the shared semantic scanner refuses a second name for a binding the module already holds, because a reader and a search then find half of the thing:
+
+- `const A = B` where nothing assigns `B` again (an import, a function, a class, an enum or a `const`), at module level or inside a function;
+- `type A = B` for a named type with no type arguments on either side;
+- `import { a as b } from './…'` from a module of the repository when no other `a` is bound in the file, and `export { a as b }` of the repository's own binding.
+
+A copy of a `let`, a parameter or a catch binding is a snapshot and passes. A rename of a package from elsewhere passes: its names are not ours to fix; so does a rename of a JSON module's key (`import { version as productVersion } from '../package.json'`), whose name is the data file's. `const Contract: Shape<Writer, Reader> = Definition` passes, because the annotation gives the value a type its inferred type is not; so does a type written in place, such as a mapped type keyed by method name, an object, union or function type. A plain named type, a keyword or `typeof` the target (`const name: Name = NAME`) does not. A second name kept on purpose says why on the line above or at its end, `// alias: <reason>`, and an `alias:` comment that excuses nothing is itself refused.
+
+An empty handler (`catch {}`, `.catch(() => {})`) is explained either inside its block or by `// tolerates: <reason>` attached to its statement, the same marker the strict signals read.
+
+## Exports nobody imports
+
+`unused-export` reads the whole repository — every file Git lists, scanned or not; outside a Git checkout it judges nothing, because the files that import a module are unknown there — and refuses an export that no module imports and no package publishes:
+
+- an import takes the names it lists; a namespace import, `import('…')` with a literal path, `require('…')` and `import('…').T` take every export; `const { a } = await import('…')` takes `a`;
+- a re-export is not a use: it passes the use it receives on to the module it names, so a barrel nobody reads leaves both the barrel's name and the original unused;
+- a package's `exports`, `main`, `module`, `types` and `bin` are public, with everything they re-export; a package whose entry is not in the tree (built output) is public whole, because what it publishes cannot be read from source;
+- a module's own use of a name does not keep its `export`;
+- a type that a used export names in its own types — directly, or through another declaration of the module — is used: a module that infers the type of that export writes the name into its `.d.ts`, and without the `export` its declaration emit fails with TS4058.
+
+Imports in `.vue`, `.svelte`, `.astro` and `.mdx` files count, and so do the imports of a declaration file (`.d.ts`), and so does `import { a } from …` written into a string a test runs as another program. Tests, declaration files, default exports, tool configuration (`*.config.*`), stories and a framework's route files (`page`, `layout`, `not-found`, `global-not-found`, `route`, `middleware`, files under `pages/` and `routes/`, and every module under `app/` or `src/app/` of a package that depends on `expo-router`) are not judged. A framework reads names from those files (`viewport`, `generateMetadata`, `ErrorBoundary`, `unstable_settings`), so every name they export counts as used, and a name they re-export from another module is used there too. An export kept on purpose says why above it, `// unused-export: <reason>`, and one that excuses nothing is itself refused.
+
+## Copied contract types
+
+`shadowed-contract-type` refuses an `interface`, `type` or `enum` declared under a name that a package of the same workspace publishes, when the declaring module's package depends on that package: the copy and the contract are then edited apart. The dependency is resolved from the module as Bun resolves it, so a package of the same name outside the workspace (`node_modules`) is not one. A declaration in the publishing package itself is its own. A copy kept on purpose says why, `// shadowed-contract-type: <reason>`; one that excuses nothing is refused.
+
+## Locale keys
+
+`locale-key-parity` runs in `devkit-quality check` for the catalogs `rules.i18n.catalogs` declares: each locale of a catalog (`<root>/<locale>/<name>.json` or `<root>/<locale>.json`) holds the keys of the reference locale, flattened to dotted paths — a key one language lacks shows the reader the raw key, and a key only one language holds is a translation nobody reads. Without `reference` each locale is compared with every key the catalog holds. A missing file is named, and a catalog of fewer than two locales is refused rather than left silent.
 
 ## Calendar release version time zone
 
@@ -742,8 +774,10 @@ for review-only (`warning`, non-blocking, deferrable via `rules.deferred`) signa
   tagged-template `.each\`...\`` variants), `xtest()`, `xit()`, `xdescribe()`, `fit()`, `ftest()` or
   `fdescribe()` in modified or added test files; a reference to such a modifier chosen at run time
   (`const t = CI ? test.skip : test`); a deleted test file; and a test file renamed to a path no
-  test file pattern matches. Comments, string literals, `testRequiring(...)`, renames inside the
-  pattern, an unstaged move with identical bytes, untouched existing skips and removed skips produce
+  test file pattern matches. In an added file a skip that decides at run time
+  (`test.skip(condition, reason)`, `test.skipIf(condition)(…)`) is not named, since nothing ran before
+  it; its unconditional `skip`, `only` and `todo` are. Comments, string literals, `testRequiring(...)`,
+  renames inside the pattern, an unstaged move with identical bytes, untouched existing skips and removed skips produce
   zero findings. An unstaged move with edits reads as a deletion: stage the new path to pair it.
 - `diff-weakening-not-inspected`: a changed source file over 16 MiB on either side (a vendored
   bundle) is named instead of read, and a detector Git cannot answer reports the reason; the check

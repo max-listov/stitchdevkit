@@ -78,7 +78,7 @@ async function installedGateConsumer() {
     'node_modules/\n.devkit/archives/\n',
   );
   await mkdir(path.join(fixture.root, 'src'));
-  await writeFile(path.join(fixture.root, 'src/index.ts'), 'export const value = 1;\n');
+  await writeFile(path.join(fixture.root, 'src/index.ts'), 'console.log(1);\n');
   await writeFile(
     path.join(fixture.root, '.passport.json'),
     `${JSON.stringify({

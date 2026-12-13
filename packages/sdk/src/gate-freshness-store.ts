@@ -31,7 +31,7 @@ export type GateFreshnessEnvironment = Readonly<
 > | null;
 
 /** The account a receipt is written for when the writing process is not that account. */
-export interface GateFreshnessOwner {
+interface GateFreshnessOwner {
   readonly uid: number;
   readonly gid: number;
 }

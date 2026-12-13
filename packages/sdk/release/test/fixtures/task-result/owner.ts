@@ -21,8 +21,8 @@ export const RESULT: TaskResultIdentity = {
   task: { kind: 'work-item', id: '83e5f468-d61d-4e72-8039-cbaab1c60860' },
   implementationId: '80ae9a20-0a74-4baf-984f-cec97c0aa064',
 };
-export const CONTENT = 'export const accepts = (value) => value.length <= 5;\n';
-export const SOURCE_SHA = 'a'.repeat(40);
+const CONTENT = 'export const accepts = (value) => value.length <= 5;\n';
+const SOURCE_SHA = 'a'.repeat(40);
 export async function candidate(
   root: string,
   packageName = '@example/library',

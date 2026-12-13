@@ -6,9 +6,9 @@ import { readReleaseMemory } from '../memory/stand-pause.ts';
 import { declaredPausableStands } from '../policy/release-memory-contract.ts';
 import { readNodeDatabases } from '../read/databases-read.ts';
 import { readNodeTargets } from '../read/targets-read.ts';
-import { readNodePublications } from '../release/publication-registry.ts';
 import { readNodeRunPolicy } from '../run-policy.ts';
 import type { SnapshotContext } from './providers-core.ts';
+import { readRecentPublications } from './recent-publications.ts';
 import { readDeploymentRetainedGenerations } from './retained-generations.ts';
 import { readScopeCgroupUsage } from './scope-usage.ts';
 import type {
@@ -42,8 +42,8 @@ export async function buildReleasesSection(
         ? { readObservationState: context.readObservationState }
         : {},
     ),
-    // tolerates: optional publication registry degrades to empty list without hiding desired deployments.
-    readNodePublications(context.stateRoot).catch(() => null),
+    // tolerates: a machine that never published has no journal; an unreadable one lists no publications and hides no deployment.
+    readRecentPublications(context.publicationRoot).catch(() => null),
     // tolerates: optional database registry degrades to empty list without hiding desired deployments.
     readNodeDatabases(context.stateRoot).catch(() => null),
   ]);
@@ -88,17 +88,27 @@ export async function buildReleasesSection(
     }),
   );
 
-  const publications: ReleasesSectionDataWriter['publications'] = publicationsRaw
-    ? publicationsRaw.publications.map((pub) => ({
-        id: `${pub.channel}/${pub.boundary}:${pub.version}`,
-        status: pub.verified ? 'succeeded' : 'pending',
-        projectId: pub.boundary,
-        deploymentId: pub.channel,
-        environment: pub.channel,
-        releaseSha: pub.candidateSha,
-        updatedAt: pub.recordedAt,
-      }))
-    : [];
+  /*
+   * The publications this machine made, from the journal `publication-observe` writes. They once
+   * came from a registry nothing has written since 0.298.0, so a node showed what it held then. A
+   * publication has no deployment: `deploymentId` and `environment` carry its package and its
+   * registry, which `packageName` and `registry` name as what they are.
+   */
+  const publications: ReleasesSectionDataWriter['publications'] = (
+    publicationsRaw ?? []
+  ).map((run) => ({
+    id: run.invocationId,
+    status: run.state === 'verified' ? 'succeeded' : run.state,
+    projectId: run.identity.projectId,
+    deploymentId: run.identity.packageName,
+    environment: run.identity.registry,
+    releaseSha: run.sha,
+    updatedAt: run.updatedAt,
+    registry: run.identity.registry,
+    packageName: run.identity.packageName,
+    version: run.version,
+    stage: run.stage,
+  }));
 
   const databases: ReleasesSectionDataWriter['databases'] = databasesRaw
     ? databasesRaw.databases.map((db) => ({
@@ -233,13 +243,19 @@ export async function buildMemorySection(
       for (const unit of entry.stands) {
         pauses.push({
           unit,
-          standId: entry.project,
+          /* A pause names units; which stand a unit belongs to is the stands section's to say. */
+          standId: null,
           roleId: null,
           reason: 'run-headroom',
           pausedAt: entry.pausedAt,
           resumedAt: entry.returnedAt,
           active: entry.state === 'active',
           runId: entry.admissionId,
+          pid: entry.pid,
+          label: entry.label,
+          project: entry.project,
+          kind: entry.kind,
+          expectedReturnAt: entry.expectedReturnAt,
         });
         if (entry.state === 'orphaned') {
           drift.push({
@@ -286,6 +302,7 @@ export async function buildMemorySection(
         keep: [],
       },
       drift,
+      pauseRuns: pauseSnapshot.status === 'ok' ? pauseSnapshot.history : [],
     },
   };
 }

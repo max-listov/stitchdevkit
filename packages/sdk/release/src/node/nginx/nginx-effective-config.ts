@@ -5,8 +5,7 @@ const NGINX_DUMP_TIMEOUT_MS = 60_000;
 const NGINX_DUMP_MAX_OUTPUT_BYTES = 1_048_576;
 
 export type NginxEffectiveConfig =
-  | { status: 'ok'; text: string }
-  | { status: 'unavailable' };
+  { status: 'ok'; text: string } | { status: 'unavailable' };
 
 /**
  * The configuration nginx actually serves, as `nginx -T` prints it.

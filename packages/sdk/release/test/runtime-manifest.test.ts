@@ -123,8 +123,8 @@ describe('production runtime manifest', () => {
           boot: {
             launcher: '/opt/fixture/bin/bun',
             args: ['--smol'],
-            user: 'fixture',
-            group: 'fixture',
+            user: 'root',
+            group: 'root',
             policy: managedPolicy,
             probe: { url: probeUrl, timeoutMs: 1_000 },
           },
@@ -242,8 +242,8 @@ describe('production runtime manifest', () => {
           boot: {
             launcher: process.execPath,
             args: ['argument with spaces', '$literal', '%literal'],
-            user: 'fixture',
-            group: 'fixture',
+            user: 'root',
+            group: 'root',
             probe: {
               url: ['http:', '', ['127', '0', '0', '1'].join('.'), 'health'].join('/'),
               timeoutMs: 1_000,

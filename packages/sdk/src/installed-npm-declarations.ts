@@ -41,12 +41,12 @@ const ManifestProbeSchema = PackageSectionsSchema.extend({
     .optional(),
 });
 
-export interface NpmDevkitSpec {
+interface NpmDevkitSpec {
   section: DependencySection;
   spec: string;
 }
 
-export interface NpmDevkitDeclaration {
+interface NpmDevkitDeclaration {
   file: string;
   relative: string;
   name?: string;

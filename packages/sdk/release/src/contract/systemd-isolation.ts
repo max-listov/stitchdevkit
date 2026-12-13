@@ -5,7 +5,7 @@ import { z } from 'zod';
  * profile holds without exception (no new privileges, a private `/tmp`, a read-only system, no
  * set-uid files, no realtime scheduling, one personality, the host name) is not on this list.
  */
-export const SystemdIsolationSettingSchema = z.enum([
+const SystemdIsolationSettingSchema = z.enum([
   /** `ProtectHome=read-only`: home directories are readable and never writable. */
   'home',
   /** `PrivateDevices=true`: only the pseudo devices (`null`, `zero`, `random`, …). */

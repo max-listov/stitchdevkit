@@ -3,11 +3,7 @@ import path from 'node:path';
 import { devkitPackageRoot } from '../../../src/package-root.ts';
 
 /** The compiler of this workspace, which a fixture installs the way a project installs its own. */
-export const WORKSPACE_TSC = path.resolve(
-  devkitPackageRoot,
-  '../..',
-  'node_modules/.bin/tsc',
-);
+const WORKSPACE_TSC = path.resolve(devkitPackageRoot, '../..', 'node_modules/.bin/tsc');
 
 /**
  * What `check` owes a project with TypeScript under its scan roots: the compiler installed and a

@@ -18,7 +18,7 @@ export interface ProbeSchedule {
   run: SystemdScheduleBindingInput['run'];
   workMs: number;
   exitCode: number;
-  /** Optional gate file: when named, the program waits for it to appear (up to `workMs`). */
+  /** Wait up to workMs for this file and echo its contents in the end record. */
   holdUntilFile?: string;
 }
 
@@ -79,11 +79,14 @@ function scheduledProgram(input: {
   const hold =
     input.schedule.holdUntilFile === undefined
       ? `await new Promise((resolve) => setTimeout(resolve, ${input.schedule.workMs}));`
-      : `const deadline = Date.now() + ${input.schedule.workMs};
-while (!existsSync(${JSON.stringify(input.schedule.holdUntilFile)}) && Date.now() < deadline)
-  await new Promise((resolve) => setTimeout(resolve, 25));`;
-  return `import { appendFileSync, existsSync } from 'node:fs';
-const line = (what) => appendFileSync(${JSON.stringify(input.log)}, JSON.stringify({ what, release: ${JSON.stringify(input.release)}, invocation: process.env.INVOCATION_ID, at: Date.now() }) + '\\n');
+      : `const gate = ${JSON.stringify(input.schedule.holdUntilFile)};
+const deadline = Date.now() + ${input.schedule.workMs};
+while (!existsSync(gate) && Date.now() < deadline)
+  await new Promise((resolve) => setTimeout(resolve, 25));
+if (existsSync(gate)) releasedBy = readFileSync(gate, 'utf8');`;
+  return `import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+let releasedBy;
+const line = (what) => appendFileSync(${JSON.stringify(input.log)}, JSON.stringify({ what, release: ${JSON.stringify(input.release)}, invocation: process.env.INVOCATION_ID, at: Date.now(), releasedBy }) + '\\n');
 line('start');
 ${hold}
 line('end');
@@ -137,8 +140,9 @@ const ScheduleLineSchema = z.strictObject({
   release: z.string(),
   invocation: z.string(),
   at: z.number(),
+  releasedBy: z.string().optional(),
 });
-export type ScheduleLine = z.infer<typeof ScheduleLineSchema>;
+type ScheduleLine = z.infer<typeof ScheduleLineSchema>;
 
 /** The lines a scheduled role's runs wrote, in order; none before its first run. */
 export async function scheduleLines(

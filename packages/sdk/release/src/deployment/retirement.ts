@@ -89,7 +89,7 @@ export function isCompletedDeploymentRetirement(
 }
 
 /** Catalog metadata captured immediately as `unregister` removes the active row. */
-export interface DeploymentUnregisterCapture {
+interface DeploymentUnregisterCapture {
   readonly releaseSha?: string | null;
   readonly runtimeRoot?: string | null;
 }

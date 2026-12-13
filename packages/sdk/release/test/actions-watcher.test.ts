@@ -52,6 +52,8 @@ describe('GitHub Actions watcher', () => {
       watchWorkflowRun({
         runId: 5,
         cwd: '/tmp',
+        /* A stopped clock: the bound under test is the limit, not the milliseconds a run takes. */
+        now: () => 1_000_000,
         ...(timeoutMs === undefined ? {} : { timeoutMs }),
         execute: async (input) => {
           limits.push(input.timeoutMs);

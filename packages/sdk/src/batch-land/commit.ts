@@ -25,7 +25,7 @@ import {
 import { type BatchLandBackupRecord, rollbackCommittedBatch } from './rollback.ts';
 import { cleanupStagedArtifacts, stageBatchPayloads } from './staging.ts';
 
-export interface ApplyStagedBatchInput {
+interface ApplyStagedBatchInput {
   readonly realCheckout: string;
   readonly candidates: BatchLandCheckCandidates;
   readonly manifest: BatchLandManifest;

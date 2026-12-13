@@ -5,7 +5,7 @@ import { TargetBindingStrategySchema } from '../../../src/release-availability.t
  * The node's traffic switch status as `explain` reports it (`not-asked` in repository-only
  * `explain`, `answering` or `unavailable` under `explain --node`).
  */
-export const TrafficSwitchingNodeSchema = z.discriminatedUnion('status', [
+const TrafficSwitchingNodeSchema = z.discriminatedUnion('status', [
   z.strictObject({
     status: z.literal('not-asked'),
     ask: z.literal('explain --node'),
@@ -23,7 +23,7 @@ export const TrafficSwitchingNodeSchema = z.discriminatedUnion('status', [
 ]);
 
 /** Each routed role and whether the node's installed front proxy sends it through the switch. */
-export const TrafficSwitchingRouteSchema = z.strictObject({
+const TrafficSwitchingRouteSchema = z.strictObject({
   route: z.string().min(1),
   process: z.string().min(1),
   service: z.string().min(1),
@@ -31,7 +31,7 @@ export const TrafficSwitchingRouteSchema = z.strictObject({
 });
 
 /** Every systemd process of the project and how a release switches its traffic. */
-export const TrafficSwitchingRoleSchema = z.strictObject({
+const TrafficSwitchingRoleSchema = z.strictObject({
   process: z.string().min(1),
   singleInstance: z.boolean(),
   mode: z.enum(['overlap', 'pause', 'unrouted']),

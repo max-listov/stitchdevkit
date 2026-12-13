@@ -38,9 +38,6 @@ import { buildTrafficSwitchBinary, TRAFFIC_SWITCH_SOURCE } from './traffic-switc
 /** Stable identifier of the pinned Ed25519 public release signing key. */
 export const PUBLIC_RELEASE_KEY_ID = 'stitchdevkit-release-2026-ed25519';
 
-/** Pinned Ed25519 SPKI public key matching `contrib/install.sh` and `devkit source --github-releases`. */
-export const PUBLIC_RELEASE_PUBLIC_KEY_PEM = DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM;
-
 /** Public key rotation policy published in every signed `manifest.json`. */
 export const PUBLIC_RELEASE_KEY_ROTATION_POLICY =
   'Dual-signed overlap across at least one minor release before retiring a keyId; public key pins are published in README.md and signed manifest.json.';
@@ -80,9 +77,9 @@ export const PUBLIC_RELEASE_PLATFORMS: readonly [
 export const PUBLIC_RELEASE_MANIFEST_FILE = 'manifest.json';
 export const PUBLIC_RELEASE_INSTALLER_FILE = 'install.sh';
 
-export const PublicReleasePlatformSchema = z.enum(PUBLIC_RELEASE_PLATFORMS);
+const PublicReleasePlatformSchema = z.enum(PUBLIC_RELEASE_PLATFORMS);
 
-export const PublicReleaseManifestArtifactSchema = z.strictObject({
+const PublicReleaseManifestArtifactSchema = z.strictObject({
   name: z.string().min(1),
   kind: z.enum(['package-archive', 'installer', 'notices', 'node-binary']),
   sha256: Sha256HexSchema,
@@ -237,7 +234,7 @@ export async function assemblePublicRelease(input: {
   const outputRoot = path.resolve(input.outputRoot);
   const loadedRing = await prepareReleaseSigningAuthority({
     repository: input.repository ?? PUBLIC_RELEASE_REPOSITORY,
-    defaultPublicKeyPem: PUBLIC_RELEASE_PUBLIC_KEY_PEM,
+    defaultPublicKeyPem: DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM,
     privateKeyPem: input.privateKeyPem,
     pinnedPublicKeyPem: input.publicKeyPem,
     keyRingPath: input.keyRingPath,
@@ -321,7 +318,7 @@ export async function assemblePublicRelease(input: {
     installerFile: PUBLIC_RELEASE_INSTALLER_FILE,
     noticesFile: THIRD_PARTY_NOTICES_FILE,
     keyId: input.keyId ?? PUBLIC_RELEASE_KEY_ID,
-    defaultPublicKeyPem: PUBLIC_RELEASE_PUBLIC_KEY_PEM,
+    defaultPublicKeyPem: DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM,
     pinnedPublicKeyPem: input.publicKeyPem,
     keyRotationPolicy: PUBLIC_RELEASE_KEY_ROTATION_POLICY,
     platforms: PUBLIC_RELEASE_PLATFORMS,

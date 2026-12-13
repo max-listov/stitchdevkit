@@ -14,7 +14,7 @@ const PackageManifestSchema = z.object({
   optionalDependencies: z.record(z.string(), z.string()).optional(),
 });
 
-export interface RuntimeDependencyNotice {
+interface RuntimeDependencyNotice {
   name: string;
   version: string;
   license: string;

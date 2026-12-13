@@ -9,10 +9,11 @@ const PROGRAM = `export {};
 declare global { namespace PrismaJson { type Settings = { enabled: boolean }; } }
 interface Speakers { merge(id: string): string }
 declare const scope: { clients: { speakers: Speakers } };
-export const result = scope.clients.speakers.merge('speaker');
-export const settings: PrismaJson.Settings = { enabled: true };
+const result = scope.clients.speakers.merge('speaker');
+const settings: PrismaJson.Settings = { enabled: true };
 // @ts-expect-error JSON typing must reject this value; permissive any would leave this directive unused.
-export const invalid: PrismaJson.Settings = { enabled: 'wrong' };
+const invalid: PrismaJson.Settings = { enabled: 'wrong' };
+console.log(result, settings, invalid);
 `;
 
 /** A normal previous policy: the plugins the previous release shipped, in the root and in a shared config. */

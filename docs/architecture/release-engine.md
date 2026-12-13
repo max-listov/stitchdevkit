@@ -4,7 +4,7 @@ description: One-command exact-SHA state machine, immutable outputs and recovery
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-09 19:54 +04:00
+updated: 2026-12-12 10:01 +04:00
 ---
 
 # Release engine
@@ -1430,15 +1430,29 @@ was published or sent.
 ## Moving a deployment off PM2
 
 When a `systemd` release replaces a retained serving manifest that still declares legacy PM2 targets,
-activation runs a one-way migration bridge before starting any systemd unit
-(`engine/stages/supervisor-handoff.ts`, `retirePredecessorPm2Processes`): it reads the serving
-manifest loosely, deletes only the declared legacy PM2 process names (`pm2 delete`), closes
-`PM2_HOME` (`0700`) and dump files (`0600`) around `pm2 save --force`, and skips cleanly whenever no
-legacy PM2 targets exist or `pm2` is not installed on the host. A process PM2 no longer knows is
-treated as already stopped. Because moving off PM2 interrupts service, a `zero-downtime` activation
-refuses it (`supervisor-handoff-refused`) before any process changes, and a live `pm2` error refuses
-with `supervisor-handoff-stop-refused` or `supervisor-handoff-save-refused`. Rolling back into a
-retained legacy PM2 manifest fails closed before mutation with `runtime-target-kind-unsupported`.
+activation hands the application over from PM2 (`engine/stages/supervisor-handoff.ts`,
+`stopPredecessorPm2Processes`, driven by `engine/stages/activation-supervisor.ts`). It reads the serving
+manifest loosely and stops only the declared legacy PM2 process names (`pm2 stop`), leaving them in PM2
+and its dump. It then takes back the Wire services the PM2 release published on its release sockets
+(`engine/stages/supervisor-handoff-wire.ts`): a release socket lies under the deployment's
+`<stateRoot>/runtime/wire`, a unit's socket does not, and a unit's declaration replaces only a binding on
+its own socket, so without this the first systemd release of an application that serves a service is
+refused by its own unit (`wire-service-binding-changed`). Only bindings under this deployment's
+`runtime/wire` are taken, each fenced by its exact socket and endpoint, and their descriptors are kept.
+
+Once the target supervisor has started the release, PM2 forgets the predecessor: `pm2 delete`, and
+`pm2 save --force` with `PM2_HOME` (`0700`) and dump files (`0600`) closed around it. A refusal there does
+not undo a started release; it is said with the command that finishes the handoff. When the target does
+not start, the handoff gives the application back: `pm2 start` for the stopped processes, then each
+taken-back service is published again on its PM2 release socket, fenced to that socket so a service
+someone else published stays theirs. Each step is a line of the release output (`↺` when given back,
+`✗` with the command when not).
+
+The handoff skips cleanly whenever no legacy PM2 targets exist or `pm2` is not installed on the host. A
+process PM2 no longer knows is treated as already stopped. Because moving off PM2 interrupts service, a
+`zero-downtime` activation refuses it (`supervisor-handoff-refused`) before any process changes, and a
+live `pm2` error before the target starts refuses with `supervisor-handoff-stop-refused`. Rolling back
+into a retained legacy PM2 manifest fails closed before mutation with `runtime-target-kind-unsupported`.
 
 ## A rollback returns to the release it left
 
@@ -1459,6 +1473,24 @@ being restored, and both are taken from the retained release instead:
 
 Process stability, the process binding environment (with the pre-managed release allowance) and
 runtime error signals are checked as before.
+
+`devkit rollback` (and `devkit rollback --local`) is led by the runner this invocation builds with the
+node's current DevKit, the same way automatic recovery is led by the candidate's runner: after the
+node's `manual-rollback prepare`, that runner runs `rollback --sha <target> --expected-current
+<serving>` under the deployment lock, and `finish` records the attempt it left
+(`transports/rollback.ts`, `cli/rollback.ts`). The runner the target retained is not started. It was
+frozen at its release, and the records it would read were written by whichever DevKit released
+since: the serving release's `processActivationIntent` and its runtime generations. A runner two
+generations older refused one of them by a field it did not know (`unrecognized_keys:
+launcherSha256`) and left the service down. A retained runner still marks a release that once
+activated, so `devkit releases` and the rollback keep refusing a target without one
+(`rollback-target-runner-missing`).
+
+That runner carries the declaration the operator has now, and so does the fresh verification
+`finish` runs under the operator's attempt. The activation therefore runs with
+`--public-verification deferred`: it proves that the restored processes serve, and leaves the
+public probes to that verification. A probe runs once, and never before the attempt the operator
+watches and can cancel exists. The engine refuses `deferred` for anything but a rollback.
 
 ## Activation operations are not service downtime
 

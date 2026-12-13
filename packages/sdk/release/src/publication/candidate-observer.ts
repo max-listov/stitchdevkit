@@ -127,6 +127,7 @@ export async function appendPublicationCoordination(input: {
   const metadata = await enrichCoordinationMetadata({
     root: input.root,
     declaration: input.declaration,
+    initial: transition.stage === 'intent',
     transitionKey: input.transitionKey,
   });
   await appendPublicationEvent({

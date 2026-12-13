@@ -1,3 +1,4 @@
+import type { AppsControlAnswer, AppsControlCall } from '../../apps-control/contract.ts';
 import type { RuntimeDefinition, RuntimeResource } from '../../contract/runtime-owner.ts';
 import type { DevStandPinOutcome } from '../../node/dev-stands/contract.ts';
 import type { NodeJobOwner } from '../../node/job/node-job.ts';
@@ -89,6 +90,10 @@ export interface RuntimeOwnerInput {
     }) => Promise<DevStandPinOutcome>;
     unpin: (input: { standId: string }) => Promise<DevStandPinOutcome>;
   };
+  /** Control of the node's dev stands and quick runs by DevKit's methods; absent, it is not offered. */
+  appsControl?: (
+    input: AppsControlCall & { readonly caller: string },
+  ) => Promise<AppsControlAnswer>;
   open?: (input: {
     operationId: string;
     runId: string;

@@ -38,6 +38,7 @@ import {
 } from '../src/host-apps/ownership.ts';
 import { observeHostAppsRestart } from '../src/host-apps/restart-observation.ts';
 import { withHostAppsCpuWarmup } from '../src/host-apps/runtime.ts';
+import { systemdOperatorRow } from '../src/host-apps/snapshot-rows.ts';
 import { createDefaultHostAppsDriver } from '../src/host-apps/systemd-driver.ts';
 import {
   systemdDurationUsec,
@@ -72,6 +73,7 @@ function manifest(input: {
     app: string;
     log?: 'journal' | string;
     boot?: boolean;
+    cwd?: string;
     probeUrl?: string;
     probeTimeoutMs?: number;
   }>;
@@ -116,7 +118,7 @@ function manifest(input: {
             : {
                 unitFragmentSha256: 'f'.repeat(64),
                 executable: 'dist/server.js',
-                cwd: 'apps/api',
+                cwd: target.cwd ?? 'apps/api',
                 environmentFile: 'runtime/systemd/web.environment',
                 policy: managedPolicy,
                 probe: {
@@ -258,7 +260,7 @@ describe('host apps operator', () => {
         },
       }),
     );
-    let workingDirectory = retainedRoot;
+    let workingDirectory = path.join(retainedRoot, 'apps/api');
     const base = driver(new Map([['alpha.service', 'active']]), []);
     const operator = createHostAppsOperator({
       catalogFile,
@@ -272,6 +274,8 @@ describe('host apps operator', () => {
     });
 
     expect((await operator.snapshot()).rows[0]).toMatchObject({
+      state: 'running',
+      incident: null,
       releaseSha: activeSha,
       activeReleaseSha: activeSha,
       binding: { status: 'verified', releaseSha: retainedSha, releaseRoot: retainedRoot },
@@ -282,6 +286,210 @@ describe('host apps operator', () => {
       incident: 'process-binding-drift',
       binding: { status: 'drift', releaseSha: retainedSha },
     });
+  });
+
+  test('verifies monorepo relative boot.cwd against releaseRoot/<cwd> and flags drift on bare releaseRoot or sibling cwd', async () => {
+    const root = await tempRoot('devkit-host-apps-monorepo-cwd-');
+    const catalogFile = path.join(root, 'catalog.json');
+    const activeSha = 'd'.repeat(40);
+    const runtimeRoot = await installManifest({
+      root,
+      catalogFile,
+      manifest: manifest({
+        projectId: 'workspace-app',
+        deploymentId: 'primary',
+        releaseSha: activeSha,
+        targets: [
+          {
+            id: 'backend',
+            unit: 'workspace-app-backend.service',
+            app: 'workspace-app',
+            cwd: 'packages/backend',
+          },
+          {
+            id: 'client-web',
+            unit: 'workspace-app-client-web.service',
+            app: 'workspace-app',
+            cwd: 'packages/client-web',
+          },
+          {
+            id: 'client-tma',
+            unit: 'workspace-app-client-tma.service',
+            app: 'workspace-app',
+            cwd: 'packages/client-tma',
+          },
+          {
+            id: 'frontend',
+            unit: 'workspace-app-frontend.service',
+            app: 'workspace-app',
+            cwd: 'packages/frontend',
+          },
+          {
+            id: 'worker',
+            unit: 'workspace-app-worker.service',
+            app: 'workspace-app',
+            cwd: '.',
+          },
+        ],
+      }),
+    });
+    const releaseRoot = path.join(runtimeRoot, 'releases', activeSha);
+    await writeFile(
+      path.join(releaseRoot, '.release.json'),
+      JSON.stringify({
+        processActivation: {
+          bindings: {
+            backend: {
+              sha: activeSha,
+              releaseRoot,
+              outputs: { 'dist/server.js': '1'.repeat(64) },
+            },
+            'client-web': {
+              sha: activeSha,
+              releaseRoot,
+              outputs: { 'dist/web.js': '2'.repeat(64) },
+            },
+            'client-tma': {
+              sha: activeSha,
+              releaseRoot,
+              outputs: { 'dist/tma.js': '3'.repeat(64) },
+            },
+            frontend: {
+              sha: activeSha,
+              releaseRoot,
+              outputs: { 'dist/front.js': '4'.repeat(64) },
+            },
+            worker: {
+              sha: activeSha,
+              releaseRoot,
+              outputs: { 'dist/worker.js': '5'.repeat(64) },
+            },
+          },
+        },
+      }),
+    );
+
+    const observedCwd = new Map<string, string | null>([
+      ['workspace-app-backend.service', path.join(releaseRoot, 'packages/backend')],
+      ['workspace-app-client-web.service', path.join(releaseRoot, 'packages/client-web')],
+      ['workspace-app-client-tma.service', path.join(releaseRoot, 'packages/client-tma')],
+      ['workspace-app-frontend.service', path.join(releaseRoot, 'packages/frontend')],
+      ['workspace-app-worker.service', releaseRoot],
+    ]);
+    const activeStates = new Map<string, 'active' | 'inactive' | 'failed'>();
+    for (const unit of observedCwd.keys()) activeStates.set(unit, 'active');
+    const base = driver(activeStates, []);
+    const operator = createHostAppsOperator({
+      catalogFile,
+      driver: {
+        ...base,
+        async observe(unit) {
+          return {
+            ...(await base.observe(unit)),
+            workingDirectory: observedCwd.get(unit) ?? null,
+          };
+        },
+      },
+      readUptimeSeconds: async () => 1,
+    });
+
+    /* Positive control: every monorepo relative cwd and root '.' cwd verify cleanly. */
+    const verified = await operator.snapshot();
+    for (const row of verified.rows) {
+      expect(row).toMatchObject({
+        state: 'running',
+        incident: null,
+        binding: { status: 'verified', releaseSha: activeSha, releaseRoot },
+      });
+    }
+
+    /* Negative controls: bare releaseRoot (missing <cwd>), sibling package, and null WorkingDirectory. */
+    observedCwd.set('workspace-app-backend.service', releaseRoot);
+    observedCwd.set(
+      'workspace-app-frontend.service',
+      path.join(releaseRoot, 'packages/other'),
+    );
+    observedCwd.set(
+      'workspace-app-worker.service',
+      path.join(releaseRoot, 'packages/worker'),
+    );
+    const drifted = await operator.snapshot();
+    const byProcess = new Map(drifted.rows.map((row) => [row.process, row]));
+    for (const name of ['backend', 'frontend', 'worker']) {
+      expect(byProcess.get(name)).toMatchObject({
+        state: 'degraded',
+        incident: 'process-binding-drift',
+        binding: { status: 'drift', releaseSha: activeSha, releaseRoot },
+      });
+    }
+    expect(byProcess.get('client-web')).toMatchObject({
+      state: 'running',
+      incident: null,
+      binding: { status: 'verified' },
+    });
+
+    /* Negative control: cwd escaping releaseRoot (.. or absolute path) always fails closed as drift. */
+    const activeManifest = manifest({
+      projectId: 'workspace-app',
+      deploymentId: 'primary',
+      releaseSha: activeSha,
+      targets: [
+        { id: 'backend', unit: 'workspace-app-backend.service', app: 'workspace-app' },
+      ],
+    });
+    const baseTarget = activeManifest.targets[0];
+    if (baseTarget?.kind !== 'systemd' || !baseTarget.operator?.boot) {
+      throw new Error('Expected systemd operator boot target');
+    }
+    const [catalogDeployment] = (await readHostAppsCatalog(catalogFile)).deployments;
+    if (!catalogDeployment) throw new Error('Expected catalog deployment');
+    const baseObservation = await base.observe('workspace-app-backend.service');
+    for (const escapingCwd of ['../outside', '/etc']) {
+      const escapedRow = systemdOperatorRow({
+        deployment: catalogDeployment,
+        target: {
+          ...baseTarget,
+          operator: {
+            ...baseTarget.operator,
+            boot: { ...baseTarget.operator.boot, cwd: escapingCwd },
+          },
+        },
+        active: {
+          activatedAt: '2026-12-13T08:00:00.000Z',
+          manifestSha256: '0'.repeat(64),
+          activationSet: null,
+          rollbackReleaseSha: null,
+          manifest: activeManifest,
+        },
+        declaredBinding: {
+          status: 'verified',
+          releaseSha: activeSha,
+          releaseRoot,
+          outputs: {},
+        },
+        observation: {
+          ...baseObservation,
+          workingDirectory: path.resolve(releaseRoot, escapingCwd),
+        },
+        cpu: {
+          value: null,
+          evidence: {
+            status: 'unavailable',
+            source: 'systemd-cgroup',
+            capturedAt: '2026-12-13T08:00:00.000Z',
+            sampleWindowMs: null,
+          },
+        },
+        uptimeMs: 1_000,
+        application: undefined,
+        capturedAt: '2026-12-13T08:00:00.000Z',
+      });
+      expect(escapedRow).toMatchObject({
+        state: 'degraded',
+        incident: 'process-binding-drift',
+        binding: { status: 'drift' },
+      });
+    }
   });
 
   test('preserves systemd metric provenance when observation fails', async () => {

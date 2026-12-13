@@ -18,7 +18,7 @@ export const GateAttestationStateSchema = z.strictObject({
   path: z.string().min(1),
   current: z.boolean(),
 });
-export type GateAttestationState = z.infer<typeof GateAttestationStateSchema>;
+type GateAttestationState = z.infer<typeof GateAttestationStateSchema>;
 
 /**
  * The state of the consumer's gate attestation, read by the one reader the doctor and the gate use.

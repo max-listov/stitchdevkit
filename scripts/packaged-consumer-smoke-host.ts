@@ -283,21 +283,3 @@ export async function probeHostInstallWithoutDependencies(
     await rename(hiddenDependencyTree, dependencyTree);
   }
 }
-
-/** The host install of the packed package, and the proof that its programs need nothing the consumer installed. */
-export async function smokeHostInstall(
-  releaseRoot: string,
-  hostRoot: string,
-  runtimeOwnerSmoke:
-    | Parameters<typeof runPackagedRuntimeOwnerSmoke>[0]['fixture']
-    | undefined,
-  options: { prebuiltNodeBinary?: string } = {},
-): Promise<void> {
-  const installed = await installAndSmokeRuntimeOwner(
-    releaseRoot,
-    hostRoot,
-    runtimeOwnerSmoke,
-    options,
-  );
-  await probeHostInstallWithoutDependencies(releaseRoot, hostRoot, installed.executable);
-}

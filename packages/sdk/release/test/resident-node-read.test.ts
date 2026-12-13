@@ -25,7 +25,6 @@ import {
 } from '../src/node/read/read-only-client.ts';
 import { createLocalResidentNodeReadDelivery } from '../src/node/read/read-only-local.ts';
 import { NodeTargetsReadResultSchema } from '../src/node/read/targets-contract.ts';
-import type { NodePublicationRegistry } from '../src/node/release/publication-registry.ts';
 import {
   callResidentNodeRead,
   residentNodeReadRequest,
@@ -56,11 +55,6 @@ const databasesRead: NodeDatabasesReadResult = {
   schema: 'node-databases-read/v1',
   revision: 0,
   databases: [],
-};
-const publicationRegistry: NodePublicationRegistry = {
-  schema: 'node-publications/v1',
-  revision: 0,
-  publications: [],
 };
 
 /*
@@ -320,7 +314,6 @@ describe('resident node read service', () => {
         ports: async () => portMap,
         routes: async () => routeRegistry,
         databases: async () => databasesRead,
-        publications: async () => publicationRegistry,
         receipt: async () => receipt,
         log: async () => logSlice,
       },
@@ -514,7 +507,6 @@ describe('resident node read service', () => {
         ports: async () => portMap,
         routes: async () => routeRegistry,
         databases: async () => databasesRead,
-        publications: async () => publicationRegistry,
         executionCapability: async () =>
           describeNodeExecutionCapability({
             host: { platform: 'linux', arch: 'x64', runtimeVersion: 'bun-1.4.2' },
@@ -550,7 +542,6 @@ describe('resident node read service', () => {
         ports: async () => portMap,
         routes: async () => routeRegistry,
         databases: async () => databasesRead,
-        publications: async () => publicationRegistry,
         receipt: async () => receipt,
         log: async () => logSlice,
       },
@@ -587,7 +578,6 @@ describe('resident node read service', () => {
         ports: async () => portMap,
         routes: async () => routeRegistry,
         databases: async () => databasesRead,
-        publications: async () => publicationRegistry,
         receipt: async () => receipt,
         log: async () => logSlice,
       },
@@ -606,7 +596,6 @@ describe('resident node read service', () => {
             ports: async () => portMap,
             routes: async () => routeRegistry,
             databases: async () => databasesRead,
-            publications: async () => publicationRegistry,
             receipt: async () => receipt,
             log: async () => logSlice,
           },
@@ -710,7 +699,6 @@ describe('resident node read service', () => {
         ports: async () => portMap,
         routes: async () => routeRegistry,
         databases: async () => databasesRead,
-        publications: async () => publicationRegistry,
         receipt: async () => receipt,
         log: async () => logSlice,
       },
@@ -752,7 +740,6 @@ describe('resident node read service', () => {
         ports: async () => portMap,
         routes: async () => routeRegistry,
         databases: async () => databasesRead,
-        publications: async () => publicationRegistry,
         receipt: async () => receipt,
         log: async () => logSlice,
       },
@@ -800,7 +787,6 @@ describe('a read that says who asked for it', () => {
         ports: async () => portMap,
         routes: async () => routeRegistry,
         databases: async () => databasesRead,
-        publications: async () => publicationRegistry,
         receipt: async () => receipt,
         log: async () => logSlice,
       },

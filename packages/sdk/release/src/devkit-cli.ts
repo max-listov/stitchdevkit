@@ -34,6 +34,7 @@ export async function runDevkitCli(input: {
     });
   const delegatedCode = await dispatchDelegatedDevkitSubcommand({
     args: input.args,
+    signal: input.signal,
     ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
     ...(input.env !== undefined ? { env: input.env } : {}),
     ...(input.allowMachineDelegation ? { allowMachineDelegation: true } : {}),

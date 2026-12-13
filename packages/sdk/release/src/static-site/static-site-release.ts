@@ -85,7 +85,7 @@ const STATE_DIRECTORIES = ['logs', 'runtime'];
  * here says where the site answers: its names are the passport's (`domain.sites[]`, a site with a
  * `target` of `site` and no port), and the server in front of it is the node's.
  */
-export const StaticSiteDeclarationSchema = z.strictObject({
+const StaticSiteDeclarationSchema = z.strictObject({
   id: KebabIdentifierSchema,
   /** The directory of the repository the scripts run in. */
   packageRoot: z.string().min(1).default('.'),
@@ -130,7 +130,7 @@ export const StaticSiteDeclarationSchema = z.strictObject({
     certificateAuthorityFile: z.string().startsWith('/').optional(),
   }),
 });
-export type StaticSiteDeclaration = z.infer<typeof StaticSiteDeclarationSchema>;
+type StaticSiteDeclaration = z.infer<typeof StaticSiteDeclarationSchema>;
 
 type StaticSiteProductReleaseInput = Omit<
   NonNullable<ManagedApplicationProjectShorthand['productRelease']>,

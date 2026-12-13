@@ -277,12 +277,29 @@ export async function applyDevStand(input: {
     await driver.runSystemctl(['daemon-reload']),
     'systemctl daemon-reload',
   );
-  /* A scheduled role's service has no install section: its timer is what is enabled. */
-  const installed = plan.units.map((entry) => entry.timer?.unit ?? entry.unit);
-  requireSystemctlZero(
-    await driver.runSystemctl(['enable', '--', ...installed]),
-    `systemctl enable ${installed.join(' ')}`,
+  /*
+   * A unit installed now starts at boot; one that was there keeps what it had, so a role
+   * `down --persist` left off is not turned back on by reconciling its stand. A scheduled role's
+   * service has no install section: its timer is what is enabled.
+   */
+  const created = new Set(
+    appliedUnits.flatMap((entry) => (entry.action === 'created' ? [entry.unit] : [])),
   );
+  const installed = plan.units
+    .filter(
+      (entry) =>
+        created.has(entry.unit) ||
+        (entry.timer !== undefined &&
+          entry.timer !== null &&
+          created.has(entry.timer.unit)),
+    )
+    .map((entry) => entry.timer?.unit ?? entry.unit);
+  if (installed.length > 0) {
+    requireSystemctlZero(
+      await driver.runSystemctl(['enable', '--', ...installed]),
+      `systemctl enable ${installed.join(' ')}`,
+    );
+  }
   const unitNames = unitFiles.map((entry) => entry.unit);
 
   const memoryPolicy = await syncReleaseMemoryForDevStand({

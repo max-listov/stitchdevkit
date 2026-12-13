@@ -7,13 +7,19 @@ import { readNodeThirdPartyDeclarations } from '../../runtime/driver/third-party
 import { readNodeUnitDeclarations } from '../../runtime/target/unit-declarations.ts';
 import type { TrafficSwitchNodeReport } from '../../traffic-switch/node-report.ts';
 import type { NodeDevStandsReadResult } from '../dev-stands/contract.ts';
+import { readNodeDevStandsPolicy } from '../dev-stands/policy-store.ts';
 import {
   attributeHostUnits,
   type ListSystemdUnits,
   listSystemdUnitsDefault,
+  type ReadUnitBootStarts,
+  readUnitBootStartsDefault,
 } from './host-units.ts';
 import type { SnapshotContext } from './providers-core.ts';
-import type { MemorySectionDataWriter } from './section-contracts.ts';
+import type {
+  AppsSectionDataWriter,
+  MemorySectionDataWriter,
+} from './section-contracts.ts';
 import type {
   GateSectionDataWriter,
   ScheduledSectionDataWriter,
@@ -27,6 +33,7 @@ export interface ExtraProvidersOptions {
   readonly readDevStands?: () => Promise<NodeDevStandsReadResult>;
   readonly readTrafficSwitch?: () => Promise<TrafficSwitchNodeReport>;
   readonly listSystemdUnits?: ListSystemdUnits;
+  readonly readUnitBootStarts?: ReadUnitBootStarts;
 }
 
 export async function buildGateSection(
@@ -57,9 +64,27 @@ export async function buildGateSection(
   };
 }
 
+/** Where each stand lives, from the node's declaration of its stands: the root `devkit dev` runs in. */
+async function standRoots(
+  context: SnapshotContext,
+): Promise<ReadonlyMap<string, string>> {
+  const policy = await readNodeDevStandsPolicy(context.profileFile);
+  return new Map((policy?.stands ?? []).map((stand) => [stand.id, stand.projectRoot]));
+}
+
+/**
+ * A stand the declaration does not name (it changed between the two reads) has no root this node
+ * can give, and a root it is not in would send `devkit dev` to the wrong tree: the section says so.
+ */
+class StandRootUnknown extends Error {}
+
 export async function buildStandsSection(
+  context: SnapshotContext,
   extra: ExtraProvidersOptions,
-  memoryData: MemorySectionDataWriter | null,
+  joins: {
+    readonly memory: MemorySectionDataWriter | null;
+    readonly apps: AppsSectionDataWriter | null;
+  },
 ): Promise<
   | { status: 'ok'; data: StandsSectionDataWriter }
   | { status: 'not-applicable'; reason: 'not-declared' }
@@ -68,12 +93,22 @@ export async function buildStandsSection(
     return { status: 'not-applicable', reason: 'not-declared' };
   }
   const devStands = await extra.readDevStands();
+  const roots = await standRoots(context);
+  const appByUnit = new Map((joins.apps?.items ?? []).map((item) => [item.unit, item]));
   const activePauseByUnit = new Map<string, string>();
-  if (memoryData) {
-    for (const pause of memoryData.pauses) {
+  if (joins.memory) {
+    for (const pause of joins.memory.pauses) {
       if (pause.active) activePauseByUnit.set(pause.unit, pause.reason);
     }
   }
+  const bootStarts = await (extra.readUnitBootStarts ?? readUnitBootStartsDefault)(
+    devStands.stands.flatMap((stand) =>
+      stand.roles.map(
+        (role) => role.unit ?? role.processName ?? `${stand.id}-${role.id}`,
+      ),
+    ),
+    // tolerates: a node that cannot say what starts at boot answers `startsAtBoot: null` per role.
+  ).catch((): ReadonlyMap<string, boolean | null> => new Map());
   const items: StandsSectionDataWriter['items'] = [];
   for (const stand of devStands.stands) {
     for (const role of stand.roles) {
@@ -93,11 +128,17 @@ export async function buildStandsSection(
         : role.status === 'stopped'
           ? 'not-serving'
           : 'unknown';
+      const app = appByUnit.get(unit);
+      const projectRoot = roots.get(stand.id);
+      if (projectRoot === undefined)
+        throw new StandRootUnknown(
+          `stand ${stand.id} is not in the node's declaration of its stands`,
+        );
       items.push({
         standId: stand.id,
         projectId: stand.projectId,
-        projectRoot: '/',
-        repositoryId: null,
+        projectRoot,
+        repositoryId: app?.repositoryId ?? null,
         roleId: role.id,
         unit,
         kind: 'systemd',
@@ -107,14 +148,33 @@ export async function buildStandsSection(
         pauseReason,
         pinned: stand.pin !== null,
         pinExpiresAt: stand.pin?.until ?? null,
-        workingDirectory: null,
-        activeEnteredAt: null,
+        workingDirectory: app?.workingDirectory ?? null,
+        activeEnteredAt: app?.activeEnteredAt ?? null,
         mainPid: role.pid,
+        startsAtBoot: bootStarts.get(unit) ?? null,
       });
     }
   }
   items.sort((left, right) => left.unit.localeCompare(right.unit));
-  return { status: 'ok', data: { items } };
+  const stands: StandsSectionDataWriter['stands'] = devStands.stands.map((stand) => ({
+    standId: stand.id,
+    projectId: stand.projectId,
+    lifecycle: stand.state,
+    since: stand.since,
+    permanent: stand.permanent,
+    pin: stand.pin,
+    reclaimableBytes: stand.reclaimableBytes,
+    lastFreedBytes: stand.lastFreedBytes,
+  }));
+  return {
+    status: 'ok',
+    data: {
+      items,
+      policyConfigured: devStands.policyConfigured,
+      autoParkEnabled: devStands.autoParkEnabled,
+      stands,
+    },
+  };
 }
 
 export async function buildTrafficSwitchSection(

@@ -26,7 +26,6 @@ export function consumerOwnerReadHandlers(): ResidentNodeReadHandlers {
     ports: async () => ({}),
     routes: async () => ({}),
     databases: async () => ({}),
-    publications: async () => ({}),
     receipt: async () => ({}),
     log: async () => ({}),
   };
@@ -100,7 +99,7 @@ export async function consumerOwnerAdmissionFixture(root: string) {
       signature: 'transport-fixture',
     },
     exactProof: {
-      schema: 'consumer-update-owner-proof/v1',
+      schema: 'consumer-update-owner-proof/v2',
       capturedAt,
       supportedMutatorRevision: digest,
       lease: {

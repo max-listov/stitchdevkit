@@ -1,4 +1,6 @@
-import { extractEnvironmentFlag } from '../app/release-env-flag.ts';
+import { releaseDeclarationOf } from '../app/app-module.ts';
+import { type AppTreeSnapshot, AppTreeSnapshotSchema } from '../app/app-tree.ts';
+import { extractEnvironmentFlag, targetEnvironmentOf } from '../app/release-env-flag.ts';
 import { formatCliError, suggestNextCommand } from '../cli/errors.ts';
 import type { GeneratedReleaseRunner } from '../contract/deploy-config.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
@@ -55,11 +57,19 @@ export async function runReleaseProjectCommand(input: {
   artifactRoot?: string;
   /** Set by `devkit-release`: the project keeps no runner file, and DevKit generates it. */
   generatedRunner?: GeneratedReleaseRunner;
+  /** Set by the runner generated for a node: what the declaration's expansion read of the repository. */
+  appTree?: AppTreeSnapshot;
   write?: (line: string) => void;
   /** Where the deployment binding lives and how a bound node is asked. */
   node?: ReleaseNodeBindingContext;
   /** Where a refusal of the command line goes; standard error by default. */
   writeError?: (text: string) => void;
+  /**
+   * Set by a runner that is the process itself (the generated one): every failure ends the command
+   * as a written refusal and exit 1 instead of an uncaught throw. Uncaught, Bun prints the line of
+   * the bundled runner it stopped on (minified code) before the reason; a defect keeps its stack.
+   */
+  reportFailures?: boolean;
   /** The operator's deploy, engine and node run place; the real ones by default. */
   deps?: {
     deploy?: typeof runDeployCli;
@@ -91,8 +101,15 @@ export async function runReleaseProjectCommand(input: {
     }
     if (command === '') throw new ReleaseUsageError('name a command', usage);
     refuseReleaseProfileOptions(commandArgs);
+    const targetEnvironment = targetEnvironmentOf(extractedEnv);
+    const declaration = await releaseDeclarationOf(input.declaration, input.projectRoot, {
+      ...(targetEnvironment !== undefined ? { environment: targetEnvironment } : {}),
+      ...(input.appTree !== undefined
+        ? { appTree: AppTreeSnapshotSchema.parse(input.appTree) }
+        : {}),
+    });
     if (extractedEnv.environment !== undefined) {
-      const project = declaredProject(input.declaration);
+      const project = declaredProject(declaration);
       const declaredEnv =
         project === null
           ? undefined
@@ -104,7 +121,7 @@ export async function runReleaseProjectCommand(input: {
         );
       }
     }
-    await dispatchByHalf({ ...input, args: commandArgs, usage, write });
+    await dispatchByHalf({ ...input, declaration, args: commandArgs, usage, write });
   } catch (error) {
     /* A refusal with its action is one line plus Next command; a command line the runner cannot read, its usage. */
     if (isReleaseRefusal(error)) {
@@ -118,9 +135,23 @@ export async function runReleaseProjectCommand(input: {
       process.exitCode = 1;
       return;
     }
-    if (!(error instanceof ReleaseUsageError)) throw error;
-    writeError(`error: ${error.reason}\n\n${error.usage}`);
-    process.exitCode = 2;
+    if (error instanceof ReleaseUsageError) {
+      writeError(`error: ${error.reason}\n\n${error.usage}`);
+      process.exitCode = 2;
+      return;
+    }
+    if (!input.reportFailures || !(error instanceof Error)) throw error;
+    writeError(
+      formatCliError({
+        command: command || 'release',
+        message:
+          error.name === 'Error'
+            ? error.message
+            : (error.stack ?? `${error.name}: ${error.message}`),
+        nextCommand: suggestNextCommand(command || 'release', error),
+      }).trimEnd(),
+    );
+    process.exitCode = 1;
   }
 }
 

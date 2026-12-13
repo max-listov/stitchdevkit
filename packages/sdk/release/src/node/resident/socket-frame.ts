@@ -1,6 +1,6 @@
 import { createConnection } from 'node:net';
 import { isMissing } from '../../../../src/fs-presence.ts';
-import { residentNodeReadSocket } from '../../host-apps/paths.ts';
+import { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
 import { fittingSocketPath } from '../../system/unix-socket-path.ts';
 import {
   type NodeReadDeliveryFailureCode,
@@ -15,6 +15,9 @@ export class ResidentNodeReadUnavailableError extends NodeReadDeliveryFailureErr
   }
 }
 
+/** How long a read of the resident socket waits for its answer when the caller names no bound. */
+export const RESIDENT_SOCKET_READ_TIMEOUT_MS = 2_000;
+
 export async function readResidentSocketFrame(
   request: object,
   input: {
@@ -24,8 +27,8 @@ export async function readResidentSocketFrame(
     signal?: AbortSignal;
   } = {},
 ): Promise<unknown> {
-  const socketPath = input.socketPath ?? residentNodeReadSocket();
-  const timeoutMs = input.timeoutMs ?? 2_000;
+  const socketPath = input.socketPath ?? hostAppsPlatformPaths({}).residentReadSocket;
+  const timeoutMs = input.timeoutMs ?? RESIDENT_SOCKET_READ_TIMEOUT_MS;
   const maxResponseBytes =
     input.maxResponseBytes ?? MAX_RESIDENT_NODE_READ_RESPONSE_BYTES;
   if (timeoutMs <= 0) throw new Error('resident-node-read-timeout-invalid');

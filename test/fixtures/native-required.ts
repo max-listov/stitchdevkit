@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs';
  * host that has root and systemd sets `DEVKIT_REQUIRE_NATIVE=1`; a test only reads it, here, and
  * never assigns it.
  */
-export const NATIVE_REQUIRED = Bun.env.DEVKIT_REQUIRE_NATIVE === '1';
+const NATIVE_REQUIRED = Bun.env.DEVKIT_REQUIRE_NATIVE === '1';
 
 /**
  * Set by the runners of the native lanes — `bun run test:native` and the installed lane — for the
@@ -45,7 +45,7 @@ export function missingFrom(...checks: Array<string | null>): string | null {
   return missing.length > 0 ? missing.join(' and ') : null;
 }
 
-export type NativeTest = (
+type NativeTest = (
   name: string,
   body: Parameters<typeof test>[1],
   timeoutMs?: number,

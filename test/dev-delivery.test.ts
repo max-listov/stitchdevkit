@@ -35,6 +35,10 @@ import {
   restoreConsumerDevBuild,
 } from '../scripts/dev-delivery/consumer.ts';
 import {
+  deliverDevkitPreviewToConsumers,
+  readPreviewSource,
+} from '../scripts/dev-delivery/consumer-preview.ts';
+import {
   deliverDevBuildLocally,
   restoreLocalDevBuild,
 } from '../scripts/dev-delivery/local-node.ts';
@@ -350,6 +354,34 @@ describe('fast reversible dev delivery', () => {
       await Bun.file(
         path.join(consumerRoot, '.devkit/dev-delivery-restore.json'),
       ).exists(),
+    ).toBe(false);
+  });
+
+  test('a preview judges every consumer before it writes the first', async () => {
+    const workRoot = await tempRoot('dev-delivery-preview-all-or-none-');
+    const pinned = path.join(workRoot, 'pinned');
+    const unpinned = path.join(workRoot, 'unpinned');
+    await mkdir(pinned, { recursive: true });
+    await mkdir(unpinned, { recursive: true });
+    const pinnedManifest = `${JSON.stringify({ name: 'pinned', private: true, devDependencies: { stitchdevkit: '0.297.0' } }, null, 2)}\n`;
+    await writeFile(path.join(pinned, 'package.json'), pinnedManifest);
+    await writeFile(
+      path.join(unpinned, 'package.json'),
+      `${JSON.stringify({ name: 'unpinned', private: true }, null, 2)}\n`,
+    );
+    const input = {
+      build: makeFakeBuild(workRoot, 'preview'),
+      source: await readPreviewSource(path.resolve(import.meta.dir, '..')),
+      confirm: true,
+    };
+    await expect(
+      deliverDevkitPreviewToConsumers({ ...input, consumerRoots: [pinned, unpinned] }),
+    ).rejects.toThrow('devkit-preview-consumer-unpinned');
+    expect(await readFile(path.join(pinned, 'package.json'), 'utf8')).toBe(
+      pinnedManifest,
+    );
+    expect(
+      await Bun.file(path.join(pinned, '.devkit/devkit-preview.json')).exists(),
     ).toBe(false);
   });
 

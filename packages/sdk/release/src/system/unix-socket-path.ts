@@ -19,10 +19,9 @@ export const SHORTER_STATE_ROOT_HINT =
 
 /** The refusal for a path that does not fit, or `null` when it does. */
 export function unixSocketPathRefusal(file: string, label: string): string | null {
-  const limit = PORTABLE_UNIX_SOCKET_PATH_MAX_BYTES;
   const bytes = Buffer.byteLength(file);
-  return bytes > limit
-    ? `${label}-socket-path-too-long: ${file} is ${bytes} bytes and the portable Unix socket limit is ${limit} bytes. Give the node a shorter root.`
+  return bytes > PORTABLE_UNIX_SOCKET_PATH_MAX_BYTES
+    ? `${label}-socket-path-too-long: ${file} is ${bytes} bytes and the portable Unix socket limit is ${PORTABLE_UNIX_SOCKET_PATH_MAX_BYTES} bytes. Give the node a shorter root.`
     : null;
 }
 

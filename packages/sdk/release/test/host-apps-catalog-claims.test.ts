@@ -15,8 +15,7 @@ import {
 const tempRoot = temporaryRoots();
 
 type Service =
-  | { kind: 'systemd'; unit: string }
-  | { kind: 'docker'; containerName: string };
+  { kind: 'systemd'; unit: string } | { kind: 'docker'; containerName: string };
 
 /** A manifest of one deployment whose only target is `service`, sealed at `releaseSha`. */
 function deployment(input: {

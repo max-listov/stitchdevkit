@@ -40,7 +40,7 @@ export const NpmUpdateBackupJournalSchema = z.strictObject({
 });
 export type NpmUpdateBackupJournal = z.infer<typeof NpmUpdateBackupJournalSchema>;
 
-export type UnrecoverableBackup = {
+type UnrecoverableBackup = {
   kind: 'unrecoverable';
   name: string;
   relative: string;
@@ -48,7 +48,7 @@ export type UnrecoverableBackup = {
   reason: string;
   movedModuleDirs: string[];
 };
-export type InspectedBackup =
+type InspectedBackup =
   | {
       kind: 'recoverable';
       name: string;
@@ -289,7 +289,7 @@ export function unrecoverableBackupError(
   );
 }
 
-export function multipleBackupsError(
+function multipleBackupsError(
   consumerRoot: string,
   devkitDir: string,
   backups: readonly string[],

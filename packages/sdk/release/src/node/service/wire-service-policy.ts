@@ -4,6 +4,7 @@ import {
   SERVICE_MAX_RESPONSE_BYTES,
   SERVICE_MAX_TIMEOUT_MS,
   type ServiceDeclaration,
+  type ServiceDescriptor,
   ServiceDescriptorSchema,
 } from '@stitchwire/client/contracts';
 import { z } from 'zod';
@@ -41,7 +42,7 @@ const WriterSchema = z.strictObject({
   operations: z.array(OperationIdSchema).min(1).max(32),
 });
 
-export const WireServicePolicySchema = z
+const WireServicePolicySchema = z
   .strictObject({
     service: ServicePatternSchema,
     /** Callers admitted to every `read` operation of the descriptor, without naming any of them. */
@@ -56,7 +57,7 @@ export const WireServicePolicySchema = z
         message: 'a wire service policy names at least one reader or writer',
       });
   });
-export type WireServicePolicy = z.infer<typeof WireServicePolicySchema>;
+type WireServicePolicy = z.infer<typeof WireServicePolicySchema>;
 
 const PositiveIntegerSchema = z.number().int().positive();
 
@@ -85,13 +86,6 @@ export const WireServicesProfileSchema = z.strictObject({
   policies: z.array(WireServicePolicySchema).min(1).max(32),
 });
 export type WireServicesProfile = z.infer<typeof WireServicesProfileSchema>;
-
-/**
- * A service descriptor as the wire agent loads it: the agent parses the file with this schema, so a
- * route path, an operation or a limit it would refuse is refused here, before anything is written.
- */
-export const WireServiceDescriptorSchema = ServiceDescriptorSchema;
-export type WireServiceDescriptor = z.infer<typeof WireServiceDescriptorSchema>;
 
 /** `owner.` admits `owner.delivery` and `owner.a.b`, never `owner` itself and never `ownerx.delivery`. */
 export function serviceInWireNamespace(namespace: string, service: string): boolean {
@@ -150,7 +144,7 @@ export function wireServicePolicyFor(
  */
 export function wireServiceDeclaration(input: {
   profile: WireServicesProfile;
-  descriptor: WireServiceDescriptor;
+  descriptor: ServiceDescriptor;
   service: string;
   descriptorPath: string;
   socketPath: string;

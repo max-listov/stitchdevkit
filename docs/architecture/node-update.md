@@ -3,7 +3,7 @@ title: Updating DevKit with one command
 description: Operator commands, the declared delivery source and the verified installation of the node's signed surface.
 status: active
 created: 2026-10-02 21:27 +07:00
-updated: 2026-12-04 13:59 +08:00
+updated: 2026-12-12 09:51 +04:00
 type: architecture
 ---
 
@@ -28,6 +28,11 @@ A repeated call for the current version runs the verification without compiling 
 restarting services. `--check` verifies the source and the installed version without changing the
 active generation, the durable replica or the binding. `status` reads the local state without
 downloading a release.
+
+`devkit` without a command opens the applications of the node, `devkit apps`: the live view in a
+terminal, the list elsewhere. Flags without a command go to it as well (`devkit --json` is
+`devkit apps --json`); `--help` and `--version` stay `devkit`'s own (`withDefaultCommand`,
+`release/src/cli/dispatch.ts`). The state of the installation is `devkit status`.
 
 In an interactive terminal stderr shows the current stage and the measured time. The summary on
 stdout contains the version and the verification result. Percentages are not drawn unless the
@@ -198,6 +203,26 @@ Checking the local state:
 devkit status
 devkit status --json
 ```
+
+`devkit status` prints one headline saying what runs here (a signed release, a dev build of a
+version, updates paused), then one aligned field per question, in words rather than state names
+(`node/update/status-presentation.ts`):
+
+```text
+● DevKit 0.312.1 · dev build of 0.312.1
+  Services   installed and verified
+  Newest     not checked yet: status reads nothing from the network
+             → devkit update --check
+  Source     signed GitHub Releases of <owner>/stitchdevkit
+  Updates    paused while a dev build runs here
+             → bun run dev:restore   (in the DevKit checkout: back to the signed release)
+  Schedule   every 15m · next 09:46 UTC+4, in 4m, and passes while updates are paused
+  Last run   none recorded
+  Dev build  0.312.1-dev.36ff2cda28cd from working-tree · installed 00:28 UTC+4, 9h 13m ago · signed release before it: 0.312.0
+```
+
+A field that asks for an action carries the command under it. Times are read on this machine's
+clock with its offset and how far they are from now. `--json` is unchanged.
 
 `automaticUpdates` contains manager, unit, intervalSeconds, optional `nextRunAt` (the next calendar
 slot on macOS via `scheduler-schedule.ts`, or on Linux from `systemctl list-timers <timer>

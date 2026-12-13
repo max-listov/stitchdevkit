@@ -8,13 +8,13 @@ import {
   discardedThrough,
   entryNames,
   journalHeadCursor,
-  roots as observationJournalRoots,
+  roots,
   sequenceOf,
 } from '../node/observation/observation-journal-layout.ts';
 import type { IndexState } from '../node/observation/release-state-schema.ts';
 import { formatDeploymentIdentity } from './root-safety.ts';
 
-export type TargetJournalInspection =
+type TargetJournalInspection =
   | {
       status: 'ok';
       recordCount: number;
@@ -36,7 +36,7 @@ export async function inspectTargetObservationJournal(input: {
   identity: ReleaseObservationIdentity;
   expectedCursor: string | null;
 }): Promise<TargetJournalInspection> {
-  const layout = observationJournalRoots(input.targetRuntimeRoot);
+  const layout = roots(input.targetRuntimeRoot);
   let discarded: number;
   let allNames: string[];
   try {

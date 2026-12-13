@@ -27,7 +27,7 @@ import {
   TEST_FILE,
 } from './semantic-test-weakening.ts';
 
-export interface DiffWeakeningFinding {
+interface DiffWeakeningFinding {
   rule:
     | 'test-weakening-in-diff'
     | 'filter-weakening-in-diff'
@@ -287,7 +287,14 @@ function inspectTestWeakening(
 ): void {
   const beforeHits =
     before === null ? [] : collectTestWeakening(before.program, before.text);
-  const afterHits = collectTestWeakening(after.program, after.text);
+  /*
+   * A file that did not exist weakened nothing: a test it skips where the run lacks the thing it
+   * needs was never run before. Its unconditional `skip`, `only` and `todo` are still named. A
+   * consumer heard four such lines from two new specs that skip off chromium on every gate.
+   */
+  const afterHits = collectTestWeakening(after.program, after.text).filter(
+    (hit) => before !== null || hit.conditional !== true,
+  );
   const netAdded = afterHits.length - beforeHits.length;
   if (netAdded <= 0) return;
   const beforeCounts = new Map<string, number>();

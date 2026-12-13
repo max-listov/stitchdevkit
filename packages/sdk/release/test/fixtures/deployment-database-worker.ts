@@ -27,11 +27,10 @@ if (!mode || !stateRoot || !identityFile || !markerFile) {
 }
 const identity = JSON.parse(await readFile(identityFile, 'utf8'));
 const pause = Number(pauseMs ?? '150');
-const markers = markerFile;
 
-async function mark(what: string): Promise<void> {
-  await appendFile(markers, `${what} ${process.pid}\n`);
-}
+const mark = async (what: string): Promise<void> => {
+  await appendFile(markerFile, `${what} ${process.pid}\n`);
+};
 
 if (mode === 'issue' || mode === 'issue-forever') {
   const outcome = await issueDeploymentDatabase({

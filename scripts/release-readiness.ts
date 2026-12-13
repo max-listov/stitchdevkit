@@ -26,7 +26,7 @@ import { SHIPPING_PATHS } from './shipping-paths.ts';
 const BREAKING_REGISTER = 'packages/sdk/CONSUMER_BREAKING_CHANGES.md';
 const CHANGELOGS = ['packages/sdk/CHANGELOG.md'];
 
-export interface ReleaseReadiness {
+interface ReleaseReadiness {
   version: string;
   tag: string;
   /** Absent when this version was never published: nothing to compare against. */

@@ -4,7 +4,7 @@ import type { CapturedCommand, StageCaptureInput } from '../src/engine/command.t
 import { createReleaseLayout } from '../src/engine/layout.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import {
-  retirePredecessorPm2Processes,
+  stopPredecessorPm2Processes,
   supervisorHandoffCapture,
 } from '../src/engine/stages/supervisor-handoff.ts';
 import {
@@ -37,30 +37,39 @@ async function servingUnderLegacyPm2() {
 
 /** The handoff with its PM2 commands answered by `answer`, the one seam the engine has. */
 function handoff(
-  input: Parameters<typeof retirePredecessorPm2Processes>[0],
+  input: Parameters<typeof stopPredecessorPm2Processes>[0],
   answer: (input: StageCaptureInput) => Promise<CapturedCommand>,
 ) {
-  return supervisorHandoffCapture.run(answer, () => retirePredecessorPm2Processes(input));
+  /* The handoff keeps the runner it stopped with, so its forget and restore answer here too. */
+  return supervisorHandoffCapture.run(answer, () => stopPredecessorPm2Processes(input));
 }
 
 describe('a release that leaves PM2 takes its process down first', () => {
-  test('the serving release’s legacy PM2 process is deleted and forgotten before systemd starts', async () => {
+  test('the serving release’s legacy PM2 process is stopped before systemd starts and kept until it has', async () => {
     const { layout, cwd, calls, capture } = await servingUnderLegacyPm2();
+    const input: Parameters<typeof stopPredecessorPm2Processes>[0] = {
+      supervisorId: 'systemd',
+      activeLayout: layout,
+      targetBindingStrategy: 'disruptive',
+      cwd,
+    };
 
-    const removed = await handoff(
-      {
-        supervisorId: 'systemd',
-        activeLayout: layout,
-        targetBindingStrategy: 'disruptive',
-        cwd,
-      },
-      capture,
-    );
-
-    expect(removed).toEqual(['example-bot']);
+    const started = await handoff(input, capture);
+    expect(started?.names).toEqual(['example-bot']);
+    expect(calls).toEqual([['pm2', 'stop', 'example-bot']]);
+    await started?.forget();
     expect(calls).toEqual([
+      ['pm2', 'stop', 'example-bot'],
       ['pm2', 'delete', 'example-bot'],
       ['pm2', 'save', '--force'],
+    ]);
+
+    calls.length = 0;
+    const refused = await handoff(input, capture);
+    await refused?.restore();
+    expect(calls).toEqual([
+      ['pm2', 'stop', 'example-bot'],
+      ['pm2', 'start', 'example-bot'],
     ]);
   });
 
@@ -87,7 +96,7 @@ describe('a release that leaves PM2 takes its process down first', () => {
         },
         capture,
       ),
-    ).toEqual([]);
+    ).toBeNull();
     expect(
       await handoff(
         {
@@ -98,7 +107,7 @@ describe('a release that leaves PM2 takes its process down first', () => {
         },
         capture,
       ),
-    ).toEqual([]);
+    ).toBeNull();
     expect(
       await handoff(
         {
@@ -110,7 +119,7 @@ describe('a release that leaves PM2 takes its process down first', () => {
         },
         capture,
       ),
-    ).toEqual([]);
+    ).toBeNull();
     expect(calls).toEqual([]);
   });
 
@@ -133,7 +142,7 @@ describe('a release that leaves PM2 takes its process down first', () => {
 
   test('a process PM2 already forgot is not a failure; a live refusal is', async () => {
     const { layout, cwd } = await servingUnderLegacyPm2();
-    const deleteAnswering = (stderr: string) =>
+    const stopAnswering = (stderr: string) =>
       handoff(
         {
           supervisorId: 'systemd',
@@ -142,15 +151,16 @@ describe('a release that leaves PM2 takes its process down first', () => {
           cwd,
         },
         async (input) =>
-          input.args?.[0] === 'delete'
+          input.args?.[0] === 'stop'
             ? { exitCode: 1, stdout: '', stderr }
             : { exitCode: 0, stdout: '', stderr: '' },
       );
 
     expect(
-      await deleteAnswering('[PM2][ERROR] Process or Namespace example-bot not found'),
+      (await stopAnswering('[PM2][ERROR] Process or Namespace example-bot not found'))
+        ?.names,
     ).toEqual(['example-bot']);
-    await expect(deleteAnswering('connect EACCES')).rejects.toThrow(
+    await expect(stopAnswering('connect EACCES')).rejects.toThrow(
       /supervisor-handoff-stop-refused/,
     );
   });
@@ -165,12 +175,12 @@ describe('a release that leaves PM2 takes its process down first', () => {
     const issued: string[][] = [];
 
     await expect(
-      retirePredecessorPm2Processes({
+      stopPredecessorPm2Processes({
         supervisorId: 'systemd',
         activeLayout: layout,
         targetBindingStrategy: 'disruptive',
         cwd,
-        onStopIssued: (names) => issued.push([...names]),
+        onStopIssued: (names: readonly string[]) => issued.push([...names]),
       }),
     ).rejects.toThrow(
       /supervisor-handoff-host-pm2-refused: example-bot .*release-without-pm2/,

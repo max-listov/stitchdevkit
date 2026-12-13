@@ -67,6 +67,13 @@ interface DevStandRoleStatus {
   subState: string;
   mainPid: number | null;
   memoryCurrentBytes: number | null;
+  /**
+   * Restarts the supervisor made since the role was last started by hand: systemd's `NRestarts`,
+   * launchd's `runs` less the first. `null` when the supervisor does not say.
+   */
+  restarts: number | null;
+  /** When the running process started, ISO-8601; `null` when the role runs no process. */
+  startedAt: string | null;
   unitFileState: DevStandUnitFileState;
   installedSha256: string | null;
   desiredSha256: string;
@@ -348,6 +355,8 @@ export async function statusDevStand(input: {
       subState: live?.subState ?? 'unknown',
       mainPid: live?.mainPid ?? null,
       memoryCurrentBytes: live?.memoryCurrentBytes ?? null,
+      restarts: live?.restarts ?? null,
+      startedAt: live?.startedAt ?? null,
       unitFileState,
       installedSha256,
       desiredSha256: unitPlan.contentSha256,

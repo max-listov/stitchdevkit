@@ -4,7 +4,7 @@ description: How a consumer connects the Biome preset, GritQL plugins, semantic 
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-01 20:52 +08:00
+updated: 2026-12-12 09:51 +04:00
 ---
 
 # Quality adoption
@@ -57,7 +57,7 @@ The consumer extends the base preset and registers only the plugins it needs:
 
 ```json
 {
-  "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
   "extends": [
     "stitchdevkit/quality/biome",
     "./.devkit/plugins/restricted-imports.json"
@@ -331,11 +331,33 @@ separately and are not masked as blocking. The policy checks constructs that can
 reliably expressed by one Biome rule, including silent catches and typed empty domain defaults;
 ordinary option bags are not classified as domain defaults.
 
-`domain-empty-default` does not check test files: `*.test.*`, `*.spec.*` and everything under
-`__tests__/`. There an empty default is the fixture itself: `offer(overrides: Partial<Offer> = {})`
-means "the base fixture without changes". Otherwise the consumer's list of warnings
-consists of such factories, and a real finding in production code drowns in it. In production
-code the rule works as before; `silent-catch` checks test files too.
+`domain-empty-default` does not check test files (`*.test.*`, `*.spec.*` and everything under
+`__tests__/`) or modules that exist for tests (`*.test-support.*`, `*.fixture.*`, `testing-*.*`,
+and everything under `testing/`, `fixtures/`, `test-support/`, `__fixtures__/`, `__mocks__/`,
+read relative to the scan's root). There an empty default is the fixture itself:
+`offer(overrides: Partial<Offer> = {})` means "the base fixture without changes". Otherwise the
+consumer's list of warnings consists of such factories, and a real finding in production code
+drowns in it. `silent-catch` checks test files too.
+
+The rule does not name an empty default the declared type already says is a whole value of it.
+For `= {}` that is a type none of whose members is required: `Partial<…>`, a literal of optional
+members or index signatures, `Record` over an index key (`string`, `number`, `symbol`,
+`PropertyKey`), their intersections and `Readonly<…>` of them, a member read by its key
+(`FeedPage['sets']`), and a named type read through its declaration — in the same file, in the
+relative module that declares or re-exports it, or in a package of the same workspace (a specifier
+that resolves, through the package's link, to a `.ts` source outside every `node_modules`) — whose
+members and bases are all optional. A required member anywhere in it is named; so is `Record` over
+literal keys, which requires each of them. For `= []` it is any array type (`T[]`, `readonly T[]`,
+`Array<T>`, `ReadonlyArray<T>`, an alias of one, a union holding one): an array type cannot require
+an element, so the empty list is its value for "none".
+
+A type the scan cannot read — a schema's inferred type (`z.output<typeof Input>`), a package
+installed from a registry, a path alias — is neither a finding nor clean: the rule does not know.
+Such a line is said in one line beside the findings, `ℹ️ semantic quality: N line(s) not checked,
+their type is not readable here (domain-empty-default N)`, and carried in the verdict as
+`uncheckedFindings`; it never counts among the findings for review. Measured in a consumer: after
+the readable types were settled, twenty-one of its last twenty-six lines were `z.output<…>` of a
+workspace schema, none hiding a field.
 
 **Which files enter the scan and the `policyInputDigest` is a contract.** Inside a git tree
 the list of sources is what git is ready to give: `git ls-files --cached --others

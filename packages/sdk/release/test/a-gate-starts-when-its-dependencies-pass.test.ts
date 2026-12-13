@@ -132,7 +132,9 @@ test('a failed gate stops what depends on it and every later wave, and the run n
     (error: unknown) => error,
   );
   if (!(failure instanceof AggregateError)) throw new Error('expected the wave failure');
-  expect(failure.message).toBe('Release gate wave 1 failed');
+  expect(failure.message).toStartWith(
+    'Release gate wave 1 failed: broken: Command failed (7): ',
+  );
   expect(failure.errors).toHaveLength(1);
   expect((await readFile(log, 'utf8')).trim().split('\n')).toEqual(['peer:end']);
 }, 60_000);

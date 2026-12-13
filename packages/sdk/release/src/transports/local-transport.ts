@@ -21,6 +21,7 @@ import {
   transportCarriesArtifact,
 } from './portable-staging.ts';
 import { preparePortableArtifact, runDirect } from './portable-transport.ts';
+import { shouldShipFullSourceBundle } from './repository.ts';
 import { siteAddressCheckOf } from './site-address-check.ts';
 
 /** Prepare source/install/generate on production without gates or activation. */
@@ -42,7 +43,20 @@ export async function prewarmDeployTransport(input: {
   const { signal, ...prepared } = input;
   const executables = { ...defaultTransportExecutables, ...input.executables };
   signal?.throwIfAborted();
-  await preparePortableArtifact(prepared);
+  const fullBundle = await shouldShipFullSourceBundle({
+    config: input.config,
+    mode: 'direct',
+    sha: input.sha,
+    activeSha: input.activeSha,
+    snapshot: input.snapshot ?? null,
+    ssh: executables.ssh,
+    ...(signal ? { signal } : {}),
+  });
+  signal?.throwIfAborted();
+  await preparePortableArtifact({
+    ...prepared,
+    ...(fullBundle ? { fullBundle: true } : {}),
+  });
   signal?.throwIfAborted();
   await runDirect({
     ...prepared,

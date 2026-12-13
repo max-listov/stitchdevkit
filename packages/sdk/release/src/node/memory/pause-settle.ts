@@ -51,7 +51,7 @@ export function buildPauseHistoryEntry(input: {
 }
 
 /** Minimal systemd stand control surface needed to judge and restore paused stands. */
-export interface PauseRecordStandControl {
+interface PauseRecordStandControl {
   held(names?: readonly string[]): Promise<string[] | null>;
   fallen(names: readonly string[]): Promise<string[] | null>;
   start(names: readonly string[]): Promise<void>;

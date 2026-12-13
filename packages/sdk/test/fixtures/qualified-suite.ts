@@ -15,10 +15,8 @@ import {
   PackageArtifactManifestSchema,
   ReviewTreePackageArtifactManifestSchema,
 } from '../../src/package-artifact.ts';
-import {
-  DEVKIT_PACKAGE_NAME,
-  type DevKitPackageName,
-} from '../../src/package-identity.ts';
+import { DEVKIT_PACKAGE_NAME } from '../../src/package-identity.ts';
+import type { SuitePackage } from '../../src/suite.ts';
 import { createSuiteManifest } from '../../src/suite.ts';
 import { packDevkitArtifact } from './packed-devkit.ts';
 
@@ -196,10 +194,9 @@ export async function qualifiedSuite(root: string, toolStitchkit?: string) {
   const { version } = JSON.parse(
     await readFile(path.join(source, 'package.json'), 'utf8'),
   );
-  const packages = [];
+  const packages: SuitePackage[] = [];
   let sourceSha = '';
-  const name: DevKitPackageName = DEVKIT_PACKAGE_NAME;
-  const archive = `${name.replace(/^@/, '').replaceAll('/', '-')}-${version}.tgz`;
+  const archive = `${DEVKIT_PACKAGE_NAME}-${version}.tgz`;
   const manifest = `${archive}.manifest.json`;
   const metadata = PackageArtifactManifestSchema.parse(
     JSON.parse(await readFile(path.join(archives, manifest), 'utf8')),
@@ -208,7 +205,7 @@ export async function qualifiedSuite(root: string, toolStitchkit?: string) {
     throw new Error('fixture SHA differs');
   sourceSha = metadata.sourceSha;
   packages.push({
-    name,
+    name: DEVKIT_PACKAGE_NAME,
     version,
     archive,
     sha256: metadata.sha256,

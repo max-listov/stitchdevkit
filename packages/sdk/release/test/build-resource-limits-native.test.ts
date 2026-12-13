@@ -129,7 +129,12 @@ nativeTest(
       if (waiting === null) throw new Error('waiter log missing');
       expect(await Bun.file(payload).exists()).toBeFalse();
       const observed = waiting.progress.events.map(stageLogProgress);
-      expect(observed.map((event) => event.kind)).toEqual(['build.admission']);
+      /* The engine's two build-resources lines reach the operator before the wait itself. */
+      expect(observed.map((event) => event.kind)).toEqual([
+        'engine.said',
+        'engine.said',
+        'build.admission',
+      ]);
       expect(renderReleaseProgress(stageLogProgress(waiting.queued))).toContain(
         'all slots are occupied',
       );
@@ -139,14 +144,21 @@ nativeTest(
         waiting.file,
         waiting.progress.cursor,
       );
+      /* The engine's closing build-resources line (`finished after … waiting`) follows the command. */
       expect(events.map((event) => event.type)).toEqual([
         'build-admission',
         'command-start',
         'command-finish',
+        'said',
       ]);
-      expect(events.map((event) => event.commandId)).toEqual(
-        Array(3).fill(waiting.queued.commandId),
-      );
+      expect(
+        events
+          .slice(0, 3)
+          .map((event) => ('commandId' in event ? event.commandId : null)),
+      ).toEqual(Array(3).fill(waiting.queued.commandId));
+      expect(events[3]).toMatchObject({
+        text: expect.stringContaining('finished after'),
+      });
       expect(events[0]).toMatchObject({
         notice: { status: 'admitted', waitMs: expect.any(Number) },
       });
@@ -254,6 +266,16 @@ for (const slots of [1, 2]) {
         const waiting = await waitingBuild(f.root);
         if (waiting === null) throw new Error('waiter log missing');
         expect(waiting.progress.events.map(stageLogProgress)).toEqual([
+          expect.objectContaining({
+            kind: 'engine.said',
+            line: expect.stringContaining(
+              'build resources: this node declares build classes',
+            ),
+          }),
+          expect.objectContaining({
+            kind: 'engine.said',
+            line: expect.stringContaining('runs bounded as build'),
+          }),
           expect.objectContaining({
             kind: 'build.admission',
             notice: { status: 'waiting', reason: 'capacity' },

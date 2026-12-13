@@ -1364,5 +1364,9 @@ sibling policy file `dev-stands.json` beside `apps-profile.json`, without wideni
 schema. `node-dev-stand` exposes `list`, `park`, `wake`, `pin`, `unpin` and `sweep` (also wired into
 Linux `stitchdevkit-apps-update.service` `ExecStartPost`). Read-only status is served through the
 resident read socket (`node-dev-stands-read`), and remote holds go through the runtime-owner service
-under the dedicated `dev-stand-pin` scope (`dev-stand-pin` / `dev-stand-unpin`). See
+under the dedicated `dev-stand-pin` scope (`dev-stand-pin` / `dev-stand-unpin`). Starting, stopping,
+restarting and removing stands and quick runs is one method from every surface (`devkit dev`,
+`devkit process`, the `devkit apps` console, the runtime owner's typed `app-control` call under the
+`app-control` scope), journaled with who asked, from where and how it ended; `devkit dev down
+--persist` keeps roles down after a reboot. See
 [dev-stands architecture](../../../docs/architecture/dev-stands.md).

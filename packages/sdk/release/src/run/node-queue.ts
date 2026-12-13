@@ -76,7 +76,7 @@ export const NodeQueueWaiterSchema = z.strictObject({
 });
 export type NodeQueueWaiter = z.infer<typeof NodeQueueWaiterSchema>;
 
-export const NodeQueueUnavailableReasonSchema = z.enum([
+const NodeQueueUnavailableReasonSchema = z.enum([
   'policy-unreadable',
   'registry-unreadable',
   'queue-unreadable',
@@ -110,43 +110,49 @@ export async function readNodeQueue(
   input: { profileFile?: string; now?: () => Date } & ProcessInstanceProbe = {},
 ): Promise<NodeQueueSnapshot> {
   const observedAt = (input.now ?? (() => new Date()))().toISOString();
-  const unavailable = (
-    reason: z.infer<typeof NodeQueueUnavailableReasonSchema>,
-    error?: unknown,
-  ) => {
-    const detail =
-      error === undefined
-        ? undefined
-        : error instanceof Error
-          ? error.message
-          : String(error);
-    return NodeQueueSnapshotSchema.parse({
-      status: 'unavailable',
-      observedAt,
-      reason,
-      ...(detail && detail.length > 0 ? { detail } : {}),
-    });
-  };
   let node: Awaited<ReturnType<typeof resolveNodeQueueState>>;
   try {
     node = await resolveNodeQueueState(input.profileFile);
   } catch (error) {
-    return unavailable('policy-unreadable', error);
+    return queueUnavailable(observedAt, 'policy-unreadable', error);
   }
   if (node === null)
     return NodeQueueSnapshotSchema.parse({ status: 'unmanaged', observedAt });
+  return readResolvedNodeQueue(node, observedAt, input);
+}
+
+function queueUnavailable(
+  observedAt: string,
+  reason: z.infer<typeof NodeQueueUnavailableReasonSchema>,
+  error: unknown,
+): NodeQueueSnapshot {
+  const detail = error instanceof Error ? error.message : String(error);
+  return NodeQueueSnapshotSchema.parse({
+    status: 'unavailable',
+    observedAt,
+    reason,
+    ...(detail ? { detail } : {}),
+  });
+}
+
+/** Read the same resolved queue whose arrivals an observer inspected. */
+export async function readResolvedNodeQueue(
+  node: NonNullable<Awaited<ReturnType<typeof resolveNodeQueueState>>>,
+  observedAt: string,
+  input: ProcessInstanceProbe & { now?: () => Date },
+): Promise<NodeQueueSnapshot> {
   const stateRoot = node.stateRoot;
   let registry: Awaited<ReturnType<typeof readRunAdmissions>>;
   try {
     registry = await readRunAdmissions(stateRoot);
   } catch (error) {
-    return unavailable('registry-unreadable', error);
+    return queueUnavailable(observedAt, 'registry-unreadable', error);
   }
   let waiters: Awaited<ReturnType<typeof readRunWaiters>>;
   try {
     waiters = await readRunWaiters(stateRoot, input);
   } catch (error) {
-    return unavailable('queue-unreadable', error);
+    return queueUnavailable(observedAt, 'queue-unreadable', error);
   }
   const holders: NodeQueueHolder[] = [];
   for (const entry of registry.admissions) {
@@ -161,7 +167,7 @@ export async function readNodeQueue(
       launcher = await readRunLauncherRecord(stateRoot, entry.admissionId);
       origin = await readRunOrigin(stateRoot, entry.admissionId);
     } catch (error) {
-      return unavailable('registry-unreadable', error);
+      return queueUnavailable(observedAt, 'registry-unreadable', error);
     }
     holders.push({
       id: entry.admissionId,
@@ -188,7 +194,7 @@ export async function readNodeQueue(
       meta = await readRunWaiterMeta(stateRoot, waiter.waitId);
       origin = await readRunOrigin(stateRoot, waiter.waitId);
     } catch (error) {
-      return unavailable('queue-unreadable', error);
+      return queueUnavailable(observedAt, 'queue-unreadable', error);
     }
     queueWaiters.push({
       position: index + 1,

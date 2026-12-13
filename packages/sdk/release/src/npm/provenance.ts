@@ -119,7 +119,7 @@ export function assertNpmProvenanceStatement(input: {
   });
 }
 
-export function assertResolvedNpmProvenanceStatement(input: {
+function assertResolvedNpmProvenanceStatement(input: {
   readonly statement: unknown;
   readonly pkg: { readonly name: string; readonly version: string };
   readonly sha512Hex: string;

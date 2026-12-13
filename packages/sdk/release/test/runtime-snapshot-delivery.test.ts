@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { createApplication } from 'stitchkit/application';
 import { ApplicationRuntimeSnapshotSchema } from '../src/contract/application-snapshot-protocol.ts';
 import { createRuntimeSnapshotDelivery } from '../src/runtime/snapshot-delivery.ts';
-import { ApplicationSnapshotSchema as PublishedV1SnapshotSchema } from './fixtures/application-snapshot-v1.ts';
+import { PublishedV1ApplicationSnapshotSchema } from './fixtures/application-snapshot-v1.ts';
 
 const snapshot = () =>
   ApplicationRuntimeSnapshotSchema.parse(
@@ -10,15 +10,15 @@ const snapshot = () =>
   );
 
 test('the published v1 reader accepts the new writer without losing restarting evidence', () => {
-  const oldWriter = PublishedV1SnapshotSchema.parse({
+  const oldWriter = PublishedV1ApplicationSnapshotSchema.parse({
     ...snapshot(),
     restarting: ['database', 'worker'],
   });
   const newWriter = ApplicationRuntimeSnapshotSchema.parse(oldWriter);
-  expect(PublishedV1SnapshotSchema.parse(newWriter)).toEqual(oldWriter);
+  expect(PublishedV1ApplicationSnapshotSchema.parse(newWriter)).toEqual(oldWriter);
   expect(ApplicationRuntimeSnapshotSchema.parse(oldWriter)).toEqual(newWriter);
   const { restarting: _restarting, ...missing } = newWriter;
-  expect(PublishedV1SnapshotSchema.safeParse(missing).success).toBe(false);
+  expect(PublishedV1ApplicationSnapshotSchema.safeParse(missing).success).toBe(false);
   expect(ApplicationRuntimeSnapshotSchema.safeParse(missing).success).toBe(false);
 });
 

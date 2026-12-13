@@ -45,7 +45,7 @@ export interface ReleaseRuntimeAdapter {
   node?: ReleaseRuntimeNodeQuestion;
 }
 
-export interface ReleaseRuntimeNodeQuestion {
+interface ReleaseRuntimeNodeQuestion {
   /** The command the node runs, as its release launcher finds it, whose output is the version. */
   versionCommand: readonly [string, ...string[]];
   /** The version a commit declares, read from the files `read` returns at that commit. */
@@ -119,7 +119,7 @@ export interface ReleaseBuildInputProvider {
   fingerprint(context: ReleaseBuildInputContext): Promise<string>;
 }
 
-export interface ReleaseContentInspection {
+interface ReleaseContentInspection {
   desiredFingerprint: string;
   currentFingerprint: string;
   changes: string[];
@@ -235,7 +235,7 @@ export interface MaintenanceProcessQuiescence {
  * and its later observation hold exactly this; an activation holds it with what a start needs
  * (`ReleaseProcessActivationInput`).
  */
-export interface ReleaseProcessActivationPlan {
+interface ReleaseProcessActivationPlan {
   /** Engine-observed maintenance stop, authenticated again before replacing a stopped predecessor. */
   maintenanceQuiescence?: MaintenanceProcessQuiescence;
   /** The engine durably records stop/start boundaries before the supervisor proceeds. */
@@ -259,6 +259,12 @@ export interface ReleaseProcessActivationPlan {
    * in the public shape only for source compatibility with direct adapter fixtures.
    */
   restoreCurrent?(): Promise<void>;
+  /**
+   * Register the supervisor's own undo for a completed activation, held only across a
+   * supervisor migration handoff so a failed post-activation verification can stop and remove
+   * the newly installed units before returning service to the predecessor.
+   */
+  onRollbackActivation?(undo: () => Promise<void>): void;
 }
 
 /** The plan of an activation with what its starts need. */
@@ -322,7 +328,7 @@ export interface SystemdManagedBootBinding {
 }
 
 /** Input form of `SystemdManagedBootBinding` where `group` may be omitted and defaults to `user`. */
-export type SystemdManagedBootBindingInput = Omit<SystemdManagedBootBinding, 'group'> & {
+type SystemdManagedBootBindingInput = Omit<SystemdManagedBootBinding, 'group'> & {
   /** OS group the unit runs under; defaults to `user` when omitted. */
   group?: string;
 };

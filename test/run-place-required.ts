@@ -89,7 +89,7 @@ export async function readProcessCmdline(options?: {
  * Whether this node queues heavy runs: it declares a run policy, it declares none, or a policy file
  * is there and cannot be read, which says nothing about whether the node has a queue.
  */
-export type NodeRunQueueState = 'present' | 'absent' | { unreadable: string };
+type NodeRunQueueState = 'present' | 'absent' | { unreadable: string };
 
 /**
  * The node's queue as its two policies say it: either one read is a queue, both absent is none, and

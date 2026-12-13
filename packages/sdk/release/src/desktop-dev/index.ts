@@ -48,8 +48,6 @@ export {
   DesktopDevExtraBinarySchema,
   type DesktopDevLaunchdManager,
   DesktopDevLaunchdManagerSchema,
-  type DesktopDevManager,
-  DesktopDevManagerSchema,
   type DesktopDevOtherVariant,
   DesktopDevOtherVariantSchema,
   type DesktopDevRestartGateDeclaration,
@@ -282,6 +280,7 @@ export {
   type ViteWatchLimits,
   type ViteWatchPorts,
   type ViteWatchState,
+  type ViteWatchStepFailure,
   watchVite,
   workingThroughSilence,
 } from './vite-watch.ts';

@@ -29,18 +29,24 @@ import {
   segmentFileName,
 } from './journal-storage.ts';
 
-export const DEFAULT_EVENT_SEGMENT_MAX_BYTES = 4 * 1_048_576;
-export const DEFAULT_EVENT_RETENTION_MAX_BYTES = 64 * 1_048_576;
-export const DEFAULT_EVENT_RETENTION_MAX_AGE_MS = 7 * 86_400_000;
+const DEFAULT_EVENT_SEGMENT_MAX_BYTES = 4 * 1_048_576;
+const DEFAULT_EVENT_RETENTION_MAX_BYTES = 64 * 1_048_576;
+const DEFAULT_EVENT_RETENTION_MAX_AGE_MS = 7 * 86_400_000;
 
-export const NodeEventWatermarksSchema = z.strictObject({
+const NodeEventWatermarksSchema = z.strictObject({
   schema: z.literal('node-events-watermarks/v1'),
   failureSequence: z.number().int().nonnegative().default(0),
+  /** The last record of the node's application control journal already indexed. */
+  appsControlSequence: z.number().int().nonnegative().default(0),
   observationCursor: z.string().min(1).nullable().default(null),
   activeRunIds: z.array(z.string()).default([]),
   queuedRunIds: z.array(z.string()).default([]),
+  /** Absent before the first queue read. Null means the read saw no arrivals. */
+  runArrivalCursor: z.uuid().nullable().optional(),
   pausedUnits: z.array(z.string()).default([]),
   gateRecorded: z.record(z.string(), z.string()).default({}),
+  /** The last record of this machine's publication journal already indexed. */
+  publicationCursor: z.string().min(1).nullable().default(null),
   sectionRevisions: z.record(z.string(), z.string()).default({}),
   updatedAt: UtcInstantSchema,
 });
@@ -48,7 +54,7 @@ export type NodeEventWatermarks = z.infer<typeof NodeEventWatermarksSchema>;
 
 export type AppendNodeEventInput = Omit<NodeEventWriter, 'schema' | 'cursor'>;
 
-export interface NodeEventJournalOptions {
+interface NodeEventJournalOptions {
   readonly stateRoot: string;
   readonly segmentMaxBytes?: number;
   readonly retentionMaxBytes?: number;

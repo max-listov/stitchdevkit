@@ -29,7 +29,7 @@ export const CANONICAL_PORTS = { API_PORT: '4000', WEB_PORT: '3000' };
 const PROCESS_NAMES = ['api', 'worker', 'web'];
 const ENV_BIN = '/usr/bin/env';
 
-export interface HandoffFakeUnitRecord {
+interface HandoffFakeUnitRecord {
   state: SystemdUnitState;
   pid: number;
   restartCount: number;

@@ -28,7 +28,7 @@ import {
  * - `node`: the node itself, bound by its own profile (`first-host` of an application,
  *   `deploy deployment-install`, `release-run` and every command of the engine).
  */
-export type ReleaseCommandHalf =
+type ReleaseCommandHalf =
   | 'declaration'
   | 'repository'
   | 'launch-diff'
@@ -50,6 +50,7 @@ const ENGINE_ROLLBACK_FLAGS: ReadonlySet<string> = new Set([
   '--node-profile-file',
   '--node-port-range',
   '--process-mode',
+  '--public-verification',
   '--invocation-id',
 ]);
 

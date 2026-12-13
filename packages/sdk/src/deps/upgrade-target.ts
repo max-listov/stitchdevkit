@@ -20,7 +20,7 @@ import type { RegistryPackageMetadata } from './stable-registry.ts';
  *    dependency stays where it is, and the decision says why.
  */
 
-export type UpgradeDecision =
+type UpgradeDecision =
   | { readonly kind: 'upgrade'; readonly version: string }
   /** The current version is the `latest` release: nothing to do and nothing to report. */
   | { readonly kind: 'up-to-date' }

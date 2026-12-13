@@ -53,6 +53,16 @@ const NodeEventsReadRequestSchema = RequestBaseSchema.extend({
   ...NodeEventsReadInputSchema.shape,
 }).strict();
 
+/**
+ * How long the node may hold this request before it answers: the long poll of `node-events-read`
+ * waits up to `waitMs` for an event, and every other read answers at once. A deadline that does not
+ * add it expires under a reader that is working — a local socket read bounded at two seconds met a
+ * `followNodeEvents` asking for twenty and answered `timeout` on every page.
+ */
+export function residentNodeReadHoldMs(request: ResidentNodeReadRequest): number {
+  return request.operation === NODE_EVENTS_READ ? request.waitMs : 0;
+}
+
 const NodeTargetLogReadRequestSchema = RequestBaseSchema.extend({
   operation: z.literal(NODE_TARGET_LOG_READ),
   ...NodeTargetLogReadInputBaseSchema.shape,
@@ -98,7 +108,6 @@ const ResidentNodeReadRequestUnionSchema = z.discriminatedUnion('operation', [
   }).strict(),
   RequestBaseSchema.extend({ operation: z.literal('node-routes-read') }).strict(),
   RequestBaseSchema.extend({ operation: z.literal('node-databases-read') }).strict(),
-  RequestBaseSchema.extend({ operation: z.literal('node-publications-read') }).strict(),
   RequestBaseSchema.extend({
     operation: z.literal('node-execution-capability-read'),
   }).strict(),
@@ -153,7 +162,6 @@ const KNOWN_RESIDENT_OPERATIONS = new Set<string>([
   'node-ports-read',
   'node-routes-read',
   'node-databases-read',
-  'node-publications-read',
   'node-execution-capability-read',
   NODE_DEV_STANDS_READ,
   NODE_TRAFFIC_SWITCH_READ,
@@ -177,7 +185,7 @@ const EnvelopeProbeSchema = z.object({
   operation: z.string().min(1).max(128),
 });
 
-export type ParsedResidentNodeReadEnvelope =
+type ParsedResidentNodeReadEnvelope =
   | {
       status: 'ok';
       request: ResidentNodeReadRequest;

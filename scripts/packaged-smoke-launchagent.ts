@@ -11,7 +11,7 @@ export interface SmokeLaunchAgent {
   plistFile: string;
 }
 
-export async function smokeLaunchctl(args: string[]) {
+async function smokeLaunchctl(args: string[]) {
   const outcome = await runFiniteCommand({
     argv: [LAUNCHCTL, ...args],
     environment: 'ambient',
@@ -37,7 +37,7 @@ export async function smokeLaunchctl(args: string[]) {
  * is asked for again until it is gone or this much time has passed; an inventory that cannot be
  * read is not waited on.
  */
-export interface SmokeAgentAbsence {
+interface SmokeAgentAbsence {
   waitMs: number;
   pause: () => Promise<void>;
 }

@@ -20,7 +20,7 @@ export const OFFLINE_SANDBOX_PROFILE =
   '(version 1)(allow default)(deny network-outbound (remote ip "*:*"))(allow network-outbound (remote ip "localhost:*"))';
 
 /** TEST-NET-1 (RFC 5737): routed nowhere, so only the sandbox can refuse it at once. */
-export const OFFLINE_PROBE_ADDRESS = '192.0.2.1';
+const OFFLINE_PROBE_ADDRESS = '192.0.2.1';
 const PROBE_TIMEOUT_MS = 30_000;
 const CURL_MAX_TIME_SECONDS = '5';
 const DEFAULT_SMOKE_TIMEOUT_MS = 5 * 60_000;

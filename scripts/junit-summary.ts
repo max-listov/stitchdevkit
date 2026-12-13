@@ -8,7 +8,7 @@
  * would only add memory. The report is deleted with the scratch directory, so without this
  * the evidence exists only while the run does.
  */
-export interface JunitFileTime {
+interface JunitFileTime {
   file: string;
   seconds: number;
 }

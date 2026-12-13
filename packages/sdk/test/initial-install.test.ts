@@ -4,11 +4,12 @@ import path from 'node:path';
 import { z } from 'zod';
 import { requireProcess } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
+import { MINIMUM_CONSUMER_RELEASE } from '../src/consumer-update/owner-protocol.ts';
 import { createConsumerUpdatePlan } from '../src/consumer-update/plan.ts';
 import { doctorConsumer } from '../src/doctor.ts';
 import { createConsumerInstallPlan, fileSha256, inspectSelf } from '../src/index.ts';
 import { applyPlanUnderTest } from './fixtures/apply-plan.ts';
-import { createSuiteFixture } from './fixtures/suite-fixture.ts';
+import { createSuiteFixture, releaseAfterMinimum } from './fixtures/suite-fixture.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -29,7 +30,7 @@ test('zero-state plan installs real packed packages without a fabricated predece
   expect(await Bun.file(path.join(input.consumerRoot, 'bun.lock')).exists()).toBe(true);
   await expect(createConsumerInstallPlan(input)).rejects.toThrow('already has a receipt');
   expect((await createConsumerUpdatePlan(input)).previousIdentity.versions).toEqual([
-    '0.234.0',
+    MINIMUM_CONSUMER_RELEASE,
   ]);
 });
 
@@ -159,7 +160,7 @@ test('an update whose rollback is incomplete keeps its recovery files outside th
       },
     })}\n`,
   );
-  const next = await createSuiteFixture(tempRoot, '0.235.0');
+  const next = await createSuiteFixture(tempRoot, releaseAfterMinimum(1));
   const update = await createConsumerUpdatePlan({
     consumerRoot: input.consumerRoot,
     suiteManifestPath: next.suiteManifestPath,
@@ -224,7 +225,7 @@ test('workspace and standalone packages install and update through exactly two l
       })
     ).checks.find((check) => check.id === 'lockfiles');
   expect(await lockCheck()).toMatchObject({ status: 'passed' });
-  const next = await createSuiteFixture(tempRoot, '0.235.0');
+  const next = await createSuiteFixture(tempRoot, releaseAfterMinimum(1));
   const update = await createConsumerUpdatePlan({
     consumerRoot: input.consumerRoot,
     suiteManifestPath: next.suiteManifestPath,
@@ -264,12 +265,12 @@ test('workspace and standalone packages install and update through exactly two l
     'scripts/release/package.json',
   ]) {
     expect(await readFile(path.join(input.consumerRoot, relative), 'utf8')).toContain(
-      'stitchdevkit-0.235.0.tgz',
+      `stitchdevkit-${releaseAfterMinimum(1)}.tgz`,
     );
   }
   for (const root of expectedRoots)
     expect(await readFile(path.join(root, 'bun.lock'), 'utf8')).toContain(
-      'stitchdevkit-0.235.0.tgz',
+      `stitchdevkit-${releaseAfterMinimum(1)}.tgz`,
     );
   expect(await Bun.file(backendLock).exists()).toBe(false);
   expect(await lockCheck()).toMatchObject({ status: 'passed' });
@@ -322,7 +323,7 @@ test('a workspace member declaring a suite package must be declared too', async 
       name: '@fixture/hub',
       version: '0.0.0',
       dependencies: {
-        stitchdevkit: 'file:../../.devkit/archives/stitchdevkit-0.234.0.tgz',
+        stitchdevkit: `file:../../.devkit/archives/stitchdevkit-${MINIMUM_CONSUMER_RELEASE}.tgz`,
       },
     })}\n`,
   );

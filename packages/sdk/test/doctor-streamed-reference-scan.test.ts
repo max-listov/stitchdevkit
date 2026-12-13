@@ -3,15 +3,16 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { requireProcess } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
+import { MINIMUM_CONSUMER_RELEASE } from '../src/consumer-update/owner-protocol.ts';
 import { doctorConsumer } from '../src/doctor.ts';
 import { createConsumerInstallPlan, planConsumerUpdate } from '../src/index.ts';
 import { applyPlanUnderTest } from './fixtures/apply-plan.ts';
-import { createSuiteFixture } from './fixtures/suite-fixture.ts';
+import { createSuiteFixture, releaseAfterMinimum } from './fixtures/suite-fixture.ts';
 
 const tempRoot = temporaryRoots();
 
 test('doctor passes over a large ignored directory and still finds an active previous-release pin', async () => {
-  const current = await createSuiteFixture(tempRoot, '0.234.0');
+  const current = await createSuiteFixture(tempRoot, MINIMUM_CONSUMER_RELEASE);
   await applyPlanUnderTest(await createConsumerInstallPlan(current));
   const root = current.consumerRoot;
   await requireProcess(['git', 'add', '-A'], root);
@@ -28,7 +29,12 @@ test('doctor passes over a large ignored directory and still finds an active pre
     ],
     root,
   );
-  const next = await createSuiteFixture(tempRoot, '0.235.0', {}, current.origin);
+  const next = await createSuiteFixture(
+    tempRoot,
+    releaseAfterMinimum(1),
+    {},
+    current.origin,
+  );
   const update = await planConsumerUpdate({
     consumerRoot: root,
     suiteManifestPath: next.suiteManifestPath,

@@ -16,7 +16,7 @@ import type { BacklogReferenceResult } from '../../src/backlog-reference.ts';
  * the specification. And refusals are mandatory — the happy path is where two
  * parsers always agree, so a corpus of valid tokens measures nothing.
  */
-export type BacklogConformanceCase = {
+type BacklogConformanceCase = {
   /** Why this case exists; a case nobody can explain is a case nobody can fix. */
   readonly about: string;
   readonly token: string;
@@ -177,7 +177,7 @@ export const BACKLOG_REFERENCE_CONFORMANCE: readonly BacklogConformanceCase[] =
  * eighteen backlogs, and the report said every reference named a file. A corpus
  * of tokens measures a parser; the form has to be measured where it lives.
  */
-export type BacklogFieldFormCase = {
+type BacklogFieldFormCase = {
   readonly about: string;
   readonly document: string;
   /** Field, 1-based line and the written value, in the order they occur. */
@@ -245,7 +245,7 @@ export const BACKLOG_FIELD_FORM_CONFORMANCE: readonly BacklogFieldFormCase[] =
  * How one written value splits into tokens. A sequence never reaches this
  * layer — its items are separate lines, and that is `BACKLOG_FIELD_FORM_CONFORMANCE`.
  */
-export type BacklogSplitCase = {
+type BacklogSplitCase = {
   readonly about: string;
   readonly value: string;
   readonly expect: readonly string[];

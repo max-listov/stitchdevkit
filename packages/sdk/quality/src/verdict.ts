@@ -3,6 +3,7 @@ import packageMetadata from '../../package.json' with { type: 'json' };
 import { lstatOrNull } from '../../src/fs-presence.ts';
 import { DEVKIT_PACKAGE_NAME } from '../../src/package-identity.ts';
 import { resolveReleaseProjectModule } from '../../src/release-project-modules.ts';
+import { findLocaleKeyFindings } from './locale-key-parity.ts';
 import { readPassport } from './passport.ts';
 import { validatePassportDependencyPins } from './passport-dependencies.ts';
 import { validatePassportDependencyTarballs } from './passport-dependency-tarballs.ts';
@@ -20,6 +21,7 @@ import {
   type SemanticFinding,
 } from './semantic-policy.ts';
 import { strictSignalPrefixesJudgingNothing } from './semantic-strict-signals.ts';
+import { findWorkspaceModuleFindings } from './semantic-workspace-findings.ts';
 
 /** What one check of the tree found; nothing of it is written anywhere. */
 export interface QualityVerdict {
@@ -27,6 +29,8 @@ export interface QualityVerdict {
   scannedFiles: number;
   blockingFindings: SemanticFinding[];
   reviewOnlyFindings: SemanticFinding[];
+  /** Lines a rule could not judge, said as a count beside the findings and never as one of them. */
+  uncheckedFindings: SemanticFinding[];
   /** Rules this repository declared it defers, so a green verdict says what it excluded. */
   deferredRules: string[];
 }
@@ -163,6 +167,16 @@ export async function evaluateQuality(input: { root: string }): Promise<QualityV
   const extraReleaseFiles = [...extraReleaseSet].sort();
   const semanticFindings = [
     ...findSemanticFindings(files, { root, strictSignals }),
+    ...(await findWorkspaceModuleFindings({ root, files })),
+    ...(declared.rules?.i18n === undefined
+      ? []
+      : findLocaleKeyFindings(root, declared.rules.i18n).map(
+          (finding): SemanticFinding => ({
+            rule: 'locale-key-parity',
+            severity: 'error',
+            ...finding,
+          }),
+        )),
     ...findCalendarVersionZoneFindings(extraReleaseFiles),
   ];
   const diffFindings = await diffWeakeningOrBoundary(root);
@@ -177,6 +191,7 @@ export async function evaluateQuality(input: { root: string }): Promise<QualityV
     scannedFiles: files.length,
     blockingFindings: findings.filter((finding) => finding.severity === 'error'),
     reviewOnlyFindings: findings.filter((finding) => finding.severity === 'warning'),
+    uncheckedFindings: findings.filter((finding) => finding.severity === 'unchecked'),
     deferredRules: declaration === null ? [] : deferredRules(declaration),
   };
 }

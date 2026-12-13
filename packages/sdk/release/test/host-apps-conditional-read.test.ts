@@ -434,7 +434,6 @@ describe('conditional host-apps reads through the owner service', () => {
       ports: unused,
       routes: unused,
       databases: unused,
-      publications: unused,
       receipt: unused,
       log: unused,
     };

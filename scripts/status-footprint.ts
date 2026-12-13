@@ -20,7 +20,7 @@ const RUN_ROOT = /^(?:stitchdevkit|stitchdevkit-release|devkit-run)[-.]/;
  */
 const ACCOUNT_ROOT = /^stitchdevkit-(?:\d+|user)$/;
 
-export type FootprintPlaces = {
+type FootprintPlaces = {
   readonly temporary: string;
   readonly cache: string;
 };
@@ -39,7 +39,7 @@ export function footprintPlaces(
 }
 
 /** How the bytes of one place are taken; injected so a place that cannot be measured can be shown. */
-export type PlaceMeasure = (place: string) => Promise<number>;
+type PlaceMeasure = (place: string) => Promise<number>;
 
 /**
  * The apparent bytes of one place: a file's size, a directory's files (a hard link once), nothing for
@@ -76,14 +76,14 @@ async function bytesOf(
 }
 
 /** What one kind of DevKit leftover occupies: how many places, and their bytes. */
-export type FootprintPart = { readonly count: number; readonly bytes: number };
+type FootprintPart = { readonly count: number; readonly bytes: number };
 
 /**
  * What DevKit occupies on this machine outside the checkout, measured, or the reason it could
  * not be. Read-only: `readdir` and `lstat`, nothing is removed, so a reader that only watches the
  * machine (a monitor) can take it as it is.
  */
-export type Footprint =
+type Footprint =
   | {
       readonly schema: 'devkit-footprint/v1';
       readonly state: 'ok';

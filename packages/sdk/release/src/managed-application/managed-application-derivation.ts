@@ -51,9 +51,15 @@ export function derivedProbes(
      * It cannot be spread across several: it verifies one thing, and which one
      * is a question only the caller could answer.
      */
+    if (role.primary && readiness && role.readinessProbeId !== undefined)
+      throw new Error(
+        `role ${role.id} already names readiness probe ${role.readinessProbeId}, so the application cannot also override its readiness`,
+      );
     const declared =
       (role.primary ? readiness : undefined) ??
-      (role.readiness ? readinessFromDeclaration(role.readiness, role) : null);
+      (role.readiness && role.readinessProbeId === undefined
+        ? readinessFromDeclaration(role.readiness, role)
+        : null);
     if (declared) {
       probes.push({
         ...declared,
@@ -63,6 +69,10 @@ export function derivedProbes(
       });
     }
     for (const roleProbe of role.probes ?? []) {
+      if (roleProbe.process !== undefined && roleProbe.process !== role.processName)
+        throw new Error(
+          `role ${role.id} probe ${roleProbe.id} names process ${roleProbe.process}, expected ${role.processName}`,
+        );
       probes.push(
         roleProbe.phase === 'pre-activation' || roleProbe.process !== undefined
           ? roleProbe
@@ -161,8 +171,10 @@ function readinessFromDeclaration(
   };
 }
 
-export function readinessProbeId(role: ResolvedApplicationRole): string {
-  return `${role.id}-readiness`;
+export function readinessProbeId(
+  role: Pick<ResolvedApplicationRole, 'id' | 'readinessProbeId'>,
+): string {
+  return role.readinessProbeId ?? `${role.id}-readiness`;
 }
 
 /** All declared probe ids bound to `role` that exist in `probeIds`. */

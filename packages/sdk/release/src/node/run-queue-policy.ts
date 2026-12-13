@@ -23,7 +23,7 @@ export const NodeRunQueuePolicyFileSchema = z.strictObject({
   concurrentRuns: z.number().int().positive().default(1),
   stateRoot: z.string().startsWith('/').optional(),
 });
-export type NodeRunQueuePolicyFile = z.infer<typeof NodeRunQueuePolicyFileSchema>;
+type NodeRunQueuePolicyFile = z.infer<typeof NodeRunQueuePolicyFileSchema>;
 
 export interface NodeRunQueuePolicy {
   concurrentRuns: number;

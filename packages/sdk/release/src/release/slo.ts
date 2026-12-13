@@ -69,7 +69,7 @@ export function describePrepareCacheDecision(
   return `  prepare-cache ${cache.id}=${verdict} ${seconds(spent)}${comparison} · ${breakdown}`;
 }
 
-export function coldPrepareReason(
+function coldPrepareReason(
   decision: PrepareCacheEvidence['decision'] | null | undefined,
 ): NonNullable<ReleaseCommandResult['slo']>['coldPrepareReason'] {
   if (decision === 'skipped-below-threshold') return 'preparation-too-cheap-to-cache';

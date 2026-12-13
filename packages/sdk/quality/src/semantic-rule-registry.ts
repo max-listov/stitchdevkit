@@ -68,6 +68,30 @@ export const SEMANTIC_RULES = [
     hint: 'Surface collector failures instead of collapsing them into empty arrays/null without explanation.',
   },
   {
+    id: 'name-alias',
+    severity: 'error',
+    summary: 'second name(s) for one binding',
+    hint: 'Use the binding by its own name, or rename it where it is declared; keep a second name only with // alias: <reason>.',
+  },
+  {
+    id: 'unused-export',
+    severity: 'error',
+    summary: 'export(s) no module imports and no package publishes',
+    hint: 'Drop the export, and the declaration if nothing uses it; keep one only with // unused-export: <reason>.',
+  },
+  {
+    id: 'shadowed-contract-type',
+    severity: 'error',
+    summary: 'type(s) declared again under a name a workspace dependency publishes',
+    hint: 'Import the type from the workspace package that publishes it; keep a second one only with // shadowed-contract-type: <reason>.',
+  },
+  {
+    id: 'locale-key-parity',
+    severity: 'error',
+    summary: 'locale file(s) whose keys differ from the catalog',
+    hint: 'Give every locale of the catalog the same keys as its reference locale.',
+  },
+  {
     id: 'non-utc-release-version-zone',
     severity: 'error',
     summary: 'non-UTC calendar release version time zone(s)',

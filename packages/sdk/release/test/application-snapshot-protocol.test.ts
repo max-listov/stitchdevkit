@@ -8,7 +8,7 @@ import {
   ApplicationRuntimeSnapshotSchema,
 } from '../src/contract/application-snapshot-protocol.ts';
 import { createRuntimeSnapshotDelivery } from '../src/runtime/snapshot-delivery.ts';
-import { ApplicationSnapshotSchema as PublishedV1Schema } from './fixtures/application-snapshot-v1.ts';
+import { PublishedV1ApplicationSnapshotSchema } from './fixtures/application-snapshot-v1.ts';
 import onStitchkit0108 from './fixtures/application-snapshots/stitchkit-0.108.1.json';
 import onStitchkit0109 from './fixtures/application-snapshots/stitchkit-0.109.1.json';
 
@@ -38,15 +38,20 @@ test('applications on either StitchKit publish snapshots that the protocol and t
     '0.109.1',
   ]);
   for (const { stitchkit, ready, midRestart } of recordings) {
-    expect(PublishedV1Schema.parse(ready).restarting, stitchkit).toEqual([]);
+    expect(
+      PublishedV1ApplicationSnapshotSchema.parse(ready).restarting,
+      stitchkit,
+    ).toEqual([]);
     // The restart window is real evidence: the resources being replaced are named while it lasts.
-    const window = PublishedV1Schema.parse(midRestart);
+    const window = PublishedV1ApplicationSnapshotSchema.parse(midRestart);
     expect(window.restarting.length, stitchkit).toBeGreaterThan(0);
     for (const snapshot of [ready, midRestart]) {
       const read = ApplicationRuntimeSnapshotSchema.parse(snapshot);
-      expect(read, stitchkit).toEqual(PublishedV1Schema.parse(snapshot));
+      expect(read, stitchkit).toEqual(
+        PublishedV1ApplicationSnapshotSchema.parse(snapshot),
+      );
       // A reader of the published v1 takes what this writer re-publishes, restart window intact.
-      expect(PublishedV1Schema.parse(read), stitchkit).toEqual(read);
+      expect(PublishedV1ApplicationSnapshotSchema.parse(read), stitchkit).toEqual(read);
     }
   }
 });
@@ -54,7 +59,7 @@ test('applications on either StitchKit publish snapshots that the protocol and t
 test('the protocol accepts and refuses exactly what the published v1 reader does', () => {
   const [recording] = recordings;
   if (!recording) throw new Error('recorded snapshot unavailable');
-  const base = PublishedV1Schema.parse(recording.midRestart);
+  const base = PublishedV1ApplicationSnapshotSchema.parse(recording.midRestart);
   const resource = base.resources[0];
   if (!resource) throw new Error('recorded snapshot has no resource');
   const without = (field: string) =>
@@ -105,9 +110,10 @@ test('the protocol accepts and refuses exactly what the published v1 reader does
     ['a string for a flag', { ...base, ready: 'true' }, false],
   ];
   for (const [name, value, accepted] of corpus) {
-    expect(PublishedV1Schema.safeParse(value).success, `published reader: ${name}`).toBe(
-      accepted,
-    );
+    expect(
+      PublishedV1ApplicationSnapshotSchema.safeParse(value).success,
+      `published reader: ${name}`,
+    ).toBe(accepted);
     expect(
       ApplicationRuntimeSnapshotSchema.safeParse(value).success,
       `protocol: ${name}`,
@@ -120,7 +126,9 @@ test('the form of the protocol equals the form of the published v1 reader', () =
     const { required = [], ...rest } = z.toJSONSchema(schema, { io: 'input' });
     return { ...rest, required: [...required].sort() };
   };
-  expect(form(ApplicationRuntimeSnapshotSchema)).toEqual(form(PublishedV1Schema));
+  expect(form(ApplicationRuntimeSnapshotSchema)).toEqual(
+    form(PublishedV1ApplicationSnapshotSchema),
+  );
 });
 
 test('the runtime helper delivers the snapshot of an application on either StitchKit, restart window included', async () => {

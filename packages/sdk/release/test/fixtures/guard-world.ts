@@ -11,7 +11,7 @@ import type { RunWorkloadManifest } from '../../src/run/workload/contract.ts';
 
 const roots = temporaryRoots();
 
-export const GUARD_ADMISSION_ID = 'c01bfe0f-47fc-49ed-93bc-b41e94ef534c';
+const GUARD_ADMISSION_ID = 'c01bfe0f-47fc-49ed-93bc-b41e94ef534c';
 export const GUARD_UNIT = `devkit-workload-${GUARD_ADMISSION_ID}.scope`;
 
 /** A real node state root and scratch root, a manifest naming them, and the admission the supervisor would have written. */

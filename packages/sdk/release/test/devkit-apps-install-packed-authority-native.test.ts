@@ -18,6 +18,7 @@ import {
   packedDevkit,
   parseJsonOutput,
 } from '../../../../test/fixtures/packed-consumer.ts';
+import { hostUnitsOutsideProbes } from '../../../../test/fixtures/probe-units.ts';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import {
@@ -106,9 +107,7 @@ nativeTest(
     });
 
     const nonProbeSystemdUnits = async () =>
-      (await readdir('/etc/systemd/system'))
-        .filter((name) => !name.startsWith('devkit-probe-'))
-        .sort();
+      hostUnitsOutsideProbes(await readdir('/etc/systemd/system'));
     const hostSystemdBefore = await nonProbeSystemdUnits();
     const hostBinBefore = (await readdir('/usr/local/bin')).sort();
 
@@ -232,7 +231,7 @@ nativeTest(
       false,
     );
 
-    /* Host /etc/systemd/system (excluding concurrent devkit-probe-* native tests) and /usr/local/bin remain untouched. */
+    /* Only the concurrent native probes manage their own units on the host. */
     expect(await nonProbeSystemdUnits()).toEqual(hostSystemdBefore);
     expect((await readdir('/usr/local/bin')).sort()).toEqual(hostBinBefore);
   },

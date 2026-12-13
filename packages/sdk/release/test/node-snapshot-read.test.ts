@@ -15,6 +15,8 @@ import type { HostAppsDriver } from '../src/host-apps/driver-contract.ts';
 import { appendFailureEvent } from '../src/host-apps/failure-journal.ts';
 import { systemdObservation } from '../src/host-apps/systemd-observation.ts';
 import { createNodeEventJournal } from '../src/node/events/journal.ts';
+import { appendPauseHistory } from '../src/node/memory/pause-history.ts';
+import { RELEASE_MEMORY_PAUSES } from '../src/node/memory/stand-pause.ts';
 import { NODE_OBSERVATION_DESCRIPTOR } from '../src/node/observation/descriptor.ts';
 import { NODE_OBSERVATION_REVISION } from '../src/node/observation/policy.ts';
 import { readNodeSnapshot } from '../src/node/read/node-contract-client.ts';
@@ -23,6 +25,10 @@ import type { ResidentNodeReadHandlers } from '../src/node/resident/node-read-di
 import { createResidentNodeReadProcessor } from '../src/node/resident/node-read-processor.ts';
 import { assembleNodeSnapshot } from '../src/node/snapshot/assemble.ts';
 import { NODE_SNAPSHOT_GZIP_SCHEMA_ID } from '../src/node/snapshot/contract.ts';
+import {
+  appendPublicationEvent,
+  type PublicationRunDeclaration,
+} from '../src/publication/observation.ts';
 
 const tempRoot = temporaryRoots();
 const SAMPLE_SHA = 'a'.repeat(40);
@@ -55,6 +61,16 @@ async function buildSnapshotFixture(
       nodeId: 'node-alpha',
       environment: 'production',
       stateRoot,
+    }),
+  );
+
+  /* The node's declaration of its stands names where `shop-dev` lives. */
+  await writeFile(
+    path.join(etcDir, 'dev-stands.json'),
+    JSON.stringify({
+      schema: 'node-dev-stands-policy/v1',
+      autoPark: { enabled: false, defaultIdleAfterSeconds: 3600 },
+      stands: [{ id: 'shop-dev', projectId: 'shop', projectRoot: '/srv/dev/shop' }],
     }),
   );
 
@@ -292,12 +308,14 @@ async function buildSnapshotFixture(
     },
   };
 
+  const publicationRoot = path.join(root, 'publications');
   const eventOrder: string[] = [];
   const snapshotHandler = (input: Parameters<typeof assembleNodeSnapshot>[0]) =>
     assembleNodeSnapshot(input, {
       profileFile,
       stateRoot,
       catalogFile,
+      publicationRoot,
       devkitVersion: '0.320.0',
       now: () => new Date(NOW_ISO),
       driver,
@@ -318,12 +336,17 @@ async function buildSnapshotFixture(
           {
             id: 'shop-dev',
             projectId: 'shop',
-            state: 'hot',
+            state: 'pinned',
             since: NOW_ISO,
             permanent: false,
-            pin: null,
+            pin: {
+              until: NOW_ISO,
+              reason: 'demo for the client',
+              setBy: 'operator',
+              setAt: NOW_ISO,
+            },
             reclaimableBytes: 0,
-            lastFreedBytes: null,
+            lastFreedBytes: 2048,
             lastPark: null,
             lastWake: null,
             roles: [
@@ -341,6 +364,7 @@ async function buildSnapshotFixture(
               lastSourceChangeAt: NOW_ISO,
               sourceFileCount: 1,
               activeRuns: 0,
+              activeRunsSince: null,
               reason: null,
             },
           },
@@ -380,7 +404,6 @@ async function buildSnapshotFixture(
     ports: async () => ({}),
     routes: async () => ({}),
     databases: async () => ({}),
-    publications: async () => ({}),
     receipt: async () => ({}),
     log: async () => ({}),
     nodeSnapshot: snapshotHandler,
@@ -396,6 +419,7 @@ async function buildSnapshotFixture(
     root,
     profileFile,
     stateRoot,
+    publicationRoot,
     initialEvent,
     eventOrder,
     processRequest,
@@ -466,6 +490,35 @@ describe('node-snapshot-read contract, isolation, negotiation and capabilities',
       ).toBe(true);
     }
 
+    /* The stands section carries what `node-dev-stands-read` keeps about each stand. */
+    expect(first.data.sections.stands?.status).toBe('ok');
+    if (first.data.sections.stands?.status === 'ok') {
+      const { data } = first.data.sections.stands;
+      expect(data.policyConfigured).toBe(true);
+      expect(data.autoParkEnabled).toBe(false);
+      /* Each role names the root its stand is declared in, where `devkit dev` runs. */
+      expect(data.items.map((item) => [item.unit, item.projectRoot])).toEqual([
+        ['shop-dev-web.service', '/srv/dev/shop'],
+      ]);
+      expect(data.stands).toEqual([
+        {
+          standId: 'shop-dev',
+          projectId: 'shop',
+          lifecycle: 'pinned',
+          since: NOW_ISO,
+          permanent: false,
+          pin: {
+            until: NOW_ISO,
+            reason: 'demo for the client',
+            setBy: 'operator',
+            setAt: NOW_ISO,
+          },
+          reclaimableBytes: 0,
+          lastFreedBytes: 2048,
+        },
+      ]);
+    }
+
     /* gate, scheduled, stands, units sections all populated. */
     expect(first.data.sections.gate?.status).toBe('ok');
     if (first.data.sections.gate?.status === 'ok') {
@@ -500,6 +553,124 @@ describe('node-snapshot-read contract, isolation, negotiation and capabilities',
     expect(second.data.sections.releases?.status).toBe('unchanged');
     expect(second.data.sections.gate?.status).toBe('unchanged');
     expect(second.data.sections.units?.status).toBe('unchanged');
+  });
+
+  test("the memory section carries each run's closed pause as the node recorded it", async () => {
+    const fixture = await buildSnapshotFixture();
+    const nowMs = Date.parse(NOW_ISO);
+    await appendPauseHistory(
+      path.join(fixture.stateRoot, RELEASE_MEMORY_PAUSES),
+      [
+        {
+          schema: 'release-memory-pause-history/v1',
+          pid: 42_001,
+          admissionId: null,
+          label: 'shop-gate',
+          project: 'shop',
+          kind: 'gate',
+          stands: [{ name: 'shop-dev-web.service', reason: 'dev server holds 3 GiB' }],
+          pausedAt: new Date(nowMs - 60_000).toISOString(),
+          endedAt: new Date(nowMs - 30_000).toISOString(),
+          interrupted: true,
+          outcome: 'started-externally',
+          detail: null,
+        },
+      ],
+      { nowMs },
+    );
+    const res = await readNodeSnapshot(fixture.client);
+    if (res.status !== 'ok') throw new Error(`snapshot ${res.status}`);
+    const memory = res.data.sections.memory;
+    if (memory?.status !== 'ok') throw new Error(`memory ${memory?.status}`);
+    expect(memory.data.pauseRuns).toEqual([
+      expect.objectContaining({
+        label: 'shop-gate',
+        stands: [{ name: 'shop-dev-web.service', reason: 'dev server holds 3 GiB' }],
+        endedAt: new Date(nowMs - 30_000).toISOString(),
+        interrupted: true,
+        outcome: 'started-externally',
+      }),
+    ]);
+    /* The per-unit lines stay for the readers that read them. */
+    expect(memory.data.history).toEqual([
+      expect.objectContaining({ unit: 'shop-dev-web.service', action: 'resumed' }),
+    ]);
+  });
+
+  test('the releases section names the newest publications, each by its last transition', async () => {
+    const fixture = await buildSnapshotFixture();
+    const publish = async (
+      version: string,
+      transitions: ReadonlyArray<readonly [string, 'running' | 'verified' | 'failed']>,
+    ) => {
+      const run: PublicationRunDeclaration = {
+        identity: {
+          schemaVersion: 1,
+          kind: 'publication',
+          projectId: 'shop-kit',
+          registry: 'npm',
+          packageName: '@example/shop-kit',
+        },
+        invocationId: randomUUID(),
+        sha: 'b'.repeat(40),
+        version,
+        plannedStages: ['publish', 'verify'],
+      };
+      for (const [index, [stage, state]] of transitions.entries()) {
+        await appendPublicationEvent({
+          root: fixture.publicationRoot,
+          run,
+          transition: {
+            stage,
+            state,
+            transitionOrdinal: run.plannedStages.indexOf(stage) + 1,
+            occurredAt: new Date(
+              Date.parse(NOW_ISO) - 60_000 + index * 1_000,
+            ).toISOString(),
+            durationMs: state === 'running' ? null : 10,
+          },
+        });
+      }
+      return run.invocationId;
+    };
+    const done = await publish('1.0.0', [
+      ['publish', 'running'],
+      ['publish', 'verified'],
+      ['verify', 'running'],
+      ['verify', 'verified'],
+    ]);
+    const midway = await publish('1.1.0', [
+      ['publish', 'running'],
+      ['publish', 'verified'],
+    ]);
+    const res = await readNodeSnapshot(fixture.client);
+    if (res.status !== 'ok') throw new Error(`snapshot ${res.status}`);
+    const releases = res.data.sections.releases;
+    if (releases?.status !== 'ok') throw new Error(`releases ${releases?.status}`);
+    expect(
+      releases.data.publications.map(({ id, status, version, stage, packageName }) => ({
+        id,
+        status,
+        version,
+        stage,
+        packageName,
+      })),
+    ).toEqual([
+      {
+        id: midway,
+        status: 'running',
+        version: '1.1.0',
+        stage: 'publish',
+        packageName: '@example/shop-kit',
+      },
+      {
+        id: done,
+        status: 'succeeded',
+        version: '1.0.0',
+        stage: 'verify',
+        packageName: '@example/shop-kit',
+      },
+    ]);
   });
 
   test('fault isolation: corrupt run-envelope.json degrades runs/memory to unavailable while sibling sections stay ok', async () => {
@@ -570,6 +741,14 @@ describe('node-snapshot-read contract, isolation, negotiation and capabilities',
       status: 'refused',
       reason: 'unsupported-operation',
     });
+    /* A retired operation is one the node does not serve: an older caller learns it the same way. */
+    expect(
+      await fixture.processRequest(null, {
+        schema: 'resident-node-read-request/v1',
+        requestId: randomUUID(),
+        operation: 'node-publications-read',
+      }),
+    ).toMatchObject({ status: 'refused', reason: 'unsupported-operation' });
 
     /* Step 5: unknown field on node-snapshot-read is stripped and echoed in ignoredFields. */
     const withExtraField = await fixture.processRequest(null, {

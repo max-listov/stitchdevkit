@@ -204,7 +204,7 @@ export type HostAppSchedule = z.infer<typeof HostAppScheduleSchema>;
  * the role's two each route is on and whether a target it left still drains; straight to the
  * process; or that it cannot say, and why. New in `host-apps-snapshot/v3`.
  */
-export const HostAppTrafficSchema = z.discriminatedUnion('via', [
+const HostAppTrafficSchema = z.discriminatedUnion('via', [
   z.strictObject({
     via: z.literal('switch'),
     routes: z.array(

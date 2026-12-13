@@ -11,6 +11,8 @@ import {
   nextAppRole,
   telegramBotRole,
 } from '../managed-application/role-presets.ts';
+import { partsByDir, splitWorkspaceDependencies } from './app-capabilities.ts';
+import type { AppTree } from './app-tree.ts';
 import {
   type AppPackageManifest,
   readAppManifest,
@@ -32,38 +34,38 @@ async function lowerRole(input: {
   app: AppDeclaration;
   id: string;
   role: AppRole;
-  projectRoot: string;
+  tree: AppTree;
   root: AppPackageManifest;
   singleAppRole: boolean;
 }): Promise<ApplicationRole> {
   const { app, id, role, singleAppRole } = input;
-  const own =
-    role.dir === '.' ? input.root : await readAppManifest(input.projectRoot, role.dir);
+  const own = role.dir === '.' ? input.root : await readAppManifest(input.tree, role.dir);
   const why = `the release builds role ${id} with it`;
-  const attachPerRoleGates = app.gates?.perRole !== false;
+  const perRole = app.gates?.perRole;
+  const runsGate = (script: 'check' | 'test') =>
+    role.dir !== '.' &&
+    own.scripts?.[script] !== undefined &&
+    (Array.isArray(perRole) ? perRole.includes(script) : perRole !== false);
   const scripts = {
     build: requireAppScript(own, 'build', role.dir, why),
-    ...(attachPerRoleGates && role.dir !== '.' && own.scripts?.check !== undefined
-      ? { check: 'check' }
-      : {}),
-    ...(attachPerRoleGates && role.dir !== '.' && own.scripts?.test !== undefined
-      ? { test: 'test' }
-      : {}),
+    ...(runsGate('check') ? { check: 'check' } : {}),
+    ...(runsGate('test') ? { test: 'test' } : {}),
   };
   const workspaces =
     role.dir === '.'
       ? []
       : await transitiveWorkspaceInputs({
-          projectRoot: input.projectRoot,
+          tree: input.tree,
           root: input.root,
           roleDir: role.dir,
           roleManifest: own,
         });
   const dirInputs = role.dir === '.' ? ['src/**'] : [`${role.dir}/**`];
+  const workspace = splitWorkspaceDependencies(workspaces, partsByDir(app.parts));
   const inputs = [
     ...new Set([
       ...dirInputs,
-      ...workspaces,
+      ...workspace.inputs,
       ...(role.inputs ?? []),
       'package.json',
       'bun.lock',
@@ -78,13 +80,20 @@ async function lowerRole(input: {
     dir: role.dir,
     inputs,
     scripts,
-    logs: roleLogs(id),
+    logs: role.logs ?? roleLogs(id),
+    ...(role.launcher !== undefined ? { interpreter: role.launcher } : {}),
+    ...(role.budget !== undefined ? { resourceBudget: role.budget } : {}),
+    ...(role.runtimeStatePaths !== undefined
+      ? { runtimeStatePaths: role.runtimeStatePaths }
+      : {}),
     ...(Object.keys(mergedEnv).length > 0 ? { environment: mergedEnv } : {}),
     ...(role.unit !== undefined ? { unit: role.unit } : {}),
     ...(role.entry !== undefined ? { entrypoint: role.entry } : {}),
     ...(role.args !== undefined ? { args: [...role.args] } : {}),
     ...(role.stopMs !== undefined ? { stopTimeoutMs: role.stopMs } : {}),
     ...(role.probes !== undefined ? { probes: [...role.probes] } : {}),
+    ...(role.resourceLimits !== undefined ? { resourceLimits: role.resourceLimits } : {}),
+    ...(workspace.parts.length > 0 ? { componentDependencies: workspace.parts } : {}),
   };
   switch (role.preset) {
     case 'bunApi': {
@@ -93,6 +102,7 @@ async function lowerRole(input: {
         role.exclusiveResource ?? (role.polls ? defaultTelegramResource : undefined);
       return bunApiRole({
         ...common,
+        ...(role.readiness !== undefined ? { readinessProbeId: role.readiness } : {}),
         portEnvironmentName: role.portEnvironmentName,
         healthPath: health.path,
         ...(health.json !== undefined ? { healthJson: health.json } : {}),
@@ -107,6 +117,7 @@ async function lowerRole(input: {
       const health = appHealthSpec(role.health);
       return nextAppRole({
         ...common,
+        ...(role.readiness !== undefined ? { readinessProbeId: role.readiness } : {}),
         portEnvironmentName: role.portEnvironmentName,
         healthPath: health.path,
         ...(health.json !== undefined ? { healthJson: health.json } : {}),
@@ -132,20 +143,13 @@ async function lowerRole(input: {
     case 'bunWorker': {
       const exclusiveResource =
         role.exclusiveResource ?? (role.polls ? defaultTelegramResource : undefined);
+      const { dir, ...fields } = common;
       return ApplicationRoleSchema.parse({
-        id,
+        ...fields,
         entrypoint: role.entry ?? path.posix.join(role.dir, 'dist/index.js'),
-        packageRoot: role.dir,
-        cwd: role.dir,
-        inputs,
+        packageRoot: dir,
+        cwd: dir,
         outputs: [path.posix.join(role.dir, 'dist')],
-        scripts,
-        logs: roleLogs(id),
-        ...(Object.keys(mergedEnv).length > 0 ? { environment: mergedEnv } : {}),
-        ...(role.unit !== undefined ? { unit: role.unit } : {}),
-        ...(role.args !== undefined ? { args: [...role.args] } : {}),
-        ...(role.stopMs !== undefined ? { stopTimeoutMs: role.stopMs } : {}),
-        ...(role.probes !== undefined ? { probes: [...role.probes] } : {}),
         ...(exclusiveResource !== undefined
           ? { exclusive: { resource: exclusiveResource } }
           : {}),
@@ -225,7 +229,7 @@ function assertSingleAppRoleSupported(app: AppDeclaration, role: AppRole): void 
  */
 export async function resolveExpandedRoles(input: {
   app: AppDeclaration;
-  projectRoot: string;
+  tree: AppTree;
   root: AppPackageManifest;
   environment: string;
 }): Promise<
@@ -240,7 +244,7 @@ export async function resolveExpandedRoles(input: {
       readonly whole?: { readonly inputs: string[]; readonly outputs: string[] };
     }
 > {
-  const { app, projectRoot, root, environment } = input;
+  const { app, tree, root, environment } = input;
   const entries = Object.entries(app.roles);
   const singleEntry =
     entries.length === 1 && entries[0]?.[0] === app.id ? entries[0] : undefined;
@@ -251,7 +255,7 @@ export async function resolveExpandedRoles(input: {
       app,
       id,
       role,
-      projectRoot,
+      tree,
       root,
       singleAppRole: true,
     });
@@ -274,7 +278,7 @@ export async function resolveExpandedRoles(input: {
         app,
         id,
         role,
-        projectRoot,
+        tree,
         root,
         singleAppRole: false,
       }),

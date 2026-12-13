@@ -3,7 +3,7 @@ import type { BuildResourceLimitsSchema } from '../build/build-resource-limits.t
 import type { ReleaseBuildCommand, ReleaseGateCommand } from '../contract/commands.ts';
 import type { ManagedApplicationGate } from '../contract/managed-application-gates.ts';
 import { PackageScriptSchema } from '../contract/primitives.ts';
-import { partBuildId } from './managed-application-parts.ts';
+import { partBuildDependencies, partBuildId } from './managed-application-parts.ts';
 import { roleGatesBesideApplication } from './managed-application-role-gates.ts';
 
 export const ApplicationRoleScriptsSchema = z.strictObject({
@@ -56,7 +56,7 @@ export function portLikeRoleArguments(args: readonly string[]): string[] {
   return found;
 }
 
-export interface RoleLaunchCheckInput {
+interface RoleLaunchCheckInput {
   id: string;
   entrypoint: string;
   outputs?: readonly string[] | undefined;
@@ -97,7 +97,7 @@ export function roleLaunchAndBoundaryRefusals(input: {
   return refusals;
 }
 
-export interface RoleComponentInput {
+interface RoleComponentInput {
   id: string;
   processName: string;
   packageRoot?: string | undefined;
@@ -122,6 +122,8 @@ export function managedApplicationRoleComponents(input: {
   /** The application's own gates, which run once per release; a role gate that is one runs as it. */
   applicationGates: readonly ManagedApplicationGate[];
   applicationDependencies: readonly string[];
+  /** The parts that declare no build, which a role's build does not wait for. */
+  buildlessParts?: ReadonlySet<string>;
   gateExecution?: 'source' | 'target' | undefined;
   resourceLimits?: {
     gates?: z.infer<typeof BuildResourceLimitsSchema> | undefined;
@@ -182,7 +184,7 @@ export function managedApplicationRoleComponents(input: {
       executable: 'bun',
       args: ['run', buildScript],
       cwd,
-      dependsOn: dependencies.map(partBuildId),
+      dependsOn: partBuildDependencies(dependencies, input.buildlessParts ?? new Set()),
       ...buildLimits,
     };
     const probes = [...new Set(role.probes ?? [])].sort();

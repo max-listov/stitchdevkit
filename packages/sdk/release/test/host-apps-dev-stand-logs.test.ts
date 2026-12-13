@@ -71,6 +71,7 @@ async function writeLaunchdDevStandFixture(input: {
   const label = devStandLaunchdLabel(input.unit);
   const plistPath = path.join(input.agentsDir, devStandLaunchdPlistFilename(input.unit));
   const xml = await renderManagedLaunchdPlist({
+    launcher: null,
     label,
     programArguments: ['/usr/local/bin/bun', 'run', input.role],
     workingDirectory: input.projectRoot,
@@ -101,6 +102,7 @@ async function writeLaunchdQuickRunFixture(input: {
   const label = quickRunLaunchdLabel(input.name);
   const plistPath = path.join(input.agentsDir, quickRunLaunchdPlistFilename(input.name));
   const xml = await renderManagedLaunchdPlist({
+    launcher: null,
     label,
     programArguments: ['/usr/local/bin/bun', 'run', 'serve'],
     workingDirectory: input.cwd,
@@ -812,6 +814,9 @@ describe('devkit dev logs --since --match --json', () => {
     const baseDriver: DevStandHostDriver = {
       platform: 'linux',
       homeDir: root,
+      signedLaunchdLauncher: async () => {
+        throw new Error('a Linux host starts no LaunchAgent');
+      },
       systemdUnitDir: path.join(root, 'systemd'),
       vendorUnitDirs: [],
       launchdAgentsDir: path.join(root, 'agents'),

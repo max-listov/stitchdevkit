@@ -59,7 +59,7 @@ const SYSTEMD_CALENDAR_TIMESTAMP =
   /^(?:[A-Za-z]{3}\s+)?(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?\s+(UTC|GMT|[+-]\d{2}(?::?\d{2})?)$/u;
 const SYSTEMD_UNIX_TIMESTAMP = /^@([1-9]\d{0,12})(?:\.(\d{1,6}))?$/u;
 
-export interface SystemdRealtimeTimestamp {
+interface SystemdRealtimeTimestamp {
   readonly iso: string;
   readonly epochUsec: number;
 }

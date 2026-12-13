@@ -35,7 +35,7 @@ async function unchanged(before: FileBefore): Promise<boolean> {
   return now.mode === before.mode && Buffer.from(now.bytes).equals(before.bytes);
 }
 
-export interface RestoredFiles {
+interface RestoredFiles {
   readonly restored: readonly string[];
   readonly failed: readonly { readonly file: string; readonly cause: unknown }[];
 }

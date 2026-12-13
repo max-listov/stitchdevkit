@@ -1,19 +1,22 @@
-import type { Dirent, Stats } from 'node:fs';
-import { readdir, realpath, stat } from 'node:fs/promises';
+import type { Stats } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { repositoryIdFromRemote } from '../../../quality/src/passport-repository-verification.ts';
 import { readBoundedRegularBytes } from '../../../src/bounded-file.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
-import { isolatedGitEnvironment } from '../../../src/git-environment.ts';
-import { commandText, GitShaSchema, runFiniteCommand } from '../../../src/index.ts';
+import { commandText, GitShaSchema } from '../../../src/index.ts';
 import { PassportRepositoryIdentitySchema } from '../../../src/passport-repository-identity.ts';
 import { ProjectIdSchema } from '../contract/observation.ts';
+import {
+  runIsolatedGit,
+  siblingPassportsDeclaringSource,
+  singleOriginUrl,
+} from '../product/paired-passport.ts';
 import type { ReleaseContent } from '../release/content-contract.ts';
 
 const PASSPORT_FILE = '.passport.json';
 const PASSPORT_LIMIT_BYTES = 1_048_576;
-const GIT_TIMEOUT_MS = 8_000;
 const REGULAR_PASSPORT_LS_TREE = /^100(?:644|755) blob [0-9a-f]{40}\t\.passport\.json$/u;
 
 const OwnPassportSchema = z.object({
@@ -70,21 +73,6 @@ function deriveStrictProjectId(
     );
   }
   return parsed.data;
-}
-
-async function runIsolatedGit(
-  repositoryRoot: string,
-  args: readonly string[],
-  maxBytes: number,
-) {
-  return runFiniteCommand({
-    argv: ['git', '-C', repositoryRoot, ...args],
-    cwd: repositoryRoot,
-    environment: isolatedGitEnvironment(),
-    descendants: 'terminate-after-leader',
-    timeoutMs: GIT_TIMEOUT_MS,
-    output: { capture: { maxBytes } },
-  });
 }
 
 async function readCommittedPassportBytes(
@@ -186,96 +174,23 @@ async function resolveOwnPassportProject(
 }
 
 async function singleOriginRepositoryId(repositoryRoot: string): Promise<string | null> {
-  const [topLevel, isBare] = await Promise.all([
-    runIsolatedGit(repositoryRoot, ['rev-parse', '--show-toplevel'], 4_096),
-    runIsolatedGit(repositoryRoot, ['rev-parse', '--is-bare-repository'], 1_024),
-  ]);
-  const bare =
-    isBare.exitCode === 0 && commandText(isBare, 'stdout', { trim: true }) === 'true';
-  if (!bare) {
-    if (topLevel.exitCode !== 0) return null;
-    const rawTop = commandText(topLevel, 'stdout', { trim: true });
-    if (rawTop.length === 0) return null;
-    try {
-      if ((await realpath(rawTop)) !== (await realpath(repositoryRoot))) return null;
-    } catch {
-      // tolerates: cannot confirm git toplevel matches repositoryRoot, so skip origin fallback.
-      return null;
-    }
-  }
-  const result = await runIsolatedGit(
-    repositoryRoot,
-    ['config', '--get-all', 'remote.origin.url'],
-    16_384,
-  );
-  if (result.exitCode !== 0) return null;
-  const urls = commandText(result, 'stdout', { trim: true })
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
-  if (urls.length !== 1) return null;
-  return repositoryIdFromRemote(urls[0] ?? '');
-}
-
-function declaredSourceRepositoryId(written: unknown): string | null {
-  if (typeof written !== 'object' || written === null) return null;
-  const source = Reflect.get(written, 'source');
-  if (typeof source !== 'object' || source === null) return null;
-  const repositoryId = Reflect.get(source, 'repositoryId');
-  return typeof repositoryId === 'string' && repositoryId.length > 0
-    ? repositoryId
-    : null;
+  const url = await singleOriginUrl(repositoryRoot);
+  return url === null ? null : repositoryIdFromRemote(url);
 }
 
 async function resolveCompanionPassportProject(
   repositoryRoot: string,
   targetRepositoryId: string,
 ): Promise<ResolvedPublicationProject | null> {
-  let selfRealPath = repositoryRoot;
-  try {
-    selfRealPath = await realpath(repositoryRoot);
-  } catch {
-    // tolerates: fallback to resolved path when realpath is unavailable on the checkout.
-    selfRealPath = repositoryRoot;
-  }
-  const parent = path.dirname(selfRealPath);
-  if (parent === selfRealPath) return null;
-  let entries: Dirent[];
-  try {
-    entries = await readdir(parent, { withFileTypes: true });
-  } catch {
-    // tolerates: an inaccessible or missing parent directory skips sibling companion lookup.
-    return null;
-  }
-
-  const matched = new Map<
-    string,
-    { projectId: string; companionRepositoryId: string; passportFile: string }
-  >();
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const candidateRoot = path.resolve(parent, entry.name);
-    if (candidateRoot === repositoryRoot) continue;
-    let candidateRealPath = candidateRoot;
-    try {
-      candidateRealPath = await realpath(candidateRoot);
-    } catch {
-      // tolerates: unreadable or transient sibling directory is ignored during companion lookup.
-      continue;
-    }
-    if (candidateRealPath === selfRealPath) continue;
-
-    const passportFile = path.join(candidateRoot, PASSPORT_FILE);
-    let written: unknown;
-    try {
-      const bytes = await readBoundedRegularBytes(passportFile, PASSPORT_LIMIT_BYTES);
-      written = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
-    } catch {
-      // tolerates: unrelated sibling directories without a readable passport are ignored.
-      continue;
-    }
-    if (declaredSourceRepositoryId(written) !== targetRepositoryId) continue;
-
+  const matched: {
+    projectId: string;
+    companionRepositoryId: string;
+    passportFile: string;
+  }[] = [];
+  for (const { passportFile, written } of await siblingPassportsDeclaringSource(
+    repositoryRoot,
+    targetRepositoryId,
+  )) {
     const parsed = CompanionPassportSchema.safeParse(written);
     if (!parsed.success) {
       throw new Error(
@@ -288,17 +203,14 @@ async function resolveCompanionPassportProject(
       `paired passport ${passportFile} (source ${targetRepositoryId})`,
       project !== undefined ? 'identity.project' : 'repositoryId leaf',
     );
-    matched.set(candidateRealPath, { projectId, companionRepositoryId, passportFile });
+    matched.push({ projectId, companionRepositoryId, passportFile });
   }
 
-  if (matched.size === 0) return null;
-  const rows = [...matched.values()].sort((left, right) =>
-    left.passportFile.localeCompare(right.passportFile),
-  );
-  const projectIds = new Set(rows.map((row) => row.projectId));
-  const companionRepoIds = new Set(rows.map((row) => row.companionRepositoryId));
+  if (matched.length === 0) return null;
+  const projectIds = new Set(matched.map((row) => row.projectId));
+  const companionRepoIds = new Set(matched.map((row) => row.companionRepositoryId));
   if (projectIds.size > 1 || companionRepoIds.size > 1) {
-    const details = rows
+    const details = matched
       .map(
         (row) => `${row.passportFile} (${row.companionRepositoryId} -> ${row.projectId})`,
       )
@@ -307,7 +219,7 @@ async function resolveCompanionPassportProject(
       `publication-project-id-companion-conflict: multiple paired passports claim source ${targetRepositoryId}: ${details}`,
     );
   }
-  const [first] = rows;
+  const [first] = matched;
   if (!first) return null;
   return {
     projectId: first.projectId,

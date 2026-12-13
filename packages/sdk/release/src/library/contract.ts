@@ -210,10 +210,7 @@ export interface WorkflowUnsignedAssets extends WorkflowBuilt {
 }
 
 export type LibraryAssets =
-  | NodeSignedAssets
-  | NodeUnsignedAssets
-  | WorkflowSignedAssets
-  | WorkflowUnsignedAssets;
+  NodeSignedAssets | NodeUnsignedAssets | WorkflowSignedAssets | WorkflowUnsignedAssets;
 
 /**
  * When the GitHub Release becomes public. `draft-first`: a draft holds the assets and npm
@@ -314,7 +311,7 @@ export function npmArchiveName(name: string, version: string): string {
 }
 
 /** The stages the primitive itself runs; a library's own stages take other names. */
-export const LIBRARY_STAGE_NAMES: readonly string[] = [
+const LIBRARY_STAGE_NAMES: readonly string[] = [
   'candidate',
   'commit',
   'tag',

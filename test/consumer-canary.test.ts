@@ -12,11 +12,13 @@ import {
   verifySelf,
   writtenLockfiles,
 } from 'stitchdevkit';
+import { MINIMUM_CONSUMER_RELEASE } from '../packages/sdk/src/consumer-update/owner-protocol.ts';
 import { createConsumerUpdatePlan } from '../packages/sdk/src/consumer-update/plan.ts';
 import { doctorConsumer } from '../packages/sdk/src/doctor.ts';
 import { readGateAttestation } from '../packages/sdk/src/gate-attestation.ts';
 import { applyPlanUnderTest } from '../packages/sdk/test/fixtures/apply-plan.ts';
 import type { TestOrigin } from '../packages/sdk/test/fixtures/signed-origin.ts';
+import { releaseAfterMinimum } from '../packages/sdk/test/fixtures/suite-fixture.ts';
 import { readSuiteManifest } from '../scripts/suite-manifest.ts';
 import { json } from './fixtures/consumer-canary-suite.ts';
 import { createCanaryWorld } from './fixtures/consumer-canary-world.ts';
@@ -131,25 +133,35 @@ describe('ephemeral consumer canary', () => {
       root: consumerRoot,
       publicKeyPem: origin.publicKeyPem,
     });
-    expect(installed.version).toBe('0.235.0');
+    expect(installed.version).toBe(releaseAfterMinimum(1));
     expect(
       await Bun.file(
-        path.join(consumerRoot, '.devkit/archives/stitchdevkit-0.234.0.tgz'),
+        path.join(
+          consumerRoot,
+          `.devkit/archives/stitchdevkit-${MINIMUM_CONSUMER_RELEASE}.tgz`,
+        ),
       ).exists(),
     ).toBeFalse();
     expect(
       await Bun.file(
-        path.join(consumerRoot, '.devkit/archives/stitchdevkit-0.235.0.tgz'),
+        path.join(
+          consumerRoot,
+          `.devkit/archives/stitchdevkit-${releaseAfterMinimum(1)}.tgz`,
+        ),
       ).exists(),
     ).toBeTrue();
     expect(
       (
         await requireProcess(
-          ['git', 'check-ignore', '.devkit/archives/stitchdevkit-0.235.0.tgz'],
+          [
+            'git',
+            'check-ignore',
+            `.devkit/archives/stitchdevkit-${releaseAfterMinimum(1)}.tgz`,
+          ],
           consumerRoot,
         )
       ).trim(),
-    ).toBe('.devkit/archives/stitchdevkit-0.235.0.tgz');
+    ).toBe(`.devkit/archives/stitchdevkit-${releaseAfterMinimum(1)}.tgz`);
 
     /*
      * What an update leaves in git: the receipt, the two manifests and the two lockfiles, nothing
@@ -179,7 +191,10 @@ describe('ephemeral consumer canary', () => {
     expect(numstat.split('\n').filter((line) => line.startsWith('-\t'))).toEqual([]);
 
     /* A clone has no archive: the command that restores it reads the origin and verifies the bytes. */
-    const archive = path.join(consumerRoot, '.devkit/archives/stitchdevkit-0.235.0.tgz');
+    const archive = path.join(
+      consumerRoot,
+      `.devkit/archives/stitchdevkit-${releaseAfterMinimum(1)}.tgz`,
+    );
     const archiveBytes = await readFile(archive);
     await rm(archive);
     await expect(
@@ -265,7 +280,22 @@ describe('ephemeral consumer canary', () => {
     const fixturePath = path.join(consumerRoot, 'fixture.ts');
     const fixtureText = await readFile(fixturePath, 'utf8');
     await writeFile(fixturePath, `${fixtureText}\n// doctor stale fixture\n`);
-    expect((await doctor()).state).toBe('stale');
+    const staleDoctor = await doctor();
+    expect(staleDoctor.state).toBe('stale');
+    /* The headline is never alone: a check names which dependency is stale and why. */
+    expect(
+      staleDoctor.checks
+        .filter((check) => check.id === 'dependency-state')
+        .map((check) => [check.status, check.blocking, check.detail]),
+    ).toEqual([
+      [
+        'warning',
+        false,
+        expect.stringMatching(
+          /^stitchdevkit \S+ is stale: .*gate-impacting source changed/,
+        ),
+      ],
+    ]);
     await writeFile(fixturePath, fixtureText);
   }, 240_000);
 
@@ -290,7 +320,7 @@ describe('ephemeral consumer canary', () => {
     /* An installed archive whose bytes are not the record's is a stale install, not a ready one. */
     const installedArchive = path.join(
       consumerRoot,
-      '.devkit/archives/stitchdevkit-0.235.0.tgz',
+      `.devkit/archives/stitchdevkit-${releaseAfterMinimum(1)}.tgz`,
     );
     const installedArchiveBytes = await readFile(installedArchive);
     await writeFile(installedArchive, new Uint8Array([...installedArchiveBytes, 0]));
@@ -331,14 +361,14 @@ describe('ephemeral consumer canary', () => {
           publicKeyPem: origin.publicKeyPem,
         })
       ).version,
-    ).toBe('0.235.1');
+    ).toBe(releaseAfterMinimum(1, 1));
     expect((await verifyConsumerSelf({ root: consumerRoot })).gates).toBe('executed');
     const installedDevkitPackage = path.join(
       consumerRoot,
       'node_modules/stitchdevkit/package.json',
     );
     expect(JSON.parse(await readFile(installedDevkitPackage, 'utf8')).version).toBe(
-      '0.235.1',
+      releaseAfterMinimum(1, 1),
     );
 
     /* An offered archive that changes between the plan and the write. */
@@ -359,7 +389,7 @@ describe('ephemeral consumer canary', () => {
     );
     await writeFile(downgradeArchivePath, downgradeArchive);
     expect(JSON.parse(await readFile(installedDevkitPackage, 'utf8')).version).toBe(
-      '0.235.1',
+      releaseAfterMinimum(1, 1),
     );
 
     /* A suite manifest that changes between the plan and the write. */
@@ -371,7 +401,7 @@ describe('ephemeral consumer canary', () => {
     );
     await writeFile(suiteManifestPath, suiteManifestBytes);
     expect(JSON.parse(await readFile(installedDevkitPackage, 'utf8')).version).toBe(
-      '0.235.1',
+      releaseAfterMinimum(1, 1),
     );
 
     /* A file the consumer keeps beside the archives is never taken for the updater's. */
@@ -407,7 +437,7 @@ describe('ephemeral consumer canary', () => {
       expect(await digestOrNull(file)).toBe(expected);
     }
     expect(JSON.parse(await readFile(installedDevkitPackage, 'utf8')).version).toBe(
-      '0.235.1',
+      releaseAfterMinimum(1, 1),
     );
     // Real bundled graphs, two install boundaries and rollback controls exceed the
     // former 120s end-to-end budget; individual subprocess bounds remain unchanged.

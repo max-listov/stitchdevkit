@@ -132,6 +132,7 @@ describe('launchd labels, paths, and XML-safe ownership codec', () => {
 
   test('stamps XML-safe Base64 markers with -- args and refuses tampering/duplicates/bad XML', async () => {
     const baseXml = await renderManagedLaunchdPlist({
+      launcher: null,
       label: quickRunLaunchdLabel('worker'),
       programArguments: ['/opt/homebrew/bin/bun', 'run', '--watch', '--frozen-lockfile'],
       workingDirectory: '/tmp/workspace',
@@ -197,6 +198,7 @@ describe('renderManagedLaunchdPlist and schedule translation', () => {
     const homeWithCargo = path.join(dir, 'home-with-cargo');
     await mkdir(path.join(homeWithCargo, '.cargo', 'bin'), { recursive: true });
     const xml = await renderManagedLaunchdPlist({
+      launcher: null,
       label: devStandLaunchdLabel('api.service'),
       programArguments: ['/opt/homebrew/bin/bun', 'src/server.ts'],
       workingDirectory: path.join(dir, 'apps/api'),
@@ -256,6 +258,7 @@ describe('renderManagedLaunchdPlist and schedule translation', () => {
     const homeWithoutCargo = path.join(dir, 'home-without-cargo');
     await mkdir(homeWithoutCargo, { recursive: true });
     const xmlNoCargo = await renderManagedLaunchdPlist({
+      launcher: null,
       label: quickRunLaunchdLabel('no-cargo'),
       programArguments: ['/opt/homebrew/bin/bun', 'src/server.ts'],
       workingDirectory: path.join(dir, 'apps/api'),
@@ -282,6 +285,7 @@ describe('renderManagedLaunchdPlist and schedule translation', () => {
     await mkdir(path.join(homeFileCargo, '.cargo'), { recursive: true });
     await writeFile(path.join(homeFileCargo, '.cargo', 'bin'), 'not-a-dir', 'utf8');
     const xmlFileCargo = await renderManagedLaunchdPlist({
+      launcher: null,
       label: quickRunLaunchdLabel('file-cargo'),
       programArguments: ['/opt/homebrew/bin/bun', 'src/server.ts'],
       workingDirectory: path.join(dir, 'apps/api'),
@@ -322,16 +326,20 @@ describe('renderManagedLaunchdPlist and schedule translation', () => {
       standardErrorPath: path.join(dir, 'bad.log'),
     };
     await expect(
-      renderManagedLaunchdPlist({ ...base, envFiles: [path.join(dir, 'absent.env')] }),
+      renderManagedLaunchdPlist({
+        launcher: null,
+        ...base,
+        envFiles: [path.join(dir, 'absent.env')],
+      }),
     ).rejects.toThrow(LaunchdPlistRefusal);
     await expect(
-      renderManagedLaunchdPlist({ ...base, envFiles: [linkEnv] }),
+      renderManagedLaunchdPlist({ launcher: null, ...base, envFiles: [linkEnv] }),
     ).rejects.toThrow(LaunchdPlistRefusal);
     await expect(
-      renderManagedLaunchdPlist({ ...base, envFiles: [badEnv] }),
+      renderManagedLaunchdPlist({ launcher: null, ...base, envFiles: [badEnv] }),
     ).rejects.toThrow(LaunchdPlistRefusal);
     await expect(
-      renderManagedLaunchdPlist({ ...base, exitTimeoutSec: 0 }),
+      renderManagedLaunchdPlist({ launcher: null, ...base, exitTimeoutSec: 0 }),
     ).rejects.toThrow(LaunchdPlistRefusal);
   });
 

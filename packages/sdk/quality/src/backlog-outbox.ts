@@ -119,7 +119,7 @@ type OutboxPolicyResolution =
  * 3. Frontmatter `recipient-policy` (refused explicitly when misspelled).
  * 4. Paired `source` repository policy when recipient matches its short name or `implementation-repository`.
  */
-export function resolveOutboxRecipientPolicy(input: {
+function resolveOutboxRecipientPolicy(input: {
   recipient: string;
   text: string;
   repositoryPolicy?: RepositoryPolicy;

@@ -10,7 +10,7 @@ const DEVKIT_MACHINE_DELEGATED_ENVIRONMENT = 'DEVKIT_MACHINE_DELEGATED';
  * Node-level controller commands that must reach the machine's independently installed `devkit`
  * program even when `bun run` places `node_modules/.bin` ahead of the machine binary on `PATH`.
  */
-export const MachineControllerCommands: ReadonlySet<string> = new Set([
+const MachineControllerCommands: ReadonlySet<string> = new Set([
   'consumer-update',
   'consumer-issuer-configure',
   'update',
@@ -32,7 +32,7 @@ export const ProjectReleaseCommands: ReadonlySet<string> = new Set([
   'launch-diff',
 ]);
 
-export const ProjectWorkspaceCommands: ReadonlySet<string> = new Set([
+const ProjectWorkspaceCommands: ReadonlySet<string> = new Set([
   'doctor',
   'quality',
   'verify',

@@ -7,10 +7,11 @@ import {
   sdkDependencyOverrides,
 } from '../src/consumer-dependency-overrides.ts';
 import { createConsumerInstallPlan } from '../src/consumer-update/install.ts';
+import { MINIMUM_CONSUMER_RELEASE } from '../src/consumer-update/owner-protocol.ts';
 import { createConsumerUpdatePlan } from '../src/consumer-update/plan.ts';
 import { doctorConsumer } from '../src/doctor.ts';
 import { applyPlanUnderTest } from './fixtures/apply-plan.ts';
-import { createSuiteFixture } from './fixtures/suite-fixture.ts';
+import { createSuiteFixture, releaseAfterMinimum } from './fixtures/suite-fixture.ts';
 
 const tempRoot = temporaryRoots();
 const PINS = {
@@ -71,6 +72,7 @@ test('the refusal names the manifest, the field and key, and what the SDK instal
       manifestFile: '/app/package.json',
       manifest,
       pins: PINS,
+      previews: new Map(),
     });
   expect(() => refuse({ overrides: { zod: '4.5.4' } })).toThrow(
     '/app/package.json overrides["zod"] forces zod to 4.5.4, the SDK installs 4.6.5',
@@ -88,7 +90,7 @@ test('the refusal names the manifest, the field and key, and what the SDK instal
 });
 
 test('an install plan refuses an application that overrides an SDK dependency, before it writes anything', async () => {
-  const fixture = await createSuiteFixture(tempRoot, '0.234.0', {
+  const fixture = await createSuiteFixture(tempRoot, MINIMUM_CONSUMER_RELEASE, {
     zod: '4.6.5',
   });
   const manifest = path.join(fixture.consumerRoot, 'package.json');
@@ -104,12 +106,12 @@ test('an install plan refuses an application that overrides an SDK dependency, b
     JSON.stringify({ name: 'fixture', private: true, overrides: { zod: '4.6.5' } }),
   );
   await expect(createConsumerInstallPlan(fixture)).resolves.toMatchObject({
-    version: '0.234.0',
+    version: MINIMUM_CONSUMER_RELEASE,
   });
 });
 
 test('an update plan and the doctor refuse an override added after the install, naming the manifest and key', async () => {
-  const fixture = await createSuiteFixture(tempRoot, '0.234.0', {
+  const fixture = await createSuiteFixture(tempRoot, MINIMUM_CONSUMER_RELEASE, {
     zod: '4.6.5',
   });
   expect((await applyPlanUnderTest(await createConsumerInstallPlan(fixture))).mode).toBe(
@@ -117,7 +119,7 @@ test('an update plan and the doctor refuse an override added after the install, 
   );
   const next = await createSuiteFixture(
     tempRoot,
-    '0.235.0',
+    releaseAfterMinimum(1),
     {
       zod: '4.6.5',
     },
@@ -147,6 +149,6 @@ test('an update plan and the doctor refuse an override added after the install, 
   expect(sdk?.detail).toContain('resolutions["**/zod"] forces zod to 4.5.4');
   await writeFile(manifest, JSON.stringify(installed));
   await expect(createConsumerUpdatePlan(input)).resolves.toMatchObject({
-    version: '0.235.0',
+    version: releaseAfterMinimum(1),
   });
 });

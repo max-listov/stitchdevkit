@@ -9,6 +9,7 @@ import type {
   ProcessStartTime,
 } from '../process/process-binding.ts';
 import { startedAtFromTimestamp } from '../runtime/driver/start-time.ts';
+import { decodeExecStartArgv } from '../supervisor/systemd-unit-values.ts';
 import { readLinuxBootId } from '../system/boot-identity.ts';
 import { describeFailure } from '../terminal/failure-text.ts';
 import type { SystemdUnitObservation, SystemdUnitState } from './systemd-host-driver.ts';
@@ -113,6 +114,15 @@ export async function observeMainProcessRuntime(
   }
 }
 
+function definitionArgvOf(unitContents: Uint8Array | null): {
+  definitionArgv?: string[];
+} {
+  const argv = unitContents
+    ? decodeExecStartArgv(new TextDecoder().decode(unitContents))
+    : null;
+  return argv ? { definitionArgv: argv } : {};
+}
+
 /** Native process identity and installed unit, with a confirming read for the wall clock. */
 export async function observeSystemdUnit(
   runtime: SystemdHostRuntime,
@@ -206,6 +216,7 @@ export async function observeSystemdUnit(
     startTime,
     epochStart,
     ...(unitContents ? { definitionSha256: sha256Hex(unitContents) } : {}),
+    ...definitionArgvOf(unitContents),
     runtime: observedRuntime,
   };
 }

@@ -350,7 +350,7 @@ export const runManualRollback: RunnerCommand = async ({
     if (!retained)
       return answer({
         status: 'refused',
-        detail: `The retained runner exited ${exitCode} before recording an attempt. See the runner diagnostics.`,
+        detail: `The rollback activation exited ${exitCode} before recording an attempt. See the runner diagnostics.`,
       });
     const attemptNumber = await resolveNextDeployAttemptNumber({
       runtimeRoot: layout.runtimeRoot,

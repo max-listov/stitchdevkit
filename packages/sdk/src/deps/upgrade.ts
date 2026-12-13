@@ -79,7 +79,7 @@ export type DepsCommandRunner = (input: {
   readonly cwd: string;
 }) => Promise<CommandOutcome>;
 
-export interface UpgradeDependenciesOptions {
+interface UpgradeDependenciesOptions {
   readonly cwd: string;
   readonly dryRun?: boolean;
   readonly fetchRegistryMetadata?: RegistryMetadataFetcher;

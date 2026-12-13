@@ -48,7 +48,11 @@ async function markedCache(root: string) {
   });
   const cacheRoot = path.join(root, 'cache');
   const kept = path.join(cacheRoot, `${LIBRARY_PREPARED_PREFIX}${key}`);
-  await mkdir(path.join(kept, 'package'), { recursive: true });
+  await mkdir(path.join(kept, 'package/types/vendor'), { recursive: true });
+  await writeFile(path.join(kept, 'package/types/vendor/entry.d.ts'), '', {
+    mode: 0o600,
+  });
+  await writeFile(path.join(kept, 'package/bin.js'), '', { mode: 0o700 });
   await writeFile(path.join(kept, 'package/marker'), 'kept preparation\n');
   await writeFile(path.join(kept, 'embedded.json'), '{}\n');
   return { packageRoot, cacheRoot };
@@ -66,13 +70,16 @@ async function prepareIn(
   const script = path.join(root, 'prepare.ts');
   await writeFile(
     script,
-    `import { readFile } from 'node:fs/promises';
+    `import { readFile, stat } from 'node:fs/promises';
 import { prepareLibraryPackage } from ${JSON.stringify(path.join(sdkRoot, 'src/package-library.ts'))};
 const [packageRoot, cacheRoot, choice] = process.argv.slice(2);
 const options =
   choice === 'absent' ? {} : { libraryCacheRoot: choice === 'null' ? null : cacheRoot };
 const prepared = await prepareLibraryPackage(packageRoot, 'stitchdevkit', options);
 process.stdout.write(await readFile(prepared.root + '/marker', 'utf8'));
+for (const file of ['types/vendor/entry.d.ts', 'bin.js']) {
+  console.log(((await stat(prepared.root + '/' + file)).mode & 0o7777).toString(8));
+}
 await prepared.release();
 `,
   );
@@ -87,12 +94,12 @@ test('a preparation passed a cache directory takes it, and one passed null never
 
   const explicit = await prepareIn(root, marked, 'explicit');
   expect(explicit.exitCode).toBe(0);
-  expect(explicit.stdout).toBe('kept preparation');
+  expect(explicit.stdout).toBe('kept preparation\n644\n755');
 
   /* Absent means what the environment names: the same kept preparation. */
   const absent = await prepareIn(root, marked, 'absent');
   expect(absent.exitCode).toBe(0);
-  expect(absent.stdout).toBe('kept preparation');
+  expect(absent.stdout).toBe('kept preparation\n644\n755');
 
   /* Null prepares for real: the source does not compile, and the mark is never read. */
   const real = await prepareIn(root, marked, 'null');

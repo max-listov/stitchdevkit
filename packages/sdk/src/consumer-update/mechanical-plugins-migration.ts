@@ -64,7 +64,7 @@ async function resolveQualityPackageRoot(
   return null;
 }
 
-export async function resolveQualityPluginDirectory(
+async function resolveQualityPluginDirectory(
   consumerRoot: string,
 ): Promise<{ dir: string; relativeDir: string; hasBiome: boolean; exists: boolean }> {
   const biomePath = path.join(consumerRoot, 'biome.json');
@@ -82,7 +82,7 @@ export async function resolveQualityPluginDirectory(
   };
 }
 
-export interface QualityPluginDirectorySnapshot {
+interface QualityPluginDirectorySnapshot {
   readonly dir: string;
   readonly relativeDir: string;
   readonly hashes: ReadonlyMap<string, string>;

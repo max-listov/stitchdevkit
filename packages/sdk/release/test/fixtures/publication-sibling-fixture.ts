@@ -13,7 +13,7 @@ import { initializeReleaseContentFixture } from './release-content.ts';
 
 const tempRoot = temporaryRoots();
 
-export const GITHUB_RUN = '70000000-0000-4000-8000-000000000001';
+const GITHUB_RUN = '70000000-0000-4000-8000-000000000001';
 export const NPM_RUN_1 = '70000000-0000-4000-8000-000000000002';
 export const NPM_RUN_3 = '70000000-0000-4000-8000-000000000003';
 export const FOLD_RUN = '70000000-0000-4000-8000-000000000004';

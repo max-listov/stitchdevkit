@@ -20,6 +20,7 @@ import {
   BUN_INSPECTOR_STRIPPED_ENVIRONMENT,
 } from '../packages/sdk/src/command.ts';
 import { openRunProgress } from '../packages/sdk/src/run-progress.ts';
+import { TEST_WORKERS_ENVIRONMENT } from './coverage-test-run.ts';
 import { asGateAccount, gateAccountHome, resolveGateAccount } from './gate-account.ts';
 import { type GateBudgetMode, gateBudgetLine } from './gate-budget-line.ts';
 import { recordRunProof } from './gate-freshness-receipt.ts';
@@ -29,6 +30,7 @@ import { GATE_SCRATCH_ENVIRONMENT } from './gate-scratch-environment.ts';
 import { GATE_SELECTION_FILE_ENVIRONMENT, type GateSelection } from './gate-selection.ts';
 import { describeSnapshotAgreement } from './gate-snapshot.ts';
 import { prepareGateWorkspace, runOverlappingStage } from './gate-stage-execution.ts';
+import { type GateStage, gateLanes, gateStagesFor, gateWaves } from './gate-stages.ts';
 import { withGateUmask } from './gate-umask.ts';
 import {
   formatWaveUsage,
@@ -41,57 +43,6 @@ import {
   GO_TOOLCHAIN_CACHE_ENVIRONMENT,
   persistentGoToolchainCache,
 } from './go-toolchain.ts';
-
-/**
- * One stage of `bun run gates`: a package script, so one command is still defined once.
- *
- * The stages of a wave run together and a wave starts when the one before it has ended, so a stage
- * that needs what another produces stands in a later wave than it, and a stage that waits on
- * nothing shares the wave of the longest one. A stage that fails ends the run after its wave, as
- * the chain of `&&` this replaces did.
- */
-export interface GateStage {
-  name: string;
-  argv: [string, ...string[]];
-  wave: number;
-  /** The stage installs or copies the SDK archive the run prepared, instead of packing its own. */
-  usesPreparedSdk: boolean;
-  requiresRoot?: boolean;
-}
-
-const stage = (name: string, wave: number, usesPreparedSdk = false): GateStage => ({
-  name,
-  wave,
-  argv: ['bun', 'run', name],
-  usesPreparedSdk,
-});
-
-export const GATE_STAGES: ReadonlyArray<GateStage> = [
-  // Alone: it asks whether an install changes a tracked file, and nothing else may write then.
-  stage('install:idempotent', 0),
-  // The quick stages and the one the suite waits for, together: nothing here needs another.
-  stage('quality:policy', 1),
-  stage('docs:check', 1),
-  stage('release:readiness', 1),
-  // The registry's latest Biome against the one the presets are proved on.
-  stage('biome:latest', 1),
-  stage('prepare:sdk', 1),
-  stage('check', 1),
-  stage('lint', 1),
-  // The traffic switch's Go module on the pinned toolchain: gofmt, vet and the race detector.
-  stage('traffic-switch:check', 1),
-  // The suite needs the prepared archive, which is why it is not in the wave that makes it. It
-  // has the run's cores and memory to itself: a lane beside it took the same cores and no less
-  // time, and its workers' memory came on top of the suite's, on a host whose memory is the limit.
-  stage('test', 2, true),
-  // Each lane owns its consumer/scratch and reads the same immutable prepared archive.
-  stage('test:conformance', 3, true),
-  { ...stage('test:runtime-generations', 3, true), requiresRoot: true },
-  // The controller stays privileged; every ordinary stage still runs as the gate account.
-  { ...stage('test:native', 3, true), requiresRoot: true },
-  // The archive was packed from the tree as it was; the run ends by proving the tree still is.
-  stage('verify:sdk', 4, true),
-];
 
 /**
  * The cheapest red, asked before anything is copied or installed.
@@ -128,7 +79,7 @@ export async function formatPreflight(
   return `gate-format-preflight: the tree is not formatted as Biome writes it, so the run stops before it copies anything.\n${report}\nFix it with \`bun run lint:fix\`, review the change, and run the gates again.`;
 }
 
-export interface GateTiming {
+interface GateTiming {
   stage: string;
   seconds: number;
   exitCode: number;
@@ -233,23 +184,9 @@ export function greenRunVerdict(
     : { lastLine: gateBudgetLine(mode, wallSeconds, GATE_BUDGET_SECONDS[mode]) };
 }
 
-/** Run the stages in order and stop at the first that fails; the table is printed either way. */
-/** The stages of each wave, in the order the waves run and the stages are declared. */
-export function gateWaves(stages: ReadonlyArray<GateStage>): GateStage[][] {
-  const waves = new Map<number, GateStage[]>();
-  for (const entry of stages)
-    waves.set(entry.wave, [...(waves.get(entry.wave) ?? []), entry]);
-  return [...waves.entries()]
-    .sort(([left], [right]) => left - right)
-    .map(([, wave]) => wave);
-}
-
 /**
- * The run: each wave to its end before the next begins, the stages of a wave together.
- *
- * A wave in which a stage failed is still run to its end, so one run names every failure the
- * wave had instead of the first one it reached, and then the run stops: a later wave builds on
- * what this one proved. The run's code is the first failing stage's, in declaration order.
+ * A failure prevents every pending follow-up and all later waves. Every running sibling
+ * still settles. The first failing stage in declaration order gives the exit code.
  */
 export async function runGateStages(
   stages: ReadonlyArray<GateStage>,
@@ -279,44 +216,56 @@ export async function runGateStages(
   const began = now();
   const wallSeconds = () => (now() - began) / 1000;
   for (const wave of gateWaves(stages)) {
-    log(`$ ${wave.map((entry) => entry.argv.join(' ')).join('  |  ')}`);
+    const lanes = gateLanes(wave);
+    const commands = lanes.map((lane) =>
+      lane.map((entry) => entry.argv.join(' ')).join(' && '),
+    );
+    log(`$ ${commands.join('  |  ')}`);
+    let halted = false;
     const measured = await measuredWave({
       stages: wave.map((entry) => entry.name),
       reader: options.usage ?? runScopeUsage(null),
       now,
       run: () =>
         Promise.allSettled(
-          wave.map(async (entry): Promise<GateTiming> => {
-            await options.onStep?.started(entry.name);
-            const started = now();
-            let exitCode = 1;
-            try {
-              exitCode = await run(entry, wave.length > 1);
-            } catch (error) {
-              await options.onStep?.finished(entry.name, 'failed');
-              throw error;
+          lanes.map(async (lane): Promise<GateTiming[]> => {
+            const completed: GateTiming[] = [];
+            for (const entry of lane) {
+              if (entry.afterPrevious && halted) break;
+              await options.onStep?.started(entry.name);
+              const started = now();
+              let exitCode = 1;
+              try {
+                exitCode = await run(entry, lanes.length > 1);
+              } catch (error) {
+                halted = true;
+                await options.onStep?.finished(entry.name, 'failed');
+                throw error;
+              }
+              if (exitCode !== 0) halted = true;
+              await options.onStep?.finished(
+                entry.name,
+                exitCode === 0 ? 'passed' : 'failed',
+              );
+              completed.push({
+                stage: entry.name,
+                seconds: (now() - started) / 1000,
+                exitCode,
+                scopePeakBytes: await peak(),
+              });
             }
-            await options.onStep?.finished(
-              entry.name,
-              exitCode === 0 ? 'passed' : 'failed',
-            );
-            return {
-              stage: entry.name,
-              seconds: (now() - started) / 1000,
-              exitCode,
-              scopePeakBytes: await peak(),
-            };
+            return completed;
           }),
         ),
     });
     const settled = measured.value;
-    waves.push(measured.usage);
     /* A stage the runner could not start is not a verdict; its siblings have ended, and it travels as the error it is. */
     const unstarted = settled.find((outcome) => outcome.status === 'rejected');
     if (unstarted) throw unstarted.reason;
     const timings = settled.flatMap((outcome) =>
-      outcome.status === 'fulfilled' ? [outcome.value] : [],
+      outcome.status === 'fulfilled' ? outcome.value : [],
     );
+    waves.push({ ...measured.usage, stages: timings.map((row) => row.stage) });
     rows.push(...timings);
     const failed = timings.find((timing) => timing.exitCode !== 0);
     if (failed)
@@ -407,23 +356,27 @@ async function runAllStages(
       const gateAccountCompilerCache = accountHome
         ? path.join(accountHome, '.cache', 'stitchdevkit', 'compiler-place-memory')
         : null;
+      const stages = gateStagesFor(scope.mode, held, Bun.env);
       const runProgress = await openRunProgress({
         kind: 'gate',
         label: 'stitchdevkit-gates',
         project: 'stitchdevkit',
         cwd: checkout,
-        steps: GATE_STAGES.map((entry) => ({ name: entry.name, wave: entry.wave + 1 })),
+        steps: stages.map((entry) => ({ name: entry.name, wave: entry.wave + 1 })),
         environment: { ...Bun.env, ...inherited },
       });
       let progressSettled = false;
       try {
         const { rows, waves, exitCode, wallSeconds } = await runGateStages(
-          GATE_STAGES,
+          stages,
           (entry, overlapping) => {
             const environment = ambientEnvironmentWith({
               ...BUN_INSPECTOR_STRIPPED_ENVIRONMENT,
               ...inherited,
               ...runProgress.childEnvironment(),
+              ...(entry.workers
+                ? { [TEST_WORKERS_ENVIRONMENT]: String(entry.workers) }
+                : {}),
               [GATE_SCRATCH_ENVIRONMENT]: scratch.root,
               [GATE_SELECTION_FILE_ENVIRONMENT]: scopeFile,
               ...gateStageCompilerProfileEnvironment({

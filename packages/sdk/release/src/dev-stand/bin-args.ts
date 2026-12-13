@@ -8,7 +8,7 @@ import { DevStandRunnerRefusal } from './contract.ts';
 const DEVKIT_DEV_USAGE =
   'Usage: devkit-dev <explain|apply|up|down|restart|status|ready|ports|graph|logs|remove> [options]';
 
-export type DevStandCommandName =
+type DevStandCommandName =
   | 'explain'
   | 'apply'
   | 'up'
@@ -45,7 +45,7 @@ const ROLE_FILTER_COMMANDS: ReadonlySet<DevStandCommandName> = new Set([
   'logs',
 ]);
 
-export interface ParsedDevkitDevArgs {
+interface ParsedDevkitDevArgs {
   help: boolean;
   command: DevStandCommandName | null;
   roles: string[];
@@ -56,6 +56,8 @@ export interface ParsedDevkitDevArgs {
   bunPath?: string;
   json: boolean;
   syncMemoryPolicy: boolean;
+  /** `down --persist`: the roles stay down after a reboot too. */
+  persist: boolean;
   apply: boolean;
   noApply: boolean;
   force: boolean;
@@ -83,6 +85,7 @@ export function renderDevkitDevHelpText(): string {
     '  graph                Show dependency conditions, start order and the critical chain',
     '  logs [role...]       Read or follow service logs (journald on Linux, log files on macOS)',
     '  remove               Stop, unload/disable, unlink managed units/plists, and prune policy',
+    '                       (every surface and its journal: docs/architecture/dev-stands.md)',
     ...QUICK_RUN_DEV_HELP_COMMANDS,
     '',
     'Options:',
@@ -96,6 +99,7 @@ export function renderDevkitDevHelpText(): string {
     '  --apply              Force unit reconciliation before up/restart',
     '  --no-apply           Skip automatic unit reconciliation before up/restart',
     '  --force              Bypass active heavy-run memory pause guard on up/restart',
+    '  --persist            down: keep the roles down after a reboot (up starts them at boot again)',
     '  -f, --follow         Stream live log output (logs only)',
     '  -n, --lines <count>  Number of log lines to read (logs only, default 100)',
     '  --since <window>     Include logs at or after ISO-8601 instant or duration (logs only)',
@@ -128,6 +132,7 @@ export function parseDevkitDevArgs(args: readonly string[]): ParsedDevkitDevArgs
     allowRoot: false,
     json: false,
     syncMemoryPolicy: false,
+    persist: false,
     apply: false,
     noApply: false,
     force: false,
@@ -172,6 +177,8 @@ export function parseDevkitDevArgs(args: readonly string[]): ParsedDevkitDevArgs
       parsed.noApply = true;
     } else if (token === '--force') {
       parsed.force = true;
+    } else if (token === '--persist') {
+      parsed.persist = true;
     } else if (token === '--wait') {
       const raw = takeFlagValue(args, index, token);
       index += 1;

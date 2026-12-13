@@ -13,7 +13,7 @@ export interface SourceJournalFingerprint {
   readonly fingerprint: string;
 }
 
-export interface ReconcileQuietSnapshot {
+interface ReconcileQuietSnapshot {
   readonly indexStatKey: string;
   readonly catalogStatKey: string;
   readonly cutoverSignature: string;
@@ -64,9 +64,7 @@ export interface ObservationIndexStateCache {
 }
 
 type LstatOutcome =
-  | { status: 'ok'; stats: BigIntStats }
-  | { status: 'absent' }
-  | { status: 'error' };
+  { status: 'ok'; stats: BigIntStats } | { status: 'absent' } | { status: 'error' };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -86,7 +84,7 @@ async function inspectLstat(target: string): Promise<LstatOutcome> {
 }
 
 /** Stat fingerprint of an ordinary regular file (never a symlink), or null on miss/error. */
-export async function regularFileStatKey(filePath: string): Promise<string | null> {
+async function regularFileStatKey(filePath: string): Promise<string | null> {
   const inspected = await inspectLstat(filePath);
   if (inspected.status !== 'ok') return null;
   if (!inspected.stats.isFile() || inspected.stats.isSymbolicLink()) return null;
@@ -152,7 +150,7 @@ export async function cutoverSignature(cutoverDirectory: string): Promise<string
 }
 
 /** Stat fingerprint of the `source-evidence` directory, or null when invalid/unreadable. */
-export async function sourceEvidenceStatKey(stateRoot: string): Promise<string | null> {
+async function sourceEvidenceStatKey(stateRoot: string): Promise<string | null> {
   const directory = path.join(stateRoot, 'source-evidence');
   const inspected = await inspectLstat(directory);
   if (inspected.status === 'absent') return 'absent';

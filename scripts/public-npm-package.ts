@@ -66,7 +66,7 @@ const PublicManifestSchema = z.object({
   license: z.string().min(1),
   author: z.string().min(1),
   description: z.string().min(1),
-  repository: z.object({ type: z.literal('git'), url: z.string().url() }),
+  repository: z.object({ type: z.literal('git'), url: z.url() }),
   publishConfig: z.object({ access: z.literal('public') }),
   dependencies: z.record(z.string(), z.string()).optional(),
   optionalDependencies: z.record(z.string(), z.string()).optional(),

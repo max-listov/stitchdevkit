@@ -10,7 +10,10 @@ import {
   libraryPreparedKey,
   prepareLibraryOnce,
 } from './package-library-prepared-cache.ts';
-import { stageLibrarySource } from './package-library-source.ts';
+import {
+  normalizeLibraryFileModes,
+  stageLibrarySource,
+} from './package-library-source.ts';
 import { RuntimeGraphSchema, runtimeGraphDigest } from './package-runtime-graph.ts';
 import {
   buildApplicationRuntimeHelper,
@@ -155,6 +158,7 @@ export async function prepareLibraryPackage(
       });
       await alignRestoredManifestVersion(staged, metadata);
     }
+    await normalizeLibraryFileModes(staged);
     return { root: staged, release: () => owner.release().then(() => {}) };
   } catch (error) {
     await owner.release();

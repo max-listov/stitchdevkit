@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { GitShaSchema, Sha256HexSchema } from '../../../src/index.ts';
+import { Sha256HexSchema } from '../../../src/index.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { getReleaseEnvironment } from '../contract/environment.ts';
 import {
@@ -8,11 +8,6 @@ import {
   releaseDecisionProject,
 } from '../contract/project.ts';
 import { releaseRuntimeRoot } from '../contract/project-schema.ts';
-import {
-  REPOSITORY_CONTENT_MAX_BYTES,
-  runStageCommand,
-  STAGE_QUERY_TIMEOUT_MS,
-} from '../engine/command.ts';
 import { classifySuiteAdoptionPaths } from '../plan/adoption-impact.ts';
 import { planComponentRelease } from '../plan/component-plan.ts';
 import {
@@ -21,28 +16,13 @@ import {
 } from '../plan/component-plan-contract.ts';
 import { ComponentSelectionRefusal } from '../plan/component-selection.ts';
 import { classifyReleaseControlPlanePaths } from '../plan/control-plane-impact.ts';
-import { analyzeReleaseImpact } from '../plan/impact.ts';
+import { analyzeReleaseImpact, listTrackedPathsAtSha } from '../plan/impact.ts';
 import { resolveServingComponentImpact } from '../plan/serving-component-impact.ts';
 import type { ServingComposition } from '../plan/serving-composition.ts';
 import { isSnapshotCommit } from '../product/production-forwardness.ts';
 import { classifyReleaseMetadataPaths } from '../release/metadata-impact.ts';
 import { resolveActiveProductionSha } from '../transports/repository.ts';
 import { assertReleaseRepository } from '../transports/snapshot.ts';
-
-async function listTrackedPathsAtSha(
-  projectRoot: string,
-  sha: string,
-): Promise<string[]> {
-  const output = await runStageCommand({
-    command: 'git',
-    args: ['ls-tree', '-r', '--name-only', GitShaSchema.parse(sha)],
-    cwd: projectRoot,
-    descendants: 'terminate-after-leader',
-    timeoutMs: STAGE_QUERY_TIMEOUT_MS,
-    output: { capture: { maxBytes: REPOSITORY_CONTENT_MAX_BYTES }, exit: 'require-zero' },
-  });
-  return output.stdout ? output.stdout.split('\n').filter(Boolean) : [];
-}
 
 /**
  * The configuration a lookup on the node is made with. A plan on the node itself (an install) is

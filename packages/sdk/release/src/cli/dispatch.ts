@@ -9,8 +9,9 @@ import {
   tryDelegatePackageBinToMachineDevkit,
 } from './compiled-delegation.ts';
 
-export interface DelegatedDispatchInput {
+interface DelegatedDispatchInput {
   readonly args: readonly string[];
+  readonly signal?: AbortSignal;
   readonly cwd?: string;
   readonly stdout: (text: string) => void;
   readonly stderr: (text: string) => void;
@@ -48,6 +49,29 @@ async function formatThrownError(
   return 1;
 }
 
+/** The flags that ask `devkit` itself, not a command: its help and its version. */
+const DEVKIT_OWN_FLAGS: ReadonlySet<string> = new Set([
+  '--help',
+  '-h',
+  '--version',
+  '-v',
+]);
+
+/**
+ * `devkit` without a command opens what a person on a node opens it for: the applications of the
+ * node (`devkit apps`, a live view on a terminal, a list elsewhere). Flags without a command go to
+ * it too (`devkit --json` is `devkit apps --json`); help and version stay `devkit`'s own. The state
+ * of the DevKit installation is `devkit status`.
+ */
+export function withDefaultCommand(args: readonly string[]): readonly string[] {
+  const [first] = args;
+  if (first === undefined) return ['apps'];
+  if (DEVKIT_OWN_FLAGS.has(first)) return args;
+  /* A flag before a command is that command's (`devkit --json consumer-update …`). */
+  if (args.every((arg) => arg.startsWith('-'))) return ['apps', ...args];
+  return args;
+}
+
 /**
  * Attempt to dispatch a top-level delegated `devkit <subcommand>`.
  * Returns `null` when the command belongs to `runTerminalCli` in `devkit-cli.ts`.
@@ -55,7 +79,7 @@ async function formatThrownError(
 export async function dispatchDelegatedDevkitSubcommand(
   input: DelegatedDispatchInput,
 ): Promise<number | null> {
-  const [command, ...rest] = input.args;
+  const [command, ...rest] = withDefaultCommand(input.args);
   if (!command || command.startsWith('-')) return null;
   const cwd = input.cwd ?? process.cwd();
 
@@ -143,6 +167,11 @@ export async function dispatchDelegatedDevkitSubcommand(
       });
     }
 
+    if (command === 'site') {
+      const { runSiteCli } = await loadOnDemand(() => import('../site/cli.ts'));
+      return await runSiteCli(rest, { ...input, cwd });
+    }
+
     if (command === 'verify') {
       const { runVerifyCli } = await loadOnDemand(
         () => import('../../../src/consumer-verify-cli.ts'),
@@ -169,6 +198,13 @@ export async function dispatchDelegatedDevkitSubcommand(
         out: writeLine(input.stdout),
         err: writeLine(input.stderr),
       });
+    }
+
+    if (command === 'preview') {
+      const { runPackagePreviewCli } = await loadOnDemand(
+        () => import('../../../src/package-preview-cli.ts'),
+      );
+      return await runPackagePreviewCli(rest, { stdout: writeLine(input.stdout) });
     }
 
     if (command === 'vendored') {

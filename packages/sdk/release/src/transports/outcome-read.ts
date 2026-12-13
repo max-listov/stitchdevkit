@@ -67,7 +67,7 @@ export function deploymentNodeOf(
 }
 
 /** Where an attempt's archive lies in a deployment's layout. */
-export function releaseAttemptArchiveEvidence(identity: {
+function releaseAttemptArchiveEvidence(identity: {
   sha: string;
   attemptId: string;
 }): string {

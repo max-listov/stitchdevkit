@@ -48,7 +48,7 @@ function payloadInvocationId(payload: unknown): string | null {
  * (`apps deployment-attempts`) from the root it holds: an attempt that is not finished, or not one
  * the mirror shows, yields no record, and a file the node could not read is named in `skipped`.
  */
-export async function remoteAttemptRecords(
+async function remoteAttemptRecords(
   config: ReleaseDeployConfig,
   ssh: string,
 ): Promise<{ records: MirrorRecord[]; skipped: SkippedAttempt[] }> {

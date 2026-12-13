@@ -17,11 +17,7 @@ import { devkitBundlePaths } from './macos-bundle/paths.ts';
  * declares, and a command answering an empty read paid for all of them at start.
  */
 
-export const RESIDENT_NODE_READ_SOCKET = `${RESIDENT_RUN_ROOT}/node-read.sock`;
-export function residentNodeReadSocket(targetRoot?: string): string {
-  const root = nodeTargetRoot({ targetRoot });
-  return underNodeRoot(root, RESIDENT_NODE_READ_SOCKET);
-}
+const LINUX_RESIDENT_READ_SOCKET = `${RESIDENT_RUN_ROOT}/node-read.sock`;
 
 /**
  * The root a node is staged under, when it is not the machine root.
@@ -152,7 +148,7 @@ export function hostAppsPlatformPaths(input: {
     ),
     bundlePath: null,
     bundleExecutable: null,
-    residentReadSocket: residentNodeReadSocket(targetRoot),
+    residentReadSocket: underNodeRoot(targetRoot, LINUX_RESIDENT_READ_SOCKET),
     nodeObservationSocket: underNodeRoot(targetRoot, NODE_OBSERVATION_SOCKET),
     runtimeOwnerSocket: underNodeRoot(targetRoot, RUNTIME_OWNER_SOCKET),
     consumerUpdateAuthoritySocket: underNodeRoot(

@@ -3,7 +3,7 @@ import { releaseProbeDependencyClosure } from '../release/probe-selection.ts';
 import type { ResolvedApplicationRole } from './application-role.ts';
 import type { ManagedApplicationPart } from './managed-application-parts.ts';
 
-export interface ResolvedManagedApplicationGraphProbes {
+interface ResolvedManagedApplicationGraphProbes {
   universalProbes: string[];
   roleComponentProbes: Record<string, string[]>;
   partComponentProbes: Record<string, string[]>;

@@ -11,9 +11,7 @@ import type { UnmanagedSection } from './unmanaged-fields.ts';
 const MAX_MANIFEST_BYTES = 1_048_576;
 
 export type UpgradeableDependencySection =
-  | 'dependencies'
-  | 'devDependencies'
-  | 'optionalDependencies';
+  'dependencies' | 'devDependencies' | 'optionalDependencies';
 
 /** Dependency sections rewritten by `devkit-deps upgrade`; `peerDependencies` is intentionally excluded. */
 export const UPGRADEABLE_SECTIONS: readonly UpgradeableDependencySection[] = [

@@ -1,18 +1,11 @@
 import path from 'node:path';
 import { CONSUMER_UPDATE_AUTHORITY_SOCKET_ENVIRONMENT } from '../../consumer-update/authority-policy.ts';
-import {
-  hostAppsPlatformPaths,
-  RESIDENT_NODE_READ_SOCKET,
-} from '../../host-apps/paths.ts';
+import { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
 import {
   RESIDENT_READ_SOCKET_ENV,
-  RUNTIME_OWNER_SOCKET,
   RUNTIME_OWNER_SOCKET_ENV,
 } from '../../runtime/owner/owner-policy.ts';
-import {
-  NODE_OBSERVATION_SOCKET,
-  NODE_OBSERVATION_SOCKET_ENV,
-} from '../observation/policy.ts';
+import { NODE_OBSERVATION_SOCKET_ENV } from '../observation/policy.ts';
 
 /**
  * Where each of the resident's four sockets lives.
@@ -26,24 +19,32 @@ export function residentSocketPaths(input: {
   runtimeOwnerSocketPath?: string;
   consumerUpdateAuthoritySocketPath?: string;
 }) {
+  // An explicit socket set must also work in a process with no ambient node.
+  let installed: ReturnType<typeof hostAppsPlatformPaths> | undefined;
+  function defaults() {
+    installed ??= hostAppsPlatformPaths({});
+    return installed;
+  }
   const socketPath =
-    input.socketPath ?? Bun.env[RESIDENT_READ_SOCKET_ENV] ?? RESIDENT_NODE_READ_SOCKET;
+    input.socketPath ??
+    Bun.env[RESIDENT_READ_SOCKET_ENV] ??
+    defaults().residentReadSocket;
   const httpSocketPath =
     input.httpSocketPath ??
     (input.socketPath
       ? `${input.socketPath}.http`
-      : (Bun.env[NODE_OBSERVATION_SOCKET_ENV] ?? NODE_OBSERVATION_SOCKET));
+      : (Bun.env[NODE_OBSERVATION_SOCKET_ENV] ?? defaults().nodeObservationSocket));
   const runtimeOwnerSocketPath =
     input.runtimeOwnerSocketPath ??
     (input.httpSocketPath || input.socketPath
       ? `${httpSocketPath}.runtime-owner`
-      : (Bun.env[RUNTIME_OWNER_SOCKET_ENV] ?? RUNTIME_OWNER_SOCKET));
+      : (Bun.env[RUNTIME_OWNER_SOCKET_ENV] ?? defaults().runtimeOwnerSocket));
   const consumerUpdateAuthoritySocketPath =
     input.consumerUpdateAuthoritySocketPath ??
     (input.httpSocketPath || input.socketPath
       ? path.join(path.dirname(httpSocketPath), 'consumer-update.sock')
       : (Bun.env[CONSUMER_UPDATE_AUTHORITY_SOCKET_ENVIRONMENT] ??
-        hostAppsPlatformPaths({}).consumerUpdateAuthoritySocket));
+        defaults().consumerUpdateAuthoritySocket));
   return {
     socketPath,
     httpSocketPath,

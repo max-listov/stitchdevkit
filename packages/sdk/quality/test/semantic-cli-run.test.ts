@@ -124,11 +124,25 @@ describe('scan and check', () => {
 
   test('a warning is printed for review and does not block', async () => {
     const root = await project({
-      'src/warn.ts': 'export function f(list: string[] = []) { return list; }\n',
+      'src/warn.ts':
+        "export function f(counts: Record<'a' | 'b', number> = {}) { return counts; }\n",
     });
     const result = await cli(['scan', 'src'], root);
     expect(result.code).toBe(0);
     expect(result.err).toContain('findings for review');
+  });
+
+  test('a default whose type is not readable is said as not checked, not as a finding', async () => {
+    const root = await project({
+      'src/schema.ts':
+        "import type { z } from 'zod';\nexport function f(input: z.output<typeof Input> = {}) { return input; }\n",
+    });
+    const result = await cli(['scan', 'src'], root);
+    expect(result.code).toBe(0);
+    expect(result.err).toContain(
+      '1 line(s) not checked, their type is not readable here (domain-empty-default 1)',
+    );
+    expect(result.err).not.toContain('findings for review');
   });
 
   test('check takes no paths: what it scans is declared in the passport', async () => {

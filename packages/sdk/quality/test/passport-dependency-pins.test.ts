@@ -305,7 +305,7 @@ describe('evaluateQuality and devkit-doctor integration', () => {
         name: 'example-app',
         dependencies: { tailwindcss: '^3.4.19' },
       }),
-      'src/index.ts': 'export const ok = true;\n',
+      'src/index.ts': 'console.log(true);\n',
       [PASSPORT_FILE]: JSON.stringify({
         schemaVersion: 1,
         identity: { repositoryId: 'example/app' },

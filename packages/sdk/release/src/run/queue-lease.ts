@@ -10,11 +10,11 @@ function runPlacesDirMode(): number {
   return process.platform === 'linux' ? 0o2770 : 0o770;
 }
 
-export function runHolderLeaseFile(stateRoot: string, admissionId: string): string {
+function runHolderLeaseFile(stateRoot: string, admissionId: string): string {
   return path.join(stateRoot, 'run-places', `lease-${z.uuid().parse(admissionId)}.lock`);
 }
 
-export function runWaiterLeaseFile(stateRoot: string, waitId: string): string {
+function runWaiterLeaseFile(stateRoot: string, waitId: string): string {
   return path.join(
     stateRoot,
     'run-places',

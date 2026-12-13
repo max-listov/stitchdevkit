@@ -25,7 +25,7 @@ import {
   appendObservationEvent,
   compactObservationJournal,
 } from '../src/node/observation/observation-journal.ts';
-import { roots as observationJournalRoots } from '../src/node/observation/observation-journal-layout.ts';
+import { roots } from '../src/node/observation/observation-journal-layout.ts';
 import {
   createNodeReleaseObservationExporter,
   registerNodeReleaseObservationSource,
@@ -946,10 +946,7 @@ describe('deployment runtime root relocation', () => {
     await appendObservationEvent(recIssued.runtimeRoot, lifecycleEvent(PRIMARY, '32'));
     await appendObservationEvent(recIssued.runtimeRoot, lifecycleEvent(PRIMARY, '33'));
     await rm(
-      path.join(
-        observationJournalRoots(recIssued.runtimeRoot).entries,
-        'v1-00000000000000000002.json',
-      ),
+      path.join(roots(recIssued.runtimeRoot).entries, 'v1-00000000000000000002.json'),
     );
     const recovered = await relocateDeploymentRoot({
       stateRoot: issuedRecovery.stateRoot,

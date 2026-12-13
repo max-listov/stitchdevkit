@@ -37,7 +37,10 @@ import { prewarmDeployTransport, runLocal } from './local-transport.ts';
 import { readOutcome } from './outcome-read.ts';
 import { preparePortableArtifact, runDirect } from './portable-transport.ts';
 import { dispatchedWorkflowRunId, publishDeploySource } from './publication.ts';
-import { dispatcherKnowsProductionIdentity } from './repository.ts';
+import {
+  dispatcherKnowsProductionIdentity,
+  shouldShipFullSourceBundle,
+} from './repository.ts';
 import type { DeployMode } from './schemas.ts';
 import { countedSourceGateRun } from './source-gate-count.ts';
 
@@ -270,9 +273,21 @@ async function executeDeployTransportInner(
   } else if (input.mode === 'dispatched') {
     const dispatchRunId = dispatchedWorkflowRunId();
     const operatorTiming = buildOperatorTiming(input);
-    await measure('artifact', () =>
-      preparePortableArtifact({ ...input, operatorTiming }),
-    );
+    await measure('artifact', async () => {
+      const fullBundle = await shouldShipFullSourceBundle({
+        config: input.config,
+        mode: 'dispatched',
+        sha: input.sha,
+        activeSha: input.activeSha,
+        snapshot: input.snapshot ?? null,
+        ssh: executables.ssh,
+      });
+      await preparePortableArtifact({
+        ...input,
+        operatorTiming,
+        ...(fullBundle ? { fullBundle: true } : {}),
+      });
+    });
     await measure('transport', () =>
       runDirect({
         ...input,
@@ -289,13 +304,22 @@ async function executeDeployTransportInner(
   } else if (input.mode === 'direct') {
     const directGateRun = await directReleaseSourceGates(input, measure, executables);
     const operatorTiming = buildOperatorTiming(input);
-    await measure('artifact', () =>
-      preparePortableArtifact({
+    await measure('artifact', async () => {
+      const fullBundle = await shouldShipFullSourceBundle({
+        config: input.config,
+        mode: 'direct',
+        sha: input.sha,
+        activeSha: input.activeSha,
+        snapshot: input.snapshot ?? null,
+        ssh: executables.ssh,
+      });
+      await preparePortableArtifact({
         config: input.config,
         sha: input.sha,
         activeSha: input.activeSha,
         plan: input.plan,
         operatorTiming,
+        ...(fullBundle ? { fullBundle: true } : {}),
         ...(input.actor ? { actor: input.actor } : {}),
         ...(input.snapshot ? { snapshot: input.snapshot } : {}),
         ...(input.artifact ? { artifact: input.artifact } : {}),
@@ -303,8 +327,8 @@ async function executeDeployTransportInner(
         ...(directGateRun
           ? { directGateRun: { run: directGateRun, invocationId: input.invocationId } }
           : {}),
-      }),
-    );
+      });
+    });
     await measure('transport', () =>
       runDirect({
         ...input,
@@ -320,19 +344,27 @@ async function executeDeployTransportInner(
     runId = `direct-${input.sha}`;
   } else {
     const operatorTiming = buildOperatorTiming(input);
-    await measure('artifact', () =>
-      preparePortableArtifact({
+    await measure('artifact', async () => {
+      const fullBundle = await shouldShipFullSourceBundle({
+        config: input.config,
+        mode: 'local',
+        sha: input.sha,
+        activeSha: input.activeSha,
+        snapshot: input.snapshot ?? null,
+      });
+      await preparePortableArtifact({
         config: input.config,
         sha: input.sha,
         activeSha: input.activeSha,
         plan: input.plan,
         operatorTiming,
+        ...(fullBundle ? { fullBundle: true } : {}),
         ...(input.actor ? { actor: input.actor } : {}),
         ...(input.snapshot ? { snapshot: input.snapshot } : {}),
         ...(input.artifact ? { artifact: input.artifact } : {}),
         ...(input.releaseIntent ? { releaseIntent: input.releaseIntent } : {}),
-      }),
-    );
+      });
+    });
     await measure('transport', () => runLocal({ ...input, operatorTiming, executables }));
     runId = `local-${input.sha}`;
   }

@@ -18,6 +18,7 @@ import type { AppsResidentCall } from './resident-authority.ts';
 const DEPLOYMENT_FACTS_COMMANDS: ReadonlySet<string> = new Set([
   'deployment-facts',
   'deployment-layout',
+  'deployment-directories',
 ]);
 const DEPLOYMENT_NODE_COMMANDS: ReadonlySet<string> = new Set([
   'deployment-traffic',
@@ -350,6 +351,9 @@ export async function runHostAppsCli(input: {
       positionals: ['projectId', 'deploymentId', 'environment'],
     },
     'deployment-layout': { positionals: ['projectId', 'deploymentId', 'environment'] },
+    'deployment-directories': {
+      positionals: ['projectId', 'deploymentId', 'environment'],
+    },
     'deployment-env-keys': {
       positionals: ['projectId', 'deploymentId', 'environment'],
     },

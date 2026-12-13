@@ -8,7 +8,7 @@ import {
 } from 'stitchdevkit';
 import { untilRead } from './until.ts';
 
-export type CommandResult = { exitCode: number; stdout: string; stderr: string };
+type CommandResult = { exitCode: number; stdout: string; stderr: string };
 
 /** What a test may vary about one command; everything else is fixed by `runProcess`. */
 interface CommandCapturePolicy {
@@ -33,7 +33,7 @@ interface CommandCapturePolicy {
 }
 
 /** The part of a spawned process whose output and exit a test reads. */
-export interface SpawnedProcess {
+interface SpawnedProcess {
   readonly exited: Promise<number>;
   readonly stdout?: ReadableStream<Uint8Array> | undefined;
   readonly stderr?: ReadableStream<Uint8Array> | undefined;

@@ -86,7 +86,7 @@ async function selfCheckTrafficSwitch(
 }
 
 /** What the watch of an updated switch saw: it held, with the restarts systemd counted, or it fell. */
-export type TrafficSwitchObservation =
+type TrafficSwitchObservation =
   | { readonly held: true; readonly restarts: number }
   | { readonly held: false; readonly detail: string };
 

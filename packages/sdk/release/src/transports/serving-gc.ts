@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { GitShaSchema, parseJsonOrNull } from '../../../src/index.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
+import { childFailureText } from './child-failure-text.ts';
 import { runServingRunner } from './serving-runner.ts';
 
 const ServingGarbageCollectionSchema = z.strictObject({
@@ -50,6 +51,6 @@ export async function collectServingGarbage(input: {
     status: run.exitCode === 0 ? 'collected' : 'failed',
     sha: run.sha,
     cleanups,
-    failureDetail: run.exitCode === 0 ? null : run.stderr.trim().slice(-2_000),
+    failureDetail: run.exitCode === 0 ? null : childFailureText(run.stderr, ''),
   });
 }

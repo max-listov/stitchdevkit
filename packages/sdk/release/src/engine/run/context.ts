@@ -47,6 +47,7 @@ import type {
   WorkspaceSyncOutcome,
 } from '../schema-core.ts';
 import type { StageLog } from '../stage-log.ts';
+import type { PendingPredecessorHandoff } from '../stages/activation-supervisor.ts';
 import type { PrepareOperation } from '../stages/prepare-types.ts';
 import { resolveNextDeployAttemptNumber } from './attempt-number.ts';
 import { openReleaseRunProgress } from './run-progress-isolation.ts';
@@ -142,6 +143,8 @@ export interface ReleaseRunContext {
   candidateReused: boolean;
   candidateSealReused: boolean | null;
   processActivation: ProcessActivationEvidence | undefined;
+  /** Stopped legacy predecessor held open across verification until publication settles. */
+  pendingPredecessorHandoff: PendingPredecessorHandoff | null;
   runtimePublication: RuntimePublicationEvidence;
   artifactOperations: ArtifactOperationEvidence[];
   gateEvidence: ReleaseGateEvidence | null;
@@ -328,6 +331,7 @@ export async function openReleaseRun(
     candidateReused: false,
     candidateSealReused: null,
     processActivation: undefined,
+    pendingPredecessorHandoff: null,
     runtimePublication: {
       status: 'not-attempted',
       targetSha: options.sha,

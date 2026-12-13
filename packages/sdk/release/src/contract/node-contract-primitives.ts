@@ -38,7 +38,7 @@ export const contractNonNegInt = (max?: number) =>
   contractInt({ min: 0, ...(max !== undefined ? { max } : {}) });
 
 export const contractNumber = (options: { min?: number; max?: number } = {}) => {
-  let schema = z.number().finite();
+  let schema = z.number();
   if (options.min !== undefined) schema = schema.min(options.min);
   if (options.max !== undefined) schema = schema.max(options.max);
   return contractPrimitive(schema, {
@@ -70,7 +70,7 @@ export const contractUnknownRecord = () =>
  * accounting is disabled or a scope exited), its value MUST be `null` and its evidence status
  * `unavailable`, never fabricated as `0`.
  */
-export const MetricEvidenceStatusContract = openEnum([
+const MetricEvidenceStatusContract = openEnum([
   'available',
   'unavailable',
   'not-applicable',

@@ -195,7 +195,7 @@ const PagesHealthResponseSchema = z.object({
   version: z.string(),
 });
 
-export interface NextReleaseBench {
+interface NextReleaseBench {
   root: string;
   publisherRoot: string;
   repositoryRoot: string;

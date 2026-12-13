@@ -12,7 +12,7 @@ const publicKeyPem = String(
   signingKeys.publicKey.export({ type: 'spki', format: 'pem' }),
 );
 
-export interface SyntheticReleaseOptions {
+interface SyntheticReleaseOptions {
   version?: string;
   packageName?: string;
   binRel?: string;
@@ -22,7 +22,7 @@ export interface SyntheticReleaseOptions {
   appsInstallBody?: string;
 }
 
-export interface SyntheticRelease {
+interface SyntheticRelease {
   releaseDir: string;
   pubKeyPath: string;
   tarballPath: string;

@@ -1,10 +1,11 @@
+import type { AppsControlAction } from '../apps-control/contract.ts';
 import {
   reduceTerminalCollection,
   reduceTerminalFeedViewport,
   reduceTerminalOperationState,
   reduceTerminalPaneState,
 } from '../terminal-core.ts';
-import { type AppsControlAction, planAppsControlAction } from './console-control.ts';
+import { planAppsControlAction } from './console-control.ts';
 import {
   type AppsConsoleModel,
   appsContentHeight,
@@ -276,15 +277,15 @@ export function navigateAppsConsole(
     }
     return 'render';
   }
-  const isDeleteTrigger = model.view === 'list' && (text === 'd' || name === 'delete');
+  const isRemoveTrigger = model.view === 'list' && (text === 'd' || name === 'delete');
   if (
-    (isDeleteTrigger ||
+    (isRemoveTrigger ||
       ((text === 's' || text === 'u' || text === 'r') &&
         (model.view === 'list' || model.view === 'status'))) &&
     model.operation.status !== 'pending'
   ) {
-    const action: AppsControlAction = isDeleteTrigger
-      ? 'delete'
+    const action: AppsControlAction = isRemoveTrigger
+      ? 'remove'
       : text === 's'
         ? 'stop'
         : text === 'u'

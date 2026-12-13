@@ -9,7 +9,7 @@ import { type MountPointReader, readMountPoints } from './mount-points.ts';
 
 const LINUX_O_PATH = 0o10000000;
 
-export type EntryStatReader = (targetPath: string) => Promise<Stats | null>;
+type EntryStatReader = (targetPath: string) => Promise<Stats | null>;
 
 /** How a tree is read before anything in it is removed; the defaults are the filesystem and the kernel. */
 export interface TreeProbes {
@@ -65,7 +65,7 @@ async function openAnchoredRoot(projectRoot: string): Promise<{
   return { canonicalRoot, rootStat, rootHandle };
 }
 
-export interface AnchoredParent {
+interface AnchoredParent {
   parentLocation: string;
   parentFd: number;
   rootStat: Stats;

@@ -16,8 +16,8 @@ import {
 import { NodeUpdateRefusal } from './refusal.ts';
 import { NODE_UPDATE_INTERVAL_SECONDS } from './scheduler-policy.ts';
 
-export const NODE_UPDATE_LOAD_RETRY_MAX_ATTEMPTS = 3;
-export const NODE_UPDATE_LOAD_RETRY_BASE_DELAY_MS = 15_000;
+const NODE_UPDATE_LOAD_RETRY_MAX_ATTEMPTS = 3;
+const NODE_UPDATE_LOAD_RETRY_BASE_DELAY_MS = 15_000;
 export const NODE_UPDATE_LOAD_RETRY_WINDOW_MS = NODE_UPDATE_INTERVAL_SECONDS * 1_000;
 
 export interface NodeUpdateLoadRetryOptions {
@@ -39,7 +39,7 @@ export interface NodeUpdateLoadRetryFailureNotice {
   readonly error: unknown;
 }
 
-export interface NodeUpdateLoadRetryResult {
+interface NodeUpdateLoadRetryResult {
   readonly applied: { ok: boolean; detail: string };
   readonly attempts: number;
   readonly recoveredFromLoad: NodeLoadSnapshot | null;

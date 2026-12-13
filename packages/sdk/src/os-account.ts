@@ -1,7 +1,7 @@
 import { loadOnDemand } from './load-on-demand.ts';
 
 /** What the account database records for one numeric user id. */
-export interface OsAccount {
+interface OsAccount {
   readonly home: string;
   readonly gid: number;
 }

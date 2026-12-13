@@ -17,7 +17,7 @@ const FORBIDDEN_ERRNO: ReadonlySet<string> = new Set(['EACCES', 'EPERM']);
  * The reported shape of a failure to read the index, or `null` when the failure is not one of
  * reading, parsing or validating it (a defect in the code, which the caller must not answer).
  */
-export function observationUnavailable(error: unknown): NodeTargetsObservation | null {
+function observationUnavailable(error: unknown): NodeTargetsObservation | null {
   if (error instanceof ObservationIndexRefusedError)
     return { status: 'unavailable', reason: error.reason, detail: error.message };
   if (error instanceof z.ZodError)

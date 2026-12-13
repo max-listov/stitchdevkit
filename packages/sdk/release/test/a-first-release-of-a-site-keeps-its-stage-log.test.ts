@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
-import { readFile, rm, stat } from 'node:fs/promises';
+import { readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createReleaseLayout } from '../src/engine/layout.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
@@ -59,6 +59,11 @@ test('a project that reads its environment has no redaction source without the f
 
 test('the values the node issued a deployment are hidden from its stage log beside the file', async () => {
   const fixture = await createReleaseFixture();
+  await writeFile(
+    fixture.environmentFile,
+    'FIXTURE=true\nAPP_SECRET=fixture-secret-value\n',
+    { mode: 0o600 },
+  );
   const options = ReleaseOptionsSchema.parse({
     ...fixture.options,
     nodeIssuedDatabase: {
@@ -66,6 +71,8 @@ test('the values the node issued a deployment are hidden from its stage log besi
     },
   });
   const values = await releaseRedactionValues(options, createReleaseLayout(options));
-  expect(values).toContain('true');
+  expect(values).toContain('fixture-secret-value');
+  expect(values).not.toContain('true');
   expect(values).toContain('postgres://example-user:example-password@127.0.0.1/app');
+  expect(values).toContain('example-password');
 });

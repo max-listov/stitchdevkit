@@ -18,7 +18,7 @@ export type LsofResult = { code: number; stdout: string; stderr?: string };
  * holds: 0.93 s beside a scratch of 55 550 entries, which a walk of the directory took 6.05 s to
  * answer.
  */
-export const LSOF_ROOTED_ARGUMENTS = ['-n', '-d', 'cwd,txt', '-F', 'pn'];
+const LSOF_ROOTED_ARGUMENTS = ['-n', '-d', 'cwd,txt', '-F', 'pn'];
 
 /** The spellings of a directory a listing can name its files by: as given, and as the kernel has it. */
 function rootSpellings(root: string, canonical: string | null): string[] {

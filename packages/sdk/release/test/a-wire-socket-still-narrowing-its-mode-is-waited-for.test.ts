@@ -42,6 +42,8 @@ test('a socket still narrowing its mode in a private directory is waited for, an
 
   const wide = path.join(root, 'w');
   const stays = await listening(wide);
+  /* The mode the socket keeps is this test's, not the umask of whoever runs it. */
+  await chmod(wide, 0o755);
   try {
     await expect(waitForWireSocket(wide, 300)).rejects.toThrow(
       `wire-service-socket-not-private: ${wide}: mode 755`,

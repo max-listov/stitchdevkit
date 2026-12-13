@@ -30,6 +30,7 @@ import {
   rethrowLaunchdRefusal,
 } from './launchd-plan.ts';
 import { assertSelectedLaunchdPlistsOwned } from './launchd-reconcile.ts';
+import { recordLaunchdStart } from './launchd-start-baseline.ts';
 import type { RestartDevStandResult, UpDevStandResult } from './lifecycle.ts';
 import type { DownDevStandResult } from './lifecycle-down.ts';
 import { waitForDevStandRoleReadiness } from './readiness.ts';
@@ -101,6 +102,7 @@ async function bringLaunchdRole(input: {
     } catch (error) {
       rethrowLaunchdRefusal(error);
     }
+    await recordLaunchdStart(driver.stateRoot, paths.unit, null);
     if (shouldReload) input.restartedUnits.push(paths.unit);
     return;
   }
@@ -126,6 +128,12 @@ async function bringLaunchdRole(input: {
         ...(driver.sleep !== undefined ? { sleep: driver.sleep } : {}),
         timeoutMs: Math.min(Math.max(5_000, role.stopTimeoutMs + 2_000), 30_000),
       });
+      /* A kickstart keeps launchd counting spawns; the restarts are the ones after this start. */
+      const started =
+        restarted.mode === 'kickstarted'
+          ? ((await inspectAgentChecked(domain, paths, driver)).runs ?? null)
+          : null;
+      await recordLaunchdStart(driver.stateRoot, paths.unit, started);
     } catch (error) {
       rethrowLaunchdRefusal(error);
     }
@@ -167,6 +175,7 @@ async function bringLaunchdRole(input: {
   } catch (error) {
     rethrowLaunchdRefusal(error);
   }
+  await recordLaunchdStart(driver.stateRoot, paths.unit, null);
   if (shouldReload) input.restartedUnits.push(paths.unit);
 }
 
@@ -392,6 +401,7 @@ export async function restartLaunchdDevStand(input: {
     id: declaration.id,
     stoppedWaves,
     alreadyStoppedUnits,
+    offAtBoot: [],
   };
   const up: UpDevStandResult = {
     id: declaration.id,

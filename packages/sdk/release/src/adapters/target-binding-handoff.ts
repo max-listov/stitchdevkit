@@ -17,13 +17,9 @@ import {
   exactBindingSha,
 } from './target-binding-handoff-helpers.ts';
 
-export type TargetBindingTrafficGeneration =
-  | 'previous'
-  | 'candidate'
-  | 'final'
-  | 'unknown';
+type TargetBindingTrafficGeneration = 'previous' | 'candidate' | 'final' | 'unknown';
 
-export interface TargetBindingHandoffContext {
+interface TargetBindingHandoffContext {
   process: ReleaseProcessContext;
   activation: ReleaseProcessActivationInput;
   /** Canonically sorted distinct SHAs in the previously serving process set. */
@@ -93,9 +89,7 @@ function trafficSwitch(
   };
 }
 
-export interface TargetBindingHandoffOptions<
-  TContext extends TargetBindingHandoffContext,
-> {
+interface TargetBindingHandoffOptions<TContext extends TargetBindingHandoffContext> {
   supervisorLabel: 'systemd';
   createContext(base: TargetBindingHandoffContext): TContext;
   sameSkippedInstance?: (

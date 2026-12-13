@@ -235,7 +235,7 @@ export async function nodeRunAdmission(
 }
 
 /** The active run queue configuration on this node: full Linux envelope or lightweight file-lock queue. */
-export type ResolvedNodeQueueState =
+type ResolvedNodeQueueState =
   | {
       mode: 'envelope';
       policy: RunEnvelopePolicy;

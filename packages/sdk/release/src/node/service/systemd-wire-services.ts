@@ -19,7 +19,7 @@ import { encodeArgv, encodeEnvironment } from '../../supervisor/systemd-unit-val
  * so a unit never overwrites or removes a service another owner has published. The socket alone identifies
  * the unit, because every revision of it listens on the same one while its descriptor changes.
  */
-export interface UnitWireServices {
+interface UnitWireServices {
   runtimeDirectoryName: string | null;
   environment: Array<[string, string]>;
   directives: string[];
@@ -30,7 +30,7 @@ const START_WAIT_MS = 30_000;
 const digest = (value: string, length: number) => sha256Hex(value).slice(0, length);
 
 /** Canonical private `RuntimeDirectory` name for a systemd unit serving Wire services. */
-export function systemdWireRuntimeDirectoryName(unit: string): string {
+function systemdWireRuntimeDirectoryName(unit: string): string {
   return `gw-${digest(unit, 12)}`;
 }
 

@@ -221,7 +221,7 @@ export async function runGateWaves(input: {
     await runProgress.finish('failed', orderedFailures[0]?.stepId ?? null);
     throw new AggregateError(
       orderedFailures.map((failure) => failure.error),
-      `Release gate wave ${earliestWave + 1} failed`,
+      describeWaveFailure(earliestWave, orderedFailures),
     );
   }
   if (waiting.length) {
@@ -231,6 +231,21 @@ export async function runGateWaves(input: {
     );
   }
   await runProgress.finish('passed');
+}
+
+/**
+ * The refusal names every gate that failed and the first line of what it said: a wave of a dozen
+ * gates run together reported only `Release gate wave 3 failed`, and the gate's own output, printed
+ * among eleven others, ended with a green test summary, so the reader could not tell which failed.
+ */
+function describeWaveFailure(
+  earliestWave: number,
+  failures: readonly { stepId: string; error: Error }[],
+): string {
+  const named = failures.map(
+    (failure) => `${failure.stepId}: ${failure.error.message.split('\n')[0] ?? ''}`,
+  );
+  return `Release gate wave ${earliestWave + 1} failed: ${named.join('; ')}`;
 }
 
 async function runGate(

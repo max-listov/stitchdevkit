@@ -4,7 +4,7 @@ description: One self-contained DevKit artifact and an atomic update of its inst
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-11 17:52 +04:00
+updated: 2026-12-12 14:20 +04:00
 ---
 
 # Consumer adoption and updates
@@ -396,7 +396,7 @@ The low-level SDK `signConsumerUpdateAuthority` and
 independently trusted owning policy. They produce no native proof and do not replace the standard
 launcher. `consumerUpdaterRuntimeDigest(packageRoot)` computes the exact code/native-payload tree;
 the approved origin key is set independently of the receipt. An ordinary consumer does not write such a
-receipt by hand and does not forge `legacyInvocationIds=[]`.
+receipt by hand.
 
 DevKit declares its own required exact dependencies; their ordinary graph is installed by the package
 manager. The application's StitchKit and Ky need not match the tool versions and are not
@@ -928,10 +928,11 @@ keeps verifiable bytes.
 | `canonical` (legacy runner) | `bun run release:prepare && bun scripts/release/runner.ts check` | declaration + `release:prepare` + `scripts/release/runner.ts` |
 
 `gate`, `deploy` and `release:prepare` stay consumer-owned. There is no update script in the project:
-`devkit consumer-update .` takes the machine's issuer. The updater reads consumers from 0.234.0. A
-consumer on 0.227.x–0.233.x moves in two steps with the node's standard controller:
-`devkit consumer-update . --version 0.234.0 && devkit consumer-update .`; without `--version` the refusal
-is `consumer-update-source-too-old` with this command. A receipt of a schema below 6 is not read by this
+`devkit consumer-update .` takes the machine's issuer. The updater reads consumers from 0.295.0. A
+consumer on 0.239.0–0.294.x moves in two steps with the node's standard controller:
+`devkit consumer-update . --version 0.295.0 && devkit consumer-update .`; without `--version` the refusal
+is `consumer-update-source-too-old` with this command. A release before 0.239.0 declares no owner
+protocol and is not a target this controller starts; a receipt of a schema below 6 is not read by this
 generation.
 DevKit does not derive a Wire grant from the package topology and does not replace the native
 command with a path to the old installed updater. The consumer's own `gate` may be a product

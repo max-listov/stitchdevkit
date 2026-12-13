@@ -134,7 +134,7 @@ async function createConsumer(
   await writeJson(path.join(root, 'package.json'), pkg);
   await writeFile(path.join(root, '.gitignore'), 'node_modules/\n.devkit/gates.json\n');
   await mkdir(path.join(root, 'src'), { recursive: true });
-  await writeFile(path.join(root, 'src/index.ts'), 'export const value = 1;\n');
+  await writeFile(path.join(root, 'src/index.ts'), 'console.log(1);\n');
   await typecheckedBy(root, ['src/**/*.ts']);
   if (options.passport)
     await writeFile(path.join(root, '.passport.json'), options.passport);

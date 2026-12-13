@@ -1,9 +1,9 @@
 {
   "schema": "pm2-ratchet/v1",
-  "reason": "PM2 leaves the packages (one runner): every count only goes down; the end state keeps the migration-only supervisor handoff and the doctor migration helper, each named with its reason",
+  "reason": "PM2 leaves the packages (one runner): every count only goes down; the end state keeps the migration-only supervisor handoff and the doctor migration helper, each named with its reason; the handoff grew once (0.313.0), when the first systemd release of an application learned to stop its PM2 processes before the unit starts, take back the Wire services their release socket published, and give both back when the unit does not start: the lines it prints for the operator name PM2 because PM2 is what they act on, and the tests that read those lines name it with them",
   "files": {
-    "packages/sdk/release/src/engine/stages/activation-supervisor.ts": 4,
-    "packages/sdk/release/src/engine/stages/supervisor-handoff.ts": 60,
+    "packages/sdk/release/src/engine/stages/activation-supervisor.ts": 19,
+    "packages/sdk/release/src/engine/stages/supervisor-handoff.ts": 69,
     "packages/sdk/release/src/host-apps/install.ts": 3,
     "packages/sdk/release/src/host-apps/install/legacy-pm2-catalog.ts": 16,
     "packages/sdk/release/src/host-apps/install/legacy-pm2-profile.ts": 39,
@@ -17,18 +17,21 @@
     "packages/sdk/release/test/a-crashed-candidate-does-not-stand-before-the-next-release.test.ts": 1,
     "packages/sdk/release/test/a-development-deployment-starts-its-declared-command.test.ts": 1,
     "packages/sdk/release/test/a-first-release-of-a-site-keeps-its-stage-log.test.ts": 1,
+    "packages/sdk/release/test/a-first-systemd-release-rolls-back-when-verify-fails.test.ts": 9,
+    "packages/sdk/release/test/a-first-systemd-release-takes-its-service-from-the-pm2-release-socket.test.ts": 2,
     "packages/sdk/release/test/a-node-ceiling-bounds-the-releases-a-project-keeps.test.ts": 4,
     "packages/sdk/release/test/a-node-knows-the-ports-the-suite-does-not-run.test.ts": 1,
     "packages/sdk/release/test/a-process-known-only-by-its-repository-is-not-managed.test.ts": 1,
     "packages/sdk/release/test/a-release-names-the-steps-of-its-stages.test.ts": 1,
-    "packages/sdk/release/test/a-release-that-leaves-pm2-takes-its-process-down-first.test.ts": 27,
+    "packages/sdk/release/test/a-release-that-leaves-pm2-takes-its-process-down-first.test.ts": 32,
     "packages/sdk/release/test/a-repeated-run-keeps-the-serving-release-rollback.test.ts": 1,
     "packages/sdk/release/test/a-site-delivery-keeps-the-addresses-the-node-serves.test.ts": 1,
     "packages/sdk/release/test/a-site-release-keeps-no-source-tree.test.ts": 1,
     "packages/sdk/release/test/a-standby-port-reads-as-taken-to-devkit-0-309.test.ts": 4,
     "packages/sdk/release/test/a-static-site-is-released-by-the-ordinary-engine.test.ts": 1,
     "packages/sdk/release/test/a-zero-downtime-release-asks-its-handoff-before-current-moves.test.ts": 1,
-    "packages/sdk/release/test/activation-checkpoint-refusals.test.ts": 3,
+    "packages/sdk/release/test/activation-checkpoint-refusals.test.ts": 14,
+    "packages/sdk/release/test/an-operator-reads-what-the-engine-said-on-the-node.test.ts": 11,
     "packages/sdk/release/test/application-roles.test.ts": 1,
     "packages/sdk/release/test/deployment-retirement-static-and-routes.test.ts": 1,
     "packages/sdk/release/test/desktop-dev-manager.test.ts": 1,
@@ -42,7 +45,7 @@
     "packages/sdk/release/test/fixtures/epoch-log-files.ts": 2,
     "packages/sdk/release/test/fixtures/fetch-blocked-ports.ts": 1,
     "packages/sdk/release/test/fixtures/maintenance-history.ts": 1,
-    "packages/sdk/release/test/fixtures/release-without-pm2.ts": 6,
+    "packages/sdk/release/test/fixtures/release-without-pm2.ts": 8,
     "packages/sdk/release/test/frozen-0309-schema-compatibility.test.ts": 21,
     "packages/sdk/release/test/generic-boundary.test.ts": 1,
     "packages/sdk/release/test/git-version-and-first-host-prepare.test.ts": 4,
@@ -78,6 +81,6 @@
     "packages/sdk/src/doctor-pm2-migration.ts": 14,
     "packages/sdk/src/doctor.ts": 10,
     "packages/sdk/test/a-killed-run-takes-what-it-started-with-it.test.ts": 1,
-    "packages/sdk/test/doctor-pm2-migration.test.ts": 14
+    "packages/sdk/test/doctor-pm2-migration.test.ts": 16
   }
 }

@@ -45,7 +45,7 @@ export const DEV_RESTORE_COMMAND: readonly [string, ...string[]] = [
   '--confirm',
 ];
 
-export type NodeUpdatePlan =
+type NodeUpdatePlan =
   | { action: 'update' }
   | { action: 'restore-then-update'; line: string }
   | { action: 'stop'; line: string };

@@ -34,6 +34,46 @@ export interface LocatedHit {
   label: string;
   line: number;
   snippet: string;
+  /** Skips only where the run lacks something: `test.skip(condition, reason)`, `test.skipIf(condition)`. */
+  conditional?: boolean;
+}
+
+const CONDITIONAL_METHODS = new Set(['skipIf', 'runIf', 'if', 'todoIf']);
+
+function isLiteral(node: unknown, kind: 'string' | 'boolean'): boolean {
+  return semanticNode(node) && node.type === 'Literal' && typeof node.value === kind;
+}
+
+/**
+ * Whether a weakening call decides at run time: a `…If(condition)` modifier whose condition is not a
+ * literal, or a bare `test.skip(condition, reason)` (Playwright's form) whose first argument is neither
+ * a title nor a literal. `test.skip('title', fn)`, `test.skip()` and `test.skipIf(true)` skip always.
+ */
+function isConditional(call: SemanticNode, name: string): boolean {
+  const method = name.slice(name.indexOf('.') + 1);
+  if (CONDITIONAL_METHODS.has(method)) {
+    const inner = call.callee;
+    const condition =
+      semanticNode(inner) &&
+      inner.type === 'CallExpression' &&
+      Array.isArray(inner.arguments)
+        ? inner.arguments[0]
+        : undefined;
+    return condition !== undefined && !isLiteral(condition, 'boolean');
+  }
+  if (
+    method !== 'skip' ||
+    !semanticNode(call.callee) ||
+    call.callee.type !== 'MemberExpression'
+  )
+    return false;
+  const first = Array.isArray(call.arguments) ? call.arguments[0] : undefined;
+  return (
+    semanticNode(first) &&
+    !isLiteral(first, 'string') &&
+    !isLiteral(first, 'boolean') &&
+    first.type !== 'TemplateLiteral'
+  );
 }
 
 /**
@@ -103,6 +143,9 @@ export function collectTestWeakening(
           label: isCall ? `call ${found.name}()` : `reference to ${found.name}`,
           line: lineOf(source, start),
           snippet: snippetAt(source, start, node.end ?? start),
+          ...(isCall && !found.alias && isConditional(node, found.name)
+            ? { conditional: true }
+            : {}),
         });
       }
     }

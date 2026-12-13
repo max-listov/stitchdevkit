@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { isMissing } from '../../../../src/fs-presence.ts';
 import { withBuildResources } from '../../build/build-resource-stage.ts';
+import { barePortEnvironmentName } from '../../contract/port-variable.ts';
 import { wrapReleaseCanonicalJsonError } from '../../release/canonical-json-refusal.ts';
 import {
   attemptLogFileName,
@@ -24,6 +25,7 @@ import type { ReleaseLayout } from '../layout.ts';
 import type { ReleaseOptions } from '../options-schema.ts';
 import type { ReleaseStage } from '../schema-core.ts';
 import { deactivateStageLog, StageLog } from '../stage-log.ts';
+import { selectStageLogRedactionValues } from '../stage-log-redaction.ts';
 import {
   accountStage,
   collectStageOperations,
@@ -33,9 +35,11 @@ import { writeAttempt } from './attempt-record.ts';
 import type { ReleaseRunContext } from './context.ts';
 
 /**
- * Every value the release's commands receive that the log must not show: the environment file's,
- * and the ones the node issued the deployment (a database it provisioned hands back a connection
- * string, and every command of the release has it in its environment).
+ * Secret and credential-bearing values the release's commands receive that the log must not show:
+ * declared secrets, secret-shaped keys/values, and connection strings from the environment file
+ * plus the database connection strings the node issued the deployment. Non-secret plain values
+ * (such as app slugs, `NODE_ENV`, `NEXT_PUBLIC_*`, ports, and bare database names) are excluded
+ * so systemd unit names and stage output remain readable.
  *
  * The file is read before the first stage, and a project that reads no environment has its empty
  * file written by the release itself, in `prepare` (`ensureReleaseDirectories`). Before that first
@@ -52,7 +56,22 @@ export async function releaseRedactionValues(
       throw error;
     },
   );
-  return [...Object.values(environment), ...Object.values(options.nodeIssuedDatabase)];
+  const declaredPlainNames = [
+    ...(options.project.environmentNames?.ports ?? []).map(barePortEnvironmentName),
+    ...options.project.processes.flatMap((process) => [
+      ...Object.keys(process.environment ?? {}),
+      ...process.portEnv,
+      ...process.stateRootEnv,
+      ...Object.keys(process.statePathsEnv),
+    ]),
+  ];
+  return selectStageLogRedactionValues({
+    environment,
+    databaseValues: Object.values(options.nodeIssuedDatabase),
+    declaredSecrets: options.project.environmentNames?.required ?? [],
+    declaredDatabaseNames: options.project.environmentNames?.database ?? [],
+    declaredPlainNames,
+  });
 }
 
 /**

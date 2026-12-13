@@ -91,8 +91,7 @@ export type NodeRunWorkloadOutcome =
 
 /** The program that guards a workload, or the exact reason the caller has none. */
 type WorkloadGuard =
-  | { command: readonly [string, ...string[]] }
-  | { unavailable: string };
+  { command: readonly [string, ...string[]] } | { unavailable: string };
 
 async function guardCommand(input: NodeRunWorkloadOptions): Promise<WorkloadGuard> {
   if (input.guardCommand)

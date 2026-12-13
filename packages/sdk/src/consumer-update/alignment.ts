@@ -1,7 +1,10 @@
+import path from 'node:path';
 import { applyEdits, modify, parse } from 'jsonc-parser';
 import { z } from 'zod';
 import {
   declarationAgreesWithPin,
+  isPreviewPin,
+  type PreviewPin,
   sdkDependencyOverrides,
   specAgreesWithPin,
 } from '../consumer-dependency-overrides.ts';
@@ -113,8 +116,20 @@ export function findAlignment(input: {
   pins: Readonly<Record<string, string>>;
   /** The workspace root's manifest and its path relative to the consumer root; where catalogs are read. */
   root?: { file: string; text: string };
+  /** The consumer root the manifest paths are relative to. */
+  consumerRoot: string;
+  /** The consumer's package previews: a spec pinning an intact one is the preview, never a finding. */
+  previews: ReadonlyMap<string, PreviewPin>;
 }): Located[] {
   const findings: Located[] = [];
+  const previewPin = (file: string, name: string, spec: string, pin: string) =>
+    isPreviewPin({
+      manifestFile: path.join(input.consumerRoot, file),
+      name,
+      spec,
+      pin,
+      previews: input.previews,
+    });
   const names = new Set(Object.keys(input.pins));
   const rootManifest: unknown = input.root ? parse(input.root.text) : null;
   for (const [file, text] of Object.entries(input.manifests)) {
@@ -142,7 +157,10 @@ export function findAlignment(input: {
             });
           continue;
         }
-        if (!declarationAgreesWithPin(entry.spec, required))
+        if (
+          !declarationAgreesWithPin(entry.spec, required) &&
+          !previewPin(file, entry.name, entry.spec, required)
+        )
           findings.push({
             file,
             kind: 'direct-dependency',
@@ -155,7 +173,11 @@ export function findAlignment(input: {
       }
     for (const override of sdkDependencyOverrides(manifest, names)) {
       const required = input.pins[override.name];
-      if (required !== undefined && !specAgreesWithPin(override.spec, required))
+      if (
+        required !== undefined &&
+        !specAgreesWithPin(override.spec, required) &&
+        !previewPin(file, override.name, override.spec, required)
+      )
         findings.push({
           file,
           kind: 'override',

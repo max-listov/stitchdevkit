@@ -2,9 +2,14 @@ import { describe, expect, test } from 'bun:test';
 import { chmod, mkdir, stat, utimes, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
-import { requireProcess } from '../../../../test/fixtures/run-process.ts';
+import {
+  requireProcess,
+  spawnUnderTest,
+  stopProcessGroup,
+} from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { fileSha256, readTextOrNull } from '../../src/index.ts';
+import { appsControlJournal } from '../src/apps-control/journal.ts';
 import { defineDevStand } from '../src/dev-stand/contract.ts';
 import { renderDevStandPlan } from '../src/dev-stand/render.ts';
 import {
@@ -419,11 +424,18 @@ describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idl
         distPayloadBytes,
       );
 
-      // 1) Active admitRun blocks idle sweep (role & files untouched).
+      // 1) A run admitted in the stand's tree blocks idle sweep (role & files untouched).
+      const standWork = spawnUnderTest(['sleep', '300'], {
+        cwd: projectRoot,
+        stdin: 'ignore',
+        stdout: 'ignore',
+        stderr: 'ignore',
+      });
       const admitted = await admitRun({
         stateRoot,
         concurrentRuns: 2,
         label: 'active-build-gate',
+        pid: standWork.pid,
       });
       expect(admitted.status).toBe('admitted');
       if (admitted.status !== 'admitted') throw new Error('expected admitted run');
@@ -440,6 +452,7 @@ describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idl
         );
       } finally {
         await admitted.release();
+        await stopProcessGroup(standWork);
       }
 
       // 2) Active pin skips idle sweep; expired pin allows sweep to park.
@@ -576,6 +589,26 @@ describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idl
         roleOptions,
       });
       expect(parkedAgain.state).toBe('cold');
+
+      /* Every park and wake is in the node's control journal, DevKit's own park among them. */
+      const journal = await appsControlJournal(stateRoot).read();
+      if (journal.status !== 'ok') throw new Error(`journal ${journal.status}`);
+      expect(
+        journal.records
+          .filter((record) => record.phase === 'finished')
+          .map((record) => [
+            record.surface,
+            record.action,
+            record.target.id,
+            record.outcome,
+            record.surface === 'auto-park' ? record.actor : null,
+          ]),
+      ).toEqual([
+        ['auto-park', 'stop', 'demo-stand', 'ok', { kind: 'unknown' }],
+        ['node-dev-stand', 'start', 'demo-stand', 'refused', null],
+        ['node-dev-stand', 'start', 'demo-stand', 'ok', null],
+        ['node-dev-stand', 'stop', 'demo-stand', 'ok', null],
+      ]);
     } finally {
       await stopStandRoles(standDecl, roleOptions).catch(() => undefined);
     }

@@ -8,7 +8,7 @@ export const REGISTRY_PACKUMENT_MAX_RESPONSE_BYTES = 128 * 1024 * 1024;
 const REGISTRY_HTTP_TIMEOUT_MS = 30_000;
 const LATEST_FALLBACK_HTTP_STATUSES = new Set([400, 404, 405, 406, 501]);
 
-export interface RegistryVersionMetadata {
+interface RegistryVersionMetadata {
   readonly deprecated?: string;
 }
 
@@ -21,7 +21,7 @@ export interface RegistryPackageMetadata {
   readonly time?: Readonly<Record<string, string | undefined>>;
 }
 
-export interface RegistryFetchOptions {
+interface RegistryFetchOptions {
   readonly registryUrl?: string;
   /** The `Authorization` header the registry's configuration gives its requests. */
   readonly authorization?: string | null;

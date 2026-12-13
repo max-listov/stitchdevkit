@@ -6,7 +6,6 @@ import { DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM } from '../packages/sdk/release/s
 import {
   PUBLIC_RELEASE_KEY_ID,
   PUBLIC_RELEASE_KEY_ROTATION_POLICY,
-  PUBLIC_RELEASE_PUBLIC_KEY_PEM,
 } from '../scripts/publication-guard.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
@@ -122,12 +121,14 @@ export async function inspectReleaseSigningKeyPins(root: string): Promise<string
     failures,
   );
   if (
-    !/export const PUBLIC_RELEASE_PUBLIC_KEY_PEM\s*=\s*DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM;/.test(
-      publicationGuard,
-    )
+    (
+      publicationGuard.match(
+        /defaultPublicKeyPem: DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM,/g,
+      ) ?? []
+    ).length !== 2
   ) {
     failures.push(
-      `${PINNED_FILES.publicationGuard}: PUBLIC_RELEASE_PUBLIC_KEY_PEM must reference DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM`,
+      `${PINNED_FILES.publicationGuard}: assembly and verification must both default to DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM`,
     );
   }
   const guardRotationPolicy = extractSingleMatch(
@@ -264,7 +265,6 @@ function generateAlternateEd25519Pem(): string {
 
 describe('release signing key pin consistency', () => {
   test('README.md, contrib/install.sh, source-github-releases.ts, publication.md and publication-guard.ts agree on keyId, SPKI PEM and rotation policy', async () => {
-    expect(PUBLIC_RELEASE_PUBLIC_KEY_PEM).toBe(DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM);
     expect(createPublicKey(DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM).asymmetricKeyType).toBe(
       'ed25519',
     );

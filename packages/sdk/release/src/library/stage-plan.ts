@@ -13,7 +13,7 @@ import type {
  * assets the node builds come next, then the GitHub Release and npm in the declared order, and
  * the library's own stages last.
  */
-export type LibraryStagePlan =
+type LibraryStagePlan =
   | { readonly name: string; readonly kind: 'candidate' | 'commit' | 'tag' | 'push' }
   | {
       readonly name: string;

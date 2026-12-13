@@ -14,7 +14,7 @@ import path from 'node:path';
  * Sources a release builds into assets beside the package: the node's traffic switch ships as a
  * signed binary per architecture, so a change to it is a change a node receives.
  */
-export const RELEASE_ASSET_SOURCE_PATHS: readonly string[] = ['traffic-switch'];
+const RELEASE_ASSET_SOURCE_PATHS: readonly string[] = ['traffic-switch'];
 
 export const SHIPPING_PATHS: readonly string[] = [
   'packages',

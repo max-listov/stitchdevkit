@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import { createConsumerInstallPlan } from '../src/consumer-update/install.ts';
+import { MINIMUM_CONSUMER_RELEASE } from '../src/consumer-update/owner-protocol.ts';
 import { createSuiteFixture } from './fixtures/suite-fixture.ts';
 
 const tempRoot = temporaryRoots();
@@ -25,7 +26,7 @@ test('the version of the application StitchKit never blocks an install plan', as
       JSON.stringify({ name: 'stitchkit', version }),
     );
     const plan = await createConsumerInstallPlan(fixture);
-    expect(plan.nextIdentity.version).toBe('0.234.0');
+    expect(plan.nextIdentity.version).toBe(MINIMUM_CONSUMER_RELEASE);
     expect(
       JSON.parse(plan.packageContents[packageFile] ?? '{}').dependencies.stitchkit,
     ).toBe(version ?? '0.108.0');

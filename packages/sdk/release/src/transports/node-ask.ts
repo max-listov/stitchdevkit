@@ -2,6 +2,11 @@ import { z } from 'zod';
 import type { ReleaseObservationIdentity } from '../contract/observation.ts';
 import { ReleaseRefusal } from '../contract/release-refusal.ts';
 import {
+  type DeploymentDirectoriesRead,
+  DeploymentDirectoriesReadSchema,
+  type DeploymentDirectoryAccount,
+} from '../deployment/deployment-directories.ts';
+import {
   type DeploymentEvidenceRead,
   DeploymentEvidenceReadSchema,
 } from '../deployment/deployment-evidence.ts';
@@ -18,6 +23,7 @@ import {
   STAGE_OUTPUT_MAX_BYTES,
   STAGE_QUERY_TIMEOUT_MS,
 } from '../engine/command.ts';
+import { childFailureText } from './child-failure-text.ts';
 import { buildRemoteShellCommand } from './remote-shell.ts';
 import { type SshAgentPolicy, type TargetCommand, targetSsh } from './target-ssh.ts';
 
@@ -35,7 +41,14 @@ const EVIDENCE_ANSWER_MAX_BYTES = 4 * STAGE_OUTPUT_MAX_BYTES;
  * a versioned document. The release machine never names a file of the node.
  */
 export function deploymentNodeCommand(input: {
-  subject: 'facts' | 'traffic' | 'evidence' | 'attempts' | 'superseded' | 'launcher';
+  subject:
+    | 'facts'
+    | 'traffic'
+    | 'evidence'
+    | 'attempts'
+    | 'superseded'
+    | 'launcher'
+    | 'directories';
   identity: ReleaseObservationIdentity;
   options: readonly string[];
 }): string[] {
@@ -74,7 +87,7 @@ export function deploymentTrafficCommand(input: {
 }
 
 /** `apps deployment-evidence`: one evidence document, named by its place in the layout. */
-export function deploymentEvidenceCommand(input: {
+function deploymentEvidenceCommand(input: {
   identity: ReleaseObservationIdentity;
   evidence: string;
   /** An absent document is answered as `null` rather than refused. */
@@ -127,11 +140,13 @@ export async function askDeploymentNode<T>(input: {
     timeoutMs: input.timeoutMs ?? STAGE_QUERY_TIMEOUT_MS,
     output: { capture: { maxBytes: input.maxBytes }, exit: 'judge' },
   });
-  if (response.exitCode !== 0)
-    throw new ReleaseRefusal(
-      'node-unanswered',
-      `${input.node.mode === 'ssh' ? input.node.sshHost : 'this node'} did not answer ${argv.join(' ')} (exit ${response.exitCode}): ${refusalOf(response.stdout) ?? (response.stderr.trim() || response.stdout.trim() || 'no output')}. A node whose DevKit predates the command answers it after \`devkit update\` there.`,
+  if (response.exitCode !== 0) {
+    const refusal = refusalOf(response.stdout);
+    throw new NodeUnanswered(
+      refusal?.code ?? null,
+      `${input.node.mode === 'ssh' ? input.node.sshHost : 'this node'} did not answer ${argv.join(' ')} (exit ${response.exitCode}): ${refusal?.message ?? childFailureText(response.stderr, response.stdout.trim() || 'no output')}. A node whose DevKit predates the command answers it after \`devkit update\` there.`,
     );
+  }
   return input.schema.parse(JSON.parse(response.stdout));
 }
 
@@ -149,6 +164,34 @@ export async function askNodeDeploymentFacts(input: {
     cwd: input.cwd,
     ...(input.ssh ? { ssh: input.ssh } : {}),
     schema: DeploymentFactsReadSchema,
+    maxBytes: STAGE_OUTPUT_MAX_BYTES,
+  });
+}
+
+/** Ask a deployment's node for the directories its units ask for and the accounts they run as. */
+export async function askNodeDeploymentDirectories(input: {
+  identity: ReleaseObservationIdentity;
+  capabilities: readonly string[];
+  accounts: readonly DeploymentDirectoryAccount[];
+  node: NodeAsk;
+  cwd: string;
+  ssh?: string;
+}): Promise<DeploymentDirectoriesRead> {
+  return askDeploymentNode({
+    argv: deploymentNodeCommand({
+      subject: 'directories',
+      identity: input.identity,
+      options: [
+        '--capabilities',
+        input.capabilities.join(','),
+        '--accounts',
+        input.accounts.map(({ user, group }) => `${user}:${group}`).join(','),
+      ],
+    }),
+    node: input.node,
+    cwd: input.cwd,
+    ...(input.ssh ? { ssh: input.ssh } : {}),
+    schema: DeploymentDirectoriesReadSchema,
     maxBytes: STAGE_OUTPUT_MAX_BYTES,
   });
 }
@@ -200,13 +243,32 @@ export async function askNodeDeploymentEvidence(input: {
   return answer.document;
 }
 
-const RefusalSchema = z.object({ details: z.object({ message: z.string().min(1) }) });
+/**
+ * A question the node did not answer. `refusal` is the code the node refused it with
+ * (`node-directory-absent`), or null when it answered no refusal at all: a node out of reach, or
+ * one whose DevKit has no such command.
+ */
+export class NodeUnanswered extends ReleaseRefusal {
+  constructor(
+    readonly refusal: string | null,
+    message: string,
+  ) {
+    super('node-unanswered', message);
+  }
+}
 
-/** The node's own words when it refused (`node-profile-missing: …`), not the envelope around them. */
-function refusalOf(stdout: string): string | null {
+const RefusalSchema = z.object({
+  error: z.string().min(1),
+  details: z.object({ message: z.string().min(1) }),
+});
+
+/** The node's own refusal (`node-profile-missing: …`): its code and its words, not the envelope. */
+function refusalOf(stdout: string): { code: string; message: string } | null {
   try {
     const parsed = RefusalSchema.safeParse(JSON.parse(stdout));
-    return parsed.success ? parsed.data.details.message : null;
+    return parsed.success
+      ? { code: parsed.data.error, message: parsed.data.details.message }
+      : null;
   } catch {
     // tolerates: an answer that is not JSON at all; the caller then reports the node's raw output.
     return null;

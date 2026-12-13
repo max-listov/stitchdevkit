@@ -44,7 +44,7 @@ import {
 type ExclusiveResource = z.infer<typeof ExclusiveResourceSchema>;
 type RuntimeResourceBudget = z.infer<typeof RuntimeResourceBudgetSchema>;
 
-export interface ManagedApplicationDeclarationCandidate {
+interface ManagedApplicationDeclarationCandidate {
   id: string;
   packageRoot: string;
   entrypoint?: string | undefined;

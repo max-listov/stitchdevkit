@@ -14,7 +14,7 @@ export const OUTSIDE_QUEUE_POLICY_FILE = 'outside-queue.json';
  * node reads the envelope with a strict schema, and a key an older reader does not know would make
  * its runs refuse the whole policy.
  */
-export const OutsideQueuePolicySchema = z.strictObject({
+const OutsideQueuePolicySchema = z.strictObject({
   schema: z.literal('node-outside-queue/v1'),
   /** CPU one cgroup outside the queue uses over the window before it is named; 100 is one core. */
   cpuPercent: z.number().int().min(1),

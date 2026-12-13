@@ -21,6 +21,22 @@ describe('release project contract', () => {
     ).toThrow('rollback requires --expected-current');
   });
 
+  test('only a rollback leaves its public verification to its caller', async () => {
+    const fixture = await createReleaseFixture();
+    expect(() =>
+      ReleaseOptionsSchema.parse({ ...fixture.options, publicVerification: 'deferred' }),
+    ).toThrow('only a rollback leaves its public verification to its caller');
+    expect(
+      ReleaseOptionsSchema.parse({
+        ...fixture.options,
+        command: 'rollback',
+        expectedCurrent: fixture.options.sha,
+        publicVerification: 'deferred',
+      }).publicVerification,
+    ).toBe('deferred');
+    expect(ReleaseOptionsSchema.parse(fixture.options).publicVerification).toBe('run');
+  });
+
   test('rejects an environment-backed probe without a complete availability contract', async () => {
     const fixture = await createReleaseFixture();
     expect(() =>

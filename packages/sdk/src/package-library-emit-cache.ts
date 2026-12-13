@@ -129,7 +129,7 @@ export async function libraryEmitInputs(input: {
 }
 
 /** Restore a kept output into the staged tree; false when the run has none for this key. */
-export async function restoreLibraryEmit(
+async function restoreLibraryEmit(
   cacheRoot: string,
   key: string,
   staged: string,
@@ -145,7 +145,7 @@ export async function restoreLibraryEmit(
  * Keep what the compiler wrote — every file that is new or changed against the tree before —
  * under the key, published by one rename so a concurrent reader sees all of it or none.
  */
-export async function keepLibraryEmit(
+async function keepLibraryEmit(
   cacheRoot: string,
   key: string,
   staged: string,

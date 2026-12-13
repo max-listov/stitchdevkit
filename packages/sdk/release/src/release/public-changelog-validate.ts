@@ -29,7 +29,7 @@ import {
 
 const CYRILLIC_RE = /[\u0400-\u04FF]/;
 
-export interface ResolvedChangelogPolicy {
+interface ResolvedChangelogPolicy {
   summaryPolicy: 'required' | 'optional';
   sectionsPolicy: 'required' | 'optional';
   allowedHeadings: readonly string[];

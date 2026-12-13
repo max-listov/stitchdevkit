@@ -97,4 +97,50 @@ describe('platform-branched process-tree and shard memory sampling', () => {
     await failingSampler.finish(false);
     expect(errorReports[0]).toContain('shard memory sample failed: ps unavailable');
   });
+
+  test('linux /proc sampling ignores ESRCH for vanished processes while propagating real errors', async () => {
+    const esrch = Object.assign(new Error('ESRCH: no such process, read'), {
+      code: 'ESRCH',
+    });
+    const eacces = Object.assign(new Error('EACCES: permission denied'), {
+      code: 'EACCES',
+    });
+
+    /* Positive control: vanished PIDs throwing ESRCH on stat or status are skipped cleanly. */
+    const children = await childProcessIds(100, {
+      platform: 'linux',
+      listPids: async () => ['100', '101', '102'],
+      readProcFile: async (file) => {
+        if (file === '/proc/102/stat') throw esrch;
+        if (file === '/proc/101/stat') return '101 (bun) S 100 100 100';
+        return '100 (bun) S 1 1 1';
+      },
+    });
+    expect(children).toEqual([101]);
+
+    const resident = await processTreeResidentBytes(new Set([100]), {
+      platform: 'linux',
+      listPids: async () => ['100', '101', '102'],
+      readProcFile: async (file) => {
+        if (file === '/proc/102/stat') throw esrch;
+        if (file === '/proc/101/stat') return '101 (bun) S 100 100 100';
+        if (file === '/proc/100/stat') return '100 (bun) S 1 1 1';
+        if (file === '/proc/101/status') throw esrch;
+        if (file === '/proc/100/status') return 'Name:\tbun\nVmRSS:\t  4096 kB\n';
+        return null;
+      },
+    });
+    expect(resident.get(100)).toBe(4096 * 1024);
+
+    /* Negative control: non-absence errors such as EACCES still propagate. */
+    await expect(
+      childProcessIds(100, {
+        platform: 'linux',
+        listPids: async () => ['100'],
+        readProcFile: async () => {
+          throw eacces;
+        },
+      }),
+    ).rejects.toThrow('EACCES: permission denied');
+  });
 });

@@ -30,6 +30,7 @@ import {
 import {
   managedApplicationPartComponents,
   managedApplicationStaticTargets,
+  partBuildDependencies,
   partBuildId,
 } from './managed-application-parts.ts';
 import { buildManagedProcesses } from './managed-application-processes.ts';
@@ -50,7 +51,10 @@ import {
 import { applicationGatesWithMergedRoleLimits } from './managed-application-role-gates.ts';
 import { createManagedApplicationRuntimeComponentPreset } from './managed-application-runtime-preset.ts';
 import { resolveManagedApplicationGraphProbes } from './managed-application-selective-probes.ts';
-import { buildManagedApplicationUniversalGates } from './managed-application-universal-gates.ts';
+import {
+  applyManagedGateOverrides,
+  buildManagedApplicationUniversalGates,
+} from './managed-application-universal-gates.ts';
 
 export interface DefineManagedApplicationReleaseInput {
   application: z.input<typeof ManagedApplicationReleaseDeclarationSchema>;
@@ -121,6 +125,7 @@ interface ManagedComponentCommandSet {
 function buildManagedComponentCommands(input: {
   applicationId: string;
   applicationDependencies: readonly string[];
+  buildlessParts: ReadonlySet<string>;
   presetCommands: ManagedComponentCommandSet;
   universalGates: Record<string, ReleaseGateCommand>;
   roleCommands: ManagedComponentCommandSet | null;
@@ -154,7 +159,10 @@ function buildManagedComponentCommands(input: {
       ...input.presetCommands.builds,
       [applicationBuildId]: {
         ...applicationBuild,
-        dependsOn: input.applicationDependencies.map(partBuildId),
+        dependsOn: partBuildDependencies(
+          input.applicationDependencies,
+          input.buildlessParts,
+        ),
       },
       ...input.partCommands.builds,
     },
@@ -196,6 +204,7 @@ export function defineManagedApplicationRelease(
   const parts = managedApplicationPartComponents({
     parts: application.parts ?? [],
     applicationPackageRoot: application.packageRoot,
+    gateExecution: application.gateExecution,
     ...(application.resourceLimits ? { resourceLimits: application.resourceLimits } : {}),
   });
   const perRole = hasPerRoleComponents(application.roles);
@@ -215,6 +224,7 @@ export function defineManagedApplicationRelease(
         applicationBuildScript: application.scripts.build,
         applicationGates: managedApplicationGates(declaration),
         applicationDependencies: application.dependencies ?? [],
+        buildlessParts: parts.buildless,
         gateExecution: application.gateExecution,
         ...(application.resourceLimits
           ? { resourceLimits: application.resourceLimits }
@@ -230,6 +240,7 @@ export function defineManagedApplicationRelease(
   const componentCommands = buildManagedComponentCommands({
     applicationId: application.id,
     applicationDependencies: application.dependencies ?? [],
+    buildlessParts: parts.buildless,
     presetCommands: {
       gates: perRole
         ? applicationGatesWithMergedRoleLimits(preset.commands.gates, {
@@ -247,6 +258,12 @@ export function defineManagedApplicationRelease(
     roleCommands: roleComponents?.commands ?? null,
     partCommands: parts.commands,
   });
+  if (application.gateOverrides !== undefined)
+    applyManagedGateOverrides(
+      componentCommands.gates,
+      application.gateOverrides,
+      universalGates.gateIds,
+    );
   const primaryBuildCommand = roleComponents
     ? presetCommand(
         roleComponents.commands.builds,
@@ -257,7 +274,7 @@ export function defineManagedApplicationRelease(
   const projectInput = withManagedApplicationProjectDefaults(input.project, {
     id: application.id,
     build: primaryBuildCommand,
-    test: presetCommand(preset.commands.gates, preset.component.gates, '-test'),
+    test: presetCommand(componentCommands.gates, preset.component.gates, '-test'),
   });
   const logRootOf = (role: ResolvedApplicationRole) =>
     roles.length === 1
@@ -328,6 +345,9 @@ export function defineManagedApplicationRelease(
       routes: application.routes,
     },
     hostApps: { enabled: true },
+    ...(application.runtime.webServerTraversal !== undefined
+      ? { webServerTraversal: application.runtime.webServerTraversal }
+      : {}),
     stateDirectories: [
       ...new Set([...projectInput.stateDirectories, ...processLogDirectories]),
     ].sort(),

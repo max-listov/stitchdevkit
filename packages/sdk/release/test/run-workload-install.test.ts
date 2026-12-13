@@ -184,7 +184,12 @@ for (const signal of cancellationSignals)
         args: ['-c', 'touch "$1"; while :; do sleep 1; done', 'fixture', marker],
       });
       try {
-        await until(() => existsSync(marker), 5_000);
+        /* A scope and a workload start in seconds on a node under load: wait for the fact or the launcher's end. */
+        await until(
+          () => existsSync(marker) || first.child.exitCode !== null,
+          20_000,
+          'the workload started, or its launcher ended without starting it',
+        );
         expect(existsSync(marker)).toBe(true);
         const blocked = await (
           await launch({ ...f.request, cacheAccess: 'maintenance' })
@@ -200,7 +205,7 @@ for (const signal of cancellationSignals)
             !(await readRunAdmissions(f.state)).admissions.some(
               (row) => row.workload?.phase === 'running',
             ),
-          5_000,
+          20_000,
           'the killed workload left its admission',
         );
         const next = await (
@@ -219,5 +224,5 @@ for (const signal of cancellationSignals)
           await releaseRun({ stateRoot: f.state, admissionId: row.admissionId });
       }
     },
-    30000,
+    60000,
   );

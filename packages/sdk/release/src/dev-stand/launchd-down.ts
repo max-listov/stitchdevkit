@@ -185,5 +185,5 @@ export async function downLaunchdDevStand(input: {
     driver,
   });
 
-  return { id: declaration.id, stoppedWaves, alreadyStoppedUnits };
+  return { id: declaration.id, stoppedWaves, alreadyStoppedUnits, offAtBoot: [] };
 }

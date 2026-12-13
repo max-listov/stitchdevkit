@@ -23,7 +23,13 @@ async function project(source: string): Promise<string> {
   await writeFile(path.join(root, 'src/index.ts'), source);
   await writeFile(
     path.join(root, 'package.json'),
-    JSON.stringify({ name: 'fixture', private: true, type: 'module' }),
+    /* `main` publishes src/index.ts, so what it exports is the package's, not an export nobody imports. */
+    JSON.stringify({
+      name: 'fixture',
+      private: true,
+      type: 'module',
+      main: './src/index.ts',
+    }),
   );
   await writeFile(
     path.join(root, 'biome.json'),
@@ -110,7 +116,7 @@ describe('check is the whole judgement of a tree, from the passport', () => {
   test('a TypeScript file under the scan roots that no tsconfig.json includes is refused by name', async () => {
     const root = await project(CLEAN);
     await mkdir(path.join(root, 'src/scripts'), { recursive: true });
-    await writeFile(path.join(root, 'src/scripts/release.ts'), CLEAN);
+    await writeFile(path.join(root, 'src/scripts/release.ts'), 'console.log(1);\n');
     await writeFile(
       path.join(root, 'tsconfig.json'),
       JSON.stringify({

@@ -53,7 +53,7 @@ const BundleCacheMetadataSchema = z.strictObject({
   }),
 });
 
-export interface RuntimeProgramCacheProgramInput {
+interface RuntimeProgramCacheProgramInput {
   entrypoint: string;
   files?: Readonly<Record<string, string>>;
   minify?: boolean;
@@ -120,6 +120,7 @@ export async function runtimeBundleCacheKey(input: {
         bun: Bun.version,
         platform: process.platform,
         arch: process.arch,
+        nativePlatform: input.native.platform,
         nativeAssets,
       }),
     );
@@ -141,6 +142,7 @@ export async function runtimeBundleCacheKey(input: {
       platform: process.platform,
       arch: process.arch,
       inlineFiles,
+      nativePlatform: input.native.platform,
       nativeAssets,
     }),
   );

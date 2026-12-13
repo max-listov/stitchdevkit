@@ -25,7 +25,7 @@ import {
 import { ownedByQuickRun } from './ownership.ts';
 
 /** Pure inputs required to render one quick-run systemd `.service` unit. */
-export interface RenderQuickRunUnitInput {
+interface RenderQuickRunUnitInput {
   name: string;
   cwd: string;
   declaredExecutable: string;
@@ -43,7 +43,7 @@ export interface RenderQuickRunUnitInput {
 }
 
 /** Deterministic rendered quick-run systemd `.service` unit and its hashes. */
-export interface RenderedQuickRunUnit {
+interface RenderedQuickRunUnit {
   name: string;
   unit: string;
   cwd: string;

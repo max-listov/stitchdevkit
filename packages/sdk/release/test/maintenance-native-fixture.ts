@@ -20,7 +20,7 @@ import {
 import { owningPackageRoot, sourceDigest } from './fixtures/source-digest.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
-export async function fixture(
+async function fixture(
   fault: z.infer<typeof MaintenanceFixtureConfigurationSchema>['fault'] = 'none',
 ) {
   const f = await createReleaseFixture();
@@ -66,7 +66,7 @@ export async function fixture(
   const project = { ...f.project, observation };
   return { ...f, project, config, configFile };
 }
-export async function result(f: Awaited<ReturnType<typeof fixture>>) {
+async function result(f: Awaited<ReturnType<typeof fixture>>) {
   const stateRoot = path.join(f.runtimeRoot, 'state');
   return {
     state: MaintenanceFixtureStateSchema.parse(

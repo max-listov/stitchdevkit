@@ -22,7 +22,7 @@ const VerifyCliOptionsSchema = z.strictObject({
   waitForVisibility: z.boolean(),
 });
 
-export type VerifyNpmCliOptions = z.infer<typeof VerifyCliOptionsSchema>;
+type VerifyNpmCliOptions = z.infer<typeof VerifyCliOptionsSchema>;
 
 const DEFAULT_REPOSITORY = 'max-listov/stitchdevkit';
 const DEFAULT_WORKFLOW_PATH = '.github/workflows/npm-publish.yml';

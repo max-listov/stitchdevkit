@@ -14,6 +14,10 @@ import {
 } from '../engine/command.ts';
 import { installedRouteSurface } from '../engine/stages/activation-route-surface.ts';
 import { resolveHostAppsProfileFile } from '../host-apps/profile-location.ts';
+import {
+  auditFirstHostRuntimeLayout,
+  formatLegacyRuntimeLayoutConflict,
+} from '../node/first-host-runtime-layout.ts';
 import { effectiveNginxServers } from '../node/nginx/nginx-effective-logging.ts';
 import { acceptedRouteDomainPolicy } from '../node/route/domain-policy.ts';
 import type { NginxFragmentDriver } from '../node/route/driver.ts';
@@ -123,19 +127,30 @@ async function runtimeRootCheck(runtimeRoot: string): Promise<StaticSiteHostChec
     () => true,
     () => false,
   );
-  return present.isDirectory() && writable
-    ? {
-        id: 'runtime-root',
-        status: 'ready',
-        detail: `${runtimeRoot} is a directory this account writes to`,
-        remediation: null,
-      }
-    : {
-        id: 'runtime-root',
-        status: 'conflicting',
-        detail: `${runtimeRoot} is not a directory this account can write to`,
-        remediation: `chown "$(id -un)" ${runtimeRoot}`,
-      };
+  if (!present.isDirectory() || !writable) {
+    return {
+      id: 'runtime-root',
+      status: 'conflicting',
+      detail: `${runtimeRoot} is not a directory this account can write to`,
+      remediation: `chown "$(id -un)" ${runtimeRoot}`,
+    };
+  }
+  const audit = await auditFirstHostRuntimeLayout(runtimeRoot);
+  if (audit.issues.length > 0) {
+    const conflict = formatLegacyRuntimeLayoutConflict(runtimeRoot, audit.issues);
+    return {
+      id: 'runtime-root',
+      status: 'conflicting',
+      detail: conflict.detail,
+      remediation: conflict.remediation,
+    };
+  }
+  return {
+    id: 'runtime-root',
+    status: 'ready',
+    detail: `${runtimeRoot} is a directory this account writes to`,
+    remediation: null,
+  };
 }
 
 /**

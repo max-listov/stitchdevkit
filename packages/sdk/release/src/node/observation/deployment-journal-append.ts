@@ -11,11 +11,10 @@ import { appendObservationEventOutcome } from './observation-journal.ts';
 import { registerNodeReleaseObservationSource } from './release-exporter.ts';
 
 /** How the node's lane took the deployment: registered now, already known, held by another root, or not a node at all. */
-export type DeploymentJournalRegistration =
-  | Awaited<ReturnType<typeof registerNodeReleaseObservationSource>>
-  | 'not-a-node';
+type DeploymentJournalRegistration =
+  Awaited<ReturnType<typeof registerNodeReleaseObservationSource>> | 'not-a-node';
 
-export type DeploymentJournalAppend =
+type DeploymentJournalAppend =
   | {
       status: 'appended' | 'replayed';
       record: ObservationJournalRecord;

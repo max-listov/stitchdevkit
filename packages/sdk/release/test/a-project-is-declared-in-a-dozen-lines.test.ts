@@ -2,10 +2,13 @@ import { describe, expect, spyOn, test } from 'bun:test';
 import { mkdir, realpath, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { devkitVersion } from '../../src/devkit-version.ts';
 import { operationalChecks } from '../../src/doctor-operational-checks.ts';
+import { loadOnDemand } from '../../src/load-on-demand.ts';
 import { devkitPackageRoot } from '../../src/package-root.ts';
+import { releaseDeclarationOf } from '../src/app/app-module.ts';
 import {
   bunApi,
   bunWorker,
@@ -15,6 +18,7 @@ import {
 } from '../src/app/define-app.ts';
 import { expandApp } from '../src/app/expand-app.ts';
 import { runDevkitRelease } from '../src/runner/release-runner-bin.ts';
+import { generatedRunnerSource } from '../src/runner/release-runner-program.ts';
 
 const tempRoot = temporaryRoots();
 const RELEASE_INDEX = path.resolve(import.meta.dir, '../src/index.ts');
@@ -146,6 +150,108 @@ describe('a project is declared in a dozen lines of devkit.config.ts', () => {
         ['run', 'lint'],
       ]),
     );
+  }, 120_000);
+
+  /*
+   * The node does not run `devkit-release`: it runs the bundle of the runner DevKit generates from
+   * the declaration, which imports the module as it is and hands it to `runReleaseProjectCommand`.
+   * A short declaration once reached the node unexpanded there, and every deploy of a project on
+   * `devkit.config.ts` stopped with "exports none of managedApplicationRelease, staticSiteRelease
+   * and releaseDeployConfig" after the local half had passed.
+   */
+  test('the runner generated for the node releases the short declaration as devkit-release does', async () => {
+    const root = await checkout({});
+    /* devkit-release refuses a checkout that keeps a runner file, so it reads the tree first. */
+    const fromDevkitRelease = await explain(root);
+    const runner = path.join(root, 'runner.ts');
+    await writeFile(
+      runner,
+      generatedRunnerSource({
+        entrypoint: runner,
+        declaration: path.join(root, 'devkit.config.ts'),
+        projectRoot: root,
+      }),
+    );
+    const run = await runProcess(
+      [process.execPath, '--no-env-file', runner, 'explain'],
+      root,
+    );
+    expect(run.stderr).not.toContain('exports none of managedApplicationRelease');
+    expect(run.exitCode).toBe(0);
+    const fromRunner = JSON.parse(run.stdout);
+    expect(fromRunner).toMatchObject({ id: 'anon-bot', branch: 'master' });
+    expect(Reflect.get(fromRunner, 'processes')).toEqual(
+      Reflect.get(fromDevkitRelease, 'processes'),
+    );
+  }, 120_000);
+
+  /*
+   * The node holds the bundled runner and its declaration, not the repository: expanding there
+   * once read `package.json` beside the runner and every deploy of a project on `devkit.config.ts`
+   * stopped with "app-package-missing: package.json is not readable" after its gates had passed.
+   */
+  test('the runner generated for the node expands the short declaration without the repository', async () => {
+    const root = await checkout({});
+    const fromDevkitRelease = await explain(root);
+    const declaration = path.join(root, 'devkit.config.ts');
+    /* The declaration is written by this test, so it is loaded once it exists. */
+    const expanded = await releaseDeclarationOf(
+      await loadOnDemand(() => import(declaration)),
+      root,
+    );
+    expect(expanded.appTree?.files['package.json']).toContain('"db:deploy"');
+    /* The runner and its declaration, and the DevKit the bundle carries; no manifest, no Git. */
+    const node = await tempRoot('node-runner-');
+    await writeFile(path.join(node, 'devkit.config.ts'), DECLARATION);
+    await mkdir(path.join(node, 'node_modules'), { recursive: true });
+    await symlink(devkitPackageRoot, path.join(node, 'node_modules/stitchdevkit'));
+    const runOnNode = async (appTree: typeof expanded.appTree) => {
+      const runner = path.join(node, 'runner.ts');
+      await writeFile(
+        runner,
+        generatedRunnerSource({
+          entrypoint: runner,
+          declaration: path.join(node, 'devkit.config.ts'),
+          projectRoot: node,
+          appTree,
+        }),
+      );
+      return runProcess([process.execPath, '--no-env-file', runner, 'explain'], node);
+    };
+    const withTree = await runOnNode(expanded.appTree);
+    expect(withTree.stderr).toBe('');
+    expect(withTree.exitCode).toBe(0);
+    expect(Reflect.get(JSON.parse(withTree.stdout), 'processes')).toEqual(
+      Reflect.get(fromDevkitRelease, 'processes'),
+    );
+    const withoutTree = await runOnNode(undefined);
+    expect(withoutTree.exitCode).toBe(1);
+    expect(withoutTree.stderr).toStartWith(
+      'error: app-package-missing: package.json is not readable (ENOENT',
+    );
+  }, 120_000);
+
+  test('the generated runner ends a refusal as one error line and exit 1, not as the code it stopped in', async () => {
+    const root = await checkout({});
+    const runner = path.join(root, 'runner.ts');
+    await writeFile(path.join(root, 'empty.config.ts'), 'export const unrelated = 1;\n');
+    await writeFile(
+      runner,
+      generatedRunnerSource({
+        entrypoint: runner,
+        declaration: path.join(root, 'empty.config.ts'),
+        projectRoot: root,
+      }),
+    );
+    const run = await runProcess(
+      [process.execPath, '--no-env-file', runner, 'explain'],
+      root,
+    );
+    expect(run.exitCode).toBe(1);
+    const lines = run.stderr.trim().split('\n');
+    expect(lines[0]).toStartWith('error: the release declaration exports none of');
+    expect(lines.filter((line) => /^\s+at\s|^\s*\d+\s+\|/u.test(line))).toEqual([]);
+    expect(lines.at(-1)).toStartWith('Next: ');
   }, 120_000);
 
   test('a script the release needs and the package lacks is refused by name', async () => {

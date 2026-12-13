@@ -4,7 +4,7 @@ description: The current form of `.passport.json` — what it holds, why the doc
 type: architecture
 status: active
 created: 2026-09-15
-updated: 2026-12-07 12:06 +04:00
+updated: 2026-12-12 13:52 +04:00
 ---
 
 # Repository passport
@@ -466,3 +466,10 @@ that collapse a failure into `[]`, `{}`, `null`, `undefined`, `void 0` or a bare
 attached `tolerates: <reason>` comment excuses it; a JSDoc, a linter directive or a `TODO` nearby is
 not a reason. A bare empty `catch {}` remains owned by `silent-catch`. The field lives inside `rules`,
 which the catalog reader (`PassportCatalogSchema`) passes through as `.loose()`.
+
+`rules.i18n` — the message catalogs whose locales must hold the same keys
+(`{ "catalogs": [{ "root": "packages/frontend/messages", "reference": "ru" }] }`). A catalog is
+`<root>/<locale>/<name>.json` or `<root>/<locale>.json`; `locale-key-parity` compares each locale's
+keys, flattened to dotted paths, with the reference locale, or without one with every key any
+locale holds. A catalog of fewer than two locales, or a reference it does not hold, is refused when
+the check runs. DevKit before 0.313.0 reads `rules` strictly and rejects a passport with this field.

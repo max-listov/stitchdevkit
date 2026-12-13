@@ -1,6 +1,6 @@
 import { chmod, copyFile, lstat, mkdir, readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { inLibraryBatches } from './package-library-files.ts';
+import { inLibraryBatches, libraryTreeFiles } from './package-library-files.ts';
 
 async function assertLibrarySource(source: string, ancestor = false): Promise<void> {
   const entry = await lstat(source);
@@ -106,5 +106,14 @@ export async function stageLibrarySource(input: {
  * the snapshot already writes 755 and 644. Every staged directory is 755 for the same reason.
  */
 async function recordModeAsGitDoes(file: string): Promise<void> {
-  await chmod(file, (await lstat(file)).mode & 0o111 ? 0o755 : 0o644);
+  const mode = (await lstat(file)).mode & 0o7777;
+  const expected = mode & 0o111 ? 0o755 : 0o644;
+  if (mode !== expected) await chmod(file, expected);
+}
+
+/** Generated files inherit the builder's umask and bundled files can carry a dependency's modes. */
+export async function normalizeLibraryFileModes(staged: string): Promise<void> {
+  await inLibraryBatches(await libraryTreeFiles(staged), (file) =>
+    recordModeAsGitDoes(path.join(staged, file)),
+  );
 }

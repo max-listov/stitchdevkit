@@ -10,7 +10,7 @@ import { readRegularFileBytes } from './paths.ts';
 import type { BatchLandPreflightResult } from './preflight.ts';
 import { backupFileToScratch } from './rollback.ts';
 
-export interface StagedTempFile {
+interface StagedTempFile {
   readonly operation: 'replace' | 'add';
   readonly tmpPath: string;
   readonly targetPath: string;
@@ -19,12 +19,12 @@ export interface StagedTempFile {
   readonly backupPath?: string;
 }
 
-export interface RemoveBackupEntry {
+interface RemoveBackupEntry {
   readonly backupPath: string;
   readonly originalMode: number;
 }
 
-export type StageBatchPayloadsResult =
+type StageBatchPayloadsResult =
   | {
       readonly ok: true;
       readonly stagedTemps: Map<string, StagedTempFile>;

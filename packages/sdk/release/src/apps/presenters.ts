@@ -208,7 +208,7 @@ function total(
   return `${metric === 'cpuPercent' ? `${sum.toFixed(1)}%` : formatTerminalBytes(sum)} · ${measuredCount}/${rows.length} measured`;
 }
 
-export function appsSnapshotSummary(
+function appsSnapshotSummary(
   snapshot: HostAppsSnapshot,
   activity?: AppsNodeActivity,
   showCompletedJobs = false,

@@ -130,7 +130,7 @@ function lieUnderRoot(file: string, pattern: string): boolean {
  * not in a Git work tree, the one refusal that means "ask the file system instead"; any other
  * refusal of Git is an error, never an empty or partial list.
  */
-export async function listGitWorkTreeFiles(
+async function listGitWorkTreeFiles(
   root: string,
   options: { signal: AbortSignal; execute?: typeof runFiniteCommand },
 ): Promise<{ files: string[]; repositories: string[] } | null> {

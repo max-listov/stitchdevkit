@@ -5,7 +5,7 @@ import { withKernelFileLock } from '../../system/kernel-file-lock.ts';
  * Record publication serializes on one runtime-state lock. The path is the one every engine since
  * 0.235.0 takes, so engines of different versions writing one root still take the same lock.
  */
-export function withEvidenceWriteLock<T>(
+function withEvidenceWriteLock<T>(
   runtimeStateRoot: string,
   action: () => Promise<T>,
 ): Promise<T> {

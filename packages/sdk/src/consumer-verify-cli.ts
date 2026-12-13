@@ -3,15 +3,14 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ConsumerCheckFailure } from './accountability/consumer-check-failure.ts';
 import { ambientEnvironmentWith, BUN_INSPECTOR_STRIPPED_ENVIRONMENT } from './command.ts';
 import { DEVKIT_VERIFY_USAGE, parseDevkitVerifyArgs } from './consumer-verify-args.ts';
-import {
-  assertInstalledSdkDependencyPins,
-  SdkMetadataSchema,
-} from './installed-sdk-provider.ts';
+import { assertInstalledSdkDependencyPins } from './installed-sdk-provider.ts';
 import { loadOnDemand } from './load-on-demand.ts';
 import { NODE_RUN_ENVIRONMENT } from './node-run-environment.ts';
 import { devkitPackageRoot } from './package-root.ts';
+import { SdkMetadataSchema } from './sdk-provider-resolution.ts';
 import { runTerminalCommand } from './terminal-command.ts';
 
 /**
@@ -64,6 +63,22 @@ export interface VerifyCliOutput {
   readonly stderr?: (line: string) => void;
 }
 
+/**
+ * A red step of the consumer's gate ends `devkit verify` as one `error:` line and its `Next:`,
+ * exit 1; anything else is a defect of the verifier and is thrown on with its stack.
+ */
+export function consumerCheckFailureExit(
+  error: unknown,
+  stderr: (line: string) => void,
+): number {
+  if (!(error instanceof ConsumerCheckFailure)) throw error;
+  stderr(`error: ${error.message}`);
+  stderr(
+    `Next: fix what the ${error.step} step printed above, then run devkit verify --gate again`,
+  );
+  return 1;
+}
+
 /** Run `devkit verify` and return the process exit code. */
 export async function runVerifyCli(
   args: readonly string[],
@@ -113,7 +128,11 @@ export async function runVerifyCli(
       stderr(`devkit-verify: the gate runs: ${reused.reason}`);
       return gateInNodeRunPlace(path.resolve(root));
     }
-    await report(await verifySelf({ root }));
+    try {
+      await report(await verifySelf({ root }));
+    } catch (error) {
+      return consumerCheckFailureExit(error, stderr);
+    }
     return 0;
   }
 

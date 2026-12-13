@@ -22,7 +22,10 @@ import type {
 import { ReleaseCommandSchema } from './command-schema.ts';
 import { ReleaseBuildCommandSchema, ReleaseGateCommandSchema } from './commands.ts';
 import type { ReleaseDatabaseCapability } from './database-adapters.ts';
-import { DeploymentReaderSchema } from './deployment-readers.ts';
+import {
+  DeploymentReaderSchema,
+  WebServerTraversalScopeSchema,
+} from './deployment-readers.ts';
 import { ManagedApplicationRuntimeDeclarationSchema } from './managed-application-runtime.ts';
 import { NodeDirectoryGrantsSchema } from './node-directories.ts';
 import { NodeRuntimeLauncherSchema } from './node-runtime-launcher.ts';
@@ -274,6 +277,12 @@ export const ReleaseProjectBaseSchema = z.strictObject({
    * serves (`bindReleaseProject`). A repository never states it.
    */
   deploymentReaders: z.array(DeploymentReaderSchema).default([]),
+  /**
+   * Repository declaration asking the node's web server (`node.webServer`) to traverse (`--x`)
+   * `<runtimeRoot>` (`'runtime-root'`) or `<runtimeRoot>` and `<runtimeRoot>/state` (`'state'`)
+   * for applications without a `static` target that expose host-owned static files or Unix sockets.
+   */
+  webServerTraversal: WebServerTraversalScopeSchema.optional(),
   environmentFile: AbsolutePathSchema,
   environmentLink: RelativePathSchema,
   verificationReportFile: RelativePathSchema,

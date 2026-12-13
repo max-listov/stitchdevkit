@@ -72,7 +72,6 @@ export async function startNodeReleaseWakeup(input: {
     return { close: async () => {}, failed: new Promise<Error>(() => {}) };
   }
   const topic = profile.releaseLifecycleTopic;
-  const publish = notify;
   const catalogFile = path.join(profile.stateRoot, 'catalog.json');
   const stateRoot = path.join(
     path.dirname(profile.stateRoot),
@@ -135,7 +134,7 @@ export async function startNodeReleaseWakeup(input: {
       ]),
     ]);
   };
-  async function drain() {
+  const drain = async () => {
     dirty = false;
     const startGeneration = watchGeneration;
     const fingerprintBefore = await readWatchedStateFingerprint(catalogFile, stateRoot);
@@ -174,7 +173,7 @@ export async function startNodeReleaseWakeup(input: {
       const ack = await readReleaseWakeupAck(stateRoot);
       lifetime.signal.throwIfAborted();
       if (head && (ack?.topic !== topic || ack.revision !== head.revision)) {
-        await publish({
+        await notify({
           schema: 'node-release-observation-change/v1',
           catalogRevision,
           appendedRecords: Math.max(
@@ -256,7 +255,7 @@ export async function startNodeReleaseWakeup(input: {
         retry = Math.min(maxRetryMs, retry * 2);
       }
     } else if (dirty) schedule(25);
-  }
+  };
   // Arm catalog/index watches before discovery, then reconcile after arming source watches.
   try {
     await watcher.update([

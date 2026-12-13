@@ -49,7 +49,6 @@ if (process.argv[3] === '--manager-child') {
       ports: unused,
       routes: unused,
       databases: unused,
-      publications: unused,
       receipt: unused,
       log: unused,
     },

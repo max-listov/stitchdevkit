@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { canonicalJson } from './canonical-serialization.ts';
 
 /** Streaming SHA-256 hasher selecting Bun's native implementation when running under Bun. */
-export interface Sha256Hasher {
+interface Sha256Hasher {
   update(bytes: string | Uint8Array): void;
   digestHex(): string;
 }

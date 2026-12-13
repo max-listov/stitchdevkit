@@ -31,11 +31,11 @@ import {
 import {
   NODE_UPDATE_STAGE_TITLES,
   renderNodeUpdateResult,
-  renderNodeUpdateStatus,
 } from '../node/update/presentation.ts';
 import { normalizeGithubRepository } from '../node/update/source-github-releases.ts';
 import { nodeUpdateHttpBase } from '../node/update/source-http.ts';
 import { NodeUpdateStatusSchema, readNodeUpdateStatus } from '../node/update/status.ts';
+import { renderNodeUpdateStatus } from '../node/update/status-presentation.ts';
 import { runNodeUpdate } from '../node/update/update.ts';
 import type { NodeUpdateInput } from '../node/update/update-lifecycle.ts';
 import {
@@ -348,7 +348,6 @@ export async function runDevkitNodeTerminalCli(input: {
           : input.args,
       stdout: input.stdout,
       stderr: input.stderr,
-      defaultCommand: 'status',
       commandSettings: {
         hold: { positionals: ['reason'] },
         'stand-pauses': { positionals: ['stand'] },

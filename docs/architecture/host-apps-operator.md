@@ -4,7 +4,7 @@ description: Manifest-authorized host inventory, observation, logs, reconciliati
 type: architecture
 status: active
 created: 2026-08-23
-updated: 2026-12-09 14:14 +04:00
+updated: 2026-12-13 00:12 +04:00
 ---
 
 # Host applications operator surface
@@ -67,6 +67,11 @@ documented in [node-control-plane.md](./node-control-plane.md). This operator re
 federation derives a view and never becomes a second runtime registry.
 
 `apps` is one projection and bounded control surface with an installed `host-apps-profile/v1`.
+
+`apps list`, `apps --json` and non-interactive output describe the local node. A remote
+`--node <alias>` or `--overlay` in these modes fails with `APPS_CONSOLE_REQUIRED` before
+reading a snapshot. Use `apps --node <alias>` or `apps --overlay` in an interactive terminal
+to select the console view. Explicit `--node local` takes precedence over a saved overlay.
 
 `apps --help` and `apps --version` are available without a node profile. Runtime operator
 initialization is lazy and shared within the command invocation; inventory and mutations still
@@ -388,14 +393,18 @@ waits for a snapshot. Cell widths and screen height constrain every frame; resiz
 | Key | Action |
 | --- | --- |
 | Arrows, `j` / `k` | Move selection or scroll the current view |
-| Enter, `s` | Selected application details |
+| Enter | Selected application details |
 | `l`, `f` | Logs / failure evidence |
 | `/` | Search applications; Enter accepts, Escape clears |
 | PageUp / PageDown, Home / End | Page, beginning / end; End resumes log tail |
 | Tab, Left / Right | Focus a pane in the wide split layout |
 | `R` | Reload evidence after a source/cursor refusal |
-| `r`, then `y` / `n` | Request restart, confirm / cancel |
+| `u`, `s`, `r`, `d`, then `y` / `n` | Start, stop, restart, remove the selected application or group; confirm / cancel |
 | `?`, Escape / `b`, `q` | Help, back, quit |
+
+A dev stand is controlled by its own method and a quick run by its lifecycle, every request is
+written to the node's control journal, and the inspector shows the application's last action, who
+asked and through which surface ([dev-stands.md](dev-stands.md#control-from-every-surface)).
 
 Restart confirmation captures selector, catalog digest, release binding and supervisor instance.
 The owning mutation API checks that frozen observation again; removed/replaced targets return

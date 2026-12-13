@@ -239,14 +239,16 @@ function assertTreeSectionSummary(
   if (raw !== null) {
     const validated = validateChangelogSummary(raw);
     if (validated.status === 'invalid') {
-      throw new Error(
+      throw new CodedError(
+        'release-content-summary-invalid',
         `release-content-summary-invalid: ${unit.id} ${sectionLabel}: ${validated.code}: ${validated.message}`,
       );
     }
     return;
   }
   if (policy === 'required') {
-    throw new Error(
+    throw new CodedError(
+      'release-content-summary-missing',
       `release-content-summary-missing: ${unit.id} ${sectionLabel}: add a plain-text summary paragraph (${CHANGELOG_SUMMARY_MIN_CHARS}–${CHANGELOG_SUMMARY_MAX_CHARS} characters) directly under ## ${sectionLabel} before headings or bullet lists (or set unit.summaryPolicy to 'optional')`,
     );
   }

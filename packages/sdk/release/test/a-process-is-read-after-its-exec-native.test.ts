@@ -5,7 +5,11 @@ import {
   needs,
   testRequiring,
 } from '../../../../test/fixtures/native-required.ts';
-import { requireProcess, runProcess } from '../../../../test/fixtures/run-process.ts';
+import {
+  adoptProbeUnits,
+  removeProbeUnits,
+} from '../../../../test/fixtures/probe-units.ts';
+import { requireProcess } from '../../../../test/fixtures/run-process.ts';
 import { until } from '../../../../test/fixtures/until.ts';
 import { observeMainProcessRuntime } from '../src/adapters/systemd-host-observe.ts';
 
@@ -27,12 +31,14 @@ nativeTest(
   'a main process is read as one program, never the executor or half an exec',
   async () => {
     const bun = await realpath(process.execPath);
-    const units: string[] = [];
+    const units = Array.from(
+      { length: STARTS },
+      (_, index) => `devkit-probe-exec-${process.pid}-${index}.service`,
+    );
+    await adoptProbeUnits(units);
     let deferred = 0;
     try {
-      for (let index = 0; index < STARTS; index += 1) {
-        const unit = `devkit-probe-exec-${process.pid}-${index}.service`;
-        units.push(unit);
+      for (const unit of units) {
         await requireProcess(
           [
             'systemd-run',
@@ -71,7 +77,7 @@ nativeTest(
       /* The window is real on this host: some first readings had nothing whole to give. */
       console.log(`deferred ${deferred} of ${STARTS} first readings`);
     } finally {
-      for (const unit of units) await runProcess(['systemctl', 'stop', unit], '/');
+      await removeProbeUnits(units);
     }
   },
   300_000,

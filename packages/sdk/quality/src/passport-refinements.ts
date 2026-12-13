@@ -62,7 +62,7 @@ function disclosablePairPolicies(
   return ['public-source'];
 }
 
-export interface RefinePassportOptions {
+interface RefinePassportOptions {
   allowLegacyClientSourcePolicy?: boolean;
 }
 

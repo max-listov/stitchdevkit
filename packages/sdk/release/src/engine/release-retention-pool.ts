@@ -1,6 +1,5 @@
 type SettledInspection<T> =
-  | { status: 'fulfilled'; value: T }
-  | { status: 'rejected'; reason: unknown };
+  { status: 'fulfilled'; value: T } | { status: 'rejected'; reason: unknown };
 
 /**
  * Inspect directory entries through a continuous bounded worker pool while consuming outcomes

@@ -25,7 +25,7 @@ import { EpochSourceKindSchema } from './window-contract.ts';
  */
 export const EPOCH_BASELINE_SCHEMA = 'epoch-baseline/v1';
 
-export const EpochScopeSchema = z.enum(['logical-boundary', 'project-logs']);
+const EpochScopeSchema = z.enum(['logical-boundary', 'project-logs']);
 
 /** Letters, digits, dots, dashes and slashes; no `_`, so the file name derived from it is injective. */
 const EpochIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9./-]{0,127}$/);

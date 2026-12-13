@@ -4,6 +4,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { requireProcess, runProcess } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
+import { MINIMUM_CONSUMER_RELEASE } from '../src/consumer-update/owner-protocol.ts';
 import { verifyInstalledConsumerRelease } from '../src/consumer-verify.ts';
 import { HOSTED_ARCHIVE_RELEASE, publishHostedArchive } from '../src/hosted-archive.ts';
 import {
@@ -12,10 +13,10 @@ import {
   readReleaseOriginPublicKey,
 } from '../src/index.ts';
 import { applyPlanUnderTest } from './fixtures/apply-plan.ts';
-import { createSuiteFixture } from './fixtures/suite-fixture.ts';
+import { createSuiteFixture, releaseAfterMinimum } from './fixtures/suite-fixture.ts';
 
 const tempRoot = temporaryRoots();
-const ARCHIVE = '.devkit/archives/stitchdevkit-0.234.0.tgz';
+const ARCHIVE = `.devkit/archives/stitchdevkit-${MINIMUM_CONSUMER_RELEASE}.tgz`;
 
 /*
  * A stand-in for `gh` that keeps one repository's release in a directory beside itself: the calls
@@ -75,7 +76,7 @@ async function fakeGh(visibility = 'PRIVATE') {
 
 /** A consumer with the archive installed outside git and the receipt committed. */
 async function committedConsumer() {
-  const fixture = await createSuiteFixture(tempRoot, '0.234.0');
+  const fixture = await createSuiteFixture(tempRoot, MINIMUM_CONSUMER_RELEASE);
   await applyPlanUnderTest(await createConsumerInstallPlan(fixture));
   const ignored = path.join(fixture.consumerRoot, '.gitignore');
   await writeFile(ignored, `${await readFile(ignored, 'utf8')}\nnode_modules/\n`);
@@ -170,7 +171,7 @@ describe('a hosted machine installs the archive its receipt names', () => {
           APPROVED_SUITE_DIGEST: suite,
         },
       });
-    const foreign = await createSuiteFixture(tempRoot, '0.235.0');
+    const foreign = await createSuiteFixture(tempRoot, releaseAfterMinimum(1));
     expect(
       (await restore(fixture.record.suiteDigest, foreign.binding.publicKeyPem)).exitCode,
     ).not.toBe(0);
@@ -197,8 +198,8 @@ describe('a hosted machine installs the archive its receipt names', () => {
       status: 'published',
       repository: 'acme/fixture',
       release: HOSTED_ARCHIVE_RELEASE,
-      asset: 'stitchdevkit-0.234.0.tgz',
-      version: '0.234.0',
+      asset: `stitchdevkit-${MINIMUM_CONSUMER_RELEASE}.tgz`,
+      version: MINIMUM_CONSUMER_RELEASE,
       sha256: signed?.sha256 ?? '',
     });
     expect(

@@ -639,6 +639,8 @@ describe('full self-hosted artifact channel relocation lifecycle', () => {
       id: IDENTITY.projectId,
       sshHost: 'prod-fixture',
       runtimeRoot: undefined,
+      /* This repository generates nothing: the runner gate runs a declared generation first. */
+      commands: { ...portableProject.commands, generate: undefined },
       observation: {
         enabled: true,
         deploymentId: IDENTITY.deploymentId,

@@ -325,7 +325,7 @@ export function publisherTemplate(): Promise<string> {
   return templateDirectory;
 }
 
-export const HealthSchema = z.strictObject({
+const HealthSchema = z.strictObject({
   greeting: z.string(),
   release: z.string(),
   uid: z.number(),
@@ -338,11 +338,7 @@ export const HealthSchema = z.strictObject({
 });
 
 /** The role's program: it answers what it could do with its code, its state and the secrets. */
-export function program(
-  greeting: string,
-  environmentFile: string,
-  bindingFile: string,
-): string {
+function program(greeting: string, environmentFile: string, bindingFile: string): string {
   return `import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { notifySystemdReady } from './sdk/release/src/runtime/systemd-notify.ts';
@@ -533,10 +529,7 @@ export async function releasePathHost(
   return host;
 }
 
-export async function commitProgram(
-  host: ReleasePathHost,
-  greeting: string,
-): Promise<string> {
+async function commitProgram(host: ReleasePathHost, greeting: string): Promise<string> {
   await writeFile(
     path.join(host.publisherRoot, `src/${RELEASE_PATH_ROLE}.js`),
     program(
@@ -609,7 +602,7 @@ export async function release(
 }
 
 /** The mode of every directory a unit passes on its way to `target`, for a refusal to name. */
-export async function modesAbove(target: string): Promise<string> {
+async function modesAbove(target: string): Promise<string> {
   const lines: string[] = [];
   for (let at = target; ; at = path.dirname(at)) {
     const mode = await stat(at).then(
@@ -701,10 +694,7 @@ async function checkDeploymentClosedAs(
  * Nobody but the unit's account and root enters the deployment: two other accounts cannot list
  * the runtime root or the releases, read a file of the release, or reach the state.
  */
-export async function expectDeploymentClosed(
-  runtimeRoot: string,
-  sha: string,
-): Promise<void> {
+async function expectDeploymentClosed(runtimeRoot: string, sha: string): Promise<void> {
   const code = path.join(runtimeRoot, 'releases', sha, 'dist', `${RELEASE_PATH_ROLE}.js`);
   const checks = await Promise.all(
     [FOREIGN_ACCOUNT, SECOND_FOREIGN_ACCOUNT].map(async (account) => ({

@@ -18,7 +18,7 @@ import {
   snapshotResponseForReader,
 } from './node-read-snapshot-version.ts';
 
-export type MeasuredReadResponse = {
+type MeasuredReadResponse = {
   response: ResidentNodeReadWireResponse;
   bytes: number;
 };

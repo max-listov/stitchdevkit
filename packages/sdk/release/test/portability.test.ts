@@ -69,7 +69,7 @@ describe('private package portability', () => {
         "if (asset.status !== 'supported' || asset.response.status !== 'ok' || asset.response.operation !== 'host-apps-presentation-asset-read' || asset.response.result.status !== 'resolved' || asset.response.result.base64 !== 'AQID') throw new Error('pure-reader-picture-evidence-missing');",
         "const receiptRequest = nodeReadRequest({ operation: 'node-release-receipt-read', reference: 'nrr1_' + 'a'.repeat(43) });",
         "const logRequest = nodeReadRequest({ operation: 'node-release-log-read', reference: 'nrl1_' + 'b'.repeat(43) });",
-        "const inventoryRequests = ['node-ports-read','node-routes-read','node-databases-read','node-publications-read','node-dev-stands-read'].map((operation) => nodeReadRequest({ operation }));",
+        "const inventoryRequests = ['node-ports-read','node-routes-read','node-databases-read','node-dev-stands-read'].map((operation) => nodeReadRequest({ operation }));",
         "for (const built of [planeRequest, conditionalPlaneRequest, receiptRequest, logRequest, ...inventoryRequests]) { if (built.schema !== 'resident-node-read-request/v1' || !built.requestId) throw new Error('pure-reader-request-unbuilt: ' + built.operation); }",
         "if (!('knownRevision' in conditionalPlaneRequest) || conditionalPlaneRequest.knownRevision !== null) throw new Error('conditional-plane-baseline-missing');",
       ].join('\n'),

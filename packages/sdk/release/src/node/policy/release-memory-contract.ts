@@ -95,7 +95,7 @@ export const ReleaseMemoryFileSchema = z
 export type ReleaseMemory = z.infer<typeof ReleaseMemoryFileSchema>;
 
 /** One pausable stand entry in deterministic pause order. */
-export interface DeclaredPausableStand {
+interface DeclaredPausableStand {
   name: string;
   kind: ReleaseMemoryStandKind;
   reason: string;

@@ -23,16 +23,18 @@ import {
 import { downLaunchdDevStand } from './launchd-down.ts';
 import { readBoundedRegularFileNoFollow, verifyDevStandOwnership } from './ownership.ts';
 import { dependencyRoleIds } from './role-dependencies.ts';
-import { devStandRoleUnits } from './role-units.ts';
+import { devStandInstalledUnit, devStandRoleUnits } from './role-units.ts';
 
 /** Result of `downDevStand`. */
 export interface DownDevStandResult {
   id: string;
   stoppedWaves: string[][];
   alreadyStoppedUnits: string[];
+  /** The units `--persist` disabled, so they stay down after a reboot; empty without it. */
+  offAtBoot: string[];
 }
 
-export function roleGraphNodes(declaration: DevStandDeclaration) {
+function roleGraphNodes(declaration: DevStandDeclaration) {
   return declaration.roles.map((role) => ({
     name: role.id,
     dependsOn: dependencyRoleIds(role),
@@ -113,6 +115,11 @@ export async function downDevStand(input: {
   repoRoot: string;
   roles?: readonly string[];
   driver?: DevStandHostDriver;
+  /**
+   * Keep the roles down after a reboot too: their units are disabled after they stop. Without it a
+   * stop lasts until the next boot, which starts every enabled unit; `up` enables them again.
+   */
+  persist?: boolean;
 }): Promise<DownDevStandResult> {
   const driver = input.driver ?? createDefaultDevStandHostDriver();
   assertSupportedHost(driver, 'down');
@@ -120,6 +127,12 @@ export async function downDevStand(input: {
 
   const selectedIds = selectDevStandRoleIds(input.declaration, input.roles);
   if (driver.platform === 'darwin') {
+    if (input.persist) {
+      throw new DevStandRunnerRefusal(
+        'dev-stand-args-invalid',
+        "down --persist is a systemd stand's: a LaunchAgent of a stand loads at the next login whatever it was",
+      );
+    }
     return await downLaunchdDevStand({
       declaration: input.declaration,
       repoRoot: input.repoRoot,
@@ -188,5 +201,19 @@ export async function downDevStand(input: {
     stoppedWaves.push(waveUnits);
   }
 
-  return { id: input.declaration.id, stoppedWaves, alreadyStoppedUnits };
+  const offAtBoot = input.persist
+    ? selectedIds.flatMap((roleId) => {
+        const role = roleById.get(roleId);
+        return role === undefined
+          ? []
+          : [devStandInstalledUnit(input.declaration.id, role)];
+      })
+    : [];
+  if (offAtBoot.length > 0) {
+    requireSystemctlZero(
+      await driver.runSystemctl(['disable', '--', ...offAtBoot]),
+      `systemctl disable ${offAtBoot.join(' ')}`,
+    );
+  }
+  return { id: input.declaration.id, stoppedWaves, alreadyStoppedUnits, offAtBoot };
 }

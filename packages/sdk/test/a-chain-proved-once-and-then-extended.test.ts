@@ -5,12 +5,12 @@ import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import {
   createSuiteManifest,
   DEVKIT_PACKAGE_NAME,
-  type DevKitPackageName,
   fileSha256,
   generateReleaseOriginIdentity,
   readReleaseOrigin,
   readReleaseOriginPrivateKey,
   readReleaseOriginPublicKey,
+  type SuitePackage,
   stageReleaseOrigin,
 } from '../src/index.ts';
 import { publishReleaseOriginVersion } from '../src/release-origin-publish.ts';
@@ -28,18 +28,16 @@ async function origin(version = '1.2.3') {
   const suiteRoot = path.join(root, 'suite');
   const originRoot = path.join(root, 'origin');
   await mkdir(suiteRoot, { recursive: true });
-  const packages = [];
-  const name: DevKitPackageName = DEVKIT_PACKAGE_NAME;
-  const base = name.replace(/^@/, '').replaceAll('/', '-');
-  const archive = `${base}-${version}.tgz`;
+  const packages: SuitePackage[] = [];
+  const archive = `${DEVKIT_PACKAGE_NAME}-${version}.tgz`;
   const archivePath = path.join(suiteRoot, archive);
-  await writeFile(archivePath, `archive:${name}:${version}`);
+  await writeFile(archivePath, `archive:${DEVKIT_PACKAGE_NAME}:${version}`);
   const packageManifest = `${archive}.manifest.json`;
   const manifestPath = path.join(suiteRoot, packageManifest);
   await writeFile(
     manifestPath,
     `${JSON.stringify({
-      name,
+      name: DEVKIT_PACKAGE_NAME,
       version,
       sourceSha,
       archive,
@@ -47,7 +45,7 @@ async function origin(version = '1.2.3') {
     })}\n`,
   );
   packages.push({
-    name,
+    name: DEVKIT_PACKAGE_NAME,
     version,
     archive,
     manifest: packageManifest,

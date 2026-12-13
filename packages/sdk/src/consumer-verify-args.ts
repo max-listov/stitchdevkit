@@ -4,7 +4,7 @@ export const DEFAULT_SIGNED_RELEASE_REPOSITORY = 'max-listov/stitchdevkit';
 export const DEVKIT_VERIFY_USAGE =
   'Usage: devkit verify [--help] [--json] [--gate | --trust-key <public-key.pem> | --signed-release [--release-key <public-key.pem>] [--repo <owner/name>] [--github-api-base <url>]] [consumer-root]';
 
-export type ParsedDevkitVerifyArgs =
+type ParsedDevkitVerifyArgs =
   | { mode: 'help' }
   | { mode: 'verify'; consumerRoot?: string; trustKeyPath?: string }
   | { mode: 'gate'; consumerRoot?: string }

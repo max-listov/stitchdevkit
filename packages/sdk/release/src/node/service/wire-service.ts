@@ -37,7 +37,7 @@ import {
  * already declared writes nothing the wire agent watches, and withdrawing what is not declared is an
  * answer, not an error.
  */
-export type WireServiceAnswer =
+type WireServiceAnswer =
   | { schema: 'node-wire-service/v1'; status: 'not-declared'; detail: string }
   | {
       schema: 'node-wire-service/v1';

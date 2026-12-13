@@ -34,7 +34,7 @@ export interface BundleRunnerWatcherHandle {
   stop(): void;
 }
 
-export interface RunnerStopPorts {
+interface RunnerStopPorts {
   readonly gateProbes: RestartGateProbes;
   readonly signalPid: (pid: number, signal: 'SIGTERM' | 'SIGKILL') => void;
   readonly isPidAlive: (pid: number) => boolean;
@@ -44,7 +44,7 @@ export interface RunnerStopPorts {
   readonly log: (message: string) => void;
 }
 
-export interface RunnerStopConfig {
+interface RunnerStopConfig {
   readonly runnerPid: number;
   readonly gateWaitMs: number;
   readonly stopGraceMs: number;

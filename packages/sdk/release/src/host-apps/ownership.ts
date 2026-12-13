@@ -17,7 +17,7 @@ import type { HostAppsSnapshot } from './contract.ts';
  */
 export type HostAppsOwnership = HostAppsSnapshot['ownership'];
 
-const EMPTY: HostAppsOwnership = {
+export const EMPTY_HOST_APPS_OWNERSHIP: HostAppsOwnership = {
   tombstones: [],
   quarantinedPorts: [],
   certificates: [],
@@ -73,8 +73,6 @@ export async function readHostAppsOwnership(input: {
     ),
   };
 }
-
-export const EMPTY_HOST_APPS_OWNERSHIP: HostAppsOwnership = EMPTY;
 
 /** The lines a person reads under the process rows. */
 export function describeHostAppsOwnership(ownership: HostAppsOwnership): string[] {

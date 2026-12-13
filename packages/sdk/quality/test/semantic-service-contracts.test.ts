@@ -9,7 +9,8 @@ async function findings(source: string, name = 'fixture.ts') {
   const root = await temporary('devkit-semantic-contract-');
   const file = join(root, name);
   await writeFile(file, source);
-  return findSemanticFindings([file]);
+  /* The fixtures alias on purpose: an alias is the path Zod provenance has to follow. */
+  return findSemanticFindings([file]).filter((finding) => finding.rule !== 'name-alias');
 }
 
 test('the supported classic Zod deprecations remain enforced after the carrier cutover', async () => {
@@ -20,16 +21,22 @@ test('the supported classic Zod deprecations remain enforced after the carrier c
     z.number().int().safe(); z.number().finite(); z.string().datetime();
     z.string().date(); z.string().ulid(); z.string().jwt(); z.string().cuid();
     z.string().uuidv7(); z.string().ipv4(); z.string().default('x').removeDefault();
-    schema.isOptional(); schema.isNullable(); z.cuid();
+    schema.isOptional(); schema.isNullable();
   `;
   expect(
     (await findings(source)).filter((item) => item.rule === 'no-legacy-zod-api'),
-  ).toHaveLength(19);
+  ).toHaveLength(18);
+  /* A CUID v1 stays v1: the method form moves to the top level, never to another id format. */
+  expect(
+    (await findings(`import { z } from 'zod'; z.string().cuid();`)).map(
+      (item) => item.detail,
+    ),
+  ).toEqual(['Use z.cuid() with Zod v4.']);
   expect(
     await findings(`import {z} from 'zod';
     z.number().int(); z.iso.datetime(); z.ulid(); z.jwt(); z.uuidv7(); z.ipv4();
     z.string().default('x').unwrap(); z.string().superRefine(check);
-    z.object({}).strip(); z.cuid2(); z.string().safeParse(undefined).success;
+    z.object({}).strip(); z.cuid(); z.cuid2(); z.string().safeParse(undefined).success;
   `),
   ).toEqual([]);
 });

@@ -114,7 +114,7 @@ export async function resolveShardScratchBase(
 }
 
 /** What a sharded `bun test` run is given. */
-export interface ShardedBunTestInput {
+interface ShardedBunTestInput {
   argv: readonly [string, ...string[]];
   shards: ShardCountSpec;
   cwd?: string;

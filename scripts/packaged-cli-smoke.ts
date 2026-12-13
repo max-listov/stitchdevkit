@@ -127,17 +127,16 @@ export function runInstalledCli(cwd: string, name: string, args: string[]) {
 /** Every shipped bin needs an explicit side-effect-free probe, including future additions. */
 export async function runPackagedCliSmoke(consumerRoot: string): Promise<void> {
   const observed = new Set<string>();
-  const name = DEVKIT_PACKAGE_NAME;
   const metadata = WorkspacePackageSchema.parse(
     JSON.parse(
       await readFile(
-        path.join(consumerRoot, 'node_modules', name, 'package.json'),
+        path.join(consumerRoot, 'node_modules', DEVKIT_PACKAGE_NAME, 'package.json'),
         'utf8',
       ),
     ),
   );
   if (!metadata.bin || typeof metadata.bin === 'string')
-    throw new Error(`${name} must declare named CLI commands`);
+    throw new Error(`${DEVKIT_PACKAGE_NAME} must declare named CLI commands`);
   const plannedProbes: {
     readonly command: string;
     readonly args: string[];

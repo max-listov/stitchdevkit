@@ -7,11 +7,7 @@ import type {
 import type { HostAppsReadOptions } from '../host-apps/read-options.ts';
 import { reduceTerminalOperationState } from '../terminal-core.ts';
 import { createAppsBackgroundController } from './console-background.ts';
-import {
-  type AppsPendingAction,
-  type AppsUnitController,
-  createDefaultAppsUnitController,
-} from './console-control.ts';
+import type { AppsPendingAction, AppsUnitController } from './console-control.ts';
 import {
   type AppsConsoleModel,
   appendAppsFeed,
@@ -25,6 +21,7 @@ import { navigateAppsConsole } from './console-navigation.ts';
 import type { AppsPeerFetcher } from './console-nodes.ts';
 import type { AppsReleaseEntry } from './console-releases.ts';
 import type { AppsHostMetrics, AppsNodeActivity } from './console-telemetry.ts';
+import { createDefaultAppsUnitController } from './console-unit-controller.ts';
 import type { AppsOperator } from './resident-authority.ts';
 import { createAppsTerminalSession } from './terminal-session.ts';
 import { renderAppsTui } from './tui.ts';
@@ -45,8 +42,8 @@ function applyUnitControlResult(
       ? 'Stopped'
       : pending.action === 'start'
         ? 'Started'
-        : pending.action === 'delete'
-          ? 'Deleted'
+        : pending.action === 'remove'
+          ? 'Removed'
           : 'Restarted';
   model.operation = reduceTerminalOperationState(
     model.operation,
@@ -129,6 +126,7 @@ function createActionConfirmationRunner(deps: {
       controlTask = controlUnits({
         action: pending.action,
         units: pending.execution.units,
+        target: pending.execution.target,
         signal: controlAbort.signal,
       }).then(
         (result) => {
@@ -161,6 +159,7 @@ function createActionConfirmationRunner(deps: {
     restartPending = true;
     restartTask = operator.restart(frozen.selector, frozen, {
       signal: restartAbort.signal,
+      surface: 'apps-console',
       timeoutMs: 300_000,
     });
     void restartTask.then(

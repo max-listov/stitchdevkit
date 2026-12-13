@@ -1,4 +1,6 @@
 import type { WireClient } from '@stitchwire/client';
+import type { z } from 'zod';
+import type { AppsControlCallSchema } from '../../apps-control/contract.ts';
 import { runtimeOwnerContract } from '../owner/owner-contract.ts';
 import { ownerCatalogCalls } from './owner-wire-catalog.ts';
 import { ownerJobCalls } from './owner-wire-jobs.ts';
@@ -39,6 +41,13 @@ export function createRuntimeOwnerWireClient(input: {
         'dev-stand-unpin',
         { requestId, standId },
         runtimeOwnerContract.endpoints['dev-stand-unpin'].output,
+      ),
+    /** Start, stop, restart or remove dev stands and quick runs by DevKit's methods (`app-control`). */
+    controlApps: (request: z.input<typeof AppsControlCallSchema>) =>
+      transport.callWithOutput(
+        'app-control',
+        request,
+        runtimeOwnerContract.endpoints['app-control'].output,
       ),
     call: transport.call,
   };

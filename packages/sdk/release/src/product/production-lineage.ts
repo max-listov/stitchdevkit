@@ -55,11 +55,31 @@ function parseProductionLineagePointer(bytes: string): ProductionIdentity {
   return ProductionIdentitySchema.parse({ runtimeSha, lineageAnchorSha });
 }
 
+/**
+ * Validate the directory basename that `<runtimeRoot>/current` resolves to.
+ *
+ * A pre-DevKit deployment often leaves `current -> releases/<7-char-sha>` or another non-SHA
+ * directory name on disk. Parsing that raw through `GitShaSchema` surfaces a low-level regex
+ * failure on `runtimeSha`/`lineageAnchorSha` instead of naming the legacy `current` symlink.
+ */
+export function parseCurrentReleaseSha(candidate: string, currentLink: string): string {
+  const parsed = GitShaSchema.safeParse(candidate);
+  if (!parsed.success) {
+    throw new Error(
+      `legacy-current-release-link: ${currentLink} points to legacy non-DevKit release directory "${candidate}" (expected a 40-character lowercase Git SHA under releases/). Archive or remove the legacy current symlink and non-DevKit releases before running the first DevKit deploy.`,
+    );
+  }
+  return parsed.data;
+}
+
 export async function readTrustedLineageAnchor(
   runtimeRoot: string,
   runtimeSha: string,
 ): Promise<string> {
-  const parsedRuntime = GitShaSchema.parse(runtimeSha);
+  const parsedRuntime = parseCurrentReleaseSha(
+    runtimeSha,
+    path.join(runtimeRoot, 'current'),
+  );
   try {
     const pointer = parseProductionLineagePointer(
       await readFile(productionLineagePaths(runtimeRoot).pointer, 'utf8'),

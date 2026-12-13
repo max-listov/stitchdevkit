@@ -31,8 +31,7 @@ export interface PublishDevSdkPackContext {
 
 /** Packed tarball payload returned by the caller's `pack` callback. */
 export type PublishDevSdkPackResult =
-  | { readonly tarballBytes: Uint8Array }
-  | { readonly tarballPath: string };
+  { readonly tarballBytes: Uint8Array } | { readonly tarballPath: string };
 
 /** Inputs for publishing (or reusing) a content-addressed local dev-SDK tarball. */
 export interface PublishDevSdkInput {

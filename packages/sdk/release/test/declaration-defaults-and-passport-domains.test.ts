@@ -16,6 +16,8 @@ import {
   ProductionRuntimeManifestDeclarationSchema,
   ProductionRuntimeManifestSchema,
 } from '../src/contract/runtime-manifest.ts';
+import type { SystemdIsolation } from '../src/contract/systemd-isolation.ts';
+import type { SystemdManagedPolicy } from '../src/contract/systemd-policy.ts';
 import {
   type SystemdScheduleBindingInput,
   SystemdScheduleBindingSchema,
@@ -52,7 +54,11 @@ const PRODUCTION_POLICY: ProductionRuntimeManifestDeclaration['policy'] = {
   typecheck: false,
 };
 
-function baseManagedApplication(runtime: { user: string; group?: string }) {
+function baseManagedApplication(runtime: {
+  user: string;
+  group?: string;
+  policy?: Record<string, unknown>;
+}) {
   return {
     id: 'sample-app',
     entrypoint: 'dist/index.js',
@@ -232,6 +238,39 @@ describe('optional systemd group defaults to user across all three contracts', (
         : undefined;
     expect(bootOmitted?.unitFragmentSha256).toBe(unitsOmitted[0]?.sha256);
     expect(bootOmitted?.unitFragmentSha256).toBe(bootExplicit?.unitFragmentSha256);
+  });
+
+  /*
+   * Relaxing one isolation setting once meant writing the whole policy: six defaults copied into a
+   * declaration, where they stay when the defaults move.
+   */
+  test('a declared policy names what it changes and keeps the defaults it leaves out', () => {
+    const defaults = ManagedApplicationReleaseDeclarationSchema.parse(
+      baseManagedApplication({ user: 'managed-user' }),
+    ).runtime.policy;
+    const isolation: SystemdIsolation = {
+      relax: [
+        { setting: 'capabilities', reason: 'reads a directory another account owns' },
+      ],
+    };
+    const relaxed = ManagedApplicationReleaseDeclarationSchema.parse(
+      baseManagedApplication({ user: 'managed-user', policy: { isolation } }),
+    ).runtime.policy;
+    expect(relaxed).toEqual({ ...defaults, isolation });
+    const restart: SystemdManagedPolicy['restart'] = {
+      condition: 'always',
+      delayMs: 1_000,
+    };
+    expect(
+      ManagedApplicationReleaseDeclarationSchema.parse(
+        baseManagedApplication({ user: 'managed-user', policy: { restart } }),
+      ).runtime.policy,
+    ).toEqual({ ...defaults, restart });
+    expect(
+      ManagedApplicationReleaseDeclarationSchema.safeParse(
+        baseManagedApplication({ user: 'managed-user', policy: { tasksMax: 0 } }),
+      ).success,
+    ).toBe(false);
   });
 
   test('ManagedApplicationReleaseDeclarationSchema defaults runtime.group to runtime.user and produces identical units', () => {

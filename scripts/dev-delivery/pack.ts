@@ -18,7 +18,7 @@ import { prepareLibraryPackage } from '../../packages/sdk/src/package-library.ts
 
 export const REPOSITORY_ROOT = path.resolve(import.meta.dir, '../..');
 export const PACK_TIMEOUT_MS = 120_000;
-export const CHECK_TIMEOUT_MS = 120_000;
+const CHECK_TIMEOUT_MS = 120_000;
 export const SSH_TIMEOUT_MS = 300_000;
 export const OUTPUT_LIMIT = 4 * 1024 * 1024;
 

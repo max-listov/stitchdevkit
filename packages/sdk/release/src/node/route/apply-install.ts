@@ -32,7 +32,7 @@ import {
 } from './schema.ts';
 
 /** What the stages that run under the node reload lock share. */
-export interface RouteInstallation {
+interface RouteInstallation {
   input: ApplyDeploymentRouteInput;
   admitted: AdmittedRoute;
   rendered: { contents: string; sha256: string; upstream: string };

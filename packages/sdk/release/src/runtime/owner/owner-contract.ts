@@ -1,5 +1,9 @@
 import { createContractFactory } from 'stitchkit/contract';
 import type { z } from 'zod';
+import {
+  AppsControlAnswerSchema,
+  AppsControlCallSchema,
+} from '../../apps-control/contract.ts';
 import { RuntimeProposalSchema } from '../../contract/runtime-owner.ts';
 import {
   DevStandPinGrantsSchema,
@@ -334,6 +338,15 @@ export const runtimeOwnerContract = defineContract(
       desc: 'Remove an active hold/pin from a declared dev stand',
       input: DevStandUnpinRequestSchema,
       output: DevStandPinOutcomeSchema,
+    },
+    'app-control': {
+      method: 'POST',
+      effect: 'write',
+      path: '/apps/control',
+      scope: 'app-control',
+      desc: 'Start, stop, restart or remove dev stands and quick runs by their DevKit methods, journaled with the caller',
+      input: AppsControlCallSchema,
+      output: AppsControlAnswerSchema,
     },
     'job-observe': {
       method: 'POST',

@@ -5,7 +5,7 @@
  * and `bun install` (which chmods declared bins to `0700`), causing `prepare:sdk` and
  * `pack:release` to fail the packed bin contract on a healthy tree.
  */
-export const GATE_UMASK = 0o022;
+const GATE_UMASK = 0o022;
 
 /** Run `action` under `GATE_UMASK` and restore the caller's umask when it finishes. */
 export async function withGateUmask<T>(action: () => Promise<T>): Promise<T> {

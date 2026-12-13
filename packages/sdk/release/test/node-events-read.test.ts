@@ -73,6 +73,8 @@ describe('node-events-read journal, indexer, retention, epoch, restart and waite
     const indexer1 = createNodeEventIndexer({
       journal: journal1,
       stateRoot,
+      runSource: null,
+      publicationRoot: path.join(stateRoot, 'publications'),
       readObservations: (req) => exporter.reconcileAndRead(req),
     });
 
@@ -94,6 +96,8 @@ describe('node-events-read journal, indexer, retention, epoch, restart and waite
     const indexer2 = createNodeEventIndexer({
       journal: journal2,
       stateRoot,
+      runSource: null,
+      publicationRoot: path.join(stateRoot, 'publications'),
       readObservations: (req) => exporter.reconcileAndRead(req),
     });
     expect(await indexer2.syncNow()).toBe(0);
@@ -192,7 +196,6 @@ describe('node-events-read journal, indexer, retention, epoch, restart and waite
       ports: async () => ({}),
       routes: async () => ({}),
       databases: async () => ({}),
-      publications: async () => ({}),
       receipt: async () => ({}),
       log: async () => ({}),
       nodeSnapshot: async () => ({

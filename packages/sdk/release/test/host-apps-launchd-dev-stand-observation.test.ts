@@ -73,6 +73,7 @@ async function writeQuickRunPlist(
   const plistPath = path.join(agentsDir, filename ?? quickRunLaunchdPlistFilename(name));
   const logPath = path.join(cwd, `${name}.log`);
   const xml = await renderManagedLaunchdPlist({
+    launcher: null,
     label,
     programArguments: ['/usr/local/bin/bun', 'run', 'dev'],
     workingDirectory: cwd,
@@ -111,6 +112,7 @@ async function writeDevStandPlist(
   const plistPath = path.join(agentsDir, devStandLaunchdPlistFilename(unit));
   const logPath = path.join(root, `${role}.log`);
   const xml = await renderManagedLaunchdPlist({
+    launcher: null,
     label,
     programArguments: ['/usr/local/bin/bun', 'run', role],
     workingDirectory: root,

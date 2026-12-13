@@ -80,14 +80,8 @@ describe('README inventory counts match the live SDK surface', () => {
       examples: 0,
     });
 
-    const staleSyntheticReadme = readme;
-    expect(
-      inspectReadmeCounts(staleSyntheticReadme, syntheticInventory.counts),
-    ).toHaveLength(4);
-    const syncedSyntheticReadme = syncReadmeCounts(
-      staleSyntheticReadme,
-      syntheticInventory.counts,
-    );
+    expect(inspectReadmeCounts(readme, syntheticInventory.counts)).toHaveLength(4);
+    const syncedSyntheticReadme = syncReadmeCounts(readme, syntheticInventory.counts);
     expect(inspectReadmeCounts(syncedSyntheticReadme, syntheticInventory.counts)).toEqual(
       [],
     );

@@ -18,7 +18,7 @@ const TRANSFER_TIMEOUT_MS = 120_000;
 /** One version's document, `<registry>/<name>/<version>`: the whole package document grows with every release. */
 const VersionDocumentSchema = z.object({
   version: z.string(),
-  dist: z.object({ tarball: z.string().url(), integrity: z.string().min(1) }),
+  dist: z.object({ tarball: z.url(), integrity: z.string().min(1) }),
 });
 
 /** The archive the signed release lists for the version being installed. */

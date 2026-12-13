@@ -55,11 +55,8 @@ const MEASURED_FLOOR_MB = 256;
  */
 const MEASURED_MARGIN = 1.25;
 
-export type CompilerPlaceWeightSource =
-  | 'declared'
-  | 'measured'
-  | 'measured-unfinished'
-  | 'assumed';
+type CompilerPlaceWeightSource =
+  'declared' | 'measured' | 'measured-unfinished' | 'assumed';
 
 export interface CompilerPlaceWeight {
   mb: number;
@@ -77,7 +74,7 @@ const CompilerPlaceProfileSchema = z.strictObject({
 });
 type CompilerPlaceProfile = z.infer<typeof CompilerPlaceProfileSchema>;
 
-export interface CompilerPlaceDecision {
+interface CompilerPlaceDecision {
   places: number;
   memoryLimitMb: number | null;
   weight: CompilerPlaceWeight;

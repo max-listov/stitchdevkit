@@ -8,9 +8,9 @@
  * so a foreign dependency `ETARGET` (or any other npm error) is never retried.
  */
 
-export type NpmInstallFailureKind = 'subject-etarget' | 'foreign-etarget' | 'other';
+type NpmInstallFailureKind = 'subject-etarget' | 'foreign-etarget' | 'other';
 
-export interface NpmInstallFailureClassification {
+interface NpmInstallFailureClassification {
   readonly kind: NpmInstallFailureKind;
   readonly targetSpec: string | null;
 }

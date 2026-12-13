@@ -2,7 +2,7 @@ import { generateKeyPairSync, sign } from 'node:crypto';
 import { sha256Hex } from '../../src/canonical-json.ts';
 import type { DepsCommandRunner } from '../../src/deps/upgrade.ts';
 
-export interface Ed25519KeyPair {
+interface Ed25519KeyPair {
   readonly publicKeyPem: string;
   readonly privateKeyPem: string;
 }
@@ -18,14 +18,14 @@ export function makeEd25519KeyPair(): Ed25519KeyPair {
   };
 }
 
-export interface FakeReleaseSpec {
+interface FakeReleaseSpec {
   readonly tagName: string;
   readonly draft?: boolean;
   readonly prerelease?: boolean;
   readonly assets: Readonly<Record<string, Uint8Array>>;
 }
 
-export interface SignedReleaseServer {
+interface SignedReleaseServer {
   readonly url: string;
   readonly requests: string[];
   setReleases(repository: string, releases: readonly FakeReleaseSpec[]): void;

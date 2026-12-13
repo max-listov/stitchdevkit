@@ -66,7 +66,7 @@ export const PublicationLaterRunSchema = z.object({
   ...PublicationLaterRunBaseShape,
   jobs: z.array(PublicationJobEvidenceSchema).max(100).optional(),
 });
-export const StrictPublicationLaterRunSchema = z.strictObject({
+const StrictPublicationLaterRunSchema = z.strictObject({
   ...PublicationLaterRunBaseShape,
   jobs: z.array(StrictPublicationJobEvidenceSchema).max(100).optional(),
 });
@@ -76,7 +76,7 @@ export const PublicationPriorAttemptSchema = z.object({
   ...PublicationLaterRunBaseShape,
   jobs: z.array(PublicationJobEvidenceSchema).max(100),
 });
-export const StrictPublicationPriorAttemptSchema = z.strictObject({
+const StrictPublicationPriorAttemptSchema = z.strictObject({
   ...PublicationLaterRunBaseShape,
   jobs: z.array(StrictPublicationJobEvidenceSchema).max(100),
 });

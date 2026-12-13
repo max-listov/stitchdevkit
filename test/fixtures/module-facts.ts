@@ -19,7 +19,7 @@ import {
  */
 
 /** One module a file names, and the names it takes from it. */
-export interface RawImport {
+interface RawImport {
   specifier: string;
   /** The names taken from the module; `all` when the whole module is taken (`*`, `import()`). */
   names: readonly string[] | 'all';
@@ -30,7 +30,7 @@ export interface RawImport {
 }
 
 /** A name a file exports. */
-export interface RawExport {
+interface RawExport {
   name: string;
   /** The binding in the module itself; differs from `name` for `export { local as name }`. */
   local: string;

@@ -4,6 +4,9 @@ import path from 'node:path';
 import { requireProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { mkdirExactMode, writeFileExactMode } from '../../src/index.ts';
+import { defineApp, telegramBot } from '../src/app/define-app.ts';
+import { expandApp } from '../src/app/expand-app.ts';
+import { bindReleaseProject } from '../src/contract/project.ts';
 import {
   adoptDeploymentAccess,
   deploymentBarrier,
@@ -150,4 +153,110 @@ test('a reader is let across the runtime root alone, replaces the readers before
   await expect(
     adoptDeploymentAccess(runtimeRoot, gid, [{ user: 'devkit-no-such-account' }]),
   ).rejects.toThrow("deployment-readers-acl-failed: admitting the deployment's readers");
+});
+
+test('stateReaders grants --x traversal on runtimeRoot and state while keeping state/runtime closed and reversible', async () => {
+  const runtimeRoot = path.join(await roots('deployment-state-readers-'), 'app');
+  const [rootDir, state, stateRuntime, stateReleases] = deploymentBarrier(runtimeRoot);
+  if (!rootDir || !state || !stateRuntime || !stateReleases) {
+    throw new Error('the barrier names its four directories');
+  }
+  await mkdir(stateReleases, { recursive: true });
+  const gid = process.getgid?.() ?? 0;
+
+  /* Positive control: state traversal lets the reader cross root and state, never state/runtime. */
+  const withState = await adoptDeploymentAccess(runtimeRoot, gid, [{ user: 'daemon' }], {
+    stateReaders: [{ user: 'daemon' }],
+  });
+  expect(await namedEntries(rootDir)).toEqual(['user:daemon:--x']);
+  expect(await namedEntries(state)).toEqual(['user:daemon:--x']);
+  expect(await namedEntries(stateRuntime)).toEqual([]);
+  expect(await namedEntries(stateReleases)).toEqual([]);
+  expect((await stat(state)).mode & 0o7777).toBe(0o710);
+
+  /* Next release dropping state traversal clears the stale ACL on state; rollback restores it. */
+  const withoutState = await adoptDeploymentAccess(runtimeRoot, gid, [
+    { user: 'daemon' },
+  ]);
+  expect(await namedEntries(rootDir)).toEqual(['user:daemon:--x']);
+  expect(await namedEntries(state)).toEqual([]);
+  await restoreDeploymentAccess(withoutState);
+  expect(await namedEntries(state)).toEqual(['user:daemon:--x']);
+
+  /* Full rollback to the initial pre-ACL state clears both root and state. */
+  await restoreDeploymentAccess(withState);
+  expect(await namedEntries(rootDir)).toEqual([]);
+  expect(await namedEntries(state)).toEqual([]);
+});
+
+test('defineApp runtime.webServerTraversal flows into bindReleaseProject and fails closed without node.webServer', async () => {
+  const projectRoot = await roots('define-app-web-traversal-');
+  await writeFileExactMode(
+    path.join(projectRoot, 'package.json'),
+    JSON.stringify({
+      name: 'sample-bot',
+      scripts: { check: 'true', test: 'true', build: 'true' },
+    }),
+    { mode: 0o644 },
+  );
+  await mkdir(path.join(projectRoot, 'src'), { recursive: true });
+  await writeFileExactMode(path.join(projectRoot, 'src', 'index.ts'), 'export {};\n', {
+    mode: 0o644,
+  });
+
+  const baseFacts = {
+    repositoryRoot: path.join(projectRoot, 'repo.git'),
+    runtimeRoot: path.join(projectRoot, 'runtime'),
+    environmentFile: path.join(projectRoot, 'runtime.env'),
+    productReleaseRegistryFile: path.join(projectRoot, 'product-releases.json'),
+  };
+
+  /* Default (omitted): non-static app asks for no deploymentReaders. */
+  const plainApp = defineApp({
+    id: 'sample-bot',
+    roles: {
+      bot: telegramBot({
+        apiRoot: 'https://api.telegram.org',
+        entry: 'dist/index.js',
+      }),
+    },
+    runtime: { user: 'root' },
+  });
+  const plainExpanded = await expandApp(plainApp, projectRoot);
+  const plainBound = bindReleaseProject(plainExpanded.project, {
+    ...baseFacts,
+    webServer: { user: 'daemon' },
+  });
+  expect(plainBound.webServerTraversal).toBeUndefined();
+  expect(plainBound.deploymentReaders).toEqual([]);
+
+  /* Positive controls: 'runtime-root' and 'state' both bind node.webServer and preserve scope. */
+  const scopes: readonly ('runtime-root' | 'state')[] = ['runtime-root', 'state'];
+  for (const scope of scopes) {
+    const app = defineApp({
+      id: 'sample-bot',
+      roles: {
+        bot: telegramBot({
+          apiRoot: 'https://api.telegram.org',
+          entry: 'dist/index.js',
+        }),
+      },
+      runtime: { user: 'root', webServerTraversal: scope },
+    });
+    const expanded = await expandApp(app, projectRoot);
+    const bound = bindReleaseProject(expanded.project, {
+      ...baseFacts,
+      webServer: { user: 'daemon' },
+    });
+    expect(bound.webServerTraversal).toBe(scope);
+    expect(bound.deploymentReaders).toEqual([{ user: 'daemon' }]);
+
+    /* Negative control: missing node.webServer refuses fail-closed with deployment-readers-missing. */
+    expect(() => bindReleaseProject(expanded.project, baseFacts)).toThrow(
+      'deployment-readers-missing',
+    );
+    expect(() => bindReleaseProject(expanded.project, baseFacts)).toThrow(
+      `webServerTraversal: '${scope}'`,
+    );
+  }
 });

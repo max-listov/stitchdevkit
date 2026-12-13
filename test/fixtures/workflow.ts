@@ -20,7 +20,7 @@ const WorkflowSchema = z
   })
   .loose();
 
-export type Workflow = z.infer<typeof WorkflowSchema>;
+type Workflow = z.infer<typeof WorkflowSchema>;
 
 /** A workflow file as the structure the forge reads, not as the text a person wrote. */
 export async function readWorkflow(file: string): Promise<Workflow> {

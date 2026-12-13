@@ -1,6 +1,6 @@
 const ENVIRONMENT_NAME_RE = /^[a-z0-9][a-z0-9-]*$/;
 
-export interface ExtractedEnvironmentFlag {
+interface ExtractedEnvironmentFlag {
   readonly environment: string | undefined;
   readonly args: string[];
   readonly error?: string;
@@ -70,4 +70,18 @@ export function extractEnvironmentFlag(
     remaining.push(arg);
   }
   return { environment, args: remaining };
+}
+
+/**
+ * The environment a command targets: its `-e`, or the one `bind <environment>` names. A short
+ * declaration is expanded for this environment, wherever the command runs it.
+ */
+export function targetEnvironmentOf(
+  extracted: ExtractedEnvironmentFlag,
+): string | undefined {
+  if (extracted.environment !== undefined) return extracted.environment;
+  const [command, environment] = extracted.args;
+  return command === 'bind' && environment !== undefined && !environment.startsWith('-')
+    ? environment
+    : undefined;
 }

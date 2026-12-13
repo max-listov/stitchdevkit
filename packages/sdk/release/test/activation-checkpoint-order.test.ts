@@ -77,6 +77,7 @@ test('parallel supervisor checkpoints cannot overwrite newer stop facts with a d
       },
     ],
   });
+  // alias: the import is a live binding, and mock.module below replaces it
   const original = writeFileAtomic;
   let writes = 0;
   let concurrent = 0;

@@ -24,7 +24,7 @@ const TextSchema = z.string().max(RELEASE_PROGRESS_TEXT_MAX);
 const DurationSchema = z.number().int().nonnegative();
 
 /** Where the release is: naming and planning, the operator's own gates, or the node. */
-export const ReleaseProgressPhaseSchema = z.enum(['plan', 'local', 'node']);
+const ReleaseProgressPhaseSchema = z.enum(['plan', 'local', 'node']);
 export type ReleaseProgressPhase = z.infer<typeof ReleaseProgressPhaseSchema>;
 
 const StageSchema = z.string().min(1).max(100).nullable();
@@ -35,12 +35,7 @@ const StageSchema = z.string().min(1).max(100).nullable();
  * and `unchanged` found the name already in place. A release refused after `bumped` leaves that
  * commit behind.
  */
-export const ReleaseProgressNamingSchema = z.enum([
-  'bumped',
-  'tagged',
-  'current',
-  'unchanged',
-]);
+const ReleaseProgressNamingSchema = z.enum(['bumped', 'tagged', 'current', 'unchanged']);
 export type ReleaseProgressNaming = z.infer<typeof ReleaseProgressNamingSchema>;
 
 const Envelope = {
@@ -53,20 +48,20 @@ const Envelope = {
 };
 
 /** A byte range of a file on the operator's machine that holds what the event only names. */
-export const ReleaseProgressOutputReferenceSchema = z.object({
+const ReleaseProgressOutputReferenceSchema = z.object({
   file: z.string().min(1),
   from: z.number().int().nonnegative(),
   to: z.number().int().nonnegative(),
 });
 
-export const ReleaseProgressFailureSchema = z.object({
+const ReleaseProgressFailureSchema = z.object({
   /** The engine's own refusal code when it has one (`gate-failed`, `systemd-unit-not-active`). */
   code: z.string().min(1).max(200),
   message: TextSchema,
   output: ReleaseProgressOutputReferenceSchema.optional(),
 });
 
-export const ReleaseProgressOutcomeSchema = z.enum([
+const ReleaseProgressOutcomeSchema = z.enum([
   'released',
   'no-op',
   /** Stopped before the node was asked to do anything. */
@@ -80,7 +75,7 @@ export const ReleaseProgressOutcomeSchema = z.enum([
   'unknown',
 ]);
 
-export const ReleaseProgressNextActionSchema = z.enum([
+const ReleaseProgressNextActionSchema = z.enum([
   'none',
   'fix-and-retry',
   'follow-recovery-steps',
@@ -205,6 +200,16 @@ export const ReleaseProgressEventSchema = z.discriminatedUnion('kind', [
     kind: z.literal('failure'),
     stage: StageSchema,
     message: TextSchema,
+  }),
+  /**
+   * A sentence the engine printed for whoever watches the release, as it printed it
+   * (`⚠ disruptive target-binding activation: service interruption is allowed and will be measured`).
+   */
+  z.object({
+    ...Envelope,
+    kind: z.literal('engine.said'),
+    stage: StageSchema,
+    line: TextSchema.min(1),
   }),
   /**
    * A named step of the engine's work inside a stage, by the path the engine names it with

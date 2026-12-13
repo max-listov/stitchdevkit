@@ -12,16 +12,15 @@ import {
 } from './postgres-stand-in.ts';
 
 describe('the migration preconditions', () => {
-  const pending = PENDING;
   const orphans: PostgresMigrationPrecondition = {
     id: 'orphans',
-    migration: pending,
+    migration: PENDING,
     timing: 'data',
     sql: 'SELECT 1',
   };
   const heldJobs: PostgresMigrationPrecondition = {
     id: 'held-jobs',
-    migration: pending,
+    migration: PENDING,
     timing: 'window',
     sql: 'SELECT 2;',
   };
@@ -115,7 +114,7 @@ describe('the migration preconditions', () => {
   });
 
   test('a migration the ledger records as finished is not judged again', async () => {
-    const db = database({ applied: [pending], counts: { orphans: 3, 'held-jobs': 3 } });
+    const db = database({ applied: [PENDING], counts: { orphans: 3, 'held-jobs': 3 } });
     const { maintenance, context } = await setupPostgresMaintenance(db.run);
     expect(await maintenance.assertPreconditions(context, predicates, 'stopped')).toEqual(
       [],

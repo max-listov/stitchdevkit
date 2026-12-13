@@ -17,9 +17,6 @@ import {
 } from '../release/lifecycle-events-contract.ts';
 import { sameReleaseIdentity } from '../release/sealed-identity.ts';
 
-/** Outcomes a checkout keeps undelivered; the oldest beyond it is dropped and named. */
-export const OPERATOR_OUTCOMES_RETAINED = OPERATOR_OUTCOMES_PER_DELIVERY;
-
 const PendingOperatorOutcomeSchema = z.strictObject({
   schema: z.literal('release-operator-outcome-pending/v1'),
   queuedAt: UtcInstantSchema,
@@ -83,7 +80,7 @@ export async function queueOperatorOutcome(input: {
   const pending = await readPendingOperatorOutcomes(input.directory);
   const dropped = pending.slice(
     0,
-    Math.max(0, pending.length - (input.retained ?? OPERATOR_OUTCOMES_RETAINED)),
+    Math.max(0, pending.length - (input.retained ?? OPERATOR_OUTCOMES_PER_DELIVERY)),
   );
   for (const outcome of dropped) await rm(outcome.file, { force: true });
   return dropped;

@@ -6,3 +6,5 @@ export const epochsLane = () => loadOnDemand(() => import('./epoch-conformance.t
 export const epochDueLane = () => loadOnDemand(() => import('./epoch-due.ts'));
 export const declaredRequirementsLane = () =>
   loadOnDemand(() => import('./declared-requirements.ts'));
+export const changelogSummaryLane = () =>
+  loadOnDemand(() => import('./changelog-summary-check.ts'));

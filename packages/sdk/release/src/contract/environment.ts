@@ -66,7 +66,7 @@ export type PrivateRuntimeEnvironment = Readonly<Record<string, string>>;
 type ReleaseEnvironmentProject = RepositoryReleaseProject | ReleaseProject;
 
 /** Resolve the runtime target / role id owning `processName` within `project`, if known. */
-export function resolveProcessTargetId(
+function resolveProcessTargetId(
   project: Pick<
     RepositoryReleaseProject,
     'managedApplicationRuntime' | 'runtimeManifest' | 'processSupervisor'

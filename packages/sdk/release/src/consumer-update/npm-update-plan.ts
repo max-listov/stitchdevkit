@@ -5,6 +5,7 @@ import { readConsumerReceiptFile } from '../../../src/accountability/receipt-rea
 import { CONSUMER_RECEIPT_PATH } from '../../../src/accountability/schemas.ts';
 import { readBoundedRegularFile } from '../../../src/bounded-file.ts';
 import { committedReleasePins } from '../../../src/committed-release.ts';
+import { CONSUMER_PREVIEW_RECEIPT_REL } from '../../../src/consumer-dev-delivery-spec.ts';
 import { resolveConsumerInstallRoots } from '../../../src/consumer-install-roots.ts';
 import { defaultConsumerInstallDeclaration } from '../../../src/consumer-update/install.ts';
 import { orderInstallRootsDeepestFirst } from '../../../src/consumer-update/install-order.ts';
@@ -27,11 +28,8 @@ import { readConsumerInstallDeclaration } from './install-declaration.ts';
 import type { SignedNpmArchive } from './npm-signed-archive.ts';
 import type { ConsumerUpdateRun } from './run-state.ts';
 
-export type DependencySection =
-  | 'dependencies'
-  | 'devDependencies'
-  | 'optionalDependencies'
-  | 'peerDependencies';
+type DependencySection =
+  'dependencies' | 'devDependencies' | 'optionalDependencies' | 'peerDependencies';
 
 const DEPENDENCY_SECTIONS: readonly DependencySection[] = [
   'dependencies',
@@ -208,7 +206,11 @@ export async function buildNpmUpdatePlan(
   } else {
     const discovered = await discoverNpmDevkitDeclarations(consumerRoot);
     if (discovered.status === 'declared') {
-      if (discovered.devDelivery !== undefined && !request.check) {
+      if (
+        discovered.devDelivery !== undefined &&
+        discovered.devDelivery.kind === 'dev' &&
+        !request.check
+      ) {
         throw new Error(
           `consumer-update-dev-delivery-active: temporary dev-delivery build (${discovered.devDelivery.version}, build ${discovered.devDelivery.shortHash}) is active; run dev:restore before running consumer-update`,
         );
@@ -224,6 +226,12 @@ export async function buildNpmUpdatePlan(
       });
       installedVersion = discovered.devDelivery?.backedUpVersion ?? validated.version;
       manifestTargets = validated.absolutePackageFiles.map((file) => ({ file }));
+      /* A preview is left the way it came: the npm version replaces its pin, and its receipt and archive go. */
+      if (discovered.devDelivery?.kind === 'preview') {
+        retireReceiptPath = path.join(consumerRoot, CONSUMER_PREVIEW_RECEIPT_REL);
+        retireArchivePath = discovered.devDelivery.tarballAbsolutePath;
+        await checkArchiveDirectoryOwnership(consumerRoot, retireArchivePath);
+      }
     } else if (discovered.status === 'file-only') {
       mode = 'migrate-file-only';
       manifestTargets = discovered.packageFiles.map((relative) => ({

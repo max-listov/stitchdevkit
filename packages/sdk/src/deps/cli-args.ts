@@ -6,7 +6,7 @@ export const DEPS_USAGE =
 
 export class DepsCliUsageError extends Error {}
 
-export type ParsedDepsCliArgs =
+type ParsedDepsCliArgs =
   | { readonly kind: 'help' }
   | {
       readonly kind: 'upgrade';

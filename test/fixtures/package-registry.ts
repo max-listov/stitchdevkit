@@ -12,7 +12,7 @@ import { requireProcess } from './run-process.ts';
  */
 
 /** Where the public npm registry is, for a registry that passes on what it does not serve. */
-export const PUBLIC_NPM_REGISTRY = 'https://registry.npmjs.org';
+const PUBLIC_NPM_REGISTRY = 'https://registry.npmjs.org';
 
 export interface PackedArchive {
   archivePath: string;
@@ -35,7 +35,7 @@ export interface StandInPackage {
   documentPadding?: number;
 }
 
-export interface RegistryRequest {
+interface RegistryRequest {
   path: string;
   authorization: string | null;
 }

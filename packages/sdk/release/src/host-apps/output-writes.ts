@@ -17,9 +17,7 @@ export const OutputWrittenAfterActivationSchema = z.strictObject({
   directories: z.array(z.string().min(1)).min(1).max(NAMED_DIRECTORIES),
 });
 
-export type OutputWrittenAfterActivation = z.infer<
-  typeof OutputWrittenAfterActivationSchema
->;
+type OutputWrittenAfterActivation = z.infer<typeof OutputWrittenAfterActivationSchema>;
 
 /**
  * Output trees of the serving releases that something wrote into after activation.

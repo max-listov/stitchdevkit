@@ -22,7 +22,7 @@ import {
 import type { RelationDocument } from './task-relation-graph.ts';
 
 /** What the scan of every document in the backlog and the documentation roots learned. */
-export interface DocumentScan {
+interface DocumentScan {
   readonly findings: BacklogFinding[];
   readonly unsettleable: BacklogFinding[];
   readonly repairs: Map<string, string>;

@@ -14,10 +14,10 @@ const ATTEMPT_FILE = /^[A-Za-z0-9._-]+\.json$/;
  * together; a single attempt past half a stage's output bound is an archive gone wrong, and is
  * named instead of read.
  */
-export const ATTEMPT_FILE_MAX_BYTES = STAGE_OUTPUT_MAX_BYTES / 2;
+const ATTEMPT_FILE_MAX_BYTES = STAGE_OUTPUT_MAX_BYTES / 2;
 
 /** An attempt file the reconciliation read past, and why: it is reported, never mirrored. */
-export const SkippedAttemptSchema = z.strictObject({
+const SkippedAttemptSchema = z.strictObject({
   file: z.string().min(1),
   reason: z.enum(['too-large', 'unreadable']),
 });
@@ -36,7 +36,7 @@ export const DeploymentAttemptsReadSchema = z.strictObject({
 });
 
 /** The record a release mirrors of one attempt: only a finished deploy or rollback has one. */
-export function attemptRecord(value: unknown): MirrorRecord | null {
+function attemptRecord(value: unknown): MirrorRecord | null {
   const parsed = ReleaseAttemptSchema.safeParse(value);
   if (!parsed.success || !parsed.data.finishedAt) return null;
   if (parsed.data.command !== 'auto' && parsed.data.command !== 'rollback') return null;

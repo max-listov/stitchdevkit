@@ -12,6 +12,7 @@ import {
   PRODUCT_VERSIONS_PROJECTION,
   productVersionsBySha,
 } from '../product/product-release-registry.ts';
+import { childFailureText } from './child-failure-text.ts';
 import { buildRemoteShellCommand } from './remote-shell.ts';
 import { targetSsh } from './target-ssh.ts';
 
@@ -85,8 +86,9 @@ export async function deliverReleaseTransition(input: {
         path: file,
       };
     }
-    if (outcome.exitCode === 3) throw new Error(outcome.stderr.trim());
-    lastFailure = outcome.stderr.trim() || `ssh exited ${outcome.exitCode}`;
+    if (outcome.exitCode === 3)
+      throw new Error(childFailureText(outcome.stderr, 'no output'));
+    lastFailure = childFailureText(outcome.stderr, `ssh exited ${outcome.exitCode}`);
     if (attempt < attempts) await pause(1_000 * attempt);
   }
   throw new Error(`release-transition-undelivered: ${lastFailure}`);
@@ -137,9 +139,10 @@ export async function readNodeProductVersions(input: {
   /* Absence is an empty map; an unreadable registry is a failure the operator sees. */
   if (outcome.exitCode !== 0)
     throw new Error(
-      `release-transition-registry-unreadable: ${
-        outcome.stderr.trim() || `ssh exited ${outcome.exitCode}`
-      }`,
+      `release-transition-registry-unreadable: ${childFailureText(
+        outcome.stderr,
+        `ssh exited ${outcome.exitCode}`,
+      )}`,
     );
   if (outcome.stdout.trim() === '') return new Map();
   return productVersionsBySha(outcome.stdout);

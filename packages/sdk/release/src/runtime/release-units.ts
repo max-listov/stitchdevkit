@@ -64,7 +64,7 @@ const RecordedUnitsManifestSchema = z
  * compared without the rendered digests, and its unit files are held to the digests it recorded.
  * A rollback then installs the units the release returned to ran with, whatever DevKit runs it.
  */
-export interface RecordedReleaseUnit {
+interface RecordedReleaseUnit {
   readonly unit: string;
   readonly sha256: string;
   readonly logPolicySha256: string | null;

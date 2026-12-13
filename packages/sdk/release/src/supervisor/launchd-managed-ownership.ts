@@ -10,7 +10,7 @@ import {
 import { parseManagedLaunchdPlistOwnership } from './launchd-managed-plist.ts';
 
 /** Canonical ownership metadata embedded in a macOS quick-run LaunchAgent plist comment. */
-export const LaunchdQuickRunOwnershipSchema = z.strictObject({
+const LaunchdQuickRunOwnershipSchema = z.strictObject({
   name: QuickRunNameSchema,
   cwd: z.string().startsWith('/'),
   executable: z.string().min(1),
@@ -35,7 +35,7 @@ export const LaunchdQuickRunOwnershipSchema = z.strictObject({
 export type LaunchdQuickRunOwnership = z.infer<typeof LaunchdQuickRunOwnershipSchema>;
 
 /** Canonical ownership metadata embedded in a macOS DEV stand LaunchAgent plist comment. */
-export const LaunchdDevStandOwnershipSchema = z.strictObject({
+const LaunchdDevStandOwnershipSchema = z.strictObject({
   id: z.string().min(1),
   role: z.string().min(1),
   root: z.string().startsWith('/'),

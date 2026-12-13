@@ -377,7 +377,7 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 }
 
-export type RewriteScriptsOutcome =
+type RewriteScriptsOutcome =
   | { status: 'unchanged' }
   | { status: 'invalid'; detail: string }
   | { status: 'changed'; nextContent: string; updatedScripts: string[] };

@@ -73,9 +73,54 @@ export const ComponentSelectionSchema = z
       });
   });
 
+/**
+ * Why a component selection refuses, and the command that resolves each: the operator meets these at
+ * `devkit deploy`, and a refusal that ends in `devkit deploy --help` names the fault without the way out.
+ */
+export const ComponentSelectionRefusalReasonSchema = z.enum([
+  'conflicting-intent',
+  'unknown-target',
+  'target-not-publishable',
+  'unclassified-runtime-input',
+  'unclassified-database-ownership',
+  'execution-unavailable',
+  'unknown-dependency',
+  'retained-dependency-unverified',
+  'disabled-dependency',
+  'serving-root-mismatch',
+  'serving-composition-unavailable',
+]);
+type ComponentSelectionRefusalReason = z.infer<
+  typeof ComponentSelectionRefusalReasonSchema
+>;
+
+export const COMPONENT_SELECTION_NEXT_COMMANDS: Readonly<
+  Record<ComponentSelectionRefusalReason, string>
+> = {
+  'conflicting-intent': 'devkit deploy --component <component>',
+  'unknown-target': 'devkit explain',
+  'target-not-publishable': 'devkit explain',
+  'unclassified-runtime-input': 'devkit deploy --force-full',
+  'unclassified-database-ownership': 'devkit explain',
+  'execution-unavailable': 'devkit explain',
+  'unknown-dependency': 'devkit explain',
+  'retained-dependency-unverified': 'devkit deploy --force-full',
+  'disabled-dependency': 'devkit explain',
+  'serving-root-mismatch': 'devkit releases',
+  'serving-composition-unavailable': 'devkit deploy --force-full',
+};
+
+/** The command that resolves a `component-selection-refused: <reason>: …` message, if it names one. */
+export function componentSelectionNextCommand(message: string): string | undefined {
+  const reason = ComponentSelectionRefusalReasonSchema.safeParse(
+    /^component-selection-refused: ([a-z-]+):/u.exec(message.trim())?.[1],
+  );
+  return reason.success ? COMPONENT_SELECTION_NEXT_COMMANDS[reason.data] : undefined;
+}
+
 export class ComponentSelectionRefusal extends Error {
   constructor(
-    readonly reason: string,
+    readonly reason: ComponentSelectionRefusalReason,
     readonly components: string[],
     detail: string,
   ) {

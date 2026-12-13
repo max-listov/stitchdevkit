@@ -7,7 +7,11 @@ import {
 } from '../../process/process-activation.ts';
 import { readReleasePassportFacts } from '../../release/passport-read.ts';
 import { verifyRuntimeGenerationLauncher } from '../../runtime/generation.ts';
-import { assertProductionRuntimeManifestForActivation } from '../../runtime/manifest.ts';
+import {
+  assertProductionRuntimeManifestForActivation,
+  assertSupportedManifestTargetKinds,
+  readProductionRuntimeManifestSource,
+} from '../../runtime/manifest.ts';
 import {
   assertBuildInputFingerprints,
   resolveBuildInputFingerprints,
@@ -23,6 +27,7 @@ import {
   processOutputsForActivation,
   selectedProcessesForActivation,
 } from './activation-bindings.ts';
+import type { PendingPredecessorHandoff } from './activation-supervisor.ts';
 
 /** What the caller of an activation knows that the options do not say. */
 export interface ActivationInternal {
@@ -31,6 +36,7 @@ export interface ActivationInternal {
   verifiedReusedOutputBindings?: ReusedOutputBindingMap;
   verifiedCandidateOutputTrees?: Record<string, string>;
   onEvidence?: (evidence: ProcessActivationEvidence) => void;
+  onPredecessorHandoff?: (handoff: PendingPredecessorHandoff) => void;
 }
 
 /** What the release being activated is, before a single process is looked at. */
@@ -72,6 +78,11 @@ export async function admitActivation(
       issuedPorts: options.nodeIssuedPorts,
       previousSha: metadata.previousSha,
     });
+  } else {
+    const retainedManifest = await readProductionRuntimeManifestSource(layout);
+    if (retainedManifest !== null) {
+      assertSupportedManifestTargetKinds(JSON.parse(retainedManifest));
+    }
   }
   assertBuildInputFingerprints(
     metadata.buildInputFingerprints,

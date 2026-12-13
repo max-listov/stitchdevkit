@@ -26,10 +26,7 @@ import {
 const RUSSIAN = documentVocabulary('ru');
 
 /** Anonymised journals of four epochs: three closed and one active with one slice. */
-export const JOURNAL_FIXTURES = path.join(
-  import.meta.dir,
-  '../../test/fixtures/epoch-journals',
-);
+const JOURNAL_FIXTURES = path.join(import.meta.dir, '../../test/fixtures/epoch-journals');
 
 /** A template that uses every placeholder, in the smallest journal the parser accepts. */
 export const TEST_TEMPLATE = `---
@@ -92,7 +89,7 @@ export async function createEpochProject(options: {
   return { root };
 }
 
-export interface CliRun {
+interface CliRun {
   exitCode: number;
   stdout: string;
   stderr: string;
@@ -146,7 +143,7 @@ const FIXTURE_REQUEST: Omit<EpochOpenRequest, 'subject'> = {
   scope: 'project-logs',
 };
 
-export interface StagedEpoch {
+interface StagedEpoch {
   node: EpochHost;
   project: EpochProject;
   environment: NodeEpochEnvironment;

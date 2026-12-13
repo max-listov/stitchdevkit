@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { requireProcessSync } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
@@ -43,6 +43,7 @@ describe('semantic source policy', () => {
   test('a test fixture factory keeps its empty default, and the same parameter in production code is reported', async () => {
     const directory = await mkdtemp(resolve(import.meta.dir, '../.semantic-fixture-'));
     const factory = `
+      interface OfferSeed { id: string; price?: number }
       function offer(seed: OfferSeed = {}): Offer {
         return { id: 'o1', price: 100, ...seed };
       }
@@ -73,7 +74,9 @@ describe('semantic source policy', () => {
       await writeFile(
         file,
         `
-          function required(rows: Row[] = []) {}
+          type Rows = [Row, Row];
+          interface State { id: string }
+          function required(rows: Rows = []) {}
           function alsoRequired(state: State = {}) {}
           function optionsBag(options: Options = {}) {}
           function shortOptions(opts: Options = {}) {}
@@ -117,7 +120,7 @@ describe('an empty default whose type says it is whole', () => {
     expect(findSemanticFindings([file])).toEqual([]);
   });
 
-  test('a named type, a literal with one required member, Readonly of a named type and an empty list still are', async () => {
+  test('a required member anywhere in the type is named, and a type the scan cannot read is said as not checked', async () => {
     const root = await tempRoot('devkit-empty-default-');
     const file = resolve(root, 'fixture.ts');
     await writeFile(
@@ -126,12 +129,177 @@ describe('an empty default whose type says it is whole', () => {
         export function named(state: State = {}) {}
         export function partly({ height = 3 }: { height?: number; floor: string } = {}) {}
         export function frozen(state: Readonly<State> = {}) {}
-        export function rows(rows: Partial<Row>[] = []) {}
+        export function rows(rows: Rows = []) {}
+        interface Owed { id: string; note?: string }
+        export function owed(seed: Owed = {}) {}
+        interface Inherits extends Owed { more?: string }
+        export function inherits(seed: Inherits = {}) {}
+        import type { Remote } from 'some-package';
+        export function remote(seed: Remote = {}) {}
+        export function notAList(seed: Record<string, string> = []) {}
       `,
     );
-    expect(findSemanticFindings([file]).map((finding) => finding.line)).toEqual([
-      2, 3, 4, 5,
-    ]);
+    const findings = findSemanticFindings([file]);
+    const lines = (severity: string) =>
+      findings
+        .filter((finding) => finding.severity === severity)
+        .map((finding) => finding.line);
+    expect(lines('warning')).toEqual([3, 7, 9, 12]);
+    expect(lines('unchecked')).toEqual([2, 4, 5, 11]);
+  });
+
+  /*
+   * A consumer's last twenty-six lines after the readable types were settled: \`Readonly<Record<…>>\`,
+   * a member read by \`Type['key']\`, a type from a package of its own workspace, and twenty-one
+   * \`z.output<…>\` the scan cannot read without running the schema. Unknown is not a finding.
+   */
+  test('a Record over an index, a member read by its key and a workspace package are read; a schema type is not checked', async () => {
+    const root = await tempRoot('devkit-empty-default-');
+    await mkdir(resolve(root, 'packages/shared/src'), { recursive: true });
+    await writeFile(
+      resolve(root, 'packages/shared/package.json'),
+      JSON.stringify({ name: '@ws/shared', type: 'module', exports: './src/index.ts' }),
+    );
+    await writeFile(
+      resolve(root, 'packages/shared/src/index.ts'),
+      'export interface SharedQuery { limit?: number }\nexport interface SharedRow { id: string }\n',
+    );
+    await mkdir(resolve(root, 'node_modules/@ws'), { recursive: true });
+    await symlink(
+      resolve(root, 'packages/shared'),
+      resolve(root, 'node_modules/@ws/shared'),
+    );
+    await mkdir(resolve(root, 'node_modules/registry-pkg'), { recursive: true });
+    await writeFile(
+      resolve(root, 'node_modules/registry-pkg/package.json'),
+      JSON.stringify({ name: 'registry-pkg', exports: './index.ts' }),
+    );
+    await writeFile(
+      resolve(root, 'node_modules/registry-pkg/index.ts'),
+      'export interface Remote { limit?: number }\n',
+    );
+    const file = resolve(root, 'app.ts');
+    await writeFile(
+      file,
+      `
+        import type { SharedQuery, SharedRow } from '@ws/shared';
+        import type { Remote } from 'registry-pkg';
+        import type { z } from 'zod';
+        interface FeedPage { sets: Record<string, number>; rows: readonly string[]; owed: { id: string } }
+        export function counts(byKey: Readonly<Record<string, number>> = {}) {}
+        export function keyed(byKey: Record<PropertyKey, number> = {}) {}
+        export function sets(sets: FeedPage['sets'] = {}, rows: FeedPage['rows'] = []) {}
+        export function query(query: SharedQuery = {}) {}
+        export function owedKeys(byKey: Record<'a' | 'b', number> = {}) {}
+        export function owedMember(owed: FeedPage['owed'] = {}) {}
+        export function sharedRow(row: SharedRow = {}) {}
+        export function remote(seed: Remote = {}) {}
+        export function schema(input: z.output<typeof Input> = {}) {}
+      `,
+    );
+    const findings = findSemanticFindings([file]);
+    const lines = (severity: string) =>
+      findings
+        .filter((finding) => finding.severity === severity)
+        .map((finding) => finding.line);
+    expect(lines('warning')).toEqual([10, 11, 12]);
+    expect(lines('unchecked')).toEqual([13, 14]);
+  });
+
+  /*
+   * A named type is read through its declaration: in the file, or in the relative module that
+   * declares or re-exports it. A consumer heard forty-seven filters and injection points named
+   * on every gate (\`query: ListStudioAssetsQuery = {}\`), each a type of optional members only.
+   */
+  test('a named type whose members and bases are all optional is not named, wherever the file imports it from', async () => {
+    const root = await tempRoot('devkit-empty-default-');
+    await mkdir(resolve(root, 'types'), { recursive: true });
+    await writeFile(
+      resolve(root, 'types/inner.ts'),
+      `
+        export interface Query { limit?: number; after?: string }
+        export type Labels = { [key: string]: string };
+        export type Config = Readonly<{ url?: string }> & Partial<Remote>;
+      `,
+    );
+    await writeFile(
+      resolve(root, 'types/index.ts'),
+      `
+        export { Query as ListQuery } from './inner.ts';
+        export * from './inner.ts';
+      `,
+    );
+    const file = resolve(root, 'service.ts');
+    await writeFile(
+      file,
+      `
+        import type { ListQuery, Labels } from './types/index.js';
+        import { type Config } from './types/inner.ts';
+        interface Base { verbose?: boolean }
+        interface Local extends Base, Partial<Remote> { name?: string }
+        type Alias = Local;
+        export function list(query: ListQuery = {}) {}
+        export function label(labels: Labels = {}) {}
+        export function create(config: Config = {}) {}
+        export function local(seed: Local = {}) {}
+        export function alias(seed: Alias = {}) {}
+      `,
+    );
+    expect(
+      findSemanticFindings([file]).filter(
+        (finding) => finding.rule === 'domain-empty-default',
+      ),
+    ).toEqual([]);
+  });
+
+  /*
+   * An array type cannot require an element, so \`[]\` is its value for «none»: twenty-six of
+   * twenty-six named lists in a consumer were exactly that.
+   */
+  test('an empty list typed as a list is not named', async () => {
+    const root = await tempRoot('devkit-empty-default-');
+    const file = resolve(root, 'fixture.ts');
+    await writeFile(
+      file,
+      `
+        type Violations = readonly Violation[];
+        export function refused(code: string, violations: readonly Violation[] = []): never {}
+        export function rows(rows: Partial<Row>[] = []) {}
+        export function generic(rows: Array<Row> = [], frozen: ReadonlyArray<Row> = []) {}
+        export function aliased(violations: Violations = []) {}
+        export function maybe(rows: Row[] | undefined = []) {}
+      `,
+    );
+    expect(findSemanticFindings([file])).toEqual([]);
+  });
+});
+
+describe('a module that exists for tests', () => {
+  /*
+   * A factory in a test-support module is the fixture, as one in a test file is: a consumer's
+   * eight findings of the rule outside production code were all such factories.
+   */
+  test('is read by the names the family gives one, relative to the root and not above it', async () => {
+    const parent = await tempRoot('devkit-test-support-');
+    const root = resolve(parent, 'testing/repo');
+    const names = [
+      'src/session.test-support.ts',
+      'src/scene.fixture.ts',
+      'src/testing/compute-scene.ts',
+      'src/fixtures/offer.ts',
+      'src/testing-replica.ts',
+      'src/production.ts',
+    ];
+    const files = names.map((name) => resolve(root, name));
+    for (const file of files) {
+      await mkdir(resolve(file, '..'), { recursive: true });
+      await writeFile(file, 'export function offer(seed: Seed = {}) {}\n');
+    }
+    expect(
+      findSemanticFindings(files, { root })
+        .filter((finding) => finding.rule === 'domain-empty-default')
+        .map((finding) => finding.file),
+    ).toEqual([resolve(root, 'src/production.ts')]);
   });
 });
 

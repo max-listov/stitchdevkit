@@ -100,6 +100,9 @@ async function activateTargetRelease(
       onEvidence: (evidence) => {
         context.processActivation = evidence;
       },
+      onPredecessorHandoff: (handoff) => {
+        context.pendingPredecessorHandoff = handoff;
+      },
       activation: context.activationAttempt,
       verifiedReusedOutputBindings: context.verifiedReusedOutputBindings,
       ...(context.candidateOutputTrees

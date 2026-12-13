@@ -14,7 +14,7 @@ import type { AppsNodeState, AppsPeerFetcher } from './console-nodes.ts';
 import { type AppsReleaseEntry, linkPreviousVersions } from './console-releases.ts';
 import type { AppsNodeActivity } from './console-telemetry.ts';
 
-export interface AppsBackgroundDeps {
+interface AppsBackgroundDeps {
   readonly initialNode?: string;
   readonly initialOverlay?: boolean;
   readonly configPath?: string;
@@ -75,12 +75,12 @@ function applyTopologyConfig(
       ? config.overlayNodes.filter((alias) => allPeers.has(alias))
       : model.peerAliases,
   );
-  if (deps.initialOverlay) {
-    model.nodeMode = 'overlay';
-  } else if (deps.initialNode && deps.initialNode !== 'local') {
-    model.nodeMode = 'single';
-    model.activeNodeAlias = deps.initialNode;
-  } else if (config.defaultMode === 'overlay' && model.peerAliases.length > 0) {
+  if (
+    !deps.initialOverlay &&
+    !deps.initialNode &&
+    config.defaultMode === 'overlay' &&
+    model.peerAliases.length > 0
+  ) {
     model.nodeMode = 'overlay';
   }
   reconcileAppsCollection(model);
@@ -272,7 +272,7 @@ export function createAppsBackgroundController(input: {
     initialized = true;
     if (deps.initialOverlay) {
       model.nodeMode = 'overlay';
-    } else if (deps.initialNode && deps.initialNode !== 'local') {
+    } else if (deps.initialNode) {
       model.nodeMode = 'single';
       model.activeNodeAlias = deps.initialNode;
     }

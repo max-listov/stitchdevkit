@@ -118,6 +118,16 @@ export function runtimeOwnerService(owner: RuntimeOwner, access: RuntimeOwnerAcc
       await authorize({ caller: caller(req), scope: 'runtime-read', target: null });
       return owner.observedTargets(signal);
     },
+    /*
+     * Every unit is a target of its own: a caller granted one stand's units cannot reach another
+     * stand by naming its units beside them. The verified caller travels to the journal.
+     */
+    'app-control': async ({ input, req }) => {
+      const verifiedCaller = caller(req);
+      for (const unit of input.units)
+        await authorize({ caller: verifiedCaller, scope: 'app-control', target: unit });
+      return owner.controlApps({ ...input, caller: verifiedCaller });
+    },
     describe: async ({ input, req }) => {
       await authorize({
         caller: caller(req),

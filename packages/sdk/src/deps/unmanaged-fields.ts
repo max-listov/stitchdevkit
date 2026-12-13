@@ -19,11 +19,7 @@ import type {
  */
 
 export type UnmanagedSection =
-  | 'peerDependencies'
-  | 'overrides'
-  | 'resolutions'
-  | 'catalog'
-  | 'catalogs';
+  'peerDependencies' | 'overrides' | 'resolutions' | 'catalog' | 'catalogs';
 
 const StringMapSchema = z.record(z.string(), z.unknown());
 const VERSION_FIELDS: readonly ('overrides' | 'resolutions')[] = [
@@ -41,7 +37,7 @@ function specText(value: unknown): string {
 }
 
 /** The package an `overrides` or `resolutions` key names: `name`, `name@range`, `**\/name`, `parent/@scope/name`. */
-export function overriddenPackageName(key: string): string | null {
+function overriddenPackageName(key: string): string | null {
   const match = /(?:^|\/)((?:@[^/@]+\/)?[^/@]+)(?:@[^/]*)?$/u.exec(key);
   return match?.[1] ?? null;
 }

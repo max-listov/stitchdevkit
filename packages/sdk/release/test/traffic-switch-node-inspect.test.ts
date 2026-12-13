@@ -202,17 +202,31 @@ test('a switch systemd restarted three times since its count was set back is cra
     });
     return [report.restarts, report.findings.includes('crash-looping')];
   };
-  const loop = TRAFFIC_SWITCH_CRASH_LOOP_RESTARTS;
   /* The count is systemd's as it is: an update, a start and a boot all set it back. */
-  expect(await read(loop - 1)).toEqual([loop - 1, false]);
-  expect(await read(loop)).toEqual([loop, true]);
+  expect(await read(TRAFFIC_SWITCH_CRASH_LOOP_RESTARTS - 1)).toEqual([
+    TRAFFIC_SWITCH_CRASH_LOOP_RESTARTS - 1,
+    false,
+  ]);
+  expect(await read(TRAFFIC_SWITCH_CRASH_LOOP_RESTARTS)).toEqual([
+    TRAFFIC_SWITCH_CRASH_LOOP_RESTARTS,
+    true,
+  ]);
   /*
    * A loop slower than any window is still one: up and serving now, or reloading during a
    * handover, the finding does not come and go with the moment it is read.
    */
-  expect(await read(loop + 4)).toEqual([loop + 4, true]);
-  expect(await read(loop, 'reloading')).toEqual([loop, true]);
-  expect(await read(loop, 'activating')).toEqual([loop, true]);
+  expect(await read(TRAFFIC_SWITCH_CRASH_LOOP_RESTARTS + 4)).toEqual([
+    TRAFFIC_SWITCH_CRASH_LOOP_RESTARTS + 4,
+    true,
+  ]);
+  expect(await read(TRAFFIC_SWITCH_CRASH_LOOP_RESTARTS, 'reloading')).toEqual([
+    TRAFFIC_SWITCH_CRASH_LOOP_RESTARTS,
+    true,
+  ]);
+  expect(await read(TRAFFIC_SWITCH_CRASH_LOOP_RESTARTS, 'activating')).toEqual([
+    TRAFFIC_SWITCH_CRASH_LOOP_RESTARTS,
+    true,
+  ]);
 });
 
 test('systemd that cannot be asked is a finding, never a healthy switch', async () => {

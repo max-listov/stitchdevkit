@@ -91,7 +91,7 @@ export const HostAppsSnapshotV2Schema = HostAppsSnapshotSchema.extend({
 }).describe(
   `host-apps-snapshot/v2, answered for one release and removed after ${HOST_APPS_SNAPSHOT_V2_REMOVAL_DATE}`,
 );
-export type HostAppsSnapshotV2 = z.infer<typeof HostAppsSnapshotV2Schema>;
+type HostAppsSnapshotV2 = z.infer<typeof HostAppsSnapshotV2Schema>;
 
 /**
  * The snapshot a `v2` reader is given: no restart delay, no schedule and no traffic; a crash loop reads as

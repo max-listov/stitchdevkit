@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
+import { MINIMUM_CONSUMER_RELEASE } from '../src/consumer-update/owner-protocol.ts';
 import { consumerUpdateResult } from '../src/consumer-update/schemas.ts';
 import {
   createConsumerInstallPlan,
@@ -11,7 +12,7 @@ import {
   runConsumerMechanicalMigrations,
 } from '../src/index.ts';
 import { applyPlanUnderTest } from './fixtures/apply-plan.ts';
-import { createSuiteFixture } from './fixtures/suite-fixture.ts';
+import { createSuiteFixture, releaseAfterMinimum } from './fixtures/suite-fixture.ts';
 
 const tempRoot = temporaryRoots();
 const QUALITY_ROOT = path.resolve(import.meta.dir, '../quality');
@@ -338,13 +339,13 @@ export const project = defineManagedApplicationRelease({
   });
 
   test('planConsumerUpdate surfaces planned mechanical migrations in appliedMigrations and summary output', async () => {
-    const current = await createSuiteFixture(tempRoot, '0.234.0', {
+    const current = await createSuiteFixture(tempRoot, MINIMUM_CONSUMER_RELEASE, {
       stitchkit: '0.109.0',
     });
     await applyPlanUnderTest(await createConsumerInstallPlan(current));
     const next = await createSuiteFixture(
       tempRoot,
-      '0.235.0',
+      releaseAfterMinimum(1),
       { stitchkit: '0.109.0' },
       current.origin,
     );

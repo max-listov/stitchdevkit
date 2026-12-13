@@ -60,7 +60,7 @@ const DomainSchema = z.string().regex(/^(?:\*\.)?[a-z0-9](?:[a-z0-9.-]*[a-z0-9])
  * release link of the deployment and the directory of the release under it, so the bytes served
  * change when the link does and the fragment never has to.
  */
-export const StaticRouteServingSchema = z.strictObject({
+const StaticRouteServingSchema = z.strictObject({
   directory: directiveSafe('a served directory').pipe(
     absolutePath('a served directory must be absolute'),
   ),

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { chmod, mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { isMissing } from 'stitchdevkit/fs';
 import { z } from 'zod';
 import { runUnprivileged } from './fixtures/as-unprivileged.ts';
 import {
@@ -15,6 +16,7 @@ import {
   packedDevkit,
   parseJsonOutput,
 } from './fixtures/packed-consumer.ts';
+import { hostUnitsOutsideProbes } from './fixtures/probe-units.ts';
 import { runProcess } from './fixtures/run-process.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
@@ -24,12 +26,24 @@ import { temporaryRoots } from './fixtures/temp-root.ts';
  * `entrypoints['apps-install']`), executed strictly as child processes without importing
  * `installHostApps` in-process:
  * - argv parsing (`--help`, unknown flags, invalid flag schemas/combinations);
- * - uid privilege boundary enforced under an unprivileged account (`runUnprivileged`);
+ * - platform privilege and update authority checks under an unprivileged account;
  * - fail-closed authority & isolated `--target-root` boundary with zero host writes.
  */
 
 const temp = temporaryRoots({ lifetime: 'file' });
 const COMMAND_TIMEOUT_MS = 60_000;
+
+async function hostEntries(directory: string) {
+  try {
+    const entries = await readdir(directory);
+    return directory === '/etc/systemd/system'
+      ? hostUnitsOutsideProbes(entries)
+      : entries.sort();
+  } catch (error) {
+    if (isMissing(error)) return null;
+    throw error;
+  }
+}
 
 const PackageManifestSchema = z
   .object({
@@ -203,24 +217,22 @@ describe('packed apps-install entrypoint: argv, uid boundary and fail-closed aut
     expect(await readdir(isolatedTarget)).toEqual([]);
   }, 120_000);
 
-  test('both packed entrypoints refuse an unprivileged uid and write nothing to the target root or host', async () => {
+  test('both packed entrypoints enforce the platform boundary before writing to the target root or host', async () => {
+    /* A user can install on macOS, where an invalid revision must stop both commands. */
+    const userInstall = process.platform === 'darwin';
     const authorityFile = path.join(root, 'expected-authority.json');
     await writeFile(
       authorityFile,
       `${JSON.stringify({
         version: archive.version,
-        revision: 1,
+        revision: userInstall ? 0 : 1,
         releaseDigest: 'a'.repeat(64),
       })}\n`,
     );
     await chmod(authorityFile, 0o644);
 
-    const hostSystemdBefore = await readdir('/etc/systemd/system')
-      .then((entries) => entries.sort())
-      .catch(() => null);
-    const hostBinBefore = await readdir('/usr/local/bin')
-      .then((entries) => entries.sort())
-      .catch(() => null);
+    const hostSystemdBefore = await hostEntries('/etc/systemd/system');
+    const hostBinBefore = await hostEntries('/usr/local/bin');
 
     const probeSource = [
       "import { mkdirSync, readdirSync } from 'node:fs';",
@@ -265,17 +277,18 @@ describe('packed apps-install entrypoint: argv, uid boundary and fail-closed aut
         status: 'failed',
         selfVerification: 'not-run',
       });
-      expect(run.stderr).toContain(
-        'devkit-apps-install requires the host root privilege boundary',
-      );
+      if (userInstall) {
+        expect(run.stderr).toContain('"too_small"');
+        expect(run.stderr).toContain('"revision"');
+      } else {
+        expect(run.stderr).toContain(
+          'devkit-apps-install requires the host root privilege boundary',
+        );
+      }
     }
     expect(observed.targetEntries).toEqual([]);
 
-    if (hostSystemdBefore !== null) {
-      expect((await readdir('/etc/systemd/system')).sort()).toEqual(hostSystemdBefore);
-    }
-    if (hostBinBefore !== null) {
-      expect((await readdir('/usr/local/bin')).sort()).toEqual(hostBinBefore);
-    }
+    expect(await hostEntries('/etc/systemd/system')).toEqual(hostSystemdBefore);
+    expect(await hostEntries('/usr/local/bin')).toEqual(hostBinBefore);
   }, 120_000);
 });

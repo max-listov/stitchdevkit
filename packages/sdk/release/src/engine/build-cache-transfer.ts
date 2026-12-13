@@ -28,7 +28,7 @@ export interface CacheTransfer {
 }
 
 /** Which files of a cache, by path relative to its root, its build writes where they lie. */
-export type WrittenInPlace = (relative: string) => boolean;
+type WrittenInPlace = (relative: string) => boolean;
 
 /** The files a cache declares written in place, as a test of a relative path; null when it declares none. */
 export function writtenInPlaceOf(

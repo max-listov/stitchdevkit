@@ -15,7 +15,7 @@ import {
 
 const MAX_EXPLAIN_BASELINE_BYTES = 10 * 1024 * 1024;
 
-export const RELEASE_EXPLAIN_USAGE = [
+const RELEASE_EXPLAIN_USAGE = [
   'Usage: explain [options]',
   '',
   '  --json               emit versioned JSON (release-explain/v1, or release-explain-diff/v1 with --diff)',
@@ -28,7 +28,7 @@ export const RELEASE_EXPLAIN_USAGE = [
   'With --diff, explain exits 0 when unchanged and 1 when structural plan changes are found.',
 ].join('\n');
 
-export interface ExplainCliOptions {
+interface ExplainCliOptions {
   readonly help: boolean;
   readonly json: boolean;
   readonly node: boolean;
@@ -36,7 +36,7 @@ export interface ExplainCliOptions {
   readonly diffFile: string | null;
 }
 
-export function parseExplainArgs(args: readonly string[]): ExplainCliOptions {
+function parseExplainArgs(args: readonly string[]): ExplainCliOptions {
   let help = false;
   let json = false;
   let node = false;

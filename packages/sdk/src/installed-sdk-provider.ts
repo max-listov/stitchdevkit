@@ -1,100 +1,18 @@
-import { lstat, readFile, realpath } from 'node:fs/promises';
+import { readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { z } from 'zod';
-import {
-  ambientEnvironmentWithoutInspector,
-  commandText,
-  runFiniteCommand,
-} from './command.ts';
+import type { z } from 'zod';
 import { sdkPeerRanges } from './consumer-dependency-overrides.ts';
-import { isMissing } from './fs-presence.ts';
 import { readPackageImportInventory } from './package-import-inventory.ts';
+import { assertPackageManagerSupply } from './package-supply-contract.ts';
 import {
-  assertPackageManagerSupply,
-  PackageSupplyMetadataSchema,
-} from './package-supply-contract.ts';
+  nearestPackage,
+  requiredOnThisHost,
+  resolveInFreshProcess,
+  SdkMetadataSchema,
+  verifyProviderResolution,
+} from './sdk-provider-resolution.ts';
 
-export const SdkMetadataSchema = PackageSupplyMetadataSchema.extend({
-  name: z.string(),
-  version: z.string(),
-  os: z.array(z.string()).optional(),
-  cpu: z.array(z.string()).optional(),
-});
 type SdkMetadata = z.infer<typeof SdkMetadataSchema>;
-
-/** Resolve caches can outlive an install. A closer package on disk must never be hidden by them. */
-async function nearestPackage(name: string, requester: string): Promise<string> {
-  let directory = requester;
-  while (true) {
-    const candidate = path.join(directory, 'node_modules', name);
-    try {
-      await lstat(candidate);
-    } catch (cause) {
-      if (!isMissing(cause)) throw cause;
-      const parent = path.dirname(directory);
-      if (parent === directory)
-        throw new Error(`devkit-sdk-package-unavailable: ${name} from ${requester}`);
-      directory = parent;
-      continue;
-    }
-    // An existing broken install cannot fall back to a cached outer provider.
-    return await realpath(candidate);
-  }
-}
-
-/** A directory may hold a `package.json` that names no package (a module-type marker). */
-const PackageNameSchema = z.object({ name: z.string().optional() });
-
-async function packageOwner(entry: string, name: string) {
-  let directory = path.dirname(entry);
-  while (true) {
-    try {
-      const manifest: unknown = JSON.parse(
-        await readFile(path.join(directory, 'package.json'), 'utf8'),
-      );
-      if (PackageNameSchema.parse(manifest).name === name)
-        return { root: directory, metadata: SdkMetadataSchema.parse(manifest) };
-    } catch (cause) {
-      if (!isMissing(cause)) throw cause;
-    }
-    const parent = path.dirname(directory);
-    if (parent === directory) throw new Error(`devkit-sdk-owner-not-found: ${name}`);
-    directory = parent;
-  }
-}
-
-/** One fresh resolver run answers every request, so a resolve cache cannot conceal an install. */
-const RESOLVER_PROGRAM =
-  'console.log(JSON.stringify(JSON.parse(process.argv[1]).map(({ specifier, from }) => { try { return Bun.resolveSync(specifier, from); } catch { return null; } })));';
-const RESOLVER_TIMEOUT_MS = 30_000;
-const RESOLVER_OUTPUT_MAX_BYTES = 1024 * 1024;
-
-async function resolveInFreshProcess(
-  requests: ReadonlyArray<{ specifier: string; from: string }>,
-  requester: string,
-  bunExecutable: string,
-): Promise<Array<string | null>> {
-  const resolved = await runFiniteCommand({
-    argv: [
-      await realpath(bunExecutable),
-      '--no-install',
-      '--eval',
-      RESOLVER_PROGRAM,
-      '--',
-      JSON.stringify(requests),
-    ],
-    cwd: requester,
-    environment: ambientEnvironmentWithoutInspector(),
-    descendants: 'terminate-after-leader',
-    output: { capture: { maxBytes: RESOLVER_OUTPUT_MAX_BYTES } },
-    timeoutMs: RESOLVER_TIMEOUT_MS,
-  });
-  if (resolved.exitCode !== 0)
-    throw new Error(`devkit-sdk-resolver-failed: from ${requester}`);
-  return z
-    .array(z.string().nullable())
-    .parse(JSON.parse(commandText(resolved, 'stdout', { trim: true })));
-}
 
 interface WantedSpecifier {
   /** The package the specifier belongs to. */
@@ -102,11 +20,7 @@ interface WantedSpecifier {
   specifier: string;
 }
 
-/**
- * Package export resolution is authoritative; Bun's ordinary outer install symlinks are allowed.
- * Each specifier resolves twice in one fresh process: from its package's own root, and from the
- * requester. They agree only when no alias, override or closer copy stands between them.
- */
+/** Each specifier resolves twice in one fresh process: through its package's exports, and from the requester. */
 async function installedProviders(
   requester: string,
   bunExecutable: string,
@@ -124,31 +38,24 @@ async function installedProviders(
   };
   const resolved = await resolveInFreshProcess(
     wanted.flatMap(({ name, specifier }) => [
-      { specifier, from: rootOf(name) },
+      { specifier, exportsOf: { name, root: rootOf(name) } },
       { specifier, from: requester },
     ]),
     requester,
     bunExecutable,
   );
   const providers = [];
-  for (const [index, { name, specifier }] of wanted.entries()) {
-    const own = resolved[2 * index];
-    const seen = resolved[2 * index + 1];
-    if (!own || !seen)
-      throw new Error(`devkit-sdk-package-unavailable: ${specifier} from ${requester}`);
-    const entry = await realpath(own);
-    const owner = await packageOwner(entry, name);
-    const provider = await realpath(seen);
-    if (owner.root !== rootOf(name) || provider !== entry)
-      throw new Error(
-        `devkit-sdk-shadow-provider-or-stale-resolution: ${specifier} from ${requester} resolves to ${provider}, ${
-          provider.split(path.sep).includes('node_modules')
-            ? 'a closer or stale copy of the package'
-            : 'a path alias outside any installed package'
-        }, instead of ${entry}`,
-      );
-    providers.push({ entry, ...owner });
-  }
+  for (const [index, { name, specifier }] of wanted.entries())
+    providers.push(
+      await verifyProviderResolution({
+        name,
+        specifier,
+        requester,
+        expectedRoot: rootOf(name),
+        own: resolved[2 * index],
+        seen: resolved[2 * index + 1],
+      }),
+    );
   return providers;
 }
 
@@ -163,20 +70,6 @@ export async function installedSdk(
   ]);
   if (!provider) throw new Error(`devkit-sdk-package-unavailable: ${name}`);
   return provider;
-}
-
-/** An explicit platform package is required on its named host, not on another target. */
-function requiredOnThisHost(name: string): boolean {
-  const target = /binding-(linux|darwin)-(x64|arm64)(?:-|$)/.exec(name);
-  if (target && (target[1] !== process.platform || target[2] !== process.arch))
-    return false;
-  const libc = z
-    .object({ header: z.object({ glibcVersionRuntime: z.string().optional() }) })
-    .safeParse(process.report?.getReport());
-  if (process.platform !== 'linux' || !libc.success) return true;
-  if (name.endsWith('-musl')) return !libc.data.header.glibcVersionRuntime;
-  if (name.endsWith('-gnu')) return Boolean(libc.data.header.glibcVersionRuntime);
-  return true;
 }
 
 async function assertPinnedAt(

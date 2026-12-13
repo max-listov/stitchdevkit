@@ -17,10 +17,10 @@ export const DevkitCheckOutputSchema = z.strictObject({
   projectId: z.string().min(1),
   error: z.string().min(1).optional(),
 });
-export type DevkitCheckOutput = z.infer<typeof DevkitCheckOutputSchema>;
+type DevkitCheckOutput = z.infer<typeof DevkitCheckOutputSchema>;
 
 /** A command of the repository half: it is given a project bound to no node, and reads none. */
-export type RepositoryRunnerCommand = (context: RepositoryRunnerContext) => Promise<void>;
+type RepositoryRunnerCommand = (context: RepositoryRunnerContext) => Promise<void>;
 
 /**
  * The commands that prove a working tree from the repository alone, before anything is bound to
@@ -105,7 +105,7 @@ export const REPOSITORY_COMMANDS = {
   },
 } satisfies Record<string, RepositoryRunnerCommand>;
 
-export type RepositoryCommandName = keyof typeof REPOSITORY_COMMANDS;
+type RepositoryCommandName = keyof typeof REPOSITORY_COMMANDS;
 
 /**
  * Whether a command line runs from the repository half: `explain`, `check`, `gate`,

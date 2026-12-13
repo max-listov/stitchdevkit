@@ -11,7 +11,7 @@ import type { LibraryReleaseDeclaration, VerifyAssets } from '../../src/library/
 const tempRoot = temporaryRoots();
 
 /** An Ed25519 key pair, as a release signing key is made. */
-export function keyPair() {
+function keyPair() {
   const pair = generateKeyPairSync('ed25519');
   return {
     privateKeyPem: String(pair.privateKey.export({ type: 'pkcs8', format: 'pem' })),

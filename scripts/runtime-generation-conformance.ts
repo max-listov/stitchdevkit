@@ -12,10 +12,8 @@ import {
   WorkspacePackageSchema,
 } from 'stitchdevkit';
 import { z } from 'zod';
-import {
-  assertInstalledSdkDependencyPins,
-  SdkMetadataSchema,
-} from '../packages/sdk/src/installed-sdk-provider.ts';
+import { assertInstalledSdkDependencyPins } from '../packages/sdk/src/installed-sdk-provider.ts';
+import { SdkMetadataSchema } from '../packages/sdk/src/sdk-provider-resolution.ts';
 import { nativeLaneEnvironment } from '../test/fixtures/linux-cgroup.ts';
 import { packSdkArtifact } from '../test/fixtures/pack-sdk-artifact.ts';
 import { failedTestDiagnostics } from './coverage-failures.ts';

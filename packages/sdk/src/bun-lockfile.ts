@@ -10,14 +10,14 @@ const BunLockWorkspaceEntrySchema = PackageSectionsSchema.extend({
 });
 
 /** The part of Bun's text lockfile its readers rely on: workspaces and the resolved packages. */
-export const BunLockSchema = z.object({
+const BunLockSchema = z.object({
   lockfileVersion: z.number().int().nonnegative(),
   workspaces: z.record(z.string(), BunLockWorkspaceEntrySchema),
   packages: z.record(z.string(), z.array(z.unknown())),
 });
 export type BunLock = z.infer<typeof BunLockSchema>;
 
-export type BunLockParse =
+type BunLockParse =
   | { ok: true; lock: BunLock }
   | { ok: false; reason: 'syntax'; errors: number }
   | { ok: false; reason: 'shape' };

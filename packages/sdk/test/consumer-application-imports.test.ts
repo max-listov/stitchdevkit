@@ -8,6 +8,7 @@ import {
   findUndeclaredSdkImports,
 } from '../src/consumer-update/application-imports.ts';
 import { createConsumerInstallPlan } from '../src/consumer-update/install.ts';
+import { MINIMUM_CONSUMER_RELEASE } from '../src/consumer-update/owner-protocol.ts';
 import { doctorConsumer } from '../src/doctor.ts';
 import { applyPlanUnderTest } from './fixtures/apply-plan.ts';
 import { createSuiteFixture } from './fixtures/suite-fixture.ts';
@@ -167,7 +168,7 @@ test('a file that is not valid source is reported as not judged, never as clean'
 });
 
 test('an install plan and the doctor refuse the undeclared import and accept the declared one', async () => {
-  const fixture = await createSuiteFixture(tempRoot, '0.234.0', {
+  const fixture = await createSuiteFixture(tempRoot, MINIMUM_CONSUMER_RELEASE, {
     zod: '4.6.5',
   });
   await put(fixture.consumerRoot, {

@@ -46,12 +46,9 @@ export const GitVersionCapabilitySchema = z.discriminatedUnion('status', [
   RefusedGitVersionSchema,
 ]);
 export type GitVersionCapability = z.infer<typeof GitVersionCapabilitySchema>;
-export type ObservedGitVersionCapability = Exclude<
-  GitVersionCapability,
-  { status: 'unknown' }
->;
+type ObservedGitVersionCapability = Exclude<GitVersionCapability, { status: 'unknown' }>;
 
-export interface ParsedGitVersion {
+interface ParsedGitVersion {
   major: number;
   minor: number;
   patch: number;
@@ -73,7 +70,7 @@ export function parseGitVersion(output: string): ParsedGitVersion | null {
   return { major, minor, patch, raw };
 }
 
-export function compareGitVersions(
+function compareGitVersions(
   left: Pick<ParsedGitVersion, 'major' | 'minor' | 'patch'>,
   right: Pick<ParsedGitVersion, 'major' | 'minor' | 'patch'>,
 ): number {
@@ -82,11 +79,13 @@ export function compareGitVersions(
   return left.patch - right.patch;
 }
 
-const parsedMinimum = parseGitVersion(MINIMUM_GIT_VERSION);
-if (parsedMinimum === null) {
-  throw new Error(`Invalid MINIMUM_GIT_VERSION constant: ${MINIMUM_GIT_VERSION}`);
+function parsedMinimumGitVersion(): ParsedGitVersion {
+  const parsed = parseGitVersion(MINIMUM_GIT_VERSION);
+  if (parsed === null)
+    throw new Error(`Invalid MINIMUM_GIT_VERSION constant: ${MINIMUM_GIT_VERSION}`);
+  return parsed;
 }
-const MINIMUM_PARSED: ParsedGitVersion = parsedMinimum;
+const MINIMUM_PARSED = parsedMinimumGitVersion();
 
 /** Evaluate a `git --version` string against `MINIMUM_GIT_VERSION`. */
 export function inspectGitVersionOutput(

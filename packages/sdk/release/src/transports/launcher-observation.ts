@@ -49,7 +49,7 @@ function refusalReason(evidence: LauncherObservation): string {
 const LAUNCHER_CONNECTION_MS = 2_000;
 
 /** The node answered more than an observation may hold: a refusal, never a node caught mid-write. */
-export class LauncherObservationOversized extends Error {
+class LauncherObservationOversized extends Error {
   constructor(options: { cause: unknown }) {
     super('launcher-observation-oversized', options);
     this.name = 'LauncherObservationOversized';
@@ -140,7 +140,7 @@ export async function observeDirectReleaseInvocation(input: {
 }
 
 /** The first wait between two reads of a launcher's evidence; it doubles up to the poll interval. */
-export const OBSERVATION_FIRST_WAIT_MS = 100;
+const OBSERVATION_FIRST_WAIT_MS = 100;
 
 async function observeUntilVerdict(
   input: Parameters<typeof observeDirectReleaseInvocation>[0],

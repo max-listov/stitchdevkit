@@ -1,24 +1,32 @@
-import { type FSWatcher, watch } from 'node:fs';
-import path from 'node:path';
 import {
   gateFreshnessIndexDir,
   readNodeGateIndex,
 } from '../../../../src/gate-freshness-index.ts';
-import { readJournal as readFailureJournal } from '../../host-apps/failure-journal.ts';
-import { readNodeMemoryPauses } from '../../run/node-memory-pauses.ts';
-import { readNodeQueue } from '../../run/node-queue.ts';
+import { appsControlJournal } from '../../apps-control/journal.ts';
+import { readFailureJournal } from '../../host-apps/failure-journal.ts';
+import { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
+import { readObservationJournal } from '../observation/observation-journal.ts';
+import {
+  cursorOf,
+  observationJournalTail,
+  roots,
+} from '../observation/observation-journal-layout.ts';
 import type { NodeReleaseObservationPage } from '../observation/release-contract.ts';
+import { watchEventInputs } from './input-watch.ts';
 import type {
   AppendNodeEventInput,
   NodeEventJournal,
   NodeEventWatermarks,
 } from './journal.ts';
+import { indexPauseSource, indexRunSource, type RunEventSource } from './run-sources.ts';
 
-export interface NodeEventIndexerOptions {
+interface NodeEventIndexerOptions {
   readonly journal: NodeEventJournal;
   readonly stateRoot: string;
-  readonly profileFile?: string;
+  readonly runSource: RunEventSource;
   readonly gateIndexDir?: string;
+  /** The publication journal; the platform's own (`hostAppsPlatformPaths`) when none is named. */
+  readonly publicationRoot?: string;
   readonly readObservations?: (input: {
     after: string | null;
     limit: number;
@@ -27,7 +35,7 @@ export interface NodeEventIndexerOptions {
   readonly now?: () => Date;
 }
 
-export interface NodeEventIndexer {
+interface NodeEventIndexer {
   syncNow(): Promise<number>;
   start(): void;
   stop(): void;
@@ -77,6 +85,50 @@ async function indexFailureSource(
   return highest;
 }
 
+/**
+ * One `app.control` event per line of the node's application control journal: the request when
+ * it is made, and its outcome when it ends, each naming who asked, from where, and what.
+ */
+async function indexAppsControlSource(
+  stateRoot: string,
+  watermarks: NodeEventWatermarks,
+  pending: AppendNodeEventInput[],
+): Promise<number> {
+  let highest = watermarks.appsControlSequence;
+  const journal = await appsControlJournal(stateRoot).read();
+  if (journal.status !== 'ok') return highest;
+  for (const record of journal.records) {
+    if (record.sequence <= highest) continue;
+    pending.push({
+      occurredAt: record.at,
+      section: 'apps',
+      kind: 'app.control',
+      subject: {
+        kind: 'app',
+        id: `${record.target.kind}:${record.target.id}`.slice(0, 256),
+      },
+      sectionRevision: null,
+      data: {
+        sequence: record.sequence,
+        requestId: record.requestId,
+        phase: record.phase,
+        action: record.action,
+        surface: record.surface,
+        target: record.target,
+        actor: record.actor,
+        origin: record.origin,
+        caller: record.caller,
+        outcome: record.outcome,
+        detail: record.detail,
+        durationMs: record.durationMs,
+      },
+      ref: null,
+    });
+    highest = record.sequence;
+  }
+  return highest;
+}
+
 async function indexObservationSource(
   readObservations: NodeEventIndexerOptions['readObservations'],
   watermarks: NodeEventWatermarks,
@@ -121,138 +173,6 @@ async function indexObservationSource(
   }
 }
 
-async function indexRunSource(
-  profileFile: string | undefined,
-  now: () => Date,
-  watermarks: NodeEventWatermarks,
-  pending: AppendNodeEventInput[],
-): Promise<{ activeRunIds: string[]; queuedRunIds: string[] }> {
-  if (!profileFile) {
-    return {
-      activeRunIds: watermarks.activeRunIds,
-      queuedRunIds: watermarks.queuedRunIds,
-    };
-  }
-  try {
-    const queue = await readNodeQueue({ profileFile, now });
-    if (queue.status !== 'ok') {
-      return {
-        activeRunIds: watermarks.activeRunIds,
-        queuedRunIds: watermarks.queuedRunIds,
-      };
-    }
-    const prevActive = new Set(watermarks.activeRunIds);
-    const prevQueued = new Set(watermarks.queuedRunIds);
-    const nextActive = queue.holders.map((holder) => holder.id).sort();
-    const nextQueued = queue.waiters
-      .map((waiter) => `${waiter.pid}:${waiter.waitingSince}`)
-      .sort();
-    const nextActiveSet = new Set(nextActive);
-    const timestamp = now().toISOString();
-
-    for (const waiter of queue.waiters) {
-      const waiterId = `${waiter.pid}:${waiter.waitingSince}`;
-      if (!prevQueued.has(waiterId)) {
-        pending.push({
-          occurredAt: timestamp,
-          section: 'runs',
-          kind: 'run.queued',
-          subject: { kind: 'run', id: waiterId },
-          sectionRevision: null,
-          data: { label: waiter.label, kind: waiter.kind, pid: waiter.pid },
-        });
-      }
-    }
-    for (const holder of queue.holders) {
-      if (!prevActive.has(holder.id)) {
-        pending.push({
-          occurredAt: timestamp,
-          section: 'runs',
-          kind: 'run.started',
-          subject: { kind: 'run', id: holder.id },
-          sectionRevision: null,
-          data: {
-            label: holder.label,
-            kind: holder.kind,
-            memoryMb: holder.memoryMb,
-            pid: holder.pid,
-          },
-        });
-      }
-    }
-    for (const oldId of prevActive) {
-      if (!nextActiveSet.has(oldId)) {
-        pending.push({
-          occurredAt: timestamp,
-          section: 'runs',
-          kind: 'run.finished',
-          subject: { kind: 'run', id: oldId },
-          sectionRevision: null,
-          data: { id: oldId },
-        });
-      }
-    }
-    return { activeRunIds: nextActive, queuedRunIds: nextQueued };
-  } catch {
-    // tolerates: unreadable run admissions keeps previous watermarks until queue files stabilize.
-    return {
-      activeRunIds: watermarks.activeRunIds,
-      queuedRunIds: watermarks.queuedRunIds,
-    };
-  }
-}
-
-async function indexPauseSource(
-  profileFile: string | undefined,
-  now: () => Date,
-  watermarks: NodeEventWatermarks,
-  pending: AppendNodeEventInput[],
-): Promise<string[]> {
-  if (!profileFile) return watermarks.pausedUnits;
-  try {
-    const pauses = await readNodeMemoryPauses({ profileFile, now });
-    if (pauses.status !== 'ok') return watermarks.pausedUnits;
-    const activeUnits = [
-      ...new Set(
-        pauses.pauses
-          .filter((entry) => entry.state === 'active')
-          .flatMap((entry) => entry.stands),
-      ),
-    ].sort();
-    const prevSet = new Set(watermarks.pausedUnits);
-    const nextSet = new Set(activeUnits);
-    const timestamp = now().toISOString();
-    for (const unit of activeUnits) {
-      if (!prevSet.has(unit)) {
-        pending.push({
-          occurredAt: timestamp,
-          section: 'memory',
-          kind: 'memory.paused',
-          subject: { kind: 'unit', id: unit },
-          sectionRevision: null,
-          data: { unit },
-        });
-      }
-    }
-    for (const unit of watermarks.pausedUnits) {
-      if (!nextSet.has(unit)) {
-        pending.push({
-          occurredAt: timestamp,
-          section: 'memory',
-          kind: 'memory.resumed',
-          subject: { kind: 'unit', id: unit },
-          sectionRevision: null,
-          data: { unit },
-        });
-      }
-    }
-    return activeUnits;
-  } catch {
-    // tolerates: unreadable pause state leaves pause watermarks unchanged for next scan.
-    return watermarks.pausedUnits;
-  }
-}
-
 async function indexGateSource(
   gateDir: string,
   watermarks: NodeEventWatermarks,
@@ -286,6 +206,69 @@ async function indexGateSource(
 }
 
 /**
+ * This machine's publications, from the journal `publication-observe` writes: one
+ * `release.transition` in the `releases` section for each transition recorded after the last one
+ * indexed, so a publication in flight is seen at each stage and not only when it ends.
+ *
+ * A journal never indexed, or one whose retention passed the watermark, is joined at its head
+ * without events: the snapshot's `releases.publications` is the state, and the stream carries what
+ * happens after it. Replayed, the history of one publishing machine was twelve thousand events.
+ */
+async function indexPublicationSource(
+  publicationRoot: string,
+  watermarks: NodeEventWatermarks,
+  pending: AppendNodeEventInput[],
+): Promise<string | null> {
+  try {
+    if (watermarks.publicationCursor === null)
+      return await publicationHead(publicationRoot);
+    const page = await readObservationJournal({
+      runtimeRoot: publicationRoot,
+      afterCursor: watermarks.publicationCursor,
+      limit: 100,
+    });
+    if (page.status === 'expired-cursor') return await publicationHead(publicationRoot);
+    if (page.status !== 'ok') return watermarks.publicationCursor;
+    let cursor = watermarks.publicationCursor;
+    for (const record of page.records) {
+      const { payload } = record;
+      const text = (key: string) =>
+        typeof payload[key] === 'string' ? payload[key] : null;
+      pending.push({
+        occurredAt: record.occurredAt,
+        section: 'releases',
+        kind: 'release.transition',
+        subject: { kind: 'release', id: `publication:${record.invocationId}` },
+        sectionRevision: null,
+        data: {
+          publication: true,
+          eventType: record.eventType,
+          cursor: record.cursor,
+          invocationId: record.invocationId,
+          sha: record.sha,
+          identity: record.observation,
+          version: text('version'),
+          stage: text('stage'),
+          state: text('state'),
+        },
+        ref: { operation: 'node-snapshot-read', input: { sections: ['releases'] } },
+      });
+      cursor = record.cursor;
+    }
+    return cursor;
+  } catch {
+    // tolerates: a machine that never published has no journal; an unreadable one keeps its watermark for the next scan.
+    return watermarks.publicationCursor;
+  }
+}
+
+/** The journal's last record, or its start when it holds none, so the first one written is indexed. */
+async function publicationHead(publicationRoot: string): Promise<string> {
+  const tail = await observationJournalTail(roots(publicationRoot), null);
+  return (tail.status === 'ok' ? tail.headCursor : null) ?? cursorOf(0);
+}
+
+/**
  * Single-writer source indexer for the resident node read service.
  *
  * Watches node state directories (`failure-events/`, `node-release-observation/`, run admissions,
@@ -299,9 +282,11 @@ export function createNodeEventIndexer(
   const now = options.now ?? (() => new Date());
   const pollIntervalMs = options.pollIntervalMs ?? 2_000;
   const gateDir = options.gateIndexDir ?? gateFreshnessIndexDir(options.stateRoot);
+  const publicationRoot =
+    options.publicationRoot ?? hostAppsPlatformPaths({}).publicationRoot;
   let running = false;
   let timer: ReturnType<typeof setInterval> | null = null;
-  const watchers: FSWatcher[] = [];
+  let inputs: ReturnType<typeof watchEventInputs> | undefined;
   let inFlight: Promise<number> | null = null;
 
   async function runSync(): Promise<number> {
@@ -313,24 +298,35 @@ export function createNodeEventIndexer(
       watermarks,
       pending,
     );
+    const appsControlSequence = await indexAppsControlSource(
+      options.stateRoot,
+      watermarks,
+      pending,
+    );
     const observationCursor = await indexObservationSource(
       options.readObservations,
       watermarks,
       pending,
     );
-    const { activeRunIds, queuedRunIds } = await indexRunSource(
-      options.profileFile,
+    const { activeRunIds, queuedRunIds, runArrivalCursor } = await indexRunSource(
+      options.runSource,
       now,
       watermarks,
       pending,
+      (root) => inputs?.followQueue(root),
     );
     const pausedUnits = await indexPauseSource(
-      options.profileFile,
+      options.runSource,
       now,
       watermarks,
       pending,
     );
     const gateRecorded = await indexGateSource(gateDir, watermarks, pending);
+    const publicationCursor = await indexPublicationSource(
+      publicationRoot,
+      watermarks,
+      pending,
+    );
 
     for (const item of pending) {
       await options.journal.append(item);
@@ -339,20 +335,26 @@ export function createNodeEventIndexer(
     const changed =
       pending.length > 0 ||
       failureSequence !== watermarks.failureSequence ||
+      appsControlSequence !== watermarks.appsControlSequence ||
       observationCursor !== watermarks.observationCursor ||
       !setsEqual(activeRunIds, watermarks.activeRunIds) ||
       !setsEqual(queuedRunIds, watermarks.queuedRunIds) ||
+      runArrivalCursor !== watermarks.runArrivalCursor ||
       !setsEqual(pausedUnits, watermarks.pausedUnits) ||
-      JSON.stringify(gateRecorded) !== JSON.stringify(watermarks.gateRecorded);
+      JSON.stringify(gateRecorded) !== JSON.stringify(watermarks.gateRecorded) ||
+      publicationCursor !== watermarks.publicationCursor;
 
     if (changed) {
       await options.journal.writeWatermarks({
         failureSequence,
+        appsControlSequence,
         observationCursor,
         activeRunIds,
         queuedRunIds,
+        runArrivalCursor,
         pausedUnits,
         gateRecorded,
+        publicationCursor,
         sectionRevisions: watermarks.sectionRevisions,
         updatedAt: now().toISOString(),
       });
@@ -375,27 +377,17 @@ export function createNodeEventIndexer(
     void syncNow().catch(() => undefined);
   };
 
-  function watchDirectory(dir: string): void {
-    try {
-      const watcher = watch(dir, { persistent: false }, triggerBackgroundSync);
-      watcher.on('error', () => undefined);
-      watchers.push(watcher);
-    } catch {
-      // tolerates: absent or non-watchable directory falls back to periodic polling.
-    }
-  }
-
   return {
     syncNow,
     start() {
       if (running) return;
       running = true;
-      watchDirectory(options.stateRoot);
-      watchDirectory(path.join(options.stateRoot, 'failure-events'));
-      watchDirectory(gateDir);
-      watchDirectory(
-        path.join(path.dirname(options.stateRoot), 'node-release-observation'),
-      );
+      inputs = watchEventInputs({
+        stateRoot: options.stateRoot,
+        gateDir,
+        publicationRoot,
+        onChange: triggerBackgroundSync,
+      });
       timer = setInterval(triggerBackgroundSync, pollIntervalMs);
       timer.unref?.();
     },
@@ -405,14 +397,8 @@ export function createNodeEventIndexer(
         clearInterval(timer);
         timer = null;
       }
-      while (watchers.length > 0) {
-        const watcher = watchers.pop();
-        try {
-          watcher?.close();
-        } catch {
-          // tolerates: watcher already closed during shutdown.
-        }
-      }
+      inputs?.close();
+      inputs = undefined;
     },
   };
 }

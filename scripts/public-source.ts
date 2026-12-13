@@ -20,23 +20,23 @@ import { z } from 'zod';
 
 /** Schema and manifest filename for a deterministic history-free public source snapshot. */
 export const PUBLIC_SOURCE_MANIFEST_FILE = 'SOURCE_MANIFEST.json';
-export const PUBLIC_SOURCE_MANIFEST_SCHEMA = 'public-source-manifest/v1';
+const PUBLIC_SOURCE_MANIFEST_SCHEMA = 'public-source-manifest/v1';
 
-export const PublicSourceEntrySchema = z.strictObject({
+const PublicSourceEntrySchema = z.strictObject({
   path: z.string().min(1),
   sha256: Sha256HexSchema,
   bytes: z.number().int().nonnegative(),
   mode: z.enum(['0644', '0755']),
 });
-export type PublicSourceEntry = z.infer<typeof PublicSourceEntrySchema>;
+type PublicSourceEntry = z.infer<typeof PublicSourceEntrySchema>;
 
-export const PublicSourceManifestSchema = z.strictObject({
+const PublicSourceManifestSchema = z.strictObject({
   schema: z.literal(PUBLIC_SOURCE_MANIFEST_SCHEMA),
   fileCount: z.number().int().positive(),
   treeSha256: Sha256HexSchema,
   files: z.array(PublicSourceEntrySchema).min(1),
 });
-export type PublicSourceManifest = z.infer<typeof PublicSourceManifestSchema>;
+type PublicSourceManifest = z.infer<typeof PublicSourceManifestSchema>;
 
 const EXCLUDED_TOP_LEVEL = new Set([
   '.git',
@@ -92,9 +92,7 @@ function sha256Hex(bytes: Uint8Array | string): string {
 }
 
 /** Deterministic SHA-256 over the sorted manifest entries (path, mode, size and digest). */
-export function computePublicSourceTreeDigest(
-  files: readonly PublicSourceEntry[],
-): string {
+function computePublicSourceTreeDigest(files: readonly PublicSourceEntry[]): string {
   const hash = createHash('sha256');
   for (const entry of files) {
     hash.update(`${entry.path}\0${entry.mode}\0${entry.bytes}\0${entry.sha256}\n`);

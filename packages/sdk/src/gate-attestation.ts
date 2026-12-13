@@ -13,7 +13,7 @@ const GateCommandResultSchema = z.object({
   exitCode: z.literal(0),
 });
 
-export const GateStepResultSchema = z.strictObject({
+const GateStepResultSchema = z.strictObject({
   name: z.string().min(1).max(200),
   command: z.string().min(1),
   stepDigest: Sha256HexSchema,
@@ -43,7 +43,7 @@ export type GateSource = z.infer<typeof GateSourceSchema>;
  * down where it stood, which release it was and which passport it judged by. A run that produced
  * no such witness says `witnessed: false`; whether the gate ought to have one is the doctor's word.
  */
-export const GateQualitySchema = z.discriminatedUnion('witnessed', [
+const GateQualitySchema = z.discriminatedUnion('witnessed', [
   z.strictObject({
     witnessed: z.literal(true),
     /** The real path of the directory Quality ran in, which is the consumer root. */
@@ -170,7 +170,7 @@ export async function readGateAttestation(file: string): Promise<GateAttestation
 }
 
 /** What makes a stored gate run a different experiment from the one declared now. */
-export type GateExperimentRefusal = {
+type GateExperimentRefusal = {
   code: 'commands-changed' | 'runtime-changed';
   reason: string;
 };

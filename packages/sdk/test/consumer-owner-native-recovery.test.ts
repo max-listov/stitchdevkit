@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
-import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { z } from 'zod';
 import { until } from '../../../test/fixtures/until.ts';
 import {
   LAUNCH_VALIDITY_MS,
@@ -27,16 +26,15 @@ const { prepared, launch, parkInstallation, alive } = nativeOwnerHarness();
 
 test('a worker killed with SIGKILL while applying leaves no authority residue, and the next launch applies', async () => {
   const consumer = await prepared();
-  await parkInstallation(consumer.consumerRoot);
+  const installation = await parkInstallation(consumer.consumerRoot);
   const first = await launch(consumer);
   const failure = first.finish('admit').then(
     () => null,
     (error: unknown) => error,
   );
-  const pids = z.array(z.number());
-  const parkedPath = path.join(consumer.consumerRoot, 'install-pids');
-  await until(() => Bun.file(parkedPath).exists(), 60_000, 'the install parked its pids');
-  const parked = pids.parse(JSON.parse(await readFile(parkedPath, 'utf8')));
+  const parked = await installation.wait(first.parent);
+  if (!parked)
+    throw new Error('Parent ended before installation', { cause: await failure });
   // Mid-apply: the worker holds the lock and has published its lease, but no receipt file exists anywhere.
   expect(
     await Bun.file(
@@ -61,7 +59,7 @@ test('a worker killed with SIGKILL while applying leaves no authority residue, a
     ).exists(),
   ).toBe(false);
 
-  await writeFile(path.join(consumer.consumerRoot, 'install-release'), 'yes');
+  await installation.release();
   const second = await launch(consumer);
   const completed = await second.finish('admit');
   expect(completed.code, completed.stderr).toBe(0);

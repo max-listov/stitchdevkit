@@ -9,7 +9,7 @@ export const DEVKIT_BUNDLE_VERSION = '1.0.0';
 export const DEVKIT_LOCAL_NETWORK_USAGE =
   'StitchDevKit runs local runtime observation, release orchestration, and developer service updates on this Mac.';
 
-export interface DevkitBundlePaths {
+interface DevkitBundlePaths {
   bundlePath: string;
   contentsPath: string;
   macOsPath: string;

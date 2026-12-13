@@ -1,13 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { ServiceDescriptorSchema } from '@stitchwire/client/contracts';
 import { canonicalDigest } from '../../src/index.ts';
 import { hostAppsPlatformPaths } from '../src/host-apps/paths.ts';
 import { readHostAppsProfile } from '../src/host-apps/profile.ts';
 import { runNodeServiceDeclare } from '../src/node/service/declare-cli.ts';
 import { withdrawWireService } from '../src/node/service/wire-service.ts';
 import type { WireServiceFence } from '../src/node/service/wire-service-fence.ts';
-import { WireServiceDescriptorSchema } from '../src/node/service/wire-service-policy.ts';
 import { runNodeServiceWithdraw } from '../src/node/service/withdraw-cli.ts';
 import {
   declareArgs,
@@ -38,9 +38,7 @@ const owners: Array<[string, Withdraw]> = [
       const fence: WireServiceFence = {
         socketPath,
         endpointPath: '/v1/campaigns',
-        descriptorSha256: canonicalDigest(
-          WireServiceDescriptorSchema.parse(descriptor()),
-        ),
+        descriptorSha256: canonicalDigest(ServiceDescriptorSchema.parse(descriptor())),
       };
       return withdrawWireService({
         profile: await readHostAppsProfile({ profileFile: paths.profileFile }),

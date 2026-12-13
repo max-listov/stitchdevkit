@@ -31,7 +31,7 @@ export function isNodeGenerationName(name: string): boolean {
   return NODE_GENERATION_NAME_PATTERN.test(name);
 }
 
-export function isDevGenerationName(name: string): boolean {
+function isDevGenerationName(name: string): boolean {
   return DEV_GENERATION_NAME_PATTERN.test(name);
 }
 
@@ -113,7 +113,7 @@ export async function isDevGenerationActive(libraryRoot: string): Promise<boolea
   return isDevGenerationName(path.basename(resolved));
 }
 
-export type NodeUpdateVersionDecision =
+type NodeUpdateVersionDecision =
   | { status: 'updated'; detail: string }
   | { status: 'current'; detail: string }
   | { status: 'origin-behind'; detail: string }

@@ -6,8 +6,10 @@ import {
   lstatOrNull,
   parseJsonOrNull,
   readTextOrNull,
+  withRunScratch,
 } from '../../../src/index.ts';
 import { NODE_ROOT_ENVIRONMENT } from '../../../src/node-target-root.ts';
+import { buildReleaseArtifact } from '../artifact/bundle.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
 import type { RepositoryReleaseProject } from '../contract/project.ts';
@@ -21,6 +23,7 @@ import {
 import { getActiveReleaseSha, releaseRunnersRoot } from '../engine/layout.ts';
 import { ReleaseAttemptSchema } from '../engine/outcome-schema.ts';
 import {
+  nodeProject,
   type ReleaseNodeBindingContext,
   releaseMachineProject,
 } from '../release/project-node-binding.ts';
@@ -28,9 +31,8 @@ import {
   type ReleaseCommandResult,
   ReleaseCommandResultSchema,
 } from '../release/result-schema.ts';
-import { portableNodeScript } from '../transports/portable-userland.ts';
-import { buildRemoteShellCommand } from '../transports/remote-shell.ts';
-import { retainedRollbackCommand, rollbackProject } from '../transports/rollback.ts';
+import { rollbackActivationArguments, rollbackProject } from '../transports/rollback.ts';
+import { servingRunnerNodeScript } from '../transports/serving-runner.ts';
 import { formatCliError } from './errors.ts';
 import {
   type FailedRoleLogTail,
@@ -159,7 +161,12 @@ async function resolveLocalRuntimeRoot(input: {
   );
 }
 
-async function runLocalRetainedRollback(input: {
+/**
+ * A local rollback, led like a remote one: the node's current DevKit builds a runner for the target
+ * and runs its rollback under the deployment lock. The runner retained with the target says only
+ * that the release once activated; it is not asked to read records a later DevKit wrote.
+ */
+async function runLocalRollback(input: {
   readonly config: ReleaseDeployConfig<RepositoryReleaseProject>;
   readonly runtimeRoot: string;
   readonly activeSha: string;
@@ -184,69 +191,74 @@ async function runLocalRetainedRollback(input: {
       reason: `Retained release ${input.targetSha.slice(0, 7)} has no persisted release runner under ${runnerRoot}.`,
     };
   }
-  const script = portableNodeScript(
-    [
-      buildRemoteShellCommand(['cd', runnerRoot]),
-      'LOCK_FILE=$(bun release-runner.js lock-file)',
-      'LOCK_WAIT=$(bun release-runner.js lock-wait-seconds)',
-      'mkdir -p "$(dirname "$LOCK_FILE")"',
-      'exec 9>"$LOCK_FILE"',
-      'devkit_lock_descriptor "$LOCK_WAIT"',
-      retainedRollbackCommand(runnerRoot, {
+  return withRunScratch({ prefix: 'devkit-local-rollback' }, async (scratch) => {
+    const runner = path.join(scratch.root, 'runner');
+    const { project } = await nodeProject({
+      project: input.config.project,
+      context: input.node ?? {},
+    });
+    await buildReleaseArtifact(
+      { ...input.config, project, artifactRoot: runner },
+      input.targetSha,
+    );
+    const script = servingRunnerNodeScript({
+      remoteRoot: runner,
+      lock: true,
+      command: rollbackActivationArguments({
         sha: input.targetSha,
         previousSha: input.activeSha,
       }),
-    ].join(' && '),
-  );
-  const env: Record<string, string | undefined> = {};
-  if (input.node?.targetRoot !== undefined) {
-    env[NODE_ROOT_ENVIRONMENT] = input.node.targetRoot;
-  }
-  const run = await runStageCommand({
-    command: 'bash',
-    args: ['-c', script],
-    cwd: input.config.projectRoot,
-    ...(Object.keys(env).length > 0 ? { env } : {}),
-    descendants: 'terminate-after-leader',
-    timeoutMs: STAGE_COMMAND_CEILING_MS,
-    output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
+    });
+    const env: Record<string, string | undefined> = {};
+    if (input.node?.targetRoot !== undefined) {
+      env[NODE_ROOT_ENVIRONMENT] = input.node.targetRoot;
+    }
+    const run = await runStageCommand({
+      command: 'bash',
+      args: ['-c', script],
+      cwd: input.config.projectRoot,
+      ...(Object.keys(env).length > 0 ? { env } : {}),
+      descendants: 'terminate-after-leader',
+      timeoutMs: STAGE_COMMAND_CEILING_MS,
+      output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
+    });
+    const attemptRaw = await readTextOrNull(
+      path.join(input.runtimeRoot, 'state', input.config.project.attemptReportFile),
+    );
+    const parsedAttempt = ReleaseAttemptSchema.safeParse(
+      attemptRaw === null ? null : parseJsonOrNull(attemptRaw),
+    );
+    const failedRoleLogs = parsedAttempt.success
+      ? parsedAttempt.data.failedRoleLogs
+      : undefined;
+    if (run.exitCode !== 0) {
+      const detail =
+        parsedAttempt.success && parsedAttempt.data.failureDetail
+          ? parsedAttempt.data.failureDetail
+          : run.stderr.trim() ||
+            run.stdout.trim() ||
+            `local rollback exited ${run.exitCode}`;
+      return {
+        ok: false,
+        code: 'rollback-failed',
+        reason: detail,
+        ...(failedRoleLogs && failedRoleLogs.length > 0 ? { failedRoleLogs } : {}),
+      };
+    }
+    const servingSha = await getActiveReleaseSha({
+      currentLink: path.join(input.runtimeRoot, 'current'),
+      releasesRoot: path.join(input.runtimeRoot, 'releases'),
+    });
+    if (servingSha !== input.targetSha) {
+      return {
+        ok: false,
+        code: 'rollback-serving-sha-mismatch',
+        reason: `Expected active release ${input.targetSha.slice(0, 7)} after rollback, observed ${servingSha?.slice(0, 7) ?? 'none'}.`,
+        ...(failedRoleLogs && failedRoleLogs.length > 0 ? { failedRoleLogs } : {}),
+      };
+    }
+    return { ok: true };
   });
-  const attemptRaw = await readTextOrNull(
-    path.join(input.runtimeRoot, 'state', input.config.project.attemptReportFile),
-  );
-  const parsedAttempt = ReleaseAttemptSchema.safeParse(
-    attemptRaw === null ? null : parseJsonOrNull(attemptRaw),
-  );
-  const failedRoleLogs = parsedAttempt.success
-    ? parsedAttempt.data.failedRoleLogs
-    : undefined;
-  if (run.exitCode !== 0) {
-    const detail =
-      parsedAttempt.success && parsedAttempt.data.failureDetail
-        ? parsedAttempt.data.failureDetail
-        : run.stderr.trim() ||
-          run.stdout.trim() ||
-          `local rollback exited ${run.exitCode}`;
-    return {
-      ok: false,
-      code: 'rollback-failed',
-      reason: detail,
-      ...(failedRoleLogs && failedRoleLogs.length > 0 ? { failedRoleLogs } : {}),
-    };
-  }
-  const servingSha = await getActiveReleaseSha({
-    currentLink: path.join(input.runtimeRoot, 'current'),
-    releasesRoot: path.join(input.runtimeRoot, 'releases'),
-  });
-  if (servingSha !== input.targetSha) {
-    return {
-      ok: false,
-      code: 'rollback-serving-sha-mismatch',
-      reason: `Expected active release ${input.targetSha.slice(0, 7)} after rollback, observed ${servingSha?.slice(0, 7) ?? 'none'}.`,
-      ...(failedRoleLogs && failedRoleLogs.length > 0 ? { failedRoleLogs } : {}),
-    };
-  }
-  return { ok: true };
 }
 
 function renderRollbackHuman(output: DevkitRollbackOutput): string {
@@ -382,7 +394,7 @@ export async function runDevkitRollbackCommand(input: {
       ...(parsed.runtimeRoot ? { explicitRuntimeRoot: parsed.runtimeRoot } : {}),
       ...(input.node ? { node: input.node } : {}),
     });
-    const outcome = await runLocalRetainedRollback({
+    const outcome = await runLocalRollback({
       config: input.config,
       runtimeRoot,
       activeSha: releases.activeSha,

@@ -30,7 +30,9 @@ export function productReleaseNotes(changelog: string, version: string): string 
     throw new Error(`product-notes-missing-or-ambiguous: ${version}`);
   const notes = matching[0]?.body.replaceAll('\r\n', '\n').trim() ?? '';
   if (!describesRelease(notes))
-    throw new Error('product-notes-must-describe-the-release');
+    throw new Error(
+      `product-notes-must-describe-the-release: ${version}: "## ${version}" holds only a placeholder; describe what the release changes under it`,
+    );
   return notes;
 }
 
@@ -197,10 +199,7 @@ export function returnedVersionNotes(
  * inspected them without carrying its notes forward.
  */
 export type SupersededDeploymentState =
-  | 'verified'
-  | 'running'
-  | 'not-attempted'
-  | 'unknown';
+  'verified' | 'running' | 'not-attempted' | 'unknown';
 
 /** What naming knows about the version a new number replaces, for the words of a refusal. */
 export interface SupersededVersion {

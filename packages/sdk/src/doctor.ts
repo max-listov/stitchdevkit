@@ -5,6 +5,7 @@ import {
   resolveConsumerGateDeclaration,
 } from './accountability/default-gate.ts';
 import {
+  type DependencyStatus,
   inspectSelf,
   loadNpmReleaseContext,
   loadSelf,
@@ -33,6 +34,30 @@ import { verifyDevKitSuite } from './suite.ts';
 /** The optional key as the argument the readers take, so an absent one stays absent. */
 function keyOption(publicKeyPem: string | undefined): { publicKeyPem?: string } {
   return publicKeyPem === undefined ? {} : { publicKeyPem };
+}
+
+/** The dependency states that make the doctor answer `stale`. */
+const STALE_DEPENDENCY_STATES: ReadonlySet<string> = new Set([
+  'stale',
+  'invalid',
+  'needs-update',
+]);
+
+/**
+ * Says why the doctor answers `stale`: the state comes from the dependency inspection, and
+ * without its reasons the headline stands above a list of passed checks with nothing naming it.
+ */
+function staleDependencyChecks(
+  dependencies: ReadonlyArray<DependencyStatus>,
+): ConsumerDoctorResult['checks'] {
+  return dependencies
+    .filter((dependency) => STALE_DEPENDENCY_STATES.has(dependency.state))
+    .map((dependency): ConsumerDoctorResult['checks'][number] => ({
+      id: 'dependency-state',
+      status: 'warning',
+      blocking: false,
+      detail: `${dependency.name}${dependency.version ? ` ${dependency.version}` : ''} is ${dependency.state}: ${dependency.details.length > 0 ? dependency.details.join('; ') : 'the inspection gave no reason'}`,
+    }));
 }
 
 function singleDependencyVersion(
@@ -233,6 +258,7 @@ export async function doctorConsumer(input: {
   checks.push(await attestationCheck(root, loaded.attestationPath));
 
   const inspection = await inspectSelf({ root, ...keyOption(input.publicKeyPem) });
+  checks.push(...staleDependencyChecks(inspection.dependencies));
   const currentVersion = singleDependencyVersion(loaded.dependencies);
   checks.push(
     ...(await layoutChecks({
@@ -261,9 +287,7 @@ export async function doctorConsumer(input: {
   const fullyCompliant = checks.every((check) => check.status !== 'failed');
   const dependencyStates = inspection.dependencies.map((entry) => entry.state);
   const allVerified = dependencyStates.every((state) => state === 'verified');
-  const anyStale = dependencyStates.some((state) =>
-    ['stale', 'invalid', 'needs-update'].includes(state),
-  );
+  const anyStale = dependencyStates.some((state) => STALE_DEPENDENCY_STATES.has(state));
   const anyInvalid = dependencyStates.some((state) => state === 'invalid');
   const updateAvailable =
     target !== null && currentVersion !== null && target.version !== currentVersion;

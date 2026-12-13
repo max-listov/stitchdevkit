@@ -8,7 +8,7 @@
  * the table. This is the only place that reads that text.
  */
 
-export interface SystemdSecurityReading {
+interface SystemdSecurityReading {
   /** systemd's overall exposure, 0.0 to 10.0. */
   exposure: number;
   /** systemd's word for it: `OK`, `MEDIUM`, `EXPOSED`, `UNSAFE` (and `SAFE`, `PERFECT`). */

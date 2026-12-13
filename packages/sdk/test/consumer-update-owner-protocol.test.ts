@@ -22,53 +22,27 @@ import {
 } from '../src/packed-package-metadata.ts';
 import { ReleaseVersionSchema } from '../src/release-version.ts';
 import { CURRENT_OWNER_PROTOCOL } from './fixtures/current-owner-protocol.ts';
-import { Frozen0234AdmissionResponseSchema } from './fixtures/frozen-owner-reader-0-234-0.ts';
+import { releaseAfterMinimum, releaseBeforeMinimum } from './fixtures/suite-fixture.ts';
 
-const FROZEN_RECORD: [string, OwnerProtocol][] = [
-  ['0.227.0', 'v1-invocations'],
-  ['0.227.5', 'v1-invocations'],
-  ['0.233.0', 'v1-invocations'],
-  ['0.234.0', 'v1-invocations'],
-  ['0.235.0', 'v1'],
-  ['0.236.0', 'v1'],
-  ['0.238.4', 'v1'],
-];
-
-test.each(FROZEN_RECORD)(
-  'release %s speaks owner protocol %s without declaring it',
-  (version, protocol) => {
-    expect(ownerProtocolOf({ version })).toMatchObject({ ownerProtocol: protocol });
-    expect(
-      ownerProtocolOf({ version, archive: { declaration: undefined } }),
-    ).toMatchObject({ ownerProtocol: protocol });
-  },
-);
-
-test('every release of the frozen record before 0.234.0 reads a schema 6 consumer of any release, and later ones from 0.234.0', () => {
-  expect(ownerProtocolOf({ version: '0.234.0' })).toMatchObject({
-    readsConsumersFrom: '0.227.0',
-  });
-  expect(ownerProtocolOf({ version: '0.238.4' })).toMatchObject({
-    readsConsumersFrom: MINIMUM_CONSUMER_RELEASE,
-  });
-});
-
-test.each(['0.100.0', '0.223.0', '0.226.9', '0.234.5'])(
-  'release %s has no owner worker this controller can start',
+test.each(['0.100.0', '0.223.0', '0.227.0', '0.234.0', '0.238.4'])(
+  'release %s, from before the declaration, has no owner worker this controller can start',
   (version) => {
     expect(ownerProtocolOf({ version })).toBeNull();
     expect(ownerProtocolOf({ version, archive: { declaration: undefined } })).toBeNull();
   },
 );
 
-test('a release after the frozen record is judged by what its archive declares, and by nothing until it is read', () => {
+test('a release from 0.239.0 on is judged by what its archive declares, and by nothing until it is read', () => {
   expect(ownerProtocolOf({ version: '0.239.0' })).toBe('declared-in-archive');
+  expect(ownerProtocolOf({ version: MINIMUM_CONSUMER_RELEASE })).toBe(
+    'declared-in-archive',
+  );
   expect(
     ownerProtocolOf({ version: '0.239.0', archive: { declaration: undefined } }),
   ).toBeNull();
   const declaration: ConsumerUpdateDeclaration = {
     ownerProtocol: 'v2',
-    readsConsumersFrom: '0.234.0',
+    readsConsumersFrom: MINIMUM_CONSUMER_RELEASE,
   };
   expect(ownerProtocolOf({ version: '0.239.0', archive: { declaration } })).toEqual(
     declaration,
@@ -76,9 +50,10 @@ test('a release after the frozen record is judged by what its archive declares, 
 });
 
 test.each([
-  { ownerProtocol: 'v9', readsConsumersFrom: '0.234.0' },
+  { ownerProtocol: 'v9', readsConsumersFrom: MINIMUM_CONSUMER_RELEASE },
+  { ownerProtocol: 'v1', readsConsumersFrom: MINIMUM_CONSUMER_RELEASE },
   { ownerProtocol: 'v2' },
-  { ownerProtocol: 'v2', readsConsumersFrom: '0.234.0', extra: true },
+  { ownerProtocol: 'v2', readsConsumersFrom: MINIMUM_CONSUMER_RELEASE, extra: true },
   { ownerProtocol: 'v2', readsConsumersFrom: 'latest' },
   'v2',
   null,
@@ -124,7 +99,7 @@ test.each([
   },
 );
 
-test('a declaration is the answer for the release that makes it, over the frozen record', () => {
+test('a declaration is the answer for the release that makes it, whatever its version says', () => {
   const declaration: ConsumerUpdateDeclaration = {
     ownerProtocol: 'v2',
     readsConsumersFrom: '0.240.0',
@@ -158,13 +133,15 @@ test('the packer carries the declaration into the manifest of the archive unchan
 test('a target reads a consumer at or after its floor and names the way up for one before it', () => {
   const contract: ConsumerUpdateDeclaration = {
     ownerProtocol: 'v2',
-    readsConsumersFrom: '0.234.0',
+    readsConsumersFrom: MINIMUM_CONSUMER_RELEASE,
   };
-  expect(() => assertTargetReadsConsumer(contract, '0.234.0')).not.toThrow();
-  expect(() => assertTargetReadsConsumer(contract, '0.238.4')).not.toThrow();
+  expect(() =>
+    assertTargetReadsConsumer(contract, MINIMUM_CONSUMER_RELEASE),
+  ).not.toThrow();
+  expect(() => assertTargetReadsConsumer(contract, releaseAfterMinimum(1))).not.toThrow();
   expect(() => assertTargetReadsConsumer(contract, null)).not.toThrow();
-  expect(() => assertTargetReadsConsumer(contract, '0.233.9')).toThrow(
-    'devkit consumer-update . --version 0.234.0',
+  expect(() => assertTargetReadsConsumer(contract, releaseBeforeMinimum())).toThrow(
+    `devkit consumer-update . --version ${MINIMUM_CONSUMER_RELEASE}`,
   );
 });
 
@@ -190,7 +167,11 @@ const lease = ConsumerUpdateLeaseSchema.parse({
     workerExecutable: '/bun',
     workerExecutableDigest: 'b'.repeat(64),
     originKeyId: 'c'.repeat(64),
-    suite: { version: '0.234.0', sourceSha: 'd'.repeat(40), suiteDigest: 'e'.repeat(64) },
+    suite: {
+      version: MINIMUM_CONSUMER_RELEASE,
+      sourceSha: 'd'.repeat(40),
+      suiteDigest: 'e'.repeat(64),
+    },
     issuerNode: 'issuer',
     controller: { pid: 1, instance: { ...instance, startId: '1' } },
     controllerExecutable: '/devkit',
@@ -211,67 +192,27 @@ const measurement = {
   capturedAt: '2026-10-19T00:00:01Z',
   supportedMutatorRevision: 'a'.repeat(64),
 };
-const receipt = {
-  schema: 'consumer-update-authority/v2',
-  consumerRoot: '/consumer',
-  updaterDigest: 'a'.repeat(64),
-  protocol: 'owner-file/v1',
-  issuedAt: '2026-10-19T00:00:02Z',
-  expiresAt: '2026-10-19T00:03:00Z',
-  quiescenceEvidenceRef: `sha256:${'0'.repeat(64)}`,
-  signature: 'fixture',
-};
 
 test('a proof is written in the form its protocol names, and read back as that protocol', () => {
-  const protocols: OwnerProtocol[] = ['v1-invocations', 'v1', 'v2'];
+  const protocols: OwnerProtocol[] = ['v2'];
   for (const protocol of protocols) {
     const proof = ownerProofOf(protocol, measurement);
     expect(ownerProofProtocolOf(proof)).toBe(protocol);
     expect(ConsumerUpdateOwnerProofSchema.parse(proof)).toEqual(proof);
   }
-  expect(ownerProofOf('v1-invocations', measurement)).toMatchObject({
-    schema: 'consumer-update-owner-proof/v1',
-    legacyInvocationIds: [],
-  });
-  expect(ownerProofOf('v1', measurement)).not.toHaveProperty('legacyInvocationIds');
   expect(ownerProofOf('v2', measurement).schema).toBe('consumer-update-owner-proof/v2');
 });
 
-test('the worker of 0.234.0 reads exactly the proof written for it, and refuses the other two forms', () => {
-  const admission = (exactProof: object) => ({ receipt, exactProof });
-  expect(
-    Frozen0234AdmissionResponseSchema.safeParse(
-      admission(ownerProofOf('v1-invocations', measurement)),
-    ).success,
-  ).toBe(true);
-  const others: OwnerProtocol[] = ['v1', 'v2'];
-  for (const protocol of others)
-    expect(
-      Frozen0234AdmissionResponseSchema.safeParse(
-        admission(ownerProofOf(protocol, measurement)),
-      ).success,
-    ).toBe(false);
-});
-
-test('no form is read in place of another: a proof with a field the protocol does not have, or without one it has, is no proof', () => {
+test('no other form is read as a proof: a field the protocol does not have, or a schema it does not name, is no proof', () => {
   const v2 = ownerProofOf('v2', measurement);
   expect(
     ConsumerUpdateOwnerProofSchema.safeParse({ ...v2, legacyInvocationIds: [] }).success,
   ).toBe(false);
-  /* The same bytes without the field are the proof of the protocol that has none. */
-  const without: unknown = JSON.parse(
-    JSON.stringify(ownerProofOf('v1-invocations', measurement), (key, value: unknown) =>
-      key === 'legacyInvocationIds' ? undefined : value,
-    ),
-  );
-  expect(ConsumerUpdateOwnerProofSchema.parse(without)).toMatchObject({
-    schema: 'consumer-update-owner-proof/v1',
-  });
-  expect(ownerProofProtocolOf(ConsumerUpdateOwnerProofSchema.parse(without))).toBe('v1');
-  expect(
-    ConsumerUpdateOwnerProofSchema.safeParse({
-      ...v2,
-      schema: 'consumer-update-owner-proof/v3',
-    }).success,
-  ).toBe(false);
+  for (const schema of [
+    'consumer-update-owner-proof/v1',
+    'consumer-update-owner-proof/v3',
+  ])
+    expect(ConsumerUpdateOwnerProofSchema.safeParse({ ...v2, schema }).success).toBe(
+      false,
+    );
 });

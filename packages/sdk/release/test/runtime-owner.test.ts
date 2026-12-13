@@ -1459,7 +1459,6 @@ describe('runtime owner', () => {
         ports: async () => ({}),
         routes: async () => ({}),
         databases: async () => ({}),
-        publications: async () => ({}),
         receipt: async () => ({}),
         log: async () => ({}),
       },
@@ -1588,6 +1587,7 @@ describe('runtime owner', () => {
   test('descriptor is generated from every contract endpoint with read/write effects', () => {
     expect(RUNTIME_OWNER_DESCRIPTOR.service).toBe('stitchdevkit.runtime-owner');
     expect(RUNTIME_OWNER_DESCRIPTOR.operations.map((entry) => entry.id).sort()).toEqual([
+      'app-control',
       'cancel',
       'capabilities',
       'describe',

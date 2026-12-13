@@ -34,7 +34,7 @@ const RUNNING_RUNTIME: AppsCliRuntime = {
  * and the runtime that builds it. Anywhere else — a bare `bun test` over a tree being edited, an
  * installed package — the sources are read and digested here.
  */
-export async function bundledAppsCliName(
+async function bundledAppsCliName(
   sourceRoot: string,
   environment: Readonly<Record<string, string | undefined>> = Bun.env,
   runtime: AppsCliRuntime = RUNNING_RUNTIME,

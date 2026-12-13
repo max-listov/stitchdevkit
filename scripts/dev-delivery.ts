@@ -5,10 +5,14 @@ import {
   restoreConsumerDevBuild,
 } from './dev-delivery/consumer.ts';
 import {
+  deliverDevkitPreviewToConsumers,
+  readPreviewSource,
+} from './dev-delivery/consumer-preview.ts';
+import {
   deliverDevBuildLocally,
   restoreLocalDevBuild,
 } from './dev-delivery/local-node.ts';
-import { packWorkingTreeDevBuild } from './dev-delivery/pack.ts';
+import { packWorkingTreeDevBuild, REPOSITORY_ROOT } from './dev-delivery/pack.ts';
 import {
   deliverDevBuildViaSsh,
   inspectDevStatusViaSsh,
@@ -19,6 +23,7 @@ function usage(): string {
   return [
     'Usage:',
     '  bun run dev:deliver [--local] [--ssh <alias>...] [--consumer <dir>] [--target-root <dir>] [--home-directory <dir>] [--no-check] [--allow-production] [--confirm]',
+    '  bun run dev:deliver --consumer <dir>... --preview [--no-check] [--confirm]   commit-ready DevKit preview a consumer releases with until devkit consumer-update returns it to npm',
     '  bun run dev:restore [--local] [--ssh <alias>...] [--consumer <dir>] [--target-root <dir>] [--home-directory <dir>] [--confirm]',
     '  bun run dev:status  [--local] [--ssh <alias>...] [--target-root <dir>] [--home-directory <dir>]',
   ].join('\n');
@@ -31,6 +36,7 @@ type ParsedDevDeliveryArgs =
       local: boolean;
       confirm: boolean;
       noCheck: boolean;
+      preview: boolean;
       allowProduction: boolean;
       targetRoot: string | undefined;
       homeDirectory: string | undefined;
@@ -44,6 +50,7 @@ export function parseCliArgs(args: readonly string[]): ParsedDevDeliveryArgs {
   let local = false;
   let confirm = false;
   let noCheck = false;
+  let preview = false;
   let allowProduction = false;
   let targetRoot: string | undefined;
   let homeDirectory: string | undefined;
@@ -54,6 +61,7 @@ export function parseCliArgs(args: readonly string[]): ParsedDevDeliveryArgs {
     if (arg === '--local') local = true;
     else if (arg === '--confirm') confirm = true;
     else if (arg === '--no-check') noCheck = true;
+    else if (arg === '--preview') preview = true;
     else if (arg === '--allow-production') allowProduction = true;
     else if (arg === '--ssh' && rest[index + 1]) sshHosts.push(rest[++index] ?? '');
     else if (arg === '--consumer' && rest[index + 1]) consumers.push(rest[++index] ?? '');
@@ -62,12 +70,20 @@ export function parseCliArgs(args: readonly string[]): ParsedDevDeliveryArgs {
     else if (arg === '--help' || arg === '-h') return { command: 'help' };
     else throw new Error(`Unknown option: ${arg}`);
   }
+  if (
+    preview &&
+    (command !== 'deliver' || local || sshHosts.length > 0 || consumers.length === 0)
+  )
+    throw new Error(
+      'dev-delivery-preview-consumers-only: --preview delivers to consumer checkouts (dev:deliver --consumer <dir> --preview); a node takes a working-tree DevKit with --local or --ssh',
+    );
   if (!local && sshHosts.length === 0 && consumers.length === 0) local = true;
   return {
     command,
     local,
     confirm,
     noCheck,
+    preview,
     allowProduction,
     targetRoot,
     homeDirectory,
@@ -129,15 +145,24 @@ async function main(argv: readonly string[]): Promise<void> {
           }),
         );
       }
-      for (const consumerRoot of parsed.consumers) {
+      if (parsed.preview)
         results.push(
-          await deliverDevBuildToConsumer({
-            consumerRoot,
+          ...(await deliverDevkitPreviewToConsumers({
+            consumerRoots: parsed.consumers,
             build,
+            source: await readPreviewSource(REPOSITORY_ROOT),
             confirm: parsed.confirm,
-          }),
+          })),
         );
-      }
+      else
+        for (const consumerRoot of parsed.consumers)
+          results.push(
+            await deliverDevBuildToConsumer({
+              consumerRoot,
+              build,
+              confirm: parsed.confirm,
+            }),
+          );
       console.log(
         JSON.stringify(
           {

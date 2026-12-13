@@ -14,7 +14,7 @@ import { SystemdManagedPolicySchema } from './systemd-policy.ts';
  * once as it comes back (`Persistent=`). An interval names no instants, so there is nothing to
  * catch up, and it does not take the field.
  */
-export const SystemdScheduleSchema = z
+const SystemdScheduleSchema = z
   .union([
     z.strictObject({
       calendar: z

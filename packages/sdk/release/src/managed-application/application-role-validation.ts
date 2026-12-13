@@ -7,7 +7,7 @@ import {
 } from './managed-application-role-validation.ts';
 import { scheduledRoleRefusals } from './managed-application-scheduled-roles.ts';
 
-export type ApplicationRoleRefusal = { path: (string | number)[]; message: string };
+type ApplicationRoleRefusal = { path: (string | number)[]; message: string };
 
 /**
  * Everything a set of roles can be wrong about, checked where it is written.

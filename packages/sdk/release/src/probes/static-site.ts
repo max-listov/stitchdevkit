@@ -5,6 +5,7 @@ import { isMissing } from '../../../src/fs-presence.ts';
 import type { ReleaseProbe, ReleaseProbeContext } from '../contract/adapters.ts';
 import { RelativePathSchema } from '../contract/paths.ts';
 import { ReleaseProbePhaseSchema } from '../contract/probe-phase.ts';
+import { forEachSiteAddress } from './site-worker.ts';
 
 /* The node's own listener, assembled rather than written: core source names no host. */
 const LOOPBACK = ['127', '0', '0', '1'].join('.');
@@ -54,7 +55,7 @@ const StaticSiteProbeSchema = z
 export type StaticSiteProbeInput = z.input<typeof StaticSiteProbeSchema>;
 
 /** The addresses a sitemap names, as paths of this site: every `<loc>`, whatever host it carries. */
-export function sitemapAddresses(xml: string): string[] {
+function sitemapAddresses(xml: string): string[] {
   const addresses = new Set<string>();
   for (const match of xml.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/g)) {
     const written = (match[1] ?? '').replaceAll('&amp;', '&');
@@ -105,18 +106,6 @@ function siteDirectory(context: ReleaseProbeContext, targetId: string): string {
       `static-site-probe-target: ${targetId} is not a static target of this project's runtime manifest`,
     );
   return path.join(context.releaseRoot, target.serving.root);
-}
-
-async function inBatches<T>(items: readonly T[], one: (item: T) => Promise<void>) {
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const item = items[next];
-      next += 1;
-      if (item !== undefined) await one(item);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, items.length) }, worker));
 }
 
 /**
@@ -180,7 +169,7 @@ export function createStaticSiteProbe(input: StaticSiteProbeInput): ReleaseProbe
       const failures: string[] = [];
       const said = (error: unknown) =>
         error instanceof Error ? error.message : String(error);
-      await inBatches([...pages].sort(), async (address) => {
+      await forEachSiteAddress([...pages].sort(), CONCURRENCY, async (address) => {
         if (Date.now() >= deadline) {
           failures.push(
             `${address} was not asked: the probe's ${PROBE_BUDGET_MS / 1000} s ran out`,
@@ -199,35 +188,39 @@ export function createStaticSiteProbe(input: StaticSiteProbeInput): ReleaseProbe
           failures.push(`${address} did not answer: ${said(error)}`);
         }
       });
-      await inBatches([...new Set(config.files)].sort(), async (address) => {
-        try {
-          const held = await stat(
-            path.join(directory, decodeURIComponent(new URL(address, origin).pathname)),
-          ).then(
-            (file) => file.size,
-            (error: unknown) => {
-              if (isMissing(error)) return null;
-              throw error;
-            },
-          );
-          if (held === null) {
-            failures.push(`${address} is not a file of the release`);
-            return;
-          }
-          const response = await request(address, 'HEAD');
-          if (response.status !== 200) {
-            failures.push(`${address} answered ${response.status}`);
-            return;
-          }
-          const served = response.headers.get('content-length');
-          if (served !== String(held))
-            failures.push(
-              `${address} is served as ${served ?? 'no stated'} bytes, and the release holds ${held}`,
+      await forEachSiteAddress(
+        [...new Set(config.files)].sort(),
+        CONCURRENCY,
+        async (address) => {
+          try {
+            const held = await stat(
+              path.join(directory, decodeURIComponent(new URL(address, origin).pathname)),
+            ).then(
+              (file) => file.size,
+              (error: unknown) => {
+                if (isMissing(error)) return null;
+                throw error;
+              },
             );
-        } catch (error) {
-          failures.push(`${address} did not answer: ${said(error)}`);
-        }
-      });
+            if (held === null) {
+              failures.push(`${address} is not a file of the release`);
+              return;
+            }
+            const response = await request(address, 'HEAD');
+            if (response.status !== 200) {
+              failures.push(`${address} answered ${response.status}`);
+              return;
+            }
+            const served = response.headers.get('content-length');
+            if (served !== String(held))
+              failures.push(
+                `${address} is served as ${served ?? 'no stated'} bytes, and the release holds ${held}`,
+              );
+          } catch (error) {
+            failures.push(`${address} did not answer: ${said(error)}`);
+          }
+        },
+      );
       if (failures.length === 0) return undefined;
       failures.sort();
       const asked = pages.size + new Set(config.files).size;

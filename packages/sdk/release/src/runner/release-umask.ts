@@ -12,7 +12,7 @@
  * started it; what must stay private (environments, bindings, state) is written with exact modes
  * and keeps them under any mask.
  */
-export const RELEASE_UMASK = 0o022;
+const RELEASE_UMASK = 0o022;
 
 /** Runs `action` under `RELEASE_UMASK` and gives the caller its own mask back when it finishes. */
 export async function withReleaseUmask<T>(action: () => Promise<T>): Promise<T> {

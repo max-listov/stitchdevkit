@@ -58,7 +58,7 @@ export async function hashIdentityFiles(
  * A file the candidate's identity names is not in the release tree, named with the declaration
  * that asks for it, which is what the project changes.
  */
-export class ReleaseTreeFileMissingError extends Error {
+class ReleaseTreeFileMissingError extends Error {
   readonly code = 'release-tree-file-missing';
   constructor(
     readonly file: string,

@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import { canonicalJson } from '../../../src/index.ts';
+import { auditedAppsControl } from '../apps-control/journal.ts';
 import {
   type ActiveRuntimeManifestInventoryReadResult,
   readActiveRuntimeManifestInventoryUnderLease,
@@ -265,14 +267,34 @@ export function createHostAppsRestarter(config: HostAppsRestarter) {
     observed?: HostAppsRestartObservation,
     options: HostAppsControlOptions = {},
   ): Promise<HostAppsRestartResult> {
-    const control = createHostAppsControlInvocation(options);
-    try {
-      return await restartUnderInvocation(target, observed, control);
-    } catch (error) {
-      if (control.signal.aborted) return control.cancelled();
-      throw error;
-    } finally {
-      control.close();
-    }
+    return auditedAppsControl(
+      {
+        stateRoot: path.dirname(catalogFile),
+        action: 'restart',
+        surface: options.surface ?? 'apps-restart',
+        target: { kind: 'deployment', id: target.slice(0, 256), roles: [], units: [] },
+        ...(options.actor ? { actor: options.actor } : {}),
+      },
+      async () => {
+        const control = createHostAppsControlInvocation(options);
+        try {
+          return await restartUnderInvocation(target, observed, control);
+        } catch (error) {
+          if (control.signal.aborted) return control.cancelled();
+          throw error;
+        } finally {
+          control.close();
+        }
+      },
+      (result) => ({
+        outcome:
+          result.status === 'restarted'
+            ? 'ok'
+            : result.status === 'cancelled'
+              ? 'cancelled'
+              : 'failed',
+        detail: result.status === 'restarted' ? undefined : result.status,
+      }),
+    );
   };
 }

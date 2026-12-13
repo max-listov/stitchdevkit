@@ -16,7 +16,7 @@ const CONDITION_PRIORITY: readonly string[] = [
   'types',
 ];
 
-export interface WorkspacePackage {
+interface WorkspacePackage {
   readonly name: string;
   readonly directory: string;
   readonly exportsField: unknown;

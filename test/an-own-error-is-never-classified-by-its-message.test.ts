@@ -12,11 +12,7 @@ import {
   type SourceFile,
   SyntaxKind,
 } from 'typescript/unstable/ast';
-import {
-  type Finding,
-  scanFixture as scanSource,
-  scanRepository as scanSources,
-} from './fixtures/syntax-scan.ts';
+import { type Finding, scanFixture, scanRepository } from './fixtures/syntax-scan.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
 const tempRoot = temporaryRoots();
@@ -220,11 +216,11 @@ const isSourceOfOurs = (relative: string) =>
     relative,
   ) && !relative.includes('/node_modules/');
 
-const scanRepository = () => scanSources(isSourceOfOurs, inspectSource);
+const scanOurSources = () => scanRepository(isSourceOfOurs, inspectSource);
 
 /** A throwaway project whose only source file is `source`, read with the repository's own rules. */
-async function scanFixture(source: string, file = 'src/probe.ts'): Promise<Finding[]> {
-  return scanSource(
+async function scanProbe(source: string, file = 'src/probe.ts'): Promise<Finding[]> {
+  return scanFixture(
     await tempRoot('message-classification-guard-'),
     source,
     inspectSource,
@@ -234,7 +230,7 @@ async function scanFixture(source: string, file = 'src/probe.ts'): Promise<Findi
 
 describe('an error of ours is classified by its type, never by its text', () => {
   test('no source of this repository classifies an error message or a foreign tool stderr', async () => {
-    const { findings, scanned } = await scanRepository();
+    const { findings, scanned } = await scanOurSources();
     /* The scan must have read the tree: a guard that scanned nothing passes everything. */
     expect(scanned.size).toBeGreaterThan(300);
     expect(scanned.has('packages/sdk/release/src/node/update/update.ts')).toBe(true);
@@ -245,7 +241,7 @@ describe('an error of ours is classified by its type, never by its text', () => 
   }, 120_000);
 
   test('every exemption still excuses a finding, and states why', async () => {
-    const { findings } = await scanRepository();
+    const { findings } = await scanOurSources();
     for (const [file, reason] of Object.entries(EXEMPT)) {
       expect(reason.length).toBeGreaterThan(20);
       expect(
@@ -256,7 +252,7 @@ describe('an error of ours is classified by its type, never by its text', () => 
   }, 120_000);
 
   test('positive control: every form of classifying a message is found, with its line', async () => {
-    const findings = await scanFixture(
+    const findings = await scanProbe(
       [
         'declare const error: Error;',
         "if (error.message.startsWith('limit:')) throw error;",
@@ -281,7 +277,7 @@ describe('an error of ours is classified by its type, never by its text', () => 
   });
 
   test('negative control: displaying, forwarding and nesting a message are not classification', async () => {
-    const findings = await scanFixture(
+    const findings = await scanProbe(
       [
         'declare const error: Error;',
         'declare function log(...values: unknown[]): void;',
@@ -314,10 +310,10 @@ describe('an error of ours is classified by its type, never by its text', () => 
       "export const unknown = /not found/i.test(outcome.stderr) || outcome.stderr.includes('x');",
     ].join('\n');
     expect(
-      await scanFixture(source, 'packages/sdk/release/src/foreign-text/pm2.ts'),
+      await scanProbe(source, 'packages/sdk/release/src/foreign-text/pm2.ts'),
     ).toEqual([]);
     expect(
-      (await scanFixture(source, 'packages/sdk/release/src/pm2-handoff.ts')).map(
+      (await scanProbe(source, 'packages/sdk/release/src/pm2-handoff.ts')).map(
         (entry) => entry.line,
       ),
     ).toEqual([2, 2]);

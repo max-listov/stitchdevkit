@@ -425,7 +425,7 @@ const DeclaredPresentationSchema = z.object({
 });
 
 /** What a release looks like by its own passport: an icon token, a picture's path, or neither. */
-export type ReleasePresentation =
+type ReleasePresentation =
   | { status: 'absent' }
   | { status: 'declared'; icon: string | null; asset: string | null }
   | { status: 'unreadable' };

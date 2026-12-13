@@ -6,6 +6,7 @@ import {
   ReleaseWorkItemReferenceSchema,
   sealReleaseIntentDeclaration,
 } from 'stitchdevkit/release';
+import type { ReleaseIntentDeclaration } from 'stitchdevkit/release/contracts';
 import {
   checkoutCommands,
   type LibraryReleaseStage,
@@ -29,8 +30,6 @@ import {
 import { requireReleasePublisherProfile } from './release/publisher.ts';
 
 const PackageSchema = z.object({ version: z.string() });
-
-type ReleaseIntentDeclaration = ReturnType<typeof sealReleaseIntentDeclaration>;
 
 const USAGE =
   'Usage: bun run release <version> [--message <file>] [--work-items <file>] [--actor <spec>]';

@@ -17,7 +17,6 @@ import {
   NodeUpdateSourceSchema,
 } from '../src/node/update/contract.ts';
 import { NODE_DEV_BUILD_FILE } from '../src/node/update/dev-build.ts';
-import { renderNodeUpdateStatus } from '../src/node/update/presentation.ts';
 import { NodeUpdateRefusal } from '../src/node/update/refusal.ts';
 import {
   inspectReleaseKeyRingStatus,
@@ -36,6 +35,7 @@ import {
   readGithubReleaseHead,
 } from '../src/node/update/source-github-releases.ts';
 import { readNodeUpdateStatus } from '../src/node/update/status.ts';
+import { renderNodeUpdateStatus } from '../src/node/update/status-presentation.ts';
 import { runNodeUpdate } from '../src/node/update/update.ts';
 
 const tempRoot = temporaryRoots();
@@ -1128,7 +1128,9 @@ describe('offline release key rotation and node status reporting', () => {
       homeDirectory: workRoot,
     });
     const rendered = renderNodeUpdateStatus(liveStatus);
-    expect(rendered).toContain('Release key ring: v2 · key key-a');
-    expect(rendered).toContain('Dev build: 0.297.0-dev.123456789abc');
+    expect(rendered).toMatch(/\n {2}Key ring +v2 · key key-a\n/u);
+    expect(rendered).toMatch(
+      /\n {2}Dev build +0\.297\.0-dev\.123456789abc from working-tree@/u,
+    );
   });
 });

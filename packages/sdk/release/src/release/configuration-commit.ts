@@ -26,6 +26,7 @@ async function runnerProjectFiles(input: { runner: ReleaseRunnerSource; sha?: st
   const { result, executable } = await bundleRuntimeProgram({
     entrypoint: runner.entrypoint,
     ...(runner.files ? { files: runner.files, graphEntry: runner.graphRoot } : {}),
+    ...(runner.targets === undefined ? {} : { targets: runner.targets }),
     entry: 'release-runner.js',
     metafile: true,
     minify: input.sha !== undefined,

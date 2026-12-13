@@ -28,7 +28,7 @@ import {
  * Fold raw stage transitions into the latest measured duration per stage, ignoring `superseded`
  * closures (which close a run without measuring a stage duration).
  */
-export function measuredPublicationStageDurations(
+function measuredPublicationStageDurations(
   stages: ReadonlyArray<{
     stage: string;
     state: 'running' | 'verified' | 'failed' | 'superseded';

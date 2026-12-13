@@ -5,6 +5,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { requireProcess, runProcess } from '../../../../test/fixtures/run-process.ts';
 import type { TemporaryRoot } from '../../../../test/fixtures/temp-root.ts';
+import { MINIMUM_CONSUMER_RELEASE } from '../../src/consumer-update/owner-protocol.ts';
 import { fileSha256 } from '../../src/file-sha256.ts';
 import { createNativeOwnerFixture } from './consumer-owner.ts';
 import type { qualifiedSuite } from './qualified-suite.ts';
@@ -25,7 +26,7 @@ export async function observePackedOwnerNamespace(
     publicKeyEncoding: { type: 'spki', format: 'pem' },
   });
   const fixture = await createNativeOwnerFixture(root, keys.privateKey, {
-    installedVersion: '0.234.0',
+    installedVersion: MINIMUM_CONSUMER_RELEASE,
     targetSuite: {
       staging: suite.archives,
       manifestPath: suite.manifestPath,

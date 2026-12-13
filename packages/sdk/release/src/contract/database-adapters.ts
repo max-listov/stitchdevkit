@@ -43,7 +43,7 @@ export interface AdapterMigrationSafety {
  * the SQL and the reviewed verdicts both live in the repository, and a migration
  * that matches the pattern without a verdict is refused on production every time.
  */
-export interface MigrationSafetyPolicy {
+interface MigrationSafetyPolicy {
   migrationsRoot: string;
   migrationFile: string;
   unsafeSqlPattern: string;

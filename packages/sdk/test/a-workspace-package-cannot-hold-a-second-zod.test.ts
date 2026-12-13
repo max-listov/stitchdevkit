@@ -40,6 +40,7 @@ async function workspace(members: Record<string, Record<string, unknown>>) {
 function updaterCheck(root: string) {
   const file = path.join(root, 'package.json');
   return assertConsumerSdkTopology({
+    consumerRoot: root,
     items: [{ name: 'stitchdevkit', packageFile: file, nextSpec: SPEC }],
     packageRoots: new Map([[file, root]]),
     packageContents: {},
@@ -109,6 +110,7 @@ test('a member planned in the update is judged as it will be written', async () 
   const file = path.join(root, 'package.json');
   await expect(
     assertConsumerSdkTopology({
+      consumerRoot: root,
       items: [{ name: 'stitchdevkit', packageFile: file, nextSpec: SPEC }],
       packageRoots: new Map([[file, root]]),
       packageContents: {

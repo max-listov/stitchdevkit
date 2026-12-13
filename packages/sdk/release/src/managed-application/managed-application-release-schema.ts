@@ -5,6 +5,7 @@ import {
   type DeclaredBootProbe,
   DeclaredBootProbeSchema,
 } from '../contract/boot-probe.ts';
+import { WebServerTraversalScopeSchema } from '../contract/deployment-readers.ts';
 import { ManagedApplicationShutdownBudgetSchema } from '../contract/managed-application-runtime.ts';
 import { ManagedLogLifecycleSchema } from '../contract/managed-log-lifecycle.ts';
 import { NodeDirectoryCapabilitySchema } from '../contract/node-directories.ts';
@@ -36,12 +37,13 @@ import { validateManagedApplicationDeclaration } from './managed-application-rel
 import {
   ManagedApplicationResourceLimitsSchema,
   ManagedApplicationUniversalGateSchema,
+  ManagedGateOverridesSchema,
 } from './managed-application-universal-gates.ts';
 
 /*
  * Of a managed unit's policy, two fields have exactly one permitted value and the rest were the
  * same in every managed application measured; `killMode: 'mixed'` lets the application drain
- * work its children are doing. A declared policy still replaces this one whole.
+ * work its children are doing.
  */
 const DEFAULT_MANAGED_APPLICATION_POLICY = {
   memoryHigh: 'memory-max',
@@ -52,6 +54,20 @@ const DEFAULT_MANAGED_APPLICATION_POLICY = {
   restart: { condition: 'on-failure', delayMs: 5_000 },
   startLimit: DEFAULT_SYSTEMD_START_LIMIT,
 } satisfies z.output<typeof SystemdManagedPolicySchema>;
+
+/**
+ * A declared policy names what it changes, and what it leaves out is the default. Relaxing one
+ * isolation setting once meant writing the whole policy, six defaults copied into a declaration
+ * where they stay when the defaults move. A top-level field given replaces that field whole.
+ */
+const ManagedApplicationPolicySchema = SystemdManagedPolicySchema.partial()
+  .transform(
+    (declared): z.output<typeof SystemdManagedPolicySchema> => ({
+      ...DEFAULT_MANAGED_APPLICATION_POLICY,
+      ...declared,
+    }),
+  )
+  .default(DEFAULT_MANAGED_APPLICATION_POLICY);
 
 const DEFAULT_MANAGED_APPLICATION_SHUTDOWN = {
   gracePeriodMs: 30_000,
@@ -96,6 +112,8 @@ export const ManagedApplicationReleaseDeclarationSchema = z
     }),
     /** Additional repository-wide gates that always run regardless of selective component impact. */
     universalGates: z.array(ManagedApplicationUniversalGateSchema).optional(),
+    /** Order and resource overrides for existing application, role and part gates. */
+    gateOverrides: ManagedGateOverridesSchema.optional(),
     /**
      * Explicit universal probe ids when selective probe ownership is enabled.
      * Absent keeps every probe universal (default).
@@ -126,7 +144,7 @@ export const ManagedApplicationReleaseDeclarationSchema = z
           .string()
           .regex(/^[A-Za-z_][A-Za-z0-9_-]*$/)
           .optional(),
-        policy: SystemdManagedPolicySchema.default(DEFAULT_MANAGED_APPLICATION_POLICY),
+        policy: ManagedApplicationPolicySchema,
         logLifecycle: ManagedLogLifecycleSchema.optional(),
         /**
          * Node-owned sockets this application is allowed to reach.
@@ -141,6 +159,12 @@ export const ManagedApplicationReleaseDeclarationSchema = z
         nodeSockets: z.array(NodeSocketCapabilitySchema).default([]),
         /** Node-owned directories this application writes, by capability; never a path. */
         nodeDirectories: z.array(NodeDirectoryCapabilitySchema).default([]),
+        /**
+         * Ask the node's web server (`node.webServer`) to traverse (`--x` POSIX ACL)
+         * `<runtimeRoot>` (`'runtime-root'`) or `<runtimeRoot>` and `<runtimeRoot>/state` (`'state'`)
+         * for host-owned ingress (static downloads or Unix sockets) without a `static` target.
+         */
+        webServerTraversal: WebServerTraversalScopeSchema.optional(),
         /**
          * Wire services this application serves; the node declares each once the application listens and
          * withdraws it when the unit stops. See `ManagedWireServiceSchema`.

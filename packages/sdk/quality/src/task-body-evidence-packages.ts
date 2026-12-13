@@ -6,7 +6,7 @@ const LISTED_FILES_MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
 const SUGGESTIONS_SHOWN = 3;
 
 /** Whether `candidate` is real under `root`: in its tree, or in the history of its repository. */
-export type PathPresence = (root: string, candidate: string) => Promise<boolean>;
+type PathPresence = (root: string, candidate: string) => Promise<boolean>;
 
 /**
  * Where a cited path that is not real from the repository root is, in a Bun or npm workspace.
@@ -17,7 +17,7 @@ export type PathPresence = (root: string, candidate: string) => Promise<boolean>
  * record is written with the full path; `absent` names the tracked files that end with the path,
  * the full paths a reader most likely meant.
  */
-export type PackagePathResolution =
+type PackagePathResolution =
   | { status: 'package'; path: string }
   | { status: 'ambiguous'; paths: string[] }
   | { status: 'absent'; suggestions: string[] };

@@ -137,7 +137,7 @@ export function heldByReleaseAge(input: {
 const SEVEN_DAYS_MS = 7 * 86_400_000;
 
 /** A version Bun passes over although it is old enough, and the newer one that unsettled it. */
-export interface UnsettledVersion {
+interface UnsettledVersion {
   readonly version: string;
   readonly followedBy: string;
   /** Seconds from `version` to `followedBy`, below the stability window. */

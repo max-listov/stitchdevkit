@@ -18,8 +18,8 @@ import { runInNodePlace, runNodeRunCommand } from './run-place-command.ts';
 import { readRunStepPlan, runStepPlanInNodePlace } from './run-step-plan.ts';
 import {
   COMMAND_NOT_STARTED_PREFIX,
-  RUN_REFUSED_EXIT as REFUSED_EXIT,
-  RUN_RUNTIME_MAX_SECONDS as RUNTIME_MAX_SECONDS,
+  RUN_REFUSED_EXIT,
+  RUN_RUNTIME_MAX_SECONDS,
 } from './script-run.ts';
 import { NodeStateLockTimeoutError } from './state-lock.ts';
 
@@ -95,7 +95,7 @@ export async function runNodePlaceCli(
           ...(memoryMb === undefined ? {} : { memoryMb }),
           ...(parsed.observeOnly ? { observeOnly: true } : {}),
           ...(parsed.wait ? { wait: parsed.wait } : {}),
-          runtimeMaxSeconds: RUNTIME_MAX_SECONDS,
+          runtimeMaxSeconds: RUN_RUNTIME_MAX_SECONDS,
           ...(namedRunDirectory === undefined ? {} : { namedRunDirectory }),
           onStart: () => {
             commandStarted = true;
@@ -107,7 +107,7 @@ export async function runNodePlaceCli(
         });
         if (outcome.status === 'refused') {
           console.error(formatNotStartedLine(outcome.message));
-          return REFUSED_EXIT;
+          return RUN_REFUSED_EXIT;
         }
         return outcome.exitCode;
       } finally {
@@ -164,7 +164,7 @@ export async function runNodePlaceCli(
             ? {}
             : { compilerMemoryMb: parsed.compilerMemoryMb }),
           argv,
-          runtimeMaxSeconds: RUNTIME_MAX_SECONDS,
+          runtimeMaxSeconds: RUN_RUNTIME_MAX_SECONDS,
           ...(parsed.wait ? { wait: parsed.wait } : {}),
           onStart: () => {
             commandStarted = true;
@@ -181,7 +181,7 @@ export async function runNodePlaceCli(
         });
         if (outcome.status === 'refused') {
           console.error(formatNotStartedLine(outcome.message));
-          return REFUSED_EXIT;
+          return RUN_REFUSED_EXIT;
         }
         return outcome.exitCode;
       } finally {
@@ -214,7 +214,7 @@ export async function runNodePlaceCli(
             ? {}
             : { compilerMemoryMb: parsed.compilerMemoryMb }),
           argv,
-          runtimeMaxSeconds: RUNTIME_MAX_SECONDS,
+          runtimeMaxSeconds: RUN_RUNTIME_MAX_SECONDS,
           ...(parsed.wait ? { wait: parsed.wait } : {}),
           report,
           deps: { execute },
@@ -224,7 +224,7 @@ export async function runNodePlaceCli(
       }
       if (outcome.status === 'refused') {
         console.error(formatNotStartedLine(outcome.message));
-        return REFUSED_EXIT;
+        return RUN_REFUSED_EXIT;
       }
       if (outcome.exitCode === 0 || attempt >= attempts) return outcome.exitCode;
       report(
@@ -253,7 +253,7 @@ export async function runNodePlaceCli(
       console.error(
         formatNotStartedLine(error instanceof Error ? error.message : String(error)),
       );
-      return REFUSED_EXIT;
+      return RUN_REFUSED_EXIT;
     }
     throw error;
   }

@@ -277,7 +277,8 @@ nativeTest(
     expect(await Bun.file(manifest).exists()).toBe(false);
     expect((await readRunAdmissions(value.stateRoot)).admissions).toEqual([]);
   },
-  10000,
+  /* A bound against a hang, not the subject: beside the gate's other native tests it took 10.4 s. */
+  120_000,
 );
 
 for (const scenario of [

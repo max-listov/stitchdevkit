@@ -16,7 +16,7 @@ import { REPOSITORY_GATE_SELECTION_RULES } from './gate-selection-rules.ts';
  * gate decides by the same function (`resolveGateSelection`) and writes the same selection to the
  * file its stages read, so this is that decision, asked ahead.
  */
-export interface GateSelectionExplanation {
+interface GateSelectionExplanation {
   readonly selection: GateSelection;
   /** What the change is counted from, or `null` for a whole run. */
   readonly base: Extract<GateSelection, { mode: 'selective' }>['source'] | null;
@@ -71,11 +71,13 @@ export function renderGateSelectionExplanation(
 }
 
 if (import.meta.main) {
-  const rules = REPOSITORY_GATE_SELECTION_RULES;
   /* The checkout this script belongs to, as `bun run gates` judges it. */
   const root = path.resolve(import.meta.dir, '..');
-  const selection = await resolveGateSelection({ root, rules });
-  const explanation = explainGateSelection(selection, rules);
+  const selection = await resolveGateSelection({
+    root,
+    rules: REPOSITORY_GATE_SELECTION_RULES,
+  });
+  const explanation = explainGateSelection(selection, REPOSITORY_GATE_SELECTION_RULES);
   console.log(
     Bun.argv.includes('--json')
       ? JSON.stringify(explanation, null, 2)

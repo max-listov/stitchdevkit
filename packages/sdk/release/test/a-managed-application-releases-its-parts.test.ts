@@ -546,3 +546,40 @@ describe('a managed application releases its parts', () => {
     ).toContain('route target ghost names no declared role or static target');
   });
 });
+
+test('a part that only checks runs its gates and builds nothing', () => {
+  const { project, componentGraph } = release({
+    dependencies: ['types'],
+    parts: [
+      {
+        id: 'types',
+        packageRoot: 'packages/types',
+        inputs: ['packages/types/**'],
+        scripts: { check: 'check' },
+      },
+    ],
+  });
+  const component = componentGraph.components.find((one) => one.id === 'types');
+  expect(component).toMatchObject({ builds: [], outputs: [], gates: ['types-check'] });
+  expect(project.componentCommands?.gates['types-check']).toMatchObject({
+    args: ['run', 'check'],
+    cwd: 'packages/types',
+  });
+  expect(project.componentCommands?.builds['types-build']).toBeUndefined();
+  expect(project.componentCommands?.builds['parts-app-build']?.dependsOn).toEqual([]);
+});
+
+test('a part builds exactly when it declares outputs', () => {
+  expect(() =>
+    release({
+      parts: [
+        {
+          id: 'types',
+          inputs: ['packages/types/**'],
+          outputs: ['packages/types/dist'],
+          scripts: { check: 'check' },
+        },
+      ],
+    }),
+  ).toThrow('a part builds exactly when it declares outputs');
+});

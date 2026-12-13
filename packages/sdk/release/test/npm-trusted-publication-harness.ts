@@ -27,7 +27,7 @@ export const BASE_SOURCE: TrustedNpmSource = {
   workflowPath: '.github/workflows/release.yml',
 };
 
-export function sha256(bytes: Uint8Array): string {
+function sha256(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
 

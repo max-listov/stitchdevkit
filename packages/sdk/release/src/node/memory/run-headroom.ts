@@ -27,7 +27,7 @@ import {
   systemSystemd,
 } from './systemd-stand-control.ts';
 
-export type RunPlaceHeadroomOutcome =
+type RunPlaceHeadroomOutcome =
   | {
       status: 'admitted';
       restore: (options?: ReleaseMemoryPauseRestoreOptions) => Promise<void>;

@@ -81,7 +81,7 @@ function parseCheckSpecFlag(raw: string, flag: string): BatchLandCheckSpec {
   return parsed.data;
 }
 
-export interface PrepareCliArgs {
+interface PrepareCliArgs {
   readonly kind: 'args';
   readonly checkout: string;
   readonly staged: string;
@@ -91,7 +91,7 @@ export interface PrepareCliArgs {
   readonly json: boolean;
 }
 
-export type ParsePrepareArgsResult = { readonly kind: 'help' } | PrepareCliArgs;
+type ParsePrepareArgsResult = { readonly kind: 'help' } | PrepareCliArgs;
 
 export function parsePrepareArgs(args: readonly string[]): ParsePrepareArgsResult {
   let checkout: string | undefined;
@@ -137,7 +137,7 @@ export function parsePrepareArgs(args: readonly string[]): ParsePrepareArgsResul
   return { kind: 'args', checkout, staged, paths, remove, out, json };
 }
 
-export interface ApplyCliArgs {
+interface ApplyCliArgs {
   readonly kind: 'args';
   readonly checkout: string;
   readonly staged: string;
@@ -156,7 +156,7 @@ export interface ApplyCliArgs {
   readonly json: boolean;
 }
 
-export type ParseApplyArgsResult = { readonly kind: 'help' } | ApplyCliArgs;
+type ParseApplyArgsResult = { readonly kind: 'help' } | ApplyCliArgs;
 
 export function parseApplyArgs(args: readonly string[]): ParseApplyArgsResult {
   let checkout: string | undefined;

@@ -11,7 +11,7 @@ import { DEVKIT_LIBRARY } from './devkit.ts';
  * One stage of `bun run release`, as the command the release prints before it runs it: a stage
  * that stopped is repeated by hand with exactly that line.
  */
-export const ReleaseStageNameSchema = z.enum([
+const ReleaseStageNameSchema = z.enum([
   'candidate',
   'ci',
   'gates',

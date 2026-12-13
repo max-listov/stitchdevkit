@@ -133,7 +133,7 @@ export async function executedGatesFor(input: {
  * The fixture application listens on no port and is reached by no route, and its passport
  * says so: a test that declares either passes the placement it means.
  */
-export const FIXTURE_PLACEMENT = {
+const FIXTURE_PLACEMENT = {
   ports: { notApplicable: 'the fixture application listens on no port' },
   routes: { notApplicable: 'the fixture application is reached by no route' },
 };

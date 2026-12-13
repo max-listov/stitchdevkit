@@ -1,4 +1,3 @@
-import type { z } from 'zod';
 import {
   formatTerminalBytes,
   formatTerminalDuration,
@@ -6,16 +5,9 @@ import {
   terminalCapabilities,
   terminalColors,
 } from '../../terminal/terminal-presentation.ts';
-import {
-  describeNodeUpdateSource,
-  type NodeUpdateResult,
-  type NodeUpdateStage,
-} from './contract.ts';
+import type { NodeUpdateResult, NodeUpdateStage } from './contract.ts';
 import type { NodeUpdateScheduler } from './scheduler-contract.ts';
 import { inferScheduledNextRunAt } from './scheduler-schedule.ts';
-import type { NodeUpdateStatusSchema } from './status.ts';
-
-type NodeUpdateStatus = z.infer<typeof NodeUpdateStatusSchema>;
 
 /** The progress line of each stage of `devkit update`. */
 export const NODE_UPDATE_STAGE_TITLES: Readonly<Record<NodeUpdateStage, string>> = {
@@ -82,33 +74,7 @@ export function renderNodeUpdateResult(result: NodeUpdateResult): string {
   );
 }
 
-function servicesState(status: NodeUpdateStatus): string {
-  if (status.selfVerification === 'verified') return 'confirmed';
-  if (status.selfVerification === 'failed')
-    return `verification failed: ${sanitizeTerminalText(status.selfVerificationFailure ?? 'reason not recorded')}`;
-  return 'not installed';
-}
-
-function automaticState(scheduler: NodeUpdateScheduler): string {
-  switch (scheduler.status) {
-    case 'scheduled':
-      return scheduler.nextRunAt
-        ? `scheduled · every ${scheduler.intervalSeconds / 60} minutes · next at ${scheduler.nextRunAt}`
-        : `scheduled · every ${scheduler.intervalSeconds / 60} minutes`;
-    case 'projected':
-      return 'prepared · its launch on the node is not verified';
-    case 'inactive':
-      return 'schedule not running';
-    case 'unlaunchable':
-      return 'schedule loaded, but launchd cannot launch it';
-    case 'missing':
-      return 'schedule not installed';
-    default:
-      return 'schedule unconfirmed';
-  }
-}
-
-export interface NodeReleaseRolloutSummary {
+interface NodeReleaseRolloutSummary {
   readonly state: 'current' | 'self-updating' | 'held' | 'manual-required' | 'unreadable';
   readonly nextRunAt: string | null;
   readonly line: string;
@@ -192,29 +158,4 @@ export function describeNodeReleaseRollout(input: {
     nextRunAt: null,
     line: `${label} ${installed}, expected ${expectedVersion} (${reason}${accessNote})`,
   };
-}
-
-/** What a person reads of `devkit status`: the installation, its source, holds and schedule. */
-export function renderNodeUpdateStatus(status: NodeUpdateStatus): string {
-  return (
-    `DevKit ${status.installedVersion ?? 'not installed'} · ${status.freshness.status}\n` +
-    `Services: ${servicesState(status)}\n` +
-    `Source: ${status.source ? sanitizeTerminalText(describeNodeUpdateSource(status.source)) : 'not configured'}\n` +
-    `Updates: ${status.hold ? `held · ${sanitizeTerminalText(status.hold.reason)}` : 'allowed'}\n` +
-    `Automatic updates: ${automaticState(status.automaticUpdates)}\n` +
-    `Last result: ${status.lastUpdate?.status ?? status.lastReceipt}${status.lastReceiptFailure ? ` (${sanitizeTerminalText(status.lastReceiptFailure)})` : ''}\n` +
-    (status.keyRing
-      ? `Release key ring: v${status.keyRing.version} · key ${sanitizeTerminalText(status.keyRing.verifiedKeyId)}\n`
-      : status.keyRingFailure
-        ? `Release key ring: unreadable (${sanitizeTerminalText(status.keyRingFailure)})\n`
-        : '') +
-    (status.devBuild
-      ? `Dev build: ${sanitizeTerminalText(status.devBuild.generationName)} · hash ${status.devBuild.buildHash.slice(0, 12)} · previous release ${status.devBuild.previousReleaseVersion ?? 'none'} (restore: bun run dev:restore)\n`
-      : status.devBuildFailure
-        ? `Dev build: unreadable (${sanitizeTerminalText(status.devBuildFailure)})\n`
-        : '') +
-    (status.consumerUpdateController?.status === 'stale'
-      ? `Consumer update: the controller is stale · ${sanitizeTerminalText(status.consumerUpdateController.detail ?? '')}\n`
-      : '')
-  );
 }

@@ -154,7 +154,7 @@ export const DatabaseMaintenanceRecoveryPointerSchema = z.strictObject({
 });
 
 /** What a dry run proves before the recovery enters maintenance; it writes nothing. */
-export const DatabaseMaintenanceRecoveryPreviewSchema = z
+const DatabaseMaintenanceRecoveryPreviewSchema = z
   .strictObject({
     source: DatabaseMaintenanceRecoverySourceSchema,
     servingSha: GitShaSchema,
@@ -184,7 +184,7 @@ export type DatabaseMaintenanceRecoveryPreview = z.infer<
 >;
 
 /** What closing a maintenance left open before its migration proved, or would prove on a dry run. */
-export const DatabaseMaintenancePreMutationRecoverySchema = z.strictObject({
+const DatabaseMaintenancePreMutationRecoverySchema = z.strictObject({
   schema: z.literal('database-maintenance-premutation-recovery/v1'),
   sha: GitShaSchema,
   attemptId: z.uuid(),

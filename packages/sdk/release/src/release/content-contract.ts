@@ -212,7 +212,12 @@ export function assertReleaseContentNotes(
   if (content.status !== 'declared') return;
   for (const entry of content.units) {
     if (entry.notes.status !== 'declared') {
-      throw new Error('release-content-notes-not-declared');
+      const changelog = entry.unit.changelog;
+      throw new Error(
+        entry.notes.status === 'empty'
+          ? `release-content-notes-not-declared: ${entry.unit.id} ${entry.version}: "## ${entry.version}" in ${changelog} holds no notes; describe the release under it`
+          : `release-content-notes-not-declared: ${entry.unit.id} ${entry.version}: ${changelog} has no "## ${entry.version}" section; the release carries ${entry.version}, so its notes go under "## ${entry.version}" (a version the manifest names before it has a tag is released as named, and "## Unreleased" is not read)`,
+      );
     }
     const policy = options?.summaryPolicy ?? entry.unit.summaryPolicy ?? 'required';
     const rawSummary = extractChangelogSummary(entry.notes.text);

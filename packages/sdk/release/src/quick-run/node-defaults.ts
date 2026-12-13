@@ -23,7 +23,7 @@ import {
 } from './contract.ts';
 
 /** Merged node defaults and CLI overrides resolved for a quick-run start. */
-export interface ResolvedQuickRunDefaults {
+interface ResolvedQuickRunDefaults {
   identity: DevStandResolvedIdentity;
   memoryMb: number;
   cpuPercent: number;

@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { z } from 'zod';
+import { applicationBundleOf } from '../contract/macos-application.ts';
 import {
   isReservedInfrastructureName,
   isReservedStandbyName,
@@ -221,7 +222,10 @@ function validateDeclaredExecutableToken(value: string): void {
       `command executable contains unsafe characters: ${value}`,
     );
   }
-  if (/\s/.test(value)) {
+  if (
+    /\s/.test(value) &&
+    (process.platform !== 'darwin' || applicationBundleOf(value) === null)
+  ) {
     throw new QuickRunRefusal(
       'quick-run-command-invalid',
       `command executable must not contain whitespace: ${value}`,

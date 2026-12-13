@@ -46,7 +46,7 @@ const SupersededRegistryByShaSchema = z.strictObject({
  * Core fields of a `ReleaseAttempt` checked identically for local and remote reads so a
  * partially truncated or corrupt attempt record never slips through the remote SSH projection.
  */
-export const SupersededAttemptSummarySchema = z.strictObject({
+const SupersededAttemptSummarySchema = z.strictObject({
   schemaVersion: z.literal(2),
   attemptId: z.uuid(),
   sha: GitShaSchema,

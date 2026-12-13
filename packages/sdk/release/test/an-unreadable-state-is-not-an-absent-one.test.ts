@@ -21,7 +21,6 @@ import {
   nodePlaneManifestFile,
   readNodePlaneManifest,
 } from '../src/node/read/plane-manifest.ts';
-import { readNodePublications } from '../src/node/release/publication-registry.ts';
 import { readNodeRouteRegistry } from '../src/node/route/registry.ts';
 import {
   nodeSurfaceFile,
@@ -29,7 +28,6 @@ import {
   readInstalledNodeSurfaceOutcome,
 } from '../src/node/update/surface.ts';
 import { readWorktreeSummary } from '../src/node/worktree/read.ts';
-import { recordNodePublication } from './fixtures/node-publication-record.ts';
 
 const temp = temporaryRoots();
 const identity: ReleaseObservationIdentity = {
@@ -54,37 +52,6 @@ async function stateRoots(file: (root: string) => string) {
   const absent = await temp('devkit-absent-state-');
   return { unreadable, absent };
 }
-
-test('the publication registry is empty when absent and refuses when unreadable, and a record never overwrites it', async () => {
-  const { unreadable, absent } = await stateRoots((root) =>
-    path.join(root, 'runtime', 'publications.json'),
-  );
-  expect(await readNodePublications(absent)).toMatchObject({
-    revision: 0,
-    publications: [],
-  });
-  await expect(readNodePublications(unreadable)).rejects.toMatchObject({
-    message: expect.stringContaining('node-publication-registry-unavailable'),
-    cause: expect.objectContaining({ code: 'EISDIR' }),
-  });
-  await expect(
-    recordNodePublication({
-      stateRoot: unreadable,
-      publication: {
-        version: '1.0.0',
-        candidateSha: 'a'.repeat(40),
-        channel: 'stable',
-        boundary: 'release-verified',
-        verified: true,
-        tagObject: null,
-        suiteDigest: null,
-        channelRevision: null,
-        sealedAt: '2026-10-01T00:00:00.000Z',
-        recordedAt: '2026-10-01T00:00:00.000Z',
-      },
-    }),
-  ).rejects.toThrow('node-publication-registry-unavailable');
-});
 
 test('the route registry is empty when absent and refuses when unreadable', async () => {
   const { unreadable, absent } = await stateRoots((root) =>

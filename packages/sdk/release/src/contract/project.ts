@@ -92,18 +92,24 @@ export function bindReleaseProject(
  * server is refused by name, because its release tree admits only the deployment's own units.
  */
 function deploymentReadersOn(
-  project: Pick<RepositoryReleaseProject, 'runtimeManifest'>,
+  project: Pick<RepositoryReleaseProject, 'runtimeManifest' | 'webServerTraversal'>,
   node: ReleaseNodeFacts,
 ): DeploymentReader[] {
   const served = (project.runtimeManifest?.targets ?? []).filter(
     (target) => target.kind === 'static',
   );
-  if (served.length === 0) return [];
-  if (node.webServer === undefined)
+  const traversal = project.webServerTraversal;
+  if (served.length === 0 && traversal === undefined) return [];
+  if (node.webServer === undefined) {
+    const subject =
+      served.length > 0
+        ? `${served.map((target) => target.id).join(', ')} is served by the node's web server from the release tree`
+        : `this deployment declares webServerTraversal: '${traversal}' for the node's web server`;
     throw new ReleaseRefusal(
       'deployment-readers-missing',
-      `${served.map((target) => target.id).join(', ')} is served by the node's web server from the release tree, which admits only the deployment's owner and its units, and this node's profile names no web server account. On the node, add the account its web server runs as to node-profile.json ("webServer": { "user": "www-data" } on Debian) and write it with node-policy write --file node-profile.json, then release again`,
+      `${subject}, which admits only the deployment's owner and its units, and this node's profile names no web server account. On the node, add the account its web server runs as to node-profile.json ("webServer": { "user": "www-data" } on Debian) and write it with node-policy write --file node-profile.json, then release again`,
     );
+  }
   return [node.webServer];
 }
 

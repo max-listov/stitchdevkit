@@ -183,7 +183,7 @@ describe('non-utc-release-version-zone semantic rule', () => {
     const root = await tempRoot('devkit-utc-zone-verdict-');
     await mkdir(path.join(root, 'src'), { recursive: true });
     await mkdir(path.join(root, 'scripts/release'), { recursive: true });
-    await writeFile(path.join(root, 'src/index.ts'), 'export const ok = true;\n');
+    await writeFile(path.join(root, 'src/index.ts'), 'console.log(true);\n');
     await writeFile(
       path.join(root, 'scripts/release/project-config.ts'),
       [

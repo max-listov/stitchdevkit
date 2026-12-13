@@ -89,12 +89,6 @@ export function residentNodeObservationService(input: {
         requestId: request.requestId,
         operation: 'node-databases-read',
       }),
-    'node-publications-read': ({ input: request, req }) =>
-      processRequest(callerOf(req), {
-        schema: 'resident-node-read-request/v1',
-        requestId: request.requestId,
-        operation: 'node-publications-read',
-      }),
     'node-execution-capability-read': ({ input: request, req }) =>
       processRequest(callerOf(req), {
         schema: 'resident-node-read-request/v1',

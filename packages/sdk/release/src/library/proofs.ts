@@ -31,7 +31,7 @@ import type { NodeReceiptProof, WorkflowRunProof } from './contract.ts';
  */
 export const CI_RUN_LISTING_WAIT_MS = 60_000;
 export const CI_RUN_LISTING_POLL_MS = 5_000;
-export const CI_RETRY_POLL_MS = 5_000;
+const CI_RETRY_POLL_MS = 5_000;
 const MAX_WATCHED_ATTEMPTS = 5;
 const RETRYABLE_CONCLUSIONS = new Set(['failure', 'timed_out', 'startup_failure']);
 
@@ -74,7 +74,7 @@ const voiceOf = (proof: WorkflowRunProof) => proof.start ?? proof.settle;
  * A run of this commit that is green or still going is kept; a red one is started again, because
  * a release run a second time is the operator saying the cause is gone.
  */
-export async function startWorkflowRun(
+async function startWorkflowRun(
   context: ReleaseContext,
   input: { repository: string; proof: WorkflowRunProof; ref: string; sha: string },
 ): Promise<void> {

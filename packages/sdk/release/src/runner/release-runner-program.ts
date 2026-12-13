@@ -1,12 +1,13 @@
 import { lstat } from 'node:fs/promises';
 import path from 'node:path';
 import { isMissing, presenceOf } from '../../../src/fs-presence.ts';
+import type { AppTreeSnapshot } from '../app/app-tree.ts';
 import {
   assertRunnerEntrypointInsideProject,
   isSameOrAncestor,
 } from '../artifact/project-containment.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
-import type { ReleaseProject } from '../contract/project.ts';
+import type { RepositoryReleaseProject } from '../contract/project.ts';
 import { canonicalRepositoryPath } from '../system/repository-path.ts';
 
 /**
@@ -29,23 +30,31 @@ export interface ReleaseRunnerProgram {
   graphRoot: string;
   /** What runs this runner again with other arguments: the runner file, or the `devkit-release` program. */
   invocation: readonly string[];
+  /** Declared release unit targets when present on the project (`productRelease.unit.targets`). */
+  targets?: readonly string[];
 }
 
 /** What the runner is resolved from: a deploy configuration, or the part of one a command was given. */
 export type ReleaseRunnerSource = Pick<
   ReleaseDeployConfig,
   'projectRoot' | 'runnerEntrypoint' | 'generatedRunner'
-> & { project: Pick<ReleaseProject, 'candidate'> };
+> & {
+  project: Pick<RepositoryReleaseProject, 'candidate'> &
+    Partial<Pick<RepositoryReleaseProject, 'productRelease'>>;
+};
 
 /**
  * The runner DevKit generates for a declaration: the body every project's own runner had, one call
- * of `runReleaseProjectCommand` with the declaration module and the project root next to it. It is a
- * function of the two paths alone, so two builds of one tree are the same bytes.
+ * of `runReleaseProjectCommand` with the declaration module and the project root next to it, and
+ * what expanding a short declaration read of the repository, because the node it runs on holds the
+ * runner and not the repository. It is a function of the paths and of that tree, so two builds of
+ * one tree are the same bytes.
  */
 export function generatedRunnerSource(input: {
   entrypoint: string;
   declaration: string;
   projectRoot: string;
+  appTree?: AppTreeSnapshot | undefined;
 }): string {
   const root =
     path
@@ -60,6 +69,10 @@ export function generatedRunnerSource(input: {
     '  declaration,',
     `  projectRoot: path.resolve(import.meta.dir, ${JSON.stringify(root)}),`,
     '  args: Bun.argv.slice(2),',
+    ...(input.appTree !== undefined
+      ? [`  appTree: ${JSON.stringify(input.appTree)},`]
+      : []),
+    '  reportFailures: true,',
     '});',
     '',
   ].join('\n');
@@ -67,12 +80,15 @@ export function generatedRunnerSource(input: {
 
 /** The runner of `source`, without asking the disk: what a command passes on and runs again. */
 export function releaseRunnerProgram(source: ReleaseRunnerSource): ReleaseRunnerProgram {
+  const targets = source.project.productRelease?.unit.targets;
+  const targetFields = targets !== undefined ? { targets: [...targets] } : {};
   const generated = source.generatedRunner;
   if (!generated)
     return {
       entrypoint: source.runnerEntrypoint,
       graphRoot: source.runnerEntrypoint,
       invocation: [source.runnerEntrypoint],
+      ...targetFields,
     };
   /* `defineReleaseDeployConfig` holds the declaration to the runner's directory, which the source imports it from. */
   return {
@@ -82,10 +98,12 @@ export function releaseRunnerProgram(source: ReleaseRunnerSource): ReleaseRunner
         entrypoint: source.runnerEntrypoint,
         declaration: generated.declaration,
         projectRoot: source.projectRoot,
+        appTree: generated.appTree,
       }),
     },
     graphRoot: generated.declaration,
     invocation: [generated.program],
+    ...targetFields,
   };
 }
 

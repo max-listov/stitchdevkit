@@ -212,8 +212,7 @@ export async function runNodeServiceDeclare(input: {
     write(JSON.stringify(answer));
     return;
   }
-  const selectedService = requestedService;
-  if (selectedService === CONSUMER_UPDATE_AUTHORITY_SERVICE) {
+  if (requestedService === CONSUMER_UPDATE_AUTHORITY_SERVICE) {
     const answer = await declareConsumerUpdateAuthority({
       profile,
       paths: hostAppsPlatformPaths(

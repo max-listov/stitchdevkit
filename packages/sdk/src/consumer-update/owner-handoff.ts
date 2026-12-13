@@ -9,7 +9,7 @@ import { ambientEnvironmentWithoutInspector, runFiniteCommand } from '../command
  * own process group with the updater's own streams: its progress is seen as it happens, a Ctrl-C at
  * the terminal reaches it, and its exit code is the updater's.
  */
-export interface OwnerHandoffRequest {
+interface OwnerHandoffRequest {
   consumerRoot: string;
   /** The Wire node the operator wrote beside the origin profile as issuer; absent, the owning command uses its own node. */
   issuerNode: string | null;
@@ -36,8 +36,7 @@ export function ownerHandoffArguments(request: OwnerHandoffRequest): string[] {
 }
 
 export type OwnerHandoffOutcome =
-  | { status: 'no-owning-command' }
-  | { status: 'handed-off'; exitCode: number };
+  { status: 'no-owning-command' } | { status: 'handed-off'; exitCode: number };
 
 /** An update waits for the consumer to be quiet and for the owner worker; the bound is a runaway's, not a pace. */
 const HANDOFF_TIMEOUT_MS = 30 * 60 * 1000;

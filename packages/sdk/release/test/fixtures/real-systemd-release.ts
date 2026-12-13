@@ -89,7 +89,7 @@ export const PROBE_ACCOUNT: {
   readonly uid: number;
 } = { user: 'nobody', group: 'nogroup', uid: 65534 };
 
-export interface ProbeRole {
+interface ProbeRole {
   name: string;
   dependsOn?: string[];
   /**

@@ -46,7 +46,6 @@ const CompatibleResidentNodeOperationSchema = z.enum([
   'node-ports-read',
   'node-routes-read',
   'node-databases-read',
-  'node-publications-read',
   'node-execution-capability-read',
   NODE_DEV_STANDS_READ,
   NODE_TRAFFIC_SWITCH_READ,
@@ -83,9 +82,6 @@ const CompatibleNodeTrafficSwitchSchema = z.looseObject({
   declared: z.boolean(),
   findings: z.array(z.string()),
   routes: z.looseObject({ status: z.string() }),
-});
-const CompatibleNodePublicationsSchema = z.looseObject({
-  schema: z.literal('node-publications/v1'),
 });
 export const CompatibleNodePlaneReadResultSchema = z.looseObject({
   schema: z.literal('node-plane-read/v1'),
@@ -216,11 +212,6 @@ const CompatibleResidentNodeReadResponseSchema = z.union([
     status: z.literal('ok'),
     operation: z.literal('node-databases-read'),
     result: CompatibleNodeDatabasesSchema,
-  }),
-  CompatibleResponseBaseSchema.extend({
-    status: z.literal('ok'),
-    operation: z.literal('node-publications-read'),
-    result: CompatibleNodePublicationsSchema,
   }),
   CompatibleResponseBaseSchema.extend({
     status: z.literal('ok'),

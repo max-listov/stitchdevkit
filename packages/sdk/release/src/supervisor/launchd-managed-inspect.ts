@@ -270,7 +270,7 @@ export function launchdSnapshotToUnitSnapshot(
 }
 
 /** Options for settling a freshly bootstrapped or kickstarted macOS LaunchAgent. */
-export interface WaitForLaunchdStartSettlementInput {
+interface WaitForLaunchdStartSettlementInput {
   readonly domain: string;
   readonly label: string;
   readonly mode: 'bootstrap' | 'kickstart';

@@ -11,7 +11,7 @@ const EntitlementSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/);
  * certificate is accepted outside the App Store, and its common name carries the team, so the
  * team the verification demands is read from the identity rather than declared beside it.
  */
-export const DeveloperIdentitySchema = z
+const DeveloperIdentitySchema = z
   .string()
   .regex(
     /^Developer ID Application: .+ \([A-Z0-9]{10}\)$/,
@@ -83,7 +83,7 @@ const ChannelUrlSchema = z.url().superRefine((raw, context) => {
     });
 });
 
-export const DesktopReleaseDataSchema = z
+const DesktopReleaseDataSchema = z
   .strictObject({
     schema: z.literal('desktop-release/v1').default('desktop-release/v1'),
     /** Names the package file and the receipt; the application's own id, not a bundle id. */

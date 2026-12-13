@@ -239,6 +239,7 @@ export async function createConsumerInstallPlan(input: {
     receiptPackageFiles.add(entry.packageFile);
   }
   await assertConsumerSdkTopology({
+    consumerRoot,
     items,
     packageRoots: topology.packageRoots,
     packageContents,

@@ -16,7 +16,7 @@ export const DEFAULT_GATE_ATTESTATION_PATH = '.devkit/gates.json';
  * Stated as exclusions on purpose: a path nobody classified is gate-impacting,
  * so forgetting to describe a new directory costs a re-run, not a false pass.
  */
-export const GateImpactSchema = z.object({
+const GateImpactSchema = z.object({
   excludedPaths: z.array(z.string().min(1)).default([]),
 });
 
@@ -52,7 +52,7 @@ const GateInputPatternSchema = SharedInputPatternSchema.refine(
   'scoped step.inputs must not use catch-all patterns ("**", "**/*", "*"); omit inputs for whole-tree steps',
 );
 
-export const ConsumerGateStepSchema = z.strictObject({
+const ConsumerGateStepSchema = z.strictObject({
   name: z.string().min(1).max(200),
   command: z.string().min(1),
   wave: z.int().min(1).max(1000).optional(),
@@ -180,7 +180,7 @@ export const QUALITY_CHECK_COMMAND = 'bun devkit quality check';
 const PACKAGE_SCRIPT_GATE = /^bun run (\S+)$/u;
 
 /** A gate command as a release runs it: `bun` with `args`, under the step name `name`. */
-export interface GateCommandStep {
+interface GateCommandStep {
   /** The `package.json` script, or `quality` for the quality step. */
   readonly name: string;
   readonly args: readonly string[];
@@ -248,8 +248,4 @@ export const ConsumerReceiptSchema = z.object({
 export type ConsumerReceipt = z.infer<typeof ConsumerReceiptSchema>;
 
 export type ConsumerState =
-  | 'verified'
-  | 'unverified'
-  | 'stale'
-  | 'needs-update'
-  | 'invalid';
+  'verified' | 'unverified' | 'stale' | 'needs-update' | 'invalid';

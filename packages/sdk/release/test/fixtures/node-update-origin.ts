@@ -3,11 +3,11 @@ import path from 'node:path';
 import {
   createSuiteManifest,
   DEVKIT_PACKAGE_NAME,
-  type DevKitPackageName,
   fileSha256,
   generateReleaseOriginIdentity,
   readReleaseOriginPrivateKey,
   readReleaseOriginPublicKey,
+  type SuitePackage,
   stageReleaseOrigin,
   writeConsumerOriginProfile,
 } from 'stitchdevkit';
@@ -57,18 +57,16 @@ export async function offerUpdateRelease(input: {
 }): Promise<void> {
   const suiteRoot = path.join(input.root, `suite-${input.version}`);
   await mkdir(suiteRoot, { recursive: true });
-  const packages = [];
-  const name: DevKitPackageName = DEVKIT_PACKAGE_NAME;
-  const base = name.replace(/^@/, '').replaceAll('/', '-');
-  const archive = `${base}-${input.version}.tgz`;
+  const packages: SuitePackage[] = [];
+  const archive = `${DEVKIT_PACKAGE_NAME}-${input.version}.tgz`;
   const archivePath = path.join(suiteRoot, archive);
-  await writeFile(archivePath, `archive:${name}:${input.version}`);
+  await writeFile(archivePath, `archive:${DEVKIT_PACKAGE_NAME}:${input.version}`);
   const packageManifest = `${archive}.manifest.json`;
   const manifestPath = path.join(suiteRoot, packageManifest);
   await writeFile(
     manifestPath,
     `${JSON.stringify({
-      name,
+      name: DEVKIT_PACKAGE_NAME,
       version: input.version,
       sourceSha,
       archive,
@@ -76,7 +74,7 @@ export async function offerUpdateRelease(input: {
     })}\n`,
   );
   packages.push({
-    name,
+    name: DEVKIT_PACKAGE_NAME,
     version: input.version,
     archive,
     manifest: packageManifest,

@@ -149,6 +149,7 @@ export async function activateRelease(
           activeSha && activeSha !== options.sha
             ? createReleaseLayout({ ...options, sha: activeSha })
             : null,
+        onPendingHandoff: internal.onPredecessorHandoff,
         activation: {
           maintenanceQuiescence,
           privateEnvironment,

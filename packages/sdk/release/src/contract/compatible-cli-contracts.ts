@@ -2,7 +2,6 @@ import type { z } from 'zod';
 import {
   ContractDeploymentIdentityContract,
   contractGitSha,
-  contractInt,
   contractNonEmptyString,
   contractNonNegInt,
   contractNumber,
@@ -16,12 +15,11 @@ import {
   contractLiteral,
   contractNullable,
   contractObject,
-  contractOptional,
-  contractRecord,
   contractUnion,
   openEnum,
   type ReaderOf,
 } from './node-contract-shape.ts';
+import { NodeMemoryPauseSnapshotContract } from './node-memory-pause-contract.ts';
 
 /*
  * Tolerant reader schemas for CLI action JSON outputs that external observers parse without
@@ -60,7 +58,7 @@ const CompatibleDeploymentInstallPlanContract = contractObject({
   digest: contractSha256Hex(),
 });
 
-export const CompatibleDeploymentInstallResultContract = contractUnion([
+const CompatibleDeploymentInstallResultContract = contractUnion([
   contractObject({
     schema: contractLiteral('deployment-install-result/v1'),
     status: contractLiteral('planned'),
@@ -107,7 +105,7 @@ const LocalCheckEntryRefusalContract = openEnum([
   'liveness-unmeasurable',
 ]);
 
-export const CompatibleLocalCheckCachePlanContract = contractObject({
+const CompatibleLocalCheckCachePlanContract = contractObject({
   schema: contractLiteral('local-check-cache-plan/v1'),
   root: contractNonEmptyString(1_024),
   rootIdentity: contractNullable(LocalCheckIdentityContract),
@@ -144,7 +142,7 @@ const LocalCheckApplyRefusalContract = openEnum([
   'changed-after-plan',
 ]);
 
-export const CompatibleLocalCheckCacheReceiptContract = contractObject({
+const CompatibleLocalCheckCacheReceiptContract = contractObject({
   schema: contractLiteral('local-check-cache-receipt/v1'),
   planId: contractString(),
   root: contractString(),
@@ -165,57 +163,9 @@ export type CompatibleLocalCheckCacheReceipt = ReaderOf<
   typeof CompatibleLocalCheckCacheReceiptContract
 >;
 
-const CompatibleNodeMemoryPauseEntryContract = contractObject({
-  pid: contractInt({ min: 1 }),
-  stands: contractArray(contractNonEmptyString(256)),
-  pausedAt: contractUtcInstant(),
-  returnedAt: contractNullable(contractUtcInstant()),
-  state: openEnum(['active', 'returned', 'orphaned', 'unknown']),
-  admissionId: contractNullable(contractNonEmptyString(64)),
-  label: contractNullable(contractNonEmptyString(256)),
-  project: contractNullable(contractNonEmptyString(128)),
-  kind: contractNullable(openEnum(['test', 'build', 'gate', 'release', 'other'])),
-  reasons: contractRecord(contractString()),
-  expectedDurationMs: contractNullable(contractInt({ min: 1 })),
-  expectedReturnAt: contractNullable(contractUtcInstant()),
-});
-
-const CompatibleNodeMemoryPauseHistoryEntryContract = contractObject({
-  stand: contractOptional(contractNonEmptyString(256)),
-  stands: contractOptional(contractArray(contractNonEmptyString(256))),
-  pausedAt: contractOptional(contractUtcInstant()),
-  returnedAt: contractOptional(contractNullable(contractUtcInstant())),
-  recordedAt: contractOptional(contractUtcInstant()),
-  outcome: contractOptional(openEnum(['returned', 'failed', 'orphaned', 'unknown'])),
-  reason: contractOptional(contractNullable(contractString())),
-});
-
-export const CompatibleNodeMemoryPauseSnapshotContract = contractUnion([
-  contractObject({
-    status: contractLiteral('ok'),
-    observedAt: contractUtcInstant(),
-    pauses: contractArray(CompatibleNodeMemoryPauseEntryContract),
-    history: contractArray(CompatibleNodeMemoryPauseHistoryEntryContract),
-    configuredStands: contractArray(
-      contractObject({
-        name: contractNonEmptyString(256),
-        reason: contractString(),
-      }),
-    ),
-  }),
-  contractObject({
-    status: contractLiteral('unmanaged'),
-    observedAt: contractUtcInstant(),
-  }),
-  contractObject({
-    status: contractLiteral('unavailable'),
-    observedAt: contractUtcInstant(),
-    reason: openEnum(['policy-unreadable', 'records-unreadable', 'record-invalid']),
-    detail: contractNonEmptyString(1_024),
-  }),
-]);
+/** The reader of `node-stand-pauses-read --json`, from the one declaration its writer uses. */
 export const CompatibleNodeMemoryPauseSnapshotSchema =
-  CompatibleNodeMemoryPauseSnapshotContract.reader;
+  NodeMemoryPauseSnapshotContract.reader;
 export type CompatibleNodeMemoryPauseSnapshot = z.infer<
   typeof CompatibleNodeMemoryPauseSnapshotSchema
 >;

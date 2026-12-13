@@ -51,7 +51,7 @@ const STEP_OUTPUT_MAX_BYTES = 4 * 1024 * 1024;
 const BUILD_TAIL_MAX_BYTES = 256 * 1024;
 const MINUTE = 60_000;
 /** Apple's notary service answers in minutes and sometimes in most of an hour. */
-export const NOTARIZATION_TIMEOUT_MS = 60 * MINUTE;
+const NOTARIZATION_TIMEOUT_MS = 60 * MINUTE;
 const LOCAL_TIMEOUT_MS = 10 * MINUTE;
 
 function createTailBuffer(maxBytes: number) {
@@ -283,7 +283,7 @@ const readSignature = (file: string): DesktopStep => ({
 });
 
 /** The identity, the team and the hardened runtime of one signature (`codesign -dv` on stderr). */
-export function judgeSignature(input: {
+function judgeSignature(input: {
   label: string;
   display: string;
   identity: string;

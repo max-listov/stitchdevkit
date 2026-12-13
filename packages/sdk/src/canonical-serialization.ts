@@ -6,12 +6,7 @@ import { CANONICAL_JSON_LIMITS } from './canonical-json-policy.ts';
  * say the value is not finite plain JSON data.
  */
 export type CanonicalJsonRefusal =
-  | 'cycle'
-  | 'negative-zero'
-  | 'depth'
-  | 'nodes'
-  | 'bytes'
-  | 'not-json';
+  'cycle' | 'negative-zero' | 'depth' | 'nodes' | 'bytes' | 'not-json';
 
 const REFUSAL_MESSAGES: Record<CanonicalJsonRefusal, string> = {
   cycle: 'Value contains a cycle',

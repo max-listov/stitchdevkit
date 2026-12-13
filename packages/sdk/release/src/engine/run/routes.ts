@@ -159,6 +159,9 @@ const runRollback: Route = async (context) => {
         onEvidence: (evidence) => {
           context.processActivation = evidence;
         },
+        onPredecessorHandoff: (handoff) => {
+          context.pendingPredecessorHandoff = handoff;
+        },
       }),
   );
   const processActivation = context.processActivation;

@@ -33,7 +33,7 @@ export const LauncherRefusalSchema = z.strictObject({
     .max(100),
   detail: z.string().min(1).max(REFUSAL_DETAIL_CHARACTERS),
 });
-export type LauncherRefusal = z.infer<typeof LauncherRefusalSchema>;
+type LauncherRefusal = z.infer<typeof LauncherRefusalSchema>;
 
 /**
  * Leaves the words of `error` where the guardian asked for them, in the launcher's private record

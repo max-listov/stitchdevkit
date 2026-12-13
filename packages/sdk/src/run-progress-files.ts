@@ -39,7 +39,7 @@ export class RunProgressReadError extends Error {
   }
 }
 
-export function runProgressModes(visibility: RunProgressVisibility): {
+function runProgressModes(visibility: RunProgressVisibility): {
   directory: number;
   file: number;
 } {
@@ -52,15 +52,15 @@ export function runProgressModes(visibility: RunProgressVisibility): {
   return { directory: 0o700, file: 0o600 };
 }
 
-export function runProgressFilePath(root: string, id: string): string {
+function runProgressFilePath(root: string, id: string): string {
   return path.join(root, `${UUID_SCHEMA.parse(id)}.json`);
 }
 
-export function runProgressHistoryDirectory(root: string): string {
+function runProgressHistoryDirectory(root: string): string {
   return path.join(root, HISTORY_DIRECTORY);
 }
 
-export function runProgressHistoryFilePath(
+function runProgressHistoryFilePath(
   root: string,
   project: string,
   planDigest: string,

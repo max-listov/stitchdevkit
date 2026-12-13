@@ -4,11 +4,13 @@ import { writeFileAtomic } from 'stitchkit/files';
 import { sha256Hex } from '../../../src/canonical-json.ts';
 import { orNullWhenAbsent } from '../../../src/fs-presence.ts';
 import { processStopWaves } from '../process/process-stop-order.ts';
+import { existingLaunchdOwner } from '../supervisor/launchd-application.ts';
 import {
   sameLaunchdPlistPath,
   stopLaunchdAgent,
 } from '../supervisor/launchd-managed-agent.ts';
 import { inspectLaunchdAgent } from '../supervisor/launchd-managed-inspect.ts';
+import { requireConsistentLaunchdJob } from '../supervisor/launchd-signed-launcher.ts';
 import {
   type DevStandDeclaration,
   type DevStandRole,
@@ -139,6 +141,12 @@ export async function applyLaunchdDevStand(input: {
         canonicalRepoRoot,
         bytes: read.bytes,
       });
+      try {
+        const xml = new TextDecoder().decode(read.bytes);
+        requireConsistentLaunchdJob(xml, await existingLaunchdOwner(xml, plan.launcher));
+      } catch (error) {
+        rethrowLaunchdRefusal(error);
+      }
       await refuseIfForeignLoadedLabel({
         domain,
         paths: entry,
@@ -481,6 +489,8 @@ export async function removeLaunchdDevStand(input: {
     removedUnits,
     alreadyAbsentUnits,
     memoryPolicy,
+    /* `dev-stands.json` declares systemd roles; a launchd stand is not in it. */
+    withdrawnDeclarations: [],
     warnings: [...memoryPolicy.warnings],
   };
 }

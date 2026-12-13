@@ -62,7 +62,7 @@ export function systemdUnitCrashLoops(unit: {
  * (a package script, so the sender is a child of the main process), `main` and `exec` both timed
  * out and only `all` took it.
  */
-export type SystemdNotifySender = 'main-process' | 'launched-child';
+type SystemdNotifySender = 'main-process' | 'launched-child';
 
 /**
  * The start type of a long-running unit.
@@ -82,7 +82,7 @@ export function renderServiceStartDirectives(
   ];
 }
 
-export interface SystemdRestartDeclaration {
+interface SystemdRestartDeclaration {
   condition: 'always' | 'on-failure' | 'no';
   delayMs: number;
   backoff?: SystemdRestartBackoff | undefined;

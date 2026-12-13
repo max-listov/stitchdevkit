@@ -1,38 +1,20 @@
-import path from 'node:path';
-import { runFiniteCommand } from '../../../src/command.ts';
+import type { AppsControlAction, AppsControlTarget } from '../apps-control/contract.ts';
 import type { HostAppRow } from '../host-apps/contract.ts';
 import { DEV_STAND_ZERO_RELEASE_SHA } from '../host-apps/dev-stand-discovery.ts';
 import {
   type HostAppsRestartObservation,
   observeHostAppsRestart,
 } from '../host-apps/restart-observation.ts';
-import { LAUNCHCTL } from '../supervisor/launchctl-stage.ts';
-import {
-  type LaunchctlRunner,
-  loadAndStartLaunchdAgent,
-  resolveLaunchdUserDomain,
-  restartLaunchdAgent,
-  stopLaunchdAgent,
-} from '../supervisor/launchd-managed-agent.ts';
-import { defaultDarwinLaunchdPaths } from '../supervisor/launchd-managed-plist.ts';
-import {
-  type AppsDeleteHostOptions,
-  type AppsUnitControlResult,
-  defaultSystemctlRunner,
-  runDarwinUnitDelete,
-  runLinuxUnitDelete,
-  validateDarwinUnit,
-  validateSystemdUnits,
-} from './console-delete.ts';
 import { type AppsConsoleModel, selectedAppsItem } from './console-model.ts';
+import type { AppsUnitControlResult } from './console-remove.ts';
 import { isCompletedOneshot } from './console-telemetry.ts';
 import { appsApplicationLabel } from './presenters.ts';
-
-export type AppsControlAction = 'stop' | 'start' | 'restart' | 'delete';
 
 export type AppsUnitController = (input: {
   readonly action: AppsControlAction;
   readonly units: readonly string[];
+  /** The application the units belong to, as the control journal records it; the units alone without one. */
+  readonly target?: AppsControlTarget;
   readonly signal?: AbortSignal;
 }) => Promise<AppsUnitControlResult>;
 
@@ -48,7 +30,29 @@ export interface AppsPendingAction {
     | {
         readonly kind: 'units';
         readonly units: readonly string[];
+        readonly target: AppsControlTarget;
       };
+}
+
+/** What the control journal names for the rows a console action reaches. */
+function controlTargetOf(
+  label: string,
+  rows: readonly HostAppRow[],
+  units: readonly string[],
+): AppsControlTarget {
+  const environments = new Set(rows.map((row) => row.identity.environment));
+  const kind =
+    environments.size === 1 && environments.has('quick-run')
+      ? 'quick-run'
+      : [...environments].every((environment) => environment === 'development')
+        ? 'dev-stand'
+        : 'deployment';
+  return {
+    kind,
+    id: label,
+    roles: [...new Set(rows.map((row) => row.process))].slice(0, 64),
+    units: [...units].slice(0, 64),
+  };
 }
 
 const STOPPABLE_STATES: ReadonlySet<HostAppRow['state']> = new Set([
@@ -60,8 +64,8 @@ const STOPPABLE_STATES: ReadonlySet<HostAppRow['state']> = new Set([
   'failed',
 ]);
 
-const MANAGED_DELETE_REFUSAL =
-  'Cannot delete managed production deployment from console; use release retire';
+const MANAGED_REMOVE_REFUSAL =
+  'Cannot remove managed production deployment from console; use release retire';
 
 function isLocallyRemovableDevRow(row: HostAppRow): boolean {
   return (
@@ -74,7 +78,7 @@ function isLocallyRemovableDevRow(row: HostAppRow): boolean {
 function formatActionVerb(action: AppsControlAction): string {
   if (action === 'stop') return 'Stop';
   if (action === 'start') return 'Start';
-  if (action === 'delete') return 'Delete';
+  if (action === 'remove') return 'Remove';
   return 'Restart';
 }
 
@@ -111,10 +115,10 @@ export function planAppsControlAction(
 
   if (current.kind === 'group') {
     const { alias, rows, hiddenCompletedRows } = current.group;
-    if (action === 'delete') {
+    if (action === 'remove') {
       const allGroupRows = [...rows, ...hiddenCompletedRows];
       if (!allGroupRows.every(isLocallyRemovableDevRow)) {
-        return { kind: 'refused', message: MANAGED_DELETE_REFUSAL };
+        return { kind: 'refused', message: MANAGED_REMOVE_REFUSAL };
       }
       const units = [
         ...new Set(allGroupRows.flatMap((row) => (row.unit ? [row.unit] : []))),
@@ -122,14 +126,18 @@ export function planAppsControlAction(
       if (units.length === 0) {
         return { kind: 'refused', message: `${alias} has no removable service units.` };
       }
-      const summary = `Delete ${alias} (${units.length} ${units.length === 1 ? 'unit' : 'units'}: ${summarizeRoleNames(allGroupRows)})`;
+      const summary = `Remove ${alias} (${units.length} ${units.length === 1 ? 'unit' : 'units'}: ${summarizeRoleNames(allGroupRows)})`;
       return {
         kind: 'ready',
         pending: {
-          action: 'delete',
+          action: 'remove',
           label: alias,
           summary,
-          execution: { kind: 'units', units },
+          execution: {
+            kind: 'units',
+            units,
+            target: controlTargetOf(alias, allGroupRows, units),
+          },
         },
       };
     }
@@ -173,7 +181,11 @@ export function planAppsControlAction(
         action,
         label: alias,
         summary,
-        execution: { kind: 'units', units },
+        execution: {
+          kind: 'units',
+          units,
+          target: controlTargetOf(alias, targets, units),
+        },
       },
     };
   }
@@ -183,23 +195,27 @@ export function planAppsControlAction(
   const fact = model.nodeActivity?.appFacts.get(row.selector);
   const completedOneshot = isCompletedOneshot(row, fact, model.nodeActivity);
 
-  if (action === 'delete') {
+  if (action === 'remove') {
     if (!isLocallyRemovableDevRow(row)) {
-      return { kind: 'refused', message: MANAGED_DELETE_REFUSAL };
+      return { kind: 'refused', message: MANAGED_REMOVE_REFUSAL };
     }
     if (!row.unit) {
       return {
         kind: 'refused',
-        message: 'Delete unavailable: this process has no removable service unit.',
+        message: 'Remove unavailable: this process has no removable service unit.',
       };
     }
     return {
       kind: 'ready',
       pending: {
-        action: 'delete',
+        action: 'remove',
         label,
-        summary: `Delete ${label}`,
-        execution: { kind: 'units', units: [row.unit] },
+        summary: `Remove ${label}`,
+        execution: {
+          kind: 'units',
+          units: [row.unit],
+          target: controlTargetOf(label, [row], [row.unit]),
+        },
       },
     };
   }
@@ -231,7 +247,11 @@ export function planAppsControlAction(
         action: 'restart',
         label,
         summary: `Restart ${label}`,
-        execution: { kind: 'units', units: [row.unit] },
+        execution: {
+          kind: 'units',
+          units: [row.unit],
+          target: controlTargetOf(label, [row], [row.unit]),
+        },
       },
     };
   }
@@ -258,7 +278,11 @@ export function planAppsControlAction(
         action: 'stop',
         label,
         summary: `Stop ${label}`,
-        execution: { kind: 'units', units: [row.unit] },
+        execution: {
+          kind: 'units',
+          units: [row.unit],
+          target: controlTargetOf(label, [row], [row.unit]),
+        },
       },
     };
   }
@@ -272,7 +296,11 @@ export function planAppsControlAction(
       action: 'start',
       label,
       summary: `Start ${label}`,
-      execution: { kind: 'units', units: [row.unit] },
+      execution: {
+        kind: 'units',
+        units: [row.unit],
+        target: controlTargetOf(label, [row], [row.unit]),
+      },
     },
   };
 }
@@ -303,179 +331,18 @@ export function describePendingControl(
     };
   }
   const verb = pending.action.toUpperCase();
-  const isDelete = pending.action === 'delete';
+  const isRemove = pending.action === 'remove';
   return {
     title: isPending ? `${verb} PENDING` : `CONFIRM ${verb}`,
     headline: isPending
-      ? `${pending.summary} — ${isDelete ? 'removing…' : 'running…'}`
+      ? `${pending.summary} — ${isRemove ? 'removing…' : 'running…'}`
       : `${pending.summary}?`,
-    detail: isDelete
+    detail: isRemove
       ? `Stops and removes owned unit files: ${pending.execution.units.join(', ')}`
       : `Units: ${pending.execution.units.join(', ')}`,
     prompt: isPending
       ? 'Waiting for the service manager; navigation remains available.'
       : 'y confirm · n / Escape cancel',
     footer: isPending ? 'waiting on service manager' : 'y confirm · n / esc cancel',
-  };
-}
-
-async function runLinuxUnitControl(
-  action: AppsControlAction,
-  units: readonly string[],
-  signal?: AbortSignal,
-  hostOptions?: AppsDeleteHostOptions,
-): Promise<AppsUnitControlResult> {
-  if (action === 'delete') {
-    return runLinuxUnitDelete(units, {
-      ...hostOptions,
-      ...(signal ? { signal } : {}),
-    });
-  }
-  const error = validateSystemdUnits(units);
-  if (error) return { status: 'failed', detail: error };
-  const runSystemctl = hostOptions?.runSystemctl ?? defaultSystemctlRunner;
-
-  try {
-    if (action === 'start' || action === 'restart') {
-      try {
-        await runSystemctl(['reset-failed', '--', ...units], signal);
-      } catch {
-        // tolerates: reset-failed returns non-zero when units are not currently in failed state.
-        if (signal?.aborted) return { status: 'cancelled' };
-      }
-    }
-    const outcome = await runSystemctl([action, '--', ...units], signal);
-    if (outcome.exitCode === 0) {
-      if (action === 'stop') {
-        // tolerates: reset-failed exits non-zero when units are not in failed state.
-        await runSystemctl(['reset-failed', '--', ...units], signal).catch(
-          () => undefined,
-        );
-      }
-      return { status: 'ok' };
-    }
-    return {
-      status: 'failed',
-      detail:
-        outcome.stderr ||
-        outcome.stdout ||
-        `systemctl ${action} exited with ${outcome.exitCode ?? outcome.signal ?? 'error'}`,
-    };
-  } catch (caught) {
-    if (signal?.aborted) return { status: 'cancelled' };
-    return {
-      status: 'failed',
-      detail: caught instanceof Error ? caught.message : String(caught),
-    };
-  }
-}
-
-async function runDarwinUnitControl(
-  action: AppsControlAction,
-  units: readonly string[],
-  signal?: AbortSignal,
-  hostOptions?: AppsDeleteHostOptions,
-): Promise<AppsUnitControlResult> {
-  if (action === 'delete') {
-    return runDarwinUnitDelete(units, {
-      ...hostOptions,
-      ...(signal ? { signal } : {}),
-    });
-  }
-  const uid = hostOptions?.uid ?? process.getuid?.();
-  if (uid === undefined) {
-    return { status: 'unsupported', detail: 'macOS user domain uid is unavailable.' };
-  }
-  const agentsDir = hostOptions?.agentsDir ?? defaultDarwinLaunchdPaths().agentsDir;
-  const targets: Array<{ readonly label: string; readonly plistPath: string }> = [];
-  for (const unit of units) {
-    const validated = validateDarwinUnit(unit);
-    if ('error' in validated) return { status: 'failed', detail: validated.error };
-    targets.push({
-      label: validated.label,
-      plistPath: path.join(agentsDir, `${validated.label}.plist`),
-    });
-  }
-
-  const runLaunchctl: LaunchctlRunner =
-    hostOptions?.runLaunchctl ??
-    ((args, options) =>
-      runFiniteCommand({
-        argv: [LAUNCHCTL, ...args],
-        cwd: '/',
-        environment: 'ambient',
-        descendants: 'terminate-after-leader',
-        output: { capture: { maxBytes: 256 * 1024 } },
-        timeoutMs: options?.timeoutMs ?? 60_000,
-        ...(signal ? { signal } : {}),
-      }));
-
-  let domain: string;
-  try {
-    domain = await resolveLaunchdUserDomain(uid, runLaunchctl);
-  } catch (caught) {
-    if (signal?.aborted) return { status: 'cancelled' };
-    return {
-      status: 'failed',
-      detail: caught instanceof Error ? caught.message : String(caught),
-    };
-  }
-
-  for (const target of targets) {
-    const { label, plistPath } = target;
-    try {
-      if (action === 'stop') {
-        await stopLaunchdAgent({
-          domain,
-          label,
-          plistPath,
-          runLaunchctl,
-        });
-      } else if (action === 'restart') {
-        await restartLaunchdAgent({
-          domain,
-          label,
-          plistPath,
-          runLaunchctl,
-        });
-      } else {
-        await loadAndStartLaunchdAgent({
-          domain,
-          label,
-          plistPath,
-          runLaunchctl,
-          startNow: true,
-        });
-      }
-    } catch (caught) {
-      if (signal?.aborted) return { status: 'cancelled' };
-      return {
-        status: 'failed',
-        detail: caught instanceof Error ? caught.message : String(caught),
-      };
-    }
-  }
-  return { status: 'ok' };
-}
-
-/** Build the default host unit controller backed by `systemctl` (Linux) or `launchctl` (macOS). */
-export function createDefaultAppsUnitController(
-  platform: NodeJS.Platform = process.platform,
-  hostOptions?: AppsDeleteHostOptions,
-): AppsUnitController {
-  return async ({ action, units, signal }) => {
-    if (units.length === 0) {
-      return { status: 'failed', detail: 'No target units declared.' };
-    }
-    if (platform === 'linux') {
-      return runLinuxUnitControl(action, units, signal, hostOptions);
-    }
-    if (platform === 'darwin') {
-      return runDarwinUnitControl(action, units, signal, hostOptions);
-    }
-    return {
-      status: 'unsupported',
-      detail: `Unit control is unsupported on ${platform}.`,
-    };
   };
 }

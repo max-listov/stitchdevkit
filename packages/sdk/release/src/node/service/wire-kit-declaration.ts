@@ -30,7 +30,7 @@ async function runDescriptorCommand(command: WireKitDescriptorCommand): Promise<
 }
 
 /** What `node-service-declare --kit` needs to join the node's policy to the kit's service. */
-export interface KitWireService {
+interface KitWireService {
   service: string;
   endpointPath: string;
   socketPath: string;

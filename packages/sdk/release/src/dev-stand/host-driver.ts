@@ -8,7 +8,12 @@ import {
 } from '../../../src/command.ts';
 import { nodeTargetRoot } from '../../../src/node-target-root.ts';
 import { runTerminalCommand } from '../../../src/terminal-command.ts';
-import { parsePropertyRecords, scalarProperty } from '../foreign-text/systemctl.ts';
+import {
+  parsePropertyRecords,
+  parseSystemdRealtimeTimestamp,
+  scalarProperty,
+} from '../foreign-text/systemctl.ts';
+import { ensureSignedBundle } from '../host-apps/macos-bundle/bundle.ts';
 import type { ReleaseMemorySystemdProbe } from '../node/policy/release-memory-contract.ts';
 import {
   type NodeMemoryPauseSnapshot,
@@ -23,7 +28,10 @@ import {
   type LaunchdProcessMetrics,
   readLaunchdProcessMetrics,
 } from '../supervisor/launchd-managed-inspect.ts';
-import { defaultDarwinLaunchdPaths } from '../supervisor/launchd-managed-plist.ts';
+import {
+  defaultDarwinLaunchdPaths,
+  type ManagedLaunchdLauncher,
+} from '../supervisor/launchd-managed-plist.ts';
 import { lookupPosixGroup, lookupPosixPasswd } from '../system/os-identity.ts';
 import { type DevStandDeclaration, DevStandRunnerRefusal } from './contract.ts';
 import { hostExecutableLookup } from './executable.ts';
@@ -59,6 +67,10 @@ export interface DevStandSystemdUnitSnapshot {
   /** When the unit's start began and when it became active, on the monotonic clock in µs. */
   inactiveExitMonotonicUs?: number;
   activeEnterMonotonicUs?: number;
+  /** systemd's `NRestarts`: automatic restarts since the unit was last started by hand or loaded. */
+  restarts?: number;
+  /** When the running main process started (`ExecMainStartTimestamp`), ISO-8601; absent without one. */
+  startedAt?: string;
 }
 
 export interface DevStandResolvedIdentity extends PosixAccessIdentity {
@@ -89,6 +101,12 @@ export interface DevStandHostDriver {
   runJournalctlCapture: LaunchctlRunner;
   runJournalctlFollow: (args: readonly string[]) => Promise<number>;
   runLaunchctl: LaunchctlRunner;
+  /**
+   * The signed launcher a LaunchAgent of `devkit process` and `devkit dev` starts its command
+   * through (macOS): the StitchDevKit bundle, verified and installed again when it is missing or
+   * stale, so the job is filed under the app rather than under the interpreter it runs.
+   */
+  signedLaunchdLauncher: () => Promise<ManagedLaunchdLauncher>;
   readLaunchdProcessMetrics: (pid: number) => Promise<LaunchdProcessMetrics>;
   followLogFiles: (logPaths: readonly string[], lines: number) => Promise<number>;
   showUnits: (
@@ -138,7 +156,16 @@ function parseUnitSnapshots(
     const controlGroup = prop('ControlGroup');
     const inactiveExit = parseOptionalInt(prop('InactiveExitTimestampMonotonic'), 1);
     const activeEnter = parseOptionalInt(prop('ActiveEnterTimestampMonotonic'), 1);
+    const restarts = parseOptionalInt(prop('NRestarts'), 0);
+    const mainPid = parseOptionalInt(prop('MainPID'), 1);
+    /* The timestamp outlives its process, so it is the running process's only while there is one. */
+    const startedAt =
+      mainPid === null
+        ? null
+        : (parseSystemdRealtimeTimestamp(prop('ExecMainStartTimestamp'))?.iso ?? null);
     snapshots.set(unit, {
+      ...(restarts !== null ? { restarts } : {}),
+      ...(startedAt !== null ? { startedAt } : {}),
       ...(result ? { result } : {}),
       ...(controlGroup ? { controlGroup } : {}),
       ...(inactiveExit !== null ? { inactiveExitMonotonicUs: inactiveExit } : {}),
@@ -148,7 +175,7 @@ function parseUnitSnapshots(
       activeState: prop('ActiveState') ?? 'unknown',
       subState: prop('SubState') ?? 'unknown',
       fragmentPath: prop('FragmentPath') ?? '',
-      mainPid: parseOptionalInt(prop('MainPID'), 1),
+      mainPid,
       memoryCurrentBytes: parseOptionalInt(prop('MemoryCurrent'), 0),
     });
   }
@@ -263,7 +290,8 @@ export function createDefaultDevStandHostDriver(
       const outcome = await runSystemctl([
         'show',
         '--no-pager',
-        '--property=Id,LoadState,ActiveState,SubState,FragmentPath,MainPID,MemoryCurrent,Result,ControlGroup,InactiveExitTimestampMonotonic,ActiveEnterTimestampMonotonic',
+        '--timestamp=utc',
+        '--property=Id,LoadState,ActiveState,SubState,FragmentPath,MainPID,MemoryCurrent,Result,ControlGroup,InactiveExitTimestampMonotonic,ActiveEnterTimestampMonotonic,NRestarts,ExecMainStartTimestamp',
         '--',
         ...unique,
       ]);
@@ -279,6 +307,12 @@ export function createDefaultDevStandHostDriver(
     homeDir,
     systemdUnitDir,
     vendorUnitDirs: overrides.vendorUnitDirs ?? DEFAULT_VENDOR_UNIT_DIRS,
+    signedLaunchdLauncher:
+      overrides.signedLaunchdLauncher ??
+      (async () => {
+        const bundle = await ensureSignedBundle({ homeDirectory: homeDir, platform });
+        return { executable: bundle.executablePath, bundleIdentifier: bundle.identifier };
+      }),
     launchdAgentsDir,
     launchdLogRoot,
     policyDir,

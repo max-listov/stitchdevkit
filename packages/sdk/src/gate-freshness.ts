@@ -37,7 +37,7 @@ import { Sha256HexSchema } from './wire-primitives.ts';
 
 const MAX_REPORTED_DIFF_LINES = 20;
 
-export type GateFreshnessStatus =
+type GateFreshnessStatus =
   | {
       status: 'fresh';
       receiptPath: string;
@@ -369,8 +369,7 @@ export async function inspectGateFreshness(input: {
 
 /** The tree a passing gate proved, for its receipt, or why it could not be taken. */
 export type GateFreshnessProof =
-  | { snapshot: GateWorktreeSnapshot }
-  | { unrecorded: string };
+  { snapshot: GateWorktreeSnapshot } | { unrecorded: string };
 
 const failureText = (error: unknown) =>
   error instanceof Error ? error.message : String(error);

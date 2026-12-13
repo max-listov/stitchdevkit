@@ -2,7 +2,7 @@ import path from 'node:path';
 import { readDirentsOrNull } from '../../src/fs-presence.ts';
 
 /** Markdown a check reads, and Markdown it refuses to read through a link or a special file. */
-export interface MarkdownEntries {
+interface MarkdownEntries {
   readonly files: string[];
   /** `.md` names that are not regular files (a symlink, a FIFO): named, never followed or skipped. */
   readonly unreadable: string[];

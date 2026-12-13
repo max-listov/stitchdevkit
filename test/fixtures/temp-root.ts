@@ -52,7 +52,7 @@ export type TemporaryRoot = ((prefix: string) => Promise<string>) & {
   removeAll(): Promise<void>;
 };
 
-export type TemporaryRootsOptions = {
+type TemporaryRootsOptions = {
   /**
    * When what a call created is removed: after every test (default), or once after the last
    * test of the file. A file whose tests share one heavy fixture needs the second.

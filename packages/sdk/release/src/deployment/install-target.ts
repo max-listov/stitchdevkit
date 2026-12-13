@@ -89,7 +89,7 @@ export async function readInstallTarget(input: {
   return { profileFile, profile, node: node.identity, runtimeRoot };
 }
 
-export async function assertInstallLayout(layout: ReleaseLayout): Promise<void> {
+async function assertInstallLayout(layout: ReleaseLayout): Promise<void> {
   const directories = new Set<string>();
   for (const leaf of [
     layout.releaseRoot,

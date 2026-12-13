@@ -11,6 +11,7 @@ import {
   renderRestrictedImports,
 } from '../../packages/sdk/quality/src/policy-restricted-imports.ts';
 import { compilerThreadArguments } from '../../packages/sdk/src/compiler-threads.ts';
+import { MINIMUM_CONSUMER_RELEASE } from '../../packages/sdk/src/consumer-update/owner-protocol.ts';
 import { readPackedRuntimeGraph } from '../../packages/sdk/src/packed-package.ts';
 import { shellQuote } from '../../packages/sdk/src/shell-quote.ts';
 import { compilerSlotPrefix } from './compiler-slot-command.ts';
@@ -68,7 +69,7 @@ function biomeJson(value: unknown, depth = 0, lead = ''): string {
 const SDK_QUALITY_ROOT = path.resolve(import.meta.dir, '../../packages/sdk/quality');
 
 /** The release the consumer starts on: the suite that was packed, and the signed record that vouches for it. */
-export interface CanaryHistoricalRelease {
+interface CanaryHistoricalRelease {
   suiteManifestPath: string;
   record: Record<string, unknown>;
 }
@@ -104,7 +105,7 @@ export async function createConsumer(
     },
     devDependencies: {
       '@biomejs/biome': '2.6.2',
-      stitchdevkit: 'file:.devkit/archives/stitchdevkit-0.234.0.tgz',
+      stitchdevkit: `file:.devkit/archives/stitchdevkit-${MINIMUM_CONSUMER_RELEASE}.tgz`,
       '@types/bun': '1.4.5',
       /* Pinned: `bun-types` asks for `@types/node: *`, and DefinitelyTyped's `latest`
        * tag once pointed at an older line than bun's own declarations are written
@@ -122,7 +123,7 @@ export async function createConsumer(
     private: true,
     type: 'module',
     devDependencies: {
-      stitchdevkit: 'file:../../.devkit/archives/stitchdevkit-0.234.0.tgz',
+      stitchdevkit: `file:../../.devkit/archives/stitchdevkit-${MINIMUM_CONSUMER_RELEASE}.tgz`,
       '@modelcontextprotocol/sdk': '1.32.0',
       /* The MCP SDK accepts any Zod from 3.25 on, so the registry decides which one the project
        * gets. DevKit takes the project's Zod as a peer, so the one copy the project declares is the

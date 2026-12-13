@@ -8,19 +8,20 @@ import type {
   HostAppsDriver,
   HostAppsSystemdObservation,
 } from '../../host-apps/driver-contract.ts';
-import { readJournal as readFailureJournal } from '../../host-apps/failure-journal.ts';
+import { readFailureJournal } from '../../host-apps/failure-journal.ts';
 import { type HostAppsProfile, readHostAppsProfile } from '../../host-apps/profile.ts';
 import { inspectNodeRuntimes } from '../../runtime/node-runtime-inventory.ts';
 import { readBootIdentity } from '../../system/boot-identity.ts';
 import { readNodePortMap } from '../port-map.ts';
 import { readNodeRoutes } from '../route/routes-read.ts';
+import { readAppsLastControl } from './app-last-control.ts';
 import { resolveAppRuntimeInfo } from './runtime-info.ts';
 import type {
   AppsSectionDataWriter,
   NodeSectionDataWriter,
 } from './section-contracts.ts';
 
-export const NODE_CONTRACT_CAPABILITIES: readonly { id: string; version: number }[] = [
+const NODE_CONTRACT_CAPABILITIES: readonly { id: string; version: number }[] = [
   { id: 'node-snapshot-read', version: 1 },
   { id: 'node-events-read', version: 1 },
   { id: 'node-target-log-read', version: 1 },
@@ -40,6 +41,8 @@ export interface SnapshotContext {
   readonly profile: HostAppsProfile | null;
   readonly stateRoot: string;
   readonly catalogFile: string;
+  /** Where this machine's publications are journaled (`publication-observe`). */
+  readonly publicationRoot: string;
   readonly devkitVersion: string;
   readonly observedAt: string;
   readonly now: () => Date;
@@ -257,7 +260,7 @@ export async function buildAppsSection(
   }
 
   const unavailableFailureJournal: { status: 'unavailable' } = { status: 'unavailable' };
-  const [portMap, routesResult, failuresJournal] = await Promise.all([
+  const [portMap, routesResult, failuresJournal, lastControl] = await Promise.all([
     // tolerates: unreadable auxiliary port map omits port annotations without failing apps section.
     readNodePortMap({ stateRoot: context.stateRoot }).catch(() => null),
     context.profile
@@ -266,6 +269,8 @@ export async function buildAppsSection(
       : Promise.resolve(null),
     // tolerates: unreadable failure journal omits lastFailure without failing apps section.
     readFailureJournal(context.stateRoot).catch(() => unavailableFailureJournal),
+    // tolerates: an unreadable control journal omits lastControl without failing apps section.
+    readAppsLastControl(context.stateRoot).catch(() => null),
   ]);
 
   const latestFailureBySelector = new Map<
@@ -497,6 +502,10 @@ export async function buildAppsSection(
               },
             }
           : null,
+        lastControl:
+          (row.unit ? lastControl?.byUnit.get(row.unit) : undefined) ??
+          lastControl?.bySelector.get(row.selector) ??
+          null,
       };
     }),
   );

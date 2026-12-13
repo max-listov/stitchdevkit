@@ -15,7 +15,7 @@ export const PORTABLE_ARTIFACT_MAX_FILES = 100_000;
 /** Maximum number of largest declared outputs named in an overflow refusal. */
 const PORTABLE_ARTIFACT_TOP_OUTPUTS = 5;
 
-export interface OutputFileCount {
+interface OutputFileCount {
   output: string;
   files: number;
 }
@@ -55,7 +55,7 @@ export class PortableArtifactFileLimitError extends Error {
  * Attribute each file to the most specific declared output containing it,
  * or to its top-level path segment when no declared outputs were supplied.
  */
-export function summarizeOutputsByFileCount(
+function summarizeOutputsByFileCount(
   files: readonly string[],
   declaredOutputs?: readonly string[],
   topLimit = PORTABLE_ARTIFACT_TOP_OUTPUTS,
@@ -101,7 +101,7 @@ export function assertPortableArtifactFileBudget(
   });
 }
 
-export interface CollectedArtifactEntries {
+interface CollectedArtifactEntries {
   files: string[];
   symlinks: Array<{ path: string; target: string }>;
   special: string | null;

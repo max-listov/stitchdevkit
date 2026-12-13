@@ -99,7 +99,6 @@ describe('node plane manifest', () => {
       'node-execution-capability-read',
       'node-plane-read',
       'node-ports-read',
-      'node-publications-read',
       'node-release-log-read',
       'node-release-observation-read',
       'node-release-receipt-read',
@@ -107,6 +106,58 @@ describe('node plane manifest', () => {
       'node-targets-read',
     ]);
     expect('retiredField' in upgraded.manifest).toBe(false);
+  });
+
+  /*
+   * 0.313.0 retired `node-publications-read`. A node still on 0.312 advertises it in the manifest it
+   * wrote, and a newer reader meets that manifest while the fleet updates: the node's own status
+   * before its update, a peer's snapshot in `devkit apps`. The retired name is passed over; any
+   * other unknown name still makes the manifest corrupt.
+   */
+  test('a manifest a node of the previous release wrote is read without the operation it retired', async () => {
+    const stateRoot = await tempRoot('devkit-node-plane-');
+    const written = (operations: string[]) =>
+      writeFile(
+        nodePlaneManifestFile(stateRoot),
+        `${JSON.stringify({
+          schema: 'node-plane-manifest/v1',
+          nodeId: 'node-alpha',
+          revision: 3,
+          engineVersion: '0.312.1',
+          plane: {
+            invocation: 'on-demand-multicall',
+            managerRead: 'batched-rpc',
+            residentDaemon: true,
+          },
+          residentRead: {
+            schema: 'resident-node-read/v1',
+            socket: '/run/stitchdevkit/node-read.sock',
+            operations,
+            transport: 'local-unix',
+          },
+          capabilities: ['resident-node-read'],
+          lifecycle: {
+            delivery: 'cursor-read',
+            topic: null,
+            binding: { status: 'not-configured', adapter: null },
+          },
+          logFollow: {
+            operation: 'node-release-log-follow',
+            profile: 'release-log-follow',
+            stableCursor: true,
+          },
+          publishedAt: '2026-12-11T20:00:00.000Z',
+        })}\n`,
+      );
+    await written(['host-apps-snapshot', 'node-publications-read', 'node-targets-read']);
+    expect((await readNodePlaneManifest(stateRoot))?.residentRead?.operations).toEqual([
+      'host-apps-snapshot',
+      'node-targets-read',
+    ]);
+    await written(['host-apps-snapshot', 'node-invented-read']);
+    await expect(readNodePlaneManifest(stateRoot)).rejects.toThrow(
+      'node-plane-manifest-corrupt',
+    );
   });
 
   test('publishes a monotonic digest-bound declaration separate from lifecycle state', async () => {

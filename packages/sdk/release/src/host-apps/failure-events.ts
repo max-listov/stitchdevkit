@@ -36,7 +36,7 @@ import {
   digest,
   MAX_SLICE_BYTES,
   MAX_SLICE_ITEMS,
-  readJournal,
+  readFailureJournal,
 } from './failure-journal.ts';
 import { selector } from './row-projection.ts';
 
@@ -185,7 +185,7 @@ export function createHostAppFailureEvents(
       afterSequence = restored.state.afterSequence;
       presented = restored.state;
     }
-    const journal = await readJournal(stateRoot);
+    const journal = await readFailureJournal(stateRoot);
     if (journal.status === 'corrupt') {
       return {
         schema: 'host-app-failure-event-slice/v1',

@@ -10,7 +10,11 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
-import { describeSnapshotAgreement, takeGateSnapshot } from '../scripts/gate-snapshot.ts';
+import {
+  describeSnapshotAgreement,
+  makeInstallReadable,
+  takeGateSnapshot,
+} from '../scripts/gate-snapshot.ts';
 import { withGateUmask } from '../scripts/gate-umask.ts';
 import { git } from './fixtures/git.ts';
 import { requireProcess } from './fixtures/run-process.ts';
@@ -164,3 +168,29 @@ test('the gate controller hands child stages umask 022 even when started under u
     expect(process.umask()).toBe(0o077);
   });
 }, 60_000);
+
+/*
+ * `bun install --backend=copyfile` keeps the mode a file has in Bun's package cache, whatever the
+ * umask: a cache filled under 077 gave the snapshot's `node_modules` files at 600, and a unit of the
+ * native lane running without root could not load a dependency of Next.js.
+ */
+test('an install copied from a private package cache is made readable without changing an executable bit', async () => {
+  const target = await tempRoot('gate-snapshot-install-readable-');
+  const pkg = path.join(target, 'node_modules/.bun/dep@1.0.0/node_modules/dep');
+  await withUmask(0o077, async () => {
+    await mkdir(pkg, { recursive: true });
+    await writeFile(path.join(pkg, 'index.js'), 'export {};\n');
+    await writeFile(path.join(pkg, 'bin.js'), '#!/usr/bin/env node\n');
+    await chmod(path.join(pkg, 'bin.js'), 0o700);
+  });
+  await writeFile(path.join(target, 'tracked.txt'), 'committed\n');
+  await chmod(path.join(target, 'tracked.txt'), 0o644);
+  expect((await stat(path.join(pkg, 'index.js'))).mode & 0o777).toBe(0o600);
+
+  await makeInstallReadable(target);
+
+  expect((await stat(pkg)).mode & 0o777).toBe(0o755);
+  expect((await stat(path.join(pkg, 'index.js'))).mode & 0o777).toBe(0o644);
+  expect((await stat(path.join(pkg, 'bin.js'))).mode & 0o777).toBe(0o755);
+  expect((await stat(path.join(target, 'tracked.txt'))).mode & 0o777).toBe(0o644);
+});

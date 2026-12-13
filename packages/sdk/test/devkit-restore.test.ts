@@ -3,6 +3,7 @@ import { readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { requireProcess, runProcess } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
+import { MINIMUM_CONSUMER_RELEASE } from '../src/consumer-update/owner-protocol.ts';
 import { doctorConsumer } from '../src/doctor.ts';
 import {
   createConsumerInstallPlan,
@@ -18,7 +19,7 @@ const tempRoot = temporaryRoots();
 
 /** A consumer with the archive installed outside git and the receipt committed. */
 async function committedConsumer() {
-  const fixture = await createSuiteFixture(tempRoot, '0.234.0');
+  const fixture = await createSuiteFixture(tempRoot, MINIMUM_CONSUMER_RELEASE);
   await applyPlanUnderTest(await createConsumerInstallPlan(fixture));
   const ignored = path.join(fixture.consumerRoot, '.gitignore');
   await writeFile(ignored, `${await readFile(ignored, 'utf8')}\nnode_modules/\n`);
@@ -85,7 +86,7 @@ test('a restore that finds the archive in place writes nothing', async () => {
   const fixture = await committedConsumer();
   const archive = path.join(
     fixture.consumerRoot,
-    '.devkit/archives/stitchdevkit-0.234.0.tgz',
+    `.devkit/archives/stitchdevkit-${MINIMUM_CONSUMER_RELEASE}.tgz`,
   );
   const before = (await stat(archive)).mtimeMs;
   const outcome = await restoreDevkitArchive({
@@ -98,7 +99,10 @@ test('a restore that finds the archive in place writes nothing', async () => {
 
 test('concurrent restores can each verify the same archive without sharing a temporary path', async () => {
   const { consumerRoot: root, binding } = await committedConsumer();
-  const archive = path.join(root, '.devkit/archives/stitchdevkit-0.234.0.tgz');
+  const archive = path.join(
+    root,
+    `.devkit/archives/stitchdevkit-${MINIMUM_CONSUMER_RELEASE}.tgz`,
+  );
   const bytes = await readFile(archive);
   await rm(archive);
   const outcomes = await Promise.all([
@@ -135,7 +139,10 @@ test('signed package metadata cannot serve as the package archive', async () => 
 test('a substituted object, a missing object and a revoked release are three refusals', async () => {
   const fixture = await committedConsumer();
   const root = fixture.consumerRoot;
-  const archive = path.join(root, '.devkit/archives/stitchdevkit-0.234.0.tgz');
+  const archive = path.join(
+    root,
+    `.devkit/archives/stitchdevkit-${MINIMUM_CONSUMER_RELEASE}.tgz`,
+  );
   const signed = fixture.record.suiteAssets.find((asset) => asset.name.endsWith('.tgz'));
   if (!signed) throw new Error('fixture signs no archive');
   const objectPath = originObjectPath(fixture.origin.originRoot, signed.sha256);
@@ -160,7 +167,7 @@ test('a substituted object, a missing object and a revoked release are three ref
   /* Held and intact, the restore works; revoked, it refuses. */
   await revokeReleaseOrigin({
     originRoot: fixture.origin.originRoot,
-    version: '0.234.0',
+    version: MINIMUM_CONSUMER_RELEASE,
     releaseDigest: fixture.record.releaseDigest,
     reason: 'fixture revocation',
     privateKeyPem: fixture.origin.privateKeyPem,
@@ -174,7 +181,7 @@ test('a substituted object, a missing object and a revoked release are three ref
 
 test('on a machine with no origin a clone takes the archive its checkout was given', async () => {
   const fixture = await committedConsumer();
-  const archive = '.devkit/archives/stitchdevkit-0.234.0.tgz';
+  const archive = `.devkit/archives/stitchdevkit-${MINIMUM_CONSUMER_RELEASE}.tgz`;
   const elsewhere = await tempRoot('devkit-no-origin-clone-');
   const candidate = path.join(elsewhere, 'candidate');
   await requireProcess(
@@ -215,7 +222,7 @@ test('on a machine with no origin a clone takes the archive its checkout was giv
       clonedFrom: fixture.consumerRoot,
       profileInput,
     }),
-  ).rejects.toThrow('is not the archive release 0.234.0 signs for');
+  ).rejects.toThrow(`is not the archive release ${MINIMUM_CONSUMER_RELEASE} signs for`);
   await rm(path.join(fixture.consumerRoot, archive));
   await expect(
     restoreDevkitArchive({

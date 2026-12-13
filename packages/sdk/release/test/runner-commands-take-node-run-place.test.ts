@@ -289,6 +289,106 @@ describe('release runner check and gate commands take the shared node run place'
     expect(ranInline).toBe(1);
   });
 
+  /*
+   * `devkit release gate` reaches the runner as `gate`: the CLI takes `release` off. A runner that
+   * looked for its command first in the process's words ran the gate beside the node's one place.
+   */
+  test('devkit release gate waits for the place and is run again with the words the CLI took off', async () => {
+    const cli = '/workspace/node_modules/stitchdevkit/release/src/cli/index.js';
+    const run = async (invocation: readonly string[]) => {
+      let argv: readonly string[] = [];
+      let admitted = 0;
+      await withRunnerNodeRunPlace({
+        projectId: 'sample-app',
+        command: 'gate',
+        args: ['gate', '--exclude-gates', '["cli-publication"]'],
+        invocation,
+        action: async () => {
+          throw new Error('ran beside the place');
+        },
+        deps: {
+          env: {},
+          cliArgv: [
+            '/usr/bin/bun',
+            cli,
+            'release',
+            'gate',
+            '--exclude-gates',
+            '["cli-publication"]',
+            '-e',
+            'production',
+          ],
+          execPath: '/usr/bin/bun',
+          held: () => null,
+          withPlace: async (input) => {
+            admitted += 1;
+            return {
+              status: 'done',
+              value: await input.granted({
+                held: null,
+                wrapper: [],
+                scope: null,
+                memoryMb: null,
+                environment: ambientEnvironmentWith({}),
+                signal: new AbortController().signal,
+              }),
+            };
+          },
+          execute: async (command) => {
+            argv = command;
+            return 0;
+          },
+          report: () => {},
+        },
+      });
+      return { argv, admitted };
+    };
+    expect(await run([cli])).toEqual({
+      admitted: 1,
+      argv: [
+        '/usr/bin/bun',
+        '--no-env-file',
+        cli,
+        'release',
+        'gate',
+        '--exclude-gates',
+        '["cli-publication"]',
+        '-e',
+        'production',
+      ],
+    });
+    /* Another program never took `release` off, so it is not told it. */
+    expect((await run(['/workspace/scripts/release/runner.ts'])).argv).toEqual([
+      '/usr/bin/bun',
+      '--no-env-file',
+      '/workspace/scripts/release/runner.ts',
+      'gate',
+      '--exclude-gates',
+      '["cli-publication"]',
+      '-e',
+      'production',
+    ]);
+  });
+
+  test('a command word after another word than release is not a CLI invocation of the runner', async () => {
+    let ranInline = 0;
+    await withRunnerNodeRunPlace({
+      projectId: 'sample-app',
+      command: 'gate',
+      args: ['gate'],
+      action: async () => {
+        ranInline += 1;
+      },
+      deps: {
+        env: {},
+        cliArgv: ['/usr/bin/bun', '/workspace/tool.ts', 'releases', 'gate'],
+        held: () => null,
+        withPlace: async () => ({ status: 'refused', message: 'should not be called' }),
+      },
+    });
+    expect(ranInline).toBe(1);
+  });
+
   test('classifies direct/local forward deploys for node run admission while keeping lightweight deploy operations outside the queue', () => {
     expect(deployNeedsNodeRunPlace([])).toBe(true);
     expect(deployNeedsNodeRunPlace(['--direct'])).toBe(true);

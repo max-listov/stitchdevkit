@@ -4,7 +4,7 @@ description: The format of the single lockstep wave of StitchDevKit, the fail-cl
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-11 20:51 +04:00
+updated: 2026-12-13 00:12 +04:00
 ---
 
 # Release suite
@@ -147,16 +147,17 @@ the manifests was updated", so the check would be either empty or false.
 
 ## The native gate lane
 
-`bun run gates` starts the root controller on Linux with systemd and PM2. Ordinary stages
+`bun run gates` starts the root controller on Linux with systemd. Ordinary stages
 run as the declared `gateUser` (or the unprivileged `SUDO_USER` in CI).
-The mandatory stages `test:native` and `test:runtime-generations` keep root. Both check
-PM2 resource closure in isolated child cgroups inside the same run envelope; the installed
-lane repeats real PM2/Chromium/SQLite scenarios on the emitted SDK. `test:native` runs the managed
-recipe: explain, check, bundle, adopt, first-host, deploy, a repeated deploy without a restart,
-a new release, verify, rollback and status. It sets `DEVKIT_REQUIRE_NATIVE=1` itself.
-Both lanes also set `DEVKIT_NATIVE_LANE=1` for their tests. The native fixture
-(`nativeScopeCommand`, `test/fixtures/linux-cgroup.ts`) without it refuses before starting PM2, a browser
-or a database: `native-fixture-outside-native-lane`. A bare `bun test` of a native file from a login shell
+The mandatory stages `test:native` and `test:runtime-generations` keep root. Both call
+`nativeConformanceMissing` to check for Linux, root, systemd and `python3` on PATH.
+The installed lane exercises runtime generations, systemd supervision, database maintenance
+and consumer ownership against the emitted SDK. `test:native` runs the managed recipe through
+explain, check, bundle, adopt, first-host, deploy, a repeated deploy without a restart,
+a new release, verify, rollback and status.
+Both lanes set `DEVKIT_REQUIRE_NATIVE=1` and `DEVKIT_NATIVE_LANE=1` for their tests.
+When the lane marker is missing, `assertInsideNativeLane` in `test/fixtures/linux-cgroup.ts`
+refuses the fixture with `native-fixture-outside-native-lane`. A bare `bun test` of a native file from a login shell
 enters neither an admitted run nor its envelope. That is how, once, four browser cases of one file
 in 90 s took the free memory of a shared node from 8.3 to 1.2 GiB, and the kernel answered with a global OOM.
 One native file is run in a bounded way as `bun run test:native <file>`: files from the command
@@ -171,8 +172,6 @@ Such a test is therefore executed only by a lane that lists its file, and
 (itself or through a test module it imports) or starts the native fixture to the native or installed
 lane's list, and every listed name to a file that exists. A file nobody lists runs nowhere: one was red
 under root from 0.293.1 to 0.309.3 while every gate stayed green.
-The absence of Linux, root, systemd or PM2 is a named refusal before packing. CI explicitly
-installs PM2 and passes one PATH to the controller and the unprivileged stages.
 The native stage uses the same run envelope and scratch ceiling with a watchdog and a stop.
 It also checks a real root snapshot of another Unix user's checkout through the
 gate account's HOME, the preservation of bytes/index/modes, the handoff to gateUser and the refusal of a
@@ -198,19 +197,24 @@ host-specific tests (Linux, a command on PATH) stay visible in the suite report.
 
 ## Cost of the gates
 
-`bun run gates` is `scripts/gates.ts`: the stages (`GATE_STAGES`) run in waves. The stages of one wave start
-together and write their output line by line with the stage name (`[lint] …`); a stage that runs alone writes
-to the terminal itself. The next wave starts when the previous one has finished. A wave with a failed stage is
-run to its end, so that the report names all its refusals, and the run stops there; the exit code is the code
-of the first failed stage in declaration order.
+`bun run gates` executes the plan in `scripts/gate-stages.ts`. Each wave starts its lanes together.
+A lane runs its stages in order, and every lane must finish before the next wave can start. Concurrent
+lanes prefix each output line with the stage name. A failure prevents every pending follow-up and
+all later waves. The runner waits for running siblings and returns the first failure in declaration order.
 
-| Wave | Stages | Why exactly so |
+A whole gate with at least twelve workers and no operator override uses this schedule.
+
+| Wave | Stages | Purpose |
 |---|---|---|
-| 0 | `install:idempotent` | Asks whether installation changes a tracked file; while it runs, nobody writes into the tree. |
-| 1 | `quality:policy`, `docs:check`, `release:readiness`, `prepare:sdk`, `check`, `lint` | They need nothing from each other. Fast type and style refusals arrive before five minutes of the suite. `prepare:sdk` packs the SDK once. |
-| 2 | `test` | Needs the archive from `prepare:sdk`. The cores and memory of the run belong to it alone (see below why not together with the lanes). |
-| 3 | `test:conformance`, `test:runtime-generations`, `test:native` | Each lane owns its scratch. The native and installed lanes share one number of workers inside the shared run envelope (see "Workers"). |
-| 4 | `verify:sdk` | Proves that the archive still describes the tree it was packed from. |
+| 0 | `install:idempotent` | Check whether installation changes a tracked file while the tree has no other writer. |
+| 1 | `quality:policy`, `quality:scan`, `docs:check`, `release:readiness`, `biome:latest`, `prepare:sdk`, `check`, `lint`, `traffic-switch:check` | Check the source, dependencies and toolchain while the SDK archive is prepared. |
+| 2 | `test` alongside `test:native` → `test:runtime-generations` → `test:conformance` | Run the source suite while the second lane reuses its workers across the three checks. |
+| 3 | `verify:sdk` | Verify the archive and source after all consumers finish. |
+
+Selective gates, smaller budgets, runs outside an envelope and commands with an explicit
+`DEVKIT_TEST_WORKERS` keep the source suite alone in wave 2. They run the other three checks
+together in wave 3 and verify the SDK in wave 4. Every stage owns its scratch. Native and
+installed tests retain root privileges, and ordinary stages run as the gate account.
 
 A new root test helper goes both into `SHARED_TEST_SUPPORT_FILES` of the installed lane and into the
 `SHARED_MODULES` registry of the uniqueness check. Before a release,
@@ -239,38 +243,27 @@ the peak of anonymous memory (`memory.stat` `anon`, sampled once a second). This
 whether the wave has cores and memory for more workers. Outside a run scope both numbers are
 `not measured here`, not zero.
 
-**Workers.** The `test` stage takes 85 % of the cores the node allows the run (`cpuPercent` of the envelope):
-10 of 12. Each worker starts its tests' child processes (the compiler, installations, release runners) on the
-same cores, so workers "for every core" only line these processes up one after another and bring their own
-memory. The operator sets the number for one command through `DEVKIT_TEST_WORKERS`; for the lanes this number
-only lowers their share.
+**Workers.** The source suite defaults to one worker per core in the run envelope, up to 32,
+or eight outside an envelope. When the source suite and native tests overlap, the second lane
+reserves one worker for every six in the pool. On twelve cores, ten workers run the source suite
+and two run native tests. Those two can wait on the service manager while the suite uses the CPU.
+The installed tests then use the same two places, and conformance runs its proofs sequentially.
+The stage's worker count is cleared before a test can launch another gate in a fixture.
 
-The wave 3 lanes wait for what they start (PM2, systemd, Next, Chromium), so they get `LANE_WORKERS_PER_CORE`
-(4/3) workers per envelope core: 16 on 12 cores. The native lane gets 3/8 of them by its share of file time
-(6), the installed lane the rest (10). Outside an envelope the lanes share `DEFAULT_TEST_WORKERS` (3 and 5). A
-lane ends with its longest file, so long native runs are split into files: maintenance into six
-parts (`MAINTENANCE_PM2_PARTS`), the managed deployment recipe into the recipe and a release of two
-environments.
+When the native and installed tests run together, they divide one worker per core between them.
+Native tests get two thirds, rounded to the nearest worker. Each side has at least one worker.
+This gives eight native and four installed workers on twelve cores, or five and three outside
+an envelope. An explicit `DEVKIT_TEST_WORKERS` sets the source suite size and can only lower each
+of these lane limits. The node's memory limit applies to the whole scope, including the workers'
+compilers, installers and release processes.
 
-The order of the files is set by recorded durations
-(`test/test-timings.json`): Bun starts with the longest, and the `test:runtime-generations` lane gets the same
-durations under its own paths (`laneTimings`), otherwise its longest files would run last.
+Bun starts long files first using `test/test-timings.json`, `test/native-test-timings.json`
+and `test/installed-test-timings.json` for the respective suites. The timings are scheduling hints.
+Every selected file still runs with `--isolate`. The source suite collects coverage in both modes.
+Only a whole run checks the coverage floors.
 
-The rules of the worker count and the stage order:
-
-- **The node is busy with the processor, not with slots.** There are as many workers as the cores the envelope
-  allows (85 %); more slots bring memory without a gain in time, and all workers stay busy at ten.
-- **The limit is the slice's memory.** The envelope's `memoryMb` is smaller than what the slice has available,
-  so that the limit is reached inside the run's scope and kills it alone, not the slice's, where a foreign
-  process could become the victim. The limit can be raised only at the slice (`fleet host-resources`); that is
-  the fleet's decision.
-- **The lanes after the suite, not beside it.** Running at the same time as the suite they share the same cores
-  and the same memory and do not shorten the wall, but raise the memory peak.
-- **Coverage costs almost nothing**, so it always runs. File isolation (`--isolate`) costs about a tenth
-  of the time and stays: without it a test depends on the state of a neighbouring file of the same worker.
-- **The gate proves the candidate before it is committed, beside the clean runner.** A receipt of a whole
-  gate already run on the same tree is reused, so a gate the operator ran is not run again by the release
-  (section "Publishing a release").
+The gate proves the candidate before it is committed. A release can reuse the receipt of a whole
+gate on the same tree (see "Publishing a release").
 
 ## Publishing a release
 

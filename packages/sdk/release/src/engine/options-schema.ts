@@ -69,6 +69,13 @@ export const ReleaseOptionsSchema = z
       .optional(),
     processMode: z.enum(['supervisor', 'filesystem']).default('supervisor'),
     /**
+     * Who runs the public probes of this release. `deferred` is a rollback whose caller verifies the
+     * restored release itself, under the operator's attempt, with the same declaration: the
+     * activation proves the processes serve and leaves the public phase to it, so a probe runs once
+     * and never before the attempt the operator watches and cancels exists.
+     */
+    publicVerification: z.enum(['run', 'deferred']).default('run'),
+    /**
      * The node's own state root, where roots and ports are filed.
      *
      * Given one, the node issues what the project did not declare and refuses a
@@ -241,6 +248,13 @@ export const ReleaseOptionsSchema = z
         message: 'rollback requires --expected-current',
       });
     }
+    if (options.command !== 'rollback' && options.publicVerification === 'deferred') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['publicVerification'],
+        message: 'only a rollback leaves its public verification to its caller',
+      });
+    }
     if (options.command === 'rollback' && options.sourceBundle) {
       ctx.addIssue({
         code: 'custom',
@@ -370,6 +384,7 @@ const flagNames = new Map([
   ['--expected-current', 'expectedCurrent'],
   ['--lineage-anchor', 'lineageAnchor'],
   ['--process-mode', 'processMode'],
+  ['--public-verification', 'publicVerification'],
   ['--candidate-digest', 'candidateDigest'],
   ['--runner-sha256', 'runnerSha256'],
   ['--transport-run-id', 'transportRunId'],

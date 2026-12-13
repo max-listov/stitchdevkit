@@ -22,11 +22,7 @@ const MEASURED_FLOOR_MB = 256;
 /** A measured peak is a lower bound of the next run's: fewer shards hold more files each. */
 const MEASURED_MARGIN = 1.25;
 
-export type ShardMemorySource =
-  | 'declared'
-  | 'measured'
-  | 'measured-unfinished'
-  | 'assumed';
+type ShardMemorySource = 'declared' | 'measured' | 'measured-unfinished' | 'assumed';
 
 /** What one shard is taken to weigh, and why. */
 export interface ShardMemoryNeed {
@@ -92,7 +88,7 @@ export function computeAutoShardCount(input: AutoShardBudgetInput): number {
 }
 
 /** The count `--shards auto` chose, with what it was chosen from. */
-export interface AutoShardDecision {
+interface AutoShardDecision {
   shards: number;
   memoryLimitMb: number | null;
   shardMemory: ShardMemoryNeed;

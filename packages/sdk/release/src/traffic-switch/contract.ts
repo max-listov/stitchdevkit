@@ -8,9 +8,9 @@ import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
  * types in `traffic-switch/internal/wire/wire.go`; a field added there is added here.
  */
 
-export const TRAFFIC_SWITCH_STATUS_SCHEMA = 'traffic-switch-status/v1';
-export const TRAFFIC_SWITCH_RESULT_SCHEMA = 'traffic-switch-result/v1';
-export const TRAFFIC_SWITCH_ERROR_SCHEMA = 'traffic-switch-error/v1';
+const TRAFFIC_SWITCH_STATUS_SCHEMA = 'traffic-switch-status/v1';
+const TRAFFIC_SWITCH_RESULT_SCHEMA = 'traffic-switch-result/v1';
+const TRAFFIC_SWITCH_ERROR_SCHEMA = 'traffic-switch-error/v1';
 
 /**
  * Pause ceiling of the node's traffic switch (2 minutes, matching `DefaultMaxPause` in
@@ -32,7 +32,7 @@ const ServiceNameSchema = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,62}$/u);
  * In a request, a field left out takes the switch's default (the Go side owns the defaults:
  * `traffic-switch/internal/traffic/normalize.go`); a result always carries every field.
  */
-export const TrafficSwitchHealthCheckSchema = z.strictObject({
+const TrafficSwitchHealthCheckSchema = z.strictObject({
   path: z.string().startsWith('/').optional(),
   timeoutMs: Milliseconds.optional(),
   intervalMs: Milliseconds.optional(),
@@ -69,7 +69,7 @@ export const TrafficSwitchRemoveRequestSchema = z.strictObject({
 export type TrafficSwitchRemoveRequest = z.infer<typeof TrafficSwitchRemoveRequestSchema>;
 
 /** One service of a whole desired state: a deploy without its health check and drain. */
-export const TrafficSwitchRouteRecordSchema = TrafficSwitchDeployRequestSchema.omit({
+const TrafficSwitchRouteRecordSchema = TrafficSwitchDeployRequestSchema.omit({
   drainTimeoutMs: true,
 }).extend({ name: ServiceNameSchema });
 
@@ -85,7 +85,7 @@ export type TrafficSwitchReplaceRequest = z.infer<
   typeof TrafficSwitchReplaceRequestSchema
 >;
 
-export const TrafficSwitchDrainOutcomeSchema = z.strictObject({
+const TrafficSwitchDrainOutcomeSchema = z.strictObject({
   target: z.string(),
   completed: z.number().int().nonnegative(),
   forced: z.number().int().nonnegative(),
@@ -158,13 +158,13 @@ export const TrafficSwitchCheckResultSchema = z.strictObject({
   services: z.number().int().nonnegative(),
 });
 
-export const TrafficSwitchTargetStatusSchema = z.strictObject({
+const TrafficSwitchTargetStatusSchema = z.strictObject({
   address: z.string(),
   inflight: z.number().int().nonnegative(),
   webSockets: z.number().int().nonnegative(),
 });
 
-export const TrafficSwitchServiceStatusSchema = z.strictObject({
+const TrafficSwitchServiceStatusSchema = z.strictObject({
   name: ServiceNameSchema,
   hosts: z.array(z.string()),
   pathPrefix: z.string().startsWith('/'),
@@ -203,7 +203,7 @@ export const TrafficSwitchStatusSchema = z.strictObject({
 export type TrafficSwitchStatus = z.infer<typeof TrafficSwitchStatusSchema>;
 
 /** Every refusal code the switch answers with. */
-export const TrafficSwitchRefusalCodeSchema = z.enum([
+const TrafficSwitchRefusalCodeSchema = z.enum([
   'invalid-request',
   'service-not-found',
   'deploy-in-progress',

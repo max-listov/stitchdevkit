@@ -11,6 +11,7 @@ import {
 } from '../../contract/node-contract-primitives.ts';
 import {
   type ContractShape,
+  contractAdded,
   contractArray,
   contractNullable,
   contractObject,
@@ -57,6 +58,7 @@ export const GateSectionDataSchema: z.ZodType<GateSectionData> =
 const StandItemContract = contractObject({
   standId: contractNonEmptyString(128),
   projectId: contractNullable(contractNonEmptyString(128)),
+  /** The root the stand is declared in, where `devkit dev` runs. */
   projectRoot: contractNonEmptyString(1_024),
   repositoryId: contractNullable(contractNonEmptyString(200)),
   roleId: contractNonEmptyString(128),
@@ -79,11 +81,39 @@ const StandItemContract = contractObject({
   workingDirectory: contractNullable(contractNonEmptyString(1_024)),
   activeEnteredAt: contractNullable(contractUtcInstant()),
   mainPid: contractNullable(contractNonNegInt()),
+  /**
+   * Whether the role starts at boot: its unit (a scheduled role's timer) is enabled. `false` after
+   * `devkit dev down --persist`; null when the node cannot say, such as for a unit it lacks.
+   */
+  startsAtBoot: contractAdded(contractNullable(contractBoolean())),
+});
+
+/** A development stand as `node-dev-stands-read` keeps it, beside its roles in `items`. */
+const StandLifecycleContract = contractObject({
+  standId: contractNonEmptyString(128),
+  projectId: contractNullable(contractNonEmptyString(128)),
+  lifecycle: openEnum(['hot', 'idle', 'cold', 'pinned', 'unknown']),
+  since: contractNullable(contractUtcInstant()),
+  permanent: contractBoolean(),
+  pin: contractNullable(
+    contractObject({
+      until: contractUtcInstant(),
+      reason: contractNonEmptyString(512),
+      setBy: contractNonEmptyString(256),
+      setAt: contractUtcInstant(),
+    }),
+  ),
+  reclaimableBytes: contractNullable(contractNonNegInt()),
+  lastFreedBytes: contractNullable(contractNonNegInt()),
 });
 
 const StandsSectionDataContractDef = contractObject(
   {
     items: contractArray(StandItemContract),
+    /** Whether the node declares stands at all, and whether it parks idle ones by itself. */
+    policyConfigured: contractAdded(contractBoolean()),
+    autoParkEnabled: contractAdded(contractBoolean()),
+    stands: contractAdded(contractArray(StandLifecycleContract)),
   },
   { title: 'stands-section/v1' },
 );

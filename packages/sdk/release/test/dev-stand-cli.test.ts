@@ -52,6 +52,11 @@ describe('devkit-dev CLI discovery, help, and explain --json', () => {
     const lines: string[] = [];
     const mockDriver = createDefaultDevStandHostDriver({
       platform: 'darwin',
+      signedLaunchdLauncher: async () => ({
+        executable:
+          '/Users/fixture-user/Applications/StitchDevKit.app/Contents/MacOS/stitchdevkit-launcher',
+        bundleIdentifier: 'com.stitchdevkit.agent',
+      }),
       previewIdentity: () => ({ user: 'devuser', group: 'devgroup' }),
       which: (name) => (name === 'bun' ? '/usr/local/bin/bun' : null),
     });

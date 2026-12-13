@@ -247,7 +247,6 @@ test('the declared resident ingress carries resolution through the exported resp
       ports: async () => ({}),
       routes: async () => ({}),
       databases: async () => ({}),
-      publications: async () => ({}),
       observations: (input) => f.exporter.read(input),
       receipt: (input) => f.exporter.readReceipt(input),
       log: (input) => f.exporter.readLog(input),

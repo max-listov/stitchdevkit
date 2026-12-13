@@ -98,6 +98,22 @@ export const QualityScanSchema = z.strictObject({
 });
 
 /**
+ * A message catalog whose locales must hold the same keys: `<root>/<locale>/<name>.json` or
+ * `<root>/<locale>.json`. Each locale is compared with `reference`, or, without one, with every key
+ * any locale of the catalog holds.
+ */
+const LocaleCatalogSchema = z.strictObject({
+  root: RepositoryRelativePathSchema,
+  reference: z.string().min(1).optional(),
+});
+
+/** The message catalogs `locale-key-parity` compares. */
+export const I18nDeclarationSchema = z.strictObject({
+  catalogs: z.array(LocaleCatalogSchema).min(1),
+});
+export type I18nDeclaration = z.infer<typeof I18nDeclarationSchema>;
+
+/**
  * One workspace package allowed to carry its own `"version"` field because it is an independent
  * release line (for example a CLI, MCP server, published library or native desktop wrapper).
  */

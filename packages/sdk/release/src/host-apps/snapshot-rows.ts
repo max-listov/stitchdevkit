@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type { readManagedApplicationRuntimeProjection } from '../managed-application/managed-application-runtime-preset.ts';
 import type { ActiveRuntimeManifestInventoryReadResult } from '../read-only/active-runtime-manifest-inventory.ts';
 import type { processBindingForTarget } from './binding-projection.ts';
@@ -122,6 +123,26 @@ function resourceMismatch(
   );
 }
 
+/** Expected systemd WorkingDirectory for a target binding, confined to `releaseRoot`. */
+function expectedWorkingDirectory(
+  releaseRoot: string,
+  cwd: string | undefined,
+): string | null {
+  const normalizedRoot = path.resolve(releaseRoot);
+  const relativeCwd = cwd ?? '.';
+  if (path.isAbsolute(relativeCwd)) return null;
+  const resolved = path.resolve(normalizedRoot, relativeCwd);
+  const relative = path.relative(normalizedRoot, resolved);
+  if (
+    relative === '..' ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
+  ) {
+    return null;
+  }
+  return resolved;
+}
+
 /** A unit the active manifest declares with an operator contract, as observed. */
 export function systemdOperatorRow(input: {
   deployment: CatalogDeployment;
@@ -136,9 +157,13 @@ export function systemdOperatorRow(input: {
 }): HostAppRow {
   const { deployment, target, active, declaredBinding, observation, capturedAt } = input;
   const identity = { ...deployment.identity, targetId: target.id };
+  const expectedCwd =
+    declaredBinding === null
+      ? null
+      : expectedWorkingDirectory(declaredBinding.releaseRoot, target.operator.boot?.cwd);
   const bindingDrift =
     declaredBinding !== null &&
-    observation.workingDirectory !== declaredBinding.releaseRoot;
+    (expectedCwd === null || observation.workingDirectory !== expectedCwd);
   const mismatch = resourceMismatch(observation, target);
   return {
     identity,

@@ -179,7 +179,7 @@ export async function registerNamedRun(
   };
 }
 
-export async function removeNamedRunRecord(directory: string, id: string): Promise<void> {
+async function removeNamedRunRecord(directory: string, id: string): Promise<void> {
   await orNullWhenAbsent(() => unlink(recordPath(directory, id)));
   await orNullWhenAbsent(() => rmdir(leasePath(directory, id)));
 }

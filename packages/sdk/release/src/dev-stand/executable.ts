@@ -17,7 +17,7 @@ const SHARED_SYSTEM_BIN_DIRS: ReadonlySet<string> = new Set([
 const BUN_BINARY_NAME_PATTERN = /^bun(?:\.exe|-[0-9A-Za-z._-]+)?$/i;
 
 /** Whether `filePath`, or the file a link at it resolves to, is named like a bun runtime. */
-export function namesBun(filePath: string): boolean {
+function namesBun(filePath: string): boolean {
   if (BUN_BINARY_NAME_PATTERN.test(path.basename(filePath))) return true;
   const target = inspectCandidateTargetSync(filePath);
   return target !== null && BUN_BINARY_NAME_PATTERN.test(path.basename(target));

@@ -257,7 +257,6 @@ test('each route through the switch is read with its two ports, where it is sent
         ports: async () => null,
         routes: async () => null,
         databases: async () => null,
-        publications: async () => null,
         receipt: async () => null,
         log: async () => null,
         trafficSwitch: async () => report,

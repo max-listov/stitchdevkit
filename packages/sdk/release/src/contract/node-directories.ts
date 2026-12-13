@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CodedError } from '../../../src/coded-error.ts';
 
 /**
  * The node-owned directories a managed application may be allowed to write.
@@ -50,6 +51,28 @@ export function resolveNodeDirectoryPaths(input: {
     return { status: 'missing', missing, offered: Object.keys(input.grants).sort() };
   }
   return { status: 'resolved', paths };
+}
+
+/**
+ * Why a unit's node directory cannot be given to it: the node has no path for the capability, the
+ * path is not there, the account the unit runs as is not on the node, or that account cannot enter
+ * the directory. The node answers it with this code, and whoever asked branches on the code.
+ */
+const NodeDirectoryRefusalCodeSchema = z.enum([
+  'node-directory-profile-unavailable',
+  'node-directory-capability-unavailable',
+  'node-directory-absent',
+  'node-directory-account-unknown',
+  'node-directory-unreachable',
+]);
+
+type NodeDirectoryRefusalCode = z.infer<typeof NodeDirectoryRefusalCodeSchema>;
+
+export class NodeDirectoryRefusal extends CodedError<NodeDirectoryRefusalCode> {}
+
+/** Whether a code a node refused with is one of these: the release would be refused the same way. */
+export function isNodeDirectoryRefusal(code: string | null): boolean {
+  return NodeDirectoryRefusalCodeSchema.safeParse(code).success;
 }
 
 export function describeMissingNodeDirectories(

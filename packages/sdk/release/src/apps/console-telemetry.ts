@@ -34,6 +34,17 @@ export interface AppsRowNodeFact {
   readonly routes: readonly string[];
   readonly unitActiveState?: string | null;
   readonly unitSubState?: string | null;
+  /** The last start, stop, restart or remove, from the node's control journal. */
+  readonly lastControl?: AppsLastControlFact | null;
+}
+
+export interface AppsLastControlFact {
+  readonly at: string;
+  readonly action: string;
+  readonly surface: string;
+  readonly outcome: string;
+  readonly actor: string | null;
+  readonly caller: string | null;
 }
 
 export interface AppsUnitStateFact {
@@ -169,6 +180,16 @@ function extractAppsNodeActivity(snapshot: NodeSnapshotWriter): AppsNodeActivity
         routes: item.routes.map((entry) => entry.domain),
         unitActiveState: unitState?.activeState ?? null,
         unitSubState: unitState?.subState ?? null,
+        lastControl: item.lastControl
+          ? {
+              at: item.lastControl.at,
+              action: item.lastControl.action,
+              surface: item.lastControl.surface,
+              outcome: item.lastControl.outcome,
+              actor: item.lastControl.actor ?? item.lastControl.actorKind,
+              caller: item.lastControl.caller,
+            }
+          : null,
       });
     }
   }

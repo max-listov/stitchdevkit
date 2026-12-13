@@ -222,7 +222,7 @@ const withoutDeletedSuffix = (executable: string | null): string | undefined =>
  * Ensures the Linux system group `stitchdevkit-read` exists so `node-read.sock` can be owned by
  * `root:stitchdevkit-read` (`0660`) without widening permissions on mutating sockets.
  */
-export async function ensureNodeReadSocketGroup(
+async function ensureNodeReadSocketGroup(
   systemd?: NonNullable<HostAppsInstallInput['systemd']>,
 ): Promise<void> {
   const capture = systemd?.capture ?? runStageCommand;

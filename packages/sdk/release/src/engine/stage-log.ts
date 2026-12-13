@@ -433,6 +433,19 @@ export class StageLog {
     this.appendEngine('evidence', text);
   }
 
+  /** An evidence record together with the sentence the engine printed for it. */
+  said(text: string, sentence: string): void {
+    this.append({
+      type: 'evidence',
+      stage: this.stage,
+      text,
+      hidden: false,
+      stream: 'engine',
+      fragment: false,
+      said: this.redact(sentence),
+    });
+  }
+
   /**
    * A structured record whose free text the engine redacted itself, serialised as it is: redacting
    * the JSON would turn a secret that spells `true` or a number into a record nobody can read.
@@ -489,7 +502,7 @@ export function deactivateStageLog(): void {
  */
 export function recordEngineEvidence(text: string, said = text): void {
   console.log(said);
-  activeStageLog()?.evidence(text);
+  activeStageLog()?.said(text, said);
 }
 
 export function activeStageLog(): StageLog | null {

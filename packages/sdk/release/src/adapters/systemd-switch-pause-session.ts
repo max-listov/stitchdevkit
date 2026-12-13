@@ -5,9 +5,7 @@ import {
 } from '../traffic-switch/client.ts';
 import type { PauseSwitchRole } from './systemd-switch-roles.ts';
 
-export type SwitchPauseRecord = NonNullable<
-  ProcessActivationTimeline['trafficPauses']
->[number];
+type SwitchPauseRecord = NonNullable<ProcessActivationTimeline['trafficPauses']>[number];
 
 /** Live pause session across one or more single-instance services on the traffic switch. */
 export interface SwitchPauseSession {

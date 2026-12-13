@@ -14,7 +14,7 @@ const END_RECORD_POLL_MS = 250;
 const MIB = 1_048_576;
 
 /** What the journal of a scope says about how it ended. */
-export interface EndedScopeMemory {
+interface EndedScopeMemory {
   /** systemd recorded `Failed with result 'oom-kill'` for the unit. */
   oomKilled: boolean;
   /** The unit's result line is in the journal, so the answer is final rather than read too early. */
@@ -24,7 +24,7 @@ export interface EndedScopeMemory {
 }
 
 /** The text of a unit's journal, or `null` when it could not be read. */
-export type ReadScopeJournal = (scope: RunScope) => Promise<string | null>;
+type ReadScopeJournal = (scope: RunScope) => Promise<string | null>;
 
 export interface EndedScopeMemoryDeps {
   readJournal?: ReadScopeJournal;

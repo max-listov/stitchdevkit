@@ -6,7 +6,7 @@ import {
 } from '../release/capacity-retention-contract.ts';
 import { ReleaseTreeInventoryStatusSchema } from './release-retention-inventory.ts';
 
-export const CleanupOperationSchema = z.enum([
+const CleanupOperationSchema = z.enum([
   'inventory',
   'release-removal',
   'interrupted-candidates',

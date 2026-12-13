@@ -7,7 +7,7 @@ import { createLogFramer, type DevLogWriter, type LogFramer } from './log-writer
 
 export type OwnerSignalHandler = readonly [NodeJS.Signals, () => void];
 
-export interface OwnerInitCleanup {
+interface OwnerInitCleanup {
   readonly shutdownAbort: AbortController;
   readonly lockfileWatcher: LockfileWatcher | null;
   readonly signalHandlers: readonly OwnerSignalHandler[];
@@ -75,7 +75,7 @@ export async function drainLogResources(
   closeLogResources(null, framers, markClosed, writer);
 }
 
-export function closeLogResources(
+function closeLogResources(
   fifoSink: LogFifoHandle | null,
   framers: readonly LogFramer[],
   markClosed: () => void,

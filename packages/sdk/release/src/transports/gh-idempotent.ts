@@ -2,15 +2,15 @@ import { overranCommandBound } from '../../../src/command-error.ts';
 import { isRetryableGhFailure } from '../foreign-text/gh.ts';
 
 /** What one `gh` call answered: its exit status and both streams as text. */
-export interface GhAnswer {
+interface GhAnswer {
   exitCode: number;
   stdout: string;
   stderr: string;
 }
 
 /** Attempts of one idempotent `gh` call, and the step of the linear backoff between them. */
-export const GH_IDEMPOTENT_ATTEMPTS = 3;
-export const GH_IDEMPOTENT_BACKOFF_MS = 1_000;
+const GH_IDEMPOTENT_ATTEMPTS = 3;
+const GH_IDEMPOTENT_BACKOFF_MS = 1_000;
 
 /**
  * The one loop that asks an idempotent `gh` call again (a read, a download that overwrites,

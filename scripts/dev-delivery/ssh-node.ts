@@ -18,7 +18,7 @@ import {
   SSH_REMOTE_RUNNER_FILE,
 } from './ssh-scripts.ts';
 
-export interface SshTransportOptions {
+interface SshTransportOptions {
   /** Override the `ssh` binary (e.g. a local shell shim standing in for `ssh` in tests). */
   sshCommand?: string;
   /** Override the `scp` binary (e.g. a local copy shim standing in for `scp` in tests). */

@@ -27,9 +27,7 @@ export async function declaredGateAccount(
  * started as root for the gate account has to take its scratch in the account's root, not in
  * its own: the account could neither enter root's, nor sweep what a killed run left in it.
  */
-export async function gateAccountIds(
-  account: string,
-): Promise<{ uid: number; gid: number }> {
+async function gateAccountIds(account: string): Promise<{ uid: number; gid: number }> {
   const ask = async (flag: '-u' | '-g'): Promise<number> => {
     const answer = await runFiniteCommand({
       argv: ['id', flag, account],

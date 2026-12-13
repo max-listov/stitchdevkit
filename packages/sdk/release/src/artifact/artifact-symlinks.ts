@@ -12,7 +12,7 @@ import {
 /** Maximum symlink expansions allowed during physical resolution (POSIX `SYMLOOP_MAX`). */
 const MAX_SYMLINK_EXPANSIONS = 40;
 
-export type SymlinkRefusalReason =
+type SymlinkRefusalReason =
   | 'escapes-root'
   | 'escapes-outputs'
   | 'loop'
@@ -20,12 +20,12 @@ export type SymlinkRefusalReason =
   | 'undeclared'
   | 'target-mismatch';
 
-export interface ArtifactSymlinkEntry {
+interface ArtifactSymlinkEntry {
   readonly path: string;
   readonly target: string;
 }
 
-export type ArtifactSymlinkCheckVerdict =
+type ArtifactSymlinkCheckVerdict =
   | { status: 'ok'; resolved: string }
   | {
       status: 'refused';
@@ -33,13 +33,13 @@ export type ArtifactSymlinkCheckVerdict =
       detail: string;
     };
 
-export interface VerifiedArtifactSymlink {
+interface VerifiedArtifactSymlink {
   path: string;
   target: string;
   from: 'delivered' | 'held';
 }
 
-export type DeclaredSymlinksVerificationResult =
+type DeclaredSymlinksVerificationResult =
   | { status: 'ok'; symlinks: VerifiedArtifactSymlink[] }
   | {
       status: 'refused';
@@ -180,7 +180,7 @@ export async function findSymlinkAncestor(input: {
  * `knownSymlinks` or on disk under `root`, and verifying that the final target
  * stays within the artifact root and any `declaredOutputs`.
  */
-export async function checkArtifactSymlink(input: {
+async function checkArtifactSymlink(input: {
   linkPath: string;
   target: string;
   root?: string | undefined;

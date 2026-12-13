@@ -9,6 +9,7 @@ import {
 } from '../plan/component-plan-contract.ts';
 import { executeEveryReleaseGate, executeReleaseGates } from '../plan/gate-execution.ts';
 import { writeTransportGateEvidence } from '../transports/gate-evidence.ts';
+import { generateBeforeGates } from './gate-generation.ts';
 import { releaseRunnerProgram } from './release-runner-program.ts';
 import {
   type RepositoryRunnerContext,
@@ -128,7 +129,11 @@ export async function runRepositoryGate(context: RepositoryRunnerContext): Promi
                 : {}),
               ...(evidenceOut ? { executing: 'source' } : {}),
             });
-      const execution = await runLocalBuildResourceCheck(executeGates);
+      /* Generation runs under the same build resource admission as the gates it prepares. */
+      const execution = await runLocalBuildResourceCheck(async () => {
+        await generateBeforeGates(project, resolvedRoot);
+        return await executeGates();
+      });
       if (evidenceOut && execution.gates.length > 0) {
         await writeTransportGateEvidence({
           projectRoot: resolvedRoot,

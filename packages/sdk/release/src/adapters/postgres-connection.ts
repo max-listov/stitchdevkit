@@ -20,7 +20,7 @@ export type PostgresMaintenanceContext = Pick<
 >;
 
 /** The one runner of a finite command, or a stand-in with its shape. */
-export type PostgresCommandRunner = (spec: CommandSpec) => Promise<CommandOutcome>;
+type PostgresCommandRunner = (spec: CommandSpec) => Promise<CommandOutcome>;
 
 /** Where the database is and with which client programs it is reached. */
 export interface PostgresConnectionDeclaration {
@@ -32,15 +32,15 @@ export interface PostgresConnectionDeclaration {
   run?: PostgresCommandRunner;
 }
 
-export type PostgresProgram = 'psql' | 'pg_dump' | 'pg_restore';
+type PostgresProgram = 'psql' | 'pg_dump' | 'pg_restore';
 
-export interface PostgresResult {
+interface PostgresResult {
   exitCode: number | null;
   stdout: string;
   stderr: string;
 }
 
-export interface PostgresExecOptions {
+interface PostgresExecOptions {
   /** Another database of the same server; absent, the declared one. */
   database?: string;
   /** The server refuses every write of the session, whatever the SQL says. */
@@ -89,7 +89,7 @@ function invalidConnection(part: string): CodedError<'postgres-connection-invali
  * environment and never through an argument another process can read. `PGPASSFILE` points at
  * nothing, so a password file of the account cannot answer for a URL that has no password.
  */
-export function libpqTarget(connectionUrl: string): {
+function libpqTarget(connectionUrl: string): {
   variables: Record<string, string>;
   database: string;
   identity: string;

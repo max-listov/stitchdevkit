@@ -20,7 +20,7 @@ export interface DeploymentInstallEnvironmentInput {
   readonly bytes: Uint8Array;
 }
 
-export interface ProvisionedDeploymentEnvironment {
+interface ProvisionedDeploymentEnvironment {
   readonly hadPrior: boolean;
   readonly priorBytes: Uint8Array | null;
   readonly backupPath: string | null;

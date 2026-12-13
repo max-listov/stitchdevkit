@@ -10,7 +10,7 @@ import {
   regularFileFingerprint,
 } from '../../host-apps/stat-fingerprint-cache.ts';
 
-export interface ResolvedAppRuntime {
+interface ResolvedAppRuntime {
   readonly interpreter: string | null;
   readonly version: string | null;
 }

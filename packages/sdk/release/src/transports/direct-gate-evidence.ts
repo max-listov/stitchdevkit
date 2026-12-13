@@ -287,7 +287,6 @@ async function directSourceGateRun(input: {
   const workspace = path.join(input.scratch, 'workspace');
   /* The scratch goes with the run, and the gates' state with it. */
   const gateState = path.join(input.scratch, 'state');
-  await mkdirExactMode(gateState, { mode: 0o750, recursive: true });
   const stateEnvironment = gateStateEnvironment({
     project: input.project,
     stateRoot: gateState,
@@ -297,6 +296,7 @@ async function directSourceGateRun(input: {
     'workspace-prepare',
     async () => {
       input.signal?.throwIfAborted();
+      await mkdirExactMode(gateState, { mode: 0o750, recursive: true });
       await assertGateWorkspaceFits({
         projectRoot: input.projectRoot,
         scratch: input.scratch,

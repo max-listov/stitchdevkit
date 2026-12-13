@@ -19,7 +19,7 @@ import {
 import { verifyDevStandEnvFile } from './ownership.ts';
 
 /** What a command of `devkit-dev` was given about who runs the stand and with which bun. */
-export interface DevStandOptionInput {
+interface DevStandOptionInput {
   repoRoot: string;
   user?: string;
   group?: string;
@@ -37,7 +37,7 @@ export interface DevStandHostOptions {
 }
 
 /** The identity the merged options ask for, as `resolveDevStandIdentity` takes it. */
-export function identityRequestOf(effective: EffectiveDevStandOptions): {
+function identityRequestOf(effective: EffectiveDevStandOptions): {
   user?: string;
   group?: string;
   allowRoot: boolean;
@@ -88,7 +88,7 @@ export async function resolveDevStandHostIdentity(
 }
 
 /** How a role's executable is looked for: the merged bun and bin directories, the driver's lookup. */
-export interface DevStandExecutableLookup {
+interface DevStandExecutableLookup {
   bunPath?: string;
   preferredBinDirs?: readonly string[];
 }

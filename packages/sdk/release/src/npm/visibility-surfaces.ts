@@ -161,7 +161,7 @@ async function checkSlsaAttestationSurface(input: {
   return { ready: true, attestationUrl: attestationUrl.href };
 }
 
-export type VisibilityTickOutcome =
+type VisibilityTickOutcome =
   | {
       readonly ready: true;
       readonly acceptedByRegistry: true;

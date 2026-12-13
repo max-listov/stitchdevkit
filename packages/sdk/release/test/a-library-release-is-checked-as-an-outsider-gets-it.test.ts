@@ -968,9 +968,7 @@ describe('what an outsider gets is checked before the release is public', () => 
     );
     const currentVersion = '0.65.0';
     const currentTag = 'v0.65.0';
-    const currentSha = TEST_SHA;
     const reusedTag = 'v0.64.0';
-    const reusedSha = PRIOR_SHA;
     const runtimeArchive = 'example-lib-0.65.0.tgz';
     const clientArchive = 'example-client-0.36.0.tgz';
     const runtimeBytes = new TextEncoder().encode('runtime-0.65.0-archive');
@@ -978,7 +976,7 @@ describe('what an outsider gets is checked before the release is public', () => 
 
     const downloadingPair = () =>
       answeredCommands((argv) => {
-        if (startsWith(argv, 'git', 'rev-parse')) return { stdout: currentSha };
+        if (startsWith(argv, 'git', 'rev-parse')) return { stdout: TEST_SHA };
         if (startsWith(argv, 'gh', 'release', 'download')) {
           const directory = argv[7] ?? '';
           mkdirSync(directory, { recursive: true });
@@ -1006,7 +1004,7 @@ describe('what an outsider gets is checked before the release is public', () => 
           archive: runtimeArchive,
           bytes: runtimeBytes,
           workflowRef: `refs/tags/${currentTag}`,
-          sha: currentSha,
+          sha: TEST_SHA,
         },
         {
           name: '@example/client',
@@ -1015,7 +1013,7 @@ describe('what an outsider gets is checked before the release is public', () => 
           archive: clientArchive,
           bytes: clientBytes,
           workflowRef: `refs/tags/${reusedTag}`,
-          sha: reusedSha,
+          sha: PRIOR_SHA,
         },
       ];
       for (const spec of specs) {
@@ -1120,7 +1118,7 @@ describe('what an outsider gets is checked before the release is public', () => 
           archive: input.package.archive,
           sha256: input.sha256,
         });
-        return { tag: reusedTag, sha: reusedSha };
+        return { tag: reusedTag, sha: PRIOR_SHA };
       }),
       {
         ...stageContext(root, downloadingPair().commands, currentVersion),
@@ -1133,7 +1131,7 @@ describe('what an outsider gets is checked before the release is public', () => 
       {
         repository: REPOSITORY,
         tag: currentTag,
-        sha: currentSha,
+        sha: TEST_SHA,
         workflow: 'publish.yml',
         name: '@example/client',
         version: '0.36.0',
@@ -1144,14 +1142,14 @@ describe('what an outsider gets is checked before the release is public', () => 
     expect(
       saidPositive.some((line) =>
         line.includes(
-          `provenance from refs/tags/${currentTag} at ${currentSha.slice(0, 12)}`,
+          `provenance from refs/tags/${currentTag} at ${TEST_SHA.slice(0, 12)}`,
         ),
       ),
     ).toBe(true);
     expect(
       saidPositive.some((line) =>
         line.includes(
-          `provenance from refs/tags/${reusedTag} at ${reusedSha.slice(0, 12)}`,
+          `provenance from refs/tags/${reusedTag} at ${PRIOR_SHA.slice(0, 12)}`,
         ),
       ),
     ).toBe(true);
@@ -1168,7 +1166,7 @@ describe('what an outsider gets is checked before the release is public', () => 
     ).rejects.toThrow('SLSA provenance');
     await expect(
       runLibraryStage(
-        singleSharedTag({ tag: 'v0.63.0', sha: reusedSha }),
+        singleSharedTag({ tag: 'v0.63.0', sha: PRIOR_SHA }),
         stageContext(root, downloadingPair().commands, currentVersion),
         'verify',
         { verifyNpm: realVerifyNpm },
@@ -1213,7 +1211,7 @@ describe('what an outsider gets is checked before the release is public', () => 
     ).rejects.toThrow('release-npm-source-invalid');
     await expect(
       runLibraryStage(
-        singleSharedTag(async () => ({ sha: reusedSha })),
+        singleSharedTag(async () => ({ sha: PRIOR_SHA })),
         stageContext(root, downloadingPair().commands, currentVersion),
         'verify',
         { verifyNpm: guardNpm },
@@ -1224,14 +1222,14 @@ describe('what an outsider gets is checked before the release is public', () => 
     expect(libraryDeclarationRefusal(singleSharedTag({ tag: reusedTag }))).toContain(
       'library-package-source-invalid',
     );
-    expect(libraryDeclarationRefusal(singleSharedTag({ sha: reusedSha }))).toContain(
+    expect(libraryDeclarationRefusal(singleSharedTag({ sha: PRIOR_SHA }))).toContain(
       'library-package-source-invalid',
     );
     expect(
-      libraryDeclarationRefusal(singleSharedTag({ tag: '../bad', sha: reusedSha })),
+      libraryDeclarationRefusal(singleSharedTag({ tag: '../bad', sha: PRIOR_SHA })),
     ).toContain('library-package-source-invalid');
     expect(
-      libraryDeclarationRefusal(singleSharedTag({ tag: reusedTag, sha: reusedSha })),
+      libraryDeclarationRefusal(singleSharedTag({ tag: reusedTag, sha: PRIOR_SHA })),
     ).toBeNull();
   });
 });

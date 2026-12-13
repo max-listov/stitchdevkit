@@ -31,8 +31,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export type ParseStep<T> =
-  | { ok: true; value: T }
-  | { ok: false; verdict: ReleaseReceiptEvidenceVerdict };
+  { ok: true; value: T } | { ok: false; verdict: ReleaseReceiptEvidenceVerdict };
 
 export function extractReceiptEnvelope(
   event: ReleaseVerifiedEventAny,

@@ -24,14 +24,14 @@ import {
 const SIBLING_METADATA_TAIL_LIMIT = 5_000;
 const SIBLING_METADATA_BATCH_SIZE = 24;
 
-export interface SiblingReleaseMetadata {
+interface SiblingReleaseMetadata {
   releaseContent?: ReleaseContent;
   releaseIntent?: ReleaseIntentDeclaration;
   actor?: ReleaseActor;
   attemptNumber?: ReleaseAttemptNumber;
 }
 
-export interface EnrichedCoordinationMetadata extends SiblingReleaseMetadata {
+interface EnrichedCoordinationMetadata extends SiblingReleaseMetadata {
   transitionKey: string;
 }
 
@@ -106,14 +106,15 @@ function hasAllSiblingFields(metadata: SiblingReleaseMetadata): boolean {
  * Walks the journal tail backwards from newest sequence to oldest across every run state
  * (`running`, `verified`, `failed`, `superseded`) so a sibling still in flight shares its
  * declared `releaseContent`, `releaseIntent`, `actor` and `attemptNumber`, and a fresher
- * attempt supersedes earlier failed attempts on the same commit. Invalid, unstrict or
- * forward-incompatible fields are skipped fail-open without blocking publication.
+ * attempt supplies a new run on the same commit. A continuing observer keeps what it has
+ * already published, including fields inherited after the declaration was checkpointed.
  */
 export async function findSiblingReleaseMetadata(input: {
   root: string;
   identity: { projectId: string; registry: string; packageName: string };
   sha: string;
   version: string;
+  observer?: { invocationId: string; initial: boolean };
   tailLimit?: number;
 }): Promise<SiblingReleaseMetadata> {
   const limit = input.tailLimit ?? SIBLING_METADATA_TAIL_LIMIT;
@@ -123,7 +124,9 @@ export async function findSiblingReleaseMetadata(input: {
     const tail = await observationJournalTail(layout, null);
     if (tail.status !== 'ok' || tail.names.length === 0) return {};
     const selected = tail.names.length > limit ? tail.names.slice(-limit) : tail.names;
-    const found: SiblingReleaseMetadata = {};
+    const sibling: SiblingReleaseMetadata = {};
+    const recorded: SiblingReleaseMetadata = {};
+    let sawStart = input.observer === undefined;
     for (let end = selected.length; end > 0; end -= SIBLING_METADATA_BATCH_SIZE) {
       const start = Math.max(0, end - SIBLING_METADATA_BATCH_SIZE);
       const batch = selected.slice(start, end).toReversed();
@@ -133,7 +136,7 @@ export async function findSiblingReleaseMetadata(input: {
         batch.length,
         null,
       );
-      if (page.status !== 'ok') break;
+      if (page.status !== 'ok') return recorded;
       for (const record of page.records) {
         if (record.eventType !== 'release.publication/v1') continue;
         if (
@@ -145,20 +148,32 @@ export async function findSiblingReleaseMetadata(input: {
         if (
           record.observation.projectId !== input.identity.projectId ||
           record.observation.packageName !== input.identity.packageName ||
-          record.observation.registry === input.identity.registry ||
           record.sha !== input.sha ||
           record.payload.version !== input.version
         ) {
           continue;
         }
-        collectValidSiblingFields(found, record.payload, {
-          sha: input.sha,
-          version: input.version,
-        });
-        if (hasAllSiblingFields(found)) return found;
+        if (record.observation.registry === input.identity.registry) {
+          if (record.invocationId !== input.observer?.invocationId) continue;
+          collectValidSiblingFields(recorded, record.payload, input);
+          if (hasAllSiblingFields(recorded)) return recorded;
+          if (record.payload.stage === 'intent') sawStart = true;
+        } else {
+          collectValidSiblingFields(sibling, record.payload, input);
+        }
+        if (sawStart && hasAllSiblingFields(sibling)) break;
       }
+      if (sawStart && hasAllSiblingFields(sibling)) break;
     }
-    return found;
+    // Outside the retained window an absent field might already have been published.
+    if (!sawStart && !input.observer?.initial) return recorded;
+    if (
+      recorded.releaseIntent &&
+      sibling.releaseIntent &&
+      recorded.releaseIntent.digest !== sibling.releaseIntent.digest
+    )
+      return recorded;
+    return { ...sibling, ...recorded };
   } catch {
     // tolerates: missing or unreadable publication journal skips sibling metadata fail-open without blocking publication
     return {};
@@ -176,7 +191,9 @@ export async function findSiblingReleaseMetadata(input: {
  */
 export async function enrichCoordinationMetadata(input: {
   root: string;
+  initial: boolean;
   declaration: {
+    invocationId: string;
     identity: { projectId: string; registry: string; packageName: string };
     sha: string;
     version: string;
@@ -211,6 +228,7 @@ export async function enrichCoordinationMetadata(input: {
   const sibling = await findSiblingReleaseMetadata({
     root: input.root,
     identity: declaration.identity,
+    observer: { invocationId: declaration.invocationId, initial: input.initial },
     sha: declaration.sha,
     version: declaration.version,
   });

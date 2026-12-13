@@ -83,9 +83,7 @@ export const trafficSwitchAssetName = (
 ): string => `devkit-switch-${version}-linux-${arch}`;
 
 /** The machine an ELF executable is for, read from its header; null when it is no 64-bit LE ELF. */
-export function elfArchitecture(
-  bytes: Uint8Array,
-): TrafficSwitchArchitecture | 'other' | null {
+function elfArchitecture(bytes: Uint8Array): TrafficSwitchArchitecture | 'other' | null {
   if (
     bytes.length < 20 ||
     bytes[0] !== 0x7f ||
@@ -101,7 +99,7 @@ export function elfArchitecture(
 }
 
 /** The asset's bytes once they are the signed ones and run on this machine; refused otherwise. */
-export async function verifiedTrafficSwitchAsset(
+async function verifiedTrafficSwitchAsset(
   asset: TrafficSwitchAsset,
   hostArch: TrafficSwitchArchitecture | null = hostTrafficSwitchArchitecture(),
 ): Promise<Uint8Array> {
@@ -146,13 +144,8 @@ export async function readTrafficSwitchNodePolicy(
   }
 }
 
-export type TrafficSwitchApplyAction =
-  | 'absent'
-  | 'removed'
-  | 'installed'
-  | 'updated'
-  | 'unchanged'
-  | 'kept-without-asset';
+type TrafficSwitchApplyAction =
+  'absent' | 'removed' | 'installed' | 'updated' | 'unchanged' | 'kept-without-asset';
 
 export interface TrafficSwitchApplyOutcome {
   readonly action: TrafficSwitchApplyAction;
@@ -177,7 +170,7 @@ async function replaceWhenDifferent(
 }
 
 /** Stop and remove the units and the binary; the state directory stays with systemd. */
-export async function removeTrafficSwitchNode(
+async function removeTrafficSwitchNode(
   layout: TrafficSwitchNodeLayout,
   systemctl: Systemctl = hostSystemctl,
 ): Promise<boolean> {

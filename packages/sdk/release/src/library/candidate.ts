@@ -86,7 +86,7 @@ export async function workingTreeTree(git: ReleaseGit): Promise<string> {
   });
 }
 
-export interface ReleaseCandidate {
+interface ReleaseCandidate {
   sha: string;
   /** `true` when the candidate already is HEAD: the tree had nothing to commit. */
   committed: boolean;

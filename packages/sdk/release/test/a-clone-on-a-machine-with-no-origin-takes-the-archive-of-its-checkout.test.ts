@@ -3,6 +3,7 @@ import { appendFile, cp, mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { requireProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { MINIMUM_CONSUMER_RELEASE } from '../../src/consumer-update/owner-protocol.ts';
 import { createConsumerInstallPlan } from '../../src/index.ts';
 import { applyPlanUnderTest } from '../../test/fixtures/apply-plan.ts';
 import { createSuiteFixture } from '../../test/fixtures/suite-fixture.ts';
@@ -12,7 +13,7 @@ import { createLoopbackDeployFixture } from './fixtures/loopback-host.ts';
 
 const tempRoot = temporaryRoots();
 const RECEIPT = '.devkit/dependencies.json';
-const ARCHIVE = '.devkit/archives/stitchdevkit-0.234.0.tgz';
+const ARCHIVE = `.devkit/archives/stitchdevkit-${MINIMUM_CONSUMER_RELEASE}.tgz`;
 
 /**
  * A project whose receipt is committed and whose archive lies in the checkout outside git, on a

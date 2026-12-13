@@ -2,6 +2,7 @@ import path from 'node:path';
 import { RELEASE_ARTIFACT_DIRECTORY } from '../../../src/accountability/schemas.ts';
 import { sha256Hex } from '../../../src/canonical-json.ts';
 import { RELEASE_RUNNER_PATH } from '../../../src/release-project-modules.ts';
+import type { AppTreeSnapshot } from '../app/app-tree.ts';
 import { RELEASE_ARTIFACT_DEPLOYMENTS_DIRECTORY } from '../artifact/bundle.ts';
 import { isSameOrAncestor, isStrictlyInside } from '../artifact/project-containment.ts';
 import {
@@ -149,6 +150,11 @@ export interface ReleaseProjectDeclaration {
   default?: unknown;
   /** A managed application, as its repository states it. */
   managedApplicationRelease?: ManagedApplicationRelease;
+  /**
+   * Set by the expansion of the short declaration, not by a module: what it read of the
+   * repository, which the runner generated from it carries to the node.
+   */
+  appTree?: AppTreeSnapshot;
   /** A site of files: the same derivation, for a release that runs nothing. */
   staticSiteRelease?: StaticSiteRelease;
   /** A deploy configuration of a project's own, its project the repository half. */
@@ -255,7 +261,16 @@ export function releaseDeployConfigOf(
     projectRoot,
     artifactRoot,
     runnerEntrypoint: entrypoint,
-    ...(options?.generatedRunner ? { generatedRunner: options.generatedRunner } : {}),
+    ...(options?.generatedRunner
+      ? {
+          generatedRunner: {
+            ...options.generatedRunner,
+            ...(declaration.appTree !== undefined
+              ? { appTree: declaration.appTree }
+              : {}),
+          },
+        }
+      : {}),
     componentGraph: ComponentGraphSchema.parse(release.componentGraph),
     transport: { default: 'direct' },
     ...(declaration.managedApplicationRelease?.releaseTransition

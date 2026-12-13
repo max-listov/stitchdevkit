@@ -34,19 +34,14 @@ export const MAX_TARGET_LOG_BYTES = 1_048_576;
 export const DEFAULT_TARGET_LOG_BYTES = 262_144;
 export const MAX_TARGET_LOG_WAIT_MS = 25_000;
 
-export const NodeTargetLogCursorContract = contractPrimitive(NodeTargetLogCursorSchema, {
+const NodeTargetLogCursorContract = contractPrimitive(NodeTargetLogCursorSchema, {
   type: 'string',
   pattern: TARGET_LOG_CURSOR_PATTERN.source,
 });
 
-export const NodeTargetLogStreamContract = openEnum([
-  'stdout',
-  'stderr',
-  'journal',
-  'unknown',
-]);
+const NodeTargetLogStreamContract = openEnum(['stdout', 'stderr', 'journal', 'unknown']);
 
-export const NodeTargetLogLineContract = contractObject({
+const NodeTargetLogLineContract = contractObject({
   cursor: NodeTargetLogCursorContract,
   at: contractNullable(contractUtcInstant()),
   stream: NodeTargetLogStreamContract,
@@ -58,7 +53,7 @@ export const NodeTargetLogLineContract = contractObject({
 export const NodeTargetLogLineSchema = NodeTargetLogLineContract.reader;
 export type NodeTargetLogLine = ReaderOf<typeof NodeTargetLogLineContract>;
 
-export const NodeTargetLogGapReasonContract = openEnum([
+const NodeTargetLogGapReasonContract = openEnum([
   'journal-rotated',
   'cursor-lost',
   'unit-rebound',

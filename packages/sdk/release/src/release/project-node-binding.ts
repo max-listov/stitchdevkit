@@ -45,7 +45,7 @@ export const DevkitBindOutputSchema = z.strictObject({
   file: z.string().min(1),
   lines: z.array(z.string()),
 });
-export type DevkitBindOutput = z.infer<typeof DevkitBindOutputSchema>;
+type DevkitBindOutput = z.infer<typeof DevkitBindOutputSchema>;
 
 /** Where this machine keeps its deployment bindings; the machine's own `/` (or `DEVKIT_NODE_ROOT`) by default. */
 export interface ReadDeploymentBindingOptions {

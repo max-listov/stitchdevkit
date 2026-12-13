@@ -9,7 +9,7 @@ import {
   streamText,
 } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { until } from '../../../../test/fixtures/until.ts';
+import { until, untilModulePath } from '../../../../test/fixtures/until.ts';
 import { ConsumerUpdateLeaseSchema } from '../../src/consumer-update/owner-contract.ts';
 import {
   createNativeOwnerFixture,
@@ -167,13 +167,34 @@ export function nativeOwnerHarness() {
 
   async function parkInstallation(consumerRoot: string) {
     const packagePath = path.join(consumerRoot, 'package.json');
+    const marker = path.join(consumerRoot, 'install-pids');
     const metadata = JSON.parse(await readFile(packagePath, 'utf8'));
+    /* A reader can act as soon as the name exists. Publish both PIDs in one rename. */
     await writeFile(
       path.join(consumerRoot, 'install-wait.ts'),
-      'await Bun.write("install-pids",JSON.stringify([process.pid,process.ppid]));const deadline=Date.now()+60_000;while(!(await Bun.file("install-release").exists())){if(Date.now()>=deadline)throw new Error("fixture install barrier timed out");await Bun.sleep(20);}\n',
+      `import { rename } from 'node:fs/promises';
+import { until } from ${JSON.stringify(untilModulePath)};
+const pending = 'install-pids.' + process.pid;
+await Bun.write(pending, JSON.stringify([process.pid, process.ppid]));
+await rename(pending, 'install-pids');
+await until(() => Bun.file('install-release').exists(), 60_000, 'installation released');
+`,
     );
     metadata.scripts.postinstall = 'bun ./install-wait.ts';
     await writeFile(packagePath, JSON.stringify(metadata));
+    return {
+      async wait(parent: Pick<Bun.Subprocess, 'exitCode'>) {
+        await until(
+          async () => (await Bun.file(marker).exists()) || parent.exitCode !== null,
+          60_000,
+          'the install published both PIDs or the parent exited',
+        );
+        if (!(await Bun.file(marker).exists())) return null;
+        const pid = z.number().int().gt(1);
+        return z.tuple([pid, pid]).parse(await Bun.file(marker).json());
+      },
+      release: () => writeFile(path.join(consumerRoot, 'install-release'), 'yes'),
+    };
   }
 
   const alive = (pid: number) => {

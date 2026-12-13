@@ -17,7 +17,7 @@ export const JournalMetaSchema = z.strictObject({
 });
 export type JournalMeta = z.infer<typeof JournalMetaSchema>;
 
-export interface SegmentInfo {
+interface SegmentInfo {
   readonly index: number;
   readonly file: string;
   readonly size: number;
@@ -35,7 +35,7 @@ function parseSegmentIndex(name: string): number | null {
   return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : null;
 }
 
-export async function loadMetaIfExists(
+async function loadMetaIfExists(
   metaFile: string,
 ): Promise<
   | { status: 'ok'; meta: JournalMeta }
@@ -58,7 +58,7 @@ export async function loadMetaIfExists(
   }
 }
 
-export async function listSegments(directory: string): Promise<SegmentInfo[]> {
+async function listSegments(directory: string): Promise<SegmentInfo[]> {
   let names: string[];
   try {
     names = await readdir(directory);

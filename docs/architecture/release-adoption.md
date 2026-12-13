@@ -4,7 +4,7 @@ description: Consumer cutover to the one-command DevKit release contract and imm
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-09 19:54 +04:00
+updated: 2026-12-12 11:20 +04:00
 ---
 
 # Release adoption
@@ -40,7 +40,7 @@ are independent:
 - `outcome` — `verified`, `failed`, `rejected` or `no-op`;
 - `impact` — `new-version-serving`, `new-version-serving-unverified` (activated, then its
   verification failed), `previous-version-serving` or `nothing-changed`;
-- `product.before` / `product.after` — versions from the node's publication registry, not from
+- `product.before` / `product.after` — versions from the product's release registry on the node, not from
   `git show`;
 - `components[]` — per component of the declared component graph: `switched`, and `before` /
   `after` SHA and version. A component this release did not switch has the same version on both
@@ -72,8 +72,8 @@ failed is named in the release's own result — on a successful release and on a
 transition that never reached the application is visible to the operator, not only in the result
 JSON. `not-declared` stays silent: a project without a declared transition has nothing to deliver.
 
-The versions behind `product.before` / `product.after` come from the node's publication registry
-read as data: the node returns the `sha → version` projection, so the read's size is a function of
+The versions behind `product.before` / `product.after` come from the product's release registry on
+the node (`product/product-release-registry.ts`), read as data: the node returns the `sha → version` projection, so the read's size is a function of
 the publication count, not of the registry file (which is dominated by artifact payloads). The
 read carries the repository-content budget, never the stage diagnostic budget, so a registry that
 grew past `STAGE_OUTPUT_MAX_BYTES` cannot cancel the delivery. An absent registry yields an empty
@@ -218,6 +218,11 @@ runner entry) runs every gate the component graph declares — the exact set a r
 on the candidate. A hand-maintained local list drifts silently: if the project-local script omits
 one declared release gate, local green and release green become different claims. `bun run gates`
 = project-local checks plus the engine gate list; nothing the release runs may be absent locally.
+The same holds for what runs before the gates: the `gate` command runs the declared
+`commands.generate` (a Prisma client, for one) in the checkout first, as a node does after its
+install, so a fresh checkout is judged against the code its schema generates rather than against
+none, or against an older generation. Generation writes derived, ignored files; one that changes a
+tracked file is refused as `gate-generation-changed-tracked` before any gate runs.
 Explicit `buildResourceLimits` in such a local CLI run take part in the combined
 memory admission across the host and all effective parent cgroups. Ready commands that do not
 fit together run in separate groups; budgetless commands run one at a time.

@@ -6,7 +6,7 @@ const HeaderMappingSchema = z.record(z.string(), z.unknown());
 type HeaderMapping = Record<string, unknown>;
 
 /** The header as YAML reads it, or `null` when it is not a mapping. */
-export function headerMapping(text: string): HeaderMapping | null {
+function headerMapping(text: string): HeaderMapping | null {
   try {
     const parsed = HeaderMappingSchema.safeParse(
       Bun.YAML.parse(frontmatterOf(text)) ?? {},

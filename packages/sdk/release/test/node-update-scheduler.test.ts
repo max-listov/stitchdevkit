@@ -16,6 +16,7 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import packageMetadata from '../../package.json';
 import { installHostApps } from '../src/host-apps/install.ts';
 import { hostAppsPlatformPaths } from '../src/host-apps/paths.ts';
+import { nodeUpdateExitCode } from '../src/node/update/contract.ts';
 import {
   nodeUpdateLaunchEnvironment,
   renderNodeUpdateLaunchAgent,
@@ -423,6 +424,12 @@ test('failed candidate preserves a previously loaded scheduler and previous surf
 test('Linux keeps its bounded oneshot, cadence, randomized delay and the log rotation that follows it', () => {
   const units = renderNodeSurfaceUpdateUnits({ binRoot: '/usr/local/bin' });
   expect(units.service).toContain('ExecStart=/usr/local/bin/node-surface-update');
+  /* A held or busy node is a state, not a failed run: the unit stays green and its steps run. */
+  expect(units.service).toContain(
+    `SuccessExitStatus=${nodeUpdateExitCode({ status: 'held' })} ${nodeUpdateExitCode({ status: 'busy' })}`,
+  );
+  expect(nodeUpdateExitCode({ status: 'held' })).toBe(3);
+  expect(nodeUpdateExitCode({ status: 'busy' })).toBe(4);
   expect(units.service).toContain('TimeoutStartSec=5100');
   expect(units.service).toContain('TimeoutStopSec=1140');
   /* The rotation of owner logs follows every update run, and its failure is reported by itself, never as the update's. */

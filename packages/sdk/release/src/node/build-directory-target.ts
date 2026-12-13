@@ -25,7 +25,7 @@ export function userCacheRoots(
   return [...new Set(roots.map((root) => path.resolve(root)))];
 }
 
-export type BuildDirectoryTarget =
+type BuildDirectoryTarget =
   | { status: 'absent'; path: string }
   | { status: 'resolved'; path: string }
   | { status: 'refused'; path: string; reason: string };

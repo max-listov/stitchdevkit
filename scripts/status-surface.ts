@@ -74,7 +74,7 @@ const NODE_QUESTION = [
   'echo answered=yes',
 ].join('\n');
 
-export type SurfaceReading = {
+type SurfaceReading = {
   readonly label: string;
   /** The version `current` resolves to; `null` when there is no surface at all. */
   readonly installed: string | null;

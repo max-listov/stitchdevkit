@@ -18,7 +18,7 @@ import { ReleaseVersionSchema } from '../packages/sdk/src/release-version.ts';
  */
 const LatestSchema = z.object({ version: ReleaseVersionSchema });
 
-export interface BiomeLatestInput {
+interface BiomeLatestInput {
   /** The exact Biome the workspace develops and tests with. */
   pinned: string;
   /** The range the package declares to projects. */

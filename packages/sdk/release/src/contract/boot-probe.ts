@@ -122,7 +122,7 @@ const RoleHttpBootProbeSchema = z.strictObject({
   json: z.record(z.string().min(1), HealthJsonPrimitiveSchema).optional(),
   headers: HttpProbeHeadersSchema.optional(),
 });
-export type RoleHttpBootProbe = z.infer<typeof RoleHttpBootProbeSchema>;
+type RoleHttpBootProbe = z.infer<typeof RoleHttpBootProbeSchema>;
 
 /** What a declaration may write: an addressed probe, or a role's path the release addresses. */
 export const DeclaredBootProbeSchema = z.union([

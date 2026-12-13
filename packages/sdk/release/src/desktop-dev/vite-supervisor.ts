@@ -30,6 +30,7 @@ import {
   signalProcessList,
 } from './vite-probe.ts';
 import {
+  resolvedViteWatchLimits,
   type ViteRestartVerdict,
   type ViteWatchLimits,
   watchVite,
@@ -38,18 +39,22 @@ import {
 const LINEAGE = 'dev:vite';
 const STOP_GRACE_MS = 5_000;
 const SAMPLE_TIMEOUT_MS = 60_000;
-const LSOF_TIMEOUT_MS = 5_000;
 const CAPTURE_RETENTION_MS = 21 * 24 * 60 * 60 * 1_000;
 const CAPTURE_PREFIX = 'vite-wedge-';
+
+interface ProcessReads {
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly timeoutMs: number;
+}
 
 async function signalTree(
   leader: number,
   known: readonly number[],
   signal: 'SIGTERM' | 'SIGKILL',
-  env?: Readonly<Record<string, string | undefined>>,
+  reads: ProcessReads,
 ): Promise<number[]> {
   const tree = await frozenTree(leader, known, {
-    descendantsOf: (pids) => descendantsOfAll(pids, env),
+    descendantsOf: (pids) => descendantsOfAll(pids, reads.env, reads.timeoutMs),
     signal: signalProcessList,
   });
   try {
@@ -68,18 +73,15 @@ async function signalTree(
   return tree;
 }
 
-async function listenerOfUrl(
-  url: string,
-  env?: Readonly<Record<string, string | undefined>>,
-): Promise<number | null> {
+async function listenerOfUrl(url: string, reads: ProcessReads): Promise<number | null> {
   const port = new URL(url).port;
   if (!port) return null;
   const outcome = await runFiniteCommand({
     argv: ['lsof', '-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-t'],
-    environment: ambientEnvironmentWithoutInspector({}, env),
+    environment: ambientEnvironmentWithoutInspector({}, reads.env),
     descendants: 'terminate-after-leader',
     output: { capture: { maxBytes: 64 * 1024 } },
-    timeoutMs: LSOF_TIMEOUT_MS,
+    timeoutMs: reads.timeoutMs,
   });
   if (outcome.exitCode !== 0 && outcome.stdout.byteLength === 0) return null;
   const first = commandText(outcome, 'stdout', { trim: true, invalid: 'replace' }).split(
@@ -148,10 +150,34 @@ interface Generation {
   stopping: Promise<void> | null;
 }
 
+/**
+ * Signal the tree under `leader`, or the leader alone when the tree cannot be read: a process table
+ * that does not answer under load must not leave Vite running after the supervision decided to stop
+ * it. Its children are then the leader's to end.
+ */
+async function signalTreeOrLeader(
+  leader: number,
+  known: readonly number[],
+  signal: 'SIGTERM' | 'SIGKILL',
+  reads: ProcessReads,
+  log: (message: string) => void,
+): Promise<number[]> {
+  try {
+    return await signalTree(leader, known, signal, reads);
+  } catch (error) {
+    log(
+      `the vite process tree could not be read (${String(error)}); sending ${signal} to pid=${leader} alone`,
+    );
+    signalProcessList([leader], signal);
+    signalProcessList([leader], 'SIGCONT');
+    return [leader];
+  }
+}
+
 async function stopGeneration(
   generation: Generation,
   log: (message: string) => void,
-  env?: Readonly<Record<string, string | undefined>>,
+  reads: ProcessReads,
 ): Promise<void> {
   if (generation.stopping !== null) return generation.stopping;
   const run = (async () => {
@@ -160,7 +186,8 @@ async function stopGeneration(
       await generation.exited;
       return;
     }
-    const tree = await signalTree(leader, [], 'SIGTERM', env);
+    const tree = await signalTreeOrLeader(leader, [], 'SIGTERM', reads, log);
+    const env = reads.env;
     const deadline = performance.now() + STOP_GRACE_MS;
     while (performance.now() < deadline) {
       const statuses = await Promise.all(tree.map((pid) => processGone(pid, { env })));
@@ -175,7 +202,7 @@ async function stopGeneration(
       log(
         `vite pids ${remaining.join(', ')} ignored TERM for ${STOP_GRACE_MS / 1_000} s — sending KILL`,
       );
-      await signalTree(leader, remaining, 'SIGKILL', env);
+      await signalTreeOrLeader(leader, remaining, 'SIGKILL', reads, log);
     }
     await generation.exited;
   })();
@@ -216,7 +243,10 @@ export function startViteSupervisor(options: ViteSupervisorOptions): ViteSupervi
   if (!program) {
     throw new DesktopDevError('DEV_VITE_COMMAND_EMPTY', 'Vite command must not be empty');
   }
-  const executable: string = program;
+  const reads: ProcessReads = {
+    env: options.env,
+    timeoutMs: resolvedViteWatchLimits(options.limits).processTableTimeoutMs,
+  };
 
   const abort = new AbortController();
   const { promise: done, resolve: resolveDone } = Promise.withResolvers<number>();
@@ -252,8 +282,8 @@ export function startViteSupervisor(options: ViteSupervisorOptions): ViteSupervi
     return clean;
   }
 
-  function launch(): Generation {
-    const child = spawn(executable, args, {
+  const launch = (): Generation => {
+    const child = spawn(program, args, {
       cwd: options.cwd,
       env: spawnEnv(),
       stdio: 'inherit',
@@ -293,7 +323,7 @@ export function startViteSupervisor(options: ViteSupervisorOptions): ViteSupervi
     log(`vite started pid=${child.pid} url=${options.url}`);
     generationStartedAt = new Date();
     return generation;
-  }
+  };
 
   let current = launch();
   const cpuMeter = createTreeCpuShareMeter(
@@ -301,7 +331,7 @@ export function startViteSupervisor(options: ViteSupervisorOptions): ViteSupervi
       const rootPid = current.child.pid;
       return rootPid === undefined
         ? Promise.resolve(null)
-        : readProcessTreeCpu(rootPid, options.env);
+        : readProcessTreeCpu(rootPid, options.env, reads.timeoutMs);
     },
     () => performance.now(),
   );
@@ -323,7 +353,7 @@ export function startViteSupervisor(options: ViteSupervisorOptions): ViteSupervi
       const old = current;
       replacing = old;
       try {
-        await stopGeneration(old, log, options.env);
+        await stopGeneration(old, log, reads);
         if (abort.signal.aborted) return false;
         imports.clear();
         cpuMeter.reset();
@@ -345,7 +375,12 @@ export function startViteSupervisor(options: ViteSupervisorOptions): ViteSupervi
   async function restartSilent(
     verdict: Extract<ViteRestartVerdict, { readonly cause: 'silent' }>,
   ): Promise<void> {
-    const pid = (await listenerOfUrl(options.url, options.env)) ?? current.child.pid ?? 0;
+    const listener = await listenerOfUrl(options.url, reads).catch((error: unknown) => {
+      // tolerates: the listener only names the pid to sample; without it the child's own pid is named.
+      log(`the listener of ${options.url} could not be read: ${String(error)}`);
+      return null;
+    });
+    const pid = listener ?? current.child.pid ?? 0;
     const load1 = loadavg()[0] ?? 0;
     const shareText =
       verdict.cpuShare === null ? '?' : `${Math.round(verdict.cpuShare * 100)}%`;
@@ -440,6 +475,18 @@ export function startViteSupervisor(options: ViteSupervisorOptions): ViteSupervi
       restart: (verdict) =>
         verdict.cause === 'silent' ? restartSilent(verdict) : restartBrokenPage(verdict),
       log,
+      stepFailed: (failure) =>
+        record({
+          type: 'stage_failed',
+          lineageId: LINEAGE,
+          attemptId: `watch-${failure.step}-${failure.inARow}`,
+          attemptOrdinal: failure.inARow,
+          recovery: 'retried',
+          stage: 'dev_server',
+          code: 'DEV_VITE_WATCH_STEP_FAILED',
+          reason: `${failure.step}: ${failure.error}`,
+          metrics: { inARow: failure.inARow, retryInMs: failure.retryInMs },
+        }),
     },
     options.limits,
     abort.signal,
@@ -457,7 +504,7 @@ export function startViteSupervisor(options: ViteSupervisorOptions): ViteSupervi
         // tolerates: an in-flight generation swap already stops the prior child and exits cleanly on abort.
         await activeReplace.catch(() => false);
       }
-      await stopGeneration(current, log, options.env);
+      await stopGeneration(current, log, reads);
     } catch (stopError) {
       log(`vite shutdown after watch failure failed: ${String(stopError)}`);
     } finally {
@@ -476,7 +523,7 @@ export function startViteSupervisor(options: ViteSupervisorOptions): ViteSupervi
               // tolerates: an in-flight generation swap already stops the prior child and exits cleanly on abort.
               await activeReplace.catch(() => false);
             }
-            await stopGeneration(current, log, options.env);
+            await stopGeneration(current, log, reads);
           } finally {
             await watchPromise;
             resolveDone(0);

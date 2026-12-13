@@ -30,7 +30,7 @@ const RetainedReleaseSchema = z.object({
   processActivation: z.object({ bindings: ReleaseProcessBindingMapSchema }).nullish(),
 });
 
-export type RetainedRelease = z.infer<typeof RetainedReleaseSchema>;
+type RetainedRelease = z.infer<typeof RetainedReleaseSchema>;
 
 /** The retained record of the release at `releaseRoot`, or `null` when it has none yet. */
 export async function readRetainedRelease(

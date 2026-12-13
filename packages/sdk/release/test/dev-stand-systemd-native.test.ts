@@ -18,6 +18,8 @@ import { RuntimeDefinitionSchema } from '../src/contract/runtime-owner.ts';
 import { type DevStandDeclaration, defineDevStand } from '../src/dev-stand/contract.ts';
 import { createDefaultDevStandHostDriver } from '../src/dev-stand/host-driver.ts';
 import { upDevStand } from '../src/dev-stand/lifecycle.ts';
+import { downDevStand } from '../src/dev-stand/lifecycle-down.ts';
+import { statusDevStand } from '../src/dev-stand/observe.ts';
 import { removeDevStand } from '../src/dev-stand/remove.ts';
 import { createDefaultHostAppsDriver } from '../src/host-apps/systemd-driver.ts';
 import { systemdDurationUsec } from '../src/host-apps/systemd-observation.ts';
@@ -483,4 +485,86 @@ nativeTest(
     }
   },
   90_000,
+);
+
+/*
+ * A role's restarts are the first sign of a crash loop and its start says whether it took the
+ * last sync: a consumer moving its stand to systemd read both from its old supervisor and found neither in
+ * `devkit dev status --json`. Each answer is systemd's, read once by the stand's own status.
+ */
+nativeTest(
+  'status counts the restarts of a role killed twice and names when its process started',
+  async () => {
+    const stand = await probeStand();
+    const parentsBefore = await activeParents(stand.declaration.slice);
+    await adoptProbeUnits(standUnits(stand));
+    await writeFileExactMode(path.join(stand.repo, 'ready-flaky'), '', { mode: 0o644 });
+    const read = async () => {
+      const [role] = (
+        await statusDevStand({
+          declaration: stand.declaration,
+          repoRoot: stand.repo,
+          driver: stand.driver,
+          roles: ['flaky'],
+        })
+      ).roles;
+      if (!role) throw new Error('status read no flaky role');
+      return role;
+    };
+    try {
+      await upDevStand({
+        declaration: stand.declaration,
+        repoRoot: stand.repo,
+        driver: stand.driver,
+        roles: ['flaky'],
+        user: PROBE_ACCOUNT.user,
+        group: PROBE_ACCOUNT.group,
+        bunPath: stand.bunPath,
+      });
+      const first = await read();
+      expect(first.restarts).toBe(0);
+      expect(first.startedAt).not.toBeNull();
+      let pid = first.mainPid;
+      let killedAt = 0;
+      for (let kill = 0; kill < 2; kill += 1) {
+        if (pid === null) throw new Error('the role runs no process');
+        killedAt = Date.now();
+        process.kill(pid, 'SIGKILL');
+        const killed = pid;
+        await until(
+          async () => {
+            const role = await read();
+            return (
+              role.activeState === 'active' &&
+              role.mainPid !== null &&
+              role.mainPid !== killed
+            );
+          },
+          30_000,
+          'systemd started the killed role again',
+        );
+        pid = (await read()).mainPid;
+      }
+      const after = await read();
+      expect(after.restarts).toBe(2);
+      /* systemd answers in whole seconds and restarts a second after the kill (`restartSec: 1`). */
+      expect(Date.parse(after.startedAt ?? '')).toBeGreaterThanOrEqual(killedAt - 1_000);
+      expect(Date.parse(after.startedAt ?? '')).toBeGreaterThan(
+        Date.parse(first.startedAt ?? ''),
+      );
+
+      await downDevStand({
+        declaration: stand.declaration,
+        repoRoot: stand.repo,
+        driver: stand.driver,
+        roles: ['flaky'],
+      });
+      const stopped = await read();
+      expect(stopped.mainPid).toBeNull();
+      expect(stopped.startedAt).toBeNull();
+    } finally {
+      await removeProbeStand(stand, parentsBefore);
+    }
+  },
+  120_000,
 );

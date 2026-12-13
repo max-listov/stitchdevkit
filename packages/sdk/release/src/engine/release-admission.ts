@@ -14,6 +14,7 @@ import {
   resolveNodeBinding,
 } from './node-binding.ts';
 import { withResolvedNodeDirectoryGrants } from './node-directories.ts';
+import { assertNodeDirectoriesReachable } from './node-directory-reach.ts';
 import { withResolvedNodeRuntimeLauncher } from './node-runtime-launcher.ts';
 import { withResolvedNodeSocketGrants } from './node-sockets.ts';
 import type { ReleaseOptions } from './options-schema.ts';
@@ -122,6 +123,8 @@ export async function admitRelease(input: ReleaseOptions): Promise<ReleaseAdmiss
     nodeIssuedStandbyPorts: nodeBindingStandbyPorts(binding),
     nodeIssuedDatabase: binding.database,
   };
+  // Refuse missing systemd User=/Group= accounts and unreachable node directories before prepare/migrate/activate.
+  await assertNodeDirectoriesReachable(options.project);
   // A newly issued root is checked too; existing roots are rechecked after binding.
   await assertMaintenanceAdmission(options);
   return { options, source: { status: 'ready' } };

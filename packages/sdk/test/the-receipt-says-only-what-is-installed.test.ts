@@ -4,7 +4,7 @@ import path from 'node:path';
 import { requireProcess } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import { createConsumerInstallPlan } from '../src/consumer-update/install.ts';
-import { createSuiteFixture } from './fixtures/suite-fixture.ts';
+import { createSuiteFixture, releaseAfterMinimum } from './fixtures/suite-fixture.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -14,7 +14,7 @@ const tempRoot = temporaryRoots();
  * the same way hold the same bytes, and a diff of the receipt is always a change of what is installed.
  */
 test('two consumers that install one release hold byte-for-byte the same receipt', async () => {
-  const first = await createSuiteFixture(tempRoot, '0.235.0');
+  const first = await createSuiteFixture(tempRoot, releaseAfterMinimum(1));
   const secondRoot = path.join(first.root, 'second-consumer');
   await cp(first.consumerRoot, secondRoot, { recursive: true });
   await requireProcess(['git', 'init', '-q'], secondRoot);

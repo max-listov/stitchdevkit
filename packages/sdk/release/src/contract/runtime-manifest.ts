@@ -33,7 +33,7 @@ const RuntimeTargetIdSchema = z
 const RuntimeLifecycleSchema = z.enum(['continuous', 'scheduled', 'one-shot']);
 const RuntimeCriticalitySchema = z.enum(['critical', 'non-critical']);
 
-export const ProductionRuntimePolicySchema = z.strictObject({
+const ProductionRuntimePolicySchema = z.strictObject({
   mode: z.literal('production'),
   dev: z.literal(false),
   watch: z.literal(false),
@@ -186,7 +186,7 @@ export const RuntimeOperatorDeclarationSchema = z.strictObject({
  * Declaration-side operator metadata where `app` may be omitted and defaults to `project.id`
  * when the release project is validated or the runtime manifest is sealed.
  */
-export const DeclaredRuntimeOperatorSchema = z.strictObject({
+const DeclaredRuntimeOperatorSchema = z.strictObject({
   app: ProjectIdSchema.optional(),
   ...RuntimeOperatorMetadataShape,
 });
@@ -232,7 +232,7 @@ export const ProductionRuntimeTargetSchema = z.discriminatedUnion('kind', [
   StaticRuntimeTargetSchema,
 ]);
 
-export const DeclaredProductionRuntimeTargetSchema = z.discriminatedUnion('kind', [
+const DeclaredProductionRuntimeTargetSchema = z.discriminatedUnion('kind', [
   RuntimeTargetCommonSchema.extend({
     kind: z.literal('systemd'),
     unit: z.string().regex(/^[A-Za-z0-9_.@:-]+\.service$/),
@@ -415,7 +415,7 @@ export interface NormalizedProductionRuntimeManifestDeclaration {
  * Materialize an omitted `operator.app` on a declared systemd target from `projectId`.
  * Never synthesizes `operator` when the target declares no `operator` metadata.
  */
-export function normalizeDeclaredRuntimeTarget(
+function normalizeDeclaredRuntimeTarget(
   target: DeclaredProductionRuntimeTarget,
   projectId: string,
 ): ProductionRuntimeTarget {

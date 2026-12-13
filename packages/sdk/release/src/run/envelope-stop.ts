@@ -71,8 +71,7 @@ export type RunScopeStop =
 const SCOPE_STATE_PROPERTIES = ['LoadState', 'ControlGroup', 'ActiveState', 'SubState'];
 
 type ScopeCommandObservation =
-  | { result: CapturedCommand; cause?: never }
-  | { result: null; cause: unknown };
+  { result: CapturedCommand; cause?: never } | { result: null; cause: unknown };
 
 /** A failed command is evidence to retain, even when a later query proves the unit gone. */
 async function observeScopeCommand(

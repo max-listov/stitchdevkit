@@ -17,7 +17,7 @@ import {
 } from './publication-privacy.ts';
 import { withPublishedDependencyBytes } from './publication-upstream.ts';
 
-export const PublicationReadinessReportSchema = z.strictObject({
+const PublicationReadinessReportSchema = z.strictObject({
   schema: z.literal('publication-readiness-report/v1'),
   sourceHead: GitShaSchema,
   worktreeFingerprint: Sha256HexSchema,

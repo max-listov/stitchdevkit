@@ -1,18 +1,18 @@
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import type { ServiceDescriptor } from '@stitchwire/client/contracts';
 import { mkdirExactMode, writeFileExactMode } from 'stitchdevkit';
 import { temporaryRoots } from '../../../../../test/fixtures/temp-root.ts';
 import { hostAppsPlatformPaths } from '../../src/host-apps/paths.ts';
 import { HostAppsProfileSchema } from '../../src/host-apps/profile.ts';
 import type { runNodeServiceDeclare } from '../../src/node/service/declare-cli.ts';
-import type { WireServiceDescriptor } from '../../src/node/service/wire-service-policy.ts';
 import type { runNodeServiceWithdraw } from '../../src/node/service/withdraw-cli.ts';
 
 const tempRoot = temporaryRoots();
 
 export const SERVICE = 'fixture-app.campaigns';
 
-export const limits = (requestBytes: number) => ({
+const limits = (requestBytes: number) => ({
   requestBytes,
   responseBytes: 4096,
   timeoutMs: 5_000,
@@ -23,7 +23,7 @@ export const operation = (
   path: string,
   effect: 'read' | 'write',
   requestBytes: number,
-): WireServiceDescriptor['operations'][number] => ({
+): ServiceDescriptor['operations'][number] => ({
   id,
   path,
   effect,
@@ -32,8 +32,8 @@ export const operation = (
 });
 
 export function descriptor(
-  overrides: Partial<WireServiceDescriptor> = {},
-): WireServiceDescriptor {
+  overrides: Partial<ServiceDescriptor> = {},
+): ServiceDescriptor {
   return {
     service: SERVICE,
     revision: '1',

@@ -19,7 +19,7 @@ const MIB = 1_048_576;
 /** A compiler's peak lasts seconds; a second between samples finds it. */
 const SAMPLE_INTERVAL_MS = 1_000;
 
-export interface CompilerWeightSample {
+interface CompilerWeightSample {
   /** Ends the sampling and appends the peak to the log, when the hold started a process. */
   finish(): Promise<void>;
 }

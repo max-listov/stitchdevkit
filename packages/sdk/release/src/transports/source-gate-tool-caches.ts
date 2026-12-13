@@ -22,7 +22,7 @@ import { holdLocalCheckState } from '../runner/local-check-cache.ts';
 import { installedSuiteIdentity } from './source-gate-proof.ts';
 
 /** The gates' evidence, and whether a gate cache warmed them: a warm run is no proof from scratch. */
-export interface GatedSourceRun {
+interface GatedSourceRun {
   execution: ExecutedGateEvidence;
   warm: boolean;
 }

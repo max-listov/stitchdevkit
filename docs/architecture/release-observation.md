@@ -4,7 +4,7 @@ description: Stable identity, durable journal, lifecycle events, verified verdic
 type: architecture
 status: active
 created: 2026-08-22
-updated: 2026-12-09 19:54 +04:00
+updated: 2026-12-13 03:02 +04:00
 ---
 
 # Release observation
@@ -294,7 +294,11 @@ When a multi-registry publication candidate is discovered (`candidate-discovery.
 `attemptNumber`, `findSiblingReleaseMetadata` (`publication/sibling-metadata.ts`) scans up to 5,000
 newest `release.publication/v1` records in batches of 24 across every run state (`running`,
 `verified`, `failed`, `superseded`) for a sibling registry matching `(projectId, packageName, sha,
-version)` with a different `registry` and fills only missing, strictly validated fields fail-open.
+version)` with a different `registry` and fills only missing, strictly validated fields.
+The observer first respects its declaration and the fields its own invocation has already
+published. A retry in another registry may supply a new invocation but cannot replace the
+intent of a continuing one. If the bounded journal no longer contains that run's opening event,
+only its own recorded fields are reused. An unreadable journal leaves the declaration alone.
 `enrichCoordinationMetadata` folds only the enriched fragment into the effective `transitionKey` via
 `canonicalDigest` (leaving `intentDigest` unchanged) so crash-replayed coordination writes never
 collide on `eventId`.
@@ -1126,6 +1130,7 @@ which the operator starts the rollback engine on the node.
 | `command.started`, `command.finished` | operator commands outside an engine stage |
 | `stage.started`, `stage.finished`, `command.*`, `failure` with `phase: node` | structural records of the node's stage journal: in `--direct` the launcher observation brings them, in `--local` they are read from the same journal by the same cursor |
 | `step.started`, `step.finished` with `phase: node` | named engine steps inside a stage (`measureStageOperation`): the step path, the duration, the `outcome` of a finished step (`passed` or `failed`; the terminal prints `✓` or `✗`), `outage` — whether the step ran while the maintenance window held the service stopped. In the stage journal they are `evidence` records with the schema `stage-step/v1`, and a journal reader of another version sees them as a record it knows; the terminal shows only the window's steps |
+| `engine.said` with `phase: node` | a sentence the engine printed on the node for whoever watches the release (`recordEngineEvidence`: a supervisor handoff, an undeclared environment), up to 400 characters; the terminal prints it under its stage. In the stage journal it is an `evidence` record whose `said` field holds the sentence; evidence without `said` is for readers of the journal and stays on the node. In `--local` the launcher's own output is the terminal already, so the event is recorded, not printed again |
 | `heartbeat` | after 60 s of silence: the operator process is alive, the current stage, how much time has passed and the step that was running (`step`; no field means there was no step) |
 | `verdict` | the node's verdict at the moment the operator read it: `outcome`, the operator line (`line`), the stage, the last command and `nodeLagMs` — how long the verdict had been written by then by the node's clock |
 | `attempt.finished` | exactly one, last |

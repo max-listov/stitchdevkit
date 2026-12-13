@@ -25,7 +25,7 @@ export function publicationCheckpoint(cursor: string, source: unknown): string {
   return `v2-${cursor.slice(3)}-${canonicalDigest(source)}`;
 }
 
-export function publicationOwnerCursor(cursor: string): string {
+function publicationOwnerCursor(cursor: string): string {
   const anchored = CHECKPOINT.exec(cursor);
   return anchored ? `v1-${anchored[1]}` : cursor;
 }
@@ -35,7 +35,7 @@ type JournalBoundary = {
   firstAvailableCursor: string | null;
 };
 
-export type PublicationCursorRefusal =
+type PublicationCursorRefusal =
   | { status: 'expired-cursor'; firstAvailableCursor: string | null }
   | ({ status: 'cursor-reset'; reason: CursorResetReason } & JournalBoundary);
 

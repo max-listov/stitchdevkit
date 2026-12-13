@@ -164,6 +164,7 @@ function makeSnapshot(input?: { appsUnavailable?: boolean }): NodeSnapshotWriter
                   ],
                   probe: { status: 'healthy', checkedAt: null },
                   lastFailure: null,
+                  lastControl: null,
                 },
                 {
                   deployment: {
@@ -223,6 +224,7 @@ function makeSnapshot(input?: { appsUnavailable?: boolean }): NodeSnapshotWriter
                   routes: [],
                   probe: { status: 'not-configured', checkedAt: null },
                   lastFailure: null,
+                  lastControl: null,
                 },
               ],
             },
@@ -252,7 +254,6 @@ function makeFakeHandlers(input: {
     ports: unsupported,
     routes: unsupported,
     databases: unsupported,
-    publications: unsupported,
     executionCapability: unsupported,
     devStands: unsupported,
     trafficSwitch: unsupported,
@@ -508,6 +509,7 @@ describe('typed node-read SDK facade (stitchdevkit/node)', () => {
     ]) {
       const label = devStandLaunchdLabel(role.unit);
       const xml = await renderManagedLaunchdPlist({
+        launcher: null,
         label,
         programArguments: ['/usr/local/bin/bun', 'run', role.role],
         workingDirectory: projectRoot,
@@ -534,6 +536,7 @@ describe('typed node-read SDK facade (stitchdevkit/node)', () => {
 
     const qrLabel = quickRunLaunchdLabel('bg-worker');
     const qrXml = await renderManagedLaunchdPlist({
+      launcher: null,
       label: qrLabel,
       programArguments: ['/usr/local/bin/bun', 'run', 'worker'],
       workingDirectory: projectRoot,

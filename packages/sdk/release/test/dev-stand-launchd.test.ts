@@ -36,6 +36,10 @@ import {
   expectRefusalCode,
   SHARED_NON_SHELL_EXECUTABLE,
 } from './fixtures/dev-stand-launcher-host.ts';
+import {
+  directLaunchdPlist,
+  fixtureLaunchdLauncher,
+} from './fixtures/direct-launchd-plist.ts';
 
 const tempRoot = temporaryRoots();
 const encoder = new TextEncoder();
@@ -141,6 +145,7 @@ async function createDarwinStandHost(options?: {
   const driver = createDefaultDevStandHostDriver({
     platform: 'darwin',
     homeDir,
+    signedLaunchdLauncher: async () => fixtureLaunchdLauncher(homeDir),
     launchdAgentsDir,
     launchdLogRoot,
     policyDir,
@@ -709,6 +714,7 @@ describe('devkit dev native macOS launchd backend', () => {
       devStandLaunchdPlistFilename(staleUnit),
     );
     const staleXml = await renderManagedLaunchdPlist({
+      launcher: null,
       label: staleLabel,
       programArguments: [host.bunPath, 'run', 'legacy'],
       workingDirectory: host.repoRoot,
@@ -761,6 +767,45 @@ describe('devkit dev native macOS launchd backend', () => {
     expect(await statOrNull(stalePath)).toBeNull();
     expect(host.jobs.has(`${host.domain}/${staleLabel}`)).toBe(false);
     expect(await statOrNull(unrelatedPath)).not.toBeNull();
+
+    // A plist an earlier release wrote, started directly, is drift and is moved to the launcher
+    const signedApiPath = path.join(
+      host.launchdAgentsDir,
+      devStandLaunchdPlistFilename('guard-demo-api-dev.service'),
+    );
+    const signedApi = await readFile(signedApiPath, 'utf8');
+    const mismatched = directLaunchdPlist(
+      signedApi,
+      'dev-stand',
+      fixtureLaunchdLauncher(host.homeDir),
+      true,
+    );
+    await writeFile(signedApiPath, mismatched, { mode: 0o600 });
+    await expect(
+      applyDevStand({ declaration, repoRoot: host.repoRoot, driver: host.driver }),
+    ).rejects.toThrow('AssociatedBundleIdentifiers names');
+    expect(await readFile(signedApiPath, 'utf8')).toBe(mismatched);
+    await writeFile(
+      signedApiPath,
+      directLaunchdPlist(signedApi, 'dev-stand', fixtureLaunchdLauncher(host.homeDir)),
+      { mode: 0o600 },
+    );
+    expect(
+      (
+        await statusDevStand({
+          declaration,
+          repoRoot: host.repoRoot,
+          driver: host.driver,
+        })
+      ).roles[0]?.unitFileState,
+    ).toBe('drifted');
+    const signedAgain = await applyDevStand({
+      declaration,
+      repoRoot: host.repoRoot,
+      driver: host.driver,
+    });
+    expect(signedAgain.units[0]?.action).toBe('updated');
+    expect(await readFile(signedApiPath, 'utf8')).toBe(signedApi);
 
     // Tampered plist body -> foreign -> refused on apply/down/remove
     const apiPlistPath = path.join(
@@ -936,6 +981,9 @@ describe('devkit dev native macOS launchd backend', () => {
     expect(exitedStatus.roles[0]).toMatchObject({
       activeState: 'inactive',
       subState: 'dead',
+      mainPid: null,
+      /* A role that runs nothing has no start, whatever process it ran before. */
+      startedAt: null,
     });
     const exitedReady = await readyDevStand({
       declaration: exitedSvcDeclaration,
@@ -1210,7 +1258,28 @@ describe('devkit dev native macOS launchd backend', () => {
       activeState: 'active',
       subState: 'running',
       mainPid: restartedApiPid,
+      /*
+       * launchd counted two spawns since load (`runs = 2`), and the second was DevKit's own
+       * `kickstart -k`: as on systemd, where `systemctl restart` sets NRestarts to 0, it is a start.
+       */
+      restarts: 0,
+      /* The fake process table's start of the restarted pid, on the test's own clock. */
+      startedAt: '2026-12-11T08:00:01.250Z',
     });
+    /* The role crashes and launchd spawns it again by itself: that one is a restart. */
+    const apiJob = [...host.jobs.entries()].find(([service]) =>
+      service.endsWith('-api-dev'),
+    )?.[1];
+    if (apiJob === undefined) throw new Error('api job missing from the fake launchd');
+    apiJob.onPrint = () => {};
+    apiJob.runs = 3;
+    const afterCrashStatus = await statusDevStand({
+      declaration,
+      repoRoot: host.repoRoot,
+      roles: ['api'],
+      driver: host.driver,
+    });
+    expect(afterCrashStatus.roles[0]?.restarts).toBe(1);
 
     // Negative control: crashing after kickstart -k (runs=2, exit=1) fails closed with dev-stand-readiness-failed
     const crashHost = await createDarwinStandHost({

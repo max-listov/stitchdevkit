@@ -1,6 +1,6 @@
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { canonicalJson, GitShaSchema, isMissing } from '../../../src/index.ts';
+import { canonicalJson, isMissing, orNullWhenAbsent } from '../../../src/index.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
 import { releaseRuntimeRoot } from '../contract/project-schema.ts';
@@ -25,6 +25,7 @@ import { assertReleaseMovesForward } from '../product/production-forwardness.ts'
 import {
   type ProductionIdentity,
   ProductionIdentitySchema,
+  parseCurrentReleaseSha,
   productionLineagePaths,
   readTrustedLineageAnchor,
 } from '../product/production-lineage.ts';
@@ -162,8 +163,10 @@ async function readRemoteProductionIdentity(
   if (!runtimeSha || !lineageAnchorSha || extra !== undefined) {
     throw new Error('Production lineage response is invalid');
   }
+  const currentLink = path.join(releaseRuntimeRoot(config.project), 'current');
+  const validatedRuntimeSha = parseCurrentReleaseSha(runtimeSha, currentLink);
   return ProductionIdentitySchema.parse({
-    runtimeSha,
+    runtimeSha: validatedRuntimeSha,
     lineageAnchorSha,
     ...(compositionLine
       ? {
@@ -182,7 +185,10 @@ export async function resolveLocalProductionIdentity(
     if (!status.isSymbolicLink()) {
       throw new Error('Local production current exists but is not a symlink');
     }
-    const runtimeSha = GitShaSchema.parse(path.basename(await realpath(current)));
+    const runtimeSha = parseCurrentReleaseSha(
+      path.basename(await realpath(current)),
+      current,
+    );
     const servingComposition = await readServingComposition(
       releaseRuntimeRoot(config.project),
     );
@@ -200,11 +206,105 @@ export async function resolveLocalProductionIdentity(
   }
 }
 
+/**
+ * The single prerequisite commit that an incremental `source.bundle` would exclude, or `null`
+ * when the bundle must carry full history (no active release yet, or no parent commit exists).
+ */
+async function resolveBundleExclusionCommit(input: {
+  projectRoot: string;
+  sha: string;
+  activeSha: string | null;
+  snapshot: { baseSha: string; parentSha: string } | null;
+}): Promise<string | null> {
+  if (!input.activeSha) return null;
+  const exclusionRef = input.snapshot
+    ? `${input.snapshot.baseSha}^`
+    : input.activeSha === input.sha
+      ? `${input.activeSha}^`
+      : input.activeSha;
+  const resolved = await runStageCommand({
+    command: 'git',
+    args: ['rev-parse', '--verify', '-q', `${exclusionRef}^{commit}`],
+    cwd: input.projectRoot,
+    descendants: 'terminate-after-leader',
+    timeoutMs: STAGE_QUERY_TIMEOUT_MS,
+    output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
+  });
+  const commit = resolved.stdout.trim();
+  return resolved.exitCode === 0 && commit.length > 0 ? commit : null;
+}
+
+/**
+ * Whether the target bare repository lacks the incremental bundle's prerequisite commit (for
+ * example an empty bare `repo.git` just created by `first-host --prepare`) and therefore needs
+ * a full `source.bundle` so `git bundle verify` succeeds on the node.
+ */
+export async function shouldShipFullSourceBundle(input: {
+  config: ReleaseDeployConfig;
+  mode: Exclude<DeployMode, 'actions'>;
+  sha: string;
+  activeSha: string | null;
+  snapshot?: { baseSha: string; parentSha: string } | null;
+  ssh?: string;
+  signal?: AbortSignal;
+}): Promise<boolean> {
+  const excludeCommit = await resolveBundleExclusionCommit({
+    projectRoot: input.config.projectRoot,
+    sha: input.sha,
+    activeSha: input.activeSha,
+    snapshot: input.snapshot ?? null,
+  });
+  if (excludeCommit === null) return true;
+  const repositoryRoot = input.config.project.repositoryRoot;
+  if (input.mode === 'local') {
+    const existing = await orNullWhenAbsent(() => lstat(repositoryRoot));
+    if (!existing?.isDirectory()) return true;
+    const probe = await runStageCommand({
+      command: 'git',
+      args: ['cat-file', '-e', `${excludeCommit}^{commit}`],
+      cwd: repositoryRoot,
+      descendants: 'terminate-after-leader',
+      timeoutMs: STAGE_QUERY_TIMEOUT_MS,
+      signal: input.signal,
+      output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
+    });
+    return probe.exitCode !== 0;
+  }
+  const remote = await targetSsh({
+    ssh: input.ssh ?? 'ssh',
+    target: input.config.project,
+    remote: buildRemoteShellCommand([
+      'bash',
+      '-c',
+      'repo="$1"; commit="$2"; if [ -d "$repo" ] && git -C "$repo" cat-file -e "$commit" 2>/dev/null; then printf "present\\n"; else printf "missing\\n"; fi',
+      'target-repo-commit',
+      repositoryRoot,
+      `${excludeCommit}^{commit}`,
+    ]),
+  });
+  const probe = await runStageCommand({
+    command: remote.command,
+    args: remote.args,
+    cwd: input.config.projectRoot,
+    descendants: remote.descendants,
+    timeoutMs: STAGE_QUERY_TIMEOUT_MS,
+    signal: input.signal,
+    output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
+  });
+  if (probe.exitCode !== 0) {
+    throw new Error(
+      `Target repository inspection failed: ${probe.stderr || probe.stdout}`,
+    );
+  }
+  return probe.stdout.trim() !== 'present';
+}
+
 export async function createExactSourceBundle(
   config: ReleaseDeployConfig,
   sha: string,
   activeSha: string | null,
   snapshot: { baseSha: string; parentSha: string } | null = null,
+  options?: { fullBundle?: boolean },
 ): Promise<string> {
   if (activeSha) {
     await assertReleaseMovesForward({
@@ -241,23 +341,19 @@ export async function createExactSourceBundle(
    * base, and the target. Excluding active production directly would also
    * exclude an older branch ref that is its ancestor and make the advertised
    * branch impossible to import. The parent of the branch base is the narrow
-   * safe boundary; a root base simply ships its complete (smallest possible)
-   * history.
+   * safe boundary when a prior release already populated the target bare repo;
+   * a first release (`activeSha === null`), a root base, or an empty target
+   * repository ships a complete bundle so `git bundle verify` succeeds.
    */
-  let exclusions: string[] = [];
-  if (snapshot) {
-    const baseParent = await runStageCommand({
-      command: 'git',
-      args: ['rev-parse', `${snapshot.baseSha}^`],
-      cwd: config.projectRoot,
-      descendants: 'terminate-after-leader',
-      timeoutMs: STAGE_QUERY_TIMEOUT_MS,
-      output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
-    });
-    if (baseParent.exitCode === 0) exclusions = [`^${baseParent.stdout}`];
-  } else if (activeSha) {
-    exclusions = [`^${activeSha === sha ? `${activeSha}^` : activeSha}`];
-  }
+  const excludeCommit = options?.fullBundle
+    ? null
+    : await resolveBundleExclusionCommit({
+        projectRoot: config.projectRoot,
+        sha,
+        activeSha,
+        snapshot,
+      });
+  const exclusions = excludeCommit ? [`^${excludeCommit}`] : [];
   await runStageCommand({
     command: 'git',
     args: [

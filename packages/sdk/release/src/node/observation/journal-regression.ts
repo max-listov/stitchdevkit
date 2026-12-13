@@ -13,9 +13,7 @@ import { readState, withObservationIndexLock, writeState } from './release-state
 import type { IndexState } from './release-state-schema.ts';
 
 /** The last cursor a journal holds, counting what retention discarded; null for no journal at all. */
-export async function observationJournalHead(
-  runtimeRoot: string,
-): Promise<string | null> {
+async function observationJournalHead(runtimeRoot: string): Promise<string | null> {
   const layout = roots(path.resolve(runtimeRoot));
   const [names, discarded] = await Promise.all([
     entryNames(layout.entries),
@@ -55,7 +53,7 @@ export function observationJournalResealCommand(
   return `observation-journal-reseal --project ${identity.projectId} --deployment ${identity.deploymentId} --environment ${identity.environment}`;
 }
 
-export type ObservationJournalResealResult =
+type ObservationJournalResealResult =
   | {
       status: 'resealed';
       identity: ReleaseObservationIdentity;

@@ -8,20 +8,15 @@ import { compareSemanticVersions } from '../semantic-version.ts';
  * The oldest release a consumer may run and still be updated by this one; everything before it
  * updates first. It is the `readsConsumersFrom` this release declares in its own manifest.
  */
-export const MINIMUM_CONSUMER_RELEASE = '0.234.0';
+export const MINIMUM_CONSUMER_RELEASE = '0.295.0';
 
 /**
  * How a controller and the worker of a target release talk about one native owner. The proof the
- * controller measures is read by the worker's strict reader, so its form is part of the target:
- *
- * - `v1-invocations`: `consumer-update-owner-proof/v1` carrying the empty `legacyInvocationIds`
- *   the worker requires (releases 0.227.0 to 0.234.0).
- * - `v1`: the same schema name without that field (0.235.0 to 0.238.4). The name did not change
- *   when the form did, which is why a release now declares its protocol instead of leaving it to be
- *   guessed from the name.
- * - `v2`: `consumer-update-owner-proof/v2`, the form of this release.
+ * controller measures is read by the worker's strict reader, so its form is part of the target,
+ * and a release declares it in its signed manifest. `v2` (`consumer-update-owner-proof/v2`) is the
+ * form of every release from 0.239.0 on; a release that changes the form adds its name here.
  */
-export const OwnerProtocolSchema = z.enum(['v1-invocations', 'v1', 'v2']);
+const OwnerProtocolSchema = z.enum(['v2']);
 export type OwnerProtocol = z.infer<typeof OwnerProtocolSchema>;
 
 /**
@@ -34,36 +29,16 @@ export const ConsumerUpdateDeclarationSchema = z.strictObject({
 });
 export type ConsumerUpdateDeclaration = z.infer<typeof ConsumerUpdateDeclarationSchema>;
 
-/**
- * The signed releases that shipped before the declaration existed, as one frozen record by version
- * range. It never grows: a release after the last row declares itself. A version between rows, or
- * before the first, has no owner worker this controller can start.
- */
-const UNDECLARED_RELEASES: readonly {
-  from: string;
-  through: string;
-  contract: ConsumerUpdateDeclaration;
-}[] = [
-  {
-    from: '0.227.0',
-    through: '0.234.0',
-    contract: { ownerProtocol: 'v1-invocations', readsConsumersFrom: '0.227.0' },
-  },
-  {
-    from: '0.235.0',
-    through: '0.238.4',
-    contract: { ownerProtocol: 'v1', readsConsumersFrom: MINIMUM_CONSUMER_RELEASE },
-  },
-];
-const LAST_UNDECLARED_RELEASE = UNDECLARED_RELEASES.at(-1)?.through ?? '0.0.0';
+/** The first release whose signed manifest declares its owner protocol; nothing older is a target. */
+const FIRST_DECLARING_RELEASE = '0.239.0';
 
 /**
  * The target release's contract, or `null` when this controller has no worker protocol for it.
  *
  * A target is its version, plus `archive` once the declaration of its signed `package.json` has
  * been read (`declaration` is `undefined` when the manifest carries none). Without `archive` a
- * release after the frozen record answers `declared-in-archive`: its answer is in bytes not yet
- * fetched.
+ * release from 0.239.0 on answers `declared-in-archive`: its answer is in bytes not yet fetched.
+ * An older release declares nothing and has no worker this controller can start.
  */
 export function ownerProtocolOf(target: {
   version: string;
@@ -75,14 +50,8 @@ export function ownerProtocolOf(target: {
     );
     return declared.success ? declared.data : null;
   }
-  const row = UNDECLARED_RELEASES.find(
-    ({ from, through }) =>
-      compareSemanticVersions(target.version, from) >= 0 &&
-      compareSemanticVersions(target.version, through) <= 0,
-  );
-  if (row) return row.contract;
   return !target.archive &&
-    compareSemanticVersions(target.version, LAST_UNDECLARED_RELEASE) > 0
+    compareSemanticVersions(target.version, FIRST_DECLARING_RELEASE) >= 0
     ? 'declared-in-archive'
     : null;
 }

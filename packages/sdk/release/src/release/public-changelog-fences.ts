@@ -1,6 +1,6 @@
 import { scanMarkdownFences } from '../../../src/markdown-fence.ts';
 
-export interface ChangelogFenceScan {
+interface ChangelogFenceScan {
   readonly prose: boolean[];
   readonly openedInfo: (string | null)[];
   readonly unclosed: boolean;

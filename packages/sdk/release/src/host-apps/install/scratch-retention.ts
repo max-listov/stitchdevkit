@@ -10,7 +10,7 @@ import {
 /** Where the node keeps its rule, beside the system's own tmpfiles configuration. */
 export const SCRATCH_RETENTION_FILE = 'etc/tmpfiles.d/stitchdevkit-scratch.conf';
 /** How old an unlocked run directory may get before the system's cleaner removes it. */
-export const SCRATCH_RETENTION_HOURS = 72;
+const SCRATCH_RETENTION_HOURS = 72;
 const SCRATCH_ROOT_PATTERN = /^stitchdevkit-(0|[1-9][0-9]*)$/;
 
 /**

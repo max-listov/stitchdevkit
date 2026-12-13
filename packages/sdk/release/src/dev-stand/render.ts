@@ -49,7 +49,7 @@ export interface RenderedDevStandUnit {
 }
 
 /** A scheduled role's `.timer`, owned by the stand the way its service is. */
-export interface RenderedDevStandTimer {
+interface RenderedDevStandTimer {
   unit: string;
   contents: string;
   contentSha256: string;

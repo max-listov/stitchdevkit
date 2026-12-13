@@ -25,7 +25,7 @@ const SAMPLE_INTERVAL_MS = 1_000;
 /** A growing peak is written when it has grown this much since the last write. */
 const WRITE_STEP_MB = 64;
 
-export const ShardMemoryProfileSchema = z.strictObject({
+const ShardMemoryProfileSchema = z.strictObject({
   version: z.literal(1),
   /** How many shards the measured run had. */
   shards: z.number().int().positive(),
@@ -84,7 +84,7 @@ async function writeShardMemoryProfile(
   await writeFileAtomic(file, `${JSON.stringify(profile)}\n`, { mode: 0o600 });
 }
 
-export interface ShardMemorySampler {
+interface ShardMemorySampler {
   /** The shard numbered `index` (from 1) runs as the process tree below `pid`. */
   track(index: number, pid: number): void;
   /** The shard has ended; its tree is read no more. */

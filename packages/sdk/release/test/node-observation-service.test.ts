@@ -19,7 +19,6 @@ import type { NodeDatabasesReadResult } from '../src/node/read/databases-read.ts
 import type { NodePlaneReadResult } from '../src/node/read/plane-read.ts';
 import { nodeReadRequest } from '../src/node/read/read-only-client.ts';
 import { readCompatibleResidentNodeResponse } from '../src/node/read/read-only-contract.ts';
-import type { NodePublicationRegistry } from '../src/node/release/publication-registry.ts';
 import { ResidentNodeReadResponseSchema } from '../src/node/resident/node-read-contract.ts';
 import { startResidentNodeReadService } from '../src/node/resident/node-read-service.ts';
 import type { NodeRoutesReadResult } from '../src/node/route/routes-read.ts';
@@ -50,11 +49,6 @@ const databasesRead: NodeDatabasesReadResult = {
   schema: 'node-databases-read/v1',
   revision: 0,
   databases: [],
-};
-const publicationRegistry: NodePublicationRegistry = {
-  schema: 'node-publications/v1',
-  revision: 0,
-  publications: [],
 };
 
 /*
@@ -183,7 +177,6 @@ describe('contract-derived node observation service', () => {
           'node-ports-read',
           'node-routes-read',
           'node-databases-read',
-          'node-publications-read',
           'node-execution-capability-read',
           'node-dev-stands-read',
           'node-traffic-switch-read',
@@ -272,7 +265,6 @@ describe('contract-derived node observation service', () => {
         ports: async () => portMap,
         routes: async () => routesRead,
         databases: async () => databasesRead,
-        publications: async () => publicationRegistry,
         receipt: async () => receipt,
         log: async () => logSlice,
       },
@@ -479,7 +471,6 @@ describe('conditional node-plane reads', () => {
       ports: async () => portMap,
       routes: async () => routesRead,
       databases: async () => databasesRead,
-      publications: async () => publicationRegistry,
       receipt: async () => receipt,
       log: async () => logSlice,
     };
@@ -656,11 +647,6 @@ describe('the contract serves the reads that needed a command', () => {
       request: () => nodeReadRequest({ operation: 'node-databases-read' }),
       expected: { schema: 'node-databases-read/v1' },
     },
-    {
-      operation: 'node-publications-read',
-      request: () => nodeReadRequest({ operation: 'node-publications-read' }),
-      expected: { schema: 'node-publications/v1' },
-    },
   ];
 
   for (const subject of cases) {
@@ -694,10 +680,6 @@ describe('the contract serves the reads that needed a command', () => {
           databases: async () => {
             reached.push('databases');
             return databasesRead;
-          },
-          publications: async () => {
-            reached.push('publications');
-            return publicationRegistry;
           },
           receipt: async () => {
             reached.push('receipt');
@@ -790,7 +772,6 @@ describe('the contract serves the reads that needed a command', () => {
       { operation: 'node-ports-read', result: portMap },
       { operation: 'node-routes-read', result: routesRead },
       { operation: 'node-databases-read', result: databasesRead },
-      { operation: 'node-publications-read', result: publicationRegistry },
     ];
     for (const { operation, result } of answers) {
       const outcome = readCompatibleResidentNodeResponse({
@@ -839,8 +820,8 @@ test('the ingress envelope accepts exactly the operations the contract declares'
       )
     ).status === 200;
 
-  /* The denominator: nineteen, not the four this list used to be frozen at. */
-  expect(declared).toHaveLength(19);
+  /* The denominator: eighteen, not the four this list used to be frozen at (node-publications-read retired). */
+  expect(declared).toHaveLength(18);
   const refused: string[] = [];
   for (const operation of declared)
     if (!(await envelope(operation))) refused.push(operation);

@@ -56,7 +56,7 @@ import {
 import { renderQuickRunUnit } from './render.ts';
 
 /** Inputs to start or update a declaration-free quick-run systemd process. */
-export interface StartQuickRunInput {
+interface StartQuickRunInput {
   command: readonly string[];
   cwd: string;
   name?: string;

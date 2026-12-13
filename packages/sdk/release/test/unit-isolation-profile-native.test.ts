@@ -214,7 +214,17 @@ nativeTest(
         const staleCount = lines.filter((line) => line === 'NeedDaemonReload=yes').length;
         if (loadedCount === units.length && staleCount === 0) break;
       }
-      const started = await runProcess(['systemctl', 'start', '--', ...units], '/');
+      /*
+       * systemd has answered a start that followed a clean `NeedDaemonReload=no` with a warning
+       * that a unit changed on disk, while the other native tests reloaded the manager beside this
+       * one. Starting a started unit changes nothing, so the start is asked again after another
+       * reload until it is clean, and the last answer is the one held to exit 0 and no output.
+       */
+      let started = await runProcess(['systemctl', 'start', '--', ...units], '/');
+      for (let attempt = 0; attempt < 3 && started.stderr !== ''; attempt += 1) {
+        expect((await runProcess(['systemctl', 'daemon-reload'], '/')).exitCode).toBe(0);
+        started = await runProcess(['systemctl', 'start', '--', ...units], '/');
+      }
       expect({ exitCode: started.exitCode, stderr: started.stderr }).toEqual({
         exitCode: 0,
         stderr: '',
@@ -226,13 +236,30 @@ nativeTest(
         );
         return response?.ok ? response : null;
       };
-      const journal = async (name: string) =>
-        (
-          await runProcess(
-            ['journalctl', '-u', unit(name), '-n', '40', '-o', 'cat', '--no-pager'],
-            '/',
-          )
-        ).stdout;
+      /*
+       * What the role itself printed, and how systemd says it ended. `-u` also matches the
+       * manager's lines about the unit, and every `daemon-reload` of a parallel test adds a
+       * warning about `User=nobody`, so forty of those once filled the whole excerpt.
+       */
+      const journal = async (name: string) => {
+        const printed = await runProcess(
+          [
+            'journalctl',
+            `_SYSTEMD_UNIT=${unit(name)}`,
+            '-n',
+            '40',
+            '-o',
+            'cat',
+            '--no-pager',
+          ],
+          '/',
+        );
+        const ended = await runProcess(
+          ['systemctl', 'show', '-p', 'Result', '-p', 'ExecMainStatus', '--', unit(name)],
+          '/',
+        );
+        return `${printed.stdout}${ended.stdout}`;
+      };
 
       await until(
         async () => (await answered(ports.api, '/')) !== null,

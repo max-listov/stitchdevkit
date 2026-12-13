@@ -11,14 +11,15 @@ import {
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until, untilModulePath } from '../../../../test/fixtures/until.ts';
 import { kernelFileLockIsAvailable } from '../src/system/kernel-file-lock.ts';
-import {
-  controlStatusNodeScript,
-  portableNodeScript,
-} from '../src/transports/portable-userland.ts';
+import { controlStatusNodeScript } from '../src/transports/portable-userland.ts';
 import { cancelNodeScript } from '../src/transports/release-control.ts';
 import { identityGuardScript, reanchorScript } from '../src/transports/repair.ts';
 import { currentReleaseNodeScript } from '../src/transports/repository.ts';
-import { retainedRollbackCommand } from '../src/transports/rollback.ts';
+import {
+  rollbackActivationArguments,
+  rollbackNodeCommand,
+} from '../src/transports/rollback.ts';
+import { ROLLBACK_STAGE_FILE } from '../src/transports/rollback-contract.ts';
 import { servingRunnerNodeScript } from '../src/transports/serving-runner.ts';
 import {
   environmentOn,
@@ -134,13 +135,18 @@ describe('node scripts on a userland with neither sha256sum, flock nor readlink 
       expected: ['launcher-settings', 'gc'],
     },
     {
-      name: 'retained rollback',
+      name: 'a rollback activation under the lock',
       script: (root) =>
-        portableNodeScript(
-          `LOCK_FILE=$1\n${retainedRollbackCommand(root, { sha, previousSha: active })}`,
-        ),
-      args: (root) => [path.join(root, 'state/release.lock')],
-      expected: ['lock-file', `rollback --sha ${sha} --expected-current ${active}`],
+        servingRunnerNodeScript({
+          remoteRoot: root,
+          lock: true,
+          command: rollbackActivationArguments({ sha, previousSha: active }),
+        }),
+      args: () => [],
+      expected: [
+        'launcher-settings',
+        `rollback --sha ${sha} --expected-current ${active} --public-verification deferred`,
+      ],
     },
   ];
 
@@ -200,15 +206,16 @@ describe('node scripts on a userland with neither sha256sum, flock nor readlink 
     expect((await collectProcess(holder)).exitCode).toBe(0);
   }, 60_000);
 
-  test('the retained runner holds the deploy lock after its shell stops', async () => {
+  test('the rollback activation holds the deploy lock after its shell stops', async () => {
     const current = await stagedRunner();
-    const retained = await stagedRunner();
-    const entered = path.join(retained.root, 'entered');
-    const finish = path.join(retained.root, 'finish');
+    const entered = path.join(current.root, 'entered');
+    const finish = path.join(current.root, 'finish');
     await writeFile(
-      path.join(retained.root, 'release-runner.js'),
+      path.join(current.root, 'release-runner.js'),
       `${RUNNER}
 import { until } from ${JSON.stringify(untilModulePath)};
+if (process.argv[2] === 'manual-rollback' && process.argv[4] === 'prepare')
+  await Bun.write(${JSON.stringify(path.join(current.root, ROLLBACK_STAGE_FILE))}, '{}');
 if (process.argv[2] === 'rollback') {
   await Bun.write(${JSON.stringify(entered)}, '');
   await until(() => Bun.file(${JSON.stringify(finish)}).exists(), 15_000);
@@ -217,12 +224,17 @@ if (process.argv[2] === 'rollback') {
     );
     await requireProcess(
       ['bash', '-c', 'sha256sum release-runner.js > checksums.sha256'],
-      retained.root,
+      current.root,
     );
     const script = servingRunnerNodeScript({
       remoteRoot: current.root,
       lock: true,
-      command: `prepare && (${retainedRollbackCommand(retained.root, { sha, previousSha: active })})`,
+      command: rollbackNodeCommand({
+        sha,
+        previousSha: active,
+        invocationId: crypto.randomUUID(),
+        attemptId: crypto.randomUUID(),
+      }),
     });
     const shell = spawnUnderTest(['bash', '-c', script], {
       cwd: current.root,

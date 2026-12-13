@@ -45,7 +45,7 @@ import {
 } from './project-node-binding.ts';
 
 /** What every dispatch is handed: the declaration, the command line and where output goes. */
-export interface ReleaseCommandDispatch {
+interface ReleaseCommandDispatch {
   declaration: ReleaseProjectDeclaration;
   projectRoot: string;
   args: string[];

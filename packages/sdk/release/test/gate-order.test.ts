@@ -6,7 +6,16 @@ import type { ReleaseGateCommand } from '../src/contract/commands.ts';
 import { planComponentRelease } from '../src/plan/component-plan.ts';
 import { runReleaseEngineCli } from '../src/runner/runner.ts';
 import { boundReleaseProject } from './fixtures/bound-release-project.ts';
-import { portableProject } from './fixtures/portable-project.ts';
+import { portableProject as declaredProject } from './fixtures/portable-project.ts';
+
+/*
+ * The fixture declares `bun run generate` and its trees hold no such script. A gate runs the
+ * declared generation before its gates, and these tests are about the order of the gates alone.
+ */
+const portableProject = {
+  ...declaredProject,
+  commands: { ...declaredProject.commands, generate: undefined },
+};
 
 const tempRoot = temporaryRoots();
 

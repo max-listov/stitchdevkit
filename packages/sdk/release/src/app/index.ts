@@ -11,3 +11,4 @@ export {
   prisma,
   telegramBot,
 } from './define-app.ts';
+export { type ExpandAppOptions, expandApp } from './expand-app.ts';

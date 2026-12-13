@@ -24,7 +24,7 @@ import {
 } from './contract.ts';
 
 /** Ownership section stamped on every systemd `.service` unit created by quick-run. */
-export const QUICK_RUN_OWNERSHIP_SECTION = '[X-StitchDevKit-QuickRun]';
+const QUICK_RUN_OWNERSHIP_SECTION = '[X-StitchDevKit-QuickRun]';
 
 const PositiveIntStringSchema = z
   .string()
@@ -51,7 +51,7 @@ export interface QuickRunOwnershipRecord {
 }
 
 /** Input metadata stamped into `[X-StitchDevKit-QuickRun]` before computing the digest. */
-export interface QuickRunOwnershipStamp {
+interface QuickRunOwnershipStamp {
   name: string;
   cwd: string;
   executable: string;

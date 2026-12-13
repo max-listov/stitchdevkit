@@ -12,6 +12,7 @@ import {
   assertSupportedHost,
   createDefaultDevStandHostDriver,
   type DevStandHostDriver,
+  requireSystemctlZero,
   selectDevStandRoleIds,
 } from './host-driver.ts';
 import {
@@ -36,6 +37,7 @@ import {
 import { readBoundedRegularFileNoFollow } from './ownership.ts';
 import { type ApplyDevStandResult, applyDevStand } from './reconcile.ts';
 import { devStandUnitFiles } from './render.ts';
+import { devStandInstalledUnit } from './role-units.ts';
 import {
   type DevStandHostOptions,
   readDevStandHostOptions,
@@ -285,6 +287,16 @@ export async function upDevStand(input: DevStandUpInput): Promise<UpDevStandResu
           driver,
           restartUnits,
         });
+  if (driver.platform !== 'darwin') {
+    /* A role started by hand starts at boot again, whatever `down --persist` left. */
+    const bootUnits = selectedRoles.map((role) =>
+      devStandInstalledUnit(input.declaration.id, role),
+    );
+    requireSystemctlZero(
+      await driver.runSystemctl(['enable', '--', ...bootUnits]),
+      `systemctl enable ${bootUnits.join(' ')}`,
+    );
+  }
   return { id: input.declaration.id, applied, ...started, warnings };
 }
 

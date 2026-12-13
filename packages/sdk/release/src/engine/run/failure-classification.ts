@@ -101,8 +101,10 @@ async function recoverActivation(
     databaseChanged: context.databaseChanged,
     activationAttempt: context.activationAttempt,
     processActivation: context.processActivation,
+    pendingPredecessorHandoff: context.pendingPredecessorHandoff ?? undefined,
     privateEnvironment,
   });
+  if (recovered.recovery === 'rolled-back') context.pendingPredecessorHandoff = null;
   context.recovery = recovered.recovery;
   for (const reason of recovered.reasons) {
     if (!context.recoveryReasons.includes(reason)) context.recoveryReasons.push(reason);

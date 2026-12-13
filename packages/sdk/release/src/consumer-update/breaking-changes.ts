@@ -13,7 +13,7 @@ const ConsumerChangeEntrySchema = z.strictObject({
   text: z.string(),
 });
 
-export type ConsumerChangeEntry = z.infer<typeof ConsumerChangeEntrySchema>;
+type ConsumerChangeEntry = z.infer<typeof ConsumerChangeEntrySchema>;
 
 /**
  * What changes for this consumer between the installed version and the target, as the target's

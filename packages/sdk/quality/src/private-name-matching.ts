@@ -1,11 +1,8 @@
 import type { RepositoryPolicy } from './repository-content-contract.ts';
 
-export type ClientSourceNameFindingKind =
-  | 'repository-key'
-  | 'repo-path'
-  | 'document-name';
+type ClientSourceNameFindingKind = 'repository-key' | 'repo-path' | 'document-name';
 
-export interface ClientSourceNameHit {
+interface ClientSourceNameHit {
   file: string;
   line: number;
   kind: ClientSourceNameFindingKind;

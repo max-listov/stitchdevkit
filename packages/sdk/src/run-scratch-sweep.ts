@@ -124,7 +124,7 @@ async function ownerState(
 }
 
 /** The probe a sweep asks; a test supplies a whole one with the same shape. */
-export type ProcessOwnerProbe = typeof probeProcessOwner;
+type ProcessOwnerProbe = typeof probeProcessOwner;
 
 /**
  * Remove the dead directories of one prefix, and only those, together with what a dead
@@ -206,6 +206,8 @@ export async function sweepRunScratch(input: {
      * directory is the only thing that still says which processes were its own: once it is
      * removed, a supervisor it started is alive with nothing left that could find it.
      */
+    /* Gone while its owner was judged: whoever removes it owns what it left running. */
+    if ((await presenceOf(() => stat(directory))).status === 'absent') continue;
     const left = await killRootedIn(directory, process.kill, input.signal);
     if (left.killed.length > 0)
       console.error(

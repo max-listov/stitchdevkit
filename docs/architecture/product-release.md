@@ -447,6 +447,21 @@ either policy, a summary paragraph that is present but violates the plain-text o
 is refused (`release-content-summary-invalid`). When preparing a calendar version commit,
 `productVersionCommitMessage` prefers a valid changelog summary over the first bullet item.
 
+`devkit quality check` asks the same question in its `changelog` step: it reads the product release
+unit from the project's declaration in a child `bun`, as `devkit doctor` does
+(`readDeclaredProductUnit`, `packages/sdk/src/release-declaration-read.ts`), runs
+`assertProductReleaseTreeReady` on the working tree and reports a summary refusal as the deploy words
+it, at the line of its section. The tree check's other refusals (notes not written yet, a version the
+strategy does not read) say whether the tree is due for a release now and belong to `devkit check`; a
+declaration the check cannot read is reported rather than taken for a project without a release.
+Every refusal about the notes ends with `Next: devkit check`.
+
+A version the manifest names before its tag exists is released as named: the deploy reads its notes
+from `## <version>`, and `## Unreleased` is read only when the manifest's version already has its tag
+and the delivery changed since (naming). A changelog that renamed `## <version>` to `## Unreleased`
+under an untagged manifest version is refused with `release-content-notes-not-declared`, which names the
+unit, the version and the section it reads.
+
 ### Public Keep a Changelog 2.0.0 standard
 
 Public library changelogs share one browser-safe pure validator (`packages/sdk/release/src/release/public-changelog.ts`,

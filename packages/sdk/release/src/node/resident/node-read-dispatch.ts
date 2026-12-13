@@ -41,7 +41,6 @@ export type ResidentNodeReadHandlers = {
   ports: () => Promise<unknown>;
   routes: () => Promise<unknown>;
   databases: () => Promise<unknown>;
-  publications: () => Promise<unknown>;
   /** Absent where a reader is built for fewer operations; asking it is a failed operation, not a refusal. */
   executionCapability?: () => Promise<unknown>;
   devStands?: () => Promise<unknown>;
@@ -106,8 +105,6 @@ export async function dispatchResidentNodeRead(
     return portMapForReader(await input.handlers.ports(), request);
   if (request.operation === 'node-routes-read') return input.handlers.routes();
   if (request.operation === 'node-databases-read') return input.handlers.databases();
-  if (request.operation === 'node-publications-read')
-    return input.handlers.publications();
   if (request.operation === 'node-execution-capability-read') {
     if (!input.handlers.executionCapability)
       throw new Error('node-execution-capability-read is not served by this reader');

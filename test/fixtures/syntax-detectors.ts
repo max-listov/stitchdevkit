@@ -65,7 +65,7 @@ export function literalNumber(node: AstNode | null): number | null {
 }
 
 /** Whether an expression reads `.cause` of `walked` (or of anything, when `walked` is null). */
-export function readsCauseOf(node: AstNode | null, walked: string | null): boolean {
+function readsCauseOf(node: AstNode | null, walked: string | null): boolean {
   if (node === null) return false;
   let found = false;
   walk(node, (inner) => {

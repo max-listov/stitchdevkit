@@ -97,34 +97,24 @@ const OwnerProofMeasurement = {
 };
 /**
  * What the controller measured of one native owner, in the form the target worker's strict reader
- * takes (`owner-protocol.ts`). Three forms exist because the proof changed twice and was renamed
- * once; a worker accepts the one of its own release.
+ * takes (`owner-protocol.ts`): its schema name is the protocol it is written in.
  */
-const OwnerProofV2Schema = z.strictObject({
+export const ConsumerUpdateOwnerProofSchema = z.strictObject({
   schema: z.literal('consumer-update-owner-proof/v2'),
   ...OwnerProofMeasurement,
 });
-const OwnerProofV1Schema = z.strictObject({
-  schema: z.literal('consumer-update-owner-proof/v1'),
-  ...OwnerProofMeasurement,
-});
-const OwnerProofV1InvocationsSchema = z.strictObject({
-  schema: z.literal('consumer-update-owner-proof/v1'),
-  ...OwnerProofMeasurement,
-  legacyInvocationIds: z.array(z.string()).length(0),
-});
-export const ConsumerUpdateOwnerProofSchema = z.union([
-  OwnerProofV2Schema,
-  OwnerProofV1Schema,
-  OwnerProofV1InvocationsSchema,
+const PROOF_SCHEMA_OF = {
+  v2: 'consumer-update-owner-proof/v2',
+} satisfies Record<OwnerProtocol, string>;
+const PROTOCOL_OF_PROOF_SCHEMA = new Map<string, OwnerProtocol>([
+  [PROOF_SCHEMA_OF.v2, 'v2'],
 ]);
 
-/** The protocol a proof is written in; its schema name alone does not say (`v1` names two forms). */
+/** The protocol a proof is written in. */
 export function ownerProofProtocolOf(
   proof: z.infer<typeof ConsumerUpdateOwnerProofSchema>,
-): OwnerProtocol {
-  if (proof.schema === 'consumer-update-owner-proof/v2') return 'v2';
-  return 'legacyInvocationIds' in proof ? 'v1-invocations' : 'v1';
+): OwnerProtocol | undefined {
+  return PROTOCOL_OF_PROOF_SCHEMA.get(proof.schema);
 }
 
 /** The proof of one measurement in the form a target of this protocol reads. */
@@ -136,16 +126,10 @@ export function ownerProofOf(
     supportedMutatorRevision: string;
   },
 ) {
-  const proof = {
-    v2: { schema: 'consumer-update-owner-proof/v2', ...measurement },
-    v1: { schema: 'consumer-update-owner-proof/v1', ...measurement },
-    'v1-invocations': {
-      schema: 'consumer-update-owner-proof/v1',
-      ...measurement,
-      legacyInvocationIds: [],
-    },
-  }[protocol];
-  return ConsumerUpdateOwnerProofSchema.parse(proof);
+  return ConsumerUpdateOwnerProofSchema.parse({
+    schema: PROOF_SCHEMA_OF[protocol],
+    ...measurement,
+  });
 }
 export const ConsumerUpdateOwnerStatusSchema = z.strictObject({
   schema: z.literal('consumer-update-owner-status/v1'),

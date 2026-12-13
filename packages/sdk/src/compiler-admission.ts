@@ -51,7 +51,7 @@ async function placeHoldIdentity(slot: string): Promise<string> {
   return stat === null ? 'free' : `${stat.ino}:${stat.ctimeNs}`;
 }
 
-export interface CompilerSlotSummary {
+interface CompilerSlotSummary {
   calls: number;
   waitedSeconds: number;
   heldSeconds: number;

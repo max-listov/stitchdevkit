@@ -3,8 +3,8 @@ import path from 'node:path';
 import {
   createSuiteManifest,
   DEVKIT_PACKAGE_NAME,
-  type DevKitPackageName,
   fileSha256,
+  type SuitePackage,
   stageReleaseOrigin,
 } from 'stitchdevkit';
 import { packSdkArtifact } from '../../../../../test/fixtures/pack-sdk-artifact.ts';
@@ -22,8 +22,7 @@ export async function offerPackedNodeUpdate(
   const evidenceRoot = path.join(node.root, 'review-tree-evidence');
   await mkdir(evidenceRoot);
   const fixtureSourceSha = 'f'.repeat(40);
-  const packages = [];
-  const name: DevKitPackageName = DEVKIT_PACKAGE_NAME;
+  const packages: SuitePackage[] = [];
   const artifact = await packSdkArtifact(devkitPackageRoot, suiteRoot);
   const reviewed = await verifyReviewTreePackageArtifact(artifact.manifestPath);
   await copyFile(
@@ -35,7 +34,7 @@ export async function offerPackedNodeUpdate(
   await writeFile(
     artifact.manifestPath,
     JSON.stringify({
-      name,
+      name: DEVKIT_PACKAGE_NAME,
       version,
       sourceSha: fixtureSourceSha,
       archive: reviewed.archive,
@@ -43,7 +42,7 @@ export async function offerPackedNodeUpdate(
     }),
   );
   packages.push({
-    name,
+    name: DEVKIT_PACKAGE_NAME,
     version,
     archive: reviewed.archive,
     manifest: path.basename(artifact.manifestPath),

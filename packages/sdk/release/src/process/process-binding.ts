@@ -254,7 +254,7 @@ export function processSnapshotEpochStartMs(raw: unknown): number | null {
 }
 
 /** What identifies one run of a supervised process, whatever else is known about it. */
-export interface ProcessInstanceTiming {
+interface ProcessInstanceTiming {
   pid: number | undefined;
   restartCount: number;
   startedAt: number;

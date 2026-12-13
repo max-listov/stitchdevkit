@@ -40,7 +40,7 @@ const ALWAYS_HELD: readonly string[] = [
  * function. A refused system call answers `EPERM` instead of killing the process, so a runtime
  * that tries a newer interface (`io_uring`) falls back to the one it had before.
  */
-export const SYSTEMD_ISOLATION_PROFILE: Readonly<
+const SYSTEMD_ISOLATION_PROFILE: Readonly<
   Record<SystemdIsolationSetting, readonly string[]>
 > = {
   home: ['ProtectHome=read-only'],

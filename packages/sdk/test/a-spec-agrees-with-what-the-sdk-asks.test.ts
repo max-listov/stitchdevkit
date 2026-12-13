@@ -72,6 +72,7 @@ async function topology(
 ) {
   const file = '/project/package.json';
   await assertConsumerSdkTopology({
+    consumerRoot: '/project',
     items: [{ name: 'stitchdevkit', packageFile: file, nextSpec: DEVKIT_SPEC }],
     packageRoots: new Map([[file, '/project']]),
     packageContents: {

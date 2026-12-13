@@ -8,6 +8,7 @@ import {
 import { workspaceManifestFiles } from './consumer-install-roots.ts';
 import { isMissing } from './fs-presence.ts';
 import { DEVKIT_PACKAGE_NAME } from './package-identity.ts';
+import { packagePreviewPins } from './package-preview.ts';
 import { SemanticVersionSchema } from './semantic-version.ts';
 
 const MANIFEST_MAX_BYTES = 1_048_576;
@@ -20,7 +21,7 @@ const SectionsSchema = z.object({
 });
 
 /** A manifest of the installation boundary that declares the SDK or one of the libraries it takes as a peer. */
-export interface DeclaringManifest {
+interface DeclaringManifest {
   file: string;
   sections: z.infer<typeof SectionsSchema>;
 }
@@ -87,6 +88,8 @@ export async function declaringManifests(input: {
  * its range in every manifest of the boundary that declares it.
  */
 export async function assertConsumerSdkTopology(input: {
+  /** The consumer root, whose package previews (`.devkit/previews/`) may pin what the SDK depends on. */
+  consumerRoot: string;
   items: readonly { name: string; packageFile: string; nextSpec: string }[];
   packageRoots: ReadonlyMap<string, string>;
   packageContents: Readonly<Record<string, string>>;
@@ -95,6 +98,7 @@ export async function assertConsumerSdkTopology(input: {
   /** The required peers of the verified SDK, by name, with their ranges: the application's own copies. */
   sdkPeers: Readonly<Record<string, string>>;
 }): Promise<void> {
+  const previews = await packagePreviewPins(input.consumerRoot);
   const roots = new Map<string, string[]>();
   for (const item of input.items) {
     const boundary = input.packageRoots.get(item.packageFile);
@@ -130,7 +134,12 @@ export async function assertConsumerSdkTopology(input: {
       input.packageContents[manifestFile] ??
         (await readBoundedRegularFile(manifestFile, MANIFEST_MAX_BYTES)),
     );
-    assertNoDependencyOverrides({ manifestFile, manifest, pins: input.sdkDependencies });
+    assertNoDependencyOverrides({
+      manifestFile,
+      manifest,
+      pins: input.sdkDependencies,
+      previews,
+    });
     assertPeerRangesHeld(
       await declaringManifests({
         boundary: root,

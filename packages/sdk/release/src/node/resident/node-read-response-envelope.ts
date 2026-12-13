@@ -34,7 +34,7 @@ export const HostAppsGzipEnvelopeMarkerSchema = HostAppsSnapshotResponseBaseSche
   },
 ).loose();
 
-export const NodeSnapshotResponseBaseSchema = ResponseBaseSchema.extend({
+const NodeSnapshotResponseBaseSchema = ResponseBaseSchema.extend({
   status: z.literal('ok'),
   operation: z.literal(NODE_SNAPSHOT_READ),
 }).strict();

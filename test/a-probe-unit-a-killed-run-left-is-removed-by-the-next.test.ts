@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   adoptProbeUnits,
+  hostUnitsOutsideProbes,
   type ProbeUnitHost,
   probeLogNamespace,
   removeProbeUnits,
@@ -14,6 +15,17 @@ import { temporaryRoots } from './fixtures/temp-root.ts';
 
 const tempRoot = temporaryRoots();
 const HELPER = path.resolve(import.meta.dir, 'fixtures/probe-units.ts');
+
+test('a concurrent probe can leave without hiding host changes or near misses', () => {
+  const host = ['devkit-probe-web.service.d', 'devkit-probe-x.target', 'web.service'];
+  const during = [...host, 'devkit-probe-6841ee07-web.service'];
+  expect(hostUnitsOutsideProbes(during)).toEqual(host);
+  expect(hostUnitsOutsideProbes(host)).toEqual(host);
+  expect(hostUnitsOutsideProbes([...during, 'stitchdevkit-agent.service'])).not.toEqual(
+    host,
+  );
+  expect(hostUnitsOutsideProbes(during.slice(1))).not.toEqual(host);
+});
 
 /*
  * A native test records each unit it installs with its process before it installs it, so a run
@@ -46,13 +58,15 @@ test('a probe unit whose process is gone is removed by the next run; a living ow
       `await adoptProbeUnits([${JSON.stringify(left)}], { unitDir: ${JSON.stringify(unitDir)}, recordsDir: ${JSON.stringify(recordsDir)}, systemctl: async () => ({ exitCode: 0, stderr: '' }) });`,
       `await Bun.write(${JSON.stringify(path.join(unitDir, left))}, '[Service]\\n');`,
       /* Killed before its finally: nothing removes the unit. */
-      'process.exit(0);',
+      "process.kill(process.pid, 'SIGKILL');",
       '',
     ].join('\n'),
   );
   await adoptProbeUnits([own], host);
   await writeFile(path.join(unitDir, own), '[Service]\n');
-  await requireProcess([process.execPath, entry], scratch);
+  await expect(requireProcess([process.execPath, entry], scratch)).rejects.toThrow(
+    'Command terminated by signal: SIGKILL',
+  );
   expect(existsSync(path.join(unitDir, left))).toBe(true);
 
   /* Negative control: while its owner counts as alive, the unit stays and nothing is asked. */
@@ -64,7 +78,7 @@ test('a probe unit whose process is gone is removed by the next run; a living ow
   expect(await sweepProbeUnitsOfDeadRuns(() => false, host)).toEqual([left]);
   expect(calls).toEqual([
     `stop -- ${left}`,
-    `disable -- ${left}`,
+    `disable --no-reload -- ${left}`,
     'daemon-reload',
     `reset-failed -- ${left}`,
   ]);
@@ -73,6 +87,93 @@ test('a probe unit whose process is gone is removed by the next run; a living ow
 
   /* Removed once: the record went with the unit. */
   expect(await sweepProbeUnitsOfDeadRuns(() => false, host)).toEqual([]);
+});
+
+/*
+ * The workers of one run reach their first unit at the same moment, so they sweep together. An
+ * orphan is claimed by one of them; the others neither stop it a second time nor trip over a unit
+ * file that is already gone. A claim whose sweeper died before it finished is swept by the next.
+ */
+test("sweepers running side by side remove an orphan once, and a dead sweeper's claim is taken over", async () => {
+  const scratch = await tempRoot('parallel-sweep-units-');
+  const unitDir = path.join(scratch, 'units');
+  const recordsDir = path.join(scratch, 'records');
+  await mkdir(unitDir);
+  await mkdir(recordsDir, { mode: 0o700 });
+  const calls: string[] = [];
+  const host: ProbeUnitHost = {
+    unitDir,
+    recordsDir,
+    systemctl: async (args) => {
+      calls.push(args.join(' '));
+      /* Yields, so the two sweeps interleave the way two processes do. */
+      await Promise.resolve();
+      return { exitCode: 0, stderr: '' };
+    },
+  };
+  const left = 'devkit-probe-parallel-tick.timer';
+  const gone = 2 ** 22 + 1;
+  await writeFile(path.join(recordsDir, left), `${gone}\n`);
+  await writeFile(path.join(unitDir, left), '[Timer]\n');
+
+  const swept = await Promise.all([
+    sweepProbeUnitsOfDeadRuns(() => false, host),
+    sweepProbeUnitsOfDeadRuns(() => false, host),
+  ]);
+  expect(swept.flat()).toEqual([left]);
+  expect(calls.filter((call) => call === `stop -- ${left}`)).toHaveLength(1);
+  expect(existsSync(path.join(unitDir, left))).toBe(false);
+  expect(await readdir(recordsDir)).toEqual([]);
+
+  /* A sweeper that claimed the unit and died: its claim names a process that is gone. */
+  const abandoned = 'devkit-probe-abandoned-web.service';
+  await writeFile(path.join(recordsDir, `${abandoned}.claim-${gone}`), '');
+  await writeFile(path.join(unitDir, abandoned), '[Service]\n');
+  /* Negative control: while the claiming sweeper counts as alive, the unit is its own. */
+  expect(await sweepProbeUnitsOfDeadRuns(() => true, host)).toEqual([]);
+  expect(existsSync(path.join(unitDir, abandoned))).toBe(true);
+  expect(await sweepProbeUnitsOfDeadRuns(() => false, host)).toEqual([abandoned]);
+  expect(existsSync(path.join(unitDir, abandoned))).toBe(false);
+  expect(await readdir(recordsDir)).toEqual([]);
+});
+
+test('a stale socket is stopped before its service and transient units belong to systemd', async () => {
+  const root = await tempRoot('killed-run-runtime-');
+  const calls: string[] = [];
+  const host = {
+    unitDir: path.join(root, 'units'),
+    runtimeDir: path.join(root, 'runtime'),
+    transientDir: path.join(root, 'transient'),
+    recordsDir: path.join(root, 'records'),
+    systemctl: async (args: readonly string[]) => {
+      calls.push(args.join(' '));
+      return { exitCode: 0, stderr: '' };
+    },
+  };
+  for (const dir of [host.unitDir, host.runtimeDir, host.transientDir, host.recordsDir])
+    await mkdir(dir, { mode: 0o700 });
+  const socket = 'devkit-probe-switch.socket';
+  const service = 'devkit-probe-switch.service';
+  const exec = 'devkit-probe-exec-123-0.service';
+  for (const unit of [socket, service, exec]) {
+    await writeFile(path.join(host.recordsDir, unit), '123\n');
+    await writeFile(
+      path.join(unit === exec ? host.transientDir : host.runtimeDir, unit),
+      '',
+    );
+  }
+  await symlink(path.join(host.runtimeDir, service), path.join(host.unitDir, service));
+  const swept = await sweepProbeUnitsOfDeadRuns(() => false, host);
+  expect(swept.sort()).toEqual([exec, service, socket].sort());
+  expect(calls[0]).toBe(`stop -- ${socket}`);
+  expect(calls[1]?.split(' ').slice(2).sort()).toEqual([exec, service]);
+  expect(calls.filter((call) => call.startsWith('disable'))).toHaveLength(1);
+  expect(calls.find((call) => call.startsWith('disable'))).not.toContain(exec);
+  expect(calls.filter((call) => call === 'daemon-reload')).toHaveLength(1);
+  expect(await readdir(host.runtimeDir)).toEqual([]);
+  expect(await readdir(host.unitDir)).toEqual([]);
+  expect(await readdir(host.transientDir)).toEqual([exec]);
+  expect(await readdir(host.recordsDir)).toEqual([]);
 });
 
 test('a name outside the probe prefix is refused before anything is recorded', async () => {

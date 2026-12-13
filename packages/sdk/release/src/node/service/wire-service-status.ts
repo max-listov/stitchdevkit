@@ -37,7 +37,7 @@ const DeclarationFileSchema = z.looseObject({
   callers: z.array(z.unknown()).default([]),
 });
 
-export type WireServiceState = WireSocketState &
+type WireServiceState = WireSocketState &
   WireAgentFact & {
     service: string;
     declarationPath: string;
@@ -47,7 +47,7 @@ export type WireServiceState = WireSocketState &
     callers: number;
   };
 
-export type WireServiceStatus =
+type WireServiceStatus =
   | { schema: 'node-wire-service-status/v1'; status: 'not-declared'; detail: string }
   | {
       schema: 'node-wire-service-status/v1';

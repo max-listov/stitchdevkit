@@ -1,5 +1,7 @@
 import { MAX_RESIDENT_NODE_READ_RESPONSE_BYTES } from '../resident/node-read-limits.ts';
+import { residentNodeReadHoldMs } from '../resident/node-read-request.ts';
 import { readResidentNodeFrame } from '../resident/node-read-transport.ts';
+import { RESIDENT_SOCKET_READ_TIMEOUT_MS } from '../resident/socket-frame.ts';
 import type { NodeReadDelivery } from './read-only-client.ts';
 
 export function createLocalResidentNodeReadDelivery(
@@ -14,7 +16,9 @@ export function createLocalResidentNodeReadDelivery(
   const delivery: NodeReadDelivery = (request, context) =>
     readResidentNodeFrame(request, {
       socketPath: input.socketPath,
-      timeoutMs: input.timeoutMs,
+      timeoutMs:
+        (input.timeoutMs ?? RESIDENT_SOCKET_READ_TIMEOUT_MS) +
+        residentNodeReadHoldMs(request),
       maxResponseBytes,
       signal: context.signal,
     });

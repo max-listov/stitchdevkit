@@ -20,10 +20,7 @@ import {
   isLoadRetryableInstallFailure,
   NODE_UPDATE_LOAD_RETRY_WINDOW_MS,
 } from '../src/node/update/load-retry.ts';
-import {
-  describeNodeReleaseRollout,
-  renderNodeUpdateStatus,
-} from '../src/node/update/presentation.ts';
+import { describeNodeReleaseRollout } from '../src/node/update/presentation.ts';
 import { readNodeUpdateScheduler } from '../src/node/update/scheduler-read.ts';
 import {
   inferScheduledNextRunAt,
@@ -31,6 +28,7 @@ import {
   parseSystemdListTimersNext,
   parseSystemdNextElapse,
 } from '../src/node/update/scheduler-schedule.ts';
+import { renderNodeUpdateStatus } from '../src/node/update/status-presentation.ts';
 import { runNodeUpdate } from '../src/node/update/update.ts';
 import { nodeUpdateTest } from './fixtures/node-update-native-gate.ts';
 import { configured, verified } from './fixtures/node-update-node.ts';
@@ -324,40 +322,41 @@ describe('release report for a node with an update timer', () => {
   });
 
   test('renderNodeUpdateStatus prints the next scheduled run time when present', () => {
-    const rendered = renderNodeUpdateStatus({
-      schema: 'node-update-status/v1',
-      binaryVersion: '0.301.0',
-      configured: true,
-      installationState: 'installed-configured',
-      installedVersion: '0.300.0',
-      freshness: {
-        schema: 'node-engine-freshness/v1',
-        status: 'current',
+    const rendered = renderNodeUpdateStatus(
+      {
+        schema: 'node-update-status/v1',
+        binaryVersion: '0.301.0',
+        configured: true,
+        installationState: 'installed-configured',
         installedVersion: '0.300.0',
-        authorityVersion: '0.300.0',
-        authorityRevision: 1,
-        authorityReleaseDigest: 'a'.repeat(64),
-        checkedAt: '2026-12-03T13:26:00.000Z',
-        detail: 'current',
+        freshness: {
+          schema: 'node-engine-freshness/v1',
+          status: 'current',
+          installedVersion: '0.300.0',
+          authorityVersion: '0.300.0',
+          authorityRevision: 1,
+          authorityReleaseDigest: 'a'.repeat(64),
+          checkedAt: '2026-12-03T13:26:00.000Z',
+          detail: 'current',
+        },
+        hold: null,
+        source: { kind: 'github-releases', repository: 'example/devkit' },
+        automaticUpdates: {
+          manager: 'launchd',
+          unit: '/tmp/com.stitchdevkit.surface-update.plist',
+          status: 'scheduled',
+          intervalSeconds: 900,
+          nextRunAt: '2026-12-03T13:30:00.000Z',
+          detail: 'loaded',
+        },
+        selfVerification: 'verified',
+        proof: null,
+        lastUpdate: null,
+        lastReceipt: 'missing',
       },
-      hold: null,
-      source: { kind: 'github-releases', repository: 'example/devkit' },
-      automaticUpdates: {
-        manager: 'launchd',
-        unit: '/tmp/com.stitchdevkit.surface-update.plist',
-        status: 'scheduled',
-        intervalSeconds: 900,
-        nextRunAt: '2026-12-03T13:30:00.000Z',
-        detail: 'loaded',
-      },
-      selfVerification: 'verified',
-      proof: null,
-      lastUpdate: null,
-      lastReceipt: 'missing',
-    });
-    expect(rendered).toContain(
-      'Automatic updates: scheduled · every 15 minutes · next at 2026-12-03T13:30:00.000Z',
+      { now: Date.parse('2026-12-03T13:26:00.000Z'), timeZone: 'UTC' },
     );
+    expect(rendered).toContain('every 15m · next 13:30 UTC, in 4m');
   });
 });
 

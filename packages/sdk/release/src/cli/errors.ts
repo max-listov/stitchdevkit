@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { componentSelectionNextCommand } from '../plan/component-selection.ts';
 import { sanitizeTerminalText } from '../terminal/terminal-presentation.ts';
 import {
   type FailedRoleLogTail,
@@ -41,6 +42,19 @@ const NESTED_RELEASE_COMMANDS: ReadonlySet<string> = new Set([
   'release-run',
 ]);
 
+/**
+ * Refusals about the release notes a changelog holds. Each is fixed in the changelog, and
+ * `devkit check` judges the tree's notes as the deploy does in seconds, before a gate is spent.
+ */
+const RELEASE_NOTES_REFUSALS: ReadonlySet<string> = new Set([
+  'release-content-notes-not-declared',
+  'release-content-summary-missing',
+  'release-content-summary-invalid',
+  'release-content-summary-mismatch',
+  'product-notes-missing-or-ambiguous',
+  'product-notes-must-describe-the-release',
+]);
+
 /** Suggest a concrete next `devkit ...` command for a CLI error. */
 export function suggestNextCommand(command: string, error: unknown): string {
   const code = extractCliErrorCode(error);
@@ -80,6 +94,13 @@ export function suggestNextCommand(command: string, error: unknown): string {
   }
   if (code === 'unknown-command' || command === '' || command === 'devkit') {
     return 'devkit --help';
+  }
+  if (RELEASE_NOTES_REFUSALS.has(code)) return 'devkit check';
+  if (code === 'component-selection-refused') {
+    const next = componentSelectionNextCommand(
+      error instanceof Error ? error.message : String(error),
+    );
+    if (next !== undefined) return next;
   }
   if (command === 'deploy' || command === 'setup' || command === 'release') {
     if (

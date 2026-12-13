@@ -42,7 +42,7 @@ export function makeObservationIdentity(
   };
 }
 
-export function buildHeavyProcessActivation(sha: string, envValueBytes: number) {
+function buildHeavyProcessActivation(sha: string, envValueBytes: number) {
   const selectedProcesses = ['proc-00', 'proc-01', 'proc-02', 'proc-03'];
   const padding = 'x'.repeat(envValueBytes);
   const releaseEnvironment = {

@@ -155,7 +155,7 @@ fi
 `;
 
 /** One component owning everything this host runs. */
-export const loopbackComponentGraph: z.input<typeof ComponentGraphSchema> = {
+const loopbackComponentGraph: z.input<typeof ComponentGraphSchema> = {
   schemaVersion: 2,
   universalProbes: ['service-ready'],
   components: [

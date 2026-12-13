@@ -4,7 +4,7 @@ import path from 'node:path';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { createSystemdSupervisor } from '../src/adapters/systemd.ts';
-import { deriveShippingPaths } from '../src/app/app-workspace.ts';
+import { deriveShippingPaths } from '../src/app/app-tree.ts';
 import { defineApp, telegramBot } from '../src/app/define-app.ts';
 import { expandApp } from '../src/app/expand-app.ts';
 import {

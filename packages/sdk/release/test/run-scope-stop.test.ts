@@ -25,7 +25,6 @@ const tempRoot = temporaryRoots();
 
 const BUDGET = { memoryMb: 512, cpuPercent: 50, scratchMb: 64 };
 
-const MANAGER = AVAILABLE_RUN_MANAGER;
 const managedTest = testRequiring(MISSING_RUN_MANAGER);
 
 describe('a run is addressed as a unit, not as the process that started it', () => {
@@ -87,7 +86,7 @@ describe('a run is addressed as a unit, not as the process that started it', () 
   test('a unit that cannot be addressed is reported rather than assumed stopped', async () => {
     const stop = await stopRunEnvelopeScope({
       unit: 'not a unit name!',
-      manager: MANAGER ?? 'user',
+      manager: AVAILABLE_RUN_MANAGER ?? 'user',
     });
 
     expect(stop).toMatchObject({ status: 'unstoppable' });
@@ -105,7 +104,7 @@ describe('a run is addressed as a unit, not as the process that started it', () 
     async () => {
       const stop = await stopRunEnvelopeScope({
         unit: runEnvelopeUnitName('devkit-run-that-never-existed'),
-        manager: MANAGER ?? 'user',
+        manager: AVAILABLE_RUN_MANAGER ?? 'user',
       });
 
       expect(stop).toMatchObject({ status: 'absent' });
@@ -132,7 +131,7 @@ describe('stopping a scope stops everything inside it', () => {
   managedTest(
     'the forked writer dies with the unit and the file stops growing',
     async () => {
-      const manager = MANAGER ?? 'user';
+      const manager = AVAILABLE_RUN_MANAGER ?? 'user';
       const root = await tempRoot('devkit-scope-stop-');
       const written = path.join(root, 'growing');
       const pidFile = path.join(root, 'pids');
@@ -222,7 +221,7 @@ describe('a scope with a runtime limit ends by itself', () => {
     runtimeMaxSeconds: number | undefined,
     ms: number,
   ): Promise<boolean> {
-    const manager = MANAGER ?? 'user';
+    const manager = AVAILABLE_RUN_MANAGER ?? 'user';
     const unit = runEnvelopeUnitName('devkit-run-limit-test');
     const child = spawnUnderTest(
       [
@@ -279,7 +278,7 @@ describe('a scope with a runtime limit ends by itself', () => {
    * scope says whether systemd applied the weight; the scope without one reads systemd's 100.
    */
   managedTest('the kernel holds the scope to the weight it was opened with', async () => {
-    const manager = MANAGER ?? 'user';
+    const manager = AVAILABLE_RUN_MANAGER ?? 'user';
     const weightOf = async (cpuWeight?: number) => {
       const [executable = 'systemd-run', ...wrapper] = runEnvelopeCommand(BUDGET, {
         unit: runEnvelopeUnitName('devkit-run-weight-test'),

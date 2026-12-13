@@ -65,6 +65,8 @@ export async function preparePortableArtifact(input: {
   actor?: ReleaseActor;
   operatorTiming?: ReleaseOperatorTiming;
   snapshot?: { baseSha: string; parentSha: string; branch: string };
+  /** Ship a full bundle with no excluded prerequisite commits (e.g. when target repo.git is empty). */
+  fullBundle?: boolean;
   /** Built bytes travel inside the checksummed directory instead of a second build. */
   artifact?: {
     identity: ArtifactIdentity;
@@ -104,6 +106,7 @@ export async function preparePortableArtifact(input: {
     input.snapshot
       ? { baseSha: input.snapshot.baseSha, parentSha: input.snapshot.parentSha }
       : null,
+    input.fullBundle ? { fullBundle: true } : undefined,
   );
   await writeFile(
     path.join(input.config.artifactRoot, 'release-plan.json'),

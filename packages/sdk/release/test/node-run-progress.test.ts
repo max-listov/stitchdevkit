@@ -97,7 +97,7 @@ async function createQualityProjectFixture(projectName: string): Promise<string>
       include: ['src/**/*.ts'],
     }),
   );
-  await writeFile(path.join(root, 'src', 'index.ts'), 'export const value = 1;\n');
+  await writeFile(path.join(root, 'src', 'index.ts'), 'console.log(1);\n');
   requireProcessSync(['git', 'init', '-q', '-b', 'main'], root);
   return root;
 }

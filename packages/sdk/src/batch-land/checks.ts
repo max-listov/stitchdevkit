@@ -127,7 +127,7 @@ export function selectCheckPaths(
  * stray descendants after the leader exits, and turns spawn failures or timeouts into a
  * structured `failed` result rather than throwing past rollback logic.
  */
-export async function runBatchLandCheck(input: {
+async function runBatchLandCheck(input: {
   readonly spec: BatchLandCheckSpec;
   readonly phase: 'before-write' | 'post-land';
   readonly candidates: BatchLandCheckCandidates;

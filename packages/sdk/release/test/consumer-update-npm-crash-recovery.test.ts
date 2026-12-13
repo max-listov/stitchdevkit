@@ -12,6 +12,7 @@ import {
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { DEVKIT_PACKAGE_NAME } from '../../src/index.ts';
+import { releaseAfterMinimum } from '../../test/fixtures/suite-fixture.ts';
 import { createNpmUpdateBackup } from '../src/consumer-update/npm-update-backup.ts';
 import {
   NPM_UPDATE_BACKUP_JOURNAL_FILE,
@@ -109,20 +110,20 @@ describe('devkit consumer-update npm crash recovery', () => {
     const fx = await createConsumerFixture(
       'consumer-npm-crash-journal-',
       'example-crash-recovery',
-      '0.296.0',
+      releaseAfterMinimum(1),
     );
     const registry = await startLocalNpmRegistry(
       fx.registryRoot,
-      ['0.296.0', '0.297.0'],
+      [releaseAfterMinimum(1), releaseAfterMinimum(2)],
       {
-        unlisted: ['0.299.0'],
+        unlisted: [releaseAfterMinimum(4)],
       },
     );
     try {
       const initial = await runConsumerUpdate({
         ...fx.common,
-        request: { root: fx.consumerRoot, version: '0.296.0' },
-        readGithubHead: registry.githubHead('0.296.0'),
+        request: { root: fx.consumerRoot, version: releaseAfterMinimum(1) },
+        readGithubHead: registry.githubHead(releaseAfterMinimum(1)),
         npmRegistry: registry.url,
       });
       expect(initial.status).toBe('applied');
@@ -140,7 +141,7 @@ describe('devkit consumer-update npm crash recovery', () => {
       const backup1Root = await simulateMidInstallCrash({
         consumerRoot: fx.consumerRoot,
         name: 'example-crash-recovery',
-        targetVersion: '0.297.0',
+        targetVersion: releaseAfterMinimum(2),
       });
       await writeFile(path.join(fx.consumerRoot, 'bun.lock'), 'corrupted-mid-install\n');
       await writeNested(
@@ -151,8 +152,12 @@ describe('devkit consumer-update npm crash recovery', () => {
       /* Negative control: --check refuses with named reason and recovery command without modifying disk. */
       const preview = await runConsumerUpdate({
         ...fx.common,
-        request: { root: fx.consumerRoot, check: true, version: '0.297.0' },
-        readGithubHead: registry.githubHead('0.296.0'),
+        request: {
+          root: fx.consumerRoot,
+          check: true,
+          version: releaseAfterMinimum(2),
+        },
+        readGithubHead: registry.githubHead(releaseAfterMinimum(1)),
         npmRegistry: registry.url,
       });
       expect(preview.status).toBe('failed');
@@ -170,8 +175,8 @@ describe('devkit consumer-update npm crash recovery', () => {
       const diagnostics: string[] = [];
       const failedNext = await runConsumerUpdate({
         ...fx.common,
-        request: { root: fx.consumerRoot, version: '0.299.0' },
-        readGithubHead: registry.githubHead('0.296.0'),
+        request: { root: fx.consumerRoot, version: releaseAfterMinimum(4) },
+        readGithubHead: registry.githubHead(releaseAfterMinimum(1)),
         npmRegistry: registry.url,
         onDiagnostic: (line) => diagnostics.push(line),
       });
@@ -198,38 +203,38 @@ describe('devkit consumer-update npm crash recovery', () => {
       ).toBe(false);
       expect(await listNpmBackupEntries(fx.consumerRoot)).toEqual([]);
 
-      /* Positive control: crash targeting 0.298.0 restores 0.296.0 before planning so updating to 0.297.0 succeeds. */
+      /* Positive control: a crash on the way to a later release restores the earlier one before planning, so the next update succeeds. */
       await simulateMidInstallCrash({
         consumerRoot: fx.consumerRoot,
         name: 'example-crash-recovery',
-        targetVersion: '0.298.0',
+        targetVersion: releaseAfterMinimum(3),
       });
       const recoveredAndApplied = await runConsumerUpdate({
         ...fx.common,
-        request: { root: fx.consumerRoot, version: '0.297.0' },
-        readGithubHead: registry.githubHead('0.296.0'),
+        request: { root: fx.consumerRoot, version: releaseAfterMinimum(2) },
+        readGithubHead: registry.githubHead(releaseAfterMinimum(1)),
         npmRegistry: registry.url,
       });
       expect(recoveredAndApplied.status).toBe('applied');
-      expect(recoveredAndApplied.npmRelease?.version).toBe('0.297.0');
+      expect(recoveredAndApplied.npmRelease?.version).toBe(releaseAfterMinimum(2));
       expect(await listNpmBackupEntries(fx.consumerRoot)).toEqual([]);
       const finalPkg = JSON.parse(
         await readFile(path.join(fx.consumerRoot, 'package.json'), 'utf8'),
       );
-      expect(finalPkg.devDependencies[DEVKIT_PACKAGE_NAME]).toBe('0.297.0');
+      expect(finalPkg.devDependencies[DEVKIT_PACKAGE_NAME]).toBe(releaseAfterMinimum(2));
     } finally {
       registry.close();
     }
   });
 
   test('restores retired origin-suite receipt, archive, and node_modules after simulated SIGKILL during migration', async () => {
-    const legacyArchiveRel = '.devkit/archives/stitchdevkit-0.294.1.tgz';
+    const legacyArchiveRel = `.devkit/archives/stitchdevkit-${releaseAfterMinimum(0, 1)}.tgz`;
     const fx = await createConsumerFixture(
       'consumer-npm-crash-migrate-',
       'example-crash-migrate',
       `file:${legacyArchiveRel}`,
     );
-    const receiptText = `${JSON.stringify({ schemaVersion: 6, archive: legacyArchiveRel, packageFiles: ['package.json'], release: { version: '0.294.1' } }, null, 2)}\n`;
+    const receiptText = `${JSON.stringify({ schemaVersion: 6, archive: legacyArchiveRel, packageFiles: ['package.json'], release: { version: releaseAfterMinimum(0, 1) } }, null, 2)}\n`;
     await writeFile(path.join(fx.consumerRoot, '.devkit/dependencies.json'), receiptText);
     await writeNested(
       path.join(fx.consumerRoot, legacyArchiveRel),
@@ -240,14 +245,18 @@ describe('devkit consumer-update npm crash recovery', () => {
       'export const fromOrigin = true;\n',
     );
 
-    const registry = await startLocalNpmRegistry(fx.registryRoot, ['0.296.0'], {
-      unlisted: ['0.299.0'],
-    });
+    const registry = await startLocalNpmRegistry(
+      fx.registryRoot,
+      [releaseAfterMinimum(1)],
+      {
+        unlisted: [releaseAfterMinimum(4)],
+      },
+    );
     try {
       await simulateMidInstallCrash({
         consumerRoot: fx.consumerRoot,
         name: 'example-crash-migrate',
-        targetVersion: '0.296.0',
+        targetVersion: releaseAfterMinimum(1),
         extraFiles: [
           path.join(fx.consumerRoot, '.devkit/dependencies.json'),
           path.join(fx.consumerRoot, legacyArchiveRel),
@@ -259,8 +268,8 @@ describe('devkit consumer-update npm crash recovery', () => {
 
       const failed = await runConsumerUpdate({
         ...fx.common,
-        request: { root: fx.consumerRoot, version: '0.299.0' },
-        readGithubHead: registry.githubHead('0.296.0'),
+        request: { root: fx.consumerRoot, version: releaseAfterMinimum(4) },
+        readGithubHead: registry.githubHead(releaseAfterMinimum(1)),
         npmRegistry: registry.url,
       });
       expect(failed.status).toBe('failed');
@@ -283,12 +292,12 @@ describe('devkit consumer-update npm crash recovery', () => {
 
       const migrated = await runConsumerUpdate({
         ...fx.common,
-        request: { root: fx.consumerRoot, version: '0.296.0' },
-        readGithubHead: registry.githubHead('0.296.0'),
+        request: { root: fx.consumerRoot, version: releaseAfterMinimum(1) },
+        readGithubHead: registry.githubHead(releaseAfterMinimum(1)),
         npmRegistry: registry.url,
       });
       expect(migrated.status).toBe('applied');
-      expect(migrated.npmRelease?.version).toBe('0.296.0');
+      expect(migrated.npmRelease?.version).toBe(releaseAfterMinimum(1));
       expect(
         await Bun.file(path.join(fx.consumerRoot, '.devkit/dependencies.json')).exists(),
       ).toBe(false);
@@ -301,16 +310,16 @@ describe('devkit consumer-update npm crash recovery', () => {
     const fx = await createConsumerFixture(
       'consumer-npm-crash-refuse-',
       'example-crash-refuse',
-      '0.296.0',
+      releaseAfterMinimum(1),
     );
     const externalDir = path.join(fx.workRoot, 'external-target');
     await writeNested(path.join(externalDir, 'keep.txt'), 'do-not-touch');
 
     const registry = await startLocalNpmRegistry(
       fx.registryRoot,
-      ['0.296.0', '0.297.0'],
+      [releaseAfterMinimum(1), releaseAfterMinimum(2)],
       {
-        unlisted: ['0.299.0'],
+        unlisted: [releaseAfterMinimum(4)],
       },
     );
     try {
@@ -327,8 +336,8 @@ describe('devkit consumer-update npm crash recovery', () => {
       const assertRefused = async (expectedParts: readonly string[], check = false) => {
         const result = await runConsumerUpdate({
           ...fx.common,
-          request: { root: fx.consumerRoot, version: '0.297.0', check },
-          readGithubHead: registry.githubHead('0.296.0'),
+          request: { root: fx.consumerRoot, version: releaseAfterMinimum(2), check },
+          readGithubHead: registry.githubHead(releaseAfterMinimum(1)),
           npmRegistry: registry.url,
         });
         expect(result.status).toBe('failed');
@@ -359,7 +368,7 @@ describe('devkit consumer-update npm crash recovery', () => {
         [
           JSON.stringify({
             schema: 'consumer-npm-update-backup/v1',
-            targetVersion: '0.297.0',
+            targetVersion: releaseAfterMinimum(2),
             files: [{ relative: 'package.json', existed: true, backupFile: 'files/0' }],
             modules: [],
           }),
@@ -368,7 +377,7 @@ describe('devkit consumer-update npm crash recovery', () => {
         [
           JSON.stringify({
             schema: 'consumer-npm-update-backup/v1',
-            targetVersion: '0.297.0',
+            targetVersion: releaseAfterMinimum(2),
             files: [{ relative: '../escape.json', existed: false, backupFile: null }],
             modules: [],
           }),
@@ -414,12 +423,12 @@ describe('devkit consumer-update npm crash recovery', () => {
       }
       const applied = await runConsumerUpdate({
         ...fx.common,
-        request: { root: fx.consumerRoot, version: '0.297.0' },
-        readGithubHead: registry.githubHead('0.296.0'),
+        request: { root: fx.consumerRoot, version: releaseAfterMinimum(2) },
+        readGithubHead: registry.githubHead(releaseAfterMinimum(1)),
         npmRegistry: registry.url,
       });
       expect(applied.status).toBe('applied');
-      expect(applied.npmRelease?.version).toBe('0.297.0');
+      expect(applied.npmRelease?.version).toBe(releaseAfterMinimum(2));
       expect(await listNpmBackupEntries(fx.consumerRoot)).toEqual([]);
     } finally {
       registry.close();

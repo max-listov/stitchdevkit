@@ -131,9 +131,8 @@ test('the attestation path is the declared one and stays inside the consumer', a
 });
 
 test('the summary names devkit verify for a stale attestation and is silent for a current one', () => {
-  const result = RESULT;
   const stale = formatConsumerUpdateSummary({
-    ...result,
+    ...RESULT,
     gateAttestation: { path: '.devkit/gates.json', current: false },
   });
   expect(stale).toContain('.devkit/gates.json is not of the current schema (3)');
@@ -141,10 +140,10 @@ test('the summary names devkit verify for a stale attestation and is silent for 
   /* Negative controls: a current attestation and a result that did not look say nothing. */
   expect(
     formatConsumerUpdateSummary({
-      ...result,
+      ...RESULT,
       gateAttestation: { path: '.devkit/gates.json', current: true },
     }),
   ).not.toContain('devkit verify`');
-  expect(formatConsumerUpdateSummary(result)).not.toContain('attestation');
+  expect(formatConsumerUpdateSummary(RESULT)).not.toContain('attestation');
   expect(gateAttestationNotice(undefined)).toBeNull();
 });

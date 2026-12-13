@@ -4,7 +4,7 @@ description: Canonical model for node-local releases, immutable serving, environ
 type: architecture
 status: active
 created: 2026-08-23
-updated: 2026-12-11 17:52 +04:00
+updated: 2026-12-12 09:51 +04:00
 ---
 
 # Symmetric node control plane
@@ -363,8 +363,15 @@ as an installed invocation. Linux therefore installs `resident-node-read/v1` at 
 `/run/stitchdevkit/node-read.sock`. The manifest's `residentRead.operations` vocabulary lists
 `host-apps-snapshot`, `host-app-failure-read`, `node-targets-read`,
 `node-release-observation-read`, `node-plane-read`, `node-release-receipt-read`,
-`node-ports-read`, `node-routes-read`, `node-databases-read`, `node-publications-read`,
-`node-execution-capability-read` and `node-release-log-read`.
+`node-ports-read`, `node-routes-read`, `node-databases-read`,
+`node-execution-capability-read` and `node-release-log-read`. `node-publications-read` was retired
+in 0.313.0: its registry (`<stateRoot>/runtime/publications.json`) had no writer since the owner
+transaction left, so it answered an empty list for every node; a caller that still asks gets
+`unsupported-operation`. A node's publications are read from the publication journal
+(`publication-runs/v2`) and from `releases.publications` in the snapshot. A manifest written by a
+node of 0.312 still advertises it, and a newer reader meets that manifest while the fleet updates;
+the name is passed over when the manifest is read (`RETIRED_RESIDENT_READ_OPERATIONS`,
+`node/read/plane-manifest.ts`) and never written, for one release.
 The local-only `host-apps-presentation-asset-read` is advertised in `nodePlane.capabilities`.
 New names can enter the latter while the preceding updater validates the nested operation vocabulary.
 The socket bounds responses to 4 MiB and uses opaque request ids, bounded concurrency, replay and audit.
@@ -612,7 +619,7 @@ must" kept the observed half and a **handwritten** declaration of the targets of
 own.
 
 Zero-input operations: `node-ports-read`, `node-routes-read`, `node-databases-read`,
-`node-targets-read`, `node-publications-read`. All of them return only intent. Observation is the
+`node-targets-read`. All of them return only intent. Observation is the
 observer's question, and the point of recorded intent is precisely that now there is something to compare with.
 
 They were commands until revision 3. A consumer authorized one name per read and started
@@ -699,8 +706,9 @@ by their names on disk — and a failing test catches a declared command that is
 
 The lane carries deployments. Publishing the suite itself has no runtime root, no processes, no
 activation, no rollback target, and passes through a different state machine, so it is written into **its
-own** registry and read by `node-publications-read` — including a failed publication with the boundary at
-which it stopped. Putting its events into the shared lane would be a new value in a shared enum, that is, a
+own** journal by `publication-observe` and read by `publication-runs-read` — including a failed publication
+with the stage at which it stopped. The node snapshot's `releases.publications` and the event stream read
+that journal. Putting its events into the shared lane would be a new value in a shared enum, that is, a
 "wrong value" for every installed reader older than the change: exactly the refusal this same
 version fixes.
 

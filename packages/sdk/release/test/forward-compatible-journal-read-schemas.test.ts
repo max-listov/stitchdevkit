@@ -34,7 +34,6 @@ import {
   NodeReleaseLogReadInputSchema,
   NodeReleaseReceiptReadInputSchema,
 } from '../src/node/read/read-inputs.ts';
-import { NodePublicationRegistrySchema } from '../src/node/release/publication-registry.ts';
 import {
   ActivationSetIdentitySchema,
   createActivationSetIdentity,
@@ -655,28 +654,6 @@ describe('forward-compatible deployment observation read schemas', () => {
         reference: `rlf1_${'a'.repeat(43)}`,
         reason: 'source-unavailable',
         futureField: 1,
-      }).success,
-    ).toBe(true);
-    expect(
-      NodePublicationRegistrySchema.safeParse({
-        schema: 'node-publications/v1',
-        revision: 1,
-        publications: [
-          {
-            version: '0.2.0',
-            candidateSha: SHA,
-            channel: 'stable',
-            boundary: 'verified',
-            verified: true,
-            tagObject: SHA,
-            suiteDigest: DIGEST,
-            channelRevision: 1,
-            sealedAt: NOW,
-            recordedAt: NOW,
-            futurePubField: true,
-          },
-        ],
-        futureRegistryField: true,
       }).success,
     ).toBe(true);
 

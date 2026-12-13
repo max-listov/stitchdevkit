@@ -5,7 +5,7 @@ import {
 } from './command.ts';
 
 /** One record of `git status --porcelain -z`: its two status columns and its path, unquoted. */
-export interface PorcelainRecord {
+interface PorcelainRecord {
   /** The two columns as git writes them: `??` untracked, `!!` ignored, ` M` modified, … */
   readonly status: string;
   readonly path: string;

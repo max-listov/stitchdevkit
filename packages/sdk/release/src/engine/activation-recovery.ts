@@ -6,10 +6,14 @@ import {
 } from '../managed-application/application-activation-attempt.ts';
 import type { ProcessActivationEvidence } from '../process/process-activation.ts';
 import { recoverInitialRelease } from './initial-recovery.ts';
+import { createReleaseLayout, pathExists } from './layout.ts';
+import { readReleaseMetadata } from './metadata.ts';
 import { withResolvedNodeRuntimeLauncher } from './node-runtime-launcher.ts';
 import { type ReleaseOptions, ReleaseOptionsSchema } from './options-schema.ts';
 import type { ReleaseRecoveryReason } from './recovery-reason.ts';
 import { activateRelease } from './stages/activate.ts';
+import { restoreActivationRoutes } from './stages/activate-routes.ts';
+import type { PendingPredecessorHandoff } from './stages/activation-supervisor.ts';
 import { verifyRelease } from './stages/verify.ts';
 
 /**
@@ -47,6 +51,34 @@ async function restorePredecessor(
   });
 }
 
+/**
+ * Roll back across a supervisor migration boundary: undo the newly started target supervisor,
+ * restore the stopped predecessor and its Wire bindings, then put back any nginx route bytes
+ * the candidate replaced.
+ */
+async function restoreSupervisorHandoffPredecessor(
+  options: ReleaseOptions,
+  activeAfterFailure: string | null,
+  handoff: PendingPredecessorHandoff,
+): Promise<void> {
+  const activeLayout = activeAfterFailure
+    ? createReleaseLayout({ ...options, sha: activeAfterFailure })
+    : null;
+  const activeMetadata =
+    activeLayout && (await pathExists(activeLayout.metadataPath))
+      ? await readReleaseMetadata(activeLayout)
+      : null;
+  const candidateRouteCheckpoints = activeMetadata?.routeCheckpoints ?? [];
+  await handoff.restore();
+  if (candidateRouteCheckpoints.length > 0) {
+    await restoreActivationRoutes({
+      checkpoints: candidateRouteCheckpoints,
+      ...(options.nodeStateRoot ? { stateRoot: options.nodeStateRoot } : {}),
+      ...(options.nodeProfileFile ? { profileFile: options.nodeProfileFile } : {}),
+    });
+  }
+}
+
 /** Restore the predecessor under the declared policy without republishing its manifest. */
 export async function recoverFailedActivation({
   options,
@@ -55,6 +87,7 @@ export async function recoverFailedActivation({
   databaseChanged,
   activationAttempt,
   processActivation,
+  pendingPredecessorHandoff,
   privateEnvironment,
   restore = restorePredecessor,
   restoreInitial = recoverInitialRelease,
@@ -65,6 +98,8 @@ export async function recoverFailedActivation({
   databaseChanged: boolean;
   activationAttempt: ReleaseActivationAttempt;
   processActivation?: ProcessActivationEvidence;
+  /** Stopped legacy predecessor held open across verification for a supervisor migration release. */
+  pendingPredecessorHandoff?: PendingPredecessorHandoff;
   /** The run's private snapshot; a restored predecessor is activated and verified with it. */
   privateEnvironment: PrivateRuntimeEnvironment;
   /** Activate and verify the retained predecessor. */
@@ -180,32 +215,40 @@ export async function recoverFailedActivation({
     );
   } else {
     try {
-      const previousProject = await withResolvedNodeRuntimeLauncher({
-        project: options.project,
-        sha: previousSha,
-        command: 'rollback',
-        mode: 'retained-only',
-        nodeStateRoot: options.nodeStateRoot,
-      });
-      const rollbackOptions = ReleaseOptionsSchema.parse({
-        ...options,
-        project: previousProject,
-        command: 'rollback',
-        sha: previousSha,
-        expectedCurrent: activeAfterFailure ?? undefined,
-        sourceBundle: undefined,
-        plan: undefined,
-        /* A project of files has no process to name: the link alone returns. */
-        rollbackProcesses:
-          options.project.processes.length === 0 ? undefined : options.plan?.processes,
-      });
-      const recoveryAttempt = ReleaseActivationAttemptSchema.parse({
-        ...activationAttempt,
-        activationId: randomUUID(),
-        purpose: 'recovery',
-        sha: previousSha,
-      });
-      await restore(rollbackOptions, recoveryAttempt, privateEnvironment);
+      if (pendingPredecessorHandoff) {
+        await restoreSupervisorHandoffPredecessor(
+          options,
+          activeAfterFailure,
+          pendingPredecessorHandoff,
+        );
+      } else {
+        const previousProject = await withResolvedNodeRuntimeLauncher({
+          project: options.project,
+          sha: previousSha,
+          command: 'rollback',
+          mode: 'retained-only',
+          nodeStateRoot: options.nodeStateRoot,
+        });
+        const rollbackOptions = ReleaseOptionsSchema.parse({
+          ...options,
+          project: previousProject,
+          command: 'rollback',
+          sha: previousSha,
+          expectedCurrent: activeAfterFailure ?? undefined,
+          sourceBundle: undefined,
+          plan: undefined,
+          /* A project of files has no process to name: the link alone returns. */
+          rollbackProcesses:
+            options.project.processes.length === 0 ? undefined : options.plan?.processes,
+        });
+        const recoveryAttempt = ReleaseActivationAttemptSchema.parse({
+          ...activationAttempt,
+          activationId: randomUUID(),
+          purpose: 'recovery',
+          sha: previousSha,
+        });
+        await restore(rollbackOptions, recoveryAttempt, privateEnvironment);
+      }
       // The failed candidate is published only after verification. Its failure
       // therefore leaves the previous active registry authoritative; automatic
       // recovery must not reinterpret or rewrite that retained release through

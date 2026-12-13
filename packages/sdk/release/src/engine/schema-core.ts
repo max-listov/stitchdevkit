@@ -235,7 +235,7 @@ export const CommandWorkSummarySchema = z
   .default({ count: 0, totalDurationMs: 0, totalWaitMs: 0 });
 export type CommandWorkSummary = z.infer<typeof CommandWorkSummarySchema>;
 
-export const MeasuredCommandTimingSchema = z.object({
+const MeasuredCommandTimingSchema = z.object({
   stage: z.string().nullable(),
   command: z.string(),
   startedAt: UtcInstantSchema,

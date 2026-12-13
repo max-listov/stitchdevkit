@@ -15,6 +15,7 @@ import {
   type ProcessInstanceProbe,
 } from './admission-process.ts';
 import { RunBudgetSchema } from './envelope.ts';
+import { recordRunArrival } from './queue-arrivals.ts';
 import {
   acquireRunWaiterLease,
   probeRunWaiterLease,
@@ -131,7 +132,7 @@ async function writeQueue(
 const LEAVE_QUEUE_LOCK_WAIT_MS = 30_000;
 
 /** Pre-probed waiter liveness collected outside the `run-admissions` lock, keyed by `waitId:pid:startId`. */
-export type PreProbedWaiters = ReadonlyMap<string, boolean>;
+type PreProbedWaiters = ReadonlyMap<string, boolean>;
 
 function waiterProbeKey(waiter: Pick<RunWaiter, 'waitId' | 'pid' | 'process'>): string {
   return `${waiter.waitId}:${waiter.pid}:${waiter.process.startId}`;
@@ -220,7 +221,7 @@ export async function readRunWaiters(
  */
 export const RUN_WAITER_AGING_SECONDS = 1_800;
 /** The priority an aged waiter takes: the highest a node can name (`run-priorities.json`). */
-export const RUN_WAITER_AGED_PRIORITY = 100;
+const RUN_WAITER_AGED_PRIORITY = 100;
 
 /**
  * The line as it is admitted from, with every waiter that has aged raised in the file. Called under
@@ -321,6 +322,15 @@ export async function enterRunQueue(
         ...(origin.task === null && origin.initiator === null ? {} : { origin }),
       });
       await writeQueue(input.stateRoot, [...alive, waiter]);
+      await recordRunArrival(input.stateRoot, {
+        type: 'queued',
+        token: waiter.waitId,
+        occurredAt: waiter.waitingSince,
+        label: waiter.label,
+        pid: waiter.pid,
+        kind: input.kind ?? null,
+        memoryMb: null,
+      });
     });
   } catch (error) {
     await releaseWaiterLease?.();
@@ -343,7 +353,7 @@ export async function enterRunQueue(
 }
 
 /** Leave the line. Idempotent: an entry removed twice is removed once. */
-export async function leaveRunQueue(input: {
+async function leaveRunQueue(input: {
   stateRoot: string;
   waitId: string;
   waitMs?: number;

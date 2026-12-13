@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { nodeUpdateExitCode } from './contract.ts';
 import { NODE_UPDATE_INTERVAL_SECONDS } from './scheduler-policy.ts';
 
 /**
@@ -53,6 +54,13 @@ export function renderNodeSurfaceUpdateUnits(input: {
       '[Service]',
       'Type=oneshot',
       `ExecStart=${command}`,
+      /*
+       * A held update (a dev build, an operator's hold) and one another update is already running
+       * are states of the node, not failures of this run. Counted as failures, they left the unit
+       * `failed` on every tick of a held node, red in every observer, and skipped the steps below,
+       * so a held node never swept its idle stands.
+       */
+      `SuccessExitStatus=${nodeUpdateExitCode({ status: 'held' })} ${nodeUpdateExitCode({ status: 'busy' })}`,
       /* A rotation that failed is reported by its own output and never fails the update. */
       `ExecStartPost=-${path.join(input.binRoot, 'node-log-rotate')}`,
       /* Idle dev stands are evaluated after each timer tick; a refusal never fails the update. */

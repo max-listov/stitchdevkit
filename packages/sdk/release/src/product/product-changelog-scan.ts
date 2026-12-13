@@ -15,7 +15,7 @@ interface ScannedLine {
   lineNumber: number;
 }
 
-export interface ScannedSection {
+interface ScannedSection {
   headingLine: string;
   header: string;
   firstLine: number;
@@ -28,7 +28,7 @@ export interface ScannedSection {
   releaseTasksCount: number;
 }
 
-export interface TopLevelSectionScan {
+interface TopLevelSectionScan {
   sections: ScannedSection[];
   unclosedFence: boolean;
 }

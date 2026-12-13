@@ -34,7 +34,7 @@ import { requireReleasePublisherProfile } from './publisher.ts';
  * GitHub Release holds them, npm publishes the signed archive from the tag, and the release is
  * made public last; then this node takes the version it published.
  */
-export const CI_WORKFLOW = 'ci.yml';
+const CI_WORKFLOW = 'ci.yml';
 
 /**
  * A patch owes a selective gate and a minor version a whole one. A working run selects from the last
@@ -51,17 +51,16 @@ export async function receiptOwedByRelease(
   return await inspectGateFreshness({ root, requireFull, environment });
 }
 
-export const receiptOfTree: ReceiptReading = (root) =>
-  receiptOwedByRelease(root, Bun.env);
+const receiptOfTree: ReceiptReading = (root) => receiptOwedByRelease(root, Bun.env);
 
-export const CLEAN_RUNNER: WorkflowRunProof = {
+const CLEAN_RUNNER: WorkflowRunProof = {
   kind: 'workflow-run',
   workflow: CI_WORKFLOW,
   start: 'ci',
   settle: 'evidence',
 };
 
-export const NODE_GATE: NodeReceiptProof = {
+const NODE_GATE: NodeReceiptProof = {
   kind: 'node-receipt',
   stage: 'gates',
   /* The release's own gate counts from its tag, so a new minor version runs every test. */

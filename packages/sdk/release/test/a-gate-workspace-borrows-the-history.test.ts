@@ -168,7 +168,9 @@ describe('a gate workspace', () => {
     expect(failure).toBeInstanceOf(AggregateError);
     if (!(failure instanceof AggregateError))
       throw new Error('expected red gate evidence');
-    expect(failure.message).toBe('Release gate wave 1 failed');
+    expect(failure.message).toBe(
+      'Release gate wave 1 failed: reads-history: Command failed (37): bash -c exit 37',
+    );
     expect(failure.errors[0]?.message).toContain('37');
     expect(timings).toHaveLength(1);
     expect(

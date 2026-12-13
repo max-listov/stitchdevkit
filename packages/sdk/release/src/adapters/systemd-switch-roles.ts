@@ -28,7 +28,7 @@ import type {
 } from './systemd-switch-traffic.ts';
 
 /** Why a release cannot move a role through the switch, said before anything starts. */
-export interface SwitchRoleRefusal {
+interface SwitchRoleRefusal {
   code:
     | 'traffic-switch-needs-deployment'
     | 'traffic-switch-route-port-ambiguous'
@@ -47,7 +47,7 @@ type SwitchedRoute = Pick<
 >;
 
 /** What the switch needs of a routed role that the project states: its route, process, port name and readiness. */
-export interface SwitchRoleDeclaration {
+interface SwitchRoleDeclaration {
   routeId: string;
   targetId: string;
   service: string;

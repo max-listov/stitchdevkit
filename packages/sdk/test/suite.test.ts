@@ -5,8 +5,8 @@ import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import {
   createSuiteManifest,
   DEVKIT_PACKAGE_NAME,
-  type DevKitPackageName,
   fileSha256,
+  type SuitePackage,
   verifyDevKitSuite,
 } from '../src/index.ts';
 
@@ -20,20 +20,19 @@ async function suiteFixture(): Promise<{
 }> {
   const root = await tempRoot('devkit-suite-');
   const sourceSha = 'a'.repeat(40);
-  const packages = [];
+  const packages: SuitePackage[] = [];
   let firstArchive = '';
   let firstPackageManifest = '';
-  const name: DevKitPackageName = DEVKIT_PACKAGE_NAME;
-  const archive = `${name.replace(/^@/, '').replaceAll('/', '-')}-0.2.0.tgz`;
+  const archive = `${DEVKIT_PACKAGE_NAME}-0.2.0.tgz`;
   const archivePath = path.join(root, archive);
   if (!firstArchive) firstArchive = archivePath;
-  await writeFile(archivePath, `archive:${name}`);
+  await writeFile(archivePath, `archive:${DEVKIT_PACKAGE_NAME}`);
   const packageManifestPath = `${archivePath}.manifest.json`;
   if (!firstPackageManifest) firstPackageManifest = packageManifestPath;
   await writeFile(
     packageManifestPath,
     `${JSON.stringify({
-      name,
+      name: DEVKIT_PACKAGE_NAME,
       version: '0.2.0',
       sourceSha,
       archive,
@@ -41,7 +40,7 @@ async function suiteFixture(): Promise<{
     })}\n`,
   );
   packages.push({
-    name,
+    name: DEVKIT_PACKAGE_NAME,
     version: '0.2.0',
     archive,
     manifest: path.basename(packageManifestPath),

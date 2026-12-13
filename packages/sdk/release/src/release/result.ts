@@ -75,9 +75,12 @@ export function formatReleaseResult(result: ReleaseCommandResult): string {
   if (result.status === 'failed' || result.status === 'rejected') {
     const detail = result.failure?.detail ?? 'unknown failure';
     const engineDetail = result.failure?.engineDetail ?? null;
-    const failureError = Object.assign(new Error(engineDetail ?? detail), {
-      ...(result.failure?.kind ? { code: result.failure.kind } : {}),
-    });
+    /*
+     * The refusal's code is the head of its words (`release-content-summary-missing: …`); the
+     * failure's `kind` says only that a command failed, and taken for the code it sent every
+     * refusal to `devkit deploy --help`.
+     */
+    const failureError = new Error(engineDetail ?? detail);
     if (result.failure?.failedRoleLogs && result.failure.failedRoleLogs.length > 0) {
       attachFailedRoleLogs(failureError, result.failure.failedRoleLogs);
     }

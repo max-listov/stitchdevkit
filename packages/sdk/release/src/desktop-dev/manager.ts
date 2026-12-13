@@ -10,7 +10,7 @@ import {
   LAUNCHCTL,
   waitUntilLaunchdReleased,
 } from '../supervisor/launchctl-stage.ts';
-import type { DesktopDevLaunchdManager, DesktopDevManager } from './contract.ts';
+import type { DesktopDevLaunchdManager } from './contract.ts';
 import { DesktopDevError } from './errors.ts';
 import { DEV_GROUP_DRAIN_MS } from './process-group.ts';
 
@@ -199,9 +199,9 @@ export function createLaunchdManagerDriver(
   };
 }
 
-/** Construct the launchd manager driver for a `DesktopDevManager`. */
+/** Construct the launchd manager driver for a `DesktopDevLaunchdManager`. */
 export function createDesktopDevManagerDriver(
-  manager: DesktopDevManager,
+  manager: DesktopDevLaunchdManager,
   options: {
     readonly cwd: string;
     readonly env?: Readonly<Record<string, string | undefined>>;

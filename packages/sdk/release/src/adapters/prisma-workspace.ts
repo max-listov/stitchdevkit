@@ -24,10 +24,9 @@ const PRISMA_CONFIG_STEMS: readonly string[] = [
 ];
 
 /** Default Prisma 7 config candidates in `@prisma/config` + `c12` discovery order. */
-export const PRISMA_DEFAULT_CONFIG_CANDIDATES: readonly string[] =
-  PRISMA_CONFIG_STEMS.flatMap((stem) =>
-    PRISMA_CONFIG_EXTENSIONS.map((ext) => `${stem}${ext}`),
-  );
+const PRISMA_DEFAULT_CONFIG_CANDIDATES: readonly string[] = PRISMA_CONFIG_STEMS.flatMap(
+  (stem) => PRISMA_CONFIG_EXTENSIONS.map((ext) => `${stem}${ext}`),
+);
 
 function joinRelative(base: string, leaf: string): string {
   return base === '.' ? leaf : `${base}/${leaf}`;

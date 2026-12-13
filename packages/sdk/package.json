@@ -1,6 +1,6 @@
 {
   "name": "stitchdevkit",
-  "version": "0.312.0",
+  "version": "0.313.0",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -64,7 +64,7 @@
   },
   "consumerUpdate": {
     "ownerProtocol": "v2",
-    "readsConsumersFrom": "0.234.0"
+    "readsConsumersFrom": "0.295.0"
   },
   "files": [
     "src",
@@ -92,22 +92,22 @@
   },
   "dependencies": {
     "yaml": "2.9.1",
-    "stitchkit": "0.142.2",
-    "@stitchwire/client": "0.33.0",
-    "ky": "2.2.0",
-    "oxc-parser": "0.161.0",
-    "@modelcontextprotocol/client": "2.4.0",
+    "stitchkit": "0.143.2",
+    "@stitchwire/client": "0.36.0",
+    "ky": "2.3.0",
+    "oxc-parser": "0.162.0",
+    "@modelcontextprotocol/client": "2.5.0",
     "dotenv": "18.0.10",
     "jsonc-parser": "3.3.1"
   },
   "devDependencies": {
-    "stitchkit-tui": "0.5.10"
+    "stitchkit-tui": "0.5.17"
   },
   "optionalDependencies": {
-    "@oxc-parser/binding-linux-x64-gnu": "0.161.0",
-    "@oxc-parser/binding-linux-x64-musl": "0.161.0",
-    "@oxc-parser/binding-darwin-arm64": "0.161.0",
-    "@oxc-parser/binding-darwin-x64": "0.161.0"
+    "@oxc-parser/binding-linux-x64-gnu": "0.162.0",
+    "@oxc-parser/binding-linux-x64-musl": "0.162.0",
+    "@oxc-parser/binding-darwin-arm64": "0.162.0",
+    "@oxc-parser/binding-darwin-x64": "0.162.0"
   },
   "peerDependenciesMeta": {
     "@biomejs/biome": {

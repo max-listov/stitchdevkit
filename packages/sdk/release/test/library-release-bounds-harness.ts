@@ -5,7 +5,7 @@ import {
 import type { LibraryReleaseDeclaration, ReleaseCommands } from '../src/library/index.ts';
 import { declaration, fresh, REPOSITORY } from './fixtures/library-declaration.ts';
 
-export interface WorkflowRunFixture {
+interface WorkflowRunFixture {
   id: number;
   head_sha: string;
   head_branch?: string;

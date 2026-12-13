@@ -96,7 +96,7 @@ const PlanEntrySchema = z.strictObject({
   verdict: z.enum(['expired', 'fresh', 'refused']),
   reason: EntryRefusalSchema.nullable(),
 });
-export type LocalCheckCachePlanEntry = z.infer<typeof PlanEntrySchema>;
+type LocalCheckCachePlanEntry = z.infer<typeof PlanEntrySchema>;
 
 const PlanBodySchema = z.strictObject({
   schema: z.literal('local-check-cache-plan/v1'),
@@ -144,7 +144,7 @@ export class LocalCheckCachePlanRefused extends Error {
 }
 
 /** What a plan or an apply reads from the host; a test answers in its place. */
-export interface LocalCheckCacheProbes {
+interface LocalCheckCacheProbes {
   root?: string;
   now?: () => number;
   /** The paths each other process works in or holds open; `null` where the host cannot say. */

@@ -46,8 +46,7 @@ type ReservationDecision<T> = {
 };
 
 type PortSearch =
-  | { port: number; outcome: 'free' | 'not-probed' }
-  | { port: null; occupied: number[] };
+  { port: number; outcome: 'free' | 'not-probed' } | { port: null; occupied: number[] };
 
 /**
  * The first port of the range nobody holds (`nodeTakenPorts`: no reservation, a standby port

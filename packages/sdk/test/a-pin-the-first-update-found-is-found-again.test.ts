@@ -3,13 +3,14 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { requireProcess } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
+import { MINIMUM_CONSUMER_RELEASE } from '../src/consumer-update/owner-protocol.ts';
 import { formatConsumerUpdateSummary } from '../src/consumer-update/report.ts';
 import { consumerUpdateResult } from '../src/consumer-update/schemas.ts';
 import { ownerWorkerExitCode } from '../src/consumer-update/worker-outcome.ts';
 import { doctorConsumer } from '../src/doctor.ts';
 import { createConsumerInstallPlan, planConsumerUpdate } from '../src/index.ts';
 import { applyPlanUnderTest } from './fixtures/apply-plan.ts';
-import { createSuiteFixture } from './fixtures/suite-fixture.ts';
+import { createSuiteFixture, releaseAfterMinimum } from './fixtures/suite-fixture.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -41,10 +42,15 @@ const previousPins = async (root: string, publicKeyPem: string) =>
   );
 
 test('an applied upgrade preserves historical pins without action-required or a blocking doctor pin', async () => {
-  const current = await createSuiteFixture(tempRoot, '0.234.0');
+  const current = await createSuiteFixture(tempRoot, MINIMUM_CONSUMER_RELEASE);
   await applyPlanUnderTest(await createConsumerInstallPlan(current));
   await commit(current.consumerRoot);
-  const next = await createSuiteFixture(tempRoot, '0.235.0', {}, current.origin);
+  const next = await createSuiteFixture(
+    tempRoot,
+    releaseAfterMinimum(1),
+    {},
+    current.origin,
+  );
   const root = current.consumerRoot;
   const oldDigest = await digestOf(current.suiteManifestPath);
   const file = path.join(root, 'docs/research/release.md');
@@ -107,9 +113,14 @@ test('an applied upgrade preserves historical pins without action-required or a 
  * the pin's value from there and names it until it is edited — with no second update to run.
  */
 test('a pin found by the update is found again by the doctor, until it is edited', async () => {
-  const current = await createSuiteFixture(tempRoot, '0.234.0');
+  const current = await createSuiteFixture(tempRoot, MINIMUM_CONSUMER_RELEASE);
   await applyPlanUnderTest(await createConsumerInstallPlan(current));
-  const next = await createSuiteFixture(tempRoot, '0.235.0', {}, current.origin);
+  const next = await createSuiteFixture(
+    tempRoot,
+    releaseAfterMinimum(1),
+    {},
+    current.origin,
+  );
   const root = current.consumerRoot;
   const oldDigest = await digestOf(current.suiteManifestPath);
   const newDigest = await digestOf(next.suiteManifestPath);
@@ -149,10 +160,20 @@ test('a pin found by the update is found again by the doctor, until it is edited
 });
 
 test('two updates before a commit still name the pin of the release the commit holds', async () => {
-  const current = await createSuiteFixture(tempRoot, '0.234.0');
+  const current = await createSuiteFixture(tempRoot, MINIMUM_CONSUMER_RELEASE);
   await applyPlanUnderTest(await createConsumerInstallPlan(current));
-  const next = await createSuiteFixture(tempRoot, '0.235.0', {}, current.origin);
-  const after = await createSuiteFixture(tempRoot, '0.236.0', {}, current.origin);
+  const next = await createSuiteFixture(
+    tempRoot,
+    releaseAfterMinimum(1),
+    {},
+    current.origin,
+  );
+  const after = await createSuiteFixture(
+    tempRoot,
+    releaseAfterMinimum(2),
+    {},
+    current.origin,
+  );
   const root = current.consumerRoot;
   const oldDigest = await digestOf(current.suiteManifestPath);
   await writeFile(path.join(root, 'parity.test.ts'), `const SUITE = '${oldDigest}';\n`);
@@ -195,9 +216,14 @@ test('two updates before a commit still name the pin of the release the commit h
  * "stale, replace with" itself sent a script that waits for a clean verdict round and round.
  */
 test('a pin that already names the release being installed is not stale, and the old one still is', async () => {
-  const current = await createSuiteFixture(tempRoot, '0.234.0');
+  const current = await createSuiteFixture(tempRoot, MINIMUM_CONSUMER_RELEASE);
   await applyPlanUnderTest(await createConsumerInstallPlan(current));
-  const next = await createSuiteFixture(tempRoot, '0.235.0', {}, current.origin);
+  const next = await createSuiteFixture(
+    tempRoot,
+    releaseAfterMinimum(1),
+    {},
+    current.origin,
+  );
   const root = current.consumerRoot;
   const oldDigest = await digestOf(current.suiteManifestPath);
   const newDigest = await digestOf(next.suiteManifestPath);

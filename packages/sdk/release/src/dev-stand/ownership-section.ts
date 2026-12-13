@@ -2,7 +2,7 @@ import { sha256Hex } from '../../../src/canonical-json.ts';
 import { encodeScalar } from '../supervisor/systemd-unit-values.ts';
 
 /** The section every unit a DEV stand writes carries, naming the stand, the role and the checkout. */
-export const DEV_STAND_OWNERSHIP_SECTION = '[X-StitchDevKit-DevStand]';
+const DEV_STAND_OWNERSHIP_SECTION = '[X-StitchDevKit-DevStand]';
 
 const DIGEST_HEX_PATTERN = /^[0-9a-f]{64}$/;
 

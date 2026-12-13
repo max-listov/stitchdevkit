@@ -5,11 +5,11 @@ import {
 } from '../../../src/command.ts';
 import { errnoCodeOf } from '../../../src/os-errno.ts';
 import { causeTree } from '../terminal/cause-tree.ts';
+import { VITE_WATCH_LIMITS } from './vite-watch.ts';
 
 /** Default HTTP probe timeout resilient to heavy build load while staying finite. */
 export const DEFAULT_DEV_SERVER_PROBE_TIMEOUT_MS = 10_000;
 
-const PS_TIMEOUT_MS = 5_000;
 const PS_MAX_BYTES = 4 * 1024 * 1024;
 
 /** Three-state dev server HTTP probe result separating slow answers, silence, and closed ports. */
@@ -200,13 +200,14 @@ export function createTreeCpuShareMeter(
 export async function readProcessTreeCpu(
   rootPid: number,
   env?: Readonly<Record<string, string | undefined>>,
+  timeoutMs: number = VITE_WATCH_LIMITS.processTableTimeoutMs,
 ): Promise<Map<number, number> | null> {
   const outcome = await runFiniteCommand({
     argv: ['ps', '-axo', 'pid=,ppid=,time='],
     environment: ambientEnvironmentWithoutInspector({}, env),
     descendants: 'terminate-after-leader',
     output: { capture: { maxBytes: PS_MAX_BYTES } },
-    timeoutMs: PS_TIMEOUT_MS,
+    timeoutMs,
   });
   if (outcome.exitCode !== 0) return null;
   const map = parseProcessTreeCpu(
@@ -220,13 +221,14 @@ export async function readProcessTreeCpu(
 export async function descendantsOfAll(
   pids: readonly number[],
   env?: Readonly<Record<string, string | undefined>>,
+  timeoutMs: number = VITE_WATCH_LIMITS.processTableTimeoutMs,
 ): Promise<number[]> {
   const outcome = await runFiniteCommand({
     argv: ['ps', '-axo', 'pid=,ppid='],
     environment: ambientEnvironmentWithoutInspector({}, env),
     descendants: 'terminate-after-leader',
     output: { capture: { maxBytes: PS_MAX_BYTES } },
-    timeoutMs: PS_TIMEOUT_MS,
+    timeoutMs,
   });
   if (outcome.exitCode !== 0) {
     throw new Error(`ps exited ${outcome.exitCode ?? outcome.signal}`);

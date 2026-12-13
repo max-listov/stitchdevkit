@@ -140,7 +140,9 @@ export async function verifySignedNpmConsumerRelease(input: {
   if (installed.devDelivery !== undefined) {
     throw new InstalledReleaseRefusal(
       'npm-version-not-exact',
-      `Temporary dev-delivery build (${installed.version}, build ${installed.devDelivery.buildHash.slice(0, 12)}) cannot satisfy --signed-release verification; run dev:restore before verifying a signed release`,
+      installed.devDelivery.kind === 'preview'
+        ? `DevKit preview (${installed.version}, build ${installed.devDelivery.buildHash.slice(0, 12)}) is unsigned and cannot satisfy --signed-release verification; switch to the published release with devkit consumer-update before verifying a signed release`
+        : `Temporary dev-delivery build (${installed.version}, build ${installed.devDelivery.buildHash.slice(0, 12)}) cannot satisfy --signed-release verification; run dev:restore before verifying a signed release`,
     );
   }
   const repository = input.repository ?? DEFAULT_SIGNED_RELEASE_REPOSITORY;

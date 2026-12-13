@@ -110,7 +110,7 @@ async function lane(
     });
     await writeFile(packageFile, initialPackage);
     await mkdir(path.join(consumer, 'src'));
-    await writeFile(path.join(consumer, 'src/index.ts'), 'export const canary = true;\n');
+    await writeFile(path.join(consumer, 'src/index.ts'), 'console.log(true);\n');
     await writeFile(
       path.join(consumer, 'tsconfig.json'),
       JSON.stringify({

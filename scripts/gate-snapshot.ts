@@ -34,8 +34,15 @@ import { withGateUmask } from './gate-umask.ts';
  * the status and the size read the same after an install that rewrote them. Measured on a
  * development node: the copy 0.6 s, the install 0.5 s, the whole snapshot of this repository
  * 1.9 s with or without the hashing.
+ *
+ * The install copies its files out of Bun's cache instead of linking them (`--backend=copyfile`,
+ * 0.7 s against 0.2 s for this repository's lockfile). A hard link is the cache's own inode: Bun
+ * sets a declared bin's mode from the umask of whichever install runs last, so an install in
+ * another project under a private umask turned the snapshot's `next` bin into `0700` while a run
+ * read it, and a role running without root could no longer start; and handing the scratch to the
+ * gate account (`chown -R`) gave every cached file to that account.
  */
-export interface GateSnapshot {
+interface GateSnapshot {
   root: string;
   fingerprint: string;
 }
@@ -59,7 +66,7 @@ async function git(cwd: string, args: string[], maxBytes = 64 * 1024 * 1024) {
  * byte digest alone called a tree unchanged after a declared bin lost its executable bit or a
  * different blob was staged.
  */
-export async function gateTreeFingerprint(root: string): Promise<string> {
+async function gateTreeFingerprint(root: string): Promise<string> {
   const hash = createHash('sha256');
   hash.update(await gateInputDigest({ root, excludedPaths: [], excludedPatterns: [] }));
   hash.update('\0index\0');
@@ -122,7 +129,7 @@ export async function takeGateSnapshot(input: {
     }
     const untouched = await trackedState(target);
     const install = await runFiniteCommand({
-      argv: [process.execPath, 'install', '--frozen-lockfile'],
+      argv: [process.execPath, 'install', '--frozen-lockfile', '--backend=copyfile'],
       cwd: target,
       environment: ambientEnvironmentWithoutInspector(),
       descendants: 'terminate-after-leader',
@@ -138,8 +145,30 @@ export async function takeGateSnapshot(input: {
       throw new Error(
         `gate-snapshot-install-changed-tracked: the install changed ${changed.map(([file]) => file).join(', ')}; commit what it writes (a bin's mode, a lockfile) so an install leaves the tree as it is`,
       );
+    await makeInstallReadable(target);
     return { root: target, fingerprint: await gateTreeFingerprint(target) };
   });
+}
+
+/**
+ * The install is read by more than the account that made it: the native lane binds the snapshot's
+ * `node_modules` into units that run as an account without root. `bun install --backend=copyfile`
+ * copies each file with the mode it has in Bun's package cache, not under the gate's umask, and a
+ * cache first filled from a shell with umask `077` holds files at 600 and directories at 700. The
+ * unit then could not read `@swc/helpers` beside Next.js and failed with `Cannot find module`, on a
+ * tree another machine's gate passed. `a+rX` adds read for everyone, and execute only where some
+ * execute already is, so no tracked file changes what Git records of it.
+ */
+export async function makeInstallReadable(target: string): Promise<void> {
+  const readable = await runFiniteCommand({
+    argv: ['chmod', '-R', 'a+rX', target],
+    cwd: target,
+    environment: ambientEnvironmentWithoutInspector(),
+    descendants: 'terminate-after-leader',
+    output: { capture: { maxBytes: 64 * 1024 } },
+    timeoutMs: 120_000,
+  });
+  requireExitZero(readable, 'make the gate snapshot install readable');
 }
 
 /** What Git tracks of a file besides its bytes — whether it is executable — with its size for the bytes. */

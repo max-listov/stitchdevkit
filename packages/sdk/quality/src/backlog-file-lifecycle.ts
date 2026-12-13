@@ -16,7 +16,7 @@ import { inspectTaskBody } from './task-body-contract.ts';
 type Entries = ReturnType<typeof participantsOf>;
 
 /** What the journal and the lifecycle lanes learned, for the rules that follow them. */
-export interface LifecycleReading {
+interface LifecycleReading {
   readonly stage: BacklogStage | undefined;
   readonly entries: Entries;
   readonly executor: string | null;

@@ -27,7 +27,7 @@ export interface ProductionGraph {
 }
 
 /** Why a file is used: it is a root, or the first file found to name it. */
-export type Reach = { kind: 'root' } | { kind: 'import' | 'resource'; from: string };
+type Reach = { kind: 'root' } | { kind: 'import' | 'resource'; from: string };
 
 function resourceTarget(
   from: string,
@@ -94,7 +94,7 @@ export function filesNamedByScripts(
   return named;
 }
 
-export interface UnusedExport {
+interface UnusedExport {
   file: string;
   name: string;
 }

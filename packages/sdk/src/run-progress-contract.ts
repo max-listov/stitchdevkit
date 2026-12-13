@@ -1,6 +1,7 @@
 import { ProcessInstanceSchema } from 'stitchkit/process';
 import { z } from 'zod';
 import { canonicalDigest } from './canonical-json.ts';
+import { RUN_PROGRESS_KINDS } from './run-progress-kinds.ts';
 import { Sha256HexSchema, UtcInstantSchema } from './wire-primitives.ts';
 
 /**
@@ -25,15 +26,7 @@ export const RUN_PROGRESS_ENVIRONMENT = 'DEVKIT_RUN_PROGRESS';
 /** Documented opt-out value for `DEVKIT_RUN_PROGRESS` so test harnesses never touch host state. */
 export const RUN_PROGRESS_DISABLED = 'off';
 
-export const RunProgressKindSchema = z.enum([
-  'quality',
-  'gate',
-  'verify',
-  'release',
-  'build',
-  'test',
-  'acceptance',
-]);
+export const RunProgressKindSchema = z.enum(RUN_PROGRESS_KINDS);
 export type RunProgressKind = z.infer<typeof RunProgressKindSchema>;
 
 export const RunProgressStatusSchema = z.enum(['running', 'passed', 'failed', 'aborted']);
@@ -172,10 +165,10 @@ export const NodeRunProgressSnapshotSchema = z.discriminatedUnion('status', [
 ]);
 export type NodeRunProgressSnapshot = z.infer<typeof NodeRunProgressSnapshotSchema>;
 
-export const RunProgressVisibilitySchema = z.enum(['group', 'private']);
+const RunProgressVisibilitySchema = z.enum(['group', 'private']);
 export type RunProgressVisibility = z.infer<typeof RunProgressVisibilitySchema>;
 
-export const RunProgressEnvironmentSchema = z.strictObject({
+const RunProgressEnvironmentSchema = z.strictObject({
   root: z.string().min(1),
   runId: z.uuid().nullable(),
   parentId: z.uuid().nullable(),

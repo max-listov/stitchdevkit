@@ -30,6 +30,7 @@ import {
   type WaveStepSpec,
 } from '../wave-runner.ts';
 import { gateSource } from './attestation-check.ts';
+import { ConsumerCheckFailure } from './consumer-check-failure.ts';
 import { gateInputDigest } from './digests.ts';
 import { VERIFY_ACTIVE_ENV, withGateLock } from './gate-lock.ts';
 import { gateLockPath } from './gate-lock-paths.ts';
@@ -339,12 +340,16 @@ async function executeVerifyGate(input: {
       failedCommand = waveResult.firstFailure.name;
       const firstCmd = commandByName.get(failedCommand) ?? failedCommand;
       if (declaredSteps === undefined)
-        throw new Error(`Consumer check failed: ${firstCmd}`);
+        throw new ConsumerCheckFailure(
+          failedCommand,
+          `Consumer check failed: ${firstCmd}`,
+        );
       const others = waveResult.failedSteps
         .slice(1)
         .map((failure) => failure.name)
         .join(', ');
-      throw new Error(
+      throw new ConsumerCheckFailure(
+        failedCommand,
         others.length > 0
           ? `Consumer check failed: ${failedCommand} (${firstCmd}); also failed in wave: ${others}`
           : `Consumer check failed: ${failedCommand} (${firstCmd})`,

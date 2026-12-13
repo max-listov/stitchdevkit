@@ -7,7 +7,7 @@ import {
 } from './host-defaults-contract.ts';
 import { readBoundedRegularFileNoFollow } from './ownership.ts';
 
-export interface DevStandCliOptionOverrides {
+interface DevStandCliOptionOverrides {
   user?: string;
   group?: string;
   allowRoot?: boolean;

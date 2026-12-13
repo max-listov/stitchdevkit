@@ -6,8 +6,8 @@ import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import {
   assertApplicationSharesPeers,
   installedSdk,
-  SdkMetadataSchema,
 } from '../src/installed-sdk-provider.ts';
+import { SdkMetadataSchema } from '../src/sdk-provider-resolution.ts';
 
 const tempRoot = temporaryRoots();
 const name = 'stitchdevkit';
@@ -58,6 +58,59 @@ test('hoisted workspace resolution observes its requester aliases', async () => 
   await expect(installedSdk(name, requester)).rejects.toThrow(
     'shadow-provider-or-stale-resolution',
   );
+});
+
+test('a workspace package that maps its own subpaths to its sources is read through its exports', async () => {
+  /*
+   * A workspace package links where an installed one would: its own tsconfig maps the public
+   * subpath to the source an editor reads, and every importer outside it reads the built file its
+   * exports name. Resolved from inside the package, the alias answered; through the link, the
+   * exports did; and the two disagreed about one correct package.
+   */
+  const root = await tempRoot('sdk-workspace-own-paths-');
+  const library = path.join(root, 'packages/library');
+  await mkdir(path.join(library, 'dist'), { recursive: true });
+  await mkdir(path.join(library, 'src'), { recursive: true });
+  await writeFile(
+    path.join(library, 'package.json'),
+    JSON.stringify({
+      name: 'library',
+      version: '1.0.0',
+      type: 'module',
+      exports: { './application': { import: './dist/application.js' } },
+    }),
+  );
+  await writeFile(path.join(library, 'dist/application.js'), 'export {};');
+  await writeFile(path.join(library, 'src/application.ts'), 'export {};');
+  await writeFile(
+    path.join(library, 'tsconfig.json'),
+    JSON.stringify({
+      compilerOptions: { paths: { 'library/application': ['./src/application.ts'] } },
+    }),
+  );
+  await mkdir(path.join(root, 'node_modules'), { recursive: true });
+  await symlink(library, path.join(root, 'node_modules/library'), 'dir');
+  const provider = await installedSdk(
+    'library',
+    root,
+    process.execPath,
+    'library/application',
+  );
+  expect(provider.entry).toBe(await realpath(path.join(library, 'dist/application.js')));
+  /* An alias on the requester's side still stands between it and the package. */
+  await writeFile(path.join(root, 'shadow.js'), 'export {};');
+  await writeFile(
+    path.join(root, 'tsconfig.json'),
+    JSON.stringify({
+      compilerOptions: {
+        baseUrl: '.',
+        paths: { 'library/application': ['./shadow.js'] },
+      },
+    }),
+  );
+  await expect(
+    installedSdk('library', root, process.execPath, 'library/application'),
+  ).rejects.toThrow('shadow-provider-or-stale-resolution');
 });
 
 test('fresh requester resolution uses the running Bun while consumer PATH supplies a forged executable', async () => {

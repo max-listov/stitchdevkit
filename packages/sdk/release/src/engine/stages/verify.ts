@@ -354,7 +354,7 @@ export async function verifyRelease(
     maintenanceVerificationLifecycle(options, input.beforePublicVerification);
   await maintenance.protectedVerified();
   await maintenance.beforePublic();
-  if (options.processMode !== 'filesystem') {
+  if (options.processMode !== 'filesystem' && options.publicVerification === 'run') {
     try {
       if (options.project.probes.some((probe) => probe.phase === 'public')) {
         const publicProbes = await measure('public-probes', () =>

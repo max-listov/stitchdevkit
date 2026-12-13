@@ -4,7 +4,7 @@ import type {
   ReleaseProcessSnapshot,
 } from '../process/process-binding.ts';
 
-export function belongsToReleaseRoot(candidate: string, releaseRoot: string): boolean {
+function belongsToReleaseRoot(candidate: string, releaseRoot: string): boolean {
   return candidate === releaseRoot || candidate.startsWith(`${releaseRoot}${path.sep}`);
 }
 

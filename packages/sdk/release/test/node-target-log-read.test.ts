@@ -124,7 +124,6 @@ describe('node-target-log-read stateless cursors, rotation, budgets and target i
         ports: async () => ({}),
         routes: async () => ({}),
         databases: async () => ({}),
-        publications: async () => ({}),
         receipt: async () => ({}),
         log: async () => ({}),
         nodeTargetLog: (input, opts) =>
@@ -253,6 +252,58 @@ describe('node-target-log-read stateless cursors, rotation, budgets and target i
     }
   });
 
+  for (const storage of ['journal', 'file']) {
+    test(`${storage} pages stay adjacent in both directions when only two lines fit`, async () => {
+      const root = await tempRoot('target-log-adjacent-');
+      const messages = Array.from({ length: 7 }, (_, index) =>
+        String(index).repeat(1000),
+      );
+      const catalogFile = await createCatalogFixture(root);
+      const fake = makeFakeJournal(
+        messages.map((message, index) => entry(index, message)),
+      );
+      const logPath = path.join(root, 'shop.log');
+      await writeFile(logPath, `${messages.join('\n')}\n`);
+      const read = (input: {
+        from?: 'head' | 'tail';
+        cursor?: string;
+        direction?: 'older' | 'newer';
+      }) => {
+        const request = { ...input, limit: 10, maxBytes: 2400 };
+        return storage === 'journal'
+          ? readNodeTargetLog(
+              { target: { unit: 'shop-api.service' }, ...request },
+              { catalogFile, queryJournal: fake.query },
+            )
+          : readFileTargetLogPage({
+              binding: { unit: 'com.stitchdevkit.dev.shop-api', namespace: null },
+              logPath,
+              ...request,
+            });
+      };
+      const directions: ('older' | 'newer')[] = ['older', 'newer'];
+      for (const direction of directions) {
+        const older = direction === 'older';
+        let page = await read({ from: older ? 'tail' : 'head' });
+        const seen: string[] = [];
+        for (const count of [2, 2, 2, 1]) {
+          expect(page.lines).toHaveLength(count);
+          expect(page.returnedBytes).toBe(count * 1000);
+          expect(page.omittedBytes).toBe((messages.length - seen.length - count) * 1000);
+          expect(page.lines.every((line) => !line.truncated)).toBe(true);
+          const batch = page.lines.map((line) => line.message);
+          if (older) seen.unshift(...batch);
+          else seen.push(...batch);
+          const cursor = older ? page.olderCursor : page.newerCursor;
+          if (!cursor) throw new Error('missing adjacent cursor');
+          page = await read({ direction, cursor });
+        }
+        expect(page.status).toBe('idle');
+        expect(seen).toEqual(messages);
+      }
+    });
+  }
+
   test('enforces maxBytes budget with omittedBytes and single-line truncation', async () => {
     const root = await tempRoot('devkit-target-log-budget-');
     const catalogFile = await createCatalogFixture(root, 'shop-api.service');
@@ -293,6 +344,14 @@ describe('node-target-log-read stateless cursors, rotation, budgets and target i
     expect(singleTrunc.lines[0]?.truncated).toBe(true);
     expect(singleTrunc.returnedBytes).toBe(10);
     expect(singleTrunc.omittedBytes).toBe(110);
+    fake.entries.push(entry(4, 'x🙂'));
+    const unicode = await readNodeTargetLog(
+      { target: { unit: 'shop-api.service' }, from: 'tail', limit: 1, maxBytes: 3 },
+      { catalogFile, queryJournal: fake.query },
+    );
+    expect(unicode.lines[0]).toMatchObject({ message: 'x', truncated: true });
+    expect(unicode.returnedBytes).toBe(1);
+    expect(unicode.omittedBytes).toBe(4);
   });
 
   test('cursor + since avoids mutually exclusive journalctl flags and behaves identically on Linux and macOS', async () => {

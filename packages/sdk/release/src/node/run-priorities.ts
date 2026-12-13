@@ -32,7 +32,7 @@ export const NodeRunPrioritiesFileSchema = z.strictObject({
       'each project is named once',
     ),
 });
-export type NodeRunPriorities = z.infer<typeof NodeRunPrioritiesFileSchema>;
+type NodeRunPriorities = z.infer<typeof NodeRunPrioritiesFileSchema>;
 
 /**
  * The node's priorities, or none when it declares none. A file that is there and does not parse is

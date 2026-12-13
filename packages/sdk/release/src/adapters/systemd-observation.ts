@@ -1,3 +1,4 @@
+import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import type { ReleaseProcessContext } from '../contract/adapters.ts';
 import type { DeclaredBootProbe } from '../contract/boot-probe.ts';
@@ -43,6 +44,47 @@ export function expectedEnvironment(
   });
 }
 
+/**
+ * Whether the kernel's executable of a process is the interpreter its generation declared. The kernel
+ * names the file it ran, with every link resolved, while a declaration may name a link to it (a
+ * `~/.bun/bin/bun` that points into the installed runtime): read literally, the unit this release wrote
+ * looked foreign, and its process was refused as running outside its release.
+ */
+async function isTheInterpreter(
+  executable: string,
+  interpreter: string,
+): Promise<boolean> {
+  if (executable === interpreter) return true;
+  // tolerates: an interpreter path that no longer resolves names no file the process could be running.
+  return executable === (await realpath(interpreter).catch(() => null));
+}
+
+/**
+ * The arguments the process was started with. A program may write its title over them (`next start`
+ * under node reads `next-server (v16.5.1)` in `/proc/<pid>/cmdline`), and then only the kernel's
+ * executable is left of the launch: the arguments are read from the `ExecStart` of the installed
+ * unit, which systemd executed and whose digest the binding holds, and only while the kernel's
+ * executable is that line's program and the declared interpreter.
+ */
+async function launchedArgv(
+  runtime: NonNullable<SystemdUnitObservation['runtime']>,
+  definitionArgv: readonly string[] | undefined,
+  boot: { interpreter?: string; executable: string },
+): Promise<readonly string[]> {
+  const program = definitionArgv?.[0];
+  if (
+    !boot.interpreter ||
+    !definitionArgv ||
+    program === undefined ||
+    runtime.argv.includes(boot.executable)
+  )
+    return runtime.argv;
+  const launched =
+    (await isTheInterpreter(runtime.executable, boot.interpreter)) &&
+    (await isTheInterpreter(runtime.executable, program));
+  return launched ? definitionArgv : runtime.argv;
+}
+
 async function snapshot(
   context: ReleaseProcessContext,
   processName: string,
@@ -84,18 +126,19 @@ async function snapshot(
     ([name, value]) => runtime.environment[name] === value,
   );
   const expectedExecutable = generation.boot.executable;
+  const argv = await launchedArgv(runtime, observation.definitionArgv, generation.boot);
   const preArgs = generation.boot.interpreterArgs ?? [];
   const executableIndex = 1 + preArgs.length;
   const executableCanonical = generation.boot.interpreter
-    ? runtime.executable === generation.boot.interpreter &&
-      runtime.argv[executableIndex] === expectedExecutable
+    ? (await isTheInterpreter(runtime.executable, generation.boot.interpreter)) &&
+      argv[executableIndex] === expectedExecutable
     : runtime.executable === expectedExecutable ||
-      runtime.argv[executableIndex] === expectedExecutable;
+      argv[executableIndex] === expectedExecutable;
   const expectedArgv =
     !generation.boot.interpreter && runtime.executable === expectedExecutable
-      ? [runtime.argv[0], ...generation.boot.args]
-      : [runtime.argv[0], ...preArgs, expectedExecutable, ...generation.boot.args];
-  const argsCanonical = JSON.stringify(runtime.argv) === JSON.stringify(expectedArgv);
+      ? [argv[0], ...generation.boot.args]
+      : [argv[0], ...preArgs, expectedExecutable, ...generation.boot.args];
+  const argsCanonical = JSON.stringify(argv) === JSON.stringify(expectedArgv);
   const mismatches = [
     ...(canonicalEnvironment ? [] : ['environment']),
     ...(runtime.cwd === generation.boot.cwd ? [] : ['working directory']),

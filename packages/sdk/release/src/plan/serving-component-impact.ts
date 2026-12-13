@@ -5,11 +5,16 @@ import { classifyReleaseMetadataPaths } from '../release/metadata-impact.ts';
 import { classifySuiteAdoptionPaths } from './adoption-impact.ts';
 import { ComponentSelectionRefusal, publicationOf } from './component-selection.ts';
 import { classifyReleaseControlPlanePaths } from './control-plane-impact.ts';
-import { analyzeReleaseImpact } from './impact.ts';
+import { analyzeReleaseImpact, listTrackedPathsAtSha } from './impact.ts';
 import { matchesReleasePath } from './release-path-pattern.ts';
 import type { ServingComposition } from './serving-composition.ts';
 
-/** Shared paths belong to each process's serving revision, not to the last calendar release. */
+/**
+ * Shared paths belong to each process's serving revision, not to the last calendar release.
+ * A process the serving release does not run yet (a new role, or a supervisor move that renames
+ * the process) has no revision to compare with: its component is measured from nothing, every
+ * input it tracks at the target, so it is published rather than refused.
+ */
 export async function resolveServingComponentImpact(input: {
   config: ReleaseDeployConfig;
   composition: ServingComposition;
@@ -107,26 +112,30 @@ export async function resolveServingComponentImpact(input: {
     differences.set(baseline, difference);
     return difference;
   };
+  let trackedAtTarget: Promise<string[]> | undefined;
   const componentRuntimePaths: Record<string, string[]> = {};
   for (const component of graph.components) {
     if (!publicationOf(component).enabled || component.processes.length === 0) continue;
     const qualified = new Set<string>();
-    const baselines = new Set(
-      component.processes.map((name) => {
-        const binding = input.composition.processes[name];
-        if (!binding)
-          throw new ComponentSelectionRefusal(
-            'serving-binding-missing',
-            [component.id],
-            `serving identity for ${name} is unavailable`,
-          );
-        return binding.sha;
-      }),
-    );
+    const relevant = inputsOf(component.id);
+    const baselines = new Set<string>();
+    let unserved = false;
+    for (const name of component.processes) {
+      const binding = input.composition.processes[name];
+      if (binding) baselines.add(binding.sha);
+      else unserved = true;
+    }
     for (const baseline of baselines) {
       const difference = await differenceFrom(baseline);
-      const relevant = inputsOf(component.id);
       for (const file of difference.runtime)
+        if (matchesReleasePath(file, relevant)) qualified.add(file);
+    }
+    if (unserved) {
+      trackedAtTarget ??= listTrackedPathsAtSha(
+        input.config.projectRoot,
+        input.targetSha,
+      );
+      for (const file of await trackedAtTarget)
         if (matchesReleasePath(file, relevant)) qualified.add(file);
     }
     componentRuntimePaths[component.id] = [...qualified].sort();

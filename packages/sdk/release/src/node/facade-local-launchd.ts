@@ -13,7 +13,7 @@ import {
   observedLaunchdRow,
 } from '../host-apps/launchd-dev-stand-rows.ts';
 import { parseLogSinceInstant } from '../host-apps/log-query.ts';
-import { selector as hostAppSelector } from '../host-apps/row-projection.ts';
+import { selector } from '../host-apps/row-projection.ts';
 import {
   type LaunchctlRunner,
   resolveLaunchdUserDomain,
@@ -327,7 +327,7 @@ export async function readLocalLaunchdTargetLogs(
   for (const entry of discovered.entries) {
     const passport = passports.get(entry.projectRoot);
     const identity = hostAppIdentityOfDevStandUnit(entry, passport, usedSelectors);
-    const canonical = hostAppSelector(identity);
+    const canonical = selector(identity);
     if (matchesLaunchdTarget(normalized, entry, identity, canonical)) {
       matches.push({ entry, canonical });
     }

@@ -111,7 +111,7 @@ export const TRANSPORT_ARTIFACT_METADATA: readonly string[] = [
   releaseArtifactGateReceiptFile(TRANSPORT_ARTIFACT_DIRECTORY),
 ];
 
-export interface ArtifactDelivery {
+interface ArtifactDelivery {
   /** Paths inside the artifact that travel, in manifest order. */
   travel: string[];
   travelBytes: number;
@@ -171,7 +171,7 @@ export function planArtifactDelivery(
 const megabytes = (bytes: number) => (bytes / 1_000_000).toFixed(1);
 
 /** The line a release prints about its delivery: the numbers a slow release is read by. */
-export function describeArtifactDelivery(delivery: ArtifactDelivery): string {
+function describeArtifactDelivery(delivery: ArtifactDelivery): string {
   const sent = `${delivery.travel.length} of ${delivery.files} files travel, ${megabytes(delivery.travelBytes)} of ${megabytes(delivery.bytes)} MB`;
   return delivery.heldIn === null
     ? `→ artifact delivery: ${sent}; the node holds none of them yet`

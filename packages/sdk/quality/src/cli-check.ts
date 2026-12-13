@@ -165,7 +165,12 @@ export const runCheck: CliCommand = async (context) => {
         inner.err(describeFailure(error));
         return 1;
       }
-      printFindings(inner, verdict.reviewOnlyFindings, verdict.blockingFindings);
+      printFindings(
+        inner,
+        verdict.reviewOnlyFindings,
+        verdict.blockingFindings,
+        verdict.uncheckedFindings,
+      );
       if (verdict.deferredRules.length > 0)
         inner.out(`   deferred by declaration: ${verdict.deferredRules.join(', ')}`);
       if (verdict.blockingFindings.length === 0) {

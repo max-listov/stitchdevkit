@@ -12,7 +12,7 @@ import { z } from 'zod';
  * Pure browser-safe module: imports `zod` only.
  */
 
-export const NODE_EVENT_EPOCH_PATTERN = /^[0-9a-f]{16}$/;
+const NODE_EVENT_EPOCH_PATTERN = /^[0-9a-f]{16}$/;
 export const NODE_EVENT_CURSOR_PATTERN = /^ne1_([0-9a-f]{16})_(0|[1-9][0-9]{0,14})$/;
 
 export const NodeEventEpochSchema = z.string().regex(NODE_EVENT_EPOCH_PATTERN);

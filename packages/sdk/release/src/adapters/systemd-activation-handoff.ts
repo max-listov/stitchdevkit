@@ -91,6 +91,9 @@ export async function activateByTargetBindingHandoff(
         path.dirname(context.currentLink),
         group,
         context.project.deploymentReaders,
+        context.project.webServerTraversal === 'state'
+          ? { stateReaders: context.project.deploymentReaders }
+          : undefined,
       )) ?? null;
   }
   /* The scheduled roles run no process to hand off: they are installed before the handoff. */

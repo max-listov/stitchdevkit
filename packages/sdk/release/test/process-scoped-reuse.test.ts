@@ -11,10 +11,10 @@ import { runRelease } from '../src/engine/release.ts';
 import { reusedOutputForProcess } from '../src/engine/reused-output.ts';
 import { prepareReleaseSources } from '../src/engine/stages/prepare-sources.ts';
 import { readServingComposition } from '../src/plan/serving-composition.ts';
-import { createProcessScopedFixture as fixture } from './fixtures/process-scoped-reuse.ts';
+import { createProcessScopedFixture } from './fixtures/process-scoped-reuse.ts';
 
 async function release(
-  setup: Awaited<ReturnType<typeof fixture>>,
+  setup: Awaited<ReturnType<typeof createProcessScopedFixture>>,
   component: string,
   content: string,
   fail = false,
@@ -52,7 +52,7 @@ async function release(
 }
 
 test('full → web → backend → tma keeps shared executables in different immutable serving roots', async () => {
-  const setup = await fixture();
+  const setup = await createProcessScopedFixture();
   await runRelease(setup.options);
   const initial = setup.snapshot();
   const root = createReleaseLayout(setup.options).releaseRoot;
@@ -109,7 +109,7 @@ test('full → web → backend → tma keeps shared executables in different imm
 }, 120_000);
 
 test('a partial activation failure preserves unrelated generations and can retry without editing old roots', async () => {
-  const setup = await fixture();
+  const setup = await createProcessScopedFixture();
   await runRelease(setup.options);
   const web = await release(setup, 'web', 'web S1');
   const before = setup.snapshot();

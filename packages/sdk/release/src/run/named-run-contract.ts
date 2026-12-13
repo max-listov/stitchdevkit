@@ -17,7 +17,7 @@ export const NodeNamedRunSchema = z.strictObject({
 });
 export type NodeNamedRun = z.infer<typeof NodeNamedRunSchema>;
 
-export const NamedRunUnavailableReasonSchema = z.enum([
+const NamedRunUnavailableReasonSchema = z.enum([
   'unsupported-platform',
   'store-unreadable',
   'record-invalid',

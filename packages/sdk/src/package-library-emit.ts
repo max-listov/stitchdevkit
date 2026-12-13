@@ -37,7 +37,7 @@ function rewrittenDeclarationSpecifier(specifier: string): string | null {
  * `skipLibCheck: false` under `Bundler` or `NodeNext` without `allowImportingTsExtensions`
  * resolve `./x.js` to `./x.d.ts` cleanly, while raw `.ts` specifiers trigger TS5097.
  */
-export function rewriteDeclarationSpecifiers(file: string, source: string): string {
+function rewriteDeclarationSpecifiers(file: string, source: string): string {
   const edits: Array<{ start: number; end: number; replacement: string }> = [];
   for (const edge of moduleSpecifiers(file, source)) {
     const next = rewrittenDeclarationSpecifier(edge.value);

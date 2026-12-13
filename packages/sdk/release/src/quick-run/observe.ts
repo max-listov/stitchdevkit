@@ -63,7 +63,7 @@ export interface QuickRunStatusEntry {
 }
 
 /** Result of `logsQuickRun`. */
-export interface LogsQuickRunResult {
+interface LogsQuickRunResult {
   name: string;
   unit: string;
   followed: boolean;

@@ -6,7 +6,7 @@ import { collectSourceFiles } from './semantic-policy.ts';
 import { extendsListOf, resolveTsconfigExtends } from './tsconfig-paths.ts';
 
 /** What the coverage check found: the TypeScript it judged, the configs it asked, and every refusal. */
-export interface TypeScriptCoverage {
+interface TypeScriptCoverage {
   files: number;
   configs: string[];
   findings: string[];

@@ -17,7 +17,7 @@ import { relativeFile } from './support.ts';
 export type GateDeclarationSource = 'declared' | 'default';
 
 /** The outcome of reading `.devkit/gate.json` alone, without falling back to `package.json`. */
-export type DeclaredGateDeclarationRead =
+type DeclaredGateDeclarationRead =
   | {
       readonly status: 'absent';
       readonly root: string;

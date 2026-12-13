@@ -22,7 +22,12 @@ import { processExists } from './temp-root.ts';
  */
 
 /** Only these names are ever stopped or removed: the prefix every probe of this repository takes. */
-const PROBE_UNIT = /^devkit-probe-[a-z0-9-]+\.(service|slice|timer)$/;
+const PROBE_UNIT = /^devkit-probe-[a-z0-9-]+\.(?:service|slice|timer|socket)$/;
+
+/** Concurrent native runs create and remove only the units our probe cleanup accepts. */
+export function hostUnitsOutsideProbes(entries: readonly string[]): string[] {
+  return entries.filter((entry) => !PROBE_UNIT.test(entry)).sort();
+}
 
 const UNIT_RECORDS = path.join(
   '/tmp',
@@ -32,6 +37,8 @@ const UNIT_RECORDS = path.join(
 /** Where units are installed, and how `systemctl` is asked: the host's, unless a test of the sweep says. */
 export interface ProbeUnitHost {
   unitDir: string;
+  runtimeDir?: string;
+  transientDir?: string;
   recordsDir: string;
   systemctl: (args: readonly string[]) => Promise<{ exitCode: number; stderr: string }>;
   /**
@@ -49,6 +56,8 @@ export interface ProbeUnitHost {
 
 const hostSystemd: ProbeUnitHost = {
   unitDir: '/etc/systemd/system',
+  runtimeDir: '/run/systemd/system',
+  transientDir: '/run/systemd/transient',
   recordsDir: UNIT_RECORDS,
   timerStampDir: '/var/lib/systemd/timers',
   journal: {
@@ -120,9 +129,9 @@ async function removeProbeJournal(
   ]);
 }
 
-async function forget(unit: string, recordsDir: string): Promise<void> {
+async function unlinkIfPresent(file: string): Promise<void> {
   try {
-    await unlink(path.join(recordsDir, unit));
+    await unlink(file);
   } catch (error) {
     if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT'))
       throw error;
@@ -130,8 +139,8 @@ async function forget(unit: string, recordsDir: string): Promise<void> {
 }
 
 /**
- * Stops, disables and removes `units`, reloads systemd and forgets their failed state. Each step
- * runs for every unit even when an earlier one failed, and the failures are reported together.
+ * Stops, disables and removes `units`, reloads systemd and forgets their failed state.
+ * Keep the records and fragments on a failed stop so the next run can retry it.
  */
 export async function removeProbeUnits(
   units: readonly string[],
@@ -144,18 +153,37 @@ export async function removeProbeUnits(
     if (outcome.exitCode !== 0 && !tolerated)
       failures.push(`systemctl ${args.join(' ')}: ${outcome.stderr || outcome.exitCode}`);
   };
-  /* A timer goes first: stopped after its service, it could start that service again. */
-  const ordered = [...units].sort(
-    (left, right) => Number(right.endsWith('.timer')) - Number(left.endsWith('.timer')),
-  );
-  for (const unit of ordered) {
-    const file = path.join(host.unitDir, unit);
-    /* A unit the run never installed has nothing to stop or disable. */
-    if (!(await Bun.file(file).exists())) continue;
-    await step(['stop', '--', unit]);
-    if (!unit.endsWith('.slice')) await step(['disable', '--', unit]);
-    await unlink(file);
+  const files: string[] = [];
+  const installed: string[] = [];
+  const active: string[] = [];
+  for (const unit of units) {
+    const before = files.length;
+    for (const dir of [host.unitDir, host.runtimeDir]) {
+      if (!dir) continue;
+      const file = path.join(dir, unit);
+      if (await Bun.file(file).exists()) files.push(file);
+    }
+    // Enabling a runtime unit may leave both its persistent link and its runtime file.
+    if (files.length > before) {
+      if (!unit.endsWith('.slice')) installed.push(unit);
+      active.push(unit);
+      continue;
+    }
+    // systemd owns a transient fragment and removes it when the unit stops.
+    if (
+      host.transientDir &&
+      (await Bun.file(path.join(host.transientDir, unit)).exists())
+    )
+      active.push(unit);
   }
+  // Stop triggers first to prevent a timer or socket from restarting its service.
+  const trigger = (unit: string) => unit.endsWith('.timer') || unit.endsWith('.socket');
+  for (const group of [active.filter(trigger), active.filter((unit) => !trigger(unit))])
+    if (group.length > 0) await step(['stop', '--', ...group]);
+  // One reload after all fragments and drop-ins are gone, including multi-role stands.
+  if (installed.length > 0) await step(['disable', '--no-reload', '--', ...installed]);
+  if (failures.length > 0) throw new Error(failures.join('\n'));
+  for (const file of files) await unlinkIfPresent(file);
   /* A unit file already gone may have left its journal behind: it is looked for regardless. */
   for (const unit of units) await removeProbeJournal(unit, host, step);
   /* A drop-in a test bound to a unit (a node's event capture) goes with it. */
@@ -166,16 +194,63 @@ export async function removeProbeUnits(
   if (timerStampDir !== undefined)
     for (const unit of units.filter((name) => name.endsWith('.timer')))
       await rm(path.join(timerStampDir, `stamp-${unit}`), { force: true });
-  await step(['daemon-reload']);
+  if (files.length > 0 || active.length !== units.length) await step(['daemon-reload']);
   /* A unit that never failed, or is already unloaded, answers non-zero here: that is the goal. */
-  for (const unit of units) await step(['reset-failed', '--', unit], true);
-  for (const unit of units) await forget(unit, host.recordsDir);
+  if (units.length > 0) await step(['reset-failed', '--', ...units], true);
   if (failures.length > 0) throw new Error(failures.join('\n'));
+  for (const unit of units) await unlinkIfPresent(path.join(host.recordsDir, unit));
+}
+
+/** A record a sweep took for itself: `<unit>.claim-<pid of the sweeper>`. */
+const CLAIM = /^(.+)\.claim-(\d+)$/;
+
+/**
+ * Takes the record `name` for this process alone by renaming it to its claim. The workers of one
+ * run sweep at the same moment, and a rename succeeds for exactly one of them: the others find
+ * the name gone and leave the unit to its taker, instead of stopping and unlinking it twice.
+ */
+async function claimRecord(
+  recordsDir: string,
+  name: string,
+  unit: string,
+): Promise<boolean> {
+  try {
+    await rename(
+      path.join(recordsDir, name),
+      path.join(recordsDir, `${unit}.claim-${process.pid}`),
+    );
+    return true;
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
+      return false;
+    throw error;
+  }
+}
+
+/** The process a record names: the installer inside a record, the sweeper in a claim's name. */
+async function recordOwner(
+  recordsDir: string,
+  name: string,
+): Promise<{ unit: string; owner: number } | null> {
+  const claim = CLAIM.exec(name);
+  if (claim?.[1] && PROBE_UNIT.test(claim[1]))
+    return { unit: claim[1], owner: Number(claim[2]) };
+  if (!PROBE_UNIT.test(name)) return null;
+  try {
+    const owner = Number((await readFile(path.join(recordsDir, name), 'utf8')).trim());
+    return { unit: name, owner };
+  } catch (error) {
+    /* Another sweeper took the record between the listing and this read. */
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null;
+    throw error;
+  }
 }
 
 /**
  * Removes the recorded units of processes that are gone. A unit whose process is alive, or whose
- * id now names another process, stays: that is the direction that loses nothing.
+ * id now names another process, stays: that is the direction that loses nothing. An orphan is
+ * claimed before it is touched, so sweepers running side by side each remove their own; a claim
+ * whose sweeper died is an orphan again.
  */
 export async function sweepProbeUnitsOfDeadRuns(
   alive: (pid: number) => boolean = processExists,
@@ -191,19 +266,21 @@ export async function sweepProbeUnitsOfDeadRuns(
     throw error;
   }
   const orphaned: string[] = [];
-  for (const unit of names) {
-    if (!PROBE_UNIT.test(unit)) continue;
-    const owner = Number(
-      (await readFile(path.join(host.recordsDir, unit), 'utf8')).trim(),
-    );
+  for (const name of names) {
+    const record = await recordOwner(host.recordsDir, name);
+    if (record === null) continue;
+    const { unit, owner } = record;
     if (
       owner === process.pid ||
       (Number.isSafeInteger(owner) && owner > 0 && alive(owner))
     )
       continue;
-    orphaned.push(unit);
+    if (await claimRecord(host.recordsDir, name, unit)) orphaned.push(unit);
   }
-  if (orphaned.length > 0) await removeProbeUnits(orphaned, host);
+  if (orphaned.length === 0) return orphaned;
+  await removeProbeUnits(orphaned, host);
+  for (const unit of orphaned)
+    await unlinkIfPresent(path.join(host.recordsDir, `${unit}.claim-${process.pid}`));
   return orphaned;
 }
 
@@ -219,7 +296,11 @@ export async function adoptProbeUnits(
 ): Promise<void> {
   for (const unit of units) assertProbeUnit(unit);
   if (host === hostSystemd) {
-    sweptOnce ??= sweepProbeUnitsOfDeadRuns();
+    sweptOnce ??= sweepProbeUnitsOfDeadRuns().then((removed) => {
+      if (removed.length > 0)
+        console.log(`→ removed probe units left by dead runs: ${removed.join(', ')}`);
+      return removed;
+    });
     await sweptOnce;
   } else {
     await sweepProbeUnitsOfDeadRuns(processExists, host);

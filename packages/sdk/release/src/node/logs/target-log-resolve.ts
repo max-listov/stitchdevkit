@@ -8,7 +8,7 @@ import {
 } from '../../host-apps/dev-stand-discovery.ts';
 import { discoverManagedLaunchdDevStands } from '../../host-apps/launchd-dev-stand-discovery.ts';
 import { readHostAppsFileLog } from '../../host-apps/log-file-reader.ts';
-import { selector as hostAppSelector } from '../../host-apps/row-projection.ts';
+import { selector } from '../../host-apps/row-projection.ts';
 import { defaultDarwinLaunchdPaths } from '../../supervisor/launchd-managed-plist.ts';
 import {
   NODE_TARGET_LOG_PAGE_SCHEMA_ID,
@@ -17,6 +17,7 @@ import {
   NodeTargetLogPageWriterSchema,
   type NodeTargetLogSelector,
 } from './contract.ts';
+import { budgetTargetLogEntries } from './target-log-budget.ts';
 import {
   decodeTargetLogCursor,
   encodeTargetLogCursor,
@@ -30,7 +31,7 @@ const DARWIN_PROFILE_RELATIVE_SUFFIXES = [
   '/Library/Application Support/stitchdevkit/apps-profile.json',
 ];
 
-export type ResolvedTargetLogBinding =
+type ResolvedTargetLogBinding =
   | { readonly kind: 'journal'; readonly unit: string; readonly namespace: string | null }
   | {
       readonly kind: 'file';
@@ -39,7 +40,7 @@ export type ResolvedTargetLogBinding =
       readonly logPath: string;
     };
 
-export function inferSystemdUnitDirForTargetLog(input: {
+function inferSystemdUnitDirForTargetLog(input: {
   readonly profileFile?: string;
   readonly systemdUnitDir?: string | null;
 }): string | null {
@@ -56,7 +57,7 @@ export function inferSystemdUnitDirForTargetLog(input: {
   return null;
 }
 
-export function inferLaunchdAgentsDirForTargetLog(input: {
+function inferLaunchdAgentsDirForTargetLog(input: {
   readonly profileFile?: string;
   readonly launchdAgentsDir?: string | null;
 }): string | null {
@@ -135,7 +136,7 @@ export async function resolveDeclaredTargetLogBinding(
       if (target.kind !== 'systemd') continue;
       catalogUnits.add(target.unit);
       const identity = { ...deployment.identity, targetId: target.id };
-      const canonical = hostAppSelector(identity);
+      const canonical = selector(identity);
       usedSelectors.add(canonical);
       const namespace =
         target.operator?.log?.kind === 'journal'
@@ -180,7 +181,7 @@ export async function resolveDeclaredTargetLogBinding(
       for (const entry of eligible) {
         const passport = passports.get(entry.projectRoot);
         const identity = hostAppIdentityOfDevStandUnit(entry, passport, usedSelectors);
-        const canonical = hostAppSelector(identity);
+        const canonical = selector(identity);
         if (matchesDevStandSelector(selectorInput, entry, identity, canonical)) {
           matches.push({
             kind: 'file',
@@ -209,7 +210,7 @@ export async function resolveDeclaredTargetLogBinding(
     for (const entry of eligible) {
       const passport = passports.get(entry.projectRoot);
       const identity = hostAppIdentityOfDevStandUnit(entry, passport, usedSelectors);
-      const canonical = hostAppSelector(identity);
+      const canonical = selector(identity);
       if (matchesDevStandSelector(selectorInput, entry, identity, canonical)) {
         matches.push({ kind: 'journal', unit: entry.unit, namespace: null });
       }
@@ -235,19 +236,6 @@ function parseFileToken(
     return null;
   }
   return { dev, ino, offset };
-}
-
-function truncateUtf8(
-  text: string,
-  maxBytes: number,
-): { value: string; droppedBytes: number } {
-  const full = Buffer.from(text, 'utf8');
-  if (full.byteLength <= maxBytes) return { value: text, droppedBytes: 0 };
-  const sliced = full.subarray(0, maxBytes).toString('utf8');
-  return {
-    value: sliced,
-    droppedBytes: full.byteLength - Buffer.byteLength(sliced, 'utf8'),
-  };
 }
 
 /** Read a file-backed LaunchAgent log into the canonical `node-target-log-page/v1` contract. */
@@ -362,59 +350,31 @@ export async function readFileTargetLogPage(input: {
       `file:${read.cursor.dev}:${read.cursor.ino}:${offset}`,
       input.binding,
     );
-  const lines: NodeTargetLogLine[] = [];
-  let returnedBytes = 0;
-  let omittedBytes = 0;
-  let budgetExhausted = false;
-  let firstKeptStartOffset: number | null = null;
-  let lastKeptEndOffset: number | null = null;
-  for (let index = 0; index < read.entries.length; index += 1) {
-    const entry = read.entries[index];
-    if (entry === undefined) continue;
-    const offsets = read.entryOffsets[index];
-    const entryCursor = encodeOffset(offsets?.endOffset ?? read.newerCursor.offset);
-    const messageBytes = Buffer.byteLength(entry.line, 'utf8');
-    if (budgetExhausted) {
-      omittedBytes += messageBytes;
-      continue;
-    }
-    if (returnedBytes + messageBytes > input.maxBytes) {
-      if (lines.length === 0) {
-        const { value, droppedBytes } = truncateUtf8(entry.line, input.maxBytes);
-        lines.push({
-          cursor: entryCursor,
-          at: entry.ts,
-          stream: 'stdout',
-          priority: null,
-          pid: null,
-          message: value,
-          truncated: true,
-        });
-        firstKeptStartOffset = offsets?.startOffset ?? read.olderCursor.offset;
-        lastKeptEndOffset = offsets?.endOffset ?? read.newerCursor.offset;
-        returnedBytes += Buffer.byteLength(value, 'utf8');
-        omittedBytes += droppedBytes;
-      } else {
-        omittedBytes += messageBytes;
-      }
-      budgetExhausted = true;
-      continue;
-    }
-    lines.push({
-      cursor: entryCursor,
-      at: entry.ts,
-      stream: 'stdout',
-      priority: null,
-      pid: null,
-      message: entry.line,
-      truncated: false,
-    });
-    if (firstKeptStartOffset === null) {
-      firstKeptStartOffset = offsets?.startOffset ?? read.olderCursor.offset;
-    }
-    lastKeptEndOffset = offsets?.endOffset ?? read.newerCursor.offset;
-    returnedBytes += messageBytes;
-  }
+  const newestFirst =
+    input.cursor === undefined ? input.from !== 'head' : input.direction === 'older';
+  const { kept, returnedBytes, omittedBytes } = budgetTargetLogEntries(
+    read.entries,
+    (entry) => entry.line,
+    input.maxBytes,
+    newestFirst,
+  );
+  const lines: NodeTargetLogLine[] = kept.map(({ index, entry, message, truncated }) => ({
+    cursor: encodeOffset(read.entryOffsets[index]?.endOffset ?? read.newerCursor.offset),
+    at: entry.ts,
+    stream: 'stdout',
+    priority: null,
+    pid: null,
+    message,
+    truncated,
+  }));
+  const first = kept[0];
+  const last = kept.at(-1);
+  const firstKeptStartOffset = first
+    ? (read.entryOffsets[first.index]?.startOffset ?? read.olderCursor.offset)
+    : null;
+  const lastKeptEndOffset = last
+    ? (read.entryOffsets[last.index]?.endOffset ?? read.newerCursor.offset)
+    : null;
 
   const olderCursor =
     lines.length > 0 && firstKeptStartOffset !== null

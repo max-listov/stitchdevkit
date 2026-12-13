@@ -14,7 +14,7 @@ const SECURITY_PROBE_MAX_BYTES = 256 * 1024;
 /** The checks a unit's answer names: the ones that weaken it most, enough to act on. */
 const WEAKENED_BY_SHOWN = 12;
 
-export const UnitIsolationSchema = z.strictObject({
+const UnitIsolationSchema = z.strictObject({
   unit: z.string().min(1),
   /** systemd's overall exposure for the unit, 0.0 (confined) to 10.0 (not confined). */
   exposure: z.number().min(0).max(10),
@@ -39,14 +39,14 @@ export const UnitIsolationReportSchema = z.discriminatedUnion('status', [
     ),
   }),
 ]);
-export type UnitIsolationReport = z.infer<typeof UnitIsolationReportSchema>;
+type UnitIsolationReport = z.infer<typeof UnitIsolationReportSchema>;
 
 /** `systemd-analyze security <unit>` as text; `null` when the tool is not installed. */
 export type ReadUnitSecurity = (
   unit: string,
 ) => Promise<{ exitCode: number; stdout: string; stderr: string } | null>;
 
-export const readUnitSecurity: ReadUnitSecurity = async (unit) => {
+const readUnitSecurity: ReadUnitSecurity = async (unit) => {
   const bounded = commandEnvironment({ pathPolicy: 'bounded-system' });
   try {
     const result = await runFiniteCommand({

@@ -320,7 +320,6 @@ export async function runDesktopDevBundle(
       throw error;
     }
 
-    const watcher = ports.spawnParentExitWatcher(runnerPid, appPid);
     let stopping = false;
     let shutdownExitCode = 0;
     let stopPromise: Promise<void> | null = null;
@@ -353,6 +352,11 @@ export async function runDesktopDevBundle(
     }
     const onAbort = () => handleShutdown('abort');
     options.signal?.addEventListener('abort', onAbort, { once: true });
+    /*
+     * The watcher starts after the listeners: a signal that arrived between the two ended the
+     * runner by the default action, with the app it started left running outside the gate.
+     */
+    const watcher = ports.spawnParentExitWatcher(runnerPid, appPid);
 
     try {
       while (!stopping && ports.isPidAlive(appPid)) {

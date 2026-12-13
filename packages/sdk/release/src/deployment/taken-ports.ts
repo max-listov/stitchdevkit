@@ -11,7 +11,7 @@ import {
 import { isStandbyReservation } from './standby-reservation.ts';
 
 /** Who holds a port of the node, as the reservation registry records it. */
-export type NodePortHolder =
+type NodePortHolder =
   | { kind: 'reservation'; reservation: DeploymentReservation }
   /** The standby port of a role behind the traffic switch: taken for every deployment, its own too. */
   | { kind: 'standby'; reservation: DeploymentReservation }

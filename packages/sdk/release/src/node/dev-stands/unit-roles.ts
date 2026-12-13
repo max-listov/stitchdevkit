@@ -67,7 +67,8 @@ async function resolveStandLookupRoots(projectRoot: string): Promise<Set<string>
   return roots;
 }
 
-async function scanDevStandUnitRoles(
+/** The `devkit-dev` units installed in `unitDir`, each with the stand and role its ownership section names. */
+export async function scanDevStandUnitRoles(
   systemdUnitDir: string,
 ): Promise<DiscoveredUnitRole[]> {
   const names = (await readdirOrEmpty(systemdUnitDir)).sort();

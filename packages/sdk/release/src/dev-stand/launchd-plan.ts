@@ -2,6 +2,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { LaunchdPlistConfig } from 'stitchkit/service-host';
 import { readdirOrEmpty } from '../../../src/fs-presence.ts';
+import { launchdCommandOwner } from '../supervisor/launchd-application.ts';
 import {
   LaunchdAgentRefusal,
   resolveLaunchdUserDomain,
@@ -14,6 +15,7 @@ import {
   devStandLaunchdLabel,
   devStandLaunchdPlistFilename,
   LaunchdPlistRefusal,
+  type ManagedLaunchdLauncher,
   renderManagedLaunchdPlist,
   stampManagedLaunchdPlist,
 } from '../supervisor/launchd-managed-plist.ts';
@@ -60,7 +62,8 @@ interface RenderedLaunchdRolePlist extends DevStandLaunchdRolePaths {
 }
 
 /** Complete rendered macOS LaunchAgent plan for a DEV stand. */
-export interface RenderedDevStandLaunchdPlan {
+interface RenderedDevStandLaunchdPlan {
+  readonly launcher: ManagedLaunchdLauncher;
   readonly id: string;
   readonly repoRoot: string;
   readonly user: string;
@@ -268,11 +271,12 @@ export async function renderDevStandLaunchdPlan(input: {
   readonly resolvedExecutables: Readonly<Record<string, string>>;
   readonly driver: Pick<
     DevStandHostDriver,
-    'homeDir' | 'launchdAgentsDir' | 'launchdLogRoot'
+    'homeDir' | 'launchdAgentsDir' | 'launchdLogRoot' | 'signedLaunchdLauncher'
   >;
   readonly includeEnvFiles: boolean;
 }): Promise<RenderedDevStandLaunchdPlan> {
   const { declaration, canonicalRepoRoot, driver } = input;
+  const launcher = await driver.signedLaunchdLauncher();
   const roleUnitMap = new Map(
     declaration.roles.map((role) => [
       role.id,
@@ -330,6 +334,7 @@ export async function renderDevStandLaunchdPlan(input: {
       xml = await renderManagedLaunchdPlist({
         label: paths.label,
         programArguments: [executable, ...role.command.args],
+        launcher: await launchdCommandOwner(executable, launcher),
         workingDirectory: cwd,
         homeDir: driver.homeDir,
         repoRoot: canonicalRepoRoot,
@@ -371,6 +376,7 @@ export async function renderDevStandLaunchdPlan(input: {
   }
 
   return {
+    launcher,
     id: declaration.id,
     repoRoot: canonicalRepoRoot,
     user: input.user,

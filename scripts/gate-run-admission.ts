@@ -51,7 +51,7 @@ export function gateRunWait(
   return { seconds };
 }
 
-export interface GateRunEntry {
+interface GateRunEntry {
   /** What the admission registry names the run. */
   label: string;
   /** The script that is re-run inside the scope; the entry point's own `import.meta.path`. */

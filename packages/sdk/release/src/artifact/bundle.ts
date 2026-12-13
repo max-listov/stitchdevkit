@@ -5,6 +5,7 @@ import path from 'node:path';
 import { RELEASE_ARTIFACT_DIRECTORY } from '../../../src/accountability/schemas.ts';
 import { sha256Hex } from '../../../src/canonical-json.ts';
 import { assertNoConsumerDevDeliveryForRelease } from '../../../src/consumer-dev-delivery.ts';
+import { targetsRequireDarwinNative } from '../../../src/darwin-native-targets.ts';
 import { fileSha256 } from '../../../src/file-sha256.ts';
 import { lstatOrNull, readDirentsOrEmpty } from '../../../src/fs-presence.ts';
 import { resolveThroughExistingAncestor } from '../../../src/path-ancestor.ts';
@@ -196,9 +197,13 @@ export async function releaseArtifactTransferFiles(root: string): Promise<string
 }
 
 const LAUNCHER_GUARDIAN_ENTRY = 'release-launcher-guardian.js';
-let launcherGuardian: Promise<string> | undefined;
+const launcherGuardians = new Map<boolean, Promise<string>>();
 
-async function compileLauncherGuardianInto(root: string, cwd: string): Promise<void> {
+async function compileLauncherGuardianInto(
+  root: string,
+  cwd: string,
+  darwinNative: boolean,
+): Promise<void> {
   // Keep this independent compilation outside the calling runtime: covered Bun
   // workers cannot safely rebuild the modules they are currently executing.
   await runStageCommand({
@@ -209,6 +214,7 @@ async function compileLauncherGuardianInto(root: string, cwd: string): Promise<v
       root,
       LAUNCHER_GUARDIAN_ENTRY,
       '--minify',
+      ...(darwinNative ? [] : ['--no-darwin-native']),
     ],
     cwd,
     descendants: 'terminate-after-leader',
@@ -222,8 +228,10 @@ async function compileLauncherGuardianInto(root: string, cwd: string): Promise<v
  * its scratch root): it is the package's own program and identical for every artifact written from
  * the same immutable source tree.
  */
-function builtLauncherGuardian(cwd: string): Promise<string> {
-  launcherGuardian ??= (async () => {
+function builtLauncherGuardian(cwd: string, darwinNative: boolean): Promise<string> {
+  const existing = launcherGuardians.get(darwinNative);
+  if (existing !== undefined) return existing;
+  const pending = (async () => {
     if (Bun.env.DEVKIT_TEST_SCRATCH_OWNED === '1') {
       const guardianEntry = Bun.resolveSync('./launcher-guardian.js', import.meta.dir);
       const artifactCli = Bun.resolveSync('../runtime/artifact-cli.js', import.meta.dir);
@@ -235,6 +243,7 @@ function builtLauncherGuardian(cwd: string): Promise<string> {
           guardianEntry,
           artifactCli,
           'minify',
+          darwinNative ? 'darwin-native' : 'no-darwin-native',
         ].join('\0'),
       ).slice(0, 16);
       const target = path.join(os.tmpdir(), `devkit-launcher-guardian-${key}`);
@@ -254,7 +263,7 @@ function builtLauncherGuardian(cwd: string): Promise<string> {
           const staging = `${target}.building-${process.pid}-${randomUUID()}`;
           await mkdir(staging, { recursive: true });
           try {
-            await compileLauncherGuardianInto(staging, cwd);
+            await compileLauncherGuardianInto(staging, cwd, darwinNative);
             await publishByRename(staging, target);
           } catch (error) {
             await rm(staging, { recursive: true, force: true });
@@ -271,13 +280,14 @@ function builtLauncherGuardian(cwd: string): Promise<string> {
     }
     /* Held for the life of the process; the run-scratch sweeper takes it once the process is gone. */
     const { root } = await acquireRunScratch({ prefix: 'launcher-guardian' });
-    await compileLauncherGuardianInto(root, cwd);
+    await compileLauncherGuardianInto(root, cwd, darwinNative);
     return root;
   })().catch((error: unknown) => {
-    launcherGuardian = undefined;
+    launcherGuardians.delete(darwinNative);
     throw error;
   });
-  return launcherGuardian;
+  launcherGuardians.set(darwinNative, pending);
+  return pending;
 }
 
 /**
@@ -299,9 +309,11 @@ export async function buildReleaseArtifact(
   await assertArtifactRootSafe(config);
   await cleanArtifactRoot(config.artifactRoot);
   await mkdir(config.artifactRoot, { recursive: true });
+  const darwinNative = targetsRequireDarwinNative(runner.targets);
   await buildRuntimeProgram({
     entrypoint: runner.entrypoint,
     ...(runner.files ? { files: runner.files, graphEntry: runner.graphRoot } : {}),
+    ...(runner.targets === undefined ? {} : { targets: runner.targets }),
     root: config.artifactRoot,
     entry: 'release-runner.js',
     minify: true,
@@ -321,7 +333,7 @@ export async function buildReleaseArtifact(
       await copyFile(path.join(import.meta.dir, 'release-launcher.sh'), launcherPath);
       await chmod(launcherPath, 0o755);
     })(),
-    builtLauncherGuardian(config.projectRoot),
+    builtLauncherGuardian(config.projectRoot, darwinNative),
     writeFile(
       path.join(config.artifactRoot, 'release-launcher-context.json'),
       launcherContext,

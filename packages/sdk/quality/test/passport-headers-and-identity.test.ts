@@ -92,8 +92,6 @@ describe('the header order is the suite order, and a repository only adds to it'
     expect(Object.keys(REFUSED_HEADER_FIELDS).sort()).toEqual(['responsible', 'type']);
   });
 
-  /* The copy that added one field to an older suite order. */
-  const copyAddingVoices = DEFAULT_FIELD_ORDER;
   /* The copy that added three, lost a field the suite gained later, and pinned it with a reason. */
   const copyAddingThree = {
     values: [
@@ -108,7 +106,7 @@ describe('the header order is the suite order, and a repository only adds to it'
   };
 
   test('a passport still declaring the whole order is told its own migration', () => {
-    const one = messages({ fieldOrder: copyAddingVoices });
+    const one = messages({ fieldOrder: DEFAULT_FIELD_ORDER });
     expect(one).toHaveLength(1);
     expect(one[0]).toStartWith('rules.fieldOrder: is removed: ');
     expect(one[0]).toContain('nothing here needs an entry of its own, so delete the key');
@@ -171,7 +169,7 @@ describe('the header order is the suite order, and a repository only adds to it'
   test('the catalog reads both shapes and keeps the repository', () => {
     for (const rules of [
       { fieldOrder: copyAddingThree },
-      { fieldOrder: copyAddingVoices },
+      { fieldOrder: DEFAULT_FIELD_ORDER },
       { headerFields: [{ field: 'feedback', reason: 'x' }] },
     ]) {
       const declaration = parsePassportForCatalog({

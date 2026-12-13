@@ -6,7 +6,7 @@
  * lands in the middle of a line of `check` and a reader of the log can tell who said what. A stage
  * that runs alone writes to the terminal itself, unmarked, as it always did.
  */
-export interface StageLineWriter {
+interface StageLineWriter {
   /** Takes the next bytes of the stage's output; complete lines are written at once. */
   write(bytes: Uint8Array): void;
   /** The stage ended: a last line that had no newline is written whole. */

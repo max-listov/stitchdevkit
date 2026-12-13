@@ -1,13 +1,16 @@
 // Immutable v1 reader contract from the published 0.108.1 application schema.
 import { z } from 'zod';
 
+// unused-export: a frozen copy of the published v1 reader
 export const ApplicationIdSchema = z
   .string()
   .min(1)
   .max(128)
   .regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]*$/);
+// unused-export: a frozen copy of the published v1 reader
 export type ApplicationId = z.infer<typeof ApplicationIdSchema>;
 
+// unused-export: a frozen copy of the published v1 reader
 export const ApplicationLifecycleSchema = z.enum([
   'created',
   'starting',
@@ -17,16 +20,20 @@ export const ApplicationLifecycleSchema = z.enum([
   'stopped',
   'failed',
 ]);
+// unused-export: a frozen copy of the published v1 reader
 export type ApplicationLifecycle = z.infer<typeof ApplicationLifecycleSchema>;
 
+// unused-export: a frozen copy of the published v1 reader
 export const ApplicationHealthSchema = z.enum([
   'unknown',
   'healthy',
   'degraded',
   'unhealthy',
 ]);
+// unused-export: a frozen copy of the published v1 reader
 export type ApplicationHealth = z.infer<typeof ApplicationHealthSchema>;
 
+// unused-export: a frozen copy of the published v1 reader
 export const ManagedResourceStateSchema = z.enum([
   'registered',
   'starting',
@@ -35,10 +42,12 @@ export const ManagedResourceStateSchema = z.enum([
   'stopping',
   'stopped',
 ]);
+// unused-export: a frozen copy of the published v1 reader
 export type ManagedResourceState = z.infer<typeof ManagedResourceStateSchema>;
 
 const NonNegativeIntegerSchema = z.number().int().nonnegative();
 
+// unused-export: a frozen copy of the published v1 reader
 export const ApplicationAdmissionSnapshotSchema = z
   .object({
     accepting: z.boolean(),
@@ -47,10 +56,12 @@ export const ApplicationAdmissionSnapshotSchema = z
     pending: NonNegativeIntegerSchema,
   })
   .readonly();
+// unused-export: a frozen copy of the published v1 reader
 export type ApplicationAdmissionSnapshot = z.infer<
   typeof ApplicationAdmissionSnapshotSchema
 >;
 
+// unused-export: a frozen copy of the published v1 reader
 export const ManagedResourceSnapshotSchema = z
   .object({
     id: ApplicationIdSchema,
@@ -61,18 +72,19 @@ export const ManagedResourceSnapshotSchema = z
     ready: z.boolean(),
   })
   .readonly();
+// unused-export: a frozen copy of the published v1 reader
 export type ManagedResourceSnapshot = z.infer<typeof ManagedResourceSnapshotSchema>;
 
-export const ApplicationSnapshotSchema = z
+export const PublishedV1ApplicationSnapshotSchema = z
   .object({
     id: ApplicationIdSchema,
-    epoch: z.string().uuid(),
+    epoch: z.uuid(),
     revision: NonNegativeIntegerSchema,
     lifecycle: ApplicationLifecycleSchema,
     health: ApplicationHealthSchema,
     ready: z.boolean(),
-    capturedAt: z.string().datetime({ offset: true }),
-    changedAt: z.string().datetime({ offset: true }),
+    capturedAt: z.iso.datetime({ offset: true }),
+    changedAt: z.iso.datetime({ offset: true }),
     admission: ApplicationAdmissionSnapshotSchema,
     resources: z.array(ManagedResourceSnapshotSchema).readonly(),
     /**

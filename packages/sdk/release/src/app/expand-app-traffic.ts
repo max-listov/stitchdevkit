@@ -1,7 +1,9 @@
 import { z } from 'zod';
 import type { ReleaseAvailabilityPolicy } from '../../../src/release-availability.ts';
+import { ReleaseRefusal } from '../contract/release-refusal.ts';
 import type { DeploymentRouteLoggingPolicy } from '../contract/route-logging.ts';
 import type { DeploymentRouteRoleSchema } from '../contract/routing.ts';
+import { readinessProbeId } from '../managed-application/managed-application-derivation.ts';
 import {
   type HttpAvailabilityTarget,
   httpAvailabilityMeasurement,
@@ -65,6 +67,8 @@ export function deriveRoutesAndAvailability(input: {
   const routes: z.input<typeof DeploymentRouteRoleSchema>[] = [];
   const availabilityTargets: HttpAvailabilityTarget[] = [];
   let hasHttpRole = false;
+  let firstReadiness: string | undefined;
+  const routeIds = new Set<string>();
 
   for (const [roleId, role] of Object.entries(input.app.roles)) {
     if (role.preset !== 'bunApi' && role.preset !== 'nextApp') continue;
@@ -72,12 +76,40 @@ export function deriveRoutesAndAvailability(input: {
     const rolePlacements = envPlacements.filter(
       (placement) => placement.target === roleId,
     );
-    if (rolePlacements.length === 0) continue;
-    routes.push({
+    if (rolePlacements.length === 0) {
+      if (role.routes && !input.placements.some((site) => site.target === roleId))
+        throw new ReleaseRefusal(
+          'app-route-target-unplaced',
+          `role ${roleId} declares routes but no passport site targets it`,
+        );
+      continue;
+    }
+    const prefixes = new Set<string>();
+    for (const route of role.routes ?? [
+      { id: roleId, pathPrefix: '/', exposure: null },
+    ]) {
+      if (routeIds.has(route.id))
+        throw new ReleaseRefusal(
+          'app-route-id-taken',
+          `route ${route.id} is declared twice`,
+        );
+      if (prefixes.has(route.pathPrefix))
+        throw new ReleaseRefusal(
+          'app-route-prefix-taken',
+          `role ${roleId} declares route prefix ${route.pathPrefix} twice`,
+        );
+      routeIds.add(route.id);
+      prefixes.add(route.pathPrefix);
+      routes.push({
+        ...route,
+        targetId: roleId,
+        logging: route.logging ?? DEFAULT_ROUTE_LOGGING,
+        ...(role.tls !== undefined ? { tls: role.tls } : {}),
+      });
+    }
+    firstReadiness ??= readinessProbeId({
       id: roleId,
-      targetId: roleId,
-      logging: DEFAULT_ROUTE_LOGGING,
-      ...(role.tls !== undefined ? { tls: role.tls } : {}),
+      ...(role.readiness !== undefined ? { readinessProbeId: role.readiness } : {}),
     });
     const canonicalDomains = [
       ...new Set(
@@ -94,14 +126,21 @@ export function deriveRoutesAndAvailability(input: {
     }
   }
 
-  const primaryRoutedRoleId = routes[0]?.targetId;
-  if (availabilityTargets.length > 0 && primaryRoutedRoleId !== undefined) {
+  if (input.app.availabilityMeasurement !== undefined) {
+    return {
+      routes,
+      availabilityTargets,
+      availabilityMeasurement: input.app.availabilityMeasurement,
+      availabilityMeasurementNotApplicable: undefined,
+    };
+  }
+  if (availabilityTargets.length > 0 && firstReadiness !== undefined) {
     return {
       routes,
       availabilityTargets,
       availabilityMeasurement: httpAvailabilityMeasurement({
         ...DEFAULT_AVAILABILITY_WINDOWS,
-        probeId: `${primaryRoutedRoleId}-readiness`,
+        probeId: firstReadiness,
         targets: availabilityTargets,
       }),
       availabilityMeasurementNotApplicable: undefined,

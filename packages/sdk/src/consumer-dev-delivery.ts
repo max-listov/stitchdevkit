@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
-import { lstat, readFile, realpath } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { z } from 'zod';
+import type { z } from 'zod';
 import { readBoundedRegularFile, readBoundedRegularFileOrNull } from './bounded-file.ts';
 import {
   type ActiveConsumerDevDelivery,
@@ -9,6 +9,7 @@ import {
   CONSUMER_DEV_BACKUP_SCHEMA,
   CONSUMER_DEV_SHORT_HASH_LENGTH,
   CONSUMER_DEV_TARBALL_DIR_REL,
+  CONSUMER_PREVIEW_RECEIPT_REL,
   ConsumerDevBackupSchema,
   type ConsumerDevDeliveryContext,
   type ConsumerDevDeliveryInspection,
@@ -17,12 +18,16 @@ import {
   extractAllManifestDependencySpecs,
   extractDevkitManifestSpecs,
   isDevDeliveryTarballSpec,
+  isPreviewTarballSpec,
   parseConsumerDevTarballSpec,
 } from './consumer-dev-delivery-spec.ts';
+import { inspectConsumerDevkitPreview } from './consumer-devkit-preview.ts';
 import { workspaceManifestFiles } from './consumer-install-roots.ts';
+import { verifyInstalledDevModuleAtBoundary } from './consumer-installed-devkit-module.ts';
 import { PackageSectionsSchema } from './consumer-update/schemas.ts';
-import { isMissing, lstatOrNull, readdirOrEmpty } from './fs-presence.ts';
+import { lstatOrNull, readdirOrEmpty } from './fs-presence.ts';
 import { DEVKIT_PACKAGE_NAME } from './package-identity.ts';
+import { assertPackagePreviewsIntact } from './package-preview.ts';
 import { SemanticVersionSchema } from './semantic-version.ts';
 
 const DEV_BACKUP_MAX_BYTES = 64 * 1024 * 1024;
@@ -30,22 +35,12 @@ const MANIFEST_MAX_BYTES = 1_048_576;
 const TARBALL_MAX_BYTES = 256 * 1024 * 1024;
 const SRI_ALGORITHM_RE = /^(sha256|sha384|sha512)-[A-Za-z0-9+/]+=*$/u;
 
-const InstalledPackageIdentitySchema = z.object({
-  name: z.string(),
-  version: z.string(),
-});
-
 function formatError(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
 }
 
 function relativePosix(root: string, target: string): string {
   return path.relative(root, target).replaceAll('\\', '/') || '.';
-}
-
-function isInsideDirectory(parentReal: string, candidateReal: string): boolean {
-  const relative = path.relative(parentReal, candidateReal);
-  return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
 }
 
 /** Verify that a regular tarball file on disk matches the SRI hash recorded in `bun.lock`. */
@@ -82,69 +77,16 @@ export async function verifyDevTarballFileSri(
   return { ok: true };
 }
 
-async function verifyInstalledDevModuleAtBoundary(
-  boundaryRoot: string,
-  expectedVersion: string,
-): Promise<string | null> {
-  let realRoot: string;
-  try {
-    realRoot = await realpath(boundaryRoot);
-  } catch (cause) {
-    return `cannot canonicalize consumer root ${boundaryRoot} (${formatError(cause)})`;
-  }
-  const candidate = path.join(boundaryRoot, 'node_modules', DEVKIT_PACKAGE_NAME);
-  try {
-    await lstat(candidate);
-  } catch (cause) {
-    if (isMissing(cause)) {
-      return `node_modules/${DEVKIT_PACKAGE_NAME} is missing for active dev-delivery build`;
-    }
-    return `cannot inspect node_modules/${DEVKIT_PACKAGE_NAME} (${formatError(cause)})`;
-  }
-  let resolvedModule: string;
-  try {
-    resolvedModule = await realpath(candidate);
-  } catch (cause) {
-    return `node_modules/${DEVKIT_PACKAGE_NAME} is broken (${formatError(cause)})`;
-  }
-  if (!isInsideDirectory(realRoot, resolvedModule)) {
-    return `node_modules/${DEVKIT_PACKAGE_NAME} resolves outside ${boundaryRoot}`;
-  }
-  const manifestPath = path.join(resolvedModule, 'package.json');
-  let raw: string;
-  try {
-    raw = await readBoundedRegularFile(manifestPath, MANIFEST_MAX_BYTES);
-  } catch (cause) {
-    return `installed ${DEVKIT_PACKAGE_NAME} package.json cannot be read (${formatError(cause)})`;
-  }
-  let rawJson: unknown = null;
-  try {
-    rawJson = JSON.parse(raw);
-  } catch {
-    // tolerates: malformed installed package.json is rejected immediately by InstalledPackageIdentitySchema.
-  }
-  const parsed = InstalledPackageIdentitySchema.safeParse(rawJson);
-  if (!parsed.success) {
-    return `installed ${DEVKIT_PACKAGE_NAME} package.json is invalid`;
-  }
-  if (
-    parsed.data.name !== DEVKIT_PACKAGE_NAME ||
-    parsed.data.version !== expectedVersion
-  ) {
-    return `installed ${DEVKIT_PACKAGE_NAME} is ${parsed.data.name}@${parsed.data.version}, expected dev-delivery version ${DEVKIT_PACKAGE_NAME}@${expectedVersion}`;
-  }
-  return null;
-}
-
 /**
  * Verify whether a single boundary (`rootInput`) has an intact, active consumer dev-delivery build.
  *
- * Returns `inactive` ONLY when `.devkit/dev-delivery-restore.json` is absent. Whenever the backup
+ * Without `.devkit/dev-delivery-restore.json` the boundary is judged as a DevKit preview
+ * (`inspectConsumerDevkitPreview`), and `inactive` means neither is present. Whenever the backup
  * file exists, every invariant is verified fail-closed: schema, exact npm semver in the backed-up
  * `package.json`, exact matching `file:.devkit/dev-tarballs/stitchdevkit-dev-<12hex>.tgz` spec in
  * live `package.json`, regular tarball file on disk, and matching `node_modules/stitchdevkit`.
  */
-export async function inspectConsumerDevDelivery(
+async function inspectConsumerDevDelivery(
   rootInput: string,
 ): Promise<ConsumerDevDeliveryInspection> {
   const root = path.resolve(rootInput);
@@ -158,7 +100,12 @@ export async function inspectConsumerDevDelivery(
       reason: `${CONSUMER_DEV_BACKUP_REL} cannot be read (${formatError(cause)})`,
     };
   }
-  if (backupText === null) return { status: 'inactive' };
+  if (backupText === null) return inspectConsumerDevkitPreview(root);
+  if ((await lstatOrNull(path.join(root, CONSUMER_PREVIEW_RECEIPT_REL))) !== null)
+    return {
+      status: 'invalid',
+      reason: `${CONSUMER_DEV_BACKUP_REL} and ${CONSUMER_PREVIEW_RECEIPT_REL} are both present: a boundary takes DevKit from one working tree at a time; run dev:restore or remove the preview`,
+    };
 
   let rawBackup: unknown;
   try {
@@ -262,6 +209,7 @@ export async function inspectConsumerDevDelivery(
   return {
     status: 'active',
     devDelivery: {
+      kind: 'dev',
       schema: backup.schema,
       boundaryRoot: root,
       buildHash: backup.buildHash,
@@ -294,6 +242,13 @@ export async function resolveConsumerDevDeliveryContext(input: {
         .filter((dir) => dir !== root),
     ),
   ].sort();
+
+  for (const dir of extraDirs)
+    if ((await lstatOrNull(path.join(dir, CONSUMER_PREVIEW_RECEIPT_REL))) !== null)
+      return {
+        status: 'invalid',
+        reason: `${relativePosix(root, path.join(dir, CONSUMER_PREVIEW_RECEIPT_REL))} is present: a DevKit preview is declared once, at the consumer root, and every boundary points at its archive`,
+      };
 
   if (rootInspection.status === 'inactive') {
     for (const dir of extraDirs) {
@@ -364,6 +319,7 @@ async function assertNoDevSdkRestoreBackups(
 
 /**
  * Fail-closed guard for release checks, candidate preparation, bundling, and deployment.
+ * A DevKit preview is admitted, and only intact: its receipt, archive, pin and installation agree.
  * Refuses whenever a consumer checkout carries `.devkit/dev-delivery-restore.json`,
  * `.devkit/dev-tarballs/`, `.devkit/dev-sdk-restore-*.json`, or any manifest dependency
  * referencing a dev-delivery tarball, local `dev-sdk` cache path, `-dev.s<12hex>.tgz` tarball,
@@ -373,6 +329,16 @@ export async function assertNoConsumerDevDeliveryForRelease(
   projectRootInput: string,
 ): Promise<void> {
   const root = path.resolve(projectRootInput);
+  await assertPackagePreviewsIntact(root);
+  const previewDeclared =
+    (await lstatOrNull(path.join(root, CONSUMER_PREVIEW_RECEIPT_REL))) !== null;
+  if (previewDeclared) {
+    const preview = await inspectConsumerDevDelivery(root);
+    if (preview.status !== 'active' || preview.devDelivery.kind !== 'preview')
+      throw new Error(
+        `release-devkit-preview-invalid: ${preview.status === 'invalid' ? preview.reason : `${CONSUMER_PREVIEW_RECEIPT_REL} does not describe the DevKit this checkout installs`}; install the preview again with dev:deliver --consumer <dir> --preview, or switch to npm with devkit consumer-update`,
+      );
+  }
   for (const marker of [CONSUMER_DEV_BACKUP_REL, CONSUMER_DEV_TARBALL_DIR_REL]) {
     if ((await lstatOrNull(path.join(root, marker))) !== null) {
       throw new Error(
@@ -424,6 +390,10 @@ export async function assertNoConsumerDevDeliveryForRelease(
     const parsedSections = PackageSectionsSchema.safeParse(rawJson);
     if (parsedSections.success) {
       for (const { spec } of extractDevkitManifestSpecs(parsedSections.data)) {
+        if (!previewDeclared && isPreviewTarballSpec(spec))
+          throw new Error(
+            `release-devkit-preview-invalid: ${relativePosix(root, manifestFile)} declares ${DEVKIT_PACKAGE_NAME} as DevKit preview archive "${spec}" and ${CONSUMER_PREVIEW_RECEIPT_REL} is absent; install the preview with dev:deliver --consumer <dir> --preview, or switch to npm with devkit consumer-update`,
+          );
         if (isDevDeliveryTarballSpec(spec)) {
           throw new Error(
             `release-dev-delivery-refused: ${relativePosix(root, manifestFile)} declares ${DEVKIT_PACKAGE_NAME} as temporary dev-delivery tarball "${spec}"; run dev:restore before running release checks, bundling, or deploying`,

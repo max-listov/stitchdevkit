@@ -49,10 +49,8 @@ export class TrafficSwitchRefusal extends Error {
 }
 
 /** Why a call got no answer of the contract at all. */
-export type TrafficSwitchFailureCode =
-  | 'traffic-switch-unreachable'
-  | 'traffic-switch-timeout'
-  | 'traffic-switch-protocol';
+type TrafficSwitchFailureCode =
+  'traffic-switch-unreachable' | 'traffic-switch-timeout' | 'traffic-switch-protocol';
 
 /** The switch could not be asked, did not answer in time, or answered outside the contract. */
 export class TrafficSwitchFailure extends Error {
@@ -65,7 +63,7 @@ export class TrafficSwitchFailure extends Error {
   }
 }
 
-export interface TrafficSwitchClientOptions {
+interface TrafficSwitchClientOptions {
   /** The switch's control socket. */
   socketPath: string;
   /** Bound of a status read; 5 s by default. */

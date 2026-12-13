@@ -4,7 +4,7 @@ description: Unified systemd development stands from devkit.config.ts or devkit.
 type: architecture
 status: active
 created: 2026-11-23 21:38 +08:00
-updated: 2026-12-09 19:54 +04:00
+updated: 2026-12-12 19:05 +04:00
 ---
 
 # Development stands (`devkit-dev`) and node parking
@@ -97,14 +97,14 @@ Exposed as both `devkit-dev` and `devkit dev` (`dev-stand/bin.ts`):
 devkit-dev explain [--json]                    # preview rendered units, slice, and waves (any OS)
 devkit-dev apply [--sync-memory-policy]        # reconcile owned units and sync release-memory.json
 devkit-dev up [role...] [--apply|--no-apply] [--force] [--sync-memory-policy]
-devkit-dev down [role...]                      # stop roles in reverse dependency wave order
+devkit-dev down [role...] [--persist]          # stop roles in reverse dependency wave order; --persist: also after a reboot
 devkit-dev restart [role...] [--apply|--no-apply] [--force] [--sync-memory-policy]
-devkit-dev status [role...] [--json]           # live state, PID, RSS, SHA-256 drift, pause holds
+devkit-dev status [role...] [--json]           # live state, PID, restarts, start, RSS, SHA-256 drift, pause holds
 devkit-dev ready [role...] [--wait <s>] [--json]
 devkit-dev ports [role...] [--json]
 devkit-dev graph [--json]
 devkit-dev logs [role...] [-f|--follow] [-n|--lines <count>]
-devkit-dev remove [--sync-memory-policy]       # stop, disable, unlink owned units & prune policy
+devkit-dev remove [--sync-memory-policy]       # stop, disable, unlink owned units, prune memory policy, withdraw the declaration
 ```
 
 When no declaration exists in the directory ancestry, `devkit-dev` falls back to quick-run dispatch
@@ -114,6 +114,18 @@ When no declaration exists in the directory ancestry, `devkit-dev` falls back to
   role's unit state (active for services, `active/exited` for jobs, armed timer for scheduled roles)
   and executes declared HTTP readiness probes (2 s probe timeout, 500 ms poll interval). Exits `0`
   once every selected role is ready, or `1` listing each unready role's `waitingOn` reason.
+- **`status [role...] [--json]` (`dev-stand/observe.ts`):** for each role its unit state, `mainPid`,
+  `memoryCurrentBytes`, unit-file drift and pause hold, and two facts of its process:
+  `restarts`, the restarts the supervisor made by itself since the role was last started by hand,
+  or `null` when the supervisor does not say. It means the same on both: systemd's `NRestarts`,
+  which `systemctl restart` sets back to 0 (measured on systemd 259); launchd's `runs` counts every
+  spawn of the loaded job, `kickstart -k` included, so `devkit dev restart` records the count it
+  left under the stand's state root (`dev-stand-launchd-starts/<unit>.json`) and the restarts are
+  the spawns after it (`dev-stand/launchd-start-baseline.ts`); a bootstrap starts the count anew.
+  And `startedAt`, when the running process started (ISO-8601, systemd's `ExecMainStartTimestamp`
+  read in UTC, launchd's process start from `ps -o lstart`), or `null` when the role runs no process.
+  Both are whole seconds rounded down: a process started at 08:52:19.077 reads `08:52:19.000Z`, so a
+  start is compared with another moment at the second, not the millisecond. The text form prints them as `restarts=<n> since=<iso>`.
 - **`ports [role...] [--json]`:** reads the listening TCP ports of all processes inside each
   selected role's systemd control group.
 - **`graph [--json]`:** reports provider-first start wave `order`, per-role `dependsOn` conditions,
@@ -177,13 +189,19 @@ A separate policy file next to the profile keeps compatibility with strict reade
 
 | State | Meaning |
 |---|---|
-| `hot` | The roles are running, or fresh activity in sources/ports is recorded within the threshold |
+| `hot` | The roles are running, and a run works in the stand's tree or fresh activity in sources/ports is recorded within the threshold |
 | `idle` | The roles are running, there has been no activity for longer than the threshold; a candidate for auto-parking |
 | `cold` | All roles are stopped, the recoverable directories are cleared |
 | `pinned` | A hold (`pin`) is active on the stand until `until`; auto-parking and a manual `park` without releasing the hold are forbidden |
 | `unknown` | A role whose unit is not loaded, or an error reading sources, ports or measuring `recoverablePaths` (fail-closed: auto-parking does not touch the stand) |
 
 Permanent stands (`permanent: true`) are never parked or cleared.
+
+A run is the stand's activity when its working directory is the stand's root or under it, read
+from `/proc/<pid>/cwd` of the admitted process or of the first process of an unadmitted run scope
+(`node/dev-stands/activity.ts`). A run elsewhere on the node neither keeps the stand hot nor dates
+its `since`. A run whose directory the node cannot read heats no stand, and holds the park of every
+one: parking deletes files, so a run that might be in the tree stops it.
 
 Only a loaded systemd unit (`LoadState=loaded`) can be stopped or started. Any unloaded unit
 (`LoadState=not-found`) or `systemctl show` failure is treated fail-closed as `unknown`: the stand
@@ -205,6 +223,97 @@ is not parked, no unit is stopped, and no files are deleted.
   the next `park` or `sweep` under the stand's lock.
 - **One operation per stand:** `park`, `wake`, `pin`, `unpin`, and `extend` take one stand lock. A
   `pin` arriving during parking waits for its end or receives `stand-busy`.
+
+### Control from every surface
+
+Every way to start, stop, restart or remove a stand role reaches the same method, `devkit dev` in
+the root the stand is declared in (`apps-control/methods.ts`):
+
+| Surface | What runs |
+|---|---|
+| `devkit dev up\|down\|restart\|remove` in the repository | the method itself |
+| `devkit apps`, keys `u`, `s`, `r`, `d` on a stand role or group | the method in the stand's root, placed from the unit's `[X-StitchDevKit-DevStand]` section or, for a unit that is gone, from `dev-stands.json` |
+| `devkit process start\|stop\|restart\|remove`, and the same keys on a quick run | the quick-run lifecycle (`quick-run/lifecycle.ts`) |
+| `app-control` of the runtime owner, a typed StitchWire call | the console's own routing (`apps/typed-control.ts`), so the same methods and refusals |
+
+So the dependency order of roles, the memory-pause guard, the locks and the refusals are the same
+whichever surface asked: a role a running dependent still needs is refused with
+`dev-stand-dependency-refused` from the console as from the terminal. The console reaches the
+service manager directly only for units that are not a stand's or a quick run's, for removing some
+units of a stand, and for removing a stand whose repository is gone, which is refused for start,
+stop and restart (`dev-stand-declaration-missing`). On macOS the console controls LaunchAgents
+directly.
+
+| Action | What it changes |
+|---|---|
+| start (`up`) | starts the roles in dependency waves and enables them, so they start at boot |
+| stop (`down`) | stops the roles in reverse waves; they start again at the next boot |
+| stop to stay down (`down --persist`) | also disables them: they stay down after a reboot until `up` |
+| restart | stops and starts the roles in their waves |
+| remove | the whole stand: units, memory policy and declaration (section "Removal") |
+
+Each kind of application takes the actions its owner defines:
+
+| Application | start | stop | restart | remove |
+|---|---|---|---|---|
+| dev stand role | `devkit dev up` | `devkit dev down` (`--persist`) | `devkit dev restart` | the whole stand, `devkit dev remove` |
+| quick run | restarts its unit, which runs the command it was registered with | stops its unit | restarts its unit | `devkit process remove` |
+| catalog deployment | the service manager, journaled | the service manager, journaled | the operator restart under its locks (`devkit apps restart`) | refused: a deployment leaves the node by retiring its release |
+
+A catalog deployment is not a DevKit-owned process the way a stand is: its units are the release's,
+so the console starts and stops them through the service manager, journals the request, and leaves
+removal to the release that installed them.
+
+What starts at boot is systemd's enablement of each role's unit (a scheduled role's timer), and
+nothing else records it. `apply` enables the units it installs and leaves the rest as they are, so
+reconciling a stand does not turn back on a role kept down. `node-snapshot-read` names it per role
+as `stands.items[].startsAtBoot`. The console's stop is `down`, for now; a stop that must survive a
+reboot is `devkit dev down --persist`, or a typed call with `persist`.
+
+### Removal
+
+A stand is removed by `devkit dev remove` in its repository, or by `remove` (`d`) on its group or
+role in `devkit apps`. Both end the same way:
+
+- the owned units are stopped, disabled and unlinked, and systemd is reloaded;
+- a role the declaration names whose unit is already gone counts as removed, not as a refusal, so a
+  stand whose units were deleted by hand is removed too; a unit nobody declares and no file proves
+  is still refused;
+- the removed units leave `release-memory.json`;
+- the stand leaves `dev-stands.json` when none of its roles remain: a stand with `roles` when all of
+  them were removed, a stand without them when no remaining unit carries its id. The previous file
+  is archived under `<stateRoot>/node-policy-history/` and the new one written atomically under the
+  policy lock (`node/dev-stands/policy-withdraw.ts`).
+
+A declaration that stays after its units are gone reads as `missing` roles in `devkit apps`, which
+is why removal withdraws it.
+
+### Control journal
+
+Every request to start, stop, restart or remove an application of the node is recorded in
+`<stateRoot>/apps-control/` (`apps-control-record/v1`, `apps-control/journal.ts`): `devkit apps`,
+`devkit dev`, `devkit process`, `devkit apps restart`, the console's restart, the typed call, and
+the node's park and wake (`node-dev-stand park|wake`, surface `node-dev-stand`). DevKit's own
+park of an idle stand is recorded under surface `auto-park` with actor `unknown`: no person or
+agent asked. A restart systemd makes after a crash is the unit's `Restart=` policy, not a request,
+and appears among the node's `app.*` events rather than in this journal.
+
+| Field | What it says |
+|---|---|
+| `phase` | `requested` before the request runs, `finished` after, with one `requestId` |
+| `action`, `surface` | `start`, `stop`, `restart` or `remove`, and the command that asked |
+| `target` | kind (`dev-stand`, `quick-run`, `deployment`, `units`), id, roles and units |
+| `actor` | who asked: an agent, a person, CI or unknown, as the release actor is resolved |
+| `origin` | host, account and uid, pid, working directory, terminal and SSH client address |
+| `caller` | the StitchWire service of a typed call, as the node verified it; `null` otherwise |
+| `outcome`, `detail`, `durationMs` | `ok`, `failed`, `cancelled`, `unsupported` or `refused`, with the reason |
+
+`node-snapshot-read` names each application's last finished request as `apps.items[].lastControl`,
+and the inspector of `devkit apps` shows it as `Last action`.
+
+A request the journal cannot record is refused before it runs (`apps-control-audit-unwritable`);
+a `finished` record that cannot be written leaves the request's result as it was. The journal
+keeps two files of 4 MiB each and is carried to the node event journal as `app.control`.
 
 ### Node interfaces
 
@@ -237,3 +346,11 @@ is not parked, no unit is stopped, and no files are deleted.
   `runtime-read` or opening `runtime-control`. A node whose descriptor omits `dev-stand-pin-grants`
   returns `400` (`operation is not declared`); an ungranted caller receives `403`, distinguished by
   `RuntimeOwnerRefusalError.status`.
+- **Typed control:** runtime-owner accepts `app-control` (`POST /apps/control`, `effect: 'write'`)
+  under the narrow scope `app-control`: `{ action, kind: 'dev-stand' | 'quick-run', units, persist?,
+  operator? }`, answered `{ status, detail? }` (`apps-control/contract.ts`). Each unit is a target of
+  its own, so a grant names the units `node-snapshot-read` lists and a call naming one unit outside
+  it is refused whole with `403`. `persist` keeps stopped stand roles down after a reboot, as
+  `devkit dev down --persist`, and goes with `stop` only. `operator` is the person or agent the
+  caller acts for; the journal records it as `actor` beside the verified `caller`, and a call without
+  it as `unknown`, never as the owner process. The scope opens no runtime operation and no pin.

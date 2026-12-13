@@ -39,7 +39,7 @@ import {
 import { ConsumerUpdateWorkerRefusal } from './worker-refusal.ts';
 
 /** What the consumer root holds of a suite before the run, read once for the whole run. */
-export type InstalledSuite = Awaited<ReturnType<typeof readConsumerSuiteIdentity>>;
+type InstalledSuite = Awaited<ReturnType<typeof readConsumerSuiteIdentity>>;
 
 const ADMISSION_DEADLINE_MS = 180_000;
 /** How long a retryable refusal of the issuer is waited out before it is asked again. */

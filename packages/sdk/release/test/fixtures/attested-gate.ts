@@ -15,7 +15,7 @@ import {
 } from '../../../src/gate-attestation.ts';
 
 /** The gate a fixture repository declares: one command, documentation outside what it reads. */
-export const FIXTURE_GATE_COMMANDS = ['bun run gate'];
+const FIXTURE_GATE_COMMANDS = ['bun run gate'];
 
 /**
  * Writes `.devkit/gate.json` into `root` and ignores the attestation and its lock files, as a

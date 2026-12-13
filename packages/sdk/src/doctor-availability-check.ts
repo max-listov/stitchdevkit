@@ -13,7 +13,7 @@ import type { TargetBindingStrategy } from './release-availability.ts';
 import { inspectAvailabilityMeasurementPolicy } from './release-availability-policy.ts';
 
 /** A declared component build command extracted from the release project. */
-export interface OperationalBuildCommandSubject {
+interface OperationalBuildCommandSubject {
   readonly id: string;
   readonly executable?: string | undefined;
   readonly args: readonly string[];
@@ -21,7 +21,7 @@ export interface OperationalBuildCommandSubject {
 }
 
 /** Parsed operational policy fields read from a consumer release project module. */
-export interface OperationalPolicySubject {
+interface OperationalPolicySubject {
   readonly supervisorId?: string | undefined;
   readonly processes?: readonly unknown[] | undefined;
   readonly buildCommands?: readonly OperationalBuildCommandSubject[] | undefined;

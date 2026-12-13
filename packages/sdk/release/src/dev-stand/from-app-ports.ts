@@ -2,6 +2,7 @@ import { createServer } from 'node:net';
 import path from 'node:path';
 import { readTextOrNull } from '../../../src/fs-presence.ts';
 import { parseJsonOrNull } from '../../../src/json-text.ts';
+import { liveAppTree } from '../app/app-tree.ts';
 import { readOptionalAppPassportPlacements } from '../app/app-workspace.ts';
 import type { AppDeclaration, AppRole } from '../app/define-app.ts';
 import type { ReleaseObservationIdentity } from '../contract/observation.ts';
@@ -66,7 +67,9 @@ async function resolveFixedDevelopmentPorts(input: {
   app: AppDeclaration;
   projectRoot: string;
 }): Promise<Record<string, number>> {
-  const passport = await readOptionalAppPassportPlacements(input.projectRoot);
+  const passport = await readOptionalAppPassportPlacements(
+    liveAppTree(input.projectRoot),
+  );
   const passportPortsByTarget = new Map<string, Set<number>>();
   const canonicalPlacements = filterCanonicalPlacements(
     passport.placements.filter((placement) => placement.environment === 'development'),

@@ -45,7 +45,7 @@ const VersionDocumentSchema = z.object({
     .optional(),
 });
 
-export type RegistryVersionMetadataInspection =
+type RegistryVersionMetadataInspection =
   | { readonly ready: false; readonly inspection: RegistryPackageInspection }
   | {
       readonly ready: true;

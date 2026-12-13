@@ -154,7 +154,7 @@ export async function buildTrafficSwitchBinary(input: {
   });
 }
 
-export interface TrafficSwitchCheckStep {
+interface TrafficSwitchCheckStep {
   readonly step: 'gofmt' | 'vet' | 'test-race';
   readonly ok: boolean;
   readonly seconds: number;
@@ -162,7 +162,7 @@ export interface TrafficSwitchCheckStep {
 }
 
 /** `gofmt -l`, `go vet ./...` and `go test -race ./...`, each judged on its own. */
-export async function checkTrafficSwitch(
+async function checkTrafficSwitch(
   input: { work?: string } = {},
 ): Promise<TrafficSwitchCheckStep[]> {
   return await withGoRun(input.work, async (run) => {

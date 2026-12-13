@@ -25,11 +25,7 @@ import {
 } from './release/cli-arguments.ts';
 
 type DeclarationStatus =
-  | 'would-write'
-  | 'written'
-  | 'would-remove'
-  | 'removed'
-  | 'absent';
+  'would-write' | 'written' | 'would-remove' | 'removed' | 'absent';
 type UnitDeclarationAnswer =
   | {
       schema: 'node-unit-declaration-answer/v1';

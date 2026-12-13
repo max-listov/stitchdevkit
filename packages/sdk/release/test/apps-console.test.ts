@@ -5,7 +5,6 @@ import { runProcessSync } from '../../../../test/fixtures/run-process.ts';
 import { absentPath, temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { runHostAppsCli } from '../src/apps/cli.ts';
 import { runAppsConsole } from '../src/apps/console.ts';
-import { createDefaultAppsUnitController } from '../src/apps/console-control.ts';
 import {
   appendAppsFeed,
   appsContentHeight,
@@ -24,6 +23,7 @@ import {
   buildVisibleAppsItems,
   describeAppsGroupState,
 } from '../src/apps/console-tree.ts';
+import { createDefaultAppsUnitController } from '../src/apps/console-unit-controller.ts';
 import {
   formatRelativeAge,
   formatTerminalNanoseconds,
@@ -613,6 +613,7 @@ describe('apps console state and input boundaries', () => {
                     ],
                     probe: { status: 'healthy', checkedAt: observedAt },
                     lastFailure: null,
+                    lastControl: null,
                   },
                 ],
               },
@@ -655,19 +656,27 @@ describe('apps console state and input boundaries', () => {
                     id: 'stale-pending',
                     status: 'pending',
                     projectId: 'old-app',
-                    deploymentId: 'prod',
-                    environment: 'production',
+                    deploymentId: '@example/package',
+                    environment: 'npm',
                     releaseSha: 'a'.repeat(40),
                     updatedAt: '2026-09-01T00:00:00.000Z',
+                    registry: 'npm',
+                    packageName: '@example/package',
+                    version: '1.0.0',
+                    stage: 'publish',
                   },
                   {
                     id: 'fresh-running',
                     status: 'running',
                     projectId: 'active-app',
-                    deploymentId: 'prod',
-                    environment: 'production',
+                    deploymentId: '@example/package',
+                    environment: 'npm',
                     releaseSha: 'a'.repeat(40),
                     updatedAt: '2026-10-02T12:59:40.000Z',
+                    registry: 'npm',
+                    packageName: '@example/package',
+                    version: '2.0.0',
+                    stage: 'verify',
                   },
                 ],
                 databases: [],
@@ -738,11 +747,17 @@ describe('apps console state and input boundaries', () => {
                     resumedAt: null,
                     active: true,
                     runId: 'run-1',
+                    pid: 5000,
+                    label: 'test-shop',
+                    project: 'app-1',
+                    kind: 'test',
+                    expectedReturnAt: null,
                   },
                 ],
                 history: [],
                 configured: { pause: ['app-1.service'], keep: [] },
                 drift: [],
+                pauseRuns: [],
               },
             },
             stands: {
@@ -751,7 +766,12 @@ describe('apps console state and input boundaries', () => {
               revision: digest,
               observedAt,
               majors,
-              data: { items: [] },
+              data: {
+                items: [],
+                policyConfigured: false,
+                autoParkEnabled: false,
+                stands: [],
+              },
             },
           },
         },
@@ -2045,8 +2065,10 @@ describe('apps console state and input boundaries', () => {
   });
 
   test('supports confirmed stop (s), start (u), and restart (r) on groups and single processes while preserving catalog restart', async () => {
+    /* A stand's rows carry its project; the console groups a project's stands as one. */
     const schoolBackend = HostAppRowSchema.parse({
       ...row(0),
+      identity: { ...row(0).identity, projectId: 'school-app' },
       selector: 'suite/school/development/backend',
       alias: 'school-app',
       process: 'backend',
@@ -2056,6 +2078,7 @@ describe('apps console state and input boundaries', () => {
     });
     const schoolFrontend = HostAppRowSchema.parse({
       ...row(1),
+      identity: { ...row(1).identity, projectId: 'school-app' },
       selector: 'suite/school/development/frontend',
       alias: 'school-app',
       process: 'frontend',
@@ -2065,6 +2088,7 @@ describe('apps console state and input boundaries', () => {
     });
     const stoppedBot = HostAppRowSchema.parse({
       ...row(2),
+      identity: { ...row(2).identity, projectId: 'solo-bot' },
       selector: 'suite/bot/development/bot',
       alias: 'solo-bot',
       process: 'bot',

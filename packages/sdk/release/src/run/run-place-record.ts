@@ -33,7 +33,7 @@ const RunPlaceRecordSchema = z.strictObject({
   unit: z.string().regex(/^devkit-run-[0-9a-f]{12}\.scope$/),
   manager: z.enum(['user', 'system']),
 });
-export type RunPlaceRecord = z.infer<typeof RunPlaceRecordSchema>;
+type RunPlaceRecord = z.infer<typeof RunPlaceRecordSchema>;
 
 /** What a place is given for, before its admission id exists. */
 export type RunPlaceOwner = Omit<RunPlaceRecord, 'schema' | 'admissionId'>;

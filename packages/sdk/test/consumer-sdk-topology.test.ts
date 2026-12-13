@@ -32,6 +32,7 @@ test('a workspace member and standalone tooling declare one package without an e
   expect(topology.roots).toEqual([root, path.join(root, 'scripts/release')]);
   const inspect = (entries: typeof items, packageContents: Record<string, string> = {}) =>
     assertConsumerSdkTopology({
+      consumerRoot: root,
       items: entries,
       packageRoots: topology.packageRoots,
       packageContents,

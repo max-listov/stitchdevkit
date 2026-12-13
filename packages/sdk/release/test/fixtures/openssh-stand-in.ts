@@ -16,7 +16,7 @@
  * that reaches it, with the arguments it was given. `$devkit_agent` is `none` when the call
  * refused the agent (`IdentityAgent=none`), `allowed` otherwise, for a stand-in that judges it.
  */
-export const OPENSSH_OPTIONS_READER = [
+const OPENSSH_OPTIONS_READER = [
   'devkit_refused=""',
   'devkit_master=""',
   'devkit_agent="allowed"',

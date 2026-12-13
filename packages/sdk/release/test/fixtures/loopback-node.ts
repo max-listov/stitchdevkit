@@ -21,7 +21,7 @@ import {
 import { bundledAppsCli } from './bundled-apps-cli.ts';
 
 /** The deployment the loopback project releases, observed or not. */
-export const LOOPBACK_IDENTITY: ReleaseObservationIdentity = {
+const LOOPBACK_IDENTITY: ReleaseObservationIdentity = {
   schemaVersion: 1,
   projectId: 'loopback',
   deploymentId: 'primary',

@@ -34,13 +34,41 @@ export function encodeSystemdAbsolutePath(value: string, directive: string): str
     .join('');
 }
 
-/** ExecStart has its own argv grammar and expands both `$` and `%`. */
+/**
+ * ExecStart has its own argv grammar and expands both `$` and `%`. The `$` is doubled by a function:
+ * in a replacement string `$$` is JavaScript's own escape for one `$`, and an argument `$HOME`, or
+ * `${HOME}` anywhere in one, reached the unit as a variable systemd substituted.
+ */
 export function encodeArgv(value: string): string {
   return `"${assertSingleLine(value, 'ExecStart argument')
     .replaceAll('\\', '\\\\')
     .replaceAll('"', '\\"')
-    .replaceAll('$', '$$')
+    .replaceAll('$', () => '$$')
     .replaceAll('%', '%%')}"`;
+}
+
+/**
+ * The argv of the one `ExecStart=` a unit holds, read back from `encodeArgv`'s grammar, or `null` when
+ * the unit holds no such line, several, or one this encoder did not write.
+ */
+export function decodeExecStartArgv(unitContents: string): string[] | null {
+  const lines = unitContents.split('\n').filter((line) => line.startsWith('ExecStart='));
+  const [line] = lines;
+  if (lines.length !== 1 || line === undefined) return null;
+  const words = line.slice('ExecStart='.length);
+  const argv: string[] = [];
+  const word = /"((?:[^"\\$%]|\\[\\"]|\$\$|%%)*)"(?: |$)/y;
+  while (word.lastIndex < words.length) {
+    const match = word.exec(words);
+    if (!match) return null;
+    argv.push(
+      (match[1] ?? '').replace(
+        /\\([\\"])|\$\$|%%/g,
+        (found, quoted?: string) => quoted ?? found[0] ?? '',
+      ),
+    );
+  }
+  return argv.length > 0 ? argv : null;
 }
 
 export function encodeEnvironment(name: string, value: string): string {

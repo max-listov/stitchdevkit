@@ -56,7 +56,7 @@ async function qualityProject(
   options: { passport?: string; biome?: boolean } = {},
 ): Promise<void> {
   await mkdir(path.join(directory, 'src'), { recursive: true });
-  await writeFile(path.join(directory, 'src/index.ts'), 'export const value = 1;\n');
+  await writeFile(path.join(directory, 'src/index.ts'), 'console.log(1);\n');
   await writeFile(path.join(directory, '.passport.json'), options.passport ?? PASSPORT);
   await typecheckedBy(directory, ['src/**/*.ts']);
   if (options.biome !== true) return;

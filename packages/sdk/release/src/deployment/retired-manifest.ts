@@ -86,7 +86,7 @@ function refused(
 }
 
 /** Validate a relative manifest path accepted by `apps deployment-retired-manifest`. */
-export function parseSafeManifestRelativePath(relativePath: string): string[] | null {
+function parseSafeManifestRelativePath(relativePath: string): string[] | null {
   const match = SAFE_MANIFEST_RELATIVE_PATH.exec(relativePath);
   if (!match) return null;
   const channel = match[1];

@@ -263,7 +263,7 @@ describe('validatePassportDependencyTarballs filesystem checks', () => {
         name: 'example-app',
         dependencies: { 'example-lib': 'file:./vendor/example-lib-1.0.0.tgz' },
       }),
-      'src/index.ts': 'export const ok = true;\n',
+      'src/index.ts': 'console.log(true);\n',
       [PASSPORT_FILE]: JSON.stringify({
         schemaVersion: 1,
         identity: { repositoryId: 'example/app' },

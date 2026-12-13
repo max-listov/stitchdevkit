@@ -5,6 +5,7 @@ import { isMissing } from '../../../src/fs-presence.ts';
 import { UtcInstantSchema } from '../../../src/index.ts';
 import { parseJsonOrNull } from '../../../src/json-text.ts';
 import { BuildAdmissionContextSchema } from '../build/build-admission-contract.ts';
+import { RELEASE_PROGRESS_TEXT_MAX } from '../progress/progress-contract.ts';
 import {
   StageLogEntrySchema,
   StageStepRecordSchema,
@@ -17,7 +18,8 @@ import {
  * command shorter than one poll never appears in it. The attempt's stage log
  * is append-only, so the node reads it from a byte cursor the operator hands
  * back: no event is lost between polls and none is shown twice. Only the
- * engine's structural entries travel — command output stays on the node.
+ * engine's structural entries and the sentences it printed for the operator
+ * travel — command output stays on the node.
  */
 const StageProgressTypeSchema = z.enum([
   'stage-start',
@@ -47,7 +49,7 @@ const ProgressEntry = {
   /** How a step ended. */
   outcome: z.enum(['passed', 'failed']).optional(),
 };
-export const LauncherProgressEventSchema = z.discriminatedUnion('type', [
+const LauncherProgressEventSchema = z.discriminatedUnion('type', [
   z.strictObject({
     ...ProgressEntry,
     type: StageProgressTypeSchema,
@@ -59,6 +61,16 @@ export const LauncherProgressEventSchema = z.discriminatedUnion('type', [
     ...ProgressEntry,
     type: z.literal('build-admission'),
     ...BuildAdmissionContextSchema.shape,
+  }),
+  /**
+   * A sentence the engine printed on the node for whoever watches the release (a supervisor
+   * handoff, an undeclared environment): bounded as the operator's stream bounds a line, so a
+   * command it names to finish the work by hand still arrives whole.
+   */
+  z.strictObject({
+    ...ProgressEntry,
+    type: z.literal('said'),
+    text: z.string().max(RELEASE_PROGRESS_TEXT_MAX),
   }),
 ]);
 export type LauncherProgressEvent = z.infer<typeof LauncherProgressEventSchema>;
@@ -80,9 +92,9 @@ export const LauncherProgressCursorSchema = z.coerce
   .nonnegative()
   .max(Number.MAX_SAFE_INTEGER);
 
-function boundedText(text: string): string {
-  if (text.length <= LAUNCHER_PROGRESS_TEXT_MAX) return text;
-  return `${text.slice(0, LAUNCHER_PROGRESS_TEXT_MAX - 1)}…`;
+function boundedText(text: string, max = LAUNCHER_PROGRESS_TEXT_MAX): string {
+  if (text.length <= max) return text;
+  return `${text.slice(0, max - 1)}…`;
 }
 
 /** A step the engine named, out of the evidence it wrote; any other evidence stays on the node. */
@@ -118,9 +130,15 @@ function progressEvent(line: string): LauncherProgressEvent | 'skipped' | null {
     text: boundedText(entry.text),
   };
   if (entry.type === 'evidence') {
-    return entry.buildAdmission
-      ? { ...location, type: 'build-admission', ...entry.buildAdmission }
-      : stepEvent(entry);
+    if (entry.buildAdmission)
+      return { ...location, type: 'build-admission', ...entry.buildAdmission };
+    if (entry.said !== undefined)
+      return {
+        ...location,
+        type: 'said',
+        text: boundedText(entry.said, RELEASE_PROGRESS_TEXT_MAX),
+      };
+    return stepEvent(entry);
   }
   const type = StageProgressTypeSchema.safeParse(entry.type);
   if (!type.success) return null;

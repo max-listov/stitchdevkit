@@ -45,7 +45,7 @@ export interface SystemdTargetBindingHandoffContext {
  * capabilities are supplied by the node's traffic switch (`createSwitchTargetBindingHandoff`):
  * the standby units and the moves of the routes.
  */
-export interface SystemdTargetBindingHandoffCapabilities {
+interface SystemdTargetBindingHandoffCapabilities {
   startCandidate(context: SystemdTargetBindingHandoffContext): Promise<void>;
   inspectCandidate(
     context: SystemdTargetBindingHandoffContext,

@@ -12,7 +12,7 @@ import {
 } from './log-query.ts';
 import type { HostAppsReadOptions } from './read-options.ts';
 
-export interface HostAppsFileEntryOffset {
+interface HostAppsFileEntryOffset {
   readonly startOffset: number;
   readonly endOffset: number;
 }

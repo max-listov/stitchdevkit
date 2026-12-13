@@ -125,9 +125,7 @@ export async function pinBuildDataSnapshot(input: {
 }
 
 export type BuildDataRefusal =
-  | 'build-data-undeclared'
-  | 'build-data-unsupplied'
-  | 'build-data-digest-mismatch';
+  'build-data-undeclared' | 'build-data-unsupplied' | 'build-data-digest-mismatch';
 
 type BuildDataVerdict =
   | { status: 'declared'; snapshots: readonly BuildDataSnapshot[] }

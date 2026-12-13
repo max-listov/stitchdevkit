@@ -13,31 +13,62 @@ export type ManagedApplicationResourceLimits = z.infer<
   typeof ManagedApplicationResourceLimitsSchema
 >;
 
-export const ManagedApplicationUniversalGateSchema = z
-  .strictObject({
-    id: KebabIdentifierSchema,
-    script: PackageScriptSchema,
-    packageRoot: RelativePathSchema.optional(),
-    phase: z.enum(['prepare', 'validate']).default('validate'),
-    dependsOn: z.array(KebabIdentifierSchema).default([]),
-    deferrable: z.boolean().optional(),
-    execution: z.enum(['source', 'target']).optional(),
-    reads: z.array(GateReadsSchema).optional(),
-    retiredHandoff: z.enum(['inherit', 'omit']).optional(),
-    resourceLimits: BuildResourceLimitsSchema.optional(),
-  })
-  .superRefine((gate, context) => {
-    if (gate.execution === 'source' && gate.reads?.includes('database')) {
-      context.addIssue({
-        code: 'custom',
-        path: ['execution'],
-        message: 'a source universal gate cannot read the target database',
-      });
-    }
-  });
+/** Ordering and admission of an existing gate. Its package, script and component stay bound. */
+const GateSettingsSchema = z.strictObject({
+  phase: z.enum(['prepare', 'validate']).default('validate'),
+  dependsOn: z.array(KebabIdentifierSchema).default([]),
+  reads: z.array(GateReadsSchema).optional(),
+  resourceLimits: BuildResourceLimitsSchema.optional(),
+});
+export const ManagedGateOverridesSchema = z.record(
+  KebabIdentifierSchema,
+  GateSettingsSchema,
+);
+export type ManagedGateOverrides = z.infer<typeof ManagedGateOverridesSchema>;
+
+export const ManagedApplicationUniversalGateSchema = GateSettingsSchema.extend({
+  id: KebabIdentifierSchema,
+  script: PackageScriptSchema,
+  packageRoot: RelativePathSchema.optional(),
+  deferrable: z.boolean().optional(),
+  execution: z.enum(['source', 'target']).optional(),
+  retiredHandoff: z.enum(['inherit', 'omit']).optional(),
+}).superRefine((gate, context) => {
+  if (gate.execution === 'source' && gate.reads?.includes('database')) {
+    context.addIssue({
+      code: 'custom',
+      path: ['execution'],
+      message: 'a source universal gate cannot read the target database',
+    });
+  }
+});
 export type ManagedApplicationUniversalGate = z.infer<
   typeof ManagedApplicationUniversalGateSchema
 >;
+
+/** Apply graph edges without moving a selective gate into the universal set. */
+export function applyManagedGateOverrides(
+  gates: Record<string, ReleaseGateCommand>,
+  overrides: ManagedGateOverrides,
+  universalGates: readonly string[],
+): void {
+  for (const [id, settings] of Object.entries(overrides)) {
+    const command = gates[id];
+    if (!command || universalGates.includes(id))
+      throw new Error(
+        `gateOverrides.${id} does not name a derived application, role or part gate`,
+      );
+    const { phase, dependsOn, reads, resourceLimits } = settings;
+    gates[id] = {
+      ...command,
+      phase,
+      dependsOn: [...dependsOn],
+      ...(reads !== undefined ? { reads: [...reads] } : {}),
+      ...(reads?.includes('database') ? { execution: 'target' } : {}),
+      ...(resourceLimits !== undefined ? { buildResourceLimits: resourceLimits } : {}),
+    };
+  }
+}
 
 type GateRefusal = { path: (string | number)[]; message: string };
 

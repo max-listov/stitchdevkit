@@ -25,7 +25,7 @@ import { inspectCatalogLogTargets } from './logs.ts';
 import { selector } from './row-projection.ts';
 
 /** One discovered DEV-stand or quick-run entry paired with its platform log source. */
-export interface DiscoveredDevStandLogTarget {
+interface DiscoveredDevStandLogTarget {
   readonly entry: DiscoveredDevStandUnit;
   readonly source:
     | { readonly kind: 'journal'; readonly unit: string }

@@ -19,6 +19,7 @@ import {
   BiomeProfileSchema,
   DeferredRulesSchema,
   DependenciesPolicySchema,
+  I18nDeclarationSchema,
   OutboxRecipientKeySchema,
   QualityScanSchema,
   RepositoryBoundariesSchema,
@@ -226,6 +227,8 @@ export const PassportRulesSchema = z.strictObject({
   dependencies: DependenciesPolicySchema.optional(),
   /** Optional opt-in strict-signal boundaries for external readers and collectors. */
   strictSignals: StrictSignalsProfileSchema.optional(),
+  /** Message catalogs whose locales must hold the same keys. */
+  i18n: I18nDeclarationSchema.optional(),
   biomeProfile: BiomeProfileSchema.optional(),
   boundaries: RepositoryBoundariesSchema.optional(),
   /**

@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { z } from 'zod';
 import { DEVKIT_PACKAGE_NAME } from './package-identity.ts';
 import { SemanticVersionSchema } from './semantic-version.ts';
@@ -161,26 +162,73 @@ export function declarationAgreesWithPin(spec: string, pin: string): boolean {
   );
 }
 
+/** A package the consumer previews, as its receipt and archive stand (`devkit preview`). */
+export type PreviewPin =
+  | { readonly status: 'intact'; readonly archive: string; readonly version: string }
+  | { readonly status: 'invalid'; readonly reason: string };
+
+/**
+ * Whether `spec`, written in the manifest `manifestFile`, is the pin of an intact preview of `name`
+ * whose version the SDK's `pin` admits: the verified archive, not an arbitrary build.
+ */
+export function isPreviewPin(input: {
+  manifestFile: string;
+  name: string;
+  spec: string;
+  pin: string;
+  previews: ReadonlyMap<string, PreviewPin>;
+}): boolean {
+  const preview = input.previews.get(input.name);
+  return (
+    preview?.status === 'intact' &&
+    input.spec.startsWith('file:') &&
+    path.resolve(path.dirname(input.manifestFile), input.spec.slice('file:'.length)) ===
+      preview.archive &&
+    declarationAgreesWithPin(preview.version, input.pin)
+  );
+}
+
+/** Why a spec that points at a preview of the package is still not its verified pin, or nothing. */
+function previewRefusal(
+  name: string,
+  pin: string,
+  previews: ReadonlyMap<string, PreviewPin>,
+): string {
+  const preview = previews.get(name);
+  if (preview === undefined) return '';
+  if (preview.status === 'invalid')
+    return ` (the preview of ${name} is not intact: ${preview.reason})`;
+  return declarationAgreesWithPin(preview.version, pin)
+    ? ` (not the archive of the preview of ${name})`
+    : ` (the preview of ${name} is ${preview.version}, below what the SDK installs)`;
+}
+
 /**
  * The application forces the SDK's own dependencies away from the versions it was qualified on:
- * the refusal names the manifest, the field and the key, so the edit is a single line.
+ * the refusal names the manifest, the field and the key, so the edit is a single line. The pin a
+ * package preview writes to its own intact archive is the preview, not a force, and passes.
  */
 export function assertNoDependencyOverrides(input: {
   manifestFile: string;
   manifest: unknown;
   pins: Readonly<Record<string, string>>;
+  previews: ReadonlyMap<string, PreviewPin>;
 }): void {
   const names = new Set(Object.keys(input.pins));
-  const forced = sdkDependencyOverrides(input.manifest, names).filter(
-    (override) => !specAgreesWithPin(override.spec, input.pins[override.name] ?? ''),
-  );
+  const forced = sdkDependencyOverrides(input.manifest, names).filter((override) => {
+    const pin = input.pins[override.name] ?? '';
+    return (
+      !specAgreesWithPin(override.spec, pin) &&
+      !isPreviewPin({ ...input, name: override.name, spec: override.spec, pin })
+    );
+  });
   if (forced.length === 0) return;
   /* All of them at once: they are found one per run otherwise, and each run is an update. */
   throw new Error(
     `devkit-sdk-dependency-override: ${forced
       .map(
         (override) =>
-          `${input.manifestFile} ${override.field}${override.path.map((key) => `["${key}"]`).join('')} forces ${override.name} to ${override.spec}, the SDK installs ${input.pins[override.name]}`,
+          `${input.manifestFile} ${override.field}${override.path.map((key) => `["${key}"]`).join('')} forces ${override.name} to ${override.spec}, the SDK installs ${input.pins[override.name]}${previewRefusal(override.name, input.pins[override.name] ?? '', input.previews)}`,
       )
       .join(
         '; ',

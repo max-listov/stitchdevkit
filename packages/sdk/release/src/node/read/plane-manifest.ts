@@ -9,7 +9,7 @@ import {
   UtcInstantSchema,
 } from '../../../../src/index.ts';
 import { ReleaseVersionSchema } from '../../../../src/release-version.ts';
-import { RESIDENT_NODE_READ_SOCKET } from '../../host-apps/paths.ts';
+import { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
 import type { HostAppsProfile } from '../../host-apps/profile.ts';
 import { ReleaseLifecycleTopicSchema } from '../../release/lifecycle-notification.ts';
 import { RUNTIME_OWNER_SERVICE } from '../../runtime/owner/owner-policy.ts';
@@ -32,7 +32,6 @@ const ResidentReadOperationSchema = z.enum([
   'node-execution-capability-read',
   'node-plane-read',
   'node-ports-read',
-  'node-publications-read',
   'node-release-log-read',
   'node-release-observation-read',
   'node-release-receipt-read',
@@ -42,6 +41,28 @@ const ResidentReadOperationSchema = z.enum([
 
 /* Sorted from the declaration, so the schema's ordering rule cannot be missed. */
 export const RESIDENT_READ_OPERATIONS = ResidentReadOperationSchema.options.toSorted();
+
+/**
+ * Operations a node of an earlier DevKit still advertises in the manifest it wrote. Two versions read
+ * one manifest while a fleet updates (a node's own update, a peer's snapshot in `devkit apps`), so a
+ * retired name is passed over when read and never written. One release long: `node-publications-read`
+ * left in 0.313.0, and this list is emptied in the release after it.
+ */
+const RETIRED_RESIDENT_READ_OPERATIONS: ReadonlySet<string> = new Set([
+  'node-publications-read',
+]);
+
+const AdvertisedResidentReadOperationsSchema = z.preprocess(
+  (value) =>
+    Array.isArray(value)
+      ? value.filter(
+          (operation) =>
+            typeof operation !== 'string' ||
+            !RETIRED_RESIDENT_READ_OPERATIONS.has(operation),
+        )
+      : value,
+  z.array(ResidentReadOperationSchema).min(1),
+);
 
 export const NodePlaneManifestSchema = z
   .strictObject({
@@ -113,7 +134,7 @@ export const NodePlaneManifestSchema = z
          * unique and canonically sorted so two readers serving the same set
          * cannot write two different manifests.
          */
-        operations: z.array(ResidentReadOperationSchema).min(1),
+        operations: AdvertisedResidentReadOperationsSchema,
         transport: z.literal('local-unix'),
       })
       .nullable(),
@@ -288,7 +309,9 @@ export async function publishNodePlaneManifest(input: {
           input.residentRead === true
             ? {
                 schema: 'resident-node-read/v1',
-                socket: input.sockets?.residentRead ?? RESIDENT_NODE_READ_SOCKET,
+                socket:
+                  input.sockets?.residentRead ??
+                  hostAppsPlatformPaths({}).residentReadSocket,
                 observationSocket: input.sockets?.nodeObservation ?? null,
                 ownerSocket: input.sockets?.runtimeOwner ?? null,
                 operations: RESIDENT_READ_OPERATIONS,

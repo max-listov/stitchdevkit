@@ -22,23 +22,25 @@ import { EpochWindowResultSchema } from './window-contract.ts';
  * JSON document, and a refusal is a response of its own, never a bare exit code.
  */
 
-const IdentitySchema = ReleaseObservationIdentitySchema;
 /** Project log files beyond the ones the node knows (`extraLogs` of the project's declaration). */
 const ExtraLogsSchema = z.array(ExtraLogDeclarationSchema);
 
 /** The flags of each operation. Names are one word: they cross a shell and a flag parser. */
 export const NODE_EPOCH_INPUTS = {
-  subject: z.strictObject({ identity: IdentitySchema }),
-  'baseline-read': z.strictObject({ identity: IdentitySchema }),
+  subject: z.strictObject({ identity: ReleaseObservationIdentitySchema }),
+  'baseline-read': z.strictObject({ identity: ReleaseObservationIdentitySchema }),
   'baseline-write': z.strictObject({ request: EpochOpenRequestSchema }),
   window: z.strictObject({
-    identity: IdentitySchema,
+    identity: ReleaseObservationIdentitySchema,
     extras: ExtraLogsSchema,
     from: UtcInstantSchema,
   }),
-  'reset-preview': z.strictObject({ identity: IdentitySchema, extras: ExtraLogsSchema }),
+  'reset-preview': z.strictObject({
+    identity: ReleaseObservationIdentitySchema,
+    extras: ExtraLogsSchema,
+  }),
   'reset-execute': z.strictObject({
-    identity: IdentitySchema,
+    identity: ReleaseObservationIdentitySchema,
     extras: ExtraLogsSchema,
     digest: Sha256HexSchema,
   }),
@@ -56,7 +58,7 @@ export type NodeEpochRequest = z.infer<typeof NodeEpochRequestSchema>;
 
 const SubjectResultSchema = z.strictObject({
   schema: z.literal('node-epoch-subject/v1'),
-  identity: IdentitySchema,
+  identity: ReleaseObservationIdentitySchema,
   /** The release the node serves and when it began to. */
   releaseSha: GitShaSchema,
   activatedAt: UtcInstantSchema,

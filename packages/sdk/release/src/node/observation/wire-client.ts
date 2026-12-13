@@ -85,7 +85,6 @@ export function observeNodeWorktree(input: {
     (entry) => entry.id === 'worktree-observe',
   );
   if (!declared) throw new Error('node-observation-operation-undeclared');
-  const operation = declared;
   const fetchOwner = createServiceFetch(input.client, {
     to: input.target,
     descriptor: NODE_OBSERVATION_DESCRIPTOR,
@@ -94,7 +93,7 @@ export function observeNodeWorktree(input: {
   return createServiceOperationStream({
     open: (signal) =>
       fetchOwner(
-        new Request(new URL(operation.path, NODE_OBSERVATION_BASE_URL).toString(), {
+        new Request(new URL(declared.path, NODE_OBSERVATION_BASE_URL).toString(), {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
@@ -106,7 +105,7 @@ export function observeNodeWorktree(input: {
         }),
       ),
     item: WorktreeFrameSchema,
-    maxFrameBytes: operation.limits.responseBytes,
+    maxFrameBytes: declared.limits.responseBytes,
     ...(input.signal ? { signal: input.signal } : {}),
     name: 'node-worktree-observation',
   });

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { GitShaSchema } from '../../../src/index.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { ReleaseAttemptSchema } from '../engine/outcome-schema.ts';
+import { childFailureText } from './child-failure-text.ts';
 import { readReleaseEvidence } from './outcome-read.ts';
 import { runServingRunner } from './serving-runner.ts';
 
@@ -46,7 +47,7 @@ export async function verifyServingRelease(input: {
   });
   const sha = run.sha;
   const stderrDetail =
-    run.exitCode === 0 ? null : run.stderr.trim().slice(-2_000) || null;
+    run.exitCode === 0 ? null : childFailureText(run.stderr, '') || null;
   const attemptEvidence = path.posix.join('state', config.project.attemptReportFile);
   let rawAttempt: unknown;
   let attemptReadError: string | null = null;

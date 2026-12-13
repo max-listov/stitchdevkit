@@ -10,7 +10,7 @@ import { createEpochHost, type EpochHost, identity } from './epochs-host-fixture
 import {
   callNodeEpoch,
   stagedNodeEnvironment,
-  unprivilegedUid,
+  UNPRIVILEGED_UID,
 } from './epochs-node-fixture.ts';
 
 let fixture: EpochHost | null = null;
@@ -39,7 +39,7 @@ describe('node-epoch refuses anyone but root', () => {
   test('a non-root caller gets a typed refusal and changes nothing; root, asked the same, writes', async () => {
     const f = await node();
     const refused = await callNodeEpoch(
-      stagedNodeEnvironment(f, { uid: unprivilegedUid }),
+      stagedNodeEnvironment(f, { uid: UNPRIVILEGED_UID }),
       openRequest(),
     );
     expect(refused.exitCode).toBe(1);
@@ -57,7 +57,7 @@ describe('node-epoch refuses anyone but root', () => {
 
   test('every operation is refused, not only the writers', async () => {
     const f = await node();
-    const environment = stagedNodeEnvironment(f, { uid: unprivilegedUid });
+    const environment = stagedNodeEnvironment(f, { uid: UNPRIVILEGED_UID });
     const requests: NodeEpochRequest[] = [
       { op: 'subject', identity },
       { op: 'baseline-read', identity },

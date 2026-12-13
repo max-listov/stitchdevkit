@@ -144,7 +144,6 @@ type ObservationEndpoints = {
   'node-ports-read': ReadEndpoint<typeof NodePortsReadInputSchema>;
   'node-routes-read': ReadEndpoint<typeof RequestIdentitySchema>;
   'node-databases-read': ReadEndpoint<typeof RequestIdentitySchema>;
-  'node-publications-read': ReadEndpoint<typeof RequestIdentitySchema>;
   'node-execution-capability-read': ReadEndpoint<typeof RequestIdentitySchema>;
   [NODE_DEV_STANDS_READ]: ReadEndpoint<typeof RequestIdentitySchema>;
   [NODE_TRAFFIC_SWITCH_READ]: ReadEndpoint<typeof RequestIdentitySchema>;
@@ -258,16 +257,6 @@ export const nodeObservationContract: ScopedContractDef<
       effect: 'read',
       path: '/node-databases-read',
       desc: 'Read the owner node database inventory',
-      input: RequestIdentitySchema,
-      output: ResponseSchema,
-      maxJsonBodyBytes: NODE_OBSERVATION_MAX_REQUEST_BYTES,
-      timeout: NODE_OBSERVATION_TIMEOUT_MS,
-    },
-    'node-publications-read': {
-      method: 'POST',
-      effect: 'read',
-      path: '/node-publications-read',
-      desc: 'Read the owner node publication registry',
       input: RequestIdentitySchema,
       output: ResponseSchema,
       maxJsonBodyBytes: NODE_OBSERVATION_MAX_REQUEST_BYTES,

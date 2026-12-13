@@ -1,5 +1,10 @@
 export { restoreDevSdkInConsumer, useDevSdkInConsumer } from './consumer.ts';
 export {
+  type ComputeSdkContentHashInput,
+  computeSdkContentHash,
+  DEV_SDK_CONTENT_HASH_SCHEMA,
+} from './content-hash.ts';
+export {
   DEFAULT_DEV_SDK_KEEP_TARBALLS,
   DEV_SDK_CONSUMER_BACKUP_SCHEMA,
   DEV_SDK_MANIFEST_FILENAME,

@@ -185,7 +185,7 @@ export async function readFiles(files: readonly string[]): Promise<Map<string, s
 }
 
 /** The `exports`, `bin` and `entrypoints` of the package, with each target as a repository path. */
-export interface PackageEntries {
+interface PackageEntries {
   /** export key -> repository path of its target (`.` for the root). */
   exports: Map<string, string>;
   bin: Map<string, string>;

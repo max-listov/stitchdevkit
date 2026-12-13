@@ -12,7 +12,7 @@ const MAX_INDEX_ENTRY_BYTES = 65_536;
 const MAX_INDEX_ENTRIES = 1_024;
 const INDEX_KEY_PATTERN = /^[a-zA-Z0-9._-]{1,128}$/;
 
-export const GateFreshnessIndexEntrySchema = z.strictObject({
+const GateFreshnessIndexEntrySchema = z.strictObject({
   schema: z.literal('gate-freshness-index-entry/v1'),
   key: z.string().regex(INDEX_KEY_PATTERN),
   root: z.string().min(1).max(1_024),
@@ -26,13 +26,13 @@ export const GateFreshnessIndexEntrySchema = z.strictObject({
   worktreeFingerprint: Sha256HexSchema.nullable(),
   durationMs: z.number().int().nonnegative().nullable(),
 });
-export type GateFreshnessIndexEntry = z.infer<typeof GateFreshnessIndexEntrySchema>;
+type GateFreshnessIndexEntry = z.infer<typeof GateFreshnessIndexEntrySchema>;
 
 export function gateFreshnessIndexDir(stateRoot: string): string {
   return path.join(stateRoot, 'gate-index');
 }
 
-export function gateFreshnessIndexKey(rootPath: string, gate = 'full'): string {
+function gateFreshnessIndexKey(rootPath: string, gate = 'full'): string {
   return `${sha256Hex(`${path.resolve(rootPath)}\0${gate}`).slice(0, 24)}`;
 }
 

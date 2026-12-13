@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { z } from 'zod';
 import { HttpProbeHeadersSchema } from '../contract/boot-probe.ts';
+import { applicationBundleOf } from '../contract/macos-application.ts';
 import { isReservedInfrastructureName } from '../contract/reserved-names.ts';
 import {
   SystemdHandshakeSchema,
@@ -134,7 +135,10 @@ function validateExecutable(value: string): string | null {
     return 'executable must be single-line without NUL bytes or trailing backslash';
   }
   if (value.includes('\\')) return 'executable must not contain backslashes';
-  if (/\s/.test(value)) {
+  if (
+    /\s/.test(value) &&
+    (process.platform !== 'darwin' || applicationBundleOf(value) === null)
+  ) {
     return 'executable must not contain whitespace; pass arguments in command.args';
   }
   if (isForbiddenShellExecutable(value)) {

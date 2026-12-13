@@ -25,7 +25,7 @@ const PackagedRuntimeOwnerSmokeResultSchema = z.strictObject({
   catalogClean: z.literal(true),
 });
 
-export type PackagedRuntimeOwnerSmoke = {
+type PackagedRuntimeOwnerSmoke = {
   hostRoot: string;
   workRoot: string;
   runner: string;

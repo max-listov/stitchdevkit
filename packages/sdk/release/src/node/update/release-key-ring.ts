@@ -34,7 +34,7 @@ function assertEd25519PublicKeyPem(pem: string): string {
   return String(key.export({ type: 'spki', format: 'pem' })).trim();
 }
 
-export const ReleaseSigningKeyEntrySchema = z
+const ReleaseSigningKeyEntrySchema = z
   .strictObject({
     keyId: z.string().min(1).max(128),
     publicKeyPem: z.string().includes('BEGIN PUBLIC KEY'),
@@ -94,7 +94,7 @@ export const ReleaseKeyRingSchema = z
   });
 export type ReleaseKeyRing = z.infer<typeof ReleaseKeyRingSchema>;
 
-export const ReleaseKeyRingFloorSchema = z.strictObject({
+const ReleaseKeyRingFloorSchema = z.strictObject({
   schema: z.literal('stitch-release-key-ring-floor/v1'),
   repository: z.string().regex(GITHUB_REPOSITORY_PATTERN),
   rootKeyFingerprint: Sha256HexSchema,
@@ -103,7 +103,7 @@ export const ReleaseKeyRingFloorSchema = z.strictObject({
   verifiedKeyId: z.string().min(1).max(128),
   recordedAt: UtcInstantSchema,
 });
-export type ReleaseKeyRingFloor = z.infer<typeof ReleaseKeyRingFloorSchema>;
+type ReleaseKeyRingFloor = z.infer<typeof ReleaseKeyRingFloorSchema>;
 
 export const ReleaseKeyRingStatusSchema = z.strictObject({
   version: z.number().int().positive(),
@@ -111,7 +111,7 @@ export const ReleaseKeyRingStatusSchema = z.strictObject({
   rootKeyFingerprint: Sha256HexSchema,
   recordedAt: UtcInstantSchema,
 });
-export type ReleaseKeyRingStatus = z.infer<typeof ReleaseKeyRingStatusSchema>;
+type ReleaseKeyRingStatus = z.infer<typeof ReleaseKeyRingStatusSchema>;
 
 export interface VerifiedReleaseKeyRing {
   readonly ring: ReleaseKeyRing;

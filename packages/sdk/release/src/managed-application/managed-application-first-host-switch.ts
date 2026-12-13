@@ -8,7 +8,7 @@ import { trafficSwitchNodeLayout } from '../traffic-switch/node-layout.ts';
 import type { ManagedApplicationRelease } from './managed-application-release.ts';
 
 /** One readiness check, in the shape the first-host report carries. */
-export interface FirstHostTrafficSwitchCheck {
+interface FirstHostTrafficSwitchCheck {
   id: 'traffic-switch';
   status: 'ready' | 'missing' | 'conflicting';
   detail: string;

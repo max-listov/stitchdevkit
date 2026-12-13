@@ -72,7 +72,7 @@ async function resolveProjectRootForExplicitConfig(configFile: string): Promise<
  * walking upward from `cwd` checking `devkit.dev.ts`, `scripts/dev/stand-config.ts`, and
  * `scripts/dev/dev-stand.ts`.
  */
-async function findDevStandConfig(input: {
+export async function findDevStandConfig(input: {
   cwd: string;
   configPath?: string;
 }): Promise<DiscoveredDevStandConfig> {

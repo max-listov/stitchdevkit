@@ -28,7 +28,7 @@ async function committedRepo(files: Record<string, string>): Promise<string> {
   const root = await tempRoot('devkit-diff-direct-');
   for (const [relative, content] of Object.entries({
     '.passport.json': PASSPORT,
-    'src/index.ts': 'export const ok = true;\n',
+    'src/index.ts': 'console.log(true);\n',
     ...files,
   })) {
     await mkdir(path.dirname(path.join(root, relative)), { recursive: true });
@@ -126,6 +126,47 @@ describe('the diff weakening detector sees the direct forms of weakening', () =>
       'test/c.disabled.ts',
       'test/d.test.ts',
       'test/e.test.ts',
+    ]);
+  });
+
+  /*
+   * A file that did not exist weakened nothing: a consumer's new specs that skip where the run
+   * lacks the browser they need were named «0 → 2» on every gate. Its unconditional forms are
+   * named as before, and the same conditional skip added to an existing test file still is.
+   */
+  test('a new file is not named for a skip that decides at run time, and is for one that skips always', async () => {
+    const root = await committedRepo({ 'test/old.test.ts': plainTest('old') });
+    await writeFile(
+      path.join(root, 'test/phone.spec.ts'),
+      [
+        "import { test } from '@playwright/test';",
+        "test.skip(phoneStandMissing(), 'needs the carrier simulator');",
+        'test.beforeEach(({ browserName, isMobile }) => {',
+        "  test.skip(browserName !== 'chromium' || isMobile, 'the telephone runs once per gate');",
+        '});',
+        "test.skipIf(process.platform !== 'linux')('linux only', () => {});",
+        "test.skip('always skipped', () => {});",
+        'test.skip(true);',
+        "test.skipIf(true)('also always', () => {});",
+        "test.only('focused', () => {});",
+        '',
+      ].join('\n'),
+    );
+    await appendFile(
+      path.join(root, 'test/old.test.ts'),
+      "test.skip(phoneStandMissing(), 'needs the carrier simulator');\n",
+    );
+    expect(
+      (await findDiffWeakeningFindings({ root }))
+        .filter((finding) => finding.rule === 'test-weakening-in-diff')
+        .map((finding) => `${path.relative(root, finding.file)}:${finding.line}`)
+        .sort(),
+    ).toEqual([
+      'test/old.test.ts:3',
+      'test/phone.spec.ts:10',
+      'test/phone.spec.ts:7',
+      'test/phone.spec.ts:8',
+      'test/phone.spec.ts:9',
     ]);
   });
 

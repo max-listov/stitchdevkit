@@ -11,7 +11,7 @@ import type { HostAppsReadOptions } from './read-options.ts';
  * How long a cursor lives and how many the directory may hold. These are the only things
  * that differ between the stores that share this module.
  */
-export interface CursorRetention {
+interface CursorRetention {
   /** From issue to `expiresAt`. */
   ttlMs: number;
   /** How long after expiry the file stays, so a late reader is told "expired", not "unknown". */
@@ -37,16 +37,14 @@ export const CURSOR_PRUNE_INTERVAL_MS = 60_000;
  * bounded by this count instead of by whatever the burst happened to be. The cap
  * is hygiene, not safety, so the bound is stated rather than enforced to the file.
  */
-export const MAX_CURSOR_ISSUES_BETWEEN_PRUNES = 256;
+const MAX_CURSOR_ISSUES_BETWEEN_PRUNES = 256;
 
 export const MAX_CURSOR_FILES = 10_000;
 
 const MAX_CURSOR_BYTES = 32_768;
 
-export type CursorRead<State> =
-  | { status: 'ok'; state: State }
-  | { status: 'expired' }
-  | { status: 'unavailable' };
+type CursorRead<State> =
+  { status: 'ok'; state: State } | { status: 'expired' } | { status: 'unavailable' };
 
 type StoredState = { schema: string; issuedAt: string; expiresAt: string };
 

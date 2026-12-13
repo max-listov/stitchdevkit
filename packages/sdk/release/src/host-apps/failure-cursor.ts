@@ -5,7 +5,7 @@ import { createCursorStore, MAX_CURSOR_FILES } from './cursor-store.ts';
 
 export const CURSOR_TTL_MS = 30 * 24 * 60 * 60 * 1_000;
 
-export const CURSOR_TOMBSTONE_MS = 7 * 24 * 60 * 60 * 1_000;
+const CURSOR_TOMBSTONE_MS = 7 * 24 * 60 * 60 * 1_000;
 
 const CursorStateSchema = z.strictObject({
   schema: z.literal('host-app-failure-event-cursor-state/v1'),

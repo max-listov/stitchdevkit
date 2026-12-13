@@ -201,8 +201,8 @@ async function managedCandidate(
           boot: {
             launcher: '/usr/bin/bun',
             args: [],
-            user: 'fixture',
-            group: 'fixture',
+            user: 'root',
+            group: 'root',
             policy,
             ...(node ? { nodeSockets: node.nodeSockets } : {}),
             probe: { url: probeUrl, timeoutMs: 1_000 },
@@ -383,8 +383,8 @@ describe('managed systemd candidate ownership', () => {
               boot: {
                 launcher: '/usr/bin/bun',
                 args: [],
-                user: 'fixture',
-                group: 'fixture',
+                user: 'root',
+                group: 'root',
                 policy,
                 probe: { url: probeUrl, timeoutMs: 1_000 },
               },

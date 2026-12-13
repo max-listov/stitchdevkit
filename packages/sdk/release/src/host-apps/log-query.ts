@@ -20,7 +20,7 @@ export interface HostAppsLogQueryOptions extends HostAppsReadOptions {
 }
 
 /** One parsed `journalctl --output=json` record with its journal cursor when emitted. */
-export interface ParsedJournalJsonEntry extends HostAppsLogEntry {
+interface ParsedJournalJsonEntry extends HostAppsLogEntry {
   readonly cursor: string | null;
 }
 

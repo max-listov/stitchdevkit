@@ -1,4 +1,5 @@
 import { defineCliCommand } from 'stitchkit/cli';
+import { AppError } from 'stitchkit/contract';
 import { z } from 'zod';
 import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
 import {
@@ -97,7 +98,7 @@ export function appsReadCommands(context: AppsCommandContext) {
     defineCliCommand({
       name: 'list',
       description:
-        'List active host processes. Bare apps opens the live operator console.',
+        'List local host processes. Use bare apps in a terminal for --node and --overlay.',
       input: z.strictObject({
         node: z.string().regex(APPS_NODE_ALIAS_PATTERN).optional(),
         overlay: z.boolean().default(false),
@@ -115,6 +116,13 @@ export function appsReadCommands(context: AppsCommandContext) {
               operator: await context.operator(),
             }),
           });
+        if (input.overlay || (input.node && input.node !== 'local')) {
+          throw new AppError('APPS_CONSOLE_REQUIRED', {
+            status: 400,
+            message: 'A process list can only show this node.',
+            hint: 'Use apps --node <alias> or apps --overlay in an interactive terminal.',
+          });
+        }
         return readSnapshotWithOptionalActivity(options.json);
       },
       present: ({ result, options }) =>

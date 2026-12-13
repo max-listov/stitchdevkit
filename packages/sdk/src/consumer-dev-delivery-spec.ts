@@ -6,6 +6,7 @@ import type {
 } from './consumer-update/schemas.ts';
 import { DEVKIT_PACKAGE_NAME } from './package-identity.ts';
 import { SemanticVersionSchema } from './semantic-version.ts';
+import { GitShaSchema, Sha256HexSchema } from './wire-primitives.ts';
 
 /** Backup schema identifier written by consumer dev-delivery and verified by SDK readers. */
 export const CONSUMER_DEV_BACKUP_SCHEMA = 'consumer-dev-delivery-backup/v1';
@@ -18,10 +19,37 @@ export const CONSUMER_DEV_TARBALL_DIR_REL = '.devkit/dev-tarballs';
 
 export const CONSUMER_DEV_SHORT_HASH_LENGTH = 12;
 
-const DEV_TARBALL_FILENAME_RE = new RegExp(
-  `^${DEVKIT_PACKAGE_NAME}-dev-([0-9a-f]{${CONSUMER_DEV_SHORT_HASH_LENGTH}})\\.tgz$`,
-  'u',
-);
+/** Receipt schema of a DevKit preview a consumer releases with before DevKit publishes it. */
+export const CONSUMER_PREVIEW_RECEIPT_SCHEMA = 'consumer-devkit-preview/v1';
+
+/** Relative path of the committed DevKit preview receipt under a consumer checkout. */
+export const CONSUMER_PREVIEW_RECEIPT_REL = '.devkit/devkit-preview.json';
+
+/** Relative directory holding the committed DevKit preview archive; it ships with the release tree. */
+export const CONSUMER_PREVIEW_TARBALL_DIR_REL = 'vendor/stitchdevkit';
+
+/**
+ * How a working-tree DevKit reaches a consumer. `dev` is the temporary local delivery, which every
+ * release path refuses; `preview` is a committed archive of a version DevKit has not published yet,
+ * which the consumer releases with until it switches back to npm (`devkit consumer-update`).
+ */
+type ConsumerDevDeliveryKind = 'dev' | 'preview';
+
+const TARBALL_LOCATIONS: Record<
+  ConsumerDevDeliveryKind,
+  { readonly directory: string; readonly infix: string }
+> = {
+  dev: { directory: CONSUMER_DEV_TARBALL_DIR_REL, infix: 'dev' },
+  preview: { directory: CONSUMER_PREVIEW_TARBALL_DIR_REL, infix: 'preview' },
+};
+
+function tarballFilenamePattern(kind: ConsumerDevDeliveryKind): RegExp {
+  return new RegExp(
+    `^${DEVKIT_PACKAGE_NAME}-${TARBALL_LOCATIONS[kind].infix}-([0-9a-f]{${CONSUMER_DEV_SHORT_HASH_LENGTH}})\\.tgz$`,
+    'u',
+  );
+}
+
 const DEV_TARBALL_ANYWHERE_RE = new RegExp(
   `(?:^|/)${DEVKIT_PACKAGE_NAME}-dev-[0-9a-f]{${CONSUMER_DEV_SHORT_HASH_LENGTH}}\\.tgz$`,
   'u',
@@ -30,9 +58,9 @@ const DEV_SDK_CACHE_SEGMENT_RE = /(?:^|\/)dev-sdk(?:\/|$)/u;
 const DEV_SDK_PRERELEASE_TARBALL_RE = /-dev\.s[0-9a-f]{12}\.tgz$/u;
 const WINDOWS_DRIVE_PATH_RE = /^[A-Za-z]:[\\/]/u;
 
-export type ManifestDependencySection = DependencySection | 'overrides';
+type ManifestDependencySection = DependencySection | 'overrides';
 
-export interface ManifestDependencyEntry {
+interface ManifestDependencyEntry {
   readonly section: ManifestDependencySection;
   readonly name: string;
   readonly spec: string;
@@ -52,8 +80,29 @@ export const ConsumerDevBackupSchema = z.strictObject({
 });
 export type ConsumerDevBackup = z.infer<typeof ConsumerDevBackupSchema>;
 
+/** Committed DevKit preview receipt stored at `.devkit/devkit-preview.json`. */
+export const ConsumerPreviewReceiptSchema = z.strictObject({
+  schema: z.literal(CONSUMER_PREVIEW_RECEIPT_SCHEMA),
+  /** The version the DevKit tree declared when it was packed. */
+  version: SemanticVersionSchema,
+  /** SHA-256 of the archive bytes, the identity of the preview. */
+  buildHash: Sha256HexSchema,
+  /** The npm version the consumer pinned before the preview, which the switch back never goes below. */
+  npmVersion: SemanticVersionSchema,
+  /** The DevKit commit the tree stood on, and whether it carried changes beyond it. */
+  source: z.strictObject({
+    commit: GitShaSchema,
+    dirty: z.boolean(),
+  }),
+  installedAt: z.string().min(1),
+});
+export type ConsumerPreviewReceipt = z.infer<typeof ConsumerPreviewReceiptSchema>;
+
 export interface ActiveConsumerDevDelivery {
-  readonly schema: typeof CONSUMER_DEV_BACKUP_SCHEMA;
+  readonly kind: ConsumerDevDeliveryKind;
+  readonly schema:
+    | typeof CONSUMER_DEV_BACKUP_SCHEMA
+    | typeof CONSUMER_PREVIEW_RECEIPT_SCHEMA;
   readonly boundaryRoot: string;
   readonly buildHash: string;
   readonly shortHash: string;
@@ -78,7 +127,7 @@ export type ConsumerDevDeliveryContext =
     }
   | { readonly status: 'invalid'; readonly reason: string };
 
-export type MatchedConsumerDevDeliverySpec =
+type MatchedConsumerDevDeliverySpec =
   | {
       readonly kind: 'dev-tarball';
       readonly tarballAbsolutePath: string;
@@ -184,14 +233,20 @@ export function classifyForbiddenLocalDevSdkSpec(spec: string): string | null {
   return null;
 }
 
-/** Canonical filename for a consumer dev-delivery tarball (`stitchdevkit-dev-<12hex>.tgz`). */
-export function consumerDevTarballFilename(buildHash: string): string {
-  return `${DEVKIT_PACKAGE_NAME}-dev-${buildHash.slice(0, CONSUMER_DEV_SHORT_HASH_LENGTH)}.tgz`;
+/** Canonical filename for a consumer tarball (`stitchdevkit-dev-<12hex>.tgz`, `stitchdevkit-preview-<12hex>.tgz`). */
+export function consumerDevTarballFilename(
+  buildHash: string,
+  kind: ConsumerDevDeliveryKind = 'dev',
+): string {
+  return `${DEVKIT_PACKAGE_NAME}-${TARBALL_LOCATIONS[kind].infix}-${buildHash.slice(0, CONSUMER_DEV_SHORT_HASH_LENGTH)}.tgz`;
 }
 
-/** Canonical consumer-relative POSIX path to the local dev-delivery tarball. */
-export function consumerDevTarballRelativePath(buildHash: string): string {
-  return `${CONSUMER_DEV_TARBALL_DIR_REL}/${consumerDevTarballFilename(buildHash)}`;
+/** Canonical consumer-relative POSIX path to the tarball of a delivery of `kind`. */
+export function consumerDevTarballRelativePath(
+  buildHash: string,
+  kind: ConsumerDevDeliveryKind = 'dev',
+): string {
+  return `${TARBALL_LOCATIONS[kind].directory}/${consumerDevTarballFilename(buildHash, kind)}`;
 }
 
 /** Canonical `file:` dependency spec from `manifestFile` to the dev-delivery tarball under `baseRoot`. */
@@ -199,10 +254,11 @@ export function consumerDevTarballSpecForManifest(
   baseRoot: string,
   manifestFile: string,
   buildHash: string,
+  kind: ConsumerDevDeliveryKind = 'dev',
 ): string {
   const tarballAbs = path.join(
     path.resolve(baseRoot),
-    consumerDevTarballRelativePath(buildHash),
+    consumerDevTarballRelativePath(buildHash, kind),
   );
   const relative = path
     .relative(path.dirname(path.resolve(manifestFile)), tarballAbs)
@@ -218,6 +274,7 @@ export function parseConsumerDevTarballSpec(input: {
   readonly baseRoot: string;
   readonly manifestFile: string;
   readonly spec: string;
+  readonly kind?: ConsumerDevDeliveryKind;
 }): {
   readonly shortHash: string;
   readonly tarballAbsolutePath: string;
@@ -239,11 +296,12 @@ export function parseConsumerDevTarballSpec(input: {
   const tarballRelativePath = path
     .relative(resolvedRoot, resolvedTarball)
     .replaceAll('\\', '/');
-  const expectedPrefix = `${CONSUMER_DEV_TARBALL_DIR_REL}/`;
+  const kind = input.kind ?? 'dev';
+  const expectedPrefix = `${TARBALL_LOCATIONS[kind].directory}/`;
   if (!tarballRelativePath.startsWith(expectedPrefix)) return null;
   const filename = tarballRelativePath.slice(expectedPrefix.length);
   if (filename.includes('/')) return null;
-  const match = DEV_TARBALL_FILENAME_RE.exec(filename);
+  const match = tarballFilenamePattern(kind).exec(filename);
   const shortHash = match?.[1];
   if (!shortHash) return null;
   const canonicalRaw = path.relative(manifestDir, resolvedTarball).replaceAll('\\', '/');
@@ -253,6 +311,14 @@ export function parseConsumerDevTarballSpec(input: {
     tarballAbsolutePath: resolvedTarball,
     tarballRelativePath,
   };
+}
+
+/** True when a `package.json` dependency spec points at a DevKit preview archive. */
+export function isPreviewTarballSpec(spec: string): boolean {
+  if (!spec.startsWith('file:')) return false;
+  const raw = spec.slice('file:'.length).replaceAll('\\', '/');
+  const filename = raw.slice(raw.lastIndexOf('/') + 1);
+  return tarballFilenamePattern('preview').test(filename);
 }
 
 /** True when a `package.json` dependency spec points at a consumer dev-delivery tarball path. */
@@ -281,6 +347,7 @@ export function matchConsumerDevDeliverySpec(input: {
     baseRoot: input.rootDevDelivery.boundaryRoot,
     manifestFile,
     spec: input.spec,
+    kind: input.rootDevDelivery.kind,
   });
   if (fromRoot !== null && fromRoot.shortHash === input.rootDevDelivery.shortHash) {
     return {
@@ -298,6 +365,7 @@ export function matchConsumerDevDeliverySpec(input: {
       baseRoot: ownBoundary.boundaryRoot,
       manifestFile,
       spec: input.spec,
+      kind: ownBoundary.kind,
     });
     if (fromBoundary !== null && fromBoundary.shortHash === ownBoundary.shortHash) {
       return {

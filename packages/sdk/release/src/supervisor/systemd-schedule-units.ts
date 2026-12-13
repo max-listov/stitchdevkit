@@ -37,7 +37,7 @@ import {
  * (measured on systemd 259: read during a run after a failed one, `Result=success`).
  */
 
-export interface ScheduledSystemdUnit {
+interface ScheduledSystemdUnit {
   unit: string;
   artifactRelativePath: string;
   contents: string;
@@ -62,7 +62,7 @@ export interface ScheduledSystemdUnits {
 }
 
 /** Where a scheduled role's runs are recorded: the start of the latest, the end of the last. */
-export function scheduledRunRecords(
+function scheduledRunRecords(
   stateRoot: string,
   unit: string,
 ): { started: string; finished: string } {
@@ -76,8 +76,8 @@ export function scheduledRunRecords(
 /**
  * A shell line systemd runs as root that writes `json` (printf format and its arguments) to
  * `target` through a temporary file and a rename, so a reader never sees half a record. The
- * script is one word of the command line: systemd expands `%` in it (so `encodeArgv` doubles it)
- * and leaves a `$NAME` inside a word to the shell, which reads it from the run's environment.
+ * script is one word of the command line: systemd expands `%` and `$` in it, so `encodeArgv` doubles
+ * both and every `$NAME` reaches the shell, which reads it from the run's environment.
  */
 function recordLine(
   prefix: '+' | '-+',
@@ -259,7 +259,7 @@ const ScheduledRunStartedSchema = z.strictObject({
 });
 
 /** systemd's verdict on a run as `ExecStopPost=` saw it (`$SERVICE_RESULT`, `$EXIT_CODE`, `$EXIT_STATUS`). */
-export const ScheduledRunFinishedSchema = z.strictObject({
+const ScheduledRunFinishedSchema = z.strictObject({
   invocationId: z.string().regex(/^[0-9a-f]{32}$/),
   result: z.string().min(1),
   exitCode: z.string(),

@@ -12,7 +12,6 @@ import {
   readAppsConsoleConfig,
   writeAppsConsoleConfig,
 } from '../src/apps/console-config.ts';
-import { createDefaultAppsUnitController } from '../src/apps/console-control.ts';
 import {
   collectGroupDomains,
   collectRowDomains,
@@ -40,6 +39,7 @@ import {
   normalizePublicationRun,
 } from '../src/apps/console-releases.ts';
 import type { AppsNodeActivity } from '../src/apps/console-telemetry.ts';
+import { createDefaultAppsUnitController } from '../src/apps/console-unit-controller.ts';
 import { terminalKeyEvent } from '../src/apps/terminal-keys.ts';
 import { renderAppsTui } from '../src/apps/tui.ts';
 import { buildReleaseStageLines } from '../src/apps/tui-releases-stages.ts';
@@ -864,6 +864,12 @@ describe('apps console multi-node overlay, domains, and releases analytics', () 
     expect(model.pendingAction?.execution).toEqual({
       kind: 'units',
       units: ['school-dev-backend.service'],
+      target: {
+        kind: 'dev-stand',
+        id: 'proj-school',
+        roles: ['backend'],
+        units: ['school-dev-backend.service'],
+      },
     });
     navigateAppsConsole(model, { type: 'text', text: 'n' });
     expect(model.operation.status).toBe('idle');
@@ -891,7 +897,7 @@ describe('apps console multi-node overlay, domains, and releases analytics', () 
     // Group delete on DEV stand includes hidden completed oneshot (`db-migrate`) alongside active roles
     navigateAppsConsole(model, { type: 'text', text: 'd' });
     expect(model.operation.status).toBe('confirming');
-    expect(model.pendingAction?.action).toBe('delete');
+    expect(model.pendingAction?.action).toBe('remove');
     expect(model.pendingAction?.execution).toEqual({
       kind: 'units',
       units: [
@@ -899,9 +905,19 @@ describe('apps console multi-node overlay, domains, and releases analytics', () 
         'school-dev-frontend.service',
         'school-dev-db-migrate.service',
       ],
+      target: {
+        kind: 'dev-stand',
+        id: 'proj-school',
+        roles: ['backend', 'frontend', 'db-migrate'],
+        units: [
+          'school-dev-backend.service',
+          'school-dev-frontend.service',
+          'school-dev-db-migrate.service',
+        ],
+      },
     });
     const confirmDeleteFrame = Bun.stripANSI(renderAppsTui(model));
-    expect(confirmDeleteFrame).toContain('CONFIRM DELETE');
+    expect(confirmDeleteFrame).toContain('CONFIRM REMOVE');
     expect(confirmDeleteFrame).toContain('Stops and removes owned unit files:');
     expect(confirmDeleteFrame).toContain('school-dev-db-migrate.service');
     navigateAppsConsole(model, { type: 'text', text: 'n' });
@@ -915,10 +931,16 @@ describe('apps console multi-node overlay, domains, and releases analytics', () 
     navigateAppsConsole(model, { type: 'key', name: 'down' });
     if (decodedDelete) navigateAppsConsole(model, decodedDelete);
     expect(model.operation.status).toBe('confirming');
-    expect(model.pendingAction?.action).toBe('delete');
+    expect(model.pendingAction?.action).toBe('remove');
     expect(model.pendingAction?.execution).toEqual({
       kind: 'units',
       units: ['devkit-quick-demo.service'],
+      target: {
+        kind: 'quick-run',
+        id: 'quick-demo/run',
+        roles: ['run'],
+        units: ['devkit-quick-demo.service'],
+      },
     });
     navigateAppsConsole(model, { type: 'text', text: 'n' });
 
@@ -927,7 +949,7 @@ describe('apps console multi-node overlay, domains, and releases analytics', () 
     navigateAppsConsole(model, { type: 'text', text: 'd' });
     expect(model.operation.status).toBe('idle');
     expect(model.message).toBe(
-      'Cannot delete managed production deployment from console; use release retire',
+      'Cannot remove managed production deployment from console; use release retire',
     );
 
     // 4. Linux stop runs `stop` THEN `reset-failed`; Linux delete preflights ownership, timer, symlinks, and prunes release-memory.json
@@ -1018,7 +1040,7 @@ describe('apps console multi-node overlay, domains, and releases analytics', () 
 
     // Negative control: mixed owned + foreign unit refuses BEFORE mutating anything
     const foreignRes = await linuxController({
-      action: 'delete',
+      action: 'remove',
       units: ['school-dev-backend.service', 'foreign-app.service'],
     });
     expect(foreignRes.status).toBe('failed');
@@ -1030,7 +1052,7 @@ describe('apps console multi-node overlay, domains, and releases analytics', () 
 
     // Negative control: symlinked unit refuses via O_NOFOLLOW BEFORE mutating anything
     const symlinkRes = await linuxController({
-      action: 'delete',
+      action: 'remove',
       units: ['linked-app.service'],
     });
     expect(symlinkRes.status).toBe('failed');
@@ -1038,7 +1060,7 @@ describe('apps console multi-node overlay, domains, and releases analytics', () 
 
     // Positive control: deletes owned DEV stand service + companion timer + quick-run, reloads, resets-failed, and prunes release-memory.json
     const deleteRes = await linuxController({
-      action: 'delete',
+      action: 'remove',
       units: ['school-dev-backend.service', 'devkit-quick-demo.service'],
     });
     expect(deleteRes).toEqual({ status: 'ok' });
@@ -1141,7 +1163,7 @@ describe('apps console multi-node overlay, domains, and releases analytics', () 
     }
 
     const darwinForeign = await darwinController({
-      action: 'delete',
+      action: 'remove',
       units: ['com.stitchdevkit.dev.foreign.plist'],
     });
     expect(darwinForeign.status).toBe('failed');
@@ -1149,7 +1171,7 @@ describe('apps console multi-node overlay, domains, and releases analytics', () 
     expect(launchctlCalls).toHaveLength(0);
 
     const darwinOwned = await darwinController({
-      action: 'delete',
+      action: 'remove',
       units: ['com.stitchdevkit.dev.demo-api'],
     });
     expect(darwinOwned).toEqual({ status: 'ok' });
@@ -1195,7 +1217,7 @@ describe('apps console multi-node overlay, domains, and releases analytics', () 
       },
     });
     const guardRes = await guardedController({
-      action: 'delete',
+      action: 'remove',
       units: ['only-pausable.service'],
     });
     expect(guardRes.status).toBe('failed');
@@ -1237,7 +1259,7 @@ describe('apps console multi-node overlay, domains, and releases analytics', () 
     };
     reconcileAppsCollection(pairModel, makeSnapshot('node-dev', [webDaemon, initJob]));
     const pairFrame = Bun.stripANSI(renderAppsTui(pairModel));
-    expect(pairFrame).toContain('▼ pair-dev');
+    expect(pairFrame).toContain('▼ proj-pair');
     expect(pairFrame).toContain('Init jobs');
     expect(pairFrame).toContain('1 done');
     navigateAppsConsole(pairModel, { type: 'text', text: 'd' });
@@ -1245,6 +1267,12 @@ describe('apps console multi-node overlay, domains, and releases analytics', () 
     expect(pairModel.pendingAction?.execution).toEqual({
       kind: 'units',
       units: ['pair-dev-web.service', 'pair-dev-migrate.service'],
+      target: {
+        kind: 'dev-stand',
+        id: 'proj-pair',
+        roles: ['web', 'migrate'],
+        units: ['pair-dev-web.service', 'pair-dev-migrate.service'],
+      },
     });
     navigateAppsConsole(pairModel, { type: 'text', text: 'n' });
 

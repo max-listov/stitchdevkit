@@ -185,7 +185,7 @@ export const DEFAULT_NODE_UPDATE_MAX_ATTEMPTS = 6;
 export const DEFAULT_NODE_UPDATE_RETRY_DELAY_MS = 5_000;
 
 /** Optional bounded retry settings for `nodeUpdateStage` (injectable `wait` for deterministic tests). */
-export interface NodeUpdateRetryPolicy {
+interface NodeUpdateRetryPolicy {
   maxAttempts?: number;
   delayMs?: number;
   wait?: (delayMs: number) => Promise<void>;

@@ -79,7 +79,7 @@ async function setupQualityFixture(
   await symlink(BIOME, path.join(root, 'node_modules/.bin/biome'));
   for (const scanRoot of scanRoots) {
     await mkdir(path.join(root, scanRoot), { recursive: true });
-    await writeFile(path.join(root, scanRoot, 'index.ts'), 'export const ok = true;\n');
+    await writeFile(path.join(root, scanRoot, 'index.ts'), 'console.log("ok", true);\n');
   }
   await typecheckedBy(
     root,
@@ -340,16 +340,16 @@ describe('component-scoped step reuse in verifySelf', () => {
     await mkdir(path.join(value.root, 'packages/b'), { recursive: true });
     await writeFile(
       path.join(value.root, 'packages/shared/util.ts'),
-      'export const s = 1;\n',
+      'console.log("s", 1);\n',
     );
     await writeFile(
       path.join(value.root, 'packages/a/index.ts'),
-      'export const a = 1;\n',
+      'console.log("a", 1);\n',
     );
     await writeFile(path.join(value.root, 'packages/a/run.sh'), '#!/bin/sh\necho a\n');
     await writeFile(
       path.join(value.root, 'packages/b/index.ts'),
-      'export const b = 1;\n',
+      'console.log("b", 1);\n',
     );
     await writeFile(
       value.declarationPath,
@@ -401,7 +401,7 @@ describe('component-scoped step reuse in verifySelf', () => {
     /* Edit package A only -> pkg-a and whole-tree meta re-run; pkg-b is REUSED (skipped in run-progress). */
     await writeFile(
       path.join(value.root, 'packages/a/index.ts'),
-      'export const a = 2;\n',
+      'console.log("a", 2);\n',
     );
     const run2 = await run();
     expect(run2.gates).toBe('executed');
@@ -429,7 +429,7 @@ describe('component-scoped step reuse in verifySelf', () => {
     /* Edit sharedInputs -> all steps re-run. */
     await writeFile(
       path.join(value.root, 'packages/shared/util.ts'),
-      'export const s = 2;\n',
+      'console.log("s", 2);\n',
     );
     expect((await run()).gates).toBe('executed');
     expect([
@@ -596,7 +596,7 @@ describe('QualityWitness attribution, soundness and candidateGateProof under ste
     /* 1. Edit packages/b/index.ts (in rules.scan.roots, outside quality.inputs) -> quality MUST re-run! */
     await writeFile(
       path.join(value.root, 'packages/b/index.ts'),
-      'export const ok = false;\n',
+      'console.log("ok", false);\n',
     );
     await verifySelf({ root: value.root, publicKeyPem: value.publicKeyPem });
     expect([await runCount(countQ), await runCount(countB)]).toEqual([2, 2]);
@@ -726,8 +726,8 @@ describe('QualityWitness attribution, soundness and candidateGateProof under ste
     await setupQualityFixture(value.root, ['packages/b']);
     await mkdir(path.join(value.root, 'packages/a'), { recursive: true });
     await mkdir(path.join(value.root, 'packages/b'), { recursive: true });
-    await writeFile(path.join(value.root, 'packages/a/a.ts'), 'export const a = 1;\n');
-    await writeFile(path.join(value.root, 'packages/b/b.ts'), 'export const b = 1;\n');
+    await writeFile(path.join(value.root, 'packages/a/a.ts'), 'console.log("a", 1);\n');
+    await writeFile(path.join(value.root, 'packages/b/b.ts'), 'console.log("b", 1);\n');
     await writeFile(
       value.declarationPath,
       `${JSON.stringify({

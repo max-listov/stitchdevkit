@@ -45,8 +45,7 @@ const nativeTest = testRequiring(
   ),
 );
 /* The second foreign account of the fixtures is the web server's: `www-data`. */
-const WEB_SERVER_ACCOUNT = SECOND_FOREIGN_ACCOUNT;
-const WEB_SERVER = WEB_SERVER_ACCOUNT.user;
+const WEB_SERVER = SECOND_FOREIGN_ACCOUNT.user;
 const FIRST_SHA = '1'.repeat(40);
 const SECOND_SHA = '2'.repeat(40);
 
@@ -109,7 +108,10 @@ http { access_log off; client_body_temp_path ${nginxRoot}/body; proxy_temp_path 
       expect(await page()).toBe(`200 page of ${FIRST_SHA}`);
       /* The reader crosses the root and no further, and no other account crosses it. */
       expect(
-        asAccount(WEB_SERVER_ACCOUNT, ['ls', path.join(deployment.runtimeRoot, 'state')]),
+        asAccount(SECOND_FOREIGN_ACCOUNT, [
+          'ls',
+          path.join(deployment.runtimeRoot, 'state'),
+        ]),
       ).toBe('EACCES');
       expect(
         asAccount(FOREIGN_ACCOUNT, [

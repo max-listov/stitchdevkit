@@ -4,13 +4,14 @@ import {
   describeMissingNodeDirectories,
   type NodeDirectoryCapability,
   type NodeDirectoryGrants,
+  NodeDirectoryRefusal,
 } from '../contract/node-directories.ts';
 import type { ReleaseProject } from '../contract/project.ts';
 import { readHostAppsProfile } from '../host-apps/profile.ts';
 
 /** Every node directory capability this project's managed bindings ask for. */
-function declaredNodeDirectoryCapabilities(
-  project: ReleaseProject,
+export function declaredNodeDirectoryCapabilities(
+  project: Pick<ReleaseProject, 'processSupervisor'>,
 ): NodeDirectoryCapability[] {
   const bindings = project.processSupervisor.runtimeBindings;
   if (bindings?.kind !== 'systemd') return [];
@@ -35,21 +36,35 @@ export async function resolveNodeDirectoryGrants(input: {
 }): Promise<NodeDirectoryGrants | undefined> {
   const declared = declaredNodeDirectoryCapabilities(input.project);
   if (declared.length === 0) return undefined;
-  const profile = await readHostAppsProfile(
-    input.profileFile ? { profileFile: input.profileFile } : {},
-  ).catch((cause: unknown) => {
-    throw new Error(
-      `node-directory-profile-unavailable: ${declared.join(', ')} declared, but ${
-        isMissing(cause)
-          ? 'this machine has no node profile'
-          : 'its node profile cannot be read'
-      } to resolve them against.`,
-      { cause },
-    );
-  });
+  return grantNodeDirectories(declared, input.profileFile);
+}
+
+/**
+ * What this node's profile grants each capability, every one of them a directory that is there. The
+ * release asks it before it changes anything, and `apps deployment-directories` answers it to a check
+ * on another machine, so the two read one node the same way.
+ */
+export async function grantNodeDirectories(
+  declared: readonly NodeDirectoryCapability[],
+  profileFile?: string | undefined,
+): Promise<NodeDirectoryGrants> {
+  const profile = await readHostAppsProfile(profileFile ? { profileFile } : {}).catch(
+    (cause: unknown) => {
+      throw new NodeDirectoryRefusal(
+        'node-directory-profile-unavailable',
+        `node-directory-profile-unavailable: ${declared.join(', ')} declared, but ${
+          isMissing(cause)
+            ? 'this machine has no node profile'
+            : 'its node profile cannot be read'
+        } to resolve them against.`,
+        { cause },
+      );
+    },
+  );
   const missing = declared.filter((capability) => !profile.directories?.[capability]);
   if (missing.length > 0) {
-    throw new Error(
+    throw new NodeDirectoryRefusal(
+      'node-directory-capability-unavailable',
       describeMissingNodeDirectories(
         missing,
         Object.keys(profile.directories ?? {}).sort(),
@@ -69,7 +84,8 @@ export async function resolveNodeDirectoryGrants(input: {
     grants[capability] = target;
   }
   if (absent.length > 0) {
-    throw new Error(
+    throw new NodeDirectoryRefusal(
+      'node-directory-absent',
       `node-directory-absent: ${absent.join(', ')}. The node declares this directory and it is not there.`,
     );
   }

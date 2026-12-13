@@ -77,9 +77,19 @@ const DELEGATED_HELP_ENTRIES: ReadonlyArray<{
       'Verify installed DevKit release, signed release, or run declared gates [--gate].',
   },
   {
+    name: 'site',
+    description:
+      'Verify a dynamic site on a local stand or compare two reports (verify|compare).',
+  },
+  {
     name: 'quality',
     description:
       'Run semantic quality checks, passport validation, backlog checks, and gate status.',
+  },
+  {
+    name: 'preview',
+    description:
+      'Release with an unpublished family package from its tree, then retire it to npm [add|retire].',
   },
   {
     name: 'vendored',

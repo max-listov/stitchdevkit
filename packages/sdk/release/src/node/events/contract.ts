@@ -32,11 +32,13 @@ export const NodeEventCursorContract = contractPrimitive(NodeEventCursorSchema, 
   pattern: NODE_EVENT_CURSOR_PATTERN.source,
 });
 
-export const NodeEventKindContract = openEnum([
+const NodeEventKindContract = openEnum([
   'app.started',
   'app.stopped',
   'app.failed',
   'app.restarted',
+  /** Somebody asked to start, stop, restart or remove an application, and how it ended. */
+  'app.control',
   'app.healthy',
   'app.unhealthy',
   'release.transition',
@@ -57,7 +59,7 @@ export const NodeEventKindContract = openEnum([
 export const NodeEventKindSchema = NodeEventKindContract.reader;
 export type NodeEventKind = ReaderOf<typeof NodeEventKindContract>;
 
-export const NodeEventSubjectKindContract = openEnum([
+const NodeEventSubjectKindContract = openEnum([
   'app',
   'deployment',
   'release',
@@ -72,7 +74,7 @@ export const NodeEventSubjectKindContract = openEnum([
 export const NodeEventSubjectKindSchema = NodeEventSubjectKindContract.reader;
 export type NodeEventSubjectKind = ReaderOf<typeof NodeEventSubjectKindContract>;
 
-export const NodeEventRefOperationContract = openEnum([
+const NodeEventRefOperationContract = openEnum([
   'host-app-failure-read',
   'node-release-observation-read',
   'node-release-receipt-read',
@@ -110,7 +112,7 @@ const NodeEventContractDef = contractObject(
 );
 export type NodeEventWriter = WriterOf<typeof NodeEventContractDef>;
 export type NodeEvent = ReaderOf<typeof NodeEventContractDef>;
-export const NodeEventContract: ContractShape<
+const NodeEventContract: ContractShape<
   z.ZodType<NodeEventWriter>,
   z.ZodType<NodeEvent>
 > = NodeEventContractDef;

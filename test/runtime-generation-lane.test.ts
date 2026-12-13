@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
-import { mkdir, readFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { trackedFiles } from '../packages/sdk/src/accountability/digests.ts';
 import { bindInstalledTestImports } from '../scripts/installed-test-imports.ts';
 import {
   adaptLaneFile,
@@ -16,6 +17,7 @@ import {
   SHARED_TEST_SUPPORT_DIRECTORY,
   SHARED_TEST_SUPPORT_FILES,
 } from '../scripts/runtime-generation-lane.ts';
+import { git } from './fixtures/git.ts';
 import { packSdkArtifact } from './fixtures/pack-sdk-artifact.ts';
 import { requireProcess } from './fixtures/run-process.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
@@ -139,6 +141,54 @@ test('a stale literal is refused with the file it was looked for in', () => {
       layout,
     }),
   ).toThrow('consumer-owner-native.test.ts: expected the source literal');
+});
+
+test('the installed lane copies source fixtures while an ignored browser probe is live', async () => {
+  const tree = await tempRoot('lane-tree-');
+  const core = 'packages/sdk/test';
+  const release = 'packages/sdk/release/test';
+  const inputs = (await trackedFiles(source)).filter(
+    (file) =>
+      file === '.gitignore' ||
+      SHARED_TEST_SUPPORT_FILES.includes(file) ||
+      file.startsWith(`${core}/`) ||
+      file.startsWith(`${release}/`),
+  );
+  for (const file of inputs) {
+    const target = path.join(tree, file);
+    await mkdir(path.dirname(target), { recursive: true });
+    await copyFile(path.join(source, file), target);
+  }
+  const probe = '.chromium-probe-live';
+  const marker = path.join(probe, 'sentinel.ts');
+  await mkdir(path.join(tree, release, probe));
+  await writeFile(path.join(tree, release, marker), 'export const transient = true;');
+  const asset = 'fixtures/extra input.bin';
+  const bytes = new Uint8Array([0, 9, 255]);
+  await writeFile(path.join(tree, core, asset), bytes);
+  const fixture = path.join(release, 'fixtures/bundled-apps-cli.ts');
+  for (const checkout of [false, true]) {
+    if (checkout) {
+      await git(tree, 'init', '-q');
+      await git(tree, 'add', fixture);
+    }
+    const consumer = await tempRoot('lane-probe-');
+    await installLaneTests({ source: tree, layout: await installedLayout(consumer) });
+    expect(await Bun.file(path.join(consumer, marker)).exists()).toBe(false);
+    expect(
+      await Bun.file(path.join(consumer, CORE_TESTS_DIRECTORY, asset)).bytes(),
+    ).toEqual(bytes);
+    for (const name of laneTestArguments())
+      expect(await Bun.file(path.join(consumer, name)).exists(), name).toBe(true);
+    expect(
+      await Bun.file(path.join(consumer, 'fixtures/bundled-apps-cli.ts')).exists(),
+    ).toBe(true);
+  }
+  await rm(path.join(tree, fixture));
+  const broken = await installedLayout(await tempRoot('lane-missing-'));
+  await expect(installLaneTests({ source: tree, layout: broken })).rejects.toThrow(
+    'Lane substitutions name test files that do not exist: fixtures/bundled-apps-cli.ts',
+  );
 });
 
 test('the installed tests point at the archives and carry their fixtures', async () => {

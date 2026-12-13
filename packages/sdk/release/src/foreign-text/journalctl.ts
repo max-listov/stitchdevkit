@@ -62,7 +62,7 @@ const UNIT_CONSUMED_LINE =
 const BYTE_SUFFIXES = ['B', 'K', 'M', 'G', 'T', 'P', 'E'];
 
 /** What a unit's journal says about how it ended. */
-export interface UnitEndRecord {
+interface UnitEndRecord {
   /** The unit's result line is in the text: systemd has ended it. */
   ended: boolean;
   /** The result a `Failed with result` line names, `null` for a unit that succeeded or has not ended. */

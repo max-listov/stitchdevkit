@@ -152,8 +152,7 @@ async function readRuns(
 }
 
 type ActiveBaselineRead =
-  | { baseline: EpochBaseline | null }
-  | { refusal: NodeEpochRefusal };
+  { baseline: EpochBaseline | null } | { refusal: NodeEpochRefusal };
 
 /** Reads `active.json` and verifies its placement identity against the requested deployment. */
 async function readVerifiedActiveBaseline(

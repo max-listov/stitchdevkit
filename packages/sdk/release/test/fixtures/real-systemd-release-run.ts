@@ -74,7 +74,7 @@ export type ReleaseRunConfig = z.infer<typeof ReleaseRunConfigSchema>;
 export const RELEASE_PATH_ROLE = 'api';
 export const RELEASE_PATH_ACCOUNT = { user: 'nobody', group: 'nogroup', uid: 65534 };
 /** Where the role keeps what it writes, reached through the link the engine puts in the release. */
-export const RELEASE_PATH_STATE = `dist/cache/${RELEASE_PATH_ROLE}`;
+const RELEASE_PATH_STATE = `dist/cache/${RELEASE_PATH_ROLE}`;
 
 const runtime: ReleaseRuntimeAdapter = {
   id: 'probe-runtime',
@@ -99,9 +99,7 @@ export function unitOf(probe: string): string {
   return `${probe}-${RELEASE_PATH_ROLE}.service`;
 }
 
-export async function releasePathProject(
-  config: ReleaseRunConfig,
-): Promise<ReleaseProject> {
+async function releasePathProject(config: ReleaseRunConfig): Promise<ReleaseProject> {
   /* An absolute launcher every account may run; the runner's own may sit behind a home. */
   const launcher = config.nodeManagedLauncher
     ? undefined

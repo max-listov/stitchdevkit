@@ -325,10 +325,9 @@ describe('the port the node issued is the port that is used', () => {
     const before = JSON.stringify({ schema: 'node-routes/v1', revision: 0, routes: [] });
     await writeFile(file, before);
     const host = nginx();
-    const original = writeFileAtomic;
     const write: typeof writeFileAtomic = async (target, bytes, options) => {
       if (target === file) throw new Error('injected-registry-writer-failure');
-      return original(target, bytes, options);
+      return writeFileAtomic(target, bytes, options);
     };
     mock.module('stitchkit/files', () => ({ writeFileAtomic: write }));
     const reload = spyOn(host.driver, 'reload');
@@ -363,7 +362,7 @@ describe('the port the node issued is the port that is used', () => {
       expect(reload).toHaveBeenCalledTimes(2);
       expect(await Bun.file(file).text()).toBe(before);
     } finally {
-      mock.module('stitchkit/files', () => ({ writeFileAtomic: original }));
+      mock.module('stitchkit/files', () => ({ writeFileAtomic: writeFileAtomic }));
       reload.mockRestore();
       diagnostics.mockRestore();
     }

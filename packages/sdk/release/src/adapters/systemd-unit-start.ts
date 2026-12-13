@@ -2,7 +2,7 @@ import { parseProperties, scalarProperty } from '../foreign-text/systemctl.ts';
 import { systemdUnitAwaitsRestart } from '../supervisor/systemd-unit-lifecycle.ts';
 
 /** The three properties that say whether systemd still holds a unit's failure against it. */
-export interface SystemdUnitProperties {
+interface SystemdUnitProperties {
   loadState: string;
   activeState: string;
   subState: string;

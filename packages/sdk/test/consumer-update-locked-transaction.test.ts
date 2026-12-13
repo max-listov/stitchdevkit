@@ -2,10 +2,11 @@ import { expect, test } from 'bun:test';
 import { chmod, mkdir, readFile, stat, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
+import { MINIMUM_CONSUMER_RELEASE } from '../src/consumer-update/owner-protocol.ts';
 import { createConsumerUpdatePlan } from '../src/consumer-update/plan.ts';
 import { createConsumerInstallPlan } from '../src/index.ts';
 import { applyPlanUnderTest } from './fixtures/apply-plan.ts';
-import { createSuiteFixture } from './fixtures/suite-fixture.ts';
+import { createSuiteFixture, releaseAfterMinimum } from './fixtures/suite-fixture.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -92,7 +93,7 @@ test('failed install rollback preserves a pre-existing empty consumer directory'
 });
 
 test('successful install and update preserve 0600 and 0400 file modes on package.json', async () => {
-  const input = await createSuiteFixture(tempRoot, '0.234.0');
+  const input = await createSuiteFixture(tempRoot, MINIMUM_CONSUMER_RELEASE);
   const packagePath = path.join(input.consumerRoot, 'package.json');
   await chmod(packagePath, 0o600);
 
@@ -101,7 +102,12 @@ test('successful install and update preserve 0600 and 0400 file modes on package
   );
   expect((await stat(packagePath)).mode & 0o777).toBe(0o600);
 
-  const next = await createSuiteFixture(tempRoot, '0.235.0', {}, input.origin);
+  const next = await createSuiteFixture(
+    tempRoot,
+    releaseAfterMinimum(1),
+    {},
+    input.origin,
+  );
   const update = await createConsumerUpdatePlan({
     consumerRoot: input.consumerRoot,
     suiteManifestPath: next.suiteManifestPath,
@@ -109,10 +115,17 @@ test('successful install and update preserve 0600 and 0400 file modes on package
   });
   expect((await applyPlanUnderTest(update)).mode).toBe('applied');
   expect((await stat(packagePath)).mode & 0o777).toBe(0o600);
-  expect(await readFile(packagePath, 'utf8')).toContain('stitchdevkit-0.235.0.tgz');
+  expect(await readFile(packagePath, 'utf8')).toContain(
+    `stitchdevkit-${releaseAfterMinimum(1)}.tgz`,
+  );
 
   await chmod(packagePath, 0o400);
-  const third = await createSuiteFixture(tempRoot, '0.236.0', {}, input.origin);
+  const third = await createSuiteFixture(
+    tempRoot,
+    releaseAfterMinimum(2),
+    {},
+    input.origin,
+  );
   const readOnlyUpdate = await createConsumerUpdatePlan({
     consumerRoot: input.consumerRoot,
     suiteManifestPath: third.suiteManifestPath,
@@ -120,11 +133,13 @@ test('successful install and update preserve 0600 and 0400 file modes on package
   });
   expect((await applyPlanUnderTest(readOnlyUpdate)).mode).toBe('applied');
   expect((await stat(packagePath)).mode & 0o777).toBe(0o400);
-  expect(await readFile(packagePath, 'utf8')).toContain('stitchdevkit-0.236.0.tgz');
+  expect(await readFile(packagePath, 'utf8')).toContain(
+    `stitchdevkit-${releaseAfterMinimum(2)}.tgz`,
+  );
 });
 
 test('incomplete rollback attaches the original failure as AggregateError cause', async () => {
-  const input = await createSuiteFixture(tempRoot, '0.234.0');
+  const input = await createSuiteFixture(tempRoot, MINIMUM_CONSUMER_RELEASE);
   expect((await applyPlanUnderTest(await createConsumerInstallPlan(input))).mode).toBe(
     'applied',
   );
@@ -134,7 +149,12 @@ test('incomplete rollback attaches the original failure as AggregateError cause'
     packagePath,
     `${JSON.stringify({ ...manifest, scripts: { postinstall: 'exit 9' } })}\n`,
   );
-  const next = await createSuiteFixture(tempRoot, '0.235.0', {}, input.origin);
+  const next = await createSuiteFixture(
+    tempRoot,
+    releaseAfterMinimum(1),
+    {},
+    input.origin,
+  );
   const update = await createConsumerUpdatePlan({
     consumerRoot: input.consumerRoot,
     suiteManifestPath: next.suiteManifestPath,

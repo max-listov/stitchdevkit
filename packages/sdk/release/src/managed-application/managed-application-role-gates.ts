@@ -7,7 +7,7 @@ import {
 } from '../contract/managed-application-gates.ts';
 
 /** What a role declares for its own gates. */
-export interface RoleGateDeclaration {
+interface RoleGateDeclaration {
   id: string;
   packageRoot?: string | undefined;
   scripts?: { check?: string | undefined; test?: string | undefined } | undefined;
@@ -15,7 +15,7 @@ export interface RoleGateDeclaration {
 }
 
 /** Where the application's own gates run and what they run. */
-export interface ApplicationGateContext {
+interface ApplicationGateContext {
   applicationPackageRoot: string;
   applicationGates: readonly ManagedApplicationGate[];
 }
@@ -74,7 +74,7 @@ export function roleGatesBesideApplication(
  * running as the application's. Two declared limits that differ for one gate cannot both hold and
  * are returned as conflicts for the declaration to refuse; nothing is dropped silently.
  */
-export function mergedApplicationGateLimits(input: {
+function mergedApplicationGateLimits(input: {
   roles: readonly RoleGateDeclaration[];
   context: ApplicationGateContext;
   applicationGateLimits: BuildResourceLimits | undefined;

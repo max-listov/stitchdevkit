@@ -58,7 +58,7 @@ import {
  * The switch this node declares, answering on its control socket, or a refusal that names what to
  * do: a release through the switch never installs it, it requires it.
  */
-export async function nodeTrafficSwitch(
+async function nodeTrafficSwitch(
   layout: TrafficSwitchNodeLayout = trafficSwitchNodeLayout(),
 ): Promise<TrafficSwitchClient> {
   const observed = await observeNodeTrafficSwitch(layout);
@@ -74,7 +74,7 @@ export async function nodeTrafficSwitch(
 }
 
 /** What a switch handoff hands the release as its evidence of where the traffic went. */
-export interface SwitchTargetBindingHandoff {
+interface SwitchTargetBindingHandoff {
   handoff: SystemdTargetBindingHandoff;
   /** Every move of every handoff this value ran, in order. */
   readonly moves: readonly SwitchTrafficMove[];

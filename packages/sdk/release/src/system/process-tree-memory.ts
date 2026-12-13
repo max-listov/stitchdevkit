@@ -16,9 +16,28 @@ const PS_TIMEOUT_MS = 2_000;
 const PS_MAX_BYTES = 4 * 1024 * 1024;
 const KIB = 1_024;
 
-export interface ProcessTreeMemoryOptions {
+interface ProcessTreeMemoryOptions {
   readonly platform?: NodeJS.Platform;
   readonly readPsTable?: () => Promise<string>;
+  readonly listPids?: () => Promise<readonly string[]>;
+  readonly readProcFile?: (file: string) => Promise<string | null>;
+}
+
+/** Whether a Linux `/proc/<pid>/*` read failed because the process exited between open() and read(). */
+function isProcessGone(error: unknown): boolean {
+  return error instanceof Error && 'code' in error && error.code === 'ESRCH';
+}
+
+async function readProcTextOrNull(
+  file: string,
+  read: (target: string) => Promise<string | null> = readTextOrNull,
+): Promise<string | null> {
+  try {
+    return await read(file);
+  } catch (error) {
+    if (isProcessGone(error)) return null;
+    throw error;
+  }
 }
 
 /** Whether this platform has a supported process-tree RSS sampler (`linux` `/proc` or `darwin` `ps`). */
@@ -29,10 +48,13 @@ export function isProcessTreeMemorySupported(
 }
 
 /** Every process and its parent, as Linux `/proc` holds them now; a process gone while read is left out. */
-async function linuxProcessParents(): Promise<Map<number, number>> {
+async function linuxProcessParents(
+  options?: Pick<ProcessTreeMemoryOptions, 'listPids' | 'readProcFile'>,
+): Promise<Map<number, number>> {
   const parents = new Map<number, number>();
-  for (const pid of await listProcessIds()) {
-    const stat = await readTextOrNull(`/proc/${pid}/stat`);
+  const pids = await (options?.listPids ?? listProcessIds)();
+  for (const pid of pids) {
+    const stat = await readProcTextOrNull(`/proc/${pid}/stat`, options?.readProcFile);
     const parent = stat === null ? Number.NaN : Number(procStatParent(stat));
     if (Number.isSafeInteger(parent)) parents.set(Number(pid), parent);
   }
@@ -107,7 +129,7 @@ export async function childProcessIds(
   if (!isProcessTreeMemorySupported(platform)) return [];
   const parents =
     platform === 'linux'
-      ? await linuxProcessParents()
+      ? await linuxProcessParents(options)
       : parsePsProcessTable(await (options?.readPsTable ?? readPsProcessTable)()).parents;
   const children: number[] = [];
   for (const [pid, of] of parents) if (of === parent) children.push(pid);
@@ -138,12 +160,12 @@ export async function processTreeResidentBytes(
     }
     return sums;
   }
-  const parents = await linuxProcessParents();
+  const parents = await linuxProcessParents(options);
   const sums = new Map<number, number>();
   for (const pid of parents.keys()) {
     const root = rootOfProcess(pid, roots, parents);
     if (root === null) continue;
-    const status = await readTextOrNull(`/proc/${pid}/status`);
+    const status = await readProcTextOrNull(`/proc/${pid}/status`, options?.readProcFile);
     const resident = status === null ? null : procStatusResidentBytes(status);
     if (resident !== null) sums.set(root, (sums.get(root) ?? 0) + resident);
   }

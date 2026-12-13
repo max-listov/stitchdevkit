@@ -33,7 +33,7 @@ import {
 } from './remote.ts';
 import { readEpochStatus, renderEpochStatus } from './status.ts';
 
-export interface EpochCliInput {
+interface EpochCliInput {
   /**
    * The project's release declaration: its identity, the host its node answers on and its
    * `epochs` (logs the node does not own, the numbers script).
@@ -159,7 +159,7 @@ function identityOf(project: EpochCliInput['project']): ReleaseObservationIdenti
   return identity;
 }
 
-export interface RepositoryEpochCliInput {
+interface RepositoryEpochCliInput {
   projectRoot: string;
   args: string[];
   now?: () => Date;

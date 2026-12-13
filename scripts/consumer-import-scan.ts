@@ -39,7 +39,7 @@ const DEFAULT = new RegExp(
 const DYNAMIC = new RegExp(String.raw`\bimport\(\s*${SPECIFIER}\s*\)`, 'g');
 const BARE = new RegExp(String.raw`\bimport\s*${SPECIFIER}`, 'g');
 
-export type ImportedNames = Map<string, Set<string>>;
+type ImportedNames = Map<string, Set<string>>;
 
 function note(found: ImportedNames, specifier: string, name: string): void {
   const names = found.get(specifier) ?? new Set<string>();
