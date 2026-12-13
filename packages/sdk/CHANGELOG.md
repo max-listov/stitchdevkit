@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.313.2 — 2026-12-13
+
+Reads systemd journal namespaces in epoch context windows so managed systemd applications report real signatures and days clean.
+
+### Added
+
+- Stream systemd unit logs from declared journal namespaces (`operator.log: { kind: 'journal', namespace }`) and host default journals during `devkit release epoch context` (`node-epoch window`).
+  - Reads `journalctl` output through `runFiniteCommand` in constant memory under the epoch `ReadBudget`, supports JSON `ts` fields alongside `time`/`timestamp` and falls back to journald `__REALTIME_TIMESTAMP`, joins multiline stack frames per stream, maps `PRIORITY <= 4` to `err`, treats uncreated/empty namespaces as measured zero (`complete`), and fails closed with PII-safe `journal-unreadable` tokens on real journald failures or budget stops.
+  - Preserves honest `journal-source` unavailable reporting in `epoch reset` previews (`previewReset`), since physical file truncation does not clear journald namespaces.
+
 ## 0.313.1 — 2026-12-13
 
 Fixes launch-diff reporting false executable and args drift for applications running under the node-managed Bun runtime.

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { chmod, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { absentPath, temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { createSystemdJournalReader } from '../src/epochs/journal-reader.ts';
 import { readEpochWindow } from '../src/epochs/window.ts';
 import type { EpochSourceSpec } from '../src/epochs/window-contract.ts';
@@ -266,7 +266,10 @@ process.exit(1);
         },
       ],
       readJournal: createSystemdJournalReader({
-        journalctl: '/nonexistent/stitchdevkit-journalctl',
+        journalctl: absentPath(
+          await tempRoot('epochs-missing-'),
+          'stitchdevkit-journalctl',
+        ),
       }),
     });
     expect(missing.sources[0]?.status).toBe('unavailable');
@@ -333,6 +336,7 @@ await Bun.sleep(10_000);
     expect(timedOut.daysClean).toBeNull();
 
     const controller = new AbortController();
+    // sleeps: give the hanging fake journalctl subprocess time to start before triggering a mid-flight abort
     const timer = setTimeout(() => controller.abort(), 120);
     try {
       const aborted = await readEpochWindow({

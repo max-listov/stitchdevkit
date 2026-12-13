@@ -13,6 +13,7 @@ import {
   JOURNAL_NO_ENTRIES_LINE,
 } from '../foreign-text/journalctl.ts';
 import { formatJournalctlSinceUtc } from '../host-apps/log-query.ts';
+import { causeTree } from '../terminal/cause-tree.ts';
 import {
   CONTINUATION,
   LineSplitter,
@@ -185,12 +186,10 @@ class BoundedBytesBuffer {
 }
 
 function safeErrnoOf(error: unknown): string | undefined {
-  let cursor: unknown = error;
-  for (let depth = 0; depth < 4 && cursor instanceof Error; depth += 1) {
-    if ('code' in cursor && typeof cursor.code === 'string') {
-      if (ERRNO_TOKEN.test(cursor.code)) return cursor.code;
+  for (const value of causeTree(error, 4)) {
+    if (value instanceof Error && 'code' in value && typeof value.code === 'string') {
+      if (ERRNO_TOKEN.test(value.code)) return value.code;
     }
-    cursor = cursor.cause;
   }
   return undefined;
 }
