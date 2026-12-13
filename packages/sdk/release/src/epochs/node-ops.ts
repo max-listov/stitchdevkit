@@ -9,6 +9,7 @@ import {
   type UnavailableLogSource,
 } from './baseline-contract.ts';
 import { EpochBaselineConflictError, readActiveBaseline } from './baseline-store.ts';
+import type { EpochJournalReader } from './journal-reader.ts';
 import { collectLogInventory, nodeOwnedRouteLogs } from './log-files.ts';
 import type {
   NodeEpochRefusal,
@@ -51,6 +52,7 @@ export interface NodeEpochEnvironment {
     since: string;
   }) => Promise<ReleaseRunsRead>;
   inspectWriters?: ResetHost['inspectWriters'];
+  readJournal?: EpochJournalReader;
 }
 
 export function installedNodeEpochEnvironment(): NodeEpochEnvironment {
@@ -186,6 +188,7 @@ async function readWindow(
     to: now.toISOString(),
     sources: windowSources(inventory),
     limits: { nginxErrorTimeZone: env.timeZone },
+    ...(env.readJournal ? { readJournal: env.readJournal } : {}),
   });
   const runs = await readRuns(env, request.identity, new Date(windowFrom).toISOString());
   const resources = processResources({

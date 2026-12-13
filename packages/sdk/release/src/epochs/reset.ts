@@ -73,7 +73,13 @@ export async function previewReset(host: ResetHost): Promise<ResetPreview> {
     files: inventory.files,
     untouched: await untouchedBeside(host.subject.runtimeRoot, inventory.files),
     blocked: inventory.blocked,
-    unavailable: inventory.unavailable,
+    unavailable: [
+      ...inventory.unavailable,
+      ...inventory.journals.map((journal) => ({
+        origin: journal.origin,
+        reason: 'journal-source',
+      })),
+    ],
     digest: resetDigest(inventory.files),
   };
 }

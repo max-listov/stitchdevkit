@@ -220,9 +220,7 @@ nativeTest(
       const started = processSnapshotEpochStartMs(preserved);
       expect(started).not.toBeNull();
       expect(Date.now() - (started ?? Number.NaN)).toBeGreaterThanOrEqual(0);
-      const resources = await readSystemdResources([
-        { id: 'worker', unit, logRelativePath: null },
-      ]);
+      const resources = await readSystemdResources([{ id: 'worker', unit, log: null }]);
       expect(resources.unavailable).toEqual([]);
       expect(resources.rows[0]?.pid).toBe(before.pid);
       expect(resources.rows[0]?.uptimeMs).toBeGreaterThan(0);

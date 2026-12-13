@@ -29,14 +29,28 @@ export type EpochStream = z.infer<typeof EpochStreamSchema>;
 const EpochSourceStatusSchema = z.enum(['complete', 'partial', 'unavailable']);
 export type EpochSourceStatus = z.infer<typeof EpochSourceStatusSchema>;
 
-/** What the caller hands over: the engine reads these files and discovers nothing. */
-const EpochSourceSpecSchema = z.object({
-  id: z.string().min(1),
-  kind: EpochSourceKindSchema,
-  files: z.array(z.string().min(1)),
-  /** Files the declaration names that could not be listed, and why; each keeps the source from being complete. */
-  unlisted: z.array(z.string().min(1)).optional(),
+/** A systemd unit whose output is read from journald rather than a file path. */
+const EpochJournalSpecSchema = z.strictObject({
+  unit: z.string().min(1),
+  namespace: z.string().min(1).nullable(),
 });
+export type EpochJournalSpec = z.infer<typeof EpochJournalSpecSchema>;
+
+/** What the caller hands over: the engine reads these files or journal and discovers nothing. */
+export const EpochSourceSpecSchema = z
+  .object({
+    id: z.string().min(1),
+    kind: EpochSourceKindSchema,
+    files: z.array(z.string().min(1)),
+    journal: EpochJournalSpecSchema.optional(),
+    /** Files the declaration names that could not be listed, and why; each keeps the source from being complete. */
+    unlisted: z.array(z.string().min(1)).optional(),
+  })
+  .refine(
+    (spec) =>
+      spec.journal === undefined || (spec.kind === 'app' && spec.files.length === 0),
+    'a journal source must have kind app and no file paths',
+  );
 export type EpochSourceSpec = z.infer<typeof EpochSourceSpecSchema>;
 
 const EpochWindowLimitsSchema = z.object({
@@ -67,6 +81,7 @@ const SourceReasonCodeSchema = z.enum([
   'file-unreadable',
   'file-unsupported',
   'file-not-safe',
+  'journal-unreadable',
   'byte-budget',
   'time-budget',
   'aborted',

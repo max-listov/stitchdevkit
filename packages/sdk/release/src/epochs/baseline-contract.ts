@@ -188,6 +188,14 @@ export const UnavailableLogSourceSchema = z.strictObject({
 });
 export type UnavailableLogSource = z.infer<typeof UnavailableLogSourceSchema>;
 
+/** A systemd unit whose output lives in journald rather than a file under `<runtimeRoot>/state`. */
+const JournalLogSourceSchema = z.strictObject({
+  origin: z.string().min(1),
+  unit: z.string().min(1),
+  namespace: z.string().min(1).nullable(),
+});
+export type JournalLogSource = z.infer<typeof JournalLogSourceSchema>;
+
 /** A source the deployment declares, whether or not any of its files could be listed. */
 const DeclaredLogSourceSchema = z.strictObject({
   origin: z.string().min(1),
@@ -197,6 +205,7 @@ const DeclaredLogSourceSchema = z.strictObject({
 const LogInventorySchema = z.strictObject({
   sources: z.array(DeclaredLogSourceSchema),
   files: z.array(LogFileSchema),
+  journals: z.array(JournalLogSourceSchema),
   blocked: z.array(BlockedLogFileSchema),
   unavailable: z.array(UnavailableLogSourceSchema),
 });

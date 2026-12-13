@@ -1,6 +1,10 @@
 import path from 'node:path';
 import { describeAppRecord } from './app-line.ts';
 import {
+  defaultSystemdJournalReader,
+  type EpochJournalReader,
+} from './journal-reader.ts';
+import {
   inventoryLogFiles,
   LogFileError,
   type LogRecord,
@@ -120,6 +124,7 @@ export async function scanSource(
   bounds: WindowBounds,
   limits: EpochWindowLimits,
   budget: ReadBudget,
+  readJournal: EpochJournalReader = defaultSystemdJournalReader,
 ): Promise<SourceScan> {
   const inventory = await inventoryLogFiles(spec.files, bounds.epochStart);
   const table = new SignatureTable(limits.maxSignaturesPerSource, bounds.windowFrom);
@@ -135,23 +140,25 @@ export async function scanSource(
     unparsed: 0,
   };
   const reasons: SourceReason[] = inventory.failures.map(reasonOf);
-  if (spec.files.length === 0) reasons.push({ code: 'no-files' });
+  if (spec.files.length === 0 && spec.journal === undefined)
+    reasons.push({ code: 'no-files' });
   for (const detail of spec.unlisted ?? []) reasons.push({ code: 'not-listed', detail });
 
   /**
    * An independent record needs its own time: neighbours and file mtime do not prove an
    * event's date, even inside one window. Stack frames belong to the dated parent record
-   * assembled by RecordAssembler and retain its time.
+   * assembled by RecordAssembler and retain its time. Journal records carry systemd's own
+   * `__REALTIME_TIMESTAMP` when the message body itself carries no stamp.
    */
   const takeFrom = (stream: EpochStream) => {
-    return (record: LogRecord): void => {
+    return (record: LogRecord, fallbackAtMs?: number): void => {
       counters.recordsRead += 1;
       const classified = classify(spec.kind, record, stream, limits);
       if (!classified) {
         counters.unparsed += 1;
         return;
       }
-      const at = classified.at;
+      const at = classified.at ?? fallbackAtMs;
       if (at === undefined) {
         counters.untimestamped += 1;
         if (isSevereObservation(classified.observation))
@@ -165,6 +172,38 @@ export async function scanSource(
       if (classified.observation) table.record(classified.observation, at, inWindow);
     };
   };
+
+  let journalCompleted = false;
+  if (spec.journal !== undefined) {
+    tally.stoppedBy = budget.check(tally.bytes);
+    if (tally.stoppedBy) {
+      reasons.push(stopReason(tally.stoppedBy, true, 'journal'));
+    } else {
+      const takeOut = takeFrom('out');
+      const takeErr = takeFrom('err');
+      const result = await readJournal({
+        journal: spec.journal,
+        bounds,
+        budget,
+        tally,
+        onEvent: (event) => {
+          if (event.kind === 'unparsed') {
+            counters.recordsRead += 1;
+            counters.unparsed += 1;
+            return;
+          }
+          (event.stream === 'err' ? takeErr : takeOut)(event.record, event.realtimeAtMs);
+        },
+      });
+      if (result.unreadableDetail !== null) {
+        reasons.push({ code: 'journal-unreadable', detail: result.unreadableDetail });
+      } else if (tally.stoppedBy !== undefined) {
+        reasons.push(stopReason(tally.stoppedBy, false, 'journal'));
+      } else {
+        journalCompleted = true;
+      }
+    }
+  }
 
   for (const [index, file] of inventory.files.entries()) {
     tally.stoppedBy = budget.check(tally.bytes);
@@ -201,7 +240,13 @@ export async function scanSource(
       detail: `${table.overflowRecords} record(s) beyond ${limits.maxSignaturesPerSource} signatures`,
     });
   }
-  return { status: statusOf(spec, counters, reasons), reasons, table, counters, tally };
+  return {
+    status: statusOf(spec, counters, reasons, journalCompleted),
+    reasons,
+    table,
+    counters,
+    tally,
+  };
 }
 
 /** A record that may have said something new: warn or worse, or an nginx 5xx. */
@@ -237,15 +282,18 @@ function lostRecordReasons(
   return reasons;
 }
 
-/** A budget stop names its kind and how many listed files it left unread. */
+/** A budget stop names its kind and how many listed files (or the journal stream) it left unread. */
 function stopReason(
   stop: StopReason,
   beforeStart: boolean,
-  unreadFiles: number,
+  unread: number | 'journal',
 ): SourceReason {
   return {
     code: beforeStart ? 'budget-exhausted-before-start' : stop,
-    detail: `${stop}: ${unreadFiles} file(s) not read in full`,
+    detail:
+      unread === 'journal'
+        ? `${stop}: journal stream not read in full`
+        : `${stop}: ${unread} file(s) not read in full`,
   };
 }
 
@@ -253,7 +301,13 @@ function statusOf(
   spec: EpochSourceSpec,
   counters: SourceCounters,
   reasons: readonly SourceReason[],
+  journalCompleted: boolean,
 ): EpochSourceStatus {
+  if (spec.journal !== undefined) {
+    const measured = journalCompleted || counters.recordsRead > 0;
+    if (!measured) return 'unavailable';
+    return reasons.length === 0 ? 'complete' : 'partial';
+  }
   const nothingMeasured = counters.filesRead === 0;
   const onlyOldFiles =
     spec.files.length > 0 && counters.filesSkippedBeforeEpoch === spec.files.length;

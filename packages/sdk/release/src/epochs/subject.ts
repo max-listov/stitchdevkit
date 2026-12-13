@@ -39,14 +39,18 @@ export class EpochSubjectError extends Error {
   }
 }
 
+/** Where a systemd target's logs live as declared in the runtime manifest. */
+export type EpochSystemdLog =
+  { kind: 'file'; relativePath: string } | { kind: 'journal'; namespace: string | null };
+
 /** What the epoch layer needs to know about one deployment: where it lives and what serves. */
 export interface EpochSubject {
   identity: ReleaseObservationIdentity;
   runtimeRoot: string;
   releaseSha: string;
   activatedAt: string;
-  /** `logRelativePath` is relative to `<runtimeRoot>/state`; `null` when the unit logs to the journal. */
-  systemdTargets: { id: string; unit: string; logRelativePath: string | null }[];
+  /** `log` is `null` when the manifest declared no operator log source for the unit. */
+  systemdTargets: { id: string; unit: string; log: EpochSystemdLog | null }[];
   /** Targets whose logs this layer does not read, named so their absence is visible. */
   unreadTargets: { id: string; kind: 'docker' }[];
   routes: {
@@ -110,7 +114,12 @@ export async function resolveEpochSubject(input: {
       subject.systemdTargets.push({
         id: target.id,
         unit: target.unit,
-        logRelativePath: log?.kind === 'file' ? log.relativePath : null,
+        log:
+          log?.kind === 'file'
+            ? { kind: 'file', relativePath: log.relativePath }
+            : log?.kind === 'journal'
+              ? { kind: 'journal', namespace: log.namespace ?? null }
+              : null,
       });
     } else if (target.kind === 'docker') {
       subject.unreadTargets.push({ id: target.id, kind: 'docker' });

@@ -14,6 +14,7 @@ import { routeLogSources } from '../node/route/route-logging.ts';
 import type {
   BlockedLogFile,
   ExtraLogDeclaration,
+  JournalLogSource,
   LogFile,
   LogFileAction,
   LogFileKind,
@@ -100,6 +101,7 @@ export function nodeOwnedRouteLogs(input: {
 class InventoryBuilder {
   readonly sources = new Map<string, EpochSourceKind>();
   readonly files = new Map<string, LogFile>();
+  readonly journals = new Map<string, JournalLogSource>();
   readonly blocked: BlockedLogFile[] = [];
   readonly unavailable: LogInventory['unavailable'] = [];
   readonly #protectedPaths: ReadonlySet<string>;
@@ -158,12 +160,31 @@ class InventoryBuilder {
     origin: string,
     scope: LogScope,
   ): Promise<LogFile | null> {
+    if (this.journals.has(origin))
+      throw new Error(
+        `epoch-source-storage-conflict: ${origin} mixes journal and file logs`,
+      );
     if (this.files.has(file)) return null;
     const facts = await this.admit(file, origin, scope);
     if (!facts) return null;
     const entry: LogFile = { ...facts, kind, action, origin };
     this.files.set(file, entry);
     return entry;
+  }
+
+  addJournal(source: JournalLogSource): void {
+    for (const file of this.files.values()) {
+      if (file.origin === source.origin)
+        throw new Error(
+          `epoch-source-storage-conflict: ${source.origin} mixes journal and file logs`,
+        );
+    }
+    const existing = this.journals.get(source.origin);
+    if (existing && canonicalJson(existing) !== canonicalJson(source))
+      throw new Error(
+        `epoch-source-storage-conflict: ${source.origin} declares two journal sources`,
+      );
+    this.journals.set(source.origin, source);
   }
 
   /** Rotations of `active`: removable only when the same user owns them, readable otherwise. */
@@ -208,6 +229,9 @@ class InventoryBuilder {
       sources: [...this.sources].map(([origin, kind]) => ({ origin, kind })),
       files: [...this.files.values()].sort((left, right) =>
         left.path.localeCompare(right.path),
+      ),
+      journals: [...this.journals.values()].sort((left, right) =>
+        left.origin.localeCompare(right.origin),
       ),
       blocked: this.blocked,
       unavailable: this.unavailable,
@@ -324,12 +348,20 @@ export async function collectLogInventory(
   const stateScope = scopeBelow(stateRoot);
   for (const target of input.subject.systemdTargets) {
     builder.declare(target.unit, 'app');
-    if (target.logRelativePath === null) {
-      builder.unavailable.push({ origin: target.unit, reason: 'journal-source' });
+    if (target.log === null) {
+      builder.unavailable.push({ origin: target.unit, reason: 'log-source-undeclared' });
+      continue;
+    }
+    if (target.log.kind === 'journal') {
+      builder.addJournal({
+        origin: target.unit,
+        unit: target.unit,
+        namespace: target.log.namespace,
+      });
       continue;
     }
     await builder.add(
-      path.join(stateRoot, target.logRelativePath),
+      path.join(stateRoot, target.log.relativePath),
       'systemd-file',
       'truncate',
       target.unit,

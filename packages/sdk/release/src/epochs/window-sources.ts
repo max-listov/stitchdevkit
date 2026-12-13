@@ -28,5 +28,9 @@ export function windowSources(inventory: LogInventory): EpochSourceSpec[] {
     ]),
   );
   for (const file of inventory.files) sources.get(file.origin)?.files.push(file.path);
+  for (const journal of inventory.journals) {
+    const target = sources.get(journal.origin);
+    if (target) target.journal = { unit: journal.unit, namespace: journal.namespace };
+  }
   return [...sources.values()];
 }

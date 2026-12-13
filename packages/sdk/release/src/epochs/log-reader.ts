@@ -70,12 +70,16 @@ export class ReadBudget {
     if (bytesRead >= this.maxBytes) return 'byte-budget';
     return undefined;
   }
+
+  remainingMs(): number {
+    return this.#deadline - performance.now();
+  }
 }
 
 const NEWLINE = 0x0a;
 const UNSUPPORTED_COMPRESSION = /\.(?:zst|bz2|xz|zip|lz4|7z)$/;
 const GZIP = /\.gz$/;
-const CONTINUATION = /^[ \t]+\S/;
+export const CONTINUATION = /^[ \t]+\S/;
 
 function failureCodeOf(cause: unknown): LogFailureCode {
   // ELOOP is what O_NOFOLLOW answers for a symlink.
@@ -147,7 +151,7 @@ async function openSafely(file: ReadableLogFile): Promise<FileHandle> {
  * Cuts a byte stream into lines. A line longer than `maxBytes` is dropped whole, counted in
  * `tally.oversizedLines`, so one runaway line cannot take memory or a signature slot.
  */
-class LineSplitter {
+export class LineSplitter {
   #parts: Buffer[] = [];
   #size = 0;
   #discarding = false;

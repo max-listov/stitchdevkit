@@ -1,4 +1,5 @@
 import type { ReachableReleaseProject } from '../src/contract/project.ts';
+import type { EpochJournalReader } from '../src/epochs/journal-reader.ts';
 import { runNodeEpoch } from '../src/epochs/node-cli.ts';
 import {
   type NodeEpochRequest,
@@ -42,6 +43,7 @@ export function stagedNodeEnvironment(
     runs?: ReleaseRunsRead;
     /** The node's release journal cannot be read, for this reason. */
     runsFail?: string;
+    readJournal?: EpochJournalReader;
   } = {},
 ): NodeEpochEnvironment {
   const host = node.host();
@@ -58,6 +60,7 @@ export function stagedNodeEnvironment(
       return options.runs ?? NO_RELEASE_RUNS;
     },
     ...(host.inspectWriters ? { inspectWriters: host.inspectWriters } : {}),
+    ...(options.readJournal ? { readJournal: options.readJournal } : {}),
   };
 }
 

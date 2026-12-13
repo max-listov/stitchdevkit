@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
-import { journalCursorOf } from '../foreign-text/journalctl.ts';
+import { JOURNAL_NO_ENTRIES_LINE, journalCursorOf } from '../foreign-text/journalctl.ts';
 import type { HostAppsReadOptions } from './read-options.ts';
 
 /** One structured process log entry carrying an optional UTC instant and raw payload line. */
@@ -34,7 +34,6 @@ const LEADING_ISO_PATTERN =
   /^\[?(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2}))\]?(?:\s|$)/u;
 const DURATION_WHOLE_PATTERN = /^(?:\d+(?:ms|s|m|h|d))+$/u;
 const DURATION_PART_PATTERN = /(\d+)(ms|s|m|h|d)/gu;
-const JOURNAL_NO_ENTRIES_LINE = '-- No entries --';
 
 const DURATION_UNIT_MS: Readonly<Record<string, number>> = {
   ms: 1,

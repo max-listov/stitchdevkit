@@ -80,21 +80,81 @@ describe("one inventory of a project's log files", () => {
     expect(entry(found, f.sharedSecurityFile)).toBeUndefined();
   });
 
-  test('a journal-logging systemd target is reported as journal-source unavailable', async () => {
+  test('a journal-logging systemd target enters inventory.journals and an undeclared target stays unavailable', async () => {
     fixture = await createEpochHost();
     const found = await collectLogInventory({
       ...fixture.host(),
       subject: {
         ...fixture.subject,
         systemdTargets: [
-          { id: 'journal-api', unit: 'journal-api.service', logRelativePath: null },
+          {
+            id: 'journal-api',
+            unit: 'journal-api.service',
+            log: { kind: 'journal', namespace: 'devkit-a1b2c3d4e5f6a1b2c3d4e5f6' },
+          },
+          {
+            id: 'default-journal-worker',
+            unit: 'default-journal-worker.service',
+            log: { kind: 'journal', namespace: null },
+          },
+          { id: 'undeclared', unit: 'undeclared.service', log: null },
         ],
       },
     });
-    expect(found.unavailable).toContainEqual({
-      origin: 'journal-api.service',
-      reason: 'journal-source',
+    expect(found.journals).toEqual([
+      {
+        origin: 'default-journal-worker.service',
+        unit: 'default-journal-worker.service',
+        namespace: null,
+      },
+      {
+        origin: 'journal-api.service',
+        unit: 'journal-api.service',
+        namespace: 'devkit-a1b2c3d4e5f6a1b2c3d4e5f6',
+      },
+    ]);
+    expect(found.unavailable).toEqual([
+      { origin: 'undeclared.service', reason: 'log-source-undeclared' },
+    ]);
+    const sources = windowSources(found);
+    expect(sources.find((s) => s.id === 'journal-api.service')).toEqual({
+      id: 'journal-api.service',
+      kind: 'app',
+      files: [],
+      journal: {
+        unit: 'journal-api.service',
+        namespace: 'devkit-a1b2c3d4e5f6a1b2c3d4e5f6',
+      },
+      unlisted: [],
     });
+    expect(sources.find((s) => s.id === 'undeclared.service')).toEqual({
+      id: 'undeclared.service',
+      kind: 'app',
+      files: [],
+      unlisted: ['log-source-undeclared'],
+    });
+  });
+
+  test('mixing journal and file storage under the same origin is refused', async () => {
+    fixture = await createEpochHost();
+    await expect(
+      collectLogInventory({
+        ...fixture.host(),
+        subject: {
+          ...fixture.subject,
+          systemdTargets: [
+            {
+              id: 'api',
+              unit: 'shared-origin',
+              log: { kind: 'journal', namespace: 'devkit-0123456789abcdef01234567' },
+            },
+          ],
+        },
+        extraLogs: [
+          { id: 'shared-origin', kind: 'app', path: fixture.file('backend.jsonl') },
+        ],
+      }),
+    ).rejects.toThrow('epoch-source-storage-conflict');
   });
 
   test('a route without an initialised ledger is unavailable, not empty', async () => {

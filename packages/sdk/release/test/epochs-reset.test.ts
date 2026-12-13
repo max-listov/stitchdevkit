@@ -206,4 +206,29 @@ describe('reset execution', () => {
       detail: 'writer inspection crashed <- socket closed',
     });
   });
+
+  test('previewReset reports journal-backed systemd targets as journal-source unavailable without listing files to truncate', async () => {
+    fixture = await createEpochHost();
+    const f = fixture;
+    const preview = await previewReset({
+      ...f.host(),
+      subject: {
+        ...f.subject,
+        systemdTargets: [
+          {
+            id: 'api',
+            unit: 'journal-api.service',
+            log: { kind: 'journal', namespace: 'devkit-0123456789abcdef01234567' },
+          },
+        ],
+      },
+    });
+    expect(preview.files.filter((file) => file.origin === 'journal-api.service')).toEqual(
+      [],
+    );
+    expect(preview.unavailable).toContainEqual({
+      origin: 'journal-api.service',
+      reason: 'journal-source',
+    });
+  });
 });

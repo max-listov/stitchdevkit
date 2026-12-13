@@ -296,4 +296,83 @@ describe('the project probe', () => {
       reason: 'probe-exit-3',
     });
   });
+
+  test('reads systemd LogNamespace app units in epoch context without journal-source unavailable', async () => {
+    const { node, project } = await stage();
+    node.subject.routes = [];
+    node.subject.systemdTargets = [
+      {
+        id: 'backend',
+        unit: 'sample-backend.service',
+        log: { kind: 'journal', namespace: 'devkit-0123456789abcdef01234567' },
+      },
+      {
+        id: 'web',
+        unit: 'sample-web.service',
+        log: { kind: 'journal', namespace: 'devkit-111111111111111111111111' },
+      },
+    ];
+    const environment = stagedNodeEnvironment(node, {
+      now: () => NOW,
+      readJournal: async ({ journal, onEvent }) => {
+        if (journal.unit === 'sample-backend.service') {
+          for (let i = 0; i < 48; i += 1) {
+            onEvent({
+              kind: 'record',
+              stream: 'out',
+              realtimeAtMs: Date.parse('2026-10-04T10:00:00.000Z') + i * 1000,
+              record: {
+                text: JSON.stringify({
+                  ts: '2026-10-04T10:00:00.000Z',
+                  level: 'error',
+                  msg: `EACCES reading intake file ${i}`,
+                  err: { name: 'Error', code: 'EACCES' },
+                }),
+                frame: undefined,
+              },
+            });
+          }
+        }
+        return { unreadableDetail: null };
+      },
+    });
+    const run = await runEpoch({
+      project,
+      environment,
+      args: ['context', '--json'],
+      now: NOW,
+    });
+    expect(run.exitCode).toBe(0);
+    const context = JSON.parse(run.stdout);
+    expect(
+      context.logs.unavailable.filter(
+        (entry: { reason: string }) => entry.reason === 'journal-source',
+      ),
+    ).toEqual([]);
+    const backend = context.sources.find(
+      (source: { id: string }) => source.id === 'sample-backend.service',
+    );
+    const web = context.sources.find(
+      (source: { id: string }) => source.id === 'sample-web.service',
+    );
+    expect(backend).toMatchObject({ status: 'complete', daysClean: 0.8 });
+    expect(
+      backend.signatures.find((row: { signature: string }) =>
+        row.signature.includes('EACCES'),
+      ),
+    ).toMatchObject({ countInWindow: 48, isNew: true, severity: 'error' });
+    expect(web).toMatchObject({ status: 'complete', daysClean: 11 });
+    expect(context.daysClean).toBe(0.8);
+    expect(context.daysCleanUnknown).toBeNull();
+
+    const markdown = await runEpoch({
+      project,
+      environment,
+      args: ['context'],
+      now: NOW,
+    });
+    expect(markdown.exitCode).toBe(0);
+    expect(markdown.stdout).not.toContain('journal-source');
+    expect(markdown.stdout).toContain('EACCES');
+  });
 });

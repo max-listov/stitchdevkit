@@ -74,7 +74,11 @@ export async function createEpochHost(): Promise<EpochHost> {
     releaseSha: 'c'.repeat(40),
     activatedAt: '2026-10-01T00:00:00.000Z',
     systemdTargets: [
-      { id: 'api', unit: 'sample-api.service', logRelativePath: 'logs/api-out.log' },
+      {
+        id: 'api',
+        unit: 'sample-api.service',
+        log: { kind: 'file', relativePath: 'logs/api-out.log' },
+      },
     ],
     unreadTargets: [],
     routes: [

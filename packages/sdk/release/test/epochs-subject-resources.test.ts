@@ -1,15 +1,20 @@
 import { describe, expect, test } from 'bun:test';
 import { processResources } from '../src/epochs/resources.ts';
+import type { EpochSubject } from '../src/epochs/subject.ts';
 import { createEpochHost } from './epochs-host-fixture.ts';
 
 describe('process resources of the manifest', () => {
   test('rows come from systemd and unread target kinds are named, never zero', async () => {
     const fixture = await createEpochHost();
-    const subject = {
+    const subject: EpochSubject = {
       ...fixture.subject,
       systemdTargets: [
-        { id: 'api', unit: 'sample-api.service', logRelativePath: 'logs/api-out.log' },
-        { id: 'worker', unit: 'w.service', logRelativePath: null },
+        {
+          id: 'api',
+          unit: 'sample-api.service',
+          log: { kind: 'file', relativePath: 'logs/api-out.log' },
+        },
+        { id: 'worker', unit: 'w.service', log: null },
       ],
       unreadTargets: fixture.subject.unreadTargets.concat({
         id: 'cache',

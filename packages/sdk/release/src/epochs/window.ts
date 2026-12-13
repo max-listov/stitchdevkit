@@ -1,3 +1,4 @@
+import type { EpochJournalReader } from './journal-reader.ts';
 import { ReadBudget } from './log-reader.ts';
 import { assertNoRawPersonalData } from './signature.ts';
 import { type SourceScan, scanSource, type WindowBounds } from './source-scan.ts';
@@ -5,6 +6,7 @@ import {
   DEFAULT_EPOCH_WINDOW_LIMITS,
   EPOCH_WINDOW_SCHEMA_VERSION,
   type EpochSourceSpec,
+  EpochSourceSpecSchema,
   type EpochSourceWindow,
   type EpochWindowLimits,
   type EpochWindowResult,
@@ -19,6 +21,7 @@ export interface EpochWindowRequest {
   sources: readonly EpochSourceSpec[];
   limits?: Partial<EpochWindowLimits>;
   signal?: AbortSignal;
+  readJournal?: EpochJournalReader;
 }
 
 const DAY_MS = 86_400_000;
@@ -127,8 +130,9 @@ export async function readEpochWindow(
     request.signal,
   );
   const sources: EpochSourceWindow[] = [];
-  for (const spec of request.sources) {
-    const scan = await scanSource(spec, bounds, limits, budget);
+  for (const rawSpec of request.sources) {
+    const spec = EpochSourceSpecSchema.parse(rawSpec);
+    const scan = await scanSource(spec, bounds, limits, budget, request.readJournal);
     sources.push(describeSource(spec, scan, bounds, limits));
   }
   const result = EpochWindowResultSchema.parse({

@@ -6,7 +6,7 @@
 
 const JOURNAL_CURSOR_PREFIX = '-- cursor: ';
 const JOURNAL_NO_FILES_LINE = 'No journal files were found.';
-const JOURNAL_NO_ENTRIES_LINE = '-- No entries --';
+export const JOURNAL_NO_ENTRIES_LINE = '-- No entries --';
 
 /** The cursor a `--show-cursor` line names, or `null` for any other line. */
 export function journalCursorOf(line: string): string | null {

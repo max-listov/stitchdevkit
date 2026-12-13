@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { readSystemdResources } from '../src/epochs/systemd-resources.ts';
 import { createDefaultHostAppsDriver } from '../src/host-apps/systemd-driver.ts';
 
-const targets = [{ id: 'worker', unit: 'sample.service', logRelativePath: null }];
+const targets = [{ id: 'worker', unit: 'sample.service', log: null }];
 function properties(overrides: Record<string, string> = {}) {
   return Object.entries({
     Id: 'sample.service',

@@ -59,6 +59,7 @@ const StructuredLineSchema = z.looseObject({
   status: lenient(z.number().int()),
   time: lenient(LabelSchema),
   timestamp: lenient(LabelSchema),
+  ts: lenient(LabelSchema),
 });
 type StructuredLine = z.infer<typeof StructuredLineSchema>;
 
@@ -166,7 +167,10 @@ export function describeAppRecord(
   const body = stamp ? record.text.slice(stamp[0].length) : record.text;
   const structured = parseStructured(body);
   const at =
-    instantOf(stamp?.[1]) ?? instantOf(structured?.time ?? structured?.timestamp);
+    instantOf(stamp?.[1]) ??
+    instantOf(structured?.time) ??
+    instantOf(structured?.timestamp) ??
+    instantOf(structured?.ts);
 
   if (stamp && at !== undefined && body.trim() === '' && record.frame === undefined)
     return { at, empty: true };

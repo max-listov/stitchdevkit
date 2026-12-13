@@ -140,16 +140,104 @@ describe('resolving the subject of an epoch', () => {
         {
           id: 'api',
           unit: 'sample-api.service',
-          logRelativePath: 'logs/api.log',
+          log: { kind: 'file', relativePath: 'logs/api.log' },
         },
         {
           id: 'worker',
           unit: 'sample-worker.service',
-          logRelativePath: 'logs/worker.log',
+          log: { kind: 'file', relativePath: 'logs/worker.log' },
         },
       ],
       unreadTargets: [{ id: 'cache', kind: 'docker' }],
     });
+  });
+
+  test('preserves systemd journal namespace and default host journal log sources from the runtime manifest', async () => {
+    const root = await tempRoot('epochs-subject-journal-');
+    const nodeStateRoot = path.join(root, 'node');
+    const runtimeRoot = path.join(root, 'srv', 'journal-app');
+    const journalManifest = ProductionRuntimeManifestSchema.parse({
+      ...manifest,
+      targets: [
+        {
+          id: 'backend',
+          kind: 'systemd',
+          unit: 'sample-backend.service',
+          lifecycle: 'continuous',
+          criticality: 'critical',
+          probes: [],
+          resourceBudget: { memoryMb: 256, cpuPercent: 50 },
+          operator: {
+            app: 'sample',
+            log: { kind: 'journal', namespace: 'devkit-0123456789abcdef01234567' },
+          },
+        },
+        {
+          id: 'legacy-journal',
+          kind: 'systemd',
+          unit: 'legacy-journal.service',
+          lifecycle: 'continuous',
+          criticality: 'critical',
+          probes: [],
+          resourceBudget: { memoryMb: 128, cpuPercent: 20 },
+          operator: {
+            app: 'sample',
+            log: { kind: 'journal' },
+          },
+        },
+      ],
+    });
+    const artifact = path.join(
+      runtimeRoot,
+      'releases',
+      SHA,
+      '.release/runtime-manifest.json',
+    );
+    await mkdir(path.dirname(artifact), { recursive: true });
+    await writeFile(artifact, JSON.stringify(journalManifest));
+    await writeDeploymentRootRegistryUnderLock(nodeStateRoot, {
+      schema: 'deployment-roots/v1',
+      revision: 1,
+      deployments: [
+        {
+          identity,
+          runtimeRoot,
+          origin: 'declared',
+          assignedAt: OBSERVED_ROOT_ASSIGNED_AT,
+        },
+      ],
+    });
+    await mkdir(path.join(runtimeRoot, 'state/runtime/manifests'), { recursive: true });
+    await writeFile(
+      path.join(runtimeRoot, 'state/runtime/manifests/active.json'),
+      JSON.stringify({
+        schema: 'active-runtime-manifest-set/v1',
+        manifests: [
+          {
+            identity,
+            releaseSha: SHA,
+            manifestSha256: createHash('sha256')
+              .update(canonicalJson(journalManifest))
+              .digest('hex'),
+            activatedAt: '2026-10-01T03:00:00.000Z',
+          },
+        ],
+        transitions: [],
+      }),
+    );
+    const subject = await resolveEpochSubject({ identity, nodeStateRoot });
+    expect(subject.systemdTargets).toEqual([
+      {
+        id: 'backend',
+        unit: 'sample-backend.service',
+        log: { kind: 'journal', namespace: 'devkit-0123456789abcdef01234567' },
+      },
+      {
+        id: 'legacy-journal',
+        unit: 'legacy-journal.service',
+        log: { kind: 'journal', namespace: null },
+      },
+    ]);
   });
 
   test('an unknown deployment and a deployment with no active release are named', async () => {
