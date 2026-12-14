@@ -1,4 +1,4 @@
-import type { ReleaseActor } from '../../../src/release-actor.ts';
+import type { Actor } from '../../../src/actor.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
 import { releaseRuntimeRoot } from '../contract/project-schema.ts';
@@ -86,7 +86,7 @@ export async function executeNoOpDeploy(input: {
   targetSha: string;
   mode: DeployMode;
   invocationId: string;
-  actor?: ReleaseActor;
+  actor?: Actor;
   startedAt: Date;
   orchestration: ReleaseOrchestrationTiming[];
   plan: ComponentReleasePlan;
@@ -193,7 +193,7 @@ export async function dispatchDeployTransport(input: {
   producerBuilds: boolean;
   artifact: ReleaseDeployArtifact | undefined;
   invocationId: string;
-  actor?: ReleaseActor;
+  actor?: Actor;
   sha: string;
   activeSha: string | null;
   lineageAnchorSha: string | undefined;

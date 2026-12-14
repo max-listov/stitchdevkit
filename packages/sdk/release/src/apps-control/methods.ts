@@ -1,7 +1,7 @@
 import path from 'node:path';
+import type { Actor } from '../../../src/actor.ts';
 import { readTextOrNull } from '../../../src/fs-presence.ts';
 import { parseJsonOrNull } from '../../../src/json-text.ts';
-import type { ReleaseActor } from '../../../src/release-actor.ts';
 import { runDevkitDev } from '../dev-stand/bin.ts';
 import { DevStandRunnerRefusal } from '../dev-stand/contract.ts';
 import { findDevStandConfig } from '../dev-stand/discover.ts';
@@ -23,7 +23,7 @@ type Environment = Readonly<Record<string, string | undefined>>;
 /** Who asks and through which surface; the journal records both. */
 export interface ControlCaller {
   readonly surface: AppsControlSurface;
-  readonly actor?: ReleaseActor;
+  readonly actor?: Actor;
   /** The StitchWire service that made a typed call, as the node verified it. */
   readonly caller?: string;
   readonly env?: Environment;

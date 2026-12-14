@@ -5,6 +5,7 @@ import { writeFileAtomic } from 'stitchkit/files';
 import { ProcessInstanceSchema } from 'stitchkit/process';
 import type { WorkOwner } from 'stitchkit/service-host/work';
 import { z } from 'zod';
+import type { Actor } from '../../../src/actor.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
 import { mkdirExactMode, UtcInstantSchema } from '../../../src/index.ts';
 import type { RunProgressKind } from '../../../src/run-progress-contract.ts';
@@ -21,7 +22,12 @@ import {
   probeRunWaiterLease,
   removeRunWaiterLease,
 } from './queue-lease.ts';
-import { type RunInitiator, runInitiatorOf } from './run-origin.ts';
+import {
+  hasRunOrigin,
+  type RunInitiator,
+  type RunOrigin,
+  runInitiatorOf,
+} from './run-origin.ts';
 import { removeRunWaiterMeta, writeRunWaiterMeta } from './run-place-record.ts';
 import { RunWorkloadError } from './workload/errors.ts';
 import type { RunScopeUnitSchema } from './workload/scope.ts';
@@ -267,6 +273,8 @@ export async function enterRunQueue(
     task?: string | null;
     /** Who started the run, when the caller resolved it; the proven launcher otherwise. */
     initiator?: RunInitiator | null;
+    /** Structured actor resolved via `resolveActorAsync()` (`run-actor/v1`). */
+    actor?: Actor | null;
     pid?: number;
     now?: () => Date;
     signal?: AbortSignal;
@@ -308,18 +316,19 @@ export async function enterRunQueue(
           await removeRunWaiterLease(input.stateRoot, entry.waitId);
         }
       }
-      const origin = {
+      const origin: RunOrigin = {
         task: input.task ?? null,
         initiator:
           input.initiator === undefined
             ? runInitiatorOf(input.launchedBy, {})
             : input.initiator,
+        actor: input.actor ?? null,
       };
       await writeRunWaiterMeta(input.stateRoot, waiter.waitId, {
         ...(input.workload ? { scope: input.workload } : {}),
         ...(input.launchedBy ? { launchedBy: input.launchedBy } : {}),
         ...(input.kind ? { kind: input.kind } : {}),
-        ...(origin.task === null && origin.initiator === null ? {} : { origin }),
+        ...(hasRunOrigin(origin) ? { origin } : {}),
       });
       await writeQueue(input.stateRoot, [...alive, waiter]);
       await recordRunArrival(input.stateRoot, {

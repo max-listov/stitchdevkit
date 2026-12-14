@@ -8,17 +8,13 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import { type Actor, parseActorSpec, StrictActorSchema } from '../../../src/actor.ts';
 import {
   ambientEnvironmentWithoutInspector,
   commandText,
   declaredEnvironment,
   runFiniteCommand,
 } from '../../../src/command.ts';
-import {
-  parseReleaseActorSpec,
-  type ReleaseActor,
-  StrictReleaseActorSchema,
-} from '../../../src/release-actor.ts';
 
 /** Optional agent session metadata read from a session-registry file or `stitchmux whois`. */
 export interface MuxSessionActorInfo {
@@ -235,7 +231,7 @@ function detectExternalAgent(
 function resolveActorCore(
   input:
     | {
-        explicit?: string | ReleaseActor;
+        explicit?: string | Actor;
         env?: Readonly<Record<string, string | undefined>>;
         isInteractiveTty?: boolean;
         readSessionFile?: (filePath: string) => MuxSessionActorInfo | null;
@@ -243,15 +239,15 @@ function resolveActorCore(
     | undefined,
   whoisSession: MuxSessionActorInfo | null,
   preloadedSession?: MuxSessionActorInfo | null,
-): ReleaseActor {
+): Actor {
   if (input?.explicit !== undefined) {
     return typeof input.explicit === 'string'
-      ? parseReleaseActorSpec(input.explicit)
-      : StrictReleaseActorSchema.parse(input.explicit);
+      ? parseActorSpec(input.explicit)
+      : StrictActorSchema.parse(input.explicit);
   }
   const env = input?.env ?? Bun.env;
-  const envSpec = nonEmpty(env.DEVKIT_RELEASE_ACTOR);
-  if (envSpec !== null) return parseReleaseActorSpec(envSpec);
+  const envSpec = nonEmpty(env.DEVKIT_ACTOR);
+  if (envSpec !== null) return parseActorSpec(envSpec);
 
   const sessionFile = nonEmpty(env.STITCHMUX_SESSION_FILE);
   const session =
@@ -268,17 +264,17 @@ function resolveActorCore(
     nonEmpty(env.STITCHMUX_SESSION) !== null ||
     nonEmpty(env.STITCHMUX_SESSION_ID) !== null ||
     nonEmpty(env.STITCHMUX_ADDRESS) !== null ||
-    nonEmpty(env.DEVKIT_RELEASE_HARNESS) !== null;
+    nonEmpty(env.DEVKIT_ACTOR_HARNESS) !== null;
   if (hasMuxSignal) {
     const harness =
-      clampField(env.DEVKIT_RELEASE_HARNESS, 64) ??
+      clampField(env.DEVKIT_ACTOR_HARNESS, 64) ??
       clampField(env.STITCHMUX_HARNESS, 64) ??
       clampField(session?.harness, 64) ??
       clampField(whoisSession?.harness, 64) ??
       clampField(external?.harness, 64) ??
       'unknown';
     const model =
-      clampField(env.DEVKIT_RELEASE_MODEL, 128) ??
+      clampField(env.DEVKIT_ACTOR_MODEL, 128) ??
       clampField(env.STITCHMUX_MODEL, 128) ??
       clampField(session?.model, 128) ??
       clampField(whoisSession?.model, 128) ??
@@ -286,7 +282,7 @@ function resolveActorCore(
         ? readAntigravityTranscriptModel(env, external.address)
         : null);
     const address =
-      clampField(env.DEVKIT_RELEASE_ADDRESS, 160) ??
+      clampField(env.DEVKIT_ACTOR_ADDRESS, 160) ??
       clampField(env.STITCHMUX_ADDRESS, 160) ??
       clampField(session?.address, 160) ??
       clampField(whoisSession?.address, 160) ??
@@ -295,12 +291,12 @@ function resolveActorCore(
       clampField(external?.address, 160) ??
       null;
     const title =
-      clampField(env.DEVKIT_RELEASE_TITLE, 160) ??
+      clampField(env.DEVKIT_ACTOR_TITLE, 160) ??
       clampField(env.STITCHMUX_TITLE, 160) ??
       clampField(session?.title, 160) ??
       clampField(whoisSession?.title, 160) ??
       null;
-    return StrictReleaseActorSchema.parse({
+    return StrictActorSchema.parse({
       kind: 'agent',
       harness,
       model,
@@ -311,22 +307,22 @@ function resolveActorCore(
 
   if (external !== null) {
     const model =
-      clampField(env.DEVKIT_RELEASE_MODEL, 128) ??
+      clampField(env.DEVKIT_ACTOR_MODEL, 128) ??
       clampField(env.STITCHMUX_MODEL, 128) ??
       (external.harness === 'Antigravity'
         ? readAntigravityTranscriptModel(env, external.address)
         : null);
-    return StrictReleaseActorSchema.parse({
+    return StrictActorSchema.parse({
       kind: 'agent',
       harness: external.harness,
       model,
       address: clampField(external.address, 160),
-      title: clampField(env.DEVKIT_RELEASE_TITLE, 160),
+      title: clampField(env.DEVKIT_ACTOR_TITLE, 160),
     });
   }
 
   if (env.GITHUB_ACTIONS === 'true') {
-    return StrictReleaseActorSchema.parse({
+    return StrictActorSchema.parse({
       kind: 'ci',
       provider: 'github-actions',
       actor: clampField(env.GITHUB_ACTOR, 128),
@@ -339,11 +335,11 @@ function resolveActorCore(
     input?.isInteractiveTty ?? Boolean(process.stdin.isTTY && process.stdout.isTTY);
   if (interactive) {
     const name =
-      clampField(env.DEVKIT_RELEASE_HUMAN, 128) ??
+      clampField(env.DEVKIT_ACTOR_HUMAN, 128) ??
       clampField(env.USER, 128) ??
       clampField(env.LOGNAME, 128);
     if (name !== null) {
-      return StrictReleaseActorSchema.parse({ kind: 'human', name });
+      return StrictActorSchema.parse({ kind: 'human', name });
     }
   }
 
@@ -403,28 +399,28 @@ async function defaultQueryMuxWhois(input: {
 }
 
 /**
- * Resolve the initiating `ReleaseActor` from an explicit value, environment signals, mux session
+ * Resolve the initiating `Actor` from an explicit value, environment signals, mux session
  * metadata, CI metadata or interactive TTY state.
  *
  * Unknown fields remain `null` and unidentified environments resolve to `{ kind: 'unknown' }`:
  * a model name is never guessed from harness identity alone.
  */
-export function resolveReleaseActor(input?: {
-  explicit?: string | ReleaseActor;
+export function resolveActor(input?: {
+  explicit?: string | Actor;
   env?: Readonly<Record<string, string | undefined>>;
   isInteractiveTty?: boolean;
   readSessionFile?: (filePath: string) => MuxSessionActorInfo | null;
-}): ReleaseActor {
+}): Actor {
   return resolveActorCore(input, null);
 }
 
 /**
- * Resolve the initiating `ReleaseActor`, enriching managed StitchMux sessions via bounded local
+ * Resolve the initiating `Actor`, enriching managed StitchMux sessions via bounded local
  * `stitchmux whois --local --json` when `STITCHMUX_SESSION` or `STITCHMUX_ADDRESS` is set and
- * no explicit `--actor` / `DEVKIT_RELEASE_ACTOR` overrides it.
+ * no explicit `--actor` / `DEVKIT_ACTOR` overrides it.
  */
-export async function resolveReleaseActorAsync(input?: {
-  explicit?: string | ReleaseActor;
+export async function resolveActorAsync(input?: {
+  explicit?: string | Actor;
   env?: Readonly<Record<string, string | undefined>>;
   isInteractiveTty?: boolean;
   readSessionFile?: (filePath: string) => MuxSessionActorInfo | null;
@@ -432,10 +428,10 @@ export async function resolveReleaseActorAsync(input?: {
     env: Readonly<Record<string, string | undefined>>,
   ) => Promise<MuxSessionActorInfo | null>;
   whoisTimeoutMs?: number;
-}): Promise<ReleaseActor> {
+}): Promise<Actor> {
   if (input?.explicit !== undefined) return resolveActorCore(input, null);
   const env = input?.env ?? Bun.env;
-  if (nonEmpty(env.DEVKIT_RELEASE_ACTOR) !== null) return resolveActorCore(input, null);
+  if (nonEmpty(env.DEVKIT_ACTOR) !== null) return resolveActorCore(input, null);
 
   const sessionFile = nonEmpty(env.STITCHMUX_SESSION_FILE);
   const session =
@@ -445,16 +441,16 @@ export async function resolveReleaseActorAsync(input?: {
   const hasWhoisTarget =
     nonEmpty(env.STITCHMUX_SESSION) !== null || nonEmpty(env.STITCHMUX_ADDRESS) !== null;
   const alreadyComplete =
-    (nonEmpty(env.DEVKIT_RELEASE_HARNESS) !== null ||
+    (nonEmpty(env.DEVKIT_ACTOR_HARNESS) !== null ||
       nonEmpty(env.STITCHMUX_HARNESS) !== null ||
       nonEmpty(session?.harness) !== null) &&
-    (nonEmpty(env.DEVKIT_RELEASE_MODEL) !== null ||
+    (nonEmpty(env.DEVKIT_ACTOR_MODEL) !== null ||
       nonEmpty(env.STITCHMUX_MODEL) !== null ||
       nonEmpty(session?.model) !== null) &&
-    (nonEmpty(env.DEVKIT_RELEASE_ADDRESS) !== null ||
+    (nonEmpty(env.DEVKIT_ACTOR_ADDRESS) !== null ||
       nonEmpty(env.STITCHMUX_ADDRESS) !== null ||
       nonEmpty(session?.address) !== null) &&
-    (nonEmpty(env.DEVKIT_RELEASE_TITLE) !== null ||
+    (nonEmpty(env.DEVKIT_ACTOR_TITLE) !== null ||
       nonEmpty(env.STITCHMUX_TITLE) !== null ||
       nonEmpty(session?.title) !== null);
 

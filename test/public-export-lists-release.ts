@@ -501,20 +501,19 @@ export const RELEASE_ROOT: PublicList = {
     'runs the artifact publication lag gate across one or more declared channels and fails closed on errors',
   verifyArtifactDelivery:
     'verifies live HTTP delivery of a published artifact manifest and every archive it advertises',
-  /* Release actor, observability, changelog summaries, work items and availability policy. */
-  parseReleaseActorSpec:
-    'parses an operator or CI --actor specification into a validated ReleaseActor',
-  ReleaseActor: TYPE_BESIDE,
-  ReleaseActorSchema:
-    'validates structured initiator identity across deploy, rollback and publication records',
+  /* Actor, observability, changelog summaries, work items and availability policy. */
+  parseActorSpec: 'parses an operator or CI --actor specification into a validated Actor',
+  Actor: TYPE_BESIDE,
+  ActorSchema:
+    'validates structured initiator identity across deploys, rollbacks, publications, runs and app control records',
   ReleaseAttemptNumber: TYPE_BESIDE,
   ReleaseAttemptNumberSchema:
     'validates consecutive attempt counters on release and publication journals',
   MuxSessionActorInfo: SIGNATURE_TYPE,
-  resolveReleaseActor:
-    'resolves ReleaseActor deterministically from explicit input, environment, session file, CI or interactive TTY',
-  resolveReleaseActorAsync:
-    'resolves ReleaseActor with bounded local stitchmux whois enrichment when running inside a managed session',
+  resolveActor:
+    'resolves Actor deterministically from explicit input, environment, session file, CI or interactive TTY',
+  resolveActorAsync:
+    'resolves Actor with bounded local stitchmux whois enrichment when running inside a managed session',
   ReleaseMigrationsAudit: TYPE_BESIDE,
   ReleaseMigrationsAuditSchema:
     'validates structured database migration audits distinguishing applied, none, not-applicable and not-measured',

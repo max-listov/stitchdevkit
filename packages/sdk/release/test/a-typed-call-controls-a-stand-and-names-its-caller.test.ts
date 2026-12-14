@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createServiceIngress, LOCAL_API_VERSION } from '@stitchwire/client';
 import { createHandler } from 'stitchkit/server';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import type { ReleaseActor } from '../../src/release-actor.ts';
+import type { Actor } from '../../src/actor.ts';
 import { controlAppsByCall } from '../src/apps/typed-control.ts';
 import type { AppsControlAction } from '../src/apps-control/contract.ts';
 import { appsControlJournal } from '../src/apps-control/journal.ts';
@@ -28,7 +28,7 @@ import {
 } from './fixtures/memory-stores.ts';
 
 const tempRoot = temporaryRoots();
-const OPERATOR: ReleaseActor = { kind: 'human', name: 'operator' };
+const OPERATOR: Actor = { kind: 'human', name: 'operator' };
 
 /* `ops-panel` may control the shop stand's units, and nothing else. */
 const access: RuntimeOwnerAccess = Object.assign(
@@ -57,7 +57,7 @@ interface StandCall {
   action: AppsControlAction;
   surface: string;
   caller: string | undefined;
-  actor: ReleaseActor | undefined;
+  actor: Actor | undefined;
   persist: boolean | undefined;
 }
 

@@ -1,5 +1,6 @@
 import { WorkOwnerSchema } from 'stitchkit/service-host/work';
 import { z } from 'zod';
+import { ActorSchema } from '../../../src/actor.ts';
 import { RunProgressKindSchema } from '../../../src/run-progress-contract.ts';
 import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import { resolveNodeQueueState } from '../node/run-policy.ts';
@@ -49,6 +50,8 @@ export const NodeQueueHolderSchema = z.strictObject({
   task: RunTaskSchema.nullable(),
   /** The session that started the run and how far that is proven; `null` for a run from a bare shell. */
   initiator: RunInitiatorSchema.nullable(),
+  /** Structured actor resolved via `resolveActorAsync()` (`run-actor/v1`), or `null` when absent. */
+  actor: ActorSchema.nullable(),
 });
 export type NodeQueueHolder = z.infer<typeof NodeQueueHolderSchema>;
 
@@ -73,6 +76,8 @@ export const NodeQueueWaiterSchema = z.strictObject({
   kind: RunProgressKindSchema.nullable(),
   task: RunTaskSchema.nullable(),
   initiator: RunInitiatorSchema.nullable(),
+  /** Structured actor resolved via `resolveActorAsync()` (`run-actor/v1`), or `null` when absent. */
+  actor: ActorSchema.nullable(),
 });
 export type NodeQueueWaiter = z.infer<typeof NodeQueueWaiterSchema>;
 

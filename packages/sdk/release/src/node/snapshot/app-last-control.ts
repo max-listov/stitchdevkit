@@ -1,4 +1,4 @@
-import type { ReleaseActor } from '../../../../src/release-actor.ts';
+import type { Actor } from '../../../../src/actor.ts';
 import type { AppsControlRecord } from '../../apps-control/contract.ts';
 import { appsControlJournal } from '../../apps-control/journal.ts';
 import type { AppsSectionDataWriter } from './section-contracts.ts';
@@ -6,7 +6,7 @@ import type { AppsSectionDataWriter } from './section-contracts.ts';
 type AppLastControl = NonNullable<AppsSectionDataWriter['items'][number]['lastControl']>;
 
 /** Who, in words, as a release names its actor; null when nobody could be named. */
-function actorWords(actor: ReleaseActor): string | null {
+function actorWords(actor: Actor): string | null {
   switch (actor.kind) {
     case 'human':
       return actor.name;

@@ -1,5 +1,9 @@
 import { z } from 'zod';
 
+/** 1-based attempt number for reaching a verified release on a target. */
+export const ReleaseAttemptNumberSchema = z.number().int().min(1).max(10_000);
+export type ReleaseAttemptNumber = z.infer<typeof ReleaseAttemptNumberSchema>;
+
 /** Whether a deployment operation rolled forward (`deploy`) or restored a retained release (`rollback`). */
 export const ReleaseOperationCommandSchema = z.enum(['deploy', 'rollback']);
 export type ReleaseOperationCommand = z.infer<typeof ReleaseOperationCommandSchema>;

@@ -1,7 +1,8 @@
 import path from 'node:path';
 import type { z } from 'zod';
+import type { Actor } from '../../../src/actor.ts';
 import { canonicalDigest } from '../../../src/index.ts';
-import type { ReleaseActor, ReleaseAttemptNumber } from '../../../src/release-actor.ts';
+import type { ReleaseAttemptNumber } from '../../../src/release-observability.ts';
 import {
   type ReleasePublicationIdentitySchema,
   StrictReleasePublicationIdentitySchema,
@@ -113,7 +114,7 @@ export interface PublicationRunDeclaration {
   plannedStages: string[];
   evidence?: z.input<typeof PublicationEvidenceSchema>;
   releaseIntent?: ReleaseIntentDeclaration;
-  actor?: ReleaseActor;
+  actor?: Actor;
   attemptNumber?: ReleaseAttemptNumber;
 }
 

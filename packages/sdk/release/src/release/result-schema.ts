@@ -1,11 +1,11 @@
 import { z } from 'zod';
+import { ActorSchema } from '../../../src/actor.ts';
 import { GitShaSchema, Sha256HexSchema, UtcInstantSchema } from '../../../src/index.ts';
-import {
-  ReleaseActorSchema,
-  ReleaseAttemptNumberSchema,
-} from '../../../src/release-actor.ts';
 import { ReleaseAvailabilityEvidenceSchema } from '../../../src/release-availability.ts';
-import { ReleaseTimingBreakdownSchema } from '../../../src/release-observability.ts';
+import {
+  ReleaseAttemptNumberSchema,
+  ReleaseTimingBreakdownSchema,
+} from '../../../src/release-observability.ts';
 import { ReleaseTransitionSchema } from '../../../src/release-transition.ts';
 import { SourceGateOperationSchema } from '../build/source-gate-timing.ts';
 import { FailedRoleLogTailSchema } from '../cli/failed-role-logs.ts';
@@ -100,7 +100,7 @@ const ReleaseCommandResultBaseSchema = z.object({
   transport: z.enum(['actions', 'direct', 'local', 'dispatched']),
   runId: z.string().nullable(),
   invocationId: ReleaseInvocationIdSchema.nullable().optional(),
-  actor: ReleaseActorSchema.optional(),
+  actor: ActorSchema.optional(),
   attemptNumber: ReleaseAttemptNumberSchema.optional(),
   timing: ReleaseTimingBreakdownSchema.optional(),
   observation: ReleaseObservationIdentitySchema.nullable().default(null),

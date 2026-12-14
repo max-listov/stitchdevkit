@@ -1,6 +1,7 @@
 import type { NodeNamedRunSnapshot } from './run/named-run-contract.ts';
 import { readNamedRunSnapshot } from './run/named-run-observation.ts';
 
+export { type Actor, ActorSchema } from '../../src/actor.ts';
 export {
   type OpenRunProgressInput,
   openRunProgress,

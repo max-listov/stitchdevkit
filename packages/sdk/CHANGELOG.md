@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.314.0 — 2026-12-14
+
+Records structured actor identity for queued runs across harnesses and renames the shared actor contract from ReleaseActor to Actor.
+
+### ⚠️ Breaking changes
+
+**Who must act:** Consumers importing `ReleaseActor*` symbols, setting `DEVKIT_RELEASE_*` actor environment variables, or strictly parsing `NodeQueueHolder` / `NodeQueueWaiter` payloads.
+
+- Rename the shared initiator contract from `ReleaseActor*` to `Actor*` with no legacy aliases ([breaking changes register](./CONSUMER_BREAKING_CHANGES.md)).
+  - Exports renamed across `stitchdevkit/release`, `stitchdevkit/release/artifacts`, `stitchdevkit/release/artifacts/browser`, `stitchdevkit/release/contracts`, and `stitchdevkit/release/publication`: `ReleaseActor` → `Actor`, `ReleaseActorSchema` → `ActorSchema`, `parseReleaseActorSpec` → `parseActorSpec`, `resolveReleaseActor` → `resolveActor`, and `resolveReleaseActorAsync` → `resolveActorAsync`. `ReleaseAttemptNumber` and `ReleaseAttemptNumberSchema` remain release-scoped.
+  - Environment overrides renamed from `DEVKIT_RELEASE_ACTOR`, `DEVKIT_RELEASE_HARNESS`, `DEVKIT_RELEASE_MODEL`, `DEVKIT_RELEASE_ADDRESS`, `DEVKIT_RELEASE_TITLE`, and `DEVKIT_RELEASE_HUMAN` to `DEVKIT_ACTOR`, `DEVKIT_ACTOR_HARNESS`, `DEVKIT_ACTOR_MODEL`, `DEVKIT_ACTOR_ADDRESS`, `DEVKIT_ACTOR_TITLE`, and `DEVKIT_ACTOR_HUMAN`.
+  - `parseActorSpec` validation errors now use the `actor-invalid:` prefix instead of `release-actor-invalid:`. On-disk JSON keys (`actor`, `operator`) are unchanged.
+- Add required `actor: Actor | null` to strict `NodeQueueHolderSchema` and `NodeQueueWaiterSchema` ([shared run admission](../../docs/architecture/shared-run-admission.md)).
+  - Upgrade node-queue readers to `0.314.0` before or alongside upgrading nodes whose strict `node-queue` consumers reject unknown keys.
+
+### Added
+
+- Persist structured run actors (`run-actor/v1`) in a sibling `run-places/actor-<id>.json` sidecar beside `run-origin/v1` so `devkit run` records agent harness, model, address and title even outside a multiplexer ([shared run admission](../../docs/architecture/shared-run-admission.md)).
+  - Delegates to `resolveActorAsync()` with single-shot lazy memoization per managed run, degrades malformed `DEVKIT_ACTOR` input to `null` instead of blocking run admission, and leaves strict `run-origin/v1` untouched for mixed-version nodes while failing closed on corrupt `run-actor/v1` sidecars.
+  - Re-exports `Actor` and `ActorSchema` from `stitchdevkit/release/run-observation` alongside `readNodeQueue` ([release observation](../../docs/architecture/release-observation.md)).
+
 ## 0.313.2 — 2026-12-13
 
 Reads systemd journal namespaces in epoch context windows so managed systemd applications report real signatures and days clean.

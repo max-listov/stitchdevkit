@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { WorkOwner } from 'stitchkit/service-host/work';
 import { z } from 'zod';
+import type { Actor } from '../../../src/actor.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
 import { parseJsonOrNull } from '../../../src/index.ts';
 import type {
@@ -18,7 +19,7 @@ import {
   resolveRunEnvelope,
 } from '../run/envelope.ts';
 import { resolveVerifiedRunLauncher } from '../run/launcher-origin.ts';
-import { runInitiatorOf } from '../run/run-origin.ts';
+import { resolveRunActor, runInitiatorOf } from '../run/run-origin.ts';
 import { liveRunScopes } from '../run/scope-census.ts';
 import { RunWorkloadError } from '../run/workload/errors.ts';
 import { measureWorkloadMemory } from '../run/workload/headroom.ts';
@@ -174,6 +175,8 @@ export async function nodeRunAdmission(
     /** Typed workload kind declared by the run. */
     kind?: RunProgressKind | null;
     task?: string | null;
+    /** Structured actor override; resolved via `resolveActorAsync()` by default. */
+    actor?: Actor | null;
   } = { label: 'run' },
 ): Promise<RunAdmissionOutcome | null> {
   input.signal?.throwIfAborted();
@@ -192,6 +195,7 @@ export async function nodeRunAdmission(
     input.launchedBy === undefined
       ? await resolveVerifiedRunLauncher({ project: input.project ?? null })
       : input.launchedBy;
+  const actor = input.actor === undefined ? await resolveRunActor() : input.actor;
   return admitRun({
     stateRoot: node.policy.admissionRoot ?? node.stateRoot,
     concurrentRuns: node.policy.concurrentRuns,
@@ -199,6 +203,7 @@ export async function nodeRunAdmission(
     ...(input.waitId === undefined ? {} : { waitId: input.waitId }),
     ...(launchedBy ? { launchedBy } : {}),
     initiator: runInitiatorOf(launchedBy),
+    actor,
     ...(input.kind ? { kind: input.kind } : {}),
     ...(input.task ? { task: input.task } : {}),
     ...(envelope.status === 'bounded'
@@ -296,6 +301,8 @@ export async function enterNodeRunQueue(input: {
   launchedBy?: WorkOwner | null;
   kind?: RunProgressKind | null;
   task?: string | null;
+  /** Structured actor override; resolved via `resolveActorAsync()` by default. */
+  actor?: Actor | null;
   memoryMb?: number;
   profileFile?: string;
   signal?: AbortSignal;
@@ -321,6 +328,7 @@ export async function enterNodeRunQueue(input: {
     input.launchedBy === undefined
       ? await resolveVerifiedRunLauncher({ project })
       : input.launchedBy;
+  const actor = input.actor === undefined ? await resolveRunActor() : input.actor;
   const priorityProfile =
     input.profileFile ?? path.join(node.policyDirectory, 'profile.json');
   return enterRunQueue({
@@ -333,6 +341,7 @@ export async function enterNodeRunQueue(input: {
     ...(input.workload ? { workload: input.workload } : {}),
     ...(launchedBy ? { launchedBy } : {}),
     initiator: runInitiatorOf(launchedBy),
+    actor,
     ...(input.kind ? { kind: input.kind } : {}),
     ...(input.task ? { task: input.task } : {}),
     ...(input.signal ? { signal: input.signal } : {}),

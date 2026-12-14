@@ -1,6 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { ReleaseActor } from '../../../src/release-actor.ts';
+import type { Actor } from '../../../src/actor.ts';
 import type { ReleaseOperatorTiming } from '../../../src/release-observability.ts';
 import type { ArtifactIdentity } from '../artifact/artifact-identity-contract.ts';
 import {
@@ -62,7 +62,7 @@ export async function preparePortableArtifact(input: {
   };
   publication?: RevisionPublicationReceiptContext;
   releaseIntent?: ReleaseIntentDeclaration;
-  actor?: ReleaseActor;
+  actor?: Actor;
   operatorTiming?: ReleaseOperatorTiming;
   snapshot?: { baseSha: string; parentSha: string; branch: string };
   /** Ship a full bundle with no excluded prerequisite commits (e.g. when target repo.git is empty). */
@@ -133,7 +133,7 @@ export async function preparePortableArtifact(input: {
   if (input.actor) {
     await writeFile(
       path.join(input.config.artifactRoot, 'actor.json'),
-      `${canonicalJsonForRelease(input.actor, { subject: 'release-actor', stage: 'artifact' })}\n`,
+      `${canonicalJsonForRelease(input.actor, { subject: 'actor', stage: 'artifact' })}\n`,
     );
   }
   if (input.operatorTiming) {
@@ -185,7 +185,7 @@ export async function runDirect(input: {
   withGateEvidence: boolean;
   publication?: RevisionPublicationReceiptContext;
   releaseIntent?: ReleaseIntentDeclaration;
-  actor?: ReleaseActor;
+  actor?: Actor;
   operatorTiming?: ReleaseOperatorTiming;
   snapshot?: { baseSha: string; parentSha: string; branch: string };
   lifecycleMode?: 'auto' | 'prewarm';

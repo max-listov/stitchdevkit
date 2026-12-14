@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ReleaseActorSchema } from '../../../src/release-actor.ts';
+import { ActorSchema } from '../../../src/actor.ts';
 import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
 
 export const APPS_CONTROL_RECORD_SCHEMA = 'apps-control-record/v1';
@@ -74,7 +74,7 @@ export const AppsControlRecordSchema = z.strictObject({
   action: AppsControlActionSchema,
   surface: AppsControlSurfaceSchema,
   target: AppsControlTargetSchema,
-  actor: ReleaseActorSchema,
+  actor: ActorSchema,
   origin: AppsControlOriginSchema,
   /** The StitchWire service that made a typed call, as the node verified it; `null` otherwise. */
   caller: Text(256).nullable().default(null),
@@ -99,7 +99,7 @@ export const AppsControlCallSchema = z.strictObject({
   /** `stop` only: keep a stand's roles down after a reboot too (`devkit dev down --persist`). */
   persist: z.boolean().default(false),
   /** The person or agent the caller acts for; the journal names the caller beside it. */
-  operator: ReleaseActorSchema.optional(),
+  operator: ActorSchema.optional(),
 });
 export type AppsControlCall = z.infer<typeof AppsControlCallSchema>;
 

@@ -1,4 +1,4 @@
-import type { ReleaseActor } from '../../../src/release-actor.ts';
+import type { Actor } from '../../../src/actor.ts';
 import type { AppsControlSurface } from '../apps-control/contract.ts';
 import type { HostAppsRestartResult } from './contract-events.ts';
 
@@ -8,7 +8,7 @@ export interface HostAppsControlOptions {
   /** Where the request was made, for the node's application control journal. */
   surface?: AppsControlSurface;
   /** Who asked, when the caller knows it; resolved from the process otherwise. */
-  actor?: ReleaseActor;
+  actor?: Actor;
 }
 export interface HostAppsControlInvocation {
   signal: AbortSignal;

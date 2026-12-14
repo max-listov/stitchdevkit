@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import type { ReleaseActor } from '../../../src/release-actor.ts';
+import type { Actor } from '../../../src/actor.ts';
+import { resolveActorAsync } from '../actor/resolve.ts';
 import { DevStandRunnerRefusal } from '../dev-stand/contract.ts';
-import { resolveReleaseActorAsync } from '../release/actor-resolve.ts';
 import { type SequencedJournal, sequencedJournal } from '../system/sequenced-journal.ts';
 import {
   APPS_CONTROL_RECORD_SCHEMA,
@@ -95,7 +95,7 @@ export interface AppsControlRequest {
   readonly surface: AppsControlSurface;
   readonly target: AppsControlTarget;
   /** Who asked, when the caller knows it (a typed call names its caller); resolved otherwise. */
-  readonly actor?: ReleaseActor;
+  readonly actor?: Actor;
   /** The StitchWire service that made a typed call, as the node verified it. */
   readonly caller?: string;
   readonly env?: Environment;
@@ -119,7 +119,7 @@ export async function auditedAppsControl<Result>(
   const now = request.now ?? (() => new Date());
   const env = request.env ?? Bun.env;
   const journal = appsControlJournal(request.stateRoot);
-  const actor = request.actor ?? (await resolveReleaseActorAsync({ env }));
+  const actor = request.actor ?? (await resolveActorAsync({ env }));
   const base: Pick<
     AppsControlRecord,
     | 'schema'

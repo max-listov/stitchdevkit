@@ -2,14 +2,14 @@ import { expect, test } from 'bun:test';
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import type { ReleaseActor } from '../../src/release-actor.ts';
+import type { Actor } from '../../src/actor.ts';
 import type { AppsControlTarget } from '../src/apps-control/contract.ts';
 import { appsControlJournal, auditedAppsControl } from '../src/apps-control/journal.ts';
 import { createNodeEventIndexer } from '../src/node/events/indexer.ts';
 import { createNodeEventJournal } from '../src/node/events/journal.ts';
 
 const tempRoot = temporaryRoots();
-const OPERATOR: ReleaseActor = { kind: 'human', name: 'operator' };
+const OPERATOR: Actor = { kind: 'human', name: 'operator' };
 const TARGET: AppsControlTarget = {
   kind: 'dev-stand',
   id: 'shop-dev',

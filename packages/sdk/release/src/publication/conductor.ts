@@ -1,13 +1,14 @@
 import type { z } from 'zod';
+import type { Actor } from '../../../src/actor.ts';
 import { ambientEnvironmentWithoutInspector } from '../../../src/command.ts';
 import {
   commandText,
   overranCommandBound,
   runFiniteCommand,
 } from '../../../src/index.ts';
-import type { ReleaseActor, ReleaseAttemptNumber } from '../../../src/release-actor.ts';
+import type { ReleaseAttemptNumber } from '../../../src/release-observability.ts';
+import { resolveActorAsync } from '../actor/resolve.ts';
 import { ReleasePublicationIdentitySchema } from '../contract/observation.ts';
-import { resolveReleaseActorAsync } from '../release/actor-resolve.ts';
 import { readDeclaredReleaseContent } from '../release/content.ts';
 import {
   assertReleaseContentIdentity,
@@ -43,14 +44,10 @@ import { publicationFailureDetail } from './projection.ts';
  * It is derived from that schema rather than spelled a third way, so a project
  * and the ledger cannot disagree about what a publication is called.
  */
+export { type Actor, ActorSchema, parseActorSpec } from '../../../src/actor.ts';
 export {
-  parseReleaseActorSpec,
-  type ReleaseActor,
-  ReleaseActorSchema,
   type ReleaseAttemptNumber,
   ReleaseAttemptNumberSchema,
-} from '../../../src/release-actor.ts';
-export {
   type ReleaseMigrationsAudit,
   ReleaseMigrationsAuditSchema,
   type ReleaseOperationCommand,
@@ -62,9 +59,9 @@ export {
 } from '../../../src/release-observability.ts';
 export {
   type MuxSessionActorInfo,
-  resolveReleaseActor,
-  resolveReleaseActorAsync,
-} from '../release/actor-resolve.ts';
+  resolveActor,
+  resolveActorAsync,
+} from '../actor/resolve.ts';
 
 export const PublicationConductorIdentitySchema = ReleasePublicationIdentitySchema.omit({
   schemaVersion: true,
@@ -90,7 +87,7 @@ export type ConductedPublication = {
   readonly repositoryId?: string;
   readonly releaseContent?: ReleaseContent;
   readonly releaseIntent?: ReleaseIntentDeclaration;
-  readonly actor?: ReleaseActor;
+  readonly actor?: Actor;
   readonly attemptNumber?: ReleaseAttemptNumber;
   readonly identity: PublicationConductorIdentity;
   /** The run id, one per invocation; the ledger keys a run by it. */
@@ -335,7 +332,7 @@ export async function conductPublication(input: {
     throw new Error(
       'a publication declares exactly the stages it runs, and at least one',
     );
-  const actor = publication.actor ?? (await resolveReleaseActorAsync());
+  const actor = publication.actor ?? (await resolveActorAsync());
   let journalFailures = 0;
   const durations: Record<string, number> = {};
   const record = async (transition: ConductedTransition) => {

@@ -1,5 +1,5 @@
 import { temporaryRoots } from '../../../../../test/fixtures/temp-root.ts';
-import type { ReleaseActor } from '../../../src/release-actor.ts';
+import type { Actor } from '../../../src/actor.ts';
 import type {
   PublicationAuthoritySnapshot,
   PublicationCandidateDeclaration,
@@ -21,7 +21,7 @@ export const CLI_RUN = '70000000-0000-4000-8000-000000000005';
 export const VERSION = '1.2.3';
 export const TAG = 'v1.2.3';
 
-export const AGENT_ACTOR: ReleaseActor = {
+export const AGENT_ACTOR: Actor = {
   kind: 'agent',
   harness: 'AgentRuntime',
   model: 'Model Alpha',
@@ -29,7 +29,7 @@ export const AGENT_ACTOR: ReleaseActor = {
   title: 'Release Coordinator',
 };
 
-export const HUMAN_ACTOR: ReleaseActor = {
+export const HUMAN_ACTOR: Actor = {
   kind: 'human',
   name: 'Operator One',
 };

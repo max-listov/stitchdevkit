@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { absolutePath } from '../../../src/absolute-path.ts';
+import { ActorSchema, parseActorSpec } from '../../../src/actor.ts';
 import { canonicalDigest, GitShaSchema, Sha256HexSchema } from '../../../src/index.ts';
-import { parseReleaseActorSpec, ReleaseActorSchema } from '../../../src/release-actor.ts';
 import { ReleaseOperatorTimingSchema } from '../../../src/release-observability.ts';
 import { PortVariableKeySchema } from '../contract/port-variable.ts';
 import type { ReleaseProject } from '../contract/project.ts';
@@ -41,7 +41,7 @@ export const ReleaseOptionsSchema = z
     /** Checksummed human-authored or auto-collected purpose/work references for this exact invocation. */
     releaseIntent: ReleaseIntentDeclarationSchema.optional(),
     /** Who initiated this release invocation, when supplied by the operator or resolved from environment. */
-    actor: ReleaseActorSchema.optional(),
+    actor: ActorSchema.optional(),
     /** Single-host operator pre-launch timing passed from the operator transport to the node. */
     operatorTiming: ReleaseOperatorTimingSchema.optional(),
     gateEvidence: TransportGateEvidenceSchema.optional(),
@@ -442,7 +442,7 @@ export function parseReleaseOptions(
     if (!key) throw new Error(`Unknown release option: ${flag}`);
     raw[key] =
       key === 'actor'
-        ? parseReleaseActorSpec(value)
+        ? parseActorSpec(value)
         : jsonFlagKeys.has(key)
           ? JSON.parse(value)
           : value;

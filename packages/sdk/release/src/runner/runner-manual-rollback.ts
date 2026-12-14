@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { canonicalJson, readTextOrNull } from '../../../src/index.ts';
-import type { ReleaseAttemptNumber } from '../../../src/release-actor.ts';
+import type { ReleaseAttemptNumber } from '../../../src/release-observability.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
 import {
   describeAttemptFailure,

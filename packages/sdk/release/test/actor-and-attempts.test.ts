@@ -5,11 +5,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { requireProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import {
-  parseReleaseActorSpec,
-  type ReleaseActor,
-  ReleaseActorSchema,
-} from '../../src/release-actor.ts';
+import { type Actor, ActorSchema, parseActorSpec } from '../../src/actor.ts';
+import { resolveActor, resolveActorAsync } from '../src/actor/resolve.ts';
 import type {
   ReleaseObservationIdentity,
   ReleasePublicationIdentity,
@@ -30,10 +27,6 @@ import {
   ReleasePublicationEventPayloadSchema,
 } from '../src/publication/observation-contract.ts';
 import { readPublicationRuns } from '../src/publication/runs-read.ts';
-import {
-  resolveReleaseActor,
-  resolveReleaseActorAsync,
-} from '../src/release/actor-resolve.ts';
 import { producerNotDeclared } from '../src/release/content-contract.ts';
 import { ReleaseLifecycleEventPayloadSchema } from '../src/release/lifecycle-events-contract.ts';
 import { ReleaseVerifiedEventV4PayloadSchema } from '../src/release/verified-release-event-contract.ts';
@@ -58,9 +51,9 @@ const PUB_OBS: ReleasePublicationIdentity = {
   packageName: 'example-lib',
 };
 
-describe('ReleaseActor parsing and resolution', () => {
+describe('Actor parsing and resolution', () => {
   test('parses JSON, key=value, human:<name>, and unknown specs and refuses invalid input', () => {
-    const agentJson = parseReleaseActorSpec(
+    const agentJson = parseActorSpec(
       JSON.stringify({
         kind: 'agent',
         harness: 'Antigravity',
@@ -78,9 +71,7 @@ describe('ReleaseActor parsing and resolution', () => {
     });
 
     expect(
-      parseReleaseActorSpec(
-        'harness=Codex,model=Model Y,address=node:mux/s=1,title=Worker One',
-      ),
+      parseActorSpec('harness=Codex,model=Model Y,address=node:mux/s=1,title=Worker One'),
     ).toEqual({
       kind: 'agent',
       harness: 'Codex',
@@ -89,11 +80,11 @@ describe('ReleaseActor parsing and resolution', () => {
       title: 'Worker One',
     });
 
-    expect(parseReleaseActorSpec('human:Operator')).toEqual({
+    expect(parseActorSpec('human:Operator')).toEqual({
       kind: 'human',
       name: 'Operator',
     });
-    expect(parseReleaseActorSpec('unknown')).toEqual({ kind: 'unknown' });
+    expect(parseActorSpec('unknown')).toEqual({ kind: 'unknown' });
 
     for (const invalid of [
       '',
@@ -104,7 +95,7 @@ describe('ReleaseActor parsing and resolution', () => {
       'harness=',
       'badtoken',
     ]) {
-      expect(() => parseReleaseActorSpec(invalid)).toThrow();
+      expect(() => parseActorSpec(invalid)).toThrow();
     }
   });
 
@@ -122,17 +113,17 @@ describe('ReleaseActor parsing and resolution', () => {
     );
 
     expect(
-      resolveReleaseActor({
+      resolveActor({
         explicit: 'human:Direct Operator',
-        env: { DEVKIT_RELEASE_ACTOR: 'unknown' },
+        env: { DEVKIT_ACTOR: 'unknown' },
         isInteractiveTty: false,
       }),
     ).toEqual({ kind: 'human', name: 'Direct Operator' });
 
     expect(
-      resolveReleaseActor({
+      resolveActor({
         env: {
-          DEVKIT_RELEASE_ACTOR: 'harness=Antigravity,model=Model Env',
+          DEVKIT_ACTOR: 'harness=Antigravity,model=Model Env',
           STITCHMUX_SESSION_FILE: sessionFile,
         },
         isInteractiveTty: false,
@@ -146,7 +137,7 @@ describe('ReleaseActor parsing and resolution', () => {
     });
 
     expect(
-      resolveReleaseActor({
+      resolveActor({
         env: { STITCHMUX_SESSION_FILE: sessionFile },
         isInteractiveTty: false,
       }),
@@ -160,7 +151,7 @@ describe('ReleaseActor parsing and resolution', () => {
 
     /* Negative control: external harness without explicit model never invents a model name. */
     expect(
-      resolveReleaseActor({
+      resolveActor({
         env: { CLAUDECODE: '1', CLAUDE_SESSION_ID: 'sess-42' },
         isInteractiveTty: false,
       }),
@@ -173,7 +164,7 @@ describe('ReleaseActor parsing and resolution', () => {
     });
 
     expect(
-      resolveReleaseActor({
+      resolveActor({
         env: { CODEX_THREAD_ID: 'thread-99' },
         isInteractiveTty: false,
       }),
@@ -189,7 +180,7 @@ describe('ReleaseActor parsing and resolution', () => {
     const badFile = path.join(dir, 'corrupt.json');
     await writeFile(badFile, '{broken');
     expect(
-      resolveReleaseActor({
+      resolveActor({
         env: {
           STITCHMUX_SESSION_FILE: badFile,
           GITHUB_ACTIONS: 'true',
@@ -208,18 +199,18 @@ describe('ReleaseActor parsing and resolution', () => {
     });
 
     expect(
-      resolveReleaseActor({
+      resolveActor({
         env: { USER: 'operator' },
         isInteractiveTty: true,
       }),
     ).toEqual({ kind: 'human', name: 'operator' });
 
-    expect(resolveReleaseActor({ env: {}, isInteractiveTty: false })).toEqual({
+    expect(resolveActor({ env: {}, isInteractiveTty: false })).toEqual({
       kind: 'unknown',
     });
   });
 
-  test('resolveReleaseActorAsync queries local stitchmux whois, clamps long models, handles old peers, and fails open', async () => {
+  test('resolveActorAsync queries local stitchmux whois, clamps long models, handles old peers, and fails open', async () => {
     const dir = await tempRoot('actor-whois-');
     const binDir = path.join(dir, 'bin');
     await mkdir(binDir, { recursive: true });
@@ -261,7 +252,7 @@ describe('ReleaseActor parsing and resolution', () => {
 
     /* Self-whois via STITCHMUX_SESSION resolves provider, model, full address and title. */
     expect(
-      await resolveReleaseActorAsync({
+      await resolveActorAsync({
         env: {
           PATH: pathWithStub,
           STITCHMUX_SESSION: 'worker-a',
@@ -281,7 +272,7 @@ describe('ReleaseActor parsing and resolution', () => {
     /* Address-only environment queries whois with positional address and clamps >128 char model. */
     const longModel = `model-${'x'.repeat(180)}`;
     expect(
-      await resolveReleaseActorAsync({
+      await resolveActorAsync({
         env: {
           PATH: pathWithStub,
           STITCHMUX_ADDRESS: 'node-a:worker-b',
@@ -304,7 +295,7 @@ describe('ReleaseActor parsing and resolution', () => {
 
     /* Older stitchmux peer omitting `model` leaves model null without guessing. */
     expect(
-      await resolveReleaseActorAsync({
+      await resolveActorAsync({
         env: {
           PATH: pathWithStub,
           STITCHMUX_SESSION: 'worker-old',
@@ -321,12 +312,12 @@ describe('ReleaseActor parsing and resolution', () => {
       title: 'node-a-old',
     });
 
-    /* Explicit --actor and DEVKIT_RELEASE_ACTOR take precedence and never invoke whois. */
+    /* Explicit --actor and DEVKIT_ACTOR take precedence and never invoke whois. */
     const callsBeforeExplicit = (await readFile(markerFile, 'utf8'))
       .trim()
       .split('\n').length;
     expect(
-      await resolveReleaseActorAsync({
+      await resolveActorAsync({
         explicit: 'human:Direct Operator',
         env: {
           PATH: pathWithStub,
@@ -337,10 +328,10 @@ describe('ReleaseActor parsing and resolution', () => {
       }),
     ).toEqual({ kind: 'human', name: 'Direct Operator' });
     expect(
-      await resolveReleaseActorAsync({
+      await resolveActorAsync({
         env: {
           PATH: pathWithStub,
-          DEVKIT_RELEASE_ACTOR: 'harness=Antigravity,model=Model Explicit',
+          DEVKIT_ACTOR: 'harness=Antigravity,model=Model Explicit',
           STITCHMUX_SESSION: 'worker-a',
           STUB_MARKER: markerFile,
         },
@@ -360,7 +351,7 @@ describe('ReleaseActor parsing and resolution', () => {
     /* Negative controls: non-zero exit, malformed JSON, found !== session, missing binary, flag-like address. */
     for (const mode of ['fail', 'broken', 'none']) {
       expect(
-        await resolveReleaseActorAsync({
+        await resolveActorAsync({
           env: {
             PATH: pathWithStub,
             STITCHMUX_SESSION: 'worker-a',
@@ -383,7 +374,7 @@ describe('ReleaseActor parsing and resolution', () => {
     const emptyBin = path.join(dir, 'empty-bin');
     await mkdir(emptyBin, { recursive: true });
     expect(
-      await resolveReleaseActorAsync({
+      await resolveActorAsync({
         env: {
           PATH: emptyBin,
           STITCHMUX_SESSION: 'worker-a',
@@ -403,7 +394,7 @@ describe('ReleaseActor parsing and resolution', () => {
       .trim()
       .split('\n').length;
     expect(
-      await resolveReleaseActorAsync({
+      await resolveActorAsync({
         env: {
           PATH: pathWithStub,
           STITCHMUX_ADDRESS: '--all',
@@ -424,7 +415,7 @@ describe('ReleaseActor parsing and resolution', () => {
 
     /* Timeout degrades fail-open to remaining environment signals without throwing or guessing model. */
     expect(
-      await resolveReleaseActorAsync({
+      await resolveActorAsync({
         env: {
           PATH: pathWithStub,
           STITCHMUX_SESSION: 'worker-slow',
@@ -448,7 +439,7 @@ describe('ReleaseActor parsing and resolution', () => {
     const longTitle = `title-${'t'.repeat(200)}`;
     const longAddress = `node-a:${'a'.repeat(200)}`;
     expect(
-      await resolveReleaseActorAsync({
+      await resolveActorAsync({
         env: {
           PATH: pathWithStub,
           STITCHMUX_SESSION: 'worker-long',
@@ -469,7 +460,7 @@ describe('ReleaseActor parsing and resolution', () => {
 
     /* Provider mapping: custom with/without external harness, opencode, antigravity. */
     expect(
-      await resolveReleaseActorAsync({
+      await resolveActorAsync({
         env: {
           PATH: pathWithStub,
           STITCHMUX_SESSION: 'worker-p',
@@ -494,7 +485,7 @@ describe('ReleaseActor parsing and resolution', () => {
     ];
     for (const [provider, expectedHarness] of providerCases) {
       expect(
-        await resolveReleaseActorAsync({
+        await resolveActorAsync({
           env: {
             PATH: pathWithStub,
             STITCHMUX_SESSION: 'worker-p',
@@ -515,11 +506,11 @@ describe('ReleaseActor parsing and resolution', () => {
 
     /* Env overrides beat whois, and complete env or complete session file short-circuits whois completely. */
     expect(
-      await resolveReleaseActorAsync({
+      await resolveActorAsync({
         env: {
           PATH: pathWithStub,
           STITCHMUX_SESSION: 'worker-a',
-          DEVKIT_RELEASE_MODEL: 'Override Model',
+          DEVKIT_ACTOR_MODEL: 'Override Model',
           STUB_MARKER: markerFile,
         },
         isInteractiveTty: false,
@@ -536,7 +527,7 @@ describe('ReleaseActor parsing and resolution', () => {
       .trim()
       .split('\n').length;
     expect(
-      await resolveReleaseActorAsync({
+      await resolveActorAsync({
         env: {
           PATH: pathWithStub,
           STITCHMUX_SESSION: 'worker-a',
@@ -566,7 +557,7 @@ describe('ReleaseActor parsing and resolution', () => {
       }),
     );
     expect(
-      await resolveReleaseActorAsync({
+      await resolveActorAsync({
         env: {
           PATH: pathWithStub,
           STITCHMUX_SESSION: 'worker-a',
@@ -630,7 +621,7 @@ describe('ReleaseActor parsing and resolution', () => {
         },
       },
     );
-    const seenActors: ReleaseActor[] = JSON.parse(probe.trim());
+    const seenActors: Actor[] = JSON.parse(probe.trim());
     expect(seenActors).toEqual([
       {
         kind: 'agent',
@@ -650,8 +641,8 @@ describe('ReleaseActor parsing and resolution', () => {
     expect(await readFile(inspectLog, 'utf8')).toBe('');
 
     /* Explicit actor on conductPublication is preserved without invoking whois. */
-    const explicitActor: ReleaseActor = { kind: 'human', name: 'Release Operator' };
-    const explicitSeen: Array<ReleaseActor | undefined> = [];
+    const explicitActor: Actor = { kind: 'human', name: 'Release Operator' };
+    const explicitSeen: Array<Actor | undefined> = [];
     await conductPublication({
       publication: {
         identity: {
@@ -714,16 +705,14 @@ describe('ReleaseActor parsing and resolution', () => {
       ANTIGRAVITY_APP_DATA_DIR: dir,
       ANTIGRAVITY_CONVERSATION_ID: convId,
     };
-    expect(resolveReleaseActor({ env: baseEnv, isInteractiveTty: false })).toEqual({
+    expect(resolveActor({ env: baseEnv, isInteractiveTty: false })).toEqual({
       kind: 'agent',
       harness: 'Antigravity',
       model: 'model-switched-latest',
       address: convId,
       title: null,
     });
-    expect(
-      await resolveReleaseActorAsync({ env: baseEnv, isInteractiveTty: false }),
-    ).toEqual({
+    expect(await resolveActorAsync({ env: baseEnv, isInteractiveTty: false })).toEqual({
       kind: 'agent',
       harness: 'Antigravity',
       model: 'model-switched-latest',
@@ -749,7 +738,7 @@ describe('ReleaseActor parsing and resolution', () => {
       `${JSON.stringify({ type: 'PLANNER_RESPONSE', model: 'model-old-head' })}\n${bigHeader}${JSON.stringify({ type: 'PLANNER_RESPONSE', model: 'model-tail-winner' })}\n`,
     );
     expect(
-      await resolveReleaseActorAsync({
+      await resolveActorAsync({
         env: { ANTIGRAVITY_APP_DATA_DIR: dir, AGY_CONVERSATION_ID: largeId },
         isInteractiveTty: false,
       }),
@@ -761,28 +750,28 @@ describe('ReleaseActor parsing and resolution', () => {
       title: null,
     });
 
-    /* Precedence: explicit, DEVKIT_RELEASE_ACTOR, DEVKIT_RELEASE_MODEL, STITCHMUX_MODEL, session file and whois beat transcript. */
+    /* Precedence: explicit, DEVKIT_ACTOR, DEVKIT_ACTOR_MODEL, STITCHMUX_MODEL, session file and whois beat transcript. */
     expect(
-      await resolveReleaseActorAsync({
+      await resolveActorAsync({
         explicit: 'harness=Antigravity,model=explicit-model',
         env: baseEnv,
         isInteractiveTty: false,
       }),
     ).toMatchObject({ model: 'explicit-model' });
     expect(
-      await resolveReleaseActorAsync({
-        env: { ...baseEnv, DEVKIT_RELEASE_ACTOR: 'harness=Antigravity,model=actor-env' },
+      await resolveActorAsync({
+        env: { ...baseEnv, DEVKIT_ACTOR: 'harness=Antigravity,model=actor-env' },
         isInteractiveTty: false,
       }),
     ).toMatchObject({ model: 'actor-env' });
     expect(
-      await resolveReleaseActorAsync({
-        env: { ...baseEnv, DEVKIT_RELEASE_MODEL: 'release-model-env' },
+      await resolveActorAsync({
+        env: { ...baseEnv, DEVKIT_ACTOR_MODEL: 'release-model-env' },
         isInteractiveTty: false,
       }),
     ).toMatchObject({ model: 'release-model-env' });
     expect(
-      await resolveReleaseActorAsync({
+      await resolveActorAsync({
         env: { ...baseEnv, STITCHMUX_MODEL: 'mux-model-env' },
         isInteractiveTty: false,
       }),
@@ -798,13 +787,13 @@ describe('ReleaseActor parsing and resolution', () => {
       }),
     );
     expect(
-      await resolveReleaseActorAsync({
+      await resolveActorAsync({
         env: { ...baseEnv, STITCHMUX_SESSION_FILE: sessionFile },
         isInteractiveTty: false,
       }),
     ).toMatchObject({ model: 'session-file-model' });
     expect(
-      await resolveReleaseActorAsync({
+      await resolveActorAsync({
         env: { ...baseEnv, STITCHMUX_SESSION: 'ag-session' },
         queryMuxWhois: async () => ({
           harness: 'Antigravity',
@@ -818,7 +807,7 @@ describe('ReleaseActor parsing and resolution', () => {
 
     /* Under StitchMux: Antigravity falls back to transcript when whois lacks model, but another harness never inherits Antigravity's model. */
     expect(
-      await resolveReleaseActorAsync({
+      await resolveActorAsync({
         env: { ...baseEnv, STITCHMUX_SESSION: 'ag-session' },
         queryMuxWhois: async () => ({
           harness: 'Antigravity',
@@ -836,7 +825,7 @@ describe('ReleaseActor parsing and resolution', () => {
       title: 'AG',
     });
     expect(
-      await resolveReleaseActorAsync({
+      await resolveActorAsync({
         env: { ...baseEnv, STITCHMUX_SESSION: 'other-session' },
         queryMuxWhois: async () => ({
           harness: 'Claude Code',
@@ -888,7 +877,7 @@ describe('ReleaseActor parsing and resolution', () => {
       },
     ];
     for (const env of negativeEnvs) {
-      const resolved = await resolveReleaseActorAsync({ env, isInteractiveTty: false });
+      const resolved = await resolveActorAsync({ env, isInteractiveTty: false });
       expect(resolved.kind).toBe('agent');
       if (resolved.kind === 'agent') {
         expect(resolved.harness).toBe('Antigravity');
@@ -1018,11 +1007,11 @@ describe('deploy and publication attemptNumber tracking', () => {
     ).toBe(1);
 
     /* Disallowed key=value pairs for a given kind must fail closed just like JSON mode. */
-    expect(() => parseReleaseActorSpec('kind=unknown,harness=Antigravity')).toThrow(
-      'release-actor-invalid',
+    expect(() => parseActorSpec('kind=unknown,harness=Antigravity')).toThrow(
+      'actor-invalid',
     );
-    expect(() => parseReleaseActorSpec('kind=human,name=Alice,provider=github')).toThrow(
-      'release-actor-invalid',
+    expect(() => parseActorSpec('kind=human,name=Alice,provider=github')).toThrow(
+      'actor-invalid',
     );
 
     /* Historical release.verified/v2 and release.verified/v3 events reset deploy attemptNumber to 1. */
@@ -1081,7 +1070,7 @@ describe('deploy and publication attemptNumber tracking', () => {
 
   test('tracks publication attemptNumber across failures, superseded runs and verified reset, preserving actor', async () => {
     const pubRoot = await tempRoot('pub-attempts-');
-    const actor: ReleaseActor = ReleaseActorSchema.parse({
+    const actor: Actor = ActorSchema.parse({
       kind: 'agent',
       harness: 'Antigravity',
       model: 'Model Test',

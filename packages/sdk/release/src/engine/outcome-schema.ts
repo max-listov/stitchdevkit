@@ -1,11 +1,11 @@
 import { z } from 'zod';
+import { ActorSchema } from '../../../src/actor.ts';
 import { GitShaSchema, Sha256HexSchema, UtcInstantSchema } from '../../../src/index.ts';
-import {
-  ReleaseActorSchema,
-  ReleaseAttemptNumberSchema,
-} from '../../../src/release-actor.ts';
 import { ReleaseAvailabilityEvidenceSchema } from '../../../src/release-availability.ts';
-import { ReleaseOperatorTimingSchema } from '../../../src/release-observability.ts';
+import {
+  ReleaseAttemptNumberSchema,
+  ReleaseOperatorTimingSchema,
+} from '../../../src/release-observability.ts';
 import { FailedRoleLogTailSchema } from '../cli/failed-role-logs.ts';
 import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
 import { RevisionPublicationReceiptContextSchema } from '../node/revision/revision-contract.ts';
@@ -110,7 +110,7 @@ const RunEvidenceFields = {
   releaseContent: ReleaseContentSchema,
   attemptId: z.uuid(),
   invocationId: ReleaseInvocationIdSchema.nullable().optional(),
-  actor: ReleaseActorSchema.optional(),
+  actor: ActorSchema.optional(),
   attemptNumber: ReleaseAttemptNumberSchema.optional(),
   operatorTiming: ReleaseOperatorTimingSchema.optional(),
   observation: ReleaseObservationIdentitySchema.nullable().default(null),

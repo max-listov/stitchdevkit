@@ -1,4 +1,4 @@
-import type { ReleaseActor } from '../../../src/release-actor.ts';
+import type { Actor } from '../../../src/actor.ts';
 import type { AppsControlAction, AppsControlSurface } from '../apps-control/contract.ts';
 import { auditedAppsControl } from '../apps-control/journal.ts';
 import { releaseDeploymentReservations } from '../deployment/reservation-release.ts';
@@ -42,7 +42,7 @@ export async function runDevkitDev(input: {
   /** The surface the control journal names; `devkit-dev` when a person types it. */
   surface?: AppsControlSurface;
   /** Who asks, when the caller knows it; resolved from the process otherwise. */
-  actor?: ReleaseActor;
+  actor?: Actor;
   /** The StitchWire service that made a typed call, as the node verified it. */
   caller?: string;
   env?: Readonly<Record<string, string | undefined>>;

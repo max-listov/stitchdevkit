@@ -1,10 +1,9 @@
+import { type Actor, StrictActorSchema } from '../../../src/actor.ts';
 import { canonicalDigest } from '../../../src/index.ts';
 import {
-  type ReleaseActor,
   type ReleaseAttemptNumber,
   ReleaseAttemptNumberSchema,
-  StrictReleaseActorSchema,
-} from '../../../src/release-actor.ts';
+} from '../../../src/release-observability.ts';
 import { readSelectedObservationRecords } from '../node/observation/observation-journal.ts';
 import {
   observationJournalTail,
@@ -27,7 +26,7 @@ const SIBLING_METADATA_BATCH_SIZE = 24;
 interface SiblingReleaseMetadata {
   releaseContent?: ReleaseContent;
   releaseIntent?: ReleaseIntentDeclaration;
-  actor?: ReleaseActor;
+  actor?: Actor;
   attemptNumber?: ReleaseAttemptNumber;
 }
 
@@ -56,8 +55,8 @@ function validSiblingReleaseIntent(raw: unknown): ReleaseIntentDeclaration | und
   return parsed.success ? parsed.data : undefined;
 }
 
-function validSiblingReleaseActor(raw: unknown): ReleaseActor | undefined {
-  const parsed = StrictReleaseActorSchema.safeParse(raw);
+function validSiblingActor(raw: unknown): Actor | undefined {
+  const parsed = StrictActorSchema.safeParse(raw);
   if (!parsed.success || parsed.data.kind === 'unknown') return undefined;
   return parsed.data;
 }
@@ -81,7 +80,7 @@ function collectValidSiblingFields(
     if (intent !== undefined) found.releaseIntent = intent;
   }
   if (found.actor === undefined) {
-    const actor = validSiblingReleaseActor(payload.actor);
+    const actor = validSiblingActor(payload.actor);
     if (actor !== undefined) found.actor = actor;
   }
   if (found.attemptNumber === undefined) {
@@ -199,7 +198,7 @@ export async function enrichCoordinationMetadata(input: {
     version: string;
     releaseContent?: ReleaseContent;
     releaseIntent?: ReleaseIntentDeclaration;
-    actor?: ReleaseActor;
+    actor?: Actor;
     attemptNumber?: ReleaseAttemptNumber;
   };
   transitionKey: string;

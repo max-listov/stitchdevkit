@@ -1,14 +1,8 @@
 /** Browser-safe release, node-observation, publication, receipt and source-evidence contracts and pure verifiers (zero Node or native parser imports). */
+export { type Actor, ActorSchema, parseActorSpec } from '../../src/actor.ts';
 // alias: the browser-safe implementation, under the name the package root gives the Node one
 export { canonicalDigestPure as canonicalDigest } from '../../src/canonical-digest-pure.ts';
 export { canonicalJson } from '../../src/canonical-serialization.ts';
-export {
-  parseReleaseActorSpec,
-  type ReleaseActor,
-  ReleaseActorSchema,
-  type ReleaseAttemptNumber,
-  ReleaseAttemptNumberSchema,
-} from '../../src/release-actor.ts';
 export {
   type ReleaseAvailabilityEvidence,
   ReleaseAvailabilityEvidenceSchema,
@@ -20,6 +14,8 @@ export {
   TargetBindingStrategySchema,
 } from '../../src/release-availability.ts';
 export {
+  type ReleaseAttemptNumber,
+  ReleaseAttemptNumberSchema,
   type ReleaseMigrationsAudit,
   ReleaseMigrationsAuditSchema,
   type ReleaseOperationCommand,

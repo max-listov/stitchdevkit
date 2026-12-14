@@ -1,9 +1,6 @@
 import { z } from 'zod';
-import {
-  ReleaseActorSchema,
-  ReleaseAttemptNumberSchema,
-  StrictReleaseActorSchema,
-} from '../../../src/release-actor.ts';
+import { ActorSchema, StrictActorSchema } from '../../../src/actor.ts';
+import { ReleaseAttemptNumberSchema } from '../../../src/release-observability.ts';
 import { ReleaseVersionSchema } from '../../../src/release-version.ts';
 import {
   GitShaSchema,
@@ -225,7 +222,7 @@ export const PublicationCandidateDeclarationSchema = z
     identity: StrictReleasePublicationIdentitySchema,
     policy: PublicationObserverPolicySchema,
     releaseContent: StrictReleaseContentSchema.optional(),
-    actor: StrictReleaseActorSchema.optional(),
+    actor: StrictActorSchema.optional(),
   })
   .superRefine(refinePublicationCandidateDeclaration);
 
@@ -235,7 +232,7 @@ const RecordedPublicationCandidateDeclarationSchema = z
     identity: ReleasePublicationIdentitySchema,
     policy: RecordedPublicationObserverPolicySchema,
     releaseContent: ReleaseContentSchema.optional(),
-    actor: ReleaseActorSchema.optional(),
+    actor: ActorSchema.optional(),
   })
   .superRefine(refinePublicationCandidateDeclaration);
 

@@ -2,6 +2,7 @@ import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { assertNoConsumerDevDeliveryForRelease } from '../../../src/consumer-dev-delivery.ts';
 import { mkdirExactMode } from '../../../src/index.ts';
+import { resolveActorAsync } from '../actor/resolve.ts';
 import {
   assertSingleCommandDeployConfig,
   type ReleaseDeployConfig,
@@ -15,7 +16,6 @@ import {
 } from '../engine/command.ts';
 import { finishReleaseProgress } from '../progress/attempt-finished.ts';
 import type { ReleaseProgress } from '../progress/progress-stream.ts';
-import { resolveReleaseActorAsync } from '../release/actor-resolve.ts';
 import { assertReleaseConfigurationCommitted } from '../release/configuration-commit.ts';
 import {
   describeJournalRecord,
@@ -73,7 +73,7 @@ export async function executeDeployRelease(
   options?: { suppressOutput?: boolean },
 ): Promise<ReleaseCommandResult | null> {
   const { invocationId } = request;
-  const actor = await resolveReleaseActorAsync(
+  const actor = await resolveActorAsync(
     request.actor ? { explicit: request.actor } : undefined,
   );
   progress.emit({

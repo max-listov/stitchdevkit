@@ -1,17 +1,13 @@
 /** Release artifacts and contracts: changelog, release content, task-result publication, consumer update, maintenance conformance and hosted origin. */
+export { type Actor, ActorSchema, parseActorSpec } from '../../src/actor.ts';
 export {
   type ConsumerUpdateRunRequest,
   ConsumerUpdateRunRequestSchema,
 } from '../../src/consumer-update/owner-contract.ts';
 export { ConsumerUpdateWorkerOutputSchema } from '../../src/consumer-update/worker-outcome.ts';
 export {
-  parseReleaseActorSpec,
-  type ReleaseActor,
-  ReleaseActorSchema,
   type ReleaseAttemptNumber,
   ReleaseAttemptNumberSchema,
-} from '../../src/release-actor.ts';
-export {
   type ReleaseMigrationsAudit,
   ReleaseMigrationsAuditSchema,
   type ReleaseOperationCommand,

@@ -3,12 +3,9 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ProcessInstanceSchema } from 'stitchkit/primitives';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { type Actor, ActorSchema, parseActorSpec } from '../../src/actor.ts';
 import { canonicalDigestPure } from '../../src/canonical-digest-pure.ts';
-import {
-  parseReleaseActorSpec,
-  type ReleaseActor,
-  ReleaseActorSchema,
-} from '../../src/release-actor.ts';
+import { resolveActor } from '../src/actor/resolve.ts';
 import {
   type ReleaseObservationIdentity,
   type ReleasePublicationIdentity,
@@ -61,7 +58,6 @@ import {
   findPublicationRuns,
   readPublicationRuns,
 } from '../src/publication/runs-read.ts';
-import { resolveReleaseActor } from '../src/release/actor-resolve.ts';
 import {
   type ReleaseContent,
   ReleaseContentDeclarationSchema,
@@ -793,7 +789,7 @@ describe('negative controls: fail-closed read corruption, strict writes and seal
       }).success,
     ).toBe(false);
     expect(
-      ReleaseActorSchema.safeParse({
+      ActorSchema.safeParse({
         kind: 'agent',
         harness: 42,
         model: null,
@@ -879,7 +875,7 @@ describe('negative controls: fail-closed read corruption, strict writes and seal
       true,
     );
 
-    const actorWithExtra: ReleaseActor & { typoKey: boolean } = {
+    const actorWithExtra: Actor & { typoKey: boolean } = {
       kind: 'human',
       name: 'Dev',
       typoKey: true,
@@ -902,8 +898,8 @@ describe('negative controls: fail-closed read corruption, strict writes and seal
         },
       }),
     ).toThrow();
-    expect(() => parseReleaseActorSpec(JSON.stringify(actorWithExtra))).toThrow();
-    expect(() => resolveReleaseActor({ explicit: actorWithExtra })).toThrow();
+    expect(() => parseActorSpec(JSON.stringify(actorWithExtra))).toThrow();
+    expect(() => resolveActor({ explicit: actorWithExtra })).toThrow();
     const checkpointRoot = await tempRoot('strict-checkpoint-write-');
     const emptyAuthority: Parameters<
       typeof writePublicationCandidateCheckpoint

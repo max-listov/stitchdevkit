@@ -1,7 +1,7 @@
 import { chmod, copyFile, cp, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
+import type { Actor } from '../../../src/actor.ts';
 import { mkdirExactMode } from '../../../src/index.ts';
-import type { ReleaseActor } from '../../../src/release-actor.ts';
 import type { ReleaseOperatorTiming } from '../../../src/release-observability.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { releaseRuntimeRoot } from '../contract/project-schema.ts';
@@ -79,7 +79,7 @@ export async function runLocal(input: {
   lineageAnchorSha?: string;
   publication?: RevisionPublicationReceiptContext;
   releaseIntent?: ReleaseIntentDeclaration;
-  actor?: ReleaseActor;
+  actor?: Actor;
   operatorTiming?: ReleaseOperatorTiming;
 }): Promise<void> {
   // The project keeps its artifact directory; the launcher runs from a removable copy.

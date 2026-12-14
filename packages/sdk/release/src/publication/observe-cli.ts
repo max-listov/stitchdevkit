@@ -2,12 +2,9 @@
 
 import path from 'node:path';
 import { z } from 'zod';
+import { type Actor, parseActorSpec } from '../../../src/actor.ts';
 import { GitShaSchema } from '../../../src/index.ts';
-import {
-  parseReleaseActorSpec,
-  type ReleaseActor,
-  ReleaseAttemptNumberSchema,
-} from '../../../src/release-actor.ts';
+import { ReleaseAttemptNumberSchema } from '../../../src/release-observability.ts';
 import { hostAppsPlatformPaths } from '../host-apps/paths.ts';
 import { runNodeCommandMain } from '../node/commands/answer.ts';
 import {
@@ -115,10 +112,10 @@ export async function runPublicationObserve(input: {
     options['--ordinal'] === undefined
       ? plannedStages.indexOf(stage) + 1
       : nodeOption(z.number().int().nonnegative(), options, '--ordinal');
-  let actor: ReleaseActor | undefined;
+  let actor: Actor | undefined;
   if (options['--actor'] !== undefined) {
     try {
-      actor = parseReleaseActorSpec(String(options['--actor']));
+      actor = parseActorSpec(String(options['--actor']));
     } catch (error) {
       throw new NodeCliUsageError(
         error instanceof Error ? error.message : String(error),

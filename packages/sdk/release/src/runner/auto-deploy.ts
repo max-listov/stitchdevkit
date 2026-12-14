@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { assertNoConsumerDevDeliveryForRelease } from '../../../src/consumer-dev-delivery.ts';
+import { resolveActorAsync } from '../actor/resolve.ts';
 import {
   assertSingleCommandDeployConfig,
   type ReleaseDeployConfig,
@@ -12,7 +13,6 @@ import {
   isSnapshotCommit,
   pathsDivergingFromProduction,
 } from '../product/production-forwardness.ts';
-import { resolveReleaseActorAsync } from '../release/actor-resolve.ts';
 import { wrapReleaseCanonicalJsonError } from '../release/canonical-json-refusal.ts';
 import { assertReleaseConfigurationCommitted } from '../release/configuration-commit.ts';
 import {
@@ -207,7 +207,7 @@ export async function deployProject(
   const releaseIntent = request.releaseIntentFile
     ? await readReleaseIntent(request.releaseIntentFile)
     : undefined;
-  const actor = await resolveReleaseActorAsync(
+  const actor = await resolveActorAsync(
     request.actor ? { explicit: request.actor } : undefined,
   );
   const invocationId = request.invocationId ?? randomUUID();

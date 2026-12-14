@@ -1,6 +1,9 @@
-import type { ReleaseActor, ReleaseAttemptNumber } from '../../../src/release-actor.ts';
+import type { Actor } from '../../../src/actor.ts';
 import type { TargetBindingStrategy } from '../../../src/release-availability.ts';
-import type { ReleaseTimingBreakdown } from '../../../src/release-observability.ts';
+import type {
+  ReleaseAttemptNumber,
+  ReleaseTimingBreakdown,
+} from '../../../src/release-observability.ts';
 import { suggestNextCommand } from '../cli/errors.ts';
 import {
   attachFailedRoleLogs,
@@ -266,7 +269,7 @@ export function failedReleaseResult(input: {
   error: unknown;
   mirror?: MirrorOutcome | null;
   invocationId?: string | null;
-  actor?: ReleaseActor;
+  actor?: Actor;
   attemptNumber?: ReleaseAttemptNumber;
   timing?: ReleaseTimingBreakdown;
   observation?: ReleaseObservationIdentity | null;

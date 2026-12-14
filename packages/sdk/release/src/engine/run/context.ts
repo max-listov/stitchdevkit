@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import type { ReleaseAttemptNumber } from '../../../../src/release-actor.ts';
 import type { ReleaseAvailabilityEvidence } from '../../../../src/release-availability.ts';
-import type { ReleaseMigrationsAudit } from '../../../../src/release-observability.ts';
+import type {
+  ReleaseAttemptNumber,
+  ReleaseMigrationsAudit,
+} from '../../../../src/release-observability.ts';
 import type { RunProgressSession } from '../../../../src/run-progress.ts';
 import { partitionReleaseGates } from '../../contract/commands.ts';
 import type { PrivateRuntimeEnvironment } from '../../contract/environment.ts';

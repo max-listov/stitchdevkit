@@ -1,10 +1,9 @@
 import { z } from 'zod';
+import { ActorSchema, StrictActorSchema } from '../../../src/actor.ts';
 import {
-  ReleaseActorSchema,
   ReleaseAttemptNumberSchema,
-  StrictReleaseActorSchema,
-} from '../../../src/release-actor.ts';
-import { ReleaseTimingBreakdownSchema } from '../../../src/release-observability.ts';
+  ReleaseTimingBreakdownSchema,
+} from '../../../src/release-observability.ts';
 import { GitShaSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import {
   ReleasePublicationIdentitySchema,
@@ -128,7 +127,7 @@ export const ReleasePublicationEventPayloadSchema = z
     ...ReleasePublicationEventPayloadCommonShape,
     releaseContent: ReleaseContentSchema.optional(),
     /** Who initiated this publication run, when recorded. */
-    actor: ReleaseActorSchema.optional(),
+    actor: ActorSchema.optional(),
     evidence: PublicationEvidenceSchema,
   })
   .superRefine(refinePublicationEventPayload);
@@ -137,7 +136,7 @@ const StrictReleasePublicationEventPayloadSchema = z
   .strictObject({
     ...ReleasePublicationEventPayloadCommonShape,
     releaseContent: StrictReleaseContentSchema.optional(),
-    actor: StrictReleaseActorSchema.optional(),
+    actor: StrictActorSchema.optional(),
     evidence: StrictPublicationEvidenceSchema,
   })
   .superRefine(refinePublicationEventPayload);
@@ -220,7 +219,7 @@ export const PublicationRunSchema = z.object({
   updatedAt: UtcInstantSchema,
   durationMs: z.number().int().nonnegative().nullable(),
   timing: ReleaseTimingBreakdownSchema.optional(),
-  actor: ReleaseActorSchema.optional(),
+  actor: ActorSchema.optional(),
   attemptNumber: ReleaseAttemptNumberSchema.optional(),
   evidence: PublicationEvidenceSchema,
   releaseIntent: ReleaseIntentDeclarationSchema.optional(),

@@ -1,10 +1,6 @@
 import { z } from 'zod';
+import { type Actor, ActorSchema, parseActorSpec } from '../../../src/actor.ts';
 import { GitShaSchema } from '../../../src/index.ts';
-import {
-  parseReleaseActorSpec,
-  type ReleaseActor,
-  ReleaseActorSchema,
-} from '../../../src/release-actor.ts';
 import { ReleaseInvocationIdSchema } from '../engine/schema-core.ts';
 import { RequestedComponentsSchema } from '../plan/component-selection.ts';
 import { SiteAddressSchema } from '../probes/static-site.ts';
@@ -69,7 +65,7 @@ export const DeployRequestSchema = z
       .optional(),
     json: z.boolean().default(false),
     invocationId: ReleaseInvocationIdSchema.optional(),
-    actor: ReleaseActorSchema.optional(),
+    actor: ActorSchema.optional(),
   })
   .superRefine((request, context) => {
     if (request.components && request.forceFull)
@@ -308,7 +304,7 @@ export function parseDeployRequest(
   let reanchorHistory: { oldSha: string; replacementSha: string } | undefined;
   let json = false;
   let invocationId: string | undefined;
-  let actor: ReleaseActor | undefined;
+  let actor: Actor | undefined;
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     if (argument === '--json') {
@@ -321,7 +317,7 @@ export function parseDeployRequest(
     } else if (argument === '--actor') {
       const value = argv[index + 1];
       if (!value) throw new Error('--actor requires an actor specification');
-      actor = parseReleaseActorSpec(value);
+      actor = parseActorSpec(value);
       index += 1;
     } else if (
       argument === '--actions' ||

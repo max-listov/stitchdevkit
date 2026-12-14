@@ -1,10 +1,4 @@
-export {
-  parseReleaseActorSpec,
-  type ReleaseActor,
-  ReleaseActorSchema,
-  type ReleaseAttemptNumber,
-  ReleaseAttemptNumberSchema,
-} from '../../src/release-actor.ts';
+export { type Actor, ActorSchema, parseActorSpec } from '../../src/actor.ts';
 export {
   type ReleaseAvailabilityPolicy,
   ReleaseAvailabilityPolicySchema,
@@ -18,6 +12,8 @@ export {
   inspectAvailabilityMeasurementPolicy,
 } from '../../src/release-availability-policy.ts';
 export {
+  type ReleaseAttemptNumber,
+  ReleaseAttemptNumberSchema,
   type ReleaseMigrationsAudit,
   ReleaseMigrationsAuditSchema,
   type ReleaseOperationCommand,
@@ -27,6 +23,11 @@ export {
   type ReleaseTimingBreakdown,
   ReleaseTimingBreakdownSchema,
 } from '../../src/release-observability.ts';
+export {
+  type MuxSessionActorInfo,
+  resolveActor,
+  resolveActorAsync,
+} from './actor/resolve.ts';
 export {
   type AppDeclaration,
   type AppRole,
@@ -480,11 +481,6 @@ export {
 } from './publication/observation-contract.ts';
 export { defaultPublicationRoot } from './publication/observe-cli.ts';
 export { readPublicationRuns } from './publication/runs-read.ts';
-export {
-  type MuxSessionActorInfo,
-  resolveReleaseActor,
-  resolveReleaseActorAsync,
-} from './release/actor-resolve.ts';
 export { summarizeAvailabilitySamples } from './release/availability.ts';
 export {
   type HttpAvailabilityTarget,

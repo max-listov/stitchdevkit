@@ -105,6 +105,7 @@ describe('the node queue is read as one answer', () => {
           kind: null,
           task: null,
           initiator: null,
+          actor: null,
         },
       ],
       waiters: [
@@ -121,6 +122,7 @@ describe('the node queue is read as one answer', () => {
           kind: null,
           task: null,
           initiator: null,
+          actor: null,
         },
         {
           position: 2,
@@ -135,6 +137,7 @@ describe('the node queue is read as one answer', () => {
           kind: null,
           task: null,
           initiator: null,
+          actor: null,
         },
       ],
     });
@@ -188,6 +191,7 @@ describe('the node queue is read as one answer', () => {
         kind: null,
         task: null,
         initiator: null,
+        actor: null,
       },
     ]);
     await older.release();

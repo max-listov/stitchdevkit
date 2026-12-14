@@ -1,12 +1,8 @@
 /** Browser-safe release content contracts and changelog parser (zero Node or native parser imports). */
+export { type Actor, ActorSchema, parseActorSpec } from '../../src/actor.ts';
 export {
-  parseReleaseActorSpec,
-  type ReleaseActor,
-  ReleaseActorSchema,
   type ReleaseAttemptNumber,
   ReleaseAttemptNumberSchema,
-} from '../../src/release-actor.ts';
-export {
   type ReleaseMigrationsAudit,
   ReleaseMigrationsAuditSchema,
   type ReleaseOperationCommand,

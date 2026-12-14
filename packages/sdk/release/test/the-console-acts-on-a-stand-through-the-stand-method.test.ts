@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import type { ReleaseActor } from '../../src/release-actor.ts';
+import type { Actor } from '../../src/actor.ts';
 import { createDefaultAppsUnitController } from '../src/apps/console-unit-controller.ts';
 import type {
   AppsControlAction,
@@ -12,7 +12,7 @@ import { DevStandDeclarationGone } from '../src/apps-control/methods.ts';
 import { ownedByStand } from '../src/dev-stand/ownership-section.ts';
 
 const tempRoot = temporaryRoots();
-const OPERATOR: ReleaseActor = { kind: 'human', name: 'operator' };
+const OPERATOR: Actor = { kind: 'human', name: 'operator' };
 
 interface StandCall {
   root: string;

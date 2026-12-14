@@ -1,10 +1,8 @@
 import { z } from 'zod';
-import {
-  ReleaseActorSchema,
-  ReleaseAttemptNumberSchema,
-} from '../../../src/release-actor.ts';
+import { ActorSchema } from '../../../src/actor.ts';
 import { ReleaseAvailabilityEvidenceSchema } from '../../../src/release-availability.ts';
 import {
+  ReleaseAttemptNumberSchema,
   ReleaseMigrationsAuditSchema,
   ReleaseOperationCommandSchema,
   ReleaseTimingBreakdownSchema,
@@ -35,7 +33,7 @@ export const ReleaseVerifiedEventV2PayloadSchema = z.object({
   productRelease: ProductPublicationSchema.optional(),
   schemaVersion: z.literal(2),
   command: ReleaseOperationCommandSchema.optional(),
-  actor: ReleaseActorSchema.optional(),
+  actor: ActorSchema.optional(),
   attemptNumber: ReleaseAttemptNumberSchema.optional(),
   migrations: ReleaseMigrationsAuditSchema.optional(),
   timing: ReleaseTimingBreakdownSchema.optional(),
@@ -58,7 +56,7 @@ export const ReleaseVerifiedEventV3PayloadSchema = z.object({
   productRelease: ProductPublicationSchema.optional(),
   schemaVersion: z.literal(3),
   command: ReleaseOperationCommandSchema.optional(),
-  actor: ReleaseActorSchema.optional(),
+  actor: ActorSchema.optional(),
   attemptNumber: ReleaseAttemptNumberSchema.optional(),
   migrations: ReleaseMigrationsAuditSchema.optional(),
   timing: ReleaseTimingBreakdownSchema.optional(),

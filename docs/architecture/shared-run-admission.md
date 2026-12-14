@@ -4,7 +4,7 @@ description: One node slot, workload lifetime and enforcement envelope for all c
 type: architecture
 status: active
 created: 2026-10-01 22:54 +07:00
-updated: 2026-12-12 14:20 +04:00
+updated: 2026-12-13 23:47 +04:00
 ---
 
 # Shared admission of resource-bounded runs
@@ -191,7 +191,15 @@ outside the scope) it is the initiator by `environment`, which is what the calle
 as such; a bare shell has none. Both travel beside the place and the wait as `run-origin/v1`
 (`run-places/origin-<id>.json`), a file of its own because the launcher and waiter records are read
 strictly by every DevKit on the node, and `readNodeQueue()` joins them to each holder and waiter as
-`task` and `initiator: { address, proof } | null`.
+`task` and `initiator: { address, proof } | null`. Structured actor identity (`ActorSchema`, resolved
+through the shared `resolveActorAsync` detector across StitchMux `whois`, standalone agent harness
+markers and Antigravity `transcript.jsonl`, CI metadata, and interactive TTY) travels in its own
+sibling `run-actor/v1` sidecar (`run-places/actor-<id>.json`) so older DevKit versions on the node
+continue parsing `run-origin/v1` strictly while `readNodeQueue()` exposes `actor: Actor | null` on
+both `NodeQueueHolderSchema` and `NodeQueueWaiterSchema` (with `Actor` and `ActorSchema` re-exported
+from `stitchdevkit/release/run-observation`). Malformed `DEVKIT_ACTOR` overrides degrade to `null`
+instead of blocking admission; corrupt `run-actor/v1` sidecars fail `readNodeQueue()` closed as
+`unavailable`.
 
 ### The compilers of a run share its places
 
@@ -531,15 +539,18 @@ import the package.
 
 A display reads the whole line as one answer, `readNodeQueue()` from
 `stitchdevkit/release/run-observation`: `ok` with the holders (each carrying its admission `id`,
-`project`, `scope`, typed `kind` and boundary-verified `launchedBy`) and the waiters by `position`
-(each carrying its planned `scope` once chosen, or `null` before then, typed `kind` and
-`launchedBy`), `unmanaged` for a node with no run policy, `unavailable` with the reason and
+`project`, `scope`, typed `kind`, boundary-verified `launchedBy`, `task`, `initiator` and structured
+`actor`) and the waiters by `position`
+(each carrying its planned `scope` once chosen, or `null` before then, typed `kind`,
+`launchedBy`, `task`, `initiator` and `actor`), `unmanaged` for a node with no run policy, `unavailable` with the reason and
 diagnostic `detail` (naming the unreadable file path and failing field) — never an empty line in
 its place (`NodeQueueSnapshotSchema`). Every admitted run
 place resolves one `devkit-run-<12hex>.scope` unit and records it in `run-places/<admissionId>.json`,
 in the `systemd-run` wrapper and in `DEVKIT_RUN_PROGRESS`, while holder `launchedBy`/`kind`
-live in `run-places/launcher-<admissionId>.json` and waiter metadata live in
-`run-places/waiter-<waitId>.json` so `run-admissions/v2` and `run-queue/v1` remain readable by
+live in `run-places/launcher-<admissionId>.json`, waiter metadata live in
+`run-places/waiter-<waitId>.json`, `task`/`initiator` live in `run-places/origin-<id>.json` and
+structured `actor` lives in `run-places/actor-<id>.json` so `run-admissions/v2`, `run-queue/v1`
+and `run-origin/v1` remain readable by
 earlier DevKit installations sharing the host. Direct CLI invocations of `runner.ts check`,
 `runner.ts gate` and direct/local forward `runner.ts deploy` enter the same re-entrant queue automatically, and so do
 `devkit release check|gate|deploy`: the CLI takes `release` off before the runner sees its command, and the run is

@@ -3,12 +3,9 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import { type Actor, parseActorSpec } from '../../../src/actor.ts';
 import { GitShaSchema } from '../../../src/index.ts';
-import {
-  parseReleaseActorSpec,
-  type ReleaseActor,
-  ReleaseAttemptNumberSchema,
-} from '../../../src/release-actor.ts';
+import { ReleaseAttemptNumberSchema } from '../../../src/release-observability.ts';
 import { runNodeCommandMain } from '../node/commands/answer.ts';
 import {
   NodeCliUsageError,
@@ -167,10 +164,10 @@ export async function runPublicationCandidate(input: {
   );
   const root = path.resolve(input.root ?? defaultPublicationRoot());
   const now = input.now ?? new Date();
-  let actor: ReleaseActor | undefined;
+  let actor: Actor | undefined;
   if (command !== 'reconcile' && options['--actor'] !== undefined) {
     try {
-      actor = parseReleaseActorSpec(String(options['--actor']));
+      actor = parseActorSpec(String(options['--actor']));
     } catch (error) {
       throw new NodeCliUsageError(
         error instanceof Error ? error.message : String(error),

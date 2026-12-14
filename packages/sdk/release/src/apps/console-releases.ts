@@ -1,4 +1,4 @@
-import type { ReleaseActor } from '../../../src/release-actor.ts';
+import type { Actor } from '../../../src/actor.ts';
 import { hostAppsPlatformPaths } from '../host-apps/paths.ts';
 import type { NodeReleaseRun } from '../node/release/runs.ts';
 import {
@@ -52,7 +52,7 @@ const SPARKLINE_BLOCKS = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'
 const MAX_SPARKLINE_SAMPLES = 16;
 const RECENT_PUBLICATION_RECORD_WINDOW = 500;
 
-function formatReleaseActor(actor: ReleaseActor | undefined): string | null {
+function formatActor(actor: Actor | undefined): string | null {
   if (!actor || actor.kind === 'unknown') return null;
   if (actor.kind === 'human') return actor.name;
   if (actor.kind === 'agent') {
@@ -159,7 +159,7 @@ export function normalizePublicationRun(
     finishedAt: run.state === 'running' ? null : run.updatedAt,
     durationMs,
     stages,
-    actorLabel: formatReleaseActor(run.actor),
+    actorLabel: formatActor(run.actor),
     eventsCount: run.stages.length,
   };
 }

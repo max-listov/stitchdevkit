@@ -4,7 +4,7 @@ description: Stable identity, durable journal, lifecycle events, verified verdic
 type: architecture
 status: active
 created: 2026-08-22
-updated: 2026-12-13 03:02 +04:00
+updated: 2026-12-13 23:47 +04:00
 ---
 
 # Release observation
@@ -360,8 +360,8 @@ installed reader upgrades. DevKit therefore separates write validation from read
 
 - **Producers stay strict (`z.strictObject`):** event emitters (`publicationEvent`,
   `projectVerifiedReleaseEvent`, `projectLifecycleEventFromAttempt`,
-  `projectLifecycleEventFromOperatorOutcome`), actor parsers (`parseReleaseActorSpec`,
-  `resolveReleaseActor`), release content builders (`readReleaseContent`), checkpoint/discovery
+  `projectLifecycleEventFromOperatorOutcome`), actor parsers (`parseActorSpec`,
+  `resolveActor`), release content builders (`readReleaseContent`), checkpoint/discovery
   writers (`candidate-storage.ts`, `candidate-observer.ts`, `candidate-supersede.ts`), and all
   authored declarations and read-request input schemas (`ReleaseUnitSchema`,
   `ReleaseContentDeclarationSchema`, `ProductReleaseDeclarationSchema`,
@@ -1242,8 +1242,8 @@ and package publication events/runs (`release.publication/v1`, `PublicationRunSc
 optional observability fields so downstream dashboards and notifications read measured facts instead of
 guessing:
 
-- **`actor` (`ReleaseActorSchema`):** discriminated union (`agent | human | ci | unknown`) resolved
-  from `--actor`, `DEVKIT_RELEASE_ACTOR`, bounded local `stitchmux whois --local --json` (when
+- **`actor` (`ActorSchema`):** discriminated union (`agent | human | ci | unknown`) resolved
+  from `--actor`, `DEVKIT_ACTOR`, bounded local `stitchmux whois --local --json` (when
   `STITCHMUX_SESSION` or `STITCHMUX_ADDRESS` is set without an explicit override, failing open to
   `STITCHMUX_*` environment metadata on absence, timeout, or older peers), harness environment
   markers, CI metadata, or interactive TTY state. A model name is never guessed from harness identity

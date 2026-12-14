@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { ReleaseActor } from '../../../src/release-actor.ts';
+import type { Actor } from '../../../src/actor.ts';
 import type { ReleaseOperatorTiming } from '../../../src/release-observability.ts';
 import type { ArtifactIdentity } from '../artifact/artifact-identity-contract.ts';
 import { partitionReleaseGatesByExecution } from '../contract/commands.ts';
@@ -92,7 +92,7 @@ export async function executeDeployTransport(input: {
   config: ReleaseDeployConfig;
   sha: string;
   invocationId?: string;
-  actor?: ReleaseActor;
+  actor?: Actor;
   activeSha: string | null;
   lineageAnchorSha?: string;
   plan: ComponentReleasePlan;

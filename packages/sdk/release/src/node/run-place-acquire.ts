@@ -1,5 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
+import type { Actor } from '../../../src/actor.ts';
 import type {
   RunProgressKind,
   RunProgressVisibility,
@@ -9,7 +10,7 @@ import { measureReleaseHeadroom } from '../release/headroom.ts';
 import { admitRun, describeRunAdmission } from '../run/admission.ts';
 import { describeRunEnvelope } from '../run/envelope.ts';
 import { resolveVerifiedRunLauncher } from '../run/launcher-origin.ts';
-import { runInitiatorOf } from '../run/run-origin.ts';
+import { resolveRunActor, runInitiatorOf } from '../run/run-origin.ts';
 import { ownCgroup } from '../system/cgroup-memory.ts';
 import type { HeldNodeRun, HeldQueueRun } from './held-run.ts';
 import type { ReleaseMemoryPauseRestoreOptions } from './memory/pause-restore.ts';
@@ -111,6 +112,10 @@ async function askForNodeRunPlace(input: {
   /** Typed workload kind (`gate`, `build`, `test`, `acceptance`, `verify`, `quality`, `release`). */
   kind?: RunProgressKind | null;
   task?: string | null;
+  /** Structured actor override; resolved once via `resolveActorAsync()` by default. */
+  actor?: Actor | null;
+  /** Lazy memoized actor resolver shared across queue entry and poll retries. */
+  loadActor?: () => Promise<Actor | null>;
   /** Optional profile file override; defaults to the host's ambient node profile. */
   profileFile?: string;
   /** Lock-acquisition wait cap for this ask, bounded by the remaining `--wait` budget. */
@@ -131,6 +136,12 @@ async function askForNodeRunPlace(input: {
     if (queuePolicy === null) return { status: 'unmanaged' };
     const project = input.project ?? null;
     const launchedBy = await resolveVerifiedRunLauncher({ project });
+    const actor =
+      input.actor !== undefined
+        ? input.actor
+        : input.loadActor
+          ? await input.loadActor()
+          : await resolveRunActor();
     let admission: Awaited<ReturnType<typeof admitRun>>;
     try {
       admission = await admitRun({
@@ -142,6 +153,7 @@ async function askForNodeRunPlace(input: {
         ...(input.waitId === undefined ? {} : { waitId: input.waitId }),
         ...(launchedBy ? { launchedBy } : {}),
         initiator: runInitiatorOf(launchedBy),
+        actor,
         ...(input.kind ? { kind: input.kind } : {}),
         ...(input.task ? { task: input.task } : {}),
         ...(input.lockWaitMs === undefined ? {} : { waitMs: input.lockWaitMs }),
@@ -189,6 +201,12 @@ async function askForNodeRunPlace(input: {
    * that holds it, and a refusal that names that run is the one a reader can act on.
    */
   let admission: Awaited<ReturnType<typeof nodeRunAdmission>>;
+  const actor =
+    input.actor !== undefined
+      ? input.actor
+      : input.loadActor
+        ? await input.loadActor()
+        : undefined;
   try {
     admission = await nodeRunAdmission({
       label: input.label,
@@ -197,6 +215,7 @@ async function askForNodeRunPlace(input: {
       ...(input.project === undefined ? {} : { project: input.project }),
       ...(input.kind ? { kind: input.kind } : {}),
       ...(input.task ? { task: input.task } : {}),
+      ...(actor === undefined ? {} : { actor }),
       ...(input.waitId === undefined ? {} : { waitId: input.waitId }),
       ...(input.lockWaitMs === undefined ? {} : { waitMs: input.lockWaitMs }),
       ...(input.signal ? { signal: input.signal } : {}),
@@ -319,6 +338,8 @@ export async function takeNodeRunPlace(input: {
   /** Typed workload kind declared by the run. */
   kind?: RunProgressKind | null;
   task?: string | null;
+  /** Structured actor override; resolved once via `resolveActorAsync()` by default. */
+  actor?: Actor | null;
   /**
    * `caller`: the place is taken without asking the machine's memory, which the caller judges
    * itself once it holds the place — a release frees memory by pausing stands, and may pause them
@@ -340,6 +361,12 @@ export async function takeNodeRunPlace(input: {
   /* One answer for the line and for the place, so the holder is attributed as its waiter was. */
   const project =
     input.project === undefined ? await passportProjectOf(process.cwd()) : input.project;
+  let actorPromise: Promise<Actor | null> | undefined;
+  const loadActorOnce = (): Promise<Actor | null> => {
+    actorPromise ??=
+      input.actor !== undefined ? Promise.resolve(input.actor) : resolveRunActor();
+    return actorPromise;
+  };
   let plannedScope: { unit: string; manager: 'user' | 'system' } | undefined;
   return standInNodeLine<NodeRunPlace>({
     label: input.label,
@@ -355,6 +382,9 @@ export async function takeNodeRunPlace(input: {
         project,
         ...(input.kind ? { kind: input.kind } : {}),
         ...(input.task ? { task: input.task } : {}),
+        ...(input.actor === undefined
+          ? { loadActor: loadActorOnce }
+          : { actor: input.actor }),
         ...(input.headroom ? { headroom: input.headroom } : {}),
         ...(input.headroomDeps ? { headroomDeps: input.headroomDeps } : {}),
         ...(input.profileFile === undefined ? {} : { profileFile: input.profileFile }),
@@ -375,6 +405,11 @@ export async function takeNodeRunPlace(input: {
         project,
         ...(input.kind ? { kind: input.kind } : {}),
         ...(input.task ? { task: input.task } : {}),
+        ...(input.queue === undefined
+          ? { actor: await loadActorOnce() }
+          : input.actor === undefined
+            ? {}
+            : { actor: input.actor }),
         ...(input.memoryMb === undefined ? {} : { memoryMb: input.memoryMb }),
         ...(input.profileFile === undefined ? {} : { profileFile: input.profileFile }),
         ...(plannedScope === undefined ? {} : { workload: plannedScope }),

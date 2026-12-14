@@ -1,8 +1,8 @@
 import {
   type ReleaseAttemptNumber,
   ReleaseAttemptNumberSchema,
-} from '../../../../src/release-actor.ts';
-import type { ReleaseOperationCommand } from '../../../../src/release-observability.ts';
+  type ReleaseOperationCommand,
+} from '../../../../src/release-observability.ts';
 import { readSelectedObservationRecords } from '../../node/observation/observation-journal.ts';
 import {
   observationJournalTail,

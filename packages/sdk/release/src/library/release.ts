@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import type { ReleaseActor, ReleaseAttemptNumber } from '../../../src/release-actor.ts';
+import type { Actor } from '../../../src/actor.ts';
+import type { ReleaseAttemptNumber } from '../../../src/release-observability.ts';
+import { resolveActorAsync } from '../actor/resolve.ts';
 import type { NpmRegistryFetch } from '../npm/contracts.ts';
 import type { verifyTrustedNpmPackages } from '../npm/verify.ts';
 import type { publishProductVersion } from '../product/product-version-git.ts';
@@ -17,7 +19,6 @@ import {
 } from '../publication/conductor.ts';
 import { defaultPublicationRoot } from '../publication/observe-cli.ts';
 import { assertPublicationProjectMatchesRepository } from '../publication/project-id-guard.ts';
-import { resolveReleaseActorAsync } from '../release/actor-resolve.ts';
 import type { ReleaseContent } from '../release/content-contract.ts';
 import type { ReleaseIntentDeclaration } from '../release/intent-evidence.ts';
 import { collectAutoReleaseIntent } from '../release/work-items-collect.ts';
@@ -259,7 +260,7 @@ export async function runLibraryRelease(
     messageFile?: string;
     releaseContent?: ReleaseContent;
     releaseIntent?: ReleaseIntentDeclaration;
-    actor?: ReleaseActor | string;
+    actor?: Actor | string;
     attemptNumber?: ReleaseAttemptNumber;
     /** Override publication journal root used to compute `attemptNumber` when omitted. */
     publicationRoot?: string;
@@ -275,9 +276,9 @@ export async function runLibraryRelease(
   let sha: string;
   let tags: ResolvedLibraryTag[];
   let releaseContent: ReleaseContent;
-  let actor: ReleaseActor;
+  let actor: Actor;
   try {
-    actor = await resolveReleaseActorAsync(
+    actor = await resolveActorAsync(
       input.actor === undefined ? undefined : { explicit: input.actor },
     );
     tags = await resolveLibraryTags(declaration, input);

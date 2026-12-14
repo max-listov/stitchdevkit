@@ -1,7 +1,7 @@
 import {
   type ReleaseAttemptNumber,
   ReleaseAttemptNumberSchema,
-} from '../../../src/release-actor.ts';
+} from '../../../src/release-observability.ts';
 import { readSelectedObservationRecords } from '../node/observation/observation-journal.ts';
 import {
   observationJournalTail,

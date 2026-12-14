@@ -1,6 +1,6 @@
 import path from 'node:path';
+import type { Actor } from '../../../src/actor.ts';
 import { runFiniteCommand } from '../../../src/command.ts';
-import type { ReleaseActor } from '../../../src/release-actor.ts';
 import type {
   AppsControlAction,
   AppsControlAnswer,
@@ -190,7 +190,7 @@ export type AppsUnitControllerOptions = AppsRemoveHostOptions & {
   /** Where the request comes from, as the journal records it; the console by default. */
   readonly surface?: AppsControlSurface;
   /** Who asks, when the caller already knows; resolved from the process otherwise. */
-  readonly actor?: ReleaseActor;
+  readonly actor?: Actor;
   /** The StitchWire service that made a typed call, as the node verified it. */
   readonly caller?: string;
   /** `stop` of a stand only: its roles stay down after a reboot too (`devkit dev down --persist`). */

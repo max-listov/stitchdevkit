@@ -1,6 +1,6 @@
+import type { Actor } from '../../../../src/actor.ts';
 import { ambientEnvironmentWithoutInspector } from '../../../../src/command.ts';
 import { commandText, runFiniteCommand } from '../../../../src/index.ts';
-import type { ReleaseActor } from '../../../../src/release-actor.ts';
 import type {
   AppsControlSurface,
   AppsControlTarget,
@@ -118,7 +118,7 @@ export async function parkDevStand(input: {
   roleOptions?: RoleControlOptions;
   /** Who asks: the node CLI by default; DevKit's own sweep says `auto-park`. */
   surface?: AppsControlSurface;
-  actor?: ReleaseActor;
+  actor?: Actor;
 }): Promise<DevStandParkOutcome> {
   const rawPolicy = await readNodeDevStandsPolicy(input.profileFile, {
     systemdUnitDir: input.systemdUnitDir,
@@ -234,7 +234,7 @@ function standControl(
   stateRoot: string,
   action: 'start' | 'stop',
   stand: { id: string; roles: readonly { id: string; unit: string }[] },
-  input: { surface?: AppsControlSurface; actor?: ReleaseActor },
+  input: { surface?: AppsControlSurface; actor?: Actor },
 ) {
   const target: AppsControlTarget = {
     kind: 'dev-stand',
@@ -267,7 +267,7 @@ export async function wakeDevStand(input: {
   roleOptions?: RoleControlOptions;
   /** Who asks: the node CLI by default. */
   surface?: AppsControlSurface;
-  actor?: ReleaseActor;
+  actor?: Actor;
 }): Promise<DevStandWakeOutcome> {
   const rawPolicy = await readNodeDevStandsPolicy(input.profileFile, {
     systemdUnitDir: input.systemdUnitDir,

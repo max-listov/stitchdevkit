@@ -3,6 +3,7 @@ import { readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { WorkOwner } from 'stitchkit/service-host/work';
 import { z } from 'zod';
+import type { Actor } from '../../../src/actor.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
 import type { RunProgressKind } from '../../../src/run-progress-contract.ts';
 import {
@@ -38,7 +39,12 @@ import {
   probeRunHolderLease,
   removeRunHolderLease,
 } from './queue-lease.ts';
-import { type RunInitiator, runInitiatorOf } from './run-origin.ts';
+import {
+  hasRunOrigin,
+  type RunInitiator,
+  type RunOrigin,
+  runInitiatorOf,
+} from './run-origin.ts';
 import {
   type RunPlaceOwner,
   removeRunLauncherRecord,
@@ -156,6 +162,8 @@ export async function admitRun(input: {
   task?: string | null;
   /** Who started the run, when the caller resolved it; the proven launcher otherwise. */
   initiator?: RunInitiator | null;
+  /** Structured actor resolved via `resolveActorAsync()` (`run-actor/v1`). */
+  actor?: Actor | null;
   /** Test override for stopping an orphaned `run-places` scope when its owner PID has died. */
   stopRunPlaceScope?: StopRunPlaceScope;
 }): Promise<RunAdmissionOutcome> {
@@ -302,18 +310,19 @@ export async function admitRun(input: {
       if (input.place)
         await writeRunPlaceRecord(input.stateRoot, admissionId, input.place);
       const launcherProject = input.place ? undefined : input.project;
-      const origin = {
+      const origin: RunOrigin = {
         task: input.task ?? null,
         initiator:
           input.initiator === undefined
             ? runInitiatorOf(input.launchedBy, {})
             : input.initiator,
+        actor: input.actor ?? null,
       };
       await writeRunLauncherRecord(input.stateRoot, admissionId, {
         ...(launcherProject === undefined ? {} : { project: launcherProject }),
         ...(input.launchedBy ? { launchedBy: input.launchedBy } : {}),
         ...(input.kind ? { kind: input.kind } : {}),
-        ...(origin.task === null && origin.initiator === null ? {} : { origin }),
+        ...(hasRunOrigin(origin) ? { origin } : {}),
       });
       await writeRunAdmissions(input.stateRoot, [...living, entry]);
       if (input.signal?.aborted) {

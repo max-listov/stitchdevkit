@@ -2,6 +2,16 @@
 
 This register records every breaking change between published minor versions of `stitchdevkit`.
 
+## 0.313.2 → 0.314.0
+
+Renames the shared initiator contract from `ReleaseActor*` to `Actor*` (and `DEVKIT_RELEASE_*` actor environment variables to `DEVKIT_ACTOR*`) with no legacy aliases so releases, publications, runs and app control records share one vocabulary, adds `run-actor/v1` sidecar persistence beside `run-origin/v1`, adds required `actor: Actor | null` to `NodeQueueHolderSchema` and `NodeQueueWaiterSchema`, and exports `Actor` and `ActorSchema` from `stitchdevkit/release/run-observation`.
+
+| Area | Now | What to do when upgrading |
+|---|---|---|
+| Shared initiator exports (`stitchdevkit/release`, `.../artifacts`, `.../artifacts/browser`, `.../contracts`, `.../publication`) | Renamed with zero aliases: `ReleaseActor` → `Actor`, `ReleaseActorSchema` → `ActorSchema`, `parseReleaseActorSpec` → `parseActorSpec`, `resolveReleaseActor` → `resolveActor`, `resolveReleaseActorAsync` → `resolveActorAsync`. `ReleaseAttemptNumber` and `ReleaseAttemptNumberSchema` remain release-scoped. On-disk JSON keys (`actor`, `operator`) are unchanged. | Update all imports and type references to `Actor`, `ActorSchema`, `parseActorSpec`, `resolveActor`, and `resolveActorAsync` |
+| Actor environment variables and parser error prefix (`parseActorSpec`, `resolveActor`, `resolveActorAsync`) | Renamed from `DEVKIT_RELEASE_ACTOR`, `DEVKIT_RELEASE_HARNESS`, `DEVKIT_RELEASE_MODEL`, `DEVKIT_RELEASE_ADDRESS`, `DEVKIT_RELEASE_TITLE`, and `DEVKIT_RELEASE_HUMAN` to `DEVKIT_ACTOR`, `DEVKIT_ACTOR_HARNESS`, `DEVKIT_ACTOR_MODEL`, `DEVKIT_ACTOR_ADDRESS`, `DEVKIT_ACTOR_TITLE`, and `DEVKIT_ACTOR_HUMAN`. Validation errors use the `actor-invalid:` prefix instead of `release-actor-invalid:`. | Rename `DEVKIT_RELEASE_*` actor env variables in CI/scripts to `DEVKIT_ACTOR*` and update any tests matching `release-actor-invalid:` |
+| Node queue observation schemas (`NodeQueueHolderSchema`, `NodeQueueWaiterSchema`, `stitchdevkit/release/run-observation`) | Strict schemas now require `actor: ActorSchema.nullable()`, populated from the sibling `run-places/actor-<id>.json` (`run-actor/v1`) sidecar (`null` when absent). `stitchdevkit/release/run-observation` also exports `Actor` and `ActorSchema`, while `run-origin/v1` stays untouched for mixed-version nodes. | Upgrade strict consumers reading `node-queue` payloads to `0.314.0` before or alongside upgrading nodes, and read `holder.actor` / `waiter.actor` directly |
+
 ## 0.312.0 → 0.313.0
 
 Retires the node read `node-publications-read`, whose registry nothing had written since the owner transaction was retired, retires the consumer-update bridge to releases before 0.239.0 and reads consumers from 0.295.0, refuses second names for one binding, exports nobody imports and copies of a workspace dependency's types in the semantic scanner, and removes two desktop-dev names that were second names.

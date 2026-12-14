@@ -1,11 +1,8 @@
 import { z } from 'zod';
-import {
-  ReleaseActorSchema,
-  ReleaseAttemptNumberSchema,
-  StrictReleaseActorSchema,
-} from '../../../src/release-actor.ts';
+import { ActorSchema, StrictActorSchema } from '../../../src/actor.ts';
 import { ReleaseAvailabilityEvidenceSchema } from '../../../src/release-availability.ts';
 import {
+  ReleaseAttemptNumberSchema,
   ReleaseMigrationsAuditSchema,
   ReleaseOperationCommandSchema,
   type ReleaseOperatorTiming,
@@ -132,7 +129,7 @@ const ReleaseVerifiedEventV4PayloadCommonShape = {
 
 export const ReleaseVerifiedEventV4PayloadSchema = z.object({
   ...ReleaseVerifiedEventV4PayloadCommonShape,
-  actor: ReleaseActorSchema.optional(),
+  actor: ActorSchema.optional(),
   migrations: ReleaseMigrationsAuditSchema.optional(),
   timing: ReleaseTimingBreakdownSchema.optional(),
   receipt: ReleaseVerifiedReceiptReferenceSchema,
@@ -143,7 +140,7 @@ export const ReleaseVerifiedEventV4PayloadSchema = z.object({
 
 const StrictReleaseVerifiedEventV4PayloadSchema = z.strictObject({
   ...ReleaseVerifiedEventV4PayloadCommonShape,
-  actor: StrictReleaseActorSchema.optional(),
+  actor: StrictActorSchema.optional(),
   migrations: StrictReleaseMigrationsAuditSchema.optional(),
   timing: StrictReleaseTimingBreakdownSchema.optional(),
   receipt: StrictReleaseVerifiedReceiptReferenceSchema,

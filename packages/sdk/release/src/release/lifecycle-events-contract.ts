@@ -1,10 +1,7 @@
 import { z } from 'zod';
+import { ActorSchema, StrictActorSchema } from '../../../src/actor.ts';
 import {
-  ReleaseActorSchema,
   ReleaseAttemptNumberSchema,
-  StrictReleaseActorSchema,
-} from '../../../src/release-actor.ts';
-import {
   ReleaseMigrationsAuditSchema,
   ReleaseOperationCommandSchema,
   ReleaseTimingBreakdownSchema,
@@ -102,7 +99,7 @@ export const ReleaseLifecycleEventPayloadSchema = z.object({
   releaseContent: ReleaseContentSchema,
   evidence: z.object(LifecycleEvidenceShape),
   releaseIntent: ReleaseIntentEvidenceSchema.default({ status: 'not-provided' }),
-  actor: ReleaseActorSchema.optional(),
+  actor: ActorSchema.optional(),
   migrations: ReleaseMigrationsAuditSchema.optional(),
   timing: ReleaseTimingBreakdownSchema.optional(),
   rollback: z.object(LifecycleRollbackShape).optional(),
@@ -113,7 +110,7 @@ const StrictReleaseLifecycleEventPayloadSchema = z.strictObject({
   releaseContent: StrictReleaseContentSchema,
   evidence: z.strictObject(LifecycleEvidenceShape),
   releaseIntent: StrictReleaseIntentEvidenceSchema.default({ status: 'not-provided' }),
-  actor: StrictReleaseActorSchema.optional(),
+  actor: StrictActorSchema.optional(),
   migrations: StrictReleaseMigrationsAuditSchema.optional(),
   timing: StrictReleaseTimingBreakdownSchema.optional(),
   rollback: z.strictObject(LifecycleRollbackShape).optional(),
