@@ -15,6 +15,10 @@ import {
   declaredEnvironment,
   runFiniteCommand,
 } from '../../../src/command.ts';
+import {
+  type CodexThreadActorMetadata,
+  readCodexThreadActorMetadata,
+} from './codex-state.ts';
 
 /** Optional agent session metadata read from a session-registry file or `stitchmux whois`. */
 export interface MuxSessionActorInfo {
@@ -239,6 +243,7 @@ function resolveActorCore(
     | undefined,
   whoisSession: MuxSessionActorInfo | null,
   preloadedSession?: MuxSessionActorInfo | null,
+  codexMetadata?: CodexThreadActorMetadata | null,
 ): Actor {
   if (input?.explicit !== undefined) {
     return typeof input.explicit === 'string'
@@ -280,7 +285,9 @@ function resolveActorCore(
       clampField(whoisSession?.model, 128) ??
       (external?.harness === 'Antigravity' && harness === 'Antigravity'
         ? readAntigravityTranscriptModel(env, external.address)
-        : null);
+        : harness === 'Codex'
+          ? (codexMetadata?.model ?? null)
+          : null);
     const address =
       clampField(env.DEVKIT_ACTOR_ADDRESS, 160) ??
       clampField(env.STITCHMUX_ADDRESS, 160) ??
@@ -295,7 +302,7 @@ function resolveActorCore(
       clampField(env.STITCHMUX_TITLE, 160) ??
       clampField(session?.title, 160) ??
       clampField(whoisSession?.title, 160) ??
-      null;
+      (harness === 'Codex' ? (codexMetadata?.title ?? null) : null);
     return StrictActorSchema.parse({
       kind: 'agent',
       harness,
@@ -311,13 +318,19 @@ function resolveActorCore(
       clampField(env.STITCHMUX_MODEL, 128) ??
       (external.harness === 'Antigravity'
         ? readAntigravityTranscriptModel(env, external.address)
-        : null);
+        : external.harness === 'Codex'
+          ? (codexMetadata?.model ?? null)
+          : null);
+    const title =
+      clampField(env.DEVKIT_ACTOR_TITLE, 160) ??
+      clampField(env.STITCHMUX_TITLE, 160) ??
+      (external.harness === 'Codex' ? (codexMetadata?.title ?? null) : null);
     return StrictActorSchema.parse({
       kind: 'agent',
       harness: external.harness,
       model,
       address: clampField(external.address, 160),
-      title: clampField(env.DEVKIT_ACTOR_TITLE, 160),
+      title,
     });
   }
 
@@ -454,6 +467,7 @@ export async function resolveActorAsync(input?: {
       nonEmpty(env.STITCHMUX_TITLE) !== null ||
       nonEmpty(session?.title) !== null);
 
+  const external = detectExternalAgent(env);
   let whoisSession: MuxSessionActorInfo | null = null;
   if (hasWhoisTarget && !alreadyComplete) {
     if (input?.queryMuxWhois) {
@@ -464,7 +478,6 @@ export async function resolveActorAsync(input?: {
         whoisSession = null;
       }
     } else {
-      const external = detectExternalAgent(env);
       whoisSession = await defaultQueryMuxWhois({
         env,
         useAmbientEnv: input?.env === undefined,
@@ -474,5 +487,50 @@ export async function resolveActorAsync(input?: {
     }
   }
 
-  return resolveActorCore(input, whoisSession, session);
+  const hasMuxSignal =
+    session !== null ||
+    whoisSession !== null ||
+    nonEmpty(env.STITCHMUX_HARNESS) !== null ||
+    nonEmpty(env.STITCHMUX_SESSION) !== null ||
+    nonEmpty(env.STITCHMUX_SESSION_ID) !== null ||
+    nonEmpty(env.STITCHMUX_ADDRESS) !== null ||
+    nonEmpty(env.DEVKIT_ACTOR_HARNESS) !== null;
+  const resolvedHarness = hasMuxSignal
+    ? (clampField(env.DEVKIT_ACTOR_HARNESS, 64) ??
+      clampField(env.STITCHMUX_HARNESS, 64) ??
+      clampField(session?.harness, 64) ??
+      clampField(whoisSession?.harness, 64) ??
+      clampField(external?.harness, 64) ??
+      'unknown')
+    : (external?.harness ?? null);
+
+  let codexMetadata: CodexThreadActorMetadata | null = null;
+  const codexThreadId = nonEmpty(env.CODEX_THREAD_ID);
+  if (resolvedHarness === 'Codex' && codexThreadId !== null) {
+    const hasModel = hasMuxSignal
+      ? (clampField(env.DEVKIT_ACTOR_MODEL, 128) ??
+          clampField(env.STITCHMUX_MODEL, 128) ??
+          clampField(session?.model, 128) ??
+          clampField(whoisSession?.model, 128)) !== null
+      : (clampField(env.DEVKIT_ACTOR_MODEL, 128) ??
+          clampField(env.STITCHMUX_MODEL, 128)) !== null;
+    const hasTitle = hasMuxSignal
+      ? (clampField(env.DEVKIT_ACTOR_TITLE, 160) ??
+          clampField(env.STITCHMUX_TITLE, 160) ??
+          clampField(session?.title, 160) ??
+          clampField(whoisSession?.title, 160)) !== null
+      : (clampField(env.DEVKIT_ACTOR_TITLE, 160) ??
+          clampField(env.STITCHMUX_TITLE, 160)) !== null;
+    if (!hasModel || !hasTitle) {
+      codexMetadata = await readCodexThreadActorMetadata({
+        env,
+        threadId: codexThreadId,
+        allowDefaultHome: input?.env === undefined,
+        needTitle: !hasTitle,
+        needModel: !hasModel,
+      });
+    }
+  }
+
+  return resolveActorCore(input, whoisSession, session, codexMetadata);
 }

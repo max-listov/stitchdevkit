@@ -11,6 +11,10 @@ import {
   type SupersededVersion,
 } from '../src/product/product-changelog.ts';
 import { RELEASE_PROGRESS_TEXT_MAX } from '../src/progress/progress-contract.ts';
+import {
+  splitLeadingChangelogSummary,
+  validateChangelogSummary,
+} from '../src/release/changelog-summary.ts';
 
 const recomposition = { notesRequired: false };
 const changedDelivery = { notesRequired: true };
@@ -591,5 +595,309 @@ describe('returning proven-unserved version notes to Unreleased', () => {
     ).toBe(
       '# Changelog\n\n## Unreleased\n\n### web\n\n- Fix drawer.\n\n## 2026.12.03.2 — 2026-12-03\n\n### backend\n\n- Add webhook.\n',
     );
+  });
+
+  test('never concatenates two leading summary paragraphs when carrying unserved notes over a non-empty Unreleased section', () => {
+    /* Case 1: Component sections (### backend / ### web) with different summaries — keeps the newer Unreleased summary and merges component bodies. */
+    const componentConflict = [
+      '# Changelog',
+      '',
+      '## Unreleased',
+      '',
+      'Fixes sync timeout and preserves migration verification during deployment.',
+      '',
+      '### backend',
+      '',
+      '- Increase deployment sync timeout.',
+      '',
+      '## 2026.12.03.1 — 2026-12-03',
+      '',
+      'Adds rich invoice notifications and locale defaults for administration.',
+      '',
+      '### backend',
+      '',
+      '- Switch invoice notifications to structured message payloads.',
+      '',
+      '### web',
+      '',
+      '- Show notification locale controls in settings.',
+      '',
+      '## 2026.12.02.1 — 2026-12-02',
+      '',
+      'Previous served release.',
+      '',
+    ].join('\n');
+
+    const returnedComponents = returnVersionNotesToUnreleased(
+      componentConflict,
+      '2026.12.03.1',
+    );
+    expect(returnedComponents).not.toBeNull();
+    const nextComponents = nextVersionNotes(
+      returnedComponents ?? '',
+      '2026.12.03.2',
+      changedDelivery,
+    );
+    expect(nextComponents).not.toBeNull();
+    const sectionNotes = productReleaseNotes(nextComponents ?? '', '2026.12.03.2');
+    const split = splitLeadingChangelogSummary(sectionNotes);
+    expect(split.summary).toBe(
+      'Fixes sync timeout and preserves migration verification during deployment.',
+    );
+    expect(split.hasExtraLeadingParagraph).toBe(false);
+    expect(validateChangelogSummary(split.summary).status).toBe('valid');
+    expect(sectionNotes).not.toContain(
+      'Adds rich invoice notifications and locale defaults for administration.',
+    );
+    expect(sectionNotes).toContain(
+      '- Switch invoice notifications to structured message payloads.',
+    );
+    expect(sectionNotes).toContain('- Increase deployment sync timeout.');
+    expect(sectionNotes).toContain('- Show notification locale controls in settings.');
+
+    /* Case 2: Keep a Changelog category headings (### Fixed in both) — single summary and deduplicated ### Fixed. */
+    const categoryConflict = [
+      '# Changelog',
+      '',
+      '## Unreleased',
+      '',
+      'Fixes deployment retry validation for pending migrations.',
+      '',
+      '### Fixed',
+      '',
+      '- Retry pending migration lock checks.',
+      '',
+      '## 2026.12.03.1 — 2026-12-03',
+      '',
+      'Adds billing export and fixes webhook timeout handling.',
+      '',
+      '### Added',
+      '',
+      '- Export invoices to CSV.',
+      '',
+      '### Fixed',
+      '',
+      '- Bound billing webhook timeout.',
+      '',
+    ].join('\n');
+    const returnedCategories = returnVersionNotesToUnreleased(
+      categoryConflict,
+      '2026.12.03.1',
+    );
+    const nextCategories = nextVersionNotes(
+      returnedCategories ?? '',
+      '2026.12.03.2',
+      changedDelivery,
+    );
+    const categoryNotes = productReleaseNotes(nextCategories ?? '', '2026.12.03.2');
+    expect(splitLeadingChangelogSummary(categoryNotes).hasExtraLeadingParagraph).toBe(
+      false,
+    );
+    expect(splitLeadingChangelogSummary(categoryNotes).summary).toBe(
+      'Fixes deployment retry validation for pending migrations.',
+    );
+    expect(categoryNotes.match(/^### Fixed$/gm)).toHaveLength(1);
+    expect(categoryNotes).toContain('- Export invoices to CSV.');
+    expect(categoryNotes).toContain('- Bound billing webhook timeout.');
+    expect(categoryNotes).toContain('- Retry pending migration lock checks.');
+
+    /* Case 3: Summary-only unserved version over flat Unreleased — retains the superseded text as a bullet instead of dropping it. */
+    const summaryOnlySuperseded = [
+      '# Changelog',
+      '',
+      '## Unreleased',
+      '',
+      'Fixes deployment verification timeout on first boot.',
+      '',
+      '- Increase boot probe timeout.',
+      '',
+      '## 2026.12.03.1 — 2026-12-03',
+      '',
+      'Adds billing webhook handler for invoice events.',
+      '',
+    ].join('\n');
+    const returnedSummaryOnly = returnVersionNotesToUnreleased(
+      summaryOnlySuperseded,
+      '2026.12.03.1',
+    );
+    const nextSummaryOnly = nextVersionNotes(
+      returnedSummaryOnly ?? '',
+      '2026.12.03.2',
+      changedDelivery,
+    );
+    const summaryOnlyNotes = productReleaseNotes(nextSummaryOnly ?? '', '2026.12.03.2');
+    expect(splitLeadingChangelogSummary(summaryOnlyNotes).summary).toBe(
+      'Fixes deployment verification timeout on first boot.',
+    );
+    expect(splitLeadingChangelogSummary(summaryOnlyNotes).hasExtraLeadingParagraph).toBe(
+      false,
+    );
+    expect(summaryOnlyNotes).toContain(
+      '- Adds billing webhook handler for invoice events.',
+    );
+    expect(summaryOnlyNotes).toContain('- Increase boot probe timeout.');
+
+    /* Case 4: Unreleased without summary (component-only) inherits the unserved version's summary cleanly. */
+    const emptyPreambleUnreleased = [
+      '# Changelog',
+      '',
+      '## Unreleased',
+      '',
+      '### web',
+      '',
+      '- Polish empty state copy.',
+      '',
+      '## 2026.12.03.1 — 2026-12-03',
+      '',
+      'Adds billing webhook handler for invoice events.',
+      '',
+      '### backend',
+      '',
+      '- Add billing webhook endpoint.',
+      '',
+    ].join('\n');
+    const returnedInherited = returnVersionNotesToUnreleased(
+      emptyPreambleUnreleased,
+      '2026.12.03.1',
+    );
+    const inheritedNotes = productReleaseNotes(
+      nextVersionNotes(returnedInherited ?? '', '2026.12.03.2', changedDelivery) ?? '',
+      '2026.12.03.2',
+    );
+    expect(splitLeadingChangelogSummary(inheritedNotes).summary).toBe(
+      'Adds billing webhook handler for invoice events.',
+    );
+    expect(splitLeadingChangelogSummary(inheritedNotes).hasExtraLeadingParagraph).toBe(
+      false,
+    );
+
+    /* Case 5: HTML comments (single, multiple per line, multiline, unclosed) and release-tasks fences align with summary rules. */
+    expect(
+      splitLeadingChangelogSummary(
+        '<!-- comment -->\n<!-- a --> <!-- b -->\n\nValid summary paragraph here.\n\n<!-- note -->\n\n```release-tasks\ndelivered: [a]\n```\n\n- Bullet item.\n',
+      ),
+    ).toMatchObject({
+      summary: 'Valid summary paragraph here.',
+      hasExtraLeadingParagraph: false,
+    });
+    expect(
+      splitLeadingChangelogSummary('<!-- unclosed comment\nstill comment\n'),
+    ).toMatchObject({
+      summary: null,
+      hasExtraLeadingParagraph: false,
+    });
+    expect(
+      splitLeadingChangelogSummary(
+        'First summary paragraph here.\n\n```release-tasks\ndelivered: [a]\n```\n\nSecond summary paragraph here.\n\n- Bullet item.\n',
+      ),
+    ).toMatchObject({
+      summary: 'First summary paragraph here.',
+      hasExtraLeadingParagraph: true,
+    });
+
+    /* Case 6: Plain bullets with two different summaries keep one summary and both bullet lists. */
+    const plainBulletConflict = [
+      '# Changelog',
+      '',
+      '## Unreleased',
+      '',
+      'Fixes webhook signature verification on retry.',
+      '',
+      '- Fix webhook signature header casing.',
+      '',
+      '## 2026.12.03.1 — 2026-12-03',
+      '',
+      'Adds billing webhook handler for invoice events.',
+      '',
+      '- Add billing webhook endpoint.',
+      '',
+    ].join('\n');
+    const plainMergedNotes = productReleaseNotes(
+      nextVersionNotes(
+        returnVersionNotesToUnreleased(plainBulletConflict, '2026.12.03.1') ?? '',
+        '2026.12.03.2',
+        changedDelivery,
+      ) ?? '',
+      '2026.12.03.2',
+    );
+    expect(splitLeadingChangelogSummary(plainMergedNotes)).toMatchObject({
+      summary: 'Fixes webhook signature verification on retry.',
+      hasExtraLeadingParagraph: false,
+    });
+    expect(plainMergedNotes).toContain('- Add billing webhook endpoint.');
+    expect(plainMergedNotes).toContain('- Fix webhook signature header casing.');
+
+    /* Case 7: Summary-only unserved version with trailing release-tasks and leading HTML comment preserves summary, comment and release-tasks over component Unreleased. */
+    const summaryWithTasksOverComponents = [
+      '# Changelog',
+      '',
+      '## Unreleased',
+      '',
+      'Fixes migration permissions during server upgrade.',
+      '',
+      '### backend',
+      '',
+      '- Grant migration role permissions.',
+      '',
+      '## 2026.12.03.1 — 2026-12-03',
+      '',
+      '<!-- keep-note -->',
+      '',
+      'Adds billing webhook handler for invoice events.',
+      '',
+      '```release-tasks',
+      'delivered: [a]',
+      '```',
+      '',
+    ].join('\n');
+    const carriedTasksNotes = productReleaseNotes(
+      nextVersionNotes(
+        returnVersionNotesToUnreleased(summaryWithTasksOverComponents, '2026.12.03.1') ??
+          '',
+        '2026.12.03.2',
+        changedDelivery,
+      ) ?? '',
+      '2026.12.03.2',
+    );
+    expect(splitLeadingChangelogSummary(carriedTasksNotes)).toMatchObject({
+      summary: 'Fixes migration permissions during server upgrade.',
+      hasExtraLeadingParagraph: false,
+    });
+    expect(carriedTasksNotes).toContain('<!-- keep-note -->');
+    expect(carriedTasksNotes).toContain(
+      '- Adds billing webhook handler for invoice events.',
+    );
+    expect(carriedTasksNotes).toContain('```release-tasks\ndelivered: [a]\n```');
+    expect(carriedTasksNotes).toContain('- Grant migration role permissions.');
+
+    /* Case 8: If Unreleased already has two consecutive prose paragraphs, carrying a bulleted unserved version must NOT hide the extra paragraph behind bullets. */
+    const invalidUnreleasedOverBullets = [
+      '# Changelog',
+      '',
+      '## Unreleased',
+      '',
+      'First prose paragraph in Unreleased.',
+      '',
+      'Second prose paragraph in Unreleased.',
+      '',
+      '## 2026.12.03.1 — 2026-12-03',
+      '',
+      'Adds billing webhook handler for invoice events.',
+      '',
+      '- Add billing webhook endpoint.',
+      '',
+    ].join('\n');
+    const mergedInvalidNotes = productReleaseNotes(
+      nextVersionNotes(
+        returnVersionNotesToUnreleased(invalidUnreleasedOverBullets, '2026.12.03.1') ??
+          '',
+        '2026.12.03.2',
+        changedDelivery,
+      ) ?? '',
+      '2026.12.03.2',
+    );
+    expect(
+      splitLeadingChangelogSummary(mergedInvalidNotes).hasExtraLeadingParagraph,
+    ).toBe(true);
   });
 });

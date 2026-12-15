@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ProcessInstanceSchema } from 'stitchkit/primitives';
+import { z } from 'zod';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { type Actor, ActorSchema, parseActorSpec } from '../../src/actor.ts';
 import { canonicalDigestPure } from '../../src/canonical-digest-pure.ts';
@@ -17,6 +18,7 @@ import {
   ApplicationStopReadyInputSchema,
 } from '../src/managed-application/application-stop-ready-contract.ts';
 import { appendObservationEvent } from '../src/node/observation/observation-journal.ts';
+import { observationSourceEvidence } from '../src/node/observation/observation-source-evidence.ts';
 import {
   NodeReleaseLogReadResultSchema,
   NodeReleaseObservationEventSchema,
@@ -24,17 +26,27 @@ import {
   NodeReleaseObservationReadInputSchema,
   NodeReleaseReceiptReadResultSchema,
 } from '../src/node/observation/release-contract.ts';
+import { createNodeReleaseObservationExporter } from '../src/node/observation/release-exporter.ts';
 import { parseObservationIndexDocument } from '../src/node/observation/release-state.ts';
-import { projectObservationSourceRecord } from '../src/node/observation/source-evidence-verification.ts';
+import {
+  projectObservationSourceRecord,
+  verifyNodeSourceEvidence,
+} from '../src/node/observation/source-evidence-verification.ts';
 import {
   NodeReleaseLiveLogReadInputSchema,
   NodeReleaseLogReadInputSchema,
   NodeReleaseReceiptReadInputSchema,
 } from '../src/node/read/read-inputs.ts';
 import {
+  ResidentNodeReadResponseSchema,
+  ResidentNodeReadWireResponseSchema,
+} from '../src/node/resident/node-read-contract.ts';
+import { ProcessActivationEvidenceSchema } from '../src/process/process-activation.ts';
+import {
   ActivationSetIdentitySchema,
   createActivationSetIdentity,
   ProcessStartTimeSchema,
+  processSnapshotEpochStartMs,
   ReleaseProcessSnapshotSchema,
 } from '../src/process/process-binding.ts';
 import { ProductReleaseDeclarationSchema } from '../src/product/product-release-contract.ts';
@@ -68,12 +80,19 @@ import {
   ReleaseIntentDeclarationSchema,
   sealReleaseIntentDeclaration,
 } from '../src/release/intent-evidence.ts';
-import { ReleaseLifecycleEventSchema } from '../src/release/lifecycle-events-contract.ts';
+import {
+  ReleaseLifecycleEventSchema,
+  StrictReleaseLifecycleEventSchema,
+} from '../src/release/lifecycle-events-contract.ts';
 import { NodeReleaseLiveLogReadResultSchema } from '../src/release/live-log-contract.ts';
 import { ReleaseLogArtifactReadInputSchema } from '../src/release/log-artifact-contract.ts';
 import { type ReleaseUnit, ReleaseUnitSchema } from '../src/release/unit-contract.ts';
-import { ReleaseVerifiedEventV4Schema } from '../src/release/verified-release-event-contract.ts';
+import {
+  ReleaseVerifiedEventV4Schema,
+  StrictReleaseVerifiedEventV4Schema,
+} from '../src/release/verified-release-event-contract.ts';
 import { VerifiedReleaseReceiptReadInputSchema } from '../src/release/verified-release-receipt-contract.ts';
+import { RuntimeGenerationSchema } from '../src/runtime/generation-contract.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -1169,5 +1188,659 @@ describe('negative controls: fail-closed read corruption, strict writes and seal
       futureIndexField: 'v-next',
     });
     expect(loaded.unknownKeys).toEqual(['futureIndexField']);
+  });
+});
+
+function sampleRuntimeGeneration(
+  overrides: {
+    bootExtras?: Record<string, unknown>;
+    processExtras?: Record<string, unknown>;
+    logsExtras?: Record<string, unknown>;
+    wireServiceExtras?: Record<string, unknown>;
+    singleInstanceExtras?: Record<string, unknown>;
+    topExtras?: Record<string, unknown>;
+    digest?: string;
+    bootOverrides?: Record<string, unknown>;
+    schema?: string;
+  } = {},
+) {
+  const releaseRoot = `/srv/example-app/releases/${SHA}`;
+  const stateRoot = '/srv/example-app/state';
+  const content: Record<string, unknown> = {
+    schema: overrides.schema ?? 'runtime-generation/v1',
+    sha: SHA,
+    declarationDigest: DIGEST,
+    releaseRoot,
+    stateRoot,
+    process: {
+      name: 'web',
+      cwd: '.',
+      executable: 'dist/server.js',
+      outputs: ['dist/server.js'],
+      runtimeStatePaths: [],
+      stateRootEnv: ['APP_STATE_ROOT'],
+      statePathsEnv: {},
+      portEnv: ['PORT'],
+      ...(overrides.wireServiceExtras
+        ? {
+            wireServices: [
+              {
+                kit: 'example-kit',
+                projectId: 'example-app',
+                ...overrides.wireServiceExtras,
+              },
+            ],
+          }
+        : {}),
+      ...(overrides.singleInstanceExtras
+        ? {
+            singleInstance: {
+              maxPauseMs: 5_000,
+              ...overrides.singleInstanceExtras,
+            },
+          }
+        : {}),
+      logs: {
+        out: 'logs/web.out.log',
+        error: 'logs/web.error.log',
+        combined: 'logs/web.combined.log',
+        ...(overrides.logsExtras ?? {}),
+      },
+      ...(overrides.processExtras ?? {}),
+    },
+    databaseNames: [],
+    managedIdentity: false,
+    boot: {
+      executable: `${releaseRoot}/dist/server.js`,
+      interpreter: '/usr/local/bin/bun',
+      launcherSha256: DIGEST,
+      args: [],
+      cwd: releaseRoot,
+      ...(overrides.bootExtras ?? {}),
+      ...(overrides.bootOverrides ?? {}),
+    },
+    ...(overrides.topExtras ?? {}),
+  };
+  return {
+    ...content,
+    digest: overrides.digest ?? canonicalDigestPure(content),
+  };
+}
+
+function sampleProcessActivationWithGeneration(input: {
+  generation: Record<string, unknown>;
+  bindingExtras?: Record<string, unknown>;
+  observationIdentityExtras?: Record<string, unknown>;
+  artifactExtras?: Record<string, unknown>;
+  releaseIdentityExtras?: Record<string, unknown>;
+  activationSetExtras?: Record<string, unknown>;
+  activationSetDigest?: string;
+  activationSetBindingsOverride?: Record<string, unknown>;
+  schemaVersion?: 1 | 2;
+}) {
+  const releaseRoot = `/srv/example-app/releases/${SHA}`;
+  const binding: Record<string, unknown> = {
+    sha: SHA,
+    releaseRoot,
+    outputs: { 'dist/server.js': DIGEST },
+    runtimeGeneration: input.generation,
+    ...(input.observationIdentityExtras ||
+    input.artifactExtras ||
+    input.releaseIdentityExtras
+      ? {
+          observationIdentity: {
+            componentId: 'web',
+            targetId: 'primary',
+            artifact: {
+              schema: 'artifact-identity/v1',
+              release: {
+                schema: 'release-identity/v1',
+                sha: SHA,
+                inputDigest: DIGEST,
+                digest: canonicalDigestPure({ sha: SHA, inputDigest: DIGEST }),
+                ...(input.releaseIdentityExtras ?? {}),
+              },
+              platform: 'linux',
+              arch: 'x64',
+              runtimeVersion: '1.3.0',
+              digest: DIGEST,
+              ...(input.artifactExtras ?? {}),
+            },
+            ...(input.observationIdentityExtras ?? {}),
+          },
+        }
+      : {}),
+    ...(input.bindingExtras ?? {}),
+  };
+  const bindings = { web: binding };
+  const activationSetContent: Record<string, unknown> = {
+    schema: 'activation-set/v1',
+    logicalReleaseSha: SHA,
+    bindings: input.activationSetBindingsOverride ?? bindings,
+    ...(input.activationSetExtras ?? {}),
+  };
+  const schemaVersion = input.schemaVersion ?? 2;
+  const snapshot = {
+    pid: 4321,
+    restartCount: 0,
+    startedAt: 1_700_000_000_000,
+    startTime: {
+      status: 'known',
+      value: 1_700_000_000_000,
+      domain: 'unix-epoch',
+      unit: 'milliseconds',
+    },
+    status: 'online',
+    cwd: releaseRoot,
+    executable: '/usr/local/bin/bun',
+    releaseSha: SHA,
+    releaseRoot,
+    runtimeGeneration: input.generation,
+    definitionCanonical: true,
+  };
+  return {
+    schemaVersion,
+    planDigest: DIGEST,
+    targetBindingStrategy: 'disruptive',
+    selectedProcesses: ['web'],
+    actions: { web: 'reconcile' },
+    decisions: { web: { action: 'reconcile', reason: 'target-binding-change' } },
+    bindings,
+    activationSet:
+      schemaVersion === 2
+        ? {
+            ...activationSetContent,
+            digest:
+              input.activationSetDigest ?? canonicalDigestPure(activationSetContent),
+          }
+        : null,
+    before: { web: snapshot },
+    after: { web: snapshot },
+    predecessorBindings: bindings,
+    operations: [],
+    activatedAt: NOW,
+  };
+}
+
+function sampleVerifiedEventWithActivation(processActivation: Record<string, unknown>) {
+  return {
+    eventId: `release-verified-${DIGEST}`,
+    eventType: 'release.verified/v4',
+    occurredAt: NOW,
+    observation: DEPLOY_IDENTITY,
+    invocationId: INVOCATION_ID,
+    attemptId: ATTEMPT_ID,
+    sha: SHA,
+    payload: {
+      schemaVersion: 4,
+      receipt: { schemaVersion: 1, sha256: DIGEST, attemptId: ATTEMPT_ID },
+      previousSha: null,
+      candidate: { digest: DIGEST, reused: false },
+      verifiedAt: NOW,
+      durationMs: 500,
+      plannedStages: null,
+      stages: [],
+      availability: {
+        status: 'not-measured',
+        targetBindingStrategy: 'disruptive',
+        interruptionMs: null,
+      },
+      processActivation,
+      servingDigest: null,
+      publication: null,
+      releaseIntent: { status: 'not-provided' },
+      releaseContent: { status: 'unavailable', reason: 'source-not-captured' },
+    },
+  };
+}
+
+function sampleLifecycleEventWithActivation(processActivation: Record<string, unknown>) {
+  return {
+    eventId: `release-lifecycle-${DIGEST}`,
+    eventType: 'release.lifecycle/v1',
+    occurredAt: NOW,
+    observation: DEPLOY_IDENTITY,
+    invocationId: INVOCATION_ID,
+    attemptId: ATTEMPT_ID,
+    sha: SHA,
+    payload: {
+      schemaVersion: 1,
+      releaseContent: { status: 'unavailable', reason: 'source-not-captured' },
+      phase: 'production',
+      state: 'verified',
+      operatorStage: null,
+      productionStage: 'verify',
+      transitionOrdinal: 3,
+      evidence: { kind: 'attempt', path: null },
+      releaseIntent: { status: 'not-provided' },
+      processActivation,
+    },
+  };
+}
+
+function wrapObservationPage(
+  event: Record<string, unknown>,
+  options: {
+    notice?: { kind: 'state-newer-than-reader'; unknownKeys: string[] };
+    sourceEvidence?: Record<string, unknown>;
+  } = {},
+) {
+  const nodeCursor = `nro1_${'a'.repeat(43)}`;
+  const ownerCursor = 'v1-00000000000000000001';
+  return {
+    schema: 'node-release-observation-page/v1',
+    status: 'ok',
+    ...(options.notice ? { notice: options.notice } : {}),
+    records: [
+      {
+        schema: 'node-release-observation-event/v1',
+        sequence: 1,
+        cursor: nodeCursor,
+        identity: DEPLOY_IDENTITY,
+        ownerCursor,
+        eventId: event.eventId,
+        invocationId: INVOCATION_ID,
+        attemptId: ATTEMPT_ID,
+        sha: SHA,
+        event,
+        receiptReference: null,
+        logReference: null,
+        ...(options.sourceEvidence ? { sourceEvidence: options.sourceEvidence } : {}),
+      },
+    ],
+    byteLength: 512,
+    nextCursor: nodeCursor,
+  };
+}
+
+describe('forward-compatible runtimeGeneration projection in release observation', () => {
+  test('NodeReleaseObservationPageSchema and resident read contracts accept unknown additive runtimeGeneration.boot fields with valid digest and emit state-newer-than-reader', () => {
+    const futureGen = sampleRuntimeGeneration({
+      bootExtras: { futureLauncherFlag: 'v-next' },
+    });
+    const activation = sampleProcessActivationWithGeneration({ generation: futureGen });
+    const verifiedEvent = sampleVerifiedEventWithActivation(activation);
+    const rawPage = wrapObservationPage(verifiedEvent);
+
+    const parsedPage = NodeReleaseObservationPageSchema.parse(rawPage);
+    expect(parsedPage.status).toBe('ok');
+    if (parsedPage.status !== 'ok') throw new Error('expected ok observation page');
+    expect(parsedPage.records).toHaveLength(1);
+    expect(parsedPage.notice?.kind).toBe('state-newer-than-reader');
+    expect(parsedPage.notice?.unknownKeys).toEqual([
+      'event.payload.processActivation.activationSet.bindings.*.runtimeGeneration.boot.futureLauncherFlag',
+      'event.payload.processActivation.after.*.runtimeGeneration.boot.futureLauncherFlag',
+      'event.payload.processActivation.before.*.runtimeGeneration.boot.futureLauncherFlag',
+      'event.payload.processActivation.bindings.*.runtimeGeneration.boot.futureLauncherFlag',
+      'event.payload.processActivation.predecessorBindings.*.runtimeGeneration.boot.futureLauncherFlag',
+    ]);
+
+    const firstRecord = parsedPage.records[0];
+    if (
+      firstRecord?.event.eventType !== 'release.verified/v4' ||
+      !firstRecord.event.payload.processActivation
+    ) {
+      throw new Error('expected verified record with processActivation');
+    }
+    const parsedBoot =
+      firstRecord.event.payload.processActivation.bindings.web?.runtimeGeneration?.boot;
+    expect(parsedBoot?.launcherSha256).toBe(DIGEST);
+    expect(parsedBoot && Reflect.get(parsedBoot, 'futureLauncherFlag')).toBe('v-next');
+    expect(
+      processSnapshotEpochStartMs(firstRecord.event.payload.processActivation.before.web),
+    ).toBe(1_700_000_000_000);
+
+    // Idempotent across re-parses and resident/wire read envelopes
+    const reparsed = NodeReleaseObservationPageSchema.parse(parsedPage);
+    expect(reparsed).toEqual(parsedPage);
+
+    const residentResponse = ResidentNodeReadResponseSchema.parse({
+      schema: 'resident-node-read-response/v1',
+      requestId: INVOCATION_ID,
+      status: 'ok',
+      operation: 'node-release-observation-read',
+      result: rawPage,
+    });
+    expect(residentResponse.status).toBe('ok');
+    if (
+      residentResponse.status !== 'ok' ||
+      residentResponse.operation !== 'node-release-observation-read' ||
+      residentResponse.result.status !== 'ok'
+    ) {
+      throw new Error('expected resident observation response');
+    }
+    expect(residentResponse.result.notice).toEqual(parsedPage.notice);
+
+    const wireResponse = ResidentNodeReadWireResponseSchema.parse(residentResponse);
+    expect(wireResponse).toEqual(residentResponse);
+
+    // Merges cleanly with an existing state-newer-than-reader notice
+    const mergedPage = NodeReleaseObservationPageSchema.parse(
+      wrapObservationPage(verifiedEvent, {
+        notice: { kind: 'state-newer-than-reader', unknownKeys: ['writerVersion'] },
+      }),
+    );
+    expect(mergedPage.notice?.unknownKeys).toContain('writerVersion');
+    expect(mergedPage.notice?.unknownKeys).toContain(
+      'event.payload.processActivation.bindings.*.runtimeGeneration.boot.futureLauncherFlag',
+    );
+  });
+
+  test('accepts unknown additive fields across nested runtimeGeneration, process, binding, observationIdentity and activationSet with valid digests, and verifies source evidence', () => {
+    const richGen = sampleRuntimeGeneration({
+      topExtras: { futureGenMeta: { revision: 2 } },
+      bootExtras: { futureBootHint: true },
+      processExtras: { futureProcessHint: 'isolated' },
+      logsExtras: { futureLogFormat: 'jsonl' },
+      wireServiceExtras: { futureWireOption: 1 },
+      singleInstanceExtras: { futurePauseMode: 'drain' },
+    });
+    const richActivation = sampleProcessActivationWithGeneration({
+      generation: richGen,
+      bindingExtras: { futureBindingTag: 'v2' },
+      observationIdentityExtras: { futureIdentityHint: 'ok' },
+      artifactExtras: { futureArtifactDigest: DIGEST },
+      releaseIdentityExtras: { futureReleaseMeta: 'v2' },
+      activationSetExtras: { futureSetPolicy: 'strict' },
+    });
+    const lifecycleEvent = sampleLifecycleEventWithActivation(richActivation);
+    const ownerRecord = {
+      schemaVersion: 1,
+      cursor: 'v1-00000000000000000001',
+      ...lifecycleEvent,
+    };
+    const projected = projectObservationSourceRecord(ownerRecord);
+    expect(projected.success).toBe(true);
+    if (!projected.success) throw new Error('expected lifecycle source projection');
+
+    const source = observationSourceEvidence(
+      z.record(z.string(), z.json()).parse(ownerRecord),
+    );
+    const page = NodeReleaseObservationPageSchema.parse(
+      wrapObservationPage(projected.data, {
+        sourceEvidence: {
+          status: 'available',
+          source,
+          acceptedProjectionDigest: canonicalDigestPure(projected.data),
+          provenance: 'captured',
+        },
+      }),
+    );
+    expect(page.status).toBe('ok');
+    if (page.status !== 'ok') throw new Error('expected ok page');
+    const keys = page.notice?.unknownKeys ?? [];
+    expect(keys).toContain(
+      'event.payload.processActivation.bindings.*.runtimeGeneration.futureGenMeta',
+    );
+    expect(keys).toContain(
+      'event.payload.processActivation.bindings.*.runtimeGeneration.boot.futureBootHint',
+    );
+    expect(keys).toContain(
+      'event.payload.processActivation.bindings.*.runtimeGeneration.process.futureProcessHint',
+    );
+    expect(keys).toContain(
+      'event.payload.processActivation.bindings.*.runtimeGeneration.process.logs.futureLogFormat',
+    );
+    expect(keys).toContain(
+      'event.payload.processActivation.bindings.*.runtimeGeneration.process.wireServices.*.futureWireOption',
+    );
+    expect(keys).toContain(
+      'event.payload.processActivation.bindings.*.runtimeGeneration.process.singleInstance.futurePauseMode',
+    );
+    expect(keys).toContain('event.payload.processActivation.bindings.*.futureBindingTag');
+    expect(keys).toContain(
+      'event.payload.processActivation.bindings.*.observationIdentity.futureIdentityHint',
+    );
+    expect(keys).toContain(
+      'event.payload.processActivation.bindings.*.observationIdentity.artifact.futureArtifactDigest',
+    );
+    expect(keys).toContain(
+      'event.payload.processActivation.bindings.*.observationIdentity.artifact.release.futureReleaseMeta',
+    );
+    expect(keys).toContain(
+      'event.payload.processActivation.activationSet.futureSetPolicy',
+    );
+    const verifiedEvidence = verifyNodeSourceEvidence(page.records[0]);
+    expect(verifiedEvidence.status).toBe('proved');
+
+    // Known fields only -> no notice emitted
+    const knownOnlyPage = NodeReleaseObservationPageSchema.parse(
+      wrapObservationPage(
+        sampleVerifiedEventWithActivation(
+          sampleProcessActivationWithGeneration({
+            generation: sampleRuntimeGeneration(),
+          }),
+        ),
+      ),
+    );
+    expect(knownOnlyPage.notice).toBeUndefined();
+  });
+
+  test('exporter reconciles and reads future runtimeGeneration records with notice while keeping IndexState unknownKeys clean for lossless writes', async () => {
+    const root = await tempRoot('obs-future-runtime-gen-');
+    const runtimeRoot = path.join(root, 'app-runtime');
+    const stateRoot = path.join(root, 'node-state');
+    const catalogFile = path.join(root, 'catalog.json');
+    await mkdir(runtimeRoot, { recursive: true });
+    await writeFile(
+      catalogFile,
+      JSON.stringify({
+        schema: 'host-apps-catalog/v1',
+        revision: 1,
+        deployments: [
+          {
+            identity: DEPLOY_IDENTITY,
+            runtimeRoot,
+            registeredAt: NOW,
+            targets: [],
+          },
+        ],
+      }),
+    );
+
+    const futureGen = sampleRuntimeGeneration({
+      bootExtras: { futureLauncherFlag: 'v-next' },
+    });
+    const verifiedEvent = sampleVerifiedEventWithActivation(
+      sampleProcessActivationWithGeneration({ generation: futureGen }),
+    );
+    await appendObservationEvent(runtimeRoot, verifiedEvent);
+
+    const exporter = createNodeReleaseObservationExporter({ catalogFile, stateRoot });
+    const reconciled = await exporter.reconcile();
+    expect(reconciled.appendedRecords).toBe(1);
+
+    const page = await exporter.read({ limit: 50 });
+    expect(page.status).toBe('ok');
+    if (page.status !== 'ok') throw new Error('expected ok page from exporter');
+    expect(page.records).toHaveLength(1);
+    expect(page.notice?.kind).toBe('state-newer-than-reader');
+    expect(page.notice?.unknownKeys).toContain(
+      'event.payload.processActivation.bindings.*.runtimeGeneration.boot.futureLauncherFlag',
+    );
+
+    // IndexState itself lost no envelope keys, so administrative index operations stay unblocked
+    const loadedIndex = await exporter.readIndexState();
+    expect(loadedIndex.unknownKeys).toEqual([]);
+  });
+
+  test('negative controls: corrupted digests, write-time unknown keys, wrong types and non-JSON unknown values are rejected', () => {
+    const badDigest = '0'.repeat(64);
+
+    // 1. Corrupted runtimeGeneration digest with known fields only -> refused everywhere
+    const corruptedKnownGen = sampleRuntimeGeneration({ digest: badDigest });
+    const corruptedKnownEvent = sampleVerifiedEventWithActivation(
+      sampleProcessActivationWithGeneration({ generation: corruptedKnownGen }),
+    );
+    expect(
+      NodeReleaseObservationPageSchema.safeParse(wrapObservationPage(corruptedKnownEvent))
+        .success,
+    ).toBe(false);
+    expect(
+      ResidentNodeReadResponseSchema.safeParse({
+        schema: 'resident-node-read-response/v1',
+        requestId: INVOCATION_ID,
+        status: 'ok',
+        operation: 'node-release-observation-read',
+        result: wrapObservationPage(corruptedKnownEvent),
+      }).success,
+    ).toBe(false);
+    expect(
+      projectObservationSourceRecord({
+        schemaVersion: 1,
+        cursor: 'v1-00000000000000000001',
+        ...corruptedKnownEvent,
+      }).success,
+    ).toBe(false);
+    expect(ReleaseVerifiedEventV4Schema.safeParse(corruptedKnownEvent).success).toBe(
+      false,
+    );
+    expect(
+      ReleaseLifecycleEventSchema.safeParse(
+        sampleLifecycleEventWithActivation(
+          sampleProcessActivationWithGeneration({ generation: corruptedKnownGen }),
+        ),
+      ).success,
+    ).toBe(false);
+
+    // 2. Corrupted runtimeGeneration digest WITH an unknown additive field -> still refused
+    const corruptedFutureGen = sampleRuntimeGeneration({
+      bootExtras: { futureLauncherFlag: 'tampered' },
+      digest: badDigest,
+    });
+    expect(
+      NodeReleaseObservationPageSchema.safeParse(
+        wrapObservationPage(
+          sampleVerifiedEventWithActivation(
+            sampleProcessActivationWithGeneration({ generation: corruptedFutureGen }),
+          ),
+        ),
+      ).success,
+    ).toBe(false);
+
+    // 3. Corrupted activationSet digest and mismatched activationSet.bindings -> refused
+    const validFutureGen = sampleRuntimeGeneration({
+      bootExtras: { futureLauncherFlag: 'v-next' },
+    });
+    expect(
+      NodeReleaseObservationPageSchema.safeParse(
+        wrapObservationPage(
+          sampleVerifiedEventWithActivation(
+            sampleProcessActivationWithGeneration({
+              generation: validFutureGen,
+              activationSetDigest: badDigest,
+            }),
+          ),
+        ),
+      ).success,
+    ).toBe(false);
+    const otherFutureGen = sampleRuntimeGeneration({
+      bootExtras: { futureLauncherFlag: 'diverged' },
+    });
+    expect(
+      NodeReleaseObservationPageSchema.safeParse(
+        wrapObservationPage(
+          sampleVerifiedEventWithActivation(
+            sampleProcessActivationWithGeneration({
+              generation: validFutureGen,
+              activationSetBindingsOverride: {
+                web: {
+                  sha: SHA,
+                  releaseRoot: `/srv/example-app/releases/${SHA}`,
+                  outputs: { 'dist/server.js': DIGEST },
+                  runtimeGeneration: otherFutureGen,
+                },
+              },
+            }),
+          ),
+        ),
+      ).success,
+    ).toBe(false);
+
+    // 4. Write-time RuntimeGenerationSchema & Strict* schemas still reject unknown keys
+    for (const badWriteGen of [
+      sampleRuntimeGeneration({ bootExtras: { futureLauncherFlag: 'v-next' } }),
+      sampleRuntimeGeneration({ processExtras: { futureProcessField: true } }),
+      sampleRuntimeGeneration({ topExtras: { futureTopField: 1 } }),
+    ]) {
+      const parsed = RuntimeGenerationSchema.safeParse(badWriteGen);
+      expect(parsed.success).toBe(false);
+      if (!parsed.success) {
+        expect(
+          parsed.error.issues.some((issue) => issue.code === 'unrecognized_keys'),
+        ).toBe(true);
+      }
+    }
+    const futureActivation = sampleProcessActivationWithGeneration({
+      generation: validFutureGen,
+    });
+    expect(ProcessActivationEvidenceSchema.safeParse(futureActivation).success).toBe(
+      false,
+    );
+    expect(
+      StrictReleaseVerifiedEventV4Schema.safeParse(
+        sampleVerifiedEventWithActivation(futureActivation),
+      ).success,
+    ).toBe(false);
+    expect(
+      StrictReleaseLifecycleEventSchema.safeParse(
+        sampleLifecycleEventWithActivation(futureActivation),
+      ).success,
+    ).toBe(false);
+    expect(
+      ActivationSetIdentitySchema.safeParse(futureActivation.activationSet).success,
+    ).toBe(false);
+
+    // 5. Wrong known-field type, invariant violation, unsupported schema version, and non-JSON unknown values
+    expect(
+      NodeReleaseObservationPageSchema.safeParse(
+        wrapObservationPage(
+          sampleVerifiedEventWithActivation(
+            sampleProcessActivationWithGeneration({
+              generation: sampleRuntimeGeneration({
+                bootOverrides: { launcherSha256: 'not-a-sha' },
+              }),
+            }),
+          ),
+        ),
+      ).success,
+    ).toBe(false);
+    expect(
+      NodeReleaseObservationPageSchema.safeParse(
+        wrapObservationPage(
+          sampleVerifiedEventWithActivation(
+            sampleProcessActivationWithGeneration({
+              generation: sampleRuntimeGeneration({ schema: 'runtime-generation/v2' }),
+            }),
+          ),
+        ),
+      ).success,
+    ).toBe(false);
+    expect(
+      NodeReleaseObservationPageSchema.safeParse(
+        wrapObservationPage(
+          sampleVerifiedEventWithActivation(
+            sampleProcessActivationWithGeneration({
+              generation: sampleRuntimeGeneration(),
+              bindingExtras: { nonJsonFn: () => 'hostile' },
+              schemaVersion: 1,
+            }),
+          ),
+        ),
+      ).success,
+    ).toBe(false);
+    expect(
+      NodeReleaseObservationPageSchema.safeParse(
+        wrapObservationPage(
+          sampleVerifiedEventWithActivation(
+            sampleProcessActivationWithGeneration({
+              generation: sampleRuntimeGeneration(),
+              bindingExtras: { negativeZero: -0 },
+              schemaVersion: 1,
+            }),
+          ),
+        ),
+      ).success,
+    ).toBe(false);
   });
 });

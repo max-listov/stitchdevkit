@@ -24,31 +24,26 @@ describe('managed systemd DEV-stand states, scoping and doctor contracts', () =>
   test('maps stopped, missing, masked, failed, starting, degraded, and per-unit fallback observer-unknown states honestly', async () => {
     const root = await tempRoot('host-apps-dev-states-');
     const etcDir = path.join(root, 'etc/stitchdevkit');
+    const unitDir = path.join(root, 'etc/systemd/system');
+    const projectRoot = await createProjectWithPassport(root, 'states-app');
     await mkdir(etcDir, { recursive: true });
+    await mkdir(unitDir, { recursive: true });
     const profileFile = path.join(etcDir, 'apps-profile.json');
-    await writeFile(
-      path.join(etcDir, 'dev-stands.json'),
-      JSON.stringify({
-        schema: 'node-dev-stands-policy/v1',
-        autoPark: { enabled: false },
-        stands: [
-          {
-            id: 'states-dev',
-            projectId: 'states-app',
-            projectRoot: root,
-            roles: [
-              { id: 'stopped-role', kind: 'systemd', unit: 'st-stopped.service' },
-              { id: 'missing-role', kind: 'systemd', unit: 'st-missing.service' },
-              { id: 'masked-role', kind: 'systemd', unit: 'st-masked.service' },
-              { id: 'failed-role', kind: 'systemd', unit: 'st-failed.service' },
-              { id: 'starting-role', kind: 'systemd', unit: 'st-starting.service' },
-              { id: 'degraded-role', kind: 'systemd', unit: 'st-degraded.service' },
-              { id: 'broken-role', kind: 'systemd', unit: 'st-broken.service' },
-            ],
-          },
-        ],
-      }),
-    );
+    const stateUnits: ReadonlyArray<readonly [string, string]> = [
+      ['stopped-role', 'st-stopped.service'],
+      ['missing-role', 'st-missing.service'],
+      ['masked-role', 'st-masked.service'],
+      ['failed-role', 'st-failed.service'],
+      ['starting-role', 'st-starting.service'],
+      ['degraded-role', 'st-degraded.service'],
+      ['broken-role', 'st-broken.service'],
+    ];
+    for (const [roleId, unit] of stateUnits) {
+      await writeFile(
+        path.join(unitDir, unit),
+        renderOwnedUnit('states-dev', roleId, projectRoot),
+      );
+    }
 
     const records = new Map<string, HostAppsSystemdObservation | Error>([
       [
@@ -120,7 +115,7 @@ describe('managed systemd DEV-stand states, scoping and doctor contracts', () =>
       },
       {
         profileFile,
-        systemdUnitDir: null,
+        systemdUnitDir: unitDir,
         // Force observeMany to throw so per-unit fallback isolates st-broken without losing the other 6 units
         driver: makeFakeDriver(records, { failBatch: true }),
         readUptimeSeconds: async () => 500,
@@ -153,12 +148,13 @@ describe('managed systemd DEV-stand states, scoping and doctor contracts', () =>
     expect(byUnit.get('st-broken.service')?.incident).toBe('observation-failed');
   });
 
-  test('malformed dev-stands.json degrades snapshot without breaking catalog presentations, and 0 stands makes 0 driver calls', async () => {
+  test('unreadable systemdUnitDir degrades snapshot without breaking catalog presentations, and 0 stands makes 0 driver calls', async () => {
     const root = await tempRoot('host-apps-dev-malformed-');
     const etcDir = path.join(root, 'etc/stitchdevkit');
     await mkdir(etcDir, { recursive: true });
     const profileFile = path.join(etcDir, 'apps-profile.json');
-    await writeFile(path.join(etcDir, 'dev-stands.json'), '{not-valid-json');
+    const notADir = path.join(root, 'not-a-directory');
+    await writeFile(notADir, 'x');
 
     const calls: string[][] = [];
     const catalogPresentation: HostAppsPresentations = new Map([
@@ -183,7 +179,7 @@ describe('managed systemd DEV-stand states, scoping and doctor contracts', () =>
       },
       {
         profileFile,
-        systemdUnitDir: null,
+        systemdUnitDir: notADir,
         driver: makeFakeDriver(new Map(), { observedCalls: calls }),
       },
     );
@@ -191,7 +187,7 @@ describe('managed systemd DEV-stand states, scoping and doctor contracts', () =>
     const snap = await decorated.snapshot();
     expect(snap.outcome).toBe('degraded');
     expect(snap.errors).toEqual([
-      { deployment: 'dev-stands-policy', outcome: 'observation-failed' },
+      { deployment: 'dev-stands-units', outcome: 'observation-failed' },
     ]);
     expect(calls).toEqual([]);
 

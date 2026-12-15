@@ -11,6 +11,7 @@ import {
   ProcessStopOrderError,
   processStopWaves,
 } from '../process/process-stop-order.ts';
+import { DevStandLifecycleShape } from './lifecycle-contract.ts';
 import {
   DevStandDependencySchema,
   DevStandJobSchema,
@@ -380,6 +381,7 @@ export const DevStandDeclarationSchema = z
     ).refine((value) => !value.includes('..'), 'stand id must not contain ".."'),
     slice: DevStandSliceSchema.default(DEFAULT_DEV_STAND_SLICE),
     envFile: EnvFilePathSchema.optional(),
+    ...DevStandLifecycleShape,
     roles: z.array(DevStandRoleSchema).min(1).max(32),
   })
   .superRefine((declaration, ctx) => {

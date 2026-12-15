@@ -144,6 +144,42 @@ export function splitComponentParts(body: string) {
   return { preamble, parts };
 }
 
+/** Split a section preamble into text before Keep a Changelog `### <Category>` headings and the category parts. */
+export function splitCategoryParts(body: string) {
+  const lines = scanLines(body);
+  const fences = scanMarkdownFences(lines.map((line) => line.text));
+  const headings: {
+    key: string;
+    headingLine: string;
+    start: number;
+    bodyStart: number;
+  }[] = [];
+  for (const [index, line] of lines.entries()) {
+    if (fences.prose[index] !== true) continue;
+    if (!CHANGELOG_CATEGORY_HEADING.test(line.text)) continue;
+    headings.push({
+      key: line.text
+        .trim()
+        .replace(/\uFE0F/gu, '')
+        .replace(/\s+/gu, ' ')
+        .toLowerCase(),
+      headingLine: line.text,
+      start: line.start,
+      bodyStart: line.nextStart,
+    });
+  }
+  const preamble = body.slice(0, headings[0]?.start ?? body.length);
+  const parts = headings.map((heading, index) => {
+    const end = headings[index + 1]?.start ?? body.length;
+    return {
+      key: heading.key,
+      headingLine: heading.headingLine,
+      body: body.slice(heading.bodyStart, end),
+    };
+  });
+  return { preamble, parts };
+}
+
 export function lineEndingOf(text: string): '\r\n' | '\n' {
   return text.includes('\r\n') ? '\r\n' : '\n';
 }

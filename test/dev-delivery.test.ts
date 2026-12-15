@@ -43,7 +43,7 @@ import {
   restoreLocalDevBuild,
 } from '../scripts/dev-delivery/local-node.ts';
 import {
-  assertInnerDevDeliveryTarget,
+  assertDevDeliveryTarget,
   assertSafeSshHost,
   type PackedDevBuild,
 } from '../scripts/dev-delivery/pack.ts';
@@ -84,7 +84,7 @@ describe('fast reversible dev delivery', () => {
     expect(parseNodeGenerationName('not-a-version')).toBeNull();
   });
 
-  test('delivers only to an inner node: outer and a machine without a zone refuse, production needs --allow-production', async () => {
+  test('delivers to zone-marked fleet nodes (inner and outer): missing or invalid zone refuses, production needs --allow-production', async () => {
     const targetRoot = await tempRoot('dev-delivery-guards-');
     const paths = hostAppsPlatformPaths({ platform: 'linux', targetRoot });
     await mkdir(path.dirname(paths.profileFile), { recursive: true });
@@ -94,27 +94,32 @@ describe('fast reversible dev delivery', () => {
       JSON.stringify({
         schema: 'host-apps-profile/v1',
         mode: 'systemd',
-        nodeId: 'inner-prod',
+        nodeId: 'fleet-prod',
         environment: 'production',
         stateRoot: paths.stateRoot,
       }),
     );
     const guard = (allowProduction: boolean) =>
-      assertInnerDevDeliveryTarget({
+      assertDevDeliveryTarget({
         targetRoot,
         profileFile: paths.profileFile,
         allowProduction,
       });
 
-    // A machine without a zone is refused, never taken for an inner one.
+    // A machine without a zone or with an invalid zone is refused.
     await expect(guard(true)).rejects.toThrow(
       `node-zone-missing: ${path.join(targetRoot, 'etc/stitch/zone')} is absent`,
     );
+    await writeNodeZone(targetRoot, 'bogus\n');
+    await expect(guard(true)).rejects.toThrow('node-zone-invalid');
 
-    const zoneFile = await writeNodeZone(targetRoot, 'outer\n');
-    await expect(guard(true)).rejects.toThrow(
-      `dev-delivery-outer-node-refused: ${zoneFile} says outer`,
-    );
+    // Both outer and inner nodes accept delivery once --allow-production is passed on production profiles.
+    await writeNodeZone(targetRoot, 'outer\n');
+    await expect(guard(false)).rejects.toThrow('dev-delivery-production-refused');
+    await expect(guard(true)).resolves.toEqual({
+      zone: 'outer',
+      environment: 'production',
+    });
 
     await writeNodeZone(targetRoot, 'inner\n');
     await expect(guard(false)).rejects.toThrow('dev-delivery-production-refused');

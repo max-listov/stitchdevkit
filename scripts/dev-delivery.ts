@@ -94,7 +94,7 @@ export function parseCliArgs(args: readonly string[]): ParsedDevDeliveryArgs {
 
 /**
  * What the command prints when it stops. A refusal is an `Error` DevKit throws on purpose, its
- * message naming its code (`dev-delivery-outer-node-refused: …`, `Unknown option: …`); printed as
+ * message naming its code (`dev-delivery-production-refused: …`, `Unknown option: …`); printed as
  * an uncaught error it came under a source frame and a stack, and the code had to be found in the
  * middle. A defect is one of JavaScript's own error types (a `TypeError` from an undefined value,
  * a `RangeError`, …) and keeps its stack, because the line it came from is the whole diagnosis.

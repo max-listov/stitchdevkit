@@ -76,13 +76,28 @@ describe('defineDevStand contract validation', () => {
     expect(resolveDevStandRoleUnit(declaration.id, secondRole)).toBe('sample-bg.service');
   });
 
-  test('rejects unknown fields (including dead recoverablePaths), reserved ids, and built-in slices', async () => {
+  test('rejects unknown fields, forbidden recoverablePaths, reserved ids, and built-in slices', async () => {
     await expectRefusalCode(
       () =>
         defineDevStand({
           id: 'demo',
           // @ts-expect-error negative control for strict schema
-          recoverablePaths: ['node_modules'],
+          unknownOption: true,
+          roles: [
+            {
+              id: 'api',
+              command: { executable: 'bun' },
+              memoryPause: { mode: 'pausable', reason: 'dev' },
+            },
+          ],
+        }),
+      'dev-stand-declaration-invalid',
+    );
+    await expectRefusalCode(
+      () =>
+        defineDevStand({
+          id: 'demo',
+          recoverablePaths: ['src'],
           roles: [
             {
               id: 'api',
@@ -275,6 +290,8 @@ describe('pure systemd rendering and ownership parser', () => {
     if (!apiUnit || !webUnit) return;
 
     expect(apiUnit.contents).toContain('Slice=dev-stands.slice');
+    expect(apiUnit.contents).not.toContain('Lifecycle=');
+    expect(webUnit.contents).not.toContain('Lifecycle=');
     expect(apiUnit.contents).toContain('TimeoutStopSec=310000ms');
     expect(apiUnit.contents).toContain('MemoryMax=1024M');
     expect(apiUnit.contents).toContain('KillMode=control-group');

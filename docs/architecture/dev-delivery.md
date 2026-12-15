@@ -1,18 +1,19 @@
 ---
 title: Fast reversible dev delivery from a working tree
-description: Iterating on StitchDevKit changes directly on inner nodes and consumers without full release gates, tags, npm OIDC or GitHub Releases, with strict isolation from outer nodes and clean rollback.
+description: Iterating on StitchDevKit changes directly on fleet nodes and consumers without full release gates, tags, npm OIDC or GitHub Releases, with zone-mark guardrails and clean rollback.
 type: architecture
 status: active
 created: 2026-12-01 20:35 +08:00
-updated: 2026-12-12 22:10 +04:00
+updated: 2026-12-15 19:31 +04:00
 ---
 
 # Fast reversible dev delivery
 
-Releases are savepoints and the only delivery channel for outer nodes. For rapid
-iteration on inner nodes and local consumer checkouts, StitchDevKit provides a separate, reversible
-working-tree delivery loop that skips the full 10-minute gate suite, Git tags, npm OIDC and GitHub
-Releases while preserving strict isolation and verifiable rollback.
+Releases are savepoints and the signed distribution channel for npm and GitHub Release consumers.
+For rapid iteration on fleet nodes (both `inner` and `outer`) and local consumer checkouts,
+StitchDevKit provides a separate, reversible working-tree delivery loop that skips the full
+10-minute gate suite, Git tags, npm OIDC and GitHub Releases while preserving signed-authority
+isolation and verifiable rollback.
 
 ## Delivered layers
 
@@ -37,20 +38,20 @@ temporary staging directory on the host, runs the same read-only guards as `--co
 either `dry-run`/`already-release` or the exact refusal, writes nothing outside staging, and removes
 the staging directory on exit.
 
-## Isolation from outer nodes and signed-update authority
+## Guardrails and signed-update authority
 
 - **Unsigned by construction:** tree dev builds never receive an Ed25519 release signature, never
   touch `SHA256SUMS.sig`, `release-keys.json`, npm registries or GitHub Releases, and cannot satisfy
   `contrib/install.sh` or `devkit update`.
-- **Inner nodes only:** the machine's zone is read from its shared zone mark
+- **Zone-marked fleet nodes:** the machine's zone is read from its shared zone mark
   `<targetRoot>/etc/stitch/zone`, one word, `inner` or `outer` (`readNodeZone`,
-  `packages/sdk/release/src/node/zone.ts`). An inner node is a machine only its owner enters; an outer
-  node is one others enter too. The zone is assigned by the owner and written onto the machine when it
-  joins the fleet, so DevKit keeps no marker of its own. `outer` refuses `dev:deliver`
-  (`dev-delivery-outer-node-refused`) even when `--allow-production` is passed, and so does a machine
-  without a zone or with a mark that is not exactly one of the two words (`node-zone-missing`,
-  `node-zone-invalid`, `node-zone-unreadable`): a default would make an outer node inner.
-- **Production guardrail:** an inner node whose profile declares `environment: "production"` refuses
+  `packages/sdk/release/src/node/zone.ts`). The zone is assigned by the owner and written onto the
+  machine when it joins the fleet, so DevKit keeps no marker of its own. Both `inner` and `outer`
+  fleet nodes accept `dev:deliver` (outer-node network isolation remains enforced separately by
+  `OuterNodeCallRefusal` in `packages/sdk/release/src/node/zone.ts`). A machine without a zone or
+  with a mark that is not exactly one of the two words is refused (`node-zone-missing`,
+  `node-zone-invalid`, `node-zone-unreadable`).
+- **Production guardrail:** any node whose profile declares `environment: "production"` refuses
   `dev:deliver` unless both `--confirm` and `--allow-production` are explicitly passed.
 - **Dedicated generation slot:** dev installations land in `<version>-dev.<12-hex>` rather than
   overwriting `<version>`. Repeated deliveries of the same unreleased version always recompile cleanly
@@ -189,7 +190,7 @@ What a preview is not:
 - **Not a node update.** The archive reaches the node inside the consumer's release, so it carries
   what the consumer's release runs there (the runner, the engine, the declaration expansion).
   DevKit services installed on the node itself (`node-read-service`, the observation and owner
-  services) stay the node's installed version; those are tried on inner nodes with `--local` or
+  services) stay the node's installed version; those are tried on fleet nodes with `--local` or
   `--ssh`.
 - **Not a dev delivery beside it.** A boundary carries one working-tree DevKit at a time: a dev
   backup beside a preview receipt is refused, and a preview is declared once, at the consumer root.

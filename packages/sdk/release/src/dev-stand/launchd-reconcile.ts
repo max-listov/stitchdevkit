@@ -489,8 +489,6 @@ export async function removeLaunchdDevStand(input: {
     removedUnits,
     alreadyAbsentUnits,
     memoryPolicy,
-    /* `dev-stands.json` declares systemd roles; a launchd stand is not in it. */
-    withdrawnDeclarations: [],
     warnings: [...memoryPolicy.warnings],
   };
 }

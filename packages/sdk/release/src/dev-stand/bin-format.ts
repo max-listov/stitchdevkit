@@ -122,9 +122,6 @@ export function formatRemoveText(result: RemoveDevStandResult): string[] {
     lines.push(`  already absent: ${result.alreadyAbsentUnits.join(', ')}`);
   }
   lines.push(`  release-memory.json: ${result.memoryPolicy.status}`);
-  if (result.withdrawnDeclarations.length > 0) {
-    lines.push(`  dev-stands.json: withdrew ${result.withdrawnDeclarations.join(', ')}`);
-  }
   for (const warning of result.warnings) lines.push(`  warning: ${warning}`);
   return lines;
 }

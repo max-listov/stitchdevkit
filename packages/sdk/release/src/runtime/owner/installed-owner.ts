@@ -106,6 +106,8 @@ export async function createInstalledRuntimeOwner(input: {
   bootId?: () => Promise<string>;
   /** Override `systemctl` executable path for deterministic tests. */
   systemctl?: string;
+  /** Override systemd unit directory when discovering installed dev stands. */
+  devStandSystemdUnitDir?: string | null;
 }) {
   const platform = input.platform ?? process.platform;
   const currentBoot = input.bootId ?? (() => readBootIdentity(platform));
@@ -166,12 +168,18 @@ export async function createInstalledRuntimeOwner(input: {
           ...request,
           stateRoot: input.profile.stateRoot,
           ...(input.profileFile ? { profileFile: input.profileFile } : {}),
+          ...(input.devStandSystemdUnitDir !== undefined
+            ? { systemdUnitDir: input.devStandSystemdUnitDir }
+            : {}),
         }),
       unpin: (request) =>
         unpinDevStand({
           ...request,
           stateRoot: input.profile.stateRoot,
           ...(input.profileFile ? { profileFile: input.profileFile } : {}),
+          ...(input.devStandSystemdUnitDir !== undefined
+            ? { systemdUnitDir: input.devStandSystemdUnitDir }
+            : {}),
         }),
     },
     /*

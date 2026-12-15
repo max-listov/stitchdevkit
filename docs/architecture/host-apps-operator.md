@@ -4,7 +4,7 @@ description: Manifest-authorized host inventory, observation, logs, reconciliati
 type: architecture
 status: active
 created: 2026-08-23
-updated: 2026-12-13 00:12 +04:00
+updated: 2026-12-14 10:46 +04:00
 ---
 
 # Host applications operator surface
@@ -78,10 +78,9 @@ initialization is lazy and shared within the command invocation; inventory and m
 require valid node configuration and report initialization failures through the CLI error contract.
 `systemd` reads authoritative active manifests plus systemd/cgroups on Linux; macOS uses `launchd`.
 On Linux `mode: 'systemd'` nodes, the read-only operator also merges managed `systemd` development
-stands discovered strictly from `dev-stands.json` (deriving roles from installed `devkit-dev`
-`[X-StitchDevKit-DevStand]` units when `roles` is omitted, plus explicit `kind: 'systemd'` roles,
-never `permanentServices.units`) and `[X-StitchDevKit-DevStand]` unit files into
-`host-apps-snapshot/v3` and `operator.presentations()` (`host-apps-presentation-asset-read`).
+stands discovered strictly from installed `[X-StitchDevKit-DevStand]` unit files (and quick-run
+`[X-StitchDevKit-QuickRun]` units) into `host-apps-snapshot/v3` and `operator.presentations()`
+(`host-apps-presentation-asset-read`).
 Foreign systemd units, symlinks, and reserved infrastructure prefixes are ignored; base `revisionSha256`
 and `catalogRevision` remain unchanged so observed restarts stay fenced, while `hostAppsStateRevision`
 observes row transitions. `apps doctor` accepts `stopped` rows in `environment: 'development'` while
@@ -1088,8 +1087,30 @@ systemd only when their bytes changed. It then starts only `continuous` systemd 
 evidence. Before start it proves the unit fragment digest, exact release executable and working
 directory, engine-owned environment file, `MemoryMax`, CPU quota and any declared managed policy:
 equal `MemoryHigh`, zero swap, bounded tasks, OOM/kill behavior and restart condition/delay. It then runs the declared
-bounded loopback HTTP probe and writes `host-apps-reconcile-receipt/v1`. Historical manifests
-without this contract remain visible but are never started or restarted.
+bounded boot probe (`http`, `application-state`, or `process`) and writes `host-apps-reconcile-receipt/v1`.
+For `application-state` probes on targets declaring `stateExporter`, readiness strictly requires valid
+published application state; for `process` probes — and for historical sealed manifests whose
+`application-state` probe targets a unit with no declared `stateExporter` — readiness verifies that
+the systemd unit is `active`/`running`. Historical manifests without this contract remain visible
+but are never started or restarted.
+
+### Application-state projection boundary
+
+In `host-apps-snapshot/v3`, `row.application` distinguishes declared exporters from targets that do
+not declare application-state export without changing the strict row schema:
+
+- Target with a sealed `managedApplicationRuntime` passport and a declared `stateExporter`:
+  `row.application` is always present — either `state.status: 'observed'` with the validated
+  snapshot, or `state.status: 'unknown'` with an explicit exporter failure reason (`missing`,
+  `invalid`, `oversized`, `identity-mismatch`, `unavailable`).
+- Target covered by a sealed `managedApplicationRuntime` passport without a `stateExporter` (the
+  primary role without `stateExporter`, or any secondary systemd role listed in
+  `passport.declaration.roles`): `row.application` is present with the sealed passport digest and
+  `state: { status: 'unknown', reason: 'not-declared' }`.
+- Target with no `managedApplicationRuntime` passport (low-level release targets, `static` targets,
+  `dev-stand` and `quick-run` rows, and unreadable or orphaned rows): `row.application` is absent
+  (`undefined`); no synthetic passport digest is fabricated. Unreadable manifests always emit
+  `contract: 'unsupported'`, `outcome: 'degraded'`, and an entry in `snapshot.errors`.
 
 Reconcile treats a runtime root as read-only observed state. It uses the bounded double-read
 inventory reader and never takes a lock, creates a directory or replaces a file below the declared

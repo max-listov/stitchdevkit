@@ -58,6 +58,8 @@ export type NodeRunPlace =
       progressVisibility?: RunProgressVisibility;
       /** The project attributed to this place, forwarded to executors inside it. */
       project?: string | null;
+      /** Structured actor resolved once for this place, forwarded via `DEVKIT_RUN_PROGRESS_ACTOR`. */
+      actor?: Actor | null;
       release: (options?: ReleaseMemoryPauseRestoreOptions) => Promise<void>;
     };
 
@@ -189,6 +191,7 @@ async function askForNodeRunPlace(input: {
       progressRoot: path.join(queuePolicy.stateRoot, 'run-progress'),
       progressVisibility: queuePolicy.visibility,
       project,
+      actor,
       release: admission.release,
     };
   }
@@ -206,7 +209,7 @@ async function askForNodeRunPlace(input: {
       ? input.actor
       : input.loadActor
         ? await input.loadActor()
-        : undefined;
+        : await resolveRunActor();
   try {
     admission = await nodeRunAdmission({
       label: input.label,
@@ -291,6 +294,7 @@ async function askForNodeRunPlace(input: {
     ...(admission ? { admissionId: admission.admissionId } : {}),
     ...(stateRoot ? { progressRoot: path.join(stateRoot, 'run-progress') } : {}),
     project: input.project ?? null,
+    actor,
     release: async (options) => {
       let restoreError: unknown;
       let releaseError: unknown;

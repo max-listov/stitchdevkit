@@ -21,7 +21,7 @@ import {
 import { runNodeUpdate } from '../../packages/sdk/release/src/node/update/update.ts';
 import { fileSha256OrNull } from '../../packages/sdk/src/file-sha256.ts';
 import { nodeTargetRoot } from '../../packages/sdk/src/node-target-root.ts';
-import { assertInnerDevDeliveryTarget, type PackedDevBuild } from './pack.ts';
+import { assertDevDeliveryTarget, type PackedDevBuild } from './pack.ts';
 
 /** Resolve platform node paths through the single canonical `hostAppsPlatformPaths` contract. */
 export function resolveDevDeliveryPaths(input: {
@@ -60,7 +60,7 @@ export async function deliverDevBuildLocally(input: {
   holdCreatedByDevDelivery: boolean;
 }> {
   const { where, paths } = resolveDevDeliveryPaths(input);
-  await assertInnerDevDeliveryTarget({
+  await assertDevDeliveryTarget({
     targetRoot: where.targetRoot,
     profileFile: paths.profileFile,
     allowProduction: input.allowProduction === true,

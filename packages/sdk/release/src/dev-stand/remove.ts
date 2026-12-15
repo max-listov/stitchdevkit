@@ -1,8 +1,6 @@
 import { realpath, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { orNullWhenAbsent } from '../../../src/fs-presence.ts';
-import { NODE_DEV_STANDS_POLICY_FILE } from '../node/dev-stands/contract.ts';
-import { withdrawRemovedDevStands } from '../node/dev-stands/policy-withdraw.ts';
 import { processStopWaves } from '../process/process-stop-order.ts';
 import {
   type DevStandDeclaration,
@@ -35,8 +33,6 @@ export interface RemoveDevStandResult {
   removedUnits: string[];
   alreadyAbsentUnits: string[];
   memoryPolicy: ReleaseMemorySyncResult;
-  /** The stands taken out of the node's `dev-stands.json` with their units. */
-  withdrawnDeclarations: string[];
   warnings: string[];
 }
 
@@ -152,24 +148,6 @@ export async function removeDevStand(input: {
     ...(driver.now !== undefined ? { now: driver.now } : {}),
   });
 
-  const warnings = [...memoryPolicy.warnings];
-  let withdrawnDeclarations: string[] = [];
-  try {
-    const withdrawal = await withdrawRemovedDevStands({
-      policyDir: driver.policyDir,
-      stateRoot: driver.stateRoot,
-      systemdUnitDir: driver.systemdUnitDir,
-      removedUnits: new Set(allUnits),
-      removedStandIds: new Set([input.declaration.id]),
-      ...(driver.now !== undefined ? { now: driver.now } : {}),
-    });
-    withdrawnDeclarations = [...withdrawal.withdrawn];
-  } catch (error) {
-    warnings.push(
-      `units removed, but ${NODE_DEV_STANDS_POLICY_FILE} still declares ${input.declaration.id}: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
-
   return {
     id: input.declaration.id,
     repoRoot: canonicalRepoRoot,
@@ -177,7 +155,6 @@ export async function removeDevStand(input: {
     removedUnits: presentUnits,
     alreadyAbsentUnits,
     memoryPolicy,
-    withdrawnDeclarations,
-    warnings,
+    warnings: [...memoryPolicy.warnings],
   };
 }

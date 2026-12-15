@@ -29,6 +29,8 @@ import { standbyRoleKey } from '../deployment/standby-reservation.ts';
 import { readNodeRouteRegistry } from '../node/route/registry.ts';
 import { computeReleaseIdentity, type ReleaseIdentity } from '../release/identity.ts';
 import type { DeclaredPlacement } from '../release/passport-read.ts';
+import { readTrafficSwitchNodePolicy } from '../traffic-switch/node-install.ts';
+import { trafficSwitchNodeLayout } from '../traffic-switch/node-layout.ts';
 
 /**
  * Where the node stops being a place a release happens to land and starts
@@ -136,11 +138,16 @@ export async function resolveNodeBinding(input: {
     environment: identity.environment,
   });
   /* A product already served adopts its port on the first release; see `port-adoption`. */
+  // tolerates: traffic-switch policy is optional on nodes without a traffic switch; absent/unreadable falls back to null.
+  const switchPolicy = await readTrafficSwitchNodePolicy(
+    trafficSwitchNodeLayout().policyFile,
+  ).catch(() => null);
   const ports = deploymentPortRequests({
     project: input.project,
     placements: input.placements,
     identity,
     routes: (await readNodeRouteRegistry(input.nodeStateRoot)).routes,
+    switchListen: switchPolicy?.listen ?? null,
   });
   const declaredProfile = input.project.deployment?.profile;
   const placesStandby =

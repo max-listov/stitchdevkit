@@ -3,6 +3,7 @@ import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { type ProcessInstance, probeProcessOwner } from 'stitchkit/process';
 import { z } from 'zod';
+import type { Actor } from './actor.ts';
 import { BoundedFileReadError, readBoundedRegularBytes } from './bounded-file.ts';
 import { mkdirExactMode } from './exact-mode-directory.ts';
 import { isMissing, lstatOrNull, orNullWhenAbsent } from './fs-presence.ts';
@@ -10,18 +11,22 @@ import {
   computeRunHistoryKey,
   type NodeRunProgress,
   NodeRunProgressSchema,
+  RUN_PROGRESS_ACTOR_SCHEMA,
   RUN_PROGRESS_RETENTION_MS,
+  RunProgressActorFileSchema,
   type RunProgressFile,
   RunProgressFileSchema,
   type RunProgressHistoryFile,
   RunProgressHistoryFileSchema,
   type RunProgressUnavailableReason,
   type RunProgressVisibility,
+  StrictRunProgressActorFileSchema,
 } from './run-progress-contract.ts';
 
 const MAX_PROGRESS_FILE_BYTES = 1_048_576;
 const MAX_RETAINED_COMPLETED = 64;
 const HISTORY_DIRECTORY = 'history';
+const ACTORS_DIRECTORY = '.actors';
 const UUID_SCHEMA = z.uuid();
 
 /**
@@ -56,6 +61,14 @@ function runProgressFilePath(root: string, id: string): string {
   return path.join(root, `${UUID_SCHEMA.parse(id)}.json`);
 }
 
+function runProgressActorsDirectory(root: string): string {
+  return path.join(root, ACTORS_DIRECTORY);
+}
+
+function runProgressActorFilePath(root: string, id: string): string {
+  return path.join(runProgressActorsDirectory(root), `${UUID_SCHEMA.parse(id)}.json`);
+}
+
 function runProgressHistoryDirectory(root: string): string {
   return path.join(root, HISTORY_DIRECTORY);
 }
@@ -76,7 +89,17 @@ export async function writeRunProgressFile(
   record: RunProgressFile,
   visibility: RunProgressVisibility,
 ): Promise<void> {
-  const validated = RunProgressFileSchema.parse(record);
+  /*
+   * Keep `<id>.json` strictly free of the `actor` key on disk: older DevKit versions on the same
+   * node validate `<id>.json` with a strict `run-progress/v1` schema and fail with `record-invalid`
+   * on unknown keys. Structured actors live in `.actors/<id>.json` (`run-progress-actor/v1`),
+   * which older readers skip because the directory starts with `.`.
+   */
+  const { actor: _omittedActor, ...diskProgress } = record.progress;
+  const validated = RunProgressFileSchema.parse({
+    ...record,
+    progress: diskProgress,
+  });
   const modes = runProgressModes(visibility);
   await mkdirExactMode(root, { mode: modes.directory, recursive: true });
   await writeFileAtomic(
@@ -84,6 +107,31 @@ export async function writeRunProgressFile(
     `${JSON.stringify(validated, null, 2)}\n`,
     { mode: modes.file, durability: 'none' },
   );
+}
+
+/**
+ * Persist structured actor metadata for a run in `<root>/.actors/<id>.json` (`run-progress-actor/v1`).
+ * Skips writing for `{ kind: 'unknown' }` so bare-shell runs pay zero sidecar I/O.
+ */
+export async function writeRunProgressActorFile(
+  root: string,
+  id: string,
+  actor: Actor,
+  visibility: RunProgressVisibility,
+): Promise<void> {
+  if (actor.kind === 'unknown') return;
+  const validated = StrictRunProgressActorFileSchema.parse({
+    schema: RUN_PROGRESS_ACTOR_SCHEMA,
+    id,
+    actor,
+  });
+  const modes = runProgressModes(visibility);
+  const file = runProgressActorFilePath(root, validated.id);
+  await mkdirExactMode(path.dirname(file), { mode: modes.directory, recursive: true });
+  await writeFileAtomic(file, `${JSON.stringify(validated, null, 2)}\n`, {
+    mode: modes.file,
+    durability: 'none',
+  });
 }
 
 export async function readRunProgressHistory(
@@ -236,6 +284,57 @@ async function readSingleProgressFile(
   }
 }
 
+async function readSingleProgressActorFile(
+  root: string,
+  expectedId: string,
+): Promise<Actor | null> {
+  const file = runProgressActorFilePath(root, expectedId);
+  const metadata = await lstatOrNull(file);
+  if (metadata === null) return null;
+  if (!metadata.isFile()) {
+    throw new RunProgressReadError(
+      'store-unreadable',
+      `${ACTORS_DIRECTORY}/${path.basename(file)} is not a regular file`,
+    );
+  }
+  let bytes: Buffer | null;
+  try {
+    bytes = await orNullWhenAbsent(() =>
+      readBoundedRegularBytes(file, MAX_PROGRESS_FILE_BYTES, { sharedInode: true }),
+    );
+  } catch (cause) {
+    if (cause instanceof BoundedFileReadError) {
+      throw new RunProgressReadError(
+        'record-invalid',
+        `${ACTORS_DIRECTORY}/${path.basename(file)}: ${cause.message}`,
+        cause,
+      );
+    }
+    throw new RunProgressReadError(
+      'store-unreadable',
+      `${ACTORS_DIRECTORY}/${path.basename(file)}: ${cause instanceof Error ? cause.message : String(cause)}`,
+      cause,
+    );
+  }
+  if (bytes === null) return null;
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    const record = RunProgressActorFileSchema.parse(JSON.parse(text));
+    if (record.id !== expectedId) {
+      throw new Error(
+        `actor sidecar id ${record.id} does not match filename ${expectedId}.json`,
+      );
+    }
+    return record.actor;
+  } catch (cause) {
+    throw new RunProgressReadError(
+      'record-invalid',
+      `${ACTORS_DIRECTORY}/${path.basename(file)}: ${cause instanceof Error ? cause.message : String(cause)}`,
+      cause,
+    );
+  }
+}
+
 /**
  * Strictly read all live and within-retention finished run progress records from `root`.
  * Missing `root` is empty; an unreadable directory, broken JSON or schema violation throws
@@ -323,6 +422,13 @@ export async function readRunProgressFiles(
       const ageMs = nowMs - recordTerminalMs(progress);
       if (ageMs > retentionMs) continue;
     }
+    const sidecarActor = await readSingleProgressActorFile(root, id);
+    if (sidecarActor !== null) {
+      progress = NodeRunProgressSchema.parse({
+        ...progress,
+        actor: sidecarActor,
+      });
+    }
     runs.push(progress);
   }
 
@@ -353,7 +459,9 @@ export async function sweepExpiredRunProgress(
   const nowMs = (options.now ?? (() => new Date()))().getTime();
   const retentionMs = options.retentionMs ?? RUN_PROGRESS_RETENTION_MS;
   const probe = options.probeOwner ?? probeProcessOwner;
-  const retainedCompleted: Array<{ file: string; finishedMs: number }> = [];
+  const retainedCompleted: Array<{ id: string; file: string; finishedMs: number }> = [];
+  const removeActorSidecar = (id: string) =>
+    orNullWhenAbsent(() => unlink(runProgressActorFilePath(root, id)));
 
   for (const name of names) {
     if (name === HISTORY_DIRECTORY || name.startsWith('.') || !name.endsWith('.json'))
@@ -372,14 +480,18 @@ export async function sweepExpiredRunProgress(
         record.progress.pid,
         record.process,
       ).catch((): 'unknown' => 'unknown');
-      if (owner === 'gone') await orNullWhenAbsent(() => unlink(file));
+      if (owner === 'gone') {
+        await orNullWhenAbsent(() => unlink(file));
+        await removeActorSidecar(id);
+      }
       continue;
     }
     const finishedMs = recordTerminalMs(record.progress);
     if (nowMs - finishedMs > retentionMs) {
       await orNullWhenAbsent(() => unlink(file));
+      await removeActorSidecar(id);
     } else {
-      retainedCompleted.push({ file, finishedMs });
+      retainedCompleted.push({ id, file, finishedMs });
     }
   }
 
@@ -391,6 +503,25 @@ export async function sweepExpiredRunProgress(
     );
     for (const entry of excess) {
       await orNullWhenAbsent(() => unlink(entry.file));
+      await removeActorSidecar(entry.id);
+    }
+  }
+
+  const actorsDir = runProgressActorsDirectory(root);
+  // tolerates: optional .actors directory may be absent or unreadable during best-effort maintenance sweep.
+  const actorNames = await orNullWhenAbsent(() => readdir(actorsDir)).catch(() => null);
+  if (actorNames !== null) {
+    for (const actorName of actorNames) {
+      if (!actorName.endsWith('.json')) continue;
+      const actorId = actorName.slice(0, -'.json'.length);
+      if (!UUID_SCHEMA.safeParse(actorId).success) continue;
+      // tolerates: unreadable owner lstat skips sweeping that sidecar so live runs are never stripped.
+      const ownerMetadata = await lstatOrNull(runProgressFilePath(root, actorId)).catch(
+        () => ({ exists: true }),
+      );
+      if (ownerMetadata === null) {
+        await orNullWhenAbsent(() => unlink(path.join(actorsDir, actorName)));
+      }
     }
   }
 }

@@ -1359,10 +1359,12 @@ result mappings never enter shipped package bytes. See the
 
 ### Node dev stands
 
-A development node can park, wake, pin and automatically sweep idle development stands through a
-sibling policy file `dev-stands.json` beside `apps-profile.json`, without widening the strict profile
-schema. `node-dev-stand` exposes `list`, `park`, `wake`, `pin`, `unpin` and `sweep` (also wired into
-Linux `stitchdevkit-apps-update.service` `ExecStartPost`). Read-only status is served through the
+A development node can park, wake, pin and automatically sweep idle development stands discovered
+directly from installed `[X-StitchDevKit-DevStand]` systemd units, using optional node-wide
+parking defaults (`autoPark`, `permanentServices`) in `dev-stand-parking.json` beside
+`apps-profile.json`, without widening the strict profile or host-defaults schemas. `node-dev-stand` exposes `status`, `park`, `wake`,
+`pin`, `unpin`, `extend` and `sweep` (also wired into Linux `stitchdevkit-apps-update.service`
+`ExecStartPost`). Read-only status is served through the
 resident read socket (`node-dev-stands-read`), and remote holds go through the runtime-owner service
 under the dedicated `dev-stand-pin` scope (`dev-stand-pin` / `dev-stand-unpin`). Starting, stopping,
 restarting and removing stands and quick runs is one method from every surface (`devkit dev`,

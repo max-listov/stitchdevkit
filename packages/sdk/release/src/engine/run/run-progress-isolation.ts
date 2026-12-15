@@ -1,4 +1,5 @@
 import path from 'node:path';
+import type { Actor } from '../../../../src/actor.ts';
 import {
   NODE_ROOT_ENVIRONMENT,
   REFUSE_REAL_NODE_ROOT_ENVIRONMENT,
@@ -109,11 +110,13 @@ export async function openReleaseRunProgress(
     label: string;
     project: string;
     steps: Array<{ name: string; wave: number }>;
+    actor?: Actor;
   } = {
     kind: 'release',
     label: `release-${options.command}`,
     project: options.project.id,
     steps,
+    ...(options.actor ? { actor: options.actor } : {}),
   };
   const isolation = await resolveReleaseProgressIsolation(options, Bun.env);
   if (isolation.mode === 'disabled') {

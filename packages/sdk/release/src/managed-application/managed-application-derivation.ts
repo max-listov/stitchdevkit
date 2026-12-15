@@ -19,6 +19,7 @@ import {
 import { managedApplicationStateReleaseProbe } from './managed-application-readiness.ts';
 import {
   DEFAULT_SYSTEMD_FALLBACK_BOOT_PROBE,
+  DEFAULT_SYSTEMD_PROCESS_BOOT_PROBE,
   type ManagedApplicationReadinessProbe,
   type ManagedApplicationReleaseDeclaration,
 } from './managed-application-release-schema.ts';
@@ -350,7 +351,11 @@ export function processSupervisor(
                   wireProjectId,
                 ),
                 probe:
-                  role.readiness ?? runtime.probe ?? DEFAULT_SYSTEMD_FALLBACK_BOOT_PROBE,
+                  role.readiness ??
+                  runtime.probe ??
+                  (application.stateExporter !== undefined && role.primary
+                    ? DEFAULT_SYSTEMD_FALLBACK_BOOT_PROBE
+                    : DEFAULT_SYSTEMD_PROCESS_BOOT_PROBE),
               },
             },
           ];

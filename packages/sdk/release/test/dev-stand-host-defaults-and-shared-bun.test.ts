@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { chmod, mkdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { z } from 'zod';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { NODE_ROOT_ENVIRONMENT } from '../../src/node-target-root.ts';
@@ -19,6 +20,11 @@ import { restartDevStand, upDevStand } from '../src/dev-stand/lifecycle.ts';
 import { statusDevStand } from '../src/dev-stand/observe.ts';
 import { applyDevStand, explainDevStand } from '../src/dev-stand/reconcile.ts';
 import { runDevkitCli } from '../src/devkit-cli.ts';
+import {
+  DEV_STAND_PARKING_FILE,
+  DevStandParkingPolicySchema,
+  readDevStandParkingPolicy,
+} from '../src/node/dev-stands/parking-policy.ts';
 import { runNodePolicy, showNodePolicy } from '../src/node/policy/policy.ts';
 import { cachedBuildBinary } from './fixtures/compiled-binary.ts';
 import {
@@ -48,6 +54,14 @@ describe('dev-stand-defaults.json schema, symlink safety, and node-policy integr
 
     const invalidCases: unknown[] = [
       { schema: 'dev-stand-host-defaults/v1', unknownField: true },
+      {
+        schema: 'dev-stand-host-defaults/v1',
+        autoPark: { enabled: false, defaultIdleAfterSeconds: 7_200 },
+      },
+      {
+        schema: 'dev-stand-host-defaults/v1',
+        permanentServices: { projects: ['platform-core'], units: [] },
+      },
       { schema: 'dev-stand-host-defaults/v1', user: 'root', allowRoot: false },
       { schema: 'dev-stand-host-defaults/v1', user: 'devuser', allowRoot: true },
       {
@@ -69,6 +83,231 @@ describe('dev-stand-defaults.json schema, symlink safety, and node-policy integr
     for (const candidate of invalidCases) {
       expect(DevStandHostDefaultsSchema.safeParse(candidate).success).toBe(false);
     }
+  });
+
+  test('host defaults written by current DevKit stay readable by strict released v1 readers, while reader tolerates additive v1 keys and refuses v2+ explicitly', async () => {
+    const root = await tempRoot('dev-stand-host-defaults-compat-');
+    const configDir = path.join(root, 'etc-stitchdevkit');
+    const candidateFile = path.join(root, 'candidate-defaults.json');
+    const layoutFile = path.join(root, 'absent-layout.json');
+    await mkdir(configDir, { recursive: true });
+
+    // Frozen strict v1 contract matching previously published consumer readers:
+    // any extra key written into dev-stand-defaults.json would break those consumers.
+    const FrozenReleasedHostDefaultsSchema = z.strictObject({
+      schema: z.literal('dev-stand-host-defaults/v1'),
+      user: z.string().optional(),
+      group: z.string().optional(),
+      allowRoot: z.boolean().optional(),
+      bunPath: z.string().optional(),
+      preferredBinDirs: z.array(z.string()).min(1).max(32).optional(),
+    });
+
+    await writeFile(
+      candidateFile,
+      `${JSON.stringify(
+        {
+          schema: 'dev-stand-host-defaults/v1',
+          allowRoot: true,
+          bunPath: '/usr/local/bin/bun',
+          preferredBinDirs: ['/usr/local/bin', '/usr/bin'],
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    const writeRes = await runNodePolicy({
+      mode: 'write',
+      source: { kind: 'file', file: candidateFile },
+      to: configDir,
+      layout: layoutFile,
+      historyDir: null,
+    });
+    expect(writeRes.exitCode).toBe(0);
+
+    const installedRaw = JSON.parse(
+      await readFile(path.join(configDir, DEV_STAND_HOST_DEFAULTS_FILE), 'utf8'),
+    );
+    expect(FrozenReleasedHostDefaultsSchema.safeParse(installedRaw).success).toBe(true);
+
+    // Forward-compatibility: a newer DevKit adding optional keys under v1 is read cleanly
+    // without refusal (and unknown keys are stripped), while strict node-policy check still
+    // rejects unrecognized keys when authoring.
+    await writeFile(
+      path.join(configDir, DEV_STAND_HOST_DEFAULTS_FILE),
+      `${JSON.stringify({
+        schema: 'dev-stand-host-defaults/v1',
+        allowRoot: true,
+        bunPath: '/usr/local/bin/bun',
+        preferredBinDirs: ['/usr/local/bin'],
+        futureAdditiveOption: { enabled: true },
+      })}\n`,
+    );
+    const readForward = await readDevStandHostDefaults(configDir);
+    expect(readForward).toEqual({
+      schema: 'dev-stand-host-defaults/v1',
+      allowRoot: true,
+      bunPath: '/usr/local/bin/bun',
+      preferredBinDirs: ['/usr/local/bin'],
+    });
+    const strictAuthorCheck = await runNodePolicy({
+      mode: 'check',
+      source: { kind: 'in-place' },
+      to: configDir,
+      layout: layoutFile,
+      historyDir: null,
+    });
+    expect(strictAuthorCheck.exitCode).toBe(1);
+    expect(strictAuthorCheck.lines.join('\n')).toContain('futureAdditiveOption');
+
+    // Breaking future major versions (v2, v10) fail closed with an explicit schema-version reason.
+    for (const futureSchema of [
+      'dev-stand-host-defaults/v2',
+      'dev-stand-host-defaults/v10',
+    ]) {
+      await writeFile(
+        path.join(configDir, DEV_STAND_HOST_DEFAULTS_FILE),
+        `${JSON.stringify({ schema: futureSchema, allowRoot: true })}\n`,
+      );
+      const refusal = await expectRefusalCode(
+        () => readDevStandHostDefaults(configDir),
+        'dev-stand-policy-refused',
+      );
+      expect(refusal.message).toContain(`unsupported schema "${futureSchema}"`);
+      expect(refusal.message).toContain('dev-stand-host-defaults/v1');
+      expect(refusal.message).toContain('upgrade stitchdevkit');
+    }
+
+    // Negative controls: v0 or foreign schema tags are invalid v1 documents, not future upgrades.
+    for (const invalidSchema of ['dev-stand-host-defaults/v0', 'wrong/v2']) {
+      await writeFile(
+        path.join(configDir, DEV_STAND_HOST_DEFAULTS_FILE),
+        `${JSON.stringify({ schema: invalidSchema })}\n`,
+      );
+      const refusal = await expectRefusalCode(
+        () => readDevStandHostDefaults(configDir),
+        'dev-stand-policy-refused',
+      );
+      expect(refusal.message).toContain(
+        'is not a valid dev-stand-host-defaults/v1 document',
+      );
+      expect(refusal.message).not.toContain('uses unsupported schema');
+    }
+  });
+
+  test('dev-stand-parking.json validates schema, installs via node-policy at mode 0644, and refuses symlinks', async () => {
+    const root = await tempRoot('dev-stand-parking-policy-');
+    const configDir = path.join(root, 'etc-stitchdevkit');
+    const historyDir = path.join(root, 'history');
+    const candidateFile = path.join(root, 'candidate-parking.json');
+    const layoutFile = path.join(root, 'absent-layout.json');
+    await mkdir(configDir, { recursive: true });
+
+    expect(
+      DevStandParkingPolicySchema.safeParse({
+        schema: 'dev-stand-parking/v1',
+        autoPark: { enabled: false, defaultIdleAfterSeconds: 7_200 },
+        permanentServices: {
+          projects: ['platform-core'],
+          units: ['platform-core.service'],
+        },
+      }).success,
+    ).toBe(true);
+    expect(
+      DevStandParkingPolicySchema.safeParse({
+        schema: 'dev-stand-parking/v1',
+        permanentServices: { projects: [], units: [], processes: ['legacy'] },
+      }).success,
+    ).toBe(false);
+    expect(
+      DevStandParkingPolicySchema.safeParse({
+        schema: 'dev-stand-parking/v1',
+        unknownField: true,
+      }).success,
+    ).toBe(false);
+
+    const payload = `${JSON.stringify(
+      {
+        schema: 'dev-stand-parking/v1',
+        autoPark: { enabled: false, defaultIdleAfterSeconds: 7_200 },
+        permanentServices: {
+          projects: ['platform-core'],
+          units: ['platform-core.service'],
+        },
+      },
+      null,
+      2,
+    )}\n`;
+    await writeFile(candidateFile, payload);
+
+    const checkRes = await runNodePolicy({
+      mode: 'check',
+      source: { kind: 'file', file: candidateFile },
+      to: configDir,
+      layout: layoutFile,
+      historyDir,
+    });
+    expect(checkRes.exitCode).toBe(0);
+    expect(checkRes.lines.join('\n')).toContain('dev-stand-parking.json');
+
+    const writeRes = await runNodePolicy({
+      mode: 'write',
+      source: { kind: 'file', file: candidateFile },
+      to: configDir,
+      layout: layoutFile,
+      historyDir,
+    });
+    expect(writeRes.exitCode).toBe(0);
+
+    const installedPath = path.join(configDir, DEV_STAND_PARKING_FILE);
+    expect((await stat(installedPath)).mode & 0o777).toBe(0o644);
+    expect(await readDevStandParkingPolicy(configDir)).toEqual({
+      schema: 'dev-stand-parking/v1',
+      autoPark: { enabled: false, defaultIdleAfterSeconds: 7_200 },
+      permanentServices: {
+        projects: ['platform-core'],
+        units: ['platform-core.service'],
+      },
+    });
+
+    const shown = await showNodePolicy({
+      configDir,
+      layout: layoutFile,
+      historyDir,
+    });
+    expect(shown.exitCode).toBe(0);
+    const entry = shown.result.files.find((item) => item.name === DEV_STAND_PARKING_FILE);
+    expect(entry?.verdict).toBe('sound');
+    expect(entry?.said).toContain('autoPark=disabled(idle=7200s)');
+    expect(entry?.said).toContain('permanentServices=projects:1/units:1');
+
+    // Symlink in configDir is refused fail-closed by readDevStandParkingPolicy and node-policy show/check
+    const symDir = path.join(root, 'etc-parking-symlink');
+    await mkdir(symDir, { recursive: true });
+    await symlink(candidateFile, path.join(symDir, DEV_STAND_PARKING_FILE));
+
+    await expect(readDevStandParkingPolicy(symDir)).rejects.toMatchObject({
+      code: 'policy-unreadable',
+    });
+    const symShow = await showNodePolicy({
+      configDir: symDir,
+      layout: layoutFile,
+      historyDir: null,
+    });
+    expect(symShow.exitCode).toBe(1);
+    expect(
+      symShow.result.files.find((item) => item.name === DEV_STAND_PARKING_FILE)?.said,
+    ).toContain('dev-stand-parking-unreadable');
+
+    const symCheck = await runNodePolicy({
+      mode: 'check',
+      source: { kind: 'in-place' },
+      to: symDir,
+      layout: layoutFile,
+      historyDir: null,
+    });
+    expect(symCheck.exitCode).toBe(1);
+    expect(symCheck.lines.join('\n')).toContain('dev-stand-parking-unreadable');
   });
 
   test('node-policy show/check/write validates, installs mode 0644, archives history, and refuses symlinks', async () => {

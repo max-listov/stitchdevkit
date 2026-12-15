@@ -2,8 +2,10 @@ import { BUN_INSPECTOR_STRIPPED_ENVIRONMENT } from '../../../src/command.ts';
 import { type CommandEnvironment, declaredEnvironment } from '../../../src/index.ts';
 import { NODE_RUN_ENVIRONMENT } from '../../../src/node-run-environment.ts';
 import {
+  formatRunProgressActorEnvironment,
   formatRunProgressEnvironment,
   parseRunProgressEnvironment,
+  RUN_PROGRESS_ACTOR_ENVIRONMENT,
   RUN_PROGRESS_ENVIRONMENT,
   type RunProgressKind,
 } from '../../../src/run-progress-contract.ts';
@@ -283,6 +285,16 @@ export async function withNodeRunPlace<T>(input: {
               }),
             }
           : {};
+      const progressActorEnvironment: Record<string, string> =
+        taken.actor !== undefined &&
+        taken.actor !== null &&
+        taken.actor.kind !== 'unknown'
+          ? {
+              [RUN_PROGRESS_ACTOR_ENVIRONMENT]: formatRunProgressActorEnvironment(
+                taken.actor,
+              ),
+            }
+          : {};
       const runMarkerEnvironment: Record<string, string> = {
         ...(taken.held !== null
           ? { [NODE_RUN_ENVIRONMENT]: JSON.stringify(taken.held) }
@@ -305,6 +317,7 @@ export async function withNodeRunPlace<T>(input: {
                 {
                   ...runMarkerEnvironment,
                   ...progressEnvironment,
+                  ...progressActorEnvironment,
                 },
                 input.deps?.ambientEnvironment,
               ),

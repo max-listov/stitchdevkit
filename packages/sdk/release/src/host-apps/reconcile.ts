@@ -110,8 +110,7 @@ async function reconcileBootTarget(
       }
     }
     const passport = active.manifest.managedApplicationRuntime;
-    const { outcome, cause } = await waitForReadiness(
-      boot.probe,
+    const applicationState =
       passport && passport.declaration.runtime.targetId === identity.targetId
         ? {
             runtimeRoot: deployment.runtimeRoot,
@@ -125,8 +124,11 @@ async function reconcileBootTarget(
              */
             ...(alreadyRunning ? { maxStateAgeMs: DEFAULT_MAX_STATE_AGE_MS } : {}),
           }
-        : undefined,
-    );
+        : undefined;
+    const { outcome, cause } = await waitForReadiness(boot.probe, {
+      unit: target.unit,
+      ...(applicationState ? { applicationState } : {}),
+    });
     if (outcome !== 'ready') {
       return {
         identity,

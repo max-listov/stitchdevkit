@@ -64,14 +64,14 @@ describe('the dev delivery command line', () => {
 
   test('a refusal is printed as its own line, a defect keeps its stack', async () => {
     const refusal = new Error(
-      'Command failed (1): ssh dry-run dev build on node-a\ndev-delivery-outer-node-refused: /etc/stitch/zone says outer',
+      'Command failed (1): ssh dry-run dev build on node-a\ndev-delivery-production-refused: node profile declares environment=production',
     );
     expect(refusalText(refusal)).toBe(refusal.message);
     expect(refusalText(new Error('Unknown option: --confrim'))).toBe(
       'Unknown option: --confrim',
     );
     expect(refusalText(new TypeError('undefined is not an object'))).toBeNull();
-    expect(refusalText('dev-delivery-outer-node-refused: not an Error')).toBeNull();
+    expect(refusalText('dev-delivery-production-refused: not an Error')).toBeNull();
 
     const { exitCode, stderr } = await runProcess(
       [

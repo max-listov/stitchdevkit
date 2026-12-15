@@ -7,7 +7,6 @@ import { readNodeThirdPartyDeclarations } from '../../runtime/driver/third-party
 import { readNodeUnitDeclarations } from '../../runtime/target/unit-declarations.ts';
 import type { TrafficSwitchNodeReport } from '../../traffic-switch/node-report.ts';
 import type { NodeDevStandsReadResult } from '../dev-stands/contract.ts';
-import { readNodeDevStandsPolicy } from '../dev-stands/policy-store.ts';
 import {
   attributeHostUnits,
   type ListSystemdUnits,
@@ -64,22 +63,8 @@ export async function buildGateSection(
   };
 }
 
-/** Where each stand lives, from the node's declaration of its stands: the root `devkit dev` runs in. */
-async function standRoots(
-  context: SnapshotContext,
-): Promise<ReadonlyMap<string, string>> {
-  const policy = await readNodeDevStandsPolicy(context.profileFile);
-  return new Map((policy?.stands ?? []).map((stand) => [stand.id, stand.projectRoot]));
-}
-
-/**
- * A stand the declaration does not name (it changed between the two reads) has no root this node
- * can give, and a root it is not in would send `devkit dev` to the wrong tree: the section says so.
- */
-class StandRootUnknown extends Error {}
-
 export async function buildStandsSection(
-  context: SnapshotContext,
+  _context: SnapshotContext,
   extra: ExtraProvidersOptions,
   joins: {
     readonly memory: MemorySectionDataWriter | null;
@@ -93,7 +78,6 @@ export async function buildStandsSection(
     return { status: 'not-applicable', reason: 'not-declared' };
   }
   const devStands = await extra.readDevStands();
-  const roots = await standRoots(context);
   const appByUnit = new Map((joins.apps?.items ?? []).map((item) => [item.unit, item]));
   const activePauseByUnit = new Map<string, string>();
   if (joins.memory) {
@@ -116,10 +100,13 @@ export async function buildStandsSection(
       const pauseReason = activePauseByUnit.get(unit) ?? null;
       const paused = pauseReason !== null;
       const running = role.status === 'running';
+      const isTimer = unit.endsWith('.timer');
       const state: StandsSectionDataWriter['items'][number]['state'] = paused
         ? 'paused'
         : running
-          ? 'running'
+          ? isTimer
+            ? 'scheduled'
+            : 'running'
           : role.status === 'stopped'
             ? 'stopped'
             : 'unknown';
@@ -128,16 +115,15 @@ export async function buildStandsSection(
         : role.status === 'stopped'
           ? 'not-serving'
           : 'unknown';
-      const app = appByUnit.get(unit);
-      const projectRoot = roots.get(stand.id);
-      if (projectRoot === undefined)
-        throw new StandRootUnknown(
-          `stand ${stand.id} is not in the node's declaration of its stands`,
-        );
+      const app =
+        appByUnit.get(unit) ??
+        (isTimer
+          ? appByUnit.get(`${unit.slice(0, -'.timer'.length)}.service`)
+          : undefined);
       items.push({
         standId: stand.id,
         projectId: stand.projectId,
-        projectRoot,
+        projectRoot: stand.projectRoot,
         repositoryId: app?.repositoryId ?? null,
         roleId: role.id,
         unit,

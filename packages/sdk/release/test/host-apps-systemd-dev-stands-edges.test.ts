@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, symlink, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { withSystemdDevStandsObservation } from '../src/host-apps/dev-stand-observation.ts';
@@ -46,7 +46,7 @@ describe('managed systemd DEV-stand edge cases and security boundaries', () => {
     );
     await symlink(otherPassport, path.join(standRoot, '.passport.json'));
 
-    // Malformed filenames in systemdUnitDir MUST be skipped cleanly without ever invoking systemctl
+    // Malformed, template, reserved, and non-service filenames in systemdUnitDir MUST be skipped cleanly without ever invoking systemctl
     await writeFile(
       path.join(unitDir, '-flag.service'),
       renderOwnedUnit('bad-flag', 'api', standRoot),
@@ -55,36 +55,28 @@ describe('managed systemd DEV-stand edge cases and security boundaries', () => {
       path.join(unitDir, 'foo..bar.service'),
       renderOwnedUnit('bad-dots', 'api', standRoot),
     );
+    await writeFile(
+      path.join(unitDir, 'foo@bar.service'),
+      renderOwnedUnit('bad-tmpl', 'api', standRoot),
+    );
+    await writeFile(
+      path.join(unitDir, 'stitchdevkit-evil.service'),
+      renderOwnedUnit('bad-reserved', 'api', standRoot),
+    );
+    await writeFile(
+      path.join(unitDir, 'edge-a-api.service'),
+      renderOwnedUnit('my_stand', 'api', standRoot),
+    );
+    await writeFile(
+      path.join(unitDir, 'already-in-base.service'),
+      renderOwnedUnit('my_stand', 'dup-base-unit', standRoot),
+    );
+    await writeFile(
+      path.join(unitDir, 'edge-b-api.service'),
+      renderOwnedUnit('my.stand', 'api', standRoot),
+    );
 
     const profileFile = path.join(etcDir, 'apps-profile.json');
-    await writeFile(
-      path.join(etcDir, 'dev-stands.json'),
-      JSON.stringify({
-        schema: 'node-dev-stands-policy/v1',
-        autoPark: { enabled: false },
-        stands: [
-          {
-            id: 'my_stand',
-            projectId: 'edge-app',
-            projectRoot: standRoot,
-            roles: [
-              { id: 'bad-flag', kind: 'systemd', unit: '--bad' },
-              { id: 'bad-tmpl', kind: 'systemd', unit: 'foo@bar.service' },
-              { id: 'bad-timer', kind: 'systemd', unit: 'foo.timer' },
-              { id: 'bad-reserved', kind: 'systemd', unit: 'stitchdevkit-evil.service' },
-              { id: 'api', kind: 'systemd', unit: 'edge-a-api.service' },
-              { id: 'dup-base-unit', kind: 'systemd', unit: 'already-in-base.service' },
-            ],
-          },
-          {
-            id: 'my.stand',
-            projectId: 'edge-app',
-            projectRoot: standRoot,
-            roles: [{ id: 'api', kind: 'systemd', unit: 'edge-b-api.service' }],
-          },
-        ],
-      }),
-    );
 
     const observedUnitsCalled: string[][] = [];
     const activeUnits = new Map<string, HostAppsSystemdObservation>([
@@ -193,23 +185,26 @@ describe('managed systemd DEV-stand edge cases and security boundaries', () => {
     const snap = await decorated.snapshot();
     // Only the 2 valid non-base units were ever sent to systemctl
     expect(observedUnitsCalled).toEqual([['edge-a-api.service', 'edge-b-api.service']]);
-    // Parent & symlink passports were NOT used (declared projectId 'edge-app' won)
+    // Parent & symlink passports were NOT used (neither wrong-parent nor symlinked-proj leaked)
     const validRows = snap.rows.filter(
       (row) => row.unit === 'edge-a-api.service' || row.unit === 'edge-b-api.service',
     );
-    expect(validRows.every((row) => row.identity.projectId === 'edge-app')).toBe(true);
+    expect(validRows).toHaveLength(2);
+    expect(
+      validRows.every(
+        (row) =>
+          row.identity.projectId !== 'wrong-parent' &&
+          row.identity.projectId !== 'symlinked-proj',
+      ),
+    ).toBe(true);
     // Injective slugification keeps my_stand and my.stand distinct
     expect(new Set(validRows.map((row) => row.identity.deploymentId)).size).toBe(2);
-    // Invalid declared units become observer-unknown / invalid-unit-name
-    const invalidRows = snap.rows.filter((row) => row.incident === 'invalid-unit-name');
-    expect(invalidRows).toHaveLength(4);
-    expect(invalidRows.every((row) => row.state === 'observer-unknown')).toBe(true);
     // Base unit was NOT duplicated
     expect(
       snap.rows.filter((row) => row.unit === 'already-in-base.service'),
     ).toHaveLength(1);
 
-    // cpu.retainOnly: second snapshot measures CPU; removing stands and returning resets to warming
+    // cpu.retainOnly: second snapshot measures CPU; removing unit and returning resets to warming
     clockMs += 500;
     activeUnits.set(
       'edge-a-api.service',
@@ -220,29 +215,11 @@ describe('managed systemd DEV-stand edge cases and security boundaries', () => {
       snap2.rows.find((row) => row.unit === 'edge-a-api.service')?.metricEvidence
         .cpuPercent.status,
     ).toBe('measured');
-    await writeFile(
-      path.join(etcDir, 'dev-stands.json'),
-      JSON.stringify({
-        schema: 'node-dev-stands-policy/v1',
-        autoPark: { enabled: false },
-        stands: [],
-      }),
-    );
+    await unlink(path.join(unitDir, 'edge-a-api.service'));
     await decorated.snapshot();
     await writeFile(
-      path.join(etcDir, 'dev-stands.json'),
-      JSON.stringify({
-        schema: 'node-dev-stands-policy/v1',
-        autoPark: { enabled: false },
-        stands: [
-          {
-            id: 'my_stand',
-            projectId: 'edge-app',
-            projectRoot: standRoot,
-            roles: [{ id: 'api', kind: 'systemd', unit: 'edge-a-api.service' }],
-          },
-        ],
-      }),
+      path.join(unitDir, 'edge-a-api.service'),
+      renderOwnedUnit('my_stand', 'api', standRoot),
     );
     clockMs += 500;
     activeUnits.set(
@@ -270,7 +247,7 @@ describe('managed systemd DEV-stand edge cases and security boundaries', () => {
           return makeBaseSnapshot();
         },
       },
-      { profileFile, systemdUnitDir: null, driver: abortDriver },
+      { profileFile, systemdUnitDir: unitDir, driver: abortDriver },
     );
     await expect(abortOp.snapshot({ signal: controller.signal })).rejects.toThrow(
       'cancelled',
@@ -299,20 +276,11 @@ describe('managed systemd DEV-stand edge cases and security boundaries', () => {
 
     // Catalog precedence in operator.presentations() on key collision
     const realProject = await createProjectWithPassport(root, 'collide-app');
+    const collideUnitDir = path.join(root, 'collide-systemd');
+    await mkdir(collideUnitDir, { recursive: true });
     await writeFile(
-      path.join(etcDir, 'dev-stands.json'),
-      JSON.stringify({
-        schema: 'node-dev-stands-policy/v1',
-        autoPark: { enabled: false },
-        stands: [
-          {
-            id: 'collide-stand',
-            projectId: 'collide-app',
-            projectRoot: realProject,
-            roles: [{ id: 'api', kind: 'systemd', unit: 'collide-api.service' }],
-          },
-        ],
-      }),
+      path.join(collideUnitDir, 'collide-api.service'),
+      renderOwnedUnit('collide-stand', 'api', realProject),
     );
     const catalogPres: HostAppsPresentations = new Map([
       [
@@ -334,7 +302,7 @@ describe('managed systemd DEV-stand edge cases and security boundaries', () => {
           return catalogPres;
         },
       },
-      { profileFile, systemdUnitDir: null, driver: makeFakeDriver(new Map()) },
+      { profileFile, systemdUnitDir: collideUnitDir, driver: makeFakeDriver(new Map()) },
     );
     const mergedPres = await collideOp.presentations();
     expect(

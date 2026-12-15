@@ -25,9 +25,9 @@ import { PROBE_ACCOUNT, unitProperty } from './fixtures/real-systemd-release.ts'
 
 /*
  * Native proof of the single DEV stand model on the host's real systemd:
- * the stand declares its roles ONLY in `devkit.dev.ts`, `dev-stands.json` omits `roles`,
- * and `readNodeDevStands`, `pinDevStand`, `parkDevStand`, and `wakeDevStand` derive and drive
- * the real installed systemd units by matching `[X-StitchDevKit-DevStand]` `Id` and `Root`.
+ * the stand declares its roles and lifecycle ONLY in `devkit.dev.ts` (no `dev-stands.json`),
+ * and `readNodeDevStands`, `pinDevStand`, `parkDevStand`, and `wakeDevStand` discover and drive
+ * the real installed systemd units directly from `[X-StitchDevKit-DevStand]`.
  */
 
 const roots = temporaryRoots();
@@ -52,7 +52,7 @@ async function reserveEphemeralPort(): Promise<number> {
 }
 
 nativeTest(
-  'a stand declared only in devkit.dev.ts and listed in dev-stands.json without roles pins, parks, and wakes on real systemd',
+  'a stand declared only in devkit.dev.ts pins, parks, and wakes on real systemd without dev-stands.json',
   async () => {
     const root = await roots.shortRoot('devkit-probe-151-');
     await chmod(root, 0o755);
@@ -110,6 +110,16 @@ nativeTest(
         'export default defineDevStand({',
         `  id: ${JSON.stringify(standId)},`,
         `  slice: ${JSON.stringify(slice)},`,
+        "  recoverablePaths: ['dist'],",
+        '  wake: {',
+        "    lockfile: 'bun.lock',",
+        `    install: [${JSON.stringify(process.execPath)}, '-e', 'process.exit(0)'],`,
+        '    requiredDiskBytes: 1_024,',
+        '    requiredMemoryBytes: 1_024,',
+        `    readinessUrls: ['http://127.0.0.1:${port}/'],`,
+        '    probeTimeoutMs: 15_000,',
+        '    probeIntervalMs: 100,',
+        '  },',
         '  roles: [',
         '    {',
         "      id: 'web',",
@@ -146,32 +156,6 @@ nativeTest(
         stateRoot,
       })}\n`,
     );
-    // Notice: NO `roles` field in dev-stands.json — roles come solely from devkit-dev units.
-    await writeFile(
-      path.join(etcDir, 'dev-stands.json'),
-      `${JSON.stringify({
-        schema: 'node-dev-stands-policy/v1',
-        autoPark: { enabled: false, defaultIdleAfterSeconds: 3_600 },
-        stands: [
-          {
-            id: standId,
-            projectId: standId,
-            projectRoot: repoRoot,
-            permanent: false,
-            recoverablePaths: ['dist'],
-            wake: {
-              lockfile: 'bun.lock',
-              install: [process.execPath, '-e', 'process.exit(0)'],
-              requiredDiskBytes: 1_024,
-              requiredMemoryBytes: 1_024,
-              readinessUrls: [`http://127.0.0.1:${port}/`],
-              probeTimeoutMs: 15_000,
-              probeIntervalMs: 100,
-            },
-          },
-        ],
-      })}\n`,
-    );
 
     const cleanupUnits = [unitName, slice];
     await adoptProbeUnits(cleanupUnits);
@@ -186,11 +170,12 @@ nativeTest(
         syncMemoryPolicy: false,
       });
 
-      // 1) Read derives the devkit-dev unit role and reports running/hot.
+      // 1) Read discovers the devkit-dev unit role without dev-stands.json and reports running/hot.
       const before = await readNodeDevStands({ profileFile });
-      expect(before.stands).toHaveLength(1);
-      expect(before.stands[0]?.state).toBe('hot');
-      expect(before.stands[0]?.roles).toEqual([
+      const beforeStand = before.stands.find((entry) => entry.id === standId);
+      expect(beforeStand?.state).toBe('hot');
+      expect(beforeStand?.projectRoot).toBe(await realpath(repoRoot));
+      expect(beforeStand?.roles).toEqual([
         {
           id: 'web',
           kind: 'systemd',
@@ -228,8 +213,9 @@ nativeTest(
       expect(await Bun.file(path.join(repoRoot, 'dist/cache.bin')).exists()).toBe(false);
 
       const whileCold = await readNodeDevStands({ profileFile });
-      expect(whileCold.stands[0]?.state).toBe('cold');
-      expect(whileCold.stands[0]?.roles[0]?.status).toBe('stopped');
+      const coldStand = whileCold.stands.find((entry) => entry.id === standId);
+      expect(coldStand?.state).toBe('cold');
+      expect(coldStand?.roles[0]?.status).toBe('stopped');
 
       // 4) Wake starts the real systemd unit again and confirms readiness URL.
       const woken = await wakeDevStand({ standId, profileFile });

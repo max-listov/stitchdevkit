@@ -252,12 +252,11 @@ What `devkit-dev` guarantees under the hood:
   run `systemctl reset-failed` + `systemctl start` on return, skip manually restarted units,
   and detect `auto-restart` crash loops during the 30-second settle window.
 - **Unified observation in `apps list` and `host-apps-snapshot/v3`:** on Linux hosts running
-  `mode: 'systemd'`, managed `systemd` dev stands (`dev-stands.json` entries — either deriving
-  roles automatically from installed `devkit-dev` `[X-StitchDevKit-DevStand]` units or declaring
-  explicit `kind: 'systemd'` roles — and `[X-StitchDevKit-DevStand]` unit files) appear alongside
-  catalog deployments with `.passport.json` identity, presentation assets
-  (`host-apps-presentation-asset-read`), cgroup metrics, and honest `stopped`/`missing`/`failed`
-  states; `apps doctor` accepts `stopped` development rows while degrading on `failed` or `missing` roles.
+  `mode: 'systemd'`, managed `systemd` dev stands discovered from installed
+  `[X-StitchDevKit-DevStand]` unit files appear alongside catalog deployments with `.passport.json`
+  identity, presentation assets (`host-apps-presentation-asset-read`), cgroup metrics, and honest
+  `stopped`/`missing`/`failed` states; `apps doctor` accepts `stopped` development rows while
+  degrading on `failed` or `missing` roles.
 
 ---
 

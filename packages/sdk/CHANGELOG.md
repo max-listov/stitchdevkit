@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.315.0 — 2026-12-15
+
+Discovers dev stands from units, adds Codex actor enrichment with run-progress sidecars, and hardens observation reads and outer-node dev delivery.
+
+### ⚠️ Breaking changes
+
+**Who must act:** Linux nodes with `/etc/stitchdevkit/dev-stands.json` or consumers importing `NODE_DEV_STANDS_POLICY_FILE`, `NodeDevStandsPolicySchema`, or `readNodeDevStandsPolicy`.
+
+- Remove the manual `/etc/stitchdevkit/dev-stands.json` inventory and discover dev stands directly from `[X-StitchDevKit-DevStand]` units and `.passport.json` ([breaking changes register](./CONSUMER_BREAKING_CHANGES.md), [dev-stands.md](../../docs/architecture/dev-stands.md)).
+  - Moves optional node-wide `autoPark` and `permanentServices` settings into `/etc/stitchdevkit/dev-stand-parking.json` (`dev-stand-parking/v1`), managed by `devkit node-policy write`, keeping `/etc/stitchdevkit/dev-stand-defaults.json` (`dev-stand-host-defaults/v1`) strictly compatible with `0.314.0` readers.
+  - Moves per-stand lifecycle declarations (`permanent`, `recoverablePaths`, `wake`, `activity`) into project declarations (`DevStandDeclarationSchema`, `defineApp`) materialized as `Lifecycle=` in `[X-StitchDevKit-DevStand]`.
+  - Removes `NODE_DEV_STANDS_POLICY_FILE`, `NodeDevStandsPolicySchema`, `readNodeDevStandsPolicy`, `policy-withdraw.ts`, and `withdrawnDeclarations`.
+
+### Added
+
+- Enrich `Codex` actors with chat `title` and `model` in `resolveActorAsync()` and persist structured `actor` metadata in `run-progress/v1` ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md)).
+  - Reads `state_<N>.sqlite` lazily via `bun:sqlite` in read-only WAL-safe mode over a strict column allowlist (`name`, `model`, `rollout_path`) without touching prompt columns, with bounded 512 KiB tail fallbacks on `session_index.jsonl` and `rollout_path` under `<CODEX_HOME>/sessions`.
+  - Writes run actors into dot-sidecar `<progressRoot>/.actors/<id>.json` (`run-progress-actor/v1`), propagates `DEVKIT_RUN_PROGRESS_ACTOR` across child steps, and attaches `actor` onto `NodeRunProgressSchema` for running and finished runs while keeping `<id>.json` and `DEVKIT_RUN_PROGRESS` compatible with `0.314.0`.
+- Add `kind: 'process'` to `ManagedBootProbeSchema` and `DeclaredBootProbeSchema` ([managed-application-runtime.md](../../docs/architecture/managed-application-runtime.md), [host-apps-operator.md](../../docs/architecture/host-apps-operator.md)).
+  - Defaults non-HTTP `defineApp` roles without `stateExporter` to `kind: 'process'` and checks systemd process liveness for legacy manifests without `stateExporter` while keeping strict fail-closed `application-state` checks for targets declaring `stateExporter`.
+- Make `runtimeGeneration` reads inside `NodeReleaseObservationPageSchema` forward-compatible with unknown additive JSON fields ([release-observation.md](../../docs/architecture/release-observation.md)).
+  - Preserves unknown additive JSON keys inside `runtimeGeneration`, `bindings`, `observationIdentity`, and `activationSet` on observation read paths (`NodeReleaseObservationPageSchema`, `ResidentNodeReadResponseSchema`, `ResidentNodeReadWireResponseSchema`, `ReleaseVerifiedEventV4Schema`, `ReleaseLifecycleEventSchema`, `projectObservationSourceRecord`, `verifyNodeSourceEvidence`, `processSnapshotEpochStartMs`), verifies `canonicalDigestPure` over the full object, and emits or merges `notice: { kind: 'state-newer-than-reader', unknownKeys }` while keeping write-time schemas strict.
+
+### Changed
+
+- Allow `bun run dev:deliver` on all zone-marked fleet nodes (`inner` and `outer`) by removing `dev-delivery-outer-node-refused` ([dev-delivery.md](../../docs/architecture/dev-delivery.md)).
+  - Retains `/etc/stitch/zone` validation (`node-zone-missing`, `node-zone-invalid`, `node-zone-unreadable`), `--allow-production` guardrails on production profiles, reversible `dev:restore`, and outer-node StitchWire isolation (`OuterNodeCallRefusal`).
+- Tolerate additive `dev-stand-host-defaults/v1` keys on `readDevStandHostDefaults` while keeping `node-policy` writes strictly compatible with `0.314.0` and failing closed with an upgrade hint on `dev-stand-host-defaults/v2+` ([dev-stands.md](../../docs/architecture/dev-stands.md)).
+
+### Fixed
+
+- Project canonical `reason: 'not-declared'` onto secondary systemd roles of multi-role `defineApp` passports in `host-apps-snapshot/v3` without breaking strict v3 wire compatibility ([host-apps-operator.md](../../docs/architecture/host-apps-operator.md)).
+- Fix carry-forward changelog summary merging so unshipped CalVer notes never create two summary paragraphs.
+  - Updates `returnVersionNotesToUnreleased` and `resolveNextVersionNotes` when returning notes onto a non-empty `## Unreleased`, and enforces fail-closed `multiple-summary-paragraphs` checks under `summaryPolicy: 'required'`.
+- Skip traffic-switch listener routes during port adoption, verify standby systemd unit artifacts in rehearsal receipts and worktree cleanup, and clean up newly installed disabled systemd units during `restoreInstalledUnit`.
+
 ## 0.314.0 — 2026-12-14
 
 Records structured actor identity for queued runs across harnesses and renames the shared actor contract from ReleaseActor to Actor.

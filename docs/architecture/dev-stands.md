@@ -4,7 +4,7 @@ description: Unified systemd development stands from devkit.config.ts or devkit.
 type: architecture
 status: active
 created: 2026-11-23 21:38 +08:00
-updated: 2026-12-12 19:05 +04:00
+updated: 2026-12-15 13:39 +04:00
 ---
 
 # Development stands (`devkit-dev`) and node parking
@@ -14,12 +14,19 @@ workers, migration jobs, and scheduled tasks) concurrently while keeping memory 
 heavy queued runs. StitchDevKit uses one unified systemd model for development stands:
 
 - **Repository declaration (`devkit.config.ts` or `devkit.dev.ts`):** the single source of truth for
-  a stand's roles, commands, dependencies, readiness checks, and memory-pause classification,
-  materialized into ownership-fenced systemd units by `devkit-dev`.
-- **Node parking policy (`dev-stands.json` next to `apps-profile.json`):** idle thresholds,
-  `recoverablePaths`, `wake`, `permanent`, and `autoPark`. When a stand entry omits `roles`, the
-  node derives its roles directly from installed `devkit-dev` units whose
-  `[X-StitchDevKit-DevStand]` section matches both `Id` and `Root`.
+  a stand's roles, commands, dependencies, readiness checks, memory-pause classification, and
+  optional park/wake lifecycle overrides (`permanent`, `recoverablePaths`, `wake`, `activity`),
+  materialized into ownership-fenced systemd units (`[X-StitchDevKit-DevStand]`) by `devkit-dev`.
+- **Host defaults (`dev-stand-defaults.json` next to `apps-profile.json`, `dev-stand-host-defaults/v1`):**
+  optional node-wide defaults for `devkit-dev` (`user`, `group`, `allowRoot`, `bunPath`,
+  `preferredBinDirs`), read forward-compatibly within `v1` (unknown additive keys ignored; `v2+`
+  refused with an explicit upgrade message) and authored strictly via `node-policy`.
+- **Node parking policy (`dev-stand-parking.json` next to `apps-profile.json`, `dev-stand-parking/v1`):**
+  optional node-level parking defaults (`autoPark`, `permanentServices.projects`,
+  `permanentServices.units`) read only by node-level stand discovery and managed through
+  `node-policy`. Every installed stand is discovered directly from its
+  `[X-StitchDevKit-DevStand]` units and repository `.passport.json` — no separate per-stand
+  inventory file is maintained on the node.
 
 ## Declaring a stand
 
@@ -60,8 +67,9 @@ declare `devkit.dev.ts` importing `defineDevStand` from `stitchdevkit/release/de
 
 - **Stand fields:** `id` (slug, refusing reserved infrastructure prefixes), `slice` (defaults to
   `dev-stands.slice`; built-in slices `system.slice`, `user.slice`, `machine.slice`, `root.slice`
-  and reserved prefixes are refused), optional `envFile` (canonical repo-relative path), and
-  `roles[]` (1..32 entries).
+  and reserved prefixes are refused), optional `envFile` (canonical repo-relative path), optional
+  lifecycle overrides (`permanent`, `recoverablePaths`, `wake`, `activity`), and `roles[]`
+  (1..32 entries).
 - **Role fields:** `id`, optional concrete `unit` (defaults to `<standId>-<roleId>-dev.service`,
   refusing `@.service` templates and reserved prefixes), `cwd`, optional `envFile`, `command: {
   executable, args }` (shell wrappers `sh`/`bash`/`dash`/`zsh`/`fish`/`ksh`/`csh`/`tcsh`/`ash`/`env`
@@ -104,7 +112,7 @@ devkit-dev ready [role...] [--wait <s>] [--json]
 devkit-dev ports [role...] [--json]
 devkit-dev graph [--json]
 devkit-dev logs [role...] [-f|--follow] [-n|--lines <count>]
-devkit-dev remove [--sync-memory-policy]       # stop, disable, unlink owned units, prune memory policy, withdraw the declaration
+devkit-dev remove [--sync-memory-policy]       # stop, disable, unlink owned units, prune memory policy
 ```
 
 When no declaration exists in the directory ancestry, `devkit-dev` falls back to quick-run dispatch
@@ -156,13 +164,14 @@ When no declaration exists in the directory ancestry, `devkit-dev` falls back to
   target, `namesBun`), points to a forbidden shell/env launcher, is non-executable, or resolves to
   the compiled `devkit` binary itself fails closed with `dev-stand-executable-unsafe`.
 - **Ownership fence & policy sync:** every rendered unit carries `[X-StitchDevKit-DevStand]` (`Id`,
-  `Role`, canonical `Root`, `Digest`), `Slice=dev-stands.slice`, `KillMode=control-group`,
-  `StandardOutput=journal`/`StandardError=journal`, and workspace `node_modules/.bin` prepended to
-  `PATH`. `apply` and `remove` open unit files with `O_NOFOLLOW`, refuse to shadow vendor/host units
-  or overwrite foreign/production units, and synchronize `/etc/stitchdevkit/release-memory.json`
-  (`--sync-memory-policy`) while preserving other projects' entries.
+  `Role`, canonical `Root`, optional `Lifecycle` when declared, `Digest`), `Slice=dev-stands.slice`,
+  `KillMode=control-group`, `StandardOutput=journal`/`StandardError=journal`, and workspace
+  `node_modules/.bin` prepended to `PATH`. `apply` and `remove` open unit files with `O_NOFOLLOW`,
+  refuse to shadow vendor/host units or overwrite foreign/production units, and synchronize
+  `/etc/stitchdevkit/release-memory.json` (`--sync-memory-policy`) while preserving other projects'
+  entries.
 
-## Node parking policy (`dev-stands.json`)
+## Node parking and discovery
 
 A development node holds several stands at once; idle stands retain memory, open ports, and
 gigabytes of recoverable directories (`node_modules`, `.next`, build caches).
@@ -171,19 +180,23 @@ gigabytes of recoverable directories (`node_modules`, `.next`, build caches).
 
 | File | Purpose |
 |---|---|
-| `devkit.config.ts` or `devkit.dev.ts` (in each stand repository) | Single source of truth for a stand's processes, readiness, and memory pause classification, materialized into systemd units by `devkit-dev` |
-| `dev-stands.json` (next to `apps-profile.json`, `node-dev-stands-policy/v1`) | Node parking policy over stands: idle thresholds, `recoverablePaths`, `wake`, `permanent`, `autoPark`, and optional explicit `kind: 'systemd'` roles for external units |
+| `devkit.config.ts` or `devkit.dev.ts` (in each stand repository) | Single source of truth for a stand's processes, readiness, memory pause classification, and optional lifecycle overrides (`permanent`, `recoverablePaths`, `wake`, `activity`), materialized into `[X-StitchDevKit-DevStand]` systemd units by `devkit-dev` |
+| `dev-stand-defaults.json` (next to `apps-profile.json`, `dev-stand-host-defaults/v1`) | Optional node-wide `devkit-dev` host defaults (`user`, `group`, `allowRoot`, `bunPath`, `preferredBinDirs`) managed through `node-policy` |
+| `dev-stand-parking.json` (next to `apps-profile.json`, `dev-stand-parking/v1`) | Optional node-level parking defaults (`autoPark`, `permanentServices.projects`, `permanentServices.units`) read by node discovery and managed through `node-policy` |
 | `dev-stands/state.json` (in the node's `stateRoot`, `node-dev-stands-state/v1`) | Last observed state, active holds (`pin`), and statistics of freed bytes; updated atomically under the node's state lock |
 
-When a stand entry in `dev-stands.json` omits `roles`, policy reading derives its roles directly
-from installed regular non-symlink unit files whose `[X-StitchDevKit-DevStand]` section matches both
-`Id` and `Root` (scheduled `Type=oneshot` roles resolve to their matching `.timer` unit). Explicit
-`roles` entries accept **only** `kind: 'systemd'` for external units not managed by `devkit-dev`;
-any other role kind (such as legacy `pm2` or `pidfile`) is refused by name with instructions to
-declare roles in `devkit.dev.ts` or `devkit.config.ts`.
+Node discovery (`discoverNodeDevStands` in `node/dev-stands/policy-store.ts`) scans installed
+regular non-symlink unit files carrying `[X-StitchDevKit-DevStand]` (scheduled `Type=oneshot` roles
+without `RemainAfterExit=yes` resolve to their paired `.timer` unit), groups roles by `Id`, checks
+that `Root` and `Lifecycle` agree across units of the same stand, and resolves `projectId` from each
+stand's anchored `.passport.json` (falling back to `Id` when absent). Unconfigured lifecycle fields
+default to `permanent: false` and `recoverablePaths: ['node_modules']`, and absent
+`dev-stand-parking.json` defaults to `autoPark: { enabled: false, defaultIdleAfterSeconds: 3600 }`.
 
-A separate policy file next to the profile keeps compatibility with strict readers of
-`apps-profile.json`.
+Keeping host defaults (`dev-stand-defaults.json`) and node parking defaults
+(`dev-stand-parking.json`) in separate sibling files beside `apps-profile.json` preserves
+compatibility with strict readers of `apps-profile.json` and already-installed consumer versions
+reading `dev-stand-host-defaults/v1`.
 
 ### States and transitions
 
@@ -232,7 +245,7 @@ the root the stand is declared in (`apps-control/methods.ts`):
 | Surface | What runs |
 |---|---|
 | `devkit dev up\|down\|restart\|remove` in the repository | the method itself |
-| `devkit apps`, keys `u`, `s`, `r`, `d` on a stand role or group | the method in the stand's root, placed from the unit's `[X-StitchDevKit-DevStand]` section or, for a unit that is gone, from `dev-stands.json` |
+| `devkit apps`, keys `u`, `s`, `r`, `d` on a stand role or group | the method in the stand's root, placed from the unit's `[X-StitchDevKit-DevStand]` section |
 | `devkit process start\|stop\|restart\|remove`, and the same keys on a quick run | the quick-run lifecycle (`quick-run/lifecycle.ts`) |
 | `app-control` of the runtime owner, a typed StitchWire call | the console's own routing (`apps/typed-control.ts`), so the same methods and refusals |
 
@@ -250,7 +263,7 @@ directly.
 | stop (`down`) | stops the roles in reverse waves; they start again at the next boot |
 | stop to stay down (`down --persist`) | also disables them: they stay down after a reboot until `up` |
 | restart | stops and starts the roles in their waves |
-| remove | the whole stand: units, memory policy and declaration (section "Removal") |
+| remove | the whole stand: units and memory policy (section "Removal") |
 
 Each kind of application takes the actions its owner defines:
 
@@ -279,14 +292,10 @@ role in `devkit apps`. Both end the same way:
 - a role the declaration names whose unit is already gone counts as removed, not as a refusal, so a
   stand whose units were deleted by hand is removed too; a unit nobody declares and no file proves
   is still refused;
-- the removed units leave `release-memory.json`;
-- the stand leaves `dev-stands.json` when none of its roles remain: a stand with `roles` when all of
-  them were removed, a stand without them when no remaining unit carries its id. The previous file
-  is archived under `<stateRoot>/node-policy-history/` and the new one written atomically under the
-  policy lock (`node/dev-stands/policy-withdraw.ts`).
+- the removed units leave `release-memory.json`.
 
-A declaration that stays after its units are gone reads as `missing` roles in `devkit apps`, which
-is why removal withdraws it.
+Once its units are unlinked, the stand immediately disappears from node discovery without editing
+any separate inventory file.
 
 ### Control journal
 
@@ -336,10 +345,10 @@ keeps two files of 4 MiB each and is carried to the node event journal as `app.c
   | `delivery-failed` | any other connection error (for example `EACCES`) | reader lacks permission to reach the socket |
 
 - **Host applications snapshot integration:** on Linux nodes, managed `systemd` dev-stand roles from
-  `dev-stands.json` and `[X-StitchDevKit-DevStand]` unit files are projected into
-  `host-apps-snapshot/v3` (`apps list` and `node-read.sock`) and `host-apps-presentation-asset-read`
-  with anchored `.passport.json` identity and presentation, while keeping `node-dev-stands-read/v1`
-  unchanged for park/wake/pin telemetry.
+  installed `[X-StitchDevKit-DevStand]` unit files are projected into `host-apps-snapshot/v3`
+  (`apps list` and `node-read.sock`) and `host-apps-presentation-asset-read` with anchored
+  `.passport.json` identity and presentation, while keeping `node-dev-stands-read/v1` unchanged for
+  park/wake/pin telemetry.
 - **Remote hold:** runtime-owner accepts `dev-stand-pin`, `dev-stand-unpin`, and read-only
   `dev-stand-pin-grants` (`effect: 'read'`, returning `{ schema: 'dev-stand-pin-grants/v1', targets
   }`) under the dedicated narrow scope `dev-stand-pin` in `apps-profile.json`, without requiring

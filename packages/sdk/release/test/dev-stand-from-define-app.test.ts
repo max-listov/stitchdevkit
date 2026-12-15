@@ -10,6 +10,8 @@ import {
   createDefaultDevStandHostDriver,
   type DevStandHostDriver,
 } from '../src/dev-stand/host-driver.ts';
+import { renderDevStandPlan } from '../src/dev-stand/render.ts';
+import { discoverNodeDevStands } from '../src/node/dev-stands/policy-store.ts';
 
 const tempRoot = temporaryRoots();
 const APP_INDEX = path.resolve(import.meta.dir, '../src/app/index.ts');
@@ -633,5 +635,97 @@ describe('devkit-dev directly from devkit.config.ts (defineApp)', () => {
     expect(
       makeFakeDriver({ policyDir, stateRoot, systemdUnitDir: unitDir }),
     ).toBeDefined();
+  }, 60_000);
+
+  test('forwards dev lifecycle overrides (permanent, recoverablePaths, wake, activity) into rendered units and discoverNodeDevStands', async () => {
+    const repo = await createAppRepo(
+      [
+        `import { bunApi, defineApp } from ${JSON.stringify(APP_INDEX)};`,
+        'export default defineApp({',
+        "  id: 'lifecycle-app',",
+        '  dev: {',
+        '    permanent: true,',
+        "    recoverablePaths: ['node_modules', 'apps/web/.next'],",
+        '    activity: { idleAfterSeconds: 900, ignoredPaths: [] },',
+        '    wake: {',
+        "      lockfile: 'bun.lock',",
+        "      install: ['bun', 'install', '--frozen-lockfile'],",
+        "      build: ['bun', 'run', 'build'],",
+        '      requiredDiskBytes: 0,',
+        '      requiredMemoryBytes: 0,',
+        '      commandTimeoutMs: 60_000,',
+        '      readinessUrls: [],',
+        '      externalUrls: [],',
+        '      probeTimeoutMs: 5_000,',
+        '      probeIntervalMs: 100,',
+        '    },',
+        '  },',
+        '  roles: {',
+        "    api: bunApi({ dir: 'apps/api' }),",
+        '  },',
+        '});',
+        '',
+      ].join('\n'),
+    );
+    const root = await tempRoot('dev-stand-app-lifecycle-');
+    const etcDir = path.join(root, 'etc');
+    const stateRoot = path.join(root, 'state');
+    const unitDir = path.join(root, 'systemd-units');
+    await Promise.all(
+      [etcDir, stateRoot, unitDir].map((dir) => mkdir(dir, { recursive: true })),
+    );
+    const profileFile = path.join(etcDir, 'apps-profile.json');
+    await writeFile(
+      profileFile,
+      `${JSON.stringify({
+        schema: 'host-apps-profile/v1',
+        mode: 'systemd',
+        nodeId: 'test-dev-node',
+        environment: 'development',
+        stateRoot,
+      })}\n`,
+    );
+    const bunPath = await realpath(process.execPath);
+    const loaded = await loadDevStandDeclaration({
+      cwd: repo,
+      bunPath,
+      policyDir: etcDir,
+      stateRoot,
+      persistReservations: false,
+      skipDevkitCheck: true,
+    });
+    expect(loaded.declaration.permanent).toBe(true);
+    expect(loaded.declaration.recoverablePaths).toEqual([
+      'node_modules',
+      'apps/web/.next',
+    ]);
+    expect(loaded.declaration.activity).toEqual({
+      idleAfterSeconds: 900,
+      ignoredPaths: [],
+    });
+
+    const plan = renderDevStandPlan({
+      declaration: loaded.declaration,
+      repoRoot: repo,
+      user: 'devuser',
+      group: 'devgroup',
+      resolvedExecutables: { api: bunPath },
+    });
+    for (const unit of plan.units) {
+      expect(unit.contents).toContain('Lifecycle=');
+      await writeFile(path.join(unitDir, unit.unit), unit.contents);
+    }
+
+    const discovered = await discoverNodeDevStands(profileFile, {
+      systemdUnitDir: unitDir,
+    });
+    expect(discovered.stands).toHaveLength(1);
+    expect(discovered.stands[0]).toMatchObject({
+      id: 'lifecycle-app',
+      permanent: true,
+      recoverablePaths: ['node_modules', 'apps/web/.next'],
+      activity: { idleAfterSeconds: 900, ignoredPaths: [] },
+    });
+    expect(discovered.stands[0]?.wake?.lockfile).toBe('bun.lock');
   }, 60_000);
 });

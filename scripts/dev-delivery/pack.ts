@@ -11,7 +11,7 @@ import {
 import { z } from 'zod';
 import { readHostAppsProfile } from '../../packages/sdk/release/src/host-apps/profile.ts';
 import { formatDevGenerationName } from '../../packages/sdk/release/src/node/update/dev-build.ts';
-import { readNodeZone } from '../../packages/sdk/release/src/node/zone.ts';
+import { type NodeZone, readNodeZone } from '../../packages/sdk/release/src/node/zone.ts';
 import { sha256Hex } from '../../packages/sdk/src/canonical-json.ts';
 import { ambientEnvironmentWithoutInspector } from '../../packages/sdk/src/command.ts';
 import { prepareLibraryPackage } from '../../packages/sdk/src/package-library.ts';
@@ -117,21 +117,16 @@ export async function packWorkingTreeDevBuild(input: {
 }
 
 /**
- * Fail-closed guardrails keeping dev builds on inner nodes: the machine's zone mark must say
- * `inner` (an outer node, and a machine without a zone, are refused), and a production profile
- * needs `--allow-production`.
+ * Fail-closed guardrails for working-tree dev delivery: the machine must carry a valid zone mark
+ * (`inner` or `outer`; a missing or invalid mark is refused), and a production profile needs
+ * `--allow-production`.
  */
-export async function assertInnerDevDeliveryTarget(input: {
+export async function assertDevDeliveryTarget(input: {
   targetRoot: string;
   profileFile: string;
   allowProduction: boolean;
-}): Promise<{ zone: 'inner'; environment: string | null }> {
-  const { zone, file } = await readNodeZone({ targetRoot: input.targetRoot });
-  if (zone === 'outer') {
-    throw new Error(
-      `dev-delivery-outer-node-refused: ${file} says outer; a working-tree build is never delivered to an outer node`,
-    );
-  }
+}): Promise<{ zone: NodeZone; environment: string | null }> {
+  const { zone } = await readNodeZone({ targetRoot: input.targetRoot });
   const profile = await readHostAppsProfile({ profileFile: input.profileFile }).catch(
     (error: unknown) => {
       if (isMissing(error)) return null;
@@ -140,7 +135,7 @@ export async function assertInnerDevDeliveryTarget(input: {
   );
   if (profile?.environment === 'production' && !input.allowProduction) {
     throw new Error(
-      'dev-delivery-production-refused: node profile declares environment=production; pass --allow-production alongside --confirm only for an inner node',
+      'dev-delivery-production-refused: node profile declares environment=production; pass --allow-production alongside --confirm',
     );
   }
   return { zone, environment: profile?.environment ?? null };

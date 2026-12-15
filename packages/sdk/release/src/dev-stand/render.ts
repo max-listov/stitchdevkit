@@ -19,6 +19,7 @@ import {
   DevStandRunnerRefusal,
   resolveDevStandRoleUnit,
 } from './contract.ts';
+import { extractDevStandLifecycle } from './lifecycle-contract.ts';
 import { ownedByStand } from './ownership-section.ts';
 import { dependencyRoleIds } from './role-dependencies.ts';
 import { scheduledServiceDirectives, scheduledTimerLines } from './scheduled-role.ts';
@@ -225,11 +226,13 @@ function renderRoleUnit(input: {
     /* A scheduled role's service is started by its timer, which is the unit installed. */
     ...(run === undefined ? ['[Install]', 'WantedBy=multi-user.target', ''] : []),
   ];
+  const lifecycle = extractDevStandLifecycle(declaration);
   const { contents, bodyDigest, contentSha256 } = ownedByStand(
     linesWithoutDigest,
     declaration.id,
     role.id,
     repoRoot,
+    lifecycle,
   );
   const timer =
     run === undefined
@@ -246,6 +249,7 @@ function renderRoleUnit(input: {
             declaration.id,
             role.id,
             repoRoot,
+            lifecycle,
           ),
         };
 

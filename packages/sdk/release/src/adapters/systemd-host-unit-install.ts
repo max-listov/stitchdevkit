@@ -70,6 +70,12 @@ export async function restoreInstalledUnit(
   checkpoint: SystemdUnitInstallCheckpoint,
 ): Promise<void> {
   const destination = path.join(runtime.systemdRoot, 'system', checkpoint.unit);
+  if (!checkpoint.previousContents && !checkpoint.wasEnabled) {
+    const current = await enablement(runtime, checkpoint.unit);
+    if (current.state === 'enabled' || current.state === 'enabled-runtime') {
+      await setEnabled(runtime, checkpoint.unit, false);
+    }
+  }
   if (checkpoint.previousContents) {
     await writeFileAtomic(destination, checkpoint.previousContents, {
       mode: UNIT_FILE_MODE,
@@ -93,7 +99,13 @@ export async function restoreInstalledUnit(
     await restartJournalNamespace(runtime, checkpoint.logNamespace);
   }
   await daemonReload(runtime);
-  await setEnabled(runtime, checkpoint.unit, checkpoint.wasEnabled);
+  if (checkpoint.previousContents || checkpoint.wasEnabled) {
+    await setEnabled(runtime, checkpoint.unit, checkpoint.wasEnabled);
+  } else {
+    await runtime.capture(
+      hostCapture('systemctl', ['reset-failed', '--', checkpoint.unit]),
+    );
+  }
 }
 
 /** One `daemon-reload` for every deferred install, then the enables they need. */

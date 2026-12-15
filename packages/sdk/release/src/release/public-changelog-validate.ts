@@ -1,5 +1,6 @@
 import {
-  extractChangelogSummary,
+  MULTIPLE_SUMMARY_PARAGRAPHS_MESSAGE,
+  splitLeadingChangelogSummary,
   validateChangelogSummary,
 } from './changelog-summary.ts';
 import {
@@ -233,7 +234,8 @@ export function evaluateChangelogSectionBody(input: {
     });
   }
 
-  const summary = extractChangelogSummary(strippedBody);
+  const leadingSummary = splitLeadingChangelogSummary(strippedBody);
+  const summary = leadingSummary.summary;
   if (input.policy.summaryPolicy === 'required' || summary !== null) {
     const summaryVerdict = validateChangelogSummary(summary);
     if (summaryVerdict.status === 'invalid') {
@@ -242,6 +244,16 @@ export function evaluateChangelogSectionBody(input: {
         code: 'invalid-summary',
         line: input.target.line,
         message: `${summaryVerdict.code}: ${summaryVerdict.message}`,
+      });
+    } else if (
+      input.policy.summaryPolicy === 'required' &&
+      leadingSummary.hasExtraLeadingParagraph
+    ) {
+      input.findings.push({
+        severity: 'error',
+        code: 'invalid-summary',
+        line: input.target.line,
+        message: MULTIPLE_SUMMARY_PARAGRAPHS_MESSAGE,
       });
     }
   }

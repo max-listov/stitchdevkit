@@ -26,7 +26,7 @@ import {
 const tempRoot = temporaryRoots();
 
 describe('managed systemd DEV-stand observation in host-apps-snapshot/v3', () => {
-  test('merges dev-stands.json + [X-StitchDevKit-DevStand] units with passport identity, presentation assets, CPU warmup, and unchanged revisionSha256', async () => {
+  test('discovers [X-StitchDevKit-DevStand] units with passport identity, presentation assets, CPU warmup, and unchanged revisionSha256', async () => {
     const root = await tempRoot('host-apps-dev-stands-');
     const etcDir = path.join(root, 'etc/stitchdevkit');
     const unitDir = path.join(root, 'etc/systemd/system');
@@ -36,34 +36,14 @@ describe('managed systemd DEV-stand observation in host-apps-snapshot/v3', () =>
     const profileFile = path.join(etcDir, 'apps-profile.json');
     const projectRoot = await createProjectWithPassport(root, 'demo-shop');
 
-    // dev-stands.json declares api & web (plus a permanentServices.units entry that must NEVER appear!)
-    await writeFile(
-      path.join(etcDir, 'dev-stands.json'),
-      JSON.stringify({
-        schema: 'node-dev-stands-policy/v1',
-        autoPark: { enabled: false },
-        permanentServices: {
-          units: ['nginx.service', 'postgresql.service'],
-        },
-        stands: [
-          {
-            id: 'demo-shop-dev',
-            projectId: 'demo-shop',
-            projectRoot,
-            permanent: true,
-            roles: [
-              { id: 'api', kind: 'systemd', unit: 'demo-shop-api-dev' },
-              { id: 'web', kind: 'systemd', unit: 'demo-shop-web-dev.service' },
-            ],
-          },
-        ],
-      }),
-    );
-
-    // systemdUnitDir holds api (deduplicated), worker (only in systemdUnitDir), plus foreign & reserved units to ignore
+    // systemdUnitDir holds api, web, worker, plus foreign & reserved & symlinked units to ignore
     await writeFile(
       path.join(unitDir, 'demo-shop-api-dev.service'),
       renderOwnedUnit('demo-shop-dev', 'api', projectRoot),
+    );
+    await writeFile(
+      path.join(unitDir, 'demo-shop-web-dev.service'),
+      renderOwnedUnit('demo-shop-dev', 'web', projectRoot),
     );
     await writeFile(
       path.join(unitDir, 'demo-shop-worker-dev.service'),

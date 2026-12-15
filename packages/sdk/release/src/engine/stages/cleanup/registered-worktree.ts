@@ -5,6 +5,7 @@ import {
   ProductionRuntimeManifestSchema,
 } from '../../../contract/runtime-manifest.ts';
 import type { RetentionArtifact } from '../../../release/capacity-retention-contract.ts';
+import { standbySystemdUnit } from '../../../supervisor/systemd-standby-names.ts';
 import { runStageCommand, STAGE_COMMAND_CEILING_MS } from '../../command.ts';
 import { porcelainLine, readReleaseStatusAnswer } from '../../git-porcelain.ts';
 import {
@@ -132,11 +133,13 @@ async function engineOwnedPathsOf(
     if (runtimeTarget.kind !== 'systemd') return [];
     if (runtimeTarget.operator?.schedule)
       return [runtimeTarget.unit, runtimeTarget.operator.schedule.timer];
-    return runtimeTarget.operator?.boot ? [runtimeTarget.unit] : [];
+    return runtimeTarget.operator?.boot
+      ? [runtimeTarget.unit, standbySystemdUnit(runtimeTarget.unit)]
+      : [];
   });
   const managedJournalUnits = manifestTargets.flatMap((runtimeTarget) =>
     runtimeTarget.kind === 'systemd' && runtimeTarget.operator?.boot?.logLifecycle
-      ? [runtimeTarget.unit]
+      ? [runtimeTarget.unit, standbySystemdUnit(runtimeTarget.unit)]
       : [],
   );
   return createEngineOwnedReleasePaths(

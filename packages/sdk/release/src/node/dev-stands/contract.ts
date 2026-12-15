@@ -1,125 +1,50 @@
 import { z } from 'zod';
 import { AbsolutePathSchema } from '../../../../src/absolute-path.ts';
 import { UtcInstantSchema } from '../../../../src/wire-primitives.ts';
-import { validateRecoverablePath } from './recoverable-path-validation.ts';
+import {
+  type DevStandActivityDeclaration,
+  type DevStandWakeDeclaration,
+  DevStandWakeDeclarationSchema,
+} from '../../dev-stand/lifecycle-contract.ts';
 
 export const NODE_DEV_STANDS_READ = 'node-dev-stands-read';
-export const NODE_DEV_STANDS_POLICY_FILE = 'dev-stands.json';
 
 export const DevStandIdSchema = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,127}$/);
 
 const DevStandStateSchema = z.enum(['hot', 'idle', 'cold', 'pinned', 'unknown']);
 export type DevStandState = z.infer<typeof DevStandStateSchema>;
 
-const DevStandRoleDeclarationSchema = z.strictObject({
-  kind: z.literal('systemd', {
-    error: (issue) => {
-      const received =
-        typeof issue.input === 'string'
-          ? JSON.stringify(issue.input)
-          : String(issue.input);
-      return `unsupported dev-stand role kind ${received}; declare stand roles in devkit.dev.ts (export default defineDevStand({ id, roles })) and omit "roles" in dev-stands.json, or declare an explicit "systemd" role for external units`;
-    },
-  }),
-  id: z.string().min(1).max(128),
-  unit: z.string().min(1).max(256),
-  stopTimeoutMs: z.number().int().min(200).max(600_000).default(15_000),
-  startTimeoutMs: z.number().int().min(200).max(600_000).default(30_000),
-});
-export type DevStandRoleDeclaration = z.infer<typeof DevStandRoleDeclarationSchema>;
+export interface DevStandRoleDeclaration {
+  kind: 'systemd';
+  id: string;
+  unit: string;
+  stopTimeoutMs: number;
+  startTimeoutMs: number;
+}
 
-const DevStandWakeDeclarationSchema = z.strictObject({
-  lockfile: z.string().min(1).max(256).default('bun.lock'),
-  install: z
-    .array(z.string().min(1))
-    .min(1)
-    .max(32)
-    .default(['bun', 'install', '--frozen-lockfile']),
-  build: z.array(z.string().min(1)).min(1).max(32).optional(),
-  requiredDiskBytes: z
-    .number()
-    .int()
-    .nonnegative()
-    .default(512 * 1024 * 1024),
-  requiredMemoryBytes: z
-    .number()
-    .int()
-    .nonnegative()
-    .default(256 * 1024 * 1024),
-  commandTimeoutMs: z.number().int().min(1_000).max(1_800_000).default(300_000),
-  readinessUrls: z.array(z.url()).max(16).default([]),
-  externalUrls: z.array(z.url()).max(16).default([]),
-  probeTimeoutMs: z.number().int().min(200).max(120_000).default(15_000),
-  probeIntervalMs: z.number().int().min(50).max(5_000).default(150),
-});
-type DevStandWakeDeclaration = z.infer<typeof DevStandWakeDeclarationSchema>;
+export interface NodeDevStandDeclaration {
+  id: string;
+  projectId: string;
+  projectRoot: string;
+  permanent: boolean;
+  recoverablePaths: string[];
+  roles: DevStandRoleDeclaration[];
+  wake?: DevStandWakeDeclaration;
+  activity?: DevStandActivityDeclaration;
+}
 
-const DevStandActivityDeclarationSchema = z.strictObject({
-  idleAfterSeconds: z
-    .number()
-    .int()
-    .min(1)
-    .max(30 * 86_400)
-    .optional(),
-  ignoredPaths: z.array(z.string().min(1).max(256)).max(64).default([]),
-});
-
-const NodeDevStandDeclarationSchema = z
-  .strictObject({
-    id: DevStandIdSchema,
-    projectId: z.string().min(1).max(128),
-    projectRoot: AbsolutePathSchema,
-    permanent: z.boolean().default(false),
-    recoverablePaths: z
-      .array(z.string().min(1).max(256))
-      .max(64)
-      .default(['node_modules']),
-    roles: z.array(DevStandRoleDeclarationSchema).max(32).default([]),
-    wake: DevStandWakeDeclarationSchema.optional(),
-    activity: DevStandActivityDeclarationSchema.optional(),
-  })
-  .superRefine((stand, ctx) => {
-    for (const [index, entry] of stand.recoverablePaths.entries()) {
-      try {
-        validateRecoverablePath(entry);
-      } catch (error) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['recoverablePaths', index],
-          message: error instanceof Error ? error.message : String(error),
-        });
-      }
-    }
-  });
-export type NodeDevStandDeclaration = z.infer<typeof NodeDevStandDeclarationSchema>;
-
-export const NodeDevStandsPolicySchema = z
-  .strictObject({
-    schema: z.literal('node-dev-stands-policy/v1'),
-    autoPark: z.strictObject({
-      enabled: z.boolean().default(false),
-      defaultIdleAfterSeconds: z
-        .number()
-        .int()
-        .min(1)
-        .max(30 * 86_400)
-        .default(3_600),
-    }),
-    permanentServices: z
-      .strictObject({
-        projects: z.array(z.string().min(1).max(128)).max(128).default([]),
-        units: z.array(z.string().min(1).max(256)).max(128).default([]),
-        processes: z.array(z.string().min(1).max(256)).max(128).default([]),
-      })
-      .optional(),
-    stands: z.array(NodeDevStandDeclarationSchema).max(128),
-  })
-  .refine(
-    (policy) =>
-      new Set(policy.stands.map((entry) => entry.id)).size === policy.stands.length,
-    'dev stand ids must be unique',
-  );
-export type NodeDevStandsPolicy = z.infer<typeof NodeDevStandsPolicySchema>;
+export interface NodeDevStandsConfig {
+  parkingPolicyConfigured: boolean;
+  autoPark: {
+    enabled: boolean;
+    defaultIdleAfterSeconds: number;
+  };
+  permanentServices: {
+    projects: string[];
+    units: string[];
+  };
+  stands: NodeDevStandDeclaration[];
+}
 
 const DevStandPinRecordSchema = z.strictObject({
   until: UtcInstantSchema,
@@ -184,6 +109,7 @@ export type DevStandActivityObservation = z.infer<
 const DevStandStatusViewSchema = z.strictObject({
   id: DevStandIdSchema,
   projectId: z.string().min(1).max(128),
+  projectRoot: AbsolutePathSchema,
   state: DevStandStateSchema,
   since: UtcInstantSchema.nullable(),
   permanent: z.boolean(),

@@ -219,7 +219,14 @@ export function createHostAppsRestarter(config: HostAppsRestarter) {
         await emit('mutated', 'systemd-restarted');
         let verdict: ReadinessVerdict;
         try {
-          verdict = await config.waitForReadiness(boot.probe, readinessContext, control);
+          verdict = await config.waitForReadiness(
+            boot.probe,
+            {
+              unit,
+              ...(readinessContext ? { applicationState: readinessContext } : {}),
+            },
+            control,
+          );
         } catch (error) {
           if (!control.signal.aborted) throw error;
           await events.appendCancelledEvent(eventBase);

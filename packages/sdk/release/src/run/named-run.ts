@@ -8,7 +8,10 @@ import {
   declaredEnvironment,
 } from '../../../src/command.ts';
 import {
+  formatRunProgressActorEnvironment,
   formatRunProgressEnvironment,
+  parseRunProgressActorEnvironment,
+  RUN_PROGRESS_ACTOR_ENVIRONMENT,
   RUN_PROGRESS_ENVIRONMENT,
   type RunProgressVisibility,
 } from '../../../src/run-progress-contract.ts';
@@ -25,6 +28,7 @@ import {
   registerNamedRun,
   sweepAbandonedNamedRuns,
 } from './named-run-store.ts';
+import { resolveRunActor } from './run-origin.ts';
 
 export const NAMED_RUN_ENVIRONMENT = 'DEVKIT_NAMED_RUN';
 const currentRun = new AsyncLocalStorage<string>();
@@ -86,6 +90,7 @@ export async function withNamedRun<T>(
   const runAction = (
     id?: string,
     progress?: { root: string; visibility: RunProgressVisibility } | null,
+    progressActor?: string | null,
   ) =>
     action({
       environment: declaredEnvironment({
@@ -105,6 +110,9 @@ export async function withNamedRun<T>(
                 scope: null,
                 visibility: progress.visibility,
               }),
+              ...(progressActor !== null && progressActor !== undefined
+                ? { [RUN_PROGRESS_ACTOR_ENVIRONMENT]: progressActor }
+                : {}),
             }
           : {}),
       }),
@@ -153,6 +161,22 @@ export async function withNamedRun<T>(
       progressTarget = null;
     }
   }
+  let progressActorValue: string | null = null;
+  if (progressTarget !== null) {
+    const inheritedActor = parseRunProgressActorEnvironment(
+      ambient[RUN_PROGRESS_ACTOR_ENVIRONMENT],
+    );
+    const resolvedActor =
+      inheritedActor ??
+      (await resolveRunActor(
+        input.ambientEnvironment !== undefined
+          ? { env: input.ambientEnvironment }
+          : undefined,
+      ));
+    if (resolvedActor !== null && resolvedActor.kind !== 'unknown') {
+      progressActorValue = formatRunProgressActorEnvironment(resolvedActor);
+    }
+  }
   const maintenance =
     record.run.parentId === null
       ? sweepAbandonedNamedRuns(directory).catch(() => {
@@ -161,7 +185,9 @@ export async function withNamedRun<T>(
         })
       : undefined;
   try {
-    return await currentRun.run(id, () => runAction(id, progressTarget));
+    return await currentRun.run(id, () =>
+      runAction(id, progressTarget, progressActorValue),
+    );
   } finally {
     await release().catch((error: unknown) => {
       report(

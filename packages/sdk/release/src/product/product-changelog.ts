@@ -1,10 +1,14 @@
-import { CHANGELOG_SUMMARY_MAX_CHARS } from '../release/changelog-summary.ts';
+import {
+  CHANGELOG_SUMMARY_MAX_CHARS,
+  splitLeadingChangelogSummary,
+} from '../release/changelog-summary.ts';
 import {
   describesRelease,
   headingNames,
   lineEndingOf,
   SYNTHETIC_COMPONENTS_ONLY,
   scanTopLevelSections,
+  splitCategoryParts,
   splitComponentParts,
   toLineEnding,
   UNRELEASED,
@@ -68,6 +72,95 @@ export function changelogSectionOf(
 }
 
 /**
+ * Merge two section preambles without concatenating two consecutive leading summary paragraphs.
+ * Prefers the newer `## Unreleased` summary when both exist, preserves a summary-only superseded
+ * release as a bullet when neither side uses `###` headings, and deduplicates matching Keep a
+ * Changelog category headings (`### Added`, `### Fixed`, ...).
+ */
+function mergeSectionPreambles(input: {
+  targetPreamble: string;
+  existingPreamble: string;
+  targetComponentCount: number;
+  existingComponentCount: number;
+}): string {
+  const target = splitLeadingChangelogSummary(input.targetPreamble);
+  const existing = splitLeadingChangelogSummary(input.existingPreamble);
+
+  const chosenSummary = existing.summaryRaw ?? target.summaryRaw;
+  const leadingComments = [...target.leadingComments, ...existing.leadingComments];
+  const leadingTasks = [...target.leadingReleaseTasks, ...existing.leadingReleaseTasks];
+
+  let targetRest = target.rest;
+  const existingRest = existing.rest;
+  const existingCategories = splitCategoryParts(existingRest);
+  const targetRestSplit =
+    targetRest === '' ? null : splitLeadingChangelogSummary(targetRest);
+  const targetHasOnlySummary =
+    targetRestSplit === null ||
+    (targetRestSplit.summary === null && targetRestSplit.rest === '');
+  if (
+    target.summary !== null &&
+    existing.summary !== null &&
+    target.summary !== existing.summary &&
+    targetHasOnlySummary &&
+    input.targetComponentCount === 0 &&
+    existingCategories.parts.length === 0
+  ) {
+    targetRest = targetRest
+      ? `- ${target.summary}\n\n${targetRest}`
+      : `- ${target.summary}`;
+  }
+
+  /* If `## Unreleased` already carries a second leading prose paragraph, keep its rest first so
+   * `targetRest` bullets cannot hide it from preflight validation. */
+  const orderedRests = existing.hasExtraLeadingParagraph
+    ? [existingRest, targetRest].filter(Boolean)
+    : [targetRest, existingRest].filter(Boolean);
+
+  const mergedRestBlocks: string[] = [];
+  if (orderedRests.length > 0) {
+    const splitRests = orderedRests.map((block) => splitCategoryParts(block));
+    if (splitRests.some((entry) => entry.parts.length > 0)) {
+      const mergedCategories = new Map<
+        string,
+        { headingLine: string; bodies: string[] }
+      >();
+      for (const entry of splitRests) {
+        const pre = entry.preamble.trim();
+        if (pre) mergedRestBlocks.push(pre);
+        for (const part of entry.parts) {
+          const trimmed = part.body.trim();
+          const bucket = mergedCategories.get(part.key);
+          if (bucket) {
+            if (trimmed) bucket.bodies.push(trimmed);
+          } else {
+            mergedCategories.set(part.key, {
+              headingLine: part.headingLine,
+              bodies: trimmed ? [trimmed] : [],
+            });
+          }
+        }
+      }
+      for (const category of mergedCategories.values()) {
+        const body = category.bodies.join('\n\n');
+        mergedRestBlocks.push(
+          body ? `${category.headingLine}\n\n${body}` : category.headingLine,
+        );
+      }
+    } else {
+      mergedRestBlocks.push(...orderedRests);
+    }
+  }
+
+  return [
+    ...leadingComments,
+    ...leadingTasks,
+    ...(chosenSummary !== null ? [chosenSummary] : []),
+    ...mergedRestBlocks,
+  ].join('\n\n');
+}
+
+/**
  * Return the notes of a proven-unserved `version` section back under `## Unreleased`, removing
  * `## <version>`. Returns `null` when the changelog has an unclosed code fence, or when the
  * section is absent, ambiguous, a placeholder, a synthetic recomposition stub, or would leave
@@ -97,12 +190,12 @@ export function returnVersionNotesToUnreleased(
   const existingParts = unreleased
     ? splitComponentParts(unreleased.body.replaceAll('\r\n', '\n'))
     : { preamble: '', parts: [] };
-  const targetPreamble = targetParts.preamble.trim();
-  const existingPreamble = existingParts.preamble.trim();
-  const mergedPreamble =
-    targetPreamble && existingPreamble && targetPreamble === existingPreamble
-      ? targetPreamble
-      : [targetPreamble, existingPreamble].filter(Boolean).join('\n\n');
+  const mergedPreamble = mergeSectionPreambles({
+    targetPreamble: targetParts.preamble.trim(),
+    existingPreamble: existingParts.preamble.trim(),
+    targetComponentCount: targetParts.parts.length,
+    existingComponentCount: existingParts.parts.length,
+  });
   const mergedParts = new Map<string, { headingLine: string; bodies: string[] }>();
   for (const part of [...targetParts.parts, ...existingParts.parts]) {
     const trimmed = part.body.trim();

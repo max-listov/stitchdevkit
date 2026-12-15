@@ -1,10 +1,15 @@
 import { z } from 'zod';
 import { sha256Hex } from '../../../src/canonical-json.ts';
+import { CodedError } from '../../../src/coded-error.ts';
 import { commandText, GitShaSchema, runFiniteCommand } from '../../../src/index.ts';
 import { PassportRepositoryIdentitySchema } from '../../../src/passport-repository-identity.ts';
 import { REPOSITORY_CONTENT_MAX_BYTES } from '../engine/command.ts';
 import { readChangelogSections } from './changelog.ts';
-import { validateChangelogSummary } from './changelog-summary.ts';
+import {
+  MULTIPLE_SUMMARY_PARAGRAPHS_MESSAGE,
+  splitLeadingChangelogSummary,
+  validateChangelogSummary,
+} from './changelog-summary.ts';
 import {
   assertReleaseContentNotes,
   RELEASE_CONTENT_MAX_BYTES,
@@ -145,6 +150,16 @@ export async function assertProductReleaseContentFits(input: {
     );
   }
   assertReleaseContentNotes(parsed.data);
+  if (
+    unitContent.notes.status === 'declared' &&
+    (input.unit.summaryPolicy ?? 'required') === 'required' &&
+    splitLeadingChangelogSummary(unitContent.notes.text).hasExtraLeadingParagraph
+  ) {
+    throw new CodedError(
+      'release-content-summary-invalid',
+      `release-content-summary-invalid: ${input.unit.id} ${input.version}: ${MULTIPLE_SUMMARY_PARAGRAPHS_MESSAGE}. No version, commit or tag was written.`,
+    );
+  }
 }
 
 /** Check committed manifest + changelog bounds at `headSha` before creating the first tag. */

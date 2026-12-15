@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { lstat, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import {
@@ -7,6 +7,9 @@ import {
   parseJsonOrNull,
   UtcInstantSchema,
 } from '../../../../src/index.ts';
+import { isReservedInfrastructureName } from '../../contract/reserved-names.ts';
+import type { DevStandLifecycle } from '../../dev-stand/lifecycle-contract.ts';
+import { loadDevStandPassportsByRoot } from '../../host-apps/dev-stand-discovery.ts';
 import { readHostAppsProfile } from '../../host-apps/profile.ts';
 import { resolveHostAppsProfileFile } from '../../host-apps/profile-location.ts';
 import { NodeStateLockTimeoutError, withNodeStateLock } from '../state-lock.ts';
@@ -15,101 +18,198 @@ import {
   type DevStandPinOutcome,
   DevStandPinOutcomeSchema,
   type DevStandStoredState,
-  NODE_DEV_STANDS_POLICY_FILE,
   type NodeDevStandDeclaration,
-  type NodeDevStandsPolicy,
-  NodeDevStandsPolicySchema,
+  type NodeDevStandsConfig,
   type NodeDevStandsState,
   NodeDevStandsStateSchema,
 } from './contract.ts';
 import { DevStandError } from './errors.ts';
-import { resolveOmittedStandRoles } from './unit-roles.ts';
+import { readDevStandParkingPolicy } from './parking-policy.ts';
+import {
+  DEFAULT_SYSTEMD_UNIT_DIR,
+  type DiscoveredUnitRole,
+  scanDevStandUnitRoles,
+} from './unit-roles.ts';
 
-const INFRASTRUCTURE_PREFIXES: readonly string[] = ['stitchdevkit-', 'stitchwire'];
-
-function matchesInfrastructure(name: string | undefined): boolean {
-  if (!name) return false;
-  return INFRASTRUCTURE_PREFIXES.some((prefix) => name.startsWith(prefix));
-}
+const DEFAULT_IDLE_AFTER_SECONDS = 3_600;
+const MAX_ROLES_PER_STAND = 32;
 
 function normalizeUnitName(unit: string): string {
   return unit.endsWith('.service') ? unit.slice(0, -'.service'.length) : unit;
 }
 
-/** Whether a stand is permanent by declaration, policy list or built-in infrastructure guard. */
+/** Whether a stand is permanent by declaration, parking policy list or built-in infrastructure guard. */
 export function isStandPermanent(
-  policy: NodeDevStandsPolicy,
+  config: Pick<NodeDevStandsConfig, 'permanentServices'>,
   stand: NodeDevStandDeclaration,
 ): boolean {
   if (stand.permanent) return true;
-  if (matchesInfrastructure(stand.id) || matchesInfrastructure(stand.projectId))
+  if (
+    isReservedInfrastructureName(stand.id) ||
+    isReservedInfrastructureName(stand.projectId)
+  )
     return true;
-  const projects = new Set(policy.permanentServices?.projects ?? []);
+  const projects = new Set(config.permanentServices.projects);
   const units = new Set(
-    (policy.permanentServices?.units ?? []).map((entry) => normalizeUnitName(entry)),
+    config.permanentServices.units.map((entry) => normalizeUnitName(entry)),
   );
   if (projects.has(stand.projectId) || projects.has(stand.id)) return true;
   for (const role of stand.roles) {
-    if (matchesInfrastructure(role.unit) || units.has(normalizeUnitName(role.unit)))
+    if (
+      isReservedInfrastructureName(role.unit) ||
+      units.has(normalizeUnitName(role.unit))
+    )
       return true;
   }
   return false;
 }
 
-/** Resolves the sibling `dev-stands.json` path next to the node's `apps-profile.json`. */
-async function devStandsPolicyFile(profileFile?: string): Promise<string> {
+async function canonicalizeRoot(projectRoot: string): Promise<string> {
+  try {
+    const stats = await lstat(projectRoot);
+    if (stats.isSymbolicLink()) return path.resolve(projectRoot);
+    return await realpath(projectRoot);
+  } catch {
+    // tolerates: a stand whose checkout moved or is temporarily absent still compares by resolved path.
+    return path.resolve(projectRoot);
+  }
+}
+
+interface GroupedStand {
+  standId: string;
+  root: string;
+  canonicalRoot: string;
+  lifecycle: DevStandLifecycle | null;
+  lifecycleCanonical: string | null;
+  roles: DiscoveredUnitRole['role'][];
+}
+
+/**
+ * Discover all installed `devkit-dev` stands on this node from `[X-StitchDevKit-DevStand]` units,
+ * enriched with `.passport.json` project identity and optional parking policy from
+ * `dev-stand-parking.json` (`autoPark`, `permanentServices`).
+ * Fails closed on malformed `dev-stand-parking.json`, unreadable unit directory, invalid unit
+ * `Lifecycle=` metadata, or conflicting roots/lifecycle metadata for the same stand id.
+ */
+export async function discoverNodeDevStands(
+  profileFile?: string,
+  options: { systemdUnitDir?: string | null } = {},
+): Promise<NodeDevStandsConfig> {
   const resolvedProfile = await resolveHostAppsProfileFile(
     profileFile ? { profileFile } : {},
   );
-  return path.join(path.dirname(resolvedProfile), NODE_DEV_STANDS_POLICY_FILE);
-}
+  const policyDir = path.dirname(resolvedProfile);
+  const parkingPolicy = await readDevStandParkingPolicy(policyDir);
+  const autoPark = parkingPolicy?.autoPark ?? {
+    enabled: false,
+    defaultIdleAfterSeconds: DEFAULT_IDLE_AFTER_SECONDS,
+  };
+  const permanentServices = parkingPolicy?.permanentServices ?? {
+    projects: [],
+    units: [],
+  };
+  const parkingPolicyConfigured = parkingPolicy !== null;
 
-function collectStandsWithoutRoles(rawJson: unknown): Set<string> {
-  const omitted = new Set<string>();
-  if (typeof rawJson !== 'object' || rawJson === null) return omitted;
-  const stands = Reflect.get(rawJson, 'stands');
-  if (!Array.isArray(stands)) return omitted;
-  for (const entry of stands) {
-    if (typeof entry !== 'object' || entry === null) continue;
-    const id = Reflect.get(entry, 'id');
-    const roles = Reflect.get(entry, 'roles');
-    if (typeof id === 'string' && roles === undefined) {
-      omitted.add(id);
+  if (options.systemdUnitDir === null) {
+    return {
+      parkingPolicyConfigured,
+      autoPark,
+      permanentServices,
+      stands: [],
+    };
+  }
+  const unitDir = options.systemdUnitDir ?? DEFAULT_SYSTEMD_UNIT_DIR;
+  const discovered = await scanDevStandUnitRoles(unitDir);
+  if (discovered.length === 0) {
+    return {
+      parkingPolicyConfigured,
+      autoPark,
+      permanentServices,
+      stands: [],
+    };
+  }
+
+  const canonicalByRawRoot = new Map<string, string>();
+  for (const rawRoot of new Set(discovered.map((entry) => entry.root))) {
+    canonicalByRawRoot.set(rawRoot, await canonicalizeRoot(rawRoot));
+  }
+
+  const byStandId = new Map<string, GroupedStand>();
+  for (const entry of discovered) {
+    const canonicalRoot = canonicalByRawRoot.get(entry.root) ?? path.resolve(entry.root);
+    const existing = byStandId.get(entry.standId);
+    if (!existing) {
+      byStandId.set(entry.standId, {
+        standId: entry.standId,
+        root: entry.root,
+        canonicalRoot,
+        lifecycle: entry.lifecycle,
+        lifecycleCanonical: entry.lifecycleCanonical,
+        roles: [entry.role],
+      });
+      continue;
     }
+    if (existing.canonicalRoot !== canonicalRoot) {
+      throw new DevStandError(
+        'policy-unreadable',
+        `conflicting project roots for dev stand "${entry.standId}": "${existing.root}" vs "${entry.root}"`,
+      );
+    }
+    if (existing.lifecycleCanonical !== entry.lifecycleCanonical) {
+      throw new DevStandError(
+        'policy-unreadable',
+        `conflicting lifecycle metadata across units of dev stand "${entry.standId}"`,
+      );
+    }
+    existing.roles.push(entry.role);
   }
-  return omitted;
-}
 
-/** Reads `dev-stands.json` beside `apps-profile.json`. Absent -> `null`; malformed/unreadable -> fail-closed error. */
-export async function readNodeDevStandsPolicy(
-  profileFile?: string,
-  options: { systemdUnitDir?: string | null } = {},
-): Promise<NodeDevStandsPolicy | null> {
-  const file = await devStandsPolicyFile(profileFile);
-  const raw = await readFile(file, 'utf8').catch((error: unknown) => {
-    if (isMissing(error)) return null;
-    throw new DevStandError('policy-unreadable', `dev stands policy IO failed: ${file}`, {
-      cause: error,
-    });
-  });
-  if (raw === null) return null;
-  const rawJson = parseJsonOrNull(raw);
-  const parsed = NodeDevStandsPolicySchema.safeParse(rawJson);
-  if (!parsed.success) {
-    throw new DevStandError(
-      'policy-unreadable',
-      `${file} is not a valid node-dev-stands-policy/v1 document: ${parsed.error.issues
-        .map((issue) => `${issue.path.join('.') || '(root)'} ${issue.message}`)
-        .join('; ')}`,
+  const grouped = [...byStandId.values()].sort((left, right) =>
+    left.standId.localeCompare(right.standId),
+  );
+  const passportsByRoot = await loadDevStandPassportsByRoot(
+    grouped.map((entry) => ({
+      unit: entry.roles[0]?.unit ?? `${entry.standId}.service`,
+      validUnit: true,
+      standId: entry.standId,
+      declaredProjectId: null,
+      projectRoot: entry.root,
+      roleId: entry.roles[0]?.id ?? 'default',
+      timer: null,
+    })),
+  );
+
+  const stands: NodeDevStandDeclaration[] = grouped.map((entry) => {
+    if (entry.roles.length > MAX_ROLES_PER_STAND) {
+      throw new DevStandError(
+        'policy-unreadable',
+        `dev stand "${entry.standId}" has ${entry.roles.length} installed roles, exceeding the ${MAX_ROLES_PER_STAND} role ceiling`,
+      );
+    }
+    const passport = passportsByRoot.get(entry.root);
+    const projectId = passport?.projectId ?? entry.standId;
+    const roles = [...entry.roles].sort(
+      (a, b) => a.id.localeCompare(b.id) || a.unit.localeCompare(b.unit),
     );
-  }
-  const omittedRolesStandIds = collectStandsWithoutRoles(rawJson);
-  const stands = await resolveOmittedStandRoles({
-    stands: parsed.data.stands,
-    omittedRolesStandIds,
-    systemdUnitDir: options.systemdUnitDir,
+    const lifecycle = entry.lifecycle;
+    return {
+      id: entry.standId,
+      projectId,
+      projectRoot: entry.root,
+      permanent: lifecycle?.permanent ?? false,
+      recoverablePaths: lifecycle?.recoverablePaths ?? ['node_modules'],
+      roles,
+      ...(lifecycle?.wake !== undefined ? { wake: lifecycle.wake } : {}),
+      ...(lifecycle?.activity !== undefined ? { activity: lifecycle.activity } : {}),
+    };
   });
-  return { ...parsed.data, stands };
+
+  return {
+    parkingPolicyConfigured,
+    autoPark,
+    permanentServices,
+    stands,
+  };
 }
 
 /** Resolves the state root used for dev-stands state and locks. */
@@ -180,11 +280,6 @@ function defaultStoredState(nowIso: string): DevStandStoredState {
 
 /**
  * One operation on one stand at a time: park, wake, pin, unpin and extend all pass through here.
- *
- * A pin that arrives while the stand is being parked waits for the park to end and then holds a
- * cold stand; it cannot land between the stop of the roles and the removal of their files. One
- * that waits longer than the node lets a writer queue is told the stand is busy, in the words of
- * this domain.
  */
 export async function withDevStandLock<T>(
   stateRoot: string,
@@ -219,7 +314,7 @@ function assertValidStandId(standId: string): void {
   }
 }
 
-/** Places a timed hold/pin on a declared dev stand so neither manual park nor idle sweep can park it. */
+/** Places a timed hold/pin on an installed dev stand so neither manual park nor idle sweep can park it. */
 export async function pinDevStand(input: {
   standId: string;
   until: string;
@@ -227,6 +322,7 @@ export async function pinDevStand(input: {
   setBy: string;
   profileFile?: string;
   stateRoot?: string;
+  systemdUnitDir?: string | null;
   now?: () => Date;
 }): Promise<DevStandPinOutcome> {
   assertValidStandId(input.standId);
@@ -247,19 +343,14 @@ export async function pinDevStand(input: {
       reason: 'pin expiry must be in the future',
     });
   }
-  const policy = await readNodeDevStandsPolicy(input.profileFile);
-  if (!policy) {
-    return DevStandPinOutcomeSchema.parse({
-      status: 'unavailable',
-      standId: input.standId,
-      reason: 'dev stands policy is not configured on this node',
-    });
-  }
-  if (!policy.stands.some((stand) => stand.id === input.standId)) {
+  const config = await discoverNodeDevStands(input.profileFile, {
+    systemdUnitDir: input.systemdUnitDir,
+  });
+  if (!config.stands.some((stand) => stand.id === input.standId)) {
     return DevStandPinOutcomeSchema.parse({
       status: 'not-found',
       standId: input.standId,
-      reason: `dev stand "${input.standId}" is not declared in node policy`,
+      reason: `dev stand "${input.standId}" is not installed on this node`,
     });
   }
   const stateRoot = await resolveDevStandsStateRoot(input);
@@ -287,27 +378,23 @@ export async function pinDevStand(input: {
   });
 }
 
-/** Removes an active hold/pin on a declared dev stand. */
+/** Removes an active hold/pin on an installed dev stand. */
 export async function unpinDevStand(input: {
   standId: string;
   profileFile?: string;
   stateRoot?: string;
+  systemdUnitDir?: string | null;
   now?: () => Date;
 }): Promise<DevStandPinOutcome> {
   assertValidStandId(input.standId);
-  const policy = await readNodeDevStandsPolicy(input.profileFile);
-  if (!policy) {
-    return DevStandPinOutcomeSchema.parse({
-      status: 'unavailable',
-      standId: input.standId,
-      reason: 'dev stands policy is not configured on this node',
-    });
-  }
-  if (!policy.stands.some((stand) => stand.id === input.standId)) {
+  const config = await discoverNodeDevStands(input.profileFile, {
+    systemdUnitDir: input.systemdUnitDir,
+  });
+  if (!config.stands.some((stand) => stand.id === input.standId)) {
     return DevStandPinOutcomeSchema.parse({
       status: 'not-found',
       standId: input.standId,
-      reason: `dev stand "${input.standId}" is not declared in node policy`,
+      reason: `dev stand "${input.standId}" is not installed on this node`,
     });
   }
   const stateRoot = await resolveDevStandsStateRoot(input);
@@ -335,6 +422,7 @@ export async function extendDevStand(input: {
   seconds: number;
   profileFile?: string;
   stateRoot?: string;
+  systemdUnitDir?: string | null;
   now?: () => Date;
 }): Promise<{ standId: string; extendedUntil: string }> {
   assertValidStandId(input.standId);
@@ -344,17 +432,13 @@ export async function extendDevStand(input: {
       `extend duration must be a positive integer number of seconds: ${input.seconds}`,
     );
   }
-  const policy = await readNodeDevStandsPolicy(input.profileFile);
-  if (!policy) {
-    throw new DevStandError(
-      'policy-unreadable',
-      'dev stands policy is not configured on this node',
-    );
-  }
-  if (!policy.stands.some((stand) => stand.id === input.standId)) {
+  const config = await discoverNodeDevStands(input.profileFile, {
+    systemdUnitDir: input.systemdUnitDir,
+  });
+  if (!config.stands.some((stand) => stand.id === input.standId)) {
     throw new DevStandError(
       'stand-not-found',
-      `dev stand "${input.standId}" is not declared in node policy`,
+      `dev stand "${input.standId}" is not installed on this node`,
     );
   }
   const stateRoot = await resolveDevStandsStateRoot(input);

@@ -1,10 +1,14 @@
 import { z } from 'zod';
 import { absolutePath, isAbsolutePath } from '../../../src/absolute-path.ts';
 import { canonicalDigestPure } from '../../../src/canonical-digest-pure.ts';
+import { CanonicalJsonLimitError } from '../../../src/canonical-serialization.ts';
 import { GitShaSchema, Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import { ArtifactIdentitySchema } from '../artifact/artifact-identity-contract.ts';
 import { CANONICAL_RELEASE_ENV_NAMES } from '../contract/release-environment-prefix.ts';
-import { RuntimeGenerationSchema } from '../runtime/generation-contract.ts';
+import {
+  ObservationRuntimeGenerationSchema,
+  RuntimeGenerationSchema,
+} from '../runtime/generation-contract.ts';
 
 export const ProcessNameSchema = z.string().min(1);
 const ReleaseEnvironmentNameSchema = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/);
@@ -75,21 +79,27 @@ const ReleaseProcessDecisionSchema = z
   });
 export type ReleaseProcessDecision = z.infer<typeof ReleaseProcessDecisionSchema>;
 
-export const ReleaseProcessBindingSchema = z.object({
+export const ReleaseProcessBindingObservationIdentityShape = {
+  componentId: z.string().regex(/^[a-z0-9-]+$/),
+  targetId: z.string().regex(/^[a-z0-9-]+$/),
+  artifact: ArtifactIdentitySchema,
+};
+
+export const ReleaseProcessBindingCommonShape = {
   sha: GitShaSchema,
   releaseRoot: absolutePath('process release root must be absolute'),
   outputs: z.record(OutputPathSchema, Sha256HexSchema),
   /** Bounded engine-owned identity environment for this exact process binding. */
   releaseEnvironment: ReleaseEnvironmentSchema.optional(),
-  runtimeGeneration: RuntimeGenerationSchema.optional(),
   /** Exact supervisor definition installed for this immutable binding. */
   supervisorDefinitionSha256: Sha256HexSchema.optional(),
+};
+
+export const ReleaseProcessBindingSchema = z.object({
+  ...ReleaseProcessBindingCommonShape,
+  runtimeGeneration: RuntimeGenerationSchema.optional(),
   observationIdentity: z
-    .strictObject({
-      componentId: z.string().regex(/^[a-z0-9-]+$/),
-      targetId: z.string().regex(/^[a-z0-9-]+$/),
-      artifact: ArtifactIdentitySchema,
-    })
+    .strictObject(ReleaseProcessBindingObservationIdentityShape)
     .optional(),
 });
 export type ReleaseProcessBinding = z.infer<typeof ReleaseProcessBindingSchema>;
@@ -193,55 +203,73 @@ export function readCompatibleProcessStartTime(
   });
 }
 
+const ReleaseProcessSnapshotCommonShape = {
+  pid: z.number().int().nonnegative(),
+  restartCount: z.number().int().nonnegative(),
+  startedAt: z.number().int().nonnegative(),
+  /** Typed clock evidence for `startedAt`; absent only on signed historical records. */
+  startTime: ProcessStartTimeSchema.optional(),
+  /** Stable wall-clock start reported with the same systemd process; absent on historical snapshots. */
+  epochStart: ProcessEpochStartEvidenceSchema.optional(),
+  status: z.string().min(1),
+  cwd: z.string().min(1),
+  executable: z.string().min(1),
+  releaseSha: GitShaSchema,
+  releaseRoot: absolutePath('snapshot release root must be absolute'),
+  /** Bounded engine-owned identity environment observed on the live process. */
+  releaseEnvironment: ReleaseEnvironmentSchema.optional(),
+  /** SHA-256 of the exact live supervisor definition, when observable. */
+  supervisorDefinitionSha256: Sha256HexSchema.optional(),
+  definitionCanonical: z.boolean(),
+};
+
+function refineReleaseProcessSnapshot(
+  snapshot: { startedAt: number; startTime?: ProcessStartTime },
+  context: z.RefinementCtx,
+): void {
+  if (
+    snapshot.startTime?.status === 'known' &&
+    snapshot.startTime.value !== snapshot.startedAt
+  ) {
+    context.addIssue({
+      code: 'custom',
+      path: ['startTime', 'value'],
+      message: 'typed process start value differs from startedAt',
+    });
+  }
+  if (
+    snapshot.startTime?.status === 'unknown' &&
+    snapshot.startTime.rawValue !== undefined &&
+    snapshot.startTime.rawValue !== snapshot.startedAt
+  ) {
+    context.addIssue({
+      code: 'custom',
+      path: ['startTime', 'rawValue'],
+      message: 'unknown process start raw value differs from startedAt',
+    });
+  }
+}
+
 export const ReleaseProcessSnapshotSchema = z
   .object({
-    pid: z.number().int().nonnegative(),
-    restartCount: z.number().int().nonnegative(),
-    startedAt: z.number().int().nonnegative(),
-    /** Typed clock evidence for `startedAt`; absent only on signed historical records. */
-    startTime: ProcessStartTimeSchema.optional(),
-    /** Stable wall-clock start reported with the same systemd process; absent on historical snapshots. */
-    epochStart: ProcessEpochStartEvidenceSchema.optional(),
-    status: z.string().min(1),
-    cwd: z.string().min(1),
-    executable: z.string().min(1),
-    releaseSha: GitShaSchema,
-    releaseRoot: absolutePath('snapshot release root must be absolute'),
-    /** Bounded engine-owned identity environment observed on the live process. */
-    releaseEnvironment: ReleaseEnvironmentSchema.optional(),
+    ...ReleaseProcessSnapshotCommonShape,
     runtimeGeneration: RuntimeGenerationSchema.optional(),
-    /** SHA-256 of the exact live supervisor definition, when observable. */
-    supervisorDefinitionSha256: Sha256HexSchema.optional(),
-    definitionCanonical: z.boolean(),
   })
-  .superRefine((snapshot, context) => {
-    if (
-      snapshot.startTime?.status === 'known' &&
-      snapshot.startTime.value !== snapshot.startedAt
-    ) {
-      context.addIssue({
-        code: 'custom',
-        path: ['startTime', 'value'],
-        message: 'typed process start value differs from startedAt',
-      });
-    }
-    if (
-      snapshot.startTime?.status === 'unknown' &&
-      snapshot.startTime.rawValue !== undefined &&
-      snapshot.startTime.rawValue !== snapshot.startedAt
-    ) {
-      context.addIssue({
-        code: 'custom',
-        path: ['startTime', 'rawValue'],
-        message: 'unknown process start raw value differs from startedAt',
-      });
-    }
-  });
+  .superRefine(refineReleaseProcessSnapshot);
 export type ReleaseProcessSnapshot = z.infer<typeof ReleaseProcessSnapshotSchema>;
+
+/** Forward-compatible observation read variant preserving unknown additive runtimeGeneration keys. */
+export const ObservationReleaseProcessSnapshotSchema: z.ZodType<ReleaseProcessSnapshot> =
+  z
+    .object({
+      ...ReleaseProcessSnapshotCommonShape,
+      runtimeGeneration: ObservationRuntimeGenerationSchema.optional(),
+    })
+    .superRefine(refineReleaseProcessSnapshot);
 
 /** A measured wall-clock start, never a monotonic counter interpreted as epoch milliseconds. */
 export function processSnapshotEpochStartMs(raw: unknown): number | null {
-  const parsed = ReleaseProcessSnapshotSchema.safeParse(raw);
+  const parsed = ObservationReleaseProcessSnapshotSchema.safeParse(raw);
   if (!parsed.success || parsed.data.pid <= 0 || parsed.data.status !== 'online')
     return null;
   const read = readCompatibleProcessStartTime(parsed.data);
@@ -300,7 +328,35 @@ export const ReleaseProcessBindingMapSchema = z.record(
   ReleaseProcessBindingSchema,
 );
 
-const ActivationSetContentSchema = z.strictObject({
+export function refineActivationSetIdentity(
+  identity: { digest: string } & Record<string, unknown>,
+  context: z.RefinementCtx,
+): void {
+  const { digest, ...content } = identity;
+  let computedDigest: string;
+  try {
+    computedDigest = canonicalDigestPure(content);
+  } catch (error) {
+    if (error instanceof CanonicalJsonLimitError) {
+      context.addIssue({
+        code: 'custom',
+        path: ['digest'],
+        message: `activation-set content is not canonical JSON: ${error.reason}`,
+      });
+      return;
+    }
+    throw error;
+  }
+  if (computedDigest !== digest) {
+    context.addIssue({
+      code: 'custom',
+      path: ['digest'],
+      message: 'activation-set digest differs from its canonical binding matrix',
+    });
+  }
+}
+
+export const ActivationSetContentSchema = z.strictObject({
   schema: z.literal('activation-set/v1'),
   logicalReleaseSha: GitShaSchema,
   bindings: ReleaseProcessBindingMapSchema,
@@ -309,16 +365,7 @@ export const ActivationSetIdentitySchema = ActivationSetContentSchema.extend({
   digest: Sha256HexSchema,
 })
   .strict()
-  .superRefine((identity, context) => {
-    const { digest, ...content } = identity;
-    if (canonicalDigestPure(content) !== digest) {
-      context.addIssue({
-        code: 'custom',
-        path: ['digest'],
-        message: 'activation-set digest differs from its canonical binding matrix',
-      });
-    }
-  });
+  .superRefine(refineActivationSetIdentity);
 type ActivationSetIdentity = z.infer<typeof ActivationSetIdentitySchema>;
 
 export function createActivationSetIdentity(input: {

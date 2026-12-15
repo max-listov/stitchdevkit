@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { canonicalDigestPure } from '../../../src/canonical-digest-pure.ts';
+import { CanonicalJsonLimitError } from '../../../src/canonical-serialization.ts';
 import { TargetBindingStrategySchema } from '../../../src/release-availability.ts';
 import {
   GitShaSchema,
@@ -97,145 +98,176 @@ const PreviousShasSchema = z
     }
   });
 
-export const ProcessActivationEvidenceSchema = z
-  .object({
-    schemaVersion: z.union([z.literal(1), z.literal(2)]),
-    planDigest: Sha256HexSchema,
-    targetBindingStrategy: TargetBindingStrategySchema.default('disruptive'),
-    selectedProcesses: z.array(ProcessNameSchema).superRefine((values, context) => {
-      const canonical = [...new Set(values)].sort();
+export const ProcessActivationEvidenceCommonShape = {
+  schemaVersion: z.union([z.literal(1), z.literal(2)]),
+  planDigest: Sha256HexSchema,
+  targetBindingStrategy: TargetBindingStrategySchema.default('disruptive'),
+  selectedProcesses: z.array(ProcessNameSchema).superRefine((values, context) => {
+    const canonical = [...new Set(values)].sort();
+    if (
+      canonical.length !== values.length ||
+      canonical.some((value, index) => value !== values[index])
+    ) {
+      context.addIssue({
+        code: 'custom',
+        message: 'selected processes must be unique and canonically sorted',
+      });
+    }
+  }),
+  actions: ReleaseProcessActionMapSchema,
+  decisions: ReleaseProcessDecisionMapSchema.default({}),
+  /** Supervisor-native observed state, retained especially on failed activation. */
+  supervisorStates: z.record(ProcessNameSchema, z.string().min(1)).optional(),
+  operations: z
+    .array(ProcessActivationOperationTimingSchema)
+    .max(ProcessActivationOperationOrder.length)
+    .superRefine((operations, context) => {
+      for (const [index, operation] of operations.entries()) {
+        if (operation.id !== ProcessActivationOperationOrder[index]) {
+          context.addIssue({
+            code: 'custom',
+            message: 'process activation operations must use canonical order',
+          });
+        }
+      }
+    }),
+  progress: ProcessActivationProgressSchema.optional(),
+  predecessorRetirement: ProcessPredecessorRetirementSchema.optional(),
+  observation: z.enum(['complete', 'unknown']).optional(),
+  observationFailure: z.string().min(1).max(512).optional(),
+  /** Failure retiring a standby candidate after the final generation is already serving. */
+  cleanupFailure: z.string().min(1).max(512).optional(),
+  handoff: z
+    .discriminatedUnion('mode', [
+      z.object({
+        mode: z.literal('target-binding'),
+        previousShas: PreviousShasSchema,
+        targetSha: GitShaSchema,
+        states: z.tuple([
+          z.literal('old-serving'),
+          z.literal('target-starting'),
+          z.literal('target-ready'),
+          z.literal('traffic-switched'),
+          z.literal('old-stopped'),
+        ]),
+      }),
+      z.object({
+        mode: z.literal('switch-pause'),
+        previousShas: PreviousShasSchema,
+        targetSha: GitShaSchema,
+        states: z.tuple([
+          z.literal('old-serving'),
+          z.literal('traffic-paused'),
+          z.literal('old-stopped'),
+          z.literal('target-starting'),
+          z.literal('target-ready'),
+          z.literal('traffic-resumed'),
+        ]),
+      }),
+    ])
+    .nullable()
+    .default(null),
+  timeline: ProcessActivationTimelineSchema.nullable().default(null),
+  servingGeneration: z.enum(['previous', 'target', 'unknown']).nullable().default(null),
+  interruptionMs: z.number().int().nonnegative().nullable().default(null),
+  activatedAt: UtcInstantSchema,
+};
+
+export function refineProcessActivationEvidence(
+  evidence: {
+    schemaVersion: 1 | 2;
+    targetBindingStrategy: string;
+    selectedProcesses: string[];
+    actions: Record<string, ReleaseProcessAction>;
+    bindings: Record<string, { sha: string }>;
+    activationSet: { bindings: Record<string, unknown> } | null;
+    before: Record<string, { releaseSha: string }>;
+    handoff: { previousShas: string[]; targetSha: string } | null;
+  },
+  context: z.RefinementCtx,
+): void {
+  if (evidence.schemaVersion === 2 && evidence.activationSet === null) {
+    context.addIssue({
+      code: 'custom',
+      path: ['activationSet'],
+      message: 'process activation v2 requires activation-set identity',
+    });
+  }
+  if (evidence.activationSet) {
+    try {
       if (
-        canonical.length !== values.length ||
-        canonical.some((value, index) => value !== values[index])
+        canonicalDigestPure(evidence.activationSet.bindings) !==
+        canonicalDigestPure(evidence.bindings)
       ) {
         context.addIssue({
           code: 'custom',
-          message: 'selected processes must be unique and canonically sorted',
+          path: ['activationSet', 'bindings'],
+          message: 'activation-set bindings differ from process activation bindings',
         });
       }
-    }),
-    actions: ReleaseProcessActionMapSchema,
-    decisions: ReleaseProcessDecisionMapSchema.default({}),
+    } catch (error) {
+      if (error instanceof CanonicalJsonLimitError) {
+        context.addIssue({
+          code: 'custom',
+          path: ['activationSet', 'bindings'],
+          message: `process activation bindings are not canonical JSON: ${error.reason}`,
+        });
+      } else {
+        throw error;
+      }
+    }
+  }
+  const changedBindings = evidence.selectedProcesses.flatMap((name) => {
+    if (evidence.actions[name] !== 'reconcile') return [];
+    const before = evidence.before[name];
+    const binding = evidence.bindings[name];
+    if (!before || !binding || before.releaseSha === binding.sha) return [];
+    return [{ before, binding }];
+  });
+  if (changedBindings.length === 0) return;
+  if (evidence.targetBindingStrategy === 'zero-downtime' && !evidence.handoff) {
+    context.addIssue({
+      code: 'custom',
+      path: ['handoff'],
+      message: 'zero-downtime target-binding change requires handoff evidence',
+    });
+  }
+  if (evidence.handoff) {
+    const previousShas = [
+      ...new Set(Object.values(evidence.before).map(({ releaseSha }) => releaseSha)),
+    ].sort();
+    const targetShas = new Set(changedBindings.map(({ binding }) => binding.sha));
+    if (
+      previousShas.length !== evidence.handoff.previousShas.length ||
+      previousShas.some((sha, index) => sha !== evidence.handoff?.previousShas[index])
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['handoff', 'previousShas'],
+        message: 'handoff previous SHAs differ from the observed serving set',
+      });
+    }
+    if (!targetShas.has(evidence.handoff.targetSha)) {
+      context.addIssue({
+        code: 'custom',
+        path: ['handoff', 'targetSha'],
+        message: 'handoff target SHA differs from intended process binding',
+      });
+    }
+  }
+}
+
+export const ProcessActivationEvidenceSchema = z
+  .object({
+    ...ProcessActivationEvidenceCommonShape,
     bindings: ReleaseProcessBindingMapSchema,
     /** Canonical identity of the complete logical release plus exact live bindings. */
     activationSet: ActivationSetIdentitySchema.nullable().default(null),
     before: ReleaseProcessSnapshotMapSchema,
     after: ReleaseProcessSnapshotMapSchema,
-    /** Supervisor-native observed state, retained especially on failed activation. */
-    supervisorStates: z.record(ProcessNameSchema, z.string().min(1)).optional(),
-    operations: z
-      .array(ProcessActivationOperationTimingSchema)
-      .max(ProcessActivationOperationOrder.length)
-      .superRefine((operations, context) => {
-        for (const [index, operation] of operations.entries()) {
-          if (operation.id !== ProcessActivationOperationOrder[index]) {
-            context.addIssue({
-              code: 'custom',
-              message: 'process activation operations must use canonical order',
-            });
-          }
-        }
-      }),
-    progress: ProcessActivationProgressSchema.optional(),
     predecessorBindings: ReleaseProcessBindingMapSchema.optional(),
-    predecessorRetirement: ProcessPredecessorRetirementSchema.optional(),
-    observation: z.enum(['complete', 'unknown']).optional(),
-    observationFailure: z.string().min(1).max(512).optional(),
-    /** Failure retiring a standby candidate after the final generation is already serving. */
-    cleanupFailure: z.string().min(1).max(512).optional(),
-    handoff: z
-      .discriminatedUnion('mode', [
-        z.object({
-          mode: z.literal('target-binding'),
-          previousShas: PreviousShasSchema,
-          targetSha: GitShaSchema,
-          states: z.tuple([
-            z.literal('old-serving'),
-            z.literal('target-starting'),
-            z.literal('target-ready'),
-            z.literal('traffic-switched'),
-            z.literal('old-stopped'),
-          ]),
-        }),
-        z.object({
-          mode: z.literal('switch-pause'),
-          previousShas: PreviousShasSchema,
-          targetSha: GitShaSchema,
-          states: z.tuple([
-            z.literal('old-serving'),
-            z.literal('traffic-paused'),
-            z.literal('old-stopped'),
-            z.literal('target-starting'),
-            z.literal('target-ready'),
-            z.literal('traffic-resumed'),
-          ]),
-        }),
-      ])
-      .nullable()
-      .default(null),
-    timeline: ProcessActivationTimelineSchema.nullable().default(null),
-    servingGeneration: z.enum(['previous', 'target', 'unknown']).nullable().default(null),
-    interruptionMs: z.number().int().nonnegative().nullable().default(null),
-    activatedAt: UtcInstantSchema,
   })
-  .superRefine((evidence, context) => {
-    if (evidence.schemaVersion === 2 && evidence.activationSet === null) {
-      context.addIssue({
-        code: 'custom',
-        path: ['activationSet'],
-        message: 'process activation v2 requires activation-set identity',
-      });
-    }
-    if (
-      evidence.activationSet &&
-      canonicalDigestPure(evidence.activationSet.bindings) !==
-        canonicalDigestPure(evidence.bindings)
-    ) {
-      context.addIssue({
-        code: 'custom',
-        path: ['activationSet', 'bindings'],
-        message: 'activation-set bindings differ from process activation bindings',
-      });
-    }
-    const changedBindings = evidence.selectedProcesses.flatMap((name) => {
-      if (evidence.actions[name] !== 'reconcile') return [];
-      const before = evidence.before[name];
-      const binding = evidence.bindings[name];
-      if (!before || !binding || before.releaseSha === binding.sha) return [];
-      return [{ before, binding }];
-    });
-    if (changedBindings.length === 0) return;
-    if (evidence.targetBindingStrategy === 'zero-downtime' && !evidence.handoff) {
-      context.addIssue({
-        code: 'custom',
-        path: ['handoff'],
-        message: 'zero-downtime target-binding change requires handoff evidence',
-      });
-    }
-    if (evidence.handoff) {
-      const previousShas = [
-        ...new Set(Object.values(evidence.before).map(({ releaseSha }) => releaseSha)),
-      ].sort();
-      const targetShas = new Set(changedBindings.map(({ binding }) => binding.sha));
-      if (
-        previousShas.length !== evidence.handoff.previousShas.length ||
-        previousShas.some((sha, index) => sha !== evidence.handoff?.previousShas[index])
-      ) {
-        context.addIssue({
-          code: 'custom',
-          path: ['handoff', 'previousShas'],
-          message: 'handoff previous SHAs differ from the observed serving set',
-        });
-      }
-      if (!targetShas.has(evidence.handoff.targetSha)) {
-        context.addIssue({
-          code: 'custom',
-          path: ['handoff', 'targetSha'],
-          message: 'handoff target SHA differs from intended process binding',
-        });
-      }
-    }
-  });
+  .superRefine(refineProcessActivationEvidence);
 export type ProcessActivationEvidence = z.infer<typeof ProcessActivationEvidenceSchema>;
 
 export const ProcessActivationIntentSchema = z.object({

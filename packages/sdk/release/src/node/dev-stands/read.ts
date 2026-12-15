@@ -12,9 +12,9 @@ import {
   NodeDevStandsReadResultSchema,
 } from './contract.ts';
 import {
+  discoverNodeDevStands,
   isStandPermanent,
   readDevStandsState,
-  readNodeDevStandsPolicy,
   resolveDevStandsStateRoot,
 } from './policy-store.ts';
 import type { DevStandsReadCache } from './read-cache.ts';
@@ -25,9 +25,10 @@ import {
 import { observeStandRoles, type RoleControlOptions } from './role-control.ts';
 
 /**
- * Read-only observation of all dev stands declared on this node.
- * Returns `policyConfigured: false` with an empty list when no `dev-stands.json` is present.
- * Fails closed when `dev-stands.json` or `state.json` is malformed or unreadable.
+ * Read-only observation of all `devkit-dev` stands installed on this node.
+ * Discovers stands from `[X-StitchDevKit-DevStand]` units and reads optional parking policy from
+ * `dev-stand-parking.json`. Fails closed when `dev-stand-parking.json`, unit lifecycle metadata,
+ * or `state.json` is malformed or unreadable.
  */
 export async function readNodeDevStands(
   input: {
@@ -43,14 +44,15 @@ export async function readNodeDevStands(
 ): Promise<NodeDevStandsReadResult> {
   const nowDate = (input.now ?? (() => new Date()))();
   const observedAt = nowDate.toISOString();
-  const policy = await readNodeDevStandsPolicy(input.profileFile, {
+  const config = await discoverNodeDevStands(input.profileFile, {
     systemdUnitDir: input.systemdUnitDir,
   });
-  if (!policy) {
+  const policyConfigured = config.stands.length > 0 || config.parkingPolicyConfigured;
+  if (config.stands.length === 0) {
     return NodeDevStandsReadResultSchema.parse({
       schema: 'node-dev-stands-read/v1',
-      policyConfigured: false,
-      autoParkEnabled: false,
+      policyConfigured,
+      autoParkEnabled: config.autoPark.enabled,
       observedAt,
       stands: [],
     });
@@ -66,7 +68,7 @@ export async function readNodeDevStands(
   });
   const callSourceScans = new Map<string, Promise<StandSourceScanResult>>();
   const readSources = (
-    stand: (typeof policy.stands)[number],
+    stand: (typeof config.stands)[number],
   ): Promise<StandSourceScanResult> => {
     if (input.cache) return input.cache.scanSources(stand);
     const key = standSourceScanKey(stand);
@@ -78,7 +80,7 @@ export async function readNodeDevStands(
   };
   const stands: DevStandStatusView[] = [];
 
-  for (const stand of policy.stands) {
+  for (const stand of config.stands) {
     const stored = storedState.stands[stand.id];
     const roles = await observeStandRoles(stand, sharedRoleOptions);
     let reclaimableBytes: number | null = null;
@@ -127,7 +129,7 @@ export async function readNodeDevStands(
       roles,
       recoverableExistingCount: existingCount,
       activity,
-      defaultIdleAfterSeconds: policy.autoPark.defaultIdleAfterSeconds,
+      defaultIdleAfterSeconds: config.autoPark.defaultIdleAfterSeconds,
       now: nowDate,
     });
     const activePin =
@@ -135,9 +137,10 @@ export async function readNodeDevStands(
     stands.push({
       id: stand.id,
       projectId: stand.projectId,
+      projectRoot: stand.projectRoot,
       state: computed.state,
       since: computed.since,
-      permanent: isStandPermanent(policy, stand),
+      permanent: isStandPermanent(config, stand),
       pin: activePin,
       reclaimableBytes,
       lastFreedBytes: stored?.lastPark?.freedBytes ?? null,
@@ -150,8 +153,8 @@ export async function readNodeDevStands(
 
   return NodeDevStandsReadResultSchema.parse({
     schema: 'node-dev-stands-read/v1',
-    policyConfigured: true,
-    autoParkEnabled: policy.autoPark.enabled,
+    policyConfigured,
+    autoParkEnabled: config.autoPark.enabled,
     observedAt,
     stands,
   });

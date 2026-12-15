@@ -13,7 +13,8 @@ import { REPOSITORY_CONTENT_MAX_BYTES } from '../engine/command.ts';
 import {
   CHANGELOG_SUMMARY_MAX_CHARS,
   CHANGELOG_SUMMARY_MIN_CHARS,
-  extractChangelogSummary,
+  MULTIPLE_SUMMARY_PARAGRAPHS_MESSAGE,
+  splitLeadingChangelogSummary,
   validateChangelogSummary,
 } from '../release/changelog-summary.ts';
 import { computeReleaseIdentity } from '../release/identity.ts';
@@ -235,13 +236,19 @@ function assertTreeSectionSummary(
   notes: string,
 ): void {
   const policy = unit.summaryPolicy ?? 'required';
-  const raw = extractChangelogSummary(notes);
-  if (raw !== null) {
-    const validated = validateChangelogSummary(raw);
+  const split = splitLeadingChangelogSummary(notes);
+  if (split.summary !== null) {
+    const validated = validateChangelogSummary(split.summary);
     if (validated.status === 'invalid') {
       throw new CodedError(
         'release-content-summary-invalid',
         `release-content-summary-invalid: ${unit.id} ${sectionLabel}: ${validated.code}: ${validated.message}`,
+      );
+    }
+    if (policy === 'required' && split.hasExtraLeadingParagraph) {
+      throw new CodedError(
+        'release-content-summary-invalid',
+        `release-content-summary-invalid: ${unit.id} ${sectionLabel}: ${MULTIPLE_SUMMARY_PARAGRAPHS_MESSAGE}`,
       );
     }
     return;

@@ -1143,5 +1143,38 @@ describe('releaseTitle declaration and githubReleaseStage guards', () => {
       previousVersion: '1.2.0-rc.1',
     });
     expect(minorFromRc.errors.some((e) => e.code === 'breaking-in-minor')).toBe(true);
+
+    /* Two consecutive leading summary paragraphs fail when summaryPolicy is required and pass when optional. */
+    const twoSummariesMarkdown = [
+      '## 1.2.0 — 2026-12-05',
+      '',
+      'First leading summary paragraph for this release.',
+      '',
+      'Second leading summary paragraph that breaks the single-summary rule.',
+      '',
+      '### Added',
+      '',
+      '- Add release notes validator coverage.',
+    ].join('\n');
+    const refusedTwoSummaries = validatePublicChangelogSection({
+      markdown: twoSummariesMarkdown,
+      version: '1.2.0',
+      previousVersion: '1.1.0',
+    });
+    expect(refusedTwoSummaries.ok).toBe(false);
+    expect(
+      refusedTwoSummaries.errors.some(
+        (e) =>
+          e.code === 'invalid-summary' &&
+          e.message.includes('multiple-summary-paragraphs'),
+      ),
+    ).toBe(true);
+    const allowedOptional = validatePublicChangelogSection({
+      markdown: twoSummariesMarkdown,
+      version: '1.2.0',
+      previousVersion: '1.1.0',
+      policy: { summary: 'optional' },
+    });
+    expect(allowedOptional.ok).toBe(true);
   });
 });

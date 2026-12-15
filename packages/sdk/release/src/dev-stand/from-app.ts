@@ -20,6 +20,7 @@ import {
   listeningPortEnvironmentName,
   resolveAppDevelopmentPorts,
 } from './from-app-ports.ts';
+import { extractDevStandLifecycle } from './lifecycle-contract.ts';
 
 const SHELL_METACHAR_RE = /[|&;<>`$()]/;
 const DEVKIT_DEV_INVOCATION_RE =
@@ -321,10 +322,12 @@ export async function devStandFromApp(input: {
     });
   }
 
+  const lifecycle = extractDevStandLifecycle(app.dev);
   const declaration = defineDevStand({
     id: app.id,
     ...(app.dev?.slice !== undefined ? { slice: app.dev.slice } : {}),
     ...(standEnvFile !== undefined ? { envFile: standEnvFile } : {}),
+    ...(lifecycle !== undefined ? lifecycle : {}),
     roles,
   });
   return { declaration, identity, issuedPorts };

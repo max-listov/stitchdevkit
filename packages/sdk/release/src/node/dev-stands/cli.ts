@@ -50,8 +50,7 @@ function optionalProfile(options: Readonly<Record<string, string | number | bool
 function formatStatusHuman(
   result: Awaited<ReturnType<typeof readNodeDevStands>>,
 ): string {
-  if (!result.policyConfigured) return 'node-dev-stand: no dev-stands.json configured';
-  if (result.stands.length === 0) return 'node-dev-stand: no dev stands declared';
+  if (result.stands.length === 0) return 'node-dev-stand: no dev stands installed';
   return result.stands
     .map((stand) => {
       const bytes =
@@ -65,9 +64,11 @@ function formatStatusHuman(
 /** CLI entrypoint for `node-dev-stand`: status, park, wake, pin, unpin, extend, sweep. */
 export async function runNodeDevStandCli(
   argv: string[],
-  io: { write?: (line: string) => void } = {},
+  io: { write?: (line: string) => void; systemdUnitDir?: string | null } = {},
 ): Promise<number> {
   const write = io.write ?? console.log;
+  const unitDirOption =
+    io.systemdUnitDir !== undefined ? { systemdUnitDir: io.systemdUnitDir } : {};
   const subcommand = argv[0];
   if (subcommand === '--help' || subcommand === '-h') {
     throw usageError(USAGE_TEXT, true);
@@ -84,7 +85,10 @@ export async function runNodeDevStandCli(
       { '--json': 'flag', '--profile': 'string' },
       'status',
     );
-    const result = await readNodeDevStands(optionalProfile(options));
+    const result = await readNodeDevStands({
+      ...optionalProfile(options),
+      ...unitDirOption,
+    });
     write(options['--json'] ? JSON.stringify(result) : formatStatusHuman(result));
     return 0;
   }
@@ -94,13 +98,14 @@ export async function runNodeDevStandCli(
       { '--json': 'flag', '--profile': 'string' },
       'sweep',
     );
-    const result = await sweepIdleDevStands(optionalProfile(options));
+    const result = await sweepIdleDevStands({
+      ...optionalProfile(options),
+      ...unitDirOption,
+    });
     write(
       options['--json']
         ? JSON.stringify(result)
-        : result.policyConfigured
-          ? `node-dev-stand sweep: ${result.actions.map((entry) => `${entry.standId}=${entry.action}`).join(', ') || 'no stands'}`
-          : 'node-dev-stand sweep: no dev-stands.json configured',
+        : `node-dev-stand sweep: ${result.actions.map((entry) => `${entry.standId}=${entry.action}`).join(', ') || 'no stands'}`,
     );
     return result.actions.some((entry) => entry.action === 'park-refused') ? 1 : 0;
   }
@@ -111,7 +116,11 @@ export async function runNodeDevStandCli(
       { '--json': 'flag', '--profile': 'string' },
       'park',
     );
-    const result = await parkDevStand({ standId, ...optionalProfile(options) });
+    const result = await parkDevStand({
+      standId,
+      ...optionalProfile(options),
+      ...unitDirOption,
+    });
     write(
       options['--json']
         ? JSON.stringify(result)
@@ -126,7 +135,11 @@ export async function runNodeDevStandCli(
       { '--json': 'flag', '--profile': 'string' },
       'wake',
     );
-    const result = await wakeDevStand({ standId, ...optionalProfile(options) });
+    const result = await wakeDevStand({
+      standId,
+      ...optionalProfile(options),
+      ...unitDirOption,
+    });
     write(
       options['--json']
         ? JSON.stringify(result)
@@ -153,6 +166,7 @@ export async function runNodeDevStandCli(
       reason: nodeOption(z.string().trim().min(1).max(512), options, '--reason'),
       setBy: nodeOption(z.string().min(1).max(256), options, '--by', 'cli'),
       ...optionalProfile(options),
+      ...unitDirOption,
     });
     write(
       options['--json']
@@ -170,7 +184,11 @@ export async function runNodeDevStandCli(
       { '--json': 'flag', '--profile': 'string' },
       'unpin',
     );
-    const outcome = await unpinDevStand({ standId, ...optionalProfile(options) });
+    const outcome = await unpinDevStand({
+      standId,
+      ...optionalProfile(options),
+      ...unitDirOption,
+    });
     write(
       options['--json']
         ? JSON.stringify(outcome)
@@ -192,6 +210,7 @@ export async function runNodeDevStandCli(
       standId,
       seconds,
       ...optionalProfile(options),
+      ...unitDirOption,
     });
     write(
       options['--json']

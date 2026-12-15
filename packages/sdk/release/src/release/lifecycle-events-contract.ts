@@ -15,6 +15,7 @@ import { ReleasePlannedStagesSchema } from '../engine/planned-stages.ts';
 import { RecordedRecoveryReasonSchema } from '../engine/recovery-reason.ts';
 import { ReleaseInvocationIdSchema, ReleaseStageSchema } from '../engine/schema-core.ts';
 import { ReleaseLiveLogReferenceSchema } from '../node/read/read-cursors.ts';
+import { ObservationProcessActivationEvidenceSchema } from '../process/observation-process-activation.ts';
 import { ProcessActivationEvidenceSchema } from '../process/process-activation.ts';
 import { ProductPublicationSchema } from '../product/product-release-contract.ts';
 import { ReleaseAttemptFinishedEventSchema } from '../progress/progress-contract.ts';
@@ -71,7 +72,6 @@ const ReleaseLifecycleEventPayloadCommonShape = {
    * stopped being trustworthy and when anybody found out.
    */
   abandonment: AbandonmentSchema.default(null),
-  processActivation: ProcessActivationEvidenceSchema.nullable().default(null),
   /** How the attempt ended as far as recovery goes; null where the event is not a terminal one. */
   recovery: z
     .enum(['not-needed', 'rolled-back', 'manual-required', 'unavailable'])
@@ -96,6 +96,7 @@ const ReleaseLifecycleEventPayloadCommonShape = {
 
 export const ReleaseLifecycleEventPayloadSchema = z.object({
   ...ReleaseLifecycleEventPayloadCommonShape,
+  processActivation: ObservationProcessActivationEvidenceSchema.nullable().default(null),
   releaseContent: ReleaseContentSchema,
   evidence: z.object(LifecycleEvidenceShape),
   releaseIntent: ReleaseIntentEvidenceSchema.default({ status: 'not-provided' }),
@@ -107,6 +108,7 @@ export const ReleaseLifecycleEventPayloadSchema = z.object({
 
 const StrictReleaseLifecycleEventPayloadSchema = z.strictObject({
   ...ReleaseLifecycleEventPayloadCommonShape,
+  processActivation: ProcessActivationEvidenceSchema.nullable().default(null),
   releaseContent: StrictReleaseContentSchema,
   evidence: z.strictObject(LifecycleEvidenceShape),
   releaseIntent: StrictReleaseIntentEvidenceSchema.default({ status: 'not-provided' }),

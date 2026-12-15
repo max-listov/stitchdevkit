@@ -79,6 +79,11 @@ export const DEFAULT_SYSTEMD_FALLBACK_BOOT_PROBE: DeclaredBootProbe = {
   timeoutMs: 5_000,
 };
 
+export const DEFAULT_SYSTEMD_PROCESS_BOOT_PROBE: DeclaredBootProbe = {
+  kind: 'process',
+  timeoutMs: 5_000,
+};
+
 export const ManagedApplicationReleaseDeclarationSchema = z
   .strictObject({
     schema: z

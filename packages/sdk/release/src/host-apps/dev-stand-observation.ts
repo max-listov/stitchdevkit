@@ -64,8 +64,8 @@ async function observeDevStandUnits(
 }
 
 /**
- * Decorate a host-apps operator so managed `systemd` DEV stands (`dev-stands.json` and units
- * carrying `[X-StitchDevKit-DevStand]` or `[X-StitchDevKit-QuickRun]`) appear in read-only
+ * Decorate a host-apps operator so managed `systemd` DEV stands (units carrying
+ * `[X-StitchDevKit-DevStand]` or `[X-StitchDevKit-QuickRun]`) appear in read-only
  * `snapshot()`, `presentations()`, and `logSlice()` alongside catalog deployments without
  * altering `revisionSha256` or `catalogRevision`.
  */

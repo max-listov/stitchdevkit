@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { chmod, mkdir, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import type { DevStandLifecycle } from '../src/dev-stand/lifecycle-contract.ts';
+import { ownedByStand } from '../src/dev-stand/ownership-section.ts';
 import { readNodeDevStands } from '../src/node/dev-stands/read.ts';
 import { createDevStandsReadCache } from '../src/node/dev-stands/read-cache.ts';
 
@@ -36,15 +38,43 @@ async function createSystemctlStub(root: string): Promise<{
   return { systemctlCommand };
 }
 
+async function writeDevStandUnit(input: {
+  unitDir: string;
+  unitName: string;
+  standId: string;
+  roleId: string;
+  root: string;
+  lifecycle?: DevStandLifecycle;
+}): Promise<void> {
+  const lines = [
+    '[Unit]',
+    `Description=${input.standId} ${input.roleId}`,
+    '[Service]',
+    'Type=simple',
+    'ExecStart=/usr/bin/bun run.ts',
+    '',
+  ];
+  const { contents } = ownedByStand(
+    lines,
+    input.standId,
+    input.roleId,
+    input.root,
+    input.lifecycle,
+  );
+  await writeFile(path.join(input.unitDir, input.unitName), contents);
+}
+
 describe('dev stands resident read performance and shared source scans', () => {
   test('observes 3 systemd stands (6 roles), deduplicates shared projectRoot scans and ignores .next-dev', async () => {
     const root = await tempRoot('dev-stands-shared-census-');
     const etcDir = path.join(root, 'etc');
     const stateRoot = path.join(root, 'state');
+    const unitDir = path.join(root, 'systemd-units');
     const alphaRoot = path.join(root, 'alpha');
     const betaRoot = path.join(root, 'beta');
     await mkdir(etcDir, { recursive: true });
     await mkdir(stateRoot, { recursive: true });
+    await mkdir(unitDir, { recursive: true });
     await mkdir(path.join(alphaRoot, 'src'), { recursive: true });
     await mkdir(path.join(alphaRoot, 'packages/frontend/.next-dev'), { recursive: true });
     await mkdir(path.join(alphaRoot, 'packages/frontend/.next'), { recursive: true });
@@ -79,47 +109,61 @@ describe('dev stands resident read performance and shared source scans', () => {
       })}\n`,
     );
     await writeFile(
-      path.join(etcDir, 'dev-stands.json'),
+      path.join(etcDir, 'dev-stand-parking.json'),
       `${JSON.stringify({
-        schema: 'node-dev-stands-policy/v1',
+        schema: 'dev-stand-parking/v1',
         autoPark: { enabled: false, defaultIdleAfterSeconds: 3_600 },
-        stands: [
-          {
-            id: 'alpha-dev',
-            projectId: 'alpha',
-            projectRoot: alphaRoot,
-            permanent: false,
-            recoverablePaths: ['packages/frontend/.next'],
-            roles: [
-              { kind: 'systemd', id: 'api', unit: 'alpha-api.service' },
-              { kind: 'systemd', id: 'web', unit: 'alpha-web.service' },
-            ],
-          },
-          {
-            id: 'beta-frontends-dev',
-            projectId: 'beta',
-            projectRoot: betaRoot,
-            permanent: false,
-            recoverablePaths: [],
-            roles: [
-              { kind: 'systemd', id: 'tma', unit: 'beta-tma.service' },
-              { kind: 'systemd', id: 'web', unit: 'beta-web.service' },
-            ],
-          },
-          {
-            id: 'beta-core-dev',
-            projectId: 'beta',
-            projectRoot: betaRoot,
-            permanent: true,
-            recoverablePaths: [],
-            roles: [
-              { kind: 'systemd', id: 'api', unit: 'beta-api.service' },
-              { kind: 'systemd', id: 'worker', unit: 'beta-worker.service' },
-            ],
-          },
-        ],
       })}\n`,
     );
+
+    await writeDevStandUnit({
+      unitDir,
+      unitName: 'alpha-api.service',
+      standId: 'alpha-dev',
+      roleId: 'api',
+      root: alphaRoot,
+      lifecycle: { recoverablePaths: ['packages/frontend/.next'] },
+    });
+    await writeDevStandUnit({
+      unitDir,
+      unitName: 'alpha-web.service',
+      standId: 'alpha-dev',
+      roleId: 'web',
+      root: alphaRoot,
+      lifecycle: { recoverablePaths: ['packages/frontend/.next'] },
+    });
+    await writeDevStandUnit({
+      unitDir,
+      unitName: 'beta-tma.service',
+      standId: 'beta-frontends-dev',
+      roleId: 'tma',
+      root: betaRoot,
+      lifecycle: { recoverablePaths: [] },
+    });
+    await writeDevStandUnit({
+      unitDir,
+      unitName: 'beta-web.service',
+      standId: 'beta-frontends-dev',
+      roleId: 'web',
+      root: betaRoot,
+      lifecycle: { recoverablePaths: [] },
+    });
+    await writeDevStandUnit({
+      unitDir,
+      unitName: 'beta-api.service',
+      standId: 'beta-core-dev',
+      roleId: 'api',
+      root: betaRoot,
+      lifecycle: { permanent: true, recoverablePaths: [] },
+    });
+    await writeDevStandUnit({
+      unitDir,
+      unitName: 'beta-worker.service',
+      standId: 'beta-core-dev',
+      roleId: 'worker',
+      root: betaRoot,
+      lifecycle: { permanent: true, recoverablePaths: [] },
+    });
 
     const scannedRoots: string[] = [];
     const cache = createDevStandsReadCache({
@@ -137,30 +181,32 @@ describe('dev stands resident read performance and shared source scans', () => {
     const result = await readNodeDevStands({
       profileFile,
       stateRoot,
+      systemdUnitDir: unitDir,
       cache,
       roleOptions: { systemctlCommand },
     });
     expect(scannedRoots).toEqual([alphaRoot, betaRoot]);
     expect(result.stands.map((s) => `${s.id}:${s.state}`)).toEqual([
       'alpha-dev:idle',
-      'beta-frontends-dev:hot',
       'beta-core-dev:hot',
+      'beta-frontends-dev:hot',
     ]);
     expect(
       result.stands.flatMap((s) => s.roles.map((r) => `${r.unit}:${r.pid}`)),
     ).toEqual([
       'alpha-api.service:4101',
       'alpha-web.service:4102',
-      'beta-tma.service:4201',
-      'beta-web.service:4202',
       'beta-api.service:4203',
       'beta-worker.service:4204',
+      'beta-tma.service:4201',
+      'beta-web.service:4202',
     ]);
 
     // Also verify default uncached scanStandSources ignores .next-dev and still marks alpha-dev idle.
     const direct = await readNodeDevStands({
       profileFile,
       stateRoot,
+      systemdUnitDir: unitDir,
       roleOptions: { systemctlCommand },
     });
     expect(direct.stands[0]?.state).toBe('idle');
@@ -171,13 +217,30 @@ describe('dev stands resident read performance and shared source scans', () => {
     const root = await tempRoot('dev-stands-cache-');
     const etcDir = path.join(root, 'etc');
     const stateRoot = path.join(root, 'state');
+    const unitDir = path.join(root, 'systemd-units');
     const projectRoot = path.join(root, 'big-stand');
     await mkdir(etcDir, { recursive: true });
     await mkdir(stateRoot, { recursive: true });
+    await mkdir(unitDir, { recursive: true });
     await mkdir(path.join(projectRoot, 'src'), { recursive: true });
     await mkdir(path.join(projectRoot, 'node_modules/pkg'), { recursive: true });
     await writeFile(path.join(projectRoot, 'src/index.ts'), 'export const big = 1;\n');
     await writeFile(path.join(projectRoot, 'node_modules/pkg/a.js'), 'x'.repeat(1024));
+
+    const inactiveSystemctl = path.join(root, 'fake-systemctl-inactive');
+    await writeFile(
+      inactiveSystemctl,
+      [
+        '#!/usr/bin/env bun',
+        'const [cmd] = Bun.argv.slice(2);',
+        'if (cmd === "show") {',
+        '  console.log("LoadState=loaded\\nActiveState=inactive\\nMainPID=0\\nTasksCurrent=0");',
+        '  process.exit(0);',
+        '}',
+        'process.exit(0);',
+      ].join('\n'),
+    );
+    await chmod(inactiveSystemctl, 0o755);
 
     const profileFile = path.join(etcDir, 'apps-profile.json');
     await writeFile(
@@ -191,22 +254,20 @@ describe('dev stands resident read performance and shared source scans', () => {
       })}\n`,
     );
     await writeFile(
-      path.join(etcDir, 'dev-stands.json'),
+      path.join(etcDir, 'dev-stand-parking.json'),
       `${JSON.stringify({
-        schema: 'node-dev-stands-policy/v1',
+        schema: 'dev-stand-parking/v1',
         autoPark: { enabled: false, defaultIdleAfterSeconds: 3_600 },
-        stands: [
-          {
-            id: 'big-dev',
-            projectId: 'big-project',
-            projectRoot,
-            permanent: false,
-            recoverablePaths: ['node_modules'],
-            roles: [],
-          },
-        ],
       })}\n`,
     );
+    await writeDevStandUnit({
+      unitDir,
+      unitName: 'big-dev-web.service',
+      standId: 'big-dev',
+      roleId: 'web',
+      root: projectRoot,
+      lifecycle: { recoverablePaths: ['node_modules'] },
+    });
 
     const clockMs = 1_770_000_000_000;
     let measureCalls = 0;
@@ -230,6 +291,8 @@ describe('dev stands resident read performance and shared source scans', () => {
     const first = await readNodeDevStands({
       profileFile,
       stateRoot,
+      systemdUnitDir: unitDir,
+      roleOptions: { systemctlCommand: inactiveSystemctl },
       cache,
       now: () => new Date(clockMs),
     });
@@ -242,6 +305,8 @@ describe('dev stands resident read performance and shared source scans', () => {
     const second = await readNodeDevStands({
       profileFile,
       stateRoot,
+      systemdUnitDir: unitDir,
+      roleOptions: { systemctlCommand: inactiveSystemctl },
       cache,
       now: () => new Date(clockMs),
     });
@@ -256,6 +321,8 @@ describe('dev stands resident read performance and shared source scans', () => {
     const third = await readNodeDevStands({
       profileFile,
       stateRoot,
+      systemdUnitDir: unitDir,
+      roleOptions: { systemctlCommand: inactiveSystemctl },
       cache,
       now: () => new Date(clockMs + 10_000),
     });
@@ -268,6 +335,8 @@ describe('dev stands resident read performance and shared source scans', () => {
     const afterRemoved = await readNodeDevStands({
       profileFile,
       stateRoot,
+      systemdUnitDir: unitDir,
+      roleOptions: { systemctlCommand: inactiveSystemctl },
       cache,
       now: () => new Date(clockMs + 15_000),
     });
@@ -281,6 +350,8 @@ describe('dev stands resident read performance and shared source scans', () => {
     const symlinked = await readNodeDevStands({
       profileFile,
       stateRoot,
+      systemdUnitDir: unitDir,
+      roleOptions: { systemctlCommand: inactiveSystemctl },
       cache,
       now: () => new Date(clockMs + 20_000),
     });

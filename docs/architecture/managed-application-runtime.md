@@ -4,7 +4,7 @@ description: Canonical release passport, component gates and bounded application
 type: architecture
 status: active
 created: 2026-08-23
-updated: 2026-12-13 00:10 +04:00
+updated: 2026-12-14 10:46 +04:00
 ---
 
 # Managed application runtime
@@ -353,8 +353,8 @@ role's are, so a missing grant refuses the run's unit by the same name it refuse
 into the journal namespace of the application's first role, so its output is kept by the
 application's log lifecycle; the release records that namespace in the target's log source
 (`operator.log`), and `apps logs` asks that journal, not the host's, where only systemd's lines about
-the run's start and end are. A stand role `dev-stands.json` names and the stand renders with a timer
-reads as its timer does on the DEV line (`scheduled` while it is armed), as an undeclared one does.
+the run's start and end are. A stand role rendered with a timer reads as its timer does on the DEV
+line (`scheduled` while it is armed).
 
 ## The default sandbox, and a word to give up part of it
 
@@ -542,7 +542,7 @@ predates the question. It never reads as reachable.
 
 ## Boot readiness
 
-The boot probe is a discriminated contract with two forms. Historical declarations carrying only
+The boot probe is a discriminated contract with three forms. Historical declarations carrying only
 `url` and `timeoutMs` are read as `kind: 'http'`, so units rendered before this contract keep their
 exact bytes and digest.
 
@@ -553,6 +553,11 @@ exact bytes and digest.
   serve HTTP for the supervisor alone. A port inside a declared URL is a binding smuggled into a
   repository declaration, and this project's border rule says a value you cannot fill in without
   knowing where the code runs is exactly that.
+- `process` — readiness verifies that the systemd unit itself is `active` and `running` (healthy
+  process liveness without an HTTP listener or a `stateExporter`). When a managed role omits both
+  `role.readiness` and `runtime.probe`, derivation defaults to `application-state` only for the
+  primary role of an application that declares `stateExporter`; every other non-HTTP role defaults
+  to `process`.
 
 The application-state answer is bounded by the same reader that backs `apps`: a symlinked,
 oversized, out-of-tree, malformed or identity-drifted state file is never readiness, so a snapshot
@@ -564,7 +569,12 @@ snapshot written before the restart proves nothing about the process that restar
 that was already running when reconcile confirmed it is not asked for a new publication, because
 demanding one would fail a healthy application for saying nothing new.
 
-An `application-state` probe with no passport to bind it to is refused rather than passed.
+Targets whose sealed passport declares `stateExporter` always run the strict `application-state`
+evaluator with no fallback. For historical sealed manifests written before `kind: 'process'`
+existed — where `boot.probe.kind` is `application-state` on a target with no declared
+`stateExporter` — `apps reconcile` and `apps restart` verify systemd process liveness (`running`)
+against the bound unit instead of failing on a state file nothing is declared to write. When no
+bound unit is available either, readiness still fails closed (`probe-failed`).
 
 Every prepared runtime manifest carries `managed-application-runtime-passport/v1`, the exact
 release SHA and the SHA-256 of its declaration. The engine also materializes that passport as a

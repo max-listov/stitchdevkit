@@ -3,9 +3,27 @@ import { DevStandRunnerRefusal, formatDevStandZodIssues } from './contract.ts';
 import {
   DEV_STAND_HOST_DEFAULTS_FILE,
   type DevStandHostDefaults,
-  DevStandHostDefaultsSchema,
+  DevStandHostDefaultsReaderSchema,
 } from './host-defaults-contract.ts';
 import { readBoundedRegularFileNoFollow } from './ownership.ts';
+
+const FUTURE_HOST_DEFAULTS_SCHEMA_PATTERN =
+  /^dev-stand-host-defaults\/v(?:[2-9]\d*|1\d+)$/;
+
+function detectUnsupportedHostDefaultsSchema(parsedJson: unknown): string | null {
+  if (
+    typeof parsedJson !== 'object' ||
+    parsedJson === null ||
+    Array.isArray(parsedJson)
+  ) {
+    return null;
+  }
+  const schema = Reflect.get(parsedJson, 'schema');
+  if (typeof schema === 'string' && FUTURE_HOST_DEFAULTS_SCHEMA_PATTERN.test(schema)) {
+    return schema;
+  }
+  return null;
+}
 
 interface DevStandCliOptionOverrides {
   user?: string;
@@ -60,7 +78,14 @@ export async function readDevStandHostDefaults(
       { cause: error },
     );
   }
-  const parsed = DevStandHostDefaultsSchema.safeParse(parsedJson);
+  const unsupportedSchema = detectUnsupportedHostDefaultsSchema(parsedJson);
+  if (unsupportedSchema !== null) {
+    throw new DevStandRunnerRefusal(
+      'dev-stand-policy-refused',
+      `${filePath} uses unsupported schema "${unsupportedSchema}"; this DevKit supports "dev-stand-host-defaults/v1" — upgrade stitchdevkit`,
+    );
+  }
+  const parsed = DevStandHostDefaultsReaderSchema.safeParse(parsedJson);
   if (!parsed.success) {
     throw new DevStandRunnerRefusal(
       'dev-stand-policy-refused',

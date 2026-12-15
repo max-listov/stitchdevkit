@@ -25,6 +25,7 @@ import {
   ReleaseStageTimingSchema,
 } from '../engine/schema-core.ts';
 import { RevisionPublicationReceiptContextSchema } from '../node/revision/revision-contract.ts';
+import { ObservationProcessActivationEvidenceSchema } from '../process/observation-process-activation.ts';
 import { ProcessActivationEvidenceSchema } from '../process/process-activation.ts';
 import { ProductPublicationSchema } from '../product/product-release-contract.ts';
 import {
@@ -122,13 +123,13 @@ const ReleaseVerifiedEventV4PayloadCommonShape = {
   plannedStages: ReleasePlannedStagesSchema.nullable().default(null),
   stages: z.array(ReleaseStageTimingSchema),
   availability: ReleaseAvailabilityEvidenceSchema,
-  processActivation: ProcessActivationEvidenceSchema.nullable(),
   servingDigest: Sha256HexSchema.nullable().default(null),
   publication: RevisionPublicationReceiptContextSchema.nullable().default(null),
 };
 
 export const ReleaseVerifiedEventV4PayloadSchema = z.object({
   ...ReleaseVerifiedEventV4PayloadCommonShape,
+  processActivation: ObservationProcessActivationEvidenceSchema.nullable(),
   actor: ActorSchema.optional(),
   migrations: ReleaseMigrationsAuditSchema.optional(),
   timing: ReleaseTimingBreakdownSchema.optional(),
@@ -140,6 +141,7 @@ export const ReleaseVerifiedEventV4PayloadSchema = z.object({
 
 const StrictReleaseVerifiedEventV4PayloadSchema = z.strictObject({
   ...ReleaseVerifiedEventV4PayloadCommonShape,
+  processActivation: ProcessActivationEvidenceSchema.nullable(),
   actor: StrictActorSchema.optional(),
   migrations: StrictReleaseMigrationsAuditSchema.optional(),
   timing: StrictReleaseTimingBreakdownSchema.optional(),

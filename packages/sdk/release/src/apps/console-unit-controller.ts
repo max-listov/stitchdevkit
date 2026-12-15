@@ -217,9 +217,8 @@ function callerOf(options: AppsUnitControllerOptions | undefined): ControlCaller
  * they belong to and each stand gets one `devkit dev up|down|restart <roles>` in its root, so the
  * console takes the stand's dependency order, memory-pause guard and refusals instead of asking
  * systemd directly. Removing every unit of a stand is `devkit dev remove`; removing some of them,
- * or removing a stand whose declaration is gone, takes the units off by `remove` (`console-remove.ts`),
- * which also withdraws the stand from `dev-stands.json` once its last unit is gone. A unit no stand
- * owns or declares is refused before anything runs.
+ * or removing a stand whose declaration is gone, takes the units off by `remove` (`console-remove.ts`).
+ * A unit no stand owns is refused before anything runs.
  */
 async function controlStandUnits(input: {
   readonly action: AppsControlAction;
@@ -229,11 +228,9 @@ async function controlStandUnits(input: {
   readonly removeUnits: (units: readonly string[]) => Promise<AppsUnitControlResult>;
 }): Promise<AppsUnitControlResult> {
   const { action, options } = input;
-  const paths = hostAppsPlatformPaths({ platform: input.platform });
   const { stands, unplaced } = await standsOfUnits({
     units: input.units,
     systemdUnitDir: options?.systemdUnitDir ?? '/etc/systemd/system',
-    policyDir: options?.policyDir ?? path.dirname(paths.profileFile),
   });
   if (unplaced.length > 0) {
     return {

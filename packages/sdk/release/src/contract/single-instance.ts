@@ -8,7 +8,7 @@ import { TRAFFIC_SWITCH_DEFAULT_PAUSE_MS } from '../traffic-switch/contract.ts';
  * service for at most `maxPauseMs`, restarts the unit in place, proves it healthy, and resumes
  * so users experience a bounded wait instead of 502 errors.
  */
-const SingleInstancePolicySchema = z.strictObject({
+export const SingleInstancePolicySchema = z.strictObject({
   /** Maximum pause duration in milliseconds; refused before restart if it exceeds the switch ceiling. */
   maxPauseMs: z.number().int().positive().optional(),
 });

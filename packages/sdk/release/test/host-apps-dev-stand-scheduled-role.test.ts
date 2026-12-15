@@ -94,25 +94,8 @@ async function scheduledStand() {
 async function sweepRow(
   timer: HostAppsTimerObservation | null,
   serviceState = 'inactive',
-  options: { declaredInPolicy?: boolean } = {},
 ) {
   const stand = await scheduledStand();
-  if (options.declaredInPolicy)
-    await writeFile(
-      path.join(path.dirname(stand.profileFile), 'dev-stands.json'),
-      JSON.stringify({
-        schema: 'node-dev-stands-policy/v1',
-        autoPark: { enabled: false },
-        stands: [
-          {
-            id: 'demo-app',
-            projectId: 'demo-app',
-            projectRoot: path.join(path.dirname(stand.profileFile), 'repo'),
-            roles: [{ id: 'sweep', kind: 'systemd', unit: SERVICE }],
-          },
-        ],
-      }),
-    );
   const operator = withSystemdDevStandsObservation(
     {
       async snapshot() {
@@ -184,16 +167,6 @@ test('the row of a stand scheduled role reads its timer: scheduled, stopped afte
     }),
   );
   expect(missing.row).toMatchObject({ state: 'missing', incident: 'timer-missing' });
-});
-
-test('a scheduled role dev-stands.json names reads its timer too: scheduled while armed, not stopped', async () => {
-  const armed = await sweepRow(timerOf({}), 'inactive', { declaredInPolicy: true });
-  expect(armed.snapshot.outcome).toBe('ok');
-  expect(armed.row).toMatchObject({
-    state: 'scheduled',
-    incident: null,
-    schedule: { timer: TIMER, armed: true },
-  });
 });
 
 test('a stand scheduled role on a driver that reads no timer is not judged', async () => {

@@ -8,6 +8,7 @@ import {
   acceptLauncher,
   runGuardedLauncher,
 } from '../release/src/artifact/launcher-guardian.ts';
+import { ownedByStand } from '../release/src/dev-stand/ownership-section.ts';
 import { wakeDevStand } from '../release/src/node/dev-stands/park-wake.ts';
 import { resolveKitWireService } from '../release/src/node/service/wire-kit-declaration.ts';
 import { RUNTIME_OUTPUTS } from '../release/src/runtime/artifact.ts';
@@ -279,47 +280,71 @@ describe('shipped SDK spawns strip inherited BUN_INSPECT* variables (extended)',
     const root = await tempRoot('inspector-park-wake-');
     const projectRoot = path.join(root, 'stand');
     const stateRoot = path.join(root, 'state');
-    const profileFile = path.join(root, 'dev-stands.json');
+    const unitsDir = path.join(root, 'systemd');
+    const profileFile = path.join(root, 'apps-profile.json');
     const installOutput = path.join(root, 'install-seen.json');
     const buildOutput = path.join(root, 'build-seen.json');
     const installScript = path.join(root, 'install.sh');
     const buildScript = path.join(root, 'build.sh');
     await mkdir(projectRoot, { recursive: true });
     await mkdir(stateRoot, { recursive: true });
+    await mkdir(unitsDir, { recursive: true });
     await writeFile(path.join(projectRoot, 'bun.lock'), '{}\n');
     await writeEnvDumpScript(installScript, installOutput);
     await writeEnvDumpScript(buildScript, buildOutput);
     await writeFile(
       profileFile,
       JSON.stringify({
-        schema: 'node-dev-stands-policy/v1',
-        autoPark: { enabled: false, defaultIdleAfterSeconds: 3600 },
-        stands: [
-          {
-            id: 'demo-stand',
-            projectId: 'demo-project',
-            projectRoot,
-            permanent: false,
-            recoverablePaths: ['node_modules'],
-            roles: [],
-            wake: {
-              lockfile: 'bun.lock',
-              install: [installScript],
-              build: [buildScript],
-              requiredDiskBytes: 0,
-              requiredMemoryBytes: 0,
-              readinessUrls: [],
-              externalUrls: [],
-            },
-          },
-        ],
+        schema: 'host-apps-profile/v1',
+        mode: 'systemd',
+        nodeId: 'node-alpha',
+        environment: 'development',
+        stateRoot,
       }),
     );
+    const { contents } = ownedByStand(
+      ['[Unit]', 'Description=Demo stand', '[Service]', 'ExecStart=/usr/bin/true'],
+      'demo-stand',
+      'api',
+      projectRoot,
+      {
+        permanent: false,
+        recoverablePaths: ['node_modules'],
+        wake: {
+          lockfile: 'bun.lock',
+          install: [installScript],
+          build: [buildScript],
+          requiredDiskBytes: 0,
+          requiredMemoryBytes: 0,
+          commandTimeoutMs: 300_000,
+          readinessUrls: [],
+          externalUrls: [],
+          probeTimeoutMs: 15_000,
+          probeIntervalMs: 150,
+        },
+      },
+    );
+    await writeFile(path.join(unitsDir, 'demo-stand-api-dev.service'), contents);
+    const fakeSystemctl = path.join(root, 'fake-systemctl');
+    await writeFile(
+      fakeSystemctl,
+      [
+        '#!/bin/sh',
+        'if [ "$1" = "show" ]; then',
+        '  printf "LoadState=loaded\\nActiveState=active\\nSubState=running\\nMainPID=4242\\nTasksCurrent=1\\nResult=success\\n"',
+        '  exit 0',
+        'fi',
+        'exit 0',
+      ].join('\n'),
+    );
+    await chmod(fakeSystemctl, 0o755);
     const outcome = await withTemporaryEnvironment(INJECTED_INSPECTOR_ENV, () =>
       wakeDevStand({
         standId: 'demo-stand',
         profileFile,
         stateRoot,
+        systemdUnitDir: unitsDir,
+        roleOptions: { systemctlCommand: fakeSystemctl },
         measureHeadroom: async () => ({
           measuredAt: new Date().toISOString(),
           freeDiskBytes: 1024 * 1024 * 1024,

@@ -34,7 +34,7 @@ async function node(options: { declarationGone?: boolean } = {}) {
   const stateRoot = path.join(root, 'state');
   for (const dir of [unitDir, policyDir, stateRoot])
     await mkdir(dir, { recursive: true });
-  for (const role of ['api', 'web']) {
+  for (const role of ['api', 'web', 'worker']) {
     await writeFile(
       path.join(unitDir, `shop-dev-${role}.service`),
       ownedByStand(
@@ -45,26 +45,6 @@ async function node(options: { declarationGone?: boolean } = {}) {
       ).contents,
     );
   }
-  await writeFile(
-    path.join(policyDir, 'dev-stands.json'),
-    JSON.stringify({
-      schema: 'node-dev-stands-policy/v1',
-      autoPark: { enabled: false, defaultIdleAfterSeconds: 7200 },
-      stands: [
-        {
-          id: 'shop-dev',
-          projectId: 'shop',
-          projectRoot: '/srv/shop',
-          roles: [
-            { kind: 'systemd', id: 'api', unit: 'shop-dev-api.service' },
-            { kind: 'systemd', id: 'web', unit: 'shop-dev-web.service' },
-            /* Declared, its unit gone: still the stand's. */
-            { kind: 'systemd', id: 'worker', unit: 'shop-dev-worker.service' },
-          ],
-        },
-      ],
-    }),
-  );
   const standCalls: StandCall[] = [];
   const processCalls: { name: string; action: AppsControlAction }[] = [];
   const systemctl: string[][] = [];
@@ -163,6 +143,7 @@ test('a stand whose declaration is gone can be removed by its units, not started
     '--',
     'shop-dev-api.service',
     'shop-dev-web.service',
+    'shop-dev-worker.service',
   ]);
 });
 

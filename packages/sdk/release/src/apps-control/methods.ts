@@ -1,14 +1,11 @@
 import path from 'node:path';
 import type { Actor } from '../../../src/actor.ts';
-import { readTextOrNull } from '../../../src/fs-presence.ts';
-import { parseJsonOrNull } from '../../../src/json-text.ts';
 import { runDevkitDev } from '../dev-stand/bin.ts';
 import { DevStandRunnerRefusal } from '../dev-stand/contract.ts';
 import { findDevStandConfig } from '../dev-stand/discover.ts';
 import { readBoundedRegularFileNoFollow } from '../dev-stand/ownership.ts';
 import { parseDevStandOwnership } from '../dev-stand/ownership-section.ts';
-import { NODE_DEV_STANDS_POLICY_FILE } from '../node/dev-stands/contract.ts';
-import { scanDevStandUnitRoles } from '../node/dev-stands/unit-roles.ts';
+import { listInstalledDevStandUnitsByRoot } from '../node/dev-stands/unit-roles.ts';
 import { deleteQuickRun, restartQuickRun, stopQuickRun } from '../quick-run/lifecycle.ts';
 import type {
   AppsControlAction,
@@ -38,29 +35,6 @@ export interface StandOfUnits {
   readonly allUnits: readonly string[];
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-/** The roles `dev-stands.json` names by unit, with the root of the stand that names each. */
-async function declaredRoles(
-  policyDir: string,
-): Promise<Map<string, { root: string; role: string }>> {
-  const text = await readTextOrNull(path.join(policyDir, NODE_DEV_STANDS_POLICY_FILE));
-  const document = text === null ? null : parseJsonOrNull(text);
-  const roles = new Map<string, { root: string; role: string }>();
-  if (!isRecord(document) || !Array.isArray(document.stands)) return roles;
-  for (const stand of document.stands) {
-    if (!isRecord(stand) || typeof stand.projectRoot !== 'string') continue;
-    if (!Array.isArray(stand.roles)) continue;
-    for (const role of stand.roles) {
-      if (isRecord(role) && typeof role.unit === 'string' && typeof role.id === 'string')
-        roles.set(role.unit, { root: stand.projectRoot, role: role.id });
-    }
-  }
-  return roles;
-}
-
 /** The stand a unit file says it belongs to (`[X-StitchDevKit-DevStand]`), or null. */
 async function ownershipOf(systemdUnitDir: string, unit: string) {
   const read = await readBoundedRegularFileNoFollow(path.join(systemdUnitDir, unit));
@@ -68,36 +42,30 @@ async function ownershipOf(systemdUnitDir: string, unit: string) {
 }
 
 /**
- * Place each unit in the stand it belongs to: its own ownership section when the file is there,
- * the role `dev-stands.json` declares for it when the file is gone. A unit neither names is
- * `unplaced`, and a request that reaches one is refused whole.
+ * Place each unit in the stand it belongs to from its `[X-StitchDevKit-DevStand]` ownership
+ * section. Any unit without installed stand ownership is `unplaced`, and a request reaching one
+ * is refused whole.
  */
 export async function standsOfUnits(input: {
   readonly units: readonly string[];
   readonly systemdUnitDir: string;
-  readonly policyDir: string;
 }): Promise<{ stands: StandOfUnits[]; unplaced: string[] }> {
-  const declared = await declaredRoles(input.policyDir);
   const byRoot = new Map<string, { roles: Set<string>; units: string[] }>();
   const unplaced: string[] = [];
   for (const unit of input.units) {
     const owned = await ownershipOf(input.systemdUnitDir, unit);
-    const placed = owned
-      ? { root: owned.root, role: owned.role }
-      : (declared.get(unit) ?? null);
-    if (placed === null) {
+    if (owned === null) {
       unplaced.push(unit);
       continue;
     }
-    const stand = byRoot.get(placed.root) ?? { roles: new Set<string>(), units: [] };
-    stand.roles.add(placed.role);
+    const stand = byRoot.get(owned.root) ?? { roles: new Set<string>(), units: [] };
+    stand.roles.add(owned.role);
     stand.units.push(unit);
-    byRoot.set(placed.root, stand);
+    byRoot.set(owned.root, stand);
   }
   const stands: StandOfUnits[] = [];
   for (const [root, stand] of byRoot) {
     const allUnits = new Set<string>();
-    for (const [unit, role] of declared) if (role.root === root) allUnits.add(unit);
     for (const unit of await installedUnitsOfRoot(input.systemdUnitDir, root))
       allUnits.add(unit);
     stands.push({
@@ -111,9 +79,7 @@ export async function standsOfUnits(input: {
 }
 
 async function installedUnitsOfRoot(systemdUnitDir: string, root: string) {
-  return (await scanDevStandUnitRoles(systemdUnitDir))
-    .filter((entry) => entry.root === root)
-    .map((entry) => entry.role.unit);
+  return listInstalledDevStandUnitsByRoot(systemdUnitDir, root);
 }
 
 function devVerb(action: AppsControlAction): string {

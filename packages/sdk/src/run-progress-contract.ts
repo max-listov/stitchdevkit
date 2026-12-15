@@ -1,5 +1,6 @@
 import { ProcessInstanceSchema } from 'stitchkit/process';
 import { z } from 'zod';
+import { type Actor, ActorSchema, StrictActorSchema } from './actor.ts';
 import { canonicalDigest } from './canonical-json.ts';
 import { RUN_PROGRESS_KINDS } from './run-progress-kinds.ts';
 import { Sha256HexSchema, UtcInstantSchema } from './wire-primitives.ts';
@@ -15,6 +16,7 @@ import { Sha256HexSchema, UtcInstantSchema } from './wire-primitives.ts';
  */
 
 export const RUN_PROGRESS_SCHEMA = 'run-progress/v1';
+export const RUN_PROGRESS_ACTOR_SCHEMA = 'run-progress-actor/v1';
 export const RUN_PROGRESS_HISTORY_SCHEMA = 'run-progress-history/v1';
 
 /** How long a finished run's verdict remains readable after the executor exits. */
@@ -22,6 +24,9 @@ export const RUN_PROGRESS_RETENTION_MS = 15 * 60_000;
 
 /** Environment variable carrying the node progress directory and run lineage to executors. */
 export const RUN_PROGRESS_ENVIRONMENT = 'DEVKIT_RUN_PROGRESS';
+
+/** Separate environment variable carrying the already-resolved actor for O(1) progress propagation without breaking older `DEVKIT_RUN_PROGRESS` parsers. */
+export const RUN_PROGRESS_ACTOR_ENVIRONMENT = 'DEVKIT_RUN_PROGRESS_ACTOR';
 
 /** Documented opt-out value for `DEVKIT_RUN_PROGRESS` so test harnesses never touch host state. */
 export const RUN_PROGRESS_DISABLED = 'off';
@@ -119,8 +124,22 @@ export const NodeRunProgressSchema = z.strictObject({
   failedStep: z.string().min(1).max(200).nullable(),
   steps: z.array(RunProgressStepSchema).min(1),
   previousSuccess: RunProgressPreviousSuccessSchema.nullable(),
+  /** Optional structured actor joined from the `.actors/<id>.json` sidecar (omitted on disk in `<id>.json` for mixed-generation compatibility). */
+  actor: ActorSchema.nullable().optional(),
 });
 export type NodeRunProgress = z.infer<typeof NodeRunProgressSchema>;
+
+export const RunProgressActorFileSchema = z.strictObject({
+  schema: z.literal(RUN_PROGRESS_ACTOR_SCHEMA),
+  id: z.uuid(),
+  actor: ActorSchema,
+});
+
+export const StrictRunProgressActorFileSchema = z.strictObject({
+  schema: z.literal(RUN_PROGRESS_ACTOR_SCHEMA),
+  id: z.uuid(),
+  actor: StrictActorSchema,
+});
 
 export const RunProgressFileSchema = z.strictObject({
   schema: z.literal(RUN_PROGRESS_SCHEMA),
@@ -206,6 +225,21 @@ export function parseRunProgressEnvironment(
 ): RunProgressEnvironment | null {
   if (raw === undefined || raw === '' || raw === RUN_PROGRESS_DISABLED) return null;
   return RunProgressEnvironmentSchema.parse(JSON.parse(raw));
+}
+
+export function formatRunProgressActorEnvironment(actor: Actor): string {
+  return JSON.stringify(StrictActorSchema.parse(actor));
+}
+
+export function parseRunProgressActorEnvironment(raw: string | undefined): Actor | null {
+  if (raw === undefined || raw === '') return null;
+  try {
+    const parsed = ActorSchema.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    // tolerates: malformed inherited DEVKIT_RUN_PROGRESS_ACTOR degrades fail-open to fresh actor resolution.
+    return null;
+  }
 }
 
 /** Active step inside a running descendant progress record linked via `parentId`. */

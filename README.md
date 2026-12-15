@@ -337,7 +337,7 @@ Signed host tarball install: [`contrib/install.sh`](./contrib/install.sh) · [`d
 - [`node-contract.md`](docs/architecture/node-contract.md) — Unified multi-section node snapshot, segmented event stream, stateless journald target logs, evolution rules and read socket permissions
 - [`node-owned-logging.md`](docs/architecture/node-owned-logging.md) — Route declarations, effective-context verification, writer receipts and scanner migration
 - [`node-update.md`](docs/architecture/node-update.md) — `devkit update`, automatic Linux/macOS schedules, progress, JSON and preview
-- [`dev-delivery.md`](docs/architecture/dev-delivery.md) — Fast reversible working-tree dev delivery (`dev:deliver`, `dev:restore`, `dev:status`) kept to inner nodes by the shared zone mark
+- [`dev-delivery.md`](docs/architecture/dev-delivery.md) — Fast reversible working-tree dev delivery (`dev:deliver`, `dev:restore`, `dev:status`) across fleet nodes carrying a valid shared zone mark
 - [`release-observation.md`](docs/architecture/release-observation.md) — Stable identity, durable journal, lifecycle events, verdicts and external availability evidence
 - [`availability-and-switching-policy.md`](docs/architecture/availability-and-switching-policy.md) — Availability measurement standard (`httpAvailabilityMeasurement`) and `zero-downtime` vs `disruptive` switching policy
 - [`traffic-switch.md`](docs/architecture/traffic-switch.md) — Node traffic switch: health-checked switch with drain, pause for single-instance roles, updates by handing its sockets to its successor, restart without lost requests

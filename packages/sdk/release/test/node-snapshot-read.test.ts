@@ -64,16 +64,6 @@ async function buildSnapshotFixture(
     }),
   );
 
-  /* The node's declaration of its stands names where `shop-dev` lives. */
-  await writeFile(
-    path.join(etcDir, 'dev-stands.json'),
-    JSON.stringify({
-      schema: 'node-dev-stands-policy/v1',
-      autoPark: { enabled: false, defaultIdleAfterSeconds: 3600 },
-      stands: [{ id: 'shop-dev', projectId: 'shop', projectRoot: '/srv/dev/shop' }],
-    }),
-  );
-
   const runEnvelopeFile = path.join(etcDir, 'run-envelope.json');
   if (options.corruptRunEnvelope) {
     await writeFile(runEnvelopeFile, '{ not valid json');
@@ -336,6 +326,7 @@ async function buildSnapshotFixture(
           {
             id: 'shop-dev',
             projectId: 'shop',
+            projectRoot: '/srv/dev/shop',
             state: 'pinned',
             since: NOW_ISO,
             permanent: false,

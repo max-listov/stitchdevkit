@@ -22,15 +22,15 @@ import {
   type DevStandWakeOutcome,
   DevStandWakeOutcomeSchema,
   type NodeDevStandDeclaration,
-  type NodeDevStandsPolicy,
+  type NodeDevStandsConfig,
   resolveWakeDeclaration,
 } from './contract.ts';
 import { DevStandError } from './errors.ts';
 import {
+  discoverNodeDevStands,
   isStandPermanent,
   mutateDevStandsState,
   readDevStandsState,
-  readNodeDevStandsPolicy,
   resolveDevStandsStateRoot,
   withDevStandLock,
 } from './policy-store.ts';
@@ -48,24 +48,18 @@ import {
   verifyStandReadinessAndRoutes,
 } from './role-control.ts';
 
-function requireDeclaredStand(
-  policy: NodeDevStandsPolicy | null,
+function requireInstalledStand(
+  config: NodeDevStandsConfig,
   standId: string,
-): { policy: NodeDevStandsPolicy; stand: NodeDevStandDeclaration } {
-  if (!policy) {
-    throw new DevStandError(
-      'policy-unreadable',
-      'dev stands policy is not configured on this node',
-    );
-  }
-  const stand = policy.stands.find((entry) => entry.id === standId);
+): { config: NodeDevStandsConfig; stand: NodeDevStandDeclaration } {
+  const stand = config.stands.find((entry) => entry.id === standId);
   if (!stand) {
     throw new DevStandError(
       'stand-not-found',
-      `dev stand "${standId}" is not declared in node policy`,
+      `dev stand "${standId}" is not installed on this node`,
     );
   }
-  return { policy, stand };
+  return { config, stand };
 }
 
 async function runDeclaredWakeCommand(input: {
@@ -120,10 +114,10 @@ export async function parkDevStand(input: {
   surface?: AppsControlSurface;
   actor?: Actor;
 }): Promise<DevStandParkOutcome> {
-  const rawPolicy = await readNodeDevStandsPolicy(input.profileFile, {
+  const discovered = await discoverNodeDevStands(input.profileFile, {
     systemdUnitDir: input.systemdUnitDir,
   });
-  const { policy, stand } = requireDeclaredStand(rawPolicy, input.standId);
+  const { config, stand } = requireInstalledStand(discovered, input.standId);
   const stateRoot = await resolveDevStandsStateRoot(input);
   const now = () => (input.now ?? (() => new Date()))();
 
@@ -137,7 +131,7 @@ export async function parkDevStand(input: {
   );
   function parkLocked() {
     return withDevStandLock(stateRoot, stand.id, async () => {
-      if (isStandPermanent(policy, stand)) {
+      if (isStandPermanent(config, stand)) {
         throw new DevStandError(
           'stand-permanent',
           `dev stand "${stand.id}" is protected as a permanent service and cannot be parked`,
@@ -269,10 +263,10 @@ export async function wakeDevStand(input: {
   surface?: AppsControlSurface;
   actor?: Actor;
 }): Promise<DevStandWakeOutcome> {
-  const rawPolicy = await readNodeDevStandsPolicy(input.profileFile, {
+  const discovered = await discoverNodeDevStands(input.profileFile, {
     systemdUnitDir: input.systemdUnitDir,
   });
-  const { stand } = requireDeclaredStand(rawPolicy, input.standId);
+  const { stand } = requireInstalledStand(discovered, input.standId);
   const stateRoot = await resolveDevStandsStateRoot(input);
   const now = () => (input.now ?? (() => new Date()))();
   const wake = resolveWakeDeclaration(stand);
@@ -384,7 +378,7 @@ async function sweepColdStand(
   }
 }
 
-/** Evaluates every stand declared in `dev-stands.json` and auto-parks idle stands when enabled. */
+/** Evaluates every installed dev stand on this node and auto-parks idle stands when enabled. */
 export async function sweepIdleDevStands(
   input: {
     profileFile?: string;
@@ -400,19 +394,24 @@ export async function sweepIdleDevStands(
   autoParkEnabled: boolean;
   actions: SweepStandAction[];
 }> {
-  const policy = await readNodeDevStandsPolicy(input.profileFile, {
+  const config = await discoverNodeDevStands(input.profileFile, {
     systemdUnitDir: input.systemdUnitDir,
   });
-  if (!policy) {
-    return { policyConfigured: false, autoParkEnabled: false, actions: [] };
+  const policyConfigured = config.stands.length > 0 || config.parkingPolicyConfigured;
+  if (config.stands.length === 0) {
+    return {
+      policyConfigured,
+      autoParkEnabled: config.autoPark.enabled,
+      actions: [],
+    };
   }
   const stateRoot = await resolveDevStandsStateRoot(input);
   const storedState = await readDevStandsState(stateRoot);
   const nowDate = (input.now ?? (() => new Date()))();
   const actions: SweepStandAction[] = [];
 
-  for (const stand of policy.stands) {
-    if (isStandPermanent(policy, stand)) {
+  for (const stand of config.stands) {
+    if (isStandPermanent(config, stand)) {
       actions.push({ standId: stand.id, action: 'skipped-permanent' });
       continue;
     }
@@ -443,7 +442,7 @@ export async function sweepIdleDevStands(
       roles,
       recoverableExistingCount: existingCount,
       activity,
-      defaultIdleAfterSeconds: policy.autoPark.defaultIdleAfterSeconds,
+      defaultIdleAfterSeconds: config.autoPark.defaultIdleAfterSeconds,
       now: nowDate,
     });
     if (computed.state === 'pinned') {
@@ -459,7 +458,7 @@ export async function sweepIdleDevStands(
       });
     } else if (computed.state === 'hot') {
       actions.push({ standId: stand.id, action: 'hot' });
-    } else if (!policy.autoPark.enabled) {
+    } else if (!config.autoPark.enabled) {
       await mutateDevStandsState(stateRoot, (state) => {
         const prior = state.stands[stand.id];
         state.stands[stand.id] = {
@@ -500,8 +499,8 @@ export async function sweepIdleDevStands(
     }
   }
   return {
-    policyConfigured: true,
-    autoParkEnabled: policy.autoPark.enabled,
+    policyConfigured,
+    autoParkEnabled: config.autoPark.enabled,
     actions,
   };
 }

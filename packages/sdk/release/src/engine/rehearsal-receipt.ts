@@ -13,6 +13,7 @@ import { readReleasePassportFacts } from '../release/passport-read.ts';
 import { assertProductionRuntimeManifestForActivation } from '../runtime/manifest.ts';
 import { createRevisionBoundSystemdUnits } from '../supervisor/systemd-boot-binding.ts';
 import { createScheduledSystemdUnitsOf } from '../supervisor/systemd-schedule-units.ts';
+import { createStandbySystemdUnits } from '../supervisor/systemd-standby-units.ts';
 import { verifyRevisionBoundSystemdUnits } from '../supervisor/systemd-unit-artifact.ts';
 import {
   assertBuildInputFingerprints,
@@ -346,11 +347,19 @@ async function assertReceiptBodyIntegrity(
     issuedPorts: options.nodeIssuedPorts,
     previousSha: receipt.expectedCurrentSha,
   });
-  const managedUnits = createRevisionBoundSystemdUnits({
-    project: options.project,
-    releaseSha: options.sha,
-    issuedPorts: options.nodeIssuedPorts,
-  });
+  const managedUnits = [
+    ...createRevisionBoundSystemdUnits({
+      project: options.project,
+      releaseSha: options.sha,
+      issuedPorts: options.nodeIssuedPorts,
+    }),
+    ...createStandbySystemdUnits({
+      project: options.project,
+      releaseSha: options.sha,
+      issuedPorts: options.nodeIssuedPorts,
+      standbyPorts: options.nodeIssuedStandbyPorts,
+    }),
+  ];
   const engineOwnedPaths = createEngineOwnedReleasePaths(
     [
       ...managedUnits.map((unit) => unit.unit),
@@ -391,6 +400,7 @@ export async function assertRetainedReceiptIntactForReseal(
     releaseSha: options.sha,
     releaseRoot: layout.releaseRoot,
     issuedPorts: options.nodeIssuedPorts,
+    standbyPorts: options.nodeIssuedStandbyPorts,
   });
   const { candidateDigest: storedDigest, ...receiptContent } = receipt;
   if (candidateDigest(receiptContent) !== storedDigest)
@@ -436,6 +446,7 @@ export async function validateRehearsalReceipt(
     releaseSha: options.sha,
     releaseRoot: layout.releaseRoot,
     issuedPorts: options.nodeIssuedPorts,
+    standbyPorts: options.nodeIssuedStandbyPorts,
   });
   if (!(await pathExists(layout.rehearsalReceiptPath))) {
     throw new Error('Candidate receipt is missing; run rehearsal again');

@@ -1,12 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { observeProcessInstance, type ProcessInstance } from 'stitchkit/process';
+import { type Actor, StrictActorSchema } from './actor.ts';
+import { loadOnDemand } from './load-on-demand.ts';
 import {
   computeRunPlanDigest,
+  formatRunProgressActorEnvironment,
   formatRunProgressEnvironment,
   type NodeRunProgress,
   NodeRunProgressSchema,
+  parseRunProgressActorEnvironment,
   parseRunProgressEnvironment,
+  RUN_PROGRESS_ACTOR_ENVIRONMENT,
   RUN_PROGRESS_ENVIRONMENT,
   RUN_PROGRESS_HISTORY_SCHEMA,
   RUN_PROGRESS_SCHEMA,
@@ -21,6 +26,7 @@ import {
 import {
   readRunProgressHistory,
   sweepExpiredRunProgress,
+  writeRunProgressActorFile,
   writeRunProgressFile,
   writeRunProgressHistory,
 } from './run-progress-files.ts';
@@ -67,6 +73,8 @@ export interface OpenRunProgressInput {
   retentionMs?: number;
   /** Observational diagnostics sink; never fails the run itself. */
   report?: (line: string) => void;
+  /** Optional already-resolved actor; overrides `DEVKIT_RUN_PROGRESS_ACTOR` and skips local resolution. */
+  actor?: Actor | null;
 }
 
 function activeCurrentStep(
@@ -126,6 +134,59 @@ function resolveRunProgressCwd(explicit: string | null | undefined): string | nu
   }
 }
 
+async function resolveRunProgressActor(
+  input: Pick<OpenRunProgressInput, 'actor' | 'environment'>,
+  environment: Readonly<Record<string, string | undefined>>,
+): Promise<Actor | null> {
+  if (input.actor !== undefined) {
+    if (input.actor === null) return null;
+    const parsed = StrictActorSchema.safeParse(input.actor);
+    return parsed.success ? parsed.data : null;
+  }
+  const inheritedActor = parseRunProgressActorEnvironment(
+    environment[RUN_PROGRESS_ACTOR_ENVIRONMENT],
+  );
+  if (inheritedActor !== null) return inheritedActor;
+  try {
+    const { resolveActorAsync } = await loadOnDemand(
+      () => import('../release/src/actor/resolve.ts'),
+    );
+    return await resolveActorAsync(
+      input.environment !== undefined ? { env: input.environment } : undefined,
+    );
+  } catch {
+    // tolerates: malformed actor override env or transient resolver error never blocks progress observation.
+    return null;
+  }
+}
+
+async function resolveProgressContext(
+  input: Pick<OpenRunProgressInput, 'progressRoot' | 'visibility'>,
+  environment: Readonly<Record<string, string | undefined>>,
+): Promise<RunProgressEnvironment | null> {
+  if (input.progressRoot !== undefined) {
+    if (
+      refusesRealNodeRoot(environment) &&
+      (await isHostRunProgressRoot(input.progressRoot))
+    ) {
+      return null;
+    }
+    const inherited = parseRunProgressEnvironment(environment[RUN_PROGRESS_ENVIRONMENT]);
+    return {
+      root: input.progressRoot,
+      runId: inherited?.runId ?? null,
+      parentId: inherited?.parentId ?? null,
+      admissionId: inherited?.admissionId ?? null,
+      namedRunId: inherited?.namedRunId ?? null,
+      label: inherited?.label ?? null,
+      project: inherited?.project ?? null,
+      scope: inherited?.scope ?? null,
+      visibility: input.visibility ?? inherited?.visibility ?? 'private',
+    };
+  }
+  return resolveStandaloneProgressContext(environment);
+}
+
 /**
  * Open a live node progress record for an executor run (quality check, gate waves, consumer
  * verify, release). Observational by design: if the progress store cannot be written, the error
@@ -143,30 +204,7 @@ export async function openRunProgress(
 
   let context: RunProgressEnvironment | null;
   try {
-    if (input.progressRoot !== undefined) {
-      if (
-        refusesRealNodeRoot(environment) &&
-        (await isHostRunProgressRoot(input.progressRoot))
-      ) {
-        return NOOP_SESSION;
-      }
-      const inherited = parseRunProgressEnvironment(
-        environment[RUN_PROGRESS_ENVIRONMENT],
-      );
-      context = {
-        root: input.progressRoot,
-        runId: inherited?.runId ?? null,
-        parentId: inherited?.parentId ?? null,
-        admissionId: inherited?.admissionId ?? null,
-        namedRunId: inherited?.namedRunId ?? null,
-        label: inherited?.label ?? null,
-        project: inherited?.project ?? null,
-        scope: inherited?.scope ?? null,
-        visibility: input.visibility ?? inherited?.visibility ?? 'private',
-      };
-    } else {
-      context = await resolveStandaloneProgressContext(environment);
-    }
+    context = await resolveProgressContext(input, environment);
   } catch (error) {
     report(
       `→ run progress observation unavailable: ${error instanceof Error ? error.message : String(error)}`,
@@ -180,6 +218,8 @@ export async function openRunProgress(
     report('→ run progress observation unavailable: process identity unreadable');
     return NOOP_SESSION;
   }
+
+  const actor = await resolveRunProgressActor(input, environment);
 
   const processInstance: ProcessInstance = observedProcess.instance;
   const root = context.root;
@@ -252,6 +292,16 @@ export async function openRunProgress(
     return NOOP_SESSION;
   }
 
+  if (actor !== null && actor.kind !== 'unknown') {
+    try {
+      await writeRunProgressActorFile(root, id, actor, visibility);
+    } catch (error) {
+      report(
+        `→ run progress actor write failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
   // tolerates: sweeping expired sibling progress files is maintenance and never blocks the active run.
   const maintenance = sweepExpiredRunProgress(root, {
     now,
@@ -298,6 +348,10 @@ export async function openRunProgress(
     scope: context.scope,
     visibility,
   });
+  const childActorEnvValue =
+    actor !== null && actor.kind !== 'unknown'
+      ? formatRunProgressActorEnvironment(actor)
+      : null;
 
   return {
     id,
@@ -402,7 +456,12 @@ export async function openRunProgress(
       await maintenance;
     },
     childEnvironment(): Record<string, string> {
-      return { [RUN_PROGRESS_ENVIRONMENT]: childEnvValue };
+      return {
+        [RUN_PROGRESS_ENVIRONMENT]: childEnvValue,
+        ...(childActorEnvValue !== null
+          ? { [RUN_PROGRESS_ACTOR_ENVIRONMENT]: childActorEnvValue }
+          : {}),
+      };
     },
   };
 }

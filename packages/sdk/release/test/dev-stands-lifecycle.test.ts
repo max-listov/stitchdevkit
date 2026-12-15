@@ -18,8 +18,8 @@ import {
   wakeDevStand,
 } from '../src/node/dev-stands/park-wake.ts';
 import {
+  discoverNodeDevStands,
   pinDevStand,
-  readNodeDevStandsPolicy,
 } from '../src/node/dev-stands/policy-store.ts';
 import { readNodeDevStands } from '../src/node/dev-stands/read.ts';
 import {
@@ -273,9 +273,34 @@ describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idl
       ),
     );
 
-    // Render devkit-dev unit into unitDir — dev-stands.json omits `roles`!
+    await writeFile(
+      path.join(projectRoot, '.passport.json'),
+      `${JSON.stringify({
+        identity: {
+          repositoryId: 'example-org/example-service',
+          project: 'example-service',
+        },
+      })}\n`,
+    );
+
+    // Render devkit-dev unit with lifecycle metadata into unitDir — zero manual dev-stands.json!
     const devStandDecl = defineDevStand({
       id: 'demo-stand',
+      permanent: false,
+      recoverablePaths: ['node_modules', 'dist'],
+      wake: {
+        lockfile: 'bun.lock',
+        install: ['bun', 'install', '--frozen-lockfile'],
+        build: ['bun', 'run', 'build'],
+        requiredDiskBytes: 64 * 1024 * 1024,
+        requiredMemoryBytes: 64 * 1024 * 1024,
+        commandTimeoutMs: 120_000,
+        readinessUrls: [`http://127.0.0.1:${port}/health`],
+        externalUrls: [`http://127.0.0.1:${port}/`],
+        probeTimeoutMs: 30_000,
+        probeIntervalMs: 100,
+      },
+      activity: { idleAfterSeconds: 1800, ignoredPaths: [] },
       roles: [
         {
           id: 'web',
@@ -315,7 +340,7 @@ describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idl
     };
 
     const profileFile = path.join(etcDir, 'apps-profile.json');
-    const policyFile = path.join(etcDir, 'dev-stands.json');
+    const parkingFile = path.join(etcDir, 'dev-stand-parking.json');
     await writeFile(
       profileFile,
       `${JSON.stringify({
@@ -327,40 +352,19 @@ describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idl
       })}\n`,
     );
     await writeFile(
-      policyFile,
+      parkingFile,
       `${JSON.stringify({
-        schema: 'node-dev-stands-policy/v1',
+        schema: 'dev-stand-parking/v1',
         autoPark: { enabled: true, defaultIdleAfterSeconds: 1800 },
-        stands: [
-          {
-            id: 'demo-stand',
-            projectId: 'example-service',
-            projectRoot,
-            permanent: false,
-            recoverablePaths: ['node_modules', 'dist'],
-            wake: {
-              lockfile: 'bun.lock',
-              install: ['bun', 'install', '--frozen-lockfile'],
-              build: ['bun', 'run', 'build'],
-              requiredDiskBytes: 64 * 1024 * 1024,
-              requiredMemoryBytes: 64 * 1024 * 1024,
-              commandTimeoutMs: 120_000,
-              readinessUrls: [`http://127.0.0.1:${port}/health`],
-              externalUrls: [`http://127.0.0.1:${port}/`],
-              probeTimeoutMs: 30_000,
-              probeIntervalMs: 100,
-            },
-            activity: { idleAfterSeconds: 1800, ignoredPaths: [] },
-          },
-        ],
       })}\n`,
     );
 
-    const resolvedPolicy = await readNodeDevStandsPolicy(profileFile, {
+    const resolvedConfig = await discoverNodeDevStands(profileFile, {
       systemdUnitDir: unitDir,
     });
-    const standDecl = resolvedPolicy?.stands[0];
+    const standDecl = resolvedConfig.stands[0];
     if (!standDecl) throw new Error('expected resolved stand');
+    expect(standDecl.projectId).toBe('example-service');
     expect(standDecl.roles).toEqual([
       {
         kind: 'systemd',
@@ -395,6 +399,7 @@ describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idl
       // Backdate source files, write runtime noise & ping /health: must STILL be idle.
       const threeHoursAgo = new Date(Date.now() - 3 * 3_600_000);
       for (const rel of [
+        '.passport.json',
         'package.json',
         'bun.lock',
         'src/app.ts',
@@ -463,6 +468,7 @@ describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idl
         reason: 'active review',
         setBy: 'observer-agent',
         profileFile,
+        systemdUnitDir: unitDir,
       });
       expect(pinned.status).toBe('pinned');
       const pinnedSweep = await sweepIdleDevStands({
@@ -618,11 +624,13 @@ describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idl
     const root = await tempRoot('dev-stands-unknown-');
     const etcDir = path.join(root, 'etc');
     const stateRoot = path.join(root, 'state');
+    const unitDir = path.join(root, 'systemd-units');
     const emptyProject = path.join(root, 'empty-stand');
     const unreadableProject = path.join(root, 'unreadable-stand');
     for (const dir of [
       etcDir,
       stateRoot,
+      unitDir,
       path.join(emptyProject, 'node_modules'),
       path.join(unreadableProject, 'src/locked'),
       path.join(unreadableProject, 'node_modules'),
@@ -636,35 +644,69 @@ describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idl
     );
     await writeFile(path.join(unreadableProject, 'node_modules/a.js'), '1\n');
 
-    const mkDecl = (id: string, projectId: string, projectRoot: string) => ({
-      id,
-      projectId,
-      projectRoot,
-      permanent: false,
-      recoverablePaths: ['node_modules'],
-      roles: [],
-    });
+    const standTargets: ReadonlyArray<readonly [string, string]> = [
+      ['empty-stand', emptyProject],
+      ['unreadable-stand', unreadableProject],
+    ];
+    for (const [id, projectRoot] of standTargets) {
+      const rendered = renderDevStandPlan({
+        declaration: defineDevStand({
+          id,
+          recoverablePaths: ['node_modules'],
+          roles: [
+            {
+              id: 'web',
+              command: { executable: 'bun', args: ['index.ts'] },
+              memoryPause: { mode: 'pausable', reason: 'test' },
+            },
+          ],
+        }),
+        repoRoot: projectRoot,
+        user: 'devuser',
+        group: 'devgroup',
+        resolvedExecutables: { web: process.execPath },
+      });
+      for (const unit of rendered.units) {
+        await writeFile(path.join(unitDir, unit.unit), unit.contents);
+      }
+    }
+
+    const fakeSystemctl = path.join(root, 'fake-systemctl-inactive');
+    await writeFile(
+      fakeSystemctl,
+      [
+        '#!/usr/bin/env bun',
+        'const [cmd] = Bun.argv.slice(2);',
+        'if (cmd === "show") {',
+        '  console.log("LoadState=loaded\\nActiveState=inactive\\nMainPID=0\\nTasksCurrent=0");',
+        '  process.exit(0);',
+        '}',
+        'process.exit(0);',
+      ].join('\n'),
+    );
+    await chmod(fakeSystemctl, 0o755);
+
     const profileFile = path.join(etcDir, 'apps-profile.json');
     await writeFile(
       profileFile,
       `${JSON.stringify({ schema: 'host-apps-profile/v1', mode: 'systemd', nodeId: 'dev-node-2', environment: 'development', stateRoot })}\n`,
     );
     await writeFile(
-      path.join(etcDir, 'dev-stands.json'),
+      path.join(etcDir, 'dev-stand-parking.json'),
       `${JSON.stringify({
-        schema: 'node-dev-stands-policy/v1',
+        schema: 'dev-stand-parking/v1',
         autoPark: { enabled: true, defaultIdleAfterSeconds: 1 },
-        stands: [
-          mkDecl('empty-stand', 'example-empty', emptyProject),
-          mkDecl('unreadable-stand', 'example-locked', unreadableProject),
-        ],
       })}\n`,
     );
 
     const lockedDir = path.join(unreadableProject, 'src/locked');
     await chmod(lockedDir, 0o000);
     try {
-      const read = await readNodeDevStands({ profileFile, systemdUnitDir: null });
+      const read = await readNodeDevStands({
+        profileFile,
+        systemdUnitDir: unitDir,
+        roleOptions: { systemctlCommand: fakeSystemctl },
+      });
       const emptyView = read.stands.find((entry) => entry.id === 'empty-stand');
       expect(emptyView?.state).toBe('unknown');
       expect(emptyView?.activity.status).toBe('unavailable');
@@ -672,7 +714,8 @@ describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idl
 
       const swept = await sweepIdleDevStands({
         profileFile,
-        systemdUnitDir: null,
+        systemdUnitDir: unitDir,
+        roleOptions: { systemctlCommand: fakeSystemctl },
         now: () => new Date(Date.now() + 3_600_000),
       });
       expect(swept.actions.find((entry) => entry.standId === 'empty-stand')?.action).toBe(

@@ -61,9 +61,14 @@ export function deploymentPortRequests(input: {
   placements: readonly DeclaredPlacement[];
   identity: ReleaseObservationIdentity | null;
   routes: readonly NodeRouteFragment[];
+  /** Listening address of the node's traffic switch (`host:port`); routes proxying to it do not name a process port. */
+  switchListen?: string | null;
 }): DeploymentPortRequests {
   const { project, identity } = input;
   const environment = identity?.environment;
+  const switchOrigin = input.switchListen
+    ? new URL(`http://${input.switchListen}`).origin
+    : null;
   const own = identity
     ? input.routes.filter(
         (route) => canonicalJson(route.identity) === canonicalJson(identity),
@@ -77,6 +82,8 @@ export function deploymentPortRequests(input: {
     const served = claims.get(variable) ?? [];
     for (const route of own) {
       if (!route.domains.includes(placement.domain)) continue;
+      if (switchOrigin !== null && URL.parse(route.upstream)?.origin === switchOrigin)
+        continue;
       const port = routeUpstreamPort(route.upstream);
       if (port !== null) served.push({ port, source: 'route', domain: placement.domain });
     }

@@ -86,63 +86,90 @@ const PreferredBinDirSchema = z.string().superRefine((value, ctx) => {
   }
 });
 
-/** Machine-wide defaults for `devkit-dev` stored at `/etc/stitchdevkit/dev-stand-defaults.json`. */
-export const DevStandHostDefaultsSchema = z
-  .strictObject({
-    schema: z.literal('dev-stand-host-defaults/v1'),
-    user: PosixIdentityNameSchema.optional(),
-    group: PosixIdentityNameSchema.optional(),
-    allowRoot: z.boolean().optional(),
-    bunPath: HostBunPathSchema.optional(),
-    preferredBinDirs: z.array(PreferredBinDirSchema).min(1).max(32).optional(),
-  })
-  .superRefine((defaults, ctx) => {
-    if (defaults.user === 'root' && defaults.allowRoot === false) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['allowRoot'],
-        message: 'user "root" contradicts allowRoot: false',
-      });
-    }
-    if (
-      defaults.user !== undefined &&
-      defaults.user !== 'root' &&
-      defaults.allowRoot === true
-    ) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['allowRoot'],
-        message: `non-root user "${defaults.user}" contradicts allowRoot: true`,
-      });
-    }
-    if (
-      defaults.bunPath !== undefined &&
-      isInsideRootDirectory('/root', defaults.bunPath) &&
-      defaults.user !== 'root' &&
-      defaults.allowRoot !== true
-    ) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['bunPath'],
-        message:
-          'bunPath inside /root requires user "root" or allowRoot: true, or a shared executable path such as /usr/local/bin/bun',
-      });
-    }
-    if (defaults.preferredBinDirs !== undefined) {
-      const seen = new Set<string>();
-      for (const [index, dir] of defaults.preferredBinDirs.entries()) {
-        if (seen.has(dir)) {
-          ctx.addIssue({
-            code: 'custom',
-            path: ['preferredBinDirs', index],
-            message: `duplicate preferredBinDirs entry "${dir}"`,
-          });
-        } else {
-          seen.add(dir);
-        }
+const DEV_STAND_HOST_DEFAULTS_SHAPE = {
+  schema: z.literal('dev-stand-host-defaults/v1'),
+  user: PosixIdentityNameSchema.optional(),
+  group: PosixIdentityNameSchema.optional(),
+  allowRoot: z.boolean().optional(),
+  bunPath: HostBunPathSchema.optional(),
+  preferredBinDirs: z.array(PreferredBinDirSchema).min(1).max(32).optional(),
+};
+
+type DevStandHostDefaultsFields = {
+  user?: string | undefined;
+  group?: string | undefined;
+  allowRoot?: boolean | undefined;
+  bunPath?: string | undefined;
+  preferredBinDirs?: readonly string[] | undefined;
+};
+
+function validateDevStandHostDefaults(
+  defaults: DevStandHostDefaultsFields,
+  ctx: z.RefinementCtx,
+): void {
+  if (defaults.user === 'root' && defaults.allowRoot === false) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['allowRoot'],
+      message: 'user "root" contradicts allowRoot: false',
+    });
+  }
+  if (
+    defaults.user !== undefined &&
+    defaults.user !== 'root' &&
+    defaults.allowRoot === true
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['allowRoot'],
+      message: `non-root user "${defaults.user}" contradicts allowRoot: true`,
+    });
+  }
+  if (
+    defaults.bunPath !== undefined &&
+    isInsideRootDirectory('/root', defaults.bunPath) &&
+    defaults.user !== 'root' &&
+    defaults.allowRoot !== true
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['bunPath'],
+      message:
+        'bunPath inside /root requires user "root" or allowRoot: true, or a shared executable path such as /usr/local/bin/bun',
+    });
+  }
+  if (defaults.preferredBinDirs !== undefined) {
+    const seen = new Set<string>();
+    for (const [index, dir] of defaults.preferredBinDirs.entries()) {
+      if (seen.has(dir)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['preferredBinDirs', index],
+          message: `duplicate preferredBinDirs entry "${dir}"`,
+        });
+      } else {
+        seen.add(dir);
       }
     }
-  });
+  }
+}
+
+/**
+ * Strict machine-wide defaults schema for `devkit-dev` stored at `/etc/stitchdevkit/dev-stand-defaults.json`.
+ * Used by `node-policy check`/`write` so typos and unknown keys are refused when authoring.
+ */
+export const DevStandHostDefaultsSchema = z
+  .strictObject(DEV_STAND_HOST_DEFAULTS_SHAPE)
+  .superRefine(validateDevStandHostDefaults);
+
+/**
+ * Forward-compatible reader schema for `/etc/stitchdevkit/dev-stand-defaults.json`:
+ * accepts and strips unknown additive keys within `dev-stand-host-defaults/v1` so older
+ * consumer DevKit installations keep reading host defaults when a newer version adds optional fields.
+ */
+export const DevStandHostDefaultsReaderSchema = z
+  .object(DEV_STAND_HOST_DEFAULTS_SHAPE)
+  .superRefine(validateDevStandHostDefaults);
 
 export type DevStandHostDefaults = z.infer<typeof DevStandHostDefaultsSchema>;
 

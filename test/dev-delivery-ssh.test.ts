@@ -128,8 +128,8 @@ describe('dev delivery SSH single implementation', () => {
       expect(record1?.sourceLabel).toBe('working-tree-ssh');
       expect(await readdir(fixture.remoteTmpRoot)).toEqual([]);
 
-      // Negative control: an outer node refuses even with --allow-production.
-      await writeNodeZone(fixture.targetRoot, 'outer\n');
+      // Negative control: a machine without a zone refuses even with --allow-production.
+      await writeNodeZone(fixture.targetRoot, null);
       await expect(
         deliverDevBuildViaSsh({
           host: 'fixture-host',
@@ -138,10 +138,10 @@ describe('dev delivery SSH single implementation', () => {
           allowProduction: true,
           ...transport,
         }),
-      ).rejects.toThrow('dev-delivery-outer-node-refused');
-      await writeNodeZone(fixture.targetRoot, 'inner\n');
+      ).rejects.toThrow('node-zone-missing');
 
-      // Second SSH delivery of the same version replaces the previous dev slot and preserves signed metadata.
+      // Positive control: an outer fleet node accepts SSH dev delivery and replaces the previous dev slot.
+      await writeNodeZone(fixture.targetRoot, 'outer\n');
       const delivered2 = await deliverDevBuildViaSsh({
         host: 'fixture-host',
         build: build2,
@@ -149,6 +149,7 @@ describe('dev delivery SSH single implementation', () => {
         allowProduction: false,
         ...transport,
       });
+      await writeNodeZone(fixture.targetRoot, 'inner\n');
       expect(delivered2.observedDevBuildHash).toBe(build2.buildHash);
       expect(
         await Bun.file(
@@ -366,20 +367,25 @@ describe('dev delivery SSH single implementation', () => {
     const libraryBefore = (await readdir(fixture.paths.libraryRoot)).sort();
 
     try {
-      // Negative control: an outer node refuses even in dry-run with --allow-production.
+      // Positive control: an outer fleet node succeeds in dry-run without writing node state.
       await writeNodeZone(fixture.targetRoot, 'outer\n');
-      await expect(
-        deliverDevBuildViaSsh({
-          host: 'fixture-host',
-          build: dryRunBuild,
-          confirm: false,
-          allowProduction: true,
-          ...transport,
-        }),
-      ).rejects.toThrow('dev-delivery-outer-node-refused');
+      const outerDryRun = await deliverDevBuildViaSsh({
+        host: 'fixture-host',
+        build: dryRunBuild,
+        confirm: false,
+        allowProduction: false,
+        ...transport,
+      });
+      expect(outerDryRun).toEqual({
+        host: 'fixture-host',
+        status: 'dry-run',
+        buildHash,
+        generationName: dryRunBuild.generationName,
+        previousReleaseVersion: '0.297.0',
+      });
       expect(await readdir(fixture.remoteTmpRoot)).toEqual([]);
 
-      // Negative control: a machine without a zone refuses in dry-run, never taken for an inner one.
+      // Negative control: a machine without a zone refuses in dry-run.
       await writeNodeZone(fixture.targetRoot, null);
       await expect(
         deliverDevBuildViaSsh({

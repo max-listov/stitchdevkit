@@ -14,6 +14,7 @@ import {
   revisionBoundSystemdUnitArtifactPath,
 } from './systemd-boot-binding.ts';
 import { createScheduledSystemdUnitsOf } from './systemd-schedule-units.ts';
+import { createStandbySystemdUnits } from './systemd-standby-units.ts';
 
 /**
  * Validate the exact immutable artifacts with the target parser. The artifact
@@ -31,6 +32,7 @@ export async function verifyRevisionBoundSystemdUnits(input: {
   releaseSha: string;
   releaseRoot: string;
   issuedPorts: Readonly<Record<string, string>> | undefined;
+  standbyPorts?: Readonly<Record<string, string>> | undefined;
 }): Promise<void> {
   if (process.platform !== 'linux') return;
   const units = [
@@ -41,8 +43,14 @@ export async function verifyRevisionBoundSystemdUnits(input: {
     }),
     ...createScheduledSystemdUnitsOf(input).flatMap((one) => [one.service, one.timer]),
   ];
+  const standbyUnits = createStandbySystemdUnits({
+    project: input.project,
+    releaseSha: input.releaseSha,
+    issuedPorts: input.issuedPorts,
+    standbyPorts: input.standbyPorts,
+  });
   /* A release with no unit of the engine's has nothing to verify, and its manifest is not read. */
-  if (units.length === 0) return;
+  if (units.length === 0 && standbyUnits.length === 0) return;
   const recorded = await readRecordedReleaseUnits(input.releaseRoot);
   const recordedSha = new Map(recorded?.map((unit) => [unit.unit, unit.sha256]) ?? []);
   for (const unit of units) {
@@ -56,6 +64,15 @@ export async function verifyRevisionBoundSystemdUnits(input: {
       artifact,
       unit: unit.unit,
       expectedSha256,
+      cwd: input.releaseRoot,
+    });
+  }
+  for (const unit of standbyUnits) {
+    const artifact = revisionBoundSystemdUnitArtifactPath(input.releaseRoot, unit.unit);
+    await verifySystemdUnitArtifact({
+      artifact,
+      unit: unit.unit,
+      expectedSha256: unit.sha256,
       cwd: input.releaseRoot,
     });
   }

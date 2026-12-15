@@ -9,7 +9,6 @@ import { createReleaseLayout, getActiveReleaseSha } from '../src/engine/layout.t
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { HostAppRowSchema, HostAppsSnapshotSchema } from '../src/host-apps/contract.ts';
 import { ManagedApplicationReleaseDeclarationSchema } from '../src/managed-application/managed-application-release-schema.ts';
-import { NodeDevStandsPolicySchema } from '../src/node/dev-stands/contract.ts';
 import {
   ReleaseMemoryPauseSchema,
   readReleaseMemoryPauseOrNull,
@@ -231,51 +230,6 @@ describe('frozen 0.309 schema compatibility and removed-contract refusals', () =
       contract: 'unknown-future-contract',
     });
     expect(readBackFuture.contract).toBe('unsupported');
-  });
-
-  test('dev-stands.json refuses removed pm2 and pidfile role kinds by name with devkit.dev.ts guidance', () => {
-    const legacyPolicy = (role: Record<string, unknown>) => ({
-      schema: 'node-dev-stands-policy/v1',
-      autoPark: {
-        enabled: true,
-        defaultIdleAfterSeconds: 1_800,
-      },
-      stands: [
-        {
-          id: 'shop',
-          projectId: 'shop',
-          projectRoot: '/srv/dev/shop',
-          roles: [role],
-        },
-      ],
-    });
-
-    const pm2Attempt = NodeDevStandsPolicySchema.safeParse(
-      legacyPolicy({ id: 'web', kind: 'pm2', processName: 'shop-dev' }),
-    );
-    expect(pm2Attempt.success).toBe(false);
-    if (!pm2Attempt.success) {
-      const message = pm2Attempt.error.issues.map((issue) => issue.message).join('; ');
-      expect(message).toContain('pm2');
-      expect(message).toContain('devkit.dev.ts');
-    }
-
-    const pidfileAttempt = NodeDevStandsPolicySchema.safeParse(
-      legacyPolicy({
-        id: 'web',
-        kind: 'pidfile',
-        pidFile: '/tmp/shop.pid',
-        startCommand: ['bun', 'run', 'dev'],
-      }),
-    );
-    expect(pidfileAttempt.success).toBe(false);
-    if (!pidfileAttempt.success) {
-      const message = pidfileAttempt.error.issues
-        .map((issue) => issue.message)
-        .join('; ');
-      expect(message).toContain('pidfile');
-      expect(message).toContain('devkit.dev.ts');
-    }
   });
 
   test('managed application declaration refuses removed runtime.mode field', () => {

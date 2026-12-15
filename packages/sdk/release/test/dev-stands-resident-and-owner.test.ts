@@ -70,7 +70,7 @@ async function postRuntimeIngress(
 }
 
 describe('dev stands resident read API and runtime-owner pin/unpin command', () => {
-  test('production startResidentNodeReadService wires sibling dev-stands.json, live roles and the pin/unpin grants of a remote caller', async () => {
+  test('production startResidentNodeReadService wires discovered devkit-dev units, dev-stand-parking.json, live roles and the pin/unpin grants of a remote caller', async () => {
     const root = await tempRoot('dev-stands-resident-');
     const etcDir = path.join(root, 'etc');
     const stateRoot = path.join(root, 'state');
@@ -83,6 +83,15 @@ describe('dev stands resident read API and runtime-owner pin/unpin command', () 
     await mkdir(path.join(projectRoot, 'node_modules/pkg'), { recursive: true });
     await writeFile(path.join(projectRoot, 'src/index.ts'), 'export const v = 1;\n');
     await writeFile(
+      path.join(projectRoot, '.passport.json'),
+      `${JSON.stringify({
+        identity: {
+          repositoryId: 'example-org/example-service',
+          project: 'example-service',
+        },
+      })}\n`,
+    );
+    await writeFile(
       path.join(projectRoot, 'node_modules/pkg/file.bin'),
       'x'.repeat(4096),
     );
@@ -90,6 +99,7 @@ describe('dev stands resident read API and runtime-owner pin/unpin command', () 
     const renderedPlan = renderDevStandPlan({
       declaration: defineDevStand({
         id: 'demo-stand.v2_dev',
+        recoverablePaths: ['node_modules'],
         roles: [
           {
             id: 'web',
@@ -123,7 +133,7 @@ describe('dev stands resident read API and runtime-owner pin/unpin command', () 
     await chmod(fakeSystemctl, 0o755);
 
     const profileFile = path.join(etcDir, 'apps-profile.json');
-    const policyFile = path.join(etcDir, 'dev-stands.json');
+    const parkingFile = path.join(etcDir, 'dev-stand-parking.json');
     await writeFile(
       profileFile,
       `${JSON.stringify({
@@ -160,19 +170,10 @@ describe('dev stands resident read API and runtime-owner pin/unpin command', () 
       })}\n`,
     );
     await writeFile(
-      policyFile,
+      parkingFile,
       `${JSON.stringify({
-        schema: 'node-dev-stands-policy/v1',
+        schema: 'dev-stand-parking/v1',
         autoPark: { enabled: true, defaultIdleAfterSeconds: 3_600 },
-        stands: [
-          {
-            id: 'demo-stand.v2_dev',
-            projectId: 'example-service',
-            projectRoot,
-            permanent: false,
-            recoverablePaths: ['node_modules'],
-          },
-        ],
       })}\n`,
     );
 
@@ -334,7 +335,11 @@ describe('dev stands resident read API and runtime-owner pin/unpin command', () 
       expect(pinnedRead.result.stands[0]?.state).toBe('pinned');
       expect(pinnedRead.result.stands[0]?.pin?.setBy).toBe('observer-agent');
       await expect(
-        parkDevStand({ standId: 'demo-stand.v2_dev', profileFile }),
+        parkDevStand({
+          standId: 'demo-stand.v2_dev',
+          profileFile,
+          systemdUnitDir: unitDir,
+        }),
       ).rejects.toMatchObject({ code: 'stand-pinned' });
 
       // Unauthorized callers (runtime-control only, wrong scope, wrong target, unknown caller) get 403.
@@ -436,6 +441,7 @@ describe('dev stands resident read API and runtime-owner pin/unpin command', () 
       expect(
         await runNodeDevStandCli(['status', '--json', '--profile', profileFile], {
           write: (line) => lines.push(line),
+          systemdUnitDir: unitDir,
         }),
       ).toBe(0);
       expect(JSON.parse(lines.at(-1) ?? '{}').stands[0]?.id).toBe('demo-stand.v2_dev');
@@ -450,7 +456,7 @@ describe('dev stands resident read API and runtime-owner pin/unpin command', () 
             '--profile',
             profileFile,
           ],
-          { write: (line) => lines.push(line) },
+          { write: (line) => lines.push(line), systemdUnitDir: unitDir },
         ),
       ).toBe(0);
       const helpLines: string[] = [];
@@ -467,12 +473,14 @@ describe('dev stands resident read API and runtime-owner pin/unpin command', () 
     }
   });
 
-  test('resident socket returns policyConfigured: false when dev-stands.json is absent', async () => {
+  test('resident socket returns policyConfigured: false when no dev stands or host defaults exist', async () => {
     const root = await tempRoot('dev-stands-absent-');
     const etcDir = path.join(root, 'etc');
     const stateRoot = path.join(root, 'state');
+    const emptyUnitDir = path.join(root, 'empty-units');
     await mkdir(etcDir, { recursive: true });
     await mkdir(stateRoot, { recursive: true });
+    await mkdir(emptyUnitDir, { recursive: true });
     const profileFile = path.join(etcDir, 'apps-profile.json');
     await writeFile(
       profileFile,
@@ -489,6 +497,7 @@ describe('dev stands resident read API and runtime-owner pin/unpin command', () 
       socketPath: path.join(root, 'node-read.sock'),
       httpSocketPath: path.join(root, 'node-http.sock'),
       runtimeOwnerSocketPath: path.join(root, 'runtime-owner.sock'),
+      devStandSystemdUnitDir: emptyUnitDir,
     });
     try {
       const reply = await callResidentNodeRead(

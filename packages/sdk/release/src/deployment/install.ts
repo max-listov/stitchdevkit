@@ -33,6 +33,8 @@ import { readNodeRouteRegistry } from '../node/route/registry.ts';
 import { ComponentReleasePlanSchema } from '../plan/component-plan-contract.ts';
 import { productPublicationTargetDigest } from '../product/product-release-contract.ts';
 import { assertReleaseConfigurationCommitted } from '../release/configuration-commit.ts';
+import { readTrafficSwitchNodePolicy } from '../traffic-switch/node-install.ts';
+import { trafficSwitchNodeLayout } from '../traffic-switch/node-layout.ts';
 import {
   DeploymentInstallPlanChanged,
   type DeploymentInstallResult,
@@ -122,11 +124,17 @@ async function resolveInstall(
     placements: passport.placements,
     environment: selection.deployment.environment,
   });
+  // tolerates: traffic-switch policy is optional on nodes without a traffic switch; absent/unreadable falls back to null.
+  const switchPolicy = await readTrafficSwitchNodePolicy(
+    trafficSwitchNodeLayout(targetRoot === undefined ? undefined : { targetRoot })
+      .policyFile,
+  ).catch(() => null);
   const ports = deploymentPortRequests({
     project,
     placements: passport.placements,
     identity: selection.deployment,
     routes: (await readNodeRouteRegistry(target.profile.stateRoot)).routes,
+    switchListen: switchPolicy?.listen ?? null,
   });
   await assertServedPortsAdoptable({
     stateRoot: target.profile.stateRoot,

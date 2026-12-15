@@ -69,27 +69,34 @@ describe('the dev delivery remote runner', () => {
     );
   });
 
-  test('a dry-run deliver on an outer node refuses by the zone mark and writes nothing', async () => {
+  test('a dry-run deliver accepts an outer node and refuses a machine without a zone mark', async () => {
     const targetRoot = await tempRoot('dev-delivery-remote-outer-');
     const homeDirectory = path.join(targetRoot, 'home');
     await mkdir(homeDirectory, { recursive: true });
+    const args = [
+      'deliver',
+      '--dry-run',
+      '--version',
+      VERSION,
+      '--build-hash',
+      HASH,
+      '--generation-name',
+      GENERATION,
+      '--target-root',
+      targetRoot,
+      '--home-directory',
+      homeDirectory,
+    ];
+    await expect(runRemoteDevDeliveryCli(args)).rejects.toThrow('node-zone-missing');
+
     await writeNodeZone(targetRoot, 'outer\n');
-    await expect(
-      runRemoteDevDeliveryCli([
-        'deliver',
-        '--dry-run',
-        '--version',
-        VERSION,
-        '--build-hash',
-        HASH,
-        '--generation-name',
-        GENERATION,
-        '--target-root',
-        targetRoot,
-        '--home-directory',
-        homeDirectory,
-      ]),
-    ).rejects.toThrow('dev-delivery-outer-node-refused');
+    const result = await runRemoteDevDeliveryCli(args);
+    expect(result).toMatchObject({
+      status: 'dry-run',
+      buildHash: HASH,
+      generationName: GENERATION,
+      version: VERSION,
+    });
   });
 
   test('a dry-run restore on a node without a dev build answers that nothing is to restore', async () => {

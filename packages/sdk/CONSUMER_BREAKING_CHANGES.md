@@ -2,6 +2,15 @@
 
 This register records every breaking change between published minor versions of `stitchdevkit`.
 
+## 0.314.0 → 0.315.0
+
+Replaces the manual `/etc/stitchdevkit/dev-stands.json` inventory with unit-based `[X-StitchDevKit-DevStand]` discovery and a separate `/etc/stitchdevkit/dev-stand-parking.json` (`dev-stand-parking/v1`) parking policy, adds Codex local actor enrichment and mixed-generation-safe `run-progress-actor/v1` sidecars, adds `kind: 'process'` boot probes and secondary-role `host-apps-snapshot/v3` projections, makes `runtimeGeneration` reads inside `NodeReleaseObservationPageSchema` forward-compatible with `state-newer-than-reader`, fixes carry-forward changelog summary merging, and allows `dev:deliver` on zone-marked `outer` fleet nodes.
+
+| Area | Now | What to do when upgrading |
+|---|---|---|
+| Manual dev-stands inventory (`/etc/stitchdevkit/dev-stands.json`) | Removed: dev stands are discovered from `[X-StitchDevKit-DevStand]` units and `.passport.json`, per-stand lifecycle fields (`permanent`, `recoverablePaths`, `wake`, `activity`) live in project declarations (`DevStandDeclarationSchema` / `defineApp`), and optional node-wide `autoPark` / `permanentServices` move to `/etc/stitchdevkit/dev-stand-parking.json` (`dev-stand-parking/v1`) via `devkit node-policy write`. Removes `NODE_DEV_STANDS_POLICY_FILE`, `NodeDevStandsPolicySchema`, `readNodeDevStandsPolicy`, `policy-withdraw.ts`, and `withdrawnDeclarations`. | Remove `/etc/stitchdevkit/dev-stands.json` after upgrading the host binary, move any node-wide `autoPark`/`permanentServices` into `/etc/stitchdevkit/dev-stand-parking.json` via `devkit node-policy write --file dev-stand-parking.json`, and remove imports of `NODE_DEV_STANDS_POLICY_FILE` / `NodeDevStandsPolicySchema` / `readNodeDevStandsPolicy`. |
+| Working-tree dev delivery on outer fleet nodes (`scripts/dev-delivery`) | `dev:deliver` accepts any fleet node carrying a valid `/etc/stitch/zone` (`inner` or `outer`) and no longer emits `dev-delivery-outer-node-refused`; `node-zone-missing`, `--allow-production`, and `OuterNodeCallRefusal` remain enforced. | Remove any scripts or assertions expecting `dev-delivery-outer-node-refused`; continue passing `--allow-production --confirm` for production profiles. |
+
 ## 0.313.2 → 0.314.0
 
 Renames the shared initiator contract from `ReleaseActor*` to `Actor*` (and `DEVKIT_RELEASE_*` actor environment variables to `DEVKIT_ACTOR*`) with no legacy aliases so releases, publications, runs and app control records share one vocabulary, adds `run-actor/v1` sidecar persistence beside `run-origin/v1`, adds required `actor: Actor | null` to `NodeQueueHolderSchema` and `NodeQueueWaiterSchema`, and exports `Actor` and `ActorSchema` from `stitchdevkit/release/run-observation`.

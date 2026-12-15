@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { orNullWhenAbsent } from '../../../../src/fs-presence.ts';
 import { DEV_STAND_HOST_DEFAULTS_FILE } from '../../dev-stand/host-defaults-contract.ts';
 import { readBoundedRegularFileNoFollow } from '../../dev-stand/ownership.ts';
+import { DEV_STAND_PARKING_FILE } from '../dev-stands/parking-policy.ts';
 import {
   DEPLOYMENT_BINDINGS_DIRECTORY,
   DeploymentBindingSchema,
@@ -97,13 +98,17 @@ async function readPolicyCandidateText(
   name: PolicyEntryName,
   filePath: string,
 ): Promise<PolicyCandidateRead> {
-  if (name === DEV_STAND_HOST_DEFAULTS_FILE) {
+  if (name === DEV_STAND_HOST_DEFAULTS_FILE || name === DEV_STAND_PARKING_FILE) {
+    const refusalCode =
+      name === DEV_STAND_PARKING_FILE
+        ? 'dev-stand-parking-unreadable'
+        : 'dev-stand-defaults-unreadable';
     const read = await readBoundedRegularFileNoFollow(filePath);
     if (read.status === 'absent') return { status: 'absent' };
     if (read.status === 'refused') {
       return {
         status: 'refused',
-        said: `dev-stand-defaults-unreadable: ${read.detail}`,
+        said: `${refusalCode}: ${read.detail}`,
       };
     }
     try {
@@ -112,10 +117,10 @@ async function readPolicyCandidateText(
         text: new TextDecoder('utf-8', { fatal: true }).decode(read.bytes),
       };
     } catch {
-      // tolerates: invalid UTF-8 bytes in dev-stand-defaults.json become a structured policy refusal.
+      // tolerates: invalid UTF-8 bytes in dev-stand policy files become a structured policy refusal.
       return {
         status: 'refused',
-        said: `dev-stand-defaults-unreadable: ${filePath} is not valid UTF-8`,
+        said: `${refusalCode}: ${filePath} is not valid UTF-8`,
       };
     }
   }

@@ -399,15 +399,20 @@ describe('the release error gate reads stderr where the unit puts it', () => {
     const systemdRoot = path.join(fixture.root, 'systemd');
     await mkdir(path.join(systemdRoot, 'system'), { recursive: true });
     const commands: string[] = [];
+    let unitEnabled = false;
     const driver = createSystemdHostDriver({
       systemdRoot,
       async run(input) {
         commands.push([input.command, ...input.args].join(' '));
+        if (input.args[0] === 'enable') unitEnabled = true;
+        if (input.args[0] === 'disable') unitEnabled = false;
       },
       async capture(input) {
         commands.push([input.command, ...input.args].join(' '));
         if (input.args.includes('is-enabled')) {
-          return { exitCode: 1, stdout: '', stderr: '' };
+          return unitEnabled
+            ? { exitCode: 0, stdout: 'enabled\n', stderr: '' }
+            : { exitCode: 1, stdout: 'disabled\n', stderr: '' };
         }
         if (input.args.includes('--show-cursor')) {
           return { exitCode: 0, stdout: '-- cursor: s=exact-start\n', stderr: '' };

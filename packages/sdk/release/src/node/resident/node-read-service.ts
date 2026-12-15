@@ -150,6 +150,9 @@ export async function startResidentNodeReadService(
       ? await createInstalledRuntimeOwner({
           profile,
           ...(input.profileFile ? { profileFile: input.profileFile } : {}),
+          ...(input.devStandSystemdUnitDir !== undefined
+            ? { devStandSystemdUnitDir: input.devStandSystemdUnitDir }
+            : {}),
           loadJobs: async () =>
             (await readHostAppsProfile({ profileFile: input.profileFile })).jobs ?? [],
         })

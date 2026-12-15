@@ -1,14 +1,14 @@
 import { describe, expect, test } from 'bun:test';
-import { chmod, mkdir, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { standsOfUnits } from '../src/apps-control/methods.ts';
 import { defineDevStand } from '../src/dev-stand/contract.ts';
+import { ownedByStand } from '../src/dev-stand/ownership-section.ts';
 import { renderDevStandPlan } from '../src/dev-stand/render.ts';
-import {
-  type NodeDevStandDeclaration,
-  NodeDevStandsPolicySchema,
-} from '../src/node/dev-stands/contract.ts';
-import { readNodeDevStandsPolicy } from '../src/node/dev-stands/policy-store.ts';
+import type { NodeDevStandDeclaration } from '../src/node/dev-stands/contract.ts';
+import { DevStandParkingPolicySchema } from '../src/node/dev-stands/parking-policy.ts';
+import { discoverNodeDevStands } from '../src/node/dev-stands/policy-store.ts';
 import {
   observeStandRoles,
   startStandRoles,
@@ -31,11 +31,16 @@ function makeStand(
   };
 }
 
-describe('dev stands role schema refusals and devkit-dev unit derivation', () => {
-  test('refuses removed role kinds by name and points to devkit.dev.ts', async () => {
-    const root = await tempRoot('dev-stands-refused-kinds-');
+describe('dev stands unit discovery and fail-closed validation', () => {
+  test('fails closed on invalid dev-stand-parking.json, corrupt Lifecycle= metadata, and conflicting roots or lifecycles for the same stand id', async () => {
+    const root = await tempRoot('dev-stands-discovery-refusals-');
     const etcDir = path.join(root, 'etc');
-    await mkdir(etcDir, { recursive: true });
+    const unitDir = path.join(root, 'systemd-units');
+    const projectA = path.join(root, 'repo-a');
+    const projectB = path.join(root, 'repo-b');
+    await Promise.all(
+      [etcDir, unitDir, projectA, projectB].map((dir) => mkdir(dir, { recursive: true })),
+    );
     const profileFile = path.join(etcDir, 'apps-profile.json');
     await writeFile(
       profileFile,
@@ -48,72 +53,195 @@ describe('dev stands role schema refusals and devkit-dev unit derivation', () =>
       })}\n`,
     );
 
-    const legacyCases = [
-      {
-        kind: 'pidfile',
-        role: {
-          kind: 'pidfile',
-          id: 'web',
-          pidFile: '/tmp/web.pid',
-          startArgv: ['bun', 'run.ts'],
-        },
-      },
-      {
-        kind: 'pm2',
-        role: {
-          kind: 'pm2',
-          id: 'web',
-          processName: 'demo-web',
-        },
-      },
+    // Legacy `processes` key is rejected by DevStandParkingPolicySchema and by discoverNodeDevStands.
+    expect(
+      DevStandParkingPolicySchema.safeParse({
+        schema: 'dev-stand-parking/v1',
+        permanentServices: { projects: [], units: [], processes: ['legacy'] },
+      }).success,
+    ).toBe(false);
+    await writeFile(
+      path.join(etcDir, 'dev-stand-parking.json'),
+      `${JSON.stringify({
+        schema: 'dev-stand-parking/v1',
+        permanentServices: { projects: [], units: [], processes: ['legacy'] },
+      })}\n`,
+    );
+    await expect(
+      discoverNodeDevStands(profileFile, { systemdUnitDir: unitDir }),
+    ).rejects.toMatchObject({ code: 'policy-unreadable' });
+
+    // Restore valid parking policy and check conflicting Root= across units of the same stand id.
+    await writeFile(
+      path.join(etcDir, 'dev-stand-parking.json'),
+      `${JSON.stringify({ schema: 'dev-stand-parking/v1' })}\n`,
+    );
+    const baseLines = [
+      '[Unit]',
+      'Description=demo',
+      '[Service]',
+      'Type=simple',
+      'ExecStart=/usr/bin/bun run.ts',
+      '',
     ];
+    await writeFile(
+      path.join(unitDir, 'conflict-api.service'),
+      ownedByStand(baseLines, 'conflict-stand', 'api', projectA).contents,
+    );
+    await writeFile(
+      path.join(unitDir, 'conflict-web.service'),
+      ownedByStand(baseLines, 'conflict-stand', 'web', projectB).contents,
+    );
+    await expect(
+      discoverNodeDevStands(profileFile, { systemdUnitDir: unitDir }),
+    ).rejects.toMatchObject({ code: 'policy-unreadable' });
 
-    for (const testCase of legacyCases) {
-      const policy = {
-        schema: 'node-dev-stands-policy/v1',
-        autoPark: { enabled: false, defaultIdleAfterSeconds: 3_600 },
-        stands: [
-          {
-            id: 'demo-stand',
-            projectId: 'example-service',
-            projectRoot: root,
-            roles: [testCase.role],
-          },
-        ],
-      };
+    // Conflicting Lifecycle= metadata across units of the same stand id fails closed.
+    await writeFile(
+      path.join(unitDir, 'conflict-web.service'),
+      ownedByStand(baseLines, 'conflict-stand', 'web', projectA, { permanent: true })
+        .contents,
+    );
+    await expect(
+      discoverNodeDevStands(profileFile, { systemdUnitDir: unitDir }),
+    ).rejects.toMatchObject({ code: 'policy-unreadable' });
 
-      const parsed = NodeDevStandsPolicySchema.safeParse(policy);
-      expect(parsed.success).toBe(false);
-      if (parsed.success) throw new Error('expected parse refusal');
-      const joined = parsed.error.issues.map((issue) => issue.message).join(' | ');
-      expect(joined).toContain(`"${testCase.kind}"`);
-      expect(joined).toContain('devkit.dev.ts');
-      expect(joined).toContain('defineDevStand');
+    // Corrupt Lifecycle= JSON fails closed.
+    await writeFile(
+      path.join(unitDir, 'conflict-web.service'),
+      ownedByStand(baseLines, 'conflict-stand', 'web', projectA).contents.replace(
+        'Digest=',
+        'Lifecycle="{bad-json"\nDigest=',
+      ),
+    );
+    await expect(
+      discoverNodeDevStands(profileFile, { systemdUnitDir: unitDir }),
+    ).rejects.toMatchObject({ code: 'policy-unreadable' });
 
-      await writeFile(
-        path.join(etcDir, 'dev-stands.json'),
-        `${JSON.stringify(policy)}\n`,
-      );
-      await expect(
-        readNodeDevStandsPolicy(profileFile, { systemdUnitDir: null }),
-      ).rejects.toThrow(`"${testCase.kind}"`);
-      await expect(
-        readNodeDevStandsPolicy(profileFile, { systemdUnitDir: null }),
-      ).rejects.toThrow('devkit.dev.ts');
-    }
+    // apps-control standsOfUnits on a healthy stand is NOT blocked by another stand's broken Lifecycle=.
+    await writeFile(
+      path.join(unitDir, 'healthy-api.service'),
+      ownedByStand(baseLines, 'healthy-stand', 'api', projectB).contents,
+    );
+    const placed = await standsOfUnits({
+      units: ['healthy-api.service'],
+      systemdUnitDir: unitDir,
+    });
+    expect(placed.unplaced).toEqual([]);
+    expect(placed.stands).toEqual([
+      {
+        root: projectB,
+        roles: ['api'],
+        units: ['healthy-api.service'],
+        allUnits: ['healthy-api.service'],
+      },
+    ]);
+    await rm(path.join(unitDir, 'healthy-api.service'));
+
+    // Duplicate Lifecycle= key fails closed (must not be silently dropped as foreign).
+    await writeFile(
+      path.join(unitDir, 'conflict-web.service'),
+      ownedByStand(baseLines, 'conflict-stand', 'web', projectA, {
+        permanent: true,
+      }).contents.replace('Digest=', 'Lifecycle="{\\"permanent\\":false}"\nDigest='),
+    );
+    await expect(
+      discoverNodeDevStands(profileFile, { systemdUnitDir: unitDir }),
+    ).rejects.toMatchObject({ code: 'policy-unreadable' });
+
+    // Duplicate [X-StitchDevKit-DevStand] section fails closed.
+    await writeFile(
+      path.join(unitDir, 'conflict-web.service'),
+      `${ownedByStand(baseLines, 'conflict-stand', 'web', projectA).contents}[X-StitchDevKit-DevStand]\nId="conflict-stand"\n`,
+    );
+    await expect(
+      discoverNodeDevStands(profileFile, { systemdUnitDir: unitDir }),
+    ).rejects.toMatchObject({ code: 'policy-unreadable' });
+
+    // Mixed real + symlinked Root= for the same stand id fails closed as conflicting roots.
+    const symlinkedProjectA = path.join(root, 'repo-a-link');
+    await symlink(projectA, symlinkedProjectA);
+    await writeFile(
+      path.join(unitDir, 'conflict-web.service'),
+      ownedByStand(baseLines, 'conflict-stand', 'web', symlinkedProjectA).contents,
+    );
+    await expect(
+      discoverNodeDevStands(profileFile, { systemdUnitDir: unitDir }),
+    ).rejects.toMatchObject({ code: 'policy-unreadable' });
+    await rm(path.join(unitDir, 'conflict-api.service'));
+    await rm(path.join(unitDir, 'conflict-web.service'));
+
+    // Scheduled oneshot companion .timer checks: Lifecycle= mismatch, corrupt .timer Lifecycle=, and symlinked .timer.
+    const oneshotLines = [
+      '[Unit]',
+      'Description=nightly',
+      '[Service]',
+      'Type=oneshot',
+      'ExecStart=/usr/bin/bun nightly.ts',
+      '',
+    ];
+    const timerLines = [
+      '[Unit]',
+      'Description=nightly timer',
+      '[Timer]',
+      'OnUnitActiveSec=1h',
+      '',
+    ];
+    await writeFile(
+      path.join(unitDir, 'sched-nightly.service'),
+      ownedByStand(oneshotLines, 'sched-stand', 'nightly', projectA, {
+        permanent: true,
+      }).contents,
+    );
+    await writeFile(
+      path.join(unitDir, 'sched-nightly.timer'),
+      ownedByStand(timerLines, 'sched-stand', 'nightly', projectA, {
+        permanent: false,
+      }).contents,
+    );
+    await expect(
+      discoverNodeDevStands(profileFile, { systemdUnitDir: unitDir }),
+    ).rejects.toMatchObject({ code: 'policy-unreadable' });
+
+    await writeFile(
+      path.join(unitDir, 'sched-nightly.timer'),
+      ownedByStand(timerLines, 'sched-stand', 'nightly', projectA).contents.replace(
+        'Digest=',
+        'Lifecycle="{bad"\nDigest=',
+      ),
+    );
+    await expect(
+      discoverNodeDevStands(profileFile, { systemdUnitDir: unitDir }),
+    ).rejects.toMatchObject({ code: 'policy-unreadable' });
+
+    const outsideTimer = path.join(root, 'outside-nightly.timer');
+    await writeFile(
+      outsideTimer,
+      ownedByStand(timerLines, 'sched-stand', 'nightly', projectA, {
+        permanent: true,
+      }).contents,
+    );
+    await rm(path.join(unitDir, 'sched-nightly.timer'));
+    await symlink(outsideTimer, path.join(unitDir, 'sched-nightly.timer'));
+    await expect(
+      discoverNodeDevStands(profileFile, { systemdUnitDir: unitDir }),
+    ).rejects.toMatchObject({ code: 'policy-unreadable' });
   });
 
-  test('derives stand roles from devkit-dev units matching Id and Root when roles is omitted, keeping explicit systemd roles', async () => {
+  test('discovers all installed devkit-dev stands including scheduled timers and RemainAfterExit oneshots while ignoring symlinks and foreign units', async () => {
     const root = await tempRoot('dev-stands-derive-units-');
     const etcDir = path.join(root, 'etc');
     const unitDir = path.join(root, 'systemd-units');
     const projectRoot = path.join(root, 'demo-repo');
     const otherRepo = path.join(root, 'other-repo');
-    const externalRepo = path.join(root, 'external-repo');
     await Promise.all(
-      [etcDir, unitDir, projectRoot, otherRepo, externalRepo].map((dir) =>
+      [etcDir, unitDir, projectRoot, otherRepo].map((dir) =>
         mkdir(dir, { recursive: true }),
       ),
+    );
+    await writeFile(
+      path.join(projectRoot, '.passport.json'),
+      `${JSON.stringify({ identity: { repositoryId: 'example-org/demo', project: 'demo' } })}\n`,
     );
 
     const demoDecl = defineDevStand({
@@ -155,47 +283,52 @@ describe('dev stands role schema refusals and devkit-dev unit derivation', () =>
       }
     }
 
-    // Negative controls: same Id with wrong Root, same Root with wrong Id, and symlinked unit file.
-    const wrongRootPlan = renderDevStandPlan({
+    // RemainAfterExit=yes oneshot (e.g. a dev job role) MUST be discovered, not skipped as scheduled oneshot.
+    await writeFile(
+      path.join(unitDir, 'demo-stand-seed-dev.service'),
+      ownedByStand(
+        [
+          '[Unit]',
+          'Description=seed',
+          '[Service]',
+          'Type=oneshot',
+          'RemainAfterExit=yes',
+          'ExecStart=/usr/bin/bun seed.ts',
+          '',
+        ],
+        'demo-stand',
+        'seed',
+        projectRoot,
+      ).contents,
+    );
+
+    // Second stand with no .passport.json falls back to standId as projectId.
+    const otherPlan = renderDevStandPlan({
       declaration: defineDevStand({
-        id: 'demo-stand',
+        id: 'other-stand',
         roles: [
           {
-            id: 'stranger-root',
-            command: { executable: 'bun', args: ['x.ts'] },
-            memoryPause: { mode: 'pausable', reason: 'x' },
+            id: 'worker',
+            command: { executable: 'bun', args: ['y.ts'] },
+            memoryPause: { mode: 'pausable', reason: 'y' },
           },
         ],
       }),
       repoRoot: otherRepo,
       user: 'devuser',
       group: 'devgroup',
-      resolvedExecutables: { 'stranger-root': '/usr/bin/bun' },
+      resolvedExecutables: { worker: '/usr/bin/bun' },
     });
-    for (const unit of wrongRootPlan.units) {
+    for (const unit of otherPlan.units) {
       await writeFile(path.join(unitDir, unit.unit), unit.contents);
     }
 
-    const wrongIdPlan = renderDevStandPlan({
-      declaration: defineDevStand({
-        id: 'other-stand',
-        roles: [
-          {
-            id: 'stranger-id',
-            command: { executable: 'bun', args: ['y.ts'] },
-            memoryPause: { mode: 'pausable', reason: 'y' },
-          },
-        ],
-      }),
-      repoRoot: projectRoot,
-      user: 'devuser',
-      group: 'devgroup',
-      resolvedExecutables: { 'stranger-id': '/usr/bin/bun' },
-    });
-    for (const unit of wrongIdPlan.units) {
-      await writeFile(path.join(unitDir, unit.unit), unit.contents);
-    }
-
+    // Negative controls: foreign unit without [X-StitchDevKit-DevStand], symlinked unit file, and non-regular dir entry.
+    await writeFile(
+      path.join(unitDir, 'foreign.service'),
+      '[Unit]\nDescription=foreign\n[Service]\nExecStart=/bin/true\n',
+    );
+    await mkdir(path.join(unitDir, 'non-regular.service'), { recursive: true });
     const firstDemoUnit = demoPlan.units[0];
     if (!firstDemoUnit) throw new Error('expected demo unit');
     const symlinkTarget = path.join(root, 'outside-unit.service');
@@ -213,46 +346,23 @@ describe('dev stands role schema refusals and devkit-dev unit derivation', () =>
         stateRoot: path.join(root, 'state'),
       })}\n`,
     );
-    await writeFile(
-      path.join(etcDir, 'dev-stands.json'),
-      `${JSON.stringify({
-        schema: 'node-dev-stands-policy/v1',
-        autoPark: { enabled: false, defaultIdleAfterSeconds: 3_600 },
-        stands: [
-          {
-            id: 'demo-stand',
-            projectId: 'demo',
-            projectRoot,
-          },
-          {
-            id: 'external-stand',
-            projectId: 'external',
-            projectRoot: externalRepo,
-            roles: [
-              {
-                kind: 'systemd',
-                id: 'custom',
-                unit: 'external-daemon.service',
-              },
-            ],
-          },
-        ],
-      })}\n`,
-    );
 
-    const policy = await readNodeDevStandsPolicy(profileFile, {
+    const config = await discoverNodeDevStands(profileFile, {
       systemdUnitDir: unitDir,
     });
-    expect(policy).not.toBeNull();
-    const demoStand = policy?.stands.find((stand) => stand.id === 'demo-stand');
+    expect(config.stands.map((stand) => stand.id)).toEqual(['demo-stand', 'other-stand']);
+    const demoStand = config.stands.find((stand) => stand.id === 'demo-stand');
+    expect(demoStand?.projectId).toBe('demo');
     expect(demoStand?.roles.map((role) => `${role.id}:${role.unit}`)).toEqual([
       'api:demo-stand-api-dev.service',
       'nightly:demo-stand-nightly-dev.timer',
+      'seed:demo-stand-seed-dev.service',
       'web:demo-stand-web-dev.service',
     ]);
-    const externalStand = policy?.stands.find((stand) => stand.id === 'external-stand');
-    expect(externalStand?.roles.map((role) => `${role.id}:${role.unit}`)).toEqual([
-      'custom:external-daemon.service',
+    const otherStand = config.stands.find((stand) => stand.id === 'other-stand');
+    expect(otherStand?.projectId).toBe('other-stand');
+    expect(otherStand?.roles.map((role) => `${role.id}:${role.unit}`)).toEqual([
+      'worker:other-stand-worker-dev.service',
     ]);
   });
 });
@@ -420,7 +530,7 @@ describe('dev stands systemd role driver', () => {
     ).rejects.toMatchObject({ code: 'role-stop-failed' });
   });
 
-  test('aligns dev-stands.json role timeout ceiling with devkit.dev.ts (600_000 ms) and derives TimeoutStopSec for omitted roles', async () => {
+  test('derives TimeoutStopSec up to 600_000 ms from rendered devkit-dev units and refuses values above 600_000 ms', async () => {
     const root = await tempRoot('dev-stands-timeout-ceiling-');
     const etcDir = path.join(root, 'etc');
     const unitDir = path.join(root, 'systemd-units');
@@ -461,41 +571,10 @@ describe('dev stands systemd role driver', () => {
       await writeFile(path.join(unitDir, unit.unit), unit.contents);
     }
 
-    const policy = {
-      schema: 'node-dev-stands-policy/v1',
-      autoPark: { enabled: false, defaultIdleAfterSeconds: 3_600 },
-      stands: [
-        {
-          id: 'explicit-stand',
-          projectId: 'example-service',
-          projectRoot,
-          roles: [
-            {
-              kind: 'systemd',
-              id: 'worker',
-              unit: 'example-worker-dev.service',
-              stopTimeoutMs: 310_000,
-              startTimeoutMs: 180_000,
-            },
-          ],
-        },
-        {
-          id: 'long-stand',
-          projectId: 'example-service',
-          projectRoot,
-        },
-      ],
-    };
-    await writeFile(path.join(etcDir, 'dev-stands.json'), `${JSON.stringify(policy)}\n`);
-
-    const loaded = await readNodeDevStandsPolicy(profileFile, {
+    const loaded = await discoverNodeDevStands(profileFile, {
       systemdUnitDir: unitDir,
     });
-    expect(loaded).not.toBeNull();
-    const explicitStand = loaded?.stands.find((entry) => entry.id === 'explicit-stand');
-    expect(explicitStand?.roles[0]?.stopTimeoutMs).toBe(310_000);
-    expect(explicitStand?.roles[0]?.startTimeoutMs).toBe(180_000);
-    const derivedStand = loaded?.stands.find((entry) => entry.id === 'long-stand');
+    const derivedStand = loaded.stands.find((entry) => entry.id === 'long-stand');
     expect(derivedStand?.roles).toEqual([
       {
         kind: 'systemd',
@@ -506,26 +585,19 @@ describe('dev stands systemd role driver', () => {
       },
     ]);
 
-    // Negative control: values above 600_000 ms are still refused.
-    const tooLarge = NodeDevStandsPolicySchema.safeParse({
-      ...policy,
-      stands: [
-        {
-          id: 'explicit-stand',
-          projectId: 'example-service',
-          projectRoot,
-          roles: [
-            {
-              kind: 'systemd',
-              id: 'worker',
-              unit: 'example-worker-dev.service',
-              stopTimeoutMs: 600_001,
-              startTimeoutMs: 180_000,
-            },
-          ],
-        },
-      ],
-    });
-    expect(tooLarge.success).toBe(false);
+    // Negative control: values above 600_000 ms are still refused by defineDevStand.
+    expect(() =>
+      defineDevStand({
+        id: 'too-long-stand',
+        roles: [
+          {
+            id: 'worker',
+            command: { executable: 'bun', args: ['worker.ts'] },
+            stopTimeoutMs: 600_001,
+            memoryPause: { mode: 'keep', reason: 'worker' },
+          },
+        ],
+      }),
+    ).toThrow();
   });
 });

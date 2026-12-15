@@ -14,6 +14,10 @@ import { RequestHeadersSchema } from './http-headers.ts';
  * The second form reads the canonical application state the engine already
  * owns. It selects nothing: no path, no port, no command. The engine knows
  * where that file is because it put it there.
+ *
+ * The third form verifies process liveness directly from the systemd unit
+ * (`active` / `running`) for non-HTTP services that do not declare a
+ * `stateExporter` contract.
  */
 const LoopbackHttpUrlSchema = z.url().refine((value) => {
   const parsed = new URL(value);
@@ -67,6 +71,11 @@ const ApplicationStateBootProbeSchema = z.strictObject({
   timeoutMs: BootProbeTimeoutSchema,
 });
 
+const ProcessBootProbeSchema = z.strictObject({
+  kind: z.literal('process'),
+  timeoutMs: BootProbeTimeoutSchema,
+});
+
 /**
  * The short form of an HTTP probe: a URL and a timeout, with no discriminant. It is read as HTTP, and
  * the boot binding stamps `kind: 'http'` downstream, so a unit declared either way renders the same
@@ -97,6 +106,7 @@ const ShortHttpBootProbeSchema = z
 export const ManagedBootProbeSchema = z.union([
   HttpBootProbeSchema,
   ApplicationStateBootProbeSchema,
+  ProcessBootProbeSchema,
   ShortHttpBootProbeSchema,
 ]);
 export type ManagedBootProbe = z.infer<typeof ManagedBootProbeSchema>;
@@ -128,6 +138,7 @@ type RoleHttpBootProbe = z.infer<typeof RoleHttpBootProbeSchema>;
 export const DeclaredBootProbeSchema = z.union([
   HttpBootProbeSchema,
   ApplicationStateBootProbeSchema,
+  ProcessBootProbeSchema,
   RoleHttpBootProbeSchema,
   ShortHttpBootProbeSchema,
 ]);

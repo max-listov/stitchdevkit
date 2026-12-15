@@ -1,5 +1,8 @@
 import { canonicalDigest } from '../../../src/index.ts';
-import { RUN_PROGRESS_ENVIRONMENT } from '../../../src/run-progress-contract.ts';
+import {
+  RUN_PROGRESS_ACTOR_ENVIRONMENT,
+  RUN_PROGRESS_ENVIRONMENT,
+} from '../../../src/run-progress-contract.ts';
 import {
   RETIRED_DEPLOYMENT_HANDOFF_ENV,
   RETIRED_DEPLOYMENT_HANDOFF_REPOSITORY_ROOT_ENV,
@@ -30,6 +33,7 @@ function executionDigest(input: StageOperatorInput): string {
   const env = input.env ? { ...input.env } : undefined;
   if (env) {
     delete env[RUN_PROGRESS_ENVIRONMENT];
+    delete env[RUN_PROGRESS_ACTOR_ENVIRONMENT];
     delete env[RETIRED_DEPLOYMENT_HANDOFF_ENV];
     delete env[RETIRED_DEPLOYMENT_HANDOFF_REPOSITORY_ROOT_ENV];
   }

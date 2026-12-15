@@ -21,7 +21,10 @@ import {
 } from '../packages/sdk/src/compiler-admission.ts';
 import { COMPILER_THREADS_ENVIRONMENT } from '../packages/sdk/src/compiler-threads.ts';
 import { LIBRARY_BUILD_CACHE_ENVIRONMENT } from '../packages/sdk/src/package-library-emit-cache.ts';
-import { RUN_PROGRESS_ENVIRONMENT } from '../packages/sdk/src/run-progress-contract.ts';
+import {
+  RUN_PROGRESS_ACTOR_ENVIRONMENT,
+  RUN_PROGRESS_ENVIRONMENT,
+} from '../packages/sdk/src/run-progress-contract.ts';
 import { timedFixture } from '../test/fixtures/fixture-timing.ts';
 import { failedTestDiagnostics } from './coverage-failures.ts';
 import {
@@ -286,6 +289,7 @@ export function isolatedTestEnvironment(
      * a fixture overwrite the host's live run-progress record or reject an isolated named-run dir.
      */
     [RUN_PROGRESS_ENVIRONMENT]: undefined,
+    [RUN_PROGRESS_ACTOR_ENVIRONMENT]: undefined,
     [NAMED_RUN_ENVIRONMENT]: undefined,
     /*
      * The enclosing gate run's compiler profile coordinates belong to the gate stages themselves,

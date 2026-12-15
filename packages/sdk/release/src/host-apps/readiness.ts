@@ -6,6 +6,7 @@ import type { ManagedApplicationRuntimePassport } from '../contract/managed-appl
 import { evaluateApplicationReadiness } from '../managed-application/managed-application-readiness.ts';
 import type { HostAppsDriver } from './driver-contract.ts';
 import type { HostAppsReadOptions, HostAppsSleep } from './read-options.ts';
+import { stateOf } from './row-projection.ts';
 
 /**
  * What binds an application-state readiness answer to one exact release.
@@ -36,6 +37,17 @@ export interface ApplicationStateReadinessContext {
    * read as ready forever.
    */
   maxStateAgeMs?: number;
+}
+
+/**
+ * Context for evaluating a boot probe against the running unit and, when
+ * declared, its sealed managed-application passport.
+ */
+export interface HostAppsReadinessContext {
+  /** Systemd unit observed for process-liveness probes and legacy manifests without a state exporter. */
+  unit?: string;
+  /** Sealed passport binding when the target matches the application's primary runtime target. */
+  applicationState?: ApplicationStateReadinessContext;
 }
 
 /**
@@ -71,7 +83,7 @@ export interface ReadinessVerdict {
   cause?: unknown;
 }
 
-/** The wait that decides whether a started unit is ready: an HTTP probe or the application's published state. */
+/** The wait that decides whether a started unit is ready: HTTP, published application state, or unit process liveness. */
 export function createHostAppsReadiness(config: {
   driver: HostAppsDriver;
   now: () => Date;
@@ -117,18 +129,27 @@ export function createHostAppsReadiness(config: {
     }
   }
 
+  async function processLivenessReadiness(
+    unit: string,
+    options: HostAppsReadOptions,
+  ): Promise<{ ready: boolean; terminal: ReadinessOutcome | null }> {
+    const observed = await driver.observe(unit, options);
+    return { ready: stateOf(observed) === 'running', terminal: null };
+  }
+
   async function waitForReadiness(
     probe: ManagedBootProbe | { url: string; timeoutMs: number },
-    context?: ApplicationStateReadinessContext,
+    context?: HostAppsReadinessContext,
     options: HostAppsReadOptions = {},
   ): Promise<ReadinessVerdict> {
     const resolved = normalizeManagedBootProbe(probe);
+    const applicationState = context?.applicationState;
     /*
      * The marker belongs to the moment before the process was touched. Taken
      * here it would already be later than a fast application's own publication.
      */
-    const notBefore = context?.requireFreshState
-      ? (context.markedAt ?? now().toISOString())
+    const notBefore = applicationState?.requireFreshState
+      ? (applicationState.markedAt ?? now().toISOString())
       : null;
     let ask: (
       remainingMs: number,
@@ -147,14 +168,26 @@ export function createHostAppsReadiness(config: {
         ),
         terminal: null,
       });
+    } else if (resolved.kind === 'process') {
+      const unit = context?.unit;
+      if (!unit) return { outcome: 'probe-failed' };
+      ask = () => processLivenessReadiness(unit, options);
+    } else if (
+      applicationState &&
+      applicationState.passport.declaration.stateExporter !== undefined
+    ) {
+      ask = () => applicationStateReadiness(applicationState, notBefore);
     } else {
       /*
-       * An application-state probe with no passport to bind it to would be a
-       * readiness claim about nothing in particular. Refuse rather than pass.
+       * Sealed manifests written before `kind: 'process'` existed recorded
+       * `application-state` on non-HTTP units without a `stateExporter`. When
+       * no state exporter is declared, verify the systemd unit's live running
+       * state instead of waiting for a snapshot file that nothing writes; when
+       * no unit is bound either, fail closed.
        */
-      if (!context) return { outcome: 'probe-failed' };
-      const bound = context;
-      ask = () => applicationStateReadiness(bound, notBefore);
+      const unit = context?.unit;
+      if (!unit) return { outcome: 'probe-failed' };
+      ask = () => processLivenessReadiness(unit, options);
     }
     const deadline = nowMs() + resolved.timeoutMs;
     do {

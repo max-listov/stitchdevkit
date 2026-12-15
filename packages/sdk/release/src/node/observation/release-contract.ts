@@ -6,6 +6,7 @@ import {
 } from '../../../../src/wire-primitives.ts';
 import { ReleaseObservationIdentitySchema } from '../../contract/observation.ts';
 import { ApplicationStopReadyEventSchema } from '../../managed-application/application-stop-ready-contract.ts';
+import { collectUnknownProcessActivationKeys } from '../../process/observation-process-activation.ts';
 import { ReleaseLifecycleEventSchema } from '../../release/lifecycle-events-contract.ts';
 import {
   ReleaseLogArtifactReadResultSchema,
@@ -130,7 +131,7 @@ const NodeReleaseObservationResolvedControlSchema =
     path: ['nextCursor'],
   });
 
-export const NodeReleaseObservationPageSchema = z.discriminatedUnion('status', [
+const NodeReleaseObservationPageUnionSchema = z.discriminatedUnion('status', [
   NodeReleaseObservationResolvedControlSchema,
   NodeReleaseObservationOutcomeBaseSchema.extend({
     status: z.literal('ok'),
@@ -192,6 +193,46 @@ export const NodeReleaseObservationPageSchema = z.discriminatedUnion('status', [
     repairCommand: z.string().min(1).max(512).optional(),
   }),
 ]);
+
+function collectUnknownObservationPageKeys(
+  page: z.infer<typeof NodeReleaseObservationPageUnionSchema>,
+): string[] {
+  if (page.status !== 'ok') return [];
+  const found = new Set<string>();
+  for (const record of page.records) {
+    if (
+      record.event.eventType !== 'release.lifecycle/v1' &&
+      record.event.eventType !== 'release.verified/v4'
+    ) {
+      continue;
+    }
+    if (record.event.payload.processActivation !== null) {
+      collectUnknownProcessActivationKeys(
+        record.event.payload.processActivation,
+        'event.payload.processActivation',
+        found,
+      );
+    }
+  }
+  return [...found].sort();
+}
+
+export const NodeReleaseObservationPageSchema =
+  NodeReleaseObservationPageUnionSchema.transform((page) => {
+    const unknownKeys = collectUnknownObservationPageKeys(page);
+    if (unknownKeys.length === 0) return page;
+    const merged = [
+      ...new Set([...(page.notice?.unknownKeys ?? []), ...unknownKeys]),
+    ].sort();
+    const notice: NodeReleaseObservationNotice = {
+      kind: 'state-newer-than-reader',
+      unknownKeys: merged,
+    };
+    return {
+      ...page,
+      notice,
+    };
+  });
 export type NodeReleaseObservationPage = z.infer<typeof NodeReleaseObservationPageSchema>;
 
 export const NodeReleaseObservationReadInputSchema = z.strictObject({

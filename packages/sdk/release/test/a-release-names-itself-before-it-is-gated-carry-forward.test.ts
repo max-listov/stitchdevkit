@@ -6,6 +6,7 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { assertProductReleaseTreeReady } from '../src/product/product-release-preflight.ts';
 import type { SupersededVersionState } from '../src/product/product-superseded-projection.ts';
 import { prepareProductReleaseVersion } from '../src/product/product-version-preparation.ts';
+import { splitLeadingChangelogSummary } from '../src/release/changelog-summary.ts';
 import {
   admitEverySource,
   calendarUnit,
@@ -460,5 +461,169 @@ describe('automatic carry-forward of proven-unserved release notes', () => {
     expect(asked).toEqual([]);
     expect(await git(root, 'rev-parse', 'HEAD')).toBe(head);
     expect(await git(root, 'status', '--porcelain')).toBe('');
+  });
+
+  test('carries unserved notes with required summaryPolicy without producing two summary paragraphs, and refuses duplicate summary paragraphs in preflight before commit/tag', async () => {
+    const { root } = await repository();
+    const initial = await prepare(root);
+    await change(
+      root,
+      'CHANGELOG.md',
+      [
+        '# Changelog',
+        '',
+        '## Unreleased',
+        '',
+        'Adds structured notification formatting and default locale settings.',
+        '',
+        '### backend',
+        '',
+        '- Deliver structured notification payloads.',
+        '',
+        '### web',
+        '',
+        '- Display locale preferences in notification settings.',
+        '',
+        '## 2026.09.24.1 — 2026-09-24',
+        '',
+        'First delivery of the fixture.',
+        '',
+        '- First delivery of the fixture.',
+        '',
+      ].join('\n'),
+      'docs: initial feature notes',
+    );
+    await change(
+      root,
+      'src/index.ts',
+      'export const value = 2;\n',
+      'feat: notifications',
+    );
+    const firstAttempt = await prepareProductReleaseVersion({
+      repositoryRoot: root,
+      branch: 'main',
+      unit: calendarUnit,
+      now,
+      serving: { known: true, sha: initial.sha },
+      admitNaming: admitEverySource,
+    });
+    expect(firstAttempt).toMatchObject({ status: 'bumped', version: '2026.09.24.2' });
+
+    /* First attempt failed before activation; fix commit adds a new Unreleased section with its own required summary. */
+    const afterFirstChangelog = await readFile(path.join(root, 'CHANGELOG.md'), 'utf8');
+    const withFixNotes = afterFirstChangelog.replace(
+      '## 2026.09.24.2',
+      [
+        '## Unreleased',
+        '',
+        'Fixes deployment sync timeout and confirms migration safety.',
+        '',
+        '### backend',
+        '',
+        '- Confirm migration safety during server upgrade.',
+        '',
+        '## 2026.09.24.2',
+      ].join('\n'),
+    );
+    await change(root, 'CHANGELOG.md', withFixNotes, 'docs: fix notes');
+    await change(root, 'src/index.ts', 'export const value = 3;\n', 'fix: sync timeout');
+
+    expect(await assertProductReleaseTreeReady({ root, unit: calendarUnit })).toEqual({
+      version: '2026.09.24.2',
+      notes: 'unreleased',
+    });
+
+    const retryAttempt = await prepareProductReleaseVersion({
+      repositoryRoot: root,
+      branch: 'main',
+      unit: calendarUnit,
+      now,
+      serving: { known: true, sha: initial.sha },
+      inspectSuperseded: async () => ({ status: 'failed-unserved' }),
+      admitNaming: admitEverySource,
+    });
+    expect(retryAttempt).toMatchObject({
+      status: 'bumped',
+      version: '2026.09.24.3',
+      previousVersion: '2026.09.24.2',
+      carriedNotesFrom: '2026.09.24.2',
+    });
+
+    const written = await readFile(path.join(root, 'CHANGELOG.md'), 'utf8');
+    expect(written).not.toContain('## 2026.09.24.2');
+    const sectionBody =
+      written.split('## 2026.09.24.3 — 2026-09-24\n')[1]?.split('\n## 2026.09.24.1')[0] ??
+      '';
+    const split = splitLeadingChangelogSummary(sectionBody);
+    expect(split.summary).toBe(
+      'Fixes deployment sync timeout and confirms migration safety.',
+    );
+    expect(split.hasExtraLeadingParagraph).toBe(false);
+    expect(written).toContain('- Deliver structured notification payloads.');
+    expect(written).toContain('- Confirm migration safety during server upgrade.');
+    expect(written).toContain('- Display locale preferences in notification settings.');
+
+    /* Negative control: two consecutive leading summary paragraphs in Unreleased are refused BEFORE admitNaming, commit and tag — including during carry-forward over a bulleted failed-unserved version. */
+    const withTwoSummaries = written.replace(
+      '## 2026.09.24.3',
+      [
+        '## Unreleased',
+        '',
+        'First summary paragraph under Unreleased.',
+        '',
+        'Second summary paragraph under Unreleased.',
+        '',
+        '### backend',
+        '',
+        '- Extra fix.',
+        '',
+        '## 2026.09.24.3',
+      ].join('\n'),
+    );
+    await change(root, 'CHANGELOG.md', withTwoSummaries, 'docs: two summaries');
+    await change(root, 'src/index.ts', 'export const value = 4;\n', 'fix: extra');
+    const headBeforeRefusal = await git(root, 'rev-parse', 'HEAD');
+    const tagsBeforeRefusal = await git(root, 'tag', '--list');
+    const askedOnRefusal: (readonly string[])[] = [];
+
+    await expect(
+      assertProductReleaseTreeReady({ root, unit: calendarUnit }),
+    ).rejects.toMatchObject({ code: 'release-content-summary-invalid' });
+    await expect(
+      prepareProductReleaseVersion({
+        repositoryRoot: root,
+        branch: 'main',
+        unit: calendarUnit,
+        now,
+        serving: { known: true, sha: initial.sha },
+        inspectSuperseded: async () => ({ status: 'failed-unserved' }),
+        admitNaming: async (sources) => {
+          askedOnRefusal.push(sources);
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'release-content-summary-invalid' });
+    expect(askedOnRefusal).toEqual([]);
+    expect(await git(root, 'rev-parse', 'HEAD')).toBe(headBeforeRefusal);
+    expect(await git(root, 'tag', '--list')).toBe(tagsBeforeRefusal);
+    expect(await git(root, 'status', '--porcelain')).toBe('');
+
+    /* Positive control: summaryPolicy: 'optional' still accepts two leading prose paragraphs. */
+    const optionalUnit: Parameters<typeof prepareProductReleaseVersion>[0]['unit'] = {
+      ...calendarUnit,
+      summaryPolicy: 'optional',
+    };
+    expect(await assertProductReleaseTreeReady({ root, unit: optionalUnit })).toEqual({
+      version: '2026.09.24.3',
+      notes: 'unreleased',
+    });
+    const optionalResult = await prepareProductReleaseVersion({
+      repositoryRoot: root,
+      branch: 'main',
+      unit: optionalUnit,
+      now,
+      serving: { known: true, sha: retryAttempt.sha },
+      admitNaming: admitEverySource,
+    });
+    expect(optionalResult).toMatchObject({ status: 'bumped', version: '2026.09.24.4' });
   });
 });

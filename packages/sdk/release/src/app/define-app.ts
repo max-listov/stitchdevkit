@@ -29,6 +29,7 @@ import {
   RouteTlsDeclarationSchema,
 } from '../contract/routing.ts';
 import { RuntimeResourceBudgetSchema } from '../contract/runtime-manifest.ts';
+import { DevStandLifecycleShape } from '../dev-stand/lifecycle-contract.ts';
 import { ExclusiveResourceSchema } from '../managed-application/application-role.ts';
 import { ManagedApplicationReleaseDeclarationSchema } from '../managed-application/managed-application-release-schema.ts';
 import { ManagedApplicationResourceLimitsSchema } from '../managed-application/managed-application-universal-gates.ts';
@@ -380,6 +381,7 @@ export const AppDeclarationSchema = z.strictObject({
     .strictObject({
       slice: SliceSchema.optional(),
       envFile: RelativePathSchema.optional(),
+      ...DevStandLifecycleShape,
     })
     .optional(),
 });

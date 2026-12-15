@@ -10,8 +10,10 @@ import { ProjectIdSchema } from '../contract/observation.ts';
 import { isReservedInfrastructureName } from '../contract/reserved-names.ts';
 import { DeploymentRepositoryKeySchema } from '../contract/runtime-manifest.ts';
 import { systemdTimerOf } from '../contract/systemd-schedule.ts';
-import { parseDevStandOwnership } from '../dev-stand/ownership-section.ts';
-import { readNodeDevStandsPolicy } from '../node/dev-stands/policy-store.ts';
+import {
+  isScheduledOneshotUnit,
+  parseDevStandOwnership,
+} from '../dev-stand/ownership-section.ts';
 import { RELEASE_PASSPORT_FILE } from '../release/passport-read.ts';
 import type { HostAppIdentity, HostAppsSnapshot } from './contract.ts';
 import {
@@ -114,14 +116,6 @@ function isValidDevStandServiceUnit(name: string): boolean {
   );
 }
 
-function normalizeDeclaredServiceUnit(rawUnit: string): {
-  unit: string;
-  validUnit: boolean;
-} {
-  const normalized = !rawUnit.includes('.') ? `${rawUnit}.service` : rawUnit;
-  return { unit: normalized, validUnit: isValidDevStandServiceUnit(normalized) };
-}
-
 /**
  * A stand's scheduled role is a one-shot service without `RemainAfterExit=yes` (a DEV job sets
  * `Type=oneshot` + `RemainAfterExit=yes` and has no timer, whereas a scheduled role omits
@@ -129,13 +123,7 @@ function normalizeDeclaredServiceUnit(rawUnit: string): {
  * file still reads as missing rather than as a role that is not scheduled.
  */
 function scheduledTimerOf(unit: string, bytes: Uint8Array): string | null {
-  const lines = new TextDecoder('utf-8', { fatal: false })
-    .decode(bytes)
-    .split('\n')
-    .map((line) => line.trim());
-  if (!lines.includes('Type=oneshot')) return null;
-  if (lines.includes('RemainAfterExit=yes')) return null;
-  return systemdTimerOf(unit);
+  return isScheduledOneshotUnit(bytes) ? systemdTimerOf(unit) : null;
 }
 
 function slugifyIdentityPart(raw: string, fallbackPrefix: string): string {
@@ -150,42 +138,15 @@ function slugifyIdentityPart(raw: string, fallbackPrefix: string): string {
 }
 
 /**
- * Discover managed `systemd` DEV-stand units from `dev-stands.json` (`kind: 'systemd'` roles only)
- * and `[X-StitchDevKit-DevStand]` unit files inside `systemdUnitDir`, deduplicated by unit name.
+ * Discover managed `systemd` DEV-stand and quick-run units from `[X-StitchDevKit-DevStand]` and
+ * `[X-StitchDevKit-QuickRun]` unit files inside `systemdUnitDir`, deduplicated by unit name.
  */
 export async function discoverManagedSystemdDevStands(input: {
-  profileFile: string;
+  profileFile?: string;
   systemdUnitDir: string | null;
 }): Promise<{ entries: DiscoveredDevStandUnit[]; errors: DevStandSnapshotError[] }> {
   const byUnit = new Map<string, DiscoveredDevStandUnit>();
   const errors: DevStandSnapshotError[] = [];
-
-  try {
-    const policy = await readNodeDevStandsPolicy(input.profileFile, {
-      systemdUnitDir: input.systemdUnitDir,
-    });
-    if (policy !== null) {
-      for (const stand of policy.stands) {
-        for (const role of stand.roles) {
-          if (role.kind !== 'systemd') continue;
-          const { unit, validUnit } = normalizeDeclaredServiceUnit(role.unit);
-          if (byUnit.has(unit)) continue;
-          byUnit.set(unit, {
-            unit,
-            validUnit,
-            standId: stand.id,
-            declaredProjectId: stand.projectId,
-            projectRoot: stand.projectRoot,
-            roleId: role.id,
-            timer: null,
-          });
-        }
-      }
-    }
-  } catch {
-    // tolerates: malformed or unreadable dev-stands.json surfaces as a degraded snapshot error rather than failing the whole read.
-    errors.push({ deployment: 'dev-stands-policy', outcome: 'observation-failed' });
-  }
 
   if (input.systemdUnitDir !== null) {
     let filenames: string[] = [];
@@ -209,17 +170,6 @@ export async function discoverManagedSystemdDevStands(input: {
     );
     for (const { name, parsed } of inspected) {
       if (parsed === null) continue;
-      /*
-       * A unit `dev-stands.json` already names keeps the policy's stand and role, and takes from
-       * its file the one fact the policy does not state: whether it is a scheduled role's service,
-       * whose timer decides its line (`scheduled`, not `stopped`, between runs).
-       */
-      const declared = byUnit.get(name);
-      if (declared) {
-        if (declared.timer === null)
-          byUnit.set(name, { ...declared, timer: parsed.timer });
-        continue;
-      }
       if (parsed.ownership !== null) {
         byUnit.set(name, {
           unit: name,

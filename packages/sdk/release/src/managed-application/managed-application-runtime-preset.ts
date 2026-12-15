@@ -50,6 +50,20 @@ function unknownProjection(
   });
 }
 
+/**
+ * Canonical `not-declared` projection for a systemd role covered by a sealed
+ * managed-application passport when that role does not export application state
+ * (for example, secondary roles of a multi-role application).
+ */
+export function undeclaredManagedApplicationRuntimeProjection(
+  passport: ManagedApplicationRuntimePassport,
+): ManagedApplicationRuntimeProjection {
+  return unknownProjection(
+    ManagedApplicationRuntimePassportSchema.parse(passport),
+    'not-declared',
+  );
+}
+
 export async function readManagedApplicationRuntimeProjection(input: {
   runtimeRoot: string;
   passport: ManagedApplicationRuntimePassport;

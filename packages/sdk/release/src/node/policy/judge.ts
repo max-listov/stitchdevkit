@@ -3,6 +3,11 @@ import {
   DevStandHostDefaultsSchema,
   describeDevStandHostDefaults,
 } from '../../dev-stand/host-defaults-contract.ts';
+import {
+  DEV_STAND_PARKING_FILE,
+  DevStandParkingPolicySchema,
+  describeDevStandParkingPolicy,
+} from '../dev-stands/parking-policy.ts';
 import { NODE_RUN_ENVELOPE_FILE, NodeRunEnvelopeFileSchema } from '../run-policy.ts';
 import {
   NODE_RUN_PRIORITIES_FILE,
@@ -36,6 +41,7 @@ export type PolicyFile =
   | typeof RELEASE_MEMORY_FILE
   | typeof NODE_RUN_PRIORITIES_FILE
   | typeof DEV_STAND_HOST_DEFAULTS_FILE
+  | typeof DEV_STAND_PARKING_FILE
   | typeof NODE_PROFILE_FILE;
 
 export const POLICY_FILES: readonly PolicyFile[] = [
@@ -44,6 +50,7 @@ export const POLICY_FILES: readonly PolicyFile[] = [
   RELEASE_MEMORY_FILE,
   NODE_RUN_PRIORITIES_FILE,
   DEV_STAND_HOST_DEFAULTS_FILE,
+  DEV_STAND_PARKING_FILE,
   NODE_PROFILE_FILE,
 ];
 
@@ -53,6 +60,7 @@ export const SCHEMA_TO_POLICY_FILE: Readonly<Record<string, PolicyFile>> = {
   'release-memory/v1': RELEASE_MEMORY_FILE,
   'node-run-priorities/v1': NODE_RUN_PRIORITIES_FILE,
   'dev-stand-host-defaults/v1': DEV_STAND_HOST_DEFAULTS_FILE,
+  'dev-stand-parking/v1': DEV_STAND_PARKING_FILE,
   'node-profile/v1': NODE_PROFILE_FILE,
 };
 
@@ -118,6 +126,16 @@ export async function judgeNodePolicyText(
     );
     if (!parsed.ok) return parsed.refused;
     return { verdict: 'sound', said: describeDevStandHostDefaults(parsed.data) };
+  }
+  if (name === DEV_STAND_PARKING_FILE) {
+    const parsed = parseNodePolicyDocument(
+      text,
+      DevStandParkingPolicySchema,
+      'dev-stand-parking-unreadable',
+      'dev-stand-parking/v1',
+    );
+    if (!parsed.ok) return parsed.refused;
+    return { verdict: 'sound', said: describeDevStandParkingPolicy(parsed.data) };
   }
   if (name === NODE_PROFILE_FILE) {
     const parsed = parseNodePolicyDocument(

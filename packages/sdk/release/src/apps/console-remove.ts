@@ -10,11 +10,6 @@ import {
 import { readBoundedRegularFileNoFollow } from '../dev-stand/ownership.ts';
 import { parseDevStandOwnership } from '../dev-stand/ownership-section.ts';
 import { hostAppsPlatformPaths } from '../host-apps/paths.ts';
-import { NODE_DEV_STANDS_POLICY_FILE } from '../node/dev-stands/contract.ts';
-import {
-  declaredDevStandUnits,
-  withdrawRemovedDevStands,
-} from '../node/dev-stands/policy-withdraw.ts';
 import {
   archivePreviousPolicy,
   NODE_POLICY_HISTORY_DIRECTORY,
@@ -293,10 +288,6 @@ export async function runLinuxUnitRemove(
 
   const verifiedUnits: string[] = [];
   const verifiedPaths: string[] = [];
-  /* A unit the node still declares a stand with, whose file is already gone: the stand is `missing`. */
-  const declaredUnits = await declaredDevStandUnits(policyDir);
-  const alreadyGone: string[] = [];
-  const removedStandIds = new Set<string>();
   for (const unit of candidateUnits) {
     const unitPath = path.join(systemdUnitDir, unit);
     const read = await readBoundedRegularFileNoFollow(unitPath);
@@ -307,10 +298,6 @@ export async function runLinuxUnitRemove(
       };
     }
     if (read.status === 'absent') {
-      if (declaredUnits.has(unit)) {
-        alreadyGone.push(unit);
-        continue;
-      }
       return {
         status: 'failed',
         detail: `Refused to remove ${unit}: owned unit file not found in ${systemdUnitDir}`,
@@ -322,13 +309,11 @@ export async function runLinuxUnitRemove(
         detail: `Refused to remove foreign unit ${unit}: missing DevKit DEV-stand or quick-run ownership`,
       };
     }
-    const ownership = parseDevStandOwnership(read.bytes);
-    if (ownership) removedStandIds.add(ownership.id);
     verifiedUnits.push(unit);
     verifiedPaths.push(unitPath);
   }
 
-  const removedSet = new Set([...verifiedUnits, ...alreadyGone]);
+  const removedSet = new Set(verifiedUnits);
   const memoryRefusal = await preflightReleaseMemoryRemoval({
     policyDir,
     removedUnits: removedSet,
@@ -357,20 +342,6 @@ export async function runLinuxUnitRemove(
       return {
         status: 'failed',
         detail: `Units removed, but failed to update ${RELEASE_MEMORY_FILE}: ${policyError instanceof Error ? policyError.message : String(policyError)}`,
-      };
-    }
-    try {
-      await withdrawRemovedDevStands({
-        policyDir,
-        stateRoot,
-        systemdUnitDir,
-        removedUnits: removedSet,
-        removedStandIds,
-      });
-    } catch (policyError) {
-      return {
-        status: 'failed',
-        detail: `Units removed, but failed to update ${NODE_DEV_STANDS_POLICY_FILE}: ${policyError instanceof Error ? policyError.message : String(policyError)}`,
       };
     }
     return { status: 'ok' };
