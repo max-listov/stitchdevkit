@@ -1,15 +1,10 @@
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
-import {
-  type DependencySection,
-  DependencySectionSchema,
-} from '../consumer-update/schemas.ts';
 import { SemanticVersionSchema } from '../semantic-version.ts';
 import { Sha256HexSchema, UtcInstantSchema } from '../wire-primitives.ts';
 
 /** Backup schema identifier written to `.devkit/dev-sdk-restore-<slug>.json`. */
-export const DEV_SDK_CONSUMER_BACKUP_SCHEMA = 'dev-sdk-consumer-backup/v1';
 
 /** Current schema version for `<sdkDir>/current.json`. */
 export const DEV_SDK_MANIFEST_SCHEMA_VERSION = 1;
@@ -187,60 +182,4 @@ export function isDevSdkTarballFilename(filename: string, packageName?: string):
     'u',
   );
   return scopedPattern.test(filename);
-}
-
-/** Per-manifest pre-dev backup entry recorded by `useDevSdkInConsumer`. */
-export const DevSdkConsumerBackupEntrySchema = z.strictObject({
-  manifestRelativePath: z.string().min(1),
-  section: DependencySectionSchema,
-  previousSpec: z.string().min(1).nullable(),
-});
-export type DevSdkConsumerBackupEntry = z.infer<typeof DevSdkConsumerBackupEntrySchema>;
-
-/** Reversible consumer backup stored at `.devkit/dev-sdk-restore-<slug>.json`. */
-export const DevSdkConsumerBackupSchema = z.strictObject({
-  schema: z.literal(DEV_SDK_CONSUMER_BACKUP_SCHEMA),
-  package: DevSdkPackageNameSchema,
-  devVersion: DevSdkVersionSchema,
-  sdkContentHash: Sha256HexSchema,
-  tarballPath: z.string().startsWith('/'),
-  tarballSha256: Sha256HexSchema,
-  updatedAt: UtcInstantSchema,
-  entries: z.array(DevSdkConsumerBackupEntrySchema).min(1),
-});
-export type DevSdkConsumerBackup = z.infer<typeof DevSdkConsumerBackupSchema>;
-
-/** Inputs for wiring a local dev-SDK tarball into one or more consumer manifests. */
-export interface UseDevSdkInConsumerInput {
-  readonly consumerRoot: string;
-  readonly manifestFiles?: readonly string[];
-  readonly packageName: string;
-  readonly tarballPath: string;
-  readonly devVersion: string;
-  readonly sdkContentHash: string;
-  readonly tarballSha256: string;
-  readonly section?: DependencySection;
-  readonly now?: () => Date;
-}
-
-/** Result returned by `useDevSdkInConsumer`. */
-export interface UseDevSdkInConsumerResult {
-  readonly backupPath: string;
-  readonly updatedManifests: readonly string[];
-  readonly spec: string;
-}
-
-/** Result returned by `restoreDevSdkInConsumer`. */
-export interface RestoreDevSdkInConsumerResult {
-  readonly backupPath: string;
-  readonly restoredManifests: readonly string[];
-}
-
-/** Canonical consumer backup path `.devkit/dev-sdk-restore-<slug>.json` for `packageName`. */
-export function devSdkConsumerBackupPath(
-  consumerRoot: string,
-  packageName: string,
-): string {
-  const slug = normalizeDevSdkPackagePrefix(packageName);
-  return path.join(path.resolve(consumerRoot), '.devkit', `dev-sdk-restore-${slug}.json`);
 }

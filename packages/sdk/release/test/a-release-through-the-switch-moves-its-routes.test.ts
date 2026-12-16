@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { createSwitchTargetBindingHandoff } from '../src/adapters/systemd-switch-handoff.ts';
@@ -11,6 +11,7 @@ import { writeReleaseMetadata } from '../src/engine/metadata.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { RUNTIME_MANIFEST_RELATIVE_PATH } from '../src/engine/owned-release-paths.ts';
 import { commitProcessActivation } from '../src/engine/stages/activation-commit.ts';
+import { hostAppsPlatformPaths } from '../src/host-apps/paths.ts';
 import {
   ProcessActivationIntentSchema,
   ProcessActivationTimelineSchema,
@@ -206,7 +207,23 @@ async function release(options: {
     if (!ask) throw new Error('the systemd supervisor offers no route upstreams');
     return ask(context);
   };
-  return { activate, preflight, upstreams, project, driver, routing, through, installed };
+  /* What the engine asks before it measures availability: why a zero-downtime release restarts once. */
+  const bypass = () => {
+    const ask = project.processSupervisor.routesBypassSwitch;
+    if (!ask) throw new Error('the systemd supervisor offers no routes-bypass question');
+    return ask(context);
+  };
+  return {
+    activate,
+    preflight,
+    upstreams,
+    bypass,
+    project,
+    driver,
+    routing,
+    through,
+    installed,
+  };
 }
 
 describe('a release through the switch moves its routes', () => {
@@ -339,6 +356,8 @@ describe('a release through the switch moves its routes', () => {
     const targetRoot = await tempRoot('devkit-switch-node-');
     const node = trafficSwitchNodeLayout({ targetRoot, unit: 'devkit-probe-no-switch' });
     const undeclared = await release({ probe: 'http', node });
+    /* Nothing a restart gives such a node: the zero-downtime release keeps its own refusal. */
+    expect(await undeclared.bypass()).toBeNull();
     await expect(undeclared.preflight()).rejects.toThrow(
       'traffic-switch-not-installed: this node declares no traffic switch',
     );
@@ -355,17 +374,38 @@ describe('a release through the switch moves its routes', () => {
       JSON.stringify({ schema: 'node-traffic-switch/v1', listen: '127.0.0.1:39250' }),
     );
     const silent = await release({ probe: 'http', node });
+    expect(await silent.bypass()).toBeNull();
     await expect(silent.activate()).rejects.toThrow(
       `traffic-switch-not-installed: the declared switch does not answer on ${node.controlSocket}`,
     );
     expect(silent.driver.calls.filter((call) => call.startsWith('start:'))).toEqual([]);
+
+    /* On a node running a working-tree dev build, the on-node refusal points to dev:deliver. */
+    const paths = hostAppsPlatformPaths({ targetRoot });
+    await mkdir(paths.libraryRoot, { recursive: true });
+    await symlink('0.317.0-dev.0123456789ab', path.join(paths.libraryRoot, 'current'));
+    const silentOnDev = await release({ probe: 'http', node });
+    const devError = await silentOnDev.activate().then(
+      () => {
+        throw new Error('expected traffic-switch-not-installed');
+      },
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    );
+    expect(devError).toContain('bun run dev:deliver');
+    expect(devError).not.toContain('run `devkit update`');
   });
 
-  test('a route nginx does not send through the switch yet refuses a zero-downtime release, and a disruptive one puts it behind the switch', async () => {
-    const { activate, preflight, upstreams, driver, routing, installed } = await release({
-      probe: 'http',
-      empty: true,
-    });
+  test('a route nginx does not send through the switch yet turns a zero-downtime release into one restart, which puts it behind the switch', async () => {
+    const { activate, preflight, upstreams, bypass, driver, routing, installed } =
+      await release({
+        probe: 'http',
+        empty: true,
+      });
+    /* The engine asks first, and runs the release as one that restarts its processes. */
+    expect(await bypass()).toBe(
+      'the front proxy does not yet send api, web through the switch at 127.0.0.1:8080, so a zero-downtime release restarts its processes once instead of moving them (disruptive), which puts api, web behind it; the next release moves without interruption',
+    );
+    /* Moved straight to the handoff, a zero-downtime activation still refuses with nothing started. */
     await expect(preflight()).rejects.toThrow(
       'traffic-switch-routes-not-behind-switch: the front proxy does not yet send api, web through the switch at 127.0.0.1:8080',
     );
@@ -400,6 +440,7 @@ describe('a release through the switch moves its routes', () => {
     /* Once the installed fragments send the routes to the switch's address, it goes ahead. */
     installed.upstream = 'http://127.0.0.1:8080';
     await preflight();
+    expect(await bypass()).toBeNull();
   });
 
   test('a disruptive release asks the declared switch before anything restarts', async () => {

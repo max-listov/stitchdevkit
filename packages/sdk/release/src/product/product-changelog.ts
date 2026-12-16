@@ -380,7 +380,7 @@ export function releaseNotesMissing(input: {
       : input.components.length > 0
         ? ` Components without notes: ${input.components.join(', ')}.`
         : ' Check-only release notes belong in the shared preamble under "## Unreleased" (component-specific "### <component>" subsections are kept for deployable releases).';
-  const then = `${serving}${deployment}${lacking} Then commit, run \`devkit-verify --gate .\` on that commit and deploy again.`;
+  const then = `${serving}${deployment}${lacking} Then commit, run \`devkit verify --gate .\` on that commit and deploy again.`;
   if (section === null) return new Error(`${first}\n${then}`);
   const quoted = section.notes.split('\n');
   const shown = quoted.slice(0, QUOTED_NOTES_MAX_LINES);

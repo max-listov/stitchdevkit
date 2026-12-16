@@ -28,6 +28,17 @@ export const ReleaseProcessSchema = z.strictObject({
   interpreter: AbsolutePathSchema.optional(),
   outputs: z.array(RelativePathSchema).min(1),
   runtimeStatePaths: z.array(RelativePathSchema).default([]),
+  /**
+   * Directories inside `outputs` whose files the previous build keeps serving through the next
+   * one (`docs/architecture/managed-application-runtime.md`, "Assets of the previous build").
+   *
+   * A page loaded before a release asks for the assets of the build it was rendered by. When a
+   * release builds the output again, the files the serving release's own build held there and the
+   * new build lacks are copied into the candidate, before its output trees are hashed, and listed
+   * in `<directory>.previous-build.json`; the release after it takes only that build's own files,
+   * so an asset lives one build longer, never a chain of them.
+   */
+  previousBuildAssets: z.array(RelativePathSchema).optional(),
   stateRootEnv: z.array(z.string().min(1)),
   /** Explicit existing state paths; immutable code adoption must not relocate mutable data. */
   statePathsEnv: z.record(EnvironmentNameSchema, AbsolutePathSchema).default({}),

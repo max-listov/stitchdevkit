@@ -125,6 +125,11 @@ export interface ReleaseRunContext {
   failedStage: ReleaseStage | null;
   availability: ReleaseAvailabilityEvidence;
   availabilityObserver: ReleaseAvailabilityObserver | null;
+  /**
+   * Why this zero-downtime release restarts its processes once (`settleSwitchBootstrap`): null when
+   * it does not, absent until asked.
+   */
+  switchBootstrap?: string | null;
   recovery: ReleaseRecovery;
   databaseChanged: boolean;
   /**

@@ -11,9 +11,7 @@ import {
 import { trafficSwitchClient } from './client.ts';
 import { handOver, TRAFFIC_SWITCH_BUSY_WAIT_MS } from './node-handover.ts';
 import {
-  renderTrafficSwitchControlSocketUnit,
-  renderTrafficSwitchServiceUnit,
-  renderTrafficSwitchSocketUnit,
+  renderTrafficSwitchUnits,
   type TrafficSwitchNodeLayout,
   type TrafficSwitchNodePolicy,
   TrafficSwitchNodePolicySchema,
@@ -155,6 +153,11 @@ export interface TrafficSwitchApplyOutcome {
   readonly note?: string;
 }
 
+/** One-line summary of what applying the traffic switch did. */
+export function formatTrafficSwitchOutcome(outcome: TrafficSwitchApplyOutcome): string {
+  return `traffic-switch: ${outcome.action}${outcome.version ? ` ${outcome.version}` : ''}${outcome.note ? ` (${outcome.note})` : ''}`;
+}
+
 /** Write `bytes` at `file` by one rename unless it already holds them; whether it wrote. */
 async function replaceWhenDifferent(
   file: string,
@@ -221,25 +224,8 @@ async function unitPlans(
   layout: TrafficSwitchNodeLayout,
   policy: TrafficSwitchNodePolicy,
 ): Promise<UnitPlan[]> {
-  const plans: Array<[string, string, string]> = [
-    [
-      `${layout.unit}.socket`,
-      layout.socketUnitFile,
-      renderTrafficSwitchSocketUnit(layout, policy),
-    ],
-    [
-      `${layout.unit}-control.socket`,
-      layout.controlSocketUnitFile,
-      renderTrafficSwitchControlSocketUnit(layout, policy),
-    ],
-    [
-      `${layout.unit}.service`,
-      layout.serviceUnitFile,
-      renderTrafficSwitchServiceUnit(layout, policy),
-    ],
-  ];
   return await Promise.all(
-    plans.map(async ([unit, file, text]) => ({
+    renderTrafficSwitchUnits(layout, policy).map(async ({ unit, file, text }) => ({
       unit,
       text,
       prior: { file, bytes: await priorUnit(file), mode: 0o644 },

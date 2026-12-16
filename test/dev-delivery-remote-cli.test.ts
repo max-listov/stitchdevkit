@@ -67,6 +67,89 @@ describe('the dev delivery remote runner', () => {
     expect(() => parseRemoteDevDeliveryArgs(['wipe'])).toThrow(
       'dev-delivery-remote-unknown-command',
     );
+    const switchSha = sha256Hex('switch-bytes');
+    expect(
+      parseRemoteDevDeliveryArgs([
+        'deliver',
+        '--tarball',
+        '/tmp/stitchdevkit.tgz',
+        '--version',
+        VERSION,
+        '--build-hash',
+        HASH,
+        '--generation-name',
+        GENERATION,
+        '--traffic-switch-asset',
+        `/tmp/devkit-switch-${VERSION}-linux-amd64`,
+        '--traffic-switch-sha256',
+        switchSha,
+      ]),
+    ).toMatchObject({
+      command: 'deliver',
+      trafficSwitch: {
+        path: `/tmp/devkit-switch-${VERSION}-linux-amd64`,
+        sha256: switchSha,
+        version: VERSION,
+      },
+    });
+    expect(() =>
+      parseRemoteDevDeliveryArgs([
+        'deliver',
+        '--tarball',
+        '/tmp/stitchdevkit.tgz',
+        '--version',
+        VERSION,
+        '--build-hash',
+        HASH,
+        '--generation-name',
+        GENERATION,
+        '--traffic-switch-asset',
+        `/tmp/devkit-switch-${VERSION}-linux-amd64`,
+      ]),
+    ).toThrow('are given together');
+    expect(() =>
+      parseRemoteDevDeliveryArgs([
+        'deliver',
+        '--tarball',
+        '/tmp/stitchdevkit.tgz',
+        '--version',
+        VERSION,
+        '--build-hash',
+        HASH,
+        '--generation-name',
+        GENERATION,
+        '--traffic-switch-asset',
+        `/tmp/devkit-switch-${VERSION}-linux-amd64`,
+        '--traffic-switch-sha256',
+        'not-a-digest',
+      ]),
+    ).toThrow('dev-delivery-remote-traffic-switch-invalid');
+    expect(() =>
+      parseRemoteDevDeliveryArgs([
+        'deliver',
+        '--tarball',
+        '/tmp/stitchdevkit.tgz',
+        '--version',
+        VERSION,
+        '--build-hash',
+        HASH,
+        '--generation-name',
+        GENERATION,
+        '--traffic-switch-asset',
+        '/tmp/devkit-switch-0.999.0-linux-amd64',
+        '--traffic-switch-sha256',
+        switchSha,
+      ]),
+    ).toThrow('dev-delivery-remote-traffic-switch-version-mismatch');
+    expect(() =>
+      parseRemoteDevDeliveryArgs([
+        'restore',
+        '--traffic-switch-asset',
+        `/tmp/devkit-switch-${VERSION}-linux-amd64`,
+        '--traffic-switch-sha256',
+        switchSha,
+      ]),
+    ).toThrow('dev-delivery-remote-unknown-option');
   });
 
   test('a dry-run deliver accepts an outer node and refuses a machine without a zone mark', async () => {

@@ -6,6 +6,7 @@ import { getActiveReleaseSha } from '../layout.ts';
 import { releaseProcessContextFor } from '../release-process-context.ts';
 import type { ReleaseStage } from '../schema-core.ts';
 import { readContentMutationProgress } from '../stages/content.ts';
+import { activationOptions } from './activation-stages.ts';
 import type { ReleaseRunContext } from './context.ts';
 import { recordMaintenanceFailure, requireManualRecovery } from './database-stages.ts';
 
@@ -90,12 +91,16 @@ async function recoverActivation(
     !(
       activeAfterFailure === options.sha ||
       partialProcessMutation ||
-      (!previousSha && options.project.processSupervisor.recoverInitial !== undefined)
+      (!previousSha &&
+        options.project.processSupervisor.recoverInitial !== undefined &&
+        (context.processActivation?.progress?.currentSwitch === 'completed' ||
+          context.processActivation?.progress?.candidateStart === 'observed'))
     )
   )
     return;
   const recovered = await recoverFailedActivation({
-    options,
+    /* The predecessor returns the way the candidate was activated: a restart when it restarted. */
+    options: activationOptions(context),
     previousSha,
     activeAfterFailure,
     databaseChanged: context.databaseChanged,

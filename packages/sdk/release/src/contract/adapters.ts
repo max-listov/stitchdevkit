@@ -313,6 +313,8 @@ export interface SystemdManagedBootBinding {
   wireServices?: readonly WireServiceRequest[];
   /** Stop boundary for a unit declared without the managed preset; the preset derives its own. */
   stopTimeoutMs?: number;
+  /** Exit codes beside 0 with which the process reports a stop it was asked for (`SuccessExitStatus`). */
+  successExitCodes?: readonly number[];
   /**
    * Readiness proof used by activation and reboot reconcile: either a loopback
    * HTTP endpoint, or the canonical application state the engine already owns.
@@ -439,6 +441,16 @@ export interface ReleaseProcessSupervisor {
     context: ReleaseProcessContext,
     input: Pick<ReleaseProcessActivationInput, 'actions' | 'targetBindingStrategy'>,
   ): Promise<void>;
+  /**
+   * Why a zero-downtime release of `context` cannot move its traffic through the node's switch yet
+   * and restarts its processes once instead (`disruptive`): the switch answers, and the front proxy
+   * still sends some routes straight to their processes. The restart puts node-managed routes behind
+   * the switch and registers the services of project-owned ones; the reason names what follows.
+   * Null when there is nothing a restart would give the switch: the routes go through it, only the
+   * project's vhost is left to point at it, or the node has no switch that answers, which the
+   * zero-downtime release refuses by itself. Asked once, before the release measures availability.
+   */
+  routesBypassSwitch?(context: ReleaseProcessContext): Promise<string | null>;
   inspect(
     context: ReleaseProcessContext,
   ): Promise<Record<string, ReleaseProcessSnapshot>>;
@@ -480,9 +492,15 @@ export interface ReleaseProcessSupervisor {
     context: ReleaseProcessContext,
     processName: string,
   ): Promise<string>;
-  readRuntimeLogSince?(
+  /**
+   * The process's log after `cursor`, page by page of whole lines, until `visit` answers `true`:
+   * a window of any size is read without holding it, and a lost cursor refuses.
+   */
+  scanRuntimeLogSince?(
     context: ReleaseProcessContext,
     processName: string,
     cursor: string,
-  ): Promise<string>;
+    visit: (page: string) => boolean | undefined,
+    options?: { readonly slot?: 'canonical' | 'standby' },
+  ): Promise<void>;
 }

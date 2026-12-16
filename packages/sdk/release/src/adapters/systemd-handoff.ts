@@ -18,6 +18,13 @@ import {
   type SystemdTargetBindingHandoff,
 } from './systemd-runtime.ts';
 import {
+  neededByPaused,
+  restartUnderPause,
+  type SystemdPauseWindow,
+  startOrRestartUnit,
+  systemdUnitOf,
+} from './systemd-switch-pause-window.ts';
+import {
   executeTargetBindingHandoff,
   type TargetBindingHandoffCapabilities,
 } from './target-binding-handoff.ts';
@@ -70,8 +77,8 @@ interface SystemdTargetBindingHandoffCapabilities {
   switchedServices?: TargetBindingHandoffCapabilities<SystemdTargetBindingHandoffContext>['switchedServices'];
   /** Single-instance services held under pause alongside an overlap handoff. */
   pausedServices?: TargetBindingHandoffCapabilities<SystemdTargetBindingHandoffContext>['pausedServices'];
-  /** Single-instance processes deferred to switch-pause rather than standby start. */
-  deferredCandidateProcesses?: ReadonlySet<string>;
+  /** Single-instance processes restarted in place under a pause rather than through a standby. */
+  pauseWindow?: SystemdPauseWindow;
   /** Optional readiness probe run after restoring previous canonical units before restoring traffic. */
   assertPreviousReady?(context: SystemdTargetBindingHandoffContext): Promise<void>;
 }
@@ -119,14 +126,6 @@ export async function observeSystemdStandbyUnits(input: {
   return readback.snapshots;
 }
 
-async function startOrRestartUnit(runtime: SystemdRuntime, unit: string): Promise<void> {
-  if (runtime.driver.start) {
-    await runtime.driver.start(unit);
-  } else {
-    await runtime.driver.restart(unit);
-  }
-}
-
 /**
  * The strict zero-downtime lifecycle a systemd handoff runs, given its standby and traffic halves.
  *
@@ -150,6 +149,23 @@ export function systemdHandoffLifecycle(
     const installedUnits = new Map<string, SystemdUnitInstallCheckpoint>();
     const writtenMutated: string[] = [];
     const finalStartedNames = new Set<string>();
+    const { pauseWindow } = capabilities;
+    const paused = pauseWindow?.processes ?? new Set<string>();
+    const afterPause = neededByPaused(stopProcesses, mutatedNames, paused);
+    /* Whether the paused processes' requests are held now; a rollback holds them again before it stops them. */
+    let pauseState: 'none' | 'held' | 'released' = 'none';
+    const stopPreviousOf = async (
+      selected: (name: string) => boolean,
+      stopped: (name: string) => void,
+    ) => {
+      for (const wave of stopWaves) {
+        for (const name of wave) {
+          if (!activation.before[name] || !selected(name)) continue;
+          await runtime.driver.stop(systemdUnitOf(runtime, name));
+          stopped(name);
+        }
+      }
+    };
 
     const restoreUnitCheckpointsAndBindings = async () => {
       for (const [name, checkpoint] of [...installedUnits.entries()].reverse()) {
@@ -197,16 +213,28 @@ export function systemdHandoffLifecycle(
         switchTrafficToCandidate: capabilities.switchTrafficToCandidate,
         observeTraffic: capabilities.observeTraffic,
         assertServing: capabilities.assertServing,
-        async stopPrevious() {
-          for (const wave of stopWaves) {
-            for (const name of wave) {
-              if (!activation.before[name]) continue;
-              const unit = runtime.processes[name]?.unit;
-              if (!unit) throw new Error(`Systemd process binding is missing: ${name}`);
-              await runtime.driver.stop(unit);
+        /* The processes the paused ones need stop after them (`restartDeferred`). */
+        stopPrevious: (_context, stopped) =>
+          stopPreviousOf((name) => !paused.has(name) && !afterPause.has(name), stopped),
+        ...(pauseWindow
+          ? {
+              async restartDeferred(_context, stopped) {
+                pauseState = 'held';
+                await restartUnderPause({
+                  runtime,
+                  process,
+                  activation,
+                  window: pauseWindow,
+                  stopWaves,
+                  started: finalStartedNames,
+                  stopped,
+                });
+                pauseState = 'released';
+                await stopPreviousOf((name) => afterPause.has(name), stopped);
+              },
             }
-          }
-        },
+          : {}),
+        /* Units are written and reloaded once, before anything stops or a pause begins. */
         async prepareFinal() {
           await writeSystemdUnitsAndBindings(runtime, process, activation, {
             mutated: writtenMutated,
@@ -217,10 +245,9 @@ export function systemdHandoffLifecycle(
         async startFinal() {
           for (const wave of [...stopWaves].reverse()) {
             for (const name of wave) {
-              const unit = runtime.processes[name]?.unit;
-              if (!unit) throw new Error(`Systemd process binding is missing: ${name}`);
+              if (paused.has(name)) continue;
               finalStartedNames.add(name);
-              await startOrRestartUnit(runtime, unit);
+              await startOrRestartUnit(runtime, systemdUnitOf(runtime, name));
             }
           }
         },
@@ -245,6 +272,17 @@ export function systemdHandoffLifecycle(
           ? { pausedServices: capabilities.pausedServices }
           : {}),
         async cleanupFinal() {
+          if (
+            pauseWindow &&
+            pauseState === 'released' &&
+            [...paused].some((name) => finalStartedNames.has(name))
+          ) {
+            pauseState = 'held';
+            await pauseWindow
+              .hold()
+              // tolerates: best-effort re-pause before rollback stops the restarted single-instance units; recovery proceeds and `restoreTraffic` lifts whatever was held.
+              .catch(() => undefined);
+          }
           for (const wave of stopWaves) {
             for (const name of wave) {
               if (!finalStartedNames.has(name)) continue;
@@ -289,9 +327,7 @@ export function systemdHandoffLifecycle(
         supervisorLabel: 'systemd',
         createContext: (base) => ({ ...base, runtime }),
         sameSkippedInstance: sameInstance,
-        ...(capabilities.deferredCandidateProcesses
-          ? { deferredCandidateProcesses: capabilities.deferredCandidateProcesses }
-          : {}),
+        ...(pauseWindow ? { deferredCandidateProcesses: paused } : {}),
         assertFinalSnapshots(input, snapshots) {
           const verified = { ...snapshots };
           for (const releaseProcess of getReleaseProcesses(process.project).filter(

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { NODE_MULTICALL_BINARY } from '../packages/sdk/release/src/host-apps/install.ts';
 import { hostAppsPlatformPaths } from '../packages/sdk/release/src/host-apps/paths.ts';
@@ -14,6 +14,12 @@ import {
   holdNodeSurface,
   readNodeSurfaceHold,
 } from '../packages/sdk/release/src/node/update/hold.ts';
+import { trafficSwitchAssetName } from '../packages/sdk/release/src/traffic-switch/node-install.ts';
+import {
+  TRAFFIC_SWITCH_POLICY_SCHEMA,
+  trafficSwitchNodeLayout,
+} from '../packages/sdk/release/src/traffic-switch/node-layout.ts';
+import { sha256Hex } from '../packages/sdk/src/canonical-json.ts';
 import {
   deliverDevBuildLocally,
   resolveDevDeliveryPaths,
@@ -480,6 +486,95 @@ describe('dev delivery SSH single implementation', () => {
       expect(await readNodeDevBuild(fixture.paths.stateRoot)).not.toBeNull();
       expect(await isDevGenerationActive(fixture.paths.libraryRoot)).toBe(true);
       expect(await readdir(fixture.remoteTmpRoot)).toEqual([]);
+    } finally {
+      await fixture.release();
+    }
+  });
+
+  test('probes and transfers a declared traffic switch over SSH only when declared, and refuses incomplete script flags', async () => {
+    const workRoot = await tempRoot('dev-delivery-ssh-switch-');
+    const fixture = await createLocalSshNodeFixture(workRoot);
+    const build = await packFixtureDevTarball(workRoot, '0.297.0', 'switch-ssh');
+    const layout = trafficSwitchNodeLayout({ targetRoot: fixture.targetRoot });
+    const switchBytes = 'staged-switch-elf-stand-in';
+    const switchSha = sha256Hex(switchBytes);
+    const resolved: string[] = [];
+
+    expect(() =>
+      buildSshDeliverScript({
+        remoteDir: '/tmp/stitchdevkit-devbuild-abc123',
+        tarballName: build.tarballName,
+        version: build.version,
+        buildHash: build.buildHash,
+        generationName: build.generationName,
+        allowProduction: false,
+        trafficSwitchAssetName: trafficSwitchAssetName(build.version, 'amd64'),
+      }),
+    ).toThrow('dev-delivery-ssh-traffic-switch-incomplete');
+
+    try {
+      const resolveTrafficSwitch = async (arch: 'amd64' | 'arm64') => {
+        resolved.push(arch);
+        const assetPath = path.join(
+          workRoot,
+          trafficSwitchAssetName(build.version, arch),
+        );
+        await writeFile(assetPath, switchBytes, 'utf8');
+        return { path: assetPath, sha256: switchSha, version: build.version };
+      };
+
+      /* Negative control: no traffic-switch.json on remote means no resolve and no transfer. */
+      const withoutSwitch = await deliverDevBuildViaSsh({
+        host: 'fixture-host',
+        build,
+        confirm: true,
+        allowProduction: false,
+        resolveTrafficSwitch,
+        ...fixture.transport,
+      });
+      expect(withoutSwitch.status).toBe('delivered');
+      expect(resolved).toEqual([]);
+      expect(withoutSwitch.trafficSwitchVersion).toBeUndefined();
+      const seenFile = path.join(
+        fixture.paths.libraryRoot,
+        build.generationName,
+        'traffic-switch-seen.json',
+      );
+      expect(await Bun.file(seenFile).exists()).toBe(false);
+
+      /* Positive control: declaring traffic-switch.json transfers the asset on Linux. */
+      if (process.platform === 'linux') {
+        await mkdir(path.dirname(layout.policyFile), { recursive: true });
+        await writeFile(
+          layout.policyFile,
+          JSON.stringify({
+            schema: TRAFFIC_SWITCH_POLICY_SCHEMA,
+            listen: '127.0.0.1:8080',
+          }),
+        );
+        const withSwitch = await deliverDevBuildViaSsh({
+          host: 'fixture-host',
+          build,
+          confirm: true,
+          allowProduction: false,
+          resolveTrafficSwitch,
+          ...fixture.transport,
+        });
+        expect(withSwitch.status).toBe('delivered');
+        expect(withSwitch.trafficSwitchVersion).toBe(build.version);
+        expect(withSwitch.trafficSwitchSha256).toBe(switchSha);
+        expect(resolved).toHaveLength(1);
+        const seen = JSON.parse(await readFile(seenFile, 'utf8'));
+        expect(seen).toEqual({
+          assetName: trafficSwitchAssetName(
+            build.version,
+            resolved[0] === 'arm64' ? 'arm64' : 'amd64',
+          ),
+          sha256: switchSha,
+          actualSha256: switchSha,
+        });
+        expect(await readdir(fixture.remoteTmpRoot)).toEqual([]);
+      }
     } finally {
       await fixture.release();
     }

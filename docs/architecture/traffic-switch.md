@@ -4,7 +4,7 @@ description: The node component between the front proxy and the roles that moves
 type: architecture
 status: active
 created: 2026-12-08 13:00 +04:00
-updated: 2026-12-09 04:43 +04:00
+updated: 2026-12-16 23:32 +04:00
 ---
 
 # Node traffic switch
@@ -25,8 +25,12 @@ client ─TLS─▶ front proxy (nginx) ─HTTP─▶ devkit-switch ─HTTP─�
                                   DevKit ─────┘ control socket (HTTP+JSON, /v1)
 ```
 
-The project never talks to the switch. DevKit does, through the typed client
-`packages/sdk/release/src/traffic-switch/client.ts`.
+The project never talks to the switch's control socket. DevKit does, through the typed client
+`packages/sdk/release/src/traffic-switch/client.ts`. Local application roles may send HTTP requests
+to the switch's listening address via `DEVKIT_TRAFFIC_SWITCH_ADDRESS` (section "Role-to-role calls").
+For a step-by-step migration guide covering project-owned nginx vhosts, sibling `stage` rehearsal
+and availability verification, see
+[`traffic-switch-migration-playbook.md`](./traffic-switch-migration-playbook.md).
 
 ## Process model
 
@@ -70,10 +74,17 @@ in a row (median 335 ms, longest 637 ms each, each with a 200 ms observation win
 requests, none failed, none duplicated, the slowest 89 ms and the 99th percentile 16.6 ms; the
 stream ended and the WebSocket got 1001 at the old process's deadline (3.1 s after the first
 update, `--shutdown-timeout 3s`), and the WebSocket echoed through the old process during its
-drain (`packages/sdk/release/test/traffic-switch-handover.test.ts`). The test bounds the slowest
-request at 250 ms and prints it beside the 100 ms the switch aims at, the 99th percentile and the
-load average: on a loaded shared node the slowest request measures the scheduler as much as the
-switch, and a bound at the target would turn someone else's load red.
+drain (`packages/sdk/release/test/traffic-switch-handover.test.ts`). The test bounds at 250 ms
+what the switch adds to a request, and prints the slowest request beside the 100 ms the switch
+aims at, the 99th percentile and the load average. What the switch adds is told apart from what
+the node takes: a reference loop sends the same request straight to the target in the same
+window, and a request through the switch is charged with its duration less the longest time one
+direct request was held inside it (`packages/sdk/release/test/fixtures/switch-delay-reference.ts`).
+A neighbour that stops the node stops both paths and charges the switch nothing; on a 12-core node
+at load 48, with spinners beside the test and in another slice, 18 requests took 256–376 ms in
+groups of four at the moments the direct path stalled 256–377 ms, and the switch was charged at
+most 24 ms of any of them. The same file holds the control: the switch's main process stopped for
+300 ms while the direct path flows is charged 290–306 ms, past the bound, quiet or loaded.
 
 A connection kept alive and idle when the old process leaves is the one thing a handover can
 lose, and only on direct access. The old process closes idle connections at the end of its
@@ -160,7 +171,8 @@ and are cut, not closed, at a drain deadline.
 
 ## Front proxy
 
-The switch listens on loopback only and is reached only through the node's front proxy. The
+The switch listens on loopback only and is reached only from the host itself: the node's front
+proxy and local application roles calling one another through `DEVKIT_TRAFFIC_SWITCH_ADDRESS`. The
 declaration refuses any other address, and `apps doctor` reports `listens-beyond-loopback` when the
 address the running switch serves is not loopback. The switch trusts the forwarding headers of
 whoever reaches it (`X-Forwarded-Proto: https` from a local process is passed on as it came), which
@@ -201,6 +213,30 @@ location / {
 }
 ```
 
+### Role-to-role calls
+
+When a node declares `/etc/stitchdevkit/traffic-switch.json`, DevKit injects `DEVKIT_TRAFFIC_SWITCH_ADDRESS`
+(set to the policy's `listen` address, such as `127.0.0.1:8080` or `[::1]:8080`, exported as
+`TRAFFIC_SWITCH_ADDRESS_ENV`) into every managed systemd service unit of the release — canonical,
+standby and scheduled — via `Environment=` (`withResolvedNodeTrafficSwitchAddress` in
+`packages/sdk/release/src/engine/node-traffic-switch.ts`). On a node that declares no switch the
+variable is not set. A repository cannot hardcode `DEVKIT_TRAFFIC_SWITCH_ADDRESS` in a process's
+`environment` declaration, because the address belongs to the node.
+
+When one role of an application calls another routed role of the same application over HTTP (for
+example, a web frontend calling a `singleInstance` API during rendering), send plain HTTP/1.1 to
+`http://<DEVKIT_TRAFFIC_SWITCH_ADDRESS><path>` with the target route's `Host` header rather than
+connecting directly to the target role's loopback port. A direct call bypasses the switch and receives
+`ECONNREFUSED` while a `singleInstance` role is paused and restarting (or hits a stopped instance
+during a dual-slot cutover), whereas a call through the switch waits for the pause to resume and is
+routed to the active instance.
+
+Use an HTTP client that preserves an explicit `Host` header (for example `node:http` `request` or
+`undici.request`; Fetch implementations that enforce the forbidden-header list ignore `Host`). Because
+the caller speaks to the switch directly without nginx in between, handle a closed idle keep-alive
+connection across a switch handover or restart the same way any direct client does (retry idempotent
+requests before sending a body, or open a new connection).
+
 ## Control contract
 
 HTTP with JSON bodies over the control socket. On a node systemd creates it (`root`, the node's
@@ -210,6 +246,13 @@ address and make the switch ask any address for health, so it is root's and the 
 alone. A request body is a JSON object with no unknown fields; a field left out takes the default.
 Every answer names its schema. Debugging:
 `curl --unix-socket /run/devkit-switch/control.sock http://switch/v1/status`.
+
+The node layout keeps two paths of that socket apart. `runtimeControlSocket` is
+`/run/<unit>/control.sock`, the one the rendered units name (`ListenStream=`, `--control`) whatever
+root the layout was resolved against. `controlSocket` is where DevKit asks the switch: the same path
+under the layout's `targetRoot`, so a release, `first-host` or an install resolved against another
+root (`node.targetRoot`) reads the declaration and the socket of that root and never the switch the
+machine itself runs.
 
 | Operation | Body | Returns when |
 |---|---|---|
@@ -439,7 +482,30 @@ the next install (the state directory stays with systemd).
 `devkit update` from signed GitHub Releases downloads the switch for the machine's architecture
 beside the archive, checks it against the signed `SHA256SUMS` and hands it to the candidate's
 `apps-install` (`--traffic-switch-asset`, `--traffic-switch-sha256`). After the node's own install
-the installer brings the switch to the declaration (`applyTrafficSwitchNode`):
+the installer brings the switch to the declaration (`applyTrafficSwitchNode`). On a node running a
+working-tree dev build (where `devkit update` is held), `bun run dev:deliver --local` or `--ssh`
+builds `devkit-switch-<version>-linux-<arch>` from `traffic-switch/` for the target node's
+architecture, passes it through the same `apps-install` flags, and verifies the reconciled switch;
+`bun run dev:restore` returns it to the signed release (or removes it when the declaration was
+deleted). See [`dev-delivery.md`](./dev-delivery.md#end-to-end-production-release-from-a-working-tree).
+A `traffic-switch-not-installed` refusal names the way the node takes DevKit, read from the node
+itself in one place (`nodeTrafficSwitchInstallAction`): the release on the node, `first-host` and
+`explain --node` (through `devBuild` of `deployment-traffic-read/v2`) say `devkit update` on a
+signed release and `dev:deliver` on a dev build. When the node's `dev-build.json` cannot be read,
+`devBuild` is `null` and the refusal names both ways and `devkit status`, rather than guessing
+the signed one.
+
+When a Linux node already runs the latest signed DevKit release, `devkit update` still compares
+`/etc/stitchdevkit/traffic-switch.json` against the installed binary digest, the rendered systemd
+units and the socket activation state (`assessTrafficSwitchDrift`, `reconcileCurrentTrafficSwitch`).
+If the switch differs (missing, different binary digest, missing or changed units, inactive sockets,
+or installed without a declaration), `devkit update --check` reports `available` without writing
+anything, and `devkit update` downloads only `devkit-switch-<version>-linux-<arch>` when the binary
+is absent or differs, verifies it against signed `SHA256SUMS`, and runs `applyTrafficSwitchNode`
+without reinstalling the DevKit archive. A refusal from `applyTrafficSwitchNode` fails that update
+as `node-update-traffic-switch-failed: <code>` while leaving the installed DevKit generation
+untouched. When neither a declaration nor any switch file exists, `devkit update` returns `current`
+without downloading the switch binary or calling `systemctl`.
 
 1. The units on the node are read first: a unit file that cannot be read (a directory, a mode its
    reader may not open) is refused as `traffic-switch-unit-unreadable` before the asset is read or
@@ -640,7 +706,21 @@ then final on the deployment's own port. What of that path is in the package so 
   route continuity is measured externally). Single-instance roles (`singleInstance: true` or
   `singleInstance: { maxPauseMs }`) hold incoming requests under a bounded switch pause while the
   canonical unit restarts in place, verify HTTP readiness through `resume`, and roll back to the
-  previous unit while lifting the pause on any failure (`adapters/systemd-switch-pause.ts`). A
+  previous unit while lifting the pause on any failure (`adapters/systemd-switch-pause.ts`). A pause
+  holds only the role's own stop, start and readiness: every unit and binding of the release is
+  written and one `daemon-reload` makes them visible while the previous units still serve, before
+  the pause begins. In a mixed handoff combining overlap and single-instance roles
+  (`adapters/systemd-switch-overlap.ts`, `adapters/systemd-switch-pause-window.ts`), overlap roles
+  move to standby, the previous overlap units stop, then each single-instance role is paused,
+  stopped, started, read back as the exact target and resumed through its health check, and only
+  then do the canonical overlap units start; a previous overlap unit a single-instance role depends
+  on stops after that role restarted (a dependent stops before what its final drain needs), never
+  inside the pause. Paused roles resume before overlap roles move back to canonical ports and before
+  overlap traffic is restored on rollback, so an overlap role's readiness probe or draining
+  in-flight requests calling a single-instance role through the switch never wait on a held pause;
+  any failure after the resume re-pauses the single-instance roles (best effort) before rollback
+  stops their target units, and a `finally` guard force-resumes any still-paused service when
+  recovery exits before `restoreTraffic`. A
   declared `maxPauseMs` exceeding the switch ceiling (`120_000` ms) is refused before any unit stops
   (`traffic-switch-pause-exceeds-ceiling`). `previous` and `final` share the canonical port and are
   told apart by the release the process behind it reports. Traffic is restored to what each service
@@ -679,13 +759,50 @@ then final on the deployment's own port. What of that path is in the package so 
   the service by name and path (`route-transaction.test.ts`, `application-roles.test.ts`). The
   fragment, its verification and the node's route registry all read the switch's address. A route
   nginx does not yet send through the switch would go straight to a process that stops during the
-  overlap, so a zero-downtime release refuses it (`traffic-switch-routes-not-behind-switch`): the
-  first release of a deployment on a node with a switch is disruptive, and it puts the routes
-  behind the switch. Whether nginx sends a route through the switch is read from the route the
-  node installed, whose upstream is then the switch's address (`adapters/systemd-switch-routed.ts`),
-  not from the services the switch holds: the services are settled before the routes are
-  installed, so a route install that failed leaves them held while nginx still goes to the
-  processes, and the next zero-downtime release is refused. A node `upstreamAlias` in a domain grant names an nginx `upstream` block,
+  overlap, so a zero-downtime release cannot move it. Before it measures availability the engine
+  asks the supervisor why (`routesBypassSwitch`, `engine/run/switch-bootstrap.ts`), and a release
+  that hears a reason runs once as one that restarts its processes (`disruptive`), printing the
+  reason and the step that follows: the restart puts node-managed routes behind the switch and
+  registers the services of project-owned ones, and the next release moves. The declaration is not
+  edited for that release; its availability, intent and recovery name `disruptive`. A zero-downtime
+  activation that reaches the handoff with such a route still refuses it
+  (`traffic-switch-routes-not-behind-switch`), and so does a release once only a project's vhost is
+  left to point at a switch that already holds its services. For every route present in the node route registry (`routes.json`) or
+  covered by a domain grant (`includeRoot` plus a matching `domainPolicies` entry), the registry
+  is the single source of truth (`adapters/systemd-switch-routed.ts`), not the services the switch
+  holds: the services are settled before the routes are installed, so a route install that failed
+  leaves them held while nginx still goes to the processes, and the next zero-downtime release
+  restarts once more and installs them. For ungranted, project-owned routes absent from `routes.json`, the release and
+  `explain --node` inspect the node's effective `nginx -T` output fail-closed
+  (`traffic-switch/node-nginx-routes.ts`, reusing `parseEffectiveNginxConfig`,
+  `resolveNginxProxyUpstream` and `locationPrefix`): every declared domain must have at least one
+  `server` block matched by exact case-insensitive `server_name` (wildcards, regex names, and
+  `default_server` do not match), and every block of it that serves must reach the switch. A block
+  that only redirects is not one that serves, with or without TLS: its `return 3xx` names an
+  absolute `https://`, `http://` or `$scheme://` URL and it has no `rewrite`, handler or non-ACME
+  `root` — including Certbot `if (...) { return 301 https://...; }` plus `return 404;` and
+  `/.well-known/acme-challenge`, and a second name sent to the primary one over TLS (`www` to the
+  bare domain). A domain whose every block only redirects carries nothing to the processes and is
+  passed over; a route needs at least one domain that serves, and `rewrite`-only redirect blocks
+  fail closed. Non-root `pathPrefix` routes require an explicit matching `location <prefix>`
+  or `location ^~ <prefix>` (a bare `location /` or exact `location = <prefix>` alone is not enough);
+  root (`/`) routes require a `proxy_pass` in `location /` or a `try_files ... @named` fallback in
+  `location /` (without `return` or non-HTTP `*_pass`) pointing to a verified named location. Every
+  `proxy_pass` covering the route's `pathPrefix` (including overlapping subprefix, exact, regex,
+  named, and `proxy_cache` locations; `^~` suppresses regex locations only when no longer plain
+  subprefix exists inside the route, and never suppresses named `@` locations; pure static locations
+  without `proxy_pass` are ignored) must resolve directly or through a single-server `upstream` block
+  (such as one with `keepalive`) to the switch's origin without a `proxy_pass` URI component that
+  differs from the enclosing prefix location's raw prefix (including trailing slash, rejecting URI
+  suffixes inside regex, exact, or named blocks) and without an internal `rewrite` (any `rewrite`
+  other than `redirect` or `permanent`) on non-root routes. The innermost `proxy_http_version` must
+  be `1.1`, and in the innermost scope defining any `proxy_set_header`, every `Host` header must be
+  `$host`, `$http_host`, or the route's domain. A parse error, unresolved configuration, or unreadable
+  `nginx -T` fails closed as not routed through the switch. When a project-owned route is not yet
+  routed through the switch, the reason a release restarts and the refusal once only the vhost is
+  left both name the exact nginx edit step instead of promising that a release edits nginx
+  (`describeRoutesOutsideSwitch`). Boundary:
+  `node/route/switched-route-evidence.ts` still reads only `routes.json`. A node `upstreamAlias` in a domain grant names an nginx `upstream` block,
   which must then list the switch's address: the route's verification refuses one that does not,
   and `apps doctor` reports it (`switch-upstream-alias-elsewhere`).
 - **What a release will do.** `explain` prints, beside the project, `trafficSwitching` for a
@@ -699,18 +816,34 @@ then final on the deployment's own port. What of that path is in the package so 
   so the two halves say what each knows. The project's `explain` reads no
   node: the switch is `not-asked`, `throughSwitch` is null, and the release is what the declaration
   alone decides (a role without a route, a role without HTTP readiness) or `decided-by-node`.
-  `explain --node` asks the node `apps deployment-traffic` (`deployment-traffic-read/v1`,
-  `deployment/deployment-traffic.ts`) the way it asks for its facts: the switch `answering` with
+  `explain --node` asks the node `apps deployment-traffic` (`deployment/deployment-traffic.ts`)
+  the way it asks for its facts, requesting opt-in `deployment-traffic-read/v2` (which adds
+  `routeWriters`, `hasNodeRouteGrants` and `devBuild`) and falling back to the unchanged
+  `deployment-traffic-read/v1` schema (the command's default for older callers, with verified
+  project-owned routes now also included in `routesThroughSwitch`) when a node does not accept
+  `--trafficSchema`. On a `disruptive` release whose unrouted routes are all project-owned, `explain --node`
+  reports `restarts-direct` rather than `puts-routes-behind-switch`, because the release registers
+  services in the switch without editing a project-owned vhost. Before a project's first release is
+  written to `catalog.json`, `readThisNodeDeploymentTraffic` has no cataloged domains to match
+  against `nginx -T`, so `throughSwitch` stays `false` until the first `disruptive` release. The
+  node answer reports the switch `answering` with
   its address and version, or `unavailable` with the reason — `switch-undeclared`,
-  `switch-not-answering`, or `node-unanswered` with the node's words — and the routes the node
-  installed through it. It takes every role as changed: which roles the next release changes is
+  `switch-not-answering`, or `node-unanswered` with the node's words — and the routes sent through
+  it (both node-installed routes from `routes.json` and verified ungranted project-owned routes). It takes every role as changed: which roles the next release changes is
   known only once it is built.
 - **What a row of `apps` says.** A row of `host-apps-snapshot/v3` whose target a route serves says
   where the node sends that traffic (`traffic`): `switch` with each route's service, slot, target
   and whether a target it left still drains; `direct`; or `unavailable` with the reason and
   detail. The switch is read once per snapshot (`traffic-switch/node-routes.ts`); a snapshot of a
   catalog other than the node's own reads no switch and its rows carry no `traffic`. A `v2` reader
-  is not shown the field.
+  is not shown the field. `readExpectedSwitchServices` (used by `readNodeTrafficSwitch` in
+  `node/read/traffic-switch-read.ts` with at most one lazily memoized `nginx -T` read per call, and
+  by `apps` snapshots via `traffic-switch/node-routes.ts` / `host-apps/operator.ts`, each snapshot
+  lazily memoizing its own read; `apps doctor` invokes `readNodeTrafficSwitch` plus
+  `operator.snapshot()`, so it runs `nginx -T` up to twice without warmup and up to three times
+  when CPU warmup runs an extra snapshot) also
+  includes verified project-owned routes from `catalog.json` when an effective-nginx reader is
+  supplied, skipping any route already in `routes.json`.
 
 ## Not covered
 

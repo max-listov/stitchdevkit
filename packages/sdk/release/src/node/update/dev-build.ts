@@ -113,6 +113,20 @@ export async function isDevGenerationActive(libraryRoot: string): Promise<boolea
   return isDevGenerationName(path.basename(resolved));
 }
 
+/**
+ * Whether this node currently runs a working-tree dev build (`current -> *-dev.*` or a valid
+ * `dev-build.json`). Returns `null` when `dev-build.json` exists but cannot be read or parsed.
+ */
+export async function readNodeDevBuildActive(paths: {
+  libraryRoot: string;
+  stateRoot: string;
+}): Promise<boolean | null> {
+  if (await isDevGenerationActive(paths.libraryRoot)) return true;
+  const status = await inspectNodeDevBuildStatus(paths.stateRoot);
+  if (status.devBuildFailure !== undefined) return null;
+  return status.devBuild !== null;
+}
+
 type NodeUpdateVersionDecision =
   | { status: 'updated'; detail: string }
   | { status: 'current'; detail: string }

@@ -3,6 +3,8 @@ import { type RunScratch, readConsumerOriginProfile } from '../../../../src/inde
 import type { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
 import { readHostAppsProfile } from '../../host-apps/profile.ts';
 import { describeRunWorkloadFailure } from '../../run/workload/errors.ts';
+import type { applyTrafficSwitchNode } from '../../traffic-switch/node-install.ts';
+import type { TrafficSwitchNodeLayout } from '../../traffic-switch/node-layout.ts';
 import { readInstalledAppsVersion } from '../commands/export-inventory.ts';
 import type { NodeSurfaceApply } from './apply.ts';
 import { NodeUpdateCancelled } from './cancellation.ts';
@@ -31,6 +33,15 @@ import {
   type verifyInstalledNodeSurface,
 } from './verification.ts';
 
+export interface NodeUpdateTrafficSwitchHooks {
+  readonly layout?: TrafficSwitchNodeLayout;
+  readonly apply?: typeof applyTrafficSwitchNode;
+  readonly socketState?: (
+    socketUnit: string,
+    signal?: AbortSignal,
+  ) => Promise<string | null>;
+}
+
 export interface NodeUpdateInput {
   request: NodeUpdateRequest;
   platform?: NodeJS.Platform;
@@ -55,6 +66,8 @@ export interface NodeUpdateInput {
   previousWriters?: PreviousWritersOptions;
   /** Retry policy when candidate installation times out under high host load. */
   loadRetry?: NodeUpdateLoadRetryOptions;
+  /** Test/isolation hooks for same-version traffic-switch reconciliation. */
+  trafficSwitch?: NodeUpdateTrafficSwitchHooks;
   now?: Date;
 }
 

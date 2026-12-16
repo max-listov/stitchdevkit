@@ -1,10 +1,18 @@
 import type { RepositoryReleaseProject } from '../contract/project.ts';
 import { resolveSingleInstance } from '../contract/single-instance.ts';
 import type { TrafficSwitchingExplanation } from '../contract/traffic-switching.ts';
-import type { NodeTrafficAnswer } from '../deployment/deployment-traffic.ts';
+import {
+  DEPLOYMENT_TRAFFIC_READ_V2,
+  type NodeTrafficAnswer,
+} from '../deployment/deployment-traffic.ts';
 import { trafficSwitchInstallAction } from '../traffic-switch/node-answer.ts';
 import type { SystemdRuntime } from './systemd-runtime.ts';
 import { switchRoleDeclarations } from './systemd-switch-roles.ts';
+import {
+  describeRoutesOutsideSwitch,
+  onlyVhostLeft,
+  type RoutesOutsideSwitch,
+} from './systemd-switch-routed.ts';
 
 /**
  * What the next release of `project` will do with its routes' traffic, said from the same facts the
@@ -86,11 +94,22 @@ export function explainSwitchTraffic(input: {
   const said = (
     release: TrafficSwitchingExplanation['release'],
     refusal: TrafficSwitchingExplanation['refusal'] = null,
-  ): TrafficSwitchingExplanation => ({ strategy, node, routes, roles, release, refusal });
+    detail?: string,
+  ): TrafficSwitchingExplanation => ({
+    strategy,
+    node,
+    routes,
+    roles,
+    release,
+    refusal,
+    ...(detail === undefined ? {} : { detail }),
+  });
+  /* A node older than the v2 read cannot say; it runs the signed release the advice names. */
+  const devBuild = read?.schema === DEPLOYMENT_TRAFFIC_READ_V2 ? read.devBuild : false;
   const notInstalled = (detail: string) =>
     said('refused', {
       code: 'traffic-switch-not-installed',
-      detail: `${detail}; ${trafficSwitchInstallAction()}`,
+      detail: `${detail}; ${trafficSwitchInstallAction(undefined, { devBuild })}`,
     });
   if (node.status === 'not-asked' || read === null)
     return declared.refusal ? said('refused', declared.refusal) : said('decided-by-node');
@@ -107,19 +126,52 @@ export function explainSwitchTraffic(input: {
   const behind = routes.every((route) => route.throughSwitch);
   const hasPause = roles.some((role) => role.mode === 'pause');
   const hasOverlap = roles.some((role) => role.mode === 'overlap');
-  if (zeroDowntime)
-    return behind
-      ? said(hasPause && !hasOverlap ? 'pauses-through-switch' : 'moves-through-switch')
-      : said('refused', {
-          code: 'traffic-switch-routes-not-behind-switch',
-          detail: `the front proxy does not yet send ${routes
-            .filter((route) => !route.throughSwitch)
-            .map((route) => route.route)
-            .join(
-              ', ',
-            )} through the switch; release once with processActivation.targetBindingStrategy 'disruptive', which puts the routes behind it, then release without interruption`,
-        });
-  if (!behind) return said('puts-routes-behind-switch');
+  const routeWriters =
+    read.schema === DEPLOYMENT_TRAFFIC_READ_V2 ? read.routeWriters : undefined;
+  const hasNodeRouteGrants =
+    read.schema === DEPLOYMENT_TRAFFIC_READ_V2 ? read.hasNodeRouteGrants : undefined;
+  const isProjectOwned = (routeId: string): boolean => {
+    if (routeWriters !== undefined && Object.hasOwn(routeWriters, routeId)) {
+      return routeWriters[routeId] === 'project';
+    }
+    return hasNodeRouteGrants === false;
+  };
+  if (zeroDowntime) {
+    if (behind)
+      return said(
+        hasPause && !hasOverlap ? 'pauses-through-switch' : 'moves-through-switch',
+      );
+    const missing = routes.filter((route) => !route.throughSwitch);
+    const projectRoutes = missing.filter((route) => isProjectOwned(route.route));
+    const held = new Set(read.switch.status === 'answering' ? read.switch.services : []);
+    const outside: RoutesOutsideSwitch = {
+      listen: node.listen,
+      nodeManaged: missing
+        .filter((route) => !isProjectOwned(route.route))
+        .map((route) => route.route),
+      projectOwned: projectRoutes.map((route) => route.route),
+      projectServices: projectRoutes.map((route) => route.service),
+      projectServicesHeld:
+        projectRoutes.length > 0 &&
+        projectRoutes.every((route) => held.has(route.service)),
+    };
+    const detail = describeRoutesOutsideSwitch(outside);
+    if (onlyVhostLeft(outside))
+      return said('refused', { code: 'traffic-switch-routes-not-behind-switch', detail });
+    return said(
+      outside.nodeManaged.length === 0 ? 'restarts-direct' : 'puts-routes-behind-switch',
+      null,
+      detail,
+    );
+  }
+  if (!behind) {
+    const missing = routes.filter((route) => !route.throughSwitch);
+    return said(
+      missing.every((route) => isProjectOwned(route.route))
+        ? 'restarts-direct'
+        : 'puts-routes-behind-switch',
+    );
+  }
   return said(hasPause ? 'pauses-through-switch' : 'restarts-behind-switch');
 }
 

@@ -15,10 +15,12 @@ import {
   type RuntimeOperatorLog,
   RuntimeOperatorLogSchema,
 } from '../contract/runtime-manifest.ts';
+import { renderSuccessExitStatus } from '../contract/success-exit-codes.ts';
 import type { SystemdManagedPolicy } from '../contract/systemd-policy.ts';
 import { resolveProcessWireServices } from '../contract/wire-kit.ts';
 import { resolveProjectDeploymentStart } from '../deployment/profile.ts';
 import { renderUnitWireServices } from '../node/service/systemd-wire-services.ts';
+import { TRAFFIC_SWITCH_ADDRESS_ENV } from '../traffic-switch/node-layout.ts';
 import { systemdNodeAccess } from './systemd-node-access.ts';
 import { renderServiceConfinement } from './systemd-service-confinement.ts';
 import { standbyBindingName, standbySystemdUnit } from './systemd-standby-names.ts';
@@ -95,7 +97,9 @@ function systemdStopTimeoutMs(
  * invisible. `combined` is the field in the contract that means both streams,
  * and until now nothing wrote it.
  */
-function managedUnitLogRelativePath(process: { logs: { combined: string } }): string {
+export function managedUnitLogRelativePath(process: {
+  logs: { combined: string };
+}): string {
   return process.logs.combined;
 }
 
@@ -313,16 +317,21 @@ export function createRevisionBoundSystemdUnit(input: {
       ...(issuedPorts ? { issuedPorts } : {}),
     },
   );
-  const environment = Object.entries(releaseEnvironment)
-    .filter(
-      ([name]) =>
-        releaseProcess.stateRootEnv.includes(name) ||
-        Object.hasOwn(releaseProcess.statePathsEnv, name) ||
-        Object.hasOwn(releaseProcess.environment ?? {}, name) ||
-        releaseProcess.portEnv.includes(name) ||
-        name.startsWith('DEVKIT_RELEASE_'),
-    )
-    .sort(([left], [right]) => left.localeCompare(right));
+  const environment: Array<[string, string]> = Object.entries(releaseEnvironment).filter(
+    ([name]) =>
+      releaseProcess.stateRootEnv.includes(name) ||
+      Object.hasOwn(releaseProcess.statePathsEnv, name) ||
+      Object.hasOwn(releaseProcess.environment ?? {}, name) ||
+      releaseProcess.portEnv.includes(name) ||
+      name.startsWith('DEVKIT_RELEASE_'),
+  );
+  if (input.project.nodeTrafficSwitchAddress !== undefined) {
+    environment.push([
+      TRAFFIC_SWITCH_ADDRESS_ENV,
+      input.project.nodeTrafficSwitchAddress,
+    ]);
+  }
+  environment.sort(([left], [right]) => left.localeCompare(right));
   /*
    * AF_UNIX connect is governed by DAC, independently of a read-only mount.
    * Socket inodes must not become bind mounts: a producer may create or replace them later.
@@ -395,7 +404,10 @@ export function createRevisionBoundSystemdUnit(input: {
     ...renderRestartDirectives(policy?.restart ?? UNPOLICED_RESTART),
     ...renderServiceConfinement({
       policy,
-      afterKill: [`TimeoutStopSec=${stopTimeoutMs}ms`],
+      afterKill: [
+        `TimeoutStopSec=${stopTimeoutMs}ms`,
+        ...renderSuccessExitStatus(boot.successExitCodes),
+      ],
       memoryMb: target.resourceBudget.memoryMb,
       cpuPercent: target.resourceBudget.cpuPercent,
       stateRoot: path.join(releaseRuntimeRoot(input.project), 'state'),

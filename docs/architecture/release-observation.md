@@ -4,7 +4,7 @@ description: Stable identity, durable journal, lifecycle events, verified verdic
 type: architecture
 status: active
 created: 2026-08-22
-updated: 2026-12-13 23:47 +04:00
+updated: 2026-12-16 19:18 +04:00
 ---
 
 # Release observation
@@ -928,9 +928,21 @@ made again between two passes is held as well. Its page carries `repairCommand`,
 `observation-journal-reseal --project <project> --deployment <deployment> --environment
 <environment>`: under the index lock it appends a `gap` (`source-record-missing`, with the new
 journal's first cursor) and follows the journal from its start, so the deployment releases on under
-its name; a journal that did not go back is refused (`journal-intact`). A release refuses to write
-the first record into such a journal (`node-observation-journal-regressed`, naming the same
+its name; a journal that did not go back is refused (`journal-intact`), and so is one the node no
+longer follows because its deployment was retired (`source-not-followed`). `--dry-run` answers what the
+reseal would seal and from which cursor it would follow, and writes nothing. A release refuses to
+write the first record into such a journal (`node-observation-journal-regressed`, naming the same
 command); a node index the release cannot read leaves the release alone.
+
+A deployment removed by hand is not a journal that went back. When the node has read its journal,
+the catalog no longer holds it and its root is gone, no journal will come back to follow, and a
+reseal would only follow an absent root and stand `unavailable` again. Its page therefore carries
+`retireCommand` instead of `repairCommand` (`deployment-retire … --reason runtime-root-removed`), and
+the reseal refuses it (`deployment-removed`) with the same command. A first attempt whose root was
+never made has nothing read and is not called removed, and a root the node cannot stat is not called
+gone. `deployment-retire --dry-run` previews a retirement before it runs: the catalog entry and the
+units it stops, the root and whether it is on disk, the routes it forgets, the ports it releases,
+whether the node still follows the journal and any receipt already there; nothing is written.
 
 Each native invocation registers discovery before its first lifecycle append and remembers a
 successful registration only in its own run context. Later transitions append and notify without
@@ -950,7 +962,7 @@ receipt and remains subject to normal source verification.
 A source that is no longer followed and is absent from the catalog, but has no complete receipt,
 is a retirement that stopped half way, or one made by calling its step directly. The reader standing
 on its refusal gets `unavailable` with `retireCommand`, the `deployment-retire` invocation for that
-identity; once the whole retirement has left its receipt the same read answers `resolved-control`.
+identity with `--reason retirement-not-completed`, runnable on the node as written; once the whole retirement has left its receipt the same read answers `resolved-control`.
 A retirement is therefore proved by reading from the cursor a consumer stands on, never only from
 the start of the journal, which has no refusal to resolve.
 

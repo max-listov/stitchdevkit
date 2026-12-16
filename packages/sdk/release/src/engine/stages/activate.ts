@@ -19,7 +19,7 @@ import { activateFilesystemRelease } from './activation-filesystem.ts';
 import { bindActivationProcesses } from './activation-process-bindings.ts';
 import { inspectActivationProcesses } from './activation-process-state.ts';
 import { resolveActivationRouteComposition } from './activation-route-composition.ts';
-import { captureLogOffsets } from './logs.ts';
+import { captureLogOffsets, reportStageFailureLogs } from './logs.ts';
 
 /**
  * Activates a sealed release: admits it, looks at the processes, binds each to the tree it is to
@@ -138,54 +138,69 @@ export async function activateRelease(
     activeSha,
   );
 
-  return commitProcessActivation({
-    options,
-    layout,
-    intent,
-    logOffsets,
-    processOutputs,
-    sameRelease,
-    previouslyVerified,
-    activate: (checkpoint) =>
-      measureStageOperation('supervisor-activation', () =>
-        processContext.project.processSupervisor.activate(processContext, {
-          maintenanceQuiescence,
-          privateEnvironment,
-          sameRelease,
-          previouslyVerified,
-          targetBindingStrategy,
-          selectedProcesses,
-          bindings,
-          before,
-          actions,
-          checkpoint,
-          beforeCandidateStart: async (names) => {
-            const successorOffsets = await captureLogOffsets(
-              options.project,
-              layout.stateRoot,
-              processContext,
-            );
-            for (const name of names) {
-              const offset = successorOffsets[name];
-              if (!offset) throw new Error(`Candidate log cursor missing: ${name}`);
-              logOffsets[name] = offset;
-            }
-            await writeReleaseMetadata(layout, {
-              ...(await readReleaseMetadata(layout)),
-              logOffsets,
-              predecessorLogOffsets: initialLogOffsets,
-            });
-          },
-          switchCurrent,
-          restoreCurrent,
-        }),
-      ),
-    isCurrentSwitched,
-    automaticRecovery: internal.automaticRecovery,
-    candidateRouteCheckpoints: state.candidateRouteCheckpoints,
-    routeComposition,
-    routeUpstreams: async () =>
-      (await options.project.processSupervisor.routeUpstreams?.(processContext)) ?? null,
-    onEvidence: internal.onEvidence,
-  });
+  const mutatedRoles = Object.entries(actions)
+    .filter(([, action]) => action !== 'skip')
+    .map(([name]) => name);
+  try {
+    return await commitProcessActivation({
+      options,
+      layout,
+      intent,
+      logOffsets,
+      processOutputs,
+      sameRelease,
+      previouslyVerified,
+      activate: (checkpoint) =>
+        measureStageOperation('supervisor-activation', () =>
+          processContext.project.processSupervisor.activate(processContext, {
+            maintenanceQuiescence,
+            privateEnvironment,
+            sameRelease,
+            previouslyVerified,
+            targetBindingStrategy,
+            selectedProcesses,
+            bindings,
+            before,
+            actions,
+            checkpoint,
+            beforeCandidateStart: async (names) => {
+              const successorOffsets = await captureLogOffsets(
+                options.project,
+                layout.stateRoot,
+                processContext,
+              );
+              for (const name of names) {
+                const offset = successorOffsets[name];
+                if (!offset) throw new Error(`Candidate log cursor missing: ${name}`);
+                logOffsets[name] = offset;
+              }
+              await writeReleaseMetadata(layout, {
+                ...(await readReleaseMetadata(layout)),
+                logOffsets,
+                predecessorLogOffsets: initialLogOffsets,
+              });
+            },
+            switchCurrent,
+            restoreCurrent,
+          }),
+        ),
+      isCurrentSwitched,
+      automaticRecovery: internal.automaticRecovery,
+      candidateRouteCheckpoints: state.candidateRouteCheckpoints,
+      routeComposition,
+      routeUpstreams: async () =>
+        (await options.project.processSupervisor.routeUpstreams?.(processContext)) ??
+        null,
+      onEvidence: internal.onEvidence,
+    });
+  } catch (error) {
+    return await reportStageFailureLogs(
+      error,
+      options,
+      layout,
+      logOffsets,
+      privateEnvironment,
+      mutatedRoles,
+    );
+  }
 }

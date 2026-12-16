@@ -10,7 +10,13 @@ import {
   type NodeRouteDomainPolicy,
 } from '../node/route/domain-policy.ts';
 import { readNodeRouteRegistry } from '../node/route/registry.ts';
+import { routeWriterOf } from '../node/route/routes-read.ts';
 import type { TrafficSwitchStatus } from './contract.ts';
+import {
+  type EffectiveNginxReader,
+  projectOwnedRoutesThroughSwitch,
+  safeEffectiveNginx,
+} from './node-nginx-routes.ts';
 import { switchServiceName } from './service-name.ts';
 
 /** A service the switch should hold: a route the node installed to it, and its deployment's port. */
@@ -49,29 +55,40 @@ type SwitchServiceFinding =
 export async function readExpectedSwitchServices(input: {
   stateRoot: string;
   listen: string;
+  includeRoot?: string | null;
   domainPolicies?: readonly NodeRouteDomainPolicy[];
+  /** Effective nginx reader for ungranted project-owned routes; omitted when tests should not read host nginx. */
+  effectiveNginx?: EffectiveNginxReader;
 }): Promise<ExpectedSwitchService[]> {
   const origin = new URL(`http://${input.listen}`).origin;
   const registry = await readNodeRouteRegistry(input.stateRoot);
   const catalog = await readHostAppsCatalog(path.join(input.stateRoot, 'catalog.json'));
   const reservations = (await readDeploymentReservations(input.stateRoot)).reservations;
   const expected: ExpectedSwitchService[] = [];
+  const registeredKeys = new Set<string>();
+  const standbyFor = (
+    identity: ReleaseObservationIdentity,
+    port: number,
+  ): string | null => {
+    const role = reservations.find(
+      (entry) =>
+        canonicalJson(entry.identity) === canonicalJson(identity) && entry.port === port,
+    );
+    const standbyPort =
+      role === undefined
+        ? undefined
+        : standbyReservationOf(reservations, role.identity, role.variable)?.port;
+    return standbyPort === undefined ? null : String(standbyPort);
+  };
   for (const fragment of registry.routes) {
+    registeredKeys.add(`${canonicalJson(fragment.identity)}\u0000${fragment.routeId}`);
     if (new URL(fragment.upstream).origin !== origin) continue;
     const route = catalog.deployments
       .find((entry) => canonicalJson(entry.identity) === canonicalJson(fragment.identity))
       ?.routes.find((one) => one.id === fragment.routeId);
     if (route?.upstream === undefined) continue;
     const canonical = new URL(route.upstream);
-    const role = reservations.find(
-      (entry) =>
-        canonicalJson(entry.identity) === canonicalJson(fragment.identity) &&
-        entry.port === Number(canonical.port),
-    );
-    const standbyPort =
-      role === undefined
-        ? undefined
-        : standbyReservationOf(reservations, role.identity, role.variable)?.port;
+    const standbyPort = standbyFor(fragment.identity, Number(canonical.port));
     const alias =
       acceptedRouteDomainPolicy({
         identity: fragment.identity,
@@ -88,9 +105,68 @@ export async function readExpectedSwitchServices(input: {
       target: canonical.host,
       identity: fragment.identity,
       targetId: route.targetId,
-      standby: standbyPort === undefined ? null : `${canonical.hostname}:${standbyPort}`,
+      standby: standbyPort === null ? null : `${canonical.hostname}:${standbyPort}`,
       upstreamAlias: alias,
     });
+  }
+  if (input.effectiveNginx !== undefined) {
+    const includeRoot = input.includeRoot ?? null;
+    const candidates: Array<{
+      readonly key: string;
+      readonly identity: ReleaseObservationIdentity;
+      readonly route: (typeof catalog.deployments)[number]['routes'][number];
+    }> = [];
+    for (const deployment of catalog.deployments) {
+      const identityKey = canonicalJson(deployment.identity);
+      for (const route of deployment.routes) {
+        if (route.upstream === undefined || route.domains.length === 0) continue;
+        const key = `${identityKey}\u0000${route.id}`;
+        if (registeredKeys.has(key)) continue;
+        if (
+          routeWriterOf({
+            identity: deployment.identity,
+            domains: route.domains,
+            includeRoot,
+            ...(input.domainPolicies ? { domainPolicies: input.domainPolicies } : {}),
+          }) !== 'project'
+        )
+          continue;
+        candidates.push({ key, identity: deployment.identity, route });
+      }
+    }
+    if (candidates.length > 0) {
+      const effective = await safeEffectiveNginx(input.effectiveNginx);
+      if (effective.status === 'ok') {
+        const matched = projectOwnedRoutesThroughSwitch({
+          effectiveText: effective.text,
+          listen: input.listen,
+          routes: candidates.map((candidate) => ({
+            id: candidate.key,
+            domains: candidate.route.domains,
+            pathPrefix: candidate.route.pathPrefix,
+          })),
+        });
+        for (const candidate of candidates) {
+          if (!matched.has(candidate.key) || candidate.route.upstream === undefined)
+            continue;
+          const canonical = new URL(candidate.route.upstream);
+          const standbyPort = standbyFor(candidate.identity, Number(canonical.port));
+          expected.push({
+            name: switchServiceName([
+              candidate.identity.deploymentId,
+              candidate.identity.environment,
+              candidate.route.id,
+            ]),
+            route: candidate.route.id,
+            target: canonical.host,
+            identity: candidate.identity,
+            targetId: candidate.route.targetId,
+            standby: standbyPort === null ? null : `${canonical.hostname}:${standbyPort}`,
+            upstreamAlias: null,
+          });
+        }
+      }
+    }
   }
   return expected;
 }

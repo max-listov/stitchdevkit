@@ -339,6 +339,9 @@ export function processSupervisor(
                 ...(role.stopTimeoutMs !== undefined
                   ? { stopTimeoutMs: role.stopTimeoutMs }
                   : {}),
+                ...(role.successExitCodes !== undefined
+                  ? { successExitCodes: [...role.successExitCodes] }
+                  : {}),
                 logLifecycle: runtime.logLifecycle ?? DEFAULT_MANAGED_LOG_LIFECYCLE,
                 nodeSockets: runtime.nodeSockets,
                 nodeDirectories: runtime.nodeDirectories,

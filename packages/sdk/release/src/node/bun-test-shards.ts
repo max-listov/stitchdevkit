@@ -25,7 +25,9 @@ import {
   shardMemoryProfilePath,
 } from './bun-test-shard-memory.ts';
 import {
+  createShardLineBuffer,
   createStderrTail,
+  type ShardLineBuffer,
   type ShardResult,
   summarizeShards,
 } from './bun-test-shard-results.ts';
@@ -226,66 +228,81 @@ async function runShards(
     sampler = sampleShardMemory({ shards: shardCount, file: memoryProfile, report });
     const memory = sampler;
     const wallStart = performance.now();
-    const settled = await Promise.allSettled(
-      Array.from({ length: shardCount }, async (_, i): Promise<ShardResult> => {
-        const index = i + 1;
-        const shardTmp = shardTemps[i] ?? path.join(root, String(index));
-        const timingsFile =
-          shardCount > 1 && cachePath !== null
-            ? path.join(root, `t-${index}.json`)
-            : null;
-        const argv: [string, ...string[]] =
-          shardCount === 1
-            ? [...input.argv]
-            : [
-                input.argv[0],
-                input.argv[1] ?? 'test',
-                `--shard=${index}/${shardCount}`,
-                ...(timingsFile ? [`--timings=${timingsFile}`] : []),
-                ...(validCache ? [`--timings=${validCache}`] : []),
-                ...(timingsFile ? ['--update-timings'] : []),
-                ...input.argv.slice(2),
-              ];
-        const tmp = { TMPDIR: shardTmp, TEMP: shardTmp, TMP: shardTmp, ...places };
-        const environment =
-          input.environment === 'ambient'
-            ? ambientEnvironmentWithoutInspector(tmp)
-            : declaredEnvironment({ ...input.environment.declared, ...tmp });
-        const tail = createStderrTail();
-        const startedAt = performance.now();
-        const outcome = await runFiniteCommand({
-          argv,
-          cwd,
-          environment,
-          group: 'own',
-          descendants: 'terminate-after-leader',
-          stop: { target: 'group', graceMs: STOP_GRACE_MS },
-          drainTimeoutMs: DRAIN_MS,
-          signal: sig,
-          onLeaderStarted: ({ pid }) => memory.track(index, pid),
-          output: {
-            stream: (bytes, ch) => {
-              if (ch === 'stdout') writeOut(bytes);
-              else {
-                tail.push(bytes);
-                writeErr(bytes);
-              }
+    const lineBuffers: ShardLineBuffer[] = [];
+    let settled: PromiseSettledResult<ShardResult>[];
+    try {
+      settled = await Promise.allSettled(
+        Array.from({ length: shardCount }, async (_, i): Promise<ShardResult> => {
+          const index = i + 1;
+          const shardTmp = shardTemps[i] ?? path.join(root, String(index));
+          const timingsFile =
+            shardCount > 1 && cachePath !== null
+              ? path.join(root, `t-${index}.json`)
+              : null;
+          const argv: [string, ...string[]] =
+            shardCount === 1
+              ? [...input.argv]
+              : [
+                  input.argv[0],
+                  input.argv[1] ?? 'test',
+                  `--shard=${index}/${shardCount}`,
+                  ...(timingsFile ? [`--timings=${timingsFile}`] : []),
+                  ...(validCache ? [`--timings=${validCache}`] : []),
+                  ...(timingsFile ? ['--update-timings'] : []),
+                  ...input.argv.slice(2),
+                ];
+          const tmp = { TMPDIR: shardTmp, TEMP: shardTmp, TMP: shardTmp, ...places };
+          const environment =
+            input.environment === 'ambient'
+              ? ambientEnvironmentWithoutInspector(tmp)
+              : declaredEnvironment({ ...input.environment.declared, ...tmp });
+          const tail = createStderrTail();
+          /* Buffer concurrent shards to newline boundaries; a single shard streams directly. */
+          const outBuffer = shardCount > 1 ? createShardLineBuffer(writeOut) : null;
+          const errBuffer = shardCount > 1 ? createShardLineBuffer(writeErr) : null;
+          if (outBuffer !== null) lineBuffers.push(outBuffer);
+          if (errBuffer !== null) lineBuffers.push(errBuffer);
+          const startedAt = performance.now();
+          const outcome = await runFiniteCommand({
+            argv,
+            cwd,
+            environment,
+            group: 'own',
+            descendants: 'terminate-after-leader',
+            stop: { target: 'group', graceMs: STOP_GRACE_MS },
+            drainTimeoutMs: DRAIN_MS,
+            signal: sig,
+            onLeaderStarted: ({ pid }) => memory.track(index, pid),
+            output: {
+              stream: (bytes, ch) => {
+                if (ch === 'stdout') {
+                  if (outBuffer !== null) outBuffer.push(bytes);
+                  else writeOut(bytes);
+                } else {
+                  tail.push(bytes);
+                  if (errBuffer !== null) errBuffer.push(bytes);
+                  else writeErr(bytes);
+                }
+              },
             },
-          },
-        });
-        memory.untrack(index);
-        const captured = tail.finish();
-        return {
-          index,
-          durationMs: performance.now() - startedAt,
-          exitCode: outcome.exitCode,
-          signal: outcome.signal,
-          timingsFile,
-          summary: parseBunTestSummary(captured),
-          captured,
-        };
-      }),
-    );
+          });
+          memory.untrack(index);
+          const captured = tail.finish();
+          return {
+            index,
+            durationMs: performance.now() - startedAt,
+            exitCode: outcome.exitCode,
+            signal: outcome.signal,
+            timingsFile,
+            summary: parseBunTestSummary(captured),
+            captured,
+          };
+        }),
+      );
+    } finally {
+      /* Flush unterminated shard tails after all shards settle so no peer line glues onto them. */
+      for (const buffer of lineBuffers) buffer.flush();
+    }
     if (receivedSignal !== null) throw new TerminalCommandSignal(receivedSignal);
     if (input.signal?.aborted) {
       const r = input.signal.reason;

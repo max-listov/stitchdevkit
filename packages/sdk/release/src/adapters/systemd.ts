@@ -17,6 +17,7 @@ import {
 } from '../contract/systemd-schedule.ts';
 import type { ReleaseProcessDecision } from '../process/process-binding.ts';
 import { managedLogNamespace } from '../supervisor/systemd-boot-binding.ts';
+import { standbySystemdUnit } from '../supervisor/systemd-standby-names.ts';
 import { selectActivationDecision } from './activation-decision.ts';
 import { activateSystemd } from './systemd-activation.ts';
 import { assertSystemdHealthy } from './systemd-health.ts';
@@ -27,6 +28,7 @@ import {
   type SystemdSupervisorDriver,
 } from './systemd-host-driver.ts';
 import { observeAll } from './systemd-observation.ts';
+import { recoverInitialSystemdUnits } from './systemd-recovery.ts';
 import type { SystemdRuntime, SystemdTargetBindingHandoff } from './systemd-runtime.ts';
 import { createSwitchTargetBindingHandoff } from './systemd-switch-handoff.ts';
 
@@ -164,6 +166,13 @@ export function createSystemdSupervisorWithHandoff(
           },
         }
       : {}),
+    ...(handoff?.routesBypassSwitch
+      ? {
+          async routesBypassSwitch(context) {
+            return (await handoff.routesBypassSwitch?.(context, runtime)) ?? null;
+          },
+        }
+      : {}),
     async captureRuntimeLogCursor(_context, processName) {
       const binding = processes[processName];
       if (!binding?.boot?.logLifecycle || !driver.captureJournalCursor) {
@@ -174,15 +183,18 @@ export function createSystemdSupervisorWithHandoff(
         managedLogNamespace(binding.unit),
       );
     },
-    async readRuntimeLogSince(_context, processName, cursor) {
+    async scanRuntimeLogSince(_context, processName, cursor, visit, options) {
       const binding = processes[processName];
-      if (!binding?.boot?.logLifecycle || !driver.readJournalSince) {
+      if (!binding?.boot?.logLifecycle || !driver.scanJournalSince) {
         throw new Error(`Managed journal lifecycle is unavailable: ${processName}`);
       }
-      return await driver.readJournalSince(
-        binding.unit,
+      const unit =
+        options?.slot === 'standby' ? standbySystemdUnit(binding.unit) : binding.unit;
+      await driver.scanJournalSince(
+        unit,
         managedLogNamespace(binding.unit),
         cursor,
+        visit,
       );
     },
     async inspect(context) {
@@ -218,6 +230,7 @@ export function createSystemdSupervisorWithHandoff(
       }
       return decisions;
     },
+    recoverInitial: (context) => recoverInitialSystemdUnits(runtime, context),
     activate: (context, input) => activateSystemd(runtime, context, input),
     assertHealthy: (context, input) => assertSystemdHealthy(runtime, context, input),
   };

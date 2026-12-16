@@ -10,11 +10,14 @@ import {
 } from '../../../../src/index.ts';
 import { ReleaseVersionSchema } from '../../../../src/release-version.ts';
 import { syncDirectory } from '../../../../src/sync-directory.ts';
+import type { NodeRouteLoggingOwnership } from '../../contract/route-logging.ts';
 import { NODE_DEV_STANDS_READ } from '../../node/dev-stands/contract.ts';
+import { renameRouteLogOwner } from '../../node/logs/log-generation-rename.ts';
 import { NODE_TRAFFIC_SWITCH_READ } from '../../traffic-switch/node-report.ts';
 import {
   assignNodeIdentity,
   type NodeIdentity,
+  readNodeIdentity,
   renameNodeIdentity,
 } from '../node-identity.ts';
 import { HOST_APPS_PRESENTATION_ASSET_READ } from '../presentation-contract.ts';
@@ -170,6 +173,73 @@ async function applyDeclaredRename(input: {
   }
 }
 
+export interface PlannedRouteLogRename {
+  readonly from: string;
+  readonly to: string;
+  readonly ownership: NodeRouteLoggingOwnership;
+}
+
+/**
+ * Validates that a declared `renameNodeFrom` may also carry `routes.logging.nodeId` and its ledger
+ * entries to `declaredNodeId`, including a catch-up run on a node whose `node-identity.json` was
+ * already renamed (`previousNodeIds` contains `renameFrom`). Runs before `renameNodeIdentity` so a
+ * ledger divergence refuses without mutating the node identity.
+ */
+async function planRouteLogRename(input: {
+  stateRoot: string;
+  declaredNodeId: string | undefined;
+  renameFrom: string | undefined;
+  logging: NodeRouteLoggingOwnership | undefined;
+  now: (() => Date) | undefined;
+}): Promise<PlannedRouteLogRename | null> {
+  const { stateRoot, declaredNodeId, renameFrom, logging, now } = input;
+  if (!renameFrom || !declaredNodeId || renameFrom === declaredNodeId || !logging) {
+    return null;
+  }
+  const current = await readNodeIdentity(stateRoot);
+  if (current.status === 'corrupt') {
+    throw new Error(`host-apps-node-identity-corrupt: ${current.identityFile}`);
+  }
+  if (current.status === 'not-installed') {
+    throw new Error(
+      `host-apps-route-log-rename-unexpected: profile leaves ${renameFrom}, but no node identity is assigned yet`,
+    );
+  }
+  if (
+    current.identity.nodeId !== renameFrom &&
+    current.identity.nodeId !== declaredNodeId
+  ) {
+    throw new Error(
+      `host-apps-node-rename-unexpected: profile leaves ${renameFrom}, node answers to ${current.identity.nodeId}`,
+    );
+  }
+  if (logging.nodeId === declaredNodeId) {
+    return null;
+  }
+  if (
+    current.identity.nodeId === declaredNodeId &&
+    !current.identity.previousNodeIds.includes(renameFrom)
+  ) {
+    throw new Error(
+      `host-apps-route-log-rename-unexpected: ${renameFrom} is not in node identity lineage of ${declaredNodeId}`,
+    );
+  }
+  if (logging.nodeId !== renameFrom) {
+    throw new Error(
+      `host-apps-route-log-rename-unexpected: routes.logging.nodeId is ${logging.nodeId}, expected ${renameFrom} or ${declaredNodeId}`,
+    );
+  }
+  await renameRouteLogOwner({
+    stateRoot,
+    from: renameFrom,
+    to: declaredNodeId,
+    ownership: logging,
+    dryRun: true,
+    ...(now ? { now } : {}),
+  });
+  return { from: renameFrom, to: declaredNodeId, ownership: logging };
+}
+
 /**
  * The profile document of this install: what the operator wrote stays written.
  *
@@ -189,19 +259,29 @@ function assembleProfile(input: {
   identity: NodeIdentity;
   platform: NodeJS.Platform;
   stateRoot: string;
+  renameLoggingTo?: string;
 }): HostAppsProfile {
   const { installer, preserved, platform } = input;
   if (installer.routes && installer.exposureAddresses) {
     throw new Error('host-apps-installer-route-input-conflict');
   }
-  const requestedRoutes = installer.routes
+  const baseRoutes = installer.routes
     ? installer.routes
     : installer.exposureAddresses
       ? {
           ...preserved?.routes,
           exposureAddresses: installer.exposureAddresses,
         }
-      : undefined;
+      : preserved?.routes;
+  const requestedRoutes =
+    input.renameLoggingTo !== undefined && baseRoutes?.logging
+      ? {
+          ...baseRoutes,
+          logging: { ...baseRoutes.logging, nodeId: input.renameLoggingTo },
+        }
+      : installer.routes || installer.exposureAddresses
+        ? baseRoutes
+        : undefined;
   return HostAppsProfileSchema.parse({
     ...preserved,
     schema: 'host-apps-profile/v1',
@@ -281,6 +361,7 @@ interface InstalledProfile {
    */
   residentReadInstalled: boolean;
   capabilityIds: string[];
+  routeLogRename: PlannedRouteLogRename | null;
 }
 
 /**
@@ -301,6 +382,13 @@ export async function resolveInstalledProfile(input: {
   const { installer, platform, paths, version } = input;
   const preserved = await readInstalledProfile(paths.profileFile);
   const declaredNodeId = installer.nodeId ?? preserved?.nodeId;
+  const routeLogRename = await planRouteLogRename({
+    stateRoot: paths.stateRoot,
+    declaredNodeId,
+    renameFrom: preserved?.renameNodeFrom,
+    logging: installer.routes?.logging ?? preserved?.routes?.logging,
+    now: installer.now,
+  });
   await applyDeclaredRename({
     stateRoot: paths.stateRoot,
     declaredNodeId,
@@ -320,6 +408,7 @@ export async function resolveInstalledProfile(input: {
     identity,
     platform,
     stateRoot: paths.stateRoot,
+    ...(routeLogRename ? { renameLoggingTo: routeLogRename.to } : {}),
   });
   if (platform === 'darwin' && profile.mode !== 'launchd') {
     throw new Error('macOS apps installation supports only launchd profile');
@@ -335,5 +424,6 @@ export async function resolveInstalledProfile(input: {
     identity,
     residentReadInstalled,
     capabilityIds: nodeCapabilityIds(profile, residentReadInstalled),
+    routeLogRename,
   };
 }

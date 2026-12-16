@@ -32,6 +32,9 @@ export function buildManagedProcesses(
           application.roles.length === 0
             ? [...(application.runtimeStatePaths ?? [])]
             : [...(role.runtimeStatePaths ?? [])],
+        ...(role.previousBuildAssets?.length
+          ? { previousBuildAssets: [...role.previousBuildAssets] }
+          : {}),
         ...(role.dependsOnProcessNames?.length
           ? { dependsOn: [...role.dependsOnProcessNames] }
           : {}),

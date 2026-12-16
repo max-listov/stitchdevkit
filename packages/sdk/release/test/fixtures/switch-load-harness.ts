@@ -26,11 +26,16 @@ export class SwitchListeners {
   open(
     unit: string,
     port: number,
-    options: { readyStatus?: number; responseBody?: string } = {},
+    options: {
+      readyStatus?: number;
+      responseBody?: string;
+      fetch?: (request: Request) => Promise<Response> | Response;
+    } = {},
   ): void {
     if (this.servers.has(unit)) throw new Error(`${unit} already listens`);
     const readyStatus = options.readyStatus ?? 200;
     const responseBody = options.responseBody ?? 'A';
+    const customFetch = options.fetch;
     this.servers.set(
       unit,
       Bun.serve({
@@ -38,6 +43,7 @@ export class SwitchListeners {
         port,
         idleTimeout: 0,
         fetch: (request) => {
+          if (customFetch) return customFetch(request);
           const url = new URL(request.url);
           if (url.pathname === '/ready') {
             return new Response(readyStatus === 200 ? 'ok' : 'unhealthy', {
@@ -68,6 +74,12 @@ export class SwitchListeningDriver extends HandoffSystemdDriver {
   failStopFor: string | null = null;
   readyStatusFor: ((unit: string, sha: string) => number) | null = null;
   bodyFor: ((unit: string, sha: string) => string) | null = null;
+  fetchFor:
+    | ((
+        unit: string,
+        sha: string,
+      ) => ((request: Request) => Promise<Response>) | undefined)
+    | null = null;
 
   constructor(
     readonly listeners: SwitchListeners,
@@ -104,9 +116,11 @@ export class SwitchListeningDriver extends HandoffSystemdDriver {
     const port = this.portOf(unit);
     if (port !== null) {
       const sha = this.units.get(unit)?.env.DEVKIT_RELEASE_SHA ?? '';
+      const customFetch = this.fetchFor?.(unit, sha);
       this.listeners.open(unit, port, {
         readyStatus: this.readyStatusFor?.(unit, sha) ?? 200,
         responseBody: this.bodyFor?.(unit, sha) ?? 'A',
+        ...(customFetch ? { fetch: customFetch } : {}),
       });
     }
   }

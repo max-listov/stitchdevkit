@@ -269,10 +269,8 @@ describe('systemd zero-downtime target-binding handoff for brand-new units', () 
       expect(route).toBe('previous');
 
       if (mode === 'partialPrepareFinal') {
-        /* prepareFinal failed before startFinal: cleanupFinal must not call stop() on any unit. */
-        expect(driver.calls.filter((call) => call.startsWith('stop:'))).toEqual([
-          'stop:api.service',
-        ]);
+        /* prepareFinal runs before the previous generation stops: its failure stops no unit at all. */
+        expect(driver.calls.filter((call) => call.startsWith('stop:'))).toEqual([]);
         expect(driver.calls).toContain('restoreUnit:api.service');
         expect(driver.calls).not.toContain('restoreUnit:web.service');
         expect(driver.calls).not.toContain('start:web.service');

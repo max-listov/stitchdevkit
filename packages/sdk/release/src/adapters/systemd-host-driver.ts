@@ -14,6 +14,7 @@ import { ManagedLogLifecycleSchema } from '../contract/managed-log-lifecycle.ts'
 import { NodeDirectoryCapabilitySchema } from '../contract/node-directories.ts';
 import { NodeSocketCapabilitySchema } from '../contract/node-sockets.ts';
 import { StopTimeoutMsSchema } from '../contract/stop-timeout.ts';
+import { SuccessExitCodesSchema } from '../contract/success-exit-codes.ts';
 import {
   SystemdHandshakeSchema,
   SystemdManagedPolicySchema,
@@ -31,7 +32,11 @@ import type {
   ProcessEpochStartEvidence,
   ProcessStartTime,
 } from '../process/process-binding.ts';
-import { captureJournalCursor, readJournalSince } from './systemd-host-journal.ts';
+import {
+  captureJournalCursor,
+  type JournalPageVisitor,
+  scanJournalSince,
+} from './systemd-host-journal.ts';
 import { observeSystemdUnit } from './systemd-host-observe.ts';
 import { hostCapture, hostRun, type SystemdHostRuntime } from './systemd-host-runtime.ts';
 import {
@@ -74,6 +79,8 @@ export const SystemdManagedBootBindingSchema = z
     wireServices: z.array(WireServiceRequestSchema).default([]),
     /** Explicit unit stop boundary; overrides the application shutdown default when set. */
     stopTimeoutMs: StopTimeoutMsSchema.optional(),
+    /** Exit codes beside 0 the unit counts as a clean stop (`SuccessExitStatus`). */
+    successExitCodes: SuccessExitCodesSchema.optional(),
     /* A role's path is addressed on the issued port when the unit is written (`addressBootProbe`). */
     probe: DeclaredBootProbeSchema,
   })
@@ -106,6 +113,12 @@ export interface SystemdUnitObservation {
   loadState: string;
   activeState: string;
   subState: string;
+  /** Mapped POSIX `si_code` of the main process when systemd reports one (`CLD_EXITED`/`KILLED`/`DUMPED`). */
+  exitCode?: 'exited' | 'killed' | 'dumped';
+  /** Numeric `ExecMainStatus`, populated only when `exitCode` is reported. */
+  exitStatus?: number;
+  /** Trimmed `Result` property from systemd when non-empty (for example `exit-code` or `signal`). */
+  result?: string;
   pid: number;
   restartCount: number;
   startedAt: number;
@@ -167,7 +180,13 @@ export interface SystemdSupervisorDriver {
   schedules?: SystemdScheduleHost;
   stop(unit: string): Promise<void>;
   captureJournalCursor?(unit: string, namespace: string): Promise<string>;
-  readJournalSince?(unit: string, namespace: string, cursor: string): Promise<string>;
+  /** The unit's journal after `cursor`, page by page, until `visit` answers `true` (`systemd-host-journal.ts`). */
+  scanJournalSince?(
+    unit: string,
+    namespace: string,
+    cursor: string,
+    visit: JournalPageVisitor,
+  ): Promise<void>;
 }
 
 export function systemdBindingEnvironmentFile(
@@ -258,7 +277,7 @@ export function createSystemdHostDriver(config?: {
     restoreDeploymentAccess,
     captureJournalCursor: (unit, namespace) =>
       captureJournalCursor(runtime, unit, namespace),
-    readJournalSince: (unit, namespace, cursor) =>
-      readJournalSince(runtime, unit, namespace, cursor),
+    scanJournalSince: (unit, namespace, cursor, visit) =>
+      scanJournalSince(runtime, unit, namespace, cursor, visit),
   };
 }

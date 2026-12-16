@@ -65,9 +65,13 @@ async function catalogDeployment(
   );
 }
 
-export async function createInstalledDeploymentRetirementDriver(
-  input: InstalledRetirementDriverInput = {},
-): Promise<DeploymentRetirementDriver> {
+/** Where the node keeps what a retirement reads and writes, from its own profile. */
+export async function installedRetirementPaths(
+  input: Pick<
+    InstalledRetirementDriverInput,
+    'profileFile' | 'catalogFile' | 'stateRoot'
+  > = {},
+) {
   const profileFile = await resolveHostAppsProfileFile(input);
   const profile = await readHostAppsProfile({ profileFile });
   const stateRoot = input.stateRoot ?? profile.stateRoot;
@@ -76,6 +80,14 @@ export async function createInstalledDeploymentRetirementDriver(
     stateRoot,
     profileFile,
   });
+  return { profileFile, profile, stateRoot, catalogFile, observationStateRoot };
+}
+
+export async function createInstalledDeploymentRetirementDriver(
+  input: InstalledRetirementDriverInput = {},
+): Promise<DeploymentRetirementDriver> {
+  const { profileFile, profile, stateRoot, catalogFile, observationStateRoot } =
+    await installedRetirementPaths(input);
   const capture: StageCapture = input.capture ?? runStageCommand;
   const includeRoot =
     input.includeRoot === undefined

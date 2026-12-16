@@ -16,13 +16,15 @@ import { z } from 'zod';
 
 const TRAFFIC_SWITCH_UNIT = 'devkit-switch';
 export const TRAFFIC_SWITCH_POLICY_SCHEMA = 'node-traffic-switch/v1';
+/** Environment variable set on managed systemd units when the node declares a traffic switch. */
+export const TRAFFIC_SWITCH_ADDRESS_ENV = 'DEVKIT_TRAFFIC_SWITCH_ADDRESS';
 
 /**
  * The one `ListenStream=` address, on the loopback interface: the switch trusts the forwarding
  * headers of whoever reaches it, so only the node's front proxy may. One address, because the
  * switch serves one public socket.
  */
-const ListenAddressSchema = z
+export const ListenAddressSchema = z
   .string()
   .refine(
     isLoopbackAddress,
@@ -115,6 +117,8 @@ export const TrafficSwitchNodePolicySchema = z.strictObject({
 export type TrafficSwitchNodePolicy = z.infer<typeof TrafficSwitchNodePolicySchema>;
 
 export interface TrafficSwitchNodeLayout {
+  /** Root directory this layout was resolved against (`/` on the live host). */
+  readonly targetRoot?: string;
   /** The unit name: `<unit>.socket`, `<unit>-control.socket` and `<unit>.service`. */
   readonly unit: string;
   readonly policyFile: string;
@@ -123,8 +127,16 @@ export interface TrafficSwitchNodeLayout {
   readonly socketUnitFile: string;
   readonly controlSocketUnitFile: string;
   readonly serviceUnitFile: string;
-  /** Where the service's control socket is, as the service and a reader on the node see it. */
+  /**
+   * Where a reader of this root asks the switch: the runtime control socket under `targetRoot`, so
+   * a layout resolved against another root never reaches the switch the machine itself runs.
+   */
   readonly controlSocket: string;
+  /**
+   * The control socket as systemd and the service see it at runtime, `/run/<unit>/control.sock`
+   * whatever the root: the path the rendered units name.
+   */
+  readonly runtimeControlSocket: string;
   /** The state file as root on the node sees it, in the directory systemd keeps for the service. */
   readonly stateFile: string;
 }
@@ -140,7 +152,9 @@ export function trafficSwitchNodeLayout(
   const unit = input.unit ?? TRAFFIC_SWITCH_UNIT;
   const unitDirectory =
     input.unitDirectory ?? path.join(targetRoot, 'etc/systemd/system');
+  const runtimeControlSocket = path.join('/run', unit, 'control.sock');
   return {
+    targetRoot,
     unit,
     policyFile: path.join(targetRoot, 'etc/stitchdevkit/traffic-switch.json'),
     binary: path.join(targetRoot, 'usr/local/lib/stitchdevkit/traffic-switch', unit),
@@ -148,7 +162,8 @@ export function trafficSwitchNodeLayout(
     socketUnitFile: path.join(unitDirectory, `${unit}.socket`),
     controlSocketUnitFile: path.join(unitDirectory, `${unit}-control.socket`),
     serviceUnitFile: path.join(unitDirectory, `${unit}.service`),
-    controlSocket: path.join('/run', unit, 'control.sock'),
+    controlSocket: path.join(targetRoot, runtimeControlSocket),
+    runtimeControlSocket,
     stateFile: path.join(targetRoot, 'var/lib', unit, 'state.json'),
   };
 }
@@ -189,7 +204,7 @@ export function renderTrafficSwitchControlSocketUnit(
     'Description=DevKit traffic switch control socket',
     '',
     '[Socket]',
-    `ListenStream=${layout.controlSocket}`,
+    `ListenStream=${layout.runtimeControlSocket}`,
     'FileDescriptorName=control',
     'SocketUser=root',
     `SocketGroup=${policy.controlGroup ?? 'root'}`,
@@ -227,14 +242,14 @@ export function renderTrafficSwitchServiceUnit(
     'NotifyAccess=main',
     [
       `ExecStart=${layout.binary}`,
-      `--control ${layout.controlSocket}`,
+      `--control ${layout.runtimeControlSocket}`,
       `--state %S/${layout.unit}/state.json`,
       ...(policy.shutdownTimeoutMs
         ? [`--shutdown-timeout ${policy.shutdownTimeoutMs}ms`]
         : []),
     ].join(' '),
     /* The control socket belongs to root and the control group: the reload asks it as root. */
-    `ExecReload=+${layout.binary} handover --control ${layout.controlSocket}`,
+    `ExecReload=+${layout.binary} handover --control ${layout.runtimeControlSocket}`,
     'Restart=on-failure',
     'RestartSec=1',
     `TimeoutStopSec=${Math.ceil((policy.shutdownTimeoutMs ?? 30_000) / 1000) + 15}`,
@@ -274,4 +289,32 @@ export function renderTrafficSwitchServiceUnit(
     'WantedBy=multi-user.target',
     '',
   ].join('\n');
+}
+
+/** All three systemd units rendered from `policy`, in the order the installer writes them. */
+export function renderTrafficSwitchUnits(
+  layout: TrafficSwitchNodeLayout,
+  policy: TrafficSwitchNodePolicy,
+): ReadonlyArray<{
+  readonly unit: string;
+  readonly file: string;
+  readonly text: string;
+}> {
+  return [
+    {
+      unit: `${layout.unit}.socket`,
+      file: layout.socketUnitFile,
+      text: renderTrafficSwitchSocketUnit(layout, policy),
+    },
+    {
+      unit: `${layout.unit}-control.socket`,
+      file: layout.controlSocketUnitFile,
+      text: renderTrafficSwitchControlSocketUnit(layout, policy),
+    },
+    {
+      unit: `${layout.unit}.service`,
+      file: layout.serviceUnitFile,
+      text: renderTrafficSwitchServiceUnit(layout, policy),
+    },
+  ];
 }

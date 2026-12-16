@@ -35,6 +35,25 @@ export const NodeRoutesReadResultSchema = z.strictObject({
 });
 export type NodeRoutesReadResult = z.infer<typeof NodeRoutesReadResultSchema>;
 
+/** Whether the node owns nginx generation for a deployment route, or the project owns its vhost. */
+export function routeWriterOf(input: {
+  readonly identity: Parameters<typeof acceptedRouteDomainPolicy>[0]['identity'];
+  readonly domains: readonly string[];
+  readonly includeRoot: string | null;
+  readonly domainPolicies?: Parameters<
+    typeof acceptedRouteDomainPolicy
+  >[0]['domainPolicies'];
+}): 'node' | 'project' {
+  return input.includeRoot !== null &&
+    acceptedRouteDomainPolicy({
+      identity: input.identity,
+      domains: input.domains,
+      ...(input.domainPolicies ? { domainPolicies: input.domainPolicies } : {}),
+    }) !== null
+    ? 'node'
+    : 'project';
+}
+
 /**
  * A damaged registry still refuses, because it is read by the same reader.
  *
@@ -64,15 +83,12 @@ export async function readNodeRoutes(input: {
       domains: [...route.domains],
       upstream: runtimeRouteDestination(route, deployment.runtimeRoot),
       pathPrefix: route.pathPrefix,
-      writer:
-        ownership.includeRoot &&
-        acceptedRouteDomainPolicy({
-          identity: deployment.identity,
-          domains: route.domains,
-          domainPolicies: ownership.domainPolicies,
-        })
-          ? 'node'
-          : 'project',
+      writer: routeWriterOf({
+        identity: deployment.identity,
+        domains: route.domains,
+        includeRoot: ownership.includeRoot,
+        domainPolicies: ownership.domainPolicies,
+      }),
       installed: written.has(
         `${deployment.identity.projectId} ${deployment.identity.deploymentId} ${deployment.identity.environment} ${route.id}`,
       ),

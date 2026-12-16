@@ -186,6 +186,7 @@ const PROCESS_FIELDS: readonly string[] = [
   'portEnv',
   'outputs',
   'runtimeStatePaths',
+  'previousBuildAssets',
   'stateRootEnv',
   'statePathsEnv',
   'stopTimeoutMs',

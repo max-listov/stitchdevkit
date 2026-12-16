@@ -17,9 +17,17 @@ test('the state root is the one the release or the gate set, else the developmen
   expect(applicationStateRoot({ development: '.state', environment: {} })).toBe(
     `${process.cwd()}/.state`,
   );
-  expect(() => applicationStateRoot({ environment: {} })).toThrow(
+  let missingMessage = '';
+  try {
+    applicationStateRoot({ environment: {} });
+  } catch (error) {
+    missingMessage = error instanceof Error ? error.message : String(error);
+  }
+  expect(missingMessage).toMatch(
     /^application-state-root-missing: DEVKIT_RELEASE_STATE_ROOT is not set\. .*development/,
   );
+  expect(missingMessage).toContain('devkit verify --gate');
+  expect(missingMessage).not.toContain('devkit-verify');
   expect(() =>
     applicationStateRoot({ environment: { DEVKIT_RELEASE_STATE_ROOT: 'logs' } }),
   ).toThrow('application-state-root-invalid');

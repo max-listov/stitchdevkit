@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import path from 'node:path';
-import { commandText, runFiniteCommand } from 'stitchdevkit';
+import { commandText, runFiniteCommand, Sha256HexSchema } from 'stitchdevkit';
+import { trafficSwitchAssetOf } from '../../packages/sdk/release/src/host-apps/install/traffic-switch.ts';
 import {
   NODE_UPDATE_COMPILE_TIMEOUT_MS,
   NODE_UPDATE_INSTALL_TIMEOUT_MS,
@@ -10,6 +11,7 @@ import {
   NodeUpdateResultSchema,
 } from '../../packages/sdk/release/src/node/update/contract.ts';
 import { formatDevGenerationName } from '../../packages/sdk/release/src/node/update/dev-build.ts';
+import type { TrafficSwitchAsset } from '../../packages/sdk/release/src/traffic-switch/node-install.ts';
 import { ambientEnvironmentWithoutInspector } from '../../packages/sdk/src/command.ts';
 import { parseJsonOrNull } from '../../packages/sdk/src/json-text.ts';
 import { NODE_ROOT_ENVIRONMENT } from '../../packages/sdk/src/node-target-root.ts';
@@ -27,6 +29,7 @@ type RemoteCliArgs =
       dryRun: boolean;
       targetRoot: string | undefined;
       homeDirectory: string | undefined;
+      trafficSwitch: TrafficSwitchAsset | null;
     }
   | {
       command: 'restore';
@@ -57,6 +60,8 @@ export function parseRemoteDevDeliveryArgs(args: readonly string[]): RemoteCliAr
   let dryRun = false;
   let targetRoot: string | undefined;
   let homeDirectory: string | undefined;
+  let trafficSwitchAsset: string | undefined;
+  let trafficSwitchSha256: string | undefined;
 
   for (let index = 0; index < rest.length; index++) {
     const flag = rest[index];
@@ -82,6 +87,12 @@ export function parseRemoteDevDeliveryArgs(args: readonly string[]): RemoteCliAr
     } else if (flag === '--home-directory') {
       homeDirectory = requireOptionValue(rest, index, flag);
       index++;
+    } else if (flag === '--traffic-switch-asset') {
+      trafficSwitchAsset = requireOptionValue(rest, index, flag);
+      index++;
+    } else if (flag === '--traffic-switch-sha256') {
+      trafficSwitchSha256 = requireOptionValue(rest, index, flag);
+      index++;
     } else {
       throw new Error(`dev-delivery-remote-unknown-option: ${String(flag)}`);
     }
@@ -99,6 +110,23 @@ export function parseRemoteDevDeliveryArgs(args: readonly string[]): RemoteCliAr
         `dev-delivery-remote-generation-mismatch: got ${generationName}, expected ${expectedGeneration}`,
       );
     }
+    const trafficSwitch = trafficSwitchAssetOf({
+      asset: trafficSwitchAsset,
+      sha256: trafficSwitchSha256,
+    });
+    if (trafficSwitch !== null) {
+      const checkedSha = Sha256HexSchema.safeParse(trafficSwitch.sha256);
+      if (!checkedSha.success) {
+        throw new Error(
+          'dev-delivery-remote-traffic-switch-invalid: --traffic-switch-sha256 must be a sha256 hex digest',
+        );
+      }
+      if (trafficSwitch.version !== version) {
+        throw new Error(
+          `dev-delivery-remote-traffic-switch-version-mismatch: got ${trafficSwitch.version}, expected ${version}`,
+        );
+      }
+    }
     return {
       command: 'deliver',
       tarball,
@@ -109,10 +137,16 @@ export function parseRemoteDevDeliveryArgs(args: readonly string[]): RemoteCliAr
       dryRun,
       targetRoot,
       homeDirectory,
+      trafficSwitch,
     };
   }
 
   if (command === 'restore') {
+    if (trafficSwitchAsset !== undefined || trafficSwitchSha256 !== undefined) {
+      throw new Error(
+        'dev-delivery-remote-unknown-option: --traffic-switch-asset/--traffic-switch-sha256 apply to deliver only',
+      );
+    }
     return {
       command: 'restore',
       dryRun,
@@ -193,6 +227,14 @@ export async function runRemoteDevDeliveryCli(
       allowProduction: parsed.allowProduction,
       sourceLabel: 'working-tree-ssh',
       runtime: process.execPath,
+      ...(parsed.trafficSwitch !== null
+        ? {
+            trafficSwitch: {
+              ...parsed.trafficSwitch,
+              path: path.resolve(parsed.trafficSwitch.path),
+            },
+          }
+        : {}),
       ...(parsed.targetRoot ? { targetRoot: parsed.targetRoot } : {}),
       ...(parsed.homeDirectory ? { homeDirectory: parsed.homeDirectory } : {}),
     });

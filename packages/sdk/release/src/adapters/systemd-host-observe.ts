@@ -23,6 +23,9 @@ const SHOW_PROPERTIES = [
   'SubState',
   'MainPID',
   'NRestarts',
+  'ExecMainCode',
+  'ExecMainStatus',
+  'Result',
   'ExecMainStartTimestampMonotonic',
   'ExecMainStartTimestamp',
 ];
@@ -30,6 +33,23 @@ const SHOW_PROPERTIES = [
 function parseNonnegativeInteger(value: string | undefined): number {
   const parsed = Number(value ?? '0');
   return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : 0;
+}
+
+function parseExecMainCode(
+  value: string | undefined,
+): SystemdUnitObservation['exitCode'] {
+  const trimmed = value?.trim();
+  if (trimmed === '1') return 'exited';
+  if (trimmed === '2') return 'killed';
+  if (trimmed === '3') return 'dumped';
+  return undefined;
+}
+
+function parseExactNonnegativeInteger(value: string | undefined): number | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed || !/^\d+$/u.test(trimmed)) return undefined;
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) ? parsed : undefined;
 }
 
 async function systemdProcessStartTime(value: number): Promise<ProcessStartTime> {
@@ -204,12 +224,21 @@ export async function observeSystemdUnit(
       };
     }
   }
+  const exitCode = parseExecMainCode(field('ExecMainCode'));
+  const exitStatus =
+    exitCode !== undefined
+      ? parseExactNonnegativeInteger(field('ExecMainStatus'))
+      : undefined;
+  const unitResult = field('Result')?.trim();
   return {
     unit,
     state: classifyState(activeState, subState),
     loadState: field('LoadState') ?? 'unknown',
     activeState,
     subState,
+    ...(exitCode !== undefined ? { exitCode } : {}),
+    ...(exitStatus !== undefined ? { exitStatus } : {}),
+    ...(unitResult ? { result: unitResult } : {}),
     pid,
     restartCount: parseNonnegativeInteger(field('NRestarts')),
     startedAt,

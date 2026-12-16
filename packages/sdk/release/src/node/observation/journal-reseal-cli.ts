@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import path from 'node:path';
 import { ReleaseObservationIdentitySchema } from '../../contract/observation.ts';
 import { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
 import { runNodeCommandMain } from '../commands/answer.ts';
@@ -18,12 +19,15 @@ export async function runObservationJournalResealCli(input: {
   args: string[];
   /** The node's observation state root; absent means the installed one. */
   stateRoot?: string;
+  /** The node's catalog; absent means the installed one. */
+  catalogFile?: string;
   write?: (value: string) => void;
 }): Promise<number> {
   const options = parseFixedNodeReleaseArguments(input.args, {
     '--project': 'string',
     '--deployment': 'string',
     '--environment': 'string',
+    '--dry-run': 'flag',
   });
   const named = ReleaseObservationIdentitySchema.safeParse({
     schemaVersion: 1,
@@ -36,9 +40,12 @@ export async function runObservationJournalResealCli(input: {
       '--project, --deployment and --environment name the deployment whose journal is resealed',
       null,
     );
+  const installed = hostAppsPlatformPaths({});
   const result = await resealObservationJournal({
-    stateRoot: input.stateRoot ?? hostAppsPlatformPaths({}).observationStateRoot,
+    stateRoot: input.stateRoot ?? installed.observationStateRoot,
+    catalogFile: input.catalogFile ?? path.join(installed.stateRoot, 'catalog.json'),
     identity: named.data,
+    ...(options['--dry-run'] === undefined ? {} : { dryRun: true }),
   });
   const write = input.write ?? console.log;
   if (result.status === 'refused') {
@@ -46,7 +53,9 @@ export async function runObservationJournalResealCli(input: {
     return 1;
   }
   write(
-    `✓ sealed what the node read through ${result.sealedThrough}; the node follows the journal from ${result.firstAvailableOwnerCursor ?? 'its first record'}`,
+    result.status === 'would-reseal'
+      ? `observation-journal-reseal --dry-run: would seal what the node read through ${result.sealedThrough} and follow the journal from ${result.firstAvailableOwnerCursor ?? 'its first record'}; nothing was changed`
+      : `✓ sealed what the node read through ${result.sealedThrough}; the node follows the journal from ${result.firstAvailableOwnerCursor ?? 'its first record'}`,
   );
   return 0;
 }

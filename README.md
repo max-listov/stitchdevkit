@@ -37,7 +37,7 @@ Adopt StitchDevKit in this repository: read https://raw.githubusercontent.com/ma
 ```
 
 > [!TIP]
-> **LLM-native by design:** [`llms.txt`](./llms.txt) maps all 40 entrypoints, 1 CLI and 50 architecture specs · [`AGENTS.md`](./AGENTS.md) & [`CLAUDE.md`](./CLAUDE.md) encode every invariant · `devkit doctor --json` returns machine-readable diagnostics.
+> **LLM-native by design:** [`llms.txt`](./llms.txt) maps all 40 entrypoints, 1 CLI and 51 architecture specs · [`AGENTS.md`](./AGENTS.md) & [`CLAUDE.md`](./CLAUDE.md) encode every invariant · `devkit doctor --json` returns machine-readable diagnostics.
 
 ---
 
@@ -314,7 +314,7 @@ Signed host tarball install: [`contrib/install.sh`](./contrib/install.sh) · [`d
 | **Operating & hacking** | [Vision](./docs/VISION.md) · [Boundaries](docs/architecture/package-boundaries.md) · [Release Engine](docs/architecture/release-engine.md) · [Control Plane](docs/architecture/node-control-plane.md) · [`CONTRIBUTING.md`](./CONTRIBUTING.md) · [`CLAUDE.md`](./CLAUDE.md) |
 
 <details>
-<summary>Full architecture &amp; decision reference (50 architecture docs + ADR)</summary>
+<summary>Full architecture &amp; decision reference (51 architecture docs + ADR)</summary>
 
 #### Quality, passports & repository contracts
 - [`passport.md`](docs/architecture/passport.md) — Current shape of `.passport.json`, naming history and schema/reader boundary
@@ -341,6 +341,7 @@ Signed host tarball install: [`contrib/install.sh`](./contrib/install.sh) · [`d
 - [`release-observation.md`](docs/architecture/release-observation.md) — Stable identity, durable journal, lifecycle events, verdicts and external availability evidence
 - [`availability-and-switching-policy.md`](docs/architecture/availability-and-switching-policy.md) — Availability measurement standard (`httpAvailabilityMeasurement`) and `zero-downtime` vs `disruptive` switching policy
 - [`traffic-switch.md`](docs/architecture/traffic-switch.md) — Node traffic switch: health-checked switch with drain, pause for single-instance roles, updates by handing its sockets to its successor, restart without lost requests
+- [`traffic-switch-migration-playbook.md`](docs/architecture/traffic-switch-migration-playbook.md) — Step-by-step migration playbook for project-owned nginx vhosts, sibling stage rehearsal, role-to-role calls, gate attestation and availability verification
 - [`application-lifecycle-evidence.md`](docs/architecture/application-lifecycle-evidence.md) — Correlated stop-to-ready attestations independent of supervisor timing
 
 #### Release engine & delivery targets

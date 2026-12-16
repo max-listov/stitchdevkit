@@ -89,10 +89,20 @@ export function buildSshDeliverScript(input: {
   runnerName?: string;
   targetRoot?: string;
   homeDirectory?: string;
+  trafficSwitchAssetName?: string;
+  trafficSwitchSha256?: string;
 }): string {
   const dryRun = input.dryRun === true;
   if (!dryRun && !input.tarballName) {
     throw new Error('dev-delivery-ssh-missing-tarball: tarballName is required');
+  }
+  if (
+    (input.trafficSwitchAssetName === undefined) !==
+    (input.trafficSwitchSha256 === undefined)
+  ) {
+    throw new Error(
+      'dev-delivery-ssh-traffic-switch-incomplete: trafficSwitchAssetName and trafficSwitchSha256 are given together',
+    );
   }
   const runnerPath = `${input.remoteDir}/${input.runnerName ?? SSH_REMOTE_RUNNER_FILE}`;
   const runnerArgs = ['deliver'];
@@ -116,6 +126,14 @@ export function buildSshDeliverScript(input: {
   if (input.homeDirectory !== undefined) {
     runnerArgs.push('--home-directory', shellQuote(path.resolve(input.homeDirectory)));
   }
+  if (!dryRun && input.trafficSwitchAssetName && input.trafficSwitchSha256) {
+    runnerArgs.push(
+      '--traffic-switch-asset',
+      '"$SWITCH_ASSET"',
+      '--traffic-switch-sha256',
+      '"$SWITCH_SHA256"',
+    );
+  }
   const lines = [
     ...sshShellPrelude({
       dryRun,
@@ -126,6 +144,12 @@ export function buildSshDeliverScript(input: {
   ];
   if (!dryRun && input.tarballName) {
     lines.push(`TARBALL=${shellQuote(`${input.remoteDir}/${input.tarballName}`)}`);
+  }
+  if (!dryRun && input.trafficSwitchAssetName && input.trafficSwitchSha256) {
+    lines.push(
+      `SWITCH_ASSET=${shellQuote(`${input.remoteDir}/${input.trafficSwitchAssetName}`)}`,
+      `SWITCH_SHA256=${shellQuote(input.trafficSwitchSha256)}`,
+    );
   }
   lines.push(
     `BASE_VERSION=${shellQuote(input.version)}`,

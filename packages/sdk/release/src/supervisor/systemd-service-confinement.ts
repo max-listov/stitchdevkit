@@ -82,7 +82,7 @@ export function renderIsolationProfile(
  */
 export function renderServiceConfinement(input: {
   policy: SystemdManagedPolicy | undefined;
-  /** What sits between the kill policy and the limits: a role's stop window. */
+  /** What sits between the kill policy and the limits: a role's stop window and the codes it stops with. */
   afterKill: readonly string[];
   memoryMb: number;
   cpuPercent: number;

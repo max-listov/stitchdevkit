@@ -5,13 +5,20 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import {
   createBunRuntimeAdapter,
   createSystemdSupervisor,
+  type SystemdSupervisorConfig,
 } from '../src/adapters/index.ts';
+import { createSystemdSupervisorWithHandoff } from '../src/adapters/systemd.ts';
+import { createSwitchTargetBindingHandoff } from '../src/adapters/systemd-switch-handoff.ts';
 import { defineReleaseDeployConfig } from '../src/contract/deploy-config.ts';
 import type { ReleaseObservationIdentity } from '../src/contract/observation.ts';
 import { defineReleaseProject } from '../src/contract/project.ts';
 import { readThisNodeDeploymentTraffic } from '../src/deployment/deployment-traffic.ts';
 import { httpAvailabilityMeasurement } from '../src/index.ts';
 import { explainedTrafficSwitching } from '../src/release/project-explain-traffic.ts';
+import {
+  TRAFFIC_SWITCH_POLICY_SCHEMA,
+  trafficSwitchNodeLayout,
+} from '../src/traffic-switch/node-layout.ts';
 import { bindTestNodeFacts } from './fixtures/bound-release-project.ts';
 import { HandoffSystemdDriver, TARGET_SHA } from './fixtures/systemd-handoff-fixture.ts';
 
@@ -35,7 +42,25 @@ describe('systemd supervisor automatic traffic-switch wiring (no public TargetBi
 
   test('releaseDeployConfig project with a route switches through the traffic switch with zero switching words in the declaration', async () => {
     const runtimeRoot = await tempRoot('auto-switch-wiring-');
-    const driver = new HandoffSystemdDriver();
+    const supervisorConfig: SystemdSupervisorConfig = {
+      driver: new HandoffSystemdDriver(),
+      processes: {
+        api: {
+          unit: 'plain-routed-api.service',
+          boot: {
+            launcher: '/usr/bin/env',
+            args: [],
+            user: 'app',
+            group: 'app',
+            probe: {
+              kind: 'http',
+              url: 'http://127.0.0.1:4000/ready',
+              timeoutMs: 2_000,
+            },
+          },
+        },
+      },
+    };
     const project = defineReleaseProject({
       id: 'plain-routed-app',
       branch: 'main',
@@ -53,25 +78,7 @@ describe('systemd supervisor automatic traffic-switch wiring (no public TargetBi
         lockfile: 'bun.lock',
       }),
       /* Zero mention of traffic switching or handoff in the supervisor declaration. */
-      processSupervisor: createSystemdSupervisor({
-        driver,
-        processes: {
-          api: {
-            unit: 'plain-routed-api.service',
-            boot: {
-              launcher: '/usr/bin/env',
-              args: [],
-              user: 'app',
-              group: 'app',
-              probe: {
-                kind: 'http',
-                url: 'http://127.0.0.1:4000/ready',
-                timeoutMs: 2_000,
-              },
-            },
-          },
-        },
-      }),
+      processSupervisor: createSystemdSupervisor(supervisorConfig),
       processActivation: { targetBindingStrategy: 'zero-downtime' },
       availabilityMeasurement: httpAvailabilityMeasurement({
         probeId: 'api-ready',
@@ -176,6 +183,7 @@ describe('systemd supervisor automatic traffic-switch wiring (no public TargetBi
       ask: async () =>
         readThisNodeDeploymentTraffic({
           identity,
+          targetRoot: runtimeRoot,
           observe: async () => ({
             status: 'answering',
             listen: '127.0.0.1:8080',
@@ -203,7 +211,21 @@ describe('systemd supervisor automatic traffic-switch wiring (no public TargetBi
       refusal: null,
     });
 
-    /* Confirm preflight runs against the node's traffic switch automatically without any handoff config. */
+    /*
+     * The same declaration's preflight asks the node's traffic switch. A release asks the switch of
+     * the machine it runs on, so the node here is the run's own root, which declares a switch that
+     * does not answer: the refusal names the control socket under that root, never the machine's.
+     */
+    const node = trafficSwitchNodeLayout({ targetRoot: runtimeRoot });
+    await mkdir(path.dirname(node.policyFile), { recursive: true });
+    await writeFile(
+      node.policyFile,
+      JSON.stringify({ schema: TRAFFIC_SWITCH_POLICY_SCHEMA, listen: '127.0.0.1:8080' }),
+    );
+    const onThisNode = createSystemdSupervisorWithHandoff(
+      supervisorConfig,
+      createSwitchTargetBindingHandoff({ layout: node }).handoff,
+    );
     const releaseRoot = path.join(runtimeRoot, 'releases', TARGET_SHA);
     await mkdir(path.join(releaseRoot, '.release'), { recursive: true });
     await writeFile(
@@ -214,7 +236,7 @@ describe('systemd supervisor automatic traffic-switch wiring (no public TargetBi
       }),
     );
     await expect(
-      deployConfig.project.processSupervisor.preflightTargetBindingHandoff?.(
+      onThisNode.preflightTargetBindingHandoff?.(
         {
           project: bindTestNodeFacts(deployConfig.project, { runtimeRoot }),
           sha: TARGET_SHA,
@@ -225,6 +247,8 @@ describe('systemd supervisor automatic traffic-switch wiring (no public TargetBi
         },
         { actions: { api: 'reconcile' }, targetBindingStrategy: 'zero-downtime' },
       ),
-    ).rejects.toThrow('traffic-switch-not-installed');
+    ).rejects.toThrow(
+      `traffic-switch-not-installed: the declared switch does not answer on ${node.controlSocket}: `,
+    );
   });
 });

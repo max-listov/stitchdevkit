@@ -185,7 +185,7 @@ interface ProbeNode {
  * noexec; the units go where systemd reads runtime units; the declaration stays in the run's
  * scratch.
  */
-async function probeNode(
+export async function probeNode(
   roots: TemporaryRoot,
   declaration: { shutdownTimeoutMs?: number } = {},
   chosenPort?: number,

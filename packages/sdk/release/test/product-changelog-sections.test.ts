@@ -164,7 +164,7 @@ describe('a refusal for missing notes names the version it supersedes', () => {
       'product-notes-missing-or-ambiguous: 2026.10.21.6 — "## Unreleased" has no notes for the delivery changed since 2026.10.21.5 (v2026.10.21.5 aaaaaaaaaaaa); nothing was written. If 2026.10.21.5 never served, move its notes under "## Unreleased"; otherwise describe this release there.',
     );
     expect(then).toBe(
-      'Whether a deployment serves 2026.10.21.5 was not read. Components without notes: backend. Then commit, run `devkit-verify --gate .` on that commit and deploy again.',
+      'Whether a deployment serves 2026.10.21.5 was not read. Components without notes: backend. Then commit, run `devkit verify --gate .` on that commit and deploy again.',
     );
     expect(located).toBe('Notes of 2026.10.21.5 (CHANGELOG.md lines 3–9):');
     expect(notes).toEqual([

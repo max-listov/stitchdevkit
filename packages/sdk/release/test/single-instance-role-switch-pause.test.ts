@@ -228,6 +228,16 @@ describe('single-instance role switch pause ceiling, activation, and rollback li
       },
     });
     delete bindings.web;
+    const { pause, resume } = routing.client;
+    routing.client.pause = async (name, request) => {
+      driver.calls.push(`pause:${name}`);
+      return await pause(name, request);
+    };
+    routing.client.resume = async (name, request) => {
+      const resumed = await resume(name, request);
+      driver.calls.push(`resume:${name}`);
+      return resumed;
+    };
 
     let currentSwitches = 0;
     const result = await project.processSupervisor.activate(context, {
@@ -263,6 +273,19 @@ describe('single-instance role switch pause ceiling, activation, and rollback li
     expect(
       ProcessActivationTimelineSchema.parse(result.timeline)?.trafficPauses,
     ).toHaveLength(1);
+    /* The unit is written and reloaded while the previous one serves; the pause holds only its restart. */
+    expect(
+      driver.calls.filter((call) =>
+        /^(installUnit|commitUnits|stop|start|pause|resume):/.test(call),
+      ),
+    ).toEqual([
+      'installUnit:api.service',
+      'commitUnits:api.service',
+      'pause:primary-production-api',
+      'stop:api.service',
+      'start:api.service',
+      'resume:primary-production-api',
+    ]);
   });
 
   test('rolls back to previous unit and lifts pause on start failure or unhealthy resume', async () => {
@@ -429,8 +452,8 @@ describe('single-instance role switch pause ceiling, activation, and rollback li
     expect(routing.calls).toEqual([
       'deploy primary-production-web 127.0.0.1:3921 health=/ready',
       'pause primary-production-api maxPauseMs=15000',
-      'deploy primary-production-web 127.0.0.1:3000 health=/ready',
       'resume primary-production-api health=/ready',
+      'deploy primary-production-web 127.0.0.1:3000 health=/ready',
     ]);
     expect(driver.calls).toContain('start:web-standby.service');
     expect(driver.calls.some((call) => call.includes('api-standby'))).toBe(false);

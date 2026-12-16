@@ -13,7 +13,14 @@ import {
   describeDeploymentRetirement,
   retireDeployment,
 } from './retirement.ts';
-import { createInstalledDeploymentRetirementDriver } from './retirement-driver.ts';
+import {
+  createInstalledDeploymentRetirementDriver,
+  installedRetirementPaths,
+} from './retirement-driver.ts';
+import {
+  describeDeploymentRetirementPreview,
+  previewDeploymentRetirement,
+} from './retirement-preview.ts';
 
 /** The option that carries each field of the deployment's identity. */
 const RETIRE_IDENTITY_OPTIONS: Readonly<Record<string, string>> = {
@@ -39,6 +46,8 @@ export async function runDeploymentRetireCli(input: {
   /** Absent means the node builds its own from its profile and catalog. */
   driver?: DeploymentRetirementDriver;
   stateRoot?: string;
+  /** The node profile a preview reads its paths from; absent means the installed one. */
+  profileFile?: string;
   write?: (value: string) => void;
   now?: () => Date;
 }): Promise<number> {
@@ -49,6 +58,7 @@ export async function runDeploymentRetireCli(input: {
     '--reason': 'string',
     /* Fixed options carry values, so the irreversible step is spelled out. */
     '--remove-data': 'string',
+    '--dry-run': 'flag',
   });
   const named = ReleaseObservationIdentitySchema.safeParse({
     schemaVersion: 1,
@@ -62,6 +72,24 @@ export async function runDeploymentRetireCli(input: {
       null,
     );
   const identity = named.data;
+  const write = input.write ?? console.log;
+  if (options['--dry-run'] !== undefined) {
+    const paths = await installedRetirementPaths({
+      ...(input.stateRoot ? { stateRoot: input.stateRoot } : {}),
+      ...(input.profileFile ? { profileFile: input.profileFile } : {}),
+    });
+    write(
+      describeDeploymentRetirementPreview(
+        await previewDeploymentRetirement({
+          stateRoot: paths.stateRoot,
+          catalogFile: paths.catalogFile,
+          observationStateRoot: paths.observationStateRoot,
+          identity,
+        }),
+      ),
+    );
+    return 0;
+  }
   const reason = nodeOption(z.string().min(1), options, '--reason');
   const removeData = nodeOption(
     z.enum(['yes', 'no']).default('no'),
@@ -80,7 +108,7 @@ export async function runDeploymentRetireCli(input: {
     ...(removeData === 'yes' ? { removeData: true } : {}),
     ...(input.now ? { now: input.now } : {}),
   });
-  (input.write ?? console.log)(describeDeploymentRetirement(record));
+  write(describeDeploymentRetirement(record));
   /*
    * A partial retirement is not a success. It exits non-zero so that whatever
    * ran it notices, and the record on disk lets the next call continue.

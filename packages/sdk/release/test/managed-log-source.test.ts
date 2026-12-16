@@ -1,11 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { absentPath } from '../../../../test/fixtures/temp-root.ts';
+import { CommandBoundError } from '../../src/command-error.ts';
 import { createSystemdSupervisor } from '../src/adapters/systemd.ts';
 import {
   createSystemdHostDriver,
   type SystemdSupervisorDriver,
 } from '../src/adapters/systemd-host-driver.ts';
+import { scanJournalSince } from '../src/adapters/systemd-host-journal.ts';
 import { DEFAULT_MANAGED_LOG_LIFECYCLE } from '../src/contract/managed-log-lifecycle.ts';
 import { releaseRuntimeRoot } from '../src/contract/project-schema.ts';
 import type {
@@ -414,6 +417,12 @@ describe('the release error gate reads stderr where the unit puts it', () => {
             ? { exitCode: 0, stdout: 'enabled\n', stderr: '' }
             : { exitCode: 1, stdout: 'disabled\n', stderr: '' };
         }
+        /* One page after the release's cursor, then nothing past it. */
+        if (input.args.includes('--after-cursor')) {
+          return input.args.at(-1) === 's=exact-start'
+            ? { exitCode: 0, stdout: 'ready\n-- cursor: s=after-ready\n', stderr: '' }
+            : { exitCode: 0, stdout: '-- cursor: s=after-ready\n', stderr: '' };
+        }
         if (input.args.includes('--show-cursor')) {
           return { exitCode: 0, stdout: '-- cursor: s=exact-start\n', stderr: '' };
         }
@@ -460,9 +469,16 @@ describe('the release error gate reads stderr where the unit puts it', () => {
     await expect(
       driver.captureJournalCursor?.(unit.unit, unit.logNamespace),
     ).resolves.toBe('s=exact-start');
-    await expect(
-      driver.readJournalSince?.(unit.unit, unit.logNamespace, 's=exact-start'),
-    ).resolves.toBe('ready\n');
+    const pages: string[] = [];
+    await driver.scanJournalSince?.(
+      unit.unit,
+      unit.logNamespace,
+      's=exact-start',
+      (page) => {
+        pages.push(page);
+      },
+    );
+    expect(pages).toEqual(['ready\n']);
 
     await driver.restoreUnit?.(checkpoint);
     expect(await Bun.file(path.join(systemdRoot, 'system', unit.unit)).exists()).toBe(
@@ -696,7 +712,13 @@ describe('the release error gate reads stderr where the unit puts it', () => {
       async capture(input) {
         commands.push([input.command, ...input.args]);
         if (input.args.includes('--after-cursor')) {
-          return { exitCode: 0, stdout: 'application-ready\n', stderr: '' };
+          return input.args.at(-1) === 's=bootstrap'
+            ? {
+                exitCode: 0,
+                stdout: 'application-ready\n-- cursor: s=ready\n',
+                stderr: '',
+              }
+            : { exitCode: 0, stdout: '-- cursor: s=ready\n', stderr: '' };
         }
         const asksForBootstrap = input.args.includes(bootstrapUnit);
         const asksForWholeNamespace = !input.args.includes('--unit');
@@ -714,9 +736,11 @@ describe('the release error gate reads stderr where the unit puts it', () => {
     await expect(driver.captureJournalCursor?.(applicationUnit, namespace)).resolves.toBe(
       's=bootstrap',
     );
-    await expect(
-      driver.readJournalSince?.(applicationUnit, namespace, 's=bootstrap'),
-    ).resolves.toBe('application-ready\n');
+    const pages: string[] = [];
+    await driver.scanJournalSince?.(applicationUnit, namespace, 's=bootstrap', (page) => {
+      pages.push(page);
+    });
+    expect(pages).toEqual(['application-ready\n']);
     await expect(driver.captureJournalCursor?.(applicationUnit, namespace)).resolves.toBe(
       's=namespace-tail',
     );
@@ -806,10 +830,10 @@ describe('the release error gate reads stderr where the unit puts it', () => {
         namespaceCursors.push(namespace);
         return 's=before-release';
       },
-      async readJournalSince(_unit, namespace, cursor) {
+      async scanJournalSince(_unit, namespace, cursor, visit) {
         expect(namespace).toBe(namespaceCursors[0] ?? 'missing');
         expect(cursor).toBe('s=before-release');
-        return 'heartbeat\nReferenceError: exact release failure\n';
+        visit('heartbeat\nReferenceError: exact release failure\n');
       },
     };
     const project = managedProject(
@@ -832,6 +856,94 @@ describe('the release error gate reads stderr where the unit puts it', () => {
       assertNoNewRuntimeErrors(project, stateRoot, offsets, context),
     ).rejects.toThrow('New runtime error in fixture-api');
     await rm(fixture.root, { recursive: true, force: true });
+  });
+
+  test('a release window larger than one read of the journal is read whole, page by page', async () => {
+    /*
+     * A journal of 6000 entries of about 1.5 KB, 9 MB after the release's cursor, behind a
+     * capture that refuses past 1 MiB the way the host's does. One entry is a line the application
+     * wrote that looks like journalctl's cursor line.
+     */
+    const window = (fatalAt: number | null) =>
+      Array.from({ length: 6_000 }, (_, index) =>
+        index === fatalAt
+          ? 'ReferenceError: deep release failure'
+          : index === 10
+            ? '-- cursor: s=e0'
+            : `{"level":"info","entry":${index},"pad":"${'x'.repeat(1_500)}"}`,
+      );
+    const journal = (entries: readonly string[], root: string) => {
+      const asked: number[] = [];
+      const runtime = {
+        systemdRoot: absentPath(root, 'systemd'),
+        async run() {},
+        async capture(input: { args: string[] }) {
+          const lines = Number(
+            input.args.find((arg) => arg.startsWith('--lines=+'))?.slice(9),
+          );
+          asked.push(lines);
+          const after = input.args.at(-1) ?? '';
+          const start = after === 's=before-release' ? 0 : Number(after.slice(3)) + 1;
+          if (!Number.isInteger(start)) return { exitCode: 1, stdout: '', stderr: '' };
+          const page = entries.slice(start, start + lines);
+          const stdout =
+            page.length === 0
+              ? `-- cursor: ${after}\n`
+              : `${page.join('\n')}\n-- cursor: s=e${start + page.length - 1}\n`;
+          if (Buffer.byteLength(stdout) > 1_048_576)
+            throw new CommandBoundError('output-budget');
+          return { exitCode: 0, stdout, stderr: '' };
+        },
+      };
+      return { runtime, asked };
+    };
+    const verify = async (entries: readonly string[]) => {
+      const fixture = await createReleaseFixture();
+      const { runtime, asked } = journal(entries, fixture.root);
+      const driver: SystemdSupervisorDriver = {
+        async observe() {
+          throw new Error('observe is not used by this gate');
+        },
+        async writeBinding() {},
+        async restart() {},
+        async stop() {},
+        async captureJournalCursor() {
+          return 's=before-release';
+        },
+        scanJournalSince: (unit, namespace, cursor, visit) =>
+          scanJournalSince(runtime, unit, namespace, cursor, visit),
+      };
+      const project = managedProject(
+        fixture,
+        { app: 'fixture', process: 'api' },
+        { lifecycle: true, driver },
+      );
+      const stateRoot = path.join(releaseRuntimeRoot(project), 'state');
+      const context = {
+        project,
+        sha: fixture.sha,
+        releaseRoot: path.join(releaseRuntimeRoot(project), 'releases', fixture.sha),
+        currentLink: path.join(releaseRuntimeRoot(project), 'current'),
+        stateRoot,
+      };
+      const offsets = await captureLogOffsets(project, stateRoot, context);
+      const outcome = await assertNoNewRuntimeErrors(project, stateRoot, offsets, context)
+        .then(() => null)
+        .catch((error: unknown) => error);
+      await rm(fixture.root, { recursive: true, force: true });
+      return { outcome, asked };
+    };
+
+    const quiet = await verify(window(null));
+    expect(quiet.outcome).toBeNull();
+    /* A page over the budget is asked again at half its entries, and the window is read to its end. */
+    expect(quiet.asked.slice(0, 2)).toEqual([1_000, 500]);
+    expect(quiet.asked.length).toBeGreaterThan(12);
+
+    const failing = await verify(window(5_000));
+    expect(String(failing.outcome)).toContain('in: ReferenceError: deep release failure');
+    /* The reading stops at the page that holds the failure. */
+    expect(failing.asked.length).toBeLessThan(quiet.asked.length);
   });
 
   test('an error written by a managed unit is still refused', async () => {

@@ -19,9 +19,89 @@ import {
   releaseNodeSurfaceHold,
 } from '../../packages/sdk/release/src/node/update/hold.ts';
 import { runNodeUpdate } from '../../packages/sdk/release/src/node/update/update.ts';
+import { describeFailure } from '../../packages/sdk/release/src/terminal/failure-text.ts';
+import { observeNodeTrafficSwitch } from '../../packages/sdk/release/src/traffic-switch/node-answer.ts';
+import {
+  hostTrafficSwitchArchitecture,
+  type TrafficSwitchArchitecture,
+  type TrafficSwitchAsset,
+} from '../../packages/sdk/release/src/traffic-switch/node-install.ts';
+import {
+  type TrafficSwitchNodeLayout,
+  trafficSwitchNodeLayout,
+} from '../../packages/sdk/release/src/traffic-switch/node-layout.ts';
+import { assessTrafficSwitchDrift } from '../../packages/sdk/release/src/traffic-switch/node-reconcile.ts';
 import { fileSha256OrNull } from '../../packages/sdk/src/file-sha256.ts';
+import { lstatOrNull } from '../../packages/sdk/src/fs-presence.ts';
 import { nodeTargetRoot } from '../../packages/sdk/src/node-target-root.ts';
 import { assertDevDeliveryTarget, type PackedDevBuild } from './pack.ts';
+
+async function assertDeliveredTrafficSwitch(input: {
+  layout: TrafficSwitchNodeLayout;
+  expectedSha256: string | null;
+  outcome: string | undefined;
+  generationName: string;
+  assess?: typeof assessTrafficSwitchDrift;
+}): Promise<void> {
+  if (input.outcome?.startsWith('refused ')) {
+    throw new Error(
+      `dev-delivery-traffic-switch-failed: ${input.outcome.slice('refused '.length)} (DevKit dev build ${input.generationName} was installed and recorded)`,
+    );
+  }
+  const drift = await (input.assess ?? assessTrafficSwitchDrift)({
+    layout: input.layout,
+    expectedSha256: input.expectedSha256,
+  });
+  if (drift.status === 'drifted') {
+    throw new Error(
+      `dev-delivery-traffic-switch-failed: ${drift.detail} (DevKit dev build ${input.generationName} was installed and recorded)`,
+    );
+  }
+}
+
+async function assertRestoredTrafficSwitch(input: {
+  layout: TrafficSwitchNodeLayout;
+  restoredVersion: string | null;
+  observe?: typeof observeNodeTrafficSwitch;
+}): Promise<string | undefined> {
+  let observed: Awaited<ReturnType<typeof observeNodeTrafficSwitch>>;
+  try {
+    observed = await (input.observe ?? observeNodeTrafficSwitch)(input.layout);
+  } catch (error) {
+    throw new Error(
+      `dev-restore-traffic-switch-failed: ${describeFailure(error)} (DevKit signed release was restored)`,
+      { cause: error },
+    );
+  }
+  if (observed.status === 'undeclared') {
+    const files = [
+      input.layout.binary,
+      input.layout.socketUnitFile,
+      input.layout.controlSocketUnitFile,
+      input.layout.serviceUnitFile,
+    ];
+    const present = await Promise.all(
+      files.map(async (file) => (await lstatOrNull(file)) !== null),
+    );
+    if (present.some(Boolean)) {
+      throw new Error(
+        'dev-restore-traffic-switch-failed: traffic switch files remain after restore without a declaration (DevKit signed release was restored)',
+      );
+    }
+    return undefined;
+  }
+  if (observed.status === 'silent') {
+    throw new Error(
+      `dev-restore-traffic-switch-failed: declared traffic switch does not answer after restore (${observed.detail}) (DevKit signed release was restored)`,
+    );
+  }
+  if (input.restoredVersion !== null && observed.version !== input.restoredVersion) {
+    throw new Error(
+      `dev-restore-traffic-switch-failed: declared traffic switch still reports ${observed.version} instead of restored ${input.restoredVersion} (DevKit signed release was restored)`,
+    );
+  }
+  return `answering ${observed.version}`;
+}
 
 /** Resolve platform node paths through the single canonical `hostAppsPlatformPaths` contract. */
 export function resolveDevDeliveryPaths(input: {
@@ -47,10 +127,15 @@ export async function deliverDevBuildLocally(input: {
   allowProduction?: boolean;
   sourceLabel?: string;
   platform?: NodeJS.Platform;
+  arch?: string;
   targetRoot?: string;
   homeDirectory?: string;
   runtime?: string;
   apply?: ReturnType<typeof nodeSurfaceApply>;
+  trafficSwitch?: TrafficSwitchAsset;
+  resolveTrafficSwitch?: (arch: TrafficSwitchArchitecture) => Promise<TrafficSwitchAsset>;
+  trafficSwitchLayout?: TrafficSwitchNodeLayout;
+  assessTrafficSwitch?: typeof assessTrafficSwitchDrift;
 }): Promise<{
   status: 'dry-run' | 'delivered';
   buildHash: string;
@@ -58,6 +143,7 @@ export async function deliverDevBuildLocally(input: {
   version: string;
   previousReleaseVersion: string | null;
   holdCreatedByDevDelivery: boolean;
+  trafficSwitch?: string | { declared: boolean; platform: NodeJS.Platform; arch: string };
 }> {
   const { where, paths } = resolveDevDeliveryPaths(input);
   await assertDevDeliveryTarget({
@@ -75,7 +161,15 @@ export async function deliverDevBuildLocally(input: {
       : currentVersion
     : currentVersion;
 
+  const switchLayout =
+    input.trafficSwitchLayout ??
+    trafficSwitchNodeLayout({ targetRoot: where.targetRoot });
+  const manageTrafficSwitch =
+    where.platform === 'linux' &&
+    (where.targetRoot === '/' || input.trafficSwitchLayout !== undefined);
+
   if (!input.confirm) {
+    const declared = (await lstatOrNull(switchLayout.policyFile)) !== null;
     return {
       status: 'dry-run',
       buildHash: input.build.buildHash,
@@ -83,6 +177,11 @@ export async function deliverDevBuildLocally(input: {
       version: input.build.version,
       previousReleaseVersion,
       holdCreatedByDevDelivery: false,
+      trafficSwitch: {
+        declared,
+        platform: where.platform,
+        arch: input.arch ?? process.arch,
+      },
     };
   }
 
@@ -101,12 +200,30 @@ export async function deliverDevBuildLocally(input: {
     ? existingDev.holdCreatedByDevDelivery
     : existingHold === null;
 
+  let trafficSwitch = input.trafficSwitch;
+  if (
+    trafficSwitch === undefined &&
+    input.resolveTrafficSwitch !== undefined &&
+    manageTrafficSwitch &&
+    (await lstatOrNull(switchLayout.policyFile)) !== null
+  ) {
+    const targetArch = hostTrafficSwitchArchitecture(input.arch);
+    if (targetArch === null) {
+      throw new Error(
+        `traffic-switch-architecture-unknown: ${input.arch ?? process.arch}`,
+      );
+    }
+    trafficSwitch = await input.resolveTrafficSwitch(targetArch);
+  }
+
   const runtime = input.runtime ?? process.execPath;
   const applyScratch = await acquireRunScratch({ prefix: 'devkit-devbuild-apply' });
+  let switchOutcome: string | undefined;
   try {
     const applied = await (input.apply ?? nodeSurfaceApply(runtime))({
       version: input.build.version,
       suiteRoot: input.build.suiteRoot,
+      ...(trafficSwitch ? { trafficSwitch } : {}),
       scratchRoot: applyScratch.root,
       targetRoot: where.targetRoot,
       devBuildHash: input.build.buildHash,
@@ -115,6 +232,7 @@ export async function deliverDevBuildLocally(input: {
     if (!applied.ok) {
       throw new Error(`dev-delivery-apply-failed: ${applied.detail}`);
     }
+    switchOutcome = applied.trafficSwitch;
   } finally {
     await applyScratch.release();
   }
@@ -139,6 +257,15 @@ export async function deliverDevBuildLocally(input: {
     });
   }
   await cleanupDevGenerations(paths.libraryRoot, input.build.generationName);
+  if (manageTrafficSwitch) {
+    await assertDeliveredTrafficSwitch({
+      layout: switchLayout,
+      expectedSha256: trafficSwitch?.sha256 ?? null,
+      outcome: switchOutcome,
+      generationName: input.build.generationName,
+      ...(input.assessTrafficSwitch ? { assess: input.assessTrafficSwitch } : {}),
+    });
+  }
 
   return {
     status: 'delivered',
@@ -147,6 +274,9 @@ export async function deliverDevBuildLocally(input: {
     version: input.build.version,
     previousReleaseVersion,
     holdCreatedByDevDelivery,
+    ...(switchOutcome !== undefined && switchOutcome !== 'absent'
+      ? { trafficSwitch: switchOutcome }
+      : {}),
   };
 }
 
@@ -158,11 +288,14 @@ export async function restoreLocalDevBuild(input: {
   homeDirectory?: string;
   euid?: number;
   runUpdate?: typeof runNodeUpdate;
+  trafficSwitchLayout?: TrafficSwitchNodeLayout;
+  observeTrafficSwitch?: typeof observeNodeTrafficSwitch;
 }): Promise<{
   status: 'dry-run' | 'restored' | 'already-release';
   restoredVersion: string | null;
   removedDevGenerations: string[];
   releasedHold: boolean;
+  trafficSwitch?: string;
 }> {
   const { where, paths } = resolveDevDeliveryPaths(input);
   const record = await readNodeDevBuild(paths.stateRoot);
@@ -253,10 +386,23 @@ export async function restoreLocalDevBuild(input: {
     (name) => !remaining.has(name),
   );
   const restoredVersion = await readInstalledAppsVersion(paths.libraryRoot);
+  const checkTrafficSwitch =
+    where.platform === 'linux' &&
+    (where.targetRoot === '/' || input.trafficSwitchLayout !== undefined);
+  const restoredSwitch = checkTrafficSwitch
+    ? await assertRestoredTrafficSwitch({
+        layout:
+          input.trafficSwitchLayout ??
+          trafficSwitchNodeLayout({ targetRoot: where.targetRoot }),
+        restoredVersion,
+        ...(input.observeTrafficSwitch ? { observe: input.observeTrafficSwitch } : {}),
+      })
+    : undefined;
   return {
     status: 'restored',
     restoredVersion,
     removedDevGenerations,
     releasedHold: temporarilyReleased && !preserveManualHold,
+    ...(restoredSwitch !== undefined ? { trafficSwitch: restoredSwitch } : {}),
   };
 }

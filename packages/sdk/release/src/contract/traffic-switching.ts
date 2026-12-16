@@ -41,7 +41,7 @@ const TrafficSwitchingRoleSchema = z.strictObject({
 /**
  * What the next release will do with the routes' traffic, as `explain` prints it: whether it
  * moves through the node's traffic switch, pauses through it, puts the routes behind it, or
- * restarts the roles, and the refusal it would end with.
+ * restarts the roles, the refusal it would end with, and why when it is not what its strategy says.
  */
 export const TrafficSwitchingExplanationSchema = z.strictObject({
   strategy: TargetBindingStrategySchema,
@@ -58,6 +58,11 @@ export const TrafficSwitchingExplanationSchema = z.strictObject({
     'refused',
   ]),
   refusal: z.strictObject({ code: z.string().min(1), detail: z.string() }).nullable(),
+  /**
+   * Why the release does something other than its strategy says, and what follows: a zero-downtime
+   * release whose routes the front proxy still sends straight to their processes restarts them once.
+   */
+  detail: z.string().optional(),
 });
 
 export type TrafficSwitchingExplanation = z.infer<

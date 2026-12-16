@@ -6,22 +6,49 @@ import {
   previewPackage,
   retirePackagePreview,
 } from './package-preview.ts';
+import {
+  inspectPackageTrials,
+  restorePackageTrials,
+  tryPackage,
+} from './package-trial.ts';
 
 const USAGE = [
   'Usage: devkit preview [project-root] [--json]',
+  '       devkit preview try <package-dir | archive.tgz> [project-root] [--sha256 <hex>] [--confirm]',
+  '       devkit preview restore [project-root] [--confirm]',
   '       devkit preview add <package-dir> [project-root] [--confirm]',
-  '       devkit preview retire <name> --version <version> [project-root] [--confirm]',
+  '       devkit preview retire <name> [--version <version>] [project-root] [--confirm]',
   '',
-  'A preview is the archive of a family package’s working tree, committed with a private',
-  'consumer under vendor/<package>/ with a receipt in .devkit/previews/, so the consumer releases',
-  'with a version the package has not published yet. add packs the tree (its prepack builds it)',
-  'and points every manifest that declares the package at the archive; retire pins the published',
-  'version and removes the archive and its receipt. Without --confirm both say what they would do.',
-  'DevKit itself is previewed from its checkout: bun run dev:deliver --consumer <dir> --preview.',
+  'A package of the family reaches a consumer from its working tree in one of two forms.',
+  'try installs the archive of the tree, or an archive its owner handed over (checked against',
+  '--sha256), for a trial: every manifest that declares the package points at it, nothing of it is',
+  'offered for a commit, a release of the consumer is refused while it stands, and restore gives',
+  'back every manifest and lockfile byte for byte. DevKit is tried from its archive the same way.',
+  'add commits the archive with the consumer under vendor/<package>/ and a receipt in',
+  '.devkit/previews/, so the consumer releases with a version the package has not published yet;',
+  'retire takes it back to npm, to --version or to the specs the manifests had before the preview.',
+  'Without --confirm every form says what it would do.',
 ].join('\n');
 
 export const DevkitPreviewOutputSchema = z.strictObject({
-  schema: z.literal('devkit-preview/v1'),
+  schema: z.literal('devkit-preview/v2'),
+  trials: z.array(
+    z.union([
+      z.strictObject({
+        status: z.literal('active'),
+        name: z.string().min(1),
+        version: z.string().min(1),
+        sha256: z.string().nullable(),
+        archive: z.string().min(1),
+        installedAt: z.string().min(1),
+      }),
+      z.strictObject({
+        status: z.literal('invalid'),
+        name: z.string().min(1),
+        reason: z.string().min(1),
+      }),
+    ]),
+  ),
   previews: z.array(
     z.union([
       z.strictObject({
@@ -55,7 +82,7 @@ function takeValue(args: string[], flag: string): string | undefined {
   return value;
 }
 
-/** Run `devkit preview`; exit 0 unless a preview the consumer holds is not intact. */
+/** Run `devkit preview`; exit 0 unless a preview or trial the consumer holds is not intact. */
 export async function runPackagePreviewCli(
   argv: readonly string[],
   output: { stdout?: (line: string) => void } = {},
@@ -69,8 +96,40 @@ export async function runPackagePreviewCli(
   const confirm = takeFlag(args, '--confirm');
   const json = takeFlag(args, '--json');
   const version = takeValue(args, '--version');
+  const sha256 = takeValue(args, '--sha256');
   if (args.some((argument) => argument.startsWith('-'))) throw new Error(USAGE);
   const [first, second, third, ...rest] = args;
+  if (sha256 !== undefined && first !== 'try') throw new Error(USAGE);
+  if (first === 'try') {
+    if (second === undefined || rest.length > 0 || version !== undefined)
+      throw new Error(USAGE);
+    const result = await tryPackage({
+      consumerRoot: third ?? '.',
+      source: second,
+      ...(sha256 === undefined ? {} : { sha256 }),
+      confirm,
+    });
+    const what = `${result.name} ${result.version} (${result.sha256.slice(0, 12)})`;
+    stdout(
+      result.status === 'dry-run'
+        ? `→ would try ${what} in ${result.manifests.join(', ')}; run again with --confirm`
+        : `✓ trying ${what} in ${result.manifests.join(', ')}; give it back with devkit preview restore --confirm`,
+    );
+    return 0;
+  }
+  if (first === 'restore') {
+    if (third !== undefined || rest.length > 0 || version !== undefined)
+      throw new Error(USAGE);
+    const result = await restorePackageTrials({ consumerRoot: second ?? '.', confirm });
+    stdout(
+      result.status === 'none'
+        ? 'no package trials'
+        : result.status === 'dry-run'
+          ? `→ would give back ${result.names.join(', ')}; run again with --confirm`
+          : `✓ gave back ${result.names.join(', ')}: manifests and lockfiles hold their bytes from before the trial`,
+    );
+    return 0;
+  }
   if (first === 'add') {
     if (second === undefined || rest.length > 0 || version !== undefined)
       throw new Error(USAGE);
@@ -89,38 +148,57 @@ export async function runPackagePreviewCli(
     return 0;
   }
   if (first === 'retire') {
-    if (second === undefined || version === undefined || rest.length > 0)
-      throw new Error(USAGE);
+    if (second === undefined || rest.length > 0) throw new Error(USAGE);
     const result = await retirePackagePreview({
       consumerRoot: third ?? '.',
       name: second,
-      version,
+      ...(version === undefined ? {} : { version }),
       confirm,
     });
     stdout(
       result.status === 'dry-run'
-        ? `→ would pin ${second} ${version} in ${result.manifests.join(', ')} and remove its preview; run again with --confirm`
-        : `✓ ${second} pinned at ${version} in ${result.manifests.join(', ')}; its preview archive and receipt are removed`,
+        ? `→ would pin ${second} ${result.pinned} in ${result.manifests.join(', ')} and remove its preview; run again with --confirm`
+        : `✓ ${second} pinned at ${result.pinned} in ${result.manifests.join(', ')}; its preview archive and receipt are removed`,
     );
     return 0;
   }
   if (second !== undefined || version !== undefined || confirm) throw new Error(USAGE);
   const previews = await inspectPackagePreviews(first ?? '.');
+  const trials = await inspectPackageTrials(first ?? '.');
   if (json)
     stdout(
       JSON.stringify(
-        DevkitPreviewOutputSchema.parse({ schema: 'devkit-preview/v1', previews }),
+        DevkitPreviewOutputSchema.parse({
+          schema: 'devkit-preview/v2',
+          trials,
+          previews,
+        }),
       ),
     );
-  else if (previews.length === 0) stdout('no package previews');
+  if (json) return exitOf(previews, trials);
+  for (const state of trials)
+    stdout(
+      state.status === 'active'
+        ? `⚠ ${state.name} ${state.version} trial (${state.sha256?.slice(0, 12) ?? 'no SHA-256'}, ${state.archive}); give it back: devkit preview restore --confirm`
+        : `✗ ${state.name} trial: ${state.reason}`,
+    );
+  if (previews.length === 0 && trials.length === 0)
+    stdout('no package previews or trials');
   else
     for (const state of previews)
       stdout(
         state.status === 'intact'
-          ? `⚠ ${state.receipt.name} ${state.receipt.version} preview (${state.receipt.sha256.slice(0, 12)}); retire it once published: devkit preview retire ${state.receipt.name} --version ${state.receipt.version} --confirm`
+          ? `⚠ ${state.receipt.name} ${state.receipt.version} preview (${state.receipt.sha256.slice(0, 12)}); retire it once published: devkit preview retire ${state.receipt.name} --confirm`
           : `✗ ${state.name}: ${state.reason}`,
       );
-  return previews.some((state) => state.status === 'invalid') ? 1 : 0;
+  return exitOf(previews, trials);
+}
+
+function exitOf(
+  previews: readonly { status: string }[],
+  trials: readonly { status: string }[],
+): number {
+  return [...previews, ...trials].some((state) => state.status === 'invalid') ? 1 : 0;
 }
 
 if (import.meta.main) {

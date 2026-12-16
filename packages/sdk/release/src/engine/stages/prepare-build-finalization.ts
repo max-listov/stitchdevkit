@@ -21,6 +21,7 @@ import type { ReleaseLayout } from '../layout.ts';
 import { createReleaseMetadata, writeReleaseMetadata } from '../metadata.ts';
 import type { ReleaseOptions } from '../options-schema.ts';
 import { writePreparedIgnoredInventory } from '../prepared-ignored.ts';
+import { keepPreviousBuildAssetsOfRelease } from '../previous-build-assets.ts';
 import { publishEngineProductRelease } from '../product-release.ts';
 import type { ReusedOutputBindingMap } from '../reused-output.ts';
 import { materializeRuntimeState } from '../runtime-state.ts';
@@ -202,6 +203,17 @@ export async function finalizePreparedBuild({
       version: productRelease.release.version,
       unitId: productRelease.release.unit.id,
     });
+  /*
+   * After the publication, which names the bytes the build made, and before anything hashes the
+   * candidate's output trees for this node: the kept files are part of what this release serves.
+   */
+  await keepPreviousBuildAssetsOfRelease({
+    options,
+    releaseRoot: layout.releaseRoot,
+    releasesRoot: layout.releasesRoot,
+    previousSha,
+    builtOutputs: builtOutputsOf(options.plan),
+  });
   await writeReleaseMetadata(layout, {
     ...metadata,
     artifactOperations,

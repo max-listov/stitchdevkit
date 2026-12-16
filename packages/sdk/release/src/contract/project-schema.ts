@@ -11,6 +11,7 @@ import { EpochsDeclarationSchema } from '../epochs/baseline-contract.ts';
 import { ProjectSurfaceRequirementSchema } from '../node/update/surface.ts';
 import { ProductReleaseDeclarationSchema } from '../product/product-release-contract.ts';
 import { CapacityRetentionPolicySchema } from '../release/capacity-retention-contract.ts';
+import { ListenAddressSchema } from '../traffic-switch/node-layout.ts';
 import type {
   ReleaseBuildInputProvider,
   ReleaseContentCapability,
@@ -326,6 +327,8 @@ export const ReleaseProjectBaseSchema = z.strictObject({
   /** The node's answer for declared directory capabilities; see `node-directories`. */
   nodeDirectoryGrants: NodeDirectoryGrantsSchema.optional(),
   nodeRuntimeLauncher: NodeRuntimeLauncherSchema.optional(),
+  /** Loopback `listen` address from the node's `traffic-switch.json`, resolved by the engine. */
+  nodeTrafficSwitchAddress: ListenAddressSchema.optional(),
   processActivation: z
     .strictObject({
       targetBindingStrategy: TargetBindingStrategySchema.default('disruptive'),

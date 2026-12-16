@@ -6,6 +6,7 @@ import {
   managedApplicationSystemdStopTimeoutMs,
   managedLogNamespace,
 } from '../supervisor/systemd-boot-binding.ts';
+import { TRAFFIC_SWITCH_ADDRESS_ENV } from '../traffic-switch/node-layout.ts';
 import {
   type LaunchDefinition,
   LaunchDefinitionSchema,
@@ -235,6 +236,7 @@ export function extractDesiredLaunchDefinitions(
       ...releaseProcess.portEnv,
       ...releaseProcess.stateRootEnv,
       ...wireEnvNames,
+      TRAFFIC_SWITCH_ADDRESS_ENV,
     ]);
     nodeManagedEnvNames.set(releaseProcess.name, managedEnv);
 

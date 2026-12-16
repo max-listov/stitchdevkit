@@ -234,6 +234,7 @@ describe('a node taking an operator outcome', () => {
           'production',
         ],
         stateRoot,
+        catalogFile,
         write: (line) => said.push(line),
       }),
     ).toBe(0);

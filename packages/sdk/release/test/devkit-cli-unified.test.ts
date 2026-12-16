@@ -128,6 +128,11 @@ describe('unified devkit binary surface', () => {
       { args: ['dev', '--help'], expectText: 'Usage:' },
       { args: ['process', '--help'], expectText: 'devkit process' },
       { args: ['env', '--help'], expectText: 'Usage: devkit env' },
+      {
+        args: ['setup', '--help'],
+        expectText:
+          '  4. deploy      run target gates, build, activate, and verify (with productRelease, run `devkit verify --gate .` first)',
+      },
       { args: ['node-policy', '--help'], expectText: 'usage: devkit node-policy' },
     ];
     for (const probe of helpProbes) {
@@ -145,6 +150,7 @@ describe('unified devkit binary surface', () => {
       });
       expect(exitCode, `${probe.args.join(' ')} stderr: ${err}`).toBe(0);
       expect(out).toContain(probe.expectText);
+      if (probe.args[0] === 'setup') expect(out).not.toContain('devkit-verify');
       expect(ANSI_ESCAPE.test(out + err)).toBe(false);
     }
   });

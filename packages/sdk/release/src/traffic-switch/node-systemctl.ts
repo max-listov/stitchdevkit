@@ -57,6 +57,28 @@ export const hostSystemctl: Systemctl = async (args) => {
     );
 };
 
+/** `systemctl is-active <unit>` stdout trimmed, or `null` when `systemctl` cannot be asked. */
+export async function readTrafficSwitchSocketState(
+  socketUnit: string,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  signal?.throwIfAborted();
+  const outcome = await runFiniteCommand({
+    argv: ['systemctl', 'is-active', socketUnit],
+    cwd: '/',
+    environment: 'ambient',
+    descendants: 'terminate-after-leader',
+    output: { capture: { maxBytes: 64 * 1024 } },
+    timeoutMs: 5_000,
+    ...(signal ? { signal } : {}),
+    // tolerates: a command that is not on this machine; null marks systemd-unreadable in callers.
+  }).catch((error: unknown) => {
+    if (signal?.aborted) throw error;
+    return null;
+  });
+  return outcome === null ? null : commandText(outcome, 'stdout', { trim: true });
+}
+
 /**
  * The unit's journal as the installer reads it: a mark at its end before a reload, and what the
  * unit wrote after that mark. It is the package's one reader of a unit journal

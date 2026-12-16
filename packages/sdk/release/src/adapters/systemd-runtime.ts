@@ -60,6 +60,11 @@ export type SystemdTargetBindingHandoff = ((
     input: Pick<ReleaseProcessActivationInput, 'actions' | 'targetBindingStrategy'>,
     runtime: SystemdRuntime,
   ) => Promise<void>;
+  /** Why a zero-downtime release restarts its processes once (`ReleaseProcessSupervisor.routesBypassSwitch`). */
+  readonly routesBypassSwitch?: (
+    context: ReleaseProcessContext,
+    runtime: SystemdRuntime,
+  ) => Promise<string | null>;
   /**
    * What the next release of `project` will do with its routes' traffic (`explain`), from what the
    * project declares and, under `explain --node`, what its node answered.

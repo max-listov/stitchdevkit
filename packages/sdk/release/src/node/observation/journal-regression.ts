@@ -11,6 +11,10 @@ import { identityKey } from './release-identity.ts';
 import { appendControl } from './release-records.ts';
 import { readState, withObservationIndexLock, writeState } from './release-state.ts';
 import type { IndexState } from './release-state-schema.ts';
+import {
+  deploymentRetireCommand,
+  removedOutsideRetirement,
+} from './retirement-resolution.ts';
 
 /** The last cursor a journal holds, counting what retention discarded; null for no journal at all. */
 async function observationJournalHead(runtimeRoot: string): Promise<string | null> {
@@ -55,12 +59,21 @@ export function observationJournalResealCommand(
 
 type ObservationJournalResealResult =
   | {
-      status: 'resealed';
+      /** `would-reseal` when asked for a preview: the same answer, and nothing written. */
+      status: 'resealed' | 'would-reseal';
       identity: ReleaseObservationIdentity;
       sealedThrough: string;
       firstAvailableOwnerCursor: string | null;
     }
-  | { status: 'refused'; reason: 'source-unknown' | 'journal-intact'; detail: string };
+  | {
+      status: 'refused';
+      reason:
+        | 'source-unknown'
+        | 'source-not-followed'
+        | 'journal-intact'
+        | 'deployment-removed';
+      detail: string;
+    };
 
 /**
  * The owner's way past a journal that went back: the lost part is sealed by a `gap` boundary the
@@ -71,7 +84,11 @@ type ObservationJournalResealResult =
  */
 export async function resealObservationJournal(input: {
   stateRoot: string;
+  /** The node's catalog; a deployment gone from it and from its root is retired, not resealed. */
+  catalogFile: string;
   identity: ReleaseObservationIdentity;
+  /** Answer what the reseal would do and write nothing. */
+  dryRun?: boolean;
 }): Promise<ObservationJournalResealResult> {
   return withObservationIndexLock(input.stateRoot, async () => {
     const { state } = await readState(input.stateRoot);
@@ -83,6 +100,25 @@ export async function resealObservationJournal(input: {
         reason: 'source-unknown',
         detail: `this node follows no journal of ${input.identity.projectId}/${input.identity.deploymentId}/${input.identity.environment}`,
       };
+    if (!checkpoint.active && !checkpoint.accepted)
+      return {
+        status: 'refused',
+        reason: 'source-not-followed',
+        detail: `this node no longer follows the journal of ${input.identity.projectId}/${input.identity.deploymentId}/${input.identity.environment}: the deployment was retired, and there is nothing to reseal`,
+      };
+    if (
+      await removedOutsideRetirement({
+        catalogFile: input.catalogFile,
+        identity: input.identity,
+        runtimeRoot: checkpoint.runtimeRoot,
+        ownerCursor: checkpoint.ownerCursor,
+      })
+    )
+      return {
+        status: 'refused',
+        reason: 'deployment-removed',
+        detail: `the catalog no longer holds this deployment and ${checkpoint.runtimeRoot} is gone, so no journal will come back to follow; retire it instead (preview with --dry-run): ${deploymentRetireCommand(input.identity, 'runtime-root-removed')}`,
+      };
     const regression = await observationJournalRegression(checkpoint);
     if (!regression)
       return {
@@ -92,6 +128,13 @@ export async function resealObservationJournal(input: {
       };
     const first = (await entryNames(roots(checkpoint.runtimeRoot).entries)).at(0);
     const firstAvailableOwnerCursor = first ? first.slice(0, -'.json'.length) : null;
+    if (input.dryRun)
+      return {
+        status: 'would-reseal',
+        identity: input.identity,
+        sealedThrough: regression.read,
+        firstAvailableOwnerCursor,
+      };
     appendControl(state, {
       status: 'gap',
       identity: input.identity,

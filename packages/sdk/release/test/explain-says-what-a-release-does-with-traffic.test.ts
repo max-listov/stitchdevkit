@@ -130,7 +130,7 @@ test('routes nginx sends through the switch move through it; a role nothing rout
   });
 });
 
-test('routes nginx still sends to the processes are put behind the switch by a disruptive release, and refuse a zero-downtime one', async () => {
+test('routes nginx still sends to the processes are put behind the switch by a release that restarts, a zero-downtime one included', async () => {
   expect(await explained({ strategy: 'disruptive', installed: STRAIGHT })).toMatchObject({
     release: 'puts-routes-behind-switch',
     refusal: null,
@@ -166,6 +166,7 @@ test('routes nginx still sends to the processes are put behind the switch by a d
     boot: { launcher: '/usr/bin/env', args: [], user: 'app', group: 'app', probe: HTTP },
   };
   const runtime = { processes: { api: boot, web: { ...boot, unit: 'web.service' } } };
+  const nodeRoot = await roots('explain-traffic-node-');
   const nodeAnswer = async (
     services: string[],
     installed: InstalledNodeRoutes,
@@ -173,6 +174,7 @@ test('routes nginx still sends to the processes are put behind the switch by a d
     status: 'answered',
     read: await readThisNodeDeploymentTraffic({
       identity: IDENTITY,
+      targetRoot: nodeRoot,
       observe: answering(services),
       installed,
     }),
@@ -187,8 +189,12 @@ test('routes nginx still sends to the processes are put behind the switch by a d
       ),
     }),
   ).toMatchObject({
-    release: 'refused',
-    refusal: { code: 'traffic-switch-routes-not-behind-switch' },
+    /* A zero-downtime release cannot move what nginx does not send through the switch: it restarts once, which puts the routes there. */
+    release: 'puts-routes-behind-switch',
+    refusal: null,
+    detail: expect.stringContaining(
+      'so a zero-downtime release restarts its processes once instead of moving them (disruptive), which puts api, web behind it; the next release moves without interruption',
+    ),
     routes: routes(false),
   });
   expect(

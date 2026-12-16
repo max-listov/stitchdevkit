@@ -6,6 +6,7 @@ import {
   needs,
   testRequiring,
 } from '../../../../test/fixtures/native-required.ts';
+import { requireProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
 import { createSwitchTargetBindingHandoff } from '../src/adapters/systemd-switch-handoff.ts';
@@ -435,6 +436,143 @@ nativeTest(
       expect(apiService?.state).toBe('running');
       expect(apiService?.pausedAt).toBeNull();
     } finally {
+      env.listeners.closeAll();
+      await env.node.remove();
+    }
+  },
+  300_000,
+);
+
+nativeTest(
+  'mixed overlap + pause release resumes api before switching web to canonical when web /ready and traffic call api through the switch',
+  async () => {
+    const env = await setupNativeSwitchRelease({
+      routes: [
+        { id: 'api', targetId: 'api' },
+        { id: 'web', targetId: 'web' },
+      ],
+      singleInstance: { api: { maxPauseMs: 12_000 } },
+      probeTimeoutMs: 2_000,
+      initialApiBody: 'v1',
+    });
+    const webFetch = async (request: Request) => {
+      const ready = new URL(request.url).pathname === '/ready';
+      const upstream = await fetch(
+        `http://127.0.0.1:${env.node.port}${ready ? '/ready' : '/'}`,
+        {
+          method: ready ? 'GET' : 'POST',
+          headers: { host: SWITCH_LOAD_HOST },
+          signal: AbortSignal.timeout(4_000),
+        },
+      );
+      if (!upstream.ok) return new Response('upstream-failed', { status: 502 });
+      return new Response(ready ? 'ok' : await upstream.text());
+    };
+    let load: ReturnType<typeof runSwitchLoad> | null = null;
+    try {
+      env.listeners.close('web.service');
+      env.listeners.open('web.service', env.web, { fetch: webFetch });
+      env.driver.bodyFor = (unit, sha) =>
+        unit === 'api.service' ? (sha === TARGET_SHA ? 'v2' : 'v1') : 'web';
+      env.driver.fetchFor = (unit) =>
+        unit === 'web.service' || unit === 'web-standby.service' ? webFetch : undefined;
+      /*
+       * What the api's pause must not hold: the host's `daemon-reload`, run for real here because
+       * its cost is the host's, and the stop and start of the overlapping web. Each is recorded
+       * with the api's state as the real switch answers it at that moment.
+       */
+      const switchClient = trafficSwitchClient({
+        socketPath: env.node.layout.controlSocket,
+      });
+      const apiState = async () =>
+        (await switchClient.status()).services.find(
+          (one) => one.name === 'primary-production-api',
+        )?.state ?? 'missing';
+      const apiStateAt: Array<{ step: string; api: string }> = [];
+      let reloadMs = 0;
+      const commitUnits = env.driver.commitUnits.bind(env.driver);
+      env.driver.commitUnits = async (checkpoints) => {
+        apiStateAt.push({ step: 'daemon-reload', api: await apiState() });
+        const reloadStartedAt = performance.now();
+        await requireProcess(['systemctl', 'daemon-reload'], '/', { timeoutMs: 60_000 });
+        reloadMs += Math.round(performance.now() - reloadStartedAt);
+        await commitUnits(checkpoints);
+      };
+      const stopUnit = env.driver.stop.bind(env.driver);
+      env.driver.stop = async (unit) => {
+        if (unit === 'web.service')
+          apiStateAt.push({ step: 'stop web', api: await apiState() });
+        await stopUnit(unit);
+      };
+      const startUnit = env.driver.start.bind(env.driver);
+      env.driver.start = async (unit) => {
+        if (unit === 'web.service')
+          apiStateAt.push({ step: 'start web', api: await apiState() });
+        await startUnit(unit);
+      };
+      const before = await env.project.processSupervisor.inspect(env.context);
+      load = runSwitchLoad(
+        `http://127.0.0.1:${env.node.port}/`,
+        'web.example.invalid',
+        'mixed-dep',
+        { clients: 8, acceptedBodies: ['v1', 'v2'] },
+      );
+      const activeLoad = load;
+      await until(
+        () => activeLoad.ok() >= 40,
+        30_000,
+        'web answered through switch via api',
+      );
+      const result = await env.project.processSupervisor.activate(env.context, {
+        privateEnvironment: {},
+        sameRelease: false,
+        previouslyVerified: false,
+        targetBindingStrategy: 'zero-downtime',
+        selectedProcesses: ['api', 'web'],
+        bindings: makeHandoffBindings({
+          sha: TARGET_SHA,
+          releaseRoot: env.next.releaseRoot,
+          unitShaByProcess: env.next.unitShaByProcess,
+          skipWorker: {
+            sha: PREVIOUS_SHA,
+            releaseRoot: env.prev.releaseRoot,
+            unitSha: env.prev.unitShaByProcess.worker ?? '',
+          },
+        }),
+        before,
+        actions: { api: 'reconcile', worker: 'skip', web: 'reconcile' },
+        async switchCurrent() {},
+        async restoreCurrent() {},
+      });
+      const settled = activeLoad.ok();
+      await until(
+        () => activeLoad.ok() >= settled + 40,
+        30_000,
+        'web stayed healthy after',
+      );
+      const stats = await activeLoad.stop();
+      load = null;
+      const pausedMs = result.timeline?.trafficPauses?.[0]?.pausedMs;
+      console.log(
+        `→ mixed overlap + pause: api paused ${pausedMs} ms by the switch's count; real daemon-reload ${reloadMs} ms; api at ${apiStateAt.map(({ step, api }) => `${step}=${api}`).join(', ')}; load ${stats.ids.length} answered, ${stats.bad} failed, maxLatencyMs=${stats.maxLatencyMs}`,
+      );
+      expect(result.servingGeneration).toBe('target');
+      expect({ failed: stats.bad, errors: stats.errors }).toEqual({
+        failed: 0,
+        errors: {},
+      });
+      /* The pause holds the api's own restart only: the reload and the web ran while it served. */
+      expect(apiStateAt).toEqual([
+        { step: 'daemon-reload', api: 'running' },
+        { step: 'stop web', api: 'running' },
+        { step: 'start web', api: 'running' },
+      ]);
+      expect(result.timeline?.trafficPauses).toHaveLength(1);
+      expect(pausedMs ?? 0).toBeLessThan(4_000);
+      expect(stats.bodies.v1 ?? 0).toBeGreaterThan(0);
+      expect(stats.bodies.v2 ?? 0).toBeGreaterThan(0);
+    } finally {
+      await load?.stop();
       env.listeners.closeAll();
       await env.node.remove();
     }

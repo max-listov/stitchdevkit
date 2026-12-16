@@ -34,7 +34,7 @@ export const DEVKIT_SETUP_USAGE = [
   '  1. bind        bind environment to a node (if not already bound)',
   '  2. first-host  provision runtime/state roots, bare repository, and registries',
   '  3. env         install or verify the deployment environment file (mode 0600)',
-  '  4. deploy      run gates, build, activate, and verify the first release',
+  '  4. deploy      run target gates, build, activate, and verify (with productRelease, run `devkit verify --gate .` first)',
   '',
   'Options:',
   '  --node <ssh-alias>   Node alias to bind when no binding exists yet',

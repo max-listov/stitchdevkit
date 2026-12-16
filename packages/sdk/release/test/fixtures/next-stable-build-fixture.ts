@@ -292,6 +292,8 @@ export async function createNextReleaseBench(input: {
   bundler: 'webpack' | 'turbopack';
   buildCaches?: ReleaseBuildCache[];
   buildScriptOverride?: string;
+  /** Directories of `.next` whose previous build files the release keeps serving. */
+  previousBuildAssets?: readonly string[];
 }): Promise<NextReleaseBench> {
   const root = await tempRoot(`devkit-next-stable-${input.bundler}-`);
   const publisherRoot = path.join(root, 'publisher');
@@ -466,6 +468,9 @@ export async function createNextReleaseBench(input: {
           args: ['start'],
           outputs: ['.next'],
           runtimeStatePaths: ['.next/cache', '.next/server/route-cache'],
+          ...(input.previousBuildAssets
+            ? { previousBuildAssets: [...input.previousBuildAssets] }
+            : {}),
           stateRootEnv: [],
           logs: {
             out: 'logs/web.out.log',
@@ -570,18 +575,15 @@ async function allocateLoopbackPort(): Promise<number> {
   });
 }
 
-export async function verifyRelocatedNextServer(input: {
-  releaseRoot: string;
-  expectedVersion: string;
-  marker: string;
-}): Promise<{
-  homeStatus: number;
-  homeHtml: string;
-  staticAssetStatus: number;
-  appHealth: { ok: boolean; kind: string; version: string; cwd: string };
-  pagesHealth: { ok: boolean; kind: string; version: string };
-  publicAsset: string;
-}> {
+/**
+ * `next start` from a release root on a loopback port, once its home page renders the expected
+ * version: `use` gets the base URL and that page. The server is stopped when `use` returns; a
+ * server that exits before it answers is started again, up to three times.
+ */
+export async function withStartedNextServer<T>(
+  input: { releaseRoot: string; expectedVersion: string; marker: string },
+  use: (base: string, homeHtml: string, homeStatus: number) => Promise<T>,
+): Promise<T> {
   let lastFailure: unknown = null;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const port = await allocateLoopbackPort();
@@ -636,28 +638,7 @@ export async function verifyRelocatedNextServer(input: {
         );
         continue;
       }
-      const { status: homeStatus, html: homeHtml } = ready;
-      const assetMatch = homeHtml.match(/\/_next\/static\/[^"'\s<>]+/);
-      const [staticAssetStatus, appHealthJson, pagesHealthJson, publicAssetText] =
-        await Promise.all([
-          assetMatch
-            ? fetch(`${base}${assetMatch[0]}`).then((response) => response.status)
-            : Promise.resolve(0),
-          fetch(`${base}/api/app-health`).then((response) => response.json()),
-          fetch(`${base}/api/pages-health`).then((response) => response.json()),
-          fetch(`${base}/asset.txt`).then((response) => response.text()),
-        ]);
-      const appHealth = AppHealthResponseSchema.parse(appHealthJson);
-      const pagesHealth = PagesHealthResponseSchema.parse(pagesHealthJson);
-      const publicAsset = publicAssetText.trim();
-      return {
-        homeStatus,
-        homeHtml,
-        staticAssetStatus,
-        appHealth,
-        pagesHealth,
-        publicAsset,
-      };
+      return await use(base, ready.html, ready.status);
     } catch (error) {
       lastFailure = error;
       if (child.exitCode === null || attempt === 2) throw error;
@@ -666,6 +647,40 @@ export async function verifyRelocatedNextServer(input: {
     }
   }
   throw lastFailure ?? new Error('next start never became ready');
+}
+
+export async function verifyRelocatedNextServer(input: {
+  releaseRoot: string;
+  expectedVersion: string;
+  marker: string;
+}): Promise<{
+  homeStatus: number;
+  homeHtml: string;
+  staticAssetStatus: number;
+  appHealth: { ok: boolean; kind: string; version: string; cwd: string };
+  pagesHealth: { ok: boolean; kind: string; version: string };
+  publicAsset: string;
+}> {
+  return withStartedNextServer(input, async (base, homeHtml, homeStatus) => {
+    const assetMatch = homeHtml.match(/\/_next\/static\/[^"'\s<>]+/);
+    const [staticAssetStatus, appHealthJson, pagesHealthJson, publicAssetText] =
+      await Promise.all([
+        assetMatch
+          ? fetch(`${base}${assetMatch[0]}`).then((response) => response.status)
+          : Promise.resolve(0),
+        fetch(`${base}/api/app-health`).then((response) => response.json()),
+        fetch(`${base}/api/pages-health`).then((response) => response.json()),
+        fetch(`${base}/asset.txt`).then((response) => response.text()),
+      ]);
+    return {
+      homeStatus,
+      homeHtml,
+      staticAssetStatus,
+      appHealth: AppHealthResponseSchema.parse(appHealthJson),
+      pagesHealth: PagesHealthResponseSchema.parse(pagesHealthJson),
+      publicAsset: publicAssetText.trim(),
+    };
+  });
 }
 
 export function releaseRootFor(options: ReleaseOptions): string {

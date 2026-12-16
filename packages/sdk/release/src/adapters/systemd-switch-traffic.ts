@@ -3,6 +3,7 @@ import type {
   TrafficSwitchDeployRequest,
   TrafficSwitchStatus,
 } from '../traffic-switch/contract.ts';
+import type { OnCandidateUnhealthy } from './systemd-switch-diagnostics.ts';
 
 /** Which release a handoff finds behind the switch. */
 type SwitchTrafficGeneration = 'previous' | 'candidate' | 'final' | 'unknown';
@@ -108,6 +109,8 @@ export function switchTrafficCapabilities<Context extends SwitchTrafficContext>(
   ): Promise<string | null>;
   /** One request through the switch to the service's health path; true when it answered 2xx. */
   answersThroughSwitch?(listen: string, service: SwitchTrafficService): Promise<boolean>;
+  /** Enrich a `candidate-unhealthy` refusal before handoff cleanup mutates the unit. */
+  onCandidateUnhealthy?: OnCandidateUnhealthy;
 }): SwitchTrafficCapabilities<Context> {
   const moves: SwitchTrafficMove[] = [];
   /** What each service pointed at before the first move: `null` is a service that did not exist. */
@@ -127,10 +130,17 @@ export function switchTrafficCapabilities<Context extends SwitchTrafficContext>(
     service: SwitchTrafficService,
     target: string,
   ) => {
-    const result = await input.client.deploy(
-      service.name,
-      deployRequest(service, target),
-    );
+    let result: Awaited<ReturnType<TrafficSwitchClient['deploy']>>;
+    try {
+      result = await input.client.deploy(service.name, deployRequest(service, target));
+    } catch (error) {
+      throw input.onCandidateUnhealthy
+        ? await input.onCandidateUnhealthy(error, {
+            service,
+            slot: generation === 'candidate' ? 'standby' : 'canonical',
+          })
+        : error;
+    }
     moves.push({
       service: service.name,
       generation,
@@ -259,6 +269,7 @@ function settledOnCanonical(
 export async function settleSwitchServicesOnCanonical(input: {
   client: TrafficSwitchClient;
   services: readonly SwitchCanonicalService[];
+  onCandidateUnhealthy?: OnCandidateUnhealthy;
 }): Promise<{ listen: string; moves: SwitchTrafficMove[] }> {
   const status = await input.client.status();
   if (status.stateUnreadable)
@@ -268,10 +279,17 @@ export async function settleSwitchServicesOnCanonical(input: {
   const moves: SwitchTrafficMove[] = [];
   for (const service of input.services) {
     if (settledOnCanonical(serviceStatus(status, service.name), service)) continue;
-    const result = await input.client.deploy(
-      service.name,
-      deployRequest(service, address(service, service.canonicalPort)),
-    );
+    let result: Awaited<ReturnType<TrafficSwitchClient['deploy']>>;
+    try {
+      result = await input.client.deploy(
+        service.name,
+        deployRequest(service, address(service, service.canonicalPort)),
+      );
+    } catch (error) {
+      throw input.onCandidateUnhealthy
+        ? await input.onCandidateUnhealthy(error, { service, slot: 'canonical' })
+        : error;
+    }
     moves.push({
       service: service.name,
       generation: 'final',

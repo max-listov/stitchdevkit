@@ -2,10 +2,21 @@ import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { z } from 'zod';
 import { isMissing } from '../../../../src/fs-presence.ts';
+import {
+  attachFailedRoleLogs,
+  collectFailedRoleLogTails,
+  formatFailedRoleLogTails,
+  readAttachedFailedRoleLogs,
+} from '../../cli/failed-role-logs.ts';
 import type { ReleaseProcessContext } from '../../contract/adapters.ts';
+import type { PrivateRuntimeEnvironment } from '../../contract/environment.ts';
 import { getReleaseProcesses, type ReleaseProject } from '../../contract/project.ts';
 import { compileRuntimeErrorPatterns } from '../../contract/runtime-error-signals.ts';
 import { ReleaseLogOffsetsSchema } from '../evidence-schema.ts';
+import type { ReleaseLayout } from '../layout.ts';
+import type { readReleaseMetadata } from '../metadata.ts';
+import type { ReleaseOptions } from '../options-schema.ts';
+import { releaseProcessContextFor } from '../release-process-context.ts';
 
 async function fileSize(filePath: string): Promise<number> {
   try {
@@ -106,6 +117,15 @@ export async function assertNoNewRuntimeErrors(
   const combinedExclusions = compileRuntimeErrorPatterns(
     project.runtimeErrorSignals.combinedLogExclusions ?? [],
   );
+  /** The first pattern, in declaration order, that a line of `text` matches past the exclusions. */
+  const firstMatch = (
+    text: string,
+    patterns: readonly RegExp[],
+    exclusions: readonly RegExp[],
+  ) =>
+    patterns
+      .map((pattern) => ({ pattern, line: matchedLine(text, pattern, exclusions) }))
+      .find((candidate) => candidate.line !== null);
   for (const process of getReleaseProcesses(project)) {
     const offset = offsets[process.name];
     if (!offset) throw new Error(`Missing log offsets for ${process.name}`);
@@ -113,22 +133,6 @@ export async function assertNoNewRuntimeErrors(
       path.join(stateRoot, process.logs.error),
       offset.error,
     );
-    let combinedLog: string;
-    if (offset.journalCursor) {
-      if (!context || !project.processSupervisor.readRuntimeLogSince) {
-        throw new Error(`Managed journal reader is unavailable: ${process.name}`);
-      }
-      combinedLog = await project.processSupervisor.readRuntimeLogSince(
-        context,
-        process.name,
-        offset.journalCursor,
-      );
-    } else {
-      combinedLog = await readLogDelta(
-        path.join(stateRoot, process.logs.combined),
-        offset.combined,
-      );
-    }
     /*
      * Each field is read against the file it names, and nothing is redirected.
      * `errorLog` patterns for a process whose unit merges the streams are
@@ -136,23 +140,73 @@ export async function assertNoNewRuntimeErrors(
      * belong — the alternative was widening them here, silently, to every line
      * the application writes.
      */
-    const matched =
-      errorPatterns
-        .map((pattern) => ({
-          pattern,
-          line: matchedLine(errorLog, pattern, errorExclusions),
-        }))
-        .find((candidate) => candidate.line !== null) ??
-      combinedPatterns
-        .map((pattern) => ({
-          pattern,
-          line: matchedLine(combinedLog, pattern, combinedExclusions),
-        }))
-        .find((candidate) => candidate.line !== null);
+    let matched = firstMatch(errorLog, errorPatterns, errorExclusions);
+    if (!matched && offset.journalCursor) {
+      if (!context || !project.processSupervisor.scanRuntimeLogSince) {
+        throw new Error(`Managed journal reader is unavailable: ${process.name}`);
+      }
+      /* The journal is read page by page, so an application that logs a great deal is read whole. */
+      await project.processSupervisor.scanRuntimeLogSince(
+        context,
+        process.name,
+        offset.journalCursor,
+        (page) => {
+          matched = firstMatch(page, combinedPatterns, combinedExclusions);
+          return matched !== undefined;
+        },
+      );
+    } else if (!matched) {
+      matched = firstMatch(
+        await readLogDelta(path.join(stateRoot, process.logs.combined), offset.combined),
+        combinedPatterns,
+        combinedExclusions,
+      );
+    }
     if (matched) {
       throw new Error(
         `New runtime error in ${process.name}: matched ${matched.pattern.source} in: ${matched.line}`,
       );
     }
   }
+}
+
+/**
+ * Collect and attach bounded, secret-redacted role log tails when `activate` or `verify` fails,
+ * skipping collection when tails were already captured earlier or when an explicit empty `roles`
+ * list is supplied. Always rethrows `error`.
+ */
+export async function reportStageFailureLogs(
+  error: unknown,
+  options: ReleaseOptions,
+  layout: ReleaseLayout,
+  logOffsets: NonNullable<Awaited<ReturnType<typeof readReleaseMetadata>>['logOffsets']>,
+  privateEnvironment: PrivateRuntimeEnvironment,
+  roles?: readonly string[],
+): Promise<never> {
+  if (
+    options.processMode !== 'filesystem' &&
+    error instanceof Error &&
+    (roles === undefined || roles.length > 0)
+  ) {
+    const existing = readAttachedFailedRoleLogs(error);
+    if (existing.length > 0) {
+      for (const line of formatFailedRoleLogTails(existing)) console.error(line);
+    } else {
+      const tails = await collectFailedRoleLogTails({
+        project: options.project,
+        stateRoot: layout.stateRoot,
+        offsets: logOffsets,
+        context: releaseProcessContextFor(options),
+        privateEnvironment,
+        extraSecrets: Object.values(options.nodeIssuedDatabase),
+        ...(roles !== undefined ? { roles } : {}),
+        // tolerates: failed log tail collection is diagnostic only and must never hide the stage error.
+      }).catch(() => []);
+      if (tails.length > 0) {
+        attachFailedRoleLogs(error, tails);
+        for (const line of formatFailedRoleLogTails(tails)) console.error(line);
+      }
+    }
+  }
+  throw error;
 }

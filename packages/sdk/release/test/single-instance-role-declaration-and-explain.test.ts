@@ -180,6 +180,7 @@ describe('single-instance role declaration, explain, and doctor pause findings',
     };
     const read = await readThisNodeDeploymentTraffic({
       identity: IDENTITY,
+      targetRoot: root,
       observe: async () => ({
         status: 'answering',
         listen: '127.0.0.1:8080',

@@ -14,6 +14,9 @@ export const CONSUMER_DEV_BACKUP_SCHEMA = 'consumer-dev-delivery-backup/v1';
 /** Relative path of the reversible consumer dev-delivery backup under a consumer checkout. */
 export const CONSUMER_DEV_BACKUP_REL = '.devkit/dev-delivery-restore.json';
 
+/** Where a consumer holds the trials of other packages of the family (`devkit preview try`). */
+export const PACKAGE_TRIAL_DIR_REL = '.devkit/trials';
+
 /** Relative directory holding local working-tree dev tarballs inside a consumer checkout. */
 export const CONSUMER_DEV_TARBALL_DIR_REL = '.devkit/dev-tarballs';
 

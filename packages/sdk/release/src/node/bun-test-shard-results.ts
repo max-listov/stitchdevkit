@@ -7,6 +7,68 @@ import {
 /* What the shards of one `bun test` run report, and the one exit code they add up to. */
 
 const [STDERR_HEAD, STDERR_TAIL] = [4_096, 65_536];
+const NEWLINE_BYTE = 0x0a;
+/** Bound a single unterminated line held for one shard before forwarding it directly. */
+const MAX_SHARD_LINE_BUFFER_BYTES = 1024 * 1024;
+
+export interface ShardLineBuffer {
+  push(bytes: Uint8Array): void;
+  flush(): void;
+}
+
+/**
+ * Buffer raw pipe chunks from one shard up to newline boundaries so concurrent shards never splice
+ * lines together (for example, `bun test` emits its banner and trailing newline in separate writes).
+ * Any unterminated run reaching `maxBytes` is emitted immediately to keep memory bounded.
+ */
+export function createShardLineBuffer(
+  write: (bytes: Uint8Array) => void,
+  maxBytes: number = MAX_SHARD_LINE_BUFFER_BYTES,
+): ShardLineBuffer {
+  let pending: Uint8Array[] = [];
+  let pendingBytes = 0;
+  const emitPending = (extra?: Uint8Array) => {
+    const total = pendingBytes + (extra?.byteLength ?? 0);
+    if (total === 0) return;
+    if (pending.length === 0 && extra !== undefined) {
+      write(extra);
+      return;
+    }
+    const joined = new Uint8Array(total);
+    let offset = 0;
+    for (const part of pending) {
+      joined.set(part, offset);
+      offset += part.byteLength;
+    }
+    if (extra !== undefined) joined.set(extra, offset);
+    pending = [];
+    pendingBytes = 0;
+    write(joined);
+  };
+  return {
+    push(bytes) {
+      if (bytes.byteLength === 0) return;
+      const lastNewline = bytes.lastIndexOf(NEWLINE_BYTE);
+      if (lastNewline >= 0) {
+        emitPending(bytes.subarray(0, lastNewline + 1));
+        if (lastNewline + 1 < bytes.byteLength) {
+          const rest = Uint8Array.from(bytes.subarray(lastNewline + 1));
+          pending.push(rest);
+          pendingBytes = rest.byteLength;
+          if (pendingBytes >= maxBytes) emitPending();
+        }
+        return;
+      }
+      const copy = Uint8Array.from(bytes);
+      pending.push(copy);
+      pendingBytes += copy.byteLength;
+      if (pendingBytes >= maxBytes) emitPending();
+    },
+    flush() {
+      emitPending();
+    },
+  };
+}
 
 export interface ShardResult {
   readonly index: number;

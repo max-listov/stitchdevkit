@@ -36,6 +36,7 @@ import {
 } from './prepare-stage.ts';
 import { runRuntimeStage } from './runtime-admission.ts';
 import { runStage } from './stage-runner.ts';
+import { settleSwitchBootstrap } from './switch-bootstrap.ts';
 
 /** A command that runs the release stages; `verify` is answered before a run is opened. */
 type RoutedCommand = Exclude<ReleaseOptions['command'], 'verify'>;
@@ -256,6 +257,7 @@ const runAuto: Route = async (context) => {
     if (context.seedRouted) await seedStage(context);
     await databaseGateStage(context);
   }
+  await settleSwitchBootstrap(context);
   await startAvailabilityObserver(context, context.availability.targetBindingStrategy);
   const activation = await activateAndVerify(context, false);
   recordServingDigest(context, activation);

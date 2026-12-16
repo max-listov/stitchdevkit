@@ -1,12 +1,16 @@
+import { readFile } from 'node:fs/promises';
+import { sha256Hex } from '../../../src/canonical-json.ts';
 import type {
   ReleaseProcessActivationInput,
   ReleaseProcessContext,
 } from '../contract/adapters.ts';
+import { readObservedReleaseBinding } from '../contract/release-environment-prefix.ts';
 import {
   type ProcessDependency,
   processStopWaves,
 } from '../process/process-stop-order.ts';
 import { exactEnvironment } from '../runtime/generation-read.ts';
+import { revisionBoundSystemdUnitArtifactPath } from '../supervisor/systemd-boot-binding.ts';
 import type { SystemdUnitInstallCheckpoint } from './systemd-host-driver.ts';
 import { expectedEnvironment, observeAll } from './systemd-observation.ts';
 import type { SystemdRuntime } from './systemd-runtime.ts';
@@ -117,4 +121,52 @@ export async function recoverSystemdActivation(
       throw new Error(`Systemd recovery did not restore the previous binding: ${name}`);
     }
   }
+}
+
+/**
+ * Stop loaded units proved to belong to a failed initial release `context.sha`.
+ *
+ * Calls `driver.observe` directly instead of `observeAll` so a crash-looping unit with `MainPID=0`
+ * (or a foreign generation's runtime metadata) is handled safely. Any running or restarting unit
+ * that cannot be proved to belong to `context.sha` returns `false` so a pre-DevKit unit is never
+ * stopped and `current` is never unlinked underneath it.
+ */
+export async function recoverInitialSystemdUnits(
+  runtime: Pick<SystemdRuntime, 'processes' | 'driver'>,
+  context: ReleaseProcessContext,
+): Promise<boolean> {
+  const units = Object.values(runtime.processes).toSorted((left, right) =>
+    left.unit.localeCompare(right.unit),
+  );
+  const toStop: string[] = [];
+  for (const binding of units) {
+    const observation = await runtime.driver.observe(binding.unit);
+    if (observation.loadState !== 'loaded' || observation.state === 'inactive') continue;
+    const observedSha = observation.runtime
+      ? (readObservedReleaseBinding(observation.runtime.environment)?.sha ?? null)
+      : null;
+    if (observedSha === context.sha) {
+      toStop.push(binding.unit);
+      continue;
+    }
+    if (observedSha !== null) return false;
+    if (
+      (observation.state === 'failed' || observation.state === 'activating') &&
+      observation.definitionSha256 !== undefined
+    ) {
+      const artifact = await readFile(
+        revisionBoundSystemdUnitArtifactPath(context.releaseRoot, binding.unit),
+        // tolerates: missing prepared unit artifact; fails closed by refusing to stop an unproved unit.
+      ).catch(() => null);
+      if (artifact !== null && sha256Hex(artifact) === observation.definitionSha256) {
+        toStop.push(binding.unit);
+        continue;
+      }
+    }
+    return false;
+  }
+  for (const unit of toStop) {
+    await runtime.driver.stop(unit);
+  }
+  return true;
 }

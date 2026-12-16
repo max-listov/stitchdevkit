@@ -4,7 +4,7 @@ description: Complete generic step-by-step migration plan for moving single-proc
 type: architecture
 status: active
 created: 2026-12-07 11:00 +04:00
-updated: 2026-12-09 19:54 +04:00
+updated: 2026-12-16 19:57 +04:00
 ---
 
 # Migrating from PM2 to systemd
@@ -505,8 +505,9 @@ old canonical systemd unit serving behind the switch
 ```
 
 1. Release 1 on a node that declares its switch is disruptive and puts the routes behind it; a
-   zero-downtime release refuses a route nginx does not yet send through the switch
-   (`traffic-switch-routes-not-behind-switch`). Both `defineManagedApplicationRelease` and
+   zero-downtime release whose routes nginx does not yet send through the switch runs that release
+   as a restart and says why, and is refused (`traffic-switch-routes-not-behind-switch`) only once
+   the switch holds the services and the project's vhost is all that is left. Both `defineManagedApplicationRelease` and
    `createSystemdSupervisor({ processes })` wire the switch automatically for every declared route.
    The engine checks preflight before `current` moves, whatever the strategy: a disruptive release
    on a node that declares a switch is refused there too when the switch does not answer or when a

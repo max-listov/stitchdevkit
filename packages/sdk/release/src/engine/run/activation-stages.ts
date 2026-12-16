@@ -15,16 +15,19 @@ import { verifyRelease } from '../stages/verify.ts';
 import type { ReleaseRunContext } from './context.ts';
 import { startAvailabilityObserver } from './database-stages.ts';
 import { runRuntimeStage } from './runtime-admission.ts';
+import { settleSwitchBootstrap } from './switch-bootstrap.ts';
 
 /**
  * The options activation and verification run with.
  *
- * A database in maintenance has no serving process to keep up, so the target binds
- * disruptively whatever the project declared for ordinary releases.
+ * A database in maintenance has no serving process to keep up, and a node whose front proxy does
+ * not yet send the routes through its switch cannot take a move through it (`settleSwitchBootstrap`),
+ * so in both the target binds disruptively whatever the project declared for ordinary releases.
+ * Recovery from a failed activation restores the predecessor with the same options.
  */
-function activationOptions(context: ReleaseRunContext): ReleaseOptions {
+export function activationOptions(context: ReleaseRunContext): ReleaseOptions {
   const { options } = context;
-  return context.databaseEvidence.strategy === 'maintenance'
+  return context.databaseEvidence.strategy === 'maintenance' || context.switchBootstrap
     ? ReleaseOptionsSchema.parse({
         ...options,
         project: {
@@ -34,6 +37,10 @@ function activationOptions(context: ReleaseRunContext): ReleaseOptions {
             targetBindingStrategy: 'disruptive',
           },
         },
+        /* The plan names the strategy too, and must agree with the project it is activated with. */
+        ...(options.plan
+          ? { plan: { ...options.plan, targetBindingStrategy: 'disruptive' } }
+          : {}),
       })
     : options;
 }
@@ -92,6 +99,7 @@ async function activateTargetRelease(
   privateEnvironment: PrivateRuntimeEnvironment,
 ): Promise<ProcessActivationEvidence> {
   const { options, databaseEvidence } = context;
+  await settleSwitchBootstrap(context);
   await startAvailabilityObserver(context, context.availability.targetBindingStrategy);
   const activation = await activateRelease(
     activationOptions(context),

@@ -26,6 +26,7 @@ import {
   materializeGithubReleaseSuite,
   readGithubReleaseHead,
 } from './source-github-releases.ts';
+import { reconcileCurrentTrafficSwitch } from './traffic-switch-reconcile.ts';
 import {
   buildNodeUpdateResult,
   type NodeUpdateInput,
@@ -122,6 +123,19 @@ export async function executeGithubReleasesUpdate(input: {
             recordedAt: (updateInput.now ?? new Date()).toISOString(),
           });
         }
+        const reconciled = await reconcileCurrentTrafficSwitch({
+          source,
+          head,
+          request,
+          installedVersion: installedVersion ?? head.version,
+          state,
+          paths,
+          where,
+          ...(updateInput.trafficSwitch ? { hooks: updateInput.trafficSwitch } : {}),
+          emit,
+          signal,
+        });
+        if (reconciled !== null) return reconciled;
         return buildNodeUpdateResult(state, 'current', detail, 'verified');
       } catch (error) {
         if (

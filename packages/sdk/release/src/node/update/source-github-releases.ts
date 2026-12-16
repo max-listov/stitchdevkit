@@ -438,6 +438,67 @@ async function materializeTrafficSwitch(input: {
   };
 }
 
+async function withGithubReleaseTransfer<T>(
+  input: { source: GithubReleasesNodeUpdateSource; signal?: AbortSignal },
+  work: (context: {
+    maxBytes: number;
+    allowLoopbackHttp: boolean;
+    signal: AbortSignal;
+  }) => Promise<T>,
+): Promise<T> {
+  input.signal?.throwIfAborted();
+  const maxBytes = input.source.maxBytes ?? 512 * 1024 ** 2;
+  const allowLoopbackHttp =
+    input.source.apiBaseUrl !== undefined &&
+    nodeUpdateHttpBase(input.source.apiBaseUrl).protocol === 'http:';
+  const deadline = AbortSignal.timeout(
+    input.source.timeoutMs ?? NODE_UPDATE_TRANSFER_TIMEOUT_MS,
+  );
+  const signal = input.signal ? AbortSignal.any([input.signal, deadline]) : deadline;
+  try {
+    return await work({ maxBytes, allowLoopbackHttp, signal });
+  } catch (error) {
+    if (deadline.aborted && !input.signal?.aborted) {
+      throw new NodeUpdateRefusal('transfer-timeout', { cause: error });
+    }
+    throw error;
+  }
+}
+
+/**
+ * Download only the signed traffic-switch binary for this machine into `destination` and verify
+ * its SHA-256 against the Ed25519-verified `SHA256SUMS` digest. Returns `null` when the release
+ * lists no switch binary for this machine.
+ */
+export async function materializeGithubReleaseTrafficSwitch(input: {
+  source: GithubReleasesNodeUpdateSource;
+  head: VerifiedGithubReleaseHead;
+  destination: string;
+  signal?: AbortSignal;
+}): Promise<{ asset: TrafficSwitchAsset; bytes: number } | null> {
+  const listed = input.head.trafficSwitch;
+  if (listed === undefined) {
+    input.signal?.throwIfAborted();
+    return null;
+  }
+  return withGithubReleaseTransfer(
+    input,
+    async ({ maxBytes, allowLoopbackHttp, signal }) => {
+      if (listed.bytes !== null && listed.bytes > maxBytes) {
+        throw new NodeUpdateRefusal('transfer-budget-exceeded');
+      }
+      await mkdir(input.destination, { recursive: true });
+      return materializeTrafficSwitch({
+        head: input.head,
+        destination: input.destination,
+        maxBytes,
+        allowLoopbackHttp,
+        signal,
+      });
+    },
+  );
+}
+
 /**
  * Download the signed release archive into `destination` and verify its SHA-256 against the
  * Ed25519-verified `SHA256SUMS` digest before writing it.
@@ -452,46 +513,35 @@ export async function materializeGithubReleaseSuite(input: {
   archivePath: string;
   trafficSwitch: TrafficSwitchAsset | null;
 }> {
-  input.signal?.throwIfAborted();
-  const maxBytes = input.source.maxBytes ?? 512 * 1024 ** 2;
-  if (input.head.archiveBytes !== null && input.head.archiveBytes > maxBytes) {
-    throw new NodeUpdateRefusal('transfer-budget-exceeded');
-  }
-  const allowLoopbackHttp =
-    input.source.apiBaseUrl !== undefined &&
-    nodeUpdateHttpBase(input.source.apiBaseUrl).protocol === 'http:';
-  const deadline = AbortSignal.timeout(
-    input.source.timeoutMs ?? NODE_UPDATE_TRANSFER_TIMEOUT_MS,
+  return withGithubReleaseTransfer(
+    input,
+    async ({ maxBytes, allowLoopbackHttp, signal }) => {
+      if (input.head.archiveBytes !== null && input.head.archiveBytes > maxBytes) {
+        throw new NodeUpdateRefusal('transfer-budget-exceeded');
+      }
+      const archiveBytes = await downloadSignedAsset({
+        name: input.head.archiveName,
+        url: input.head.archiveUrl,
+        sha256: input.head.archiveSha256,
+        maxBytes,
+        allowLoopbackHttp,
+        signal,
+      });
+      await mkdir(input.destination, { recursive: true });
+      const archivePath = path.join(input.destination, input.head.archiveName);
+      await writeFile(archivePath, archiveBytes);
+      const trafficSwitch = await materializeTrafficSwitch({
+        head: input.head,
+        destination: input.destination,
+        maxBytes,
+        allowLoopbackHttp,
+        signal,
+      });
+      return {
+        bytes: archiveBytes.byteLength + (trafficSwitch?.bytes ?? 0),
+        archivePath,
+        trafficSwitch: trafficSwitch?.asset ?? null,
+      };
+    },
   );
-  const signal = input.signal ? AbortSignal.any([input.signal, deadline]) : deadline;
-  try {
-    const archiveBytes = await downloadSignedAsset({
-      name: input.head.archiveName,
-      url: input.head.archiveUrl,
-      sha256: input.head.archiveSha256,
-      maxBytes,
-      allowLoopbackHttp,
-      signal,
-    });
-    await mkdir(input.destination, { recursive: true });
-    const archivePath = path.join(input.destination, input.head.archiveName);
-    await writeFile(archivePath, archiveBytes);
-    const trafficSwitch = await materializeTrafficSwitch({
-      head: input.head,
-      destination: input.destination,
-      maxBytes,
-      allowLoopbackHttp,
-      signal,
-    });
-    return {
-      bytes: archiveBytes.byteLength + (trafficSwitch?.bytes ?? 0),
-      archivePath,
-      trafficSwitch: trafficSwitch?.asset ?? null,
-    };
-  } catch (error) {
-    if (deadline.aborted && !input.signal?.aborted) {
-      throw new NodeUpdateRefusal('transfer-timeout', { cause: error });
-    }
-    throw error;
-  }
 }

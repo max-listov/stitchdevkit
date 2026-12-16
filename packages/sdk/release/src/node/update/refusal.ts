@@ -56,6 +56,7 @@ const NodeUpdateRefusalCodeSchema = z.enum([
   'ssh-unavailable',
   'ssh-unreachable',
   'terminal-receipt-write-failed',
+  'traffic-switch-failed',
   'transfer-budget-exceeded',
   'transfer-output-limit',
   'transfer-timeout',

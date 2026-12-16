@@ -7,13 +7,20 @@ import {
 } from '../../../../test/fixtures/native-required.ts';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { runNodeUpdate } from '../src/node/update/update.ts';
 import { trafficSwitchClient } from '../src/traffic-switch/client.ts';
 import { inspectTrafficSwitchNode } from '../src/traffic-switch/node-inspect.ts';
 import { applyTrafficSwitchNode } from '../src/traffic-switch/node-install.ts';
 import {
+  createGithubSwitchNode,
+  startSignedGithubSwitchRelease,
+  verifiedProof,
+} from './fixtures/github-release-switch.ts';
+import {
   countingTarget,
   installedProbeNode,
   postLoad,
+  probeNode,
   serviceProperty,
   trafficSwitchAssets,
 } from './fixtures/traffic-switch-node.ts';
@@ -156,4 +163,87 @@ nativeTest(
     }
   },
   120_000,
+);
+
+nativeTest(
+  'runNodeUpdate installs, keeps and removes a real declared switch when DevKit is already at the latest version',
+  async () => {
+    const version = '9.2.0';
+    const built = await asset(version);
+    const bytes = new Uint8Array(await readFile(built.path));
+    const release = await startSignedGithubSwitchRelease({
+      roots,
+      version,
+      signedSwitch: bytes,
+    });
+    const probe = await probeNode(roots);
+    try {
+      const node = await createGithubSwitchNode({
+        roots,
+        installedVersion: version,
+        publicKeyFile: release.publicKeyFile,
+        apiBaseUrl: release.apiBaseUrl,
+      });
+      const before = await inspectTrafficSwitchNode({
+        layout: probe.layout,
+        devkitVersion: version,
+      });
+      expect(before.findings).toContain('not-installed');
+
+      const installed = await runNodeUpdate({
+        platform: 'linux',
+        targetRoot: node.targetRoot,
+        homeDirectory: node.homeDirectory,
+        euid: 0,
+        request: { mode: 'apply' },
+        verify: async () => verifiedProof(version),
+        trafficSwitch: { layout: probe.layout },
+      });
+      expect(installed.status).toBe('updated');
+      expect(release.requested).not.toContain(`/assets/${release.archiveName}`);
+
+      const after = await inspectTrafficSwitchNode({
+        layout: probe.layout,
+        devkitVersion: version,
+      });
+      expect(after.findings).toEqual([]);
+      expect(after.answer.status).toBe('answering');
+
+      release.requested.length = 0;
+      const again = await runNodeUpdate({
+        platform: 'linux',
+        targetRoot: node.targetRoot,
+        homeDirectory: node.homeDirectory,
+        euid: 0,
+        request: { mode: 'apply' },
+        verify: async () => verifiedProof(version),
+        trafficSwitch: { layout: probe.layout },
+      });
+      expect(again.status).toBe('current');
+      expect(release.requested).not.toContain(`/assets/${release.switchName}`);
+
+      await rm(probe.layout.policyFile);
+      release.requested.length = 0;
+      const removed = await runNodeUpdate({
+        platform: 'linux',
+        targetRoot: node.targetRoot,
+        homeDirectory: node.homeDirectory,
+        euid: 0,
+        request: { mode: 'apply' },
+        verify: async () => verifiedProof(version),
+        trafficSwitch: { layout: probe.layout },
+      });
+      expect(removed.status).toBe('updated');
+      expect(removed.detail).toContain('traffic-switch: removed');
+      expect(release.requested).not.toContain(`/assets/${release.switchName}`);
+      expect(
+        (await inspectTrafficSwitchNode({ layout: probe.layout, devkitVersion: version }))
+          .answer,
+      ).toEqual({ status: 'not-asked' });
+    } finally {
+      release.close();
+      await probe.remove();
+    }
+  },
+  180_000,
 );

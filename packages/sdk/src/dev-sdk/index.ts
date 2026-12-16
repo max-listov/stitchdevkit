@@ -1,4 +1,3 @@
-export { restoreDevSdkInConsumer, useDevSdkInConsumer } from './consumer.ts';
 export {
   type ComputeSdkContentHashInput,
   computeSdkContentHash,
@@ -6,14 +5,9 @@ export {
 } from './content-hash.ts';
 export {
   DEFAULT_DEV_SDK_KEEP_TARBALLS,
-  DEV_SDK_CONSUMER_BACKUP_SCHEMA,
   DEV_SDK_MANIFEST_FILENAME,
   DEV_SDK_MANIFEST_SCHEMA_VERSION,
   DEV_SDK_VERSION_PATTERN,
-  type DevSdkConsumerBackup,
-  type DevSdkConsumerBackupEntry,
-  DevSdkConsumerBackupEntrySchema,
-  DevSdkConsumerBackupSchema,
   type DevSdkManifest,
   DevSdkManifestSchema,
   type DevSdkPackageName,
@@ -26,15 +20,12 @@ export {
   type DevSdkVersion,
   DevSdkVersionSchema,
   defaultDevSdkDir,
-  devSdkConsumerBackupPath,
   devSdkTarballFilename,
   formatDevSdkVersion,
   isDevSdkTarballFilename,
   normalizeDevSdkPackagePrefix,
-  type RestoreDevSdkInConsumerResult,
-  type UseDevSdkInConsumerInput,
-  type UseDevSdkInConsumerResult,
 } from './contract.ts';
+export { restampArchiveVersion } from './restamp.ts';
 export { inspectDevSdkStatus } from './status.ts';
 export {
   type ClearDevSdkResult,

@@ -88,6 +88,7 @@ export const NATIVE_LANE_FILES: readonly string[] = [
   'packages/sdk/release/test/a-release-runs-the-bun-it-was-gated-with-native.test.ts',
   'packages/sdk/release/test/systemd-scheduled-role-native.test.ts',
   'packages/sdk/release/test/systemd-scheduled-role-events-native.test.ts',
+  'packages/sdk/release/test/a-declared-stop-exit-code-is-not-a-failure-native.test.ts',
   'packages/sdk/release/test/a-scheduled-run-is-read-from-its-journal-native.test.ts',
   'packages/sdk/release/test/dev-stand-conditions-native.test.ts',
   'packages/sdk/release/test/unit-isolation-profile-native.test.ts',

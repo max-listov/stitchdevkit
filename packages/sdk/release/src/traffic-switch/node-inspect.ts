@@ -28,7 +28,10 @@ import {
   switchRouteViews,
   switchServiceFindings,
 } from './node-services.ts';
-import { TrafficSwitchInstallRefusal } from './node-systemctl.ts';
+import {
+  readTrafficSwitchSocketState,
+  TrafficSwitchInstallRefusal,
+} from './node-systemctl.ts';
 
 async function commandLine(argv: [string, ...string[]]): Promise<string | null> {
   const outcome = await runFiniteCommand({
@@ -116,7 +119,7 @@ export async function inspectTrafficSwitchNode(
   if (declared && !installed) findings.push('not-installed');
   const socketState =
     input.socketState ??
-    ((socketUnit: string) => commandLine(['systemctl', 'is-active', socketUnit]));
+    ((socketUnit: string) => readTrafficSwitchSocketState(socketUnit));
   const states = await Promise.all(
     [`${layout.unit}.socket`, `${layout.unit}-control.socket`].map(socketState),
   );

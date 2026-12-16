@@ -22,6 +22,7 @@ import { deployProject } from '../src/runner/auto-deploy.ts';
 import {
   DeployRequestSchema,
   deployPlanIntentArgument,
+  deployUsage,
 } from '../src/transports/schemas.ts';
 import { attestGate, declareGate } from './fixtures/attested-gate.ts';
 import { configureCalendarCandidateFixture } from './fixtures/calendar-candidate.ts';
@@ -72,7 +73,7 @@ async function namingState(root: string) {
 }
 
 /*
- * The consumer's own gate (`devkit-verify --gate .`) proves the commit a release is named
+ * The consumer's own gate (`devkit verify --gate .`) proves the commit a release is named
  * for, on the DevKit that names it, before the public `deploy prepare` writes a version, a commit
  * or a tag; with that proof the same command names the release.
  */
@@ -108,7 +109,14 @@ test('the public deploy names a release only for a commit its gate proved on thi
   const unproven = await prepare();
   expect(unproven.exitCode).not.toBe(0);
   expect(unproven.stderr).toContain('release-gate-unproven: absent');
-  expect(unproven.stderr).toContain('devkit-verify --gate .');
+  expect(unproven.stderr).toContain('devkit verify --gate .');
+  expect(unproven.stderr).not.toContain('devkit-verify');
+  const prepareHelp = await cli('prepare', '--help');
+  expect(prepareHelp.exitCode).toBe(0);
+  expect(prepareHelp.stdout).toContain('devkit verify --gate .');
+  expect(prepareHelp.stdout).not.toContain('devkit-verify');
+  expect(deployUsage()).toContain('devkit verify --gate .');
+  expect(deployUsage()).not.toContain('devkit-verify');
   expect(await namingState(host.projectRoot)).toEqual(before);
 
   await attestGate(host.projectRoot, { devkitVersion: '0.0.1' });

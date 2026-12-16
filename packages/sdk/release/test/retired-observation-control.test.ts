@@ -24,7 +24,7 @@ const tempRoot = temporaryRoots();
 
 /** What a reader standing on the refusal of a source that is no longer followed is told to run. */
 const RETIRE_COMMAND =
-  'deployment-retire --project example --deployment primary --environment production --reason <why>';
+  'deployment-retire --project example --deployment primary --environment production --reason retirement-not-completed';
 
 async function fixture() {
   const root = await tempRoot('retired-observation-');

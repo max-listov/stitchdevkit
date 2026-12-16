@@ -4,6 +4,8 @@ import { DeploymentEnvKeysReadSchema } from '../cli/env-contract.ts';
 import { readEnvFileKeys } from '../cli/env-file.ts';
 import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
 import {
+  DEPLOYMENT_TRAFFIC_READ_V1,
+  DEPLOYMENT_TRAFFIC_READ_V2,
   DeploymentTrafficReadSchema,
   readThisNodeDeploymentTraffic,
 } from '../deployment/deployment-traffic.ts';
@@ -19,15 +21,20 @@ export function appsDeploymentNodeCommands() {
       name: 'deployment-traffic',
       description:
         "Answer this node's traffic switch and which of a deployment's routes nginx sends through it.",
-      input: ReleaseObservationIdentitySchema.omit({ schemaVersion: true }),
+      input: ReleaseObservationIdentitySchema.omit({ schemaVersion: true }).extend({
+        trafficSchema: z
+          .enum([DEPLOYMENT_TRAFFIC_READ_V1, DEPLOYMENT_TRAFFIC_READ_V2])
+          .default(DEPLOYMENT_TRAFFIC_READ_V1),
+      }),
       output: DeploymentTrafficReadSchema,
       handler: async ({ input }) => {
+        const { trafficSchema, ...declared } = input;
         const identity = ReleaseObservationIdentitySchema.parse({
           schemaVersion: 1,
-          ...input,
+          ...declared,
         });
         try {
-          return await readThisNodeDeploymentTraffic({ identity });
+          return await readThisNodeDeploymentTraffic({ identity, schema: trafficSchema });
         } catch (error) {
           throw refusedByNode(error);
         }

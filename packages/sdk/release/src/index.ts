@@ -746,6 +746,7 @@ export {
   readExecutionCapability,
   readNodeExecutionCapability,
 } from './system/execution-capability.ts';
+export { TRAFFIC_SWITCH_ADDRESS_ENV } from './traffic-switch/node-layout.ts';
 export { recoverServingDeploymentReservations } from './transports/deployment-reservation-recovery.ts';
 export { type DeployRequest, DeployRequestSchema } from './transports/schemas.ts';
 export type { ReleaseDeployArtifact } from './transports/transports.ts';

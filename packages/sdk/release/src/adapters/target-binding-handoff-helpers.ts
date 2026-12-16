@@ -73,14 +73,23 @@ export function assertExactTarget(
       }
       continue;
     }
-    if (
-      snapshot.status !== 'online' ||
-      !snapshot.definitionCanonical ||
-      snapshot.releaseSha !== binding.sha ||
-      snapshot.releaseRoot !== binding.releaseRoot
-    ) {
-      throw new Error(`Target process differs from its exact binding: ${name}`);
-    }
+    assertTargetProcess(name, snapshot, binding);
+  }
+}
+
+/** One started process is online, canonical and runs exactly the release its binding names. */
+export function assertTargetProcess(
+  name: string,
+  snapshot: ReleaseProcessSnapshot | undefined,
+  binding: { sha: string; releaseRoot: string },
+): void {
+  if (
+    snapshot?.status !== 'online' ||
+    !snapshot.definitionCanonical ||
+    snapshot.releaseSha !== binding.sha ||
+    snapshot.releaseRoot !== binding.releaseRoot
+  ) {
+    throw new Error(`Target process differs from its exact binding: ${name}`);
   }
 }
 

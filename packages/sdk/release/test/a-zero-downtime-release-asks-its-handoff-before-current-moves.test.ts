@@ -107,6 +107,61 @@ describe('a zero-downtime release asks its handoff before current moves', () => 
       expect(await getActiveReleaseSha(createReleaseLayout(next))).toBe(fixture.sha);
     });
 
+  /*
+   * A node whose switch answers while its front proxy still sends the routes straight to their
+   * processes cannot take a move through the switch. The release asks once, before it measures
+   * availability, and runs as one that restarts its processes: the preflight and the activation are
+   * told `disruptive`, not the declared strategy, and the project's declaration is left as it is.
+   */
+  for (const reason of [
+    'the front proxy does not yet send fixture-api through the switch at 127.0.0.1:8080, so a zero-downtime release restarts its processes once instead of moving them (disruptive), which puts fixture-api behind it; the next release moves without interruption',
+    null,
+  ])
+    test(`a zero-downtime release ${reason ? 'whose routes bypass the switch restarts once' : 'whose routes go through the switch moves'}`, async () => {
+      const fixture = await createReleaseFixture();
+      await runRelease(
+        ReleaseOptionsSchema.parse({ ...fixture.options, processMode: 'filesystem' }),
+      );
+      const nextSha = await commitNext(fixture.publisherRoot);
+      const calls: string[] = [];
+      const project = boundReleaseProject({
+        ...fixture.project,
+        processActivation: { targetBindingStrategy: 'zero-downtime' },
+        processSupervisor: {
+          ...handoffSupervisor(calls, async (_context, input) => {
+            calls.push(`preflight:${input.targetBindingStrategy}`);
+          }),
+          async routesBypassSwitch() {
+            calls.push('bypass');
+            return reason;
+          },
+          async activate(_context, input) {
+            calls.push(`activate:${input.targetBindingStrategy}`);
+            throw new Error(
+              'the fixture stops after the supervisor is told the strategy',
+            );
+          },
+        },
+      });
+      const next = ReleaseOptionsSchema.parse({
+        ...fixture.options,
+        command: 'auto',
+        sha: nextSha,
+        project,
+        plan: ComponentReleasePlanSchema.parse({
+          ...fixtureReleasePlan,
+          targetBindingStrategy: 'zero-downtime',
+        }),
+        processMode: 'supervisor',
+      });
+      await expect(runRelease(next)).rejects.toThrow(
+        'the fixture stops after the supervisor is told the strategy',
+      );
+      const strategy = reason ? 'disruptive' : 'zero-downtime';
+      expect(calls).toEqual(['bypass', `preflight:${strategy}`, `activate:${strategy}`]);
+      expect(next.project.processActivation.targetBindingStrategy).toBe('zero-downtime');
+    });
+
   test('a supervisor whose node runs it behind a switch is placed with a standby port beside each port', async () => {
     const node = await tempRoot('devkit-standby-binding-');
     const fixture = await createReleaseFixture();

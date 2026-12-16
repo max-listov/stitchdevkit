@@ -6,6 +6,8 @@ import type { ReleaseProcessContext } from '../contract/adapters.ts';
 import type { PrivateRuntimeEnvironment } from '../contract/environment.ts';
 import type { ReleaseProject } from '../contract/project.ts';
 import type { ReleaseLogOffsetsSchema } from '../engine/evidence-schema.ts';
+import { selectStageLogRedactionValues } from '../engine/stage-log-redaction.ts';
+import { causeTree } from '../terminal/cause-tree.ts';
 import { sanitizeTerminalText } from '../terminal/terminal-presentation.ts';
 
 export const FailedRoleLogTailSchema = z.strictObject({
@@ -36,39 +38,47 @@ export function attachFailedRoleLogs<T extends Error>(
   return error;
 }
 
-/** Read failed role log tails attached to an error or its cause chain. */
+/** Read failed role log tails attached to an error, its cause chain, or `AggregateError.errors`. */
 export function readAttachedFailedRoleLogs(error: unknown): FailedRoleLogTail[] {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current !== null && current !== undefined && !seen.has(current)) {
-    seen.add(current);
-    if (typeof current === 'object') {
+  try {
+    for (const current of causeTree(error, 64)) {
+      if (typeof current !== 'object' || current === null) continue;
       try {
         const attached = Reflect.get(current, FAILED_ROLE_LOGS_SYMBOL);
-        if (Array.isArray(attached) && attached.length > 0) {
-          return attached.map((entry) => FailedRoleLogTailSchema.parse(entry));
-        }
-        if ('cause' in current) {
-          current = Reflect.get(current, 'cause');
-          continue;
-        }
+        if (!Array.isArray(attached) || attached.length === 0) continue;
+        const parsed = attached
+          .map((entry) => FailedRoleLogTailSchema.safeParse(entry))
+          .filter((entry) => entry.success)
+          .map((entry) => entry.data);
+        if (parsed.length > 0) return parsed;
       } catch {
         // tolerates: unreadable or throwing property getters on untrusted error causes.
-        break;
       }
     }
-    break;
+  } catch {
+    // tolerates: throwing cause or errors getters while traversing an error tree.
   }
   return [];
 }
 
-/** Redact private runtime environment secret values before displaying role logs. */
+/** Redact private runtime environment and issued-database secret values before displaying role logs. */
 export function redactSecretValues(
   text: string,
   privateEnvironment?: PrivateRuntimeEnvironment,
+  extraSecrets?: readonly string[],
 ): string {
-  if (!privateEnvironment) return text;
-  const secrets = Object.values(privateEnvironment)
+  if (!privateEnvironment && (!extraSecrets || extraSecrets.length === 0)) return text;
+  const derived = selectStageLogRedactionValues({
+    environment: privateEnvironment ?? {},
+    databaseValues: [...(extraSecrets ?? [])],
+  });
+  const secrets = [
+    ...new Set([
+      ...Object.values(privateEnvironment ?? {}),
+      ...(extraSecrets ?? []),
+      ...derived,
+    ]),
+  ]
     .filter((value) => value.length >= MIN_SECRET_LENGTH)
     .sort((left, right) => right.length - left.length);
   let redacted = text;
@@ -85,8 +95,9 @@ function boundTailLines(
   maxLines: number,
   maxBytes: number,
   privateEnvironment?: PrivateRuntimeEnvironment,
+  extraSecrets?: readonly string[],
 ): { lines: string[]; truncated: boolean } {
-  const sanitized = redactSecretValues(rawText, privateEnvironment)
+  const sanitized = redactSecretValues(rawText, privateEnvironment, extraSecrets)
     .replace(/\r\n?/gu, '\n')
     .split('\n')
     .map((line) => sanitizeTerminalText(line).trimEnd())
@@ -122,6 +133,47 @@ async function readDeltaOrTail(filePath: string, offset: number): Promise<string
   }
 }
 
+/** Build a single bounded, secret-redacted role log tail, or `null` when empty. */
+export function buildFailedRoleLogTail(input: {
+  readonly role: string;
+  readonly source: FailedRoleLogTail['source'];
+  readonly rawText: string;
+  readonly privateEnvironment?: PrivateRuntimeEnvironment;
+  readonly extraSecrets?: readonly string[];
+  readonly maxLines?: number;
+  readonly maxBytes?: number;
+}): FailedRoleLogTail | null {
+  const tail = boundTailLines(
+    input.rawText,
+    input.maxLines ?? DEFAULT_MAX_LINES,
+    input.maxBytes ?? DEFAULT_MAX_BYTES,
+    input.privateEnvironment,
+    input.extraSecrets,
+  );
+  if (tail.lines.length === 0) return null;
+  return FailedRoleLogTailSchema.parse({
+    role: input.role,
+    source: input.source,
+    lines: tail.lines,
+    truncated: tail.truncated,
+  });
+}
+
+/**
+ * The last `maxBytes` of a log read page by page: a window of any size gives its end without being
+ * held whole, which is all a failed role's tail shows.
+ */
+export async function tailOfScan(
+  scan: (visit: (page: string) => boolean | undefined) => Promise<void>,
+  maxBytes = 1_048_576,
+): Promise<string> {
+  let tail = '';
+  await scan((page) => {
+    tail = (tail + page).slice(-maxBytes);
+  });
+  return tail;
+}
+
 /**
  * Collect bounded, secret-redacted log tails for the project's roles when activation
  * or verification fails. Fail-open: unreadable log files never mask the root error.
@@ -130,13 +182,14 @@ export async function collectFailedRoleLogTails(input: {
   readonly project: Pick<ReleaseProject, 'processes'> & {
     readonly processSupervisor?: Pick<
       ReleaseProject['processSupervisor'],
-      'readRuntimeLogSince'
+      'scanRuntimeLogSince'
     >;
   };
   readonly stateRoot: string;
   readonly offsets?: z.infer<typeof ReleaseLogOffsetsSchema>;
   readonly context?: ReleaseProcessContext;
   readonly privateEnvironment?: PrivateRuntimeEnvironment;
+  readonly extraSecrets?: readonly string[];
   readonly roles?: readonly string[];
   readonly maxLines?: number;
   readonly maxBytes?: number;
@@ -153,34 +206,32 @@ export async function collectFailedRoleLogTails(input: {
       path.join(input.stateRoot, proc.logs.error),
       offset?.error ?? 0,
     );
-    const errorTail = boundTailLines(
-      errorRaw,
+    const errorTail = buildFailedRoleLogTail({
+      role: proc.name,
+      source: 'error-log',
+      rawText: errorRaw,
+      privateEnvironment: input.privateEnvironment,
+      extraSecrets: input.extraSecrets,
       maxLines,
       maxBytes,
-      input.privateEnvironment,
-    );
-    if (errorTail.lines.length > 0) {
-      tails.push(
-        FailedRoleLogTailSchema.parse({
-          role: proc.name,
-          source: 'error-log',
-          lines: errorTail.lines,
-          truncated: errorTail.truncated,
-        }),
-      );
+    });
+    if (errorTail !== null) {
+      tails.push(errorTail);
       continue;
     }
 
     let combinedRaw = '';
     let source: 'combined-log' | 'journal' = 'combined-log';
-    if (
-      offset?.journalCursor &&
-      input.context &&
-      input.project.processSupervisor?.readRuntimeLogSince
-    ) {
+    const supervisor = input.project.processSupervisor;
+    if (offset?.journalCursor && input.context && supervisor?.scanRuntimeLogSince) {
       source = 'journal';
-      combinedRaw = await input.project.processSupervisor
-        .readRuntimeLogSince(input.context, proc.name, offset.journalCursor)
+      const { context } = input;
+      const cursor = offset.journalCursor;
+      combinedRaw = await tailOfScan(
+        (visit) =>
+          supervisor.scanRuntimeLogSince?.(context, proc.name, cursor, visit) ??
+          Promise.resolve(),
+      )
         // tolerates: supervisor journal read errors must not obscure the original failure.
         .catch(() => '');
     } else {
@@ -189,21 +240,17 @@ export async function collectFailedRoleLogTails(input: {
         offset?.combined ?? 0,
       );
     }
-    const combinedTail = boundTailLines(
-      combinedRaw,
+    const combinedTail = buildFailedRoleLogTail({
+      role: proc.name,
+      source,
+      rawText: combinedRaw,
+      privateEnvironment: input.privateEnvironment,
+      extraSecrets: input.extraSecrets,
       maxLines,
       maxBytes,
-      input.privateEnvironment,
-    );
-    if (combinedTail.lines.length > 0) {
-      tails.push(
-        FailedRoleLogTailSchema.parse({
-          role: proc.name,
-          source,
-          lines: combinedTail.lines,
-          truncated: combinedTail.truncated,
-        }),
-      );
+    });
+    if (combinedTail !== null) {
+      tails.push(combinedTail);
     }
   }
   return tails;

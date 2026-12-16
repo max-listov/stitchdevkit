@@ -7,7 +7,7 @@ import path from 'node:path';
  * - a release, for the processes it starts: the deployment's state directory;
  * - a release, for the gates it runs on a candidate: a directory of that candidate's own, outside
  *   both the tree and the deployment's state;
- * - `devkit-verify --gate`, for the gate commands it runs: a directory of the run's own,
+ * - `devkit verify --gate`, for the gate commands it runs: a directory of the run's own,
  *   removed after it, unless the caller already set one;
  * - nobody else: a development stand or a bare `bun test` names its own place (`development`).
  *
@@ -40,6 +40,6 @@ export function applicationStateRoot(
   }
   if (input.development !== undefined) return path.resolve(input.development);
   throw new Error(
-    `application-state-root-missing: ${RELEASE_STATE_ROOT_ENV} is not set. A release sets it for the processes it starts and for the gates it runs on a candidate, and devkit-verify --gate for the gate commands it runs; anywhere else, name the place with applicationStateRoot({ development: '<directory>' })`,
+    `application-state-root-missing: ${RELEASE_STATE_ROOT_ENV} is not set. A release sets it for the processes it starts and for the gates it runs on a candidate, and devkit verify --gate for the gate commands it runs; anywhere else, name the place with applicationStateRoot({ development: '<directory>' })`,
   );
 }

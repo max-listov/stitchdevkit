@@ -43,11 +43,19 @@ export interface TargetBindingHandoffCapabilities<
     context: TContext,
     generation: 'previous' | 'candidate' | 'final',
   ): Promise<void>;
-  stopPrevious(context: TContext): Promise<void>;
+  /** Stops the previous processes that hand off through the candidate, naming each as it stops. */
+  stopPrevious(context: TContext, stopped: (name: string) => void): Promise<void>;
+  /**
+   * The processes the router cannot overlap (`deferredCandidateProcesses`), restarted in place
+   * after `stopPrevious` and before `startFinal`: what holds their traffic holds it around their own
+   * stop, start and readiness only, and they mark their own log boundary (`beforeCandidateStart`).
+   * Names each process as it stops.
+   */
+  restartDeferred?(context: TContext, stopped: (name: string) => void): Promise<void>;
   restorePrevious(context: TContext): Promise<void>;
   inspectPrevious(context: TContext): Promise<Record<string, ReleaseProcessSnapshot>>;
   assertPreviousReady(context: TContext): Promise<void>;
-  /** Optional hook run before `beforeCandidateStart` (for example installing units and log policies). */
+  /** Optional hook run before the previous generation stops (installing units and log policies). */
   prepareFinal?(context: TContext): Promise<void>;
   startFinal(context: TContext): Promise<void>;
   inspectFinal(context: TContext): Promise<Record<string, ReleaseProcessSnapshot>>;
@@ -281,7 +289,8 @@ async function recoverTargetBindingHandoff<TContext extends TargetBindingHandoff
  *
  * Owns lifecycle ordering (`old-serving -> target-starting -> target-ready -> traffic-switched ->
  * old-stopped`), exact-target / exact-previous proof, `sameRelease` current-link handling, and
- * transactional recovery on any failure.
+ * transactional recovery on any failure. The final generation is prepared (`prepareFinal`) before
+ * the previous one stops, so nothing a held pause would wait for runs between a stop and its start.
  */
 export async function executeTargetBindingHandoff<
   TContext extends TargetBindingHandoffContext,
@@ -345,24 +354,31 @@ export async function executeTargetBindingHandoff<
       await activation.switchCurrent();
       runState.currentSwitched = true;
     }
-    runState.previousStopped = true;
-    await capabilities.stopPrevious(runState.context());
-    const previousStoppedAt = new Date().toISOString();
-    const mutatedNames = Object.entries(activation.actions)
-      .filter(([, action]) => action !== 'skip')
-      .map(([name]) => name)
-      .sort();
-    for (const name of mutatedNames) {
-      if (activation.before[name] !== undefined) {
-        runState.oldProcessStops[name] = previousStoppedAt;
-      }
-    }
     if (capabilities.prepareFinal) {
       runState.finalStarted = true;
       await capabilities.prepareFinal(runState.context());
     }
-    if (mutatedNames.length > 0) {
-      await activation.beforeCandidateStart?.(mutatedNames);
+    const stopped = (name: string) => {
+      runState.oldProcessStops[name] = new Date().toISOString();
+    };
+    runState.previousStopped = true;
+    await capabilities.stopPrevious(runState.context(), stopped);
+    if (capabilities.restartDeferred) {
+      runState.finalStarted = true;
+      await capabilities.restartDeferred(runState.context(), stopped);
+    }
+    const startingNames = Object.entries(activation.actions)
+      .filter(
+        ([name, action]) =>
+          action !== 'skip' &&
+          !(
+            capabilities.restartDeferred && options.deferredCandidateProcesses?.has(name)
+          ),
+      )
+      .map(([name]) => name)
+      .sort();
+    if (startingNames.length > 0) {
+      await activation.beforeCandidateStart?.(startingNames);
     }
     runState.finalStarted = true;
     await capabilities.startFinal(runState.context());

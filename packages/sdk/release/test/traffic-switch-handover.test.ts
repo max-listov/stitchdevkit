@@ -1,4 +1,4 @@
-import { beforeAll, expect } from 'bun:test';
+import { beforeAll, expect, test } from 'bun:test';
 import { copyFile, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -17,6 +17,12 @@ import {
 } from '../src/traffic-switch/node-service-state.ts';
 import { TrafficSwitchInstallRefusal } from '../src/traffic-switch/node-systemctl.ts';
 import {
+  type ChargedRequest,
+  chargedToTheSwitch,
+  directReference,
+  type RequestSpan,
+} from './fixtures/switch-delay-reference.ts';
+import {
   countingTarget,
   installedProbeNode,
   mainPid,
@@ -30,12 +36,18 @@ import {
  * binary on the same sockets, the successor tells systemd it is the main process once it serves,
  * and only then does the old one stop taking connections and finish what it holds. So one open
  * stream and one WebSocket, which keep the old process for its whole drain, hold up nobody: under
- * load, a hundred updates in a row lose no request and duplicate none, none waits longer than
- * `WORST_MS`, and the stream and the WebSocket are ended in order at the old process's drain
- * deadline. The target is `TARGET_MS` for the slowest request; the run prints its slowest, its p99
- * and the node's load beside it, because on a loaded shared node the slowest request measures the
- * scheduler as much as the switch. A binary its own check refuses and a successor that dies before
- * it is ready both leave the running switch serving.
+ * load, a hundred updates in a row lose no request and duplicate none, the switch holds none longer
+ * than `WORST_MS`, and the stream and the WebSocket are ended in order at the old process's drain
+ * deadline. A binary its own check refuses and a successor that dies before it is ready both leave
+ * the running switch serving.
+ *
+ * The bound is on what the switch adds, not on what the node takes. On a shared node a neighbour's
+ * load can stop every process at once for longer than the bound, and a request through the switch
+ * then waits with everything else. So a reference loop sends the same request straight to the
+ * target in the same window, and a request is charged only with the time the direct path did not
+ * lose (`fixtures/switch-delay-reference.ts`). The run prints the slowest request as it was, its
+ * p99, the node's stalls and load beside the charge. The second test is the control: a switch held
+ * for `HOLD_MS` while the direct path flows is charged past the bound.
  */
 
 const roots = temporaryRoots({ lifetime: 'file' });
@@ -50,10 +62,12 @@ const UPDATES = 100;
  * and `traffic-switch-update-rollback.test.ts`.
  */
 const CLIENTS = 4;
-/** The bound a request may not exceed across the updates, whatever else runs on the node. */
+/** The bound on what the switch adds to a request across the updates, whatever else runs on the node. */
 const WORST_MS = 250;
 /** What the switch aims at for the slowest request; reported, not asserted. */
 const TARGET_MS = 100;
+/** How long the control holds the switch: past the bound, as a switch that delays requests would. */
+const HOLD_MS = 300;
 /**
  * The first and last updates are watched for this long while middle iterations pass
  * `observeMs: 0`: a hundred five-second windows would be the whole test, and rollback stability
@@ -86,6 +100,28 @@ interface SocketSeen {
 function ended<Value extends Ending>(value: Value | null, what: string): Value {
   if (value === null) throw new Error(`${what} has not ended`);
   return value;
+}
+
+/** Each slow request as it was, with what the node and the switch each took of it. */
+function describeCharges(charged: readonly ChargedRequest[]): string {
+  return charged.length === 0
+    ? 'none'
+    : charged
+        .map(
+          ({ ms, nodeMs, switchMs, startedAt }) =>
+            `${ms} ms (node ${nodeMs}, switch ${switchMs}) @${startedAt}`,
+        )
+        .join(', ');
+}
+
+/** The direct requests held past the bound: the moments the node stalled whatever the switch did. */
+function describeStalls(held: readonly RequestSpan[]): string {
+  const stalls = held.filter(({ ms }) => ms > WORST_MS);
+  return stalls.length === 0
+    ? 'none'
+    : stalls
+        .map(({ ms, startedAt }) => `${Math.round(ms)} ms @${Math.round(startedAt)}`)
+        .join(', ');
 }
 
 /** One server-sent event stream through the switch: how many events came and how it ended. */
@@ -125,8 +161,37 @@ async function openWebSocket(url: string) {
   return { socket, seen };
 }
 
+test('a request through the switch is charged with what the direct path did not lose in its window', () => {
+  /* Four requests stopped at one moment, as a neighbour stopped the node in a red gate. */
+  const switched = [
+    { startedAt: 23_967, ms: 571 },
+    { startedAt: 23_968, ms: 570 },
+    { startedAt: 30_000, ms: 300 },
+    { startedAt: 40_000, ms: 600 },
+  ];
+  const held = [
+    /* The node stopped the direct path for the same 571 ms. */
+    { startedAt: 23_966, ms: 572 },
+    /* The direct path flowed while the third request waited. */
+    { startedAt: 30_100, ms: 12 },
+    /* It stopped for 300 ms of the fourth's 600, which leaves the switch 300 of its own. */
+    { startedAt: 39_900, ms: 400 },
+  ];
+  expect(
+    chargedToTheSwitch(switched, held).map(({ nodeMs, switchMs }) => ({
+      nodeMs,
+      switchMs,
+    })),
+  ).toEqual([
+    { nodeMs: 571, switchMs: 0 },
+    { nodeMs: 570, switchMs: 0 },
+    { nodeMs: 12, switchMs: 288 },
+    { nodeMs: 300, switchMs: 300 },
+  ]);
+});
+
 nativeTest(
-  'a hundred updates under load with an open stream and WebSocket keep every request under 100 ms, lose none and end both in order',
+  'a hundred updates under load with an open stream and WebSocket hold no request past the bound, lose none and end both in order',
   async () => {
     const started = performance.now();
     const node = await installedProbeNode(roots, await asset('first'), {
@@ -135,6 +200,7 @@ nativeTest(
     const { layout, port, unit } = node;
     const target = countingTarget();
     let load: ReturnType<typeof postLoad> | null = null;
+    let reference: ReturnType<typeof directReference> | null = null;
     let openSocket: WebSocket | null = null;
     try {
       const client = trafficSwitchClient({ socketPath: layout.controlSocket });
@@ -147,6 +213,7 @@ nativeTest(
       openSocket = socket.socket;
       socket.socket.send('before');
       await until(() => stream.seen.events >= 3 && socket.seen.echoes.length === 1);
+      reference = directReference(`http://127.0.0.1:${target.port}/`);
       load = postLoad(`http://127.0.0.1:${port}/`, CLIENTS, WORST_MS);
       await load.progress(200);
 
@@ -226,6 +293,9 @@ nativeTest(
 
       const seen = await load.stop();
       load = null;
+      const direct = await reference.stop();
+      reference = null;
+      const charged = chargedToTheSwitch(seen.slow, direct.held);
       const restarts = await serviceProperty(unit, 'NRestarts');
       const lostOrDuplicated = seen.ids.filter((id) => target.seen.get(id) !== 1);
       const unseenAnswered = [...target.seen.keys()].length - seen.ids.length;
@@ -238,18 +308,24 @@ nativeTest(
           `slowest ${seen.slowestMs} ms (target ${TARGET_MS} ms, bound ${WORST_MS} ms), p99 ${p99.toFixed(1)} ms, load ${load1}/${load5} on ${navigator.hardwareConcurrency} cores, ` +
           `update median ${Math.round(sorted[UPDATES / 2] ?? 0)} ms / max ${Math.round(sorted.at(-1) ?? 0)} ms, ` +
           `stream ${streamEnd.how} after ${Math.round(streamEnd.at - firstUpdateAt)} ms (${stream.seen.events} events), ` +
-          `WebSocket ${socketClose.code} after ${Math.round(socketClose.at - firstUpdateAt)} ms, ${Math.round(performance.now() - started)} ms`,
+          `WebSocket ${socketClose.code} after ${Math.round(socketClose.at - firstUpdateAt)} ms, ${Math.round(performance.now() - started)} ms; ` +
+          `direct ${direct.ok} requests, slowest ${direct.slowestMs} ms, node stalls ${describeStalls(direct.held)}; ` +
+          `past ${WORST_MS} ms: ${describeCharges(charged)}`,
       );
       expect({
         bad: seen.bad,
         errors: seen.errors,
-        slow: seen.slow,
+        heldBySwitch: charged.filter(({ switchMs }) => switchMs > WORST_MS),
+        directBad: direct.bad,
+        directErrors: direct.errors,
         lostOrDuplicated,
         unseenAnswered,
       }).toEqual({
         bad: 0,
         errors: {},
-        slow: [],
+        heldBySwitch: [],
+        directBad: 0,
+        directErrors: {},
         lostOrDuplicated: [],
         unseenAnswered: 0,
       });
@@ -278,10 +354,62 @@ nativeTest(
       expect(reasons[1]).toContain('the successor exited before it served');
     } finally {
       await load?.stop();
+      await reference?.stop();
       openSocket?.close();
       target.stop();
       await node.remove();
     }
   },
   300_000,
+);
+
+nativeTest(
+  'a switch that holds its requests past the bound is charged with the hold while the direct path flows',
+  async () => {
+    const node = await installedProbeNode(roots, await asset('first'));
+    const target = countingTarget();
+    let load: ReturnType<typeof postLoad> | null = null;
+    let reference: ReturnType<typeof directReference> | null = null;
+    try {
+      await trafficSwitchClient({ socketPath: node.layout.controlSocket }).deploy(
+        'shop',
+        {
+          target: `127.0.0.1:${target.port}`,
+          health: { timeoutMs: 5000 },
+        },
+      );
+      reference = directReference(`http://127.0.0.1:${target.port}/`);
+      load = postLoad(`http://127.0.0.1:${node.port}/`, CLIENTS, WORST_MS);
+      await load.progress(200);
+      /* The switch stops serving and the target does not: only the path through the switch waits. */
+      const pid = await mainPid(node.unit);
+      process.kill(pid, 'SIGSTOP');
+      try {
+        // sleeps: the hold inside the switch that the control stands in for.
+        await Bun.sleep(HOLD_MS);
+      } finally {
+        process.kill(pid, 'SIGCONT');
+      }
+      await load.progress(200);
+      const seen = await load.stop();
+      load = null;
+      const direct = await reference.stop();
+      reference = null;
+      const charged = chargedToTheSwitch(seen.slow, direct.held);
+      console.log(
+        `traffic switch held ${HOLD_MS} ms: direct slowest ${direct.slowestMs} ms, node stalls ${describeStalls(direct.held)}; ` +
+          `past ${WORST_MS} ms: ${describeCharges(charged)}`,
+      );
+      expect({ bad: seen.bad, directBad: direct.bad }).toEqual({ bad: 0, directBad: 0 });
+      expect(
+        charged.filter(({ switchMs }) => switchMs > WORST_MS).length,
+      ).toBeGreaterThan(0);
+    } finally {
+      await load?.stop();
+      await reference?.stop();
+      target.stop();
+      await node.remove();
+    }
+  },
+  120_000,
 );

@@ -11,6 +11,7 @@ import {
   type SystemdScheduleBinding,
   systemdTimerOf,
 } from '../contract/systemd-schedule.ts';
+import { TRAFFIC_SWITCH_ADDRESS_ENV } from '../traffic-switch/node-layout.ts';
 import { SYSTEMD_UNIT_ARTIFACT_DIRECTORY } from './systemd-boot-binding.ts';
 import { systemdNodeAccess } from './systemd-node-access.ts';
 import { renderScheduleDirectives } from './systemd-schedule-directives.ts';
@@ -191,6 +192,11 @@ export function createScheduledSystemdUnits(input: {
     `WorkingDirectory=${encodeSystemdAbsolutePath(path.join(releaseRoot, binding.cwd), 'WorkingDirectory')}`,
     `EnvironmentFile=${encodeSystemdAbsolutePath(input.project.environmentFile, 'EnvironmentFile')}`,
     ...identity.map(([name, value]) => `Environment=${encodeEnvironment(name, value)}`),
+    ...(input.project.nodeTrafficSwitchAddress !== undefined
+      ? [
+          `Environment=${encodeEnvironment(TRAFFIC_SWITCH_ADDRESS_ENV, input.project.nodeTrafficSwitchAddress)}`,
+        ]
+      : []),
     `ExecStartPre=${startRecord(records.started)}`,
     `ExecStart=${argv.map(encodeArgv).join(' ')}`,
     `ExecStopPost=${finishRecord(records)}`,

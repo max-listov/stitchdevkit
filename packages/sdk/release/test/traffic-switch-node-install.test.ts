@@ -3,6 +3,8 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { requireHostTrafficSwitchArchitecture } from '../../../../scripts/traffic-switch.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import type { TrafficSwitchStatus } from '../src/traffic-switch/contract.ts';
+import { observeNodeTrafficSwitch } from '../src/traffic-switch/node-answer.ts';
 import {
   applyTrafficSwitchNode,
   type TrafficSwitchArchitecture,
@@ -11,6 +13,7 @@ import {
   renderTrafficSwitchControlSocketUnit,
   renderTrafficSwitchServiceUnit,
   renderTrafficSwitchSocketUnit,
+  renderTrafficSwitchUnits,
   TRAFFIC_SWITCH_POLICY_SCHEMA,
   type TrafficSwitchNodePolicy,
   TrafficSwitchNodePolicySchema,
@@ -283,4 +286,61 @@ test('the units hold both sockets in systemd and run the switch unprivileged in 
     'StartLimitIntervalSec=0',
   ])
     expect(service).toContain(line);
+});
+
+test('a layout under another root asks the control socket under that root, and its units name the runtime socket', async () => {
+  const live = trafficSwitchNodeLayout();
+  expect(live.controlSocket).toBe('/run/devkit-switch/control.sock');
+  expect(live.runtimeControlSocket).toBe('/run/devkit-switch/control.sock');
+
+  const root = await roots('traffic-switch-root-');
+  const layout = trafficSwitchNodeLayout({ targetRoot: root });
+  expect(layout.controlSocket).toBe(path.join(root, 'run/devkit-switch/control.sock'));
+  expect(layout.runtimeControlSocket).toBe('/run/devkit-switch/control.sock');
+  const policy: TrafficSwitchNodePolicy = {
+    schema: TRAFFIC_SWITCH_POLICY_SCHEMA,
+    listen: '127.0.0.1:8080',
+  };
+  const units = renderTrafficSwitchUnits(layout, policy);
+  expect(units.map(({ text }) => text)).toEqual(
+    renderTrafficSwitchUnits(live, policy).map(({ text }) =>
+      text.replaceAll(live.binary, layout.binary),
+    ),
+  );
+  expect(
+    units.find(({ unit }) => unit === 'devkit-switch-control.socket')?.text,
+  ).toContain('ListenStream=/run/devkit-switch/control.sock\n');
+  expect(units.some(({ text }) => text.includes(layout.controlSocket))).toBe(false);
+
+  await mkdir(path.dirname(layout.policyFile), { recursive: true });
+  await writeFile(layout.policyFile, JSON.stringify(policy));
+  await mkdir(path.dirname(layout.controlSocket), { recursive: true });
+  const status: TrafficSwitchStatus = {
+    schema: 'traffic-switch-status/v1',
+    version: 'under-the-root',
+    pid: 4242,
+    startedAt: '2026-12-16T00:00:00.000Z',
+    listen: '127.0.0.1:8080',
+    stateUnreadable: null,
+    services: [],
+  };
+  const server = Bun.serve({
+    unix: layout.controlSocket,
+    fetch: () => Response.json(status),
+  });
+  try {
+    expect(await observeNodeTrafficSwitch(layout)).toEqual({
+      status: 'answering',
+      listen: '127.0.0.1:8080',
+      version: 'under-the-root',
+      services: [],
+    });
+  } finally {
+    await server.stop(true);
+  }
+  const silent = await observeNodeTrafficSwitch(layout);
+  expect(silent.status).toBe('silent');
+  expect(silent.status === 'silent' && silent.detail).toStartWith(
+    `${layout.controlSocket}: `,
+  );
 });

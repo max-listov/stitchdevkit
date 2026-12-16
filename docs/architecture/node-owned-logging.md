@@ -4,7 +4,7 @@ description: Route declaration, verification of effective contexts, inventory, w
 type: architecture
 status: active
 created: 2026-10-01 15:32 +07:00
-updated: 2026-11-24 22:58 +08:00
+updated: 2026-12-16 15:00 +04:00
 ---
 
 The project declares the required policy next to the route role. Log paths, UID/GID,
@@ -146,6 +146,23 @@ file the size of the limit or larger). A completed rotation is printed as `resum
 a proven rename is printed by the next run as `pending` with a `stateDigest`, and the operator accepts the performed effect or confirms that there was none with the command
 `node-log-rotate --reconcile <source> --state-digest <digest> --decision <accept-performed|confirm-not-performed>`.
 The project does not copy a logrotate/config writer into its repository.
+
+## Renaming a node
+
+When an operator declares `renameNodeFrom` in the node profile and `routes.logging.nodeId` still
+names that prior ID (either during the initial `renameNodeIdentity` pass or on a follow-up install
+where `node-identity.json` already carries the new `nodeId` with `renameNodeFrom` in
+`previousNodeIds`), installation validates all ledgers under `runtime/log-generations/` before
+changing the identity, then atomically rewrites `writerRevision` (`nginx-<from>` → `nginx-<to>`)
+for project route-log ledgers and moves the shared security ledger from
+`sha256("nginx-security-<from>")` to `sha256("nginx-security-<to>")` (`renameRouteLogOwner` in
+`src/node/logs/log-generation-rename.ts`), updating `routes.logging.nodeId` to the new ID in the
+same switch. `configDigest` is updated for the shared security ledger from `routes.logging`, and
+for project route-log ledgers when live `nginx -T` matches the prior `writerConfigSha256` on the
+running host (`targetRoot === '/'`). Any symlink, corrupt ledger, key/writer mismatch, unrelated
+`nginx-*` writer, pending rotation/eviction, backward clock, or existing destination security
+ledger refuses before writing anything; a write failure mid-batch rolls back already-written
+ledgers in reverse order. Non-nginx runtime ledgers are left untouched.
 
 Owner candidate tests check real temporary nginx `-t/-T`, ordinary,
 TLS/www/API/WebSocket, 444 scanner, neighbor, proxy error, permissions,

@@ -18,7 +18,7 @@ function sameSet(left: readonly string[], right: readonly string[]): boolean {
   );
 }
 
-function locationPrefix(directive: NginxDirective): string | null {
+export function locationPrefix(directive: NginxDirective): string | null {
   if (directive.name !== 'location') return null;
   if (directive.args.length === 1 && directive.args[0]?.startsWith('/'))
     return directive.args[0];

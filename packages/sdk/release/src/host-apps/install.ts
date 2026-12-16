@@ -1,12 +1,18 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { orNullWhenAbsent } from '../../../src/fs-presence.ts';
 import { INSTALLED_COMMANDS } from '../node/commands/commands.ts';
+import { renameRouteLogOwner } from '../node/logs/log-generation-rename.ts';
 import { writeNodeProfileOnce } from '../node/policy/node-profile-migration.ts';
 import { NODE_POLICY_HISTORY_DIRECTORY } from '../node/policy/policy.ts';
 import { residentInstallTransaction } from '../node/resident/install-transaction.ts';
+import type { NodeRouteDomainPolicy } from '../node/route/domain-policy.ts';
+import { createDefaultNginxFragmentDriver } from '../node/route/driver.ts';
+import { computeProjectRouteLogDigestMappings } from '../node/route/logging.ts';
 import { formatDevGenerationName } from '../node/update/dev-build.ts';
 import { NodeUpdateRefusal } from '../node/update/refusal.ts';
 import { withKernelFileLock } from '../system/kernel-file-lock.ts';
+import { readHostAppsCatalog } from './catalog.ts';
 import type {
   HostAppsInstallInput,
   HostAppsInstallReceipt,
@@ -17,6 +23,7 @@ import { prepareLinuxServices } from './install/linux-units.ts';
 import { publishNodePlane } from './install/node-plane.ts';
 import {
   ensureHostAppsStateRoot,
+  type PlannedRouteLogRename,
   readPackageVersion,
   resolveInstalledProfile,
 } from './install/profile.ts';
@@ -41,6 +48,77 @@ import {
 } from './install/switch.ts';
 import { hostAppsPlatformPaths } from './paths.ts';
 
+/** Migrates route-log ledgers inside an active switch and registers a reverse-rename rollback. */
+async function applyPlannedRouteLogRename(input: {
+  stateRoot: string;
+  targetRoot: string;
+  rename: PlannedRouteLogRename;
+  executable?: string;
+  domainPolicies?: readonly NodeRouteDomainPolicy[];
+  now?: () => Date;
+  onRollback: (action: () => Promise<void>) => void;
+}): Promise<void> {
+  let configDigests:
+    | ReadonlyMap<string, { readonly from: string; readonly to: string }>
+    | undefined;
+  if (input.targetRoot === '/') {
+    const catalog = await orNullWhenAbsent(() =>
+      readHostAppsCatalog(path.join(input.stateRoot, 'catalog.json')),
+    );
+    if (catalog !== null) {
+      const effective = await createDefaultNginxFragmentDriver(
+        input.executable,
+      ).effectiveConfig();
+      if (effective.status === 'ok') {
+        try {
+          configDigests = computeProjectRouteLogDigestMappings({
+            deployments: catalog.deployments,
+            from: input.rename.from,
+            to: input.rename.to,
+            ownership: input.rename.ownership,
+            ...(input.domainPolicies ? { domainPolicies: input.domainPolicies } : {}),
+            effectiveConfig: effective.text,
+            capturedAt: (input.now ?? (() => new Date()))().toISOString(),
+          });
+        } catch {
+          // tolerates: malformed nginx effective config; writerRevision still migrates and the next deploy reseals configDigest.
+        }
+      }
+    }
+  }
+  const migrated = await renameRouteLogOwner({
+    stateRoot: input.stateRoot,
+    from: input.rename.from,
+    to: input.rename.to,
+    ownership: input.rename.ownership,
+    ...(configDigests ? { configDigests } : {}),
+    ...(input.now ? { now: input.now } : {}),
+  });
+  if (migrated.status === 'migrated') {
+    const reversedDigests = configDigests
+      ? new Map(
+          [...configDigests.entries()].map(([sourceId, transition]) => [
+            sourceId,
+            { from: transition.to, to: transition.from },
+          ]),
+        )
+      : undefined;
+    input.onRollback(async () => {
+      await renameRouteLogOwner({
+        stateRoot: input.stateRoot,
+        from: input.rename.to,
+        to: input.rename.from,
+        ownership: { ...input.rename.ownership, nodeId: input.rename.to },
+        ...(reversedDigests ? { configDigests: reversedDigests } : {}),
+        ...(input.now ? { now: input.now } : {}),
+      });
+    });
+    console.error(
+      `→ route-log ownership renamed ${input.rename.from} -> ${input.rename.to} (${migrated.updatedSources.length} ledger(s)${migrated.movedSecurity ? ', security ledger moved' : ''})`,
+    );
+  }
+}
+
 /**
  * Every command this installer compiles into a binary, by the name it lands
  * under.
@@ -51,6 +129,7 @@ import { hostAppsPlatformPaths } from './paths.ts';
  * function inside them. A list the test keeps separately would have gone stale
  * the same way.
  */
+
 export const INSTALLED_COMMAND_SOURCES: Readonly<Record<string, string>> =
   Object.fromEntries(INSTALLED_COMMANDS.map((entry) => [entry.command, entry.source]));
 
@@ -133,7 +212,7 @@ async function installHostAppsUnderLock(
   input.signal?.throwIfAborted();
   if (input.expectedAuthority && input.expectedAuthority.version !== version)
     throw new NodeUpdateRefusal('installer-version-mismatch');
-  const { profile, identity, residentReadInstalled, capabilityIds } =
+  const { profile, identity, residentReadInstalled, capabilityIds, routeLogRename } =
     await resolveInstalledProfile({ installer: input, platform, paths, version });
   /* A node that predates node-profile/v1 gets the one it already lives by, before anything switches. */
   await writeNodeProfileOnce({
@@ -175,6 +254,19 @@ async function installHostAppsUnderLock(
     profile,
     retiredLinks,
   });
+  if (routeLogRename !== null) {
+    await applyPlannedRouteLogRename({
+      stateRoot: paths.stateRoot,
+      targetRoot,
+      rename: routeLogRename,
+      ...(profile.routes?.executable ? { executable: profile.routes.executable } : {}),
+      ...(profile.routes?.domainPolicies
+        ? { domainPolicies: profile.routes.domainPolicies }
+        : {}),
+      ...(input.now ? { now: input.now } : {}),
+      onRollback: transaction.onRollback,
+    });
+  }
   await switchSurface({
     paths,
     libraryRoot,

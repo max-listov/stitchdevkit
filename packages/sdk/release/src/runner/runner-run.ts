@@ -143,7 +143,9 @@ export const runReleaseCommand: RunnerCommand = async ({
                 ),
               }).finally(() => scratch.release());
               if (exitCode !== 0) {
-                throw new Error(`Fresh verification exited with code ${exitCode}`);
+                throw new Error(
+                  `fresh-verification-failed: the release is active and passed its own verification, but the fresh verification exited with code ${exitCode}`,
+                );
               }
             },
           }

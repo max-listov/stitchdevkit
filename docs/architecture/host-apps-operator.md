@@ -4,7 +4,7 @@ description: Manifest-authorized host inventory, observation, logs, reconciliati
 type: architecture
 status: active
 created: 2026-08-23
-updated: 2026-12-14 10:46 +04:00
+updated: 2026-12-16 21:27 +04:00
 ---
 
 # Host applications operator surface
@@ -518,6 +518,18 @@ a slice carrying stdout alone shows an application living and never shows it dyi
 error gate captures the exact journal cursor before activation and reads from it after activation,
 so a fatal line at a generation boundary remains part of that invocation's verdict. Lost or expired
 journal cursors fail closed instead of silently falling back to a file offset.
+
+The window is read whole, however much the application writes in it
+(`scanJournalSince`, `adapters/systemd-host-journal.ts`). One `journalctl` run may print 1 MiB,
+so the window is read in pages of whole entries: `--after-cursor` the last page's cursor,
+`--lines=+1000`, `--show-cursor`, and `--until` the second the reading began, so an application
+that keeps writing cannot keep the reading going. A page over the budget is asked again at half its
+entries. Only the last line of a page is taken as its cursor, because a line the application wrote
+may look like one. The gate stops at the first page that holds a match. A failed role's tail is the
+end of the same reading. A window over 256 MiB refuses by name. Measured 2026-12-16 on a 17.97 MB
+API journal: 91 pages in 0.84 s, the same bytes as one unbounded `journalctl`. Before this, a
+release window over 1 MiB failed verification as `host-command-output-budget-exceeded`, though the
+release had activated and served.
 
 The cursor is the tail of the exact managed namespace, not the tail of a filtered unit view:
 `journalctl --lines=0` cannot produce a cursor for an empty unit filter. When the namespace itself is

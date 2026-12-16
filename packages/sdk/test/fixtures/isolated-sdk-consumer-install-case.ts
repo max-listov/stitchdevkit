@@ -300,7 +300,10 @@ console.log('owned SDK graph executes');
       delete consumerManifest.overrides;
       await writeFile(manifestPath, JSON.stringify(consumerManifest));
       const afterwards = await inspect();
-      expect((await installedDependency('stitchkit', toolkit))?.metadata.version).toBe(
+      // The isolated linker may give the overridden package a new store entry and leave the
+      // old one beside it, so the installed tool is read where the consumer now links it.
+      const overridden = await realpath(path.join(consumer, 'node_modules/stitchdevkit'));
+      expect((await installedDependency('stitchkit', overridden))?.metadata.version).toBe(
         application,
       );
       expect(afterwards).toMatchObject({ status: 'failed', blocking: true });

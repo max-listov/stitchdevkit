@@ -19,6 +19,7 @@ import {
 import { withResolvedNodeDirectoryGrants } from './node-directories.ts';
 import { withResolvedNodeRuntimeLauncher } from './node-runtime-launcher.ts';
 import { withResolvedNodeSocketGrants } from './node-sockets.ts';
+import { withResolvedNodeTrafficSwitchAddress } from './node-traffic-switch.ts';
 import { type ReleaseOptions, ReleaseOptionsSchema } from './options-schema.ts';
 import { resolveReleasePlannedStages } from './planned-stages.ts';
 import { readReleasePrivateEnvironment } from './release-binding.ts';
@@ -52,8 +53,11 @@ export async function resolveCurrentVerificationOptions(
     command: 'verify',
     sha: expectedSha,
     project: await withResolvedNodeRuntimeLauncher({
-      project: await withResolvedNodeDirectoryGrants(
-        await withResolvedNodeSocketGrants(project, nodeContext.nodeProfileFile),
+      project: await withResolvedNodeTrafficSwitchAddress(
+        await withResolvedNodeDirectoryGrants(
+          await withResolvedNodeSocketGrants(project, nodeContext.nodeProfileFile),
+          nodeContext.nodeProfileFile,
+        ),
         nodeContext.nodeProfileFile,
       ),
       sha: expectedSha,

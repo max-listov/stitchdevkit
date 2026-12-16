@@ -72,6 +72,19 @@ export function withDefaultCommand(args: readonly string[]): readonly string[] {
   return args;
 }
 
+async function maybePrintSetupHelp(
+  command: string,
+  rest: readonly string[],
+  stdout: (text: string) => void,
+): Promise<boolean> {
+  if (command !== 'setup' || (!rest.includes('--help') && !rest.includes('-h'))) {
+    return false;
+  }
+  const { DEVKIT_SETUP_USAGE } = await loadOnDemand(() => import('./setup-contract.ts'));
+  stdout(`${DEVKIT_SETUP_USAGE}\n`);
+  return true;
+}
+
 /**
  * Attempt to dispatch a top-level delegated `devkit <subcommand>`.
  * Returns `null` when the command belongs to `runTerminalCli` in `devkit-cli.ts`.
@@ -345,6 +358,8 @@ export async function dispatchDelegatedDevkitSubcommand(
         write: writeLine(input.stdout),
       });
     }
+
+    if (await maybePrintSetupHelp(command, rest, input.stdout)) return 0;
 
     if (ProjectReleaseCommands.has(command)) {
       const { runReleaseRunnerCli } = await loadOnDemand(

@@ -4,7 +4,7 @@ description: Canonical release passport, component gates and bounded application
 type: architecture
 status: active
 created: 2026-08-23
-updated: 2026-12-14 10:46 +04:00
+updated: 2026-12-16 23:32 +04:00
 ---
 
 # Managed application runtime
@@ -52,8 +52,10 @@ configurable PM2 `restart`, custom `logs` whose directories are auto-merged into
 external entrypoints and `systemd` `launcherArgs`, and target-scoped `<roleId>:PORT` `environmentNames.ports`
 when sibling roles share `PORT`), target, readiness probe, observation identity and immutable passport from
 it. Compositional role presets (`bunApiRole` with optional `mode`, `exclusive`, and `exclusiveResource`;
-`nextAppRole` defaulting to `next start` with `standalone?: boolean`, explicit `entrypoint`/`args`, and full
-`runtimeStatePaths` replacement; `telegramBotRole`) are exported from `stitchdevkit/release`. A preset names
+`nextAppRole` defaulting to `next start` with `standalone?: boolean`, explicit `entrypoint`/`args`, full
+`runtimeStatePaths` replacement, `previousBuildAssets` for its static directory (section "Assets of the
+previous build") and `successExitCodes: [130, 143]` (section "Shutdown budget and supervisor proof");
+`telegramBotRole`) are exported from `stitchdevkit/release`. A preset names
 no port: the node issues each listening role its port in `portEnvironmentName` (`PORT` by default), keeps
 it across releases and refuses a conflict by name, and the role's readiness is its `healthPath` on that
 issued port (a declared `port` is refused with `role-port-issued-by-node`, which says what to delete: the
@@ -82,8 +84,11 @@ by `devkit-release bind <env> --node <ssh alias>`, where `<env>` is the environm
 releases) names the node; the node is asked through its installed `apps deployment-facts <id>
 <deployment> <env> --environmentLink <link> --json` over the release's own SSH policy, or here under
 `--local`, and answers `deployment-facts-read/v1`; `explain --node` also asks it `apps
-deployment-traffic <id> <deployment> <env> --json` (`deployment-traffic-read/v1`: its traffic switch
-and the deployment's routes through it). A machine that is its own node is still bound by
+deployment-traffic <id> <deployment> <env> --json` (default `deployment-traffic-read/v1` for older
+callers; `explain --node` requests opt-in `--trafficSchema deployment-traffic-read/v2` to obtain
+`routeWriters`, `hasNodeRouteGrants` and `devBuild` (`null` when the node's dev-build record
+cannot be read), falling back to `v1` when an older node exits 2 reporting
+an unknown `--trafficSchema` option). A machine that is its own node is still bound by
 an alias named explicitly; nothing defaults to SSH to itself. On the node (an application's
 `first-host`, `release-run` and every engine command) the runner reads the node's
 `node-profile.json` (`appsRoot`, `envRoot`) through the same reader that answers `apps
@@ -343,7 +348,7 @@ systemd runs it on the schedule, at most `timeoutMs` a run, never two runs at on
 `schedules`, not its `processes`, and its runtime target is `lifecycle: 'scheduled'` with no probes.
 The declaration refuses by name what only a running process has (`portEnvironmentName`,
 `readiness`, `handshake`, `exclusive`, `dependsOn`, `environment`, `statePathsEnv`, `logs`,
-`runtimeStatePaths`, `stopTimeoutMs`, `probes`), a scheduled first role (the process the passport
+`runtimeStatePaths`, `stopTimeoutMs`, `successExitCodes`, `probes`, `previousBuildAssets`), a scheduled first role (the process the passport
 binds), a route to it, a role that depends on it, and `runtime.mode: 'pm2'`, which has no timer and
 would run the role as a process restarted whenever it exits. A run is held to the application's
 `runtime.policy` as its continuous roles are (`KillMode`, `OOMPolicy`, `MemoryHigh`,
@@ -610,6 +615,62 @@ bindings without a Managed Application Runtime declaration have no shutdown budg
 so they state their boundary as `boot.stopTimeoutMs`; without it they retain the explicit
 30-second default, and historical boot evidence without the field is interpreted only as that same
 default.
+
+How a role ends the stop it was asked for is declared with the stop: `successExitCodes` (a role's, or
+`boot.successExitCodes` of a low-level binding) renders `SuccessExitStatus` into the role's unit beside
+`TimeoutStopSec`. systemd counts only exit 0 and a death by the stop signal itself as success, so a
+server that handles `SIGTERM`, finishes its cleanup and exits `128 + signal` would end every stop with
+`Result=exit-code`, and the node's failure capture, which runs as the unit's `ExecStopPost` and records
+any stop whose `SERVICE_RESULT` is not `success`, would write the stop of the old process of every
+release as a `terminal-failure`. The Next.js server does exactly this (`startServer` exits 143 on
+`SIGTERM` and 130 on `SIGINT`, in `next start` and a standalone `server.js` alike), so `nextAppRole`
+declares `[130, 143]` unless the role declares its own list. A declared code also keeps
+`Restart=on-failure` from restarting the unit; any other exit code stays a failure. A unit that
+declares nothing carries no line, so its bytes and digest are unchanged
+(`a-declared-stop-exit-code-is-not-a-failure-native.test.ts` proves both halves on a real systemd).
+
+## Assets of the previous build
+
+A page rendered by one build asks for that build's assets for as long as it stays open. Next.js names
+its client chunks after their content, so a release that changes a component leaves a tab opened
+before it asking `/_next/static/chunks/<hash>.js` of a process that never had the file: the new
+server answers 404 and Next.js reloads the whole page, and what was typed into a form is gone. Behind
+the traffic switch the two builds never answer side by side, so the old process is no help either.
+
+A process declares the directories it answers such assets from in `previousBuildAssets`, paths
+nested in its `outputs` and clear of its `runtimeStatePaths` (the declaration is refused by name
+otherwise). `nextAppRole` declares `<dir>/.next/static`, or `<dir>/.next/standalone/.next/static`
+for `standalone`, where the build copies the directory beside `server.js`; it leaves the default out
+when the declared `outputs` do not hold it, and `previousBuildAssets: []` keeps nothing.
+
+The release keeps them while it prepares, not while it serves. When the candidate built the output,
+the files that the serving release's own build had in the directory and the new build lacks are
+copied into the candidate (regular files only, never a link), after the product publication has
+named the built bytes and before the candidate's output trees are hashed and its metadata written.
+The previous files are read where the serving release ran the process from, which a selective
+release may have bound to an older release root. Each directory that kept anything gets a manifest
+beside it, `<directory>.previous-build.json` (`previous-build-assets/v1`: the release they came from,
+and every file with its SHA-256 and size), inside the same output and outside what the server answers.
+
+The lifetime is one build:
+
+- the next release takes only the previous build's own files: the ones that build kept itself are
+  in its manifest and stay behind, so a chunk is served by the build that made it and the one after,
+  never by a chain;
+- an output the candidate carries over from the serving release is that same build and is left as
+  it is, manifest included;
+- a manifest that is present and cannot be read refuses the preparation
+  (`previous-build-assets-manifest-unreadable`), because reading it as absent would pass the kept
+  files on as the build's own;
+- a resumed preparation takes back what it kept before and keeps it again, so it holds the same
+  files once.
+
+The kept files are copies, so retention removes the previous release on its own schedule. They are
+part of the release's identity on this node rather than an exception to it: the rehearsal receipt,
+the activation's process bindings and verification hash the output tree with them and the manifest,
+so a changed kept file changes the digest those checks compare, as any other byte of the output does. The digest a product
+publication records is taken before them, so it still names what the build made; a deployment
+installed from a publication starts with no serving release and keeps nothing.
 
 ## Application state
 

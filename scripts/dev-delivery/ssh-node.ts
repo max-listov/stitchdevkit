@@ -1,4 +1,11 @@
+import path from 'node:path';
 import { commandText, requireExitZero, runFiniteCommand } from 'stitchdevkit';
+import { z } from 'zod';
+import {
+  hostTrafficSwitchArchitecture,
+  type TrafficSwitchArchitecture,
+  type TrafficSwitchAsset,
+} from '../../packages/sdk/release/src/traffic-switch/node-install.ts';
 import {
   targetScp,
   targetSsh,
@@ -189,18 +196,54 @@ async function runRemoteShellScript(input: {
 }
 
 /** Deliver a packed dev build over SSH (or execute read-only remote guard checks when `confirm` is false). */
+const RemoteTrafficSwitchProbeSchema = z.strictObject({
+  declared: z.boolean(),
+  platform: z.string().min(1),
+  arch: z.string().min(1),
+});
+
 export async function deliverDevBuildViaSsh(
   input: {
     host: string;
     build: PackedDevBuild;
     confirm: boolean;
     allowProduction: boolean;
+    resolveTrafficSwitch?: (
+      arch: TrafficSwitchArchitecture,
+    ) => Promise<TrafficSwitchAsset>;
   } & SshTransportOptions,
 ): Promise<Record<string, unknown>> {
   const host = assertSafeSshHost(input.host);
   return await withRemoteRunnerStaging(
     { ...input, host },
     async ({ remoteDir, sshCommand, scpCommand, environment }) => {
+      let trafficSwitch: TrafficSwitchAsset | undefined;
+      if (input.confirm && input.resolveTrafficSwitch !== undefined) {
+        const probeJson = await runRemoteShellScript({
+          sshCommand,
+          host,
+          environment,
+          label: `ssh inspect dev delivery target on ${host}`,
+          script: buildSshDeliverScript({
+            remoteDir,
+            version: input.build.version,
+            buildHash: input.build.buildHash,
+            generationName: input.build.generationName,
+            allowProduction: input.allowProduction,
+            dryRun: true,
+            ...(input.targetRoot ? { targetRoot: input.targetRoot } : {}),
+            ...(input.homeDirectory ? { homeDirectory: input.homeDirectory } : {}),
+          }),
+        });
+        const probe = RemoteTrafficSwitchProbeSchema.parse(probeJson.trafficSwitch);
+        if (probe.platform === 'linux' && probe.declared) {
+          const arch = hostTrafficSwitchArchitecture(probe.arch);
+          if (arch === null) {
+            throw new Error(`traffic-switch-architecture-unknown: ${probe.arch}`);
+          }
+          trafficSwitch = await input.resolveTrafficSwitch(arch);
+        }
+      }
       if (input.confirm) {
         await copyFileToRemote({
           scpCommand,
@@ -210,6 +253,16 @@ export async function deliverDevBuildViaSsh(
           environment,
           label: `scp dev tarball to ${host}`,
         });
+        if (trafficSwitch !== undefined) {
+          await copyFileToRemote({
+            scpCommand,
+            host,
+            localPath: trafficSwitch.path,
+            remotePath: `${remoteDir}/${path.basename(trafficSwitch.path)}`,
+            environment,
+            label: `scp traffic switch to ${host}`,
+          });
+        }
       }
       const outputJson = await runRemoteShellScript({
         sshCommand,
@@ -221,6 +274,12 @@ export async function deliverDevBuildViaSsh(
         script: buildSshDeliverScript({
           remoteDir,
           ...(input.confirm ? { tarballName: input.build.tarballName } : {}),
+          ...(trafficSwitch !== undefined
+            ? {
+                trafficSwitchAssetName: path.basename(trafficSwitch.path),
+                trafficSwitchSha256: trafficSwitch.sha256,
+              }
+            : {}),
           version: input.build.version,
           buildHash: input.build.buildHash,
           generationName: input.build.generationName,
@@ -261,6 +320,12 @@ export async function deliverDevBuildViaSsh(
         status: 'delivered',
         buildHash: input.build.buildHash,
         observedDevBuildHash: observedHash,
+        ...(trafficSwitch !== undefined
+          ? {
+              trafficSwitchVersion: trafficSwitch.version,
+              trafficSwitchSha256: trafficSwitch.sha256,
+            }
+          : {}),
       };
     },
   );

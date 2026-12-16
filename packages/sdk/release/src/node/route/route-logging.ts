@@ -34,6 +34,30 @@ export function routeLogGenerationConfigDigest(input: {
     : input.inventory.writerConfigSha256;
 }
 
+/** The single node-owned shared scanner log source for `ownership`. */
+export function sharedSecurityRouteLogSource(
+  ownership: NodeRouteLoggingOwnership,
+): DeploymentRouteLogSource {
+  const owner = NodeRouteLoggingOwnershipSchema.parse(ownership);
+  return {
+    sourceId: `nginx-security-${owner.nodeId}`,
+    kind: 'security',
+    scope: 'shared-security',
+    owner: 'node-owned',
+    writerId: `nginx-${owner.nodeId}`,
+    file: owner.securityAccessFile,
+    format: owner.securityFormat,
+    semanticRevision: 'nginx-route-logs-v1',
+    resetCapability: 'forbidden',
+    retentionSeconds: owner.retentionSeconds,
+    maxGenerations: owner.maxGenerations,
+    maxBytes: owner.maxBytes,
+    mode: 0o640,
+    uid: owner.writerUid,
+    gid: owner.writerGid,
+  };
+}
+
 export function routeLogSources(input: {
   identity: ReleaseObservationIdentity;
   routeId: string;
@@ -50,32 +74,28 @@ export function routeLogSources(input: {
   ) {
     throw new Error('shared security source must be outside the project log namespace');
   }
-  return ['access', 'error', 'security'].map((kind) => {
-    const security = kind === 'security';
-    const source: DeploymentRouteLogSource = {
-      sourceId: security ? `nginx-security-${owner.nodeId}` : `nginx-${kind}-${binding}`,
-      kind: kind === 'access' ? 'access' : kind === 'error' ? 'error' : 'security',
-      scope: security ? 'shared-security' : 'project',
-      owner: 'node-owned',
-      writerId: `nginx-${owner.nodeId}`,
-      file: security ? owner.securityAccessFile : path.join(namespace, `${kind}.log`),
-      format:
-        kind === 'error'
-          ? `nginx-error:${input.policy.ordinary.errorLevel}`
-          : security
-            ? owner.securityFormat
-            : owner.accessFormat,
-      semanticRevision: 'nginx-route-logs-v1',
-      resetCapability: security ? 'forbidden' : 'preserve-inode',
-      retentionSeconds: owner.retentionSeconds,
-      maxGenerations: owner.maxGenerations,
-      maxBytes: owner.maxBytes,
-      mode: 0o640,
-      uid: owner.writerUid,
-      gid: owner.writerGid,
-    };
-    return source;
-  });
+  const kinds: ReadonlyArray<'access' | 'error'> = ['access', 'error'];
+  const projectSources: DeploymentRouteLogSource[] = kinds.map((kind) => ({
+    sourceId: `nginx-${kind}-${binding}`,
+    kind,
+    scope: 'project',
+    owner: 'node-owned',
+    writerId: `nginx-${owner.nodeId}`,
+    file: path.join(namespace, `${kind}.log`),
+    format:
+      kind === 'error'
+        ? `nginx-error:${input.policy.ordinary.errorLevel}`
+        : owner.accessFormat,
+    semanticRevision: 'nginx-route-logs-v1',
+    resetCapability: 'preserve-inode',
+    retentionSeconds: owner.retentionSeconds,
+    maxGenerations: owner.maxGenerations,
+    maxBytes: owner.maxBytes,
+    mode: 0o640,
+    uid: owner.writerUid,
+    gid: owner.writerGid,
+  }));
+  return [...projectSources, sharedSecurityRouteLogSource(owner)];
 }
 
 export function routeLogVariables(identity: ReleaseObservationIdentity, routeId: string) {

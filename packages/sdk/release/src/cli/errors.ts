@@ -72,14 +72,16 @@ export function suggestNextCommand(command: string, error: unknown): string {
   }
   if (
     code === 'rollback-no-previous-release' ||
-    code === 'rollback-target-runner-missing'
+    code === 'rollback-target-runner-missing' ||
+    code === 'serving-composition-unsettled' ||
+    code === 'serving-composition-invalid'
   ) {
     return 'devkit releases';
   }
   if (code === 'rollback-no-active-release') {
     return 'devkit setup';
   }
-  if (code === 'rollback-unfinished') {
+  if (code === 'rollback-unfinished' || code === 'fresh-verification-failed') {
     return 'devkit deploy verify';
   }
   if (code === 'node-profile-missing' || code === 'node-profile-invalid') {

@@ -22,6 +22,7 @@ import { ReleaseRefusal } from '../contract/release-refusal.ts';
 import { RuntimeResourceBudgetSchema } from '../contract/runtime-manifest.ts';
 import { SingleInstanceSchema } from '../contract/single-instance.ts';
 import { StopTimeoutMsSchema } from '../contract/stop-timeout.ts';
+import { SuccessExitCodesSchema } from '../contract/success-exit-codes.ts';
 import { createTelegramProbe } from '../probes/telegram.ts';
 import {
   type ApplicationRole,
@@ -55,6 +56,13 @@ const RoleProbeListSchema = z.array(
 );
 
 const DEFAULT_BOOT_PROBE_TIMEOUT_MS = 5_000;
+/**
+ * How a Next.js server ends a stop it was asked for: `startServer`
+ * (`next/dist/server/lib/start-server.js`, which both `next start` and a standalone `server.js`
+ * run) handles `SIGINT` and `SIGTERM` itself and, once its cleanup is done, exits with
+ * `128 + signal` — 130 and 143, read in Next.js 16.5.
+ */
+const NEXT_SERVER_STOP_EXIT_CODES = [130, 143];
 const DEFAULT_ROLE_SCRIPTS = {
   build: 'build',
   check: 'check',
@@ -69,6 +77,26 @@ function normalizeRoleDir(dir: string): string {
 function joinRolePath(dir: string, relativePath: string): string {
   const normalized = normalizeRoleDir(dir);
   return normalized === '.' ? relativePath : `${normalized}/${relativePath}`;
+}
+
+/**
+ * The static directory a Next.js role keeps from its previous build, when its outputs hold it and
+ * none of it is runtime state; otherwise none, because a default must not refuse a declaration
+ * that places its build elsewhere.
+ */
+function servedStaticAssets(
+  directory: string,
+  outputs: readonly string[],
+  runtimeStatePaths: readonly string[],
+): string[] {
+  const overlaps = (left: string, right: string) =>
+    left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
+  const inOutput = outputs.some((output) =>
+    directory.startsWith(`${normalizeRoleDir(output)}/`),
+  );
+  return inOutput && !runtimeStatePaths.some((entry) => overlaps(entry, directory))
+    ? [directory]
+    : [];
 }
 
 function defaultRoleInputs(dir: string): string[] {
@@ -109,6 +137,7 @@ const CommonRoleFields = {
   environment: z.record(EnvironmentNameSchema, z.string()).optional(),
   statePathsEnv: z.record(EnvironmentNameSchema, AbsolutePathSchema).optional(),
   stopTimeoutMs: StopTimeoutMsSchema.optional(),
+  successExitCodes: SuccessExitCodesSchema.optional(),
   logs: CanonicalProcessLogsSchema.optional(),
   resourceLimits: ManagedApplicationResourceLimitsSchema.optional(),
   resourceBudget: RuntimeResourceBudgetSchema.optional(),
@@ -135,6 +164,9 @@ function commonRoleForwardFields(parsed: z.infer<z.ZodObject<typeof CommonRoleFi
       : {}),
     ...(parsed.stopTimeoutMs !== undefined
       ? { stopTimeoutMs: parsed.stopTimeoutMs }
+      : {}),
+    ...(parsed.successExitCodes !== undefined
+      ? { successExitCodes: [...parsed.successExitCodes] }
       : {}),
     ...(parsed.logs !== undefined ? { logs: { ...parsed.logs } } : {}),
     ...(parsed.resourceLimits !== undefined
@@ -250,6 +282,8 @@ export const NextAppRoleInputSchema = z
     readinessTimeoutMs: BootProbeTimeoutSchema.default(DEFAULT_BOOT_PROBE_TIMEOUT_MS),
     /** Use Next.js `output: 'standalone'` (`<dir>/.next/standalone/server.js`) instead of `next start`. */
     standalone: z.boolean().optional(),
+    /** Directories whose previous build files stay served one build longer; `[]` keeps none. */
+    previousBuildAssets: z.array(CanonicalRelativePosixPathSchema).optional(),
   })
   .superRefine((value, context) => {
     if (value.args !== undefined) {
@@ -278,6 +312,16 @@ export type NextAppRoleInput = z.infer<typeof NextAppRoleInputSchema>;
  * `runtimeStatePaths` explicitly replaces that default (for example to scope granular subpaths
  * like `.next/cache/images` alongside `buildCaches`); include `<dir>/.next/server/route-cache`
  * when overriding so Next.js route-cache writes stay outside sealed outputs.
+ *
+ * Defaults `successExitCodes` to `[130, 143]`: the Next.js server exits with them after the stop it
+ * was asked for, and without them every release records the stop of the old process as a failure.
+ * Passing `successExitCodes` replaces that default.
+ *
+ * Defaults `previousBuildAssets` to the directory the server answers `/_next/static` from:
+ * `<dir>/.next/static`, or `<dir>/.next/standalone/.next/static` for `standalone`, where the build
+ * copies it beside `server.js`. A page loaded before a release then still finds the chunks of the
+ * build that rendered it for one more build. The default is left out when the declared `outputs`
+ * do not hold that directory; `previousBuildAssets: []` keeps nothing.
  */
 export function nextAppRole(
   input: z.input<typeof NextAppRoleInputSchema>,
@@ -304,6 +348,14 @@ export function nextAppRole(
     parsed.runtimeStatePaths !== undefined
       ? [...new Set(parsed.runtimeStatePaths)]
       : [joinRolePath(dir, '.next/cache'), joinRolePath(dir, '.next/server/route-cache')];
+  const outputs = parsed.outputs ?? [joinRolePath(dir, '.next')];
+  const previousBuildAssets =
+    parsed.previousBuildAssets ??
+    servedStaticAssets(
+      joinRolePath(dir, standalone ? '.next/standalone/.next/static' : '.next/static'),
+      outputs,
+      runtimeStatePaths,
+    );
   return ApplicationRoleSchema.parse({
     id: parsed.id,
     entrypoint,
@@ -321,10 +373,14 @@ export function nextAppRole(
     packageRoot: parsed.packageRoot ?? dir,
     cwd: parsed.cwd ?? dir,
     inputs: parsed.inputs ?? defaultRoleInputs(dir),
-    outputs: parsed.outputs ?? [joinRolePath(dir, '.next')],
+    outputs,
     scripts: parsed.scripts ?? { ...DEFAULT_ROLE_SCRIPTS },
     runtimeStatePaths,
+    ...(previousBuildAssets.length > 0 ? { previousBuildAssets } : {}),
     ...commonRoleForwardFields(parsed),
+    successExitCodes: parsed.successExitCodes
+      ? [...parsed.successExitCodes]
+      : [...NEXT_SERVER_STOP_EXIT_CODES],
     ...(args !== undefined ? { args } : {}),
     ...(parsed.probes !== undefined ? { probes: [...parsed.probes] } : {}),
   });

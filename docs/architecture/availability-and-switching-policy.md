@@ -4,7 +4,7 @@ description: Standard availability measurement for HTTP services and the criteri
 type: architecture
 status: active
 created: 2026-12-05
-updated: 2026-12-09 19:54 +04:00
+updated: 2026-12-16 16:25 +04:00
 ---
 
 # Availability measurement and switching policy
@@ -22,6 +22,14 @@ across that switch so interruption is measured rather than assumed.
 | Static website (`createStaticSupervisor`) | `disruptive` (atomic symlink switch) | Recommended (`httpAvailabilityMeasurement`) or explicit `availabilityMeasurementNotApplicable` | Serving files switches via an atomic symlink swap with no process restart, so external probing verifies route continuity across the switch. |
 | Single-instance HTTP service (`singleInstance: true` or `{ maxPauseMs }`) | `zero-downtime` or `disruptive` (behind switch) | Required (`httpAvailabilityMeasurement`) unless explicitly waived via `availabilityMeasurementNotApplicable` | Only one process instance runs at a time; the node's `devkit-switch` holds incoming requests under a bounded pause while the unit restarts in place, verifies HTTP readiness on `resume`, and lifts the pause on rollback so clients see bounded latency instead of 502 errors. |
 | Background worker, queue consumer, scheduler or polling bot with no HTTP surface | `disruptive` | Not required (optional `availabilityMeasurementNotApplicable`) | No HTTP endpoint exists to sample; supervisor restart timing provides the upper bound when applicable. |
+
+When one role calls another routed role of the same application over HTTP, send requests to
+`http://<DEVKIT_TRAFFIC_SWITCH_ADDRESS>` with the target route's `Host` header instead of connecting
+directly to the target role's loopback port so `singleInstance` pauses and dual-slot switches hold
+or shift traffic instead of failing with `ECONNREFUSED`
+([`traffic-switch.md`](./traffic-switch.md); for a step-by-step migration path covering project-owned
+nginx vhosts and sibling `stage` rehearsal, see
+[`traffic-switch-migration-playbook.md`](./traffic-switch-migration-playbook.md)).
 
 For every target-binding handoff through `devkit-switch`, `processActivation.interruptionMs` is
 recorded as `null` (`adapters/target-binding-handoff.ts`) rather than an assumed constant zero: actual

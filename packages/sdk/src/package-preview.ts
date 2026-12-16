@@ -53,7 +53,7 @@ const SECTIONS: readonly DependencySection[] = [
   'peerDependencies',
 ];
 const JsonObjectSchema = z.record(z.string(), z.unknown());
-const PackageIdentitySchema = z.object({
+export const PackageIdentitySchema = z.object({
   name: z.string().regex(/^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/u),
   version: SemanticVersionSchema,
 });
@@ -70,6 +70,11 @@ export const PackagePreviewReceiptSchema = z.strictObject({
   sha256: Sha256HexSchema,
   /** The npm version the consumer pinned before the first preview, or null when it pinned none. */
   npmVersion: SemanticVersionSchema.nullable(),
+  /**
+   * The spec each declaring manifest held before the first preview, by path relative to the
+   * consumer, which `retire` gives back without a version. Absent from a receipt written before it.
+   */
+  declaredSpecs: z.record(z.string().min(1), z.string().min(1)).optional(),
   /** The commit the package tree stood on, and whether it carried changes beyond it. */
   source: z.strictObject({ commit: GitShaSchema, dirty: z.boolean() }),
   installedAt: z.string().min(1),
@@ -82,7 +87,7 @@ type PackagePreviewState =
   | { readonly status: 'invalid'; readonly name: string; readonly reason: string };
 
 /** The file name a package's archive and receipt carry: `@scope/name` becomes `scope-name`. */
-function packagePreviewSlug(name: string): string {
+export function packagePreviewSlug(name: string): string {
   return name.replace(/^@/u, '').replace('/', '-');
 }
 
@@ -109,7 +114,7 @@ function declaredSpec(
 }
 
 /** Every manifest that declares `name`, with the section and the spec it declares. */
-async function declarationsOf(root: string, name: string) {
+export async function declarationsOf(root: string, name: string) {
   const found: { file: string; section: DependencySection; spec: string }[] = [];
   for (const file of await consumerManifests(root)) {
     const { parsed } = await readManifest(root, file);
@@ -165,6 +170,45 @@ async function install(root: string, files: readonly string[]): Promise<void> {
     await run(['bun', 'install'], cwd, `bun install (${cwd})`);
 }
 
+/** How a package tree becomes one archive in `destination`. */
+export type PackPackageTree = (packageRoot: string, destination: string) => Promise<void>;
+
+/** The commit a package tree stands on, and whether it carries changes beyond it. */
+export async function packageTreeSource(
+  packageRoot: string,
+): Promise<{ commit: string; dirty: boolean }> {
+  return {
+    commit: await run(['git', 'rev-parse', 'HEAD'], packageRoot, 'git rev-parse HEAD'),
+    dirty:
+      (await run(['git', 'status', '--porcelain'], packageRoot, 'git status')).length > 0,
+  };
+}
+
+/** Pack the tree at `packageRoot` into the empty `scratch` (`bun pm pack` by default) and name the one archive. */
+export async function packPackageTree(
+  packageRoot: string,
+  scratch: string,
+  pack?: PackPackageTree,
+): Promise<string> {
+  await (
+    pack ??
+    ((cwd, destination) =>
+      run(
+        ['bun', 'pm', 'pack', '--destination', destination, '--quiet'],
+        cwd,
+        'bun pm pack',
+      ).then(() => undefined))
+  )(packageRoot, scratch);
+  const packed = (await readdirOrEmpty(scratch)).filter((entry) =>
+    entry.endsWith('.tgz'),
+  );
+  if (packed.length !== 1)
+    throw new Error(
+      `package-preview-pack-ambiguous: ${packageRoot} packed ${packed.length} archives`,
+    );
+  return path.join(scratch, packed[0] ?? '');
+}
+
 /**
  * Pack the working tree of the package at `packageRoot` (its own `prepack` builds it) and install the
  * archive into the consumer at `consumerRoot`: under `vendor/<slug>/`, every manifest that declares the
@@ -175,7 +219,7 @@ export async function previewPackage(input: {
   packageRoot: string;
   confirm: boolean;
   /** How the archive is made; `bun pm pack` in the package by default. */
-  pack?: (packageRoot: string, destination: string) => Promise<void>;
+  pack?: PackPackageTree;
   /** Where the package tree stands; read from Git by default. */
   source?: PackagePreviewReceipt['source'];
   /** Installs the consumer after the manifests change; `bun install` per boundary by default. */
@@ -230,32 +274,12 @@ export async function previewPackage(input: {
     (rootSpec !== undefined && SemanticVersionSchema.safeParse(rootSpec).success
       ? rootSpec
       : null);
-  const source = input.source ?? {
-    commit: await run(['git', 'rev-parse', 'HEAD'], packageRoot, 'git rev-parse HEAD'),
-    dirty:
-      (await run(['git', 'status', '--porcelain'], packageRoot, 'git status')).length > 0,
-  };
+  const source = input.source ?? (await packageTreeSource(packageRoot));
   const scratch = path.join(root, PACKAGE_PREVIEW_DIR_REL, `.pack-${process.pid}`);
   await rm(scratch, { recursive: true, force: true });
   await mkdir(scratch, { recursive: true });
   try {
-    await (
-      input.pack ??
-      ((cwd, destination) =>
-        run(
-          ['bun', 'pm', 'pack', '--destination', destination, '--quiet'],
-          cwd,
-          'bun pm pack',
-        ).then(() => undefined))
-    )(packageRoot, scratch);
-    const packed = (await readdirOrEmpty(scratch)).filter((entry) =>
-      entry.endsWith('.tgz'),
-    );
-    if (packed.length !== 1)
-      throw new Error(
-        `package-preview-pack-ambiguous: ${packageRoot} packed ${packed.length} archives`,
-      );
-    const packedPath = path.join(scratch, packed[0] ?? '');
+    const packedPath = await packPackageTree(packageRoot, scratch, input.pack);
     const bytes = new Uint8Array(await readFile(packedPath));
     const warnings = await inspectPreviewNativeAssets({
       archivePath: packedPath,
@@ -272,6 +296,14 @@ export async function previewPackage(input: {
       archive,
       sha256,
       npmVersion,
+      declaredSpecs:
+        previous?.declaredSpecs ??
+        Object.fromEntries(
+          declarations.map((one) => [
+            path.relative(root, one.file).replaceAll(path.sep, '/'),
+            one.spec,
+          ]),
+        ),
       source,
       installedAt: new Date().toISOString(),
     });
@@ -319,24 +351,39 @@ export async function previewPackage(input: {
 }
 
 /**
- * Take a previewed package back to npm at `version`: every manifest that points at the archive pins
- * the version, and the archive and its receipt go. `version` is never below the npm version the
- * consumer had before the preview.
+ * Take a previewed package back to npm: every manifest that points at the archive pins `version`,
+ * or without one the spec it held before the preview, and the archive and its receipt go.
+ * `version` is never below the npm version the consumer had before the preview.
  */
 export async function retirePackagePreview(input: {
   consumerRoot: string;
   name: string;
-  version: string;
+  version?: string;
   confirm: boolean;
   /** Installs the consumer after the manifests change; `bun install` per boundary by default. */
   install?: (root: string, files: readonly string[]) => Promise<void>;
-}): Promise<{ status: 'dry-run' | 'retired'; manifests: string[] }> {
+}): Promise<{ status: 'dry-run' | 'retired'; manifests: string[]; pinned: string }> {
   const root = path.resolve(input.consumerRoot);
-  const version = SemanticVersionSchema.parse(input.version);
   const receipt = await readReceipt(root, input.name);
   if (receipt === null)
     throw new Error(`package-preview-absent: ${root} holds no preview of ${input.name}`);
-  if (receipt.npmVersion !== null && Bun.semver.order(version, receipt.npmVersion) < 0)
+  const before = receipt.declaredSpecs;
+  if (input.version === undefined && before === undefined)
+    throw new Error(
+      `package-preview-retire-version-required: the preview of ${input.name} was taken before its receipt kept the specs it replaced; name the npm version with --version`,
+    );
+  const version =
+    input.version === undefined ? null : SemanticVersionSchema.parse(input.version);
+  const specOf = (file: string): string =>
+    version ??
+    before?.[path.relative(root, file).replaceAll(path.sep, '/')] ??
+    receipt.npmVersion ??
+    receipt.version;
+  if (
+    version !== null &&
+    receipt.npmVersion !== null &&
+    Bun.semver.order(version, receipt.npmVersion) < 0
+  )
     throw new Error(
       `package-preview-retire-downgrade: ${input.name} ${version} is below ${receipt.npmVersion}, the npm version before the preview`,
     );
@@ -351,13 +398,14 @@ export async function retirePackagePreview(input: {
   }
   const files = [...new Set([...pointing.map((one) => one.file), ...pins])];
   const manifests = files.map((file) => path.relative(root, file)).sort();
-  if (!input.confirm) return { status: 'dry-run', manifests };
-  for (const one of pointing) await setSpec(root, one.file, input.name, version);
+  const pinned = version ?? 'the specs it replaced';
+  if (!input.confirm) return { status: 'dry-run', manifests, pinned };
+  for (const one of pointing) await setSpec(root, one.file, input.name, specOf(one.file));
   for (const file of pins) await unpinOverride(file, input.name, archive, true);
   await rm(archive, { force: true });
   await rm(receiptFile(root, input.name), { force: true });
   await (input.install ?? install)(root, files);
-  return { status: 'retired', manifests };
+  return { status: 'retired', manifests, pinned };
 }
 
 async function readReceipt(

@@ -1,5 +1,6 @@
 import { RELEASE_STATE_ROOT_ENV } from '../../../src/application-state-root.ts';
 import { processStopWaves } from '../process/process-stop-order.ts';
+import { TRAFFIC_SWITCH_ADDRESS_ENV } from '../traffic-switch/node-layout.ts';
 import {
   RELEASE_IDENTITY_FILE_ENV,
   RELEASE_ROOT_ENV,
@@ -57,6 +58,7 @@ function suppliedEnvironmentNamesForProcess(
     RELEASE_ROOT_ENV,
     RELEASE_STATE_ROOT_ENV,
     RELEASE_IDENTITY_FILE_ENV,
+    TRAFFIC_SWITCH_ADDRESS_ENV,
     ...process.stateRootEnv,
     ...Object.keys(process.statePathsEnv),
     ...process.portEnv,
@@ -208,6 +210,40 @@ export function validateProcessRuntime(
           message: `process executable cannot be runtime state: ${runtimeStatePath}`,
         });
       }
+    }
+  }
+  validatePreviousBuildAssets(project, ctx);
+}
+
+/**
+ * A directory whose previous files a release keeps is a part of one of the process's outputs (the
+ * build writes it, the release hashes it), and none of it is runtime state, which is the release's
+ * own and leaves the output tree as a link.
+ */
+function validatePreviousBuildAssets(
+  project: ReleaseProjectBase,
+  ctx: ProjectIssueSink,
+): void {
+  const runtimeStatePaths = project.processes.flatMap(
+    (process) => process.runtimeStatePaths,
+  );
+  const declared = new Set<string>();
+  const overlaps = (left: string, right: string) =>
+    left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
+  for (const process of project.processes) {
+    for (const assets of process.previousBuildAssets ?? []) {
+      const issue = (message: string) =>
+        ctx.addIssue({ code: 'custom', path: ['processes'], message });
+      if (declared.has(assets))
+        issue(`previous build assets must be declared by one process: ${assets}`);
+      declared.add(assets);
+      if (!process.outputs.some((output) => assets.startsWith(`${output}/`)))
+        issue(`previous build assets must be nested inside a process output: ${assets}`);
+      const state = runtimeStatePaths.find((entry) => overlaps(entry, assets));
+      if (state !== undefined)
+        issue(`previous build assets cannot overlap runtime state: ${assets}, ${state}`);
+      if (overlaps(process.executable, assets))
+        issue(`process executable cannot be previous build assets: ${assets}`);
     }
   }
 }

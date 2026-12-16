@@ -267,7 +267,7 @@ export function deployUsage(): string {
   );
   return [
     'Usage: deploy [options]',
-    '       deploy prepare [--component <id> ... | --force-full] [--local] [--out <file>]   name the final candidate before capture, once devkit-verify --gate . proved its commit',
+    '       deploy prepare [--component <id> ... | --force-full] [--local] [--out <file>]   name the final candidate before capture, once devkit verify --gate . proved its commit',
     '       deploy result --sha <SHA> --attempt <UUID> --invocation-id <UUID> [--direct|--local] [--json]',
     '       deploy cancel --sha <40-hex SHA>',
     '       deploy deployment-install --help   plan or apply a published deployment on a prepared empty node',

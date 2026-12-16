@@ -74,6 +74,35 @@ function stageAccountingLines(stages: ReleaseCommandResult['stages']): string[] 
   });
 }
 
+/**
+ * True when the failed run already left or restored the previous generation serving with no
+ * manual recovery requirement or possible database mutation, so suggesting `devkit rollback`
+ * would ask the operator to roll back work that is already undone or never switched.
+ */
+function isPreviousGenerationServing(result: ReleaseCommandResult): boolean {
+  if (result.recovery === 'rolled-back') return true;
+  if (
+    result.recovery === 'manual-required' ||
+    result.recovery === 'unavailable' ||
+    result.database?.mutationPossible === true
+  ) {
+    return false;
+  }
+  if (result.processActivation?.servingGeneration === 'previous') return true;
+  if (result.recovery === 'not-needed') {
+    if (result.failure?.stage === 'activate' && result.processActivation === null) {
+      return true;
+    }
+    const progress = result.processActivation?.progress;
+    return (
+      progress?.candidateStart === 'not-attempted' &&
+      progress.predecessorStop === 'not-attempted' &&
+      progress.currentSwitch === 'not-attempted'
+    );
+  }
+  return false;
+}
+
 export function formatReleaseResult(result: ReleaseCommandResult): string {
   if (result.status === 'failed' || result.status === 'rejected') {
     const detail = result.failure?.detail ?? 'unknown failure';
@@ -87,10 +116,30 @@ export function formatReleaseResult(result: ReleaseCommandResult): string {
     if (result.failure?.failedRoleLogs && result.failure.failedRoleLogs.length > 0) {
       attachFailedRoleLogs(failureError, result.failure.failedRoleLogs);
     }
+    const environment = result.observation?.environment;
+    const deployAgain =
+      environment && environment !== 'production'
+        ? `devkit deploy -e ${environment}`
+        : 'devkit deploy';
+    const suggested = suggestNextCommand(result.command, failureError);
+    const previousServing = isPreviousGenerationServing(result);
+    const fallbackDeploy =
+      suggested !== 'devkit rollback' && suggested !== `devkit ${result.command} --help`
+        ? suggested
+        : deployAgain;
+    /* A release that serves and failed only its fresh verification is proven again, not undone. */
     const nextHint =
-      result.failure?.stage === 'verify' || result.failure?.stage === 'activate'
-        ? 'devkit rollback'
-        : suggestNextCommand(result.command, failureError);
+      suggested === 'devkit deploy verify'
+        ? environment && environment !== 'production'
+          ? `devkit deploy verify -e ${environment}`
+          : suggested
+        : result.failure?.stage === 'verify' || result.failure?.stage === 'activate'
+          ? result.previousSha === null || previousServing
+            ? fallbackDeploy
+            : 'devkit rollback'
+          : suggested === 'devkit rollback' && previousServing
+            ? deployAgain
+            : suggested;
     return [
       `✗ deploy failed: ${detail}`,
       ...(engineDetail
@@ -337,6 +386,7 @@ export function failedReleaseResult(input: {
     command: input.command,
     status: 'failed',
     sha: input.sha,
+    ...(attempt !== undefined ? { previousSha: attempt.previousSha } : {}),
     transport: input.transport,
     runId: null,
     invocationId: input.invocationId ?? null,

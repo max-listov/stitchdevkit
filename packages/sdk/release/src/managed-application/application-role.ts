@@ -26,6 +26,7 @@ import {
   SingleInstanceSchema,
 } from '../contract/single-instance.ts';
 import { StopTimeoutMsSchema } from '../contract/stop-timeout.ts';
+import { SuccessExitCodesSchema } from '../contract/success-exit-codes.ts';
 import {
   type SystemdHandshake,
   SystemdHandshakeSchema,
@@ -125,6 +126,12 @@ export const ApplicationRoleSchema = z
     statePathsEnv: z.record(EnvironmentNameSchema, AbsolutePathSchema).optional(),
     /** Per-role graceful stop window in milliseconds (systemd `TimeoutStopSec`). */
     stopTimeoutMs: StopTimeoutMsSchema.optional(),
+    /**
+     * Exit codes beside 0 with which this role's process reports a stop it was asked for (systemd
+     * `SuccessExitStatus`): a server that exits `128 + signal` after its own `SIGTERM` cleanup
+     * declares 143 here, or every release records the stop of its old process as a failure.
+     */
+    successExitCodes: SuccessExitCodesSchema.optional(),
     /** Custom relative log file paths for this role under the deployment state root. */
     logs: CanonicalProcessLogsSchema.optional(),
     /** Per-role build and gate resource limits overriding `application.resourceLimits`. */
@@ -137,6 +144,12 @@ export const ApplicationRoleSchema = z
     componentProbes: z.array(KebabIdentifierSchema).optional(),
     /** Output-nested writable subtrees materialized as release-scoped state symlinks. */
     runtimeStatePaths: z.array(CanonicalRelativePosixPathSchema).optional(),
+    /**
+     * Output-nested directories whose files from the previous build the next build keeps serving
+     * for one more build (`ReleaseProcess.previousBuildAssets`); `nextAppRole` declares its static
+     * assets here.
+     */
+    previousBuildAssets: z.array(CanonicalRelativePosixPathSchema).optional(),
     /** Other role ids of this application that this role depends on for drain and start ordering. */
     dependsOn: z.array(KebabIdentifierSchema).optional(),
     /**
@@ -223,6 +236,8 @@ export interface ResolvedApplicationRole {
   statePathsEnv?: Record<string, string>;
   /** Per-role stop timeout override in milliseconds; omitted when inheriting application shutdown. */
   stopTimeoutMs?: number;
+  /** Exit codes beside 0 the role's unit counts as a clean stop; omitted when none. */
+  successExitCodes?: number[];
   /** Custom log file paths declared for this role; omitted when using default layout. */
   logs?: CanonicalProcessLogs;
   /** Per-role build/gate resource limits overriding application defaults; omitted when absent. */
@@ -233,6 +248,8 @@ export interface ResolvedApplicationRole {
   componentProbes?: string[];
   /** Output-nested writable subtrees declared for this role; omitted when empty. */
   runtimeStatePaths?: string[];
+  /** Output-nested directories whose previous build files stay served one build longer; omitted when empty. */
+  previousBuildAssets?: string[];
   /** Resolved dependency process names for this role; omitted when empty. */
   dependsOnProcessNames?: string[];
   /** The role's schedule; omitted for a role that runs continuously. */
@@ -395,6 +412,9 @@ export function resolveApplicationRoles(input: {
         ? { statePathsEnv: { ...role.statePathsEnv } }
         : {}),
       ...(role.stopTimeoutMs !== undefined ? { stopTimeoutMs: role.stopTimeoutMs } : {}),
+      ...(role.successExitCodes !== undefined
+        ? { successExitCodes: [...role.successExitCodes] }
+        : {}),
       ...(role.schedule !== undefined
         ? {
             schedule: {
@@ -421,6 +441,9 @@ export function resolveApplicationRoles(input: {
         ? { componentProbes: [...role.componentProbes] }
         : {}),
       ...(runtimeStatePaths ? { runtimeStatePaths } : {}),
+      ...(role.previousBuildAssets?.length
+        ? { previousBuildAssets: [...role.previousBuildAssets] }
+        : {}),
       ...(dependsOnProcessNames ? { dependsOnProcessNames } : {}),
       primary: index === 0,
     };

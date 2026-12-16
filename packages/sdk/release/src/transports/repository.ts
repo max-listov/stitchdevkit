@@ -16,10 +16,13 @@ import {
   verifiedBundledProductTag,
 } from '../engine/stages/product-source-bundle.ts';
 import {
-  readServingComposition,
+  isUnsettledInitialProjection,
+  readServingCompositionState,
   SERVING_COMPOSITION_PROJECTION,
   ServingCompositionSchema,
+  unsettledServingMessage,
 } from '../plan/serving-composition.ts';
+import { ServingCompositionRefusal } from '../plan/serving-composition-refusal.ts';
 import { readProductReleaseSource } from '../product/product-release-preflight.ts';
 import { assertReleaseMovesForward } from '../product/production-forwardness.ts';
 import {
@@ -152,46 +155,84 @@ async function readRemoteProductionIdentity(
     signal,
     output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
   });
+  const environment =
+    resolveReleaseObservationIdentity(config.project)?.environment ?? 'production';
   if (current.exitCode !== 0) {
-    throw new Error(`Production release identity is unavailable: ${current.stderr}`);
+    const lines = current.stderr
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+    const code = lines.at(-1) ?? '';
+    if (code === 'serving-composition-unsettled')
+      throw new ServingCompositionRefusal(
+        'serving-composition-unsettled',
+        unsettledServingMessage(environment),
+      );
+    if (code === 'serving-composition-evidence-missing')
+      throw new ServingCompositionRefusal(
+        'serving-composition-invalid',
+        `the active release in environment "${environment}" has no process activation evidence`,
+      );
+    if (code === 'serving-composition-invalid')
+      throw new ServingCompositionRefusal(
+        'serving-composition-invalid',
+        `the active release marker in environment "${environment}" is unreadable or invalid`,
+      );
+    const label =
+      environment === 'production'
+        ? 'Production release identity'
+        : `Release identity for "${environment}"`;
+    throw new Error(`${label} is unavailable: ${current.stderr}`);
   }
   if (!current.stdout) return null;
   const [identityLine, compositionLine, extraLine] = current.stdout.trim().split('\n');
+  const scopePrefix =
+    environment === 'production' ? 'Production' : `Environment "${environment}"`;
   if (extraLine !== undefined)
-    throw new Error('Production composition response is invalid');
+    throw new Error(`${scopePrefix} composition response is invalid`);
   const [runtimeSha, lineageAnchorSha, extra] = (identityLine ?? '').split(/\s+/u);
   if (!runtimeSha || !lineageAnchorSha || extra !== undefined) {
-    throw new Error('Production lineage response is invalid');
+    throw new Error(`${scopePrefix} lineage response is invalid`);
   }
   const currentLink = path.join(releaseRuntimeRoot(config.project), 'current');
   const validatedRuntimeSha = parseCurrentReleaseSha(runtimeSha, currentLink);
+  let servingComposition: ReturnType<typeof ServingCompositionSchema.parse> | undefined;
+  if (compositionLine) {
+    const parsedComposition: unknown = JSON.parse(compositionLine);
+    if (isUnsettledInitialProjection(parsedComposition)) return null;
+    servingComposition = ServingCompositionSchema.parse(parsedComposition);
+  }
   return ProductionIdentitySchema.parse({
     runtimeSha: validatedRuntimeSha,
     lineageAnchorSha,
-    ...(compositionLine
-      ? {
-          servingComposition: ServingCompositionSchema.parse(JSON.parse(compositionLine)),
-        }
-      : {}),
+    ...(servingComposition ? { servingComposition } : {}),
   });
 }
 
 export async function resolveLocalProductionIdentity(
   config: ReleaseDeployConfig,
 ): Promise<ProductionIdentity | null> {
+  const environment =
+    resolveReleaseObservationIdentity(config.project)?.environment ?? 'production';
   const current = path.join(releaseRuntimeRoot(config.project), 'current');
   try {
     const status = await lstat(current);
     if (!status.isSymbolicLink()) {
-      throw new Error('Local production current exists but is not a symlink');
+      const label =
+        environment === 'production' ? 'Local production' : `Local "${environment}"`;
+      throw new Error(`${label} current exists but is not a symlink`);
     }
     const runtimeSha = parseCurrentReleaseSha(
       path.basename(await realpath(current)),
       current,
     );
-    const servingComposition = await readServingComposition(
+    const compositionState = await readServingCompositionState(
       releaseRuntimeRoot(config.project),
+      environment,
     );
+    if (compositionState.status === 'unsettled-initial') return null;
+    const servingComposition =
+      compositionState.status === 'settled' ? compositionState.composition : null;
     return ProductionIdentitySchema.parse({
       runtimeSha,
       ...(servingComposition ? { servingComposition } : {}),

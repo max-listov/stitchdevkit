@@ -38,6 +38,8 @@ export const RELEASE_ROOT: PublicList = {
     'the canonical environment variable carrying the engine-issued retired-deployment handoff path to pre-activation source gates',
   RETIRED_DEPLOYMENT_HANDOFF_REPOSITORY_ROOT_ENV:
     'binds a materialized retired-deployment handoff to the gated repository root so unit tests on synthetic Git checkouts stay isolated',
+  TRAFFIC_SWITCH_ADDRESS_ENV:
+    'canonical environment variable carrying the node traffic-switch listen address into managed systemd units for role-to-role HTTP calls',
   RetiredDeploymentHandoffSchema:
     'validates the sealed retired-deployment handoff JSON issued during relocated deployment source gates',
   RetiredDeploymentHandoff: TYPE_BESIDE,

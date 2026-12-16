@@ -205,7 +205,7 @@ describe('systemd zero-downtime target-binding handoff lifecycle', () => {
     expect(result.after.worker?.releaseSha).toBe(PREVIOUS_SHA);
     expect(result.after.worker?.pid).toBe(before.worker?.pid);
 
-    /* Stop dependent web before api; install+commit units before starting api then web. */
+    /* Install+commit units while the previous ones serve; stop dependent web before api; start api then web. */
     const driverLifecycle = driver.calls.filter(
       (call) =>
         call.startsWith('stop:') ||
@@ -214,11 +214,11 @@ describe('systemd zero-downtime target-binding handoff lifecycle', () => {
         call.startsWith('commitUnits:'),
     );
     expect(driverLifecycle).toEqual([
-      'stop:web.service',
-      'stop:api.service',
       'installUnit:api.service',
       'installUnit:web.service',
       'commitUnits:api.service,web.service',
+      'stop:web.service',
+      'stop:api.service',
       'start:api.service',
       'start:web.service',
     ]);

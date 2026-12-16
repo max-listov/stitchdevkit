@@ -1,4 +1,5 @@
 import { expect, spyOn, test } from 'bun:test';
+import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import type { InstalledNodeRoutes } from '../src/adapters/systemd-switch-routed.ts';
@@ -6,10 +7,13 @@ import type { ManagedBootProbe } from '../src/contract/boot-probe.ts';
 import type { ReleaseObservationIdentity } from '../src/contract/observation.ts';
 import { ReleaseRefusal } from '../src/contract/release-refusal.ts';
 import {
+  DEPLOYMENT_TRAFFIC_READ_V2,
   DeploymentTrafficReadSchema,
   readThisNodeDeploymentTraffic,
 } from '../src/deployment/deployment-traffic.ts';
+import { hostAppsPlatformPaths } from '../src/host-apps/paths.ts';
 import type { ApplicationRole } from '../src/managed-application/application-role.ts';
+import { NODE_DEV_BUILD_FILE } from '../src/node/update/dev-build.ts';
 import { runReleaseProjectCommand } from '../src/release/project-command.ts';
 import type { ReleaseNodeBindingContext } from '../src/release/project-node-binding.ts';
 import type { NodeTrafficSwitchAnswer } from '../src/traffic-switch/node-answer.ts';
@@ -197,7 +201,10 @@ test('explain --node on a node with a switch shows it and the routes nginx sends
     release: 'moves-through-switch',
     refusal: null,
   });
-  /* Negative control: the switch answers, but nginx still goes straight to the process. */
+  /*
+   * The switch answers, but nginx still goes straight to the process: the release cannot move the
+   * traffic, so it restarts once and puts the route behind the switch, and says so.
+   */
   const straight = await explained({
     strategy: 'zero-downtime',
     args: ['explain', '--node'],
@@ -212,8 +219,9 @@ test('explain --node on a node with a switch shows it and the routes nginx sends
   expect(straight.document.trafficSwitching).toMatchObject({
     node: { status: 'answering' },
     routes: [{ route: 'web', throughSwitch: false }],
-    release: 'refused',
-    refusal: { code: 'traffic-switch-routes-not-behind-switch' },
+    release: 'puts-routes-behind-switch',
+    refusal: null,
+    detail: expect.stringContaining('restarts its processes once instead of moving them'),
   });
 });
 
@@ -249,8 +257,81 @@ test('explain --node on a node without a switch says it is unavailable and why',
   expect(zeroDowntime.document.trafficSwitching).toMatchObject({
     node: { status: 'unavailable', reason: 'switch-undeclared' },
     release: 'refused',
+    refusal: {
+      code: 'traffic-switch-not-installed',
+      detail: expect.stringContaining('run `devkit update`'),
+    },
+  });
+});
+
+test('explain --node points traffic-switch-not-installed to dev:deliver on a node running a dev build', async () => {
+  const devBuildZeroDowntime = await explained({
+    strategy: 'zero-downtime',
+    args: ['explain', '--node'],
+    askTraffic: (context) => async (request) => {
+      const paths = hostAppsPlatformPaths({ targetRoot: context.targetRoot });
+      await mkdir(paths.libraryRoot, { recursive: true });
+      await symlink('0.317.0-dev.0123456789ab', path.join(paths.libraryRoot, 'current'));
+      const v1 = await readThisNodeDeploymentTraffic({
+        identity: request.identity,
+        targetRoot: context.targetRoot,
+      });
+      expect(Object.hasOwn(v1, 'devBuild')).toBe(false);
+      return readThisNodeDeploymentTraffic({
+        identity: request.identity,
+        targetRoot: context.targetRoot,
+        schema: DEPLOYMENT_TRAFFIC_READ_V2,
+      });
+    },
+  });
+  expect(devBuildZeroDowntime.document.trafficSwitching).toMatchObject({
+    release: 'refused',
+    refusal: {
+      code: 'traffic-switch-not-installed',
+      detail: expect.stringContaining('bun run dev:deliver'),
+    },
+  });
+  const devDetail = String(
+    Reflect.get(
+      Reflect.get(devBuildZeroDowntime.document.trafficSwitching ?? {}, 'refusal') ?? {},
+      'detail',
+    ),
+  );
+  expect(devDetail).not.toContain('run `devkit update`');
+
+  /* Corrupt dev-build.json without a dev slot reads as unknown, never as false or true. */
+  const corrupt = await explained({
+    strategy: 'zero-downtime',
+    args: ['explain', '--node'],
+    askTraffic: (context) => async (request) => {
+      const paths = hostAppsPlatformPaths({ targetRoot: context.targetRoot });
+      await mkdir(paths.stateRoot, { recursive: true });
+      await writeFile(path.join(paths.stateRoot, NODE_DEV_BUILD_FILE), '{corrupt');
+      const read = await readThisNodeDeploymentTraffic({
+        identity: request.identity,
+        targetRoot: context.targetRoot,
+        schema: DEPLOYMENT_TRAFFIC_READ_V2,
+      });
+      expect(
+        read.schema === DEPLOYMENT_TRAFFIC_READ_V2 ? read.devBuild : false,
+      ).toBeNull();
+      return read;
+    },
+  });
+  expect(corrupt.document.trafficSwitching).toMatchObject({
     refusal: { code: 'traffic-switch-not-installed' },
   });
+  const unknownDetail = String(
+    Reflect.get(
+      Reflect.get(corrupt.document.trafficSwitching ?? {}, 'refusal') ?? {},
+      'detail',
+    ),
+  );
+  expect(unknownDetail).toContain(
+    'is unknown because its dev-build record cannot be read',
+  );
+  expect(unknownDetail).toContain('`devkit update` on a signed release');
+  expect(unknownDetail).toContain('bun run dev:deliver');
 });
 
 test('a node that does not answer the question is said as unavailable with its words', async () => {

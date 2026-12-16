@@ -1,5 +1,11 @@
+import { lstat } from 'node:fs/promises';
 import path from 'node:path';
 import type { z } from 'zod';
+import { isMissing } from '../../../../src/fs-presence.ts';
+import {
+  type ReleaseObservationIdentity,
+  ReleaseObservationIdentitySchema,
+} from '../../contract/observation.ts';
 import {
   isCompletedDeploymentRetirement,
   readDeploymentRetirement,
@@ -9,13 +15,50 @@ import type { NodeReleaseObservationRetirementResolution } from './release-contr
 import { digest, identityKey } from './release-identity.ts';
 import type { ControlRecordSchema, IndexState } from './release-state-schema.ts';
 
+/** The `deployment-retire` invocation for one deployment, runnable on the node as written. */
+export function deploymentRetireCommand(
+  identity: ReleaseObservationIdentity,
+  reason: string,
+): string {
+  return `deployment-retire --project ${identity.projectId} --deployment ${identity.deploymentId} --environment ${identity.environment} --reason ${reason}`;
+}
+
 /**
- * The command that finishes the retirement of a source this node no longer follows.
+ * Whether a deployment left the node without being retired: the node has read its journal, the
+ * catalog no longer holds it and its runtime root is gone, so the journal can never be followed
+ * again. A first attempt whose root was never made has nothing read and is not called removed, and
+ * neither is a root that cannot be read.
+ */
+export async function removedOutsideRetirement(input: {
+  catalogFile: string;
+  identity: ReleaseObservationIdentity;
+  runtimeRoot: string;
+  ownerCursor: string | null;
+}): Promise<boolean> {
+  if (input.ownerCursor === null) return false;
+  const key = identityKey(input.identity);
+  const catalog = await readHostAppsCatalog(input.catalogFile);
+  if (catalog.deployments.some((entry) => identityKey(entry.identity) === key))
+    return false;
+  try {
+    await lstat(input.runtimeRoot);
+    return false;
+  } catch (error) {
+    if (isMissing(error)) return true;
+    // tolerates: a root the reader cannot stat; it is not called removed on a guess.
+    return false;
+  }
+}
+
+/**
+ * The command that retires a source the reader stands on, so its refusal resolves.
  *
- * A source is dropped from the journal by a step of the retirement; only the whole retirement leaves
- * the receipt that resolves a reader standing on its refusal. A source that is no longer followed,
- * is no longer in the catalog and has no complete receipt is a retirement that stopped half way, or
- * was made by calling the step directly. The reader who is waiting is told what completes it.
+ * Two shapes reach it. A source that is no longer followed, is no longer in the catalog and has no
+ * complete receipt is a retirement that stopped half way, or was made by calling the step
+ * directly. A source still followed whose deployment is gone from the catalog and whose root is
+ * gone from the disk was removed by hand: its journal will not come back, so the repair is to
+ * retire it, never to reseal a journal that no longer exists. Either way the reader who is waiting
+ * is told the command that completes it, with its reason filled in.
  */
 export async function observationRetirementCommand(input: {
   catalogFile: string;
@@ -30,14 +73,23 @@ export async function observationRetirementCommand(input: {
   )
     return null;
   if (await observationRetirementResolution(input)) return null;
-  const key = identityKey(record.identity);
+  const identity = ReleaseObservationIdentitySchema.parse(record.identity);
+  const key = identityKey(identity);
   const checkpoint = state.checkpoints[key];
-  if (!checkpoint || checkpoint.active || checkpoint.accepted) return null;
+  if (!checkpoint) return null;
+  if (checkpoint.active || checkpoint.accepted)
+    return (await removedOutsideRetirement({
+      catalogFile,
+      identity,
+      runtimeRoot: checkpoint.runtimeRoot,
+      ownerCursor: checkpoint.ownerCursor,
+    }))
+      ? deploymentRetireCommand(identity, 'runtime-root-removed')
+      : null;
   const catalog = await readHostAppsCatalog(catalogFile);
   if (catalog.deployments.some((entry) => identityKey(entry.identity) === key))
     return null;
-  const { projectId, deploymentId, environment } = record.identity;
-  return `deployment-retire --project ${projectId} --deployment ${deploymentId} --environment ${environment} --reason <why>`;
+  return deploymentRetireCommand(identity, 'retirement-not-completed');
 }
 
 /**

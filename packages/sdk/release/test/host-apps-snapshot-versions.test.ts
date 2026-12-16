@@ -22,6 +22,7 @@ import {
   snapshotResponseForReader,
 } from '../src/node/resident/node-read-snapshot-version.ts';
 import { emptyNodeRuntimes } from './fixtures/empty-node-runtimes.ts';
+import { undeclaredTrafficSwitch } from './fixtures/undeclared-traffic-switch.ts';
 
 /*
  * `host-apps-snapshot/v3` adds a row's next restart delay and the `crash-looping` state. Readers
@@ -188,6 +189,7 @@ test('a crash-looping row is not healthy in the apps listing or the doctor', asy
       {
         gitVersion: async () => 'git version 2.43.0',
         measureOutsideQueue: async () => [],
+        inspectTrafficSwitch: undeclaredTrafficSwitch,
         inspectNodeRuntimes: emptyNodeRuntimes,
         readMemoryPauses: async () => ({
           status: 'unmanaged',

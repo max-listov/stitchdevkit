@@ -4,7 +4,7 @@ description: One-command exact-SHA state machine, immutable outputs and recovery
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-12 10:01 +04:00
+updated: 2026-12-16 23:32 +04:00
 ---
 
 # Release engine
@@ -1492,6 +1492,27 @@ That runner carries the declaration the operator has now, and so does the fresh 
 public probes to that verification. A probe runs once, and never before the attempt the operator
 watches and can cancel exists. The engine refuses `deferred` for anything but a rollback.
 
+When a release has no prior serving generation (`previousSha === null`, `activatedAt === null`, an
+active `processActivationIntent` with empty `previousBindings`, and no foreign `before` process
+snapshots), an activation failure leaves no predecessor to roll back to. Under automatic recovery
+with no database mutation (`databaseEvidence.strategy !== 'maintenance'`), once `currentSwitch ===
+'completed'` or `candidateStart === 'observed'`, `recoverInitialRelease` stops units proved to
+belong to that generation, restores any `routeCheckpoints`, unlinks `current`, and clears
+`processActivationIntent` (failing closed without stopping any unit if a live unit cannot be proved
+to belong to that generation). If the unsettled initial marker remains on disk (for example under
+`manual` recovery after initial database migrations, or after a crash), serving-composition reads
+treat it as having no settled release, and the next `auto` or `bootstrap` release (once maintenance
+admission passes, without `deploymentInstall` or a pinned `servingComposition`) unwinds it at the
+end of `admitRelease` (`clearUnsettledInitialRelease`, running under the caller's deployment lock);
+if `recoverInitialRelease` returns `false` (for example, a foreign unit is running or the
+supervisor provides no `recoverInitial`), `clearUnsettledInitialRelease` throws
+`ServingCompositionRefusal('serving-composition-unsettled')` and leaves `current` untouched. An
+unsettled intent on an established release (`previousSha !== null`, `activatedAt !== null`,
+non-empty `previousBindings`, or foreign live snapshots) still refuses with
+`serving-composition-unsettled` as a structured refusal without a script stack trace; inspect with
+`devkit releases`, restore the predecessor with `devkit rollback`, or settle a healthy live release
+with the node runner's `recover-unsettled-activation` operator command.
+
 ## Activation operations are not service downtime
 
 The `activate` stage measures control-plane work. It does not continuously observe public
@@ -1824,15 +1845,18 @@ A project chooses one typed target-binding strategy for both forward activation 
   public handoff factory or consumer router code:
   - **Dual-slot roles (default):** starts a standby unit (`-standby.service`) on the node-issued
     standby port, verifies exact SHA/root/port bindings and HTTP readiness, switches `devkit-switch`
-    to the standby port (draining in-flight requests on the predecessor), stops the old canonical
-    unit, installs and starts the new canonical unit, verifies it, switches `devkit-switch` back to
+    to the standby port (draining in-flight requests on the predecessor), installs the new canonical
+    units and runs one `daemon-reload` while the old ones still run, stops the old canonical unit,
+    starts the new one, verifies it, switches `devkit-switch` back to
     the canonical port, and stops/removes the standby unit. Once the final canonical unit is live
     and serving, any failure retiring the standby unit is recorded on
     `processActivation.cleanupFailure` without stopping or rolling back the live final generation.
   - **Single-instance roles (`singleInstance: true` or `{ maxPauseMs }`):** `devkit-switch` holds
     incoming requests under a bounded pause while the canonical unit stops and starts in place,
     verifies HTTP readiness on resume, and lifts the pause after restoring the predecessor on
-    rollback.
+    rollback. The pause holds that role's own stop, start and readiness only: units are installed
+    and reloaded before it begins, and in a release that also overlaps other roles their units stop
+    before it and start after it (`adapters/systemd-switch-pause-window.ts`).
   - `evidence.after` is always the final canonical unit snapshot consumed by built-in
     `assertHealthy`, never a standby unit. `processActivation.interruptionMs` is `null` for handoffs;
     external continuity is measured by `availabilityMeasurement`. Missing switch capability or routes

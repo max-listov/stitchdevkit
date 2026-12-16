@@ -3,6 +3,7 @@ import {
   type TrafficSwitchClient,
   TrafficSwitchRefusal,
 } from '../traffic-switch/client.ts';
+import type { OnCandidateUnhealthy } from './systemd-switch-diagnostics.ts';
 import type { PauseSwitchRole } from './systemd-switch-roles.ts';
 
 type SwitchPauseRecord = NonNullable<ProcessActivationTimeline['trafficPauses']>[number];
@@ -54,6 +55,7 @@ function resumeRequestFor(role: PauseSwitchRole, skipHealthCheck: boolean) {
 export function openSwitchPauseSession(
   client: TrafficSwitchClient,
   roles: readonly PauseSwitchRole[],
+  sessionOptions?: { readonly onCandidateUnhealthy?: OnCandidateUnhealthy },
 ): SwitchPauseSession {
   const paused = new Map<string, PausedEntry>();
   const records: SwitchPauseRecord[] = [];
@@ -122,7 +124,14 @@ export function openSwitchPauseSession(
             paused.delete(name);
             continue;
           }
-          errors.push(error);
+          errors.push(
+            sessionOptions?.onCandidateUnhealthy
+              ? await sessionOptions.onCandidateUnhealthy(error, {
+                  service: entry.role.service,
+                  slot: 'canonical',
+                })
+              : error,
+          );
         }
       }
       if (errors.length === 1) throw errors[0];
@@ -170,8 +179,9 @@ export function openSwitchPauseSession(
 export function createDisruptiveSwitchPause(
   client: TrafficSwitchClient,
   roles: readonly PauseSwitchRole[],
+  sessionOptions?: { readonly onCandidateUnhealthy?: OnCandidateUnhealthy },
 ): DisruptiveSwitchPause {
-  const session = openSwitchPauseSession(client, roles);
+  const session = openSwitchPauseSession(client, roles, sessionOptions);
   return {
     records: session.records,
     pause: () => session.pauseAll(),

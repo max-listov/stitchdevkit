@@ -1,14 +1,12 @@
 import { mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { commandText, runFiniteCommand } from 'stitchdevkit';
-import { readTextOrNull } from 'stitchdevkit/fs';
 import { writeFileAtomic } from 'stitchkit/files';
-import { ambientEnvironmentWithoutInspector } from '../../packages/sdk/src/command.ts';
 import {
-  CONSUMER_DEV_BACKUP_REL,
-  CONSUMER_DEV_TARBALL_DIR_REL,
-} from '../../packages/sdk/src/consumer-dev-delivery-spec.ts';
-import { relativePosix } from '../../packages/sdk/src/installed-npm-declarations.ts';
+  ambientEnvironmentWithoutInspector,
+  commandText,
+  runFiniteCommand,
+} from '../command.ts';
+import { readTextOrNull } from '../fs-presence.ts';
 
 const EXCLUDE_BLOCK_START = '# stitchdevkit-dev-delivery:start';
 const EXCLUDE_BLOCK_END = '# stitchdevkit-dev-delivery:end';
@@ -17,11 +15,20 @@ const GIT_PROBE_OUTPUT_LIMIT = 65_536;
 
 interface ConsumerGitExcludeTarget {
   readonly excludeFile: string;
-  readonly patterns: readonly [string, string];
+  readonly patterns: readonly string[];
 }
 
+function relativePosix(root: string, target: string): string {
+  return path.relative(root, target).replaceAll('\\', '/') || '.';
+}
+
+/**
+ * The consumer's `info/exclude` and the patterns that name `paths` (relative to the consumer, a
+ * trailing `/` for a directory) from the top of its repository; null outside a Git checkout.
+ */
 async function resolveConsumerGitExcludeTarget(
   consumerRoot: string,
+  paths: readonly string[],
 ): Promise<ConsumerGitExcludeTarget | null> {
   const probed = await runFiniteCommand({
     argv: ['git', 'rev-parse', '--show-toplevel', '--git-path', 'info/exclude'],
@@ -49,10 +56,7 @@ async function resolveConsumerGitExcludeTarget(
   const basePrefix = relativeConsumer === '.' ? '' : `/${relativeConsumer}`;
   return {
     excludeFile: path.resolve(consumerRoot, rawExcludePath),
-    patterns: [
-      `${basePrefix}/${CONSUMER_DEV_BACKUP_REL}`,
-      `${basePrefix}/${CONSUMER_DEV_TARBALL_DIR_REL}/`,
-    ],
+    patterns: paths.map((relative) => `${basePrefix}/${relative}`),
   };
 }
 
@@ -98,13 +102,14 @@ function updateGitExcludeContent(
 }
 
 /**
- * Add this consumer's temporary `.devkit` dev-delivery paths to `.git/info/exclude`
- * inside a reversible fenced block so `git status` stays clean without mutating `.gitignore`.
+ * Add a trial's own files to the consumer's `.git/info/exclude` inside a reversible fenced block,
+ * so `git status` does not offer them for a commit and `.gitignore` is not touched.
  */
-export async function addConsumerDevDeliveryGitExclude(
+export async function addConsumerTrialGitExclude(
   consumerRoot: string,
+  paths: readonly string[],
 ): Promise<void> {
-  const target = await resolveConsumerGitExcludeTarget(consumerRoot);
+  const target = await resolveConsumerGitExcludeTarget(consumerRoot, paths);
   if (!target) return;
   const existing = (await readTextOrNull(target.excludeFile)) ?? '';
   const next = updateGitExcludeContent(existing, target.patterns, 'add');
@@ -113,14 +118,12 @@ export async function addConsumerDevDeliveryGitExclude(
   await writeFileAtomic(target.excludeFile, next);
 }
 
-/**
- * Remove this consumer's temporary `.devkit` dev-delivery paths from `.git/info/exclude`,
- * deleting the fenced block cleanly once empty.
- */
-export async function removeConsumerDevDeliveryGitExclude(
+/** Take a trial's files out of `.git/info/exclude`, and the fenced block with them once it is empty. */
+export async function removeConsumerTrialGitExclude(
   consumerRoot: string,
+  paths: readonly string[],
 ): Promise<void> {
-  const target = await resolveConsumerGitExcludeTarget(consumerRoot);
+  const target = await resolveConsumerGitExcludeTarget(consumerRoot, paths);
   if (!target) return;
   const existing = await readTextOrNull(target.excludeFile);
   if (existing === null) return;

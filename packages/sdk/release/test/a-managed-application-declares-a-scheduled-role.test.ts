@@ -223,6 +223,16 @@ describe('a scheduled role of a managed application', () => {
       'role tick is scheduled and declares a port, and nothing listens between its runs',
       'role tick is scheduled and declares readiness, and a run proves itself by ending with code 0, which systemd records',
     ]);
+    expect(refusals(declaration([WORKER, { ...TICK, successExitCodes: [143] }]))).toEqual(
+      [
+        'role tick is scheduled and declares exit codes of a stop, and a run proves itself by ending with code 0',
+      ],
+    );
+    expect(
+      refusals(declaration([WORKER, { ...TICK, previousBuildAssets: ['dist/static'] }])),
+    ).toEqual([
+      'role tick is scheduled and declares assets of the previous build, which only a running server answers for',
+    ]);
     expect(
       refusals({
         ...declaration([WORKER, TICK]),

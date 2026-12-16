@@ -1,11 +1,12 @@
 import { expect, test } from 'bun:test';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { runDeploymentRetireCli } from '../src/deployment/retire-cli.ts';
 import { readDeploymentRetirement } from '../src/deployment/retirement.ts';
 import { createInstalledDeploymentRetirementDriver } from '../src/deployment/retirement-driver.ts';
 import { HostAppsCatalogSchema } from '../src/host-apps/contract.ts';
+import { runObservationJournalResealCli } from '../src/node/observation/journal-reseal-cli.ts';
 import { appendObservationEvent } from '../src/node/observation/observation-journal.ts';
 import {
   createNodeReleaseObservationExporter,
@@ -127,6 +128,7 @@ async function fixture() {
     });
   return {
     root,
+    profileFile,
     stateRoot,
     observationStateRoot,
     catalogFile,
@@ -180,6 +182,8 @@ test('explicit installed retirement resolves an accepted first-attempt barrier w
 
 test('source absence and empty inventory leave an accepted barrier unavailable', async () => {
   const f = await fixture();
+  /* A first attempt whose root was never made is not called removed: nothing tells it to retire. */
+  expect(f.failed).not.toHaveProperty('retireCommand');
   await f.exporter.reconcile();
   expect(await f.exporter.read({ after: f.beforeCursor })).toEqual(f.failed);
   expect(await readDeploymentRetirement(f.stateRoot, f.identity)).toBeNull();
@@ -191,7 +195,7 @@ test('unregistering membership without a completed owner receipt cannot resolve 
   /* The step was taken without the retirement: the refusal stays, and says which command completes it. */
   expect(await f.exporter.read({ after: f.beforeCursor })).toEqual({
     ...f.failed,
-    retireCommand: `deployment-retire --project ${f.identity.projectId} --deployment ${f.identity.deploymentId} --environment ${f.identity.environment} --reason <why>`,
+    retireCommand: `deployment-retire --project ${f.identity.projectId} --deployment ${f.identity.deploymentId} --environment ${f.identity.environment} --reason retirement-not-completed`,
   });
 });
 
@@ -234,4 +238,101 @@ test('source retirement refuses current catalog membership without changing the 
     }),
   ).rejects.toThrow('deployment-retire-observation-catalog-active');
   expect(await readFile(file, 'utf8')).toBe(before);
+});
+
+/*
+ * A deployment removed by hand — its catalog entry and its root gone, nobody running the retirement
+ * — once held the node's release journal for every consumer: the page named a reseal of a journal
+ * that will never come back. The page names the retirement instead, the reseal refuses with the
+ * same words, a preview says what the retirement touches without touching it, and the retirement
+ * lets the reader on.
+ */
+test('a deployment removed by hand is retired, never resealed, and its preview changes nothing', async () => {
+  const f = await fixture();
+  /* The node read the deployment's journal; then its root went, with no retirement. */
+  const identity = f.after.observation;
+  const runtimeRoot = path.join(f.root, identity.projectId);
+  const read = await f.exporter.read({ after: f.failed.cursor, limit: 50 });
+  if (read.status !== 'ok' || !read.nextCursor) throw new Error('The event is read');
+  await rm(runtimeRoot, { recursive: true });
+  await f.exporter.reconcile();
+  const retireCommand = `deployment-retire --project ${identity.projectId} --deployment primary --environment production --reason runtime-root-removed`;
+  const boundary = await f.exporter.read({ after: read.nextCursor });
+  expect(boundary).toMatchObject({
+    status: 'unavailable',
+    identity,
+    reason: 'source-unavailable',
+    retireCommand,
+  });
+  expect(boundary).not.toHaveProperty('repairCommand');
+  if (boundary.status !== 'unavailable') throw new Error('The boundary is read');
+
+  const index = path.join(f.observationStateRoot, 'index.json');
+  const before = await readFile(index, 'utf8');
+  const args = [
+    '--project',
+    identity.projectId,
+    '--deployment',
+    'primary',
+    '--environment',
+    'production',
+  ];
+  const said: string[] = [];
+  expect(
+    await runObservationJournalResealCli({
+      args,
+      stateRoot: f.observationStateRoot,
+      catalogFile: f.catalogFile,
+      write: (line) => said.push(line),
+    }),
+  ).toBe(1);
+  expect(said.splice(0)).toEqual([
+    `✗ observation-journal-reseal refused (deployment-removed): the catalog no longer holds this deployment and ${runtimeRoot} is gone, so no journal will come back to follow; retire it instead (preview with --dry-run): ${retireCommand}`,
+  ]);
+
+  expect(
+    await runDeploymentRetireCli({
+      args: [...args, '--dry-run'],
+      stateRoot: f.stateRoot,
+      profileFile: f.profileFile,
+      write: (line) => said.push(line),
+    }),
+  ).toBe(0);
+  expect(said.join('\n').split('\n')).toEqual([
+    `deployment-retire --dry-run ${identity.projectId}/primary/production: nothing was changed`,
+    '  catalog      not registered; no process or unit to stop',
+    `  runtime root ${runtimeRoot} is absent; data stays unless --remove-data yes`,
+    '  routes       none',
+    '  ports        none',
+    '  journal      followed; retirement stops following it and resolves its refusals',
+    '  receipt      none yet',
+  ]);
+  expect(await readFile(index, 'utf8')).toBe(before);
+  expect(await readDeploymentRetirement(f.stateRoot, identity)).toBeNull();
+
+  expect(
+    await runDeploymentRetireCli({
+      args: [...args, '--reason', 'runtime-root-removed'],
+      stateRoot: f.stateRoot,
+      driver: f.driver,
+      write: () => {},
+    }),
+  ).toBe(0);
+  expect(await f.exporter.read({ after: read.nextCursor })).toMatchObject({
+    status: 'resolved-control',
+    cursor: boundary.cursor,
+    identity,
+  });
+  /* Retired, the deployment is no longer followed: the reseal says so instead of naming the retirement again. */
+  expect(
+    await runObservationJournalResealCli({
+      args,
+      stateRoot: f.observationStateRoot,
+      catalogFile: f.catalogFile,
+      write: (line) => said.push(line),
+    }),
+  ).toBe(1);
+  expect(said.at(-1)).toStartWith(
+    '✗ observation-journal-reseal refused (source-not-followed)',
+  );
 });

@@ -32,7 +32,7 @@ export type NodeSurfaceApply = (input: {
   signal?: AbortSignal;
   onStage?: (stage: NodeUpdateStage, state: 'started' | 'completed') => void;
   beforeSwitch?: () => Promise<void>;
-}) => Promise<{ ok: boolean; detail: string }>;
+}) => Promise<{ ok: boolean; detail: string; trafficSwitch?: string }>;
 
 /** The bound of `bun add` of the candidate archive, which compiles the surface. */
 export const NODE_UPDATE_COMPILE_TIMEOUT_MS = 15 * 60_000;
@@ -99,7 +99,7 @@ export function nodeSurfaceApply(runtime: string): NodeSurfaceApply {
     let cancellationWrite = Promise.resolve();
     let cancellationWriteError: unknown;
     let cancel: (() => void) | undefined;
-    let applied: { ok: boolean; detail: string };
+    let applied: { ok: boolean; detail: string; trafficSwitch?: string };
     try {
       const authorityFile = path.join(input.scratchRoot, 'expected-authority.json');
       if (input.authority)
@@ -160,12 +160,16 @@ export function nodeSurfaceApply(runtime: string): NodeSurfaceApply {
       if (installed.exitCode !== 0) {
         throw readNodeUpdateInstallFailure(installed.stdout, installed.stderr);
       }
+      const trafficSwitch = commandText(installed, 'stderr', { trim: true })
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line.startsWith('traffic-switch: '))
+        .at(-1)
+        ?.slice('traffic-switch: '.length);
       applied = {
-        ok: installed.exitCode === 0,
-        detail:
-          installed.exitCode === 0
-            ? 'candidate installation verified'
-            : 'candidate installation failed; installer recovery completed or reported failure',
+        ok: true,
+        detail: 'candidate installation verified',
+        ...(trafficSwitch !== undefined ? { trafficSwitch } : {}),
       };
     } finally {
       if (cancel) input.signal?.removeEventListener('abort', cancel);

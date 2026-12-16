@@ -148,9 +148,7 @@ function fixtureSupervisor(
     async captureRuntimeLogCursor() {
       return '0';
     },
-    async readRuntimeLogSince() {
-      return '';
-    },
+    async scanRuntimeLogSince() {},
   };
 }
 

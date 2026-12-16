@@ -1,5 +1,8 @@
 #!/usr/bin/env bun
+import path from 'node:path';
 import { readNodeUpdateStatus } from '../packages/sdk/release/src/node/update/status.ts';
+import { inspectPackagePreviews } from '../packages/sdk/src/package-preview.ts';
+import { inspectPackageTrials } from '../packages/sdk/src/package-trial.ts';
 import {
   deliverDevBuildToConsumer,
   restoreConsumerDevBuild,
@@ -18,6 +21,7 @@ import {
   inspectDevStatusViaSsh,
   restoreDevBuildViaSsh,
 } from './dev-delivery/ssh-node.ts';
+import { createWorkingTreeTrafficSwitchResolver } from './dev-delivery/traffic-switch.ts';
 
 function usage(): string {
   return [
@@ -25,7 +29,7 @@ function usage(): string {
     '  bun run dev:deliver [--local] [--ssh <alias>...] [--consumer <dir>] [--target-root <dir>] [--home-directory <dir>] [--no-check] [--allow-production] [--confirm]',
     '  bun run dev:deliver --consumer <dir>... --preview [--no-check] [--confirm]   commit-ready DevKit preview a consumer releases with until devkit consumer-update returns it to npm',
     '  bun run dev:restore [--local] [--ssh <alias>...] [--consumer <dir>] [--target-root <dir>] [--home-directory <dir>] [--confirm]',
-    '  bun run dev:status  [--local] [--ssh <alias>...] [--target-root <dir>] [--home-directory <dir>]',
+    '  bun run dev:status  [--local] [--ssh <alias>...] [--consumer <dir>...] [--target-root <dir>] [--home-directory <dir>]',
   ].join('\n');
 }
 
@@ -139,6 +143,10 @@ async function main(argv: readonly string[]): Promise<void> {
           });
         }
       }
+      const resolveTrafficSwitch =
+        parsed.confirm && (parsed.local || parsed.sshHosts.length > 0)
+          ? createWorkingTreeTrafficSwitchResolver(build)
+          : undefined;
       const results: Record<string, unknown>[] = [];
       if (parsed.local) {
         results.push(
@@ -146,6 +154,7 @@ async function main(argv: readonly string[]): Promise<void> {
             build,
             confirm: parsed.confirm,
             allowProduction: parsed.allowProduction,
+            ...(resolveTrafficSwitch ? { resolveTrafficSwitch } : {}),
             ...(parsed.targetRoot ? { targetRoot: parsed.targetRoot } : {}),
             ...(parsed.homeDirectory ? { homeDirectory: parsed.homeDirectory } : {}),
           }),
@@ -158,6 +167,7 @@ async function main(argv: readonly string[]): Promise<void> {
             build,
             confirm: parsed.confirm,
             allowProduction: parsed.allowProduction,
+            ...(resolveTrafficSwitch ? { resolveTrafficSwitch } : {}),
             ...(parsed.targetRoot ? { targetRoot: parsed.targetRoot } : {}),
             ...(parsed.homeDirectory ? { homeDirectory: parsed.homeDirectory } : {}),
           }),
@@ -267,6 +277,13 @@ async function main(argv: readonly string[]): Promise<void> {
     for (const host of parsed.sshHosts) {
       results.push(await inspectDevStatusViaSsh(host));
     }
+    for (const consumer of parsed.consumers)
+      results.push({
+        target: 'consumer',
+        consumerRoot: path.resolve(consumer),
+        trials: await inspectPackageTrials(consumer),
+        previews: await inspectPackagePreviews(consumer),
+      });
     console.log(
       JSON.stringify(
         results.length === 1 && parsed.local && parsed.sshHosts.length === 0

@@ -4,7 +4,7 @@ description: Iterating on StitchDevKit changes directly on fleet nodes and consu
 type: architecture
 status: active
 created: 2026-12-01 20:35 +08:00
-updated: 2026-12-15 19:31 +04:00
+updated: 2026-12-16 21:33 +04:00
 ---
 
 # Fast reversible dev delivery
@@ -19,9 +19,9 @@ isolation and verifiable rollback.
 
 | Layer | Command | What is built and installed |
 |---|---|---|
-| Local or remote node surface / CLI | `bun run dev:deliver --local --confirm` or `--ssh <alias> --confirm` | Packs `packages/sdk` from the working tree, computes a SHA-256 `buildHash`, compiles into a dedicated `<libraryRoot>/<version>-dev.<shortHash>` generation slot (leaving the signed `<libraryRoot>/<version>` directory untouched), records `<stateRoot>/dev-build.json`, places an automatic update hold (when no manual hold existed), and verifies the active `buildHash` via `devkit status --json` |
-| Local consumer SDK | `bun run dev:deliver --consumer <dir> --confirm` | Refuses delivering into a nested directory already covered by an active ancestor backup (`dev-delivery-nested-consumer-already-managed`), backs up root, workspace, and standalone `package.json` manifests and boundary `bun.lock` files into `<dir>/.devkit/dev-delivery-restore.json`, hides the temporary `.devkit/dev-*` artifacts via a reversible `# stitchdevkit-dev-delivery` block in local `.git/info/exclude`, installs the packed working-tree tarball into `<dir>/.devkit/dev-tarballs/stitchdevkit-dev-<12hex>.tgz`, and runs `bun install` deepest-first across nested standalone boundaries before the consumer root |
-| Read-only status | `bun run dev:status [--local]` / `devkit status --json` | Surfaces `devBuild` (`node-dev-delivery/v1`: `buildHash`, `generationName`, `previousReleaseVersion`, `holdCreatedByDevDelivery`) alongside `installedVersion` and `hold` |
+| Local or remote node surface / CLI (and `devkit-switch` on Linux) | `bun run dev:deliver --local --confirm` or `--ssh <alias> --confirm` | Packs `packages/sdk` from the working tree, computes a SHA-256 `buildHash`, compiles into a dedicated `<libraryRoot>/<version>-dev.<shortHash>` generation slot (leaving the signed `<libraryRoot>/<version>` directory untouched), records `<stateRoot>/dev-build.json`, places an automatic update hold (when no manual hold existed), and verifies the active `buildHash` via `devkit status --json`. On Linux, when `/etc/stitchdevkit/traffic-switch.json` is present, builds `devkit-switch-<version>-linux-<arch>` from `traffic-switch/` (matching the target node's architecture via the pinned Go toolchain, cached once per architecture per run), passes it to `apps-install` (`--traffic-switch-asset` / `--traffic-switch-sha256`), and reconciles the running switch (or removes its units and binary when the declaration is absent), failing with `dev-delivery-traffic-switch-failed` if the switch refused or remains drifted (after recording `dev-build.json` so `dev:restore` stays available) |
+| Local consumer SDK | `bun run dev:deliver --consumer <dir> --confirm` (the same trial as `devkit preview try <archive>`, see [Trying a family package in a consumer](#trying-a-family-package-in-a-consumer)) | Refuses delivering into a nested directory already covered by an active ancestor backup (`dev-delivery-nested-consumer-already-managed`), backs up root, workspace, and standalone `package.json` manifests and boundary `bun.lock` files into `<dir>/.devkit/dev-delivery-restore.json`, hides the temporary `.devkit/dev-*` artifacts via a reversible `# stitchdevkit-dev-delivery` block in local `.git/info/exclude`, installs the packed working-tree tarball into `<dir>/.devkit/dev-tarballs/stitchdevkit-dev-<12hex>.tgz`, and runs `bun install` deepest-first across nested standalone boundaries before the consumer root |
+| Read-only status | `bun run dev:status [--local] [--consumer <dir>...]` / `devkit status --json` | Surfaces `devBuild` (`node-dev-delivery/v1`: `buildHash`, `generationName`, `previousReleaseVersion`, `holdCreatedByDevDelivery`) alongside `installedVersion` and `hold`; for each `--consumer`, the trials and previews it holds (`target: consumer`, `trials`, `previews`) |
 
 Before packing, the SDK sets executable files to `0755` and all other files to `0644`. This includes
 generated files, bundled dependencies and files restored from the build cache. The archive hash
@@ -83,9 +83,13 @@ bun run dev:restore --consumer <dir> --confirm
    when present on disk.
 3. Runs the canonical signed `devkit update` flow — both `github-releases` and `signed-origin`
    updaters detect an active `dev-build.json` or `current -> *-dev.*` generation and force reinstallation
-   even when `installedVersion === targetVersion`, restoring commands, `controller.json`, node plane
-   and the resident service atomically.
-4. Removes `<stateRoot>/dev-build.json` and all `*-dev.*` generation directories, leaving
+   even when `installedVersion === targetVersion`, restoring commands, `controller.json`, node plane,
+   the resident service and — on Linux via GitHub Releases — the declared `devkit-switch` binary
+   from that signed release (or removing `devkit-switch` units and binary when
+   `/etc/stitchdevkit/traffic-switch.json` has been removed).
+4. Removes `<stateRoot>/dev-build.json` and all `*-dev.*` generation directories, checks on Linux
+   that a declared `devkit-switch` answers with the restored signed version and an undeclared node
+   has no leftover switch units or binary (`dev-restore-traffic-switch-failed` otherwise), and leaves
    `devkit status --json` with `devBuild: null` and `selfVerification: "verified"`.
 
 ### A release on a node that runs a dev build
@@ -190,10 +194,42 @@ What a preview is not:
 - **Not a node update.** The archive reaches the node inside the consumer's release, so it carries
   what the consumer's release runs there (the runner, the engine, the declaration expansion).
   DevKit services installed on the node itself (`node-read-service`, the observation and owner
-  services) stay the node's installed version; those are tried on fleet nodes with `--local` or
-  `--ssh`.
+  services, and `devkit-switch`) stay the node's installed version; those are tried on fleet nodes
+  with `--local` or `--ssh`.
 - **Not a dev delivery beside it.** A boundary carries one working-tree DevKit at a time: a dev
   backup beside a preview receipt is refused, and a preview is declared once, at the consumer root.
+
+### Trying a family package in a consumer
+
+The owner of a family library puts its working tree into a consumer for a trial that never enters
+the consumer's commits, and gives the consumer back exactly as it was
+(`packages/sdk/src/package-trial.ts`, one mechanism in `packages/sdk/src/consumer-trial/`):
+
+```bash
+devkit preview try <package-dir | archive.tgz> [project-root] [--sha256 <hex>] --confirm
+devkit preview [project-root] [--json]          # trials and previews, with the archive's SHA-256
+devkit preview restore [project-root] --confirm # every manifest and lockfile byte for byte
+```
+
+`try` packs the tree with `bun pm pack` (its own `prepack` builds it), or takes an archive the
+owner already built and checked, refused unless its SHA-256 is the one `--sha256` names
+(`package-trial-archive-mismatch`). The owner's archive is the one `publishDevSdk` of
+`stitchdevkit/dev-sdk` keeps, packed under its dev version by `restampArchiveVersion`, so the
+consumer shows which build it holds. It writes the archive and a receipt (`package-trial/v1`) under
+`.devkit/trials/`, adds that directory to the checkout's `.git/info/exclude`, points every manifest
+that declares the package at the archive (a root that does not declare it is left alone), and
+installs every boundary. The receipt keeps the bytes of every manifest it rewrites, the root
+manifest and every boundary lockfile, taken at the first trial and kept through later builds. No
+`overrides` is written, so the copy DevKit itself depends on stays the one DevKit published.
+
+While a trial stands, `git status` shows only the manifests and lockfiles it changed, the release
+paths refuse with `release-package-trial-refused`, and a trial of a second package is refused
+(`package-trial-busy`). `restore` writes every original byte back, keeps an edit made meanwhile that
+is not the trial's, removes `.devkit/trials/` and its exclude entry, and installs again, frozen where
+a lockfile is the original one. DevKit is tried the same way from its archive: `try` hands it to the
+same mechanism `bun run dev:deliver --consumer` uses, which keeps `.devkit/dev-delivery-restore.json`
+because the checks of an installed DevKit read it; a DevKit checkout itself is packed with
+`dev:deliver` (`package-trial-devkit-tree`).
 
 ### Previews of other family packages
 
@@ -203,7 +239,7 @@ Any other package a consumer installs from npm is previewed the same way from th
 ```bash
 devkit preview add <package-dir> [project-root] --confirm      # pack the tree into the consumer
 devkit preview [project-root] [--json]                         # what the consumer holds
-devkit preview retire <name> --version <version> --confirm     # back to npm once it is published
+devkit preview retire <name> [--version <version>] --confirm   # back to npm once it is published
 ```
 
 `add` runs `bun pm pack` in the package directory, so the package's own `prepack` builds what it
@@ -225,8 +261,10 @@ still leaves another copy stops the command (`package-preview-mixed`).
 when an archive or the root pin disagrees with its receipt, or when a lockfile of an install root
 resolves a copy of the package to anything but the archive, whatever its version; the release paths
 refuse that with `release-package-preview-invalid`. `retire` pins the published version, never below
-the one before the preview, takes the preview's `overrides` entries out, and removes the archive and
-the receipt.
+the one before the preview, or without `--version` the spec each manifest held before the first
+preview (kept in the receipt as `declaredSpecs`, so `^0.145.1` comes back as `^0.145.1`), takes the
+preview's `overrides` entries out, and removes the archive and the receipt. A preview pins DevKit's
+own copy of the package too, because the SDK checks ask for one copy per consumer; a trial does not.
 
 The SDK checks (`devkit doctor`, the plan and install of a consumer update, `--align`) take the
 preview's pin of a package the SDK installs at an exact version: an `overrides` entry or a declaration
@@ -236,6 +274,170 @@ not a force, and is never offered for removal. Any other spec is still refused a
 spec is not its archive, the preview is not intact (its bytes changed, or a lockfile resolves a second
 build of the version), or its version is below the SDK's.
 DevKit itself is refused there (`package-preview-devkit-refused`): its preview is the one above.
+
+## End-to-end production release from a working tree
+
+An application can release to production on an unreleased StitchDevKit working tree without
+publishing a DevKit release first. A commit-ready preview carries the SDK inside the application;
+`dev:deliver --local` or `--ssh` carries the node CLI, resident services, and (when declared on
+Linux) `devkit-switch` built from the same tree. Note that `--preview` and `--local`/`--ssh` are
+run as separate commands.
+
+### 1. Put a commit-ready preview in the application checkout
+
+From the StitchDevKit working tree (dry-run without `--confirm` first if desired):
+
+```bash
+bun run dev:deliver --consumer <app-dir> --preview --confirm
+```
+
+Do not omit `--preview`: a plain `--consumer` install is temporary and every release path refuses
+it with `release-dev-delivery-refused`.
+
+Then, inside `<app-dir>`:
+
+1. Check the checkout with `devkit doctor` (expect only the non-blocking `devkit-preview-active`
+   warning; `devkit verify --signed-release` intentionally refuses a preview).
+2. If the application uses `productRelease`, run `devkit verify --gate .` (and `devkit check` to
+   validate release notes before deploying).
+3. Commit `vendor/stitchdevkit/stitchdevkit-preview-*.tgz`, `.devkit/devkit-preview.json`, and the
+   updated `package.json` / `bun.lock` files so the release tree is clean.
+
+### 2. Declare `devkit-switch` on the target node (Linux `zero-downtime` only)
+
+Skip this step for `disruptive` releases or when `/etc/stitchdevkit/traffic-switch.json` is
+already present on the node. Otherwise write it on the target node (mode `0644`, picking a free
+loopback port):
+
+```json
+{ "schema": "node-traffic-switch/v1", "listen": "127.0.0.1:8080" }
+```
+
+Optional fields (`controlGroup`, `shutdownTimeoutMs`, `targetNetworks`) are documented in
+[`traffic-switch.md`](./traffic-switch.md#node-installation). Creating the file before step 3 lets
+`dev:deliver` build and start the switch in the same pass. If you add or remove the file later
+while a dev build is active, re-run step 3 — do not run `devkit update`, which is held on a dev
+build.
+
+### 3. Deliver the working tree to the target node
+
+From the StitchDevKit working tree, dry-run first and then apply (pass `--allow-production`
+whenever the node profile declares `environment: "production"`; replace `--ssh <node-alias>` with
+`--local` when delivering to the current host):
+
+```bash
+bun run dev:deliver --ssh <node-alias> --allow-production
+bun run dev:deliver --ssh <node-alias> --allow-production --confirm
+```
+
+Wait for completion and verify the node:
+
+```bash
+bun run dev:status --ssh <node-alias>
+```
+
+Expect `selfVerification: "verified"`, `installedVersion` equal to the tree's `package.json`
+version (`<version>`), `devBuild.generationName` equal to `<version>-dev.<12hex>`, and
+`hold.reason` naming the active dev build.
+
+When `/etc/stitchdevkit/traffic-switch.json` is present on Linux, `dev:deliver` probes the target
+node's OS and architecture, compiles `devkit-switch-<version>-linux-<arch>` from `traffic-switch/`
+on the controller host using the pinned Go toolchain (including `linux/arm64` cross-compilation),
+transfers it to the node, hands it to `apps-install`, and checks after installation that the
+binary digest, rendered systemd units, and active sockets match. On the target node you can also
+confirm the running switch with `devkit apps doctor` or:
+
+```bash
+curl --unix-socket /run/devkit-switch/control.sock http://switch/v1/status
+```
+
+Because `devkit-switch` is compiled with `-X main.version=<version>`, `status.version` matches
+`devkit status`'s `installedVersion` and `devkit apps doctor` stays free of `version-differs`.
+Replacing an existing switch with unchanged systemd units performs a socket-handover reload and
+observes the successor for 5 s (`traffic-switch.md`). Any uncommitted edit under `traffic-switch/`
+changes the binary bytes and triggers a fresh reload even when `<version>` stays the same.
+
+### 4. Verify routing and deploy the application
+
+If this is the first time placing a project-owned nginx virtual host behind `devkit-switch` (no
+node domain grant), follow [`traffic-switch-migration-playbook.md`](./traffic-switch-migration-playbook.md):
+
+1. Release once (`devkit deploy -e production`, the declaration unchanged): a `zero-downtime`
+   release restarts once while nginx bypasses the switch, so `devkit-switch` registers the
+   routed services on their canonical ports and `catalog.json` records the deployment.
+2. Point the nginx vhost's `proxy_pass` at `http://127.0.0.1:8080` (keeping `proxy_http_version 1.1`
+   and `proxy_set_header Host $host`), then run `nginx -t && systemctl reload nginx`.
+3. Release again: the next `zero-downtime` release moves through the switch without interruption.
+
+From `<app-dir>`, ask the node before deploying:
+
+```bash
+devkit explain -e production --node
+```
+
+Expect `trafficSwitching.node` to be `status: "answering"` with `version` equal to `<version>`,
+`throughSwitch: true` for every routed role, `release: "moves-through-switch"` (or
+`"pauses-through-switch"` for `singleInstance`-only roles), and `refusal: null`. If the node is
+running a dev build and refuses with `traffic-switch-not-installed`, the refusal points to step 2
+and `bun run dev:deliver` rather than `devkit update`.
+
+Deploy:
+
+```bash
+devkit deploy -e production
+```
+
+If an activation or verification fails after leaving or restoring the previous generation serving
+(for example `candidate-unhealthy` before switching traffic, or after automatic rollback),
+`devkit deploy` prints `Next: devkit deploy` (with `-e <env>` outside `production`) instead of
+`Next: devkit rollback`.
+
+### 5. Iterate on a DevKit fix
+
+If the release exposes a bug in StitchDevKit, fix it in the StitchDevKit working tree and repeat:
+
+1. Refresh the consumer preview (`bun run dev:deliver --consumer <app-dir> --preview --confirm` —
+   keeps the original `npmVersion` and replaces the earlier tarball) and commit the updated files.
+2. Re-deliver the node (`bun run dev:deliver --ssh <node-alias> --allow-production --confirm` —
+   replaces the previous `-dev.<hash>` slot and reloads `devkit-switch` whenever its bytes or
+   units changed). If only SDK code that runs inside the application changed, step 1 alone suffices;
+   if node services or `traffic-switch/` changed, run step 2 as well.
+3. Re-run `devkit deploy -e production`.
+
+### 6. Return to npm and signed releases (or roll back early)
+
+Once `<version>` is published to GitHub Releases and npm:
+
+1. In `<app-dir>`, switch back to npm and commit the change (this pins `<version>`, verifies the
+   signed archive, deletes the preview archive and `.devkit/devkit-preview.json`, and runs
+   `bun install`):
+
+   ```bash
+   devkit consumer-update . --version <version>
+   ```
+
+   Confirm with `devkit doctor` and `devkit verify --signed-release`, commit, and deploy as usual.
+2. From the StitchDevKit working tree, restore each node to the signed release:
+
+   ```bash
+   bun run dev:restore --ssh <node-alias> --confirm
+   ```
+
+   This lifts the automatic dev hold (keeping any pre-existing manual hold), runs signed
+   `devkit update --json` to install the latest signed release and its signed `devkit-switch`,
+   removes `dev-build.json` and `*-dev.*` slots, and verifies that a declared switch answers with
+   the restored version. Verify with `bun run dev:status --ssh <node-alias>` (`devBuild: null`,
+   `selfVerification: "verified"`).
+
+To roll back a node **before** `<version>` is published, run `bun run dev:restore --ssh <node-alias> --confirm`
+(which returns the node and any declared `devkit-switch` to the latest published release, such as
+the previous minor version; wait until `<version>` is published if the node must stay on `<version>`
+features). To remove `devkit-switch` as well when leaving a node that should not run it, delete
+`/etc/stitchdevkit/traffic-switch.json` on the node before running `dev:restore` — the restore
+disables and removes the switch units and binary (keeping systemd's state directory) and checks
+that none remain. In `<app-dir>`, revert the preview commit (or replace the preview pin with
+`npmVersion` from `.devkit/devkit-preview.json`, remove `vendor/stitchdevkit/stitchdevkit-preview-*.tgz`
+and `.devkit/devkit-preview.json`, run `bun install`, and commit).
 
 ## Verification boundary: fast dev cycle vs full release
 

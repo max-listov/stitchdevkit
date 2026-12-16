@@ -7,6 +7,7 @@ import {
   readDatabaseMaintenanceEvidence,
 } from './database-maintenance-state.ts';
 import { readReleasePassportAtSha } from './declared-placements.ts';
+import { clearUnsettledInitialRelease } from './initial-recovery.ts';
 import {
   nodeBindingEnvironment,
   nodeBindingStandbyPorts,
@@ -17,6 +18,7 @@ import { withResolvedNodeDirectoryGrants } from './node-directories.ts';
 import { assertNodeDirectoriesReachable } from './node-directory-reach.ts';
 import { withResolvedNodeRuntimeLauncher } from './node-runtime-launcher.ts';
 import { withResolvedNodeSocketGrants } from './node-sockets.ts';
+import { withResolvedNodeTrafficSwitchAddress } from './node-traffic-switch.ts';
 import type { ReleaseOptions } from './options-schema.ts';
 import { validateRollbackTarget } from './rollback-target.ts';
 import { assertServingComposition } from './serving-composition-admission.ts';
@@ -42,6 +44,7 @@ export async function admitRelease(input: ReleaseOptions): Promise<ReleaseAdmiss
     input.nodeStateRoot,
   );
   const existing = existingProject ? { ...input, project: existingProject } : null;
+  if (existing) await assertMaintenanceAdmission(existing);
   if (
     input.command !== 'rollback' &&
     input.command !== 'verify' &&
@@ -57,7 +60,6 @@ export async function admitRelease(input: ReleaseOptions): Promise<ReleaseAdmiss
           .verificationReportFile,
       },
     });
-  if (existing) await assertMaintenanceAdmission(existing);
 
   let placements: DeclaredPlacement[];
   try {
@@ -111,8 +113,11 @@ export async function admitRelease(input: ReleaseOptions): Promise<ReleaseAdmiss
   const options: ReleaseOptions = {
     ...input,
     project: await withResolvedNodeRuntimeLauncher({
-      project: await withResolvedNodeDirectoryGrants(
-        await withResolvedNodeSocketGrants(boundProject, input.nodeProfileFile),
+      project: await withResolvedNodeTrafficSwitchAddress(
+        await withResolvedNodeDirectoryGrants(
+          await withResolvedNodeSocketGrants(boundProject, input.nodeProfileFile),
+          input.nodeProfileFile,
+        ),
         input.nodeProfileFile,
       ),
       sha: input.sha,
@@ -127,5 +132,12 @@ export async function admitRelease(input: ReleaseOptions): Promise<ReleaseAdmiss
   await assertNodeDirectoriesReachable(options.project);
   // A newly issued root is checked too; existing roots are rechecked after binding.
   await assertMaintenanceAdmission(options);
+  if (
+    (input.command === 'auto' || input.command === 'bootstrap') &&
+    !input.deploymentInstall &&
+    !input.plan?.servingComposition
+  ) {
+    await clearUnsettledInitialRelease(options);
+  }
   return { options, source: { status: 'ready' } };
 }

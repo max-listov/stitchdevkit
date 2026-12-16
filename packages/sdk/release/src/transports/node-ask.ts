@@ -11,8 +11,10 @@ import {
   DeploymentEvidenceReadSchema,
 } from '../deployment/deployment-evidence.ts';
 import {
+  DEPLOYMENT_TRAFFIC_READ_V2,
   type DeploymentTrafficRead,
   DeploymentTrafficReadSchema,
+  type DeploymentTrafficReadSchemaName,
 } from '../deployment/deployment-traffic.ts';
 import {
   type DeploymentFactsRead,
@@ -23,6 +25,7 @@ import {
   STAGE_OUTPUT_MAX_BYTES,
   STAGE_QUERY_TIMEOUT_MS,
 } from '../engine/command.ts';
+import { parseAppsUnknownOption } from '../foreign-text/apps.ts';
 import { childFailureText } from './child-failure-text.ts';
 import { buildRemoteShellCommand } from './remote-shell.ts';
 import { type SshAgentPolicy, type TargetCommand, targetSsh } from './target-ssh.ts';
@@ -78,11 +81,12 @@ export function deploymentFactsCommand(input: {
 /** `apps deployment-traffic`: the node's traffic switch and the deployment's routes through it. */
 export function deploymentTrafficCommand(input: {
   identity: ReleaseObservationIdentity;
+  schema?: DeploymentTrafficReadSchemaName;
 }): string[] {
   return deploymentNodeCommand({
     subject: 'traffic',
     identity: input.identity,
-    options: [],
+    options: input.schema !== undefined ? ['--trafficSchema', input.schema] : [],
   });
 }
 
@@ -142,9 +146,14 @@ export async function askDeploymentNode<T>(input: {
   });
   if (response.exitCode !== 0) {
     const refusal = refusalOf(response.stdout);
+    const unknownOption =
+      refusal === null && response.exitCode === 2
+        ? parseAppsUnknownOption(response.stderr)
+        : null;
     throw new NodeUnanswered(
       refusal?.code ?? null,
       `${input.node.mode === 'ssh' ? input.node.sshHost : 'this node'} did not answer ${argv.join(' ')} (exit ${response.exitCode}): ${refusal?.message ?? childFailureText(response.stderr, response.stdout.trim() || 'no output')}. A node whose DevKit predates the command answers it after \`devkit update\` there.`,
+      unknownOption,
     );
   }
   return input.schema.parse(JSON.parse(response.stdout));
@@ -196,21 +205,37 @@ export async function askNodeDeploymentDirectories(input: {
   });
 }
 
-/** Ask a deployment's node for its traffic switch and the deployment's routes through it. */
+/** Ask a deployment's node for its traffic switch and routes, requesting v2 with v1 fallback. */
 export async function askNodeDeploymentTraffic(input: {
   identity: ReleaseObservationIdentity;
   node: NodeAsk;
   cwd: string;
   ssh?: string;
 }): Promise<DeploymentTrafficRead> {
-  return askDeploymentNode({
-    argv: deploymentTrafficCommand(input),
-    node: input.node,
-    cwd: input.cwd,
-    ...(input.ssh ? { ssh: input.ssh } : {}),
-    schema: DeploymentTrafficReadSchema,
-    maxBytes: STAGE_OUTPUT_MAX_BYTES,
-  });
+  const ask = (schema?: DeploymentTrafficReadSchemaName) =>
+    askDeploymentNode({
+      argv: deploymentTrafficCommand({
+        identity: input.identity,
+        ...(schema ? { schema } : {}),
+      }),
+      node: input.node,
+      cwd: input.cwd,
+      ...(input.ssh ? { ssh: input.ssh } : {}),
+      schema: DeploymentTrafficReadSchema,
+      maxBytes: STAGE_OUTPUT_MAX_BYTES,
+    });
+  try {
+    return await ask(DEPLOYMENT_TRAFFIC_READ_V2);
+  } catch (error) {
+    if (
+      error instanceof NodeUnanswered &&
+      error.refusal === null &&
+      error.unknownOption === '--trafficSchema'
+    ) {
+      return await ask();
+    }
+    throw error;
+  }
 }
 
 /** Ask a deployment's node for one evidence document; the answer must be about what was asked. */
@@ -252,6 +277,7 @@ export class NodeUnanswered extends ReleaseRefusal {
   constructor(
     readonly refusal: string | null,
     message: string,
+    readonly unknownOption: string | null = null,
   ) {
     super('node-unanswered', message);
   }

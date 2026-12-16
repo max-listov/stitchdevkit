@@ -1,6 +1,7 @@
 import path from 'node:path';
 import {
   applyTrafficSwitchNode,
+  formatTrafficSwitchOutcome,
   type TrafficSwitchAsset,
 } from '../../traffic-switch/node-install.ts';
 import { trafficSwitchNodeLayout } from '../../traffic-switch/node-layout.ts';
@@ -50,9 +51,7 @@ export async function applyNodeTrafficSwitch(input: {
       layout: trafficSwitchNodeLayout(),
       asset: input.asset,
     });
-    say(
-      `traffic-switch: ${outcome.action}${outcome.version ? ` ${outcome.version}` : ''}${outcome.note ? ` (${outcome.note})` : ''}`,
-    );
+    say(formatTrafficSwitchOutcome(outcome));
   } catch (error) {
     if (!(error instanceof TrafficSwitchInstallRefusal)) throw error;
     say(`traffic-switch: refused ${error.message}`);

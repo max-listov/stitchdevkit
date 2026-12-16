@@ -1,5 +1,8 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
+import { mkdir, symlink, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import type { z } from 'zod';
+import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import {
   DEFAULT_MANAGED_LOG_LIFECYCLE,
   type ManagedLogLifecycle,
@@ -7,6 +10,7 @@ import {
 } from '../src/adapters/index.ts';
 import type { ManagedBootProbe } from '../src/contract/boot-probe.ts';
 import { ManagedApplicationRuntimeDeclarationSchema } from '../src/contract/managed-application-runtime.ts';
+import { hostAppsPlatformPaths } from '../src/host-apps/paths.ts';
 import {
   type ApplicationRole,
   resolveApplicationRoles,
@@ -14,6 +18,7 @@ import {
 import { applicationRoleRefusals } from '../src/managed-application/application-role-validation.ts';
 import { trafficSwitchCheck } from '../src/managed-application/managed-application-first-host-switch.ts';
 import { ManagedApplicationReleaseDeclarationSchema } from '../src/managed-application/managed-application-release-schema.ts';
+import { NODE_DEV_BUILD_FILE } from '../src/node/update/dev-build.ts';
 import { createRuntimeGeneration } from '../src/runtime/generation.ts';
 import { createRevisionBoundSystemdUnit } from '../src/supervisor/systemd-boot-binding.ts';
 import type { NodeTrafficSwitchAnswer } from '../src/traffic-switch/node-answer.ts';
@@ -23,6 +28,7 @@ import { createReleaseFixture } from './project-fixture.ts';
 type DeclarationInput = z.input<typeof ManagedApplicationReleaseDeclarationSchema>;
 
 const LOOPBACK = '127.0.0.1';
+const tempRoot = temporaryRoots();
 
 function httpProbe(port: number): ManagedBootProbe {
   return {
@@ -558,20 +564,49 @@ describe('the first host of a routed systemd application', () => {
       status: 'silent',
       detail: 'no socket',
     });
-    expect(await trafficSwitchCheck(release(true), answering)).toMatchObject({
+    const signed = await tempRoot('first-host-switch-signed-');
+    expect(await trafficSwitchCheck(release(true), answering, signed)).toMatchObject({
       id: 'traffic-switch',
       status: 'ready',
     });
-    expect(await trafficSwitchCheck(release(true), undeclared)).toMatchObject({
+    expect(await trafficSwitchCheck(release(true), undeclared, signed)).toMatchObject({
       status: 'missing',
-      remediation: expect.stringContaining('devkit update'),
+      remediation: expect.stringContaining('run `devkit update`'),
     });
-    expect(await trafficSwitchCheck(release(false), undeclared)).toMatchObject({
+    expect(await trafficSwitchCheck(release(false), undeclared, signed)).toMatchObject({
       status: 'ready',
     });
-    expect(await trafficSwitchCheck(release(false), silent)).toMatchObject({
+    expect(await trafficSwitchCheck(release(false), silent, signed)).toMatchObject({
       status: 'conflicting',
+      remediation: expect.stringContaining('run `devkit update`'),
     });
-    expect(await trafficSwitchCheck(release(true, false), answering)).toBeNull();
+    expect(await trafficSwitchCheck(release(true, false), answering, signed)).toBeNull();
+  });
+
+  test('names the way in the node takes DevKit: the tree on a dev build, both when unknown', async () => {
+    const undeclared = async (): Promise<NodeTrafficSwitchAnswer> => ({
+      status: 'undeclared',
+    });
+    const silent = async (): Promise<NodeTrafficSwitchAnswer> => ({
+      status: 'silent',
+      detail: 'no socket',
+    });
+    const dev = await tempRoot('first-host-switch-dev-');
+    const devPaths = hostAppsPlatformPaths({ targetRoot: dev });
+    await mkdir(devPaths.libraryRoot, { recursive: true });
+    await symlink('0.317.0-dev.0123456789ab', path.join(devPaths.libraryRoot, 'current'));
+    for (const observe of [undeclared, silent]) {
+      const check = await trafficSwitchCheck(release(true), observe, dev);
+      expect(check?.remediation).toContain('bun run dev:deliver');
+      expect(check?.remediation).not.toContain('run `devkit update`');
+    }
+    const unknown = await tempRoot('first-host-switch-unknown-');
+    const unknownPaths = hostAppsPlatformPaths({ targetRoot: unknown });
+    await mkdir(unknownPaths.stateRoot, { recursive: true });
+    await writeFile(path.join(unknownPaths.stateRoot, NODE_DEV_BUILD_FILE), '{corrupt');
+    const check = await trafficSwitchCheck(release(true), undeclared, unknown);
+    expect(check?.remediation).toContain('cannot be read');
+    expect(check?.remediation).toContain('`devkit update` on a signed release');
+    expect(check?.remediation).toContain('bun run dev:deliver');
   });
 });

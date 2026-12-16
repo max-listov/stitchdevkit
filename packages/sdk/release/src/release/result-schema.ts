@@ -97,6 +97,8 @@ const ReleaseCommandResultBaseSchema = z.object({
   command: z.enum(['deploy', 'no-op', 'rollback']),
   status: z.enum(['succeeded', 'failed', 'rejected', 'no-op']),
   sha: GitShaSchema,
+  /** Active serving SHA prior to this run when reported by the engine; `null` for an initial release. */
+  previousSha: GitShaSchema.nullable().optional(),
   transport: z.enum(['actions', 'direct', 'local', 'dispatched']),
   runId: z.string().nullable(),
   invocationId: ReleaseInvocationIdSchema.nullable().optional(),

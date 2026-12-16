@@ -59,9 +59,7 @@ function fixtureSupervisor(processName: string): ReleaseProcessSupervisor {
     async captureRuntimeLogCursor() {
       return '0';
     },
-    async readRuntimeLogSince() {
-      return '';
-    },
+    async scanRuntimeLogSince() {},
   };
 }
 

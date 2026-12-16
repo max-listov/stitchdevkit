@@ -18,10 +18,12 @@ import type { SystemdUnitInstallCheckpoint } from './systemd-host-driver.ts';
 import { observeUntilReadable } from './systemd-observation.ts';
 import { previousBinding } from './systemd-recovery.ts';
 import { assertBoundSnapshot, type SystemdRuntime } from './systemd-runtime.ts';
+import { enrichCandidateUnhealthyError } from './systemd-switch-diagnostics.ts';
 import {
   openSwitchPauseSession,
   type SwitchPauseSession,
 } from './systemd-switch-pause-session.ts';
+import { startOrRestartUnit } from './systemd-switch-pause-window.ts';
 import type { PauseSwitchRole } from './systemd-switch-roles.ts';
 import type { SwitchCanonicalService } from './systemd-switch-traffic.ts';
 import {
@@ -30,11 +32,6 @@ import {
   distinctSnapshotShas,
   exactBindingSha,
 } from './target-binding-handoff-helpers.ts';
-
-async function startOrRestartUnit(runtime: SystemdRuntime, unit: string): Promise<void> {
-  if (runtime.driver.start) await runtime.driver.start(unit);
-  else await runtime.driver.restart(unit);
-}
 
 async function restorePauseUnitsAndBindings(input: {
   runtime: SystemdRuntime;
@@ -202,9 +199,10 @@ async function recoverSystemdSwitchPause(input: {
 
 /**
  * In-place zero-downtime replacement of single-instance roles behind the traffic switch:
- * pauses each service (holding new requests and draining in-flight ones), stops the previous
- * unit, installs and starts the target unit, verifies its exact binding and HTTP readiness
- * through `resume`, and rolls back to the previous unit (lifting the pause) on any failure.
+ * installs the target units and reloads systemd while the previous units serve, then pauses each
+ * service (holding new requests and draining in-flight ones), stops the previous unit, starts the
+ * target unit, verifies its exact binding and HTTP readiness through `resume`, and rolls back to
+ * the previous unit (lifting the pause) on any failure.
  */
 export async function executeSystemdSwitchPause(input: {
   process: ReleaseProcessContext;
@@ -233,7 +231,16 @@ export async function executeSystemdSwitchPause(input: {
     new Set(mutatedNames),
     new Set(mutatedNames),
   );
-  const session = openSwitchPauseSession(client, roles);
+  const session = openSwitchPauseSession(client, roles, {
+    onCandidateUnhealthy: (error, { service, slot }) =>
+      enrichCandidateUnhealthyError(error, {
+        runtime,
+        process,
+        processName: service.process,
+        slot,
+        privateEnvironment: activation.privateEnvironment,
+      }),
+  });
   const installedUnits = new Map<string, SystemdUnitInstallCheckpoint>();
   const writtenMutated: string[] = [];
   const finalStartedNames = new Set<string>();
@@ -243,6 +250,12 @@ export async function executeSystemdSwitchPause(input: {
   let targetReadyAt: string | null = null;
 
   try {
+    /* Units are written and reloaded while the previous processes still serve, before the pause. */
+    await writeSystemdUnitsAndBindings(runtime, process, activation, {
+      mutated: writtenMutated,
+      installedUnits,
+    });
+    await runtime.driver.commitUnits?.([...installedUnits.values()]);
     await session.pauseAll();
     previousStopped = true;
     for (const wave of stopWaves) {
@@ -258,11 +271,6 @@ export async function executeSystemdSwitchPause(input: {
       if (activation.before[name] !== undefined)
         oldProcessStops[name] = previousStoppedAt;
     }
-    await writeSystemdUnitsAndBindings(runtime, process, activation, {
-      mutated: writtenMutated,
-      installedUnits,
-    });
-    await runtime.driver.commitUnits?.([...installedUnits.values()]);
     if (mutatedNames.length > 0) await activation.beforeCandidateStart?.(mutatedNames);
     for (const wave of [...stopWaves].reverse()) {
       for (const name of wave) {

@@ -4,7 +4,7 @@ description: Single devkit binary replacing the 12 legacy devkit-* commands, wit
 type: architecture
 status: active
 created: 2026-12-09 20:17 +04:00
-updated: 2026-12-13 00:15 +04:00
+updated: 2026-12-16 16:45 +04:00
 ---
 
 # Unified `devkit` CLI
@@ -41,7 +41,7 @@ No `devkit env` subcommand ever prints secret values to stdout, stderr, or `--js
 1. `bind` — binds the deployment environment to the target node when no binding exists yet.
 2. `first-host` — provisions runtime/state directories, bare repository, and registries idempotently.
 3. `env` — installs `--env-file` atomically (`0600`) when given, initializes an empty `0600` file if no required secrets are declared, and fails fast naming missing secret keys (never values).
-4. `deploy` — builds, activates, and verifies the first release.
+4. `deploy` — runs target gates, builds, activates, and verifies the first release (repositories declaring `productRelease` must run `devkit verify --gate .` first).
 
 ## Error guidance, failed-role log tails and agent-safe output
 

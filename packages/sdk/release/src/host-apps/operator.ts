@@ -1,8 +1,10 @@
 import path from 'node:path';
 import { canonicalJson } from '../../../src/index.ts';
+import { installedRouteSurface } from '../engine/stages/activation-route-surface.ts';
 import { releasesOfAnotherIdentity } from '../release/sealed-identity.ts';
 import { inspectNodeRuntimes } from '../runtime/node-runtime-inventory.ts';
 import { readHostUptimeSeconds } from '../system/boot-clock.ts';
+import { memoizedEffectiveNginx } from '../traffic-switch/node-nginx-routes.ts';
 import {
   type NodeSwitchRoutes,
   readNodeSwitchRoutes,
@@ -132,8 +134,28 @@ export function createHostAppsOperator(input: {
       ? { trafficRoutes: input.trafficRoutes }
       : catalogFile === path.resolve(DEFAULT_HOST_APPS_CATALOG_FILE)
         ? {
-            trafficRoutes: () =>
-              readNodeSwitchRoutes({ stateRoot: path.dirname(catalogFile) }),
+            trafficRoutes: async () => {
+              let surface: Awaited<ReturnType<typeof installedRouteSurface>>;
+              try {
+                surface = await installedRouteSurface();
+              } catch (error) {
+                return {
+                  status: 'unavailable',
+                  reason: 'routes-unreadable',
+                  detail: error instanceof Error ? error.message : String(error),
+                };
+              }
+              return readNodeSwitchRoutes({
+                stateRoot: path.dirname(catalogFile),
+                includeRoot: surface.ownership.includeRoot,
+                ...(surface.ownership.domainPolicies
+                  ? { domainPolicies: surface.ownership.domainPolicies }
+                  : {}),
+                effectiveNginx: memoizedEffectiveNginx(() =>
+                  surface.driver.effectiveConfig(),
+                ),
+              });
+            },
           }
         : {}),
   });

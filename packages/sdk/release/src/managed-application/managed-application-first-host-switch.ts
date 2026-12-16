@@ -1,8 +1,8 @@
 import { hasRoutedSystemdRoles } from '../adapters/systemd-switch-roles.ts';
 import {
   type NodeTrafficSwitchAnswer,
+  nodeTrafficSwitchInstallAction,
   observeNodeTrafficSwitch,
-  trafficSwitchInstallAction,
 } from '../traffic-switch/node-answer.ts';
 import { trafficSwitchNodeLayout } from '../traffic-switch/node-layout.ts';
 import type { ManagedApplicationRelease } from './managed-application-release.ts';
@@ -35,6 +35,8 @@ export async function trafficSwitchCheck(
     release.project.processActivation?.targetBindingStrategy === 'zero-downtime';
   const observed = await observe();
   const id = 'traffic-switch';
+  const layout =
+    targetRoot === undefined ? undefined : trafficSwitchNodeLayout({ targetRoot });
   if (observed.status === 'answering')
     return {
       id,
@@ -47,8 +49,7 @@ export async function trafficSwitchCheck(
       id,
       status: 'conflicting',
       detail: `The node declares a traffic switch that does not answer (${observed.detail})`,
-      remediation:
-        'Run `devkit update` to install and start the switch the node declares, or remove its declaration',
+      remediation: `${await nodeTrafficSwitchInstallAction(layout)}, or remove its declaration`,
     };
   return zeroDowntime
     ? {
@@ -56,9 +57,7 @@ export async function trafficSwitchCheck(
         status: 'missing',
         detail:
           'A zero-downtime release moves the routes through the node traffic switch, and this node declares none',
-        remediation: trafficSwitchInstallAction(
-          targetRoot === undefined ? undefined : trafficSwitchNodeLayout({ targetRoot }),
-        ),
+        remediation: await nodeTrafficSwitchInstallAction(layout),
       }
     : {
         id,

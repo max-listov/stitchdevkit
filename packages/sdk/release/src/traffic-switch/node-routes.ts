@@ -1,7 +1,9 @@
+import type { NodeRouteDomainPolicy } from '../node/route/domain-policy.ts';
 import { trafficSwitchClient } from './client.ts';
 import type { TrafficSwitchStatus } from './contract.ts';
 import { readTrafficSwitchNodePolicy } from './node-install.ts';
 import { type TrafficSwitchNodeLayout, trafficSwitchNodeLayout } from './node-layout.ts';
+import type { EffectiveNginxReader } from './node-nginx-routes.ts';
 import {
   readExpectedSwitchServices,
   type SwitchRouteView,
@@ -29,6 +31,9 @@ const message = (error: unknown) =>
 export async function readNodeSwitchRoutes(input: {
   stateRoot: string;
   layout?: TrafficSwitchNodeLayout;
+  includeRoot?: string | null;
+  domainPolicies?: readonly NodeRouteDomainPolicy[];
+  effectiveNginx?: EffectiveNginxReader;
 }): Promise<NodeSwitchRoutes> {
   const layout = input.layout ?? trafficSwitchNodeLayout();
   let declared: Awaited<ReturnType<typeof readTrafficSwitchNodePolicy>>;
@@ -52,6 +57,9 @@ export async function readNodeSwitchRoutes(input: {
     const expected = await readExpectedSwitchServices({
       stateRoot: input.stateRoot,
       listen: status.listen,
+      includeRoot: input.includeRoot ?? null,
+      ...(input.domainPolicies ? { domainPolicies: input.domainPolicies } : {}),
+      ...(input.effectiveNginx ? { effectiveNginx: input.effectiveNginx } : {}),
     });
     return {
       status: 'observed',

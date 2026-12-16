@@ -15,6 +15,7 @@ import {
   formatBunTestFailureTail,
   parseBunTestSummary,
 } from '../src/foreign-text/bun-test.ts';
+import { createShardLineBuffer } from '../src/node/bun-test-shard-results.ts';
 import {
   resolveShardScratchBase,
   runShardedBunTest,
@@ -1160,5 +1161,179 @@ describe('sharded bun test execution', () => {
       expect(Buffer.byteLength(dir)).toBeLessThanOrEqual(43);
       expect(await stat(dir).catch(() => null)).toBeNull();
     }
+  }, 30_000);
+});
+
+describe('shard output line buffering', () => {
+  test('createShardLineBuffer keeps incomplete lines separate, isolates caller-mutated buffers, bounds long lines and flushes tails', () => {
+    const encoder = new TextEncoder();
+    const decoder = new TextDecoder();
+    const emitted: string[] = [];
+    const shard1 = createShardLineBuffer(
+      (bytes) => emitted.push(decoder.decode(bytes)),
+      16,
+    );
+    const shard2 = createShardLineBuffer(
+      (bytes) => emitted.push(decoder.decode(bytes)),
+      16,
+    );
+
+    const partial = encoder.encode('bun test v1.4.5');
+    shard1.push(partial);
+    /* Mutating the caller buffer must not corrupt pending bytes held for shard1. */
+    partial.fill(0x21);
+    shard2.push(encoder.encode('PLACES=second\n'));
+    shard1.push(encoder.encode('\nPLACES=first\n'));
+    expect(emitted).toEqual(['PLACES=second\n', 'bun test v1.4.5\nPLACES=first\n']);
+
+    /* An unterminated run reaching maxBytes flushes immediately, including after a newline split. */
+    emitted.length = 0;
+    shard1.push(encoder.encode(`ok\n${'x'.repeat(16)}`));
+    expect(emitted).toEqual(['ok\n', 'x'.repeat(16)]);
+    emitted.length = 0;
+    shard1.push(encoder.encode('12345678'));
+    shard1.push(encoder.encode('90123456'));
+    expect(emitted).toEqual(['1234567890123456']);
+
+    /* Empty pushes are ignored; trailing unterminated bytes arrive on flush(). */
+    emitted.length = 0;
+    shard1.push(new Uint8Array(0));
+    shard1.push(encoder.encode('tail'));
+    expect(emitted).toEqual([]);
+    shard1.flush();
+    expect(emitted).toEqual(['tail']);
+    shard1.flush();
+    expect(emitted).toEqual(['tail']);
+  });
+
+  test('concurrent shards never splice split stdout or stderr writes across lines, while a single shard streams immediately', async () => {
+    const root = await tempRoot('shard-line-buffer-');
+    const repo = path.join(root, 'repo');
+    const cacheDir = path.join(root, 'cache');
+    await mkdir(repo, { recursive: true });
+    await mkdir(cacheDir, { recursive: true });
+    const bReady = path.join(root, 'b-ready');
+    const aPartial = path.join(root, 'a-partial');
+    const bDone = path.join(root, 'b-done');
+    const releaseA = path.join(root, 'release-a');
+    const untilPath = path.resolve(import.meta.dir, '../../../../test/fixtures/until.ts');
+
+    await writeFile(
+      path.join(repo, 'a.test.ts'),
+      [
+        "import { test } from 'bun:test';",
+        "import { existsSync, writeFileSync, writeSync } from 'node:fs';",
+        `import { until } from ${JSON.stringify(untilPath)};`,
+        "test('a', async () => {",
+        `  await until(() => existsSync(${JSON.stringify(bReady)}), 10_000, 'bReady');`,
+        "  writeSync(1, 'SPLIT_BANNER');",
+        "  writeSync(2, 'SPLIT_ERR');",
+        `  writeFileSync(${JSON.stringify(aPartial)}, '1');`,
+        `  await until(() => existsSync(${JSON.stringify(releaseA)}), 10_000, 'releaseA');`,
+        "  writeSync(1, '\\nPLACES=from-a\\n');",
+        "  writeSync(2, '_END\\n');",
+        '});',
+      ].join('\n'),
+    );
+    await writeFile(
+      path.join(repo, 'b.test.ts'),
+      [
+        "import { test } from 'bun:test';",
+        "import { existsSync, writeFileSync, writeSync } from 'node:fs';",
+        `import { until } from ${JSON.stringify(untilPath)};`,
+        "test('b', async () => {",
+        "  writeSync(1, 'PEER_READY\\n');",
+        `  await until(() => existsSync(${JSON.stringify(aPartial)}), 10_000, 'aPartial');`,
+        "  writeSync(1, 'PLACES=from-b\\n');",
+        "  writeSync(2, 'PEER_ERR\\n');",
+        "  writeSync(1, 'TRAILING_B');",
+        `  writeFileSync(${JSON.stringify(bDone)}, '1');`,
+        '});',
+      ].join('\n'),
+    );
+
+    const outChunks: string[] = [];
+    let stdout = '';
+    let stderr = '';
+    let releaseScheduled = false;
+    const maybeReleaseA = () => {
+      if (releaseScheduled) return;
+      if (!stdout.includes('PLACES=from-b\n') || !stderr.includes('PEER_ERR\n')) return;
+      releaseScheduled = true;
+      // tolerates: barrier release stops cleanly if the test directory is removed on failure.
+      void until(() => Bun.file(bDone).exists(), 10_000, 'bDone')
+        .then(() => writeFile(releaseA, '1'))
+        .catch(() => undefined);
+    };
+    const exitCode = await runShardedBunTest({
+      argv: [process.execPath, 'test', '.'],
+      shards: 2,
+      cwd: repo,
+      environment: ambientEnvironmentWithoutInspector({ XDG_CACHE_HOME: cacheDir }),
+      report: () => {},
+      writeStdout: (bytes) => {
+        const text = new TextDecoder().decode(bytes);
+        outChunks.push(text);
+        stdout += text;
+        if (stdout.includes('PEER_READY\n')) {
+          // tolerates: idempotent marker written once shard b emits its ready line.
+          void writeFile(bReady, '1').catch(() => undefined);
+        }
+        maybeReleaseA();
+      },
+      writeStderr: (bytes) => {
+        stderr += new TextDecoder().decode(bytes);
+        maybeReleaseA();
+      },
+    });
+    expect(exitCode).toBe(0);
+    const outLines = stdout.split('\n');
+    expect(outLines.filter((line) => line.startsWith('PLACES=')).sort()).toEqual([
+      'PLACES=from-a',
+      'PLACES=from-b',
+    ]);
+    expect(outLines).toContain('SPLIT_BANNER');
+    expect(outLines[outLines.length - 1]).toBe('TRAILING_B');
+    const errLines = stderr.split('\n');
+    expect(errLines).toContain('SPLIT_ERR_END');
+    expect(errLines).toContain('PEER_ERR');
+    /* Every chunk emitted before the trailing flush ends on a newline. */
+    for (const chunk of outChunks.slice(0, -1)) expect(chunk.endsWith('\n')).toBe(true);
+
+    /* Control: shards === 1 forwards an unterminated write live without waiting for a newline. */
+    const singleRepo = path.join(root, 'single');
+    await mkdir(singleRepo, { recursive: true });
+    const sawPartial = path.join(root, 'saw-partial');
+    await writeFile(
+      path.join(singleRepo, 'only.test.ts'),
+      [
+        "import { test } from 'bun:test';",
+        "import { existsSync, writeSync } from 'node:fs';",
+        `import { until } from ${JSON.stringify(untilPath)};`,
+        "test('only', async () => {",
+        "  writeSync(1, 'LIVE_PARTIAL');",
+        `  await until(() => existsSync(${JSON.stringify(sawPartial)}), 10_000, 'sawPartial');`,
+        "  writeSync(1, '_DONE\\n');",
+        '});',
+      ].join('\n'),
+    );
+    let singleStdout = '';
+    const singleExit = await runShardedBunTest({
+      argv: [process.execPath, 'test', '.'],
+      shards: 1,
+      cwd: singleRepo,
+      environment: ambientEnvironmentWithoutInspector({ XDG_CACHE_HOME: cacheDir }),
+      report: () => {},
+      writeStdout: (bytes) => {
+        singleStdout += new TextDecoder().decode(bytes);
+        if (singleStdout.includes('LIVE_PARTIAL')) {
+          // tolerates: idempotent marker written once the live partial chunk arrives.
+          void writeFile(sawPartial, '1').catch(() => undefined);
+        }
+      },
+      writeStderr: () => {},
+    });
+    expect(singleExit).toBe(0);
+    expect(singleStdout).toContain('LIVE_PARTIAL_DONE\n');
   }, 30_000);
 });

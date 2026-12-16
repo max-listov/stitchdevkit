@@ -13,19 +13,9 @@ import {
 import { requireProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { untilRead } from '../../../../test/fixtures/until.ts';
-import { writeFileExactMode } from '../../src/index.ts';
 import { runHostAppsCli } from '../src/apps/cli.ts';
-import {
-  ActiveRuntimeManifestSetSchema,
-  type ProductionRuntimeManifest,
-} from '../src/contract/runtime-manifest.ts';
 import { systemdTimerOf } from '../src/contract/systemd-schedule.ts';
-import { RUNTIME_MANIFEST_RELATIVE_PATH } from '../src/engine/owned-release-paths.ts';
-import { registerHostAppsDeployment } from '../src/host-apps/catalog.ts';
-import {
-  createHostAppFailureEvents,
-  syncHostAppFailureEventBindings,
-} from '../src/host-apps/failure-events.ts';
+import { syncHostAppFailureEventBindings } from '../src/host-apps/failure-events.ts';
 import { createHostAppsOperator } from '../src/host-apps/operator.ts';
 import {
   type HostAppsSnapshotResponse,
@@ -43,11 +33,7 @@ import {
   HostAppsSnapshotV2ResponseSchema,
   snapshotResponseForReader,
 } from '../src/node/resident/node-read-snapshot-version.ts';
-import { createProductionRuntimeManifest } from '../src/runtime/manifest-build.ts';
-import {
-  digestRuntimeManifestSource,
-  writeActiveRuntimeManifestSetUnderLock,
-} from '../src/runtime/manifest-registry.ts';
+import { probeFailureCapture } from './fixtures/real-systemd-failure-events.ts';
 import {
   activateProbeRelease,
   type ProbeDeployment,
@@ -74,50 +60,7 @@ const nativeTest = testRequiring(
 
 const FIRST = '1'.repeat(40);
 const ROLES = [{ name: 'api' }];
-const CAPTURE = path.join(import.meta.dir, 'fixtures/event-capture-at.ts');
 const TIMER_STAMPS = '/var/lib/systemd/timers';
-
-/**
- * Publishes the release's runtime manifest the way activation does (its artifact and the active
- * set), which the probe's own activation, being only the supervisor's, leaves out.
- */
-async function publishProbeManifest(
-  deployment: ProbeDeployment,
-  sha: string,
-): Promise<ProductionRuntimeManifest> {
-  const manifest = createProductionRuntimeManifest({
-    project: deployment.project,
-    repositoryId: 'probe',
-    placements: [],
-    releaseSha: sha,
-    previousSha: null,
-  });
-  if (!manifest) throw new Error('the probe project declares no runtime manifest');
-  const source = `${JSON.stringify(manifest, null, 2)}\n`;
-  const artifact = path.join(
-    deployment.runtimeRoot,
-    'releases',
-    sha,
-    RUNTIME_MANIFEST_RELATIVE_PATH,
-  );
-  await mkdir(path.dirname(artifact), { recursive: true });
-  await writeFile(artifact, source);
-  await writeActiveRuntimeManifestSetUnderLock(
-    deployment.runtimeRoot,
-    ActiveRuntimeManifestSetSchema.parse({
-      schema: 'active-runtime-manifest-set/v1',
-      manifests: [
-        {
-          identity: manifest.identity,
-          releaseSha: sha,
-          manifestSha256: digestRuntimeManifestSource(source),
-          activatedAt: new Date().toISOString(),
-        },
-      ],
-    }),
-  );
-  return manifest;
-}
 
 const runsOf = async (deployment: ProbeDeployment) =>
   scheduleRuns(await scheduleLines(deployment.runtimeRoot, 'tick'));
@@ -144,28 +87,13 @@ async function verifyFailedScheduledRunEvent(): Promise<void> {
   try {
     await activateProbeRelease(deployment, await prepareProbeRelease(deployment, FIRST));
     /* The node's catalog and its capture, owned by this run instead of the node's. */
-    const node = path.join(parent, 'node');
-    await mkdir(node, { recursive: true });
-    const catalogFile = path.join(node, 'catalog.json');
-    const manifest = await publishProbeManifest(deployment, FIRST);
-    await registerHostAppsDeployment({
-      catalogFile,
-      runtimeRoot: deployment.runtimeRoot,
-      manifest,
-    });
-    /* `/run` is mounted `noexec`: the capture systemd executes lives in the run's own scratch. */
-    const capture = path.join(await roots('devkit-capture-'), 'event-capture');
-    await writeFileExactMode(
-      capture,
-      `#!/bin/sh\nexec '${process.execPath}' '${CAPTURE}' '${catalogFile}' "$@"\n`,
-      { mode: 0o755 },
-    );
+    const { catalogFile, capture, manifest, events, selectorOf } =
+      await probeFailureCapture({ parent, deployment, sha: FIRST });
     /*
      * The control: failed runs before the drop-in is there are no events, so the event below is
      * the drop-in's. A second run started means systemd finished the first, its stop included.
      */
-    const selector = `${manifest.identity.projectId}/${manifest.identity.deploymentId}/${manifest.identity.environment}/tick`;
-    const events = createHostAppFailureEvents({ catalogFile });
+    const selector = selectorOf('tick');
     await untilRead(
       () => runsOf(deployment),
       (runs) => runs.length >= 2,

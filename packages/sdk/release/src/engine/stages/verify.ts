@@ -1,12 +1,8 @@
 import path from 'node:path';
 import { canonicalDigest, canonicalJson, durableFiles } from '../../../../src/index.ts';
-import {
-  attachFailedRoleLogs,
-  collectFailedRoleLogTails,
-  formatFailedRoleLogTails,
-} from '../../cli/failed-role-logs.ts';
 import type { PrivateRuntimeEnvironment } from '../../contract/environment.ts';
 import type { ReleaseActivationAttempt } from '../../managed-application/application-activation-attempt.ts';
+import type { ComponentReleasePlan } from '../../plan/component-plan-contract.ts';
 import {
   assertExactKeys,
   type ProcessActivationEvidence,
@@ -23,11 +19,7 @@ import {
   type ReleaseVerification,
   ReleaseVerificationSchema,
 } from '../evidence-schema.ts';
-import {
-  createReleaseLayout,
-  getActiveReleaseSha,
-  type ReleaseLayout,
-} from '../layout.ts';
+import { createReleaseLayout, getActiveReleaseSha } from '../layout.ts';
 import { readReleaseMetadata } from '../metadata.ts';
 import type { ReleaseOptions } from '../options-schema.ts';
 import { sealEngineProductRelease } from '../product-release.ts';
@@ -38,7 +30,11 @@ import { type ReusedOutputBindingMap, reusedOutputForProcess } from '../reused-o
 import { measureStageOperation } from '../stage-operations.ts';
 import { readVerificationProcessContract } from '../verification-process-contract.ts';
 import { assertSnapshotMatchesBinding } from './activation-bindings.ts';
-import { assertNoNewRuntimeErrors, captureLogOffsets } from './logs.ts';
+import {
+  assertNoNewRuntimeErrors,
+  captureLogOffsets,
+  reportStageFailureLogs,
+} from './logs.ts';
 import { runProbePhase } from './preflight.ts';
 import { assertDeclaredProcessEnvironment } from './undeclared-environment.ts';
 
@@ -84,35 +80,27 @@ async function verifyServingOutputIntegrity(input: {
   }
 }
 
-async function reportVerificationFailureLogs(
-  error: unknown,
-  options: ReleaseOptions,
-  layout: ReleaseLayout,
-  logOffsets: NonNullable<Awaited<ReturnType<typeof readReleaseMetadata>>['logOffsets']>,
-  privateEnvironment: PrivateRuntimeEnvironment,
-): Promise<never> {
-  if (options.processMode !== 'filesystem' && error instanceof Error) {
-    const tails = await collectFailedRoleLogTails({
-      project: options.project,
-      stateRoot: layout.stateRoot,
-      offsets: logOffsets,
-      context: {
-        project: options.project,
-        sha: options.sha,
-        releaseRoot: layout.releaseRoot,
-        currentLink: layout.currentLink,
-        stateRoot: layout.stateRoot,
-        nodeProfileFile: options.nodeProfileFile,
-      },
-      privateEnvironment,
-      // tolerates: failed log tail collection is diagnostic only and must never hide the verification error.
-    }).catch(() => []);
-    if (tails.length > 0) {
-      attachFailedRoleLogs(error, tails);
-      for (const line of formatFailedRoleLogTails(tails)) console.error(line);
-    }
-  }
-  throw error;
+/**
+ * The plan the release was activated with. An activation that restarted instead of moving through
+ * the switch (`activationOptions`: a database in maintenance, or routes the switch does not yet
+ * carry) ran the declared plan with `targetBindingStrategy: 'disruptive'`, and recorded that plan;
+ * a fresh verification is handed the declared one, so it is judged as the plan that ran. Any other
+ * difference stays a difference.
+ */
+function planAsActivated(
+  options: Pick<ReleaseOptions, 'plan'>,
+  metadata: { readonly activationPlan?: ComponentReleasePlan | null },
+): ComponentReleasePlan | null {
+  const declared = options.plan ?? null;
+  const recorded = metadata.activationPlan ?? null;
+  if (!declared) return recorded;
+  if (
+    recorded?.targetBindingStrategy === 'disruptive' &&
+    canonicalDigest({ ...declared, targetBindingStrategy: 'disruptive' }) ===
+      canonicalDigest(recorded)
+  )
+    return recorded;
+  return declared;
 }
 
 /**
@@ -156,7 +144,7 @@ export async function verifyRelease(
   const activeSha = await getActiveReleaseSha(layout);
   if (activeSha !== options.sha) throw new Error(`Active release is ${activeSha}`);
   if (!metadata.activatedAt) throw new Error('Release has no activation timestamp');
-  const verificationPlan = options.plan ?? metadata.activationPlan ?? null;
+  const verificationPlan = planAsActivated(options, metadata);
   if (
     verificationPlan &&
     processActivation?.planDigest !== canonicalDigest(verificationPlan)
@@ -295,7 +283,7 @@ export async function verifyRelease(
         }),
       );
     } catch (error) {
-      await reportVerificationFailureLogs(
+      await reportStageFailureLogs(
         error,
         options,
         layout,
@@ -394,7 +382,7 @@ export async function verifyRelease(
           'Public verification failed and maintenance evidence could not be recorded',
         );
       }
-      await reportVerificationFailureLogs(
+      await reportStageFailureLogs(
         error,
         options,
         layout,

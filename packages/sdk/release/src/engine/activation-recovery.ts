@@ -146,7 +146,9 @@ export async function recoverFailedActivation({
       (progress.currentSwitch !== 'completed' && progress.candidateStart !== 'observed')
     )
       return manual('activation-unfinished', [
-        `Candidate ${options.sha} start is ${progress.candidateStart}; current switch is ${progress.currentSwitch}, but activation is unfinished. Reconcile the captured process and route checkpoints before target verification. Do not infer success from the current link or from the previous runtime.`,
+        previousSha
+          ? `Candidate ${options.sha} start is ${progress.candidateStart}; current switch is ${progress.currentSwitch}, but activation is unfinished. Reconcile the captured process and route checkpoints before target verification. Do not infer success from the current link or from the previous runtime.`
+          : `Initial release ${options.sha} did not finish activation (candidate start is ${progress.candidateStart}; current switch is ${progress.currentSwitch}). There is no previous release to roll back to; fix the failure and run deploy again${databaseChanged ? ' after inspecting the recorded database mutation evidence' : ''}.`,
         ...(databaseChanged
           ? [
               'Inspect the recorded database mutation evidence; runtime recovery does not reverse database changes.',
@@ -160,7 +162,7 @@ export async function recoverFailedActivation({
         policy === 'manual'
           ? 'recovery-policy-manual'
           : 'database-changes-block-rollback',
-        'Initial release failed; database/manual recovery policy prevents automatic predecessor restoration.',
+        `Initial release failed; there is no previous release to roll back to, and automatic unwind is disabled under ${policy === 'manual' ? 'manual recovery policy' : 'database changes'}. Fix the failure${databaseChanged ? ' after inspecting the recorded database mutation evidence' : ''} and run deploy again.`,
       );
     } else {
       try {

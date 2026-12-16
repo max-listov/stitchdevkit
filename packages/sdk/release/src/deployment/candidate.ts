@@ -27,7 +27,7 @@ export const PreparedProductReleaseSchema = z.strictObject({
 export type PreparedProductRelease = z.infer<typeof PreparedProductReleaseSchema>;
 
 /**
- * Admits a release name for one of `sources`: the consumer's own gate (`devkit-verify
+ * Admits a release name for one of `sources`: the consumer's own gate (`devkit verify
  * --gate .`) proved exactly that commit on the DevKit running this command, or nothing is named.
  * The DevKit version is read from the Quality witness, or from the attestation's verified DevKit
  * version (`stepResults` / `devkitVersion`) when the candidate's committed `.passport.json` is a
@@ -54,7 +54,7 @@ export async function assertNamingGateProven(
   if (refused?.status !== 'refused')
     throw new Error('assertNamingGateProven read no proof');
   throw new Error(
-    `release-gate-unproven: ${refused.code}: ${refused.reason}. No version, commit or tag was written. Commit what the release carries, run \`devkit-verify --gate .\` on ${first.slice(0, 12)} with this DevKit, then deploy again.`,
+    `release-gate-unproven: ${refused.code}: ${refused.reason}. No version, commit or tag was written. Commit what the release carries, run \`devkit verify --gate .\` on ${first.slice(0, 12)} with this DevKit, then deploy again.`,
   );
 }
 
@@ -148,7 +148,7 @@ export async function runPrepareCandidateCli(
 ) {
   if (args.includes('--help') || args.includes('-h')) {
     console.log(
-      'Usage: deploy prepare [--component <id> ... | --force-full] [--local] [--out <file>]\nNames and publishes the committed candidate once `devkit-verify --gate .` proved its commit. Capture only after this command, using its sha.',
+      'Usage: deploy prepare [--component <id> ... | --force-full] [--local] [--out <file>]\nNames and publishes the committed candidate once `devkit verify --gate .` proved its commit. Capture only after this command, using its sha.',
     );
     return;
   }

@@ -159,6 +159,30 @@ describe('a family package preview', () => {
     expect(await inspectPackagePreviews(root)).toEqual([]);
   });
 
+  test('is retired without a version to the spec each manifest held before it', async () => {
+    const { root, member, library } = await consumer();
+    const memberBefore = (await readFile(member, 'utf8')).replace(
+      `"${NAME}": "1.0.0"`,
+      `"${NAME}": "^1.0.0"`,
+    );
+    await writeFile(member, memberBefore);
+    const rootBefore = await readFile(path.join(root, 'package.json'), 'utf8');
+    await preview(root, library, 'first');
+    /* A second preview keeps the specs the first one replaced. */
+    await preview(root, library, 'second');
+    const lines: string[] = [];
+    const retired = await retirePackagePreview({
+      consumerRoot: root,
+      name: NAME,
+      confirm: true,
+      install: noInstall,
+    });
+    expect(retired.pinned).toBe('the specs it replaced');
+    expect(await readFile(member, 'utf8')).toBe(memberBefore);
+    expect(await readFile(path.join(root, 'package.json'), 'utf8')).toBe(rootBefore);
+    expect(lines).toEqual([]);
+  });
+
   test('of DevKit, or of a package nothing declares, is refused before anything is written', async () => {
     const { root, library } = await consumer();
     await writeFile(
@@ -176,7 +200,10 @@ describe('a family package preview', () => {
       'package-preview-undeclared',
     );
     await expect(runPackagePreviewCli(['add'])).rejects.toThrow('Usage: devkit preview');
-    await expect(runPackagePreviewCli(['retire', NAME])).rejects.toThrow(
+    await expect(runPackagePreviewCli(['retire'])).rejects.toThrow(
+      'Usage: devkit preview',
+    );
+    await expect(runPackagePreviewCli(['restore', root, 'extra'])).rejects.toThrow(
       'Usage: devkit preview',
     );
   });

@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test';
 import {
   mkdir,
   readFile,
-  rmdir,
   stat,
   symlink,
   unlink,
@@ -10,6 +9,8 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
+import { writeFileAtomic } from 'stitchkit/files';
+import { runProcess } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import { sha256Hex } from '../src/canonical-json.ts';
 import { assertNoConsumerDevDeliveryForRelease } from '../src/consumer-dev-delivery.ts';
@@ -22,7 +23,6 @@ import {
   DEV_SDK_MANIFEST_SCHEMA_VERSION,
   DevSdkRefusal,
   defaultDevSdkDir,
-  devSdkConsumerBackupPath,
   devSdkTarballFilename,
   ensurePrivateDevSdkDir,
   formatDevSdkVersion,
@@ -30,8 +30,7 @@ import {
   isDevSdkTarballFilename,
   publishDevSdk,
   readDevSdkManifest,
-  restoreDevSdkInConsumer,
-  useDevSdkInConsumer,
+  restampArchiveVersion,
 } from '../src/dev-sdk/index.ts';
 
 const tempRoot = temporaryRoots();
@@ -371,130 +370,7 @@ describe('stitchdevkit/dev-sdk contract, store, rotation, and status', () => {
   });
 });
 
-describe('stitchdevkit/dev-sdk consumer use and restore', () => {
-  test('wires tarball into consumer manifests, preserves pre-dev backup on re-use, and restores without losing live edits', async () => {
-    const base = await tempRoot('dev-sdk-consumer-');
-    const sdkDir = path.join(base, 'sdk-cache');
-    const sourceDir = path.join(base, 'sdk-src');
-    const consumerRoot = path.join(base, 'consumer');
-    await mkdir(sourceDir, { recursive: true });
-    await mkdir(path.join(consumerRoot, 'packages/app'), { recursive: true });
-
-    const pub1 = await publishDevSdk({
-      sdkDir,
-      packageName: '@example/client',
-      baseVersion: '0.4.20',
-      sdkContentHash: HASH_A,
-      head: 'aaa1111',
-      sourceDir,
-      pack: async () => ({ tarballBytes: Buffer.from('tarball-v1') }),
-    });
-    const pub2 = await publishDevSdk({
-      sdkDir,
-      packageName: '@example/client',
-      baseVersion: '0.4.20',
-      sdkContentHash: HASH_B,
-      head: 'bbb2222',
-      sourceDir,
-      pack: async () => ({ tarballBytes: Buffer.from('tarball-v2') }),
-    });
-
-    const rootManifest = path.join(consumerRoot, 'package.json');
-    const childManifest = path.join(consumerRoot, 'packages/app/package.json');
-    await writeFile(
-      rootManifest,
-      `${JSON.stringify(
-        {
-          name: 'fixture-consumer',
-          private: true,
-          workspaces: ['packages/*'],
-          dependencies: { '@example/client': '0.4.19', zod: '^4.6.7' },
-        },
-        null,
-        2,
-      )}\n`,
-    );
-    await writeFile(
-      childManifest,
-      `${JSON.stringify(
-        {
-          name: 'fixture-app',
-          private: true,
-          dependencies: { '@example/client': '0.4.19' },
-        },
-        null,
-        2,
-      )}\n`,
-    );
-
-    const used1 = await useDevSdkInConsumer({
-      consumerRoot,
-      manifestFiles: [rootManifest, childManifest],
-      packageName: '@example/client',
-      tarballPath: pub1.manifest.tarball,
-      devVersion: pub1.manifest.devVersion,
-      sdkContentHash: pub1.manifest.sdkContentHash,
-      tarballSha256: pub1.manifest.tarballSha256,
-    });
-    expect(used1.backupPath).toBe(
-      devSdkConsumerBackupPath(consumerRoot, '@example/client'),
-    );
-    expect(used1.spec).toBe(`file:${pub1.manifest.tarball}`);
-
-    /* Release guard MUST block while consumer has active dev-sdk wiring. */
-    await expect(assertNoConsumerDevDeliveryForRelease(consumerRoot)).rejects.toThrow(
-      'release-dev-delivery-refused',
-    );
-
-    /* Re-running use with pub2 preserves the ORIGINAL 0.4.19 pin in backup. */
-    await useDevSdkInConsumer({
-      consumerRoot,
-      manifestFiles: [rootManifest, childManifest],
-      packageName: '@example/client',
-      tarballPath: pub2.manifest.tarball,
-      devVersion: pub2.manifest.devVersion,
-      sdkContentHash: pub2.manifest.sdkContentHash,
-      tarballSha256: pub2.manifest.tarballSha256,
-    });
-
-    /* Make an unrelated live edit during dev; restore MUST preserve it! */
-    const editedRoot = JSON.parse(await readFile(rootManifest, 'utf8'));
-    editedRoot.dependencies['new-feature-dep'] = '^1.0.0';
-    await writeFile(rootManifest, `${JSON.stringify(editedRoot, null, 2)}\n`);
-
-    const restored = await restoreDevSdkInConsumer({
-      consumerRoot,
-      packageName: '@example/client',
-    });
-    expect(restored.restoredManifests).toEqual([rootManifest, childManifest]);
-
-    const afterRoot = JSON.parse(await readFile(rootManifest, 'utf8'));
-    expect(afterRoot.dependencies['@example/client']).toBe('0.4.19');
-    expect(afterRoot.dependencies['new-feature-dep']).toBe('^1.0.0');
-    const afterChild = JSON.parse(await readFile(childManifest, 'utf8'));
-    expect(afterChild.dependencies['@example/client']).toBe('0.4.19');
-
-    /* After restore, release guard passes cleanly again! */
-    await expect(
-      assertNoConsumerDevDeliveryForRelease(consumerRoot),
-    ).resolves.toBeUndefined();
-
-    /* Integrity mismatch on use fails closed without modifying manifest. */
-    await expect(
-      useDevSdkInConsumer({
-        consumerRoot,
-        packageName: '@example/client',
-        tarballPath: pub2.manifest.tarball,
-        devVersion: pub2.manifest.devVersion,
-        sdkContentHash: pub2.manifest.sdkContentHash,
-        tarballSha256: sha256Hex('wrong-bytes'),
-      }),
-    ).rejects.toThrow(DevSdkRefusal);
-    await expect(
-      restoreDevSdkInConsumer({ consumerRoot, packageName: '@example/client' }),
-    ).rejects.toThrow(DevSdkRefusal);
-  });
-
+describe('stitchdevkit/dev-sdk store confinement', () => {
   test('rejects escaped manifest.tarball, mismatched devVersion, and relative homeDir fail-closed', async () => {
     expect(() => defaultDevSdkDir('example-sdk', 'relative/home')).toThrow(DevSdkRefusal);
 
@@ -552,207 +428,65 @@ describe('stitchdevkit/dev-sdk consumer use and restore', () => {
     expect(skewedStatus.state).toBe('broken');
     expect(skewedStatus.detail).toContain('devVersion');
   });
+});
 
-  test('refuses symlinked intermediate directories and .devkit, stages restore atomically, blocks backup poisoning, dedupes manifests, and preserves formatting', async () => {
-    const base = await tempRoot('dev-sdk-consumer-hardening-');
-    const sdkDir = path.join(base, 'sdk-cache');
-    const sourceDir = path.join(base, 'src');
-    const outsideDir = path.join(base, 'outside');
-    const consumerRoot = path.join(base, 'consumer');
-    await mkdir(sourceDir, { recursive: true });
-    await mkdir(outsideDir, { recursive: true });
-    await mkdir(path.join(consumerRoot, 'packages'), { recursive: true });
+describe('stitchdevkit/dev-sdk restamped archive', () => {
+  test('changes only the version, keeps every file and runs no script of the package', async () => {
+    const root = await tempRoot('dev-sdk-restamp-');
+    const tree = path.join(root, 'tree');
+    await mkdir(path.join(tree, 'bin'), { recursive: true });
     await writeFile(
-      path.join(outsideDir, 'package.json'),
-      `${JSON.stringify({ name: 'outside', dependencies: { 'example-sdk': '1.0.0' } }, null, 2)}\n`,
+      path.join(tree, 'package.json'),
+      `${JSON.stringify({ name: 'family-lib', version: '1.4.0', bin: { lib: 'bin/lib.js' }, scripts: { prepack: 'touch PREPACK_RAN' } }, null, 2)}\n`,
     );
-    await symlink(outsideDir, path.join(consumerRoot, 'packages/app'));
+    await writeFileAtomic(
+      path.join(tree, 'bin/lib.js'),
+      '#!/usr/bin/env bun\nconsole.log(1);\n',
+      {
+        mode: 0o755,
+      },
+    );
+    await writeFile(path.join(tree, 'index.js'), 'export const built = true;\n');
+    const packed = path.join(root, 'packed');
+    await mkdir(packed);
+    expect(
+      (
+        await runProcess(
+          ['bun', 'pm', 'pack', '--ignore-scripts', '--quiet', '--destination', packed],
+          tree,
+        )
+      ).exitCode,
+    ).toBe(0);
+    const archive = path.join(packed, 'family-lib-1.4.0.tgz');
+    const version = formatDevSdkVersion('1.4.0', 'a'.repeat(64));
 
-    const published = await publishDevSdk({
-      sdkDir,
-      packageName: 'example-sdk',
-      baseVersion: '0.4.20',
-      sdkContentHash: HASH_A,
-      head: 'abc1234',
-      sourceDir,
-      pack: async () => ({ tarballBytes: Buffer.from('tarball-bytes') }),
+    const restamped = await restampArchiveVersion({
+      archive,
+      version,
+      stageDir: path.join(root, 'stage'),
     });
-
-    /* Intermediate symlink escape refused in useDevSdkInConsumer. */
-    await expect(
-      useDevSdkInConsumer({
-        consumerRoot,
-        manifestFiles: ['packages/app/package.json'],
-        packageName: 'example-sdk',
-        tarballPath: published.manifest.tarball,
-        devVersion: published.manifest.devVersion,
-        sdkContentHash: published.manifest.sdkContentHash,
-        tarballSha256: published.manifest.tarballSha256,
-      }),
-    ).rejects.toThrow(DevSdkRefusal);
-
-    /* Symlinked .devkit refused in BOTH useDevSdkInConsumer and restoreDevSdkInConsumer. */
-    const outsideDevkit = path.join(base, 'outside-devkit');
-    await mkdir(outsideDevkit, { recursive: true });
-    await symlink(outsideDevkit, path.join(consumerRoot, '.devkit'));
-    const rootManifest = path.join(consumerRoot, 'package.json');
-    const formattedManifest = [
-      '{',
-      '    "name": "fixture-consumer",',
-      '    "workspaces": ["packages/*"],',
-      '    "dependencies": {',
-      '        "example-sdk": "1.0.0",',
-      '        "zod": "^4.6.7"',
-      '    }',
-      '}',
-      '',
-    ].join('\n');
-    await writeFile(rootManifest, formattedManifest);
-    await expect(
-      useDevSdkInConsumer({
-        consumerRoot,
-        packageName: 'example-sdk',
-        tarballPath: published.manifest.tarball,
-        devVersion: published.manifest.devVersion,
-        sdkContentHash: published.manifest.sdkContentHash,
-        tarballSha256: published.manifest.tarballSha256,
-      }),
-    ).rejects.toThrow(DevSdkRefusal);
-    await expect(
-      restoreDevSdkInConsumer({ consumerRoot, packageName: 'example-sdk' }),
-    ).rejects.toThrow(DevSdkRefusal);
-    await unlink(path.join(consumerRoot, '.devkit'));
-
-    /* Deduplicates manifestFiles (['package.json', './package.json']) and preserves 4-space formatting + compact arrays. */
-    const deduped = await useDevSdkInConsumer({
-      consumerRoot,
-      manifestFiles: ['package.json', './package.json'],
-      packageName: 'example-sdk',
-      tarballPath: published.manifest.tarball,
-      devVersion: published.manifest.devVersion,
-      sdkContentHash: published.manifest.sdkContentHash,
-      tarballSha256: published.manifest.tarballSha256,
-    });
-    expect(deduped.updatedManifests).toEqual([rootManifest]);
-    const duringDevText = await readFile(rootManifest, 'utf8');
-    expect(duringDevText).toContain('    "workspaces": ["packages/*"],');
-    expect(duringDevText).toContain(
-      `        "example-sdk": "file:${published.manifest.tarball}",`,
-    );
-
-    await restoreDevSdkInConsumer({ consumerRoot, packageName: 'example-sdk' });
-    expect(await readFile(rootManifest, 'utf8')).toBe(formattedManifest);
-
-    /* Backup poisoning refusal when package.json already holds a forbidden file:/... without backup. */
-    await writeFile(
-      rootManifest,
-      `${JSON.stringify(
-        {
-          name: 'fixture-consumer',
-          dependencies: {
-            'example-sdk': `file:${published.manifest.tarball}`,
-          },
-        },
-        null,
-        2,
-      )}\n`,
-    );
-    await expect(
-      useDevSdkInConsumer({
-        consumerRoot,
-        packageName: 'example-sdk',
-        tarballPath: published.manifest.tarball,
-        devVersion: published.manifest.devVersion,
-        sdkContentHash: published.manifest.sdkContentHash,
-        tarballSha256: published.manifest.tarballSha256,
-      }),
-    ).rejects.toThrow(DevSdkRefusal);
-
-    /* Partial restore refusal: manifest #1 remains untouched when manifest #2 is missing or symlink-escaped. */
-    const twoRoot = await tempRoot('dev-sdk-two-pass-');
-    await mkdir(path.join(twoRoot, 'packages/one'), { recursive: true });
-    await mkdir(path.join(twoRoot, 'packages/two'), { recursive: true });
-    const m1 = path.join(twoRoot, 'packages/one/package.json');
-    const m2 = path.join(twoRoot, 'packages/two/package.json');
-    await writeFile(
-      m1,
-      `${JSON.stringify({ name: 'one', dependencies: { 'example-sdk': '1.0.0' } }, null, 2)}\n`,
-    );
-    await writeFile(
-      m2,
-      `${JSON.stringify({ name: 'two', dependencies: { 'example-sdk': '1.0.0' } }, null, 2)}\n`,
-    );
-    await useDevSdkInConsumer({
-      consumerRoot: twoRoot,
-      manifestFiles: [m1, m2],
-      packageName: 'example-sdk',
-      tarballPath: published.manifest.tarball,
-      devVersion: published.manifest.devVersion,
-      sdkContentHash: published.manifest.sdkContentHash,
-      tarballSha256: published.manifest.tarballSha256,
-    });
-    const m1DuringDev = await readFile(m1, 'utf8');
-    await unlink(m2);
-    await expect(
-      restoreDevSdkInConsumer({ consumerRoot: twoRoot, packageName: 'example-sdk' }),
-    ).rejects.toThrow(DevSdkRefusal);
-    expect(await readFile(m1, 'utf8')).toBe(m1DuringDev);
-
-    /* Also verify symlinked intermediate directory and malformed JSON refused during restoreDevSdkInConsumer without touching m1. */
-    await writeFile(m2, '{ not json');
-    await expect(
-      restoreDevSdkInConsumer({ consumerRoot: twoRoot, packageName: 'example-sdk' }),
-    ).rejects.toThrow(DevSdkRefusal);
-    expect(await readFile(m1, 'utf8')).toBe(m1DuringDev);
-
-    await unlink(m2);
-    await rmdir(path.join(twoRoot, 'packages/two'));
-    await symlink(outsideDir, path.join(twoRoot, 'packages/two'));
-    await expect(
-      restoreDevSdkInConsumer({ consumerRoot: twoRoot, packageName: 'example-sdk' }),
-    ).rejects.toThrow(DevSdkRefusal);
-    expect(await readFile(m1, 'utf8')).toBe(m1DuringDev);
-  });
-
-  test('refuses standalone .devkit/dev-sdk-restore-*.json in root and workspace even with clean semver package.json', async () => {
-    const root = await tempRoot('dev-sdk-stray-backup-');
-    await mkdir(path.join(root, '.devkit'), { recursive: true });
-    await mkdir(path.join(root, 'packages/app/.devkit'), { recursive: true });
-    await writeFile(
-      path.join(root, 'package.json'),
-      `${JSON.stringify(
-        {
-          name: 'fixture-root',
-          private: true,
-          workspaces: ['packages/*'],
-          dependencies: { 'example-sdk': '1.0.0' },
-        },
-        null,
-        2,
-      )}\n`,
-    );
-    await writeFile(
-      path.join(root, 'packages/app/package.json'),
-      `${JSON.stringify({ name: 'fixture-app', private: true, dependencies: { 'example-sdk': '1.0.0' } }, null, 2)}\n`,
-    );
-
-    const rootBackup = path.join(root, '.devkit/dev-sdk-restore-example-sdk.json');
-    await writeFile(rootBackup, '{}\n');
-    await expect(assertNoConsumerDevDeliveryForRelease(root)).rejects.toThrow(
-      /release-dev-delivery-refused:.*\.devkit\/dev-sdk-restore-example-sdk\.json/u,
-    );
-
-    await unlink(rootBackup);
-    const wsBackup = path.join(
-      root,
-      'packages/app/.devkit/dev-sdk-restore-example-sdk.json',
-    );
-    await writeFile(wsBackup, '{}\n');
-    await expect(assertNoConsumerDevDeliveryForRelease(root)).rejects.toThrow(
-      /release-dev-delivery-refused:.*packages\/app\/\.devkit\/dev-sdk-restore-example-sdk\.json/u,
-    );
-
-    await unlink(wsBackup);
-    await expect(assertNoConsumerDevDeliveryForRelease(root)).resolves.toBeUndefined();
+    const unpack = async (file: string, into: string) => {
+      await mkdir(into, { recursive: true });
+      expect((await runProcess(['tar', '-xzf', file, '-C', into], root)).exitCode).toBe(
+        0,
+      );
+      return path.join(into, 'package');
+    };
+    const before = await unpack(archive, path.join(root, 'before'));
+    const after = await unpack(restamped, path.join(root, 'after'));
+    const manifestOf = async (dir: string) =>
+      JSON.parse(await readFile(path.join(dir, 'package.json'), 'utf8'));
+    expect(await manifestOf(after)).toEqual({ ...(await manifestOf(before)), version });
+    for (const file of ['index.js', 'bin/lib.js'])
+      expect(await readFile(path.join(after, file), 'utf8')).toBe(
+        await readFile(path.join(before, file), 'utf8'),
+      );
+    expect((await stat(path.join(after, 'bin/lib.js'))).mode & 0o111).not.toBe(0);
+    expect(await Bun.file(path.join(after, 'PREPACK_RAN')).exists()).toBe(false);
+    expect(
+      await Bun.file(
+        path.join(root, 'stage/restamp-unpacked/package/PREPACK_RAN'),
+      ).exists(),
+    ).toBe(false);
   });
 });

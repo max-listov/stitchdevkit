@@ -19,13 +19,14 @@ import {
   extractDevkitManifestSpecs,
   isDevDeliveryTarballSpec,
   isPreviewTarballSpec,
+  PACKAGE_TRIAL_DIR_REL,
   parseConsumerDevTarballSpec,
 } from './consumer-dev-delivery-spec.ts';
 import { inspectConsumerDevkitPreview } from './consumer-devkit-preview.ts';
 import { workspaceManifestFiles } from './consumer-install-roots.ts';
 import { verifyInstalledDevModuleAtBoundary } from './consumer-installed-devkit-module.ts';
 import { PackageSectionsSchema } from './consumer-update/schemas.ts';
-import { lstatOrNull, readdirOrEmpty } from './fs-presence.ts';
+import { lstatOrNull } from './fs-presence.ts';
 import { DEVKIT_PACKAGE_NAME } from './package-identity.ts';
 import { assertPackagePreviewsIntact } from './package-preview.ts';
 import { SemanticVersionSchema } from './semantic-version.ts';
@@ -299,29 +300,11 @@ export async function resolveConsumerDevDeliveryContext(input: {
   };
 }
 
-const DEV_SDK_RESTORE_FILENAME_RE = /^dev-sdk-restore-[a-z0-9][a-z0-9._-]*\.json$/u;
-
-async function assertNoDevSdkRestoreBackups(
-  root: string,
-  directory: string,
-): Promise<void> {
-  const devkitDir = path.join(directory, '.devkit');
-  const entries = await readdirOrEmpty(devkitDir);
-  for (const name of [...entries].sort()) {
-    if (DEV_SDK_RESTORE_FILENAME_RE.test(name)) {
-      const markerPath = path.join(devkitDir, name);
-      throw new Error(
-        `release-dev-delivery-refused: ${relativePosix(root, markerPath)} is present; restore dev-sdk dependencies before running release checks, bundling, or deploying`,
-      );
-    }
-  }
-}
-
 /**
  * Fail-closed guard for release checks, candidate preparation, bundling, and deployment.
  * A DevKit preview is admitted, and only intact: its receipt, archive, pin and installation agree.
  * Refuses whenever a consumer checkout carries `.devkit/dev-delivery-restore.json`,
- * `.devkit/dev-tarballs/`, `.devkit/dev-sdk-restore-*.json`, or any manifest dependency
+ * `.devkit/dev-tarballs/`, `.devkit/trials/`, or any manifest dependency
  * referencing a dev-delivery tarball, local `dev-sdk` cache path, `-dev.s<12hex>.tgz` tarball,
  * or absolute/home-relative `file:` path.
  */
@@ -346,7 +329,10 @@ export async function assertNoConsumerDevDeliveryForRelease(
       );
     }
   }
-  await assertNoDevSdkRestoreBackups(root, root);
+  if ((await lstatOrNull(path.join(root, PACKAGE_TRIAL_DIR_REL))) !== null)
+    throw new Error(
+      `release-package-trial-refused: ${PACKAGE_TRIAL_DIR_REL} is present in ${root}: a package is on trial; give it back with devkit preview restore ${root} --confirm, or commit it as a preview with devkit preview add`,
+    );
   const candidateFiles = new Set<string>([
     path.join(root, 'package.json'),
     path.join(root, 'scripts/release/package.json'),
@@ -370,7 +356,6 @@ export async function assertNoConsumerDevDeliveryForRelease(
           );
         }
       }
-      await assertNoDevSdkRestoreBackups(root, dir);
     }
     let text: string | null;
     try {
@@ -402,6 +387,10 @@ export async function assertNoConsumerDevDeliveryForRelease(
       }
     }
     for (const { section, name, spec } of extractAllManifestDependencySpecs(rawJson)) {
+      if (spec.includes(`${PACKAGE_TRIAL_DIR_REL}/`))
+        throw new Error(
+          `release-package-trial-refused: ${relativePosix(root, manifestFile)} declares "${name}" in ${section} as trial archive "${spec}"; give it back with devkit preview restore ${root} --confirm`,
+        );
       const reason = classifyForbiddenLocalDevSdkSpec(spec);
       if (reason !== null) {
         throw new Error(

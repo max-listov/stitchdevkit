@@ -1,5 +1,7 @@
 import path from 'node:path';
+import { overranCommandBound } from '../../../src/command-error.ts';
 import { ServiceUnitSchema } from '../contract/primitives.ts';
+import { STANDBY_UNIT_SUFFIX } from '../contract/reserved-names.ts';
 import {
   isJournalctlEmptyNamespaceExit,
   journalCursorOf,
@@ -9,7 +11,6 @@ import { hostCapture, hostRun, type SystemdHostRuntime } from './systemd-host-ru
 
 const JOURNAL_BOOTSTRAP_IDENTIFIER = 'stitchdevkit-journal-bootstrap';
 const JOURNAL_BOOTSTRAP_MESSAGE = 'managed journal cursor boundary';
-const JOURNAL_WINDOW_MAX_BYTES = 1_048_576;
 
 function exactManagedJournalBinding(unit: string, namespace: string) {
   const exactUnit = ServiceUnitSchema.parse(unit);
@@ -136,28 +137,90 @@ export async function captureJournalCursor(
   return namespaceCursor ?? (await bootstrapJournalCursor(runtime, exact.namespace));
 }
 
-/** The unit's journal text after `cursor`; a lost cursor or an oversized window refuses. */
-export async function readJournalSince(
+function exactManagedJournalReadBinding(unit: string, namespace: string) {
+  const exactUnit = ServiceUnitSchema.parse(unit);
+  const canonicalUnit =
+    exactUnit.endsWith(STANDBY_UNIT_SUFFIX) &&
+    exactUnit.length > STANDBY_UNIT_SUFFIX.length
+      ? `${exactUnit.slice(0, -STANDBY_UNIT_SUFFIX.length)}.service`
+      : exactUnit;
+  const exact = exactManagedJournalBinding(canonicalUnit, namespace);
+  return { unit: exactUnit, namespace: exact.namespace };
+}
+
+/** The most entries one page asks for; a page over the capture budget asks for half. */
+const JOURNAL_PAGE_ENTRIES = 1_000;
+/** The most a window may hold in all: past it the reading refuses rather than run on. */
+const JOURNAL_WINDOW_MAX_BYTES = 256 * 1_048_576;
+
+/** A visitor of a journal window, page by page; `true` ends the reading there. */
+export type JournalPageVisitor = (page: string) => boolean | undefined;
+
+/**
+ * The page's text and the cursor journalctl printed after it. Only the last line is read as the
+ * cursor: a line the application wrote that looks like one is part of the text above it.
+ */
+function splitJournalPage(stdout: string): { text: string; cursor: string | null } {
+  const body = stdout.endsWith('\n') ? stdout.slice(0, -1) : stdout;
+  const last = body.lastIndexOf('\n');
+  const cursor = journalCursorOf(body.slice(last + 1));
+  if (cursor === null) return { text: stdout, cursor: null };
+  return { text: last < 0 ? '' : body.slice(0, last + 1), cursor };
+}
+
+/**
+ * Read the unit's journal after `cursor`, up to the moment the reading began, one page of entries
+ * at a time, and hand each page to `visit` until it answers `true` or the window ends. A page is
+ * whole entries, so a line is never cut between two pages. An application that logs more than one
+ * command may print is read in as many pages as it takes; a lost cursor refuses.
+ */
+export async function scanJournalSince(
   runtime: SystemdHostRuntime,
   unit: string,
   namespace: string,
   cursor: string,
-): Promise<string> {
-  const exact = exactManagedJournalBinding(unit, namespace);
-  const result = await runtime.capture(
-    hostCapture('journalctl', [
-      `--namespace=${exact.namespace}`,
-      '--unit',
-      exact.unit,
-      '--no-pager',
-      '--output=cat',
-      '--after-cursor',
-      cursor,
-    ]),
-  );
-  if (result.exitCode !== 0) throw new Error('Managed journal cursor was lost');
-  if (Buffer.byteLength(result.stdout) > JOURNAL_WINDOW_MAX_BYTES) {
-    throw new Error('Managed journal verification window exceeds 1 MiB');
+  visit: JournalPageVisitor,
+): Promise<void> {
+  const exact = exactManagedJournalReadBinding(unit, namespace);
+  const until = `--until=@${Math.ceil(Date.now() / 1000)}`;
+  let after = cursor;
+  let entries = JOURNAL_PAGE_ENTRIES;
+  let read = 0;
+  for (;;) {
+    const result = await runtime
+      .capture(
+        hostCapture('journalctl', [
+          `--namespace=${exact.namespace}`,
+          '--unit',
+          exact.unit,
+          '--quiet',
+          '--no-pager',
+          '--output=cat',
+          '--show-cursor',
+          `--lines=+${entries}`,
+          until,
+          '--after-cursor',
+          after,
+        ]),
+      )
+      .catch((error: unknown) => {
+        if (entries > 1 && overranCommandBound(error, 'output-budget')) return null;
+        throw error;
+      });
+    if (result === null) {
+      entries = Math.ceil(entries / 2);
+      continue;
+    }
+    if (result.exitCode !== 0) throw new Error('Managed journal cursor was lost');
+    const page = splitJournalPage(result.stdout);
+    if (page.text !== '') {
+      read += Buffer.byteLength(page.text);
+      if (read > JOURNAL_WINDOW_MAX_BYTES)
+        throw new Error('Managed journal verification window exceeds 256 MiB');
+      if (visit(page.text) === true) return;
+    }
+    /* No entries, or none past the last page: the window has been read to its end. */
+    if (page.text === '' || page.cursor === null || page.cursor === after) return;
+    after = page.cursor;
   }
-  return result.stdout;
 }

@@ -63,7 +63,7 @@ export async function standInNodeWithChangedUnits(
     node.layout.policyFile,
     JSON.stringify({ schema: TRAFFIC_SWITCH_POLICY_SCHEMA, listen: '127.0.0.1:39257' }),
   );
-  const controlSocket = path.join(path.dirname(node.layout.policyFile), 'control.sock');
+  await mkdir(path.dirname(node.layout.controlSocket), { recursive: true });
   const status: TrafficSwitchStatus = {
     schema: 'traffic-switch-status/v1',
     version,
@@ -73,10 +73,12 @@ export async function standInNodeWithChangedUnits(
     stateUnreadable: null,
     services: [],
   };
-  const server = Bun.serve({ unix: controlSocket, fetch: () => Response.json(status) });
+  const server = Bun.serve({
+    unix: node.layout.controlSocket,
+    fetch: () => Response.json(status),
+  });
   return {
     ...node,
-    layout: { ...node.layout, controlSocket },
     socketUnit: before,
     stop: () => server.stop(true),
   };

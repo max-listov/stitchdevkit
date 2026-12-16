@@ -3,37 +3,27 @@ import type {
   ReleaseProcessContext,
 } from '../contract/adapters.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
-import { barePortEnvironmentName } from '../contract/port-variable.ts';
 import type { ProcessActivationResult } from '../process/process-activation.ts';
-import { exactEnvironment } from '../runtime/generation-read.ts';
-import { standbyBindingName } from '../supervisor/systemd-standby-names.ts';
 import {
   type TrafficSwitchClient,
   trafficSwitchClient,
 } from '../traffic-switch/client.ts';
 import {
+  nodeTrafficSwitchInstallAction,
   observeNodeTrafficSwitch,
-  trafficSwitchInstallAction,
 } from '../traffic-switch/node-answer.ts';
 import { readTrafficSwitchNodePolicy } from '../traffic-switch/node-install.ts';
 import {
   type TrafficSwitchNodeLayout,
   trafficSwitchNodeLayout,
 } from '../traffic-switch/node-layout.ts';
-import {
-  observeSystemdStandbyUnits,
-  type SystemdTargetBindingHandoffContext,
-  systemdHandoffLifecycle,
-} from './systemd-handoff.ts';
-import type { SystemdUnitInstallCheckpoint } from './systemd-host-driver.ts';
-import { observeAll } from './systemd-observation.ts';
+import type { EffectiveNginxReader } from '../traffic-switch/node-nginx-routes.ts';
 import type { SystemdRuntime, SystemdTargetBindingHandoff } from './systemd-runtime.ts';
+import { enrichCandidateUnhealthyError } from './systemd-switch-diagnostics.ts';
 import { explainSwitchTraffic } from './systemd-switch-explain.ts';
+import { runOverlapSwitchHandoff } from './systemd-switch-overlap.ts';
 import { executeSystemdSwitchPause } from './systemd-switch-pause.ts';
-import {
-  createDisruptiveSwitchPause,
-  openSwitchPauseSession,
-} from './systemd-switch-pause-session.ts';
+import { createDisruptiveSwitchPause } from './systemd-switch-pause-session.ts';
 import {
   hasOverlapRoutedSystemdRoles,
   hasRoutedSystemdRoles,
@@ -43,15 +33,19 @@ import {
 } from './systemd-switch-roles.ts';
 import {
   assertRoutedThroughSwitch,
+  describeRoutesOutsideSwitch,
   type InstalledNodeRoutes,
   installedNodeRoutes,
+  onlyVhostLeft,
+  resolveSwitchRouteNginxOptions,
+  routesOutsideSwitch,
   routesThroughSwitch,
+  switchRoleNginxRoutes,
 } from './systemd-switch-routed.ts';
 import {
   type SwitchCanonicalService,
   type SwitchTrafficMove,
   settleSwitchServicesOnCanonical,
-  switchTrafficCapabilities,
 } from './systemd-switch-traffic.ts';
 
 /**
@@ -62,14 +56,17 @@ async function nodeTrafficSwitch(
   layout: TrafficSwitchNodeLayout = trafficSwitchNodeLayout(),
 ): Promise<TrafficSwitchClient> {
   const observed = await observeNodeTrafficSwitch(layout);
-  if (observed.status === 'undeclared')
+  if (observed.status === 'undeclared' || observed.status === 'silent') {
+    const action = await nodeTrafficSwitchInstallAction(layout);
+    if (observed.status === 'undeclared') {
+      throw new Error(
+        `traffic-switch-not-installed: this node declares no traffic switch, and a zero-downtime release moves its routes through it; ${action}`,
+      );
+    }
     throw new Error(
-      `traffic-switch-not-installed: this node declares no traffic switch, and a zero-downtime release moves its routes through it; ${trafficSwitchInstallAction(layout)}`,
+      `traffic-switch-not-installed: the declared switch does not answer on ${observed.detail}; ${action}`,
     );
-  if (observed.status === 'silent')
-    throw new Error(
-      `traffic-switch-not-installed: the declared switch does not answer on ${observed.detail}; ${trafficSwitchInstallAction(layout)}`,
-    );
+  }
   return trafficSwitchClient({ socketPath: layout.controlSocket });
 }
 
@@ -78,212 +75,6 @@ interface SwitchTargetBindingHandoff {
   handoff: SystemdTargetBindingHandoff;
   /** Every move of every handoff this value ran, in order. */
   readonly moves: readonly SwitchTrafficMove[];
-}
-
-async function runOverlapSwitchHandoff(input: {
-  process: ReleaseProcessContext;
-  activation: ReleaseProcessActivationInput;
-  runtime: SystemdRuntime;
-  client: TrafficSwitchClient;
-  overlapRoles: readonly OverlapSwitchRole[];
-  pauseRoles: readonly PauseSwitchRole[];
-  answersThroughSwitch?: (
-    listen: string,
-    service: SwitchCanonicalService,
-  ) => Promise<boolean>;
-  moves: SwitchTrafficMove[];
-}): Promise<ProcessActivationResult> {
-  const {
-    process,
-    activation,
-    runtime,
-    client,
-    overlapRoles,
-    pauseRoles,
-    answersThroughSwitch,
-    moves,
-  } = input;
-  const canonicalReleaseSha = async (
-    context: SystemdTargetBindingHandoffContext,
-    service: SwitchCanonicalService,
-  ) => {
-    const observed = await observeAll(context.process, runtime.processes, runtime.driver);
-    return observed.snapshots[service.process]?.releaseSha ?? null;
-  };
-  const traffic = switchTrafficCapabilities<SystemdTargetBindingHandoffContext>({
-    client,
-    services: overlapRoles.map((role) => role.service),
-    canonicalReleaseSha,
-    ...(answersThroughSwitch ? { answersThroughSwitch } : {}),
-  });
-  const pauseSession =
-    pauseRoles.length > 0 ? openSwitchPauseSession(client, pauseRoles) : null;
-  const pausedProcesses =
-    pauseRoles.length > 0
-      ? new Set(pauseRoles.map((role) => role.service.process))
-      : undefined;
-  const installed = new Map<string, SystemdUnitInstallCheckpoint>();
-  const started = new Set<string>();
-  const standbyPorts = Object.assign(
-    {},
-    ...overlapRoles.map((role) => role.standbyPorts),
-  );
-  const standbyUnits = Object.fromEntries(
-    overlapRoles.map((role) => [role.service.process, role.standbyUnit]),
-  );
-  const pauseGenerationMatches = async (
-    context: SystemdTargetBindingHandoffContext,
-    generation: 'previous' | 'candidate' | 'final',
-  ): Promise<boolean> => {
-    if (pauseRoles.length === 0) return true;
-    const status = await client.status();
-    if (status.stateUnreadable) return false;
-    for (const role of pauseRoles) {
-      const found = status.services.find((one) => one.name === role.service.name);
-      if (!found) return false;
-      if (generation === 'candidate') {
-        if (found.state !== 'paused') return false;
-        continue;
-      }
-      if (found.state !== 'running') return false;
-      const sha = await canonicalReleaseSha(context, role.service);
-      if (generation === 'final' && sha !== context.targetSha) return false;
-      if (
-        generation === 'previous' &&
-        (sha === null || !context.previousShas.includes(sha))
-      )
-        return false;
-    }
-    return true;
-  };
-  try {
-    return await systemdHandoffLifecycle({
-      async startCandidate(context) {
-        const { driver } = runtime;
-        if (!driver.installUnit || !driver.restoreUnit)
-          throw new Error('Systemd driver cannot install the standby units of a handoff');
-        for (const role of overlapRoles) {
-          const name = role.service.process;
-          const binding = context.activation.bindings[name];
-          if (!binding) throw new Error(`Systemd process binding is missing: ${name}`);
-          installed.set(
-            name,
-            await driver.installUnit(
-              context.process,
-              role.standbyUnit,
-              role.standbySha256,
-            ),
-          );
-          const environment = await exactEnvironment(context.process, name, binding);
-          for (const [key, port] of Object.entries(role.standbyPorts))
-            environment[barePortEnvironmentName(key)] = port;
-          await driver.writeBinding(
-            context.process,
-            standbyBindingName(name),
-            environment,
-          );
-          started.add(name);
-          if (driver.start) await driver.start(role.standbyUnit);
-          else await driver.restart(role.standbyUnit);
-        }
-      },
-      inspectCandidate: (context) =>
-        observeSystemdStandbyUnits({
-          context,
-          standbyUnits,
-          standbyPorts,
-          ...(pausedProcesses ? { pausedProcesses } : {}),
-        }),
-      /* The switch's deploy/resume checks the health path before traffic reaches a target. */
-      async assertCandidateReady() {},
-      async switchTrafficToCandidate(context) {
-        await traffic.switchTrafficToCandidate(context);
-        if (pauseSession) await pauseSession.pauseAll();
-      },
-      async observeTraffic(context) {
-        const overlapGeneration = await traffic.observeTraffic(context);
-        if (!pauseSession || overlapGeneration === 'unknown') return overlapGeneration;
-        return (await pauseGenerationMatches(context, overlapGeneration))
-          ? overlapGeneration
-          : 'unknown';
-      },
-      async assertServing(context, generation) {
-        await traffic.assertServing(context, generation);
-        if (pauseSession && !(await pauseGenerationMatches(context, generation)))
-          throw new Error(
-            `traffic-switch-pause-state-mismatch: single-instance roles did not match expected ${generation} state`,
-          );
-      },
-      async assertFinalReady() {},
-      async switchTrafficToFinal(context) {
-        await traffic.switchTrafficToFinal(context);
-        if (pauseSession) await pauseSession.resumeAll();
-      },
-      async restoreTraffic(context) {
-        const errors: unknown[] = [];
-        try {
-          await traffic.restoreTraffic(context);
-        } catch (error) {
-          errors.push(error);
-        }
-        if (pauseSession && pauseSession.pausedServices.size > 0) {
-          try {
-            await pauseSession.resumeAll({ tolerateNotPaused: true });
-          } catch (error) {
-            errors.push(error);
-            errors.push(...(await pauseSession.forceResumeRemaining()));
-          }
-        }
-        if (errors.length === 1) throw errors[0];
-        if (errors.length > 1)
-          throw new AggregateError(
-            errors,
-            'Failed to restore traffic switch state for all roles',
-          );
-      },
-      switchedServices: (generation) =>
-        traffic.moves
-          .filter((move) => move.generation === generation)
-          .map(({ service, target, previous, drain }) => ({
-            service,
-            target,
-            previous,
-            drain,
-          })),
-      ...(pauseSession ? { pausedServices: () => pauseSession.records } : {}),
-      ...(pausedProcesses ? { deferredCandidateProcesses: pausedProcesses } : {}),
-      async cleanupCandidate() {
-        const errors: unknown[] = [];
-        for (const role of [...overlapRoles].reverse()) {
-          const name = role.service.process;
-          if (started.delete(name)) {
-            try {
-              await runtime.driver.stop(role.standbyUnit);
-            } catch (error) {
-              errors.push(error);
-            }
-          }
-          const checkpoint = installed.get(name);
-          if (checkpoint && runtime.driver.restoreUnit) {
-            try {
-              await runtime.driver.restoreUnit(checkpoint);
-              installed.delete(name);
-            } catch (error) {
-              errors.push(error);
-            }
-          }
-        }
-        if (errors.length === 1) throw errors[0];
-        if (errors.length > 1)
-          throw new AggregateError(
-            errors,
-            'One or more standby candidate units failed to clean up',
-          );
-      },
-    })(process, activation, runtime);
-  } finally {
-    moves.push(...traffic.moves);
-  }
 }
 
 /**
@@ -301,6 +92,8 @@ export function createSwitchTargetBindingHandoff(
     layout?: TrafficSwitchNodeLayout;
     /** Where the node's front proxy sends each route; the node's own route registry when absent. */
     installedRoutes?: InstalledNodeRoutes;
+    /** Effective nginx reader for ungranted project-owned routes; defaults to the node's driver when `installedRoutes` is absent. */
+    effectiveNginx?: EffectiveNginxReader;
     /** Maximum pause ceiling enforced against `singleInstance.maxPauseMs`. */
     maxPauseCeilingMs?: number;
     /** One request through the switch to a service's health path; true when it answered 2xx. */
@@ -326,11 +119,17 @@ export function createSwitchTargetBindingHandoff(
       .sort();
     const client = input.client ?? (await nodeTrafficSwitch(input.layout));
     const roles = await switchRolesOf(process, runtime, mutated, ceilingOptions);
+    const nginxOptions = await resolveSwitchRouteNginxOptions({
+      nodeProfileFile: process.nodeProfileFile,
+      usesDefaultInstalled: input.installedRoutes === undefined,
+      ...(input.effectiveNginx ? { effectiveNginx: input.effectiveNginx } : {}),
+    });
     await assertRoutedThroughSwitch({
       client,
       roles,
       process,
       installed: input.installedRoutes ?? installedNodeRoutes,
+      ...nginxOptions,
     });
     return { client, roles };
   };
@@ -389,7 +188,12 @@ export function createSwitchTargetBindingHandoff(
   };
   const declared: Pick<
     SystemdTargetBindingHandoff,
-    'standbyPorts' | 'preflight' | 'routeUpstreams' | 'explain' | 'prepareDisruptivePause'
+    | 'standbyPorts'
+    | 'preflight'
+    | 'routesBypassSwitch'
+    | 'routeUpstreams'
+    | 'explain'
+    | 'prepareDisruptivePause'
   > = {
     async standbyPorts(project, runtime) {
       if (project && !hasOverlapRoutedSystemdRoles(project, runtime)) return false;
@@ -402,6 +206,32 @@ export function createSwitchTargetBindingHandoff(
         ...(node ? { node } : {}),
         ...(ceilingOptions ?? {}),
       }),
+    async routesBypassSwitch(process, runtime) {
+      if (!hasRoutedSystemdRoles(process.project, runtime)) return null;
+      if (!(await declares())) return null;
+      let client = input.client;
+      if (client === undefined) {
+        const layout = input.layout ?? trafficSwitchNodeLayout();
+        /* A switch that does not answer is the zero-downtime release's own refusal to make. */
+        if ((await observeNodeTrafficSwitch(layout)).status !== 'answering') return null;
+        client = trafficSwitchClient({ socketPath: layout.controlSocket });
+      }
+      const roles = await switchRolesOf(process, runtime, null, ceilingOptions);
+      const outside = await routesOutsideSwitch({
+        client,
+        roles,
+        process,
+        installed: input.installedRoutes ?? installedNodeRoutes,
+        ...(await resolveSwitchRouteNginxOptions({
+          nodeProfileFile: process.nodeProfileFile,
+          usesDefaultInstalled: input.installedRoutes === undefined,
+          ...(input.effectiveNginx ? { effectiveNginx: input.effectiveNginx } : {}),
+        })),
+      });
+      return outside === null || onlyVhostLeft(outside)
+        ? null
+        : describeRoutesOutsideSwitch(outside);
+    },
     async preflight(process, activation, runtime) {
       if (activation.targetBindingStrategy === 'zero-downtime') {
         await resolve(process, activation.actions, runtime);
@@ -420,6 +250,13 @@ export function createSwitchTargetBindingHandoff(
       const settled = await settleSwitchServicesOnCanonical({
         client: target.client,
         services: target.roles.map((role) => role.service),
+        onCandidateUnhealthy: (error, { service, slot }) =>
+          enrichCandidateUnhealthyError(error, {
+            runtime,
+            process,
+            processName: service.process,
+            slot,
+          }),
       });
       moves.push(...settled.moves);
       return {
@@ -440,11 +277,24 @@ export function createSwitchTargetBindingHandoff(
         throw new Error(
           `traffic-switch-state-unreadable: the switch answers 503 until its state is replaced: ${status.stateUnreadable.detail}`,
         );
+      const nginxOptions = await resolveSwitchRouteNginxOptions({
+        nodeProfileFile: process.nodeProfileFile,
+        usesDefaultInstalled: input.installedRoutes === undefined,
+        ...(input.effectiveNginx ? { effectiveNginx: input.effectiveNginx } : {}),
+      });
       const through = await routesThroughSwitch({
         identity: resolveReleaseObservationIdentity(process.project),
         listen: status.listen,
         installed: input.installedRoutes ?? installedNodeRoutes,
         nodeProfileFile: process.nodeProfileFile,
+        routes: switchRoleNginxRoutes(pauseRoles),
+        includeRoot: nginxOptions.includeRoot,
+        ...(nginxOptions.domainPolicies
+          ? { domainPolicies: nginxOptions.domainPolicies }
+          : {}),
+        ...(nginxOptions.effectiveNginx
+          ? { effectiveNginx: nginxOptions.effectiveNginx }
+          : {}),
       });
       const activePauseRoles = pauseRoles.filter(
         (role) =>
@@ -452,7 +302,15 @@ export function createSwitchTargetBindingHandoff(
           status.services.some((service) => service.name === role.service.name),
       );
       if (activePauseRoles.length === 0) return null;
-      return createDisruptiveSwitchPause(target.client, activePauseRoles);
+      return createDisruptiveSwitchPause(target.client, activePauseRoles, {
+        onCandidateUnhealthy: (error, { service, slot }) =>
+          enrichCandidateUnhealthyError(error, {
+            runtime,
+            process,
+            processName: service.process,
+            slot,
+          }),
+      });
     },
   };
   const handoff: SystemdTargetBindingHandoff = Object.assign(run, declared);

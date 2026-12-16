@@ -30,7 +30,15 @@ const PROCESS_ONLY_FIELDS: ReadonlyArray<readonly [keyof ApplicationRole, string
   ['logs', 'log files, and its output goes to the journal'],
   ['runtimeStatePaths', 'runtime state paths, which are bound to a running process'],
   ['stopTimeoutMs', 'a stop timeout, and its run has `run.timeoutMs`'],
+  [
+    'successExitCodes',
+    'exit codes of a stop, and a run proves itself by ending with code 0',
+  ],
   ['probes', 'release probes, which judge a running process'],
+  [
+    'previousBuildAssets',
+    'assets of the previous build, which only a running server answers for',
+  ],
 ];
 
 /**

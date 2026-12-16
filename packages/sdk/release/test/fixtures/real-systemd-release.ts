@@ -97,6 +97,10 @@ interface ProbeRole {
    * after it started, or nothing at all. Absent, it sends nothing and its unit waits for nothing.
    */
   handshake?: { readyAfterMs: number } | 'never';
+  /** The code the program exits with when it is sent `SIGTERM`, as a server that stops by itself. */
+  stopExitCode?: number;
+  /** What its unit counts as a clean stop beside 0 (`SuccessExitStatus`). */
+  successExitCodes?: number[];
 }
 
 /**
@@ -162,6 +166,7 @@ function probeProgram(input: {
   bindingFile: string;
   stateRoot: string;
   handshake: ProbeRole['handshake'];
+  stopExitCode: ProbeRole['stopExitCode'];
 }): string {
   const state = probeStatePath(input.role);
   const ready =
@@ -169,6 +174,11 @@ function probeProgram(input: {
       ? ''
       : `await new Promise((resolve) => setTimeout(resolve, ${input.handshake.readyAfterMs}));
 report.notify = (await notifySystemdReady()).status;
+`;
+  const onStop =
+    input.stopExitCode === undefined
+      ? ''
+      : `process.on('SIGTERM', () => process.exit(${input.stopExitCode}));
 `;
   return `import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { notifySystemdReady } from './sdk/release/src/runtime/systemd-notify.ts';
@@ -195,7 +205,7 @@ attempt('bindingFile', () => readFileSync(${JSON.stringify(input.bindingFile)}))
 attempt('listState', () => readdirSync(${JSON.stringify(input.stateRoot)}));
 attempt('listRuntime', () => readdirSync(${JSON.stringify(`${input.stateRoot}/runtime`)}));
 attempt('listBindings', () => readdirSync(${JSON.stringify(`${input.stateRoot}/runtime/systemd`)}));
-${ready}console.log(JSON.stringify(report));
+${ready}${onStop}console.log(JSON.stringify(report));
 setInterval(() => {}, 1 << 30);
 `;
 }
@@ -272,7 +282,15 @@ export async function probeDeployment(
     processSupervisor: createSystemdSupervisor({
       driver: createSystemdHostDriver(),
       processes: Object.fromEntries(
-        roles.map((role) => [role.name, { unit: unitOf(role.name), boot }]),
+        roles.map((role) => [
+          role.name,
+          {
+            unit: unitOf(role.name),
+            boot: role.successExitCodes
+              ? { ...boot, successExitCodes: role.successExitCodes }
+              : boot,
+          },
+        ]),
       ),
       schedules: probeScheduleBindings(unit.schedules ?? [], unitOf, launcher),
     }),
@@ -358,6 +376,7 @@ export async function prepareProbeRelease(
         bindingFile: systemdBindingEnvironmentFile(layout.stateRoot, role.name),
         stateRoot: layout.stateRoot,
         handshake: role.handshake,
+        stopExitCode: role.stopExitCode,
       }),
       { mode: 0o644 },
     );

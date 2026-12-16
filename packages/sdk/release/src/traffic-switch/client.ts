@@ -32,6 +32,7 @@ import {
 export class TrafficSwitchRefusal extends Error {
   readonly code: TrafficSwitchRefusalCode;
   readonly status: number;
+  readonly detail: string;
   readonly action: string;
 
   constructor(input: {
@@ -39,11 +40,16 @@ export class TrafficSwitchRefusal extends Error {
     status: number;
     message: string;
     action: string;
+    cause?: unknown;
   }) {
-    super(`${input.code}: ${input.message} (${input.action})`);
+    super(
+      `${input.code}: ${input.message} (${input.action})`,
+      input.cause === undefined ? undefined : { cause: input.cause },
+    );
     this.name = 'TrafficSwitchRefusal';
     this.code = input.code;
     this.status = input.status;
+    this.detail = input.message;
     this.action = input.action;
   }
 }

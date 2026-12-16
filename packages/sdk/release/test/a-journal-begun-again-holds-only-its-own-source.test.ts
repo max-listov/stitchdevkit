@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { canonicalJson } from 'stitchdevkit';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
@@ -97,7 +97,7 @@ async function node() {
   const read = async (after: string | null) =>
     NodeReleaseObservationPageSchema.parse(await exporter.read({ after, limit: 50 }));
 
-  return { stateRoot, site, chat, siteRoot, chatRoot, exporter, read };
+  return { stateRoot, catalogFile, site, chat, siteRoot, chatRoot, exporter, read };
 }
 
 /*
@@ -110,7 +110,8 @@ async function node() {
  * explicit `gap` and follows the new journal from its first record.
  */
 test('a journal begun again holds only its own source, and its owner seals the loss to release on', async () => {
-  const { stateRoot, site, chat, siteRoot, chatRoot, exporter, read } = await node();
+  const { stateRoot, catalogFile, site, chat, siteRoot, chatRoot, exporter, read } =
+    await node();
   for (const ordinal of [1, 2, 3])
     await appendObservationEvent(siteRoot, lifecycle(site, ordinal));
   await appendObservationEvent(chatRoot, lifecycle(chat, 1));
@@ -173,10 +174,25 @@ test('a journal begun again holds only its own source, and its owner seals the l
     '--environment',
     'production',
   ];
+  /* The preview says what the reseal does and seals nothing: the boundary is still the next page. */
+  const index = await readFile(path.join(stateRoot, 'index.json'), 'utf8');
+  expect(
+    await runObservationJournalResealCli({
+      args: [...args, '--dry-run'],
+      stateRoot,
+      catalogFile,
+      write: (line) => said.push(line),
+    }),
+  ).toBe(0);
+  expect(said.splice(0)).toEqual([
+    'observation-journal-reseal --dry-run: would seal what the node read through v1-00000000000000000003 and follow the journal from v1-00000000000000000001; nothing was changed',
+  ]);
+  expect(await readFile(path.join(stateRoot, 'index.json'), 'utf8')).toBe(index);
   expect(
     await runObservationJournalResealCli({
       args,
       stateRoot,
+      catalogFile,
       write: (line) => said.push(line),
     }),
   ).toBe(0);
@@ -207,6 +223,7 @@ test('a journal begun again holds only its own source, and its owner seals the l
     await runObservationJournalResealCli({
       args,
       stateRoot,
+      catalogFile,
       write: (line) => said.push(line),
     }),
   ).toBe(1);
@@ -247,7 +264,7 @@ test('a journal begun again between two passes holds its source as well', async 
  * records. The attempt is kept; the event is not written there, and the reseal the refusal names passes.
  */
 test('a run refused for a journal that went back writes nothing into it', async () => {
-  const { stateRoot, site, siteRoot, exporter } = await node();
+  const { stateRoot, catalogFile, site, siteRoot, exporter } = await node();
   for (const ordinal of [1, 2, 3])
     await appendObservationEvent(siteRoot, lifecycle(site, ordinal));
   await exporter.reconcile();
@@ -303,6 +320,7 @@ test('a run refused for a journal that went back writes nothing into it', async 
         'production',
       ],
       stateRoot,
+      catalogFile,
       write: (line) => said.push(line),
     }),
   ).toBe(0);
