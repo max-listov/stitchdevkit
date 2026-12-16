@@ -285,12 +285,14 @@ export const availabilityMeasurement = httpAvailabilityMeasurement({
 - The sampler issues one `GET` per target on a kept-alive `node:http` / `node:https` agent (not
   `fetch`, because Bun's `fetch` automatically retries idempotent `GET` requests on a reset pooled
   connection and would mask `ECONNRESET`).
-- **`requestTimeoutMs` vs `singleInstance` pauses:** `requestTimeoutMs` defaults to `700` ms.
-  During a `singleInstance` pause, `devkit-switch` holds incoming requests until `resume` succeeds
-  instead of returning `502`. If a restart takes 3 s while `requestTimeoutMs` is 700 ms, the
-  sampler marks those held probes `unready` due to client timeout even when no 5xx occurred. Raise
-  `requestTimeoutMs` above the expected pause duration (or interpret timeouts beside
-  `timeline.trafficPauses` and actual 5xx/reset counts).
+- **`requestTimeoutMs` vs `singleInstance` pauses:** `requestTimeoutMs` defaults to `700` ms and
+  is the deadline that separates a fast answer from a slow one, not an available path from an
+  unavailable one. During a `singleInstance` pause, `devkit-switch` holds incoming requests until
+  `resume` succeeds instead of returning `502`. A held probe keeps waiting past its deadline, up to
+  `answerBoundMs` (ten sample intervals within `timeoutMs` when not named), and the ready answer it
+  gets is a slow sample: counted in `slowAnswers`, outside every outage interval, and printed as
+  `no interruption observed · N slow answer(s), slowest Xs over a Ys deadline`. A pause longer than
+  the bound is an outage named `no answer within <bound>ms (TimeoutError)`.
 
 ### Running external traffic during a rehearsal
 
@@ -313,8 +315,9 @@ separately:
   - `status`: `'measured' | 'not-measured' | 'unavailable' | 'incomplete' | 'observer-failed'`
   - When `'measured'`: `interruptionMs` (upper bound in ms), `resolution` (`sampleIntervalMs`,
     `slowestSampleMs`), `coverage` (`startedAt`, `finishedAt`), `sampleCount`, `readySamples`,
-    `unreadySamples`, and `intervals[]` (`startedAt`, `finishedAt`, `durationMs`, `reasons`,
-    `unreadySamples`).
+    `unreadySamples`, `slowAnswers` when a ready answer missed the deadline (`samples`,
+    `slowestAnswerMs`, `deadlineMs`), and `intervals[]` (`startedAt`, `finishedAt`, `durationMs`,
+    `reasons`, `unreadySamples`).
 - `processActivation.timeline.trafficSwitches[]` (at most 2 entries):
   - `generation`: `'candidate' | 'final'`
   - `observedAt`: UTC timestamp

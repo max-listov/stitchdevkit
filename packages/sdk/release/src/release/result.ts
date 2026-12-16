@@ -262,20 +262,36 @@ export function describeServiceAvailability(
   if (availability.status !== 'measured')
     return `${policy} · ${unprobedDowntime(activation)}`;
   const seconds = (availability.interruptionMs / 1000).toFixed(3);
-  if (availability.intervals.length === 0) return `${policy} · no interruption observed`;
+  const slow = slowAnswersClause(availability.slowAnswers);
+  if (availability.intervals.length === 0)
+    return `${policy} · no interruption observed${slow}`;
   const failures = availability.intervals
     .map((interval) => interval.unreadySamples)
     .join('+');
   const resolution = availability.resolution;
   /* A record from before the grid was recorded says so rather than guessing. */
   if (resolution === null) {
-    return `${policy} · interruption at most ${seconds}s across ${availability.intervals.length} outage(s) of ${failures} failed sample(s) at an unrecorded resolution`;
+    return `${policy} · interruption at most ${seconds}s across ${availability.intervals.length} outage(s) of ${failures} failed sample(s) at an unrecorded resolution${slow}`;
   }
   const probe = resolution.slowestSampleMs;
   const grid = `${(resolution.sampleIntervalMs / 1000).toFixed(1)}s grid${
     probe === null ? '' : `, ${(probe / 1000).toFixed(1)}s slowest probe`
   }`;
-  return `${policy} · interruption at most ${seconds}s across ${availability.intervals.length} outage(s) of ${failures} failed sample(s) on a ${grid}`;
+  return `${policy} · interruption at most ${seconds}s across ${availability.intervals.length} outage(s) of ${failures} failed sample(s) on a ${grid}${slow}`;
+}
+
+/**
+ * The answers that came after the probe's deadline, said apart from the outages: the service was
+ * slow then, not down, and a reader who sees only an interruption cannot tell the two apart.
+ */
+function slowAnswersClause(
+  slowAnswers: Extract<
+    ReleaseCommandResult['serviceAvailability'],
+    { status: 'measured' }
+  >['slowAnswers'],
+): string {
+  if (slowAnswers === undefined) return '';
+  return ` · ${slowAnswers.samples} slow answer(s), slowest ${(slowAnswers.slowestAnswerMs / 1000).toFixed(1)}s over a ${(slowAnswers.deadlineMs / 1000).toFixed(1)}s deadline`;
 }
 
 /**

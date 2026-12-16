@@ -713,15 +713,37 @@ requires ready + unready counts to equal the total sample count, intervals to be
 inside coverage, and `interruptionMs` to equal their exact duration sum.
 
 A project whose public path is a set of HTTP addresses does not write the sampler:
-`httpAvailabilityMeasurement({ probeId, targets: [{ id, url, status?, body?, headers? }], sampleIntervalMs, preWindowMs, postWindowMs, timeoutMs, requestTimeoutMs? })`
+`httpAvailabilityMeasurement({ probeId, targets: [{ id, url, status?, body?, headers? }], sampleIntervalMs, preWindowMs, postWindowMs, timeoutMs, requestTimeoutMs?, answerBoundMs? })`
 from `stitchdevkit/release` samples every target in parallel, uncached and without following redirects,
-each request under its own deadline (700 ms when not named) and with the target's `headers` (what a
+each request with a deadline (`requestTimeoutMs`, 700 ms when not named) and with the target's `headers` (what a
 target needs of a request, such as a `host` or an authorization, is said there), and is `ready` when each answers the
 expected status (200) and, when `body` is a schema, a JSON body it accepts; otherwise the reason names
 each failing target with its status or the class of the transport failure. `sampleHttpTargets` is the
-same sample for a project that reads that health between releases.
+same sample for a project that reads that health between releases; it waits only for the deadline
+unless it is given an `answerBoundMs`.
 
-A sampler answers `'ready' | 'unready'` or `{ status, reason }`. The reason is the probe's own
+The deadline separates a fast answer from a slow one, not an available path from an unavailable one.
+A request that misses it is not aborted: it waits up to the answer bound, `answerBoundMs`, and when
+not named ten sample intervals within `timeoutMs`, never less than the deadline. Ten intervals keep a
+slow sample from stretching the grid more than tenfold while still waiting out a restart that holds
+requests for seconds. A ready answer in that time is a `ready` sample with `slow: { answerMs, deadlineMs }`;
+a refused or reset connection, a wrong status or body, or no answer within the bound (`<id>: no answer
+within <bound>ms (TimeoutError)`) is `unready`. The measurement tells the observer its bound
+(`sampleTimeoutMs`, the bound plus one second for the sampler to turn its own abort into a verdict),
+so a slow sample is not cut short as an observer error. Measured on a production node before this:
+three probe requests over a 2.5 s deadline were printed as 16.6 s of interruption on a 3 s grid while
+an independent client sent 3078 requests through the same window and every one was answered 200,
+the slowest in 11.2 s; a single-instance service paused while it restarted and the traffic switch
+held its requests.
+
+The observer takes one sample at a time, the next one interval after the last answer, so samples never
+overlap and a slow one stretches the grid instead of stacking requests. Past `sampleTimeoutMs`
+(`min(sampleIntervalMs, timeoutMs)` for a policy that names none) it records an observer error and
+aborts the signal it passed the sample. `stop` lets the loop's sample in flight finish before it takes
+the last one, so the record stays in the order it was sampled and no request outlives `stop`.
+
+A sampler answers `'ready' | 'unready'` or `{ status, reason, slow? }`, and is handed
+`{ signal }`, aborted when the observer stops waiting for it. The reason is the probe's own
 account of the failure, bounded at 200 characters and four per outage, deduplicated and taken from
 the onset; it is attached to the interval it explains and discarded beside `ready`, where it would
 explain nothing. Printing it instead does not work: the durable attempt log is a stream of events
@@ -737,6 +759,17 @@ each interval carries `unreadySamples` — the grid alone cannot separate one sl
 consecutive failures, because both produce the same number. `resolution` is `null` on records
 written before it was measured: the interval those samples used is not recoverable, and inventing
 one would make the error bar a fiction.
+
+Slow answers are counted apart: `slowAnswers: { samples, slowestAnswerMs, deadlineMs }` names how
+many ready samples were answered after their deadline, the slowest answer and the deadline it missed.
+They are counted among `readySamples` and enter no interval, so `interruptionMs` stays the bound on
+time nobody was answered. The field is optional and absent when there were none, so a record without
+slow answers is the record an older writer wrote, and an older reader drops it and still finds its
+counts summing. A slow answer is an optional field on a `ready` sample rather than a new sample
+status for the same reason: a reader that knows `ready | unready | observer-error` still reads it,
+and reads it as ready. The release line says both apart: `no interruption observed · 3 slow
+answer(s), slowest 4.5s over a 2.5s deadline`, and after an outage the same clause follows the
+interruption.
 
 Observation append or sampler failure is fail-open for the release verdict and is recorded as
 `observationFailure` or `observer-failed` evidence.

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.317.1 — 2026-12-17
+
+Stops counting a slow but successful availability answer as downtime.
+
+### Fixed
+
+- Record an HTTP availability request that misses its deadline but still gets a ready answer as a slow `ready` sample, not an outage, so a release whose service only answered late no longer prints `interruption at most …` ([release-observation.md](../../docs/architecture/release-observation.md#availability)).
+  - `httpAvailabilityMeasurement` keeps a request running past `requestTimeoutMs` up to `answerBoundMs` (ten sample intervals within `timeoutMs` when not named); a refused or reset connection, a wrong status or body, or no answer within the bound stays an outage, named `no answer within <bound>ms (TimeoutError)`.
+  - Adds optional `slow: { answerMs, deadlineMs }` to a `ready` verdict and sample and optional `slowAnswers: { samples, slowestAnswerMs, deadlineMs }` to measured evidence, counted among `readySamples` and absent when there were none, so older receipts and readers are unaffected.
+  - Prints slow answers apart from outages: `no interruption observed · 3 slow answer(s), slowest 4.5s over a 2.5s deadline`.
+  - Adds optional `sampleTimeoutMs` to `ReleaseAvailabilityPolicy` and hands each sample `{ signal }`; the observer never overlaps samples, aborts a sample it stops waiting for, and lets the sample in flight finish before `stop` takes the last one.
+
 ## 0.317.0 — 2026-12-16
 
 Adds traffic-switch injection, vhost recognition, initial-release recovery, one trial command for every family package, and Next.js skew protection.

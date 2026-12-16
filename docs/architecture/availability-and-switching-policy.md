@@ -77,6 +77,13 @@ sample naming `ECONNRESET`. The sampler does not use `fetch` for this, because B
 idempotent request again on a new connection when a pooled one is reset, and the reset a client met
 would have been measured as a ready answer from the next process.
 
+`requestTimeoutMs` is a deadline for speed, not for availability. A request that misses it keeps
+waiting up to `answerBoundMs` (ten sample intervals within `timeoutMs` when not named, never less
+than the deadline), and a ready answer in that time is a `ready` sample marked `slow` with its
+answer time: the service was slow, not down, and the release says so apart from any outage
+(`slowAnswers`, [release-observation.md](./release-observation.md#availability)). A refused or reset
+connection, a wrong status or body, or no answer within the bound is unready as before.
+
 A target that a local backend routes by name declares the headers each of its samples sends,
 `Host` included (`{ id, url, headers: { Host: 'app.example.invalid' } }`), so the backend is asked
 the way the proxy in front of it asks. The measurement takes no request function of the caller's:

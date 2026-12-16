@@ -15,12 +15,32 @@ export const AVAILABILITY_REASON_MAX_LENGTH = 200;
 /** At most this many reasons per outage, taken from its onset. */
 export const AVAILABILITY_REASONS_PER_INTERVAL = 4;
 
+/**
+ * A ready answer that came after the probe's deadline: the service was slow, not down.
+ *
+ * A request that outlives its deadline and is then answered as a ready target answers is not an
+ * outage, and counting it as one printed a release that failed nobody as sixteen seconds of
+ * interruption: three probe requests missed a 2.5s deadline while an independent client in the
+ * same window had every one of 3078 requests answered 200, the slowest in 11.2s. The answer is
+ * kept as a `ready` sample with this beside it, rather than as a new status, so a reader that
+ * knows only `ready | unready | observer-error` still reads the record and still counts it ready.
+ */
+const AvailabilitySlowAnswerSchema = z.object({
+  /** How long the slowest late target took to answer. */
+  answerMs: z.number().int().nonnegative(),
+  /** The deadline it missed: answers slower than this are slow, not failed. */
+  deadlineMs: z.number().int().positive(),
+});
+export type AvailabilitySlowAnswer = z.infer<typeof AvailabilitySlowAnswerSchema>;
+
 export const ReleaseAvailabilityVerdictSchema = z.union([
   z.enum(['ready', 'unready']),
   z.object({
     status: z.enum(['ready', 'unready']),
     /** Why, in the probe's own words. Truncated rather than refused. */
     reason: z.string().min(1).optional(),
+    /** Beside `ready` only: the answer came, after the deadline. Ignored beside `unready`. */
+    slow: AvailabilitySlowAnswerSchema.optional(),
   }),
 ]);
 export type ReleaseAvailabilityVerdict = z.infer<typeof ReleaseAvailabilityVerdictSchema>;
@@ -37,7 +57,10 @@ export type ReleaseAvailabilityVerdict = z.infer<typeof ReleaseAvailabilityVerdi
  * all, and not one word anywhere about which target was down. The number
  * survived; the only thing that could explain it did not.
  */
-type ReleaseAvailabilitySampleFunction = () => Promise<ReleaseAvailabilityVerdict>;
+type ReleaseAvailabilitySampleFunction = (context?: {
+  /** Aborted when the observer stops waiting for this sample; a probe that holds a request ends it. */
+  signal?: AbortSignal;
+}) => Promise<ReleaseAvailabilityVerdict>;
 
 /** Bound a probe's account without discarding it: the first words identify. */
 export function boundAvailabilityReason(reason: string): string | null {
@@ -54,6 +77,12 @@ export const ReleaseAvailabilityPolicySchema = z.object({
   preWindowMs: z.number().int().nonnegative().max(300_000),
   postWindowMs: z.number().int().nonnegative().max(300_000),
   timeoutMs: z.number().int().min(100).max(900_000),
+  /*
+   * How long the observer waits for one sample before it records an observer error and aborts the
+   * sample's signal; `min(sampleIntervalMs, timeoutMs)` when not named. A probe that waits for a
+   * slow answer past the grid names its own bound here, so the observer does not cut it short.
+   */
+  sampleTimeoutMs: z.number().int().min(10).max(960_000).optional(),
   sample: z.custom<ReleaseAvailabilitySampleFunction>(
     (value) => typeof value === 'function',
     { error: 'availability sample must be a function' },
@@ -76,6 +105,8 @@ export const ReleaseAvailabilitySampleSchema = z.object({
    * nearly half.
    */
   durationMs: z.number().int().nonnegative().nullable().default(null),
+  /* Beside `ready` only, and absent when the answer met its deadline. */
+  slow: AvailabilitySlowAnswerSchema.optional(),
 });
 export type ReleaseAvailabilitySample = z.infer<typeof ReleaseAvailabilitySampleSchema>;
 /** What a caller writes: a sample with nothing to explain writes no reason. */
@@ -139,6 +170,20 @@ export const ReleaseAvailabilityEvidenceSchema = z
       sampleCount: z.number().int().positive(),
       readySamples: z.number().int().nonnegative(),
       unreadySamples: z.number().int().nonnegative(),
+      /*
+       * The ready samples whose answer came after the probe's deadline, counted among
+       * `readySamples` and outside every interval. Absent when there were none, so a record without
+       * slow answers is the record an older writer wrote, and an older reader drops the field and
+       * still reads the counts it knows, which sum as before.
+       */
+      slowAnswers: z
+        .object({
+          samples: z.number().int().positive(),
+          slowestAnswerMs: z.number().int().nonnegative(),
+          /* The deadline the slowest answer missed. */
+          deadlineMs: z.number().int().positive(),
+        })
+        .optional(),
       intervals: z.array(
         z.object({
           startedAt: UtcInstantSchema,
@@ -191,6 +236,16 @@ export const ReleaseAvailabilityEvidenceSchema = z
         code: 'custom',
         path: ['sampleCount'],
         message: 'availability sample counts must sum to sampleCount',
+      });
+    }
+    if (
+      evidence.slowAnswers !== undefined &&
+      evidence.slowAnswers.samples > evidence.readySamples
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['slowAnswers', 'samples'],
+        message: 'slow answers are ready samples and cannot outnumber them',
       });
     }
     const coverageStarted = new Date(evidence.coverage.startedAt).getTime();

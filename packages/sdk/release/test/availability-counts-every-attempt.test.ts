@@ -85,7 +85,7 @@ test('a target that keeps its connections is ready on the same connections, samp
   }
 });
 
-test('a target that does not answer within the request deadline is named by the deadline', async () => {
+test('a target that does not answer within the answer bound is named by the bound', async () => {
   const silent = Bun.listen({
     hostname: '127.0.0.1',
     port: 0,
@@ -100,10 +100,13 @@ test('a target that does not answer within the request deadline is named by the 
       postWindowMs: 0,
       timeoutMs: 5_000,
       requestTimeoutMs: 200,
+      answerBoundMs: 400,
     });
+    /* The observer waits longer than the request does, so the bound decides, not the observer. */
+    expect(measurement.sampleTimeoutMs).toBeGreaterThan(400);
     expect(await measurement.sample()).toEqual({
       status: 'unready',
-      reason: 'api: TimeoutError',
+      reason: 'api: no answer within 400ms (TimeoutError)',
     });
   } finally {
     silent.stop(true);
