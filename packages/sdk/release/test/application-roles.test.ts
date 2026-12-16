@@ -93,7 +93,7 @@ describe('two HTTP roles and one role without a listener', () => {
   test('a role that declares no readiness still gets no probe', () => {
     /*
      * Under managed systemd a second role must declare both a unit and a
-     * readiness, so the case is written where it is expressible: pm2 keeps the
+     * readiness, so the case is written where it is expressible: the supervisor keeps the
      * roles in one supervisor and a role may honestly prove nothing.
      */
     const declaration = ManagedApplicationReleaseDeclarationSchema.parse({

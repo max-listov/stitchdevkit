@@ -1,12 +1,8 @@
 import path from 'node:path';
 import { readTextOrNull, statOrNull } from '../../../src/fs-presence.ts';
 import { parseJsonOrNull } from '../../../src/json-text.ts';
-import {
-  type AppDeclaration,
-  AppDeclarationSchema,
-  type AppRole,
-  appHealthSpec,
-} from '../app/define-app.ts';
+import { type AppRole, appHealthSpec } from '../app/app-schemas.ts';
+import { type AppDeclaration, AppDeclarationSchema } from '../app/define-app.ts';
 import type { ReleaseObservationIdentity } from '../contract/observation.ts';
 import {
   type DevStandCommand,

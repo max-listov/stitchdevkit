@@ -42,28 +42,6 @@ const ResidentReadOperationSchema = z.enum([
 /* Sorted from the declaration, so the schema's ordering rule cannot be missed. */
 export const RESIDENT_READ_OPERATIONS = ResidentReadOperationSchema.options.toSorted();
 
-/**
- * Operations a node of an earlier DevKit still advertises in the manifest it wrote. Two versions read
- * one manifest while a fleet updates (a node's own update, a peer's snapshot in `devkit apps`), so a
- * retired name is passed over when read and never written. One release long: `node-publications-read`
- * left in 0.313.0, and this list is emptied in the release after it.
- */
-const RETIRED_RESIDENT_READ_OPERATIONS: ReadonlySet<string> = new Set([
-  'node-publications-read',
-]);
-
-const AdvertisedResidentReadOperationsSchema = z.preprocess(
-  (value) =>
-    Array.isArray(value)
-      ? value.filter(
-          (operation) =>
-            typeof operation !== 'string' ||
-            !RETIRED_RESIDENT_READ_OPERATIONS.has(operation),
-        )
-      : value,
-  z.array(ResidentReadOperationSchema).min(1),
-);
-
 export const NodePlaneManifestSchema = z
   .strictObject({
     schema: z.literal('node-plane-manifest/v1'),
@@ -134,7 +112,7 @@ export const NodePlaneManifestSchema = z
          * unique and canonically sorted so two readers serving the same set
          * cannot write two different manifests.
          */
-        operations: AdvertisedResidentReadOperationsSchema,
+        operations: z.array(ResidentReadOperationSchema).min(1),
         transport: z.literal('local-unix'),
       })
       .nullable(),

@@ -257,7 +257,7 @@ describe('static target retirement and route registry cleanup', () => {
     expect(record.detail).toContain('docker');
   });
 
-  test('no-profile cleanup fallback retires static-only previews while refusing supervised pm2 targets', async () => {
+  test('no-profile cleanup fallback retires static-only previews while refusing supervised targets', async () => {
     const runPreviewSweep = async (
       targets: HostAppsCatalog['deployments'][number]['targets'],
     ) => {

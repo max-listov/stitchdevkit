@@ -6,9 +6,9 @@ import type { ReleaseProcessSupervisor } from '../src/contract/adapters.ts';
 import { createReleaseLayout } from '../src/engine/layout.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { ReleaseAttemptSchema } from '../src/engine/outcome-schema.ts';
+import { runRelease } from '../src/engine/release.ts';
 import { candidateGateStateRoot } from '../src/engine/release-binding.ts';
 import { boundReleaseProject } from './fixtures/bound-release-project.ts';
-import { runRelease } from './fixtures/release-without-pm2.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 /** Whether a path is there; a missing one is the answer, not a failure. */

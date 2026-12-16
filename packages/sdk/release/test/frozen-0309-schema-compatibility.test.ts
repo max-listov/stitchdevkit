@@ -7,6 +7,7 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import type { ReleaseProcessSupervisor } from '../src/contract/adapters.ts';
 import { createReleaseLayout, getActiveReleaseSha } from '../src/engine/layout.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
+import { runRelease } from '../src/engine/release.ts';
 import { HostAppRowSchema, HostAppsSnapshotSchema } from '../src/host-apps/contract.ts';
 import { ManagedApplicationReleaseDeclarationSchema } from '../src/managed-application/managed-application-release-schema.ts';
 import {
@@ -19,25 +20,24 @@ import {
 } from '../src/node/memory/stand-pause.ts';
 import { ReleaseMemoryFileSchema } from '../src/node/policy/release-memory-contract.ts';
 import { boundReleaseProject } from './fixtures/bound-release-project.ts';
-import { runRelease } from './fixtures/release-without-pm2.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 const tempRoot = temporaryRoots();
 
 /**
- * Frozen 0.309 wire schemas as published before PM2 removal.
+ * Frozen 0.309 wire schemas as published before legacy supervisor removal.
  *
- * Emitted 0.310 artifacts must remain parseable by 0.309 readers on rolling hosts
+ * Emitted 0.310+ artifacts must remain parseable by 0.309 readers on rolling hosts
  * for the contracts that survived (release-memory/v1, release-memory-pause/v1,
- * host-apps-snapshot/v3), while removed PM2/pidfile fields fail closed by name.
+ * host-apps-snapshot/v3), while removed legacy/pidfile fields fail closed by name.
  */
 const Frozen0309ReleaseMemoryFileSchema = z.strictObject({
   schema: z.literal('release-memory/v1'),
-  pausePm2: z
+  pauseLegacy: z
     .array(z.strictObject({ name: z.string().min(1), reason: z.string().min(1) }))
     .max(32)
     .optional(),
-  keepPm2: z
+  keepLegacy: z
     .array(z.strictObject({ name: z.string().min(1), reason: z.string().min(1) }))
     .max(32)
     .optional(),
@@ -62,7 +62,7 @@ const Frozen0309PauseRecordSchema = z.strictObject({
     })
     .loose(),
   stands: z.array(z.string().min(1)),
-  standKinds: z.record(z.string().min(1), z.enum(['pm2', 'systemd'])).optional(),
+  standKinds: z.record(z.string().min(1), z.enum(['legacy', 'systemd'])).optional(),
   pausedAt: z.string().min(1),
 });
 
@@ -71,7 +71,7 @@ const Frozen0309SnapshotV3RowSchema = z
     selector: z.string().min(1),
     state: z.string().min(1),
     unit: z.string().nullable(),
-    contract: z.enum(['operator-v1', 'pm2', 'static', 'unsupported']),
+    contract: z.enum(['operator-v1', 'legacy', 'static', 'unsupported']),
   })
   .loose();
 
@@ -84,7 +84,7 @@ const Frozen0309SnapshotV3Schema = z
   .loose();
 
 describe('frozen 0.309 schema compatibility and removed-contract refusals', () => {
-  test('release-memory/v1 emitted by 0.310 parses under frozen 0.309 schema; pausePm2 and keepPm2 are refused', () => {
+  test('release-memory/v1 emitted by 0.310+ parses under frozen 0.309 schema; unknown legacy pause/keep keys are refused', () => {
     const policy = ReleaseMemoryFileSchema.parse({
       schema: 'release-memory/v1',
       pauseSystemd: [{ unit: 'shop-web-dev.service', reason: 'dev watcher' }],
@@ -95,14 +95,14 @@ describe('frozen 0.309 schema compatibility and removed-contract refusals', () =
 
     const legacyPause = ReleaseMemoryFileSchema.safeParse({
       schema: 'release-memory/v1',
-      pausePm2: [{ name: 'shop-dev', reason: 'legacy' }],
+      pauseLegacy: [{ name: 'shop-dev', reason: 'legacy' }],
     });
     expect(legacyPause.success).toBe(false);
 
     const legacyKeep = ReleaseMemoryFileSchema.safeParse({
       schema: 'release-memory/v1',
       pauseSystemd: [{ unit: 'shop-web-dev.service', reason: 'dev watcher' }],
-      keepPm2: [{ name: 'shop-worker', reason: 'legacy' }],
+      keepLegacy: [{ name: 'shop-worker', reason: 'legacy' }],
     });
     expect(legacyKeep.success).toBe(false);
   });
@@ -156,7 +156,7 @@ describe('frozen 0.309 schema compatibility and removed-contract refusals', () =
           namespace: 'pid:[1]',
           startId: '12345',
         },
-        stands: ['legacy-pm2-stand'],
+        stands: ['legacy-stand'],
         pausedAt: '2026-12-08T00:00:00.000Z',
       })}\n`,
     );
@@ -219,10 +219,9 @@ describe('frozen 0.309 schema compatibility and removed-contract refusals', () =
       'operator-v1',
     );
 
-    const legacyContractValue = ['p', 'm', '2'].join('');
     const readBackLegacy = HostAppRowSchema.parse({
       ...baseRow,
-      contract: legacyContractValue,
+      contract: 'legacy-contract',
     });
     expect(readBackLegacy.contract).toBe('unsupported');
     const readBackFuture = HostAppRowSchema.parse({
@@ -244,7 +243,7 @@ describe('frozen 0.309 schema compatibility and removed-contract refusals', () =
     const withLegacyMode = ManagedApplicationReleaseDeclarationSchema.safeParse({
       ...base,
       runtime: {
-        mode: 'pm2',
+        mode: 'legacy-supervisor',
         launcher: '/usr/local/bin/bun',
         user: 'app',
         group: 'app',
@@ -263,7 +262,7 @@ describe('frozen 0.309 schema compatibility and removed-contract refusals', () =
     expect(withSystemdMode.success).toBe(false);
   });
 
-  test.each([['pm2'], ['legacy-custom']])(
+  test.each([['legacy-supervisor'], ['legacy-custom']])(
     'rollback into a retained manifest declaring unsupported target kind %s refuses before the first supervisor stop',
     async (unsupportedKind) => {
       const fixture = await createReleaseFixture({ retainedReleases: 2 });

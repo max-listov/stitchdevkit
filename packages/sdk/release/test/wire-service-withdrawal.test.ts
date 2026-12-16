@@ -26,13 +26,13 @@ type Withdraw = (
 ) => Promise<{ status: string }>;
 
 /*
- * A PM2 generation names its whole binding and calls the shared withdrawal; a systemd unit passes its
+ * A direct withdrawal names its whole binding and calls the shared helper; a systemd unit passes its
  * socket to the installed command. The same scenarios run against both, because a service taken back
  * by one owner and left by the other is the failure these tests exist to catch.
  */
 const owners: Array<[string, Withdraw]> = [
   [
-    'pm2 generation fence',
+    'direct binding fence',
     async (n, socketPath, check) => {
       const paths = hostAppsPlatformPaths({ platform: 'linux', targetRoot: n.root });
       const fence: WireServiceFence = {

@@ -10,6 +10,7 @@ import { readReleaseMetadata, writeReleaseMetadata } from '../src/engine/metadat
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { ReleaseAttemptSchema } from '../src/engine/outcome-schema.ts';
 import { validateRehearsalReceipt } from '../src/engine/rehearsal-receipt.ts';
+import { runRelease } from '../src/engine/release.ts';
 import { ComponentReleasePlanSchema } from '../src/plan/component-plan-contract.ts';
 import { ProcessActivationFailure } from '../src/process/process-activation.ts';
 import {
@@ -18,7 +19,6 @@ import {
 } from '../src/product/product-release-registry.ts';
 import { ReleaseUnitSchema } from '../src/release/unit-contract.ts';
 import { boundReleaseProject } from './fixtures/bound-release-project.ts';
-import { runRelease } from './fixtures/release-without-pm2.ts';
 import { manifestReleaseFixture } from './runtime-manifest-fixture.ts';
 
 async function commitVersion(root: string, version: string): Promise<string> {

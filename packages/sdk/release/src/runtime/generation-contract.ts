@@ -12,37 +12,6 @@ import {
   WireServiceSchema,
 } from '../contract/wire-service-contract.ts';
 
-/**
- * Retired `0.309.x` process fields retained ONLY inside `ContentSchema` so historical sealed
- * `runtime-generation/v1` records remain readable and cryptographically verifiable against
- * their original SHA-256 `digest`. New declarations still pass strict `ReleaseProcessSchema`.
- */
-const SealedHistoricalStopExitPolicySchema = z.strictObject({
-  kind: z.literal('signal-exit-code'),
-  codes: z
-    .array(z.union([z.literal(130), z.literal(143)]))
-    .min(1)
-    .max(2)
-    .refine(
-      (codes) => new Set(codes).size === codes.length,
-      'signal exit codes must be unique',
-    ),
-});
-
-const SealedHistoricalRestartPolicySchema = z.strictObject({
-  maxMemoryBytes: z.number().int().positive().optional(),
-  minUptimeMs: z.number().int().nonnegative().optional(),
-  maxRestarts: z.number().int().nonnegative().optional(),
-  backoffMs: z.number().int().positive().optional(),
-});
-
-const SealedReleaseProcessSchema = z.strictObject({
-  ...ReleaseProcessSchema.shape,
-  stopExitPolicy: SealedHistoricalStopExitPolicySchema.optional(),
-  interpreterArgs: z.array(z.string()).max(256).optional(),
-  restart: SealedHistoricalRestartPolicySchema.optional(),
-});
-
 const RuntimeGenerationBootShape = {
   executable: AbsolutePathSchema,
   interpreter: AbsolutePathSchema.optional(),
@@ -71,7 +40,7 @@ const ContentCommonShape = {
 
 export const ContentSchema = z.strictObject({
   ...ContentCommonShape,
-  process: SealedReleaseProcessSchema,
+  process: ReleaseProcessSchema,
   boot: RuntimeGenerationBootSchema,
 });
 
@@ -145,15 +114,6 @@ const ObservationSealedReleaseProcessSchema = z
     wireServices: z.array(ObservationWireServiceRequestSchema).min(1).max(16).optional(),
     singleInstance: ObservationSingleInstanceSchema.optional(),
     logs: z.object(ReleaseProcessSchema.shape.logs.shape).catchall(z.json()),
-    stopExitPolicy: z
-      .object(SealedHistoricalStopExitPolicySchema.shape)
-      .catchall(z.json())
-      .optional(),
-    interpreterArgs: z.array(z.string()).max(256).optional(),
-    restart: z
-      .object(SealedHistoricalRestartPolicySchema.shape)
-      .catchall(z.json())
-      .optional(),
   })
   .catchall(z.json());
 
@@ -174,18 +134,12 @@ export const ObservationRuntimeGenerationSchema: z.ZodType<RuntimeGeneration> = 
 
 const KNOWN_GENERATION_KEYS = new Set([...Object.keys(ContentSchema.shape), 'digest']);
 const KNOWN_BOOT_KEYS = new Set(Object.keys(RuntimeGenerationBootSchema.shape));
-const KNOWN_PROCESS_KEYS = new Set(Object.keys(SealedReleaseProcessSchema.shape));
+const KNOWN_PROCESS_KEYS = new Set(Object.keys(ReleaseProcessSchema.shape));
 const KNOWN_LOGS_KEYS = new Set(Object.keys(ReleaseProcessSchema.shape.logs.shape));
 const KNOWN_OS_IDENTITY_KEYS = new Set(Object.keys(RuntimeOsIdentitySchema.shape));
 const KNOWN_WIRE_SERVICE_KEYS = new Set(Object.keys(WireServiceSchema.shape));
 const KNOWN_WIRE_KIT_SERVICE_KEYS = new Set(Object.keys(WireKitServiceSchema.shape));
 const KNOWN_SINGLE_INSTANCE_KEYS = new Set(Object.keys(SingleInstancePolicySchema.shape));
-const KNOWN_STOP_EXIT_KEYS = new Set(
-  Object.keys(SealedHistoricalStopExitPolicySchema.shape),
-);
-const KNOWN_RESTART_KEYS = new Set(
-  Object.keys(SealedHistoricalRestartPolicySchema.shape),
-);
 
 export function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -242,16 +196,4 @@ export function collectUnknownRuntimeGenerationKeys(
       found,
     );
   }
-  recordUnknownObjectKeys(
-    proc.stopExitPolicy,
-    KNOWN_STOP_EXIT_KEYS,
-    `${processPrefix}.stopExitPolicy`,
-    found,
-  );
-  recordUnknownObjectKeys(
-    proc.restart,
-    KNOWN_RESTART_KEYS,
-    `${processPrefix}.restart`,
-    found,
-  );
 }

@@ -452,7 +452,7 @@ describe('lightweight file-lock run queue without Linux cgroups', () => {
     expect(unmanagedRun.exitCode).toBe(0);
     expect(unmanagedRun.stderr).toContain('this node declares no run envelope');
 
-    /* node-policy write/check/show handle node-run-queue/v1 without host-resources.json or PM2. */
+    /* node-policy write/check/show handle node-run-queue/v1 without host-resources.json. */
     const candidateDir = await tempRoot('lightweight-policy-src-');
     const candidateFile = path.join(candidateDir, NODE_RUN_QUEUE_POLICY_FILE);
     const customState = path.join(bareNodeRoot, 'custom-queue-state');

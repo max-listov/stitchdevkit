@@ -9,6 +9,7 @@ import { createReleaseLayout, getActiveReleaseSha } from '../src/engine/layout.t
 import { readReleaseMetadata } from '../src/engine/metadata.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { ReleaseAttemptSchema } from '../src/engine/outcome-schema.ts';
+import { runRelease } from '../src/engine/release.ts';
 import { abandonedReleaseSha } from '../src/engine/run/finalize.ts';
 import { verifyRelease } from '../src/engine/stages/verify.ts';
 import { ProcessActivationFailure } from '../src/process/process-activation.ts';
@@ -21,7 +22,6 @@ import { readReleaseTerminalResult } from '../src/release/terminal-result.ts';
 import { readPublishedRuntimeManifestSha } from '../src/runtime/manifest-registry.ts';
 import { ReleaseInvocationFailure } from '../src/transports/invocation-failure.ts';
 import { boundReleaseProject } from './fixtures/bound-release-project.ts';
-import { handoffCommands, runRelease } from './fixtures/release-without-pm2.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 for (const phase of ['before-stop', 'partial-stop', 'after-start', 'post-readback'])
@@ -322,8 +322,6 @@ test('a receipt failure after publication retains the published target and a ter
     activationCompleted: attempt.processActivation?.progress?.activationCompleted,
     failure: attempt.failureDetail,
   }).toMatchObject({ status: 'failed', activationCompleted: true });
-  /* Systemd-to-systemd activation never invokes the legacy PM2 handoff. */
-  expect(handoffCommands).toEqual([]);
   expect(attempt.finishedAt).not.toBeNull();
   expect(attempt.runtimePublication).toMatchObject({
     status: 'published',

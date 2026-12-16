@@ -70,7 +70,7 @@ test('domain observation is independent of generator policy and refuses duplicat
     memoryHighBytes: null,
     memoryLimitBytes: null,
     tasksCurrent: null,
-    contract: 'pm2',
+    contract: 'operator-v1',
   });
   const read = async (text: string, domainPolicies = [policy]) =>
     createHostRoutingInventoryReader({

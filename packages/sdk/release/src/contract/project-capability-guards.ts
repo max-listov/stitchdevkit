@@ -52,6 +52,7 @@ export function isDatabaseCapability(value: unknown): value is ReleaseDatabaseCa
     typeof Reflect.get(adapter, 'id') === 'string' &&
     hasFunction(adapter, 'inspect') &&
     hasFunction(adapter, 'assertSafe') &&
+    hasFunction(adapter, 'safetyPolicy') &&
     maintenanceValid &&
     (ordering === undefined ||
       ordering === 'build-before-migrate' ||

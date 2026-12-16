@@ -486,9 +486,6 @@ export async function activateSystemd(
       await input.switchCurrent();
     }
     await activation.disruptivePause?.resume();
-    input.onRollbackActivation?.(() =>
-      undoSystemdActivation(runtime, context, input, activation),
-    );
     operations.push({ id: 'save', durationMs: 0 });
     const trafficPauses = activation.disruptivePause?.records ?? [];
     return {

@@ -24,7 +24,6 @@ import {
   HostAppsProfileSchema,
 } from '../profile.ts';
 import type { HostAppsInstallInput, HostAppsPaths } from './contract.ts';
-import { migrateLegacyPm2Profile } from './legacy-pm2-profile.ts';
 
 const PackageSchema = z.object({ version: ReleaseVersionSchema });
 
@@ -122,7 +121,6 @@ async function dropRemovedNodeWorkerCaller(
  */
 async function readInstalledProfile(
   profileFile: string,
-  platform: NodeJS.Platform,
 ): Promise<HostAppsProfile | undefined> {
   const text = await readTextOrNull(profileFile);
   if (text === null) return undefined;
@@ -133,20 +131,7 @@ async function readInstalledProfile(
   );
   const parsed = HostAppsProfileSchema.safeParse(current);
   if (parsed.success) return parsed.data;
-  const migrated = migrateLegacyPm2Profile({ platform, current });
-  if (!migrated.migrated)
-    throw new Error(
-      explainUnreadableHostAppsProfile(
-        profileFile,
-        migrated.validationError ?? parsed.error,
-      ),
-    );
-  const backup = `${profileFile}.legacy-pm2`;
-  await writeOneTimeProfileBackup(backup, text);
-  console.error(
-    `→ node profile: migrated legacy 0.309.x profile (${migrated.changes.join(', ')}); original saved as ${backup}`,
-  );
-  return migrated.profile;
+  throw new Error(explainUnreadableHostAppsProfile(profileFile, parsed.error));
 }
 
 /**
@@ -314,7 +299,7 @@ export async function resolveInstalledProfile(input: {
   version: string;
 }): Promise<InstalledProfile> {
   const { installer, platform, paths, version } = input;
-  const preserved = await readInstalledProfile(paths.profileFile, platform);
+  const preserved = await readInstalledProfile(paths.profileFile);
   const declaredNodeId = installer.nodeId ?? preserved?.nodeId;
   await applyDeclaredRename({
     stateRoot: paths.stateRoot,

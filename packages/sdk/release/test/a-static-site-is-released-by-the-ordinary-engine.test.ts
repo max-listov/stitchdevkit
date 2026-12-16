@@ -12,13 +12,13 @@ import {
   ReleaseOptionsSchema,
 } from '../src/engine/options-schema.ts';
 import { ReleaseAttemptSchema } from '../src/engine/outcome-schema.ts';
+import { runRelease } from '../src/engine/release.ts';
 import { registerHostAppsDeployment } from '../src/host-apps/catalog.ts';
 import type { HostAppsDriver } from '../src/host-apps/driver-contract.ts';
 import { createHostAppsOperator } from '../src/host-apps/operator.ts';
 import { initializeProductReleaseRegistry } from '../src/product/product-release-registry.ts';
 import { readProductionRuntimeManifest } from '../src/runtime/manifest.ts';
 import { boundReleaseProject } from './fixtures/bound-release-project.ts';
-import { runRelease } from './fixtures/release-without-pm2.ts';
 import { staticSiteFixture } from './fixtures/static-site.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 

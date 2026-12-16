@@ -131,7 +131,8 @@ const ReleaseExplainEnvironmentNamesSchema = z.strictObject({
 const ReleaseExplainMigrationsSchema = z.strictObject({
   engine: z.string().min(1),
   root: z.string().min(1),
-  lockFile: z.string().min(1),
+  lockFile: z.string().min(1).optional(),
+  squashedMigrations: z.array(z.string().min(1)).optional(),
 });
 
 /**
@@ -288,7 +289,8 @@ export const ReleaseExplainReaderSchema = z.looseObject({
     .looseObject({
       engine: z.string().min(1),
       root: z.string().min(1),
-      lockFile: z.string().min(1),
+      lockFile: z.string().min(1).optional(),
+      squashedMigrations: z.array(z.string().min(1)).optional(),
     })
     .optional(),
   trafficSwitching: TolerantTrafficSwitchingSchema.optional(),

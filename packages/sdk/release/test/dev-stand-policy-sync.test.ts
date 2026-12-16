@@ -104,7 +104,7 @@ describe('release-memory.json and outside-queue.json synchronization', () => {
     expect(historyFiles.length).toBe(2);
   });
 
-  test('handles totalPausable === 0 on apply/remove, systemdSlice conflicts, legacy PM2 fields, and unmanaged hosts', async () => {
+  test('handles totalPausable === 0 on apply/remove, systemdSlice conflicts, unrecognized fields, and unmanaged hosts', async () => {
     const root = await tempRoot('dev-stand-policy-edge-');
     const policyDir = path.join(root, 'etc-policy');
     const stateRoot = path.join(root, 'var-lib-state');
@@ -226,13 +226,13 @@ describe('release-memory.json and outside-queue.json synchronization', () => {
       'dev-stand-policy-refused',
     );
 
-    // Legacy PM2 fields in release-memory.json are refused
+    // Unrecognized legacy fields in release-memory.json are refused
     await writeFile(
       path.join(policyDir, RELEASE_MEMORY_FILE),
       `${JSON.stringify(
         {
           schema: 'release-memory/v1',
-          pausePm2: [{ name: 'legacy-stand', reason: 'removed supervisor' }],
+          pauseLegacy: [{ name: 'legacy-stand', reason: 'removed supervisor' }],
         },
         null,
         2,

@@ -14,7 +14,6 @@ import { readNodeGenerationCeiling } from '../src/engine/stages/cleanup/generati
 import { cleanupReleases } from '../src/engine/stages/cleanup.ts';
 import { HostAppsProfileSchema } from '../src/host-apps/profile.ts';
 import { NODE_RELEASE_RETENTION_FILE } from '../src/release/capacity-retention-contract.ts';
-import { runRelease as runReleaseWithoutPm2 } from './fixtures/release-without-pm2.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 import { manifestReleaseFixture } from './runtime-manifest-fixture.ts';
 
@@ -94,13 +93,11 @@ async function manifestedReleases(declared: number) {
     ...fixture.options,
     project: { ...fixture.options.project, retainedReleases: declared },
   });
-  await runReleaseWithoutPm2(first);
+  await runRelease(first);
   const shas = [first.sha];
   for (const name of ['second', 'third']) {
     const sha = await publishNext(fixture.publisherRoot, name);
-    await runReleaseWithoutPm2(
-      ReleaseOptionsSchema.parse({ ...first, command: 'auto', sha }),
-    );
+    await runRelease(ReleaseOptionsSchema.parse({ ...first, command: 'auto', sha }));
     shas.push(sha);
   }
   const releases = async () =>

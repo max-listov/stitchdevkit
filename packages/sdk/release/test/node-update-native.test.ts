@@ -107,7 +107,6 @@ nativeUpdateTest(
         homeDirectory,
         runtime: process.execPath,
       }),
-      PM2_HOME: path.join(homeDirectory, '.pm2'),
     };
     const fixture: { resident: Bun.Subprocess | null } = { resident: null };
     const controller = new AbortController();

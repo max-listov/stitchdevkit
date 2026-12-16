@@ -113,6 +113,12 @@ export function createSystemdSupervisorWithHandoff(
     ...(handoff ? { targetBindingHandoff: handoff } : {}),
   };
 
+  const managesDeploymentAccess =
+    (Object.values(processes).some((binding) => binding.boot !== undefined) ||
+      Object.keys(schedules).length > 0) &&
+    driver.deploymentGroup !== undefined &&
+    driver.adoptDeploymentAccess !== undefined;
+
   return {
     id: 'systemd',
     runtimeBindings: {
@@ -121,6 +127,13 @@ export function createSystemdSupervisorWithHandoff(
       ...(Object.keys(schedules).length > 0 ? { schedules } : {}),
     },
     capabilities: { targetBindingHandoff: handoff !== null },
+    ...(managesDeploymentAccess && driver.preflightDeploymentAccess
+      ? {
+          async preflightAccess() {
+            await driver.preflightDeploymentAccess?.();
+          },
+        }
+      : {}),
     ...(handoff?.standbyPorts
       ? {
           async placesStandbyPorts(project) {

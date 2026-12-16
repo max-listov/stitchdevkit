@@ -28,14 +28,13 @@ export {
   resolveActor,
   resolveActorAsync,
 } from './actor/resolve.ts';
+export type { AppRole, PrismaMigration } from './app/app-schemas.ts';
 export {
   type AppDeclaration,
-  type AppRole,
   bunApi,
   bunWorker,
   defineApp,
   nextApp,
-  type PrismaMigration,
   prisma,
   telegramBot,
 } from './app/define-app.ts';

@@ -19,7 +19,6 @@ import {
   type ReleaseOptions,
   ReleaseOptionsSchema,
 } from '../src/engine/options-schema.ts';
-import { refuseHostPm2Handoff } from '../src/engine/stages/supervisor-handoff.ts';
 import {
   type ComponentReleasePlan,
   ComponentReleasePlanSchema,
@@ -170,17 +169,6 @@ export async function writeFixturePassport(
     )}\n`,
   );
 }
-
-/*
- * The supervisors these fixtures build are doubles, so a release after one whose manifest names
- * PM2 targets would hand those targets to the real PM2 of the host running the test — a daemon
- * shared by every worker, which once turned an activation test red with a 60-second query.
- * Refused for every file that imports this module; a test whose release hands off runs it
- * through `fixtures/release-without-pm2.ts`, which answers the commands and keeps them.
- */
-refuseHostPm2Handoff(
-  'the supervisor is a test double; run this release through test/fixtures/release-without-pm2.ts',
-);
 
 const TEMPLATE_META_FILE = '.fixture-template.json';
 const TEMPLATE_UPSTREAM_PLACEHOLDER = '__FIXTURE_UPSTREAM_URL__';

@@ -8,6 +8,7 @@ import {
 import { parseSystemdServiceIdentity } from '../supervisor/systemd-service-identity.ts';
 import { resolvePosixOwner } from '../system/os-identity.ts';
 import {
+  boundedEngineCommandPath,
   runStageCommand,
   STAGE_OUTPUT_MAX_BYTES,
   STAGE_QUERY_TIMEOUT_MS,
@@ -37,6 +38,26 @@ import {
  * survived a later `chmod 0710`, which sets the ACL mask to `--x`).
  */
 export const DEPLOYMENT_BARRIER_MODE = 0o710;
+
+const DEPLOYMENT_ACCESS_TOOLS: readonly string[] = ['getfacl', 'setfacl'];
+
+/**
+ * Verifies that the POSIX ACL tools used by `adoptDeploymentAccess` and `restoreDeploymentAccess`
+ * are executable on the same bounded system PATH that `acl()` uses. Called before activation stops
+ * live units so a host missing the `acl` package refuses early instead of interrupting service.
+ */
+export function assertDeploymentAccessToolsAvailable(
+  lookup?: (tool: string) => string | null,
+): void {
+  const resolveTool =
+    lookup ?? ((tool: string) => Bun.which(tool, { PATH: boundedEngineCommandPath() }));
+  const missing = DEPLOYMENT_ACCESS_TOOLS.filter((tool) => resolveTool(tool) === null);
+  if (missing.length > 0) {
+    throw new Error(
+      `deployment-access-tools-missing: required ACL tool(s) unavailable on bounded system PATH: ${missing.join(', ')}; install the \`acl\` package on the target node before deploying`,
+    );
+  }
+}
 
 /**
  * The directories every unit crosses to its code and its runtime state, outermost first. They are

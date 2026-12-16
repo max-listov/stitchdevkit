@@ -32,7 +32,10 @@ import { createReleaseMirror } from '../transports/mirror.ts';
 import { writeMirrorIntent } from '../transports/mirror-intent.ts';
 import { runMirrorSync } from '../transports/mirror-sync.ts';
 import { operatorOutcomeJournal } from '../transports/operator-outcome-journal.ts';
-import { concludeReleaseTransition } from '../transports/release-transition-conclude.ts';
+import {
+  concludeReleaseTransition,
+  terminalObserverContext,
+} from '../transports/release-transition-conclude.ts';
 import { resolveActiveProductionSha } from '../transports/repository.ts';
 import { RollbackOutcomeUnavailable, rollbackProject } from '../transports/rollback.ts';
 import type { DeployRequest } from '../transports/schemas.ts';
@@ -55,10 +58,11 @@ async function currentHead(projectRoot: string): Promise<string> {
 
 async function notifyTerminalObserver(
   observer: ReleaseCliObserver | undefined,
+  config: ReleaseDeployConfig,
   result: ReleaseCommandResult,
 ): Promise<void> {
   try {
-    await observer?.terminal?.(result, null);
+    await observer?.terminal?.(result, null, terminalObserverContext(config, result));
   } catch (error) {
     console.error(`⚠ terminal release observer failed: ${String(error)}`);
   }
@@ -177,7 +181,7 @@ export async function executeDeployRelease(
       failure,
       request.rollbackSha && request.json ? console.log : console.error,
     );
-    await notifyTerminalObserver(observer, reported);
+    await notifyTerminalObserver(observer, config, reported);
     return reported;
   }
   if (!request.rollbackSha && (request.mode === 'direct' || request.mode === 'actions')) {
@@ -211,7 +215,7 @@ export async function executeDeployRelease(
     result: ReleaseCommandResult,
   ): Promise<ReleaseCommandResult> => {
     if (!concludes) {
-      await notifyTerminalObserver(observer, result);
+      await notifyTerminalObserver(observer, config, result);
       return result;
     }
     return ReleaseCommandResultSchema.parse(
@@ -221,8 +225,8 @@ export async function executeDeployRelease(
         servingBefore,
         ...(observer?.terminal
           ? {
-              terminal: (terminal, transition) =>
-                observer.terminal?.(terminal, transition),
+              terminal: (terminal, transition, context) =>
+                observer.terminal?.(terminal, transition, context),
             }
           : {}),
       }),

@@ -16,7 +16,6 @@ import { declarationMigrationDoctorCheck } from './doctor-declaration-migration.
 import { attestationCheck, layoutChecks } from './doctor-layout-checks.ts';
 import { operationalChecks } from './doctor-operational-checks.ts';
 import { type OwnerFileCheckOptions, ownerFileCheck } from './doctor-owner-check.ts';
-import { pm2MigrationDoctorCheck } from './doctor-pm2-migration.ts';
 import { projectChecks, workspaceChecks } from './doctor-project-checks.ts';
 import { installedReleaseChecks } from './doctor-release-checks.ts';
 import {
@@ -89,8 +88,6 @@ async function doctorNpmWithoutGate(input: {
   const workspace = await workspaceChecks(root, loaded);
   checks.push(...workspace.checks);
   checks.push(...(await operationalChecks(root, nodeRoot)));
-  const pm2Migration = await pm2MigrationDoctorCheck(root);
-  if (pm2Migration) checks.push(pm2Migration);
   const declarationMigration = await declarationMigrationDoctorCheck(root);
   if (declarationMigration) checks.push(declarationMigration);
   checks.push(await ownerFileCheck(ownerFile));
@@ -250,8 +247,6 @@ export async function doctorConsumer(input: {
   const workspace = await workspaceChecks(root, loaded);
   checks.push(...workspace.checks);
   checks.push(...(await operationalChecks(root, input.nodeRoot)));
-  const pm2Migration = await pm2MigrationDoctorCheck(root);
-  if (pm2Migration) checks.push(pm2Migration);
   const declarationMigration = await declarationMigrationDoctorCheck(root);
   if (declarationMigration) checks.push(declarationMigration);
   checks.push(await ownerFileCheck(input.ownerFile));

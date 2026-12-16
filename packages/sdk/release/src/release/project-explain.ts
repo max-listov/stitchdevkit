@@ -218,6 +218,52 @@ function deriveExplainRoutes(project: RepositoryReleaseProject): ReleaseExplainR
   }));
 }
 
+function deriveExplainMigrations(project: RepositoryReleaseProject):
+  | {
+      readonly engine: string;
+      readonly root: string;
+      readonly lockFile?: string;
+      readonly squashedMigrations?: string[];
+    }
+  | undefined {
+  const policy = project.database?.adapter.safetyPolicy();
+  const squashed = policy?.squashedMigrations;
+  if (squashed !== undefined && new Set(squashed).size !== squashed.length) {
+    const seen = new Set<string>();
+    const duplicates = [
+      ...new Set(
+        squashed.filter((name) => {
+          if (seen.has(name)) return true;
+          seen.add(name);
+          return false;
+        }),
+      ),
+    ].sort();
+    throw new Error(
+      `squashed-migrations-invalid: declared squashedMigrations contain duplicate entries: ${duplicates.join(', ')}`,
+    );
+  }
+  const squashedMigrations =
+    squashed !== undefined && squashed.length > 0 ? [...squashed].sort() : undefined;
+  if (project.migrations !== undefined) {
+    return squashedMigrations !== undefined
+      ? { ...project.migrations, squashedMigrations }
+      : project.migrations;
+  }
+  if (
+    squashedMigrations !== undefined &&
+    project.database !== undefined &&
+    policy !== undefined
+  ) {
+    return {
+      engine: project.database.adapter.id,
+      root: policy.migrationsRoot,
+      squashedMigrations,
+    };
+  }
+  return undefined;
+}
+
 export interface BuildReleaseExplainInput {
   project: RepositoryReleaseProject;
   capability?: ExecutionCapability | undefined;
@@ -261,10 +307,12 @@ export function buildReleaseExplain(input: BuildReleaseExplainInput): ReleaseExp
     componentGraph,
   );
   const routes = deriveExplainRoutes(project);
+  const migrations = deriveExplainMigrations(project);
 
   const raw = {
     schema: RELEASE_EXPLAIN_SCHEMA,
     ...project,
+    ...(migrations !== undefined ? { migrations } : {}),
     environment: identity?.environment ?? null,
     deploymentId: identity?.deploymentId ?? null,
     roles,

@@ -96,7 +96,7 @@ const processOutputs = {
 };
 
 describe('process activation evidence', () => {
-  test('rejects non-canonical PM2 operation order', () => {
+  test('rejects non-canonical supervisor operation order', () => {
     const value = evidence();
     expect(() =>
       ProcessActivationEvidenceSchema.parse({

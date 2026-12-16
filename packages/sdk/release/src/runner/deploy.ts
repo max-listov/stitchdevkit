@@ -28,6 +28,7 @@ import {
 import { recoverServingDeploymentReservations } from '../transports/deployment-reservation-recovery.ts';
 import { runMirrorSync } from '../transports/mirror-sync.ts';
 import { cancelRemoteRelease } from '../transports/release-control.ts';
+import type { ReleaseTerminalObserverContext } from '../transports/release-transition-conclude.ts';
 import {
   reanchorEquivalentProductionHistory,
   repairProjectHistory,
@@ -47,13 +48,14 @@ import { parseDeploymentReservationRecoveryArguments } from './runner-deployment
 
 export interface ReleaseCliObserver {
   /**
-   * Called once with the exact terminal result and, for a release this operator
-   * ran against the node, its transition. Fail-open: a failure is recorded in
-   * the result's `observers.hook`, never raised.
+   * Called once with the exact terminal result, its transition (when run directly
+   * against the node), and the deployment context. Fail-open: a failure is recorded
+   * in the result's `observers.hook`, never raised.
    */
   terminal?(
     result: ReleaseCommandResult,
     transition: ReleaseTransition | null,
+    context: ReleaseTerminalObserverContext,
   ): void | Promise<void>;
 }
 

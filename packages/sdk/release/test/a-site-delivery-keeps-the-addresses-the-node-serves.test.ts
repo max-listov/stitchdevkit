@@ -5,6 +5,7 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { defineReleaseDeployConfig } from '../src/contract/deploy-config.ts';
 import { createReleaseLayout } from '../src/engine/layout.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
+import { runRelease } from '../src/engine/release.ts';
 import { releaseDeployConfigOf } from '../src/release/project-declaration.ts';
 import { INSPECTION_COMMANDS } from '../src/runner/runner-inspection-commands.ts';
 import { defineStaticSiteRelease } from '../src/static-site/static-site-release.ts';
@@ -17,7 +18,6 @@ import {
 import { parseDeployRequest } from '../src/transports/schemas.ts';
 import { siteAddressCheckOf } from '../src/transports/site-address-check.ts';
 import { openSshStandIn } from './fixtures/openssh-stand-in.ts';
-import { runRelease } from './fixtures/release-without-pm2.ts';
 import {
   STATIC_SITE_SERVING,
   staticSiteArtifactFor,

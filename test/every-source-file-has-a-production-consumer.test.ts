@@ -48,8 +48,6 @@ const REACHED_BY_OTHER_MEANS: Readonly<Record<string, string>> = {};
  * takes it or the code is deleted, and a listing that excuses nothing is refused.
  */
 const HELD_BY_TESTS: Readonly<Record<string, string>> = {
-  'packages/sdk/release/src/engine/stages/supervisor-handoff.ts#refuseHostPm2Handoff':
-    'test seam: a harness whose supervisors are doubles states once that the host PM2 is not the handoff to touch',
   'packages/sdk/release/src/release/capacity.ts#overrideReleaseCapacity':
     'test seam: a harness states the capacity retention reasons about instead of asking the disk',
   'packages/sdk/release/src/engine/stages/sync.ts#syncSource':

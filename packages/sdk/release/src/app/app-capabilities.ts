@@ -9,9 +9,18 @@ import {
 } from '../contract/project-cache-schema.ts';
 import { isContentCapability } from '../contract/project-capability-guards.ts';
 import { ReleaseRefusal } from '../contract/release-refusal.ts';
+import { RouteTlsDeclarationSchema } from '../contract/routing.ts';
+import { StaticServingSchema } from '../contract/static-site-contract.ts';
 import type { ManagedApplicationPart } from '../managed-application/managed-application-parts.ts';
 import { ManagedApplicationResourceLimitsSchema } from '../managed-application/managed-application-universal-gates.ts';
 import { GateReadsSchema } from '../plan/component-plan.ts';
+import {
+  type AppScriptCommand,
+  AppScriptCommandSchema,
+  AppScriptSchema,
+  AppStaticRoutesDeclarationSchema,
+  MemoryMbSchema,
+} from './app-schemas.ts';
 import type { AppTree } from './app-tree.ts';
 import {
   type AppPackageManifest,
@@ -19,16 +28,6 @@ import {
   requireAppScript,
   transitiveWorkspaceInputs,
 } from './app-workspace.ts';
-
-export const AppScriptSchema = z.string().regex(/^[A-Za-z0-9:_.-]+$/);
-const MemoryMbSchema = z.number().int().min(64).max(65_536);
-
-/** A root package script, or the script with the memory the node admits it under. */
-export const AppScriptCommandSchema = z.union([
-  AppScriptSchema,
-  z.strictObject({ script: AppScriptSchema, memoryMb: MemoryMbSchema }),
-]);
-type AppScriptCommand = z.infer<typeof AppScriptCommandSchema>;
 
 /**
  * A graph entry either names a package script or configures an existing gate by id.
@@ -68,8 +67,19 @@ export const AppPartSchema = z.strictObject({
     .min(1)
     .optional(),
   outputs: z.array(RelativePathSchema).min(1).optional(),
+  /** How the node serves this part's built files when it is a static web target. */
+  serving: StaticServingSchema.optional(),
+  /** Runtime target id for a served static part; defaults to the part id when `serving` is declared. */
+  targetId: KebabIdentifierSchema.optional(),
+  /** Routes on this static part's passport placements; `false` disables managed routes for this part. */
+  routes: AppStaticRoutesDeclarationSchema.optional(),
+  /** The certificate owner for every route on this static part's domains. */
+  tls: RouteTlsDeclarationSchema.optional(),
+  /** Declared probe ids attached selectively to this part's component when `universalProbes` is set. */
+  componentProbes: z.array(KebabIdentifierSchema).optional(),
   resourceLimits: ManagedApplicationResourceLimitsSchema.optional(),
 });
+export type AppPart = z.infer<typeof AppPartSchema>;
 
 /** The project capabilities a short declaration names beside its roles. */
 export const AppCapabilityShape = {
@@ -135,6 +145,29 @@ export function splitWorkspaceDependencies(
   return { inputs, parts: [...new Set(parts)].sort() };
 }
 
+/** Refuses `targetId`, `routes`, or `tls` on a part that declares no `serving`. */
+export function assertPartServingFields(
+  partId: string,
+  part: Pick<AppPart, 'serving' | 'targetId' | 'routes' | 'tls'>,
+  scope = '',
+): void {
+  if (
+    part.serving === undefined &&
+    (part.targetId !== undefined || part.routes !== undefined || part.tls !== undefined)
+  ) {
+    throw new ReleaseRefusal(
+      'app-part-serving-required',
+      `part ${partId}${scope} declares ${[
+        part.targetId !== undefined ? 'targetId' : null,
+        part.routes !== undefined ? 'routes' : null,
+        part.tls !== undefined ? 'tls' : null,
+      ]
+        .filter((name): name is string => name !== null)
+        .join(', ')} without serving`,
+    );
+  }
+}
+
 const PART_SCRIPTS = ['check', 'test', 'build'];
 
 /** The managed application parts a short declaration's `parts` stand for. */
@@ -171,6 +204,7 @@ export async function appParts(input: {
         `${part.dir}/package.json has none of "check", "test" or "build", and part ${id} is selected to run them. Add one, or leave the package out of parts`,
       );
     const builds = runs.has('build');
+    assertPartServingFields(id, part);
     lowered.push({
       id,
       ...(part.dir !== '.' ? { packageRoot: part.dir } : {}),
@@ -184,6 +218,11 @@ export async function appParts(input: {
         ...(runs.has('check') ? { check: 'check' } : {}),
         ...(runs.has('test') ? { test: 'test' } : {}),
       },
+      ...(part.serving !== undefined ? { serving: part.serving } : {}),
+      ...(part.targetId !== undefined ? { targetId: part.targetId } : {}),
+      ...(part.componentProbes !== undefined
+        ? { componentProbes: [...part.componentProbes] }
+        : {}),
       ...(part.resourceLimits !== undefined
         ? { resourceLimits: part.resourceLimits }
         : {}),

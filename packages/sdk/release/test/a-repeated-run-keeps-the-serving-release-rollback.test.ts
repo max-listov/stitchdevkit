@@ -7,10 +7,10 @@ import { runStageCommand, STAGE_COMMAND_CEILING_MS } from '../src/engine/command
 import { verifyCurrentRelease } from '../src/engine/current-verification.ts';
 import { createReleaseLayout, getActiveReleaseSha } from '../src/engine/layout.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
+import { runRelease } from '../src/engine/release.ts';
 import { readProductionRuntimeManifest } from '../src/runtime/manifest.ts';
 import { readActiveRuntimeManifestSet } from '../src/runtime/manifest-registry.ts';
 import { boundReleaseProject } from './fixtures/bound-release-project.ts';
-import { runRelease } from './fixtures/release-without-pm2.ts';
 import { manifestReleaseFixture } from './runtime-manifest-fixture.ts';
 
 /**

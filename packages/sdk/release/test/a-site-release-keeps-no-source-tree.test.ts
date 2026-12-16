@@ -9,12 +9,12 @@ import {
   type ReleaseOptions,
   ReleaseOptionsSchema,
 } from '../src/engine/options-schema.ts';
+import { runRelease } from '../src/engine/release.ts';
 import {
   releaseTreeRequirements,
   sparseReleaseTree,
 } from '../src/engine/release-tree.ts';
 import { boundStaticSiteRelease } from './fixtures/bound-release-project.ts';
-import { runRelease } from './fixtures/release-without-pm2.ts';
 import { staticSiteArtifactFor, staticSiteFixture } from './fixtures/static-site.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 

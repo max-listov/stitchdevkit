@@ -69,7 +69,7 @@ function app(route: typeof web) {
     memoryHighBytes: null,
     memoryLimitBytes: null,
     tasksCurrent: null,
-    contract: 'pm2',
+    contract: 'operator-v1',
   });
 }
 

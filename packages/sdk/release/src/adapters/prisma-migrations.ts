@@ -8,6 +8,11 @@ import type {
 } from '../contract/database-adapters.ts';
 import { CanonicalRelativePosixPathSchema } from '../contract/paths.ts';
 import { createCommandMigrationAdapter } from './command-migrations.ts';
+import {
+  PRISMA_MIGRATION_ID_PATTERN,
+  PRISMA_MIGRATION_ID_RE,
+  parsePrismaPendingMigrations,
+} from './prisma-migration-status.ts';
 import { resolvePrismaExecutionCwd } from './prisma-workspace.ts';
 
 /** A column or table name as SQL writes it: `"quoted"` (with `""` inside), MySQL's `` `quoted` ``, or a bare word. */
@@ -50,33 +55,55 @@ export const DEFAULT_PRISMA_UNSAFE_SQL_PATTERN = [
 
 const PRISMA_ADAPTER_DEFAULT_ID = 'prisma';
 const PRISMA_MIGRATION_FILE = 'migration.sql';
-const PRISMA_MIGRATION_ID_PATTERN = '^[0-9]{14}_[A-Za-z0-9_-]+$';
-const PRISMA_MIGRATION_ID_RE = /^[0-9]{14}_[A-Za-z0-9_-]+$/;
-const PRISMA_PENDING_HEADER_RE = /Following migrations? have not yet been applied:/i;
 
-const PRISMA_UNHEALTHY_STATUS_PATTERNS: ReadonlyArray<{
-  readonly kind: string;
-  readonly pattern: RegExp;
-}> = [
-  {
-    kind: 'failed migrations',
-    pattern:
-      /(?:following\s+migrations?\s+have\s+failed|migration(?:\(s\)|s)?\s+(?:have\s+)?failed|found\s+failed\s+migrations)/i,
+const PrismaMigrationIdSchema = z
+  .string()
+  .regex(
+    PRISMA_MIGRATION_ID_RE,
+    `Prisma migration ID must match ${PRISMA_MIGRATION_ID_PATTERN}`,
+  );
+
+export const PrismaSquashedMigrationsSchema = z
+  .array(PrismaMigrationIdSchema)
+  .min(1)
+  .readonly()
+  .refine((ids) => new Set(ids).size === ids.length, {
+    error: 'squashedMigrations must not contain duplicate migration IDs',
+  });
+
+export function addSquashedVerdictOverlapIssues(
+  value: {
+    readonly squashedMigrations?: readonly string[] | undefined;
+    readonly maintenanceVerdicts?:
+      | ReadonlyArray<{ readonly migration: string }>
+      | undefined;
+    readonly compatibilityVerdicts?:
+      | ReadonlyArray<{ readonly migration: string }>
+      | undefined;
   },
-  {
-    kind: 'modified applied migrations',
-    pattern: /modified\s+after\s+they\s+were\s+applied/i,
-  },
-  {
-    kind: 'missing local migrations',
-    pattern: /missing\s+from\s+the\s+local\s+migrations\s+directory/i,
-  },
-  {
-    kind: 'diverged migration history',
-    pattern:
-      /(?:\bdiverged\b|local\s+migration\s+history\s+and\s+the\s+migrations\s+table.*different|the\s+last\s+common\s+migration\s+is:|not\s+(?:found|applied)\s+locally)/i,
-  },
-];
+  ctx: z.RefinementCtx,
+): void {
+  if (value.squashedMigrations === undefined) return;
+  const squashed = new Set(value.squashedMigrations);
+  for (const verdict of value.maintenanceVerdicts ?? []) {
+    if (squashed.has(verdict.migration)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['squashedMigrations'],
+        message: `squashedMigrations must not overlap maintenanceVerdicts (${verdict.migration})`,
+      });
+    }
+  }
+  for (const verdict of value.compatibilityVerdicts ?? []) {
+    if (squashed.has(verdict.migration)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['squashedMigrations'],
+        message: `squashedMigrations must not overlap compatibilityVerdicts (${verdict.migration})`,
+      });
+    }
+  }
+}
 
 const EnvironmentVariableNameSchema = z
   .string()
@@ -120,8 +147,10 @@ export const PrismaMigrationAdapterInputSchema = z
     unsafeSqlPattern: NonBlankStringSchema.optional(),
     maintenanceVerdicts: z.array(PrismaMaintenanceVerdictSchema).optional(),
     compatibilityVerdicts: z.array(PrismaCompatibilityVerdictSchema).optional(),
+    squashedMigrations: PrismaSquashedMigrationsSchema.optional(),
   })
   .superRefine((value, ctx) => {
+    addSquashedVerdictOverlapIssues(value, ctx);
     if (value.cwd !== undefined && value.cwd !== '.') {
       if (value.cwd === value.schema) {
         ctx.addIssue({
@@ -208,60 +237,6 @@ function resolveInspectionContext(
   };
 }
 
-/**
- * Extracts pending migration names strictly from Prisma's unapplied-migrations block.
- *
- * Any failed, modified, missing, or diverged migration status fails closed even when
- * timestamped migration IDs also appear in the output.
- */
-function parsePrismaPendingMigrations(details: string): string[] {
-  const lines = details.split(/\r?\n/);
-  for (const rawLine of lines) {
-    const trimmed = rawLine.trim();
-    if (trimmed === '' || PRISMA_MIGRATION_ID_RE.test(trimmed)) continue;
-    const unhealthy = PRISMA_UNHEALTHY_STATUS_PATTERNS.find(({ pattern }) =>
-      pattern.test(trimmed),
-    );
-    if (unhealthy !== undefined) {
-      throw new Error(
-        `Prisma migration status reported ${unhealthy.kind}; refusing to treat output as pending migrations:\n${details}`,
-      );
-    }
-  }
-
-  const headerIndices: number[] = [];
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index];
-    if (line !== undefined && PRISMA_PENDING_HEADER_RE.test(line.trim())) {
-      headerIndices.push(index);
-    }
-  }
-  const [headerIndex, extraHeaderIndex] = headerIndices;
-  if (headerIndex === undefined || extraHeaderIndex !== undefined) {
-    throw new Error(
-      `Cannot determine pending Prisma migrations from status output:\n${details}`,
-    );
-  }
-
-  const pending: string[] = [];
-  for (let index = headerIndex + 1; index < lines.length; index += 1) {
-    const trimmed = (lines[index] ?? '').trim();
-    if (!PRISMA_MIGRATION_ID_RE.test(trimmed)) break;
-    pending.push(trimmed);
-  }
-  if (pending.length === 0) {
-    throw new Error(
-      `Cannot determine pending Prisma migrations from status output:\n${details}`,
-    );
-  }
-  if (new Set(pending).size !== pending.length) {
-    throw new Error(
-      `Prisma migration status reported duplicate pending migrations:\n${details}`,
-    );
-  }
-  return pending;
-}
-
 function buildPrismaStatusCommand(input: {
   readonly schema: string;
   readonly effectiveCwd: string | undefined;
@@ -326,10 +301,21 @@ export function createPrismaMigrationAdapter(
     });
 
   const inner = buildInnerAdapter(staticEffectiveCwd);
+  const squashedMigrations =
+    config.squashedMigrations === undefined
+      ? undefined
+      : [...config.squashedMigrations].sort();
+  const squashedMigrationSet =
+    squashedMigrations === undefined ? undefined : new Set(squashedMigrations);
 
   return {
     id: inner.id,
-    safetyPolicy: () => inner.safetyPolicy(),
+    safetyPolicy: () => ({
+      ...inner.safetyPolicy(),
+      ...(squashedMigrations === undefined
+        ? {}
+        : { squashedMigrations: [...squashedMigrations] }),
+    }),
     async inspect(context) {
       const effectiveContext = resolveInspectionContext(context, config.databaseUrlEnv);
       const effectiveCwd = await resolvePrismaExecutionCwd({
@@ -344,9 +330,23 @@ export function createPrismaMigrationAdapter(
       if (status.ready) return status;
       return {
         ...status,
-        pending: parsePrismaPendingMigrations(status.details),
+        pending: parsePrismaPendingMigrations(status.details, squashedMigrations),
       };
     },
-    assertSafe: (context, status) => inner.assertSafe(context, status),
+    assertSafe(context, status) {
+      if (squashedMigrationSet !== undefined) {
+        const overlapping = status.pending.filter((migration) =>
+          squashedMigrationSet.has(migration),
+        );
+        if (overlapping.length > 0) {
+          return Promise.reject(
+            new Error(
+              `Refusing to apply migration declared in squashedMigrations: ${overlapping.join(', ')}`,
+            ),
+          );
+        }
+      }
+      return inner.assertSafe(context, status);
+    },
   };
 }

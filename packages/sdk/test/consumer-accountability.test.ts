@@ -779,9 +779,13 @@ describe('self accountability', () => {
     /* Half-applied remediation is not remediation: HEAD still ships the file. */
     await requireProcess(['git', 'rm', '--cached', '.devkit/gates.json'], value.root);
     const staged = await doctorConsumer(keyed(value));
-    expect(
-      staged.checks.find((entry) => entry.id === 'attestation-untracked')?.status,
-    ).toBe('failed');
+    const stagedCheck = staged.checks.find(
+      (entry) => entry.id === 'attestation-untracked',
+    );
+    expect(stagedCheck?.status).toBe('failed');
+    expect(stagedCheck?.detail).toContain('already removed from the index');
+    expect(stagedCheck?.detail).toContain('HEAD');
+    expect(stagedCheck?.detail).not.toContain('git rm --cached');
 
     await requireProcess(['git', 'commit', '-m', 'untrack the attestation'], value.root);
     const untracked = await doctorConsumer(keyed(value));

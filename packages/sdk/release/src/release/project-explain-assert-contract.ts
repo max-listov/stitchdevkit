@@ -106,6 +106,7 @@ export interface ReleasePlanExpectation {
     readonly engine?: string;
     readonly root?: string;
     readonly lockFile?: string;
+    readonly squashedMigrations?: readonly string[];
   } | null;
   readonly trafficSwitching?: ReleasePlanTrafficSwitchingExpectation | null;
 }

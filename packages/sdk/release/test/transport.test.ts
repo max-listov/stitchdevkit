@@ -418,7 +418,7 @@ case "$2" in
   lock-wait-seconds) echo 5 ;;
   runtime-root) echo "$RUNTIME_ROOT" ;;
   launcher-settings) printf '%s\\n5\\n%s\\n' "$OUTPUT.lock" "$RUNTIME_ROOT" ;;
-  auto) printf '%s\n' "$*" > "$OUTPUT.args"; printf '%s' "\${HOME:-}" > "$OUTPUT.home"; printf '%s|%s' "\${DEVKIT_NODE_ROOT:-}" "\${PM2_HOME:-}" > "$OUTPUT.scope"; touch "$OUTPUT.started"; sleep 3; touch "$OUTPUT.finished" ;;
+  auto) printf '%s\n' "$*" > "$OUTPUT.args"; printf '%s' "\${HOME:-}" > "$OUTPUT.home"; printf '%s|%s' "\${DEVKIT_NODE_ROOT:-}" "\${UNRELATED_CALLER_VAR:-}" > "$OUTPUT.scope"; touch "$OUTPUT.started"; sleep 3; touch "$OUTPUT.finished" ;;
 esac
 `,
     );
@@ -475,7 +475,7 @@ setsid nohup env -i "\${unitEnv[@]}" "OUTPUT=$OUTPUT" "RUNTIME_ROOT=$RUNTIME_ROO
           OUTPUT: output,
           RUNTIME_ROOT: runtimeRoot,
           DEVKIT_NODE_ROOT: `${root}.node`,
-          PM2_HOME: `${root}.pm2`,
+          UNRELATED_CALLER_VAR: `${root}.caller`,
         },
       },
     );
@@ -513,7 +513,7 @@ setsid nohup env -i "\${unitEnv[@]}" "OUTPUT=$OUTPUT" "RUNTIME_ROOT=$RUNTIME_ROO
     expect(await readFile(`${output}.home`, 'utf8')).toBe(
       account.stdout.split(':')[5] ?? '',
     );
-    /* The unit gets nothing of the caller's environment but DEVKIT_NODE_ROOT (PM2_HOME is no longer forwarded). */
+    /* The unit gets nothing of the caller's environment but DEVKIT_NODE_ROOT (unrelated caller vars are not forwarded). */
     expect(await readFile(`${output}.scope`, 'utf8')).toBe(`${root}.node|`);
     /*
      * The guardian files the attempt after the launcher has gone; this test's teardown must

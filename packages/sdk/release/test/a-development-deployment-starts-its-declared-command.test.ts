@@ -12,7 +12,7 @@ import { createReleaseFixture } from './project-fixture.ts';
 /*
  * `resolveDeploymentStart` answers what a deployment launches, and has its own tests. The
  * two places that turn the answer into a running process did not: the runtime generation
- * PM2 and systemd read their argv from, and the unit systemd boots. A branch there that kept
+ * supervisors read their argv from, and the unit systemd boots. A branch there that kept
  * the launcher in front of a declared command, or dropped it from the built bytes, would
  * start development wrong or production wrong while every resolver test stayed green.
  */

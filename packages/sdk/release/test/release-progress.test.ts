@@ -355,7 +355,7 @@ describe('release progress stream', () => {
         kind: failure.failure?.kind ?? 'command',
         stage: failure.failure?.stage ?? null,
         detail: failure.failure?.detail ?? 'engine-failed',
-        engineDetail: 'pm2-predecessor-resources-epoch-changed: 4242',
+        engineDetail: 'predecessor-resources-epoch-changed: 4242',
       },
     };
     finishReleaseProgress(progress, refused);
@@ -367,7 +367,7 @@ describe('release progress stream', () => {
       outcome: 'refused-before-mutation',
       productionTouched: false,
       stoppedAt: { phase: 'node', stage: 'prepare', gate: null },
-      failure: { code: 'pm2-predecessor-resources-epoch-changed' },
+      failure: { code: 'predecessor-resources-epoch-changed' },
       nextAction: 'fix-and-retry',
     });
   }, 300_000);

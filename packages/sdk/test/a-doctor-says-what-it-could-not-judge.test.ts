@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { requireProcess } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import type { LoadedReleaseContext } from '../src/accountability/inspect.ts';
-import { layoutChecks } from '../src/doctor-layout-checks.ts';
+import { attestationCheck, layoutChecks } from '../src/doctor-layout-checks.ts';
 import {
   catalogRowDetail,
   missingDeclarationDetail,
@@ -186,5 +187,88 @@ describe('release boundary classification in layoutChecks', () => {
         blocking: true,
       }),
     );
+  });
+});
+
+describe('attestationCheck', () => {
+  const initRepo = async (root: string): Promise<void> => {
+    await requireProcess(['git', 'init'], root);
+    await requireProcess(['git', 'config', 'user.email', 'test@example.com'], root);
+    await requireProcess(['git', 'config', 'user.name', 'Test'], root);
+  };
+
+  test('reports cannot judge outside a Git work tree', async () => {
+    const root = await tempRoot('doctor-attestation-non-git-');
+    const attestationPath = path.join(root, '.devkit/gates.json');
+    const result = await attestationCheck(root, attestationPath);
+    expect(result).toEqual({
+      id: 'attestation-untracked',
+      status: 'failed',
+      blocking: true,
+      detail: `cannot judge .devkit/gates.json: ${root} is not a Git work tree`,
+    });
+  });
+
+  test('handles unborn HEAD cleanly for untracked and staged attestations', async () => {
+    const root = await tempRoot('doctor-attestation-unborn-');
+    await initRepo(root);
+    const attestationPath = path.join(root, '.devkit/gates.json');
+    await mkdir(path.dirname(attestationPath), { recursive: true });
+    await writeFile(attestationPath, '{}\n');
+
+    const untracked = await attestationCheck(root, attestationPath);
+    expect(untracked).toEqual({
+      id: 'attestation-untracked',
+      status: 'passed',
+      blocking: true,
+      detail: '.devkit/gates.json is machine-local',
+    });
+
+    await requireProcess(['git', 'add', '-f', '.devkit/gates.json'], root);
+    const staged = await attestationCheck(root, attestationPath);
+    expect(staged.status).toBe('failed');
+    expect(staged.detail).toBe(
+      ".devkit/gates.json is tracked: run git rm --cached '.devkit/gates.json' and ignore it",
+    );
+  });
+
+  test('distinguishes tracked in index, removed from index but still in HEAD, and committed removal', async () => {
+    const root = await tempRoot('doctor-attestation-states-');
+    await initRepo(root);
+    const attestationPath = path.join(root, '.devkit/gates.json');
+    await mkdir(path.dirname(attestationPath), { recursive: true });
+    await writeFile(path.join(root, 'README.md'), '# test\n');
+    await writeFile(attestationPath, '{}\n');
+    await requireProcess(['git', 'add', 'README.md', '.devkit/gates.json'], root);
+    await requireProcess(['git', 'commit', '-m', 'track attestation'], root);
+
+    const inIndex = await attestationCheck(root, attestationPath);
+    expect(inIndex).toEqual({
+      id: 'attestation-untracked',
+      status: 'failed',
+      blocking: true,
+      detail:
+        ".devkit/gates.json is tracked: run git rm --cached '.devkit/gates.json' and ignore it",
+    });
+
+    await requireProcess(['git', 'rm', '--cached', '.devkit/gates.json'], root);
+    const headOnly = await attestationCheck(root, attestationPath);
+    expect(headOnly).toEqual({
+      id: 'attestation-untracked',
+      status: 'failed',
+      blocking: true,
+      detail:
+        '.devkit/gates.json is already removed from the index but still in HEAD: commit the removal',
+    });
+    expect(headOnly.detail).not.toContain('git rm --cached');
+
+    await requireProcess(['git', 'commit', '-m', 'remove attestation'], root);
+    const removed = await attestationCheck(root, attestationPath);
+    expect(removed).toEqual({
+      id: 'attestation-untracked',
+      status: 'passed',
+      blocking: true,
+      detail: '.devkit/gates.json is machine-local',
+    });
   });
 });

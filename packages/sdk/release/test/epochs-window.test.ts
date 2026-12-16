@@ -5,7 +5,7 @@ import type {
   EpochSourceSpec,
   EpochWindowLimits,
 } from '../src/epochs/window-contract.ts';
-import { LogSandbox, nginxAccessLine, pm2Line } from './fixtures/epoch-log-files.ts';
+import { datedLogLine, LogSandbox, nginxAccessLine } from './fixtures/epoch-log-files.ts';
 
 /* Non-Latin samples are built from code points, so this file itself speaks English. */
 const USER = String.fromCodePoint(0x0441, 0x0435, 0x0440, 0x0433, 0x0435, 0x0439);
@@ -50,13 +50,13 @@ describe('a signature is new only if the epoch had not seen it before the window
     const file = await box.write(
       'out.log',
       [
-        pm2Line(OLD, 'ERROR database timeout after 30 s'),
-        pm2Line('2026-10-02T11:00:00.000Z', 'info job 5 done'),
-        pm2Line('2026-10-04T08:00:00.000Z', 'ERROR database timeout after 31 s'),
-        pm2Line(RECENT, 'ERROR database timeout after 29 s'),
-        pm2Line('2026-10-05T11:00:00.000Z', 'WARN cache miss for key 9'),
-        pm2Line('2026-10-05T11:30:00.000Z', 'WARN cache miss for key 10'),
-        pm2Line('2026-10-05T11:45:00.000Z', 'WARN cache miss for key 11'),
+        datedLogLine(OLD, 'ERROR database timeout after 30 s'),
+        datedLogLine('2026-10-02T11:00:00.000Z', 'info job 5 done'),
+        datedLogLine('2026-10-04T08:00:00.000Z', 'ERROR database timeout after 31 s'),
+        datedLogLine(RECENT, 'ERROR database timeout after 29 s'),
+        datedLogLine('2026-10-05T11:00:00.000Z', 'WARN cache miss for key 9'),
+        datedLogLine('2026-10-05T11:30:00.000Z', 'WARN cache miss for key 10'),
+        datedLogLine('2026-10-05T11:45:00.000Z', 'WARN cache miss for key 11'),
       ].join(''),
       MODIFIED,
     );
@@ -86,9 +86,9 @@ describe('a signature is new only if the epoch had not seen it before the window
     const file = await box.write(
       'out.log',
       [
-        pm2Line('2026-09-30T23:59:59.000Z', 'ERROR before the epoch'),
-        pm2Line('2026-10-06T00:00:01.000Z', 'ERROR after the window'),
-        pm2Line(RECENT, 'ERROR inside'),
+        datedLogLine('2026-09-30T23:59:59.000Z', 'ERROR before the epoch'),
+        datedLogLine('2026-10-06T00:00:01.000Z', 'ERROR after the window'),
+        datedLogLine(RECENT, 'ERROR inside'),
       ].join(''),
       MODIFIED,
     );
@@ -98,7 +98,11 @@ describe('a signature is new only if the epoch had not seen it before the window
 
   test('a clean epoch counts its days from the epoch start', async () => {
     const box = await sandbox();
-    const file = await box.write('out.log', pm2Line(RECENT, 'info all good'), MODIFIED);
+    const file = await box.write(
+      'out.log',
+      datedLogLine(RECENT, 'info all good'),
+      MODIFIED,
+    );
     const result = await windowOf([{ id: 'app-out', kind: 'app', files: [file] }]);
     expect(result.sources[0]?.daysClean).toBe(5);
     expect(result.daysClean).toBe(5);
@@ -109,7 +113,7 @@ describe('both level forms and the allowlist, through the window', () => {
   test('string and numeric levels count as one severity and nothing else leaks', async () => {
     const box = await sandbox();
     const record = (fields: Record<string, unknown>) =>
-      pm2Line(RECENT, JSON.stringify({ msg: 'upstream failed', ...fields }));
+      datedLogLine(RECENT, JSON.stringify({ msg: 'upstream failed', ...fields }));
     const file = await box.write(
       'out.log',
       [
@@ -134,22 +138,22 @@ describe('rotations are read in order, once', () => {
     const box = await sandbox();
     const oldest = await box.write(
       'out__2026-10-02.log.gz',
-      pm2Line(OLD, 'ERROR old trouble'),
+      datedLogLine(OLD, 'ERROR old trouble'),
       '2026-10-03T00:00:00.000Z',
     );
     const middle = await box.write(
       'out__2026-10-03.log',
-      pm2Line('2026-10-03T12:00:00.000Z', 'ERROR middle trouble'),
+      datedLogLine('2026-10-03T12:00:00.000Z', 'ERROR middle trouble'),
       '2026-10-04T00:00:00.000Z',
     );
     const live = await box.write(
       'out.log',
-      pm2Line(RECENT, 'ERROR old trouble'),
+      datedLogLine(RECENT, 'ERROR old trouble'),
       MODIFIED,
     );
     const beforeEpoch = await box.write(
       'out__2026-09-01.log.gz',
-      pm2Line('2026-09-01T00:00:00.000Z', 'ERROR ancient'),
+      datedLogLine('2026-09-01T00:00:00.000Z', 'ERROR ancient'),
       '2026-09-02T00:00:00.000Z',
     );
     const source = await onlySource([
@@ -167,7 +171,7 @@ describe('rotations are read in order, once', () => {
     const box = await sandbox();
     const file = await box.write(
       'app-error.log',
-      pm2Line(RECENT, 'plain words'),
+      datedLogLine(RECENT, 'plain words'),
       MODIFIED,
     );
     const source = await onlySource([{ id: 'app-err', kind: 'app', files: [file] }]);
@@ -182,7 +186,7 @@ describe('lines without a stamp', () => {
       'out.log',
       [
         'stamp-less opening line\n',
-        pm2Line(RECENT, 'ERROR one'),
+        datedLogLine(RECENT, 'ERROR one'),
         'ERROR two without stamp\n',
       ].join(''),
       MODIFIED,
@@ -217,7 +221,7 @@ describe('a source that cannot be read is named, never zero', () => {
 
   test('one readable file and one missing make the source partial', async () => {
     const box = await sandbox();
-    const file = await box.write('out.log', pm2Line(RECENT, 'ERROR x'), MODIFIED);
+    const file = await box.write('out.log', datedLogLine(RECENT, 'ERROR x'), MODIFIED);
     const source = await onlySource([
       { id: 'app-out', kind: 'app', files: [file, `${box.root}/vanished.log.1`] },
     ]);
@@ -229,7 +233,7 @@ describe('a source that cannot be read is named, never zero', () => {
     const box = await sandbox();
     const file = await box.write(
       'out.log',
-      pm2Line('2026-09-01T00:00:00.000Z', 'ERROR old'),
+      datedLogLine('2026-09-01T00:00:00.000Z', 'ERROR old'),
       '2026-09-02T00:00:00.000Z',
     );
     const source = await onlySource([{ id: 'app-out', kind: 'app', files: [file] }]);
@@ -240,7 +244,7 @@ describe('a source that cannot be read is named, never zero', () => {
 
   test('the overall daysClean is unknown while any source is not read in full, and names it', async () => {
     const box = await sandbox();
-    const file = await box.write('out.log', pm2Line(RECENT, 'ERROR x'), MODIFIED);
+    const file = await box.write('out.log', datedLogLine(RECENT, 'ERROR x'), MODIFIED);
     const result = await windowOf([
       { id: 'gone', kind: 'app', files: [`${box.root}/vanished.log`] },
       { id: 'app-out', kind: 'app', files: [file] },
@@ -256,8 +260,12 @@ describe('a source that cannot be read is named, never zero', () => {
 
   test('with every source complete the overall daysClean is the smallest', async () => {
     const box = await sandbox();
-    const quiet = await box.write('quiet.log', pm2Line(OLD, 'info started'), MODIFIED);
-    const noisy = await box.write('noisy.log', pm2Line(RECENT, 'ERROR x'), MODIFIED);
+    const quiet = await box.write(
+      'quiet.log',
+      datedLogLine(OLD, 'info started'),
+      MODIFIED,
+    );
+    const noisy = await box.write('noisy.log', datedLogLine(RECENT, 'ERROR x'), MODIFIED);
     const result = await windowOf([
       { id: 'quiet', kind: 'app', files: [quiet] },
       { id: 'noisy', kind: 'app', files: [noisy] },
@@ -277,12 +285,12 @@ describe('the signature table has a cap that says so', () => {
   test('overflow is counted, named, and treated as possibly new', async () => {
     const box = await sandbox();
     const lines = Array.from({ length: 10 }, (_, index) =>
-      pm2Line(
+      datedLogLine(
         `2026-10-05T10:0${index}:00.000Z`,
         `ERROR failure kind ${'abcdefghij'[index]}`,
       ),
     );
-    lines.push(pm2Line('2026-10-05T17:00:00.000Z', 'ERROR yet another cause zz'));
+    lines.push(datedLogLine('2026-10-05T17:00:00.000Z', 'ERROR yet another cause zz'));
     const file = await box.write('out.log', lines.join(''), MODIFIED);
     const source = await onlySource([{ id: 'app-out', kind: 'app', files: [file] }], {
       maxSignaturesPerSource: 3,
@@ -298,7 +306,7 @@ describe('the signature table has a cap that says so', () => {
   test('reported rows are cut to the limit and the rest are counted', async () => {
     const box = await sandbox();
     const lines = Array.from({ length: 6 }, (_, index) =>
-      pm2Line(RECENT, `ERROR cause ${'abcdef'[index]}`),
+      datedLogLine(RECENT, `ERROR cause ${'abcdef'[index]}`),
     );
     const file = await box.write('out.log', lines.join(''), MODIFIED);
     const source = await onlySource([{ id: 'app-out', kind: 'app', files: [file] }], {
@@ -313,7 +321,7 @@ describe('budgets leave a named partial', () => {
   test('a byte budget', async () => {
     const box = await sandbox();
     const lines = Array.from({ length: 5000 }, (_, index) =>
-      pm2Line(RECENT, `INFO line ${index}`),
+      datedLogLine(RECENT, `INFO line ${index}`),
     );
     const file = await box.write('out.log', lines.join(''), MODIFIED);
     const source = await onlySource([{ id: 'app-out', kind: 'app', files: [file] }], {
@@ -327,7 +335,7 @@ describe('budgets leave a named partial', () => {
 
   test('an abort before the first file makes the source unavailable, with the reason', async () => {
     const box = await sandbox();
-    const file = await box.write('out.log', pm2Line(RECENT, 'ERROR x'), MODIFIED);
+    const file = await box.write('out.log', datedLogLine(RECENT, 'ERROR x'), MODIFIED);
     const result = await windowOf(
       [{ id: 'app-out', kind: 'app', files: [file] }],
       undefined,
@@ -404,7 +412,7 @@ describe('what leaves the engine', () => {
     const box = await sandbox();
     const file = await box.write(
       'out.log',
-      pm2Line(
+      datedLogLine(
         RECENT,
         `ERROR cannot mail anna.kuznetsova@example.org from 203.0.113.55 / 2001:db8::7 with Bearer abcdefghijklmnopqrstuvwxyz0123456789 uid=${USER}-4411`,
       ),
@@ -431,12 +439,12 @@ describe('what leaves the engine', () => {
     const file = await box.write(
       'out.log',
       [
-        pm2Line(OLD, 'ERROR old but loud'),
-        pm2Line(RECENT, 'ERROR old but loud'),
-        pm2Line(RECENT, 'ERROR old but loud'),
-        pm2Line(RECENT, 'ERROR fresh quiet'),
-        pm2Line(RECENT, 'ERROR fresh loud'),
-        pm2Line(RECENT, 'ERROR fresh loud'),
+        datedLogLine(OLD, 'ERROR old but loud'),
+        datedLogLine(RECENT, 'ERROR old but loud'),
+        datedLogLine(RECENT, 'ERROR old but loud'),
+        datedLogLine(RECENT, 'ERROR fresh quiet'),
+        datedLogLine(RECENT, 'ERROR fresh loud'),
+        datedLogLine(RECENT, 'ERROR fresh loud'),
       ].join(''),
       MODIFIED,
     );
@@ -454,12 +462,12 @@ describe('daysClean is asserted only from what was read and understood', () => {
     const box = await sandbox();
     const old = await box.write(
       'a-old.log',
-      pm2Line(OLD, 'info heartbeat').repeat(200),
+      datedLogLine(OLD, 'info heartbeat').repeat(200),
       '2026-10-03T00:00:00.000Z',
     );
     const fresh = await box.write(
       'a-new.log',
-      pm2Line(RECENT, 'ERROR brand new failure'),
+      datedLogLine(RECENT, 'ERROR brand new failure'),
       MODIFIED,
     );
     const source = await onlySource([{ id: 'app', kind: 'app', files: [old, fresh] }], {
@@ -499,7 +507,7 @@ describe('daysClean is asserted only from what was read and understood', () => {
 
   test('a file the declaration names but nobody could list keeps the source from being complete', async () => {
     const box = await sandbox();
-    const file = await box.write('out.log', pm2Line(RECENT, 'info ok'), MODIFIED);
+    const file = await box.write('out.log', datedLogLine(RECENT, 'info ok'), MODIFIED);
     const source = await onlySource([
       { id: 'app', kind: 'app', files: [file], unlisted: ['is-symlink: err.log'] },
     ]);
@@ -515,10 +523,10 @@ describe('daysClean is asserted only from what was read and understood', () => {
     const file = await box.write(
       'out.log',
       [
-        pm2Line(RECENT, '2026-10-05 10:00:00 ERROR db down'),
-        pm2Line('2026-10-05T10:00:01.000Z', '[app] FATAL cannot connect'),
-        pm2Line('2026-10-05T10:00:02.000Z', 'ts=1 level=error msg=pool-exhausted'),
-        pm2Line('2026-10-05T10:00:03.000Z', 'an error is described here in passing'),
+        datedLogLine(RECENT, '2026-10-05 10:00:00 ERROR db down'),
+        datedLogLine('2026-10-05T10:00:01.000Z', '[app] FATAL cannot connect'),
+        datedLogLine('2026-10-05T10:00:02.000Z', 'ts=1 level=error msg=pool-exhausted'),
+        datedLogLine('2026-10-05T10:00:03.000Z', 'an error is described here in passing'),
       ].join(''),
       MODIFIED,
     );
@@ -544,7 +552,7 @@ describe('a record without a time of its own never borrows one from another file
     const box = await sandbox();
     const out = await box.write(
       'out.log',
-      pm2Line(OLD, 'info heartbeat'),
+      datedLogLine(OLD, 'info heartbeat'),
       STDOUT_MODIFIED,
     );
     const err = await box.write('err.log', 'ERROR upstream gone\n', STDERR_MODIFIED);
@@ -561,7 +569,7 @@ describe('a record without a time of its own never borrows one from another file
     const err = await box.write('err.log', 'ERROR upstream gone\n', STDOUT_MODIFIED);
     const out = await box.write(
       'out.log',
-      pm2Line(OLD, 'info heartbeat'),
+      datedLogLine(OLD, 'info heartbeat'),
       STDERR_MODIFIED,
     );
     const source = await onlySource([{ id: 'app', kind: 'app', files: [out, err] }]);
@@ -584,7 +592,7 @@ describe('a record without a time of its own never borrows one from another file
     const file = await box.write(
       'err.log',
       [
-        pm2Line(RECENT, 'Error: boom'),
+        datedLogLine(RECENT, 'Error: boom'),
         '    at handler (/srv/app/handler.js:10:5)\n',
         '    at run (/srv/app/run.js:4:2)\n',
       ].join(''),
@@ -601,9 +609,9 @@ describe('a record without a time of its own never borrows one from another file
     const file = await box.write(
       'out.log',
       [
-        pm2Line(RECENT, 'info before'),
+        datedLogLine(RECENT, 'info before'),
         'WARN cache is cold\n',
-        pm2Line('2026-10-05T11:00:00.000Z', 'info after'),
+        datedLogLine('2026-10-05T11:00:00.000Z', 'info after'),
       ].join(''),
       MODIFIED,
     );
@@ -622,7 +630,7 @@ describe('a record without a time of its own never borrows one from another file
     const box = await sandbox();
     const file = await box.write(
       'out.log',
-      `${pm2Line(OLD, 'info before')}ERROR late\n`,
+      `${datedLogLine(OLD, 'info before')}ERROR late\n`,
       MODIFIED,
     );
     const result = await readEpochWindow({
@@ -640,9 +648,10 @@ describe('a record without a time of its own never borrows one from another file
     const box = await sandbox();
     const file = await box.write(
       'out.log',
-      [pm2Line('2026-09-30T23:00:00.000Z', 'info before the epoch'), 'ERROR late\n'].join(
-        '',
-      ),
+      [
+        datedLogLine('2026-09-30T23:00:00.000Z', 'info before the epoch'),
+        'ERROR late\n',
+      ].join(''),
       MODIFIED,
     );
     const source = await onlySource([{ id: 'app', kind: 'app', files: [file] }]);
@@ -655,7 +664,7 @@ describe('a record without a time of its own never borrows one from another file
     const box = await sandbox();
     const file = await box.write(
       'out.log',
-      [pm2Line('2026-10-03T23:00:00.000Z', 'info before'), 'ERROR late\n'].join(''),
+      [datedLogLine('2026-10-03T23:00:00.000Z', 'info before'), 'ERROR late\n'].join(''),
       MODIFIED,
     );
     const source = await onlySource([{ id: 'app', kind: 'app', files: [file] }]);
@@ -687,7 +696,8 @@ describe('a record the reader lost is not an error-free record', () => {
     const box = await sandbox();
     const file = await box.write(
       'out.log',
-      pm2Line(RECENT, 'info fine') + pm2Line(RECENT, `ERROR ${'x'.repeat(1000)}`),
+      datedLogLine(RECENT, 'info fine') +
+        datedLogLine(RECENT, `ERROR ${'x'.repeat(1000)}`),
       MODIFIED,
     );
     const source = await onlySource([{ id: 'app', kind: 'app', files: [file] }], {
@@ -706,9 +716,9 @@ describe('a record the reader lost is not an error-free record', () => {
     const file = await box.write(
       'out.log',
       [
-        pm2Line('2026-09-30T23:00:00.000Z', 'info before the epoch'),
+        datedLogLine('2026-09-30T23:00:00.000Z', 'info before the epoch'),
         'info heartbeat\n',
-        pm2Line(RECENT, 'info after'),
+        datedLogLine(RECENT, 'info after'),
       ].join(''),
       MODIFIED,
     );
@@ -724,7 +734,7 @@ describe('a record the reader lost is not an error-free record', () => {
     const web = await box.write('access.log', nginxOk.repeat(3), MODIFIED);
     const app = await box.write(
       'out.log',
-      pm2Line(RECENT, 'info fine') + pm2Line(RECENT, 'ERROR short'),
+      datedLogLine(RECENT, 'info fine') + datedLogLine(RECENT, 'ERROR short'),
       MODIFIED,
     );
     const result = await windowOf(

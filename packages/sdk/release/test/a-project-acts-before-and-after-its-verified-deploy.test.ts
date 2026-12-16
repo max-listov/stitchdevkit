@@ -180,7 +180,10 @@ test('deployObserver declared beside afterVerifiedDeploy is forwarded to deploy 
     deps: {
       deploy: async (_config, _args, observer) => {
         const result = deployed('succeeded');
-        await observer?.terminal?.(result, null);
+        await observer?.terminal?.(result, null, {
+          environment: 'production',
+          deploymentId: 'primary',
+        });
         return result;
       },
     },
@@ -203,7 +206,10 @@ test('deployObserver declared beside afterVerifiedDeploy is forwarded to deploy 
       deps: {
         deploy: async (_config, _args, observer) => {
           const result = deployed('failed');
-          await observer?.terminal?.(result, null);
+          await observer?.terminal?.(result, null, {
+            environment: 'production',
+            deploymentId: 'primary',
+          });
           return result;
         },
       },

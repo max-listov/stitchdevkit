@@ -35,6 +35,7 @@ import {
   ReleaseAttemptSchema,
   ReleaseLifecycleReceiptSchema,
 } from '../src/engine/outcome-schema.ts';
+import { runRelease } from '../src/engine/release.ts';
 import { releaseServingInventoryPath } from '../src/engine/release-inventory-evidence.ts';
 import { activateRelease } from '../src/engine/stages/activate.ts';
 import { cleanupReleases } from '../src/engine/stages/cleanup.ts';
@@ -53,7 +54,6 @@ import type {
 import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { portableProject } from './fixtures/portable-project.ts';
 import { readReleaseGcStatus } from './fixtures/release-gc-status.ts';
-import { runRelease } from './fixtures/release-without-pm2.ts';
 import { createReleaseFixture, fixtureReleasePlan } from './project-fixture.ts';
 
 const tempRoot = temporaryRoots();

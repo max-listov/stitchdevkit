@@ -96,12 +96,12 @@ describe('release-memory/v1 systemd stand policy drift and CLI reporting', () =>
       'release-memory.json: release-memory-unjudged:',
     );
 
-    /* Legacy pausePm2 key is refused by name. */
+    /* Legacy pauseLegacy key is refused by name. */
     await writeFile(
       path.join(sourceDir, 'release-memory.json'),
       `${JSON.stringify({
         schema: 'release-memory/v1',
-        pausePm2: [{ name: 'stand-a', reason: 'removed supervisor' }],
+        pauseLegacy: [{ name: 'stand-a', reason: 'removed supervisor' }],
       })}\n`,
     );
     const refusedLegacy = await runNodePolicy(
@@ -115,7 +115,7 @@ describe('release-memory/v1 systemd stand policy drift and CLI reporting', () =>
       { systemd: loadedProbe },
     );
     expect(refusedLegacy.exitCode).toBe(1);
-    expect(refusedLegacy.lines[0]).toContain('pausePm2');
+    expect(refusedLegacy.lines[0]).toContain('pauseLegacy');
   });
 
   test('readNodeMemoryPauses and devkit stand-pauses surface configured systemd stands cleanly', async () => {

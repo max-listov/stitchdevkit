@@ -106,6 +106,14 @@ export async function prepareSourcesMutateBuild(
       await measureStageOperation('host-requirements', () =>
         prepareHostRequirements(options, privateEnvironment),
       );
+      if (
+        options.processMode === 'supervisor' &&
+        options.project.processSupervisor.preflightAccess
+      ) {
+        await measureStageOperation('deployment-access-tools', async () => {
+          await options.project.processSupervisor.preflightAccess?.();
+        });
+      }
       return prepared;
     },
   );

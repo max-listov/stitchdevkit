@@ -117,6 +117,14 @@ export async function preflightRelease(
   await measureStageOperation('runtime-current', () =>
     options.project.runtime.assertCurrent(layout.releaseRoot),
   );
+  if (
+    options.processMode === 'supervisor' &&
+    options.project.processSupervisor.preflightAccess
+  ) {
+    await measureStageOperation('deployment-access-tools', async () => {
+      await options.project.processSupervisor.preflightAccess?.();
+    });
+  }
   if (options.project.hostApps?.enabled) {
     await measureStageOperation('host-apps-check', async () => {
       const manifest = await readProductionRuntimeManifest(layout);

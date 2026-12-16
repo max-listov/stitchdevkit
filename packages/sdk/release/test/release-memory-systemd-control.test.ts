@@ -37,12 +37,12 @@ describe('release-memory/v1 systemd stand schemas and control', () => {
     // Removed legacy keys are refused naming the key.
     const legacyPolicy = ReleaseMemoryFileSchema.safeParse({
       schema: 'release-memory/v1',
-      pausePm2: [{ name: 'stand-a', reason: 'dev frontend' }],
+      pauseLegacy: [{ name: 'stand-a', reason: 'dev frontend' }],
     });
     expect(legacyPolicy.success).toBe(false);
     if (!legacyPolicy.success) {
       expect(legacyPolicy.error.issues.map((issue) => issue.message).join(' ')).toContain(
-        'pausePm2',
+        'pauseLegacy',
       );
     }
 
@@ -92,7 +92,7 @@ describe('release-memory/v1 systemd stand schemas and control', () => {
       {
         schema: 'release-memory/v1',
         pauseSystemd: [{ unit: 'dev-web.service', reason: 'systemd' }],
-        keepPm2: [{ name: 'legacy', reason: 'removed' }],
+        keepLegacy: [{ name: 'legacy', reason: 'removed' }],
       },
     ];
     for (const candidate of invalidCases) {

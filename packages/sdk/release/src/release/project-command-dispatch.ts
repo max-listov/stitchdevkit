@@ -211,8 +211,9 @@ async function deployFromReleaseMachine(
   },
 ): Promise<void> {
   const { config, declaration, projectRoot, rest } = input;
+  const environment = deploymentIdentityOf(config.project).environment;
   const executeDeploy = async () => {
-    await declaration.beforeDeploy?.({ args: rest, projectRoot });
+    await declaration.beforeDeploy?.({ args: rest, projectRoot, environment });
     const result = await (input.deps?.deploy ?? runDeployCli)(
       config,
       rest,
@@ -224,7 +225,7 @@ async function deployFromReleaseMachine(
       result.status === 'succeeded'
     ) {
       try {
-        await declaration.afterVerifiedDeploy({ result, projectRoot });
+        await declaration.afterVerifiedDeploy({ result, projectRoot, environment });
       } catch (error) {
         console.error(
           `after-verified-deploy failed: ${error instanceof Error ? error.message : String(error)}`,

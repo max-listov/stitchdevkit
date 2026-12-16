@@ -450,6 +450,14 @@ export function inspectReleasePlan(
         expectation.migrations.lockFile,
         explain.migrations.lockFile,
       );
+      if (expectation.migrations.squashedMigrations !== undefined) {
+        checkEqual(
+          violations,
+          'migrations.squashedMigrations',
+          [...expectation.migrations.squashedMigrations].sort(),
+          [...(explain.migrations.squashedMigrations ?? [])].sort(),
+        );
+      }
     }
   }
   checkTrafficSwitching(violations, explain, expectation.trafficSwitching);

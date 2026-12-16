@@ -36,7 +36,7 @@ export function pm2Mentions(text: string): number {
 }
 
 /** The files under `packages/` Git lists (tracked or not ignored), without the release history. */
-function packageFiles(root: string): string[] {
+export function packageFiles(root: string): string[] {
   const listed = runProcessSync(
     [
       'git',

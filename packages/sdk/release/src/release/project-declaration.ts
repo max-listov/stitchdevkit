@@ -3,6 +3,7 @@ import { RELEASE_ARTIFACT_DIRECTORY } from '../../../src/accountability/schemas.
 import { sha256Hex } from '../../../src/canonical-json.ts';
 import { RELEASE_RUNNER_PATH } from '../../../src/release-project-modules.ts';
 import type { AppTreeSnapshot } from '../app/app-tree.ts';
+import { isValidEnvironmentName } from '../app/release-env-flag.ts';
 import { RELEASE_ARTIFACT_DEPLOYMENTS_DIRECTORY } from '../artifact/bundle.ts';
 import { isSameOrAncestor, isStrictlyInside } from '../artifact/project-containment.ts';
 import {
@@ -10,6 +11,7 @@ import {
   type GeneratedReleaseRunner,
   type ReleaseDeployConfig,
 } from '../contract/deploy-config.ts';
+import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
 import type { RepositoryReleaseProject } from '../contract/project.ts';
 import type { DesktopRelease } from '../desktop/desktop-release-declaration.ts';
 import type { ManagedApplicationRelease } from '../managed-application/managed-application-release.ts';
@@ -91,6 +93,7 @@ function resolveArtifactRoot(
   projectRoot: string,
   normalizedRunner: string,
   explicitArtifactRoot: string | undefined,
+  generatedEnvironment?: string,
 ): string {
   const resolvedProjectRoot = path.resolve(projectRoot);
   const defaultArtifactRoot = path.join(resolvedProjectRoot, RELEASE_ARTIFACT_DIRECTORY);
@@ -127,6 +130,11 @@ function resolveArtifactRoot(
       );
     }
     return resolved;
+  }
+  if (generatedEnvironment !== undefined) {
+    return generatedEnvironment !== 'production'
+      ? path.join(deploymentsRoot, generatedEnvironment)
+      : defaultArtifactRoot;
   }
   if (normalizedRunner === RELEASE_RUNNER_PATH) {
     return defaultArtifactRoot;
@@ -168,6 +176,7 @@ export interface ReleaseProjectDeclaration {
   beforeDeploy?: (input: {
     args: readonly string[];
     projectRoot: string;
+    environment: string;
   }) => void | Promise<void>;
   /**
    * What the project does once a deploy has succeeded and been verified: publish its CLI, tell a
@@ -177,6 +186,7 @@ export interface ReleaseProjectDeclaration {
   afterVerifiedDeploy?: (input: {
     result: ReleaseCommandResult;
     projectRoot: string;
+    environment: string;
   }) => Promise<void>;
   /**
    * Terminal observer for `deploy`: called once with the exact terminal result and, for a release
@@ -218,9 +228,16 @@ export function releaseDeployConfigOf(
           'Release declaration already exports releaseDeployConfig and cannot be combined with runner or artifactRoot overrides, nor with a runner generated from the declaration',
         );
       }
+      const projectEnvironment = resolveReleaseObservationIdentity(
+        declaration.releaseDeployConfig.project,
+      )?.environment;
+      const runnerEnvironment = options.generatedRunner.environment ?? projectEnvironment;
       return defineReleaseDeployConfig({
         ...declaration.releaseDeployConfig,
-        generatedRunner: options.generatedRunner,
+        generatedRunner: {
+          ...options.generatedRunner,
+          ...(runnerEnvironment !== undefined ? { environment: runnerEnvironment } : {}),
+        },
       });
     }
     return declaration.releaseDeployConfig;
@@ -252,10 +269,27 @@ export function releaseDeployConfigOf(
     projectRoot,
     generatedRunnerRelative ?? options?.runner,
   );
-  const artifactRoot =
-    options?.generatedRunner !== undefined && options.artifactRoot === undefined
-      ? path.join(path.resolve(projectRoot), RELEASE_ARTIFACT_DIRECTORY)
-      : resolveArtifactRoot(projectRoot, normalized, options?.artifactRoot);
+  const projectEnvironment = resolveReleaseObservationIdentity(
+    release.project,
+  )?.environment;
+  const generatedEnvironment =
+    options?.generatedRunner?.environment ?? projectEnvironment;
+  if (
+    generatedEnvironment !== undefined &&
+    !isValidEnvironmentName(generatedEnvironment)
+  ) {
+    throw new Error(
+      `Invalid release environment: ${JSON.stringify(generatedEnvironment)}`,
+    );
+  }
+  const artifactRoot = resolveArtifactRoot(
+    projectRoot,
+    normalized,
+    options?.artifactRoot,
+    options?.generatedRunner !== undefined
+      ? (generatedEnvironment ?? 'production')
+      : undefined,
+  );
   return defineReleaseDeployConfig({
     project: release.project,
     projectRoot,
@@ -265,6 +299,9 @@ export function releaseDeployConfigOf(
       ? {
           generatedRunner: {
             ...options.generatedRunner,
+            ...(generatedEnvironment !== undefined
+              ? { environment: generatedEnvironment }
+              : {}),
             ...(declaration.appTree !== undefined
               ? { appTree: declaration.appTree }
               : {}),

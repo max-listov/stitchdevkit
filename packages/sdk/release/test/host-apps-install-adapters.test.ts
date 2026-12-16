@@ -75,8 +75,8 @@ describe('installed node profile and installer CLI options', () => {
 
     for (const badArgs of [
       ['--node-id', 'node-gamma', '--adapters', 'systemd'],
-      ['--node-id', 'node-gamma', '--pm2-command', '/usr/bin/true'],
-      ['--node-id', 'node-gamma', '--profile', 'pm2'],
+      ['--node-id', 'node-gamma', '--legacy-command', '/usr/bin/true'],
+      ['--node-id', 'node-gamma', '--profile', 'unsupported'],
     ]) {
       await expect(
         runHostAppsInstallCli({

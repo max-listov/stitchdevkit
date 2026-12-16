@@ -4,7 +4,6 @@ import {
   type ProcessActivationEvidenceSchema,
   ProcessActivationIntentSchema,
 } from '../../process/process-activation.ts';
-import { createReleaseLayout } from '../layout.ts';
 import { readReleaseMetadata, writeReleaseMetadata } from '../metadata.ts';
 import type { ReleaseOptions } from '../options-schema.ts';
 import { measureStageOperation } from '../stage-operations.ts';
@@ -20,7 +19,6 @@ import { activateFilesystemRelease } from './activation-filesystem.ts';
 import { bindActivationProcesses } from './activation-process-bindings.ts';
 import { inspectActivationProcesses } from './activation-process-state.ts';
 import { resolveActivationRouteComposition } from './activation-route-composition.ts';
-import { activateSupervisorWithHandoff } from './activation-supervisor.ts';
 import { captureLogOffsets } from './logs.ts';
 
 /**
@@ -63,6 +61,12 @@ export async function activateRelease(
     );
     internal.onEvidence?.(evidence);
     return evidence;
+  }
+
+  if (options.project.processSupervisor.preflightAccess) {
+    await measureStageOperation('deployment-access-tools', async () => {
+      await options.project.processSupervisor.preflightAccess?.();
+    });
   }
 
   const state = await measureStageOperation('process-inspection', () =>
@@ -143,14 +147,8 @@ export async function activateRelease(
     sameRelease,
     previouslyVerified,
     activate: (checkpoint) =>
-      activateSupervisorWithHandoff({
-        context: processContext,
-        activeLayout:
-          activeSha && activeSha !== options.sha
-            ? createReleaseLayout({ ...options, sha: activeSha })
-            : null,
-        onPendingHandoff: internal.onPredecessorHandoff,
-        activation: {
+      measureStageOperation('supervisor-activation', () =>
+        processContext.project.processSupervisor.activate(processContext, {
           maintenanceQuiescence,
           privateEnvironment,
           sameRelease,
@@ -180,8 +178,8 @@ export async function activateRelease(
           },
           switchCurrent,
           restoreCurrent,
-        },
-      }),
+        }),
+      ),
     isCurrentSwitched,
     automaticRecovery: internal.automaticRecovery,
     candidateRouteCheckpoints: state.candidateRouteCheckpoints,

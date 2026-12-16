@@ -1,5 +1,6 @@
+import path from 'node:path';
 import { assertNoConsumerDevDeliveryForRelease } from '../../../src/consumer-dev-delivery.ts';
-import { acquireRunScratch } from '../../../src/index.ts';
+import { acquireRunScratch, lstatOrNull } from '../../../src/index.ts';
 import { inspectNextjsRuntimePolicy } from '../../../src/nextjs-runtime-policy.ts';
 import { inspectAvailabilityMeasurementPolicy } from '../../../src/release-availability-policy.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
@@ -187,6 +188,11 @@ export async function runPreDeployChecks(
   }
   const database = config.project.database;
   if (!database) return;
+  await assertSquashedMigrationsAbsentLocally(
+    config.projectRoot,
+    database.adapter.safetyPolicy(),
+    announce,
+  );
   const unit = config.project.productRelease?.unit;
   if (!unit) {
     announce(
@@ -228,6 +234,62 @@ export async function runPreDeployChecks(
     announce,
   });
   announce(`✓ migrations since ${tag.stdout} carry the verdicts production asks for`);
+}
+
+/**
+ * Verifies that every declared squashed migration has actually been removed from the local
+ * migrations directory, then prints the declared list before deployment.
+ */
+async function assertSquashedMigrationsAbsentLocally(
+  projectRoot: string,
+  policy: ReturnType<
+    NonNullable<RepositoryReleaseProject['database']>['adapter']['safetyPolicy']
+  >,
+  announce: (line: string) => void,
+): Promise<void> {
+  const rawSquashed = policy.squashedMigrations;
+  if (rawSquashed === undefined || rawSquashed.length === 0) return;
+  if (new Set(rawSquashed).size !== rawSquashed.length) {
+    const seen = new Set<string>();
+    const duplicates = [
+      ...new Set(
+        rawSquashed.filter((name) => {
+          if (seen.has(name)) return true;
+          seen.add(name);
+          return false;
+        }),
+      ),
+    ].sort();
+    throw new Error(
+      `squashed-migrations-invalid: declared squashedMigrations contain duplicate entries: ${duplicates.join(', ')}`,
+    );
+  }
+  const squashed = [...rawSquashed].sort();
+  const invalid = squashed.filter(
+    (name) =>
+      name.trim() === '' ||
+      name === '.' ||
+      name === '..' ||
+      name.includes('/') ||
+      name.includes('\\') ||
+      name.includes('\0'),
+  );
+  if (invalid.length > 0) {
+    throw new Error(
+      `squashed-migrations-invalid: declared squashedMigrations must be single migration directory names: ${invalid.join(', ')}`,
+    );
+  }
+  const presentLocally: string[] = [];
+  for (const name of squashed) {
+    const entry = await lstatOrNull(path.join(projectRoot, policy.migrationsRoot, name));
+    if (entry !== null) presentLocally.push(name);
+  }
+  if (presentLocally.length > 0) {
+    throw new Error(
+      `squashed-migrations-exist-locally: declared squashedMigrations still present under ${policy.migrationsRoot}: ${presentLocally.join(', ')}`,
+    );
+  }
+  announce(`→ declared squashed migrations (${squashed.length}): ${squashed.join(', ')}`);
 }
 
 /** Whether `root` lies inside a Git working tree. */

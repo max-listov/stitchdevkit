@@ -177,7 +177,7 @@ const RuntimeOperatorMetadataShape = {
   schedule: RuntimeOperatorScheduleSchema.optional(),
 };
 
-export const RuntimeOperatorDeclarationSchema = z.strictObject({
+const RuntimeOperatorDeclarationSchema = z.strictObject({
   app: ProjectIdSchema,
   ...RuntimeOperatorMetadataShape,
 });

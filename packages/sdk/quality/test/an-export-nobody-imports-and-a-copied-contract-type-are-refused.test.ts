@@ -180,6 +180,67 @@ describe('unused-export', () => {
       'packages/web/src/lib/viewport.ts:2',
     ]);
   });
+
+  test('release declaration modules loaded dynamically by DevKit are not flagged as unused-export', async () => {
+    const root = await workspace({
+      'package.json': JSON.stringify({
+        name: 'w',
+        private: true,
+        workspaces: ['packages/*'],
+        stitchdevkit: { releaseModule: 'ops/custom-release.ts' },
+      }),
+      'scripts/release/declaration.ts':
+        'export const managedApplicationRelease = { id: "demo" };\n',
+      'ops/custom-release.ts': 'export const staticSiteRelease = { id: "site" };\n',
+      /* Negative control: a nested package file with the same suffix is NOT a repo-root declaration. */
+      'packages/app/scripts/release/declaration.ts':
+        'export const strayNestedRelease = 1;\n',
+    });
+    const files = await collectSourceFiles(
+      [path.join(root, 'scripts'), path.join(root, 'ops'), path.join(root, 'packages')],
+      { policySources: true },
+    );
+    const unused = (await findWorkspaceModuleFindings({ root, files }))
+      .filter((finding) => finding.rule === 'unused-export')
+      .map((finding) => `${path.relative(root, finding.file)}:${finding.line}`)
+      .sort();
+    expect(unused).toEqual(['packages/app/scripts/release/declaration.ts:1']);
+  });
+
+  test('compile-time *.typecheck.* files are not judged, while their imports keep targets used', async () => {
+    const root = await workspace({
+      'packages/app/src/persisted.ts': [
+        'export interface PersistedRecord { id: string }',
+        'export type PersistedKey = string;',
+        'export function readPersisted(): PersistedRecord { return { id: "1" }; }',
+        'export const unusedPeer = 1;',
+      ].join('\n'),
+      'packages/app/src/widget.tsx': [
+        'export type WidgetProps = { label: string };',
+        'export type WidgetTheme = "light" | "dark";',
+        'export function Widget(_props: WidgetProps) { return null; }',
+        'export const unusedWidgetPeer = 2;',
+      ].join('\n'),
+      'packages/app/src/persisted.typecheck.ts': [
+        "import type { PersistedKey } from './persisted.ts';",
+        "import { readPersisted, type PersistedRecord } from './persisted.ts';",
+        'export function verifyPersistedTypes(_key: PersistedKey): PersistedRecord { return readPersisted(); }',
+      ].join('\n'),
+      'packages/app/src/widget.typecheck.tsx': [
+        "import type { WidgetTheme } from './widget.tsx';",
+        "import { Widget, type WidgetProps } from './widget.tsx';",
+        'export function verifyWidgetTypes(props: WidgetProps, _theme: WidgetTheme) { return Widget(props); }',
+      ].join('\n'),
+      /* Negative control: a plain module named typecheck.ts without a leading dot is still judged. */
+      'packages/app/src/typecheck.ts': 'export const ordinaryHelper = 1;\n',
+    });
+
+    expect(await findings(root, 'unused-export')).toEqual([
+      'packages/app/src/persisted.ts:4',
+      'packages/app/src/typecheck.ts:1',
+      'packages/app/src/widget.tsx:4',
+    ]);
+  });
 });
 
 describe('shadowed-contract-type', () => {

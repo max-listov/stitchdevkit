@@ -1,5 +1,6 @@
 import type { ReleaseTransition } from '../../../src/release-transition.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
+import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
 import type {
   ReleaseCommandResult,
   ReleaseObserverOutcome,
@@ -12,10 +13,30 @@ import {
 } from './release-transition-delivery.ts';
 import { bindRemoteDeploymentRuntime, resolveActiveProductionSha } from './repository.ts';
 
-/** What an operator's release hook receives: the raw result and, when it could be told, the transition. */
+/** Deployment context delivered alongside a terminal release result. */
+export interface ReleaseTerminalObserverContext {
+  readonly environment: string;
+  readonly deploymentId: string;
+}
+
+/** Resolves the deployment context handed to a terminal observer from config or result observation. */
+export function terminalObserverContext(
+  config: ReleaseDeployConfig,
+  result: ReleaseCommandResult,
+): ReleaseTerminalObserverContext {
+  const identity =
+    resolveReleaseObservationIdentity(config.project) ?? result.observation;
+  return {
+    environment: identity?.environment ?? 'production',
+    deploymentId: identity?.deploymentId ?? 'primary',
+  };
+}
+
+/** What an operator's release hook receives: the raw result, its transition, and the deployment context. */
 type ReleaseTerminalObserver = (
   result: ReleaseCommandResult,
   transition: ReleaseTransition | null,
+  context: ReleaseTerminalObserverContext,
 ) => void | Promise<void>;
 
 /**
@@ -121,8 +142,9 @@ export async function concludeReleaseTransition(input: {
 
   let hook: ReleaseObserverOutcome = { status: 'not-declared', detail: null };
   if (input.terminal) {
+    const context = terminalObserverContext(config, result);
     try {
-      await input.terminal(result, transition);
+      await input.terminal(result, transition, context);
       hook = { status: 'delivered', detail: null };
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);

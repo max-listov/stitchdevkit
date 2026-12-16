@@ -111,7 +111,9 @@ function inferRolePreset(
     return null;
   }
   if (!fromPackagesWorkspace) return 'bunApi';
-  return pkg.scripts.start !== undefined ? 'bunApi' : null;
+  return pkg.scripts.start !== undefined && pkg.scripts.build !== undefined
+    ? 'bunApi'
+    : null;
 }
 
 async function detectSuggestedRoles(

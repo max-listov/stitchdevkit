@@ -2,14 +2,18 @@ import { z } from 'zod';
 import type { ReleaseAvailabilityPolicy } from '../../../src/release-availability.ts';
 import { ReleaseRefusal } from '../contract/release-refusal.ts';
 import type { DeploymentRouteLoggingPolicy } from '../contract/route-logging.ts';
-import type { DeploymentRouteRoleSchema } from '../contract/routing.ts';
+import type {
+  DeploymentRouteRoleSchema,
+  RouteTlsDeclaration,
+} from '../contract/routing.ts';
 import { readinessProbeId } from '../managed-application/managed-application-derivation.ts';
 import {
   type HttpAvailabilityTarget,
   httpAvailabilityMeasurement,
 } from '../release/availability-http.ts';
 import { filterCanonicalPlacements } from '../release/passport-read.ts';
-import { type AppDeclaration, appHealthSpec } from './define-app.ts';
+import { appHealthSpec } from './app-schemas.ts';
+import type { AppDeclaration } from './define-app.ts';
 
 const DEFAULT_ROUTE_LOGGING: DeploymentRouteLoggingPolicy = {
   owner: 'node-owned',
@@ -46,9 +50,52 @@ function jsonMatcherSchema(
   );
 }
 
+type DeclaredRouteOverride = {
+  id: string;
+  pathPrefix: string;
+  logging?: DeploymentRouteLoggingPolicy | undefined;
+  exposure?: z.input<typeof DeploymentRouteRoleSchema>['exposure'];
+};
+
+function appendTargetRoutes(input: {
+  ownerLabel: string;
+  targetId: string;
+  declaredRoutes: readonly DeclaredRouteOverride[] | false | undefined;
+  tls: RouteTlsDeclaration | undefined;
+  routesDisabled: boolean;
+  routeIds: Set<string>;
+  routes: z.input<typeof DeploymentRouteRoleSchema>[];
+}): void {
+  if (input.routesDisabled || input.declaredRoutes === false) return;
+  const prefixes = new Set<string>();
+  for (const route of input.declaredRoutes ?? [
+    { id: input.targetId, pathPrefix: '/', exposure: null },
+  ]) {
+    if (input.routeIds.has(route.id))
+      throw new ReleaseRefusal(
+        'app-route-id-taken',
+        `route ${route.id} is declared twice`,
+      );
+    if (prefixes.has(route.pathPrefix))
+      throw new ReleaseRefusal(
+        'app-route-prefix-taken',
+        `${input.ownerLabel} declares route prefix ${route.pathPrefix} twice`,
+      );
+    input.routeIds.add(route.id);
+    prefixes.add(route.pathPrefix);
+    input.routes.push({
+      ...route,
+      targetId: input.targetId,
+      logging: route.logging ?? DEFAULT_ROUTE_LOGGING,
+      ...(input.tls !== undefined ? { tls: input.tls } : {}),
+    });
+  }
+}
+
 /**
- * Derives managed routes (forwarding role-level `tls`) and public HTTP availability targets from
- * `.passport.json` placements for the selected environment.
+ * Derives managed routes (forwarding role/part-level `tls` unless disabled via `routes: false`)
+ * and public HTTP availability targets from `.passport.json` placements for the selected
+ * environment across both listening roles and served static parts.
  */
 export function deriveRoutesAndAvailability(input: {
   app: AppDeclaration;
@@ -61,12 +108,14 @@ export function deriveRoutesAndAvailability(input: {
   availabilityMeasurement: ReleaseAvailabilityPolicy | undefined;
   availabilityMeasurementNotApplicable: string | undefined;
 } {
+  const routesDisabled = input.app.routing === 'external';
   const envPlacements = input.placements.filter(
     (placement) => placement.environment === input.environment,
   );
   const routes: z.input<typeof DeploymentRouteRoleSchema>[] = [];
   const availabilityTargets: HttpAvailabilityTarget[] = [];
   let hasHttpRole = false;
+  let hasServedPart = false;
   let firstReadiness: string | undefined;
   const routeIds = new Set<string>();
 
@@ -77,36 +126,25 @@ export function deriveRoutesAndAvailability(input: {
       (placement) => placement.target === roleId,
     );
     if (rolePlacements.length === 0) {
-      if (role.routes && !input.placements.some((site) => site.target === roleId))
+      if (
+        Array.isArray(role.routes) &&
+        !input.placements.some((site) => site.target === roleId)
+      )
         throw new ReleaseRefusal(
           'app-route-target-unplaced',
           `role ${roleId} declares routes but no passport site targets it`,
         );
       continue;
     }
-    const prefixes = new Set<string>();
-    for (const route of role.routes ?? [
-      { id: roleId, pathPrefix: '/', exposure: null },
-    ]) {
-      if (routeIds.has(route.id))
-        throw new ReleaseRefusal(
-          'app-route-id-taken',
-          `route ${route.id} is declared twice`,
-        );
-      if (prefixes.has(route.pathPrefix))
-        throw new ReleaseRefusal(
-          'app-route-prefix-taken',
-          `role ${roleId} declares route prefix ${route.pathPrefix} twice`,
-        );
-      routeIds.add(route.id);
-      prefixes.add(route.pathPrefix);
-      routes.push({
-        ...route,
-        targetId: roleId,
-        logging: route.logging ?? DEFAULT_ROUTE_LOGGING,
-        ...(role.tls !== undefined ? { tls: role.tls } : {}),
-      });
-    }
+    appendTargetRoutes({
+      ownerLabel: `role ${roleId}`,
+      targetId: roleId,
+      declaredRoutes: role.routes,
+      tls: role.tls,
+      routesDisabled,
+      routeIds,
+      routes,
+    });
     firstReadiness ??= readinessProbeId({
       id: roleId,
       ...(role.readiness !== undefined ? { readinessProbeId: role.readiness } : {}),
@@ -126,6 +164,46 @@ export function deriveRoutesAndAvailability(input: {
     }
   }
 
+  for (const [partId, part] of Object.entries(input.app.parts ?? {})) {
+    if (part.serving === undefined) continue;
+    hasServedPart = true;
+    const targetId = part.targetId ?? partId;
+    const partPlacements = envPlacements.filter(
+      (placement) => placement.target === targetId,
+    );
+    if (partPlacements.length === 0) {
+      if (
+        Array.isArray(part.routes) &&
+        !input.placements.some((site) => site.target === targetId)
+      )
+        throw new ReleaseRefusal(
+          'app-route-target-unplaced',
+          `part ${partId} declares routes but no passport site targets ${targetId}`,
+        );
+      continue;
+    }
+    appendTargetRoutes({
+      ownerLabel: `part ${partId}`,
+      targetId,
+      declaredRoutes: part.routes,
+      tls: part.tls,
+      routesDisabled,
+      routeIds,
+      routes,
+    });
+    const canonicalDomains = [
+      ...new Set(
+        filterCanonicalPlacements(partPlacements).map((placement) => placement.domain),
+      ),
+    ].sort();
+    for (const domain of canonicalDomains) {
+      availabilityTargets.push({
+        id: canonicalDomains.length === 1 ? targetId : `${targetId}:${domain}`,
+        url: `https://${domain}/`,
+      });
+    }
+  }
+
   if (input.app.availabilityMeasurement !== undefined) {
     return {
       routes,
@@ -134,13 +212,24 @@ export function deriveRoutesAndAvailability(input: {
       availabilityMeasurementNotApplicable: undefined,
     };
   }
-  if (availabilityTargets.length > 0 && firstReadiness !== undefined) {
+  if (input.app.availabilityMeasurementNotApplicable !== undefined) {
+    return {
+      routes,
+      availabilityTargets,
+      availabilityMeasurement: undefined,
+      availabilityMeasurementNotApplicable:
+        input.app.availabilityMeasurementNotApplicable,
+    };
+  }
+  const effectiveReadiness =
+    firstReadiness ?? input.app.probes?.find((probe) => probe.phase === 'public')?.id;
+  if (availabilityTargets.length > 0 && effectiveReadiness !== undefined) {
     return {
       routes,
       availabilityTargets,
       availabilityMeasurement: httpAvailabilityMeasurement({
         ...DEFAULT_AVAILABILITY_WINDOWS,
-        probeId: firstReadiness,
+        probeId: effectiveReadiness,
         targets: availabilityTargets,
       }),
       availabilityMeasurementNotApplicable: undefined,
@@ -151,7 +240,7 @@ export function deriveRoutesAndAvailability(input: {
     availabilityTargets,
     availabilityMeasurement: undefined,
     availabilityMeasurementNotApplicable:
-      hasHttpRole && input.routesNotApplicable !== undefined
+      (hasHttpRole || hasServedPart) && input.routesNotApplicable !== undefined
         ? input.routesNotApplicable
         : undefined,
   };

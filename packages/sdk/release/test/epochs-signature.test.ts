@@ -210,7 +210,7 @@ describe('an application record is read through its allowlist', () => {
     expect(described?.signature).toBe('<no message>');
   });
 
-  test('a text line loses its PM2 stamp and keeps its time', () => {
+  test('a text line loses its leading date stamp and keeps its time', () => {
     const described = describeAppRecord(
       {
         text: '2026-10-05T10:11:12.000+07:00: ERROR payment 42 declined',

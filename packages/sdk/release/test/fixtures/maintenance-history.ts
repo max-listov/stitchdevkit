@@ -44,7 +44,7 @@ export async function maintenanceHistoryFixture() {
   });
   const historicFailure = { recoveryAllowed: true, stops: [] };
   const historicProof = {
-    schema: 'pm2-maintenance-quiescence/v1',
+    schema: 'legacy-maintenance-quiescence/v1',
     opaque: 'archive process evidence',
   };
   return { ...f, options, previous, file, at, common, historicFailure, historicProof };

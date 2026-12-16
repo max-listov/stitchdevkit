@@ -43,7 +43,7 @@ function lane(base: string, dying: DyingWay): string {
     `import { acquireRunScratch } from ${JSON.stringify(RUN_SCRATCH)};`,
     `const scratch = await acquireRunScratch({ prefix: 'killed', base: ${JSON.stringify(base)} });`,
     `const idle = ['bun', '-e', 'setInterval(() => {}, 1000)'];`,
-    `const daemon = Bun.spawn(idle, { cwd: scratch.root, env: { ...Bun.env, HOME: scratch.root + '/pm2-home' }, detached: true, stdout: 'ignore', stderr: 'ignore' });`,
+    `const daemon = Bun.spawn(idle, { cwd: scratch.root, env: { ...Bun.env, HOME: scratch.root + '/daemon-home' }, detached: true, stdout: 'ignore', stderr: 'ignore' });`,
     `const outsider = Bun.spawn(idle, { cwd: ${JSON.stringify(base)}, detached: true, stdout: 'ignore', stderr: 'ignore' });`,
     'daemon.unref();',
     'outsider.unref();',

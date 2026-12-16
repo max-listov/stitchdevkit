@@ -264,7 +264,7 @@ test('nested launchd program and state cannot forge the scheduler identity', () 
   expect(job.state).toBeNull();
 });
 
-test('Darwin installation declares scheduler ownership even without a resident or PM2 binary', async () => {
+test('Darwin installation declares scheduler ownership even without a resident binary', async () => {
   const node = await fixture();
   const receipt = await installHostApps({
     packageRoot: path.resolve(import.meta.dir, '../..'),

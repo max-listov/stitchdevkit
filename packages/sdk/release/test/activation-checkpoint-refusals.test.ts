@@ -1,7 +1,6 @@
-import { expect, spyOn, test } from 'bun:test';
-import { mkdir, readFile, readlink, writeFile } from 'node:fs/promises';
+import { expect, test } from 'bun:test';
+import { mkdir, readFile, readlink } from 'node:fs/promises';
 import path from 'node:path';
-import type { ReleaseProcessContext } from '../src/contract/adapters.ts';
 import { describeAttemptFailure } from '../src/engine/attempt.ts';
 import { createReleaseLayout } from '../src/engine/layout.ts';
 import { readReleaseMetadata } from '../src/engine/metadata.ts';
@@ -10,8 +9,6 @@ import { ReleaseAttemptSchema } from '../src/engine/outcome-schema.ts';
 import { runRelease } from '../src/engine/release.ts';
 import { minimalFailedActivationCheckpoint } from '../src/engine/stages/activation-failure-checkpoint.ts';
 import { activateFilesystemRelease } from '../src/engine/stages/activation-filesystem.ts';
-import { activateSupervisorWithHandoff } from '../src/engine/stages/activation-supervisor.ts';
-import { supervisorHandoffCapture } from '../src/engine/stages/supervisor-handoff.ts';
 import {
   type ProcessActivationEvidence,
   ProcessActivationFailure,
@@ -139,7 +136,7 @@ test('invalid adapter observations preserve valid retirement facts and measured 
         interruptionMs,
         operations: [{ id: 'readback', durationMs: 1 }],
         predecessorRetirement: {
-          supervisor: 'pm2',
+          supervisor: 'systemd',
           commandCompleted: true,
           stops: [
             {
@@ -198,121 +195,4 @@ test('filesystem activation keeps the switched current checkpoint if metadata wr
   expect(
     path.resolve(path.dirname(layout.currentLink), await readlink(layout.currentLink)),
   ).toBe(layout.releaseRoot);
-});
-
-/** A serving release under PM2, a target supervisor that answers `starts`, and the PM2 commands it got. */
-async function handoffFromPm2(starts: boolean) {
-  const f = await createReleaseFixture();
-  const activeLayout = createReleaseLayout(f.options);
-  await mkdir(path.join(activeLayout.releaseRoot, '.release'), { recursive: true });
-  await writeFile(
-    path.join(activeLayout.releaseRoot, '.release/runtime-manifest.json'),
-    JSON.stringify({ targets: [{ kind: 'pm2', processName: 'web' }] }),
-  );
-  const state = { targetStarted: false };
-  const context: ReleaseProcessContext = {
-    project: {
-      ...f.project,
-      processSupervisor: {
-        ...f.project.processSupervisor,
-        id: 'target',
-        async activate() {
-          state.targetStarted = true;
-          if (!starts)
-            throw new ProcessActivationFailure('controlled target refusal', {
-              actions: {},
-              after: {},
-              observation: 'unknown',
-            });
-          return { actions: {}, after: {}, observation: 'complete' };
-        },
-      },
-    },
-    sha: f.sha,
-    releaseRoot: activeLayout.releaseRoot,
-    stateRoot: activeLayout.stateRoot,
-    currentLink: activeLayout.currentLink,
-  };
-  const activate = (answer: (verb: string) => number) => {
-    const calls: string[] = [];
-    const run = supervisorHandoffCapture.run(
-      async (input) => {
-        const verb = input.args[0] ?? 'missing';
-        calls.push(verb);
-        return {
-          stdout: '',
-          stderr: `controlled ${verb} answer`,
-          exitCode: answer(verb),
-        };
-      },
-      () =>
-        activateSupervisorWithHandoff({
-          context,
-          activeLayout,
-          activation: {
-            privateEnvironment: {},
-            sameRelease: false,
-            previouslyVerified: false,
-            selectedProcesses: [],
-            targetBindingStrategy: 'disruptive',
-            actions: {},
-            bindings: {},
-            before: {},
-            async switchCurrent() {},
-          },
-        }),
-    );
-    return { run, calls };
-  };
-  return { state, activate };
-}
-
-test('a PM2 stop refusal keeps the stop names and never starts the target supervisor', async () => {
-  const { state, activate } = await handoffFromPm2(true);
-  const { run, calls } = activate((verb) => (verb === 'stop' ? 7 : 0));
-  try {
-    await run;
-    throw new Error('Stop refusal was accepted');
-  } catch (error) {
-    if (!(error instanceof ProcessActivationFailure)) throw error;
-    expect(String(error.cause)).toContain('supervisor-handoff-stop-refused');
-    expect(error.result.predecessorRetirement?.stops[0]).toMatchObject({
-      name: 'web',
-      commandIssued: true,
-      observedStopped: null,
-    });
-    expect(error.result.progress?.candidateStart).toBe('not-attempted');
-    expect(error.result.progress?.predecessorStop).toBe('attempted');
-  }
-  expect(calls).toEqual(['stop']);
-  expect(state.targetStarted).toBeFalse();
-});
-
-test('a target that does not start gives the application back to PM2; one that starts takes it from PM2', async () => {
-  const refused = await handoffFromPm2(false);
-  const said = spyOn(console, 'log');
-  try {
-    const failed = refused.activate(() => 0);
-    await expect(failed.run).rejects.toBeInstanceOf(ProcessActivationFailure);
-    expect(refused.state.targetStarted).toBeTrue();
-    expect(failed.calls).toEqual(['stop', 'start']);
-    /* The release says it gave the application back, in the line an operator reads. */
-    expect(said.mock.calls.map(([line]) => String(line))).toContain(
-      '↺ supervisor handoff: started web again in PM2',
-    );
-  } finally {
-    said.mockRestore();
-  }
-
-  const accepted = await handoffFromPm2(true);
-  const started = accepted.activate(() => 0);
-  expect((await started.run).predecessorRetirement?.commandCompleted).toBeTrue();
-  expect(started.calls).toEqual(['stop', 'delete', 'save']);
-
-  /* A started release is not undone by a dump PM2 refuses to write; the release says so instead. */
-  const unsaved = (await handoffFromPm2(true)).activate((verb) =>
-    verb === 'save' ? 7 : 0,
-  );
-  expect((await unsaved.run).predecessorRetirement?.commandCompleted).toBeTrue();
-  expect(unsaved.calls).toEqual(['stop', 'delete', 'save']);
 });

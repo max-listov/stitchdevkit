@@ -18,6 +18,7 @@ import {
 import { runStageCommand, STAGE_COMMAND_CEILING_MS } from '../src/engine/command.ts';
 import { createReleaseLayout } from '../src/engine/layout.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
+import { runRelease } from '../src/engine/release.ts';
 import { cleanupReleases } from '../src/engine/stages/cleanup.ts';
 import { bindPreparedRelease } from '../src/engine/stages/prepare-binding.ts';
 import {
@@ -43,7 +44,6 @@ import {
   verifySystemdUnitArtifact,
 } from '../src/supervisor/systemd-unit-artifact.ts';
 import { boundReleaseProject } from './fixtures/bound-release-project.ts';
-import { runRelease } from './fixtures/release-without-pm2.ts';
 import {
   createReleaseFixture,
   FIXTURE_REPOSITORY_ID,

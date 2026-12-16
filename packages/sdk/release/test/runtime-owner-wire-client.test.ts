@@ -458,10 +458,10 @@ describe('what a consumer learns when the owner refuses the call', () => {
 
 /*
  * The case that cost a consumer two live nodes. A node one wave ahead declared
- * `streams` on its pm2 driver; the client, vendored one wave behind, parsed the
+ * `streams` on its process driver; the client, vendored one wave behind, parsed the
  * answer strictly and rejected all of it with "Unrecognized key". The panel showed
  * both nodes as unavailable with no state and no buttons, while both were
- * answering every request — and only the nodes carrying a pm2 driver disappeared,
+ * answering every request — and only the nodes carrying that driver disappeared,
  * so the version numbers looked innocent. Nodes and consumers upgrade on different
  * clocks by arrangement, so an additive field must cost the older reader that
  * field and nothing else.

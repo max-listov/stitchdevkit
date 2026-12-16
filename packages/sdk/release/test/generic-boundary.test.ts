@@ -8,7 +8,7 @@ const TEXT_EXTENSIONS = new Set(['.ts', '.md', '.json', '.yml', '.yaml', '.sh'])
  * The package is layered, and only one layer is bound by the generic rule.
  *
  * `src/adapters` and `src/probes` exist to speak to a named outside world —
- * pm2, Prisma-style migration CLIs, Telegram, Socket.IO — and naming it is
+ * supervisor daemons, Prisma-style migration CLIs, Telegram, Socket.IO — and naming it is
  * their job. Everything else must be describable without knowing who deploys
  * with it. See docs/architecture/release-engine.md.
  */

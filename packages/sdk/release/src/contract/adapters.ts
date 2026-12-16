@@ -259,12 +259,6 @@ interface ReleaseProcessActivationPlan {
    * in the public shape only for source compatibility with direct adapter fixtures.
    */
   restoreCurrent?(): Promise<void>;
-  /**
-   * Register the supervisor's own undo for a completed activation, held only across a
-   * supervisor migration handoff so a failed post-activation verification can stop and remove
-   * the newly installed units before returning service to the predecessor.
-   */
-  onRollbackActivation?(undo: () => Promise<void>): void;
 }
 
 /** The plan of an activation with what its starts need. */
@@ -430,6 +424,11 @@ export interface ReleaseProcessSupervisor {
     project: RepositoryReleaseProject,
     node?: NodeTrafficAnswer,
   ): Promise<TrafficSwitchingExplanation>;
+  /**
+   * Verifies host-level deployment access prerequisites (such as POSIX ACL binaries) before any
+   * database mutation or service stop. Absent when the supervisor does not manage deployment access.
+   */
+  preflightAccess?(): Promise<void> | void;
   /**
    * What the activation would be refused for, asked before `current` moves or a process is touched,
    * for every strategy: the zero-downtime handoff's refusals, and for a release that restarts its

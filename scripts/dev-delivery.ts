@@ -119,8 +119,26 @@ async function main(argv: readonly string[]): Promise<void> {
     process.exit(0);
   }
   if (parsed.command === 'deliver') {
+    const activeVerifyGuard =
+      parsed.targetRoot || parsed.homeDirectory
+        ? {
+            ...(parsed.targetRoot ? { targetRoot: parsed.targetRoot } : {}),
+            ...(parsed.homeDirectory ? { homeDirectory: parsed.homeDirectory } : {}),
+          }
+        : undefined;
     const build = await packWorkingTreeDevBuild({ runCheck: !parsed.noCheck });
     try {
+      /* Preflight every consumer before mutating the host or the first consumer checkout. */
+      if (parsed.confirm && !parsed.preview) {
+        for (const consumerRoot of parsed.consumers) {
+          await deliverDevBuildToConsumer({
+            consumerRoot,
+            build,
+            confirm: false,
+            ...(activeVerifyGuard ? { activeVerifyGuard } : {}),
+          });
+        }
+      }
       const results: Record<string, unknown>[] = [];
       if (parsed.local) {
         results.push(
@@ -152,6 +170,7 @@ async function main(argv: readonly string[]): Promise<void> {
             build,
             source: await readPreviewSource(REPOSITORY_ROOT),
             confirm: parsed.confirm,
+            ...(activeVerifyGuard ? { activeVerifyGuard } : {}),
           })),
         );
       else
@@ -161,6 +180,7 @@ async function main(argv: readonly string[]): Promise<void> {
               consumerRoot,
               build,
               confirm: parsed.confirm,
+              ...(activeVerifyGuard ? { activeVerifyGuard } : {}),
             }),
           );
       console.log(
@@ -180,6 +200,22 @@ async function main(argv: readonly string[]): Promise<void> {
       await build.release();
     }
   } else if (parsed.command === 'restore') {
+    const activeVerifyGuard =
+      parsed.targetRoot || parsed.homeDirectory
+        ? {
+            ...(parsed.targetRoot ? { targetRoot: parsed.targetRoot } : {}),
+            ...(parsed.homeDirectory ? { homeDirectory: parsed.homeDirectory } : {}),
+          }
+        : undefined;
+    if (parsed.confirm) {
+      for (const consumerRoot of parsed.consumers) {
+        await restoreConsumerDevBuild({
+          consumerRoot,
+          confirm: false,
+          ...(activeVerifyGuard ? { activeVerifyGuard } : {}),
+        });
+      }
+    }
     const results: Record<string, unknown>[] = [];
     if (parsed.local) {
       results.push(
@@ -202,7 +238,11 @@ async function main(argv: readonly string[]): Promise<void> {
     }
     for (const consumerRoot of parsed.consumers) {
       results.push(
-        await restoreConsumerDevBuild({ consumerRoot, confirm: parsed.confirm }),
+        await restoreConsumerDevBuild({
+          consumerRoot,
+          confirm: parsed.confirm,
+          ...(activeVerifyGuard ? { activeVerifyGuard } : {}),
+        }),
       );
     }
     console.log(

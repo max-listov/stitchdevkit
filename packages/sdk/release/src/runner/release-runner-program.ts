@@ -54,6 +54,7 @@ export function generatedRunnerSource(input: {
   entrypoint: string;
   declaration: string;
   projectRoot: string;
+  environment?: string | undefined;
   appTree?: AppTreeSnapshot | undefined;
 }): string {
   const root =
@@ -69,6 +70,9 @@ export function generatedRunnerSource(input: {
     '  declaration,',
     `  projectRoot: path.resolve(import.meta.dir, ${JSON.stringify(root)}),`,
     '  args: Bun.argv.slice(2),',
+    ...(input.environment !== undefined
+      ? [`  environment: ${JSON.stringify(input.environment)},`]
+      : []),
     ...(input.appTree !== undefined
       ? [`  appTree: ${JSON.stringify(input.appTree)},`]
       : []),
@@ -98,6 +102,7 @@ export function releaseRunnerProgram(source: ReleaseRunnerSource): ReleaseRunner
         entrypoint: source.runnerEntrypoint,
         declaration: generated.declaration,
         projectRoot: source.projectRoot,
+        environment: generated.environment,
         appTree: generated.appTree,
       }),
     },

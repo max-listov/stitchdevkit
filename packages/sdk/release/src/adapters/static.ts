@@ -3,6 +3,7 @@ import type { ReleaseProcessSupervisor } from '../contract/adapters.ts';
 import { STATIC_SUPERVISOR_ID } from '../contract/static-site-contract.ts';
 import {
   adoptDeploymentAccess,
+  assertDeploymentAccessToolsAvailable,
   restoreDeploymentAccess,
 } from '../engine/deployment-access.ts';
 
@@ -22,6 +23,9 @@ import {
 export function createStaticSupervisor(): ReleaseProcessSupervisor {
   return {
     id: STATIC_SUPERVISOR_ID,
+    preflightAccess() {
+      assertDeploymentAccessToolsAvailable();
+    },
     /*
      * A first release that fails its verification has nothing before it to return to, and no
      * process was captured that could be restored: the answer is that there is nothing of this

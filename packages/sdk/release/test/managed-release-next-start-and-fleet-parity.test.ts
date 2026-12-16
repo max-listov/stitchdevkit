@@ -203,7 +203,7 @@ describe('managed release next-start, launcherArgs, shared PORT, and fleet role 
     expect(adopted.verifiedScripts).toEqual(['check', 'test']);
   });
 
-  test('bunApiRole exclusive/mode, CPU cap 400%, PM2 wireServices/restart/logs, runtimeStatePaths replace, universalGates & selective probes', async () => {
+  test('bunApiRole exclusive/mode, CPU cap 400%, wireServices/restart/logs, runtimeStatePaths replace, universalGates & selective probes', async () => {
     const repo = await tempRoot('fleet-full-parity-');
     await writeFile(path.join(repo, 'bun.lock'), '{}\n');
     await writeJson(path.join(repo, 'package.json'), {

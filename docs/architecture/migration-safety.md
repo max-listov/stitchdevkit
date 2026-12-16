@@ -4,7 +4,7 @@ description: Exact-byte compatibility admission, online/maintenance strategy and
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-08 18:28 +04:00
+updated: 2026-12-16 00:24 +04:00
 ---
 
 # Migration safety
@@ -12,7 +12,7 @@ updated: 2026-12-08 18:28 +04:00
 The command migration adapter checks every pending migration before the database changes. For
 Prisma projects, use `createPrismaMigrationAdapter` from `stitchdevkit/release/adapters` instead of
 repeating `createCommandMigrationAdapter` boilerplate: pass
-`{ schema, migrationsRoot?, cwd?, config?, databaseUrlEnv?, unsafeSqlPattern?, maintenanceVerdicts?, compatibilityVerdicts? }`
+`{ schema, migrationsRoot?, cwd?, config?, databaseUrlEnv?, unsafeSqlPattern?, maintenanceVerdicts?, compatibilityVerdicts?, squashedMigrations? }`
 with all path fields relative to the repository/release root. DevKit derives `migrationsRoot`
 (`<dirname(schema)>/migrations`), runs `bun x --no-install prisma migrate status`, resolves
 `--schema` (and optional `--config`) relative to the effective working directory, fails closed on
@@ -26,7 +26,18 @@ required column added without a default `ADD COLUMN [IF NOT EXISTS] <name> … N
 `ALTER TABLE <name> RENAME TO` or `ALTER TYPE <name> RENAME`; the keyword must follow the column's own
 name, so a column named `type` with a new default and an `ALTER INDEX ... RENAME TO` are not
 matched). A migration the pattern refuses that is safe for its data is admitted by a verdict bound to
-its SHA-256, not by weakening the pattern. When `cwd` is omitted, `inspect` automatically discovers a Prisma 7
+its SHA-256, not by weakening the pattern. When `squashedMigrations` is declared (either on
+`createPrismaMigrationAdapter` or via `prisma({ squashedMigrations })` in `defineApp`), the adapter
+admits Prisma's diverged-history output only when a valid common migration is present, no
+failed/modified/drifted/error status appears, and the database-only (`not found locally`) set
+matches `squashedMigrations` exactly — any extra or missing name still fails closed with the exact
+mismatch. Ordinary pending databases without squashed rows and up-to-date databases (where Prisma
+exits 0 without listing database-only history) continue to work normally; migration IDs follow the
+adapter's `^[0-9]{14}_[A-Za-z0-9_-]+$` format and may not overlap `maintenanceVerdicts` or
+`compatibilityVerdicts`. Before deployment, `devkit explain` exposes the sorted list under
+`migrations.squashedMigrations` (included in `explain --diff` and `assertReleasePlan`), and
+`devkit check` prints the declared list after verifying none of those directories still exist under
+`migrationsRoot` (`squashed-migrations-exist-locally`). When `cwd` is omitted, `inspect` automatically discovers a Prisma 7
 workspace package directory strictly below `releaseRoot` holding `node_modules/.bin/prisma`, a
 Prisma 7 config file (`prisma7.config.*`, `prisma.config.*`, `.config/prisma*`, or directory index
 forms), or (when `config` is explicit) an owning `package.json`, verifying `realpath` containment

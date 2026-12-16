@@ -1,4 +1,5 @@
 import { basename, relative } from 'node:path';
+import { RELEASE_PROJECT_MODULES } from '../../src/release-project-modules.ts';
 import { lineOf, snippetAt } from './semantic-ast.ts';
 import { attachedComments } from './semantic-attached-comments.ts';
 import type { ModuleExport, WorkspaceModule } from './semantic-module-reading.ts';
@@ -6,9 +7,9 @@ import { DECLARATION_FILE, type WorkspaceModules } from './semantic-workspace-mo
 
 /** The marker that keeps an export nobody imports, with its reason: `// unused-export: <reason>`. */
 const UNUSED_EXPORT_MARKER = /^[\s*]*unused-export\s*:\s*\S/;
-/** A test is not a module anyone imports: its exports are not judged, its imports count. */
+/** A test or compile-time typecheck is not a module anyone imports: its exports are not judged, its imports count. */
 const TEST_FILE =
-  /(?:^|\/)(?:__tests__|__mocks__)\/|\.(?:test|spec|bench)\.[cm]?[jt]sx?$/;
+  /(?:^|\/)(?:__tests__|__mocks__)\/|\.(?:test|spec|bench|typecheck)\.[cm]?[jt]sx?$/;
 /** A tool reads these by name: `vite.config.ts`, a story. */
 const CONVENTION_FILE = /\.(?:config|stories|story)\.[cm]?[jt]sx?$/;
 /** Route and app files a framework loads by their name, and reads names from. */
@@ -42,6 +43,8 @@ const FRAMEWORK_BASENAMES = new Set([
 const FRAMEWORK_DIRECTORY = /(?:^|\/)(?:pages|routes)\//;
 /** Expo Router loads every module under a package's `app/` (or `src/app/`) as a route. */
 const EXPO_ROUTES = /^(?:src\/)?app\//;
+/** Release declaration modules loaded dynamically by `devkit-release` and `devkit-doctor`. */
+const RELEASE_DECLARATION_MODULES = new Set<string>(RELEASE_PROJECT_MODULES);
 
 /** One line the rule names: an export nobody takes, or a marker that excuses none. */
 export interface WorkspaceModuleFinding {
@@ -61,7 +64,9 @@ function loadedByName(workspace: WorkspaceModules, file: string): boolean {
   if (
     CONVENTION_FILE.test(path) ||
     FRAMEWORK_BASENAMES.has(stem) ||
-    FRAMEWORK_DIRECTORY.test(path)
+    FRAMEWORK_DIRECTORY.test(path) ||
+    RELEASE_DECLARATION_MODULES.has(path) ||
+    (workspace.releaseModule !== null && workspace.releaseModule === path)
   )
     return true;
   const owner = workspace.owner(file);
@@ -163,7 +168,8 @@ function namedByUsedTypes(
  * namespace import, a dynamic import and a `require` use every export. A type a used export
  * names in its own types is used too (`namedByUsedTypes`). A package entry (`exports`,
  * `main`, `bin`, …) is public, and so is a whole package whose entry is not in the tree (built
- * output): what it publishes cannot be read from source. Tests, declaration files, default exports,
+ * output): what it publishes cannot be read from source. Tests (including `*.typecheck.*`
+ * compile-time type checks), declaration files, default exports,
  * tool configuration, stories and a framework's route files are not judged, and every name a
  * route or a configuration exports counts as used, so what it re-exports is used too.
  */

@@ -403,7 +403,7 @@ export function diffReleaseExplain(
       section: 'migrations',
       target: 'migrations',
       prefix: 'migrations',
-      fields: ['engine', 'root', 'lockFile'],
+      fields: ['engine', 'root', 'lockFile', 'squashedMigrations'],
       before: before.migrations ?? {},
       after: after.migrations ?? {},
     });

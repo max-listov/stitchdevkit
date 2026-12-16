@@ -12,12 +12,12 @@ import {
   resolveNodeBinding,
 } from '../src/engine/node-binding.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
+import { runRelease } from '../src/engine/release.ts';
 import { activateRelease } from '../src/engine/stages/activate.ts';
 import { prepareRelease } from '../src/engine/stages/prepare.ts';
 import { syncSource } from '../src/engine/stages/sync.ts';
 import { ComponentReleasePlanSchema } from '../src/plan/component-plan-contract.ts';
 import { boundReleaseProject } from './fixtures/bound-release-project.ts';
-import { runRelease } from './fixtures/release-without-pm2.ts';
 import { createReleaseFixture, fixtureReleasePlan } from './project-fixture.ts';
 
 const tempRoot = temporaryRoots();

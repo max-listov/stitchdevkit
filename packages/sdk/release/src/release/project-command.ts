@@ -1,6 +1,11 @@
 import { releaseDeclarationOf } from '../app/app-module.ts';
 import { type AppTreeSnapshot, AppTreeSnapshotSchema } from '../app/app-tree.ts';
-import { extractEnvironmentFlag, targetEnvironmentOf } from '../app/release-env-flag.ts';
+import {
+  bindEnvironmentOf,
+  extractEnvironmentFlag,
+  isValidEnvironmentName,
+  targetEnvironmentOf,
+} from '../app/release-env-flag.ts';
 import { formatCliError, suggestNextCommand } from '../cli/errors.ts';
 import type { GeneratedReleaseRunner } from '../contract/deploy-config.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
@@ -57,6 +62,8 @@ export async function runReleaseProjectCommand(input: {
   artifactRoot?: string;
   /** Set by `devkit-release`: the project keeps no runner file, and DevKit generates it. */
   generatedRunner?: GeneratedReleaseRunner;
+  /** Target deployment environment pinned inside a generated runner bundle. */
+  environment?: string;
   /** Set by the runner generated for a node: what the declaration's expansion read of the repository. */
   appTree?: AppTreeSnapshot;
   write?: (line: string) => void;
@@ -101,19 +108,62 @@ export async function runReleaseProjectCommand(input: {
     }
     if (command === '') throw new ReleaseUsageError('name a command', usage);
     refuseReleaseProfileOptions(commandArgs);
-    const targetEnvironment = targetEnvironmentOf(extractedEnv);
+    if (input.environment !== undefined && !isValidEnvironmentName(input.environment)) {
+      throw new ReleaseRefusal(
+        'runner-environment-mismatch',
+        `invalid pinned runner environment: ${JSON.stringify(input.environment)}`,
+      );
+    }
+    const bindEnvironment = bindEnvironmentOf(commandArgs);
+    const requestedEnvironment = targetEnvironmentOf(extractedEnv);
+    if (input.environment !== undefined) {
+      const conflicting =
+        extractedEnv.environment !== undefined &&
+        extractedEnv.environment !== input.environment
+          ? extractedEnv.environment
+          : bindEnvironment !== undefined && bindEnvironment !== input.environment
+            ? bindEnvironment
+            : undefined;
+      if (conflicting !== undefined) {
+        throw new ReleaseRefusal(
+          'runner-environment-mismatch',
+          `this release runner was built for environment ${input.environment}, not ${conflicting}; run devkit release -e ${conflicting} <command> instead`,
+        );
+      }
+    }
+    if (
+      extractedEnv.environment !== undefined &&
+      bindEnvironment !== undefined &&
+      extractedEnv.environment !== bindEnvironment
+    ) {
+      throw new ReleaseRefusal(
+        'deployment-binding-environment-undeclared',
+        `conflicting environment arguments: -e ${extractedEnv.environment} and bind ${bindEnvironment}`,
+      );
+    }
+    const targetEnvironment = requestedEnvironment ?? input.environment;
     const declaration = await releaseDeclarationOf(input.declaration, input.projectRoot, {
       ...(targetEnvironment !== undefined ? { environment: targetEnvironment } : {}),
       ...(input.appTree !== undefined
         ? { appTree: AppTreeSnapshotSchema.parse(input.appTree) }
         : {}),
     });
+    const project = declaredProject(declaration);
+    const declaredEnv =
+      project === null
+        ? undefined
+        : resolveReleaseObservationIdentity(project)?.environment;
+    if (
+      input.environment !== undefined &&
+      declaredEnv !== undefined &&
+      declaredEnv !== input.environment
+    ) {
+      throw new ReleaseRefusal(
+        'runner-environment-mismatch',
+        `${project?.id ?? 'project'} declares environment ${declaredEnv}, not pinned runner environment ${input.environment}`,
+      );
+    }
     if (extractedEnv.environment !== undefined) {
-      const project = declaredProject(declaration);
-      const declaredEnv =
-        project === null
-          ? undefined
-          : resolveReleaseObservationIdentity(project)?.environment;
       if (declaredEnv !== undefined && declaredEnv !== extractedEnv.environment) {
         throw new ReleaseRefusal(
           'deployment-binding-environment-undeclared',

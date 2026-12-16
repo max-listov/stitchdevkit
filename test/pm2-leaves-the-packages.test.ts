@@ -3,16 +3,18 @@ import { readFile } from 'node:fs/promises';
 import {
   measurePm2Mentions,
   Pm2RatchetSchema,
+  packageFiles,
   pm2Mentions,
   RATCHET_FILE,
   ratchetFindings,
   repositoryRoot,
 } from './fixtures/pm2-ratchet.ts';
 
-test('the packages name PM2 exactly as often as the record allows, file by file', async () => {
+test('the packages name PM2 nowhere outside release history and the ratchet stays at zero', async () => {
   const record = Pm2RatchetSchema.parse(JSON.parse(await readFile(RATCHET_FILE, 'utf8')));
+  expect(packageFiles(repositoryRoot).length).toBeGreaterThan(1000);
+  expect(record.files).toEqual({});
   const measured = await measurePm2Mentions(repositoryRoot);
-  expect(Object.keys(measured).length).toBeGreaterThan(0);
   expect(ratchetFindings(measured, record.files)).toEqual([]);
 });
 

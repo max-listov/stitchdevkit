@@ -126,7 +126,7 @@ describe('launchd manager driver', () => {
     );
     expect(
       DesktopDevLaunchdManagerSchema.safeParse({
-        kind: 'pm2',
+        kind: 'unsupported',
         name: 'example-desktop-dev',
         configFile: '/tmp/ecosystem.config.cjs',
       }).success,

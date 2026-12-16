@@ -180,11 +180,13 @@ async function readThisNodeStateRoot(root: {
 /**
  * The root a deployment has on this node, and whether the node already holds it there.
  *
- * The registry's root wins. A deployment the registry does not hold may still run here, released
- * before the node kept a registry or by a node without one: a root at the conventional place
- * (`<appsRoot>/<projectId>`, the place a declaration named before roots were issued) or at the
- * issued place is that deployment, taken as it is and never moved. Both present is a question
- * only the operator can answer, and it is refused by name.
+ * The registry's root wins. A primary production deployment the registry does not hold may still
+ * run here, released before the node kept a registry or by a node without one: a root at the
+ * conventional place (`<appsRoot>/<projectId>`, the place a declaration named before roots were
+ * issued) or at the issued place is that deployment, taken as it is and never moved. Non-primary
+ * or non-production deployments check only their issued place so a secondary environment such as
+ * `stage` never adopts an unregistered `<appsRoot>/<projectId>` belonging to production. Both
+ * present is a question only the operator can answer, and it is refused by name.
  */
 async function resolveNodeDeploymentRoot(input: {
   identity: ReleaseObservationIdentity;
@@ -201,9 +203,14 @@ async function resolveNodeDeploymentRoot(input: {
   if (rootEntry(input.registry, input.identity) !== undefined)
     return { deploymentRoot: assignment.runtimeRoot, held: true };
   const conventional = path.join(input.nodeProfile.appsRoot, input.identity.projectId);
+  const candidates =
+    input.identity.deploymentId === 'primary' &&
+    input.identity.environment === 'production'
+      ? [assignment.runtimeRoot, conventional]
+      : [assignment.runtimeRoot];
   const owned = new Set(input.registry.deployments.map((entry) => entry.runtimeRoot));
   const present: string[] = [];
-  for (const root of [assignment.runtimeRoot, conventional])
+  for (const root of candidates)
     if (!owned.has(root) && (await lstatOrNull(root))?.isDirectory()) present.push(root);
   if (present.length > 1)
     throw new ReleaseNodeFactsRefusal(

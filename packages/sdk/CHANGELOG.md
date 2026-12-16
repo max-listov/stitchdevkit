@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.316.0 — 2026-12-16
+
+Removes legacy PM2 bridges and retired manifest reads, adds defineApp multi-env parity and Prisma squashed history, and fixes Bun stream flushing.
+
+### ⚠️ Breaking changes
+
+**Who must act:** Nodes still carrying legacy `0.309.x` PM2 host state or running `0.313.x` node-plane manifests that still declare retired `node-publications-read`.
+
+- Remove the last one-way PM2 migration bridges and legacy `0.309.x` host-state compatibility (`retirePredecessorPm2Processes`, `doctor-pm2-migration`, legacy PM2 profile/catalog/manifest/operation-store shims) and zero `test/pm2-ratchet.json` ([breaking changes register](./CONSUMER_BREAKING_CHANGES.md), [systemd-migration.md](../../docs/architecture/systemd-migration.md)).
+  - Removes `supervisor-handoff.ts`, `supervisor-handoff-wire.ts`, `activation-supervisor.ts`, `doctor-pm2-migration.ts`, `legacy-pm2-profile.ts`, `legacy-pm2-catalog.ts`, `legacy-pm2-manifest.ts`, legacy `SealedReleaseProcessSchema` fields, and legacy PM2 operation quarantine paths now that every fleet host runs under `systemd` or `launchd`.
+- Drop the retired `node-publications-read` compatibility strip from node-plane manifest reading ([breaking changes register](./CONSUMER_BREAKING_CHANGES.md), [node-control-plane.md](../../docs/architecture/node-control-plane.md)).
+  - `parseNodePlaneManifest` and `NodePlaneManifestSchema` now validate `residentRead.operations` strictly against active `NodeResidentReadOperation` values without silently stripping `node-publications-read` from `<= 0.312.x` manifests.
+
+### Added
+
+- Add `squashedMigrations` support to the Prisma migration adapter (`PrismaMigrationAdapterConfig`, `explain`, and `check`) so repositories with squashed initial migrations reconcile cleanly against live databases ([migration-safety.md](../../docs/architecture/migration-safety.md)).
+  - Distinguishes squashed baseline entries from genuinely missing or diverged migration rows during pre-deploy inspection, verification, and release explain output.
+- Expand `defineApp` to full parity for multi-environment deployments, static site parts, epoch context configuration, and release retention policies ([managed-deployment.md](../../docs/architecture/managed-deployment.md), [static-site-release.md](../../docs/architecture/static-site-release.md), [epochs.md](../../docs/architecture/epochs.md)).
+  - Adds typed `environments`, static `parts`, `epochs`, and `retention` declarations to `defineApp` and propagates `targetEnvironment` and per-environment `artifactRoot` separation through generated runners and `--env` CLI dispatch.
+- Check `getfacl` and `setfacl` availability in `preflight` before entering `activate` whenever deployment ACL management is required ([release-engine.md](../../docs/architecture/release-engine.md)).
+  - Fails fast with an actionable `acl` package diagnostic before stopping or switching any live service, while skipping the check on targets that do not manage deployment ACLs.
+
+### Changed
+
+- Exclude compile-time `*.typecheck.*` files from `unused-export` findings on par with `*.test.*`, `*.spec.*`, and `*.bench.*`, while continuing to count their `import` and `import type` statements as uses ([quality README](./quality/README.md)).
+
+### Fixed
+
+- Fix `flushNodeProcessStreams` truncating piped `stdout`/`stderr` output larger than 64 KiB on Bun `1.4.5` before explicit `process.exit` ([devkit-cli.md](../../docs/architecture/devkit-cli.md)).
+  - Tracks per-write callbacks alongside `drain`, `EPIPE`/`ERR_STREAM_DESTROYED`, and `close` on `process.stdout` and `process.stderr` instead of relying on empty `write('', cb)` calls that settle immediately on Bun's fast pipe writer, raises the default drain timeout to `30_000` ms, and preserves non-`EPIPE` stream error propagation.
+- Fix `devkit quality policy-profile` resolving consumer-local `node_modules/.bin/biome` when `biome` is not on `PATH` and honoring repository `files`, `vcs`, `css.parser.tailwindDirectives`, and local relative `extends` inside an isolated synthetic profile config ([quality-adoption.md](../../docs/architecture/quality-adoption.md)).
+- Fix `devkit doctor` `attestation-untracked` hint when `.devkit/gates.json` is already removed from the index via `git rm --cached` and remains only in `HEAD` ([consumer-accountability.md](../../docs/architecture/consumer-accountability.md)).
+  - Distinguishes index-tracked files (`run git rm --cached '...' and ignore it`) from `HEAD`-only removals (`already removed from the index but still in HEAD: commit the removal`).
+- Fix `dev:deliver`, `dev:restore`, and `discoverNpmDevkitDeclarations` rewriting published starter template manifests and mutating a consumer checkout during an active `verify` run ([dev-delivery.md](../../docs/architecture/dev-delivery.md)).
+  - Excludes standalone manifests shipped inside a publishable workspace package's npm `files` payload (keeping root, workspace members, private-package nested boundaries, negated entries, and canonical root `scripts/release(s)/package.json`) and checks the node run queue before mutating any consumer checkout, refusing with `dev-delivery-active-verify-refused` when a `verify` or `gate` run is active or queued on the same checkout.
+
 ## 0.315.0 — 2026-12-15
 
 Discovers dev stands from units, adds Codex actor enrichment with run-progress sidecars, and hardens observation reads and outer-node dev delivery.

@@ -10,6 +10,7 @@ import {
   pathExists,
 } from '../src/engine/layout.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
+import { runRelease } from '../src/engine/release.ts';
 import { readReleasePrivateEnvironment } from '../src/engine/release-binding.ts';
 import { activateRelease } from '../src/engine/stages/activate.ts';
 import { prepareRelease } from '../src/engine/stages/prepare.ts';
@@ -24,7 +25,6 @@ import {
 } from '../src/product/product-release-registry.ts';
 import { ReleaseUnitSchema } from '../src/release/unit-contract.ts';
 import { boundReleaseProject } from './fixtures/bound-release-project.ts';
-import { runRelease } from './fixtures/release-without-pm2.ts';
 import { manifestReleaseFixture } from './runtime-manifest-fixture.ts';
 
 async function commitVersion(root: string, version: string): Promise<string> {

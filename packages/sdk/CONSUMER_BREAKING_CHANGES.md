@@ -2,6 +2,16 @@
 
 This register records every breaking change between published minor versions of `stitchdevkit`.
 
+## 0.315.0 → 0.316.0
+
+Removes the last one-way PM2 migration bridges and `0.309.x` legacy host-state shims, drops the retired `node-publications-read` manifest read compatibility strip, expands `defineApp` with multi-environment, static-part, epoch, and retention parity plus `squashedMigrations` Prisma support, enforces `getfacl`/`setfacl` availability in `preflight`, excludes `*.typecheck.*` from `unused-export`, and fixes Bun `1.4.5` piped CLI stream flushing, Biome policy-profile resolution, and `attestation-untracked` `HEAD`-only hints.
+
+| Area | Now | What to do when upgrading |
+|---|---|---|
+| Legacy PM2 migration bridges and `0.309.x` host-state shims (`supervisor-handoff`, `doctor-pm2-migration`, `legacy-pm2-*`, `SealedReleaseProcessSchema`) | Removed completely; `test/pm2-ratchet.json` stands at zero files and zero package references outside release history. | Complete migration to `systemd` or `launchd` on `0.315.0` before upgrading any remaining host still carrying `0.309.x` PM2 state. |
+| Retired `node-publications-read` manifest read bridge (`parseNodePlaneManifest`, `NodePlaneManifestSchema`) | Strict validation: `node-publications-read` is no longer stripped during manifest parsing. | Upgrade all nodes writing `/etc/stitchdevkit/node-plane-manifest.json` to `>= 0.313.0` (already absent since `0.313.0`) before reading their manifests with `0.316.0`. |
+| Deployment ACL tool preflight (`getfacl` / `setfacl`) | Verified during `preflight` before `activate` on deployments that manage ACLs. | Ensure the `acl` package (`getfacl`/`setfacl`) is installed on Linux hosts that manage deployment ACLs before running a release. |
+
 ## 0.314.0 → 0.315.0
 
 Replaces the manual `/etc/stitchdevkit/dev-stands.json` inventory with unit-based `[X-StitchDevKit-DevStand]` discovery and a separate `/etc/stitchdevkit/dev-stand-parking.json` (`dev-stand-parking/v1`) parking policy, adds Codex local actor enrichment and mixed-generation-safe `run-progress-actor/v1` sidecars, adds `kind: 'process'` boot probes and secondary-role `host-apps-snapshot/v3` projections, makes `runtimeGeneration` reads inside `NodeReleaseObservationPageSchema` forward-compatible with `state-newer-than-reader`, fixes carry-forward changelog summary merging, and allows `dev:deliver` on zone-marked `outer` fleet nodes.

@@ -111,7 +111,7 @@ test('a process attributed only by its repository is shown and never managed', a
 
   /*
    * Every way to manage it is addressed by a definition, and the names a caller might derive
-   * from what it sees (the project, the PM2 name, the repository with its slash dropped) name none.
+   * from what it sees (the project, the process name, the repository with its slash dropped) name none.
    */
   const revision = 1;
   const desiredStates: Array<'running' | 'stopped'> = ['running', 'stopped'];

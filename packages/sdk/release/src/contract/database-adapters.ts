@@ -58,6 +58,11 @@ interface MigrationSafetyPolicy {
    * demands once the adapter declares compatibility verdicts. Absent: only unsafe SQL needs one.
    */
   compatibilityVerdictsRequired?: boolean;
+  /**
+   * Migration IDs removed locally after a historical squash whose rows remain in the database
+   * ledger and are admitted only as an exact set during diverged status inspection.
+   */
+  squashedMigrations?: string[];
 }
 
 /**

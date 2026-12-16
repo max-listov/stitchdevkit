@@ -62,7 +62,12 @@ export function suggestNextCommand(command: string, error: unknown): string {
   if (code === 'deployment-binding-missing' || code === 'deployment-binding-invalid') {
     return 'devkit bind production --node <ssh-alias>';
   }
-  if (code === 'deployment-binding-environment-undeclared') {
+  if (
+    code === 'deployment-binding-environment-undeclared' ||
+    code === 'runner-environment-mismatch' ||
+    code === 'app-environment-undeclared' ||
+    code === 'app-environment-required'
+  ) {
     return 'devkit explain';
   }
   if (

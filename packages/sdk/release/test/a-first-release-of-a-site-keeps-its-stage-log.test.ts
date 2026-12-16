@@ -5,9 +5,9 @@ import path from 'node:path';
 import { createReleaseLayout } from '../src/engine/layout.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { ReleaseAttemptSchema } from '../src/engine/outcome-schema.ts';
+import { runRelease } from '../src/engine/release.ts';
 import { releaseRedactionValues } from '../src/engine/run/stage-runner.ts';
 import { attemptLogFileName } from '../src/release/log-artifact-contract.ts';
-import { runRelease } from './fixtures/release-without-pm2.ts';
 import { staticSiteFixture } from './fixtures/static-site.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 

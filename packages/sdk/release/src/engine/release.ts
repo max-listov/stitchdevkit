@@ -46,11 +46,6 @@ function releaseFailure(failures: readonly unknown[]): unknown {
 async function concludeVerified(context: ReleaseRunContext): Promise<void> {
   const { command } = context.options;
   try {
-    if (context.pendingPredecessorHandoff) {
-      const handoff = context.pendingPredecessorHandoff;
-      context.pendingPredecessorHandoff = null;
-      await handoff.forget();
-    }
     if (command === 'auto' || command === 'deploy')
       await writeVerifiedReceipt(context, command);
     await writeAttempt(

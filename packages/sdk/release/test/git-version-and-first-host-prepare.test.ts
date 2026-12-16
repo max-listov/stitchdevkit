@@ -543,7 +543,7 @@ describe('minimum git version across explain, first-host and apps doctor', () =>
 describe('idempotent first-host node preparation', () => {
   test('creates bare repository and empty product registry once, repeats cleanly and unblocks prepare', async () => {
     const fixture = await manifestReleaseFixture();
-    const pm2Fixture = await createReleaseFixture();
+    const releaseFixture = await createReleaseFixture();
     const emptyNodeRoot = await tempRoot('devkit-empty-node-');
     const runtimeRoot = path.join(emptyNodeRoot, 'srv/sample');
     const repositoryRoot = path.join(runtimeRoot, 'repo.git');
@@ -556,7 +556,7 @@ describe('idempotent first-host node preparation', () => {
     const release = boundManagedApplicationRelease({
       application: managedAppDeclaration(runtimeRoot, environmentFile),
       project: {
-        ...pm2Fixture.project,
+        ...releaseFixture.project,
         repositoryRoot,
         productRelease,
         runtimeErrorSignals: { errorLog: [], combinedLog: ['\\bReferenceError\\b'] },
@@ -817,7 +817,7 @@ describe('idempotent first-host node preparation', () => {
   }, 120_000);
 
   test('managed-application local first-host --prepare takes the deployment lock so it cannot race an active release', async () => {
-    const pm2Fixture = await createReleaseFixture();
+    const releaseFixture = await createReleaseFixture();
     const workRoot = await tempRoot('devkit-managed-first-host-lock-');
     const runtimeRoot = path.join(workRoot, 'srv/sample');
     const repositoryRoot = path.join(runtimeRoot, 'repo.git');
@@ -828,7 +828,7 @@ describe('idempotent first-host node preparation', () => {
     const release = boundManagedApplicationRelease({
       application: managedAppDeclaration(runtimeRoot, environmentFile),
       project: {
-        ...pm2Fixture.project,
+        ...releaseFixture.project,
         repositoryRoot,
         lockWaitSeconds: 1,
         runtimeErrorSignals: { errorLog: [], combinedLog: ['\\bReferenceError\\b'] },

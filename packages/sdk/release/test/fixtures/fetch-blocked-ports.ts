@@ -3,7 +3,7 @@
  * (`Bad port: "1723" is reserved for pptp`) and Chromium refuses to open one
  * (`net::ERR_UNSAFE_PORT at http://localhost:1719/`), and on a host whose ephemeral range starts at
  * 1024 the OS issues them: seventeen of the blocked ports lie between 1024 and this one, and a run
- * that drew one ended as a PM2 restart loop of the web process or a red browser probe.
+ * that drew one ended as a restart loop of the web process or a red browser probe.
  */
 export const HIGHEST_BLOCKED_PORT = 10_080;
 

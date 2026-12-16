@@ -39,8 +39,9 @@ export class LogSandbox {
   }
 }
 
-/** A PM2 text line: `<instant>: <text>`. */
-export const pm2Line = (instant: string, text: string): string => `${instant}: ${text}\n`;
+/** A dated text line: `<instant>: <text>`. */
+export const datedLogLine = (instant: string, text: string): string =>
+  `${instant}: ${text}\n`;
 
 export const nginxAccessLine = (
   clock: string,

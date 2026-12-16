@@ -1,6 +1,10 @@
-import { resolve } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { rm, writeFile } from 'node:fs/promises';
+import { dirname, join, relative, resolve } from 'node:path';
 import { NativeCommandError, runNativeCommand } from 'stitchkit/process';
 import { z } from 'zod';
+import { DEVKIT_PACKAGE_NAME } from '../../src/package-identity.ts';
 import {
   type BiomeProfile,
   biomeProfileConfig,
@@ -8,6 +12,7 @@ import {
   biomeProfileRules,
   nextBiomeProfile,
 } from './biome-profile.ts';
+import { readJsoncState } from './jsonc.ts';
 
 const BiomeReportSchema = z.object({
   summary: z.object({
@@ -21,6 +26,49 @@ const BiomeReportSchema = z.object({
     }),
   ),
 });
+
+const ConsumerBiomeFilesSchema = z.looseObject({
+  includes: z.array(z.string()).optional(),
+  ignoreUnknown: z.boolean().optional(),
+  maxSize: z.number().optional(),
+  experimentalScannerIgnores: z.array(z.string()).optional(),
+});
+
+const ConsumerBiomeVcsSchema = z.looseObject({
+  enabled: z.boolean().optional(),
+  clientKind: z.string().optional(),
+  useIgnoreFile: z.boolean().optional(),
+  root: z.string().optional(),
+  defaultBranch: z.string().optional(),
+});
+
+const ConsumerBiomeConfigSchema = z.looseObject({
+  extends: z.union([z.string(), z.array(z.string())]).optional(),
+  files: ConsumerBiomeFilesSchema.optional(),
+  vcs: ConsumerBiomeVcsSchema.optional(),
+  css: z
+    .looseObject({
+      parser: z.looseObject({ tailwindDirectives: z.boolean().optional() }).optional(),
+    })
+    .optional(),
+});
+
+interface ConsumerBiomeScope {
+  files: {
+    includes?: string[];
+    ignoreUnknown?: boolean;
+    maxSize?: number;
+    experimentalScannerIgnores?: string[];
+  };
+  vcs: {
+    enabled?: boolean;
+    clientKind?: string;
+    useIgnoreFile?: boolean;
+    root?: string;
+    defaultBranch?: string;
+  };
+  tailwindDirectives?: boolean;
+}
 
 interface BiomeProfileReport {
   current: BiomeProfile;
@@ -36,6 +84,163 @@ interface BiomeProfileReport {
 const BIOME_REPORT_TIMEOUT_MS = 600_000;
 /** The JSON report lists one diagnostic per violation; 64 MiB covers a tree that opens tens of thousands. */
 const BIOME_REPORT_MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
+
+const TAILWIND_PRESET = `${DEVKIT_PACKAGE_NAME}/quality/biome-tailwind`;
+
+function projectBiomeBinary(root: string): string | null {
+  const candidate = join(root, 'node_modules', '.bin', 'biome');
+  return existsSync(candidate) ? candidate : null;
+}
+
+function relativeConfigSpecifier(fromDirectory: string, targetFile: string): string {
+  const raw = relative(fromDirectory, targetFile).replaceAll('\\', '/');
+  return raw.startsWith('./') || raw.startsWith('../') ? raw : `./${raw}`;
+}
+
+function isRelativeExtend(entry: string): boolean {
+  return entry.startsWith('./') || entry.startsWith('../');
+}
+
+function extendsList(value: string | string[] | undefined): string[] {
+  if (value === undefined) return [];
+  return Array.isArray(value) ? value : [value];
+}
+
+function readConsumerScopeFromParsed(
+  absolute: string,
+  value: unknown,
+  tailwindConfigPath: string,
+  activeStack: Set<string>,
+): ConsumerBiomeScope {
+  const parsed = ConsumerBiomeConfigSchema.safeParse(value);
+  if (!parsed.success) {
+    throw new Error(
+      `Consumer Biome configuration is invalid: ${absolute}: ${parsed.error.message}`,
+    );
+  }
+
+  const merged: ConsumerBiomeScope = { files: {}, vcs: {} };
+  for (const entry of extendsList(parsed.data.extends)) {
+    if (entry === TAILWIND_PRESET) {
+      merged.tailwindDirectives = true;
+      continue;
+    }
+    if (!isRelativeExtend(entry)) continue;
+    const extendedPath = resolve(dirname(absolute), entry);
+    if (extendedPath === tailwindConfigPath) {
+      merged.tailwindDirectives = true;
+      continue;
+    }
+    const base = readConsumerScopeFromFile(extendedPath, tailwindConfigPath, activeStack);
+    merged.files = { ...merged.files, ...base.files };
+    merged.vcs = { ...merged.vcs, ...base.vcs };
+    if (base.tailwindDirectives !== undefined) {
+      merged.tailwindDirectives = base.tailwindDirectives;
+    }
+  }
+
+  if (parsed.data.files) {
+    const { includes, ignoreUnknown, maxSize, experimentalScannerIgnores } =
+      parsed.data.files;
+    if (includes !== undefined) merged.files.includes = includes;
+    if (ignoreUnknown !== undefined) merged.files.ignoreUnknown = ignoreUnknown;
+    if (maxSize !== undefined) merged.files.maxSize = maxSize;
+    if (experimentalScannerIgnores !== undefined) {
+      merged.files.experimentalScannerIgnores = experimentalScannerIgnores;
+    }
+  }
+  if (parsed.data.vcs) {
+    const { enabled, clientKind, useIgnoreFile, root, defaultBranch } = parsed.data.vcs;
+    if (enabled !== undefined) merged.vcs.enabled = enabled;
+    if (clientKind !== undefined) merged.vcs.clientKind = clientKind;
+    if (useIgnoreFile !== undefined) merged.vcs.useIgnoreFile = useIgnoreFile;
+    if (root !== undefined) merged.vcs.root = root;
+    if (defaultBranch !== undefined) merged.vcs.defaultBranch = defaultBranch;
+  }
+  if (parsed.data.css?.parser?.tailwindDirectives !== undefined) {
+    merged.tailwindDirectives = parsed.data.css.parser.tailwindDirectives;
+  }
+  return merged;
+}
+
+function readConsumerScopeFromFile(
+  configPath: string,
+  tailwindConfigPath: string,
+  activeStack: Set<string>,
+): ConsumerBiomeScope {
+  const absolute = resolve(configPath);
+  if (activeStack.has(absolute)) return { files: {}, vcs: {} };
+  activeStack.add(absolute);
+  try {
+    const read = readJsoncState(absolute);
+    if (read.status === 'absent') {
+      throw new Error(`Consumer Biome configuration extends missing file: ${absolute}`);
+    }
+    if (read.status === 'malformed') {
+      throw new Error(`Consumer Biome configuration is malformed: ${absolute}`);
+    }
+    return readConsumerScopeFromParsed(
+      absolute,
+      read.value,
+      tailwindConfigPath,
+      activeStack,
+    );
+  } finally {
+    activeStack.delete(absolute);
+  }
+}
+
+function readConsumerBiomeScope(
+  root: string,
+  packageRoot: string,
+): ConsumerBiomeScope | null {
+  const tailwindConfigPath = resolve(packageRoot, 'configs', 'biome-tailwind.json');
+  for (const filename of ['biome.json', 'biome.jsonc']) {
+    const candidate = resolve(join(root, filename));
+    const read = readJsoncState(candidate);
+    if (read.status === 'absent') continue;
+    if (read.status === 'malformed') {
+      throw new Error(`Consumer Biome configuration is malformed: ${candidate}`);
+    }
+    const activeStack = new Set<string>([candidate]);
+    return readConsumerScopeFromParsed(
+      candidate,
+      read.value,
+      tailwindConfigPath,
+      activeStack,
+    );
+  }
+  return null;
+}
+
+function buildProfileConfigDocument(input: {
+  root: string;
+  targetConfigPath: string;
+  tempFileName: string;
+  scope: ConsumerBiomeScope;
+}): Record<string, unknown> {
+  const selfExclude = `!!${input.tempFileName}`;
+  const includes =
+    input.scope.files.includes === undefined
+      ? ['**', selfExclude]
+      : input.scope.files.includes.length === 0
+        ? []
+        : [...input.scope.files.includes, selfExclude];
+  const files = {
+    ...input.scope.files,
+    includes,
+  };
+  const hasVcs = Object.keys(input.scope.vcs).length > 0;
+  return {
+    root: true,
+    extends: [relativeConfigSpecifier(input.root, input.targetConfigPath)],
+    files,
+    ...(hasVcs ? { vcs: input.scope.vcs } : {}),
+    ...(input.scope.tailwindDirectives
+      ? { css: { parser: { tailwindDirectives: true } } }
+      : {}),
+  };
+}
 
 async function runBiome(argv: string[], cwd: string) {
   const [executable, ...args] = argv;
@@ -80,27 +285,62 @@ export async function inspectNextBiomeProfile(input: {
       wrote: false,
     };
   }
-  const biome = input.biomeBinary ?? Bun.which('biome');
-  if (!biome) throw new Error('Biome executable not found on PATH');
+  const biome = input.biomeBinary ?? projectBiomeBinary(input.root) ?? Bun.which('biome');
+  if (!biome) {
+    throw new Error(
+      `Biome executable not found at ${join(input.root, 'node_modules', '.bin', 'biome')} or on PATH`,
+    );
+  }
   const coreRules = biomeProfileRules(input.packageRoot, 'core').filter(
     (rule) => !rule.startsWith('preset:'),
   );
-  const result = await runBiome(
-    [
-      biome,
-      'lint',
-      '--reporter=json',
-      `--config-path=${biomeProfileConfig(input.packageRoot, next)}`,
-      ...coreRules.map((rule) => `--skip=${rule}`),
-      ...(input.write ? ['--write'] : []),
-      ...input.paths,
-    ],
-    input.root,
-  );
+  const targetConfigPath = biomeProfileConfig(input.packageRoot, next);
+  const consumerScope = readConsumerBiomeScope(input.root, input.packageRoot);
+  let configPath = targetConfigPath;
+  let tempConfigPath: string | null = null;
+  let result: Awaited<ReturnType<typeof runBiome>>;
+  try {
+    if (consumerScope !== null) {
+      const tempFileName = `.devkit-policy-profile-${process.pid}-${randomUUID()}.json`;
+      tempConfigPath = join(input.root, tempFileName);
+      const document = buildProfileConfigDocument({
+        root: input.root,
+        targetConfigPath,
+        tempFileName,
+        scope: consumerScope,
+      });
+      await writeFile(tempConfigPath, `${JSON.stringify(document, null, 2)}\n`);
+      configPath = tempConfigPath;
+    }
+    result = await runBiome(
+      [
+        biome,
+        'lint',
+        '--reporter=json',
+        `--config-path=${configPath}`,
+        ...coreRules.map((rule) => `--skip=${rule}`),
+        ...(input.write ? ['--write'] : []),
+        ...input.paths,
+      ],
+      input.root,
+    );
+  } finally {
+    if (tempConfigPath !== null) {
+      await rm(tempConfigPath, { force: true });
+    }
+  }
   const exitCode = result.exitCode;
   const stdout = new TextDecoder().decode(result.stdout);
   const stderr = new TextDecoder().decode(result.stderr);
-  const parsedJson: unknown = JSON.parse(stdout);
+  let parsedJson: unknown;
+  try {
+    parsedJson = JSON.parse(stdout);
+  } catch (error) {
+    throw new Error(
+      `Biome profile report was unreadable (exit ${exitCode}): ${stderr.trim() || (error instanceof Error ? error.message : String(error))}`,
+      { cause: error },
+    );
+  }
   const parsed = BiomeReportSchema.safeParse(parsedJson);
   if (!parsed.success) {
     throw new Error(

@@ -31,6 +31,10 @@ import {
   discoverNpmDevkitDeclarations,
   validateDeclaredPins,
 } from '../../packages/sdk/src/installed-npm-declarations.ts';
+import {
+  type ActiveVerifyGuardOptions,
+  assertNoActiveVerifyForConsumer,
+} from './active-run-guard.ts';
 import { OUTPUT_LIMIT, PACK_TIMEOUT_MS, type PackedDevBuild } from './pack.ts';
 
 const JsonObjectSchema = z.record(z.string(), z.unknown());
@@ -107,6 +111,7 @@ async function deliverDevkitPreviewToConsumer(input: {
   build: PackedDevBuild;
   source: PreviewSource;
   confirm: boolean;
+  activeVerifyGuard?: ActiveVerifyGuardOptions;
 }): Promise<{
   status: 'dry-run' | 'previewed';
   kind: 'preview';
@@ -125,6 +130,7 @@ async function deliverDevkitPreviewToConsumer(input: {
     throw new Error(
       `devkit-preview-dev-delivery-active: ${consumerRoot} runs a temporary dev-delivery build; run dev:restore --consumer ${consumerRoot} --confirm first`,
     );
+  await assertNoActiveVerifyForConsumer(consumerRoot, input.activeVerifyGuard);
   /* The pins are read as the verifiers read them, so a preview starts from a checkout they accept. */
   const discovery = await discoverNpmDevkitDeclarations(consumerRoot);
   if (discovery.status !== 'declared')
@@ -225,6 +231,7 @@ export async function deliverDevkitPreviewToConsumers(input: {
   build: PackedDevBuild;
   source: PreviewSource;
   confirm: boolean;
+  activeVerifyGuard?: ActiveVerifyGuardOptions;
 }): Promise<Array<Awaited<ReturnType<typeof deliverDevkitPreviewToConsumer>>>> {
   const judged = [];
   for (const consumerRoot of input.consumerRoots)
@@ -234,6 +241,9 @@ export async function deliverDevkitPreviewToConsumers(input: {
         build: input.build,
         source: input.source,
         confirm: false,
+        ...(input.activeVerifyGuard
+          ? { activeVerifyGuard: input.activeVerifyGuard }
+          : {}),
       }),
     );
   if (!input.confirm) return judged;
@@ -245,6 +255,9 @@ export async function deliverDevkitPreviewToConsumers(input: {
         build: input.build,
         source: input.source,
         confirm: true,
+        ...(input.activeVerifyGuard
+          ? { activeVerifyGuard: input.activeVerifyGuard }
+          : {}),
       }),
     );
   return delivered;

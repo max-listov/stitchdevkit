@@ -12,6 +12,7 @@ import {
   telegramBotRole,
 } from '../managed-application/role-presets.ts';
 import { partsByDir, splitWorkspaceDependencies } from './app-capabilities.ts';
+import { type AppRole, appHealthSpec } from './app-schemas.ts';
 import type { AppTree } from './app-tree.ts';
 import {
   type AppPackageManifest,
@@ -19,7 +20,7 @@ import {
   requireAppScript,
   transitiveWorkspaceInputs,
 } from './app-workspace.ts';
-import { type AppDeclaration, type AppRole, appHealthSpec } from './define-app.ts';
+import type { AppDeclaration } from './define-app.ts';
 
 function roleLogs(id: string) {
   return {
@@ -92,6 +93,9 @@ async function lowerRole(input: {
     ...(role.args !== undefined ? { args: [...role.args] } : {}),
     ...(role.stopMs !== undefined ? { stopTimeoutMs: role.stopMs } : {}),
     ...(role.probes !== undefined ? { probes: [...role.probes] } : {}),
+    ...(role.componentProbes !== undefined
+      ? { componentProbes: [...role.componentProbes] }
+      : {}),
     ...(role.resourceLimits !== undefined ? { resourceLimits: role.resourceLimits } : {}),
     ...(workspace.parts.length > 0 ? { componentDependencies: workspace.parts } : {}),
   };
@@ -218,6 +222,12 @@ function assertSingleAppRoleSupported(app: AppDeclaration, role: AppRole): void 
     throw new ReleaseRefusal(
       'app-single-role-unsupported',
       `single-role app identity (role key "${app.id}" matching app.id) uses top-level shutdown instead of role.stopMs`,
+    );
+  }
+  if (role.componentProbes !== undefined) {
+    throw new ReleaseRefusal(
+      'app-single-role-unsupported',
+      `single-role app identity (role key "${app.id}" matching app.id) cannot declare role.componentProbes; declare universalProbes at the top level or use a distinct role key`,
     );
   }
 }

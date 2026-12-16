@@ -109,12 +109,11 @@ describe('node plane manifest', () => {
   });
 
   /*
-   * 0.313.0 retired `node-publications-read`. A node still on 0.312 advertises it in the manifest it
-   * wrote, and a newer reader meets that manifest while the fleet updates: the node's own status
-   * before its update, a peer's snapshot in `devkit apps`. The retired name is passed over; any
-   * other unknown name still makes the manifest corrupt.
+   * 0.313.0 retired `node-publications-read`, and the one-release reading window has closed: a
+   * manifest advertising the retired operation is now rejected as corrupt alongside any other
+   * unknown operation name.
    */
-  test('a manifest a node of the previous release wrote is read without the operation it retired', async () => {
+  test('a manifest advertising the retired node-publications-read operation is rejected as corrupt', async () => {
     const stateRoot = await tempRoot('devkit-node-plane-');
     const written = (operations: string[]) =>
       writeFile(
@@ -149,11 +148,15 @@ describe('node plane manifest', () => {
           publishedAt: '2026-12-11T20:00:00.000Z',
         })}\n`,
       );
-    await written(['host-apps-snapshot', 'node-publications-read', 'node-targets-read']);
+    await written(['host-apps-snapshot', 'node-targets-read']);
     expect((await readNodePlaneManifest(stateRoot))?.residentRead?.operations).toEqual([
       'host-apps-snapshot',
       'node-targets-read',
     ]);
+    await written(['host-apps-snapshot', 'node-publications-read', 'node-targets-read']);
+    await expect(readNodePlaneManifest(stateRoot)).rejects.toThrow(
+      'node-plane-manifest-corrupt',
+    );
     await written(['host-apps-snapshot', 'node-invented-read']);
     await expect(readNodePlaneManifest(stateRoot)).rejects.toThrow(
       'node-plane-manifest-corrupt',

@@ -27,7 +27,6 @@ import {
   processOutputsForActivation,
   selectedProcessesForActivation,
 } from './activation-bindings.ts';
-import type { PendingPredecessorHandoff } from './activation-supervisor.ts';
 
 /** What the caller of an activation knows that the options do not say. */
 export interface ActivationInternal {
@@ -36,7 +35,6 @@ export interface ActivationInternal {
   verifiedReusedOutputBindings?: ReusedOutputBindingMap;
   verifiedCandidateOutputTrees?: Record<string, string>;
   onEvidence?: (evidence: ProcessActivationEvidence) => void;
-  onPredecessorHandoff?: (handoff: PendingPredecessorHandoff) => void;
 }
 
 /** What the release being activated is, before a single process is looked at. */

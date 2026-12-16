@@ -2,9 +2,10 @@ import { createServer } from 'node:net';
 import path from 'node:path';
 import { readTextOrNull } from '../../../src/fs-presence.ts';
 import { parseJsonOrNull } from '../../../src/json-text.ts';
+import type { AppRole } from '../app/app-schemas.ts';
 import { liveAppTree } from '../app/app-tree.ts';
 import { readOptionalAppPassportPlacements } from '../app/app-workspace.ts';
-import type { AppDeclaration, AppRole } from '../app/define-app.ts';
+import type { AppDeclaration } from '../app/define-app.ts';
 import type { ReleaseObservationIdentity } from '../contract/observation.ts';
 import {
   DEFAULT_RESERVATION_RANGE,

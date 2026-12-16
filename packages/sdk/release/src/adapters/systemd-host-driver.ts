@@ -22,6 +22,7 @@ import { WireServiceRequestSchema } from '../contract/wire-service-contract.ts';
 import { runStageCommand, type StageCapture, type StageRun } from '../engine/command.ts';
 import {
   adoptDeploymentAccess,
+  assertDeploymentAccessToolsAvailable,
   type DeploymentAccessRecord,
   releaseUnitGroup,
   restoreDeploymentAccess,
@@ -149,6 +150,8 @@ export interface SystemdSupervisorDriver {
   deploymentGroup?(
     units: readonly { unit: string; releaseRoot: string }[],
   ): Promise<number>;
+  /** Verifies that host ACL tools required by `adoptDeploymentAccess` are available before activation. */
+  preflightDeploymentAccess?(): Promise<void> | void;
   /**
    * Gives the deployment's barrier to `gid` and its readers; returns what it was
    * (`adoptDeploymentAccess`).
@@ -250,6 +253,7 @@ export function createSystemdHostDriver(config?: {
     },
     deploymentGroup: (units) => releaseUnitGroup({ units }),
     schedules: createSystemdScheduleHost(runtime),
+    preflightDeploymentAccess: () => assertDeploymentAccessToolsAvailable(),
     adoptDeploymentAccess,
     restoreDeploymentAccess,
     captureJournalCursor: (unit, namespace) =>

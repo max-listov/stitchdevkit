@@ -15,6 +15,7 @@ import {
 import { releaseDeclarationOf } from '../app/app-module.ts';
 import { extractEnvironmentFlag, targetEnvironmentOf } from '../app/release-env-flag.ts';
 import { runReleaseProjectCommand } from '../release/project-command.ts';
+import { offlineReleaseSubcommandHelp } from '../release/project-command-usage.ts';
 import type { ReleaseProjectDeclaration } from '../release/project-declaration.ts';
 import type { ReleaseNodeBindingContext } from '../release/project-node-binding.ts';
 import { releaseProfileImportRefusal } from '../release/release-profile-removal.ts';
@@ -192,15 +193,25 @@ export async function runDevkitRelease(input: {
   const profileReader = releaseProfileImportRefusal(await readFile(declaration, 'utf8'));
   if (profileReader) throw profileReader;
   const extractedEnv = extractEnvironmentFlag(input.args);
-  if (extractedEnv.error !== undefined) {
-    throw new Error(extractedEnv.error);
-  }
-  const targetEnvironment = targetEnvironmentOf(extractedEnv);
-  const module: ReleaseProjectDeclaration = await releaseDeclarationOf(
-    await loadOnDemand(() => import(declaration)),
-    projectRoot,
-    targetEnvironment !== undefined ? { environment: targetEnvironment } : {},
+  const rawModule: ReleaseProjectDeclaration = await loadOnDemand(
+    () => import(declaration),
   );
+  const [command = '', ...rest] = extractedEnv.args;
+  const isHelpOrUsage =
+    extractedEnv.error !== undefined ||
+    command === '' ||
+    command === '--help' ||
+    command === '-h' ||
+    command === 'help' ||
+    offlineReleaseSubcommandHelp(command, rest) !== null;
+  const targetEnvironment = targetEnvironmentOf(extractedEnv);
+  const module: ReleaseProjectDeclaration = isHelpOrUsage
+    ? rawModule
+    : await releaseDeclarationOf(
+        rawModule,
+        projectRoot,
+        targetEnvironment !== undefined ? { environment: targetEnvironment } : {},
+      );
   if (
     module.releaseDeployConfig !== undefined &&
     !(await isCanonicalGeneratedReleaseDeployConfig(
@@ -216,8 +227,14 @@ export async function runDevkitRelease(input: {
   await runReleaseProjectCommand({
     declaration: module,
     projectRoot,
-    args: extractedEnv.args,
-    generatedRunner: { declaration, program: input.program },
+    args: input.args,
+    generatedRunner: {
+      declaration,
+      program: input.program,
+      ...(extractedEnv.error === undefined && extractedEnv.environment !== undefined
+        ? { environment: extractedEnv.environment }
+        : {}),
+    },
     ...(input.write ? { write: input.write } : {}),
     ...(input.node ? { node: input.node } : {}),
   });

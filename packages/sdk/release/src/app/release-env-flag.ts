@@ -1,4 +1,8 @@
-const ENVIRONMENT_NAME_RE = /^[a-z0-9][a-z0-9-]*$/;
+export const ENVIRONMENT_NAME_RE = /^[a-z0-9][a-z0-9-]*$/;
+
+export function isValidEnvironmentName(value: string): boolean {
+  return ENVIRONMENT_NAME_RE.test(value);
+}
 
 interface ExtractedEnvironmentFlag {
   readonly environment: string | undefined;
@@ -73,15 +77,25 @@ export function extractEnvironmentFlag(
 }
 
 /**
- * The environment a command targets: its `-e`, or the one `bind <environment>` names. A short
- * declaration is expanded for this environment, wherever the command runs it.
+ * The environment named positionally by `bind [--json] <environment>`, skipping `--json` to
+ * match `runBindCommand`.
+ */
+export function bindEnvironmentOf(args: readonly string[]): string | undefined {
+  if (args[0] !== 'bind') return undefined;
+  const positionals = args.slice(1).filter((token) => token !== '--json');
+  const environment = positionals[0];
+  return environment !== undefined && !environment.startsWith('-')
+    ? environment
+    : undefined;
+}
+
+/**
+ * The environment a command targets: its `-e`, or the one `bind [--json] <environment>` names. A
+ * short declaration is expanded for this environment, wherever the command runs it.
  */
 export function targetEnvironmentOf(
   extracted: ExtractedEnvironmentFlag,
 ): string | undefined {
   if (extracted.environment !== undefined) return extracted.environment;
-  const [command, environment] = extracted.args;
-  return command === 'bind' && environment !== undefined && !environment.startsWith('-')
-    ? environment
-    : undefined;
+  return bindEnvironmentOf(extracted.args);
 }

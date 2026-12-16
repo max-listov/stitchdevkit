@@ -10,7 +10,7 @@ import {
  * Where a deployment's release-bound service sockets live, one directory per binding. Nothing else on the
  * node writes there, so a binding whose socket lies under it is this deployment's own.
  */
-export function wireServiceSocketRoot(stateRoot: string): string {
+function wireServiceSocketRoot(stateRoot: string): string {
   return path.join(stateRoot, 'runtime/wire');
 }
 

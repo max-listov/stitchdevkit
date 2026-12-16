@@ -28,6 +28,10 @@ import {
   relativePosix,
 } from '../../packages/sdk/src/installed-npm-declarations.ts';
 import {
+  type ActiveVerifyGuardOptions,
+  assertNoActiveVerifyForConsumer,
+} from './active-run-guard.ts';
+import {
   restoreManifestPreservingEdits,
   rewriteManifestForDevTarball,
 } from './consumer-manifest.ts';
@@ -189,6 +193,7 @@ export async function deliverDevBuildToConsumer(input: {
   consumerRoot: string;
   build: PackedDevBuild;
   confirm: boolean;
+  activeVerifyGuard?: ActiveVerifyGuardOptions;
 }): Promise<{
   status: 'dry-run' | 'delivered';
   buildHash: string;
@@ -201,6 +206,7 @@ export async function deliverDevBuildToConsumer(input: {
     throw new Error(`dev-delivery-consumer-missing-manifest: ${pkgFile}`);
   }
   await assertNotManagedByAncestorDevDelivery(consumerRoot);
+  await assertNoActiveVerifyForConsumer(consumerRoot, input.activeVerifyGuard);
   if (!input.confirm) {
     return { status: 'dry-run', buildHash: input.build.buildHash, consumerRoot };
   }
@@ -264,6 +270,7 @@ export async function deliverDevBuildToConsumer(input: {
 export async function restoreConsumerDevBuild(input: {
   consumerRoot: string;
   confirm: boolean;
+  activeVerifyGuard?: ActiveVerifyGuardOptions;
 }): Promise<{
   status: 'dry-run' | 'restored' | 'already-release';
   consumerRoot: string;
@@ -273,6 +280,7 @@ export async function restoreConsumerDevBuild(input: {
   if ((await lstatOrNull(backupFile)) === null) {
     return { status: 'already-release', consumerRoot };
   }
+  await assertNoActiveVerifyForConsumer(consumerRoot, input.activeVerifyGuard);
   if (!input.confirm) {
     return { status: 'dry-run', consumerRoot };
   }

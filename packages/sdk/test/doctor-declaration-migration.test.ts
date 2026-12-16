@@ -412,4 +412,43 @@ describe('devkit-doctor canonical devkit.config.ts layout and legacy declaration
     const transpiled = new Bun.Transpiler({ loader: 'ts' }).transformSync(snippet);
     expect(transpiled).toContain('defineApp');
   });
+
+  test('does not suggest non-buildable packages/* tools with start-only scripts as bunApi roles', async () => {
+    const root = await tempRoot('doctor-packages-start-build-');
+    await mkdir(path.join(root, 'scripts/release'), { recursive: true });
+    await mkdir(path.join(root, 'packages/api'), { recursive: true });
+    await mkdir(path.join(root, 'packages/simulator'), { recursive: true });
+    await writeFile(
+      path.join(root, 'package.json'),
+      JSON.stringify({
+        name: '@example/suite',
+        private: true,
+        workspaces: ['packages/*'],
+        scripts: { check: 'tsc --noEmit', test: 'bun test' },
+      }),
+    );
+    await writeFile(
+      path.join(root, 'packages/api/package.json'),
+      JSON.stringify({
+        name: '@example/api',
+        scripts: {
+          build: 'bun build src/index.ts --outdir dist',
+          start: 'bun dist/index.js',
+        },
+      }),
+    );
+    await writeFile(
+      path.join(root, 'packages/simulator/package.json'),
+      JSON.stringify({
+        name: '@example/simulator',
+        scripts: { start: 'bun src/index.ts' },
+      }),
+    );
+    await writeFile(path.join(root, 'scripts/release/declaration.ts'), 'export {};\n');
+
+    const check = await declarationMigrationDoctorCheck(root);
+    expect(check).not.toBeNull();
+    expect(check?.detail).toContain("api: bunApi({ dir: 'packages/api' })");
+    expect(check?.detail).not.toContain('simulator: bunApi');
+  });
 });

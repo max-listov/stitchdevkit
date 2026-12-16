@@ -2,6 +2,7 @@ import path from 'node:path';
 import type { z } from 'zod';
 import { ReleasePublicSummarySourceSchema } from '../../../src/release-transition.ts';
 import type { AppTreeSnapshot } from '../app/app-tree.ts';
+import { isValidEnvironmentName } from '../app/release-env-flag.ts';
 import { type ComponentGraph, ComponentGraphSchema } from '../plan/component-plan.ts';
 import {
   type OperatorDeployMode,
@@ -12,6 +13,7 @@ import {
   assertNoGateRunsTwice,
   withManagedApplicationGates,
 } from './component-command-coverage.ts';
+import { resolveReleaseObservationIdentity } from './observation.ts';
 import type {
   ReachableReleaseProject,
   ReleaseProject,
@@ -82,6 +84,8 @@ export interface GeneratedReleaseRunner {
   declaration: string;
   /** Absolute path of the program that runs the generated runner with other arguments. */
   program: string;
+  /** Target deployment environment pinned inside the generated runner source. */
+  environment?: string;
   /** What expanding a short declaration read of the repository; the runner carries it to the node. */
   appTree?: AppTreeSnapshot;
 }
@@ -214,6 +218,24 @@ export function defineReleaseDeployConfig<
     throw new Error(
       'A generated release runner sits beside its declaration: generatedRunner.declaration must be in the directory of runnerEntrypoint',
     );
+  if (config.generatedRunner?.environment !== undefined) {
+    if (!isValidEnvironmentName(config.generatedRunner.environment)) {
+      throw new Error(
+        `Invalid generatedRunner.environment: ${JSON.stringify(config.generatedRunner.environment)}`,
+      );
+    }
+    const projectEnvironment = resolveReleaseObservationIdentity(
+      config.project,
+    )?.environment;
+    if (
+      projectEnvironment !== undefined &&
+      projectEnvironment !== config.generatedRunner.environment
+    ) {
+      throw new Error(
+        `generatedRunner.environment (${config.generatedRunner.environment}) disagrees with project environment (${projectEnvironment})`,
+      );
+    }
+  }
   const componentGraph = config.componentGraph
     ? withManagedApplicationGates(
         ComponentGraphSchema.parse(
@@ -344,6 +366,9 @@ export function defineReleaseDeployConfig<
           generatedRunner: {
             declaration: config.generatedRunner.declaration,
             program: config.generatedRunner.program,
+            ...(config.generatedRunner.environment !== undefined
+              ? { environment: config.generatedRunner.environment }
+              : {}),
             ...(config.generatedRunner.appTree !== undefined
               ? { appTree: config.generatedRunner.appTree }
               : {}),

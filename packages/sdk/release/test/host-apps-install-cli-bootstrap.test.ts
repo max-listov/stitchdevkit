@@ -138,7 +138,7 @@ describe('devkit-apps-install help, systemd profile bootstrap and inline GitHub 
     });
   });
 
-  test('refuses removed PM2 flags, conflicting update flags, and invalid key files before writing anything', async () => {
+  test('refuses removed legacy flags, conflicting update flags, and invalid key files before writing anything', async () => {
     const root = await tempRoot.shortRoot('iv-');
     const rsaKey = generateKeyPairSync('rsa', { modulusLength: 2048 });
     const rsaPubPath = path.join(root, 'rsa-pub.pem');
@@ -167,10 +167,10 @@ describe('devkit-apps-install help, systemd profile bootstrap and inline GitHub 
 
     const invalidCases: Array<{ args: string[]; pattern: string }> = [
       {
-        args: ['--observed-pm2-scope', '/root/.pm2'],
+        args: ['--observed-legacy-scope', '/root/.legacy'],
         pattern: 'Usage: devkit-apps-install',
       },
-      { args: ['--adapters', 'systemd,pm2'], pattern: 'unknown option: --adapters' },
+      { args: ['--adapters', 'systemd,legacy'], pattern: 'unknown option: --adapters' },
       { args: ['--github-releases', '../..'], pattern: 'github repository segments' },
       {
         args: ['--update-public-key', edPubPath],

@@ -104,6 +104,8 @@ async function repositoryFiles(
  */
 export class WorkspaceModules {
   readonly packages: RepositoryPackage[] = [];
+  /** Repo-relative POSIX path declared in root `package.json#stitchdevkit.releaseModule`, if any. */
+  releaseModule: string | null = null;
   private readonly files: Set<string>;
   private readonly modules = new Map<string, WorkspaceModule | null>();
   private readonly resolved = new Map<string, string | null>();
@@ -231,6 +233,13 @@ export class WorkspaceModules {
       return;
     }
     const directory = dirname(manifestFile);
+    if (directory === this.root) {
+      const stitchdevkit = record(manifest.stitchdevkit);
+      const configured = stitchdevkit.releaseModule;
+      if (typeof configured === 'string' && configured.trim().length > 0) {
+        this.releaseModule = configured.trim().replaceAll('\\', '/');
+      }
+    }
     const entries: string[] = [];
     let readable = true;
     for (const target of manifestTargets(manifest)) {

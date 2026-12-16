@@ -36,10 +36,90 @@ const SKIPPED_SCAN_DIRECTORIES = new Set([
 
 const ManifestProbeSchema = PackageSectionsSchema.extend({
   name: z.string().optional(),
+  private: z.union([z.boolean(), z.string()]).optional(),
+  files: z.array(z.string()).optional(),
   workspaces: z
     .union([z.array(z.string()), z.object({ packages: z.array(z.string()) })])
     .optional(),
 });
+
+const CANONICAL_RELEASE_BOUNDARY_MANIFESTS: ReadonlySet<string> = new Set([
+  'scripts/release/package.json',
+  'scripts/releases/package.json',
+]);
+
+interface PublishedPackagePayload {
+  readonly dir: string;
+  readonly files: readonly string[];
+}
+
+function pathPrefixes(relativePath: string): string[] {
+  const parts = relativePath.split('/').filter((part) => part.length > 0);
+  const prefixes: string[] = [];
+  for (let index = 0; index < parts.length; index += 1) {
+    prefixes.push(parts.slice(0, index + 1).join('/'));
+  }
+  return prefixes;
+}
+
+/**
+ * Evaluate a package's npm `files` whitelist against a nested manifest's relative POSIX path.
+ * Supports directory entries (`template`, `template/`), glob patterns, root entries (`.`, `./`),
+ * and `!` negations in declaration order.
+ */
+function matchesNpmFilesPatterns(
+  patterns: readonly string[],
+  relativePath: string,
+): boolean {
+  const prefixes = pathPrefixes(relativePath);
+  let included = false;
+  for (const rawEntry of patterns) {
+    const trimmed = rawEntry.trim();
+    if (trimmed.length === 0) continue;
+    const negated = trimmed.startsWith('!');
+    const body = (negated ? trimmed.slice(1) : trimmed).trim();
+    if (body.length === 0) continue;
+    const normalized = body.replace(/^(?:\.\/|\/)+/u, '').replace(/\/+$/u, '');
+    if (normalized === '' || normalized === '.') {
+      included = !negated;
+      continue;
+    }
+    const glob = new Bun.Glob(normalized);
+    if (prefixes.some((prefix) => glob.match(prefix))) {
+      included = !negated;
+    }
+  }
+  return included;
+}
+
+function isPublishedPackagePayloadManifest(
+  root: string,
+  file: string,
+  payloads: readonly PublishedPackagePayload[],
+): boolean {
+  if (CANONICAL_RELEASE_BOUNDARY_MANIFESTS.has(relativePosix(root, file))) return false;
+  for (const payload of payloads) {
+    const rel = path.relative(payload.dir, file).replaceAll('\\', '/');
+    if (
+      rel === '' ||
+      rel === 'package.json' ||
+      rel.startsWith('..') ||
+      path.isAbsolute(rel)
+    ) {
+      continue;
+    }
+    if (matchesNpmFilesPatterns(payload.files, rel)) return true;
+  }
+  return false;
+}
+
+function isPublishablePackageWithFiles(
+  parsed: z.infer<typeof ManifestProbeSchema>,
+): parsed is z.infer<typeof ManifestProbeSchema> & { files: string[] } {
+  return (
+    parsed.private !== true && parsed.private !== 'true' && Array.isArray(parsed.files)
+  );
+}
 
 interface NpmDevkitSpec {
   section: DependencySection;
@@ -196,36 +276,40 @@ export async function discoverNpmDevkitDeclarations(
     );
   }
 
-  const standaloneFiles = await discoverStandaloneManifestFiles(root);
-  const candidateFiles = [
-    ...new Set([rootManifest, ...workspaceFiles, ...standaloneFiles]),
-  ].sort();
-  const declarations: NpmDevkitDeclaration[] = [];
+  const readAndParseManifest = async (
+    file: string,
+    relative: string,
+  ): Promise<z.infer<typeof ManifestProbeSchema>> => {
+    let text: string;
+    try {
+      await assertConsumerPath(root, file, 'package manifest');
+      text = await readBoundedRegularFile(file, MANIFEST_MAX_BYTES);
+    } catch (cause) {
+      throw new InstalledReleaseRefusal(
+        'npm-manifest-unreadable',
+        `${relative} cannot be read (${formatInstallError(cause)})`,
+      );
+    }
+    try {
+      return ManifestProbeSchema.parse(JSON.parse(text));
+    } catch (cause) {
+      throw new InstalledReleaseRefusal(
+        'npm-manifest-unreadable',
+        `${relative} cannot be parsed (${formatInstallError(cause)})`,
+      );
+    }
+  };
 
-  for (const file of candidateFiles) {
-    const relative = relativePosix(root, file);
-    let parsed: z.infer<typeof ManifestProbeSchema>;
-    if (file === rootManifest) {
-      parsed = rootParsed;
-    } else {
-      let text: string;
-      try {
-        await assertConsumerPath(root, file, 'package manifest');
-        text = await readBoundedRegularFile(file, MANIFEST_MAX_BYTES);
-      } catch (cause) {
-        throw new InstalledReleaseRefusal(
-          'npm-manifest-unreadable',
-          `${relative} cannot be read (${formatInstallError(cause)})`,
-        );
-      }
-      try {
-        parsed = ManifestProbeSchema.parse(JSON.parse(text));
-      } catch (cause) {
-        throw new InstalledReleaseRefusal(
-          'npm-manifest-unreadable',
-          `${relative} cannot be parsed (${formatInstallError(cause)})`,
-        );
-      }
+  const declarations: NpmDevkitDeclaration[] = [];
+  const publishedPayloads: PublishedPackagePayload[] = [];
+  const recordManifest = (
+    file: string,
+    relative: string,
+    parsed: z.infer<typeof ManifestProbeSchema>,
+    collectPayload: boolean,
+  ): void => {
+    if (collectPayload && isPublishablePackageWithFiles(parsed)) {
+      publishedPayloads.push({ dir: path.dirname(file), files: parsed.files });
     }
     const specs = extractDevkitSpecs(parsed);
     if (specs.length > 0) {
@@ -236,7 +320,34 @@ export async function discoverNpmDevkitDeclarations(
         specs,
       });
     }
+  };
+
+  /*
+   * Phase 1: root and declared workspace packages are always consumer boundaries and may
+   * declare `files` payloads (such as published starter templates) whose nested manifests
+   * belong to shipped end-user assets rather than this repository's own install boundaries.
+   */
+  const knownFiles = new Set<string>([rootManifest, ...workspaceFiles]);
+  recordManifest(rootManifest, relativePosix(root, rootManifest), rootParsed, true);
+  for (const file of [...new Set(workspaceFiles)].sort()) {
+    if (file === rootManifest) continue;
+    const relative = relativePosix(root, file);
+    recordManifest(file, relative, await readAndParseManifest(file, relative), true);
   }
+
+  /*
+   * Phase 2: standalone manifests outside workspace membership, skipping nested manifests
+   * shipped inside an enclosing publishable package's `files` payload before reading them.
+   */
+  const standaloneFiles = await discoverStandaloneManifestFiles(root);
+  for (const file of standaloneFiles) {
+    if (knownFiles.has(file)) continue;
+    if (isPublishedPackagePayloadManifest(root, file, publishedPayloads)) continue;
+    const relative = relativePosix(root, file);
+    recordManifest(file, relative, await readAndParseManifest(file, relative), false);
+  }
+
+  declarations.sort((left, right) => left.file.localeCompare(right.file));
 
   const devContext = await resolveConsumerDevDeliveryContext({
     root,

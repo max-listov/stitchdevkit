@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { resolveAppForEnvironment } from '../app/app-environments.ts';
 import { AppDeclarationSchema } from '../app/define-app.ts';
 import {
   type ReleaseObservationIdentity,
@@ -50,9 +51,21 @@ export function extractDeclaredEnvNames(
   const secretSet = new Set<string>(project.environmentNames?.required ?? []);
   const plainSet = new Set<string>();
   const parsedApp = AppDeclarationSchema.safeParse(declaration.default);
-  if (parsedApp.success && parsedApp.data.env) {
-    for (const key of parsedApp.data.env.secret) secretSet.add(key);
-    for (const key of Object.keys(parsedApp.data.env.plain)) plainSet.add(key);
+  if (parsedApp.success) {
+    let resolvedApp = parsedApp.data;
+    try {
+      const targetEnv = resolveReleaseObservationIdentity(project)?.environment;
+      resolvedApp = resolveAppForEnvironment(parsedApp.data, targetEnv).app;
+    } catch {
+      // tolerates: when environment cannot be resolved directly, fall back to base declaration env.
+    }
+    if (resolvedApp.env) {
+      for (const key of resolvedApp.env.secret) secretSet.add(key);
+      for (const key of Object.keys(resolvedApp.env.plain)) plainSet.add(key);
+    }
+    for (const role of Object.values(resolvedApp.roles)) {
+      for (const key of Object.keys(role.env ?? {})) plainSet.add(key);
+    }
   }
   const roles = declaration.managedApplicationRelease?.declaration.roles ?? [];
   for (const role of roles) {

@@ -2,12 +2,12 @@ import { expect, test } from 'bun:test';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { describeAppRecord } from '../src/epochs/app-line.ts';
 import { readEpochWindow } from '../src/epochs/window.ts';
-import { LogSandbox, pm2Line } from './fixtures/epoch-log-files.ts';
+import { datedLogLine, LogSandbox } from './fixtures/epoch-log-files.ts';
 
 const tempRoot = temporaryRoots();
 const empty = '2026-10-07T10:06:10.652+00:00: ';
 
-test('a dated empty PM2 body is understood, but an invalid or undated blank is not', () => {
+test('a dated empty body is understood, but an invalid or undated blank is not', () => {
   expect(describeAppRecord({ text: empty, frame: undefined }, 'err')).toEqual({
     at: Date.parse('2026-10-07T10:06:10.652Z'),
     empty: true,
@@ -21,16 +21,16 @@ test('a dated empty PM2 body is understood, but an invalid or undated blank is n
   ).toBeUndefined();
 });
 
-test('empty PM2 records are filtered by their date and never count as errors or signatures', async () => {
+test('empty dated records are filtered by their date and never count as errors or signatures', async () => {
   const box = await LogSandbox.create(tempRoot);
   const file = await box.write(
     'api-error.log',
     [
       empty,
       empty,
-      pm2Line('2026-10-07T10:06:55.000Z', ''),
-      pm2Line('2026-10-07T10:07:05.000Z', ''),
-      pm2Line('2026-10-07T10:06:56.000Z', 'ERROR real failure'),
+      datedLogLine('2026-10-07T10:06:55.000Z', ''),
+      datedLogLine('2026-10-07T10:07:05.000Z', ''),
+      datedLogLine('2026-10-07T10:06:56.000Z', 'ERROR real failure'),
     ].join('\n'),
     '2026-10-07T10:08:00.000Z',
   );

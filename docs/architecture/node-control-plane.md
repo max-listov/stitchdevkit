@@ -4,7 +4,7 @@ description: Canonical model for node-local releases, immutable serving, environ
 type: architecture
 status: active
 created: 2026-08-23
-updated: 2026-12-12 09:51 +04:00
+updated: 2026-12-16 11:36 +04:00
 ---
 
 # Symmetric node control plane
@@ -368,10 +368,7 @@ as an installed invocation. Linux therefore installs `resident-node-read/v1` at 
 in 0.313.0: its registry (`<stateRoot>/runtime/publications.json`) had no writer since the owner
 transaction left, so it answered an empty list for every node; a caller that still asks gets
 `unsupported-operation`. A node's publications are read from the publication journal
-(`publication-runs/v2`) and from `releases.publications` in the snapshot. A manifest written by a
-node of 0.312 still advertises it, and a newer reader meets that manifest while the fleet updates;
-the name is passed over when the manifest is read (`RETIRED_RESIDENT_READ_OPERATIONS`,
-`node/read/plane-manifest.ts`) and never written, for one release.
+(`publication-runs/v2`) and from `releases.publications` in the snapshot.
 The local-only `host-apps-presentation-asset-read` is advertised in `nodePlane.capabilities`.
 New names can enter the latter while the preceding updater validates the nested operation vocabulary.
 The socket bounds responses to 4 MiB and uses opaque request ids, bounded concurrency, replay and audit.

@@ -17,6 +17,7 @@ import { readReleaseMetadata } from '../src/engine/metadata.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { ReleaseAttemptSchema } from '../src/engine/outcome-schema.ts';
 import { writeRehearsalReceipt } from '../src/engine/rehearsal-receipt.ts';
+import { runRelease } from '../src/engine/release.ts';
 import { readReleaseServingInventory } from '../src/engine/release-inventory-evidence.ts';
 import { reusedOutputForProcess } from '../src/engine/reused-output.ts';
 import { activateRelease } from '../src/engine/stages/activate.ts';
@@ -34,7 +35,6 @@ import type {
 import { readActiveRuntimeManifestSet } from '../src/runtime/manifest-registry.ts';
 import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createMixedGenerationLifecycleEvidence } from './fixtures/mixed-generation-lifecycle.ts';
-import { runRelease } from './fixtures/release-without-pm2.ts';
 import { createReleaseFixture, type ReleaseFixture } from './project-fixture.ts';
 
 function processSnapshot(
@@ -638,7 +638,7 @@ describe('selective process activation', () => {
     );
   }, 120_000);
 
-  test('rejects an unhealthy skipped process before switching current or calling PM2', async () => {
+  test('rejects an unhealthy skipped process before switching current or calling the supervisor', async () => {
     const setup = await createSelectiveFixture();
     setup.makeFrontendUnhealthy();
     const sourcePath = 'packages/backend/src/unhealthy-skip.ts';

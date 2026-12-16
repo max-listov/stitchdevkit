@@ -469,7 +469,7 @@ describe('golden managed application release', () => {
   });
 
   /*
-   * The catalog is the node's inventory of what it owns, and a deployment under PM2 is owned. The
+   * The catalog is the node's inventory of what it owns, and a supervised deployment is owned. The
    * activation registers it, with the repository its passport names, in the catalog of the node it ran
    * on: nobody declares the owner a second time after the deploy, and a redeploy moves the one row.
    */

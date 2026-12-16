@@ -1,4 +1,5 @@
 import { beforeAll, expect, test } from 'bun:test';
+import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { requireProcess, runProcess } from '../../../../test/fixtures/run-process.ts';
@@ -31,18 +32,31 @@ beforeAll(async () => {
   await requireProcess(['tar', '-xf', archive, '-C', released], released);
   const releasedNodeModules = path.join(released, 'node_modules');
   await mkdir(releasedNodeModules, { recursive: true });
-  for (const entry of await readdir(path.join(repository, 'node_modules'))) {
+  const presentEntries = new Set(await readdir(path.join(repository, 'node_modules')));
+  for (const entry of presentEntries) {
     await symlink(
       path.join(repository, 'node_modules', entry),
       path.join(releasedNodeModules, entry),
     );
   }
   /*
-   * v0.309.1's `node/port-map.ts` statically imports `host-apps` which imported `pm2-axon` and
-   * `pm2-axon-rpc` (removed in 0.310). Provide throwing stubs inside the isolated v0.309.1 unpack
-   * so module resolution succeeds while proving port-map reading never invokes them.
+   * v0.309.1's `node/port-map.ts` statically imports transitive dependencies retired in 0.310.
+   * Provide throwing stubs for any dependency declared by v0.309.1 that is absent from the
+   * current workspace so module resolution succeeds while proving port-map reading never invokes them.
    */
-  for (const removedDep of ['pm2-axon', 'pm2-axon-rpc']) {
+  const releasedManifest = JSON.parse(
+    await readFile(path.join(released, 'packages/sdk/package.json'), 'utf8'),
+  );
+  const declaredDeps = Object.keys(releasedManifest.dependencies ?? {});
+  for (const removedDep of declaredDeps) {
+    if (
+      removedDep.includes('/') ||
+      presentEntries.has(removedDep) ||
+      existsSync(path.join(repository, 'node_modules', removedDep)) ||
+      existsSync(path.join(repository, 'packages/sdk/node_modules', removedDep))
+    ) {
+      continue;
+    }
     const depDir = path.join(releasedNodeModules, removedDep);
     await mkdir(depDir, { recursive: true });
     await writeFile(

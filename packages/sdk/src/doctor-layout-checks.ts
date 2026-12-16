@@ -26,23 +26,30 @@ export async function attestationCheck(
     ['git', 'ls-files', '--error-unmatch', ...pathspec],
     root,
   );
+  const cannotJudge = inIndex.exitCode === 128;
+  const trackedInIndex = inIndex.exitCode === 0;
   /* HEAD as well as the index: a staged-only `git rm --cached` still ships the
    * file to every clone, and the next checkout restores it. */
-  const inHead = await metadataOutput(
-    ['git', 'ls-tree', '--name-only', 'HEAD', ...pathspec],
-    root,
-  );
-  const cannotJudge = inIndex.exitCode === 128;
-  const tracked = inIndex.exitCode === 0 || inHead.output.length > 0;
+  const inHead =
+    cannotJudge || trackedInIndex
+      ? null
+      : await metadataOutput(
+          ['git', 'ls-tree', '--name-only', 'HEAD', ...pathspec],
+          root,
+        );
+  const trackedInHeadOnly =
+    inHead !== null && inHead.exitCode === 0 && inHead.output.length > 0;
   return {
     id: 'attestation-untracked',
-    status: cannotJudge || tracked ? 'failed' : 'passed',
+    status: cannotJudge || trackedInIndex || trackedInHeadOnly ? 'failed' : 'passed',
     blocking: true,
     detail: cannotJudge
       ? `cannot judge ${attestationRelative}: ${root} is not a Git work tree`
-      : tracked
+      : trackedInIndex
         ? `${attestationRelative} is tracked: run git rm --cached '${attestationRelative}' and ignore it`
-        : `${attestationRelative} is machine-local`,
+        : trackedInHeadOnly
+          ? `${attestationRelative} is already removed from the index but still in HEAD: commit the removal`
+          : `${attestationRelative} is machine-local`,
   };
 }
 
