@@ -6,9 +6,9 @@ import { assertNoConsumerDevDeliveryForRelease } from '../src/consumer-dev-deliv
 import {
   assertPackagePreviewsIntact,
   inspectPackagePreviews,
-  previewPackage,
   retirePackagePreview,
 } from '../src/package-preview.ts';
+import { previewPackage } from '../src/package-preview-add.ts';
 import { runPackagePreviewCli } from '../src/package-preview-cli.ts';
 
 /*
@@ -65,10 +65,10 @@ const noInstall = async (_root: string, files: readonly string[]) => {
 async function preview(root: string, library: string, content: string) {
   return previewPackage({
     consumerRoot: root,
-    packageRoot: library,
+    source: library,
     confirm: true,
     pack: packing(content),
-    source: SOURCE,
+    treeSource: SOURCE,
     install: noInstall,
   });
 }
@@ -81,10 +81,10 @@ describe('a family package preview', () => {
     const { root, member, library } = await consumer();
     const dry = await previewPackage({
       consumerRoot: root,
-      packageRoot: library,
+      source: library,
       confirm: false,
       pack: packing('first'),
-      source: SOURCE,
+      treeSource: SOURCE,
       install: noInstall,
     });
     expect(dry.status).toBe('dry-run');

@@ -254,10 +254,11 @@ because the checks of an installed DevKit read it; a DevKit checkout itself is p
 ### Previews of other family packages
 
 Any other package a consumer installs from npm is previewed the same way from the consumer's side
-(`packages/sdk/src/package-preview.ts`):
+(`packages/sdk/src/package-preview-add.ts`, `packages/sdk/src/package-preview.ts`):
 
 ```bash
 devkit preview add <package-dir> [project-root] --confirm      # pack the tree into the consumer
+devkit preview add <archive.tgz> [project-root] --sha256 <hex> --confirm   # an archive its owner handed over
 devkit preview [project-root] [--json]                         # what the consumer holds
 devkit preview retire <name> [--version <version>] --confirm   # back to npm once it is published
 ```
@@ -266,7 +267,18 @@ devkit preview retire <name> [--version <version>] --confirm   # back to npm onc
 publishes, writes the archive as `vendor/<slug>/<slug>-preview-<12hex>.tgz` (`@scope/name` → `scope-name`),
 points every manifest that declares the package at it (root, workspace members, a release runner) and
 writes `.devkit/previews/<slug>.json` (`package-preview/v1`: name, version, archive, SHA-256, the npm
-version before the first preview, source commit).
+version before the first preview, and the source: the commit the tree stood on, or `{ "kind": "archive" }`).
+
+A package whose tree is on another machine, or whose published archive a script of its repository
+assembles rather than `bun pm pack` of the root, is previewed from the archive its owner built:
+`add <archive.tgz>` reads the name and version from the archive's own `package/package.json`, checks
+the bytes against `--sha256` first, and writes nothing of the consumer before both are proved
+(`package-preview-archive-mismatch`, `package-preview-archive-unreadable`). The archive is read the
+same way by `try` (`packages/sdk/src/package-archive.ts`).
+
+A member that takes the package from the workspace catalog (`"catalog:"`) is pointed at the archive
+like any other declaration, and `retire` without `--version` gives `"catalog:"` back; the catalog
+entry itself is never written.
 
 A package the consumer also reaches through another one (StitchKit through the SDK, at the exact
 npm version the SDK names) would otherwise install twice, the preview and the registry build under

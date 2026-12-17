@@ -5,12 +5,6 @@ import { z } from 'zod';
 import { readBoundedRegularFileOrNull } from './bounded-file.ts';
 import { sha256Hex } from './canonical-json.ts';
 import {
-  ambientEnvironmentWithoutInspector,
-  commandText,
-  requireExitZero,
-  runFiniteCommand,
-} from './command.ts';
-import {
   CONSUMER_DEV_BACKUP_REL,
   consumerDevTarballRelativePath,
   PACKAGE_TRIAL_DIR_REL,
@@ -28,10 +22,14 @@ import {
 } from './consumer-trial/git-exclude.ts';
 import { fileSpec } from './consumer-update/paths.ts';
 import { isMissing, lstatOrNull, readdirOrEmpty } from './fs-presence.ts';
+import {
+  isPackageArchivePath,
+  PackageIdentitySchema,
+  readPackageArchive,
+} from './package-archive.ts';
 import { DEVKIT_PACKAGE_NAME } from './package-identity.ts';
 import {
   declarationsOf,
-  PackageIdentitySchema,
   type PackPackageTree,
   packagePreviewSlug,
   packageTreeSource,
@@ -51,8 +49,6 @@ import { GitShaSchema, Sha256HexSchema } from './wire-primitives.ts';
 
 const PACKAGE_TRIAL_SCHEMA = 'package-trial/v1';
 const TRIAL_EXCLUDED: readonly string[] = [`${PACKAGE_TRIAL_DIR_REL}/`];
-const COMMAND_TIMEOUT_MS = 120_000;
-const OUTPUT_LIMIT = 1024 * 1024;
 
 const PackageTrialReceiptSchema = z.strictObject({
   schema: z.literal(PACKAGE_TRIAL_SCHEMA),
@@ -121,19 +117,6 @@ async function readReceipts(root: string): Promise<PackageTrialReceipt[]> {
   return receipts;
 }
 
-async function run(argv: readonly [string, ...string[]], cwd: string, label: string) {
-  const outcome = await runFiniteCommand({
-    argv,
-    cwd,
-    environment: ambientEnvironmentWithoutInspector(),
-    descendants: 'terminate-after-leader',
-    output: { capture: { maxBytes: OUTPUT_LIMIT } },
-    timeoutMs: COMMAND_TIMEOUT_MS,
-  });
-  requireExitZero(outcome, label);
-  return commandText(outcome, 'stdout', { trim: false });
-}
-
 /** The archive a trial installs: packed from a tree here, or handed over by the package's owner. */
 async function trialArchive(input: {
   source: string;
@@ -147,7 +130,7 @@ async function trialArchive(input: {
   source: PackageTrialReceipt['source'];
 }> {
   const source = path.resolve(input.source);
-  const handed = source.endsWith('.tgz');
+  const handed = isPackageArchivePath(source);
   if (
     !handed &&
     PackageIdentitySchema.partial()
@@ -160,23 +143,14 @@ async function trialArchive(input: {
   const archivePath = handed
     ? source
     : await packPackageTree(source, input.scratch, input.pack);
-  const bytes = new Uint8Array(await readFile(archivePath));
-  const sha256 = sha256Hex(bytes);
-  if (input.sha256 !== undefined && input.sha256 !== sha256)
-    throw new Error(
-      `package-trial-archive-mismatch: ${archivePath} has SHA-256 ${sha256}, not the ${input.sha256} its owner named`,
-    );
-  const identity = PackageIdentitySchema.parse(
-    JSON.parse(
-      await run(
-        ['tar', '-xzOf', archivePath, 'package/package.json'],
-        input.scratch,
-        `read package/package.json of ${archivePath}`,
-      ),
-    ),
-  );
+  const identity = await readPackageArchive({
+    archivePath,
+    scratch: input.scratch,
+    ...(input.sha256 === undefined ? {} : { sha256: input.sha256 }),
+    refusal: 'package-trial',
+  });
   return {
-    bytes,
+    bytes: identity.bytes,
     name: identity.name,
     version: identity.version,
     source: handed

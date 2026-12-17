@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.318.1 — 2026-12-17
+
+Reads the node environment file on a previewed StitchKit whose file reader takes the path apart, and previews a package from its archive.
+
+### Added
+
+- Preview a family package from an archive its owner handed over: `devkit preview add <archive.tgz> [project-root] [--sha256 <hex>] [--confirm]` ([dev-delivery.md](../../docs/architecture/dev-delivery.md#previews-of-other-family-packages)).
+  - The archive's own manifest names the package, the bytes are checked against `--sha256` first, and nothing of the consumer is written before both are proved (`package-preview-archive-mismatch`, `package-preview-archive-unreadable`).
+  - The receipt keeps `package-preview/v1` and records `source: { "kind": "archive" }` for such a preview; a tree's source stays `{ commit, dirty }`.
+  - A member that takes the package through the workspace catalog gets `"catalog:"` back from `retire`.
+
+### Fixed
+
+- Read the private environment file and environment payloads with either shape of `stitchkit/env/file`, so a release on a StitchKit previewed from its tree no longer fails its runtime admission with `TypeError: The "path" property must be of type string, got object`.
+  - The published shape is `readEnvFile({ path, required })`; the previewed one is `readEnvFile(path, { required })` answering `{ values }`, with `parseEnvFileText` beside it. A preview pins DevKit's own StitchKit too.
+  - On the later shape a payload is parsed as text, after the same 256 KiB bound and UTF-8 decoding a file gets, and is no longer written to a scratch file first; refusals keep their `environment-content-*` codes and name the line, never the value.
+
 ## 0.318.0 — 2026-12-17
 
 Reads the node environment file with the StitchKit grammar against the project declaration, rebuilds stale outputs, and adds single-instance roles.

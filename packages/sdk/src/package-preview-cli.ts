@@ -3,9 +3,9 @@ import { z } from 'zod';
 import {
   inspectPackagePreviews,
   PackagePreviewReceiptSchema,
-  previewPackage,
   retirePackagePreview,
 } from './package-preview.ts';
+import { previewPackage } from './package-preview-add.ts';
 import {
   inspectPackageTrials,
   restorePackageTrials,
@@ -17,7 +17,7 @@ const USAGE = [
   'Usage: devkit preview [project-root] [--json]',
   '       devkit preview try <package-dir | archive.tgz> [project-root] [--sha256 <hex>] [--confirm]',
   '       devkit preview restore [project-root] [--confirm]',
-  '       devkit preview add <package-dir> [project-root] [--confirm]',
+  '       devkit preview add <package-dir | archive.tgz> [project-root] [--sha256 <hex>] [--confirm]',
   '       devkit preview retire <name> [--version <version>] [project-root] [--confirm]',
   '',
   'A package of the family reaches a consumer from its working tree in one of two forms.',
@@ -27,7 +27,8 @@ const USAGE = [
   'back every manifest and lockfile byte for byte. The archive lies in .devkit/trials/, outside Git,',
   'and is an install input: carry it wherever the checkout installs (a remote stand, a container, CI).',
   'DevKit is tried from its archive the same way, the archive under .devkit/dev-tarballs/.',
-  'add commits the archive with the consumer under vendor/<package>/ and a receipt in',
+  'add commits the archive, of the tree or one its owner handed over (checked against --sha256),',
+  'with the consumer under vendor/<package>/ and a receipt in',
   '.devkit/previews/, so the consumer releases with a version the package has not published yet;',
   'retire takes it back to npm, to --version or to the specs the manifests had before the preview.',
   'Without --confirm every form says what it would do.',
@@ -104,7 +105,7 @@ export async function runPackagePreviewCli(
   const sha256 = takeValue(args, '--sha256');
   if (args.some((argument) => argument.startsWith('-'))) throw new Error(USAGE);
   const [first, second, third, ...rest] = args;
-  if (sha256 !== undefined && first !== 'try') throw new Error(USAGE);
+  if (sha256 !== undefined && first !== 'try' && first !== 'add') throw new Error(USAGE);
   if (first === 'try') {
     if (second === undefined || rest.length > 0 || version !== undefined)
       throw new Error(USAGE);
@@ -142,7 +143,8 @@ export async function runPackagePreviewCli(
       throw new Error(USAGE);
     const result = await previewPackage({
       consumerRoot: third ?? '.',
-      packageRoot: second,
+      source: second,
+      ...(sha256 === undefined ? {} : { sha256 }),
       confirm,
     });
     for (const warning of result.warnings) stdout(`⚠ ${warning}`);
@@ -150,7 +152,7 @@ export async function runPackagePreviewCli(
     stdout(
       result.status === 'dry-run'
         ? `→ would preview ${receipt.name} ${receipt.version} as ${receipt.archive}; run again with --confirm`
-        : `✓ ${receipt.name} ${receipt.version} previewed as ${receipt.archive} (${receipt.source.commit.slice(0, 12)}${receipt.source.dirty ? ' with uncommitted changes' : ''}); commit vendor/ and .devkit/previews/ with the manifests and lockfiles`,
+        : `✓ ${receipt.name} ${receipt.version} previewed as ${receipt.archive} (${'commit' in receipt.source ? `${receipt.source.commit.slice(0, 12)}${receipt.source.dirty ? ' with uncommitted changes' : ''}` : `archive ${receipt.sha256.slice(0, 12)}`}); commit vendor/ and .devkit/previews/ with the manifests and lockfiles`,
     );
     return 0;
   }

@@ -5,7 +5,7 @@ import { requireProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { targetsRequireDarwinNative } from '../../src/darwin-native-targets.ts';
 import { fileSha256 } from '../../src/file-sha256.ts';
-import { previewPackage } from '../../src/package-preview.ts';
+import { previewPackage } from '../../src/package-preview-add.ts';
 import { runPackagePreviewCli } from '../../src/package-preview-cli.ts';
 import { buildReleaseArtifact } from '../src/artifact/bundle.ts';
 import { defineReleaseDeployConfig } from '../src/contract/deploy-config.ts';
@@ -270,9 +270,9 @@ describe('devkit preview add native-assets.json diagnostics', () => {
     });
     const dry = await previewPackage({
       consumerRoot,
-      packageRoot,
+      source: packageRoot,
       confirm: false,
-      source: SOURCE,
+      treeSource: SOURCE,
     });
     expect(dry.status).toBe('dry-run');
     expect(dry.warnings).toHaveLength(1);
@@ -305,9 +305,9 @@ describe('devkit preview add native-assets.json diagnostics', () => {
     });
     const dry = await previewPackage({
       consumerRoot,
-      packageRoot,
+      source: packageRoot,
       confirm: false,
-      source: SOURCE,
+      treeSource: SOURCE,
     });
     expect(dry.warnings).toHaveLength(1);
     expect(dry.warnings[0]).toContain('preview-native-assets-missing');
@@ -331,18 +331,18 @@ describe('devkit preview add native-assets.json diagnostics', () => {
     });
     const completeDry = await previewPackage({
       consumerRoot: complete.consumerRoot,
-      packageRoot: complete.packageRoot,
+      source: complete.packageRoot,
       confirm: false,
-      source: SOURCE,
+      treeSource: SOURCE,
     });
     expect(completeDry.warnings).toEqual([]);
 
     const plain = await createPreviewFixture({});
     const plainDry = await previewPackage({
       consumerRoot: plain.consumerRoot,
-      packageRoot: plain.packageRoot,
+      source: plain.packageRoot,
       confirm: false,
-      source: SOURCE,
+      treeSource: SOURCE,
     });
     expect(plainDry.warnings).toEqual([]);
   });

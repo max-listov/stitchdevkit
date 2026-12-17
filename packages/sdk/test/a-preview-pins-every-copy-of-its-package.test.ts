@@ -5,11 +5,8 @@ import path from 'node:path';
 import { runProcess } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import { parseBunLockText } from '../src/bun-lockfile.ts';
-import {
-  inspectPackagePreviews,
-  previewPackage,
-  retirePackagePreview,
-} from '../src/package-preview.ts';
+import { inspectPackagePreviews, retirePackagePreview } from '../src/package-preview.ts';
+import { previewPackage } from '../src/package-preview-add.ts';
 
 /*
  * A previewed package reaches a consumer directly and through a package that depends on it at an
@@ -131,9 +128,9 @@ async function kitCopies(installRoot: string) {
 async function previewKit(root: string, build: string) {
   return previewPackage({
     consumerRoot: root,
-    packageRoot: await packageTree(KIT, build),
+    source: await packageTree(KIT, build),
     confirm: true,
-    source: SOURCE,
+    treeSource: SOURCE,
   });
 }
 

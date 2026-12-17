@@ -4,7 +4,8 @@ import path from 'node:path';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import { assertConsumerSdkTopology } from '../src/consumer-sdk-topology.ts';
 import { findAlignment } from '../src/consumer-update/alignment.ts';
-import { packagePreviewPins, previewPackage } from '../src/package-preview.ts';
+import { packagePreviewPins } from '../src/package-preview.ts';
+import { previewPackage } from '../src/package-preview-add.ts';
 
 /*
  * A consumer previews StitchKit, which the SDK installs at an exact version, in its root and in a
@@ -50,9 +51,9 @@ async function previewedConsumer() {
   await writeFile(path.join(release, 'bun.lock'), lock(SDK_PIN));
   const { receipt } = await previewPackage({
     consumerRoot: root,
-    packageRoot: library,
+    source: library,
     confirm: true,
-    source: { commit: 'c'.repeat(40), dirty: false },
+    treeSource: { commit: 'c'.repeat(40), dirty: false },
     pack: async (_packageRoot, destination) =>
       writeFile(path.join(destination, `${KIT}-${SDK_PIN}.tgz`), 'preview build'),
     /* What `bun install` leaves: every copy of the kit resolves to the archive the overrides name. */
