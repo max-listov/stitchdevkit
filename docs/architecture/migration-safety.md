@@ -282,6 +282,7 @@ maintenance: {
     await postgres.assertPreconditions(context, PRECONDITIONS, 'stopped');
   },
   verifyRecovery: postgres.verifyRecovery,
+  retainBackups: postgres.retainBackups,
   async recoverBeforeMutation(context, previous) {
     await restoreSurfaceAndProcesses(context, previous);
     await postgres.discardBackup(context);
@@ -303,6 +304,21 @@ maintenance: {
   nothing (`postgres-backup-dump-failed`, `postgres-backup-empty`). A backup that waited through a
   window whose writers ran again misses what they wrote: the project calls `discardBackup` in
   `recoverBeforeMutation`, and the next window dumps again.
+- **Retention.** `retainBackups`, declared on the capability, removes the backups no rollback
+  reaches once a release whose window exited is verified, so a project writes no cleanup of its own
+  over `backupDirectory`. The release names what stays (`packages/sdk/release/DATABASE_MAINTENANCE.md`,
+  section "Backup retention"): the release itself, its production predecessor, and every release
+  whose window is not closed: at most the dumps of those two releases, and that of an open window.
+  For every other `<sha>.dump.json` record of this database the adapter removes
+  `<sha>.dump`, then the record, so a removal that stops halfway leaves a record the next release
+  finds again. It never touches a dump without its record (one a window is writing or was
+  interrupted writing), a `.partial` file, a backup whose record names another database (another
+  environment sharing the directory), or any name it does not write itself (a project's daily
+  backups, a `.sha256` of its own); a record it cannot read stays and is reported. A backup that
+  cannot be removed is a failure in the report, the pass goes on, and the release says it and
+  stays green. A keep list without the release it runs for is `postgres-backup-retention-invalid`;
+  a declaration with `retainedDump` and no `backupDirectory` keeps its backups itself, and
+  `retainBackups` refuses with `postgres-declaration-invalid`.
 - **`verifyBackup`.** The evidence must name this release (`postgres-backup-foreign-release`) and the
   published record (`postgres-backup-evidence-mismatch`), the record this database
   (`postgres-backup-database-changed`), and the file must still hold the recorded bytes

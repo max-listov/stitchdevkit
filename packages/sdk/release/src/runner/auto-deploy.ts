@@ -126,6 +126,7 @@ export async function resolveRequestedPlan(
     config,
     activeSha: lineageAnchorSha,
     servingComposition: productionIdentity?.servingComposition,
+    environmentFile: productionIdentity?.environmentFile,
     servingCompositionKnown: dispatcherKnowsProductionIdentity(request.mode),
     targetSha,
     forceFull: request.forceFull,
@@ -254,9 +255,8 @@ export async function deployProject(
       });
     }
   };
-  const { source, activeSha, lineageAnchorSha, servingComposition } = await measure(
-    'repository',
-    async () => {
+  const { source, activeSha, lineageAnchorSha, servingComposition, environmentFile } =
+    await measure('repository', async () => {
       const productionIdentity = await readDispatcherProductionIdentity(
         config,
         request.mode,
@@ -273,9 +273,9 @@ export async function deployProject(
         activeSha,
         lineageAnchorSha,
         servingComposition: productionIdentity?.servingComposition,
+        environmentFile: productionIdentity?.environmentFile,
       };
-    },
-  );
+    });
   const targetSha = source.sha;
   if (request.expectedSourceSha !== undefined && targetSha !== request.expectedSourceSha)
     throw new Error(
@@ -307,6 +307,7 @@ export async function deployProject(
       config,
       activeSha: lineageAnchorSha,
       servingComposition,
+      environmentFile,
       targetSha,
       servingCompositionKnown: dispatcherKnowsProductionIdentity(request.mode),
       forceFull: request.forceFull,

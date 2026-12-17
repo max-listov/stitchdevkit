@@ -533,6 +533,15 @@ composite, infinite and dynamic queries stay possible without making raw access 
 }
 ```
 
+## Where `process.env` may be read
+
+`style/noProcessEnv` is an error everywhere except in one module of each package: the module that
+validates the process environment once (`stitchkit/env`), at `src/env.ts` or under `src/env/`. The
+preset (`configs/biome.json`) exempts exactly the paths `**/src/env.ts` and `**/src/env/**/*.ts`. The
+rest of the application imports the values that module exports. A read anywhere else stays an error,
+including `src/environment.ts`, `src/cli/env.ts` and an `env.ts` outside `src/`.
+`quality/test/the-application-env-module-reads-process-env.test.ts` holds both sides.
+
 ## Why `useAsConstAssertion` is off
 
 The suite ships a policy plugin that refuses `as` outright, and Biome's

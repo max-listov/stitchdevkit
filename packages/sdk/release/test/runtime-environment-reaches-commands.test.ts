@@ -48,7 +48,7 @@ for (const scenario of scenarios) {
     const fixture = await createReleaseFixture();
     await writeFile(
       fixture.environmentFile,
-      `DATABASE_URL=${FILE_DATABASE}\nFIXTURE_RUNTIME_PRIVATE=${PRIVATE_VALUE}\nDEVKIT_RELEASE_SHA=from-file\n`,
+      `DATABASE_URL=${FILE_DATABASE}\nFIXTURE_RUNTIME_PRIVATE=${PRIVATE_VALUE}\n`,
     );
     const database = fixture.project.database;
     if (!database) throw new Error('the fixture declares a database');

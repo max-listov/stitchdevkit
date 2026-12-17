@@ -347,7 +347,7 @@ async function loadLaunchdEnvFiles(
     }
     let parsed: Record<string, string>;
     try {
-      parsed = parseDotenvDocument(read.bytes, filePath);
+      parsed = await parseDotenvDocument(read.bytes, filePath);
     } catch (error) {
       throw new LaunchdPlistRefusal(
         'launchd-env-file-invalid',

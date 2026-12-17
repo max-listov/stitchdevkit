@@ -185,6 +185,10 @@
       }
     },
     {
+      "includes": ["**/src/env.ts", "**/src/env/**/*.ts"],
+      "linter": { "rules": { "style": { "noProcessEnv": "off" } } }
+    },
+    {
       "includes": [".devkit/**"],
       "formatter": { "enabled": false },
       "linter": { "enabled": false },

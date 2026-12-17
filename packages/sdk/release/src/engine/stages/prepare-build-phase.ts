@@ -1,7 +1,12 @@
+import type { OutputEnvironmentFile } from '../../build/environment-file-state.ts';
 import { restoreBuildCaches } from '../build-cache.ts';
 import type { ArtifactOperationEvidence } from '../evidence-schema.ts';
 import { getActiveReleaseSha, type ReleaseLayout } from '../layout.ts';
 import type { ReleaseOptions } from '../options-schema.ts';
+import {
+  assertBuildEnvironmentFileUnchanged,
+  buildEnvironmentFileOf,
+} from '../output-environment-files.ts';
 import type { ReleaseInventoryOperation } from '../release-fit.ts';
 import type { ReusedOutputBindingMap } from '../reused-output.ts';
 import {
@@ -33,9 +38,12 @@ export async function runBuildPhase(input: {
   reusedOutputBindings: ReusedOutputBindingMap;
   artifactOperations: ArtifactOperationEvidence[];
   execution: Awaited<ReturnType<typeof executePreparedBuild>>;
+  /** The environment file the builds saw, read before they ran and again after them. */
+  environmentFile: OutputEnvironmentFile;
 }> {
   const { options, layout } = input;
   const previousSha = await getActiveReleaseSha(layout);
+  const environmentFile = await buildEnvironmentFileOf(options, layout);
   const reusedOutputs = options.plan?.reusedOutputs ?? [];
   const artifactOperations: ArtifactOperationEvidence[] = input.releaseInventoryOperation
     ? [input.releaseInventoryOperation]
@@ -89,11 +97,13 @@ export async function runBuildPhase(input: {
   const { buildCaches, execution } = stableBuild
     ? await withStableBuildWorkspace({ options, layout, plan: stableBuild }, runInRoot)
     : await runInRoot(layout.releaseRoot);
+  await assertBuildEnvironmentFileUnchanged(options, layout, environmentFile);
   return {
     previousSha,
     buildCaches,
     reusedOutputBindings,
     artifactOperations,
     execution,
+    environmentFile,
   };
 }

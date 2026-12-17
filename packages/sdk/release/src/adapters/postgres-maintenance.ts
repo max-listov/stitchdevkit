@@ -1,5 +1,9 @@
 import { CodedError } from '../../../src/coded-error.ts';
-import type { DatabaseBackupEvidence } from '../contract/database-adapters.ts';
+import type {
+  DatabaseBackupEvidence,
+  DatabaseBackupRetention,
+  DatabaseBackupRetentionReport,
+} from '../contract/database-adapters.ts';
 import type { DatabaseMaintenanceRecoveryValidation } from '../deployment/database-maintenance-recovery-contract.ts';
 import {
   assertPostgresBackupReadable,
@@ -7,6 +11,7 @@ import {
   discardPostgresBackup,
   takePostgresBackup,
 } from './postgres-backup.ts';
+import { retainPostgresBackups } from './postgres-backup-retention.ts';
 import {
   assertConnectionDeclaration,
   type PostgresConnectionDeclaration,
@@ -52,6 +57,14 @@ export interface PostgresMaintenance {
   ): Promise<DatabaseMaintenanceRecoveryValidation>;
   /** Drop this release's backup once its writers ran again before any SQL: it is no one's backup. */
   discardBackup(context: PostgresMaintenanceContext): Promise<void>;
+  /**
+   * Remove the published backups of this database that `retention.keep` does not name; the
+   * capability's own `retainBackups`, which the release calls once a window's release is verified.
+   */
+  retainBackups(
+    context: PostgresMaintenanceContext,
+    retention: DatabaseBackupRetention,
+  ): Promise<DatabaseBackupRetentionReport>;
   /** A read-only query of the declared database whose answer is one JSON value. */
   query(context: PostgresMaintenanceContext, sql: string): Promise<unknown>;
   /** Every applicable precondition's answer, refusing nothing. */
@@ -122,6 +135,8 @@ export function createPostgresMaintenance(
     verifyRecovery: async (context, backup) =>
       verifyPostgresRecovery(context, backup, declaration, client(context)),
     discardBackup: async (context) => discardPostgresBackup(context, declaration),
+    retainBackups: async (context, retention) =>
+      retainPostgresBackups(context, declaration, () => client(context), retention),
     query: async (context, sql) => client(context).queryJson(sql),
     async readPreconditions(context, predicates, writers) {
       return (

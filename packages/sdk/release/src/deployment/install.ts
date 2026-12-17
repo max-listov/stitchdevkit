@@ -264,7 +264,7 @@ export async function applyDeploymentInstall(
       targetPath: environment.targetPath,
       declaredPath: reviewed.layout.environmentFile,
     });
-    validatePrivateRuntimeEnvironmentContent(
+    await validatePrivateRuntimeEnvironmentContent(
       environment.bytes,
       'deployment-install environment',
     );

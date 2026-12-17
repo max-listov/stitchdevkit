@@ -232,7 +232,10 @@ export async function provisionDeploymentEnvironment(input: {
     targetPath: input.targetPath,
     declaredPath: input.declaredPath,
   });
-  validatePrivateRuntimeEnvironmentContent(input.bytes, 'deployment-install environment');
+  await validatePrivateRuntimeEnvironmentContent(
+    input.bytes,
+    'deployment-install environment',
+  );
 
   const resolvedTarget = path.resolve(input.targetPath);
   const parentDir = path.dirname(resolvedTarget);

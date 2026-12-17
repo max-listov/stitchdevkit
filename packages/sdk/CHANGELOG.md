@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.318.0 — 2026-12-17
+
+Reads the node environment file with the StitchKit grammar against the project declaration, rebuilds stale outputs, and adds single-instance roles.
+
+### ⚠️ Breaking changes
+
+**Who must act:** Projects on a StitchKit older than `0.145.2`, projects whose node environment file holds a line the `stitchkit/env` grammar refuses or systemd reads differently, files that set `DEVKIT_RELEASE_*` or `DEVKIT_TRAFFIC_SWITCH_ADDRESS`, and strict readers of `devkit preview --json`.
+
+- Read the private environment file with `readEnvFile` from `stitchkit/env/file` everywhere, so a line it refuses stops a release before anything moves, named by file and line and never by value ([breaking changes register](./CONSUMER_BREAKING_CHANGES.md), [release-engine.md](../../docs/architecture/release-engine.md)).
+  - Covers release admission, `devkit env`, `devkit setup --env-file`, install payloads and launchd.
+  - `PASSWORD=ab#cd` is refused; `PASSWORD='ab#cd'` is read whole.
+  - Before a release switches, a systemd supervisor asks systemd how it reads the file and refuses a variable it reads otherwise than the application (`environment-file-read-differently`); `devkit env set` writes only forms both read alike (`env-value-unrepresentable`).
+- Raise the StitchKit floor of entrypoints that bundle `stitchdevkit/release` to `>=0.145.2 <1`, which supplies `stitchkit/env/file`; an older one is refused with `runtime-program-stitchkit-unsupported`.
+- Refuse `DEVKIT_RELEASE_*` and `DEVKIT_TRAFFIC_SWITCH_ADDRESS` in the private file, because systemd lets `EnvironmentFile=` override `Environment=` and the node's value could lose.
+- Add `installInput` to an active trial in `devkit preview --json` (`devkit-preview/v2`).
+
+### Added
+
+- Read `env.variables` of the project's `project.json` as its one list of variables, and refuse before a switch a required variable that is absent or empty, or a value without its declared shape, by name (`environment-declaration-unmet`) ([release-engine.md](../../docs/architecture/release-engine.md)).
+  - `devkit env` and `devkit setup` read the same list; names the node supplies itself (`deploymentSuppliedEnvironmentNames`) are never asked of the file.
+  - A project without `project.json` keeps `environmentNames.required` and `app.env`.
+- Check in `devkit doctor` that `.env.example` names exactly the declared variables (`env-example`, blocking).
+- Accept `singleInstance` (`true` or `{ maxPauseMs }`) on every `defineApp` role preset and in `environments.<env>.roles.<id>`, so a role that holds an `exclusiveResource` releases `zero-downtime` by a bounded pause at the node's switch ([managed-application-runtime.md](../../docs/architecture/managed-application-runtime.md)).
+  - `explain` shows the role as `trafficSwitching.roles[].mode: 'pause'` with its `maxPauseMs`; a role behind no route, such as a `bunWorker`, is still refused under `zero-downtime`.
+- Accept `summaryPolicy: 'required' | 'optional'` in `defineApp`, expanded to `productRelease.unit.summaryPolicy` and shown by `explain`.
+- Remove the maintenance backups no rollback can use once a release is verified, through the optional capability method `retainBackups(context, { keep })` and `createPostgresMaintenance().retainBackups` ([DATABASE_MAINTENANCE.md](./release/DATABASE_MAINTENANCE.md)).
+  - Keeps the release itself, its production predecessor and every release whose window is not `exited` or `recovered`; never touches an unpublished dump, a `.partial`, another database's backup or a name the adapter does not write.
+  - Records `backupRetention` on the window and prints each failure as `⚠ database backup retention: …` without failing the release; a project adds `retainBackups: postgres.retainBackups` to its maintenance capability.
+
+### Changed
+
+- Name the archive of an active trial as an install input in `devkit preview try` and `devkit preview <checkout>`: `the archive .devkit/trials/<file>.tgz is an install input: carry it wherever this checkout installs (a remote stand, a container, CI)` ([dev-delivery.md](../../docs/architecture/dev-delivery.md)).
+- Name the remedy in the refusal of a process that holds an exclusive resource under `zero-downtime`: declare `singleInstance` on its role, or release it disruptive.
+- Exempt a package's env module (`src/env.ts`, `src/env/**`) from `noProcessEnv` in the Biome preset.
+- Upgrade the bundled pin to `stitchkit@0.145.2`.
+
+### Fixed
+
+- Rebuild a component a selective release would reuse when the node's environment file changed since its outputs were built in place, so a `next build` bundle no longer keeps serving the `NEXT_PUBLIC_*` values of the old file after a release that touched no frontend path ([selective-publication.md](../../docs/architecture/selective-publication.md#the-environment-file-a-reused-output-was-built-with)).
+  - Records the SHA-256 of the environment file each output was built with (`absent` for no file, `not-linked` for a build without the link) as optional `outputEnvironmentFiles` in release metadata and the serving composition; a reused output keeps the record of its build, and a candidate whose file changed while it built is refused.
+  - Reads the file's state on the node with the serving composition, prints `→ environment file <path> changed since the build of <component> that would be reused: rebuilding it`, and names each such component in the plan's optional `environmentFileRebuilds`. An explicit `--component` set keeps the component serving and says how to rebuild it.
+  - Rebuilds once a component whose serving release has no record when the project builds in place; outputs built without the link, and portable-artifact projects, are never rebuilt for the file.
+  - Covers the environment file in the digest of the build environment a prewarmed candidate is resumed under, so a prewarm built before the file changed is prepared again, naming the file.
+  - Adds `serving-composition-environment-unreadable` for a file that exists on the node and cannot be read.
+
 ## 0.317.1 — 2026-12-17
 
 Stops counting a slow but successful availability answer as downtime.

@@ -195,6 +195,9 @@ function buildApplicationInput(input: {
           ...(expandedRoles.role.exclusive !== undefined
             ? { exclusive: expandedRoles.role.exclusive }
             : {}),
+          ...(expandedRoles.role.singleInstance !== undefined
+            ? { singleInstance: expandedRoles.role.singleInstance }
+            : {}),
           ...(expandedRoles.role.logs !== undefined
             ? { logs: expandedRoles.role.logs }
             : {}),
@@ -318,6 +321,7 @@ function buildProjectInput(input: {
         tagPrefix: 'v',
         shippingPaths,
         versionStrategy: { kind: 'calendar', timeZone: 'UTC' },
+        ...(app.summaryPolicy !== undefined ? { summaryPolicy: app.summaryPolicy } : {}),
         targets: [...targets],
       },
     },

@@ -17,6 +17,7 @@ import { ReleaseProjectBaseSchema } from '../contract/project-schema.ts';
 import { CanonicalProcessLogsSchema } from '../contract/release-process.ts';
 import { RouteTlsDeclarationSchema } from '../contract/routing.ts';
 import { RuntimeResourceBudgetSchema } from '../contract/runtime-manifest.ts';
+import { SingleInstanceSchema } from '../contract/single-instance.ts';
 import { StaticServingSchema } from '../contract/static-site-contract.ts';
 import { ExclusiveResourceSchema } from '../managed-application/application-role.ts';
 import { ManagedApplicationReleaseDeclarationSchema } from '../managed-application/managed-application-release-schema.ts';
@@ -98,6 +99,7 @@ const AppRoleEnvOverrideSchema = z.strictObject({
   health: AppHealthSchema.optional(),
   polls: z.literal('telegram').optional(),
   exclusiveResource: ExclusiveResourceSchema.shape.resource.optional(),
+  singleInstance: SingleInstanceSchema.optional(),
   standalone: z.boolean().optional(),
   launcherArgs: z.array(z.string().min(1)).max(32).optional(),
   token: EnvironmentNameSchema.optional(),

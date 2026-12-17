@@ -4,6 +4,7 @@ export type ServingCompositionRefusalCode =
   | 'serving-composition-changed'
   | 'serving-composition-unsettled'
   | 'serving-composition-invalid'
+  | 'serving-composition-environment-unreadable'
   | 'serving-verification-missing'
   | 'serving-verification-invalid'
   | 'serving-verification-mismatch'

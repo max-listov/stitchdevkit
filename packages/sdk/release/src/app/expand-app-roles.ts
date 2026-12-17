@@ -97,6 +97,7 @@ async function lowerRole(input: {
       ? { componentProbes: [...role.componentProbes] }
       : {}),
     ...(role.resourceLimits !== undefined ? { resourceLimits: role.resourceLimits } : {}),
+    ...(role.singleInstance !== undefined ? { singleInstance: role.singleInstance } : {}),
     ...(workspace.parts.length > 0 ? { componentDependencies: workspace.parts } : {}),
   };
   switch (role.preset) {

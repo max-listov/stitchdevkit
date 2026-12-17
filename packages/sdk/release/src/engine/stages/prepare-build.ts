@@ -1,9 +1,13 @@
 import { createReleaseLayout, getActiveReleaseSha } from '../layout.ts';
 import type { ReleaseOptions } from '../options-schema.ts';
+import { buildEnvironmentFileOf } from '../output-environment-files.ts';
 import { releaseEnvironmentFor } from '../release-binding.ts';
 import type { ReleaseGateEvidence } from '../schema-core.ts';
 import { measureStageOperation } from '../stage-operations.ts';
-import type { PrebuiltCandidate } from './prebuilt-candidate.ts';
+import {
+  type PrebuiltCandidate,
+  prebuiltEnvironmentDrift,
+} from './prebuilt-candidate.ts';
 import { bindPreparedRelease } from './prepare-binding.ts';
 import { executePreparedBuild } from './prepare-build-execution.ts';
 import { finalizePreparedBuild } from './prepare-build-finalization.ts';
@@ -15,7 +19,9 @@ import type { ReleaseSourcePreparation } from './prepare-types.ts';
  * The build phase as a prewarm left it. Nothing is built or copied again: the commands are
  * resolved and the tree checked as after a build, and the facts the tree does not hold come from
  * the prewarm's record. The serving release is read again and must be the one the prewarm bound
- * its reused outputs to; the resume has already compared the build inputs.
+ * its reused outputs to, and the environment file again the one its builds saw, because the
+ * release records it as what the outputs were built with; the resume has already compared the
+ * build inputs.
  */
 async function takePrebuiltCandidate(
   options: ReleaseOptions,
@@ -28,6 +34,18 @@ async function takePrebuiltCandidate(
     throw new Error(
       `Prebuilt candidate was built against serving release ${prebuilt.previousSha ?? 'none'}; ${previousSha ?? 'none'} serves now. Prepare a fresh candidate`,
     );
+  const environmentFile = await buildEnvironmentFileOf(options, layout);
+  const drift = prebuiltEnvironmentDrift({
+    prebuilt,
+    current: {
+      releaseEnvironment,
+      environmentFile,
+      runnerSha256: options.runnerSha256,
+    },
+    environmentFilePath: layout.environmentFile,
+  });
+  if (drift !== null)
+    throw new Error(`Prebuilt candidate refused: ${drift}. Release again`);
   console.log(
     `✓ builds executed in prewarm: ${(prebuilt.durationMs / 1000).toFixed(1)}s, finished ${prebuilt.finishedAt}`,
   );
@@ -45,6 +63,7 @@ async function takePrebuiltCandidate(
         'prebuilt',
       ),
     ),
+    environmentFile,
   };
 }
 
@@ -74,7 +93,13 @@ export async function buildRelease(
         gateCreatedReusedOutputs: sources.gateCreatedReusedOutputs,
         releaseInventoryOperation: sources.releaseInventoryOperation,
       });
-  const { previousSha, reusedOutputBindings, artifactOperations, execution } = phase;
+  const {
+    previousSha,
+    reusedOutputBindings,
+    artifactOperations,
+    execution,
+    environmentFile,
+  } = phase;
   sources.buildCaches.splice(0, sources.buildCaches.length, ...phase.buildCaches);
   const candidateOutputs = [
     ...builtOutputsOf(options.plan),
@@ -90,6 +115,7 @@ export async function buildRelease(
       artifactOperations,
       candidateOutputs,
       execution,
+      environmentFile,
     }),
   );
 }

@@ -23,8 +23,8 @@ import {
   redactSecretValues,
   suggestNextCommand,
 } from '../src/cli/index.ts';
+import { ENGINE_RESERVED_ENVIRONMENT_NAMES } from '../src/contract/deployment-environment-names.ts';
 import { runDevkitCli } from '../src/devkit-cli.ts';
-import { ENGINE_RESERVED_ENVIRONMENT_NAMES } from '../src/engine/env.ts';
 import { formatReleaseResult } from '../src/release/result.ts';
 import { ReleaseCommandResultSchema } from '../src/release/result-schema.ts';
 import { terminalCapabilities } from '../src/terminal/terminal-presentation.ts';

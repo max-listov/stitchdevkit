@@ -26,6 +26,7 @@ import {
   RouteTlsDeclarationSchema,
 } from '../contract/routing.ts';
 import { RuntimeResourceBudgetSchema } from '../contract/runtime-manifest.ts';
+import { SingleInstanceSchema } from '../contract/single-instance.ts';
 import { ExclusiveResourceSchema } from '../managed-application/application-role.ts';
 import { ManagedApplicationResourceLimitsSchema } from '../managed-application/managed-application-universal-gates.ts';
 
@@ -183,6 +184,12 @@ const RoleCommon = {
   dev: AppRoleDevSchema.optional(),
   /** What this role's own build and gates need, overriding the app's `resourceLimits`. */
   resourceLimits: ManagedApplicationResourceLimitsSchema.optional(),
+  /**
+   * The role cannot run beside a second instance of itself, as one that holds an
+   * `exclusiveResource` cannot: a zero-downtime release pauses its route at the node's switch for
+   * at most `maxPauseMs` and restarts it in place instead of starting a generation beside it.
+   */
+  singleInstance: SingleInstanceSchema.optional(),
 };
 
 const ListeningRole = {

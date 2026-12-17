@@ -4,7 +4,7 @@ description: Publication intent, serving baselines, immutable composition and mu
 type: architecture
 status: active
 created: 2026-10-07 20:18 +07:00
-updated: 2026-12-06 00:59 +04:00
+updated: 2026-12-17 09:31 +04:00
 ---
 
 # Explicit component publication
@@ -70,6 +70,58 @@ cannot read production has an unbound draft; the target resolves the authoritati
 plan. The serving composition is checked again on admission. A changed composition
 refuses the old plan. The exact already-verified plan may be repeated; another plan
 cannot reuse its identity.
+
+## The environment file a reused output was built with
+
+A build in place links the deployment's environment file into the candidate before its install and
+builds, and a build such as `next build` writes what it reads there (`NEXT_PUBLIC_*`, and anything
+else it reads) into its client and server bundles. A reused output therefore keeps the values the
+file held when it was built. Choosing components by the changed paths alone, a release that touched
+no frontend path after an operator changed the file kept serving the bundle built with the old
+values, and nothing said so: built with one set of values and run with another, a Next application
+stops resizing images and uses a third-party key from build time, and neither the browser console
+nor the server log mentions it.
+
+So every release records, in its metadata, the environment file each output was built with
+(`outputEnvironmentFiles`): the SHA-256 of the file's bytes, `absent` when there was no file, or
+`not-linked` for a build that had no link to it (a portable artifact, or bytes delivered from
+elsewhere). An output the candidate builds gets the state the build saw, read before the builds and
+again after them; a file that changed in between refuses the candidate, because its outputs may hold
+either version. A reused output keeps the record of the build it came from. A record never holds a
+value or a name: only the digest, and the path in the lines that name it.
+
+The serving projection carries the record with the composition and, read on the node beside it, the
+state of the environment file now (`environmentFile` of the production identity; a file that exists
+and cannot be read refuses as `serving-composition-environment-unreadable`). The plan compares the
+two for every retained component with outputs. A component is rebuilt when one of its outputs was
+built with another file, and also when nothing records what one of them was built with while the
+project builds in place: a release prepared before the record existed cannot say its build saw the
+current file, so the first selective release after the upgrade rebuilds it once, and the record
+holds from then on. An output recorded as `not-linked`, and every output of a project that builds a
+portable artifact, is reused whatever the file holds. The rebuilt component becomes an affected one,
+so its outputs leave `reusedOutputs`, its builds run, and a Next output is built at the stable build
+workspace like any other. A commit that changes no runtime path plans a selective release of those
+components rather than a no-op.
+
+The plan names each such component in `environmentFileRebuilds` (`component`, `cause`: `changed` or
+`unrecorded`, `rebuilt`) and prints one line for it:
+
+```text
+→ environment file <path> changed since the build of <component> that would be reused: rebuilding it
+→ no record of the environment file <path> the build of <component> saw that would be reused: rebuilding it
+```
+
+An explicit `--component` set is the operator's strict publication set and is not widened: the
+stale component keeps serving, `rebuilt` is `false`, and the line says how to rebuild it (`…, which
+the explicit selection keeps serving: add --component <component> to rebuild it`). A plan made
+without a serving composition, or without the state of the file, reuses as before. The plan does not
+seal the file's state, so a change made between the plan and the prepare is the next plan's to see.
+
+A prewarm that built the candidate keeps the state of the file its builds saw (`prebuilt`), and the
+digest of the build environment it is resumed under covers that state. A prewarm built before the
+file changed is discarded and the candidate is prepared again from sources, with the line `→
+re-preparing prewarmed candidate (prebuilt-candidate-unusable: the build environment changed since
+the prewarm built the candidate: the environment file <path> changed; prepare a fresh candidate)`.
 
 ## Immutable composition
 

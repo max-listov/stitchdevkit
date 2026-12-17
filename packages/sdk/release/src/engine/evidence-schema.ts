@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { GitShaSchema, Sha256HexSchema, UtcInstantSchema } from '../../../src/index.ts';
 import { ArtifactIdentitySchema } from '../artifact/artifact-identity-contract.ts';
+import { OutputEnvironmentFileMapSchema } from '../build/environment-file-state.ts';
 import { DeploymentRouteCheckpointSchema } from '../node/route/schema.ts';
 import { ComponentReleasePlanSchema } from '../plan/component-plan-contract.ts';
 import {
@@ -124,6 +125,17 @@ export const ReleaseMetadataSchema = z.object({
   preparedPlanDigest: Sha256HexSchema.optional(),
   /** Outputs served from a prior immutable process binding rather than copied here. */
   reusedOutputBindings: ReusedOutputBindingMapSchema.default({}),
+  /**
+   * The environment file each output was built with: the digest of its bytes, `absent`, or
+   * `not-linked` for a build that had no link to it. A reused output carries the record of the
+   * build it came from. A plan compares it with the node's file before it reuses the output,
+   * because a build such as `next build` writes the values it read into its bytes, and a reused
+   * output keeps serving them after the file changed.
+   *
+   * Optional, not defaulted: a release prepared before the record existed has none, and a plan
+   * reads that as unknown, never as unchanged.
+   */
+  outputEnvironmentFiles: OutputEnvironmentFileMapSchema.optional(),
   artifactOperations: z.array(ArtifactOperationEvidenceSchema).default([]),
   prepareCache: PrepareCacheEvidenceSchema.nullable().default(null),
   /**

@@ -27,11 +27,16 @@ import {
 } from '../metadata.ts';
 import { assertCandidateRuntimeLauncherMatches } from '../node-runtime-launcher.ts';
 import type { ReleaseOptions } from '../options-schema.ts';
+import { buildEnvironmentFileOf } from '../output-environment-files.ts';
 import { PrepareCacheEvidenceSchema } from '../prepare-cache-evidence.ts';
 import { assertPreparedPlanDigest } from '../previous-verification.ts';
 import { assertPreparedInstallation } from '../product-release.ts';
 import { releaseEnvironmentFor } from '../release-binding.ts';
-import { buildEnvironmentDigest, PrebuiltCandidateSchema } from './prebuilt-candidate.ts';
+import {
+  PrebuiltCandidateSchema,
+  PrebuiltCandidateUnusable,
+  prebuiltEnvironmentDrift,
+} from './prebuilt-candidate.ts';
 import {
   assertCandidateCoversPlan,
   assertCandidateIsReplaceable,
@@ -170,16 +175,17 @@ export async function resumePreparedSources({
             await resolveBuildInputFingerprints(options, { allowPendingContent: true }),
             'since the prewarm built the candidate',
           );
-          if (
-            resumedPrewarm.prebuilt.buildEnvironmentDigest !==
-            buildEnvironmentDigest({
+          const drift = prebuiltEnvironmentDrift({
+            prebuilt: resumedPrewarm.prebuilt,
+            current: {
               releaseEnvironment: releaseEnvironmentFor(options),
+              environmentFile: await buildEnvironmentFileOf(options, layout),
               runnerSha256: options.runnerSha256,
-            })
-          )
-            throw new Error(
-              'The build environment changed since the prewarm built the candidate; prepare a fresh candidate',
-            );
+            },
+            environmentFilePath: layout.environmentFile,
+          });
+          if (drift !== null)
+            throw new PrebuiltCandidateUnusable(`${drift}; prepare a fresh candidate`);
           const serving = await getActiveReleaseSha(layout);
           if (serving !== resumedPrewarm.prebuilt.previousSha)
             throw new Error(

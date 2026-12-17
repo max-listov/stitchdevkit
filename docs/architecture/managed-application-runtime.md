@@ -270,11 +270,13 @@ take, and reaches the expanded release unchanged:
 | `migrate.ordering`, `migrate.inputs` | when migrations run relative to builds and which changed paths select them |
 | `retainedReleases`, `lockWaitSeconds`, `candidate` | project retention, lock wait and candidate settings such as `identityFiles` |
 | `releaseTarget` | the product release target when its name differs from the deployment environment |
+| `summaryPolicy` | `productRelease.unit.summaryPolicy`: `'required'` or `'optional'` summary paragraph under each `CHANGELOG.md` version; a unit that names none is held to `'required'` |
 | `availabilityMeasurement` | the activation measurement policy in place of the default HTTP measurement |
 | `universalProbes` | probe ids selected on every plan alongside the selected components' probes |
 | a role's `resourceLimits` | that role's build and gate admission, over the app's |
 | a role's `unit`, `launcher`, `budget` and `logs` | service name, absolute executable, runtime memory and CPU, and log files for that process |
 | a role's `runtimeStatePaths` | writable paths relative to the release root, replacing the preset's list |
+| a role's `singleInstance` | `true` or `{ maxPauseMs }`, as on the lower level's roles: the role never runs beside a second instance of itself, so a `zero-downtime` release pauses its route at the node's switch and restarts it in place (`trafficSwitching.roles[].mode: 'pause'`) instead of overlapping a new generation; an `environments.<env>.roles.<id>` override may set it too |
 | an HTTP role's `routes` and `tls` | named routes on the role's passport domains and their shared certificate policy |
 | an HTTP role's `readiness` | the id of a post-activation probe from the role's own `probes` |
 | `readiness` | the probe that judges the primary role after activation, in place of the preset's |
@@ -325,6 +327,34 @@ facts the node does not answer yet: they are written once, in the lower level's 
 profile carries them. A module whose default export is a `defineApp` declaration and that also
 exports a lower-level release is refused (`app-declaration-twice`). `devkit-doctor` reads the file
 the same way; one that does not expand is a single blocking `release-engine` row with the reason.
+
+A role that holds an `exclusiveResource` (a bot's polling session, a lock only one process may
+take) cannot run beside a second generation of itself, so a `zero-downtime` application refuses it
+until the role also says `singleInstance`. The two stay separate words, as on the lower level: the
+resource says what only one process may hold, `singleInstance` says how a release replaces the role.
+`singleInstance` pauses only a role behind a route; a role with no route, such as a `bunWorker`, is
+still refused under `zero-downtime` by the switch (`traffic-switch-role-without-route`), which
+`explain` shows before any release.
+
+```ts
+api: bunApi({
+  dir: 'packages/api',
+  exclusiveResource: 'bot-polling:shop',
+  singleInstance: { maxPauseMs: 20_000 },
+}),
+```
+
+The short declaration keeps the release reports where every managed application keeps them:
+`runtime/last-release-verification.json`, `runtime/last-release-attempt.json` and
+`runtime/bootstrap-seed.json` under the deployment's state root, with `logs` and `runtime` always
+state directories. A project that moves to it from a lower-level declaration with other report
+paths moves nothing by hand. Those two reports are the latest copies: `deploy result`, failed
+outcomes, rollback evidence and the closing of abandoned attempts read the per-release receipts
+and per-attempt archives under `state/runtime/receipts`, `state/runtime/attempts` and
+`state/runtime/invocations`, whose paths no declaration sets, and `deploy verify` and `rollback`
+run a runner built from today's declaration, which writes and then reads the new paths within
+one invocation. The seed marker is read only by a configured `database.seed`, which the short
+declaration does not declare. The reports left at the old paths are read by nothing.
 
 ## Runtime modes
 

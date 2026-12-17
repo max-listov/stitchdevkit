@@ -4,7 +4,7 @@ description: One-command exact-SHA state machine, immutable outputs and recovery
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-16 23:32 +04:00
+updated: 2026-12-17 09:31 +04:00
 ---
 
 # Release engine
@@ -511,10 +511,13 @@ the eight minutes of the source gates, with 85 s of builds and 23 s of hashing s
 critical path. The builds do not depend on the gates' verdict and change nothing that serves. The
 candidate stays unsealed: it has no metadata, so nothing activates it and no release of another
 commit adopts it. The marker keeps what the tree does not hold (`prebuilt`: build input
-fingerprints, a digest of the release environment and the runner, the serving release, cache
-outcomes, reused-output bindings, artifact operations, the time the build took). The prepare that
-follows takes the outputs only for the same fingerprints, the same build environment and the same
-serving release; any difference discards the candidate, and it is prepared again from sources.
+fingerprints, a digest of the release environment, the environment file linked into the candidate
+and the runner, the state of that file, the serving release, cache outcomes, reused-output
+bindings, artifact operations, the time the build took). The prepare that follows takes the outputs
+only for the same fingerprints, the same build environment and the same serving release; any
+difference discards the candidate, and it is prepared again from sources. An environment file
+changed since the prewarm is named as the cause, by its path
+([selective publication](selective-publication.md#the-environment-file-a-reused-output-was-built-with)).
 Clearing interrupted candidates excuses the untracked files of a candidate whose marker records a
 build, so a red source gate does not leave a directory that stops the next release; a changed
 tracked file still refuses. The node's own gate caches are neither restored into nor published
@@ -1743,6 +1746,113 @@ environment file takes effect on the next start or release. The engine reads the
 operation entry (`PrivateRuntimeEnvironment`) for required-name validation and undeclared-environment
 checks; generation identities, process snapshots, and release evidence record declared binding names
 only, never secret values.
+
+Within a unit the sources are ordered so the node's values are the ones a process keeps. The unit
+lists `EnvironmentFile=` for the project's private file, then `EnvironmentFile=` for the binding file,
+then its `Environment=` lines. `man systemd.exec` says files override `Environment=` and a later file
+overrides an earlier one, and a native test reads that from a real systemd
+(`systemd-reads-the-private-file-as-the-application-native.test.ts`). So the port the node issued,
+written into the binding file, wins over a `PORT` the private file sets.
+
+A name the engine sets only by `Environment=` would lose to the file. A scheduled role's
+`DEVKIT_RELEASE_*` names and the traffic switch's address are such names. The private file may not
+set any of them: `ENGINE_RESERVED_ENVIRONMENT_NAMES` (`contract/deployment-environment-names.ts`) lists
+the activation context, the `DEVKIT_RELEASE_*` names and `DEVKIT_TRAFFIC_SWITCH_ADDRESS`, and every
+reader of the file refuses them by name.
+
+### The private file's grammar
+
+The private file is read the way the application reads it: `readEnvFile` of `stitchkit/env/file`
+(`engine/environment-file-reading.ts`), which accepts only lines that Bun, Node and `dotenv` read
+alike. Every reader of the file in the engine uses it:
+
+- the release's admission;
+- `devkit env` and `devkit setup --env-file`;
+- an install's environment payload;
+- launchd's plist rendering.
+
+A line the grammar refuses is refused before anything moves, naming the file and the line and never
+the line's text. For example, `PASSWORD=ab#cd` is refused as `line 2: quote a value that contains #`.
+
+StitchKit exports no text parser, so a payload that is not a file yet is written `0600` into a run
+scratch directory and read there (`readEnvironmentText`). DevKit's own dotenv grammar is gone. The
+`dotenv` parser remains only where a file's values are gathered for redaction.
+
+### systemd reads the same file by another grammar
+
+A unit hands the file to systemd, and systemd's grammar differs from the application's. A native
+probe of systemd 259 shows these differences:
+
+- a backslash in a bare value is an escape (`a\b` reaches the process as `ab`);
+- `# note` after a value stays part of it;
+- `\n` in double quotes stays two characters;
+- `export NAME=` is not an assignment.
+
+Each of these lines is accepted by `stitchkit/env/file` and read otherwise there.
+
+Decision (agent, 2026-12-17): keep `EnvironmentFile=` and check that systemd reads every accepted file
+the same way, rather than take the file away from systemd. Taking it away would mean that a process
+that loads no `.env` itself (any non-StitchKit program, a scheduled role, a dev stand) loses its
+values.
+
+The check asks systemd itself rather than keeping a copy of its grammar. Before a release that
+switches (`auto`, `deploy`, `bootstrap`, `rehearse`), a supervisor that offers `readEnvironmentFile`
+is asked how it reads the file. The systemd host driver answers with a transient
+`systemd-run --pipe -p EnvironmentFile=<file> -p DynamicUser=yes -p PrivateNetwork=yes env -0`. The
+admission compares that reading with the application's by name
+(`engine/private-environment-admission.ts`). A difference is refused as
+`environment-file-read-differently: <file>: NAMES …; write the value in single quotes`. Single quotes
+are read verbatim by both grammars.
+
+A rollback is not held by the check. `devkit env set` writes only forms both grammars read alike:
+
+- a bare value of safe characters;
+- a single-quoted value when the value has no `'` and does not end in `\`;
+- a double-quoted value when the value has neither `"` nor `\`.
+
+The command refuses any other value by name (`env-value-unrepresentable`), and it reads back every
+file it writes.
+
+### The variables a project declares
+
+A project with a declaration (`project.json`, `stitchkit/declaration`) has one list of its variables:
+`env.variables`, with each variable's name, shape, whether it is required, and an enum's members.
+
+Before a release that switches, the admission reads `project.json` at the released commit from the
+node's repository. It then refuses with `environment-declaration-unmet: <file> against project.json
+at <sha>: …` for:
+
+- a required variable that is absent, or empty (`stitchkit/env` reads an empty value as unset);
+- a value that does not have its shape:
+  - integer: `z.coerce.number().int()`
+  - boolean: `z.stringbool()`
+  - url: `z.url()`
+  - enum: one of its members
+  - string: any value;
+- a name `environmentNames.required` (or `app.env.secret`) requires that the declaration does not
+  declare.
+
+Each refusal names the variable, never the value. `devkit env diff` and `devkit setup` read the same
+list from the checkout.
+
+The names the deployment supplies itself are never asked of the file, and they are listed in one
+place (`deploymentSuppliedEnvironmentNames`):
+
+- the engine's reserved names;
+- the ports the node issues (`environmentNames.ports`, each process's `portEnv`);
+- state roots and paths;
+- a process's own `environment`;
+- the listener variables of the declaration's roles;
+- the database names, but only when the node issued this deployment a database (`nodeIssuedDatabase`).
+  Otherwise the deployment keeps the database its private file points at.
+
+A project without `project.json` works as before, and the release declaration's
+`environmentNames.required` / `app.env.secret` are its list. Decision (agent): those lists stay as the
+fallback until declaration version 2. They also remain the names hermetic builds declare and stage
+logs mask, until version 2 of the declaration says which variables are secret.
+
+`devkit doctor` holds `.env.example` to the declaration (`env-example`, blocking). The example has to
+name exactly the declared variables, and it is read by the same grammar.
 
 ## Process identity
 

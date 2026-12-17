@@ -3,6 +3,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { AbsolutePathSchema } from '../../../src/absolute-path.ts';
 import { GitShaSchema, isMissing, Sha256HexSchema } from '../../../src/index.ts';
+import { OutputEnvironmentFileMapSchema } from '../build/environment-file-state.ts';
 import { isPlainRecord } from '../runtime/generation-contract.ts';
 import { ServingCompositionRefusal } from './serving-composition-refusal.ts';
 
@@ -15,6 +16,11 @@ const ServingProcessBindingSchema = z.strictObject({
 export const ServingCompositionSchema = z.strictObject({
   releaseSha: GitShaSchema,
   processes: z.record(z.string().regex(/^[a-z0-9-]+$/), ServingProcessBindingSchema),
+  /**
+   * The environment file each output of the serving release was built with, as its metadata
+   * records it. Absent when the serving release was prepared before the record existed.
+   */
+  outputEnvironmentFiles: OutputEnvironmentFileMapSchema.optional(),
 });
 export type ServingComposition = z.infer<typeof ServingCompositionSchema>;
 
@@ -52,9 +58,14 @@ export function unsettledServingMessage(environment?: string): string {
   return `the active release${scope} has an unfinished activation intent; inspect with \`devkit releases${envFlag}\`, restore the previous release with \`devkit rollback${envFlag}\`, or settle a healthy live release using the node runner's \`recover-unsettled-activation\` command`;
 }
 
-/** A projection of the existing activation record; environment values never leave the host. */
+/**
+ * A projection of the existing activation record; environment values never leave the host. Given
+ * the path of the deployment's environment file as its second argument, it also says the state of
+ * that file as `environmentFile`: the SHA-256 of its bytes, or `absent`.
+ */
 export const SERVING_COMPOSITION_PROJECTION = `
 const file = Bun.argv[1];
+const environmentPath = Bun.argv[2];
 const fail = (code) => { process.stderr.write(code + '\\n'); process.exit(1); };
 const isRecord = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
 let raw;
@@ -71,13 +82,24 @@ if (raw.processActivationIntent != null) {
 }
 const bindings = isRecord(raw.processActivation) ? raw.processActivation.bindings : null;
 if (!isRecord(bindings)) fail('serving-composition-evidence-missing');
+let environmentFile;
+if (environmentPath) {
+  try {
+    const environment = Bun.file(environmentPath);
+    environmentFile = (await environment.exists())
+      ? new Bun.CryptoHasher('sha256').update(await environment.arrayBuffer()).digest('hex')
+      : 'absent';
+  } catch { fail('serving-composition-environment-unreadable'); }
+}
 try {
   console.log(JSON.stringify({releaseSha: raw.sha, processes: Object.fromEntries(
     Object.entries(bindings).map(([name, binding]) => [name, {
       sha: binding.sha, releaseRoot: binding.releaseRoot, outputs: binding.outputs,
       generationDigest: binding.runtimeGeneration?.digest ?? null,
     }])
-  )}));
+  ),
+  ...(isRecord(raw.outputEnvironmentFiles) ? { outputEnvironmentFiles: raw.outputEnvironmentFiles } : {}),
+  ...(environmentFile === undefined ? {} : { environmentFile })}));
 } catch { fail('serving-composition-invalid'); }
 `;
 
@@ -91,6 +113,7 @@ const PersistedServingSchema = z.object({
   sha: GitShaSchema,
   processActivationIntent: z.null().optional(),
   processActivation: z.object({ bindings: z.record(z.string(), PersistedBindingSchema) }),
+  outputEnvironmentFiles: OutputEnvironmentFileMapSchema.optional(),
 });
 
 type ServingCompositionState =
@@ -156,6 +179,9 @@ export async function readServingCompositionState(
         },
       ]),
     ),
+    ...(record.outputEnvironmentFiles
+      ? { outputEnvironmentFiles: record.outputEnvironmentFiles }
+      : {}),
   });
   if (!composition.success)
     throw new ServingCompositionRefusal(

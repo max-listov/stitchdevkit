@@ -2,6 +2,18 @@
 
 This register records every breaking change between published minor versions of `stitchdevkit`.
 
+## 0.317.0 → 0.318.0
+
+Reads the private environment file with the `stitchkit/env` grammar and checks it against systemd and `project.json` before a switch, rebuilds reused outputs built with an older environment file, adds `singleInstance` and `summaryPolicy` to `defineApp`, and retains only the maintenance backups a rollback can use.
+
+| Area | Now | What to do when upgrading |
+|---|---|---|
+| Private environment file grammar (release admission, `devkit env`, `devkit setup --env-file`, install payloads, launchd) | Read with `readEnvFile` from `stitchkit/env/file`; a refused line stops the release before the switch, named by file and line. A systemd supervisor refuses a variable systemd reads otherwise than the application (`environment-file-read-differently`); `devkit env set` refuses a value no form of which both read alike (`env-value-unrepresentable`). | Quote values that hold `#`, trailing spaces or backslashes in single quotes, remove `export`, indented comments and non-ASCII whitespace; run `devkit env list` on each node before the first release with `0.318.0`. |
+| Reserved names in the private file (`DEVKIT_RELEASE_*`, `DEVKIT_TRAFFIC_SWITCH_ADDRESS`) | Refused in the private file; the node supplies them through `Environment=`. | Remove them from the node's environment file. |
+| `project.json` `env.variables` | The one list of a project's variables when the file exists: required, shape and enum members are checked before a switch (`environment-declaration-unmet`); `devkit doctor` requires `.env.example` to name exactly these (`env-example`). | Declare every variable the app reads in `env.variables` and keep `.env.example` in step; a project without `project.json` is unaffected. |
+| StitchKit floor of entrypoints that bundle `stitchdevkit/release` | `>=0.145.2 <1` (was `>=0.142.2 <1`): the engine reads the environment file with `stitchkit/env/file`. A runner bundled against an older StitchKit is refused with `runtime-program-stitchkit-unsupported`. | Upgrade the project's `stitchkit` to `0.145.2` or later before releasing with `0.318.0`. |
+| `devkit preview --json` (`devkit-preview/v2`) | An active trial adds `installInput`. | A strict reader of the trial object accepts `installInput`. |
+
 ## 0.316.0 → 0.317.0
 
 Adds `DEVKIT_TRAFFIC_SWITCH_ADDRESS` injection into managed systemd units, recognizes verified ungranted project-owned nginx virtual hosts behind `devkit-switch` with opt-in `deployment-traffic-read/v2` (`--trafficSchema`), adds the traffic-switch migration playbook, recovers failed unsettled initial releases cleanly without raw `[eval]` stacks, enriches `candidate-unhealthy` failures with systemd exit status and redacted log tails, reconciles `devkit-switch` during same-version `devkit update`, migrates route-log ownership on node rename, and buffers concurrent `runShardedBunTest` output to newline boundaries.

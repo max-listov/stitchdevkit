@@ -1,6 +1,6 @@
 import { buildReleaseArtifact } from '../artifact/bundle.ts';
 import { assertRunnerEntrypointInsideProject } from '../artifact/project-containment.ts';
-import { extractDeclaredEnvNames, runDevkitEnvCommand } from '../cli/env.ts';
+import { declaredEnvNamesOf, runDevkitEnvCommand } from '../cli/env.ts';
 import { runDevkitReleasesCommand } from '../cli/releases.ts';
 import { runDevkitRollbackCommand } from '../cli/rollback.ts';
 import { runDevkitSetupCommand } from '../cli/setup.ts';
@@ -336,7 +336,11 @@ export async function dispatchProjectCliCommand(
     return;
   }
   if (command === 'env') {
-    const declared = extractDeclaredEnvNames(input.declaration, input.config.project);
+    const declared = await declaredEnvNamesOf(
+      input.declaration,
+      input.config.project,
+      input.projectRoot,
+    );
     process.exitCode = await runDevkitEnvCommand({
       cwd: input.projectRoot,
       args: rest,

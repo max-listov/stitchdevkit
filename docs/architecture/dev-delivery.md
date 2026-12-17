@@ -4,7 +4,7 @@ description: Iterating on StitchDevKit changes directly on fleet nodes and consu
 type: architecture
 status: active
 created: 2026-12-01 20:35 +08:00
-updated: 2026-12-16 21:33 +04:00
+updated: 2026-12-17 09:44 +04:00
 ---
 
 # Fast reversible dev delivery
@@ -221,6 +221,26 @@ that declares the package at the archive (a root that does not declare it is lef
 installs every boundary. The receipt keeps the bytes of every manifest it rewrites, the root
 manifest and every boundary lockfile, taken at the first trial and kept through later builds. No
 `overrides` is written, so the copy DevKit itself depends on stays the one DevKit published.
+
+The archive is an install input. The manifests and lockfiles point at it by a relative `file:` path
+and Git never holds it, so wherever the checkout installs — a remote stand it is synced to, a
+container build context, a CI job — `.devkit/trials/` (for DevKit's own trial,
+`.devkit/dev-tarballs/`) travels with the checkout; a copy without it fails `bun install` with
+`ENOENT`, and a CI checkout from Git never has it. `try` and the state of `devkit preview` say so for
+each trial:
+
+```text
+✓ trying <name> <version> (<sha12>) in <manifests>; give it back with devkit preview restore --confirm
+  the archive .devkit/trials/<slug>-<sha12>.tgz is an install input: carry it wherever this checkout installs (a remote stand, a container, CI)
+```
+
+`--json` carries the same sentence as `installInput` beside `archive`, and so do the `trials` of
+`bun run dev:status --consumer <dir>`. DevKit itself moves no consumer checkout to install it
+somewhere else, so nothing of its own leaves the archive behind: `try` and `dev:deliver --consumer`
+install the checkout where it lies, a DEV stand runs its `wake.install` in its own project root
+(`node-dev-stand wake`), `dev:deliver --local` and `--ssh` carry DevKit to a node and not a
+consumer, and every release path refuses while a trial stands. A sync, an image build or a CI job
+that moves the checkout carries the directory itself.
 
 While a trial stands, `git status` shows only the manifests and lockfiles it changed, the release
 paths refuse with `release-package-trial-refused`, and a trial of a second package is refused

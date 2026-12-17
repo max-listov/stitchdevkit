@@ -9,6 +9,7 @@ import {
 import {
   inspectPackageTrials,
   restorePackageTrials,
+  trialInstallInputNotice,
   tryPackage,
 } from './package-trial.ts';
 
@@ -23,7 +24,9 @@ const USAGE = [
   'try installs the archive of the tree, or an archive its owner handed over (checked against',
   '--sha256), for a trial: every manifest that declares the package points at it, nothing of it is',
   'offered for a commit, a release of the consumer is refused while it stands, and restore gives',
-  'back every manifest and lockfile byte for byte. DevKit is tried from its archive the same way.',
+  'back every manifest and lockfile byte for byte. The archive lies in .devkit/trials/, outside Git,',
+  'and is an install input: carry it wherever the checkout installs (a remote stand, a container, CI).',
+  'DevKit is tried from its archive the same way, the archive under .devkit/dev-tarballs/.',
   'add commits the archive with the consumer under vendor/<package>/ and a receipt in',
   '.devkit/previews/, so the consumer releases with a version the package has not published yet;',
   'retire takes it back to npm, to --version or to the specs the manifests had before the preview.',
@@ -40,6 +43,8 @@ export const DevkitPreviewOutputSchema = z.strictObject({
         version: z.string().min(1),
         sha256: z.string().nullable(),
         archive: z.string().min(1),
+        /** The archive is an install input: it travels with the checkout to every install. */
+        installInput: z.string().min(1),
         installedAt: z.string().min(1),
       }),
       z.strictObject({
@@ -115,6 +120,8 @@ export async function runPackagePreviewCli(
         ? `→ would try ${what} in ${result.manifests.join(', ')}; run again with --confirm`
         : `✓ trying ${what} in ${result.manifests.join(', ')}; give it back with devkit preview restore --confirm`,
     );
+    if (result.status === 'installed')
+      stdout(`  ${trialInstallInputNotice(result.archive)}`);
     return 0;
   }
   if (first === 'restore') {
@@ -177,11 +184,12 @@ export async function runPackagePreviewCli(
     );
   if (json) return exitOf(previews, trials);
   for (const state of trials)
-    stdout(
-      state.status === 'active'
-        ? `⚠ ${state.name} ${state.version} trial (${state.sha256?.slice(0, 12) ?? 'no SHA-256'}, ${state.archive}); give it back: devkit preview restore --confirm`
-        : `✗ ${state.name} trial: ${state.reason}`,
-    );
+    if (state.status === 'active') {
+      stdout(
+        `⚠ ${state.name} ${state.version} trial (${state.sha256?.slice(0, 12) ?? 'no SHA-256'}, ${state.archive}); give it back: devkit preview restore --confirm`,
+      );
+      stdout(`  ${state.installInput}`);
+    } else stdout(`✗ ${state.name} trial: ${state.reason}`);
   if (previews.length === 0 && trials.length === 0)
     stdout('no package previews or trials');
   else

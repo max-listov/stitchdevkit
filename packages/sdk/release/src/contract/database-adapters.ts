@@ -104,6 +104,25 @@ export interface DatabaseBackupEvidence {
   digest: string;
 }
 
+/**
+ * The releases whose maintenance backups must stay once a release activated and verified.
+ *
+ * `keep` names the release that just activated, its production predecessor (the release that
+ * served when it was prepared: the automatic and the default `devkit rollback` target), and every
+ * release whose maintenance window is not closed. A backup of any other release is no rollback's.
+ */
+export interface DatabaseBackupRetention {
+  keep: readonly string[];
+}
+
+/** What one retention pass did; a backup it could not remove is a failure, not a refusal. */
+export interface DatabaseBackupRetentionReport {
+  /** Releases whose backup the pass removed. */
+  removed: string[];
+  /** Backups that were to go and are still there, each with its cause. */
+  failures: { sha: string; reason: string }[];
+}
+
 export interface ReleaseDatabaseMaintenanceContext {
   project: ReleaseProject;
   sha: string;
@@ -174,6 +193,15 @@ export interface ReleaseDatabaseMaintenanceCapability {
     previous: DatabaseMaintenanceInspection,
   ): Promise<void>;
   exit(context: ReleaseDatabaseMaintenanceContext): Promise<void>;
+  /**
+   * Remove the backups of earlier windows that `retention.keep` does not name. Called once a
+   * release whose window exited is verified; whatever it throws or reports as a failure is said in
+   * the release output and recorded on the window, and never fails the release.
+   */
+  retainBackups?(
+    context: ReleaseDatabaseMaintenanceContext,
+    retention: DatabaseBackupRetention,
+  ): Promise<DatabaseBackupRetentionReport>;
 }
 
 /** Which deployment an ephemeral database belongs to, and where it may write. */

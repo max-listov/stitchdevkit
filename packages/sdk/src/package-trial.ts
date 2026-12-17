@@ -79,6 +79,15 @@ const PackageTrialReceiptSchema = z.strictObject({
 });
 type PackageTrialReceipt = z.infer<typeof PackageTrialReceiptSchema>;
 
+/**
+ * What a trial asks of whatever moves the checkout. The manifests point at the archive by a
+ * relative `file:` path and the archive is kept out of Git, so a stand, a container or a CI job
+ * that receives the checkout without it fails `bun install` with ENOENT.
+ */
+export function trialInstallInputNotice(archive: string): string {
+  return `the archive ${archive} is an install input: carry it wherever this checkout installs (a remote stand, a container, CI)`;
+}
+
 /** A trial as the consumer holds it, without the bytes it gives back. */
 export type PackageTrialState =
   | {
@@ -87,6 +96,8 @@ export type PackageTrialState =
       readonly version: string;
       readonly sha256: string | null;
       readonly archive: string;
+      /** `trialInstallInputNotice` of the archive: it travels with the checkout. */
+      readonly installInput: string;
       readonly installedAt: string;
     }
   | { readonly status: 'invalid'; readonly name: string; readonly reason: string };
@@ -208,6 +219,8 @@ export async function tryPackage(input: {
   version: string;
   sha256: string;
   manifests: string[];
+  /** The archive the manifests point at, relative to the consumer root. */
+  archive: string;
 }> {
   const root = path.resolve(input.consumerRoot);
   const scratch = path.join(root, PACKAGE_TRIAL_DIR_REL, `.pack-${process.pid}`);
@@ -244,6 +257,7 @@ export async function tryPackage(input: {
         version: archive.version,
         sha256,
         manifests: ['package.json'],
+        archive: consumerDevTarballRelativePath(sha256),
       };
     }
     const previous = await readReceipt(root, archive.name);
@@ -256,6 +270,8 @@ export async function tryPackage(input: {
       throw new Error(
         `package-trial-undeclared: no manifest of ${root} declares ${archive.name}`,
       );
+    const slug = packagePreviewSlug(archive.name);
+    const relativeArchive = `${PACKAGE_TRIAL_DIR_REL}/${slug}-${sha256.slice(0, 12)}.tgz`;
     if (!input.confirm)
       return {
         status: 'dry-run',
@@ -263,9 +279,8 @@ export async function tryPackage(input: {
         version: archive.version,
         sha256,
         manifests,
+        archive: relativeArchive,
       };
-    const slug = packagePreviewSlug(archive.name);
-    const relativeArchive = `${PACKAGE_TRIAL_DIR_REL}/${slug}-${sha256.slice(0, 12)}.tgz`;
     await addConsumerTrialGitExclude(root, TRIAL_EXCLUDED);
     await writeFileAtomic(path.join(root, relativeArchive), archive.bytes, {
       mode: 0o644,
@@ -303,6 +318,7 @@ export async function tryPackage(input: {
       version: archive.version,
       sha256,
       manifests,
+      archive: relativeArchive,
     };
   } finally {
     await rm(scratch, { recursive: true, force: true });
@@ -411,6 +427,7 @@ export async function inspectPackageTrials(
             version: receipt.version,
             sha256: receipt.sha256,
             archive: receipt.archive,
+            installInput: trialInstallInputNotice(receipt.archive),
             installedAt: receipt.installedAt,
           }
         : {
@@ -433,24 +450,26 @@ export async function inspectPackageTrials(
         installedAt: z.string(),
       })
       .safeParse(JSON.parse(devkitBackup));
-    states.push(
-      backup.success
-        ? {
-            status: 'active',
-            name: DEVKIT_PACKAGE_NAME,
-            version: backup.data.version,
-            sha256: /^[0-9a-f]{64}$/u.test(backup.data.buildHash)
-              ? backup.data.buildHash
-              : null,
-            archive: consumerDevTarballRelativePath(backup.data.buildHash),
-            installedAt: backup.data.installedAt,
-          }
-        : {
-            status: 'invalid',
-            name: DEVKIT_PACKAGE_NAME,
-            reason: `${CONSUMER_DEV_BACKUP_REL} does not read`,
-          },
-    );
+    if (!backup.success)
+      states.push({
+        status: 'invalid',
+        name: DEVKIT_PACKAGE_NAME,
+        reason: `${CONSUMER_DEV_BACKUP_REL} does not read`,
+      });
+    else {
+      const archive = consumerDevTarballRelativePath(backup.data.buildHash);
+      states.push({
+        status: 'active',
+        name: DEVKIT_PACKAGE_NAME,
+        version: backup.data.version,
+        sha256: /^[0-9a-f]{64}$/u.test(backup.data.buildHash)
+          ? backup.data.buildHash
+          : null,
+        archive,
+        installInput: trialInstallInputNotice(archive),
+        installedAt: backup.data.installedAt,
+      });
+    }
   }
   return states;
 }

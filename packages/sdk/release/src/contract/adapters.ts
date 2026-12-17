@@ -388,6 +388,14 @@ export interface ReleaseProcessSupervisor {
     input: { stopping: readonly string[] },
   ): Promise<void>;
   /**
+   * The values the supervisor itself reads from the deployment's private file when it starts a
+   * process (systemd: the unit's `EnvironmentFile=`, by systemd's grammar). Before a release
+   * switches, the engine compares them with the application's reading of the same file and
+   * refuses a variable they disagree on. A supervisor that hands a process the values the engine
+   * read, or never reads the file, leaves it out.
+   */
+  readEnvironmentFile?(file: string): Promise<Readonly<Record<string, string>>>;
+  /**
    * After an activation that failed before it completed, remove the registrations of this
    * release's own candidates among `processes` that the supervisor no longer runs, so the next
    * release starts them afresh; the names removed. A live process and a row of another release

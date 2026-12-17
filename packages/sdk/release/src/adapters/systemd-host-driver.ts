@@ -32,6 +32,7 @@ import type {
   ProcessEpochStartEvidence,
   ProcessStartTime,
 } from '../process/process-binding.ts';
+import { readEnvironmentFileAsSystemd } from './systemd-environment-file.ts';
 import {
   captureJournalCursor,
   type JournalPageVisitor,
@@ -159,6 +160,12 @@ export interface SystemdSupervisorDriver {
   restoreUnit?(checkpoint: SystemdUnitInstallCheckpoint): Promise<void>;
   restart(unit: string): Promise<void>;
   start?(unit: string): Promise<void>;
+  /**
+   * The environment systemd builds from `file` as a unit's `EnvironmentFile=`, asked of systemd
+   * itself (`readEnvironmentFileAsSystemd`). The host driver has it; a driver of a test, which
+   * starts nothing, may not.
+   */
+  readEnvironmentFile?(file: string): Promise<Record<string, string>>;
   /** The one group the given units run as, from the unit files of their releases (`releaseUnitGroup`). */
   deploymentGroup?(
     units: readonly { unit: string; releaseRoot: string }[],
@@ -256,6 +263,7 @@ export function createSystemdHostDriver(config?: {
     async restart(unit) {
       await runtime.run(hostRun('systemctl', ['restart', unit]));
     },
+    readEnvironmentFile: (file) => readEnvironmentFileAsSystemd(runtime.capture, file),
     async start(unit) {
       await startSystemdUnit(unit, {
         async query(args) {

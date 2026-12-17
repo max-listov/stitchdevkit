@@ -6,6 +6,7 @@ import { runStageCommand, STAGE_COMMAND_CEILING_MS } from '../command.ts';
 import { RehearsalReceiptSchema } from '../evidence-schema.ts';
 import { pathExists, type ReleaseLayout } from '../layout.ts';
 import { readGitWorktreeInventory } from '../worktree-inventory.ts';
+import { PrebuiltCandidateUnusable } from './prebuilt-candidate.ts';
 
 export class CandidateBoundaryDrift extends Error {
   constructor(field: string) {
@@ -123,7 +124,9 @@ export async function discardCandidate(
       ? `→ re-preparing candidate sealed for a narrower plan: ${sha}`
       : error instanceof CandidateBoundaryDrift
         ? `→ re-preparing candidate whose runtime boundary drifted (${error.message}): ${sha}`
-        : `→ invalidated stale candidate: ${sha}`,
+        : error instanceof PrebuiltCandidateUnusable
+          ? `→ re-preparing prewarmed candidate (${error.message}): ${sha}`
+          : `→ invalidated stale candidate: ${sha}`,
   );
 }
 

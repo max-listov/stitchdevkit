@@ -58,6 +58,19 @@ const DatabaseMaintenanceOperationSchema = z.object({
   startedAt: UtcInstantSchema.optional(),
 });
 
+export const DatabaseBackupRetentionEvidenceSchema = z.strictObject({
+  kept: z.array(GitShaSchema),
+  removed: z.array(GitShaSchema),
+  /** `sha` is null when the pass failed as a whole rather than at one backup. */
+  failures: z.array(
+    z.strictObject({ sha: GitShaSchema.nullable(), reason: z.string().min(1) }),
+  ),
+});
+
+export type DatabaseBackupRetentionEvidence = z.infer<
+  typeof DatabaseBackupRetentionEvidenceSchema
+>;
+
 /** Stable journal facts; opaque process payloads never authorize execution. */
 export const DatabaseMaintenanceJournalSchema = z.object({
   processQuiescence: z.unknown().optional(),
@@ -117,6 +130,12 @@ export const DatabaseMaintenanceJournalSchema = z.object({
     .default('none'),
   operations: z.array(DatabaseMaintenanceOperationSchema).default([]),
   failure: z.string().min(1).nullable(),
+  /**
+   * What the verified release did with the backups of earlier windows: the releases kept, those
+   * removed, and each backup that should have gone and stayed, with its cause. Absent before the
+   * retention ran, and for a capability that keeps its backups itself.
+   */
+  backupRetention: DatabaseBackupRetentionEvidenceSchema.optional(),
 });
 
 export type DatabaseMaintenanceJournal = z.infer<typeof DatabaseMaintenanceJournalSchema>;

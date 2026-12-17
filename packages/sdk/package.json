@@ -1,6 +1,6 @@
 {
   "name": "stitchdevkit",
-  "version": "0.317.1",
+  "version": "0.318.0",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -92,7 +92,7 @@
   },
   "dependencies": {
     "yaml": "2.9.1",
-    "stitchkit": "0.145.1",
+    "stitchkit": "0.145.2",
     "@stitchwire/client": "0.37.1",
     "ky": "2.3.0",
     "oxc-parser": "0.163.0",

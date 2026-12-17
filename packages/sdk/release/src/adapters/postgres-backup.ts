@@ -46,11 +46,16 @@ export function dumpTimeout(declaration: PostgresBackupDeclaration): number {
   return declaration.dumpTimeoutMs ?? DEFAULT_DUMP_TIMEOUT_MS;
 }
 
-function backupPaths(
+/** The files of one release's backup in the backup directory: the only names this adapter writes. */
+export function backupFiles(directory: string, sha: string) {
+  const dump = path.join(directory, `${GitShaSchema.parse(sha)}.dump`);
+  return { dump, partial: `${dump}.partial`, record: `${dump}.json` };
+}
+
+export function backupPaths(
   context: PostgresMaintenanceContext,
   declaration: PostgresBackupDeclaration,
 ) {
-  const sha = GitShaSchema.parse(context.sha);
   if (!declaration.backupDirectory)
     throw new CodedError(
       'postgres-declaration-invalid',
@@ -62,11 +67,10 @@ function backupPaths(
       'postgres-declaration-invalid',
       'PostgreSQL backup directory must be absolute',
     );
-  const dump = path.join(directory, `${sha}.dump`);
-  return { directory, dump, partial: `${dump}.partial`, record: `${dump}.json` };
+  return { directory, ...backupFiles(directory, context.sha) };
 }
 
-async function readRecord(file: string): Promise<BackupRecord | null> {
+export async function readRecord(file: string): Promise<BackupRecord | null> {
   const text = await readTextOrNull(file);
   if (text === null) return null;
   try {

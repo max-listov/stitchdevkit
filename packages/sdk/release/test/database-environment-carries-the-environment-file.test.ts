@@ -19,11 +19,9 @@ import { createReleaseFixture } from './project-fixture.ts';
  */
 test('the maintenance window and the database adapter see the project environment file', async () => {
   const fixture = await createReleaseFixture();
-  await writeFile(
-    fixture.environmentFile,
-    `DATABASE_URL=postgres://fixture/db\n${RELEASE_SHA_ENV}=from-file\n`,
-    { mode: 0o600 },
-  );
+  await writeFile(fixture.environmentFile, 'DATABASE_URL=postgres://fixture/db\n', {
+    mode: 0o600,
+  });
   const privateEnvironment = await readReleasePrivateEnvironment(fixture.options);
   const inspection = databaseInspectionContextFor(fixture.options, privateEnvironment);
   expect(inspection.environment.DATABASE_URL).toBe('postgres://fixture/db');
@@ -37,7 +35,7 @@ test('issued database, port and release identity override private file bindings 
   const fixture = await createReleaseFixture();
   await writeFile(
     fixture.environmentFile,
-    'DATABASE_URL=postgres:///file\nFIXTURE_PORT=1\nDEVKIT_RELEASE_SHA=file\nDEVKIT_RELEASE_ROOT=file\nDEVKIT_RELEASE_STATE_ROOT=file\n',
+    'DATABASE_URL=postgres:///file\nFIXTURE_PORT=1\n',
     { mode: 0o600 },
   );
   const options = ReleaseOptionsSchema.parse({
@@ -70,4 +68,21 @@ test('issued database, port and release identity override private file bindings 
     createReleaseLayout(options).stateRoot,
   );
   expect(releaseEnvironmentFor(fixture.options).DATABASE_URL).toBeUndefined();
+});
+
+/*
+ * The release identity is the engine's alone: a unit hands it to a process only by
+ * `Environment=`, which systemd lets an `EnvironmentFile=` override, so the private file may
+ * not name it at all rather than be overridden at one start and win at another.
+ */
+test('a private file that names the release identity is refused by name', async () => {
+  const fixture = await createReleaseFixture();
+  await writeFile(
+    fixture.environmentFile,
+    `DATABASE_URL=postgres://fixture/db\n${RELEASE_SHA_ENV}=from-file\nDEVKIT_RELEASE_ROOT=file\n`,
+    { mode: 0o600 },
+  );
+  await expect(readReleasePrivateEnvironment(fixture.options)).rejects.toThrow(
+    `Production environment sets a name the engine reserves: ${RELEASE_SHA_ENV}, DEVKIT_RELEASE_ROOT`,
+  );
 });

@@ -15,6 +15,7 @@ import {
 import { ReleaseRefusal } from '../contract/release-refusal.ts';
 import { DevStandLifecycleShape } from '../dev-stand/lifecycle-contract.ts';
 import { ManagedApplicationReleaseDeclarationSchema } from '../managed-application/managed-application-release-schema.ts';
+import { ReleaseSummaryPolicySchema } from '../release/changelog-summary.ts';
 import { ReleaseUnitKeySchema } from '../release/unit-contract.ts';
 import {
   AppCapabilityShape,
@@ -102,6 +103,11 @@ export const AppDeclarationSchema = z
     candidate: ReleaseProjectBaseSchema.shape.candidate.partial().optional(),
     /** Product release target when its name differs from the deployment environment. */
     releaseTarget: ReleaseUnitKeySchema.optional(),
+    /**
+     * Whether each version's `CHANGELOG.md` section opens with a plain-text summary
+     * (`productRelease.unit.summaryPolicy`); a release unit that names none is held to `'required'`.
+     */
+    summaryPolicy: ReleaseSummaryPolicySchema.optional(),
     /** Secret environment names required from the node's env file and non-secret plain variables. */
     env: AppEnvDeclarationSchema.optional(),
     /** Optional root package script run for code generation before builds, independent of `migrate: prisma()`. */

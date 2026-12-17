@@ -110,8 +110,10 @@ async function prebuildCandidate(input: {
     previousSha: phase.previousSha,
     buildEnvironmentDigest: buildEnvironmentDigest({
       releaseEnvironment: input.releaseEnvironment,
+      environmentFile: phase.environmentFile,
       runnerSha256: input.options.runnerSha256,
     }),
+    environmentFile: phase.environmentFile,
     buildInputFingerprints,
     buildCaches: phase.buildCaches,
     reusedOutputBindings: phase.reusedOutputBindings,

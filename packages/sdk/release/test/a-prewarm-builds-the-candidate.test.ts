@@ -1,4 +1,5 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -11,6 +12,7 @@ import {
   getActiveReleaseSha,
   pathExists,
 } from '../src/engine/layout.ts';
+import { readReleaseMetadata } from '../src/engine/metadata.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { ReleaseAttemptSchema } from '../src/engine/outcome-schema.ts';
 import { runRelease } from '../src/engine/release.ts';
@@ -171,6 +173,40 @@ for (const [what, drift] of Object.entries(drifts))
     expect(await f.buildRuns()).toBe(2);
     expect(await getActiveReleaseSha(f.layout)).toBe(f.fixture.sha);
   }, 120_000);
+
+/*
+ * A build in place reads the deployment's environment file through the link in the candidate, and
+ * a build such as `next build` writes what it read into its bytes. A prewarm built before an
+ * operator changed the file holds the old values, so the release builds again, and says that the
+ * file is why.
+ */
+test('a prebuilt candidate is built again when the environment file changed after the prewarm, and the release names the file', async () => {
+  const f = await countedFixture('nowhere');
+  await runRelease(f.options('prewarm'));
+  const prebuilt = (await f.marker()).prebuilt;
+  expect(prebuilt?.environmentFile).toBe(
+    createHash('sha256').update('FIXTURE=true\n').digest('hex'),
+  );
+  await writeFile(f.fixture.environmentFile, 'FIXTURE=changed\n');
+  const lines: string[] = [];
+  const log = spyOn(console, 'log').mockImplementation((...items: unknown[]) => {
+    lines.push(items.map(String).join(' '));
+  });
+  try {
+    await runRelease(f.options('auto'));
+  } finally {
+    log.mockRestore();
+  }
+  expect(await f.buildRuns()).toBe(2);
+  expect(await getActiveReleaseSha(f.layout)).toBe(f.fixture.sha);
+  expect(lines).toContain(
+    `→ re-preparing prewarmed candidate (prebuilt-candidate-unusable: the build environment changed since the prewarm built the candidate: the environment file ${f.fixture.environmentFile} changed; prepare a fresh candidate): ${f.fixture.sha}`,
+  );
+  expect(lines.join('\n')).not.toContain('FIXTURE=changed');
+  expect(
+    (await readReleaseMetadata(f.layout)).outputEnvironmentFiles?.['build-output'],
+  ).toBe(createHash('sha256').update('FIXTURE=changed\n').digest('hex'));
+}, 120_000);
 
 /*
  * A red source gate leaves the candidate its prewarm built. The next release, of any commit,

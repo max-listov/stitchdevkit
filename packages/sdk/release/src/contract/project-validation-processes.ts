@@ -89,7 +89,7 @@ function processDeclarationIssues(project: ReleaseProjectBase): ProcessIssue[] {
         issues.push({
           code: 'custom',
           path: ['processActivation', 'targetBindingStrategy'],
-          message: `process ${process.name} holds the exclusive resource ${process.exclusiveResource}: a zero-downtime handoff starts a generation beside its predecessor, and only one may hold it`,
+          message: `process ${process.name} holds the exclusive resource ${process.exclusiveResource}: a zero-downtime handoff starts a generation beside its predecessor, and only one may hold it. Declare singleInstance on its role, so the node's switch pauses its requests while it restarts in place, or release it disruptive`,
         });
       const holder = project.processes.findIndex(
         (other) => other.exclusiveResource === process.exclusiveResource,

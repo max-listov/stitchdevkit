@@ -45,7 +45,9 @@ export function isDatabaseCapability(value: unknown): value is ReleaseDatabaseCa
       (Reflect.get(maintenance, 'verifyOperatorRecovery') === undefined ||
         hasFunction(maintenance, 'verifyOperatorRecovery')) &&
       hasFunction(maintenance, 'recoverBeforeMutation') &&
-      hasFunction(maintenance, 'exit'));
+      hasFunction(maintenance, 'exit') &&
+      (Reflect.get(maintenance, 'retainBackups') === undefined ||
+        hasFunction(maintenance, 'retainBackups')));
   return (
     typeof adapter === 'object' &&
     adapter !== null &&

@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { GitShaSchema, isMissing, UtcInstantSchema } from '../../../src/index.ts';
+import { EnvironmentFileStateSchema } from '../build/environment-file-state.ts';
 import { ServingCompositionSchema } from '../plan/serving-composition.ts';
 
 export const ProductionIdentitySchema = z
@@ -9,6 +10,11 @@ export const ProductionIdentitySchema = z
     runtimeSha: GitShaSchema,
     lineageAnchorSha: GitShaSchema,
     servingComposition: ServingCompositionSchema.optional(),
+    /**
+     * The state of the deployment's environment file when the composition was read, said by its
+     * digest. A plan compares it with what the reused outputs were built with.
+     */
+    environmentFile: EnvironmentFileStateSchema.optional(),
   })
   .superRefine((value, context) => {
     if (

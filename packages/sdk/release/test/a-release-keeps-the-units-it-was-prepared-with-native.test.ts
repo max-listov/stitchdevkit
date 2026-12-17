@@ -112,6 +112,41 @@ beforeAll(async () => {
  */
 const AS_ROOT = { user: 'root', group: 'root' };
 
+/**
+ * Whether the older DevKit refused its own activation because it read the process while systemd's
+ * executor was still turning into it. That version reads `/proc/<pid>/exe` and `cmdline` once each
+ * (the executable can already be Bun while the arguments are still the executor's), and refuses the
+ * process as outside its binding; DevKit 0.310.0 reads the executable before and after the rest
+ * (`systemd-host-observe.ts`). It is the same version that added `RestartSteps=`, so no DevKit that
+ * prepares the units this file needs has the repair.
+ */
+const OLDER_READ_DURING_EXEC =
+  /Process executable is outside its binding: \S+ resolved to \S*\/bun, expected a path inside/;
+
+/**
+ * A release the older DevKit makes as this file's starting state. Only the misreading above, which
+ * the older engine answers by rolling its own activation back, is tried again, at most twice; any
+ * other refusal ends the test, and nothing the current DevKit does is retried.
+ */
+async function releaseByOlderDevkit(
+  host: ReleasePathHost,
+  command: 'bootstrap' | 'update',
+  sha: string,
+): Promise<void> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await release(host, '022', command, sha, { ...AS_ROOT, runner: olderRunner });
+      return;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (attempt >= 3 || !OLDER_READ_DURING_EXEC.test(message)) throw error;
+      console.warn(
+        `older DevKit ${OLDER_DEVKIT_VERSION} read ${command} ${sha.slice(0, 12)} during exec; attempt ${attempt + 1}`,
+      );
+    }
+  }
+}
+
 async function recordedUnit(host: ReleasePathHost, sha: string): Promise<string> {
   const unit = unitOf(host.config.probe);
   return await readFile(
@@ -133,10 +168,10 @@ async function proveOlderReleaseRolledBackByCurrent(): Promise<void> {
   await adoptProbeUnits([unit]);
   try {
     const first = await git(host.publisherRoot, 'rev-parse', 'HEAD');
-    await release(host, '022', 'bootstrap', first, { ...AS_ROOT, runner: olderRunner });
+    await releaseByOlderDevkit(host, 'bootstrap', first);
     expect((await health(host)).greeting).toBe('first');
     const second = await publish(host, 'second');
-    await release(host, '022', 'update', second, { ...AS_ROOT, runner: olderRunner });
+    await releaseByOlderDevkit(host, 'update', second);
     expect((await health(host)).greeting).toBe('second');
     /* The older renderer wrote no backoff: these are units this DevKit would not write. */
     const prepared = await recordedUnit(host, first);

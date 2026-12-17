@@ -115,11 +115,17 @@ export function createSystemdSupervisorWithHandoff(
     ...(handoff ? { targetBindingHandoff: handoff } : {}),
   };
 
+  /* The units this supervisor writes (boot-bound processes, schedules) load the private file. */
+  const writesUnits =
+    Object.values(processes).some((binding) => binding.boot !== undefined) ||
+    Object.keys(schedules).length > 0;
   const managesDeploymentAccess =
-    (Object.values(processes).some((binding) => binding.boot !== undefined) ||
-      Object.keys(schedules).length > 0) &&
+    writesUnits &&
     driver.deploymentGroup !== undefined &&
     driver.adoptDeploymentAccess !== undefined;
+  const readEnvironmentFile = writesUnits
+    ? driver.readEnvironmentFile?.bind(driver)
+    : undefined;
 
   return {
     id: 'systemd',
@@ -129,6 +135,7 @@ export function createSystemdSupervisorWithHandoff(
       ...(Object.keys(schedules).length > 0 ? { schedules } : {}),
     },
     capabilities: { targetBindingHandoff: handoff !== null },
+    ...(readEnvironmentFile ? { readEnvironmentFile } : {}),
     ...(managesDeploymentAccess && driver.preflightDeploymentAccess
       ? {
           async preflightAccess() {

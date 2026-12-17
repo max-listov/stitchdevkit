@@ -93,6 +93,7 @@ export const NATIVE_LANE_FILES: readonly string[] = [
   'packages/sdk/release/test/dev-stand-conditions-native.test.ts',
   'packages/sdk/release/test/unit-isolation-profile-native.test.ts',
   'packages/sdk/release/test/a-process-is-read-after-its-exec-native.test.ts',
+  'packages/sdk/release/test/systemd-reads-the-private-file-as-the-application-native.test.ts',
   'packages/sdk/release/test/managed-release-access-native.test.ts',
   'packages/sdk/release/test/managed-release-preset-native.test.ts',
   'packages/sdk/release/test/dev-stand-systemd-native.test.ts',

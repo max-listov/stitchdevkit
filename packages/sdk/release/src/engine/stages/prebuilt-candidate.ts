@@ -5,6 +5,10 @@ import {
   Sha256HexSchema,
   UtcInstantSchema,
 } from '../../../../src/index.ts';
+import {
+  type OutputEnvironmentFile,
+  OutputEnvironmentFileSchema,
+} from '../../build/environment-file-state.ts';
 import { ArtifactOperationEvidenceSchema } from '../evidence-schema.ts';
 import { ReusedOutputBindingMapSchema } from '../reused-output.ts';
 import { BuildCacheEvidenceSchema } from '../schema-core.ts';
@@ -18,8 +22,17 @@ import { BuildCacheEvidenceSchema } from '../schema-core.ts';
  */
 export const PrebuiltCandidateSchema = z.object({
   previousSha: GitShaSchema.nullable(),
-  /** What the build commands were given: the release environment and the engine that ran them. */
+  /**
+   * What the build commands were given: the release environment, the environment file linked
+   * into the candidate and the engine that ran them.
+   */
   buildEnvironmentDigest: Sha256HexSchema,
+  /**
+   * The environment file the prewarm's builds saw, so a refusal can name the file as its cause.
+   * Absent in a marker an older engine wrote; its digest then differs and the candidate is built
+   * again.
+   */
+  environmentFile: OutputEnvironmentFileSchema.optional(),
   buildInputFingerprints: z.record(z.string(), z.string()),
   buildCaches: BuildCacheEvidenceSchema,
   reusedOutputBindings: ReusedOutputBindingMapSchema,
@@ -30,21 +43,44 @@ export const PrebuiltCandidateSchema = z.object({
 });
 export type PrebuiltCandidate = z.infer<typeof PrebuiltCandidateSchema>;
 
+/** What a build is given beyond its declared inputs. */
+export interface BuildEnvironment {
+  releaseEnvironment: Record<string, string>;
+  environmentFile: OutputEnvironmentFile;
+  runnerSha256?: string;
+}
+
 /**
  * The digest of what a build is given beyond its declared inputs: the values of the release
- * environment and the runner. A value changed on the node between a prewarm and the release is
- * in bytes the prewarm built, so the release builds again.
+ * environment, the environment file linked into the candidate, and the runner. A value changed on
+ * the node between a prewarm and the release is in bytes the prewarm built, so the release builds
+ * again.
  */
-export function buildEnvironmentDigest(input: {
-  releaseEnvironment: Record<string, string>;
-  runnerSha256?: string;
-}): string {
+export function buildEnvironmentDigest(input: BuildEnvironment): string {
   return canonicalDigest({
     environment: Object.entries(input.releaseEnvironment).sort(([left], [right]) =>
       left.localeCompare(right),
     ),
+    environmentFile: input.environmentFile,
     runner: input.runnerSha256 ?? null,
   });
+}
+
+/**
+ * Why a prewarm's build no longer matches what a build would be given now, or null when it does.
+ * The environment file is named when it is what moved, by its path and never by a value.
+ */
+export function prebuiltEnvironmentDrift(input: {
+  prebuilt: PrebuiltCandidate;
+  current: BuildEnvironment;
+  environmentFilePath: string;
+}): string | null {
+  if (input.prebuilt.buildEnvironmentDigest === buildEnvironmentDigest(input.current))
+    return null;
+  return input.prebuilt.environmentFile !== undefined &&
+    input.prebuilt.environmentFile !== input.current.environmentFile
+    ? `the build environment changed since the prewarm built the candidate: the environment file ${input.environmentFilePath} changed`
+    : 'the build environment changed since the prewarm built the candidate';
 }
 
 /**

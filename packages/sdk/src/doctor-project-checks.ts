@@ -12,6 +12,7 @@ import type { LoadedReleaseContext } from './accountability/inspect.ts';
 import { readBoundedRegularFileOrNull } from './bounded-file.ts';
 import { resolveConsumerInstallRoots } from './consumer-install-roots.ts';
 import { inspectConsumerSdkDependencies } from './consumer-sdk-dependencies.ts';
+import { environmentExampleCheck } from './doctor-env-example-check.ts';
 import { type DoctorCheck, fileState } from './doctor-schema.ts';
 import { readGateAttestation } from './gate-attestation.ts';
 import { parseJsonOrNull } from './json-text.ts';
@@ -364,6 +365,8 @@ export async function projectChecks(
   checks.push(await shadowedNodeCommandsCheck(root));
   const stitchkit = await stitchkitInstallationsCheck(root);
   if (stitchkit) checks.push(stitchkit);
+  const environmentExample = await environmentExampleCheck(root);
+  if (environmentExample) checks.push(environmentExample);
   return { checks, nextStep };
 }
 

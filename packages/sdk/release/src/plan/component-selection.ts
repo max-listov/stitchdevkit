@@ -151,6 +151,11 @@ export function selectReleaseComponents(input: {
   componentRuntimePaths?: Record<string, string[]>;
   requestedComponents?: string[];
   forceFull?: boolean;
+  /**
+   * Components to publish although none of their inputs changed: their outputs were built with
+   * an environment file the node no longer holds. Ignored by an explicit or forced-full selection.
+   */
+  rebuild?: string[];
 }) {
   const requested =
     input.requestedComponents === undefined
@@ -226,6 +231,16 @@ export function selectReleaseComponents(input: {
       }
     }
   }
+  if (!requested && !input.forceFull)
+    for (const id of input.rebuild ?? []) {
+      if (!byId.has(id))
+        throw new ComponentSelectionRefusal(
+          'unknown-target',
+          [id],
+          `unknown component ${id}`,
+        );
+      affected.add(id);
+    }
   const enabled = input.graph.components.filter(
     (one) => publicationOf(one).enabled && publicationOf(one).kind === 'application',
   );

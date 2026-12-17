@@ -95,7 +95,7 @@ export async function runConfirmedInstallation(
       targetPath: provision.targetPath,
       declaredPath: layout.environmentFile,
     });
-    validatePrivateRuntimeEnvironmentContent(
+    await validatePrivateRuntimeEnvironmentContent(
       environmentBytes,
       'deployment-install environment',
     );

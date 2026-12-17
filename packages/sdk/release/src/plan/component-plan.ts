@@ -305,6 +305,8 @@ export function planComponentRelease(input: {
   releaseMetadataPaths?: string[];
   forceFull?: boolean;
   requestedComponents?: string[];
+  /** Retained components rebuilt because their outputs saw another environment file. */
+  environmentRebuilds?: string[];
 }): ComponentReleasePlan {
   if (Object.hasOwn(input, 'intent'))
     throw new Error(
@@ -352,7 +354,10 @@ export function planComponentRelease(input: {
     componentRuntimePaths: input.componentRuntimePaths,
     requestedComponents: input.requestedComponents,
     forceFull: input.forceFull,
+    ...(input.environmentRebuilds ? { rebuild: input.environmentRebuilds } : {}),
   });
+  const environmentOnly =
+    runtimePaths.length === 0 && (input.environmentRebuilds ?? []).length > 0;
   const allIds = graph.components
     .filter(
       (one) => publicationOf(one).enabled && publicationOf(one).kind === 'application',
@@ -372,7 +377,12 @@ export function planComponentRelease(input: {
       .filter((one) => !publicationOf(one).enabled)
       .flatMap((one) => one.processes),
   );
-  if (runtimePaths.length === 0 && !input.forceFull && !input.requestedComponents) {
+  if (
+    runtimePaths.length === 0 &&
+    !environmentOnly &&
+    !input.forceFull &&
+    !input.requestedComponents
+  ) {
     return ComponentReleasePlanSchema.parse({
       schemaVersion: 5,
       kind: 'no-op',
@@ -435,7 +445,9 @@ export function planComponentRelease(input: {
         ? 'an unclassified path requires a fail-closed full release'
         : input.requestedComponents
           ? 'explicit components are the strict publication set'
-          : 'component inputs and transitive dependents determine the release',
+          : environmentOnly
+            ? 'no input changed; the environment file changed since the builds the release would reuse'
+            : 'component inputs and transitive dependents determine the release',
     changedPaths: effectivePaths,
     adoptionPaths,
     controlPlanePaths,

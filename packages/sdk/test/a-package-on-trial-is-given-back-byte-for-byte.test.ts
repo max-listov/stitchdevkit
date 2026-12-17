@@ -1,13 +1,16 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { commit, git } from '../../../test/fixtures/git.ts';
 import { runProcess } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import { parseBunLockText } from '../src/bun-lockfile.ts';
 import { assertNoConsumerDevDeliveryForRelease } from '../src/consumer-dev-delivery.ts';
-import { runPackagePreviewCli } from '../src/package-preview-cli.ts';
+import {
+  DevkitPreviewOutputSchema,
+  runPackagePreviewCli,
+} from '../src/package-preview-cli.ts';
 import {
   inspectPackageTrials,
   restorePackageTrials,
@@ -21,7 +24,8 @@ import {
  * The trial points both packages at the archive, keeps DevKit's own copy on the registry, offers
  * nothing of itself for a commit, stops a release, and gives every manifest and lockfile back
  * byte for byte. A second package is not tried over a first, and an archive that is not the one
- * its owner named is refused.
+ * its owner named is refused. The trial and the state of the checkout name the archive as an
+ * install input, and a copy of the checkout without it does not install.
  */
 
 const temporaryRoot = temporaryRoots({ lifetime: 'file' });
@@ -173,6 +177,38 @@ async function consumer(): Promise<string> {
   return root;
 }
 
+/** What `devkit preview <root>` prints, line by line. */
+async function previewState(root: string, flags: string[] = []): Promise<string[]> {
+  const lines: string[] = [];
+  await runPackagePreviewCli([root, ...flags], { stdout: (line) => lines.push(line) });
+  return lines;
+}
+
+/**
+ * Install a copy of the checkout the way a stand that syncs it selectively would receive it:
+ * the tracked files and everything else beside them, with or without `.devkit/trials/`, on a
+ * machine of its own, so with a package cache of its own.
+ */
+async function installCopy(
+  root: string,
+  input: { withTrials: boolean },
+): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  const copy = await temporaryRoot('package-trial-copy-');
+  await cp(root, copy, {
+    recursive: true,
+    filter: (source) => {
+      const relative = path.relative(root, source).split(path.sep);
+      if (relative.includes('node_modules') || relative[0] === '.git') return false;
+      return input.withTrials || !(relative[0] === '.devkit' && relative[1] === 'trials');
+    },
+  });
+  return await runProcess(['bun', 'install'], copy, {
+    environmentWith: {
+      BUN_INSTALL_CACHE_DIR: await temporaryRoot('package-trial-copy-cache-'),
+    },
+  });
+}
+
 describe('a package on trial', () => {
   test('reaches every manifest that declares it, leaves DevKit its own copy, and is given back byte for byte', async () => {
     const root = await consumer();
@@ -215,7 +251,11 @@ describe('a package on trial', () => {
       manifests: ['packages/a/package.json', 'packages/b/package.json'],
     });
     expect(await digests(root)).toEqual(before);
+    /* Without a trial the state names no install input. */
+    expect(await previewState(root)).toEqual(['no package previews or trials']);
 
+    const trialArchive = `.devkit/trials/${KIT}-${archiveSha.slice(0, 12)}.tgz`;
+    const installInput = `the archive ${trialArchive} is an install input: carry it wherever this checkout installs (a remote stand, a container, CI)`;
     const lines: string[] = [];
     expect(
       await runPackagePreviewCli(
@@ -225,10 +265,23 @@ describe('a package on trial', () => {
         },
       ),
     ).toBe(0);
-    expect(lines.join('\n')).toContain(
-      `✓ trying ${KIT} 0.2.0 (${archiveSha.slice(0, 12)})`,
-    );
-    const trialArchive = `.devkit/trials/${KIT}-${archiveSha.slice(0, 12)}.tgz`;
+    expect(lines).toEqual([
+      `✓ trying ${KIT} 0.2.0 (${archiveSha.slice(0, 12)}) in packages/a/package.json, packages/b/package.json; give it back with devkit preview restore --confirm`,
+      `  ${installInput}`,
+    ]);
+    expect(await previewState(root)).toEqual([
+      `⚠ ${KIT} 0.2.0 trial (${archiveSha.slice(0, 12)}, ${trialArchive}); give it back: devkit preview restore --confirm`,
+      `  ${installInput}`,
+    ]);
+    const [stateJson] = await previewState(root, ['--json']);
+    expect(DevkitPreviewOutputSchema.parse(JSON.parse(stateJson ?? '')).trials).toEqual([
+      expect.objectContaining({ archive: trialArchive, installInput }),
+    ]);
+    /* What the notice says: a copy of the checkout without the archive does not install. */
+    const withoutTrials = await installCopy(root, { withTrials: false });
+    expect(withoutTrials.exitCode).not.toBe(0);
+    expect(`${withoutTrials.stdout}\n${withoutTrials.stderr}`).toContain('ENOENT');
+    expect((await installCopy(root, { withTrials: true })).exitCode).toBe(0);
     for (const one of ['a', 'b'])
       expect(
         JSON.parse(
@@ -302,6 +355,7 @@ describe('a package on trial', () => {
       JSON.parse(await readFile(path.join(root, INSTALLED_KIT), 'utf8')).version,
     ).toBe('0.1.0');
     expect(await inspectPackageTrials(root)).toEqual([]);
+    expect(await previewState(root)).toEqual(['no package previews or trials']);
     await assertNoConsumerDevDeliveryForRelease(root);
   }, 240_000);
 });

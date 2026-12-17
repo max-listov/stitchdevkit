@@ -3,6 +3,7 @@ import { getReleaseProcesses } from '../../contract/project.ts';
 import { readDatabaseMaintenanceEvidence } from '../database-maintenance-state.ts';
 import { createReleaseLayout, ensureReleaseDirectories } from '../layout.ts';
 import type { ReleaseOptions } from '../options-schema.ts';
+import { assertPrivateEnvironmentAdmitted } from '../private-environment-admission.ts';
 import { readReleasePrivateEnvironment } from '../release-binding.ts';
 import { releaseProcessContextFor } from '../release-process-context.ts';
 import type { ReleaseStage } from '../schema-core.ts';
@@ -31,8 +32,10 @@ async function processesThisReleaseStops(options: ReleaseOptions): Promise<strin
  * The run's private runtime snapshot: read by the first runtime stage, held by the run after it.
  *
  * What can refuse the private values refuses here, inside that first stage: the file itself (a
- * regular file with mode `0600` that sets no engine-reserved name; the release directories and a
- * project's empty file are made first, because they are where it lives), and what the supervisor
+ * regular file with mode `0600`, read by the application's grammar, that sets no engine-reserved
+ * name; the release directories and a project's empty file are made first, because they are where
+ * it lives), its values against the project declaration and the supervisor's own reading of it
+ * (`assertPrivateEnvironmentAdmitted`, for a release that switches), and what the supervisor
  * would refuse at activation (`assertActivatable`): storage it cannot close before it receives the
  * values, a predecessor it could not stop. A refusal at the activation itself would arrive after
  * the database had already moved.
@@ -48,6 +51,7 @@ async function admitReleaseRuntime(
     async () => {
       await ensureReleaseDirectories(createReleaseLayout(options));
       const read = await readReleasePrivateEnvironment(options);
+      await assertPrivateEnvironmentAdmitted(options, read);
       if (options.processMode === 'supervisor')
         await options.project.processSupervisor.assertActivatable?.(
           releaseProcessContextFor(options),

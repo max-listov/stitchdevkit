@@ -1,7 +1,6 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 import { chmod, mkdir, readFile, rm, stat, symlink } from 'node:fs/promises';
 import path from 'node:path';
-import { parse as parseDotenv } from 'dotenv';
 import {
   canonicalDigest,
   fileSha256,
@@ -48,14 +47,16 @@ const tempRoot = temporaryRoots();
 const encoder = new TextEncoder();
 
 describe('environment content & path validation primitives', () => {
-  test('validates valid dotenv including multiline quotes and rejects bare CR, Unicode line separators and malformed syntax without leaking secrets', () => {
-    const valid = validatePrivateRuntimeEnvironmentContent(
+  test('reads a payload by the application grammar and refuses, by line and never by value, every line it does not read one way', async () => {
+    const valid = await validatePrivateRuntimeEnvironmentContent(
       encoder.encode(
         [
           '# comment',
           'APP_SECRET=plain-value',
           'export EXPORTED_KEY="double\\nquoted"',
-          'ESCAPED_QUOTE="hello \\"world\\""',
+          'SPACED = padded value   ',
+          'WITH_COMMENT=value # note',
+          "HASHED='a # b'",
           'MULTI_DOUBLE="line one',
           'line two" # trailing comment',
           "MULTI_SINGLE='single one",
@@ -66,135 +67,109 @@ describe('environment content & path validation primitives', () => {
       ),
       'unit-test',
     );
-    expect(valid.APP_SECRET).toBe('plain-value');
-    expect(valid.EXPORTED_KEY).toBe('double\nquoted');
-    expect(valid.MULTI_DOUBLE).toBe('line one\nline two');
-    expect(valid.MULTI_SINGLE).toBe('single one\nsingle two');
-    expect(valid.EMPTY_VAL).toBe('');
+    expect(valid).toEqual({
+      APP_SECRET: 'plain-value',
+      EXPORTED_KEY: 'double\nquoted',
+      SPACED: 'padded value',
+      WITH_COMMENT: 'value',
+      HASHED: 'a # b',
+      MULTI_DOUBLE: 'line one\nline two',
+      MULTI_SINGLE: 'single one\nsingle two',
+      EMPTY_VAL: '',
+    });
 
     const canary = 'TOP_SECRET_CANARY_NEVER_LEAK_9911';
-    const expectRefusedWithoutCanary = (payload: Uint8Array, pattern: RegExp) => {
-      let caught: unknown;
-      try {
-        validatePrivateRuntimeEnvironmentContent(payload, 'unit-test');
-      } catch (error) {
-        caught = error;
-      }
+    const expectRefusedWithoutCanary = async (payload: Uint8Array, pattern: RegExp) => {
+      const caught = await validatePrivateRuntimeEnvironmentContent(
+        payload,
+        'unit-test',
+      ).then(
+        () => null,
+        (error: unknown) => error,
+      );
       expect(caught).toBeInstanceOf(Error);
       const text = String(caught);
       expect(text).toMatch(pattern);
       expect(text).not.toContain(canary);
     };
+    const syntax = (line: number, reason: string) =>
+      new RegExp(`environment-content-syntax-error: unit-test line ${line}: ${reason}`);
 
-    // Bare CR line break injection (dotenv@18 normalizes \r to \n)
-    expectRefusedWithoutCanary(
+    await expectRefusedWithoutCanary(
+      encoder.encode(`APP=1\nPASSWORD=ab#cd${canary}\n`),
+      syntax(2, 'quote a value that contains #'),
+    );
+    await expectRefusedWithoutCanary(
+      encoder.encode(`APP_SECRET="hello \\"${canary}\\""\n`),
+      syntax(1, 'a double-quoted value takes no escape'),
+    );
+    await expectRefusedWithoutCanary(
       encoder.encode(`# comment\rGARBAGE_${canary}\rAPP_SECRET=ok\n`),
-      /environment-content-syntax-error: unit-test line 2/,
+      syntax(1, 'holds whitespace other than a space or a tab'),
     );
-
-    // Unicode line separators U+2028 / U+2029 (dotenv@18 treats as line breaks)
-    expectRefusedWithoutCanary(
-      encoder.encode(`# comment\u2028GARBAGE_${canary}\u2028APP_SECRET=ok\n`),
-      /environment-content-invalid-encoding: unit-test contains unsupported Unicode line separator/,
+    await expectRefusedWithoutCanary(
+      encoder.encode(`# comment\nGARBAGE_${canary}\u2028APP_SECRET=ok\n`),
+      syntax(2, 'holds whitespace other than a space or a tab'),
     );
-    expectRefusedWithoutCanary(
-      encoder.encode(`# comment\u2029GARBAGE_${canary}\u2029APP_SECRET=ok\n`),
-      /environment-content-invalid-encoding: unit-test contains unsupported Unicode line separator/,
-    );
-
-    // Valid backslash-terminated quoted values match dotenv.parse 100%
-    const backslashPayload = [
-      'REGEX="foo\\\\"',
-      'REGEX_COMMENT="foo\\\\" # comment',
-      'ESCAPED_INNER="foo\\\\\\"bar"',
-      "PASS='mysecret\\'",
-      "PASS_DOUBLE='mysecret\\\\'",
-      'BACK=`mysecret\\`',
-      '',
-    ].join('\n');
-    const parsedBackslashes = validatePrivateRuntimeEnvironmentContent(
-      encoder.encode(backslashPayload),
-      'unit-test',
-    );
-    expect(parsedBackslashes).toEqual(parseDotenv(backslashPayload));
-    expect(parsedBackslashes.REGEX).toBe('foo\\\\');
-    expect(parsedBackslashes.PASS).toBe('mysecret\\');
-    expect(parsedBackslashes.BACK).toBe('mysecret\\');
-
-    /*
-     * A backslash before the closing quote: dotenv closes the value there and keeps the backslash,
-     * in every kind of quote. What it reads is what is accepted.
-     */
-    const escapedQuotePayload = [
-      'ODD_BACKSLASH="abc\\"',
-      "APOSTROPHE='it\\'s'",
-      'BACKTICK=`a\\`b`',
-      'COLON_IN_VALUE="a: b"',
-      'EXPORTED=1',
-      'export WITH_EXPORT="x y" # comment',
-      'EMPTY=',
-      'SPACED = padded value   ',
-      'MULTILINE="first',
-      'second"',
-      '',
-    ].join('\n');
-    const parsedEscapedQuotes = validatePrivateRuntimeEnvironmentContent(
-      encoder.encode(escapedQuotePayload),
-      'unit-test',
-    );
-    expect(parsedEscapedQuotes).toEqual(parseDotenv(escapedQuotePayload));
-    expect(parsedEscapedQuotes.ODD_BACKSLASH).toBe('abc\\');
-    expect(parsedEscapedQuotes.APOSTROPHE).toBe("it\\'s");
-    expect(Object.keys(parsedEscapedQuotes)).toHaveLength(9);
-
-    // A quote that is never closed is refused without leaking canary: dotenv would read the quote character into the value.
-    expectRefusedWithoutCanary(
+    await expectRefusedWithoutCanary(
       encoder.encode(`APP_SECRET="${canary}\nNEXT=1\n`),
-      /environment-content-syntax-error: unit-test line 1 has an unterminated quoted value/,
+      syntax(1, 'the quote opened here is never closed'),
     );
-    // A name a process environment cannot carry, and the colon form dotenv also reads.
-    expectRefusedWithoutCanary(
+    await expectRefusedWithoutCanary(
       encoder.encode(`my.key=${canary}\n`),
-      /environment-content-syntax-error: unit-test line 1 is not a valid assignment/,
+      syntax(1, 'the name before = is not a variable name'),
     );
-    expectRefusedWithoutCanary(
+    await expectRefusedWithoutCanary(
       encoder.encode(`APP_SECRET: ${canary}\n`),
-      /environment-content-syntax-error: unit-test line 1 is not a valid assignment/,
+      syntax(1, 'is not NAME=value'),
     );
-
-    // Unexpected trailing characters after an escaped-backslash double quote are refused
-    expectRefusedWithoutCanary(
-      encoder.encode(`APP_SECRET="${canary}\\\\" trailing`),
-      /environment-content-syntax-error: unit-test line 1/,
+    await expectRefusedWithoutCanary(
+      encoder.encode(`APP_SECRET="${canary}" trailing\n`),
+      syntax(1, 'text follows the closing quote'),
     );
-
-    expectRefusedWithoutCanary(
+    await expectRefusedWithoutCanary(
       encoder.encode(`APP_SECRET=${canary}\nnot_a_valid_line_${canary}\n`),
-      /environment-content-syntax-error: unit-test line 2/,
+      syntax(2, 'is not NAME=value'),
     );
-
-    expectRefusedWithoutCanary(
-      encoder.encode(`APP_SECRET="unterminated_${canary}`),
-      /environment-content-syntax-error: unit-test line 1/,
+    await expectRefusedWithoutCanary(
+      encoder.encode('EMPTY= \n'),
+      syntax(1, 'an empty value'),
     );
-
-    expectRefusedWithoutCanary(
-      encoder.encode(`DEVKIT_APPLICATION_ACTIVATION_CONTEXT=${canary}\n`),
-      /environment-content-reserved-name.*DEVKIT_APPLICATION_ACTIVATION_CONTEXT/,
+    await expectRefusedWithoutCanary(
+      encoder.encode('export EMPTY=\n'),
+      syntax(1, 'an exported variable has no value'),
     );
-
-    expectRefusedWithoutCanary(
+    await expectRefusedWithoutCanary(
+      encoder.encode(`  # ${canary}\n`),
+      syntax(1, 'a comment starts at the beginning of its line'),
+    );
+    await expectRefusedWithoutCanary(
+      encoder.encode(`APP=${canary}\nAPP=${canary}\n`),
+      syntax(2, 'APP is already set on line 1'),
+    );
+    await expectRefusedWithoutCanary(
+      encoder.encode(`BACK=\`${canary}\`\n`),
+      syntax(1, 'backtick quotes are not read'),
+    );
+    for (const reserved of [
+      'DEVKIT_APPLICATION_ACTIVATION_CONTEXT',
+      'DEVKIT_RELEASE_SHA',
+      'DEVKIT_TRAFFIC_SWITCH_ADDRESS',
+    ])
+      await expectRefusedWithoutCanary(
+        encoder.encode(`${reserved}=${canary}\n`),
+        new RegExp(`environment-content-reserved-name.*${reserved}`),
+      );
+    await expectRefusedWithoutCanary(
       new Uint8Array([65, 61, 0, 66]),
       /environment-content-invalid-encoding.*NUL/,
     );
-
-    expectRefusedWithoutCanary(
+    await expectRefusedWithoutCanary(
       new Uint8Array([0xff, 0xfe]),
-      /environment-content-invalid-encoding.*UTF-8/,
+      /environment-content-invalid-encoding: unit-test is not valid UTF-8/,
     );
-
     const oversized = new Uint8Array(PRIVATE_RUNTIME_ENVIRONMENT_MAX_BYTES + 1).fill(65);
-    expectRefusedWithoutCanary(oversized, /environment-content-too-large/);
+    await expectRefusedWithoutCanary(oversized, /environment-content-too-large/);
   });
 
   test('readBoundedEnvironmentStdin refuses TTY and oversized streams', async () => {

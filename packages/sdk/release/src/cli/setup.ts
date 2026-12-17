@@ -1,7 +1,11 @@
-import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { GitShaSchema } from '../../../src/index.ts';
+import {
+  declaredEnvironmentProblems,
+  undeclaredReleaseRequirements,
+} from '../contract/declared-environment-values.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
+import { deploymentSuppliedEnvironmentNames } from '../contract/deployment-environment-names.ts';
 import type { RepositoryReleaseProject } from '../contract/project.ts';
 import {
   runStageCommand,
@@ -23,10 +27,10 @@ import type { ReleaseCommandResult } from '../release/result-schema.ts';
 import { type ReleaseCliObserver, runDeployCli } from '../runner/deploy.ts';
 import { runStaticSiteFirstHostCommand } from '../static-site/static-site-first-host.ts';
 import { runServingRunner } from '../transports/serving-runner.ts';
-import { askNodeDeploymentEnvKeys, extractDeclaredEnvNames } from './env.ts';
+import { askNodeDeploymentEnvKeys, declaredEnvNamesOf } from './env.ts';
 import {
-  parseDotenvDocument,
   readEnvFileKeys,
+  readEnvironmentDocument,
   readExistingEnvEntries,
   writeEnvFileAtomic,
 } from './env-file.ts';
@@ -101,15 +105,30 @@ async function runSetupEnvStage(input: {
   | { ok: true; detail: string }
   | { ok: false; code: string; reason: string; nextCommand: string }
 > {
-  const { declaredSecrets } = extractDeclaredEnvNames(
+  const { declaredSecrets, declared } = await declaredEnvNamesOf(
     input.declaration,
     input.config.project,
+    input.config.projectRoot,
   );
+  const undeclared = declared
+    ? undeclaredReleaseRequirements(
+        declared,
+        input.config.project.environmentNames?.required ?? [],
+      )
+    : [];
+  if (undeclared.length > 0)
+    return {
+      ok: false,
+      code: 'setup-env-undeclared',
+      reason: undeclared.join('; '),
+      nextCommand: 'devkit env diff',
+    };
   if (input.useLocal) {
     const targetEnvFile = input.bound.project.environmentFile;
     if (input.envFile) {
-      const sourcePath = path.resolve(input.config.projectRoot, input.envFile);
-      const incoming = parseDotenvDocument(await readFile(sourcePath), sourcePath);
+      const incoming = readEnvironmentDocument(
+        path.resolve(input.config.projectRoot, input.envFile),
+      );
       const existing = await readExistingEnvEntries(targetEnvFile);
       await writeEnvFileAtomic(targetEnvFile, { ...existing, ...incoming });
     }
@@ -127,6 +146,22 @@ async function runSetupEnvStage(input: {
         reason: `Required secret environment key(s) missing: ${missing.join(', ')}`,
         nextCommand: `devkit env set ${missing[0]} --stdin`,
       };
+    }
+    if (declared) {
+      const problems = declaredEnvironmentProblems({
+        declared,
+        values: await readExistingEnvEntries(targetEnvFile),
+        supplied: deploymentSuppliedEnvironmentNames(input.config.project, {
+          listenerVariables: declared.listenerVariables,
+        }),
+      });
+      if (problems.length > 0)
+        return {
+          ok: false,
+          code: 'setup-env-invalid',
+          reason: `${targetEnvFile}: ${problems.join('; ')}`,
+          nextCommand: `devkit env set ${problems[0]?.split(' ')[0] ?? 'KEY'} --stdin`,
+        };
     }
     return {
       ok: true,

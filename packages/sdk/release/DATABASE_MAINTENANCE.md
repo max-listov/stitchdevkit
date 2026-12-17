@@ -30,6 +30,29 @@ only if a restore point was taken between them. A release with a window is measu
 release budget plus the measured data work of the window (the backup, its check, migrations); the
 engine's own time in the window stays in the SLO verdict.
 
+## Backup retention
+
+A window takes a backup on every release with migrations, and a backup is needed only while a
+rollback can use it. A capability that declares `retainBackups(context, { keep })` is called once
+the release whose window exited has passed verification (`retainDatabaseMaintenanceBackups`,
+`release/src/engine/database-maintenance-backup-retention.ts`, after `verifyRelease` in
+`release/src/engine/run/activation-stages.ts`). `keep` names the releases whose backups stay:
+
+- the release that just activated: its backup is the database before its SQL, which is what rolling
+  it back to its predecessor restores;
+- its production predecessor, `previousSha` of its metadata (the release that served when it was
+  prepared, the target of the automatic rollback and of `devkit rollback` without a SHA): its
+  backup is what one rollback further needs;
+- every release whose window record is not `exited` or `recovered` — open, left for an operator, or
+  unreadable — because that window may still need its backup.
+
+Every other backup the capability published goes. The pass never fails the release: a backup that
+could not be removed, a pass that threw, or a report that is not one is a `⚠ database backup
+retention` line of the release output, and the result — `kept`, `removed`, and each `failures`
+entry with its cause — is recorded on the window as `backupRetention`. A capability without
+`retainBackups` keeps every backup, as before; `createPostgresMaintenance` supplies one
+(`docs/architecture/migration-safety.md`).
+
 ## Isolated capability check
 
 `stitchdevkit/release/artifacts` gives a consumer test

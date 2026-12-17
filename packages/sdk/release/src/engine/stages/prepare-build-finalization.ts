@@ -1,4 +1,5 @@
 import path from 'node:path';
+import type { OutputEnvironmentFile } from '../../build/environment-file-state.ts';
 import {
   assertDeclaredBuildInputs,
   assertDeclaredEnvironmentIsRead,
@@ -20,6 +21,7 @@ import type { ArtifactOperationEvidence } from '../evidence-schema.ts';
 import type { ReleaseLayout } from '../layout.ts';
 import { createReleaseMetadata, writeReleaseMetadata } from '../metadata.ts';
 import type { ReleaseOptions } from '../options-schema.ts';
+import { recordOutputEnvironmentFiles } from '../output-environment-files.ts';
 import { writePreparedIgnoredInventory } from '../prepared-ignored.ts';
 import { keepPreviousBuildAssetsOfRelease } from '../previous-build-assets.ts';
 import { publishEngineProductRelease } from '../product-release.ts';
@@ -41,6 +43,7 @@ export async function finalizePreparedBuild({
   artifactOperations,
   candidateOutputs,
   execution,
+  environmentFile,
 }: {
   options: ReleaseOptions;
   layout: ReleaseLayout;
@@ -50,6 +53,8 @@ export async function finalizePreparedBuild({
   artifactOperations: ArtifactOperationEvidence[];
   candidateOutputs: string[];
   execution: Awaited<ReturnType<typeof executePreparedBuild>>;
+  /** The environment file the builds saw, recorded as what the outputs they made were built with. */
+  environmentFile: OutputEnvironmentFile;
 }): Promise<ReleaseGateEvidence> {
   const { buildMode, bounds, suppliedBuildData, releaseEnvironment } = execution;
   const reusedOutputs = options.plan?.reusedOutputs ?? [];
@@ -216,6 +221,11 @@ export async function finalizePreparedBuild({
   });
   await writeReleaseMetadata(layout, {
     ...metadata,
+    outputEnvironmentFiles: await recordOutputEnvironmentFiles({
+      options,
+      previousSha,
+      built: environmentFile,
+    }),
     artifactOperations,
     ...(productRelease ? { productRelease } : {}),
     releaseContent,

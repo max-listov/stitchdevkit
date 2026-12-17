@@ -4,6 +4,7 @@ import { TargetBindingStrategySchema } from '../../../src/release-availability.t
 import { BuildDataFingerprintIdSchema } from '../build/build-data.ts';
 import { KebabIdentifierSchema } from '../contract/primitives.ts';
 import { ComponentSelectionSchema } from './component-selection.ts';
+import { EnvironmentFileRebuildSchema } from './environment-file-rebuild.ts';
 import { ServingCompositionSchema } from './serving-composition.ts';
 
 const OutputPathSchema = z
@@ -91,6 +92,12 @@ export const ComponentReleasePlanSchema = z
       .optional(),
     contentActions: CanonicalStringArraySchema.optional(),
     contentOverwriteScopes: CanonicalStringArraySchema.optional(),
+    /**
+     * The components the plan would have reused whose outputs were built with another environment
+     * file than the node holds, in id order: rebuilt, or kept by an explicit selection. Absent when
+     * there are none, and in a plan sealed before the field existed.
+     */
+    environmentFileRebuilds: z.array(EnvironmentFileRebuildSchema).min(1).optional(),
   })
   .superRefine((plan, context) => {
     if (!plan.selection) return;

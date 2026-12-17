@@ -8,6 +8,7 @@ import {
   exitDatabaseMaintenance,
   markDatabaseMaintenanceActivated,
 } from '../database-maintenance.ts';
+import { retainDatabaseMaintenanceBackups } from '../database-maintenance-backup-retention.ts';
 import { readDatabaseMaintenanceEvidence } from '../database-maintenance-state.ts';
 import { type ReleaseOptions, ReleaseOptionsSchema } from '../options-schema.ts';
 import { activateRelease } from '../stages/activate.ts';
@@ -152,8 +153,10 @@ async function verifyActivatedTarget(
         }
       : {}),
   });
-  if (databaseEvidence.strategy === 'maintenance')
+  if (databaseEvidence.strategy === 'maintenance') {
+    await retainDatabaseMaintenanceBackups(options, privateEnvironment);
     databaseEvidence.maintenance = await readDatabaseMaintenanceEvidence(options);
+  }
   if (publishManifest) await publishRuntimeManifest(context);
 }
 

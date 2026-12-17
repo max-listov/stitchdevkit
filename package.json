@@ -1,6 +1,6 @@
 {
   "name": "stitchdevkit-workspace",
-  "version": "0.317.1",
+  "version": "0.318.0",
   "private": true,
   "type": "module",
   "packageManager": "bun@1.4.5",
@@ -69,14 +69,14 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "stitchdevkit": "workspace:*",
-    "stitchkit": "0.145.1",
+    "stitchkit": "0.145.2",
     "typescript": "7.0.2"
   },
   "dependencies": {
     "zod": "^4.6.7"
   },
   "overrides": {
-    "stitchkit": "0.145.1"
+    "stitchkit": "0.145.2"
   },
   "releaseUnits": [
     {

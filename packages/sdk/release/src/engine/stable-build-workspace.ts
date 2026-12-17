@@ -82,7 +82,10 @@ function pruneNestedPaths(paths: readonly string[]): string[] {
  *
  * Next.js keys both webpack and Turbopack persistent caches by absolute project and `node_modules`
  * paths, so building directly in `releases/<sha>` invalidates every cached module on every new
- * commit. Selective releases that reuse the Next output skip the workspace completely.
+ * commit. Selective releases that reuse the Next output skip the workspace completely. Whether
+ * they may reuse it is the plan's to say: an output built with another environment file than the
+ * node holds is not in `reusedOutputs`, because `next build` wrote the file's values into it, so it
+ * is built here like any other (`plan/environment-file-rebuild.ts`).
  */
 export function resolveStableBuildPlan(
   options: ReleaseOptions,

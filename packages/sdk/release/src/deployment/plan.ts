@@ -1,5 +1,7 @@
 import path from 'node:path';
 import { Sha256HexSchema } from '../../../src/index.ts';
+import { resolveBuildMode } from '../build/build-mode.ts';
+import type { EnvironmentFileState } from '../build/environment-file-state.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { getReleaseEnvironment } from '../contract/environment.ts';
 import {
@@ -16,6 +18,7 @@ import {
 } from '../plan/component-plan-contract.ts';
 import { ComponentSelectionRefusal } from '../plan/component-selection.ts';
 import { classifyReleaseControlPlanePaths } from '../plan/control-plane-impact.ts';
+import { applyEnvironmentFileRebuilds } from '../plan/environment-file-rebuild.ts';
 import { analyzeReleaseImpact, listTrackedPathsAtSha } from '../plan/impact.ts';
 import { resolveServingComponentImpact } from '../plan/serving-component-impact.ts';
 import type { ServingComposition } from '../plan/serving-composition.ts';
@@ -37,12 +40,57 @@ function reached(config: ReleaseDeployConfig<ReleaseProject>): ReleaseDeployConf
   return { ...config, project: reachableReleaseProject(config.project, sshHost) };
 }
 
+/**
+ * A no-op that would skip a check somebody is owed is escalated, not trusted.
+ *
+ * Two reasons a commit can plan as a no-op while still needing to be judged.
+ * The first was here already: a project with external build inputs or content
+ * has state the diff cannot see, so the fingerprints have to be taken.
+ *
+ * The second is the one that published unverified. Control-plane and adoption
+ * paths are subtracted from runtime impact because they change no serving
+ * byte — true, and read as though it also meant they change nothing worth
+ * verifying. It does not: a commit editing only the release configuration —
+ * the process list, the probes, the runtime error patterns, the component
+ * graph — used to publish its SHA without running a gate, a build or a
+ * verification. That is the class of edit where a mistake costs the most,
+ * because it changes not the product but the machinery that judges it.
+ *
+ * Escalating to full rather than inventing a "verify but activate nothing"
+ * plan is deliberate. The engine binds every process it does not select
+ * against the active release, so a plan selecting none is a plan that refuses
+ * on a process the active release never had — which is exactly what a commit
+ * adding a process to the configuration would do.
+ *
+ * The paths of a DevKit update are the exception to the second reason. An adoption path is set aside
+ * only when the update left the runtime graph as it was, so the update is tooling by the receipts'
+ * own statement, and the gate that judges the tree runs in the consumer's update before a commit
+ * exists. The control plane edited beside it still escalates.
+ */
+function escalateUnjudgedNoOp(input: {
+  config: ReleaseDeployConfig<ReleaseProject>;
+  plan: ComponentReleasePlan;
+  full: () => ComponentReleasePlan;
+}): { basePlan: ComponentReleasePlan; forceExternalCheck: boolean } {
+  const classifiedWithoutRuntimeImpact = input.plan.controlPlanePaths.some(
+    (file) => !input.plan.adoptionPaths.includes(file),
+  );
+  const forceExternalCheck =
+    input.plan.kind === 'no-op' &&
+    (input.config.project.buildInputs.length > 0 ||
+      input.config.project.content !== undefined ||
+      classifiedWithoutRuntimeImpact);
+  return { basePlan: forceExternalCheck ? input.full() : input.plan, forceExternalCheck };
+}
+
 export async function resolveDeploymentPlan(input: {
   config: ReleaseDeployConfig<ReleaseProject>;
   forceFull?: boolean;
   requestedComponents?: string[];
   servingComposition?: ServingComposition;
   servingCompositionKnown?: boolean;
+  /** The state of the node's environment file, read with the serving composition. */
+  environmentFile?: EnvironmentFileState;
   activeSha?: string | null;
   targetSha?: string;
   contentOverwriteScopes?: string[];
@@ -174,45 +222,21 @@ export async function resolveDeploymentPlan(input: {
       initialPlan.selection.retained,
       'partial publication requires the serving identities of retained processes',
     );
-  /*
-   * A no-op that would skip a check somebody is owed is escalated, not trusted.
-   *
-   * Two reasons a commit can plan as a no-op while still needing to be judged.
-   * The first was here already: a project with external build inputs or content
-   * has state the diff cannot see, so the fingerprints have to be taken.
-   *
-   * The second is the one that published unverified. Control-plane and adoption
-   * paths are subtracted from runtime impact because they change no serving
-   * byte — true, and read as though it also meant they change nothing worth
-   * verifying. It does not: a commit editing only the release configuration —
-   * the process list, the probes, the runtime error patterns, the component
-   * graph — used to publish its SHA without running a gate, a build or a
-   * verification. That is the class of edit where a mistake costs the most,
-   * because it changes not the product but the machinery that judges it.
-   *
-   * Escalating to full rather than inventing a "verify but activate nothing"
-   * plan is deliberate. The engine binds every process it does not select
-   * against the active release, so a plan selecting none is a plan that refuses
-   * on a process the active release never had — which is exactly what a commit
-   * adding a process to the configuration would do.
-   */
-  /*
-   * The paths of a DevKit update are the exception to the second reason. An adoption path is set aside
-   * only when the update left the runtime graph as it was, so the update is tooling by the receipts'
-   * own statement, and the gate that judges the tree runs in the consumer's update before a commit
-   * exists. The control plane edited beside it still escalates.
-   */
-  const classifiedWithoutRuntimeImpact = initialPlan.controlPlanePaths.some(
-    (file) => !initialPlan.adoptionPaths.includes(file),
-  );
-  const forceExternalCheck =
-    initialPlan.kind === 'no-op' &&
-    (input.config.project.buildInputs.length > 0 ||
-      input.config.project.content !== undefined ||
-      classifiedWithoutRuntimeImpact);
-  const basePlan = forceExternalCheck
-    ? planComponentRelease({ ...planInput, forceFull: true })
-    : initialPlan;
+  const environment = applyEnvironmentFileRebuilds({
+    plan: initialPlan,
+    components: graph.components,
+    servingComposition: input.servingComposition,
+    current: input.environmentFile,
+    buildsInPlace: resolveBuildMode(input.config.project) === 'build-in-place',
+    environmentFile: input.config.project.environmentFile,
+    replan: (rebuild) =>
+      planComponentRelease({ ...planInput, environmentRebuilds: rebuild }),
+  });
+  const { basePlan, forceExternalCheck } = escalateUnjudgedNoOp({
+    config: input.config,
+    plan: environment.plan,
+    full: () => planComponentRelease({ ...planInput, forceFull: true }),
+  });
   const selectedComponents = new Set(basePlan.components);
   const retainedDisabled = Object.entries(
     input.servingComposition?.processes ?? {},
@@ -333,6 +357,9 @@ export async function resolveDeploymentPlan(input: {
         ? [input.config.project.content.id]
         : [],
     contentOverwriteScopes,
+    ...(environment.rebuilds.length > 0
+      ? { environmentFileRebuilds: environment.rebuilds }
+      : {}),
   });
   return plan;
 }

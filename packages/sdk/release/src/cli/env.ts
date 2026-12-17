@@ -1,7 +1,15 @@
-import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { resolveAppForEnvironment } from '../app/app-environments.ts';
 import { AppDeclarationSchema } from '../app/define-app.ts';
+import {
+  type DeclaredEnvironment,
+  readDeclaredEnvironment,
+} from '../contract/declared-environment.ts';
+import {
+  namesDeclaredForPrivateFile,
+  namesRequiredOfPrivateFile,
+} from '../contract/declared-environment-values.ts';
+import { deploymentSuppliedEnvironmentNames } from '../contract/deployment-environment-names.ts';
 import {
   type ReleaseObservationIdentity,
   resolveReleaseObservationIdentity,
@@ -32,6 +40,7 @@ import {
   parseEnvAssignment,
   parseEnvKeyName,
   readEnvFileKeys,
+  readEnvironmentDocument,
   readExistingEnvEntries,
   writeEnvFileAtomic,
 } from './env-file.ts';
@@ -43,7 +52,11 @@ export interface EnvProjectContext {
   readonly declaredPlain?: readonly string[];
 }
 
-/** Extract declared secret and plain environment variable names from a project declaration. */
+/**
+ * The names the release declaration itself requires (`environmentNames.required`, `app.env.secret`)
+ * and the plain names it sets on processes. They are the list of a project without a project
+ * declaration (`declaredEnvNamesOf`).
+ */
 export function extractDeclaredEnvNames(
   declaration: ReleaseProjectDeclaration,
   project: RepositoryReleaseProject,
@@ -74,6 +87,44 @@ export function extractDeclaredEnvNames(
   return {
     declaredSecrets: [...secretSet].sort(),
     declaredPlain: [...plainSet].sort(),
+  };
+}
+
+/**
+ * The names a deployment's private file must hold (`declaredSecrets`) and may hold
+ * (`declaredPlain`), from the project declaration's `env.variables` when the project has one: the
+ * required variables and the optional ones, less every name the deployment supplies itself. A
+ * project without a declaration keeps the release declaration's own names
+ * (`extractDeclaredEnvNames`).
+ */
+export async function declaredEnvNamesOf(
+  declaration: ReleaseProjectDeclaration,
+  project: RepositoryReleaseProject,
+  projectRoot: string,
+): Promise<{
+  declaredSecrets: string[];
+  declaredPlain: string[];
+  declared: DeclaredEnvironment | null;
+}> {
+  const own = extractDeclaredEnvNames(declaration, project);
+  const declared = await readDeclaredEnvironment(projectRoot);
+  if (!declared) return { ...own, declared: null };
+  const supplied = deploymentSuppliedEnvironmentNames(project, {
+    listenerVariables: declared.listenerVariables,
+  });
+  const required = namesRequiredOfPrivateFile(declared, supplied);
+  const requiredSet = new Set(required);
+  return {
+    declaredSecrets: [...required].sort(),
+    declaredPlain: [
+      ...new Set([
+        ...namesDeclaredForPrivateFile(declared, supplied).filter(
+          (name) => !requiredSet.has(name),
+        ),
+        ...own.declaredPlain,
+      ]),
+    ].sort(),
+    declared,
   };
 }
 
@@ -108,14 +159,13 @@ function declaredKeysOf(context?: EnvProjectContext): {
   declaredPlain: string[];
 } {
   if (!context) return { declaredSecrets: [], declaredPlain: [] };
-  const secretSet = new Set<string>([
-    ...(context.declaredSecrets ?? []),
-    ...(context.project.environmentNames?.required ?? []),
-  ]);
-  const plainSet = new Set<string>(context.declaredPlain ?? []);
   return {
-    declaredSecrets: [...secretSet].sort(),
-    declaredPlain: [...plainSet].sort(),
+    declaredSecrets: [
+      ...new Set(
+        context.declaredSecrets ?? context.project.environmentNames?.required ?? [],
+      ),
+    ].sort(),
+    declaredPlain: [...new Set(context.declaredPlain ?? [])].sort(),
   };
 }
 
@@ -372,9 +422,10 @@ export async function runDevkitEnvCommand(input: {
     });
     const updates: Record<string, string> = {};
     if (parsed.fromFile) {
-      const sourcePath = path.resolve(input.cwd, parsed.fromFile);
-      const bytes = await readFile(sourcePath);
-      Object.assign(updates, parseDotenvDocument(bytes, sourcePath));
+      Object.assign(
+        updates,
+        readEnvironmentDocument(path.resolve(input.cwd, parsed.fromFile)),
+      );
     }
     if (parsed.stdin) {
       const rawStdin = await readStdinText(input.readStdin);
@@ -382,7 +433,7 @@ export async function runDevkitEnvCommand(input: {
         const key = parseEnvKeyName(parsed.positionals[0] ?? '');
         updates[key] = rawStdin.replace(/\r?\n$/u, '');
       } else if (parsed.positionals.length === 0) {
-        Object.assign(updates, parseDotenvDocument(rawStdin, '<stdin>'));
+        Object.assign(updates, await parseDotenvDocument(rawStdin, '<stdin>'));
       } else {
         throw new Error(
           'env-args-invalid: --stdin takes either one KEY or no positional arguments for dotenv stdin',

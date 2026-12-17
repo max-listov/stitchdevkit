@@ -34,13 +34,34 @@ When a standalone compiled `devkit` binary runs a project command (`setup`, `dep
 
 No `devkit env` subcommand ever prints secret values to stdout, stderr, or `--json`.
 
+Every file and document `devkit env` reads is read by the application grammar, `readEnvFile` of
+`stitchkit/env/file`. This covers `--file`, `--from-file`, stdin and the node's file. A line that
+grammar refuses is named by its file and line, never by its text.
+
+`set` writes each value in a form that grammar and systemd's `EnvironmentFile=` read alike:
+
+- bare, for safe characters;
+- single-quoted, otherwise;
+- double-quoted, for a value holding `'` but neither `"` nor `\`.
+
+It refuses a value no such form carries (`env-value-unrepresentable: KEY …`), and it reads back
+every file it writes.
+
+The names `list` and `diff` expect come from `env.variables` of the checkout's `project.json` when
+there is one: the required names are the secrets, and the others are plain. Names the deployment
+supplies itself are left out (`deploymentSuppliedEnvironmentNames`). Without `project.json` they
+come from `environmentNames.required` and `app.env` as before.
+
 ## Single-command `devkit setup`
 
 `devkit setup [--node <ssh-alias>] [--local] [--env-file <file>] [--dirty] [-e <env>] [--json]` executes the complete first release of a clean project checkout in four deterministic stages:
 
 1. `bind` — binds the deployment environment to the target node when no binding exists yet.
 2. `first-host` — provisions runtime/state directories, bare repository, and registries idempotently.
-3. `env` — installs `--env-file` atomically (`0600`) when given, initializes an empty `0600` file if no required secrets are declared, and fails fast naming missing secret keys (never values).
+3. `env` — installs `--env-file` atomically (`0600`) when given, initializes an empty `0600` file if no required secrets are declared, and fails fast naming missing secret keys (never values). With a `project.json` it does more:
+   - it takes the required names from `env.variables`;
+   - locally, it refuses a value without its declared shape, or an empty required value, by name (`setup-env-invalid`);
+   - it refuses a name `environmentNames.required` asks for that the declaration does not declare (`setup-env-undeclared`).
 4. `deploy` — runs target gates, builds, activates, and verifies the first release (repositories declaring `productRelease` must run `devkit verify --gate .` first).
 
 ## Error guidance, failed-role log tails and agent-safe output

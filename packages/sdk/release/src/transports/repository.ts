@@ -1,6 +1,12 @@
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
+import { z } from 'zod';
 import { canonicalJson, isMissing, orNullWhenAbsent } from '../../../src/index.ts';
+import {
+  type EnvironmentFileState,
+  EnvironmentFileStateSchema,
+  readEnvironmentFileState,
+} from '../build/environment-file-state.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
 import { releaseRuntimeRoot } from '../contract/project-schema.ts';
@@ -19,6 +25,7 @@ import {
   isUnsettledInitialProjection,
   readServingCompositionState,
   SERVING_COMPOSITION_PROJECTION,
+  type ServingComposition,
   ServingCompositionSchema,
   unsettledServingMessage,
 } from '../plan/serving-composition.ts';
@@ -144,6 +151,7 @@ async function readRemoteProductionIdentity(
       pointer,
       SERVING_COMPOSITION_PROJECTION,
       includeComposition ? 'composition' : 'identity',
+      config.project.environmentFile,
     ]),
   });
   const current = await runStageCommand({
@@ -178,6 +186,11 @@ async function readRemoteProductionIdentity(
         'serving-composition-invalid',
         `the active release marker in environment "${environment}" is unreadable or invalid`,
       );
+    if (code === 'serving-composition-environment-unreadable')
+      throw new ServingCompositionRefusal(
+        'serving-composition-environment-unreadable',
+        `the environment file ${config.project.environmentFile} in environment "${environment}" cannot be read, so the plan cannot tell whether the outputs it would reuse were built with it`,
+      );
     const label =
       environment === 'production'
         ? 'Production release identity'
@@ -196,16 +209,22 @@ async function readRemoteProductionIdentity(
   }
   const currentLink = path.join(releaseRuntimeRoot(config.project), 'current');
   const validatedRuntimeSha = parseCurrentReleaseSha(runtimeSha, currentLink);
-  let servingComposition: ReturnType<typeof ServingCompositionSchema.parse> | undefined;
+  let servingComposition: ServingComposition | undefined;
+  let environmentFile: EnvironmentFileState | undefined;
   if (compositionLine) {
     const parsedComposition: unknown = JSON.parse(compositionLine);
     if (isUnsettledInitialProjection(parsedComposition)) return null;
-    servingComposition = ServingCompositionSchema.parse(parsedComposition);
+    const { environmentFile: projectedEnvironmentFile, ...composition } = z
+      .looseObject({ environmentFile: z.unknown() })
+      .parse(parsedComposition);
+    servingComposition = ServingCompositionSchema.parse(composition);
+    environmentFile = EnvironmentFileStateSchema.parse(projectedEnvironmentFile);
   }
   return ProductionIdentitySchema.parse({
     runtimeSha: validatedRuntimeSha,
     lineageAnchorSha,
     ...(servingComposition ? { servingComposition } : {}),
+    ...(environmentFile ? { environmentFile } : {}),
   });
 }
 
@@ -235,7 +254,14 @@ export async function resolveLocalProductionIdentity(
       compositionState.status === 'settled' ? compositionState.composition : null;
     return ProductionIdentitySchema.parse({
       runtimeSha,
-      ...(servingComposition ? { servingComposition } : {}),
+      ...(servingComposition
+        ? {
+            servingComposition,
+            environmentFile: await readEnvironmentFileState(
+              config.project.environmentFile,
+            ),
+          }
+        : {}),
       lineageAnchorSha: await readTrustedLineageAnchor(
         releaseRuntimeRoot(config.project),
         runtimeSha,
@@ -445,6 +471,6 @@ export async function createExactSourceBundle(
  */
 export function currentReleaseNodeScript(): string {
   return portableNodeScript(
-    'target="$1"; pointer="$2"; if [ -L "$target" ]; then runtime=$(basename "$(devkit_resolve_path "$target")"); elif [ ! -e "$target" ]; then exit 0; else echo "current exists but is not a symlink" >&2; exit 2; fi; anchor="$runtime"; if [ -f "$pointer" ]; then pointer_runtime=$(sed -n "1p" "$pointer"); pointer_anchor=$(sed -n "2p" "$pointer"); if [ "$pointer_runtime" = "$runtime" ]; then anchor="$pointer_anchor"; fi; fi; printf "%s %s\\n" "$runtime" "$anchor"; if [ "$4" = "composition" ] && [ -f "$target/.release.json" ]; then bun -e "$3" "$target/.release.json"; fi',
+    'target="$1"; pointer="$2"; if [ -L "$target" ]; then runtime=$(basename "$(devkit_resolve_path "$target")"); elif [ ! -e "$target" ]; then exit 0; else echo "current exists but is not a symlink" >&2; exit 2; fi; anchor="$runtime"; if [ -f "$pointer" ]; then pointer_runtime=$(sed -n "1p" "$pointer"); pointer_anchor=$(sed -n "2p" "$pointer"); if [ "$pointer_runtime" = "$runtime" ]; then anchor="$pointer_anchor"; fi; fi; printf "%s %s\\n" "$runtime" "$anchor"; if [ "$4" = "composition" ] && [ -f "$target/.release.json" ]; then bun -e "$3" "$target/.release.json" "$5"; fi',
   );
 }
