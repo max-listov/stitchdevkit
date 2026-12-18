@@ -1,5 +1,5 @@
 import { expect } from 'bun:test';
-import { chmod, chown, lstat, mkdir, symlink, writeFile } from 'node:fs/promises';
+import { chmod, chown, cp, lstat, mkdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { mkdirExactMode } from 'stitchdevkit/fs';
 import { z } from 'zod';
@@ -100,6 +100,28 @@ async function gateUnderSudo(base: string, checkout: string, home: string) {
   return GateOutcomeSchema.parse(JSON.parse(ran.stdout));
 }
 
+/**
+ * The parser's native binding is required at run time and never bundled; the installed package
+ * finds it in its `node_modules`, so the bundle is given the same, readable by the owner.
+ */
+async function carryParserBinding(cliDirectory: string) {
+  const parser = path.dirname(
+    Bun.resolveSync(
+      'oxc-parser/package.json',
+      path.join(repository, 'packages/sdk/quality'),
+    ),
+  );
+  const target = path.join(cliDirectory, 'node_modules', '@oxc-parser');
+  await cp(path.join(parser, '..', '@oxc-parser'), target, {
+    recursive: true,
+    dereference: true,
+  });
+  await requireProcess(
+    ['chmod', '-R', 'a+rX', path.join(cliDirectory, 'node_modules')],
+    cliDirectory,
+  );
+}
+
 /** `devkit-quality gate-status` as the owner, from a bundle the owner can read. */
 async function gateStatusAsOwner(base: string, checkout: string, home: string) {
   const bundle = path.join(base, 'cli', 'gate-status.js');
@@ -117,6 +139,7 @@ async function gateStatusAsOwner(base: string, checkout: string, home: string) {
   );
   await chmod(path.dirname(bundle), 0o755);
   await chmod(bundle, 0o644);
+  await carryParserBinding(path.dirname(bundle));
   return runProcessSync([process.execPath, bundle, 'gate-status', checkout], checkout, {
     uid: OWNER.uid,
     gid: OWNER.gid,

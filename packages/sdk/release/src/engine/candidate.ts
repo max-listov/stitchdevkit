@@ -1,8 +1,7 @@
-import { lstat, readdir, readFile, readlink } from 'node:fs/promises';
+import { lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { sha256Hex } from '../../../src/canonical-json.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
-import { canonicalDigest } from '../../../src/index.ts';
 import type {
   ReleaseHostRequirement,
   ReleaseHostRequirementContext,
@@ -15,6 +14,7 @@ import { describeAttemptFailure } from './attempt.ts';
 import type { RehearsalReceipt } from './evidence-schema.ts';
 import { createReleaseLayout } from './layout.ts';
 import type { ReleaseOptions } from './options-schema.ts';
+import { collectOutputEntries, hashOutputEntries } from './output-tree-digest.ts';
 import { runtimeEnvironmentFor } from './release-binding.ts';
 import {
   type ReusedOutputBindingMap,
@@ -75,43 +75,7 @@ async function hashOutputEntry(
   target: string,
   options?: { assertContinue?: () => void; omitted?: ReadonlySet<string> },
 ): Promise<string> {
-  const entries: Array<{ path: string; kind: 'file' | 'link'; digest: string }> = [];
-  const omitted = options?.omitted;
-  const visit = async (entryPath: string, relativePath: string): Promise<void> => {
-    options?.assertContinue?.();
-    if (omitted?.has(relativePath)) return;
-    const status = await lstat(entryPath);
-    if (status.isSymbolicLink()) {
-      entries.push({
-        path: relativePath,
-        kind: 'link',
-        digest: digest(await readlink(entryPath)),
-      });
-      return;
-    }
-    if (status.isFile()) {
-      entries.push({
-        path: relativePath,
-        kind: 'file',
-        digest: digest(await readFile(entryPath)),
-      });
-      return;
-    }
-    if (!status.isDirectory()) {
-      throw new Error(`Unsupported component output entry: ${entryPath}`);
-    }
-    const children = await readdir(entryPath, { withFileTypes: true });
-    for (const child of children.sort((left, right) =>
-      left.name.localeCompare(right.name),
-    )) {
-      await visit(
-        path.join(entryPath, child.name),
-        relativePath ? `${relativePath}/${child.name}` : child.name,
-      );
-    }
-  };
-  await visit(target, '');
-  return canonicalDigest(entries);
+  return hashOutputEntries(await collectOutputEntries(target, options));
 }
 
 /**

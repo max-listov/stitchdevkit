@@ -13,6 +13,7 @@ const FLAGS = [
   '--backlog-roots',
   '--documentation-roots',
   '--repository-key',
+  '--raw-artifact-registry',
   '--require',
   '--write-stages',
   '--epochs-dir',
@@ -41,7 +42,7 @@ type ParsedArguments =
   | { status: 'parsed'; options: Map<string, string>; paths: string[] }
   | { status: 'refused'; message: string };
 
-/** Split argv into flag values, switches and paths; a flag at the end with no value is refused. */
+/** Split argv into flag values, switches and paths; a flag missing a value or followed by a switch is refused. */
 export function parseArguments(argv: readonly string[]): ParsedArguments {
   const options = new Map<string, string>();
   const paths: string[] = [];
@@ -52,7 +53,7 @@ export function parseArguments(argv: readonly string[]): ParsedArguments {
       options.set(value, '');
     } else if (FLAGS.includes(value)) {
       const argument = argv[index + 1];
-      if (argument === undefined) {
+      if (argument === undefined || SWITCHES.includes(argument)) {
         return { status: 'refused', message: `${value} requires a value` };
       }
       options.set(value, argument);

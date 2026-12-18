@@ -7,6 +7,7 @@ import {
   describeSweptRunScratch,
   runFiniteCommand,
   runTerminalCommand,
+  sweepDeadRunScratch,
   withRunScratch,
 } from 'stitchdevkit';
 import type { HeldNodeRun } from 'stitchdevkit/release';
@@ -40,7 +41,10 @@ import {
   type WaveUsage,
 } from './gate-wave-usage.ts';
 import {
+  ensureGoToolchain,
   GO_TOOLCHAIN_CACHE_ENVIRONMENT,
+  GoToolchainRefusal,
+  MACHINE_GO_TOOLCHAIN_CACHE,
   persistentGoToolchainCache,
 } from './go-toolchain.ts';
 
@@ -345,6 +349,8 @@ async function runAllStages(
           account,
           environment: Bun.env,
         });
+      const goToolchainNotice = await prepareMachineGoToolchain(Bun.env);
+      if (goToolchainNotice !== null) console.error(`→ ${goToolchainNotice}`);
       const accountHome = await gateAccountHome(account);
       const gateAccountGoCache =
         Bun.env[GO_TOOLCHAIN_CACHE_ENVIRONMENT] ||
@@ -456,6 +462,41 @@ async function runAllStages(
   );
 }
 
+/**
+ * The machine's copy of the Go toolchain, asked for as root before the stages go to the gate
+ * account, which then runs that copy instead of keeping a second one (`scripts/go-toolchain.ts`).
+ * An operator who named a cache of their own (`DEVKIT_GO_TOOLCHAIN_CACHE`) keeps to it. A refusal
+ * is said and the run goes on: a stage that needs the compiler asks for it again and is refused
+ * there in the same words, and a stage that does not need it is not held by it.
+ */
+export async function prepareMachineGoToolchain(
+  environment: Readonly<Record<string, string | undefined>>,
+  prepare: () => Promise<unknown> = () =>
+    ensureGoToolchain({ cacheRoot: MACHINE_GO_TOOLCHAIN_CACHE }),
+): Promise<string | null> {
+  if (environment[GO_TOOLCHAIN_CACHE_ENVIRONMENT]) return null;
+  try {
+    await prepare();
+    return null;
+  } catch (error) {
+    // tolerates: a refusal to provide the compiler, which the stage that needs it meets again.
+    if (!(error instanceof GoToolchainRefusal)) throw error;
+    return `go toolchain not prepared for the gate account: ${error.message}`;
+  }
+}
+
+/**
+ * The workspaces of gate runs that died without removing them, swept before a full disk refuses
+ * this one. A gate the OOM killer stopped leaves its snapshot and its install (gigabytes) behind,
+ * and only the next gate's scratch sweeps them, which the disk guard refused to start.
+ */
+async function reclaimDeadGateScratch(): Promise<string | null> {
+  const resolved = await resolveGateAccount(Bun.env);
+  if (resolved === null) return null;
+  const { swept } = await sweepDeadRunScratch({ prefix: 'gates', owner: resolved.owner });
+  return swept.length === 0 ? null : describeSweptRunScratch(swept);
+}
+
 /* The controller runs under `GATE_UMASK`, so every stage inherits 022, not a private shell umask. */
 if (import.meta.main)
   process.exit(
@@ -464,6 +505,7 @@ if (import.meta.main)
         label: 'stitchdevkit-gates',
         script: import.meta.path,
         run: runAllStages,
+        reclaim: reclaimDeadGateScratch,
       }),
     ),
   );

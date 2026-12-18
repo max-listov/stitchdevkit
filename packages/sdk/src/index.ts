@@ -214,7 +214,12 @@ export {
   readOriginRevisionFloor,
   replicateReleaseOrigin,
 } from './release-origin-replica.ts';
-export { acquireRunScratch, type RunScratch, withRunScratch } from './run-scratch.ts';
+export {
+  acquireRunScratch,
+  type RunScratch,
+  sweepDeadRunScratch,
+  withRunScratch,
+} from './run-scratch.ts';
 export {
   type RunScratchCleanupOperation,
   RunScratchCleanupOperationSchema,

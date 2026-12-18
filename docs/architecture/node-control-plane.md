@@ -4,7 +4,7 @@ description: Canonical model for node-local releases, immutable serving, environ
 type: architecture
 status: active
 created: 2026-08-23
-updated: 2026-12-16 11:36 +04:00
+updated: 2026-12-18 14:21 +04:00
 ---
 
 # Symmetric node control plane
@@ -438,7 +438,13 @@ Observation bounds are declared rather than assumed:
 - **How long.** 30 seconds, which is the transport's ceiling for a stream and not a
   choice. The consumer resubscribes, and nothing is lost at the seam: the first frame of
   every subscription is `opened` and carries the whole summary, so a reader that
-  reconnects is synchronised by the reconnection.
+  reconnects is synchronised by the reconnection. The renewal walks nothing: a tree is
+  watched once however many subscriptions read it, and its watch outlives the last one by
+  60 seconds (`WORKTREE_WATCH_LINGER_MS`, twice the window), so the next subscription finds
+  it and only reads the summary. A watch per subscription walked the whole tree on every
+  renewal; measured on a node whose panel held eight trees, that was twenty-two walks a
+  minute and a third of a core with nothing changing. A walk asks git for ignores once per
+  level of the tree, not once per directory.
 
 Two details are load-bearing and both were established by mutation rather than
 reasoning. `.git` is ignored except `index` and `HEAD`, and git is run with

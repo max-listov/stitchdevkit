@@ -20,7 +20,7 @@ export const BACKLOG_USAGE = [
   '  --fields <a,b>              frontmatter fields carrying references',
   '  --keys <a,b>                repository keys a reference may name',
   '  --repository-key <owner/repo>  this repository, so a requester naming it is refused',
-  '  --raw-artifact-registry <file> exact SHA-256 evidence registry; directory entries grant no exemption',
+  '  --raw-artifact-registry <file> exact SHA-256 raw-artifact registry; directory entries grant no exemption',
   '  --source <dir>              checkout of the paired source repository (default: the sibling named after it)',
   '  --require <field:date>      a field this repository requires, from a date',
   '',

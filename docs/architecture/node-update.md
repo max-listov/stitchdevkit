@@ -3,7 +3,7 @@ title: Updating DevKit with one command
 description: Operator commands, the declared delivery source and the verified installation of the node's signed surface.
 status: active
 created: 2026-10-02 21:27 +07:00
-updated: 2026-12-12 09:51 +04:00
+updated: 2026-12-17 21:56 +04:00
 type: architecture
 ---
 
@@ -165,7 +165,11 @@ launchd appends the job's output to `logs/node-update.log` under the surface dir
 nothing from it by itself. `devkit update` holds the limit (`node/update/scheduled-log.ts`): before
 its work a log larger than 1 MiB is cut to its last 256 KiB of whole lines, in the same file,
 because launchd opened it before the job started and writes through that descriptor. At four
-result lines an hour this is several weeks of run history.
+result lines an hour this is several weeks of run history. In `apply` mode on macOS, the same
+preflight delegates to `rotateLaunchdProcessLogs` (`supervisor/launchd-log-rotation.ts`, which
+`boundNodeUpdateLog` also shares) to rotate `logs/process/*.log` in place (16 MiB limit, 256 KiB
+retained tail, up to 3 backups) even when updates are held or unbound, reporting any per-file error
+via `onError` without failing the update.
 
 The Mac job starts after the user logs in, at the nearest calendar interval. If an interval is
 missed during sleep, launchd coalesces the missed events into one run after wake. A Mac that was

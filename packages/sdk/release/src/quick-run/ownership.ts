@@ -18,6 +18,7 @@ import {
   MAX_QUICK_RUN_STOP_TIMEOUT_MS,
   MIN_QUICK_RUN_STOP_TIMEOUT_MS,
   QuickRunNameSchema,
+  type QuickRunProcessType,
   QuickRunRefusal,
   type QuickRunRestartPolicy,
   QuickRunRestartPolicySchema,
@@ -47,6 +48,7 @@ export interface QuickRunOwnershipRecord {
   cpuPercent: number;
   restart: QuickRunRestartPolicy;
   stopTimeoutMs: number;
+  processType?: QuickRunProcessType;
   digest: string;
 }
 

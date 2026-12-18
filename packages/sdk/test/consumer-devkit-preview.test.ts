@@ -26,7 +26,7 @@ const ARCHIVE = new Uint8Array(Buffer.from('synthetic-stitchdevkit-preview-archi
 const BUILD_HASH = createHash('sha256').update(ARCHIVE).digest('hex');
 const SHORT = BUILD_HASH.slice(0, 12);
 const ARCHIVE_SRI = `sha512-${createHash('sha512').update(ARCHIVE).digest('base64')}`;
-const SPEC = `file:vendor/stitchdevkit/stitchdevkit-preview-${SHORT}.tgz`;
+const SPEC = `file:./vendor/stitchdevkit/stitchdevkit-preview-${SHORT}.tgz`;
 const PREVIEW_VERSION = '0.312.1';
 const NPM_VERSION = '0.312.0';
 
@@ -90,16 +90,19 @@ async function previewConsumer(
       2,
     )}\n`,
   );
-  await mkdir(path.join(root, '.devkit'), { recursive: true });
+  await mkdir(path.join(root, '.devkit/previews'), { recursive: true });
   if (options.receipt !== false)
     await writeFile(
-      path.join(root, '.devkit/devkit-preview.json'),
+      path.join(root, '.devkit/previews/stitchdevkit.json'),
       `${JSON.stringify(
         {
-          schema: 'consumer-devkit-preview/v1',
+          schema: 'package-preview/v1',
+          name: 'stitchdevkit',
           version: PREVIEW_VERSION,
-          buildHash: BUILD_HASH,
+          archive: `vendor/stitchdevkit/stitchdevkit-preview-${SHORT}.tgz`,
+          sha256: BUILD_HASH,
           npmVersion: NPM_VERSION,
+          declaredSpecs: { 'package.json': NPM_VERSION },
           source: { commit: 'c'.repeat(40), dirty: true },
           installedAt: '2026-12-11T18:30:00.000Z',
         },
@@ -158,6 +161,9 @@ describe('a consumer releases with a DevKit preview and returns to npm', () => {
       `devkit consumer-update . --version ${PREVIEW_VERSION}`,
     );
     expect(doctor.checks.some((check) => check.id === 'dev-delivery-active')).toBe(false);
+    expect(doctor.checks.some((check) => check.id === 'package-preview-active')).toBe(
+      false,
+    );
 
     await assertNoConsumerDevDeliveryForRelease(root);
   });
@@ -181,11 +187,19 @@ describe('a consumer releases with a DevKit preview and returns to npm', () => {
     /* A manifest that still pins the npm version beside a receipt says how to make it a preview. */
     const pinnedToNpm = await previewConsumer({ manifestSpec: PREVIEW_VERSION });
     await expect(verifyInstalledConsumerRelease(pinnedToNpm)).rejects.toThrow(
-      `pin stitchdevkit as "${SPEC}" in package.json (an \`overrides\` entry is not a preview), or install the preview again from the DevKit checkout with \`bun run dev:deliver --consumer <dir> --preview --confirm\``,
+      'devkit preview add <package-dir | archive.tgz> --confirm',
     );
 
     const beside = await previewConsumer({ devBackup: true });
-    await expect(verifyInstalledConsumerRelease(beside)).rejects.toThrow('both present');
+    await expect(assertNoConsumerDevDeliveryForRelease(beside)).rejects.toThrow(
+      'release-dev-delivery-refused',
+    );
+    const besideDoctor = await doctorConsumer({ root: beside });
+    expect(
+      besideDoctor.checks.some(
+        (check) => check.id === 'legacy-preview-form' && check.blocking,
+      ),
+    ).toBe(true);
   });
 
   test('consumer-update takes the preview back to npm: the pin, the receipt and the archive', async () => {
@@ -201,7 +215,7 @@ describe('a consumer releases with a DevKit preview and returns to npm', () => {
       mode: 'npm-update',
       installedVersion: NPM_VERSION,
       targetVersion: PREVIEW_VERSION,
-      retireReceiptPath: path.join(root, '.devkit/devkit-preview.json'),
+      retireReceiptPath: path.join(root, '.devkit/previews/stitchdevkit.json'),
       retireArchivePath: path.join(
         root,
         `vendor/stitchdevkit/stitchdevkit-preview-${SHORT}.tgz`,

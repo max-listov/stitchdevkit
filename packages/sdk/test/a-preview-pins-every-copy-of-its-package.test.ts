@@ -5,8 +5,10 @@ import path from 'node:path';
 import { runProcess } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import { parseBunLockText } from '../src/bun-lockfile.ts';
-import { inspectPackagePreviews, retirePackagePreview } from '../src/package-preview.ts';
+import { readdirOrEmpty } from '../src/fs-presence.ts';
+import { inspectPackagePreviews } from '../src/package-preview.ts';
 import { previewPackage } from '../src/package-preview-add.ts';
+import { retirePackagePreview } from '../src/package-preview-retire.ts';
 
 /*
  * A previewed package reaches a consumer directly and through a package that depends on it at an
@@ -208,6 +210,6 @@ describe('a package preview pins every copy of its package', () => {
       );
       expect(frozen.exitCode).toBe(0);
     }
-    expect(await readdir(path.join(root, 'vendor', KIT))).toEqual([]);
+    expect(await readdirOrEmpty(path.join(root, 'vendor', KIT))).toEqual([]);
   });
 });

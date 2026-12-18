@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { applyEdits, modify, parse } from 'jsonc-parser';
 import { z } from 'zod';
+import { bunCatalogEntry } from '../bun-catalog.ts';
 import {
   declarationAgreesWithPin,
   isPreviewPin,
@@ -55,49 +56,6 @@ function declared(manifest: unknown, pins: Readonly<Record<string, string>>) {
   return found;
 }
 
-const CatalogEntriesSchema = z.record(z.string(), z.string());
-const CatalogsSchema = z.record(z.string(), CatalogEntriesSchema);
-
-/**
- * Where a workspace root keeps its Bun catalogs: the default one as `catalog` and the named ones as
- * `catalogs`, each under `workspaces` or at the top of the manifest. Both places are read by `bun install`.
- */
-function catalogLocations(root: unknown, catalog: string) {
-  if (typeof root !== 'object' || root === null) return [];
-  const workspaces: unknown = Reflect.get(root, 'workspaces');
-  const containers: Array<{ value: object; prefix: string[] }> = [];
-  if (typeof workspaces === 'object' && workspaces !== null && !Array.isArray(workspaces))
-    containers.push({ value: workspaces, prefix: ['workspaces'] });
-  containers.push({ value: root, prefix: [] });
-  const found: Array<{ entries: Record<string, string>; path: string[] }> = [];
-  for (const { value, prefix } of containers) {
-    if (catalog === 'default') {
-      const entries = CatalogEntriesSchema.safeParse(Reflect.get(value, 'catalog'));
-      if (entries.success)
-        found.push({ entries: entries.data, path: [...prefix, 'catalog'] });
-    }
-    const named = CatalogsSchema.safeParse(Reflect.get(value, 'catalogs'));
-    const entries = named.success ? named.data[catalog] : undefined;
-    if (entries) found.push({ entries, path: [...prefix, 'catalogs', catalog] });
-  }
-  return found;
-}
-
-/**
- * What a `catalog:` or `catalog:<name>` declaration stands for: the entry of the workspace root's catalog
- * and where in the root manifest it is written. Null when the spec is not a catalog reference or the root
- * has no such entry (a dangling reference is `bun install`'s to refuse, not a disagreement with a pin).
- */
-function catalogEntry(root: unknown, name: string, spec: string) {
-  if (!spec.startsWith('catalog:')) return null;
-  const catalog = spec.slice('catalog:'.length).trim() || 'default';
-  for (const { entries, path } of catalogLocations(root, catalog)) {
-    const value = entries[name];
-    if (value !== undefined) return { value, path: [...path, name] };
-  }
-  return null;
-}
-
 /**
  * Every direct declaration of a package the suite pins, and every override that forces one, that
  * disagrees with the pin: an exact pin is agreed to by the same version (a direct declaration may be
@@ -139,7 +97,7 @@ export function findAlignment(input: {
         const required = input.pins[entry.name];
         if (required === undefined) continue;
         if (entry.spec.startsWith('catalog:')) {
-          const catalog = catalogEntry(rootManifest, entry.name, entry.spec);
+          const catalog = bunCatalogEntry(rootManifest, entry.name, entry.spec);
           if (catalog === null || input.root === undefined) continue;
           const at = catalog.path.join('.');
           if (

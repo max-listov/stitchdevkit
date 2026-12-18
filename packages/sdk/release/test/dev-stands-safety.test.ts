@@ -25,6 +25,7 @@ import { readNodeDevStands } from '../src/node/dev-stands/read.ts';
 import { validateRecoverablePath } from '../src/node/dev-stands/recoverable-path-validation.ts';
 import { NodeCliUsageError } from '../src/node/release/cli-arguments.ts';
 import { admitRun } from '../src/run/admission.ts';
+import { NO_PROCESSES } from './fixtures/no-processes.ts';
 import { restoreSealedFixtureDirectories } from './fixtures/sealed-fixture.ts';
 
 const tempRoot = temporaryRoots({ beforeRemoval: restoreSealedFixtureDirectories });
@@ -240,6 +241,7 @@ describe('dev stands path safety and fail-closed guards', () => {
     await writeFile(path.join(fixture.projectRoot, '.env'), 'SECRET=keep\n');
     await expect(
       parkDevStand({
+        procRoot: NO_PROCESSES,
         standId: 'demo-stand',
         profileFile: fixture.profileFile,
         systemdUnitDir: fixture.unitDir,
@@ -269,6 +271,7 @@ describe('dev stands path safety and fail-closed guards', () => {
     await symlink(outside, path.join(p1, 'dist'));
     await expect(
       parkDevStand({
+        procRoot: NO_PROCESSES,
         standId: 'demo-stand',
         profileFile: f1.profileFile,
         systemdUnitDir: f1.unitDir,
@@ -287,6 +290,7 @@ describe('dev stands path safety and fail-closed guards', () => {
     await symlink(outside, path.join(p2, 'apps/web'));
     await expect(
       parkDevStand({
+        procRoot: NO_PROCESSES,
         standId: 'demo-stand',
         profileFile: f2.profileFile,
         systemdUnitDir: f2.unitDir,
@@ -341,6 +345,7 @@ describe('dev stands path safety and fail-closed guards', () => {
     expect(read.stands[0]?.state).toBe('unknown');
     await expect(
       parkDevStand({
+        procRoot: NO_PROCESSES,
         standId: 'demo-stand',
         profileFile: f3Profile,
         systemdUnitDir: f3UnitDir,
@@ -448,6 +453,7 @@ describe('dev stands path safety and fail-closed guards', () => {
     ]) {
       await expect(
         parkDevStand({
+          procRoot: NO_PROCESSES,
           standId: id,
           profileFile: fixture.profileFile,
           systemdUnitDir: fixture.unitDir,
@@ -456,6 +462,7 @@ describe('dev stands path safety and fail-closed guards', () => {
       ).rejects.toMatchObject({ code: 'stand-permanent' });
     }
     const swept = await sweepIdleDevStands({
+      procRoot: NO_PROCESSES,
       profileFile: fixture.profileFile,
       systemdUnitDir: fixture.unitDir,
       roleOptions: fixture.roleOptions,
@@ -488,6 +495,7 @@ describe('dev stands path safety and fail-closed guards', () => {
     try {
       await expect(
         parkDevStand({
+          procRoot: NO_PROCESSES,
           standId: 'demo-stand',
           profileFile: fixture.profileFile,
           systemdUnitDir: fixture.unitDir,
@@ -518,6 +526,7 @@ describe('dev stands path safety and fail-closed guards', () => {
     expect(observed.stands[0]?.state).toBe('unknown');
     await expect(
       parkDevStand({
+        procRoot: NO_PROCESSES,
         standId: 'demo-stand',
         profileFile: fixture.profileFile,
         systemdUnitDir: fixture.unitDir,
@@ -525,6 +534,7 @@ describe('dev stands path safety and fail-closed guards', () => {
       }),
     ).rejects.toMatchObject({ code: 'activity-unavailable' });
     const swept = await sweepIdleDevStands({
+      procRoot: NO_PROCESSES,
       profileFile: fixture.profileFile,
       systemdUnitDir: fixture.unitDir,
       roleOptions: fixture.roleOptions,
@@ -588,6 +598,7 @@ describe('dev stands path safety and fail-closed guards', () => {
     expect(unloaded.stands[0]?.roles[0]?.status).toBe('unknown');
     await expect(
       parkDevStand({
+        procRoot: NO_PROCESSES,
         standId: 'demo-stand',
         profileFile: fixture.profileFile,
         systemdUnitDir: fixture.unitDir,
@@ -613,6 +624,7 @@ describe('dev stands path safety and fail-closed guards', () => {
     );
     await expect(
       parkDevStand({
+        procRoot: NO_PROCESSES,
         standId: 'demo-stand',
         profileFile: fixture.profileFile,
         systemdUnitDir: fixture.unitDir,
@@ -644,6 +656,7 @@ describe('dev stands path safety and fail-closed guards', () => {
     ).rejects.toMatchObject({ code: 'state-unreadable' });
     await expect(
       parkDevStand({
+        procRoot: NO_PROCESSES,
         standId: 'demo-stand',
         profileFile: fixture.profileFile,
         systemdUnitDir: fixture.unitDir,
@@ -729,6 +742,7 @@ describe('dev stands path safety and fail-closed guards', () => {
     expect(observed.stands[0]?.state).toBe('idle');
 
     const parked = await parkDevStand({
+      procRoot: NO_PROCESSES,
       standId: 'demo-stand',
       profileFile: fixture.profileFile,
       systemdUnitDir: fixture.unitDir,
@@ -743,6 +757,7 @@ describe('dev stands path safety and fail-closed guards', () => {
     await mkdir(lateLeftover, { recursive: true });
     await writeFile(path.join(lateLeftover, 'stale.bin'), 'leftover-data\n');
     const swept = await sweepIdleDevStands({
+      procRoot: NO_PROCESSES,
       profileFile: fixture.profileFile,
       systemdUnitDir: fixture.unitDir,
       roleOptions: fixture.roleOptions,
@@ -758,6 +773,7 @@ describe('dev stands path safety and fail-closed guards', () => {
     expect(
       (
         await sweepIdleDevStands({
+          procRoot: NO_PROCESSES,
           profileFile: fixture.profileFile,
           systemdUnitDir: fixture.unitDir,
           roleOptions: fixture.roleOptions,
@@ -844,6 +860,7 @@ describe('dev stands path safety and fail-closed guards', () => {
     expect(observed.stands[0]?.state).toBe('unknown');
 
     const swept = await sweepIdleDevStands({
+      procRoot: NO_PROCESSES,
       profileFile: fixture.profileFile,
       systemdUnitDir: fixture.unitDir,
       roleOptions: fixture.roleOptions,

@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { ProductionRuntimeManifestSchema } from '../src/contract/runtime-manifest.ts';
 import { readPorcelainRecords } from '../src/engine/git-porcelain.ts';
 import { createEngineOwnedReleasePaths } from '../src/engine/owned-release-paths.ts';
 import type { PreparedIgnored } from '../src/engine/prepared-ignored.ts';
@@ -197,6 +198,10 @@ describe('a registered worktree is removed only when nothing in it can be somebo
 });
 
 describe('the manifest of a release being removed is read, not required', () => {
+  const unitSha = 'a'.repeat(64);
+  const timerSha = 'b'.repeat(64);
+  const policySha = 'c'.repeat(64);
+
   test('a missing, unparseable or foreign manifest names no target', () => {
     expect(readManifestTargets(null)).toEqual([]);
     expect(readManifestTargets('')).toEqual([]);
@@ -204,6 +209,193 @@ describe('the manifest of a release being removed is read, not required', () => 
     expect(readManifestTargets(JSON.stringify({ schema: 'something-older' }))).toEqual(
       [],
     );
+    expect(
+      readManifestTargets(
+        JSON.stringify({ schema: 'runtime-manifest/v1', targets: 'not-an-array' }),
+      ),
+    ).toEqual([]);
+  });
+
+  test('reads systemd unit and journal ownership from a historical runtime-manifest/v1 rejected by the strict namespace regex', () => {
+    const legacyManifest = {
+      schema: 'runtime-manifest/v1',
+      identity: {
+        schemaVersion: 1,
+        projectId: 'sample-app',
+        deploymentId: 'primary',
+        environment: 'production',
+      },
+      releaseSha: '1'.repeat(40),
+      rollbackIdentity: null,
+      policy: {
+        mode: 'production',
+        dev: false,
+        watch: false,
+        hmr: false,
+        build: false,
+        typecheck: false,
+      },
+      targets: [
+        {
+          id: 'sample-app',
+          lifecycle: 'continuous',
+          criticality: 'critical',
+          probes: [],
+          resourceBudget: { memoryMb: 200, cpuPercent: 100 },
+          kind: 'systemd',
+          unit: 'sample-app.service',
+          operator: {
+            app: 'sample-app',
+            process: 'sample-app',
+            log: {
+              kind: 'journal',
+              namespace: 'legacy-cb980552199569d85f6c663c',
+            },
+            boot: {
+              unitFragmentSha256: unitSha,
+              executable: 'dist/index.js',
+              cwd: '.',
+              environmentFile: 'runtime/systemd/sample-app.environment',
+              logLifecycle: {
+                schema: 'managed-log-lifecycle-evidence/v1',
+                status: 'ready',
+                authority: 'systemd-journal-namespace',
+                namespace: 'legacy-cb980552199569d85f6c663c',
+                policySha256: policySha,
+                desired: {
+                  schema: 'managed-log-lifecycle/v1',
+                  authority: 'systemd-journal-namespace',
+                  maxUseBytes: 268_435_456,
+                  maxRetentionSec: 1_209_600,
+                  retainedGenerations: 8,
+                  compression: true,
+                },
+                effective: null,
+                reason: null,
+              },
+              probe: { kind: 'application-state', timeoutMs: 30_000 },
+            },
+          },
+        },
+        {
+          id: 'retired-worker',
+          kind: 'retired-supervisor',
+          processName: 'retired-worker',
+        },
+      ],
+      routes: [],
+    };
+    expect(ProductionRuntimeManifestSchema.safeParse(legacyManifest).success).toBe(false);
+    expect(readManifestTargets(JSON.stringify(legacyManifest))).toEqual([
+      {
+        kind: 'systemd',
+        unit: 'sample-app.service',
+        operator: {
+          boot: {
+            unitFragmentSha256: unitSha,
+            logLifecycle: { policySha256: policySha },
+          },
+        },
+      },
+    ]);
+  });
+
+  test('reads scheduled targets with legacy namespaces and tolerates null logLifecycle without granting journal ownership', () => {
+    const manifest = {
+      schema: 'runtime-manifest/v1',
+      targets: [
+        {
+          kind: 'systemd',
+          unit: 'nightly-sync.service',
+          operator: {
+            log: { kind: 'journal', namespace: 'legacy-00112233445566778899aabb' },
+            schedule: {
+              timer: 'nightly-sync.timer',
+              unitFragmentSha256: unitSha,
+              timerFragmentSha256: timerSha,
+            },
+          },
+        },
+        {
+          kind: 'systemd',
+          unit: 'plain-api.service',
+          operator: {
+            boot: {
+              unitFragmentSha256: unitSha,
+              logLifecycle: null,
+            },
+          },
+        },
+      ],
+    };
+    expect(readManifestTargets(JSON.stringify(manifest))).toEqual([
+      {
+        kind: 'systemd',
+        unit: 'nightly-sync.service',
+        operator: {
+          schedule: {
+            timer: 'nightly-sync.timer',
+            unitFragmentSha256: unitSha,
+            timerFragmentSha256: timerSha,
+          },
+        },
+      },
+      {
+        kind: 'systemd',
+        unit: 'plain-api.service',
+        operator: {
+          boot: {
+            unitFragmentSha256: unitSha,
+            logLifecycle: null,
+          },
+        },
+      },
+    ]);
+  });
+
+  test('negative controls: rejects traversal unit/timer names and malformed boot or logLifecycle entries', () => {
+    const manifest = {
+      schema: 'runtime-manifest/v1',
+      targets: [
+        {
+          kind: 'systemd',
+          unit: '../escape.service',
+          operator: { boot: { unitFragmentSha256: unitSha } },
+        },
+        {
+          kind: 'systemd',
+          unit: 'sub/app.service',
+          operator: { boot: { unitFragmentSha256: unitSha } },
+        },
+        {
+          kind: 'systemd',
+          unit: 'app.txt',
+          operator: { boot: { unitFragmentSha256: unitSha } },
+        },
+        {
+          kind: 'systemd',
+          unit: 'job.service',
+          operator: {
+            schedule: {
+              timer: '../escape.timer',
+              unitFragmentSha256: unitSha,
+              timerFragmentSha256: timerSha,
+            },
+          },
+        },
+        {
+          kind: 'systemd',
+          unit: 'unproven-boot.service',
+          operator: { boot: {} },
+        },
+        {
+          kind: 'systemd',
+          unit: 'unproven-journal.service',
+          operator: { boot: { unitFragmentSha256: unitSha, logLifecycle: {} } },
+        },
+      ],
+    };
+    expect(readManifestTargets(JSON.stringify(manifest))).toEqual([]);
   });
 });
 

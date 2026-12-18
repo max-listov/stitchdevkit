@@ -4,7 +4,7 @@ description: One-command exact-SHA state machine, immutable outputs and recovery
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-17 09:31 +04:00
+updated: 2026-12-17 23:53 +04:00
 ---
 
 # Release engine
@@ -1762,8 +1762,9 @@ reader of the file refuses them by name.
 
 ### The private file's grammar
 
-The private file is read the way the application reads it: `readEnvFile` of `stitchkit/env/file`
-(`engine/environment-file-reading.ts`), which accepts only lines that Bun, Node and `dotenv` read
+The private file is read the way the application reads it: `readEnvFile(path, { required: true })`
+and `parseEnvFileText(text, { source })` of `stitchkit/env/file`
+(`engine/environment-file-reading.ts`), which accept only lines that Bun, Node and `dotenv` read
 alike. Every reader of the file in the engine uses it:
 
 - the release's admission;
@@ -1774,9 +1775,15 @@ alike. Every reader of the file in the engine uses it:
 A line the grammar refuses is refused before anything moves, naming the file and the line and never
 the line's text. For example, `PASSWORD=ab#cd` is refused as `line 2: quote a value that contains #`.
 
-StitchKit exports no text parser, so a payload that is not a file yet is written `0600` into a run
-scratch directory and read there (`readEnvironmentText`). DevKit's own dotenv grammar is gone. The
-`dotenv` parser remains only where a file's values are gathered for redaction.
+A payload that is not a file yet is parsed in memory through `parseEnvFileText` after the 256 KiB
+bound and strict UTF-8 decoding (`readEnvironmentText`), with no temporary file written to disk.
+DevKit has no `dotenv` runtime
+dependency: release-log redaction reads the file with its own linear-time tolerant extractor
+(`readEnvironmentFileValues` in `engine/env.ts`), using lossy UTF-8 decoding, skipping malformed
+lines, keeping duplicate keys, emitting both pre-`#` and inline-`#` values when `#` is not preceded
+by horizontal whitespace, and emitting unique newline-only, fully unescaped, and raw double-quoted
+variants (plus raw and unescaped quote escapes for single/backtick quotes, and the unquoted line
+when trailing text follows a same-line closing quote).
 
 ### systemd reads the same file by another grammar
 
@@ -1816,7 +1823,9 @@ file it writes.
 ### The variables a project declares
 
 A project with a declaration (`project.json`, `stitchkit/declaration`) has one list of its variables:
-`env.variables`, with each variable's name, shape, whether it is required, and an enum's members.
+`env.variables`, with each variable's name, shape, whether it is required, an enum's members, and
+(in schema version 2) whether it is `secret`. Schema version 1 is also accepted during the
+one-release migration window; its `secrecy` stays `undefined` rather than defaulting to `false`.
 
 Before a release that switches, the admission reads `project.json` at the released commit from the
 node's repository. It then refuses with `environment-declaration-unmet: <file> against project.json
@@ -1825,6 +1834,7 @@ at <sha>: …` for:
 - a required variable that is absent, or empty (`stitchkit/env` reads an empty value as unset);
 - a value that does not have its shape:
   - integer: `z.coerce.number().int()`
+  - number: `z.coerce.number()`
   - boolean: `z.stringbool()`
   - url: `z.url()`
   - enum: one of its members
@@ -1846,10 +1856,14 @@ place (`deploymentSuppliedEnvironmentNames`):
 - the database names, but only when the node issued this deployment a database (`nodeIssuedDatabase`).
   Otherwise the deployment keeps the database its private file points at.
 
-A project without `project.json` works as before, and the release declaration's
-`environmentNames.required` / `app.env.secret` are its list. Decision (agent): those lists stay as the
-fallback until declaration version 2. They also remain the names hermetic builds declare and stage
-logs mask, until version 2 of the declaration says which variables are secret.
+When `project.json` at the released commit uses schema version 2, stage-log redaction
+(`engine/stage-log-redaction.ts`, `engine/run/stage-runner.ts`) branches on `schemaVersion` and uses
+`env.variables[].secret` as the authoritative per-variable decision for declared names (`true`
+redacts regardless of name, `false` does not redact by name). Value-shape redaction (URL credentials
+and known token prefixes) still runs for every value, and undeclared names keep the heuristic
+fallback. Schema version 1 and projects without `project.json` keep `environmentNames.required` /
+`app.env.secret` and name heuristics; an unreadable or invalid `project.json` causes stage-log
+creation to fail closed (`redaction-source-unavailable`).
 
 `devkit doctor` holds `.env.example` to the declaration (`env-example`, blocking). The example has to
 name exactly the declared variables, and it is read by the same grammar.

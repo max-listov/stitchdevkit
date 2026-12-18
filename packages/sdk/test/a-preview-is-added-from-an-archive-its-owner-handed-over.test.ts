@@ -4,8 +4,9 @@ import path from 'node:path';
 import { runProcess } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import { sha256Hex } from '../src/canonical-json.ts';
-import { inspectPackagePreviews, retirePackagePreview } from '../src/package-preview.ts';
+import { inspectPackagePreviews } from '../src/package-preview.ts';
 import { runPackagePreviewCli } from '../src/package-preview-cli.ts';
+import { retirePackagePreview } from '../src/package-preview-retire.ts';
 
 /*
  * A package whose tree lives on another machine reaches the consumer as the archive its owner

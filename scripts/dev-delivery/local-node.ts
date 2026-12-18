@@ -34,7 +34,8 @@ import { assessTrafficSwitchDrift } from '../../packages/sdk/release/src/traffic
 import { fileSha256OrNull } from '../../packages/sdk/src/file-sha256.ts';
 import { lstatOrNull } from '../../packages/sdk/src/fs-presence.ts';
 import { nodeTargetRoot } from '../../packages/sdk/src/node-target-root.ts';
-import { assertDevDeliveryTarget, type PackedDevBuild } from './pack.ts';
+import { assertDevDeliveryTarget } from './delivery-target.ts';
+import type { PackedDevBuild } from './pack.ts';
 
 async function assertDeliveredTrafficSwitch(input: {
   layout: TrafficSwitchNodeLayout;

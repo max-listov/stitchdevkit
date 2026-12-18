@@ -13,6 +13,7 @@ import { loadDevStandPassportsByRoot } from '../../host-apps/dev-stand-discovery
 import { readHostAppsProfile } from '../../host-apps/profile.ts';
 import { resolveHostAppsProfileFile } from '../../host-apps/profile-location.ts';
 import { NodeStateLockTimeoutError, withNodeStateLock } from '../state-lock.ts';
+import { discoverCheckoutStands, unitReferencedPaths } from './checkouts.ts';
 import {
   DevStandIdSchema,
   type DevStandPinOutcome,
@@ -87,11 +88,37 @@ interface GroupedStand {
 /**
  * Discover all installed `devkit-dev` stands on this node from `[X-StitchDevKit-DevStand]` units,
  * enriched with `.passport.json` project identity and optional parking policy from
- * `dev-stand-parking.json` (`autoPark`, `permanentServices`).
+ * `dev-stand-parking.json` (`autoPark`, `permanentServices`, `checkouts`), followed by the
+ * checkouts that policy names as stands without roles (`checkouts.ts`).
  * Fails closed on malformed `dev-stand-parking.json`, unreadable unit directory, invalid unit
  * `Lifecycle=` metadata, or conflicting roots/lifecycle metadata for the same stand id.
  */
 export async function discoverNodeDevStands(
+  profileFile?: string,
+  options: { systemdUnitDir?: string | null } = {},
+): Promise<NodeDevStandsConfig> {
+  const config = await discoverNodeUnitStands(profileFile, options);
+  if (config.checkouts === null) return config;
+  return {
+    ...config,
+    stands: [
+      ...config.stands,
+      ...(await discoverCheckoutStands({
+        policy: config.checkouts,
+        stands: config.stands,
+        usedPaths:
+          options.systemdUnitDir === null
+            ? []
+            : await unitReferencedPaths(
+                options.systemdUnitDir ?? DEFAULT_SYSTEMD_UNIT_DIR,
+              ),
+      })),
+    ],
+  };
+}
+
+/** The stands installed as `[X-StitchDevKit-DevStand]` units, without the policy's checkouts. */
+export async function discoverNodeUnitStands(
   profileFile?: string,
   options: { systemdUnitDir?: string | null } = {},
 ): Promise<NodeDevStandsConfig> {
@@ -109,12 +136,14 @@ export async function discoverNodeDevStands(
     units: [],
   };
   const parkingPolicyConfigured = parkingPolicy !== null;
+  const checkouts = parkingPolicy?.checkouts ?? null;
 
   if (options.systemdUnitDir === null) {
     return {
       parkingPolicyConfigured,
       autoPark,
       permanentServices,
+      checkouts,
       stands: [],
     };
   }
@@ -125,6 +154,7 @@ export async function discoverNodeDevStands(
       parkingPolicyConfigured,
       autoPark,
       permanentServices,
+      checkouts,
       stands: [],
     };
   }
@@ -208,6 +238,7 @@ export async function discoverNodeDevStands(
     parkingPolicyConfigured,
     autoPark,
     permanentServices,
+    checkouts,
     stands,
   };
 }

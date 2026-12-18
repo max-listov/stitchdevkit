@@ -8,18 +8,15 @@ import type {
   NodeQueueSnapshot,
   NodeQueueWaiter,
 } from '../packages/sdk/release/src/run/node-queue.ts';
+import { sha256Hex } from '../packages/sdk/src/canonical-json.ts';
 import {
   discoverNpmDevkitDeclarations,
   validateDeclaredPins,
 } from '../packages/sdk/src/installed-npm-declarations.ts';
 import type { NodeRunProgress } from '../packages/sdk/src/run-progress-contract.ts';
 import { assertNoActiveVerifyForConsumer } from '../scripts/dev-delivery/active-run-guard.ts';
-import {
-  deliverDevBuildToConsumer,
-  restoreConsumerDevBuild,
-} from '../scripts/dev-delivery/consumer.ts';
-import { deliverDevkitPreviewToConsumers } from '../scripts/dev-delivery/consumer-preview.ts';
 import { packWorkingTreeDevBuild } from '../scripts/dev-delivery/pack.ts';
+import { deliverDevkitPreviewToConsumers } from '../scripts/dev-delivery.ts';
 import { linuxTest } from './fixtures/native-required.ts';
 import { runProcess, spawnUnderTest } from './fixtures/run-process.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
@@ -319,19 +316,20 @@ describe('dev:deliver leaves published scaffold templates untouched', () => {
 
     const build = await packWorkingTreeDevBuild({ runCheck: false });
     try {
-      const delivered = await deliverDevBuildToConsumer({
-        consumerRoot,
+      const [delivered] = await deliverDevkitPreviewToConsumers({
+        consumerRoots: [consumerRoot],
         build,
+        source: { commit: 'a'.repeat(40), dirty: true },
         confirm: true,
       });
-      expect(delivered.status).toBe('delivered');
+      expect(delivered?.status).toBe('previewed');
 
-      /* Root manifest points at the temporary dev tarball, while the starter template is byte-identical. */
+      /* Root manifest points at the vendor preview archive, while the starter template is byte-identical. */
       const liveRootPkg = JSON.parse(
         await readFile(path.join(consumerRoot, 'package.json'), 'utf8'),
       );
       expect(liveRootPkg.devDependencies.stitchdevkit).toContain(
-        '.devkit/dev-tarballs/stitchdevkit-dev-',
+        'file:./vendor/stitchdevkit/stitchdevkit-preview-',
       );
       expect(await readFile(path.join(templateDir, 'package.json'), 'utf8')).toBe(
         originalTemplatePkg,
@@ -340,7 +338,7 @@ describe('dev:deliver leaves published scaffold templates untouched', () => {
         originalTemplateLock,
       );
 
-      /* Discovery on the consumer root sees only the delivered root, never the starter template. */
+      /* Discovery on the consumer root sees only the previewed root, never the starter template. */
       const discovered = await discoverNpmDevkitDeclarations(consumerRoot);
       expect(discovered.status).toBe('declared');
       if (discovered.status === 'declared') {
@@ -349,22 +347,21 @@ describe('dev:deliver leaves published scaffold templates untouched', () => {
         ]);
       }
 
-      /* Backup records no extra manifests or lockfiles for the skipped starter template. */
-      const backupRaw = JSON.parse(
+      /* Receipt records only package.json in declaredSpecs, never the skipped starter template. */
+      const receiptRaw = JSON.parse(
         await readFile(
-          path.join(consumerRoot, '.devkit/dev-delivery-restore.json'),
+          path.join(consumerRoot, '.devkit/previews/stitchdevkit.json'),
           'utf8',
         ),
       );
-      expect(backupRaw.extraPackageJsons).toBeUndefined();
-      expect(backupRaw.extraBunLocks).toBeUndefined();
+      expect(receiptRaw.declaredSpecs).toEqual({ 'package.json': '0.314.0' });
     } finally {
       await build.release();
     }
   }, 120_000);
 });
 
-describe('active verify queue guard before consumer dev:deliver / dev:restore', () => {
+describe('active verify queue guard before consumer dev:deliver --preview', () => {
   linuxTest(
     'refuses delivery and leaves all files untouched while a live verify holder runs in the same checkout, allows sibling checkout, and succeeds after release',
     async () => {
@@ -436,21 +433,33 @@ describe('active verify queue guard before consumer dev:deliver / dev:restore', 
         if (admission.status !== 'admitted') return;
         releaseAdmission = admission.release;
 
-        const fakeBuild = {
-          version: '0.316.0',
-          buildHash: 'b'.repeat(64),
-          generationName: `0.316.0-dev.${'b'.repeat(12)}`,
-          tarballName: 'stitchdevkit-0.316.0.tgz',
-          tarballPath: path.join(work, 'fake.tgz'),
-          suiteRoot: work,
-          release: async () => {},
-        };
+        const pkgSrc = path.join(work, 'fake-sdk');
+        const pkgOut = path.join(work, 'fake-out');
+        await mkdir(pkgSrc, { recursive: true });
+        await mkdir(pkgOut, { recursive: true });
+        await writeFile(
+          path.join(pkgSrc, 'package.json'),
+          JSON.stringify({ name: 'stitchdevkit', version: '0.316.0' }),
+        );
+        expect(
+          (
+            await runProcess(
+              ['bun', 'pm', 'pack', '--destination', pkgOut, '--quiet'],
+              pkgSrc,
+            )
+          ).exitCode,
+        ).toBe(0);
+        const tarballPath = path.join(pkgOut, 'stitchdevkit-0.316.0.tgz');
+        const buildHash = sha256Hex(await readFile(tarballPath));
+        const fakeBuild = { buildHash, tarballPath };
+        const source = { commit: 'b'.repeat(40), dirty: false };
 
         /* Same checkout: refused before touching any files. */
         await expect(
-          deliverDevBuildToConsumer({
-            consumerRoot,
+          deliverDevkitPreviewToConsumers({
+            consumerRoots: [consumerRoot],
             build: fakeBuild,
+            source,
             confirm: true,
             activeVerifyGuard: { profileFile },
           }),
@@ -460,29 +469,31 @@ describe('active verify queue guard before consumer dev:deliver / dev:restore', 
         );
         expect(
           await Bun.file(
-            path.join(consumerRoot, '.devkit/dev-delivery-restore.json'),
+            path.join(consumerRoot, '.devkit/previews/stitchdevkit.json'),
           ).exists(),
         ).toBeFalse();
 
         /* Sibling checkout with identical project name: NOT refused because /proc/<pid>/cwd points at consumerRoot. */
-        const siblingDryRun = await deliverDevBuildToConsumer({
-          consumerRoot: siblingRoot,
+        const [siblingDryRun] = await deliverDevkitPreviewToConsumers({
+          consumerRoots: [siblingRoot],
           build: fakeBuild,
+          source,
           confirm: false,
           activeVerifyGuard: { profileFile },
         });
-        expect(siblingDryRun.status).toBe('dry-run');
+        expect(siblingDryRun?.status).toBe('dry-run');
 
         /* Once the verify run releases its place, delivery proceeds cleanly. */
         await releaseAdmission();
         releaseAdmission = undefined;
-        const afterRelease = await deliverDevBuildToConsumer({
-          consumerRoot,
+        const [afterRelease] = await deliverDevkitPreviewToConsumers({
+          consumerRoots: [consumerRoot],
           build: fakeBuild,
+          source,
           confirm: false,
           activeVerifyGuard: { profileFile },
         });
-        expect(afterRelease.status).toBe('dry-run');
+        expect(afterRelease?.status).toBe('dry-run');
       } finally {
         await releaseAdmission?.();
         sleeper.kill();
@@ -586,23 +597,6 @@ describe('active verify queue guard before consumer dev:deliver / dev:restore', 
         }),
       }),
     ).rejects.toThrow(/dev-delivery-verify-queue-unavailable.*registry-unreadable/);
-
-    /* Restore is also guarded when a backup exists and verify is active. */
-    await mkdir(path.join(consumerRoot, '.devkit'), { recursive: true });
-    await writeFile(path.join(consumerRoot, '.devkit/dev-delivery-restore.json'), '{}\n');
-    await expect(
-      restoreConsumerDevBuild({
-        consumerRoot,
-        confirm: false,
-        activeVerifyGuard: {
-          readQueue: async () =>
-            okQueue([makeHolder({ label: 'restore-blocked-verify' })]),
-          readProgressRuns: async () => [],
-          readProcessCwd: async () => ({ status: 'ok', cwd: consumerRoot }),
-          readConsumerProject: async () => 'example-consumer',
-        },
-      }),
-    ).rejects.toThrow(/dev-delivery-active-verify-refused.*restore-blocked-verify/);
 
     /* Child directory starting with `..` (e.g. `..work`) is inside consumerRoot and still matches. */
     const dotdotChild = path.join(consumerRoot, '..work');
@@ -724,7 +718,9 @@ describe('active verify queue guard before consumer dev:deliver / dev:restore', 
       manifestOne,
     );
     expect(
-      await Bun.file(path.join(consumerOne, '.devkit/devkit-preview.json')).exists(),
+      await Bun.file(
+        path.join(consumerOne, '.devkit/previews/stitchdevkit.json'),
+      ).exists(),
     ).toBeFalse();
   });
 });

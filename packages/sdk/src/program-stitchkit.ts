@@ -1,4 +1,5 @@
 import type { BunPlugin } from 'bun';
+import { devSdkBaseVersion } from './consumer-dependency-overrides.ts';
 import { installedDependency } from './installed-dependency.ts';
 import type { ProgramStitchkit } from './program-stitchkit-resolve.ts';
 import {
@@ -53,13 +54,13 @@ export function programStitchkitProvider(entrypoint: string): BunPlugin {
   };
 }
 
-/** Minimum StitchKit range required by `stitchdevkit/release` (`stitchkit/env/file` `readEnvFile` since 0.145.2, `stitchkit/service-host` launchd plist/print/domain primitives since 0.142.2, `stitchkit/service-host/macos` since 0.140.0, `stitchkit/primitives` `ProcessInstanceSchema` since 0.138.1, plus `stitchkit/cli` and `stitchkit/cli/publish`). */
-const RELEASE_STITCHKIT_RANGE = '>=0.145.2 <1';
+/** Minimum StitchKit range required by `stitchdevkit/release` (`stitchkit/env/file` `readEnvFile(path, options)` and `parseEnvFileText`, `stitchkit/declaration` version 2 since 0.146.0, `stitchkit/service-host` launchd plist/print/domain primitives since 0.142.2, `stitchkit/service-host/macos` since 0.140.0, `stitchkit/primitives` `ProcessInstanceSchema` since 0.138.1, plus `stitchkit/cli` and `stitchkit/cli/publish`). */
+const RELEASE_STITCHKIT_RANGE = '>=0.146.0 <1';
 
 /**
  * Why a bundle of this entrypoint cannot be built on the StitchKit it resolves, or `null` when
  * that StitchKit is one this package supports. Checks both `stitchdevkit/release`'s own surface
- * floor (`>=0.145.2 <1`) and the Wire client's peer range. A build that fails asks
+ * floor (`>=0.146.0 <1`) and the Wire client's peer range. A build that fails asks
  * this to name both versions; a build that works is never refused by it.
  */
 export async function programStitchkitRefusal(
@@ -76,9 +77,9 @@ export async function programStitchkitRefusal(
       ? [client.metadata.peerDependencies.stitchkit]
       : []),
   ];
-  const missing = ranges.find(
-    (range) => !Bun.semver.satisfies(entry.metadata.version, range),
-  );
+  const effectiveVersion =
+    devSdkBaseVersion(entry.metadata.version) ?? entry.metadata.version;
+  const missing = ranges.find((range) => !Bun.semver.satisfies(effectiveVersion, range));
   return missing === undefined
     ? null
     : `runtime-program-stitchkit-unsupported: the entry resolves stitchkit ${entry.metadata.version}; stitchdevkit/release needs stitchkit ${missing} where the entry is built`;

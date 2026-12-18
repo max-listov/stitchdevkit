@@ -7,6 +7,9 @@ export const BUN_LOCKFILE_MAX_BYTES = 32 * 1024 * 1024;
 
 const BunLockWorkspaceEntrySchema = PackageSectionsSchema.extend({
   name: z.string().optional(),
+  version: z.string().optional(),
+  bin: z.union([z.string(), z.record(z.string(), z.string())]).optional(),
+  optionalPeers: z.array(z.string()).optional(),
 });
 
 /** The part of Bun's text lockfile its readers rely on: workspaces and the resolved packages. */

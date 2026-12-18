@@ -11,9 +11,9 @@ import {
   targetSsh,
 } from '../../packages/sdk/release/src/transports/target-ssh.ts';
 import { shellQuote } from '../../packages/sdk/src/shell-quote.ts';
+import { OUTPUT_LIMIT } from './output-limit.ts';
 import {
   assertSafeSshHost,
-  OUTPUT_LIMIT,
   type PackedDevBuild,
   REPOSITORY_ROOT,
   SSH_TIMEOUT_MS,

@@ -28,6 +28,7 @@ import {
   verifyStandReadinessAndRoutes,
 } from '../src/node/dev-stands/role-control.ts';
 import { admitRun } from '../src/run/admission.ts';
+import { NO_PROCESSES } from './fixtures/no-processes.ts';
 import { restoreSealedFixtureDirectories } from './fixtures/sealed-fixture.ts';
 
 const tempRoot = temporaryRoots({ beforeRemoval: restoreSealedFixtureDirectories });
@@ -446,6 +447,7 @@ describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idl
       if (admitted.status !== 'admitted') throw new Error('expected admitted run');
       try {
         const busySweep = await sweepIdleDevStands({
+          procRoot: NO_PROCESSES,
           profileFile,
           systemdUnitDir: unitDir,
           roleOptions,
@@ -472,6 +474,7 @@ describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idl
       });
       expect(pinned.status).toBe('pinned');
       const pinnedSweep = await sweepIdleDevStands({
+        procRoot: NO_PROCESSES,
         profileFile,
         systemdUnitDir: unitDir,
         roleOptions,
@@ -496,6 +499,7 @@ describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idl
         (await stat(path.join(projectRoot, 'dist/asset.bin'))).blocks * 512;
       expect(allocatedBytes).toBeGreaterThanOrEqual(distPayloadBytes);
       const swept = await sweepIdleDevStands({
+        procRoot: NO_PROCESSES,
         profileFile,
         now: afterExpiry,
         systemdUnitDir: unitDir,
@@ -588,6 +592,7 @@ describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idl
       expect(afterWake.stands[0]?.roles[0]?.status).toBe('running');
 
       const parkedAgain = await parkDevStand({
+        procRoot: NO_PROCESSES,
         standId: 'demo-stand',
         profileFile,
         now: afterExpiry,
@@ -713,6 +718,7 @@ describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idl
       expect(emptyView?.activity.reason).toBe('no-source-files-observed');
 
       const swept = await sweepIdleDevStands({
+        procRoot: NO_PROCESSES,
         profileFile,
         systemdUnitDir: unitDir,
         roleOptions: { systemctlCommand: fakeSystemctl },

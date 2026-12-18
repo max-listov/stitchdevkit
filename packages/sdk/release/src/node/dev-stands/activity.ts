@@ -305,6 +305,25 @@ export async function scanStandSources(
   if (sourceFileCount === 0) {
     return { status: 'unavailable', reason: 'no-source-files-observed' };
   }
+  /*
+   * A checkout runs nothing a park could see, so putting its dependencies back is its activity: an
+   * install into a project nobody edited is work started there, not a leftover to remove at once.
+   */
+  if (stand.roles.length === 0) {
+    for (const recoverable of stand.recoverablePaths) {
+      let recoverableStat: Stats | null;
+      try {
+        recoverableStat = lstatSyncOrNull(path.join(stand.projectRoot, recoverable));
+      } catch {
+        return { status: 'unavailable', reason: 'source-entry-unreadable' };
+      }
+      if (!recoverableStat?.isDirectory()) continue;
+      lastSourceChangeMs = Math.max(
+        lastSourceChangeMs,
+        Math.trunc(recoverableStat.mtimeMs),
+      );
+    }
+  }
   return { status: 'measured', lastSourceChangeMs, sourceFileCount };
 }
 

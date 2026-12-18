@@ -319,6 +319,61 @@ test('the run is refused before it stands in the line, and measured while it sti
   expect(order).toEqual(['work', 'measured', 'released']);
 });
 
+test('a run gives back what its dead runs left before a full disk refuses it, and is refused only if that was not enough', async () => {
+  const lines: string[] = [];
+  let free = 3;
+  let reclaims = 0;
+  const run = (reclaimed: number | null) =>
+    withNodeRunPlace({
+      label: 'suite',
+      report: (line) => lines.push(line),
+      reclaim: async () => {
+        reclaims += 1;
+        if (reclaimed === null) return null;
+        free += reclaimed;
+        return `swept 1 scratch directory of dead runs, ${reclaimed} GiB of tree`;
+      },
+      inside: async () => 'inside',
+      unmanaged: async () => 'unmanaged',
+      granted: async () => 'granted',
+      deps: {
+        held: () => null,
+        interrupts: { on: () => {}, off: () => {} },
+        disk: {
+          refusal: async () =>
+            free >= 5 ? null : `run-disk-guard-refused: ${free} GiB free`,
+          afterRun: async () => {},
+        },
+        take: async () => ({
+          status: 'granted',
+          held: null,
+          wrapper: [],
+          memoryMb: null,
+          release: async () => {},
+        }),
+      },
+    });
+
+  expect(await run(null)).toEqual({
+    status: 'refused',
+    message: 'run-disk-guard-refused: 3 GiB free',
+  });
+  expect(reclaims).toBe(1);
+  expect(await run(1)).toEqual({
+    status: 'refused',
+    message: 'run-disk-guard-refused: 4 GiB free',
+  });
+  expect(await run(3)).toEqual({ status: 'done', value: 'granted' });
+  expect(reclaims).toBe(3);
+  expect(lines.filter((line) => line.startsWith('→ swept'))).toEqual([
+    '→ swept 1 scratch directory of dead runs, 1 GiB of tree',
+    '→ swept 1 scratch directory of dead runs, 3 GiB of tree',
+  ]);
+  // A disk with room never asks for anything back.
+  expect(await run(3)).toEqual({ status: 'done', value: 'granted' });
+  expect(reclaims).toBe(3);
+});
+
 test('a stale top-level build directory with a fresh nested file or subdir survives quota eviction', async () => {
   const root = await tempRoot('disk-guard-subtree-');
   const build = path.join(root, 'DerivedData');

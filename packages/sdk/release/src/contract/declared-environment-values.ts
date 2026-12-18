@@ -1,28 +1,36 @@
-import type { ProjectEnvVariable } from 'stitchkit/declaration';
 import { z } from 'zod';
-import type { DeclaredEnvironment } from './declared-environment.ts';
+import type {
+  DeclaredEnvironment,
+  DeclaredEnvironmentVariable,
+} from './declared-environment.ts';
 
 /**
  * What a value of each declared shape has to read as, in the words of the Zod schema an
- * application of that shape declares with: `z.coerce.number().int()` for an integer, Zod's own
- * environment booleans for a boolean (`true`/`false`, `1`/`0`, `yes`/`no`, `on`/`off`, `y`/`n`,
- * `enabled`/`disabled`, any case), `z.url()` for a URL. A string is any value; an enum is one of
- * its members.
+ * application of that shape declares with: `z.coerce.number().int()` for an integer,
+ * `z.coerce.number()` for any finite number (Zod v4 rejects `Infinity`, `-Infinity`, and `NaN`
+ * by default), Zod's own environment booleans for a boolean
+ * (`true`/`false`, `1`/`0`, `yes`/`no`, `on`/`off`, `y`/`n`, `enabled`/`disabled`, any case),
+ * `z.url()` for a URL. A string is any value; an enum is one of its members.
  */
 const SHAPE_SCHEMAS = {
   integer: z.coerce.number().int(),
+  number: z.coerce.number(),
   boolean: z.stringbool(),
   url: z.url(),
 };
 
 const SHAPE_WORDS = {
   integer: 'an integer',
+  number: 'a finite number',
   boolean: 'a boolean (true/false, 1/0, yes/no, on/off)',
   url: 'a URL',
 };
 
 /** Why one value does not have its declared shape, or `null`. Never the value itself. */
-function shapeProblem(variable: ProjectEnvVariable, value: string): string | null {
+function shapeProblem(
+  variable: DeclaredEnvironmentVariable,
+  value: string,
+): string | null {
   if (variable.shape === 'string') return null;
   if (variable.shape === 'enum') {
     const members = variable.members ?? [];

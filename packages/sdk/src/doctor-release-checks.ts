@@ -112,6 +112,11 @@ export async function installedReleaseChecks(
   const checks: DoctorCheck[] = [];
   const activeDevDelivery =
     loaded.release?.source === 'npm' ? loaded.release.devDelivery : undefined;
+  const beforeNpm =
+    activeDevDelivery?.backedUpVersion !== undefined &&
+    activeDevDelivery.backedUpVersion !== null
+      ? `, npm ${activeDevDelivery.backedUpVersion} before it`
+      : '';
   checks.push(
     loaded.release
       ? {
@@ -121,11 +126,9 @@ export async function installedReleaseChecks(
           detail:
             loaded.release.source === 'origin-suite'
               ? `release ${loaded.release.version} (${loaded.release.suiteDigest}) is the one this machine approved`
-              : activeDevDelivery?.kind === 'preview'
-                ? `DevKit preview ${loaded.release.version} (${activeDevDelivery.buildHash.slice(0, 12)}, ${activeDevDelivery.tarballRelativePath}, npm ${activeDevDelivery.backedUpVersion} before it) matches package.json, bun.lock and node_modules`
-                : activeDevDelivery !== undefined
-                  ? `temporary dev-delivery build ${loaded.release.version} (${activeDevDelivery.buildHash.slice(0, 12)}, backed up from npm ${activeDevDelivery.backedUpVersion}) matches package.json, bun.lock and node_modules`
-                  : `npm release ${loaded.release.version} (${loaded.release.integrity.slice(0, 20)}…) matches package.json, bun.lock and node_modules`,
+              : activeDevDelivery !== undefined
+                ? `DevKit preview ${loaded.release.version} (${activeDevDelivery.buildHash.slice(0, 12)}, ${activeDevDelivery.tarballRelativePath}${beforeNpm}) matches package.json, bun.lock and node_modules`
+                : `npm release ${loaded.release.version} (${loaded.release.integrity.slice(0, 20)}…) matches package.json, bun.lock and node_modules`,
         }
       : {
           id:
@@ -138,37 +141,38 @@ export async function installedReleaseChecks(
             loaded.releaseError?.message ?? 'the installed release cannot be verified',
         },
   );
-  if (loaded.release?.source === 'npm' && activeDevDelivery?.kind === 'preview') {
+  if (loaded.release?.source === 'npm' && activeDevDelivery !== undefined) {
     checks.push({
       id: 'devkit-preview-active',
       status: 'warning',
       blocking: false,
-      detail: `releasing with DevKit preview ${loaded.release.version} (build ${activeDevDelivery.buildHash.slice(0, 12)}), a version npm does not serve yet; once DevKit publishes it, switch back with devkit consumer-update . --version ${loaded.release.version}`,
-    });
-  } else if (loaded.release?.source === 'npm' && activeDevDelivery !== undefined) {
-    checks.push({
-      id: 'dev-delivery-active',
-      status: 'warning',
-      blocking: false,
-      detail: `temporary dev-delivery build active (${loaded.release.version}, build ${activeDevDelivery.buildHash.slice(0, 12)}, backed up from npm ${activeDevDelivery.backedUpVersion}); run dev:restore before release`,
+      detail: `using DevKit preview ${loaded.release.version} (build ${activeDevDelivery.buildHash.slice(0, 12)}), a version npm may not serve yet; return to npm with devkit preview retire ${DEVKIT_PACKAGE_NAME} --confirm or devkit consumer-update . --version ${loaded.release.version}`,
     });
   }
-  for (const preview of await inspectPackagePreviews(root))
+  for (const preview of await inspectPackagePreviews(root)) {
+    if (
+      preview.status === 'intact' &&
+      preview.receipt.name === DEVKIT_PACKAGE_NAME &&
+      activeDevDelivery !== undefined
+    ) {
+      continue;
+    }
     checks.push(
       preview.status === 'intact'
         ? {
             id: 'package-preview-active',
             status: 'warning',
             blocking: false,
-            detail: `releasing with ${preview.receipt.name} preview ${preview.receipt.version} (${preview.receipt.archive}), a version npm may not serve yet; once it is published, devkit preview retire ${preview.receipt.name} --version ${preview.receipt.version} --confirm`,
+            detail: `using ${preview.receipt.name} preview ${preview.receipt.version} (${preview.receipt.archive}), a version npm may not serve yet; once it is published, devkit preview retire ${preview.receipt.name} --version ${preview.receipt.version} --confirm`,
           }
         : {
             id: 'package-preview-invalid',
             status: 'failed',
             blocking: true,
-            detail: `${preview.name} preview: ${preview.reason}; preview it again with devkit preview add <package-dir>, or retire it`,
+            detail: `${preview.name} preview: ${preview.reason}; preview it again with devkit preview add <package-dir | archive.tgz> --confirm, or retire it with devkit preview retire ${preview.name} --version <version> --confirm`,
           },
     );
+  }
   const firstDependency = loaded.dependencies[0];
   const graph =
     loaded.release?.source === 'origin-suite' &&
@@ -188,11 +192,9 @@ export async function installedReleaseChecks(
       ? (loaded.releaseError?.message ??
         `package manifests fail to pin ${DEVKIT_PACKAGE_NAME} from npm`)
       : loaded.mode === 'npm'
-        ? activeDevDelivery?.kind === 'preview'
-          ? `package manifests pin the single StitchDevKit package ${DEVKIT_PACKAGE_NAME} to the committed DevKit preview ${activeDevDelivery.tarballRelativePath}`
-          : activeDevDelivery !== undefined
-            ? `package manifests pin the single StitchDevKit package ${DEVKIT_PACKAGE_NAME} via active temporary dev-delivery build (backed up from npm ${activeDevDelivery.backedUpVersion})`
-            : `package manifests pin the single StitchDevKit package ${DEVKIT_PACKAGE_NAME} from npm`
+        ? activeDevDelivery !== undefined
+          ? `package manifests pin the single StitchDevKit package ${DEVKIT_PACKAGE_NAME} to DevKit preview ${activeDevDelivery.tarballRelativePath}`
+          : `package manifests pin the single StitchDevKit package ${DEVKIT_PACKAGE_NAME} from npm`
         : `receipt owns the single StitchDevKit package ${DEVKIT_PACKAGE_NAME}`,
   });
   checks.push(

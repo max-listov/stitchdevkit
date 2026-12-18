@@ -5,6 +5,7 @@ import {
   MAX_QUICK_RUN_STOP_TIMEOUT_MS,
   MIN_QUICK_RUN_STOP_TIMEOUT_MS,
   QuickRunNameSchema,
+  QuickRunProcessTypeSchema,
   QuickRunRestartPolicySchema,
 } from '../quick-run/contract.ts';
 import { parseManagedLaunchdPlistOwnership } from './launchd-managed-plist.ts';
@@ -28,6 +29,7 @@ const LaunchdQuickRunOwnershipSchema = z.strictObject({
     .max(MAX_QUICK_RUN_STOP_TIMEOUT_MS)
     .default(DEFAULT_QUICK_RUN_STOP_TIMEOUT_MS),
   logPath: z.string().startsWith('/'),
+  processType: QuickRunProcessTypeSchema.optional(),
   digest: Sha256HexSchema,
 });
 
@@ -42,6 +44,7 @@ const LaunchdDevStandOwnershipSchema = z.strictObject({
   unit: z.string().min(1),
   kind: z.enum(['service', 'job', 'scheduled']),
   logPath: z.string().startsWith('/'),
+  processType: QuickRunProcessTypeSchema.optional(),
   digest: Sha256HexSchema,
 });
 

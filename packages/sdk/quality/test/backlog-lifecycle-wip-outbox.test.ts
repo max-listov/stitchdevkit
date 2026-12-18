@@ -998,10 +998,10 @@ describe('rawArtifactRegistry roots vs files boundary', () => {
       }),
       'data/artifacts.json': JSON.stringify({
         schemaVersion: 1,
-        roots: ['docs/evidence/'],
-        files: [{ path: 'docs/evidence/batch/sealed.md', sha256: digest }],
+        roots: ['docs/sources/'],
+        files: [{ path: 'docs/sources/batch/sealed.md', sha256: digest }],
       }),
-      'docs/evidence/batch/sealed.md': raw,
+      'docs/sources/batch/sealed.md': raw,
       'docs/backlog/in-progress/2026-11-24-target.md': taskDoc({ stage: 'in-progress' }),
     });
 

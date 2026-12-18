@@ -33,6 +33,12 @@ const RuntimeTargetIdSchema = z
 const RuntimeLifecycleSchema = z.enum(['continuous', 'scheduled', 'one-shot']);
 const RuntimeCriticalitySchema = z.enum(['critical', 'non-critical']);
 
+/** Exact filename of a systemd service unit; excludes path separators and traversal. */
+export const SystemdServiceUnitSchema = z.string().regex(/^[A-Za-z0-9_.@:-]+\.service$/);
+
+/** Exact filename of a systemd timer unit; excludes path separators and traversal. */
+export const SystemdTimerUnitSchema = z.string().regex(/^[A-Za-z0-9_.@:-]+\.timer$/);
+
 const ProductionRuntimePolicySchema = z.strictObject({
   mode: z.literal('production'),
   dev: z.literal(false),
@@ -143,7 +149,7 @@ const RuntimeOperatorBootSchema = z.strictObject({
  * release carries them, and the schedule they run. Derived, like `boot`, never declared.
  */
 const RuntimeOperatorScheduleSchema = z.strictObject({
-  timer: z.string().regex(/^[A-Za-z0-9_.@:-]+\.timer$/),
+  timer: SystemdTimerUnitSchema,
   unitFragmentSha256: Sha256HexSchema,
   timerFragmentSha256: Sha256HexSchema,
   /** Node-installed launcher bound to this scheduled service unit, when node-managed. */
@@ -225,7 +231,7 @@ const StaticRuntimeTargetSchema = RuntimeTargetCommonSchema.omit({ resourceBudge
 export const ProductionRuntimeTargetSchema = z.discriminatedUnion('kind', [
   RuntimeTargetCommonSchema.extend({
     kind: z.literal('systemd'),
-    unit: z.string().regex(/^[A-Za-z0-9_.@:-]+\.service$/),
+    unit: SystemdServiceUnitSchema,
     operator: RuntimeOperatorDeclarationSchema.optional(),
   }).strict(),
   DockerRuntimeTargetSchema,
@@ -235,7 +241,7 @@ export const ProductionRuntimeTargetSchema = z.discriminatedUnion('kind', [
 const DeclaredProductionRuntimeTargetSchema = z.discriminatedUnion('kind', [
   RuntimeTargetCommonSchema.extend({
     kind: z.literal('systemd'),
-    unit: z.string().regex(/^[A-Za-z0-9_.@:-]+\.service$/),
+    unit: SystemdServiceUnitSchema,
     operator: DeclaredRuntimeOperatorSchema.optional(),
   }).strict(),
   DockerRuntimeTargetSchema,

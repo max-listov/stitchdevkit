@@ -1,0 +1,112 @@
+import type { WorktreeCommand } from './read.ts';
+import { watchWorktree } from './watch.ts';
+
+type WatchHandle = { close(): void };
+type Subscriber = {
+  event: (relative: string) => void;
+  failed: (error: unknown) => void;
+};
+type SharedWatch = {
+  subscribers: Set<Subscriber>;
+  controller: AbortController;
+  ready: Promise<WatchHandle>;
+  linger: ReturnType<typeof setTimeout> | null;
+};
+
+export type SharedWorktreeWatches = {
+  /** One watch of `root` for this subscriber, shared with every other subscriber of it. */
+  acquire: (input: {
+    root: string;
+    witnesses?: readonly string[];
+    event: (relative: string) => void;
+    failed: (error: unknown) => void;
+  }) => Promise<WatchHandle>;
+  /** Watched trees, subscribed or lingering — the count the linger keeps bounded. */
+  open: () => number;
+  /** Close every watch now, subscribed or lingering: the owner is going away. */
+  close: () => void;
+};
+
+/**
+ * Watch each worktree once, however many subscriptions read it, and keep the watch
+ * for `lingerMs` after the last one closes.
+ *
+ * A subscription lives at most 30 s and its reader renews it, so a watch per
+ * subscription walks the whole tree on every renewal: `git ls-files` and a
+ * `git check-ignore` per level. Measured on a node whose panel held eight trees open,
+ * that was twenty-two walks a minute and a third of a core spent with nothing
+ * changing. A renewal inside the linger finds the watch it left and walks nothing;
+ * its first frame still reads the tree, so the reader loses nothing at the seam.
+ * The watch keeps itself current while nobody listens, because it rescans on its
+ * own events, not on a subscriber's.
+ */
+export function createSharedWorktreeWatches(input: {
+  git: (root: string, signal: AbortSignal) => WorktreeCommand;
+  lingerMs: number;
+  watch?: typeof watchWorktree;
+}): SharedWorktreeWatches {
+  const watches = new Map<string, SharedWatch>();
+  const retire = (key: string, shared: SharedWatch) => {
+    if (watches.get(key) === shared) watches.delete(key);
+    if (shared.linger !== null) clearTimeout(shared.linger);
+    shared.controller.abort();
+    // tolerates: a watch that never opened has nothing to close; its subscribers already heard why.
+    void shared.ready.then((handle) => handle.close()).catch(() => undefined);
+  };
+  const start = (key: string, root: string, witnesses?: readonly string[]) => {
+    const subscribers = new Set<Subscriber>();
+    const controller = new AbortController();
+    const ready = (input.watch ?? watchWorktree)({
+      root,
+      git: input.git(root, controller.signal),
+      ...(witnesses ? { witnesses } : {}),
+      signal: controller.signal,
+      event: (relative) => {
+        for (const subscriber of [...subscribers]) subscriber.event(relative);
+      },
+      failed: (error) => {
+        const current = watches.get(key);
+        if (current) retire(key, current);
+        for (const subscriber of [...subscribers]) subscriber.failed(error);
+      },
+    });
+    const shared: SharedWatch = { subscribers, controller, ready, linger: null };
+    // tolerates: a watch that cannot open is refused to the subscriber awaiting it, below.
+    ready.catch(() => retire(key, shared));
+    watches.set(key, shared);
+    return shared;
+  };
+  return {
+    open: () => watches.size,
+    close: () => {
+      for (const [key, shared] of [...watches]) retire(key, shared);
+    },
+    acquire: async (request) => {
+      const key = JSON.stringify([request.root, [...(request.witnesses ?? [])].sort()]);
+      const shared = watches.get(key) ?? start(key, request.root, request.witnesses);
+      if (shared.linger !== null) {
+        clearTimeout(shared.linger);
+        shared.linger = null;
+      }
+      const subscriber: Subscriber = { event: request.event, failed: request.failed };
+      shared.subscribers.add(subscriber);
+      try {
+        await shared.ready;
+      } catch (error) {
+        shared.subscribers.delete(subscriber);
+        throw error;
+      }
+      let closed = false;
+      return {
+        close: () => {
+          if (closed) return;
+          closed = true;
+          shared.subscribers.delete(subscriber);
+          if (shared.subscribers.size > 0 || watches.get(key) !== shared) return;
+          shared.linger = setTimeout(() => retire(key, shared), input.lingerMs);
+          shared.linger.unref?.();
+        },
+      };
+    },
+  };
+}

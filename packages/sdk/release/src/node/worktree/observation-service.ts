@@ -5,6 +5,7 @@ import { orNullWhenAbsent } from '../../../../src/index.ts';
 import {
   MAX_NODE_WORKTREE_OBSERVATIONS,
   MAX_WORKTREE_OBSERVATIONS_PER_CALLER,
+  WORKTREE_WATCH_LINGER_MS,
 } from '../observation/policy.ts';
 import {
   observeWorktree,
@@ -12,6 +13,10 @@ import {
   type WorktreeObservation,
 } from './observer.ts';
 import type { WorktreeCommand } from './read.ts';
+import {
+  createSharedWorktreeWatches,
+  type SharedWorktreeWatches,
+} from './shared-watch.ts';
 
 /**
  * Resolve a requested worktree root against what the node declared, or refuse by
@@ -62,6 +67,8 @@ export type WorktreeObservationService = {
   }) => Promise<AsyncIterable<WorktreeFrame>>;
   /** Open subscriptions, by caller — the metric the bound is made of. */
   open: () => Record<string, number>;
+  /** Watched trees, subscribed or lingering after their last subscription. */
+  watched: () => number;
 };
 
 export function createWorktreeObservationService(input: {
@@ -71,11 +78,21 @@ export function createWorktreeObservationService(input: {
   settleMs?: number;
   now?: () => Date;
   observe?: typeof observeWorktree;
+  /** How long a tree stays watched after its last subscription; renewals inside it walk nothing. */
+  watchLingerMs?: number;
+  watches?: SharedWorktreeWatches;
 }): WorktreeObservationService {
   const open = new Map<string, number>();
   let total = 0;
+  const watches =
+    input.watches ??
+    createSharedWorktreeWatches({
+      git: (root, signal) => input.git(root, signal),
+      lingerMs: input.watchLingerMs ?? WORKTREE_WATCH_LINGER_MS,
+    });
   return {
     open: () => Object.fromEntries([...open].sort()),
+    watched: () => watches.open(),
     observe: async (request) => {
       request.signal.throwIfAborted();
       const held = open.get(request.caller) ?? 0;
@@ -120,6 +137,13 @@ export function createWorktreeObservationService(input: {
           ...(input.lifetimeMs === undefined ? {} : { lifetimeMs: input.lifetimeMs }),
           ...(input.settleMs === undefined ? {} : { settleMs: input.settleMs }),
           ...(input.now ? { now: input.now } : {}),
+          watchFactory: (watchedRoot, event, failed) =>
+            watches.acquire({
+              root: watchedRoot,
+              ...(request.witnesses ? { witnesses: request.witnesses } : {}),
+              event,
+              failed,
+            }),
           onClose: release,
         });
         observation = started;

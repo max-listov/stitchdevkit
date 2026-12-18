@@ -1,6 +1,7 @@
 import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { isMissing } from '../../../src/fs-presence.ts';
+import type { OutputPreviousBuildAssetDigest } from '../contract/previous-build-assets-contract.ts';
 import { RELEASE_CURRENT_LINK } from '../contract/static-site-contract.ts';
 import { getActiveReleaseSha } from '../engine/layout.ts';
 import {
@@ -37,6 +38,7 @@ import {
   withHostAppProductRelease,
   withHostAppRepository,
 } from './product-release.ts';
+import { resolveProductReleaseOutputDigests } from './product-release-digests.ts';
 import type { HostAppsReadOptions } from './read-options.ts';
 import {
   catalogDigest,
@@ -61,6 +63,7 @@ import {
   ownedUnitRow,
   systemdOperatorRow,
 } from './snapshot-rows.ts';
+import { BoundedStatFingerprintCache } from './stat-fingerprint-cache.ts';
 
 /** What a snapshot reads and how: the catalog, the systemd driver, and the clocks. */
 interface HostAppsSnapshotReader {
@@ -353,6 +356,8 @@ async function deploymentRows(
  * snapshot is degraded and says which source it could not read.
  */
 export function createHostAppsSnapshotReader(reader: HostAppsSnapshotReader) {
+  const legacyPreviousBuildAssetDigests =
+    new BoundedStatFingerprintCache<OutputPreviousBuildAssetDigest>(256);
   return async function snapshot(
     options: HostAppsReadOptions = {},
   ): Promise<HostAppsSnapshot> {
@@ -406,6 +411,19 @@ export function createHostAppsSnapshotReader(reader: HostAppsSnapshotReader) {
         : [],
     );
     const repositories = catalogRepositoryKeys(catalog);
+    const runtimeRoots = new Map<string, string>();
+    for (const { deployment, resolvedRuntimeRoot } of inventories) {
+      if (resolvedRuntimeRoot !== null) {
+        runtimeRoots.set(deploymentKey(deployment.identity), resolvedRuntimeRoot);
+      }
+    }
+    const reconciledProductOutputs = await resolveProductReleaseOutputDigests({
+      rows: pass.rows,
+      manifests,
+      runtimeRoots,
+      cache: legacyPreviousBuildAssetDigests,
+      options,
+    });
     const traffic = reader.trafficRoutes ? await reader.trafficRoutes() : null;
     return HostAppsSnapshotSchema.parse({
       schema: 'host-apps-snapshot/v3',
@@ -421,7 +439,11 @@ export function createHostAppsSnapshotReader(reader: HostAppsSnapshotReader) {
       capturedAt,
       outcome: pass.errors.length === 0 ? 'ok' : 'degraded',
       rows: pass.rows.map((row) => {
-        const release = withHostAppProductRelease(row, manifests);
+        const release = withHostAppProductRelease(
+          row,
+          manifests,
+          reconciledProductOutputs,
+        );
         const withRepository = withHostAppRepository(release, repositories);
         return withHostAppTraffic(
           withHostAppPresentation(withRepository, pass.presentations),

@@ -6,10 +6,10 @@ import { assertNoConsumerDevDeliveryForRelease } from '../src/consumer-dev-deliv
 import {
   assertPackagePreviewsIntact,
   inspectPackagePreviews,
-  retirePackagePreview,
 } from '../src/package-preview.ts';
 import { previewPackage } from '../src/package-preview-add.ts';
 import { runPackagePreviewCli } from '../src/package-preview-cli.ts';
+import { retirePackagePreview } from '../src/package-preview-retire.ts';
 
 /*
  * A private consumer releases with a family package before the package publishes: the archive of
@@ -183,14 +183,52 @@ describe('a family package preview', () => {
     expect(lines).toEqual([]);
   });
 
-  test('of DevKit, or of a package nothing declares, is refused before anything is written', async () => {
+  test('keeps manifests, archive, and receipt intact when retire install fails', async () => {
+    const { root, member, library } = await consumer();
+    const { receipt } = await preview(root, library, 'first');
+    const rootBefore = await readFile(path.join(root, 'package.json'), 'utf8');
+    const memberBefore = await readFile(member, 'utf8');
+    const archiveBefore = await readFile(path.join(root, receipt.archive), 'utf8');
+    await expect(
+      retirePackagePreview({
+        consumerRoot: root,
+        name: NAME,
+        version: '1.1.0',
+        confirm: true,
+        install: async () => {
+          throw new Error('simulated install failure');
+        },
+      }),
+    ).rejects.toThrow('simulated install failure');
+    expect(await readFile(path.join(root, 'package.json'), 'utf8')).toBe(rootBefore);
+    expect(await readFile(member, 'utf8')).toBe(memberBefore);
+    expect(await readFile(path.join(root, receipt.archive), 'utf8')).toBe(archiveBefore);
+    expect(await inspectPackagePreviews(root)).toEqual([{ status: 'intact', receipt }]);
+  });
+
+  test('of a workspace root, non-source DevKit directory, or undeclared package is refused before anything is written', async () => {
     const { root, library } = await consumer();
+    await writeFile(
+      path.join(library, 'package.json'),
+      `${JSON.stringify({ name: 'stitchdevkit-workspace', version: '1.0.0' })}\n`,
+    );
+    await expect(preview(root, library, 'x')).rejects.toThrow(
+      'package-preview-devkit-workspace',
+    );
     await writeFile(
       path.join(library, 'package.json'),
       `${JSON.stringify({ name: 'stitchdevkit', version: '1.0.0' })}\n`,
     );
+    await expect(
+      previewPackage({
+        consumerRoot: root,
+        source: library,
+        confirm: false,
+        treeSource: SOURCE,
+      }),
+    ).rejects.toThrow('package-preview-devkit-source-invalid');
     await expect(preview(root, library, 'x')).rejects.toThrow(
-      'package-preview-devkit-refused',
+      'package-preview-undeclared',
     );
     await writeFile(
       path.join(library, 'package.json'),
@@ -203,8 +241,14 @@ describe('a family package preview', () => {
     await expect(runPackagePreviewCli(['retire'])).rejects.toThrow(
       'Usage: devkit preview',
     );
+    await expect(runPackagePreviewCli(['try'])).rejects.toThrow(
+      'package-preview-command-removed',
+    );
+    await expect(runPackagePreviewCli(['restore'])).rejects.toThrow(
+      'package-preview-command-removed',
+    );
     await expect(runPackagePreviewCli(['restore', root, 'extra'])).rejects.toThrow(
-      'Usage: devkit preview',
+      'package-preview-command-removed',
     );
   });
 });

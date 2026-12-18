@@ -28,7 +28,49 @@ import {
   type NpmDevkitDiscovery,
 } from './installed-npm-declarations.ts';
 import { InstalledReleaseRefusal } from './installed-release-refusal.ts';
+import {
+  inspectLegacyConsumerForms,
+  type LegacyConsumerFormFinding,
+} from './legacy-consumer-inspect.ts';
 import { verifyDevKitSuite } from './suite.ts';
+
+function toLegacyDoctorChecks(
+  findings: readonly LegacyConsumerFormFinding[],
+): ConsumerDoctorResult['checks'] {
+  return findings.map((finding) => ({
+    id: 'legacy-preview-form',
+    status: 'failed',
+    blocking: true,
+    detail: `${finding.detail}; migrate with: ${finding.migrationCommand}`,
+  }));
+}
+
+/**
+ * The legacy forms as checks, and what the doctor names next because of them: the migration of the
+ * first finding, or the reason the tree could not be inspected. A filesystem failure is a blocking
+ * check naming the cause, not a doctor that throws: what cannot be looked at is unknown, never absent.
+ */
+async function legacyDoctorChecks(root: string): Promise<{
+  findings: LegacyConsumerFormFinding[];
+  checks: ConsumerDoctorResult['checks'];
+  next: string | null;
+}> {
+  try {
+    const findings = await inspectLegacyConsumerForms(root);
+    return {
+      findings,
+      checks: toLegacyDoctorChecks(findings),
+      next: findings[0]?.migrationCommand ?? null,
+    };
+  } catch (cause) {
+    if (!(cause instanceof Error && 'code' in cause)) throw cause;
+    const detail = `earlier preview forms cannot be inspected: ${cause.message}`;
+    const checks: ConsumerDoctorResult['checks'] = [
+      { id: 'legacy-preview-form', status: 'failed', blocking: true, detail },
+    ];
+    return { findings: [], checks, next: detail };
+  }
+}
 
 /** The optional key as the argument the readers take, so an absent one stays absent. */
 function keyOption(publicKeyPem: string | undefined): { publicKeyPem?: string } {
@@ -77,10 +119,14 @@ async function doctorNpmWithoutGate(input: {
   ownerFile?: OwnerFileCheckOptions;
   discovery: NpmDevkitDiscovery;
   gateFailure: Exclude<ResolvedConsumerGateDeclaration, { status: 'ok' }>;
+  legacyNext: string | null;
+  legacyChecks: ConsumerDoctorResult['checks'];
 }): Promise<ConsumerDoctorResult> {
-  const { root, nodeRoot, ownerFile, discovery, gateFailure } = input;
+  const { root, nodeRoot, ownerFile, discovery, gateFailure, legacyNext, legacyChecks } =
+    input;
   const loaded = await loadNpmReleaseContext(root, discovery);
   const checks: ConsumerDoctorResult['checks'] = [
+    ...legacyChecks,
     ...(await installedReleaseChecks(root, loaded)),
   ];
   const project = await projectChecks(root, { ...loaded, attestationPath: null });
@@ -118,6 +164,7 @@ async function doctorNpmWithoutGate(input: {
     targetVersion: null,
     checks,
     nextCommand:
+      legacyNext ??
       blockingFailure?.detail ??
       `declare the consumer gate in ${CONSUMER_GATE_DECLARATION_PATH}`,
   });
@@ -135,6 +182,11 @@ export async function doctorConsumer(input: {
   ownerFile?: OwnerFileCheckOptions;
 }): Promise<ConsumerDoctorResult> {
   const root = path.resolve(input.root);
+  const {
+    findings: legacyFindings,
+    checks: legacyChecks,
+    next: legacyNext,
+  } = await legacyDoctorChecks(root);
   const receiptFile = await readConsumerReceiptFile(root);
   let npmDiscovery: NpmDevkitDiscovery | null = null;
   if (receiptFile.status === 'absent' && input.publicKeyPem === undefined) {
@@ -149,6 +201,7 @@ export async function doctorConsumer(input: {
         currentVersion: null,
         targetVersion: null,
         checks: [
+          ...legacyChecks,
           {
             id: 'installed-release',
             status: 'failed',
@@ -156,7 +209,7 @@ export async function doctorConsumer(input: {
             detail: error.message,
           },
         ],
-        nextCommand: error.message,
+        nextCommand: legacyNext ?? error.message,
       });
     }
     if (npmDiscovery.status === 'declared') {
@@ -168,29 +221,33 @@ export async function doctorConsumer(input: {
           ownerFile: input.ownerFile,
           discovery: npmDiscovery,
           gateFailure: gateResolution,
+          legacyNext,
+          legacyChecks,
         });
       }
     }
   }
   if (receiptFile.status !== 'ok' && npmDiscovery?.status !== 'declared') {
+    const receiptCheck: ConsumerDoctorResult['checks'][number] = {
+      id: 'receipt',
+      status: 'failed',
+      blocking: true,
+      detail:
+        receiptFile.status === 'absent'
+          ? '.devkit/dependencies.json is missing'
+          : `.devkit/dependencies.json cannot be read (${unreadableReason(receiptFile.cause)}), so whether it is adopted is unknown`,
+    };
     return ConsumerDoctorResultSchema.parse({
       schemaVersion: 1,
-      state: 'not-adopted',
+      state:
+        legacyFindings.length > 0 && npmDiscovery?.status === 'file-only'
+          ? 'adopted-unverified'
+          : 'not-adopted',
       ready: false,
       currentVersion: null,
       targetVersion: null,
-      checks: [
-        {
-          id: 'receipt',
-          status: 'failed',
-          blocking: true,
-          detail:
-            receiptFile.status === 'absent'
-              ? '.devkit/dependencies.json is missing'
-              : `.devkit/dependencies.json cannot be read (${unreadableReason(receiptFile.cause)}), so whether it is adopted is unknown`,
-        },
-      ],
-      nextCommand: 'follow the StitchDevKit consumer adoption checklist',
+      checks: [...legacyChecks, receiptCheck],
+      nextCommand: legacyNext ?? 'follow the StitchDevKit consumer adoption checklist',
     });
   }
 
@@ -206,6 +263,7 @@ export async function doctorConsumer(input: {
         currentVersion: null,
         targetVersion: null,
         checks: [
+          ...legacyChecks,
           {
             id: 'receipt-layout',
             status: 'failed',
@@ -215,7 +273,7 @@ export async function doctorConsumer(input: {
               : '.devkit/dependencies.json is not a receipt',
           },
         ],
-        nextCommand: `devkit consumer-update ${root}`,
+        nextCommand: legacyNext ?? `devkit consumer-update ${root}`,
       });
     }
     const gateResolution = await resolveConsumerGateDeclaration(root);
@@ -227,6 +285,7 @@ export async function doctorConsumer(input: {
         currentVersion: null,
         targetVersion: null,
         checks: [
+          ...legacyChecks,
           {
             id: 'gate-declaration',
             status: 'failed',
@@ -234,12 +293,13 @@ export async function doctorConsumer(input: {
             detail: gateResolution.reason,
           },
         ],
-        nextCommand: gateResolution.reason,
+        nextCommand: legacyNext ?? gateResolution.reason,
       });
     }
   }
   const loaded = await loadSelf(root, keyOption(input.publicKeyPem));
   const checks: ConsumerDoctorResult['checks'] = [
+    ...legacyChecks,
     ...(await installedReleaseChecks(root, loaded)),
   ];
   const project = await projectChecks(root, loaded);
@@ -304,7 +364,9 @@ export async function doctorConsumer(input: {
     (check) => check.blocking && check.status === 'failed',
   );
   const nextCommand = blockingFailure
-    ? blockingFailure.detail
+    ? blockingFailure.id === 'legacy-preview-form'
+      ? (legacyNext ?? blockingFailure.detail)
+      : blockingFailure.detail
     : state === 'ready-for-update'
       ? `bun run consumer:update ${root} --suite ${path.resolve(input.suiteManifestPath ?? '')} --dry-run`
       : state === 'verified'

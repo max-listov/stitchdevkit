@@ -85,7 +85,12 @@ In this mode:
   `bun install` + `--frozen-lockfile` under `.devkit/update.lock` with full rollback on failure,
   verifies via `verifyInstalledRelease` and `assertConsumerSdkDependencies`, and reports
   `npmRelease` (`{ version, integrity }`) in `consumer-update-run/v1`. A corrupt `origin-profile.json`
-  always fails closed without falling back to public npm.
+  always fails closed without falling back to public npm. An update whose target is the installed
+  version does not call itself `updated X -> X`: it says it is already at that version and where the
+  version came from. Without `--version` that is GitHub's answer for the latest public release, which
+  GitHub serves from a cache (`max-age=60` when measured), so in the minute after a publication the
+  line says how to take the new release (`--version X.Y.Z`) instead of reporting an update
+  (`unchangedVersionNote`, `packages/sdk/release/src/consumer-update/npm-update.ts`).
 
 ## The standard command
 

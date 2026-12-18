@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import {
   isCallExpression,
   isIfStatement,
@@ -147,4 +149,20 @@ describe('a released archive is prepared for real, whatever the environment keep
       "packRelease is not called here any more; name the call that prepares this entry's library",
     ]);
   }, 120_000);
+
+  test('preview packaging of stitchdevkit invokes src/package-cli.ts with --no-cache and clears DEVKIT_LIBRARY_BUILD_CACHE', async () => {
+    const repoRoot = path.resolve(import.meta.dir, '..');
+    const cliSource = await readFile(
+      path.join(repoRoot, 'packages/sdk/src/package-cli.ts'),
+      'utf8',
+    );
+    expect(cliSource).toContain("arguments_.includes('--no-cache')");
+    expect(cliSource).toContain('noCache ? { libraryCacheRoot: null } : {}');
+    const addSource = await readFile(
+      path.join(repoRoot, 'packages/sdk/src/package-preview-add.ts'),
+      'utf8',
+    );
+    expect(addSource).toContain("'--no-cache'");
+    expect(addSource).toContain('DEVKIT_LIBRARY_BUILD_CACHE: undefined');
+  });
 });

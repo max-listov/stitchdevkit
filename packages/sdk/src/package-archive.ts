@@ -1,15 +1,18 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, stat, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { z } from 'zod';
 import { sha256Hex } from './canonical-json.ts';
 import {
-  ambientEnvironmentWithoutInspector,
   commandText,
   runFiniteCommand,
+  TAR_ENVIRONMENT,
+  TAR_EXECUTABLE,
 } from './command.ts';
 import { SemanticVersionSchema } from './semantic-version.ts';
 
 const COMMAND_TIMEOUT_MS = 120_000;
 const OUTPUT_LIMIT = 1024 * 1024;
+const ARCHIVE_MAX_BYTES = 256 * 1024 * 1024;
 
 /** The name and version a package archive declares in its own `package/package.json`. */
 export const PackageIdentitySchema = z.object({
@@ -32,18 +35,26 @@ export async function readPackageArchive(input: {
   /** A directory the archive's manifest is read from. */
   scratch: string;
   sha256?: string;
-  refusal: 'package-trial' | 'package-preview';
+  refusal: 'package-preview';
 }): Promise<{ bytes: Uint8Array; sha256: string; name: string; version: string }> {
+  const info = await stat(input.archivePath);
+  if (!info.isFile() || info.size > ARCHIVE_MAX_BYTES)
+    throw new Error(
+      `${input.refusal}-archive-unreadable: ${input.archivePath} is not a bounded package archive file`,
+    );
   const bytes = new Uint8Array(await readFile(input.archivePath));
   const sha256 = sha256Hex(bytes);
   if (input.sha256 !== undefined && input.sha256 !== sha256)
     throw new Error(
       `${input.refusal}-archive-mismatch: ${input.archivePath} has SHA-256 ${sha256}, not the ${input.sha256} its owner named`,
     );
+  /* Extract from a scratch copy of the already-hashed bytes so the source path cannot swap under us. */
+  const staged = path.join(input.scratch, 'archive.tgz');
+  await writeFile(staged, bytes, { mode: 0o600 });
   const outcome = await runFiniteCommand({
-    argv: ['tar', '-xzOf', input.archivePath, 'package/package.json'],
+    argv: [TAR_EXECUTABLE, '-xzOf', staged, 'package/package.json'],
     cwd: input.scratch,
-    environment: ambientEnvironmentWithoutInspector(),
+    environment: { declared: TAR_ENVIRONMENT },
     descendants: 'terminate-after-leader',
     output: { capture: { maxBytes: OUTPUT_LIMIT } },
     timeoutMs: COMMAND_TIMEOUT_MS,

@@ -29,28 +29,21 @@ import {
   verifyInstalledConsumerRelease,
   verifySelf,
 } from '../packages/sdk/src/index.ts';
+import { packageTreeSource } from '../packages/sdk/src/package-preview.ts';
+import { previewPackage } from '../packages/sdk/src/package-preview-add.ts';
+import { retirePackagePreview } from '../packages/sdk/src/package-preview-retire.ts';
 import { CURRENT_PACKAGE_SUPPLY } from '../packages/sdk/src/package-supply-contract.ts';
-import {
-  deliverDevBuildToConsumer,
-  restoreConsumerDevBuild,
-} from '../scripts/dev-delivery/consumer.ts';
-import {
-  deliverDevkitPreviewToConsumers,
-  readPreviewSource,
-} from '../scripts/dev-delivery/consumer-preview.ts';
+import { assertDevDeliveryTarget } from '../scripts/dev-delivery/delivery-target.ts';
 import {
   deliverDevBuildLocally,
   restoreLocalDevBuild,
 } from '../scripts/dev-delivery/local-node.ts';
-import {
-  assertDevDeliveryTarget,
-  assertSafeSshHost,
-  type PackedDevBuild,
-} from '../scripts/dev-delivery/pack.ts';
+import { assertSafeSshHost, type PackedDevBuild } from '../scripts/dev-delivery/pack.ts';
 import {
   buildSshDeliverScript,
   buildSshRestoreScript,
 } from '../scripts/dev-delivery/ssh-scripts.ts';
+import { deliverDevkitPreviewToConsumers } from '../scripts/dev-delivery.ts';
 import { writeNodeZone } from './fixtures/node-zone.ts';
 import { requireProcessSync } from './fixtures/run-process.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
@@ -307,18 +300,16 @@ describe('fast reversible dev delivery', () => {
     );
   });
 
-  test('delivers and cleanly restores a consumer SDK tarball backup', async () => {
-    const workRoot = await tempRoot('dev-delivery-consumer-');
-    const consumerRoot = path.join(workRoot, 'consumer');
-    const pkgSrc = path.join(workRoot, 'fake-pkg');
-    await mkdir(consumerRoot, { recursive: true });
-    await mkdir(pkgSrc, { recursive: true });
+  test('a preview judges every consumer before it writes the first', async () => {
+    const workRoot = await tempRoot('dev-delivery-preview-all-or-none-');
+    const pkgSrc = path.join(workRoot, 'fake-sdk');
+    const pinned = path.join(workRoot, 'pinned');
+    const unpinned = path.join(workRoot, 'unpinned');
+    for (const dir of [pkgSrc, pinned, unpinned]) await mkdir(dir, { recursive: true });
     await writeFile(
       path.join(pkgSrc, 'package.json'),
-      JSON.stringify({ name: 'stitchdevkit', version: '0.297.0', main: './index.js' }),
+      JSON.stringify({ name: 'stitchdevkit', version: '0.297.0' }),
     );
-    await writeFile(path.join(pkgSrc, 'index.js'), 'export const dev = true;\n');
-
     const packed = await runFiniteCommand({
       argv: ['bun', 'pm', 'pack', '--destination', workRoot, '--quiet'],
       cwd: pkgSrc,
@@ -328,46 +319,8 @@ describe('fast reversible dev delivery', () => {
       timeoutMs: 60_000,
     });
     expect(packed.exitCode).toBe(0);
-
-    const originalPkg = `${JSON.stringify({ name: 'example-consumer', private: true }, null, 2)}\n`;
-    await writeFile(path.join(consumerRoot, 'package.json'), originalPkg, 'utf8');
-
-    const build = makeFakeBuild(workRoot, 'consumer');
-    const dryRun = await deliverDevBuildToConsumer({
-      consumerRoot,
-      build,
-      confirm: false,
-    });
-    expect(dryRun.status).toBe('dry-run');
-
-    const delivered = await deliverDevBuildToConsumer({
-      consumerRoot,
-      build,
-      confirm: true,
-    });
-    expect(delivered.status).toBe('delivered');
-    expect(await readFile(path.join(consumerRoot, 'package.json'), 'utf8')).toContain(
-      '.devkit/dev-tarballs/',
-    );
-
-    const restored = await restoreConsumerDevBuild({ consumerRoot, confirm: true });
-    expect(restored.status).toBe('restored');
-    expect(await readFile(path.join(consumerRoot, 'package.json'), 'utf8')).toBe(
-      originalPkg,
-    );
-    expect(
-      await Bun.file(
-        path.join(consumerRoot, '.devkit/dev-delivery-restore.json'),
-      ).exists(),
-    ).toBe(false);
-  });
-
-  test('a preview judges every consumer before it writes the first', async () => {
-    const workRoot = await tempRoot('dev-delivery-preview-all-or-none-');
-    const pinned = path.join(workRoot, 'pinned');
-    const unpinned = path.join(workRoot, 'unpinned');
-    await mkdir(pinned, { recursive: true });
-    await mkdir(unpinned, { recursive: true });
+    const tarballPath = path.join(workRoot, 'stitchdevkit-0.297.0.tgz');
+    const buildHash = sha256Hex(await readFile(tarballPath));
     const pinnedManifest = `${JSON.stringify({ name: 'pinned', private: true, devDependencies: { stitchdevkit: '0.297.0' } }, null, 2)}\n`;
     await writeFile(path.join(pinned, 'package.json'), pinnedManifest);
     await writeFile(
@@ -375,224 +328,22 @@ describe('fast reversible dev delivery', () => {
       `${JSON.stringify({ name: 'unpinned', private: true }, null, 2)}\n`,
     );
     const input = {
-      build: makeFakeBuild(workRoot, 'preview'),
-      source: await readPreviewSource(path.resolve(import.meta.dir, '..')),
+      build: { buildHash, tarballPath },
+      source: await packageTreeSource(path.resolve(import.meta.dir, '..')),
       confirm: true,
     };
     await expect(
       deliverDevkitPreviewToConsumers({ ...input, consumerRoots: [pinned, unpinned] }),
-    ).rejects.toThrow('devkit-preview-consumer-unpinned');
+    ).rejects.toThrow('package-preview-undeclared');
     expect(await readFile(path.join(pinned, 'package.json'), 'utf8')).toBe(
       pinnedManifest,
     );
     expect(
-      await Bun.file(path.join(pinned, '.devkit/devkit-preview.json')).exists(),
+      await Bun.file(path.join(pinned, '.devkit/previews/stitchdevkit.json')).exists(),
     ).toBe(false);
   });
 
-  test('refuses delivering into a nested consumer already managed by an ancestor dev-delivery while allowing independent nested consumers', async () => {
-    const workRoot = await tempRoot('dev-delivery-nested-guard-');
-    const packTarball = async (version: string) => {
-      const srcDir = path.join(workRoot, `fake-pkg-${version}`);
-      const outDir = path.join(workRoot, `packed-${version}`);
-      await mkdir(srcDir, { recursive: true });
-      await mkdir(outDir, { recursive: true });
-      await writeFile(
-        path.join(srcDir, 'package.json'),
-        JSON.stringify({ name: 'stitchdevkit', version, main: './index.js' }),
-      );
-      await writeFile(path.join(srcDir, 'index.js'), 'export const dev = true;\n');
-      const packed = await runFiniteCommand({
-        argv: ['bun', 'pm', 'pack', '--destination', outDir, '--quiet'],
-        cwd: srcDir,
-        environment: 'ambient',
-        descendants: 'terminate-after-leader',
-        output: { capture: { maxBytes: 1024 * 1024 } },
-        timeoutMs: 60_000,
-      });
-      expect(packed.exitCode).toBe(0);
-      const tarballPath = path.join(outDir, `stitchdevkit-${version}.tgz`);
-      return { tarballPath, bytes: await readFile(tarballPath) };
-    };
-
-    const released = await packTarball('0.296.0');
-    const devPkg = await packTarball('0.297.0');
-    const releasedIntegrity = `sha512-${createHash('sha512').update(released.bytes).digest('base64')}`;
-    const releasedShasum = createHash('sha1').update(released.bytes).digest('hex');
-
-    const registry = Bun.serve({
-      hostname: '127.0.0.1',
-      port: 0,
-      fetch(req): Response {
-        const url = new URL(req.url);
-        if (url.pathname === '/stitchdevkit') {
-          return Response.json({
-            name: 'stitchdevkit',
-            'dist-tags': { latest: '0.296.0' },
-            versions: {
-              '0.296.0': {
-                name: 'stitchdevkit',
-                version: '0.296.0',
-                main: './index.js',
-                dist: {
-                  tarball: `${url.origin}/stitchdevkit-0.296.0.tgz`,
-                  shasum: releasedShasum,
-                  integrity: releasedIntegrity,
-                },
-              },
-            },
-          });
-        }
-        if (url.pathname === '/stitchdevkit-0.296.0.tgz') {
-          return new Response(released.bytes, {
-            headers: { 'content-type': 'application/octet-stream' },
-          });
-        }
-        return new Response('not found', { status: 404 });
-      },
-    });
-
-    try {
-      const build: PackedDevBuild = {
-        ...makeFakeBuild(workRoot, 'nested-guard'),
-        tarballPath: devPkg.tarballPath,
-      };
-      const parentRoot = path.join(workRoot, 'repo');
-      const releaseDir = path.join(parentRoot, 'scripts/release');
-      const backendDir = path.join(parentRoot, 'packages/backend');
-      const unrelatedDir = path.join(parentRoot, 'tools/independent');
-      for (const dir of [parentRoot, releaseDir, backendDir, unrelatedDir]) {
-        await mkdir(dir, { recursive: true });
-      }
-      const bunfigText = `[install]\nregistry = "${registry.url.origin}"\ncache = { dir = "${path.join(workRoot, 'bun-cache')}" }\n`;
-      for (const dir of [parentRoot, releaseDir, unrelatedDir]) {
-        await writeFile(path.join(dir, 'bunfig.toml'), bunfigText);
-      }
-
-      const originalParentPkg = `${JSON.stringify(
-        {
-          name: 'parent-repo',
-          private: true,
-          workspaces: ['packages/*'],
-          devDependencies: { stitchdevkit: '0.296.0' },
-        },
-        null,
-        2,
-      )}\n`;
-      const originalReleasePkg = `${JSON.stringify(
-        {
-          name: 'parent-repo-release',
-          private: true,
-          dependencies: { stitchdevkit: '0.296.0' },
-        },
-        null,
-        2,
-      )}\n`;
-      const originalBackendPkg = `${JSON.stringify(
-        {
-          name: '@parent/backend',
-          private: true,
-          dependencies: { stitchdevkit: '0.296.0' },
-        },
-        null,
-        2,
-      )}\n`;
-      const originalUnrelatedPkg = `${JSON.stringify(
-        { name: 'independent-tool', private: true },
-        null,
-        2,
-      )}\n`;
-      await writeFile(path.join(parentRoot, 'package.json'), originalParentPkg);
-      await writeFile(path.join(releaseDir, 'package.json'), originalReleasePkg);
-      await writeFile(path.join(backendDir, 'package.json'), originalBackendPkg);
-      await writeFile(path.join(unrelatedDir, 'package.json'), originalUnrelatedPkg);
-
-      /* Negative control 1: when parent is NOT delivered, delivering directly to a nested consumer works and restores cleanly. */
-      const nestedFirst = await deliverDevBuildToConsumer({
-        consumerRoot: releaseDir,
-        build,
-        confirm: true,
-      });
-      expect(nestedFirst.status).toBe('delivered');
-      const nestedRestored = await restoreConsumerDevBuild({
-        consumerRoot: releaseDir,
-        confirm: true,
-      });
-      expect(nestedRestored.status).toBe('restored');
-      expect(await readFile(path.join(releaseDir, 'package.json'), 'utf8')).toBe(
-        originalReleasePkg,
-      );
-
-      /* Deliver parent checkout (manages scripts/release and packages/backend via extraPackageJsons/extraBunLocks). */
-      const parentDelivered = await deliverDevBuildToConsumer({
-        consumerRoot: parentRoot,
-        build,
-        confirm: true,
-      });
-      expect(parentDelivered.status).toBe('delivered');
-      const managedReleasePkgAfterParent = await readFile(
-        path.join(releaseDir, 'package.json'),
-        'utf8',
-      );
-      expect(managedReleasePkgAfterParent).toContain('../../.devkit/dev-tarballs/');
-
-      /* Positive control: delivering into managed nested boundaries (confirm, dry-run, workspace, or symlink) fails closed. */
-      await expect(
-        deliverDevBuildToConsumer({ consumerRoot: releaseDir, build, confirm: true }),
-      ).rejects.toThrow('dev-delivery-nested-consumer-already-managed');
-      await expect(
-        deliverDevBuildToConsumer({ consumerRoot: releaseDir, build, confirm: false }),
-      ).rejects.toThrow('dev-delivery-nested-consumer-already-managed');
-      await expect(
-        deliverDevBuildToConsumer({ consumerRoot: backendDir, build, confirm: true }),
-      ).rejects.toThrow('dev-delivery-nested-consumer-already-managed');
-
-      const releaseLink = path.join(workRoot, 'release-link');
-      await symlink(releaseDir, releaseLink);
-      await expect(
-        deliverDevBuildToConsumer({ consumerRoot: releaseLink, build, confirm: true }),
-      ).rejects.toThrow('dev-delivery-nested-consumer-already-managed');
-
-      /* Verify no nested backup or tarball was written and the parent-managed manifest was untouched. */
-      expect(
-        await Bun.file(
-          path.join(releaseDir, '.devkit/dev-delivery-restore.json'),
-        ).exists(),
-      ).toBe(false);
-      expect(await readFile(path.join(releaseDir, 'package.json'), 'utf8')).toBe(
-        managedReleasePkgAfterParent,
-      );
-
-      /* Negative control 2: an unrelated nested directory not covered by parent backup still delivers independently. */
-      const independent = await deliverDevBuildToConsumer({
-        consumerRoot: unrelatedDir,
-        build,
-        confirm: true,
-      });
-      expect(independent.status).toBe('delivered');
-      expect(
-        (await restoreConsumerDevBuild({ consumerRoot: unrelatedDir, confirm: true }))
-          .status,
-      ).toBe('restored');
-      expect(await readFile(path.join(unrelatedDir, 'package.json'), 'utf8')).toBe(
-        originalUnrelatedPkg,
-      );
-
-      /* Parent restore still succeeds cleanly. */
-      const parentRestored = await restoreConsumerDevBuild({
-        consumerRoot: parentRoot,
-        confirm: true,
-      });
-      expect(parentRestored.status).toBe('restored');
-      expect(await readFile(path.join(releaseDir, 'package.json'), 'utf8')).toBe(
-        originalReleasePkg,
-      );
-    } finally {
-      registry.stop(true);
-    }
-  }, 120_000);
-
-  test('aligns workspace and standalone manifests on consumer dev delivery, supports re-delivery, passes doctor and verify, and restores byte-for-byte', async () => {
+  test('aligns workspace and standalone manifests on DevKit preview, supports repeat preview, passes doctor and verify, and retires cleanly', async () => {
     const workRoot = await tempRoot('dev-delivery-ws-consumer-');
     const packFakeSdk = async (version: string, marker: string) => {
       const srcDir = path.join(workRoot, `sdk-${version}-${marker}`);
@@ -723,7 +474,7 @@ describe('fast reversible dev delivery', () => {
       await writeFile(path.join(releaseDir, 'package.json'), originalReleasePkg);
       await writeFile(
         path.join(consumerRoot, '.gitignore'),
-        'node_modules/\n.devkit/gates.json\n.devkit/dev-tarballs/\n.devkit/dev-delivery-restore.json\n',
+        'node_modules/\n.devkit/gates.json\n',
       );
       await writeFile(
         path.join(consumerRoot, '.devkit/gate.json'),
@@ -778,38 +529,23 @@ describe('fast reversible dev delivery', () => {
       requireProcessSync(['git', 'add', '.'], consumerRoot);
       requireProcessSync(['git', 'commit', '-q', '-m', 'init'], consumerRoot);
 
-      const originalRootLock = await readFile(
-        path.join(consumerRoot, 'bun.lock'),
-        'utf8',
-      );
-      const originalReleaseLock = await readFile(
-        path.join(releaseDir, 'bun.lock'),
-        'utf8',
-      );
-
-      const build1: PackedDevBuild = {
-        version: '0.310.0',
-        buildHash: sha256Hex('ws-consumer-dev-build-1'),
-        generationName: formatDevGenerationName(
-          '0.310.0',
-          sha256Hex('ws-consumer-dev-build-1'),
-        ),
-        tarballName: 'stitchdevkit-0.310.0.tgz',
+      const treeSource = { commit: 'e'.repeat(40), dirty: true };
+      const build1 = {
+        buildHash: sha256Hex(devOne.bytes),
         tarballPath: devOne.tarballPath,
-        suiteRoot: workRoot,
-        release: async () => {},
       };
-      const delivered1 = await deliverDevBuildToConsumer({
-        consumerRoot,
+      const [delivered1] = await deliverDevkitPreviewToConsumers({
+        consumerRoots: [consumerRoot],
         build: build1,
+        source: treeSource,
         confirm: true,
       });
-      expect(delivered1.status).toBe('delivered');
+      expect(delivered1?.status).toBe('previewed');
       expect(await readFile(path.join(backendDir, 'package.json'), 'utf8')).toContain(
-        `file:../../.devkit/dev-tarballs/stitchdevkit-dev-${build1.buildHash.slice(0, 12)}.tgz`,
+        `file:../../vendor/stitchdevkit/stitchdevkit-preview-${build1.buildHash.slice(0, 12)}.tgz`,
       );
       expect(await readFile(path.join(releaseDir, 'package.json'), 'utf8')).toContain(
-        `file:../../.devkit/dev-tarballs/stitchdevkit-dev-${build1.buildHash.slice(0, 12)}.tgz`,
+        `file:../../vendor/stitchdevkit/stitchdevkit-preview-${build1.buildHash.slice(0, 12)}.tgz`,
       );
 
       const verified1 = await verifyInstalledConsumerRelease(consumerRoot);
@@ -827,33 +563,29 @@ describe('fast reversible dev delivery', () => {
         doctor1.checks.filter((check) => check.blocking && check.status === 'failed'),
       ).toEqual([]);
       expect(
-        doctor1.checks.find((check) => check.id === 'dev-delivery-active'),
+        doctor1.checks.find((check) => check.id === 'devkit-preview-active'),
       ).toMatchObject({ status: 'warning', blocking: false });
+      expect(doctor1.checks.some((check) => check.id === 'package-preview-active')).toBe(
+        false,
+      );
 
-      /* Re-delivering a newer working-tree build updates the hash while keeping pre-dev backups intact. */
-      const build2: PackedDevBuild = {
-        version: '0.310.0',
-        buildHash: sha256Hex('ws-consumer-dev-build-2'),
-        generationName: formatDevGenerationName(
-          '0.310.0',
-          sha256Hex('ws-consumer-dev-build-2'),
-        ),
-        tarballName: 'stitchdevkit-0.310.0.tgz',
+      /* Repeating preview replaces the archive while keeping the original npmVersion and declaredSpecs. */
+      const build2 = {
+        buildHash: sha256Hex(devTwo.bytes),
         tarballPath: devTwo.tarballPath,
-        suiteRoot: workRoot,
-        release: async () => {},
       };
-      const delivered2 = await deliverDevBuildToConsumer({
-        consumerRoot,
+      const [delivered2] = await deliverDevkitPreviewToConsumers({
+        consumerRoots: [consumerRoot],
         build: build2,
+        source: treeSource,
         confirm: true,
       });
-      expect(delivered2.status).toBe('delivered');
+      expect(delivered2?.status).toBe('previewed');
       expect(
         await Bun.file(
           path.join(
             consumerRoot,
-            `.devkit/dev-tarballs/stitchdevkit-dev-${build1.buildHash.slice(0, 12)}.tgz`,
+            `vendor/stitchdevkit/stitchdevkit-preview-${build1.buildHash.slice(0, 12)}.tgz`,
           ),
         ).exists(),
       ).toBe(false);
@@ -864,29 +596,46 @@ describe('fast reversible dev delivery', () => {
         expect(verified2.devDelivery?.backedUpVersion).toBe('0.309.1');
       }
 
-      /* Restore brings all three manifests and both lockfiles back byte-for-byte. */
-      const restored = await restoreConsumerDevBuild({ consumerRoot, confirm: true });
-      expect(restored.status).toBe('restored');
-      expect(await readFile(path.join(consumerRoot, 'package.json'), 'utf8')).toBe(
-        originalRootPkg,
-      );
+      /* Retire restores all three manifests to their original 0.309.1 specs and removes overrides/receipt/archive. */
+      const retired = await retirePackagePreview({
+        consumerRoot,
+        name: 'stitchdevkit',
+        confirm: true,
+      });
+      expect(retired.status).toBe('retired');
+      expect(
+        JSON.parse(await readFile(path.join(consumerRoot, 'package.json'), 'utf8')),
+      ).toEqual(JSON.parse(originalRootPkg));
       expect(await readFile(path.join(backendDir, 'package.json'), 'utf8')).toBe(
         originalBackendPkg,
       );
-      expect(await readFile(path.join(releaseDir, 'package.json'), 'utf8')).toBe(
-        originalReleasePkg,
-      );
-      expect(await readFile(path.join(consumerRoot, 'bun.lock'), 'utf8')).toBe(
-        originalRootLock,
-      );
-      expect(await readFile(path.join(releaseDir, 'bun.lock'), 'utf8')).toBe(
-        originalReleaseLock,
-      );
+      expect(
+        JSON.parse(await readFile(path.join(releaseDir, 'package.json'), 'utf8')),
+      ).toEqual(JSON.parse(originalReleasePkg));
       expect(
         await Bun.file(
-          path.join(consumerRoot, '.devkit/dev-delivery-restore.json'),
+          path.join(consumerRoot, '.devkit/previews/stitchdevkit.json'),
         ).exists(),
       ).toBe(false);
+      expect(
+        await Bun.file(
+          path.join(
+            consumerRoot,
+            `vendor/stitchdevkit/stitchdevkit-preview-${build2.buildHash.slice(0, 12)}.tgz`,
+          ),
+        ).exists(),
+      ).toBe(false);
+      for (const dir of [consumerRoot, releaseDir]) {
+        const frozen = await runFiniteCommand({
+          argv: ['bun', 'install', '--frozen-lockfile'],
+          cwd: dir,
+          environment: 'ambient',
+          descendants: 'terminate-after-leader',
+          output: { capture: { maxBytes: 1024 * 1024 } },
+          timeoutMs: 60_000,
+        });
+        expect(frozen.exitCode, new TextDecoder().decode(frozen.stderr)).toBe(0);
+      }
       const verifiedRestored = await verifyInstalledConsumerRelease(consumerRoot);
       expect(verifiedRestored.source).toBe('npm');
       expect(verifiedRestored.version).toBe('0.309.1');
@@ -1129,172 +878,40 @@ describe('fast reversible dev delivery', () => {
     }
   });
 
-  test('hides consumer .devkit dev-delivery artifacts via reversible .git/info/exclude fenced block for root and nested consumers without touching .gitignore or index', async () => {
-    const workRoot = await tempRoot('dev-delivery-git-exclude-');
-    const pkgSrc = path.join(workRoot, 'fake-pkg');
-    await mkdir(pkgSrc, { recursive: true });
-    await writeFile(
-      path.join(pkgSrc, 'package.json'),
-      JSON.stringify({ name: 'stitchdevkit', version: '0.297.0', main: './index.js' }),
-    );
-    await writeFile(path.join(pkgSrc, 'index.js'), 'export const dev = true;\n');
-    const packed = await runFiniteCommand({
-      argv: ['bun', 'pm', 'pack', '--destination', workRoot, '--quiet'],
-      cwd: pkgSrc,
-      environment: 'ambient',
-      descendants: 'terminate-after-leader',
-      output: { capture: { maxBytes: 1024 * 1024 } },
-      timeoutMs: 60_000,
-    });
-    expect(packed.exitCode).toBe(0);
-
-    const repoRoot = path.join(workRoot, 'repo');
-    const nestedConsumer = path.join(repoRoot, 'scripts/release');
-    await mkdir(nestedConsumer, { recursive: true });
-    await writeFile(
-      path.join(repoRoot, 'package.json'),
-      `${JSON.stringify({ name: 'root-consumer', private: true }, null, 2)}\n`,
-    );
-    await writeFile(
-      path.join(nestedConsumer, 'package.json'),
-      `${JSON.stringify({ name: 'nested-consumer', private: true }, null, 2)}\n`,
-    );
-    const originalGitignore = 'node_modules/\n';
-    await writeFile(path.join(repoRoot, '.gitignore'), originalGitignore);
-
-    requireProcessSync(['git', 'init', '-q'], repoRoot);
-    requireProcessSync(['git', 'config', 'user.email', 'test@example.com'], repoRoot);
-    requireProcessSync(['git', 'config', 'user.name', 'Test User'], repoRoot);
-    requireProcessSync(['git', 'add', '.'], repoRoot);
-    requireProcessSync(['git', 'commit', '-q', '-m', 'init'], repoRoot);
-
-    const excludeFile = path.join(repoRoot, '.git/info/exclude');
-    const initialExclude = '# custom local rule\n*.local-scratch\n';
-    await writeFile(excludeFile, initialExclude, 'utf8');
-
-    const build1 = makeFakeBuild(workRoot, 'exclude-1');
-    const build2 = makeFakeBuild(workRoot, 'exclude-2');
-
-    // Dry-run writes nothing to .git/info/exclude.
-    expect(
-      (
-        await deliverDevBuildToConsumer({
-          consumerRoot: repoRoot,
-          build: build1,
-          confirm: false,
-        })
-      ).status,
-    ).toBe('dry-run');
-    expect(await readFile(excludeFile, 'utf8')).toBe(initialExclude);
-
-    // Deliver to root consumer hides /.devkit/dev-delivery-restore.json and /.devkit/dev-tarballs/ from git status.
-    expect(
-      (
-        await deliverDevBuildToConsumer({
-          consumerRoot: repoRoot,
-          build: build1,
-          confirm: true,
-        })
-      ).status,
-    ).toBe('delivered');
-    const excludeAfterRoot = await readFile(excludeFile, 'utf8');
-    expect(excludeAfterRoot).toContain('# custom local rule\n*.local-scratch\n');
-    expect(excludeAfterRoot).toContain(
-      '# stitchdevkit-dev-delivery:start\n/.devkit/dev-delivery-restore.json\n/.devkit/dev-tarballs/\n# stitchdevkit-dev-delivery:end\n',
-    );
-    expect(await readFile(path.join(repoRoot, '.gitignore'), 'utf8')).toBe(
-      originalGitignore,
-    );
-    expect(
-      requireProcessSync(['git', 'diff', '--cached', '--name-only'], repoRoot).trim(),
-    ).toBe('');
-    const statusAfterRoot = requireProcessSync(
-      ['git', 'status', '--porcelain'],
-      repoRoot,
-    );
-    expect(statusAfterRoot).not.toContain('.devkit/');
-
-    // Re-delivery is idempotent (no duplicate block or entries).
-    expect(
-      (
-        await deliverDevBuildToConsumer({
-          consumerRoot: repoRoot,
-          build: build2,
-          confirm: true,
-        })
-      ).status,
-    ).toBe('delivered');
-    expect(await readFile(excludeFile, 'utf8')).toBe(excludeAfterRoot);
-
-    // Deliver to nested consumer appends relative anchored paths to the same fenced block.
-    expect(
-      (
-        await deliverDevBuildToConsumer({
-          consumerRoot: nestedConsumer,
-          build: build2,
-          confirm: true,
-        })
-      ).status,
-    ).toBe('delivered');
-    const excludeAfterNested = await readFile(excludeFile, 'utf8');
-    expect(excludeAfterNested).toContain(
-      '/scripts/release/.devkit/dev-delivery-restore.json\n',
-    );
-    expect(excludeAfterNested).toContain('/scripts/release/.devkit/dev-tarballs/\n');
-    const statusAfterNested = requireProcessSync(
-      ['git', 'status', '--porcelain'],
-      repoRoot,
-    );
-    expect(statusAfterNested).not.toContain('.devkit/');
-
-    // Restoring only the nested consumer removes only its entries and keeps the root entries.
-    expect(
-      (await restoreConsumerDevBuild({ consumerRoot: nestedConsumer, confirm: true }))
-        .status,
-    ).toBe('restored');
-    const excludeAfterNestedRestore = await readFile(excludeFile, 'utf8');
-    expect(excludeAfterNestedRestore).toBe(excludeAfterRoot);
-
-    // Restoring the root consumer removes the empty fenced block completely and preserves pre-existing lines.
-    expect(
-      (await restoreConsumerDevBuild({ consumerRoot: repoRoot, confirm: true })).status,
-    ).toBe('restored');
-    expect(await readFile(excludeFile, 'utf8')).toBe(initialExclude);
-    expect(await readFile(path.join(repoRoot, '.gitignore'), 'utf8')).toBe(
-      originalGitignore,
-    );
-    expect(
-      requireProcessSync(['git', 'diff', '--cached', '--name-only'], repoRoot).trim(),
-    ).toBe('');
-  });
-
   test('installs nested standalone boundaries before consumer root so root prepare scripts running --frozen-lockfile in nested templates pass', async () => {
     const workRoot = await tempRoot('dev-delivery-nested-prepare-');
-    const pkgSrc = path.join(workRoot, 'fake-pkg');
-    await mkdir(pkgSrc, { recursive: true });
-    await writeFile(
-      path.join(pkgSrc, 'package.json'),
-      JSON.stringify({ name: 'stitchdevkit', version: '0.297.0', main: './index.js' }),
-    );
-    await writeFile(path.join(pkgSrc, 'index.js'), 'export const dev = true;\n');
-    const packed = await runFiniteCommand({
-      argv: ['bun', 'pm', 'pack', '--destination', workRoot, '--quiet'],
-      cwd: pkgSrc,
-      environment: 'ambient',
-      descendants: 'terminate-after-leader',
-      output: { capture: { maxBytes: 1024 * 1024 } },
-      timeoutMs: 60_000,
-    });
-    expect(packed.exitCode).toBe(0);
+    const packFake = async (label: string) => {
+      const pkgSrc = path.join(workRoot, `fake-pkg-${label}`);
+      const pkgOut = path.join(workRoot, `fake-out-${label}`);
+      await mkdir(pkgSrc, { recursive: true });
+      await mkdir(pkgOut, { recursive: true });
+      await writeFile(
+        path.join(pkgSrc, 'package.json'),
+        JSON.stringify({ name: 'stitchdevkit', version: '0.297.0', main: './index.js' }),
+      );
+      await writeFile(
+        path.join(pkgSrc, 'index.js'),
+        `export const dev = ${JSON.stringify(label)};\n`,
+      );
+      const packed = await runFiniteCommand({
+        argv: ['bun', 'pm', 'pack', '--destination', pkgOut, '--quiet'],
+        cwd: pkgSrc,
+        environment: 'ambient',
+        descendants: 'terminate-after-leader',
+        output: { capture: { maxBytes: 1024 * 1024 } },
+        timeoutMs: 60_000,
+      });
+      expect(packed.exitCode).toBe(0);
+      const tarballPath = path.join(pkgOut, 'stitchdevkit-0.297.0.tgz');
+      return { tarballPath, buildHash: sha256Hex(await readFile(tarballPath)) };
+    };
+    const build1 = await packFake('one');
+    const build2 = await packFake('two');
 
     const consumerRoot = path.join(workRoot, 'monorepo');
     const nestedTemplate = path.join(consumerRoot, 'packages/starter/template');
     await mkdir(nestedTemplate, { recursive: true });
-    const build1 = makeFakeBuild(workRoot, 'nested-prep-1');
-    const build2 = makeFakeBuild(workRoot, 'nested-prep-2');
 
-    // Seed both root and nested template with a local tarball + bun.lock so root prepare can verify --frozen-lockfile.
-    const initialTarball = path.join(workRoot, 'stitchdevkit-0.297.0.tgz');
     await writeFile(
       path.join(consumerRoot, 'package.json'),
       `${JSON.stringify(
@@ -1305,7 +922,7 @@ describe('fast reversible dev delivery', () => {
             prepare: 'bun install --frozen-lockfile --cwd packages/starter/template',
           },
           devDependencies: {
-            stitchdevkit: `file:${path.relative(consumerRoot, initialTarball)}`,
+            stitchdevkit: `file:${path.relative(consumerRoot, build1.tarballPath)}`,
           },
         },
         null,
@@ -1319,7 +936,7 @@ describe('fast reversible dev delivery', () => {
           name: 'nested-template',
           private: true,
           devDependencies: {
-            stitchdevkit: `file:${path.relative(nestedTemplate, initialTarball)}`,
+            stitchdevkit: `file:${path.relative(nestedTemplate, build1.tarballPath)}`,
           },
         },
         null,
@@ -1338,147 +955,109 @@ describe('fast reversible dev delivery', () => {
       expect(seed.exitCode, new TextDecoder().decode(seed.stderr)).toBe(0);
     }
 
-    const delivered1 = await deliverDevBuildToConsumer({
-      consumerRoot,
-      build: build1,
-      confirm: true,
-    });
-    expect(delivered1.status).toBe('delivered');
-    const delivered2 = await deliverDevBuildToConsumer({
-      consumerRoot,
-      build: build2,
-      confirm: true,
-    });
-    expect(delivered2.status).toBe('delivered');
-    const restored = await restoreConsumerDevBuild({ consumerRoot, confirm: true });
-    expect(restored.status).toBe('restored');
+    const source = { commit: 'f'.repeat(40), dirty: false };
+    expect(
+      (
+        await deliverDevkitPreviewToConsumers({
+          consumerRoots: [consumerRoot],
+          build: build1,
+          source,
+          confirm: true,
+        })
+      )[0]?.status,
+    ).toBe('previewed');
+    expect(
+      (
+        await deliverDevkitPreviewToConsumers({
+          consumerRoots: [consumerRoot],
+          build: build2,
+          source,
+          confirm: true,
+        })
+      )[0]?.status,
+    ).toBe('previewed');
+    expect(
+      (
+        await retirePackagePreview({
+          consumerRoot,
+          name: 'stitchdevkit',
+          confirm: true,
+        })
+      ).status,
+    ).toBe('retired');
   });
 
-  test('preserves live package.json script edits on dev:restore while restoring untouched manifests byte-for-byte', async () => {
+  test('preserves live package.json formatting and edits on retire and replaces same-version bytes in hoisted mode without removing node_modules', async () => {
     const workRoot = await tempRoot('dev-delivery-preserve-edits-');
-    const pkgSrc = path.join(workRoot, 'fake-pkg');
-    await mkdir(pkgSrc, { recursive: true });
-    await writeFile(
-      path.join(pkgSrc, 'package.json'),
-      JSON.stringify({ name: 'stitchdevkit', version: '0.297.0', main: './index.js' }),
-    );
-    await writeFile(path.join(pkgSrc, 'index.js'), 'export const dev = true;\n');
-    const packed = await runFiniteCommand({
-      argv: ['bun', 'pm', 'pack', '--destination', workRoot, '--quiet'],
-      cwd: pkgSrc,
-      environment: 'ambient',
-      descendants: 'terminate-after-leader',
-      output: { capture: { maxBytes: 1024 * 1024 } },
-      timeoutMs: 60_000,
-    });
-    expect(packed.exitCode).toBe(0);
-    const initialTarball = path.join(workRoot, 'stitchdevkit-0.297.0.tgz');
-    const build = makeFakeBuild(workRoot, 'preserve-edits');
+    const packFake = async (label: string, body: string) => {
+      const pkgSrc = path.join(workRoot, `fake-pkg-${label}`);
+      const pkgOut = path.join(workRoot, `fake-out-${label}`);
+      await mkdir(pkgSrc, { recursive: true });
+      await mkdir(pkgOut, { recursive: true });
+      await writeFile(
+        path.join(pkgSrc, 'package.json'),
+        JSON.stringify({ name: 'stitchdevkit', version: '0.297.0', main: './index.js' }),
+      );
+      await writeFile(path.join(pkgSrc, 'index.js'), body);
+      const packed = await runFiniteCommand({
+        argv: ['bun', 'pm', 'pack', '--destination', pkgOut, '--quiet'],
+        cwd: pkgSrc,
+        environment: 'ambient',
+        descendants: 'terminate-after-leader',
+        output: { capture: { maxBytes: 1024 * 1024 } },
+        timeoutMs: 60_000,
+      });
+      expect(packed.exitCode).toBe(0);
+      const tarballPath = path.join(pkgOut, 'stitchdevkit-0.297.0.tgz');
+      return { tarballPath, buildHash: sha256Hex(await readFile(tarballPath)) };
+    };
+    const initial = await packFake('initial', 'export const dev = true;\n');
+    const previewOne = await packFake('same-v1', 'export const dev = "preview-v1";\n');
+    const previewTwo = await packFake('same-v2', 'export const dev = "preview-v2";\n');
 
-    // Case 1: Untouched manifest with custom single-line array formatting restores byte-for-byte.
+    // Case 1: Single-line array formatting survives preview add + retire (jsonc-parser unpin).
     const untouchedRoot = path.join(workRoot, 'untouched');
     await mkdir(untouchedRoot, { recursive: true });
-    const untouchedOriginal = `{\n  "name": "untouched-consumer",\n  "keywords": ["one", "two"],\n  "devDependencies": {\n    "stitchdevkit": "file:${path.relative(untouchedRoot, initialTarball)}"\n  }\n}\n`;
+    const untouchedOriginal = `{\n  "name": "untouched-consumer",\n  "keywords": ["one", "two"],\n  "devDependencies": {\n    "stitchdevkit": "file:${path.relative(untouchedRoot, initial.tarballPath)}"\n  }\n}\n`;
     await writeFile(path.join(untouchedRoot, 'package.json'), untouchedOriginal);
-    await deliverDevBuildToConsumer({
+    await previewPackage({
       consumerRoot: untouchedRoot,
-      build,
+      source: previewOne.tarballPath,
+      sha256: previewOne.buildHash,
       confirm: true,
     });
-    await restoreConsumerDevBuild({ consumerRoot: untouchedRoot, confirm: true });
-    expect(await readFile(path.join(untouchedRoot, 'package.json'), 'utf8')).toBe(
-      untouchedOriginal,
-    );
-
-    // Case 2: Manifest whose scripts were edited while dev:deliver was active keeps those edits and reverts only stitchdevkit.
-    const editedRoot = path.join(workRoot, 'edited');
-    await mkdir(editedRoot, { recursive: true });
-    const originalSpec = `file:${path.relative(editedRoot, initialTarball)}`;
-    const EditedManifestSchema = z.looseObject({
-      scripts: z.record(z.string(), z.string()),
-      devDependencies: z.record(z.string(), z.string()),
-    });
-    await writeFile(
-      path.join(editedRoot, 'package.json'),
-      `${JSON.stringify(
-        {
-          name: 'edited-consumer',
-          private: true,
-          scripts: { lint: 'biome check . && devkit quality check' },
-          devDependencies: { stitchdevkit: originalSpec },
-        },
-        null,
-        2,
-      )}\n`,
-    );
-    await deliverDevBuildToConsumer({ consumerRoot: editedRoot, build, confirm: true });
-    const livePkg = EditedManifestSchema.parse(
-      JSON.parse(await readFile(path.join(editedRoot, 'package.json'), 'utf8')),
-    );
-    livePkg.scripts.lint = 'devkit quality check';
-    livePkg.scripts.gate = 'bun run check && bun run lint';
-    await writeFile(
-      path.join(editedRoot, 'package.json'),
-      `${JSON.stringify(livePkg, null, 2)}\n`,
-    );
-    const restored = await restoreConsumerDevBuild({
-      consumerRoot: editedRoot,
+    await retirePackagePreview({
+      consumerRoot: untouchedRoot,
+      name: 'stitchdevkit',
       confirm: true,
     });
-    expect(restored.status).toBe('restored');
-    const finalPkg = EditedManifestSchema.parse(
-      JSON.parse(await readFile(path.join(editedRoot, 'package.json'), 'utf8')),
+    const afterUntouched = await readFile(
+      path.join(untouchedRoot, 'package.json'),
+      'utf8',
     );
-    expect(finalPkg.scripts).toEqual({
-      lint: 'devkit quality check',
-      gate: 'bun run check && bun run lint',
-    });
-    expect(finalPkg.devDependencies.stitchdevkit).toBe(originalSpec);
-    expect(
-      await readFile(path.join(editedRoot, 'node_modules/stitchdevkit/index.js'), 'utf8'),
-    ).toBe('export const dev = true;\n');
+    expect(afterUntouched).toContain('"keywords": ["one", "two"]');
+    expect(JSON.parse(afterUntouched)).toEqual(JSON.parse(untouchedOriginal));
 
-    // Case 3: Same-version dev build in hoisted linker mode restores the original released bytes in node_modules.
-    const sameVersionSrc = path.join(workRoot, 'same-version-dev-pkg');
-    await mkdir(sameVersionSrc, { recursive: true });
-    await writeFile(
-      path.join(sameVersionSrc, 'package.json'),
-      JSON.stringify({ name: 'stitchdevkit', version: '0.297.0', main: './index.js' }),
-    );
-    await writeFile(
-      path.join(sameVersionSrc, 'index.js'),
-      'export const dev = "dev-same-version";\n',
-    );
-    const sameVersionOut = path.join(workRoot, 'same-version-out');
-    await mkdir(sameVersionOut, { recursive: true });
-    const packedSame = await runFiniteCommand({
-      argv: ['bun', 'pm', 'pack', '--destination', sameVersionOut, '--quiet'],
-      cwd: sameVersionSrc,
-      environment: 'ambient',
-      descendants: 'terminate-after-leader',
-      output: { capture: { maxBytes: 1024 * 1024 } },
-      timeoutMs: 60_000,
-    });
-    expect(packedSame.exitCode).toBe(0);
-    const sameVersionBuild: PackedDevBuild = {
-      ...makeFakeBuild(workRoot, 'same-version'),
-      tarballPath: path.join(sameVersionOut, 'stitchdevkit-0.297.0.tgz'),
-    };
+    // Case 2: Live script edits survive retire, and same-version hoisted bytes update across v1 -> v2 -> initial.
     const hoistedRoot = path.join(workRoot, 'hoisted-same-version');
     await mkdir(hoistedRoot, { recursive: true });
     await writeFile(
       path.join(hoistedRoot, 'bunfig.toml'),
       '[install]\nlinker = "hoisted"\n',
     );
+    const originalSpec = `file:${path.relative(hoistedRoot, initial.tarballPath)}`;
+    const EditedManifestSchema = z.looseObject({
+      scripts: z.record(z.string(), z.string()),
+      devDependencies: z.record(z.string(), z.string()),
+    });
     await writeFile(
       path.join(hoistedRoot, 'package.json'),
       `${JSON.stringify(
         {
           name: 'hoisted-same-version-consumer',
           private: true,
-          devDependencies: {
-            stitchdevkit: `file:${path.relative(hoistedRoot, initialTarball)}`,
-          },
+          scripts: { lint: 'biome check . && devkit quality check' },
+          devDependencies: { stitchdevkit: originalSpec },
         },
         null,
         2,
@@ -1493,9 +1072,10 @@ describe('fast reversible dev delivery', () => {
       timeoutMs: 60_000,
     });
     expect(seedHoisted.exitCode, new TextDecoder().decode(seedHoisted.stderr)).toBe(0);
-    await deliverDevBuildToConsumer({
+    await previewPackage({
       consumerRoot: hoistedRoot,
-      build: sameVersionBuild,
+      source: previewOne.tarballPath,
+      sha256: previewOne.buildHash,
       confirm: true,
     });
     expect(
@@ -1503,8 +1083,37 @@ describe('fast reversible dev delivery', () => {
         path.join(hoistedRoot, 'node_modules/stitchdevkit/index.js'),
         'utf8',
       ),
-    ).toBe('export const dev = "dev-same-version";\n');
-    await restoreConsumerDevBuild({ consumerRoot: hoistedRoot, confirm: true });
+    ).toBe('export const dev = "preview-v1";\n');
+    await previewPackage({
+      consumerRoot: hoistedRoot,
+      source: previewTwo.tarballPath,
+      sha256: previewTwo.buildHash,
+      confirm: true,
+    });
+    expect(
+      await readFile(
+        path.join(hoistedRoot, 'node_modules/stitchdevkit/index.js'),
+        'utf8',
+      ),
+    ).toBe('export const dev = "preview-v2";\n');
+    const livePkg = EditedManifestSchema.parse(
+      JSON.parse(await readFile(path.join(hoistedRoot, 'package.json'), 'utf8')),
+    );
+    livePkg.scripts.gate = 'bun run check && bun run lint';
+    await writeFile(
+      path.join(hoistedRoot, 'package.json'),
+      `${JSON.stringify(livePkg, null, 2)}\n`,
+    );
+    await retirePackagePreview({
+      consumerRoot: hoistedRoot,
+      name: 'stitchdevkit',
+      confirm: true,
+    });
+    const finalPkg = EditedManifestSchema.parse(
+      JSON.parse(await readFile(path.join(hoistedRoot, 'package.json'), 'utf8')),
+    );
+    expect(finalPkg.scripts.gate).toBe('bun run check && bun run lint');
+    expect(finalPkg.devDependencies.stitchdevkit).toBe(originalSpec);
     expect(
       await readFile(
         path.join(hoistedRoot, 'node_modules/stitchdevkit/index.js'),

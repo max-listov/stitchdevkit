@@ -57,6 +57,11 @@ function buildDeclarationFromQuickRun(input: {
       );
     }
   }
+  if (ownership.processType !== undefined) {
+    warnings.push(
+      `processType "${ownership.processType}" is macOS launchd-only and is not carried in devkit.dev.ts`,
+    );
+  }
 
   const environmentEntries = Object.entries(ownership.env).sort(([left], [right]) =>
     left.localeCompare(right),

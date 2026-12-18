@@ -4,7 +4,7 @@ description: The format of the single lockstep wave of StitchDevKit, the fail-cl
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-13 00:12 +04:00
+updated: 2026-12-18 14:21 +04:00
 ---
 
 # Release suite
@@ -89,7 +89,7 @@ check of signed bytes are not rewritten. A missing export of the selected versio
 the SDK. Explicit paths to the loader of another physical installation are not rewritten and get the
 standard native packaging refusal. `doctor` uses the same resolver and names such foreign paths separately.
 The application's StitchKit + the native-free `stitchdevkit/runtime` remains an independent supported graph.
-Entrypoints that bundle `stitchdevkit/release` require StitchKit `>=0.145.2 <1` (plus the published Wire client's StitchKit peer range). The release runner uses its provider's contract effects.
+Entrypoints that bundle `stitchdevkit/release` require StitchKit `>=0.146.0 <1` (plus the published Wire client's StitchKit peer range). The release runner uses its provider's contract effects.
 
 The runtime builder keeps one `entry/file/digest` row for identical Bun outputs of one
 entrypoint. Different versions of an installed dependency may produce identical native assets;
@@ -208,7 +208,7 @@ A whole gate with at least twelve workers and no operator override uses this sch
 |---|---|---|
 | 0 | `install:idempotent` | Check whether installation changes a tracked file while the tree has no other writer. |
 | 1 | `quality:policy`, `quality:scan`, `docs:check`, `release:readiness`, `biome:latest`, `prepare:sdk`, `check`, `lint`, `traffic-switch:check` | Check the source, dependencies and toolchain while the SDK archive is prepared. |
-| 2 | `test` alongside `test:native` → `test:runtime-generations` → `test:conformance` | Run the source suite while the second lane reuses its workers across the three checks. |
+| 2 | `test` → `test:conformance` alongside `test:native` → `test:runtime-generations` | Run the source suite and then conformance, while the second lane reuses its workers across the native and installed tests. |
 | 3 | `verify:sdk` | Verify the archive and source after all consumers finish. |
 
 Selective gates, smaller budgets, runs outside an envelope and commands with an explicit
@@ -247,7 +247,9 @@ whether the wave has cores and memory for more workers. Outside a run scope both
 or eight outside an envelope. When the source suite and native tests overlap, the second lane
 reserves one worker for every six in the pool. On twelve cores, ten workers run the source suite
 and two run native tests. Those two can wait on the service manager while the suite uses the CPU.
-The installed tests then use the same two places, and conformance runs its proofs sequentially.
+The installed tests then use the same two places. Conformance runs its proofs sequentially after the
+source suite, because the second lane is the longer one: measured on 2026-12-18 with twelve workers,
+the suite took 523–560 s on ten and native plus installed tests 548–590 s on two.
 The stage's worker count is cleared before a test can launch another gate in a fixture.
 
 When the native and installed tests run together, they divide one worker per core between them.

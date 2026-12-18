@@ -4,24 +4,20 @@ import {
   acquireRunScratch,
   commandText,
   DEVKIT_PACKAGE_NAME,
-  isMissing,
   requireExitZero,
   runFiniteCommand,
 } from 'stitchdevkit';
 import { z } from 'zod';
-import { readHostAppsProfile } from '../../packages/sdk/release/src/host-apps/profile.ts';
 import { formatDevGenerationName } from '../../packages/sdk/release/src/node/update/dev-build.ts';
-import { type NodeZone, readNodeZone } from '../../packages/sdk/release/src/node/zone.ts';
 import { sha256Hex } from '../../packages/sdk/src/canonical-json.ts';
 import { ambientEnvironmentWithoutInspector } from '../../packages/sdk/src/command.ts';
 import { prepareLibraryPackage } from '../../packages/sdk/src/package-library.ts';
+import { OUTPUT_LIMIT } from './output-limit.ts';
 
 export const REPOSITORY_ROOT = path.resolve(import.meta.dir, '../..');
 export const PACK_TIMEOUT_MS = 120_000;
 const CHECK_TIMEOUT_MS = 120_000;
 export const SSH_TIMEOUT_MS = 300_000;
-export const OUTPUT_LIMIT = 4 * 1024 * 1024;
-
 const SSH_HOST_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 export interface PackedDevBuild {
@@ -114,29 +110,4 @@ export async function packWorkingTreeDevBuild(input: {
     await scratch.release();
     throw error;
   }
-}
-
-/**
- * Fail-closed guardrails for working-tree dev delivery: the machine must carry a valid zone mark
- * (`inner` or `outer`; a missing or invalid mark is refused), and a production profile needs
- * `--allow-production`.
- */
-export async function assertDevDeliveryTarget(input: {
-  targetRoot: string;
-  profileFile: string;
-  allowProduction: boolean;
-}): Promise<{ zone: NodeZone; environment: string | null }> {
-  const { zone } = await readNodeZone({ targetRoot: input.targetRoot });
-  const profile = await readHostAppsProfile({ profileFile: input.profileFile }).catch(
-    (error: unknown) => {
-      if (isMissing(error)) return null;
-      throw error;
-    },
-  );
-  if (profile?.environment === 'production' && !input.allowProduction) {
-    throw new Error(
-      'dev-delivery-production-refused: node profile declares environment=production; pass --allow-production alongside --confirm',
-    );
-  }
-  return { zone, environment: profile?.environment ?? null };
 }

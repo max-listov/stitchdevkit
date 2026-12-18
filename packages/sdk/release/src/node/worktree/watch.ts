@@ -145,43 +145,47 @@ export async function watchWorktree(input: {
         }
       }
       const desired = new Set<string>();
-      const queue = [input.root];
+      // One `check-ignore` per level of the tree, not per directory: a walk is a handful of processes.
+      let level = [input.root];
       let entries = 0;
-      while (queue.length > 0 && !closed) {
-        const directory = queue.shift();
-        if (!directory) break;
-        if (desired.size >= limit) throw budgetExceeded();
-        // Attach before enumerating: an edit during the scan schedules a new scan.
-        try {
-          acquire(directory);
-        } catch (error) {
-          if (isMissing(error)) continue;
-          throw error;
-        }
-        desired.add(directory);
-        const listing = await opendir(directory).catch((error: unknown) => {
-          if (isMissing(error)) return null;
-          throw error;
-        });
-        if (!listing) continue;
+      while (level.length > 0 && !closed) {
         const children: string[] = [];
-        for await (const entry of listing) {
+        for (const directory of level) {
           if (closed) break;
-          entries += 1;
-          if (entries > MAX_SCAN_ENTRIES) throw budgetExceeded();
-          if (!entry.isDirectory()) continue;
-          const relative = path.relative(input.root, path.join(directory, entry.name));
-          if (entry.name === '.git') {
-            if (directory === input.root) {
-              acquire(path.join(directory, entry.name));
-              desired.add(path.join(directory, entry.name));
-            }
-            continue;
+          if (desired.size >= limit) throw budgetExceeded();
+          // Attach before enumerating: an edit during the scan schedules a new scan.
+          try {
+            acquire(directory);
+          } catch (error) {
+            if (isMissing(error)) continue;
+            throw error;
           }
-          children.push(relative);
-          if (children.length + desired.size > limit) throw budgetExceeded();
+          desired.add(directory);
+          const listing = await opendir(directory).catch((error: unknown) => {
+            if (isMissing(error)) return null;
+            throw error;
+          });
+          if (!listing) continue;
+          let directoryChildren = 0;
+          for await (const entry of listing) {
+            if (closed) break;
+            entries += 1;
+            if (entries > MAX_SCAN_ENTRIES) throw budgetExceeded();
+            if (!entry.isDirectory()) continue;
+            const relative = path.relative(input.root, path.join(directory, entry.name));
+            if (entry.name === '.git') {
+              if (directory === input.root) {
+                acquire(path.join(directory, entry.name));
+                desired.add(path.join(directory, entry.name));
+              }
+              continue;
+            }
+            children.push(relative);
+            directoryChildren += 1;
+            if (directoryChildren + desired.size > limit) throw budgetExceeded();
+          }
         }
-        if (children.length === 0 || closed) continue;
+        if (children.length === 0 || closed) break;
         const ignored = await input.git(
           ['check-ignore', '--no-index', '-z', '--stdin'],
           `${children.join('\0')}\0`,
@@ -189,10 +193,12 @@ export async function watchWorktree(input: {
         if (ignored.code !== 0 && ignored.code !== 1)
           throw new Error('worktree-watch-ignore-unreadable');
         const excluded = new Set(ignored.stdout.split('\0').filter(Boolean));
-        for (const relative of children) {
-          if (!excluded.has(relative) || parents.has(relative) || neededWitness(relative))
-            queue.push(path.join(input.root, relative));
-        }
+        level = children
+          .filter(
+            (relative) =>
+              !excluded.has(relative) || parents.has(relative) || neededWitness(relative),
+          )
+          .map((relative) => path.join(input.root, relative));
       }
       // Linked worktrees keep HEAD and index outside the checkout.
       if (!closed && (await stat(path.join(input.root, '.git'))).isFile()) {

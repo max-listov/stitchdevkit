@@ -2,6 +2,7 @@ import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { readBoundedRegularFile } from './bounded-file.ts';
+import { formatInstallError, relativePosix } from './consumer-manifest-discovery.ts';
 import { isMissing } from './fs-presence.ts';
 import { DEVKIT_PACKAGE_NAME } from './package-identity.ts';
 
@@ -12,54 +13,107 @@ const InstalledPackageIdentitySchema = z.object({
   version: z.string(),
 });
 
-function formatError(cause: unknown): string {
-  return cause instanceof Error ? cause.message : String(cause);
-}
-
 function isInsideDirectory(parentReal: string, candidateReal: string): boolean {
   const relative = path.relative(parentReal, candidateReal);
-  return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
+  return (
+    relative !== '' &&
+    relative !== '..' &&
+    !relative.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(relative)
+  );
+}
+
+export type ResolvedInstalledDevkitModule =
+  | { readonly ok: true; readonly resolved: string }
+  | { readonly ok: false; readonly code: 'missing' | 'outside'; readonly reason: string };
+
+/**
+ * Walk upward from `path.dirname(manifestFile)` to `root` to locate `node_modules/stitchdevkit`,
+ * supporting both hoisted and Bun isolated-linker workspace layouts while refusing any symlink
+ * target that escapes `realRoot`.
+ */
+export async function resolveInstalledDevkitModuleUpwards(
+  root: string,
+  realRoot: string,
+  manifestFile: string,
+): Promise<ResolvedInstalledDevkitModule> {
+  let directory = path.dirname(path.resolve(manifestFile));
+  const resolvedRoot = path.resolve(root);
+  for (;;) {
+    const candidate = path.join(directory, 'node_modules', DEVKIT_PACKAGE_NAME);
+    let exists = false;
+    try {
+      await lstat(candidate);
+      exists = true;
+    } catch (cause) {
+      if (!isMissing(cause)) {
+        return {
+          ok: false,
+          code: 'missing',
+          reason: `Cannot inspect ${relativePosix(resolvedRoot, candidate)} (${formatInstallError(cause)})`,
+        };
+      }
+    }
+    if (exists) {
+      let resolved: string;
+      try {
+        resolved = await realpath(candidate);
+      } catch (cause) {
+        return {
+          ok: false,
+          code: 'missing',
+          reason: `${relativePosix(resolvedRoot, candidate)} is broken (${formatInstallError(cause)}); run \`bun install\``,
+        };
+      }
+      if (!isInsideDirectory(realRoot, resolved)) {
+        return {
+          ok: false,
+          code: 'outside',
+          reason: `${relativePosix(resolvedRoot, candidate)} resolves outside the consumer root (${resolved}); reinstall with \`bun install\``,
+        };
+      }
+      return { ok: true, resolved };
+    }
+    if (directory === resolvedRoot) break;
+    const parent = path.dirname(directory);
+    if (parent === directory) break;
+    directory = parent;
+  }
+  return {
+    ok: false,
+    code: 'missing',
+    reason: `${DEVKIT_PACKAGE_NAME} is not installed in node_modules for ${relativePosix(resolvedRoot, manifestFile)}; run \`bun install\``,
+  };
 }
 
 /**
- * Why `<boundaryRoot>/node_modules/stitchdevkit` is not the working-tree DevKit of `expectedVersion`
- * a consumer delivery installed (it is missing, broken, outside the boundary or another package), or
- * `null` when it is.
+ * Why the `stitchdevkit` installation reachable from `manifestFile` inside `root` does not match
+ * the active DevKit preview of `expectedVersion`, or `null` when it does.
  */
-export async function verifyInstalledDevModuleAtBoundary(
-  boundaryRoot: string,
-  expectedVersion: string,
-): Promise<string | null> {
+export async function verifyInstalledDevModuleAtManifest(input: {
+  readonly root: string;
+  readonly manifestFile: string;
+  readonly expectedVersion: string;
+}): Promise<string | null> {
   let realRoot: string;
   try {
-    realRoot = await realpath(boundaryRoot);
+    realRoot = await realpath(input.root);
   } catch (cause) {
-    return `cannot canonicalize consumer root ${boundaryRoot} (${formatError(cause)})`;
+    return `cannot canonicalize consumer root ${input.root} (${formatInstallError(cause)})`;
   }
-  const candidate = path.join(boundaryRoot, 'node_modules', DEVKIT_PACKAGE_NAME);
-  try {
-    await lstat(candidate);
-  } catch (cause) {
-    if (isMissing(cause)) {
-      return `node_modules/${DEVKIT_PACKAGE_NAME} is missing for active dev-delivery build`;
-    }
-    return `cannot inspect node_modules/${DEVKIT_PACKAGE_NAME} (${formatError(cause)})`;
-  }
-  let resolvedModule: string;
-  try {
-    resolvedModule = await realpath(candidate);
-  } catch (cause) {
-    return `node_modules/${DEVKIT_PACKAGE_NAME} is broken (${formatError(cause)})`;
-  }
-  if (!isInsideDirectory(realRoot, resolvedModule)) {
-    return `node_modules/${DEVKIT_PACKAGE_NAME} resolves outside ${boundaryRoot}`;
-  }
-  const manifestPath = path.join(resolvedModule, 'package.json');
+  const located = await resolveInstalledDevkitModuleUpwards(
+    input.root,
+    realRoot,
+    input.manifestFile,
+  );
+  if (!located.ok) return located.reason;
+
+  const manifestPath = path.join(located.resolved, 'package.json');
   let raw: string;
   try {
     raw = await readBoundedRegularFile(manifestPath, MANIFEST_MAX_BYTES);
   } catch (cause) {
-    return `installed ${DEVKIT_PACKAGE_NAME} package.json cannot be read (${formatError(cause)})`;
+    return `installed ${DEVKIT_PACKAGE_NAME} package.json cannot be read (${formatInstallError(cause)})`;
   }
   let rawJson: unknown = null;
   try {
@@ -73,9 +127,9 @@ export async function verifyInstalledDevModuleAtBoundary(
   }
   if (
     parsed.data.name !== DEVKIT_PACKAGE_NAME ||
-    parsed.data.version !== expectedVersion
+    parsed.data.version !== input.expectedVersion
   ) {
-    return `installed ${DEVKIT_PACKAGE_NAME} is ${parsed.data.name}@${parsed.data.version}, expected dev-delivery version ${DEVKIT_PACKAGE_NAME}@${expectedVersion}`;
+    return `installed ${DEVKIT_PACKAGE_NAME} is ${parsed.data.name}@${parsed.data.version}, expected DevKit preview version ${DEVKIT_PACKAGE_NAME}@${input.expectedVersion}`;
   }
   return null;
 }

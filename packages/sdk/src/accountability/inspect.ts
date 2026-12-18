@@ -55,7 +55,6 @@ type LoadedNpmDependency = {
   integrity: string | null;
   declaredSpecs?: Readonly<Record<string, string>>;
   devDelivery?: ActiveConsumerDevDelivery;
-  boundaryDevDeliveries?: ReadonlyMap<string, ActiveConsumerDevDelivery>;
 };
 
 type LoadedDependency = LoadedOriginDependency | LoadedNpmDependency;
@@ -189,8 +188,6 @@ export async function loadNpmReleaseContext(
   const npmRelease = release?.source === 'npm' ? release : null;
   const activeDevDelivery =
     discovery.status === 'declared' ? discovery.devDelivery : undefined;
-  const boundaryDevDeliveries =
-    discovery.status === 'declared' ? discovery.boundaryDevDeliveries : undefined;
   return {
     root,
     mode: 'npm',
@@ -207,7 +204,6 @@ export async function loadNpmReleaseContext(
         integrity: npmRelease?.integrity ?? null,
         ...(declaredSpecs === undefined ? {} : { declaredSpecs }),
         ...(activeDevDelivery === undefined ? {} : { devDelivery: activeDevDelivery }),
-        ...(boundaryDevDeliveries === undefined ? {} : { boundaryDevDeliveries }),
       },
     ],
   };
@@ -307,9 +303,6 @@ async function inspectDependencyArtifactBinding(
             manifestFile: packageFilePath,
             spec,
             rootDevDelivery: dependency.devDelivery,
-            ...(dependency.boundaryDevDeliveries === undefined
-              ? {}
-              : { boundaryDevDeliveries: dependency.boundaryDevDeliveries }),
           });
           if (matched === null) {
             problems.push(

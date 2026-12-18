@@ -2,6 +2,8 @@ import type { Actor } from '../../../src/actor.ts';
 import type { AppsControlAction, AppsControlSurface } from '../apps-control/contract.ts';
 import { auditedAppsControl } from '../apps-control/journal.ts';
 import { releaseDeploymentReservations } from '../deployment/reservation-release.ts';
+import { DevStandError } from '../node/dev-stands/errors.ts';
+import { thawParkedStand } from '../node/dev-stands/thaw.ts';
 import {
   tryDirectQuickRunDispatch,
   tryQuickRunFallbackDispatch,
@@ -64,6 +66,32 @@ export async function runDevkitDev(input: {
 
   const persistReservations =
     parsed.command === 'apply' || parsed.command === 'up' || parsed.command === 'restart';
+  if (parsed.command === 'up' || parsed.command === 'restart') {
+    const host = input.driver ?? createDefaultDevStandHostDriver();
+    let thawed: Awaited<ReturnType<typeof thawParkedStand>> = null;
+    try {
+      thawed = await thawParkedStand({
+        cwd: input.cwd,
+        platform: host.platform,
+        policyDir: host.policyDir,
+        systemdUnitDir: host.systemdUnitDir,
+      });
+    } catch (error) {
+      /* A thaw that ran and failed is the answer; a node that cannot say whether the stand is
+         parked (a neighbour's broken unit, an unreadable record) does not hold this stand's `up`. */
+      if (
+        error instanceof DevStandError &&
+        (error.code === 'wake-command-failed' || error.code === 'lockfile-missing')
+      )
+        throw error;
+      if (!parsed.json)
+        write(
+          `parked-stand check skipped: ${error instanceof Error ? error.message : String(error)}`,
+        );
+    }
+    if (thawed !== null && !parsed.json)
+      write(`thawed parked stand ${thawed.standId}: ${thawed.commands.join(', then ')}`);
+  }
   let loaded: Awaited<ReturnType<typeof loadDevStandDeclaration>>;
   try {
     loaded = await loadDevStandDeclaration({

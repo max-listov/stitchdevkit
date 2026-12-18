@@ -42,3 +42,8 @@ export function getRootDirectory(relativePath: string): string {
   if (!root) throw new Error(`Relative path has no root directory: ${relativePath}`);
   return root;
 }
+
+/** Whether two canonical POSIX relative paths are equal or one nests inside the other. */
+export function posixPathsOverlap(left: string, right: string): boolean {
+  return left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
+}

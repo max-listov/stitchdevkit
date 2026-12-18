@@ -1,50 +1,25 @@
 import type { Dirent } from 'node:fs';
 import { lstat, readdir, readFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { z } from 'zod';
+import type { z } from 'zod';
 import { sha256Hex } from '../../../src/canonical-json.ts';
 import {
   GitShaSchema,
-  isMissing,
   lstatOrNull,
   mkdirExactMode,
-  Sha256HexSchema,
   writeFileExactMode,
 } from '../../../src/index.ts';
+import {
+  type PreviousBuildAssetsManifest,
+  PreviousBuildAssetsManifestSchema,
+  previousBuildAssetsManifestPath,
+} from '../contract/previous-build-assets-contract.ts';
 import type { ReleaseProcessSchema } from '../contract/release-process.ts';
 import { createReleaseLayout } from './layout.ts';
 import { readReleaseMetadata } from './metadata.ts';
 import type { ReleaseOptions } from './options-schema.ts';
+import { readPreviousBuildAssetsManifest } from './output-tree-digest.ts';
 import { assertDirectoryChain } from './stages/prepare-tree.ts';
-
-const PREVIOUS_BUILD_ASSETS_MANIFEST_SUFFIX = '.previous-build.json';
-
-const InheritedPathSchema = z
-  .string()
-  .min(1)
-  .refine(
-    (value) =>
-      !path.posix.isAbsolute(value) &&
-      !value.includes('\0') &&
-      !value.split('/').some((part) => part === '' || part === '.' || part === '..'),
-    'an inherited asset path is relative and names no parent',
-  );
-
-const PreviousBuildAssetsManifestSchema = z.strictObject({
-  schema: z.literal('previous-build-assets/v1'),
-  /** The release whose own build held these files. */
-  from: GitShaSchema,
-  files: z.array(
-    z.strictObject({
-      path: InheritedPathSchema,
-      sha256: Sha256HexSchema,
-      bytes: z.number().int().nonnegative(),
-    }),
-  ),
-});
-export type PreviousBuildAssetsManifest = z.infer<
-  typeof PreviousBuildAssetsManifestSchema
->;
 
 /** What one declared directory kept from the previous build. */
 export interface KeptPreviousBuildAssets {
@@ -60,38 +35,6 @@ type AssetProcess = Pick<
   z.infer<typeof ReleaseProcessSchema>,
   'name' | 'outputs' | 'previousBuildAssets'
 >;
-
-/** The manifest of a declared directory sits beside it, inside the same output, and is never served. */
-export function previousBuildAssetsManifestPath(assetsDirectory: string): string {
-  return `${assetsDirectory}${PREVIOUS_BUILD_ASSETS_MANIFEST_SUFFIX}`;
-}
-
-/**
- * The manifest of a release's declared directory, `null` when it inherited nothing there. A manifest
- * that is present and cannot be read refuses: reading it as absent would hand the next release the
- * inherited files as that build's own, which is the chain the manifest exists to break.
- */
-export async function readPreviousBuildAssetsManifest(
-  assetsDirectory: string,
-): Promise<PreviousBuildAssetsManifest | null> {
-  const file = previousBuildAssetsManifestPath(assetsDirectory);
-  let text: string;
-  try {
-    text = await readFile(file, 'utf8');
-  } catch (error) {
-    if (isMissing(error)) return null;
-    throw new Error(`previous-build-assets-manifest-unreadable: ${file}`, {
-      cause: error,
-    });
-  }
-  try {
-    return PreviousBuildAssetsManifestSchema.parse(JSON.parse(text));
-  } catch (error) {
-    throw new Error(`previous-build-assets-manifest-unreadable: ${file}`, {
-      cause: error,
-    });
-  }
-}
 
 /** Every regular file under `root`, relative to it, and the count of entries that are not files. */
 async function listRegularFiles(
@@ -124,11 +67,55 @@ async function withdrawEarlierInheritance(candidateDirectory: string): Promise<v
   if (!earlier) return;
   for (const file of earlier.files) {
     const target = path.join(candidateDirectory, file.path);
+    await assertDirectoryChain(candidateDirectory, path.dirname(target));
     const entry = await lstatOrNull(target);
     if (entry?.isFile() && sha256Hex(await readFile(target)) === file.sha256)
       await unlink(target);
   }
   await unlink(previousBuildAssetsManifestPath(candidateDirectory));
+}
+
+/** The most specific (longest) declared output strictly enclosing `assets`, or `undefined`. */
+function enclosingOutputOf(
+  outputs: readonly string[],
+  assets: string,
+): string | undefined {
+  let best: string | undefined;
+  for (const output of outputs) {
+    if (!assets.startsWith(`${output}/`)) continue;
+    if (best === undefined || output.length > best.length) best = output;
+  }
+  return best;
+}
+
+/**
+ * Clears earlier inherited files (and orphaned manifests whose asset directory was removed by a
+ * rebuild) from outputs built by this candidate before hashing them for a product publication,
+ * guarding direct retries of build finalization without touching copied reused outputs.
+ */
+export async function withdrawEarlierPreviousBuildAssets(input: {
+  processes: readonly AssetProcess[];
+  releaseRoot: string;
+  builtOutputs: readonly string[];
+}): Promise<void> {
+  const built = new Set(input.builtOutputs);
+  for (const process of input.processes) {
+    for (const assets of process.previousBuildAssets ?? []) {
+      const output = enclosingOutputOf(process.outputs, assets);
+      if (output === undefined || !built.has(output)) continue;
+      const candidateDirectory = path.join(input.releaseRoot, assets);
+      await assertDirectoryChain(input.releaseRoot, candidateDirectory);
+      const entry = await lstatOrNull(candidateDirectory);
+      if (entry?.isDirectory()) {
+        await withdrawEarlierInheritance(candidateDirectory);
+      } else if (entry === null) {
+        const orphan = await readPreviousBuildAssetsManifest(candidateDirectory);
+        if (orphan !== null) {
+          await unlink(previousBuildAssetsManifestPath(candidateDirectory));
+        }
+      }
+    }
+  }
 }
 
 async function keepOneDirectory(input: {
@@ -170,11 +157,11 @@ async function keepOneDirectory(input: {
     kept.push({ path: relative, sha256: sha256Hex(bytes), bytes: bytes.byteLength });
   }
   if (kept.length === 0) return null;
-  const manifest: PreviousBuildAssetsManifest = {
+  const manifest = PreviousBuildAssetsManifestSchema.parse({
     schema: 'previous-build-assets/v1',
     from: input.previousSha,
     files: kept,
-  };
+  });
   await writeFileExactMode(
     previousBuildAssetsManifestPath(candidateDirectory),
     `${JSON.stringify(manifest, null, 2)}\n`,
@@ -214,7 +201,7 @@ export async function keepPreviousBuildAssets(input: {
   const kept: KeptPreviousBuildAssets[] = [];
   for (const process of input.processes) {
     for (const assets of process.previousBuildAssets ?? []) {
-      const output = process.outputs.find((entry) => assets.startsWith(`${entry}/`));
+      const output = enclosingOutputOf(process.outputs, assets);
       if (output === undefined || !built.has(output)) continue;
       const previousRoot =
         input.previousRoots[process.name] ?? path.join(input.releasesRoot, previousSha);
@@ -251,7 +238,12 @@ export async function keepPreviousBuildAssetsOfRelease(input: {
   const processes = input.options.project.processes.filter(
     (process) => (process.previousBuildAssets ?? []).length > 0,
   );
-  if (previousSha === null || previousSha === input.options.sha || processes.length === 0)
+  if (
+    input.options.deploymentInstall !== undefined ||
+    previousSha === null ||
+    previousSha === input.options.sha ||
+    processes.length === 0
+  )
     return [];
   const previous = await readReleaseMetadata(
     createReleaseLayout({ ...input.options, sha: previousSha }),

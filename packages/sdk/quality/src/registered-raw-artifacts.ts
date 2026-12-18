@@ -1,8 +1,13 @@
 import { lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { sha256Hex } from '../../src/canonical-json.ts';
-import { RawArtifactRegistrySchema } from './registered-raw-artifact-contract.ts';
+import {
+  RAW_ARTIFACT_DIRECTORY,
+  RawArtifactRegistrySchema,
+} from './registered-raw-artifact-contract.ts';
 import { RepositoryRelativePathSchema } from './repository-content-contract.ts';
+
+const RAW_ARTIFACT_RELATIVE_PATTERN = /^[a-z0-9][a-z0-9-]*(?:\/[a-z0-9][a-z0-9-]*)?\.md$/;
 
 async function regularRepositoryFile(root: string, file: string): Promise<void> {
   let absolute = root;
@@ -43,12 +48,15 @@ export async function readRegisteredRawArtifacts(input: {
   })();
   for (const entry of registry.files ?? []) {
     if (files.has(entry.path)) throw new Error(`raw-artifact-duplicate: ${entry.path}`);
-    const inEvidence = input.documentationRoots.some((root) => {
-      const relative = path.posix.relative(path.posix.join(root, 'evidence'), entry.path);
-      return /^[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9-]*\.md$/.test(relative);
+    const inSources = input.documentationRoots.some((root) => {
+      const relative = path.posix.relative(
+        path.posix.join(root, RAW_ARTIFACT_DIRECTORY),
+        entry.path,
+      );
+      return RAW_ARTIFACT_RELATIVE_PATTERN.test(relative);
     });
     if (
-      !inEvidence ||
+      !inSources ||
       input.backlogRoots.some((root) => entry.path.startsWith(`${root}/`))
     )
       throw new Error(`raw-artifact-scope-refused: ${entry.path}`);

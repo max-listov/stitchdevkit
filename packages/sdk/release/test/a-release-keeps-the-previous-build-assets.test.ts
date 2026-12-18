@@ -11,11 +11,9 @@ import {
 } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import {
-  keepPreviousBuildAssets,
-  previousBuildAssetsManifestPath,
-  readPreviousBuildAssetsManifest,
-} from '../src/engine/previous-build-assets.ts';
+import { previousBuildAssetsManifestPath } from '../src/contract/previous-build-assets-contract.ts';
+import { readPreviousBuildAssetsManifest } from '../src/engine/output-tree-digest.ts';
+import { keepPreviousBuildAssets } from '../src/engine/previous-build-assets.ts';
 import { nextAppRole } from '../src/managed-application/role-presets.ts';
 import {
   type BoundManagedApplicationReleaseInput,

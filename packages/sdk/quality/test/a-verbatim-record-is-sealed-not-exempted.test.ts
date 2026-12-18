@@ -58,7 +58,7 @@ async function project(input: {
 /** The place the hint offers, as the report prints it. */
 function offeredPlace(finding: BacklogFinding | undefined): string | null {
   return (
-    /move it unchanged to (\S+\/evidence)\/<slug>\/<name>\.md/.exec(
+    /move it unchanged to (\S+\/sources)\/<name>\.md \(or \1\/<slug>\/<name>\.md\)/.exec(
       finding?.hint ?? '',
     )?.[1] ?? null
   );
@@ -72,11 +72,12 @@ test('a quoted stage path in a document is still a finding, and its hint leads t
   /* A blockquote is markup, not a seal: the line stays a finding. */
   expect(quoted).toMatchObject({ line: quotedLine, reason: 'stage-in-reference' });
   expect(quoted?.hint).toContain('rules.rawArtifactRegistry');
+  expect(quoted?.hint).not.toContain('/evidence/');
   const place = offeredPlace(quoted);
-  expect(place).toBe('docs/evidence');
+  expect(place).toBe('docs/sources');
 
   /* Following the hint literally, bytes unchanged. */
-  const sealed = `${place}/records/2026-01-02-record.md`;
+  const sealed = `${place}/2026-01-02-record.md`;
   await mkdir(path.join(root, path.dirname(sealed)), { recursive: true });
   await rename(path.join(root, research), path.join(root, sealed));
   await writeFile(
@@ -108,10 +109,10 @@ test('the seal is offered under the resolved root, not under the declared patter
   const report = await inspectBacklogContract({ root });
   const quoted = report.findings.find((finding) => finding.file === file);
   expect(quoted).toMatchObject({ reason: 'stage-in-reference' });
-  expect(offeredPlace(quoted)).toBe('projects/alpha/docs/evidence');
+  expect(offeredPlace(quoted)).toBe('projects/alpha/docs/sources');
 });
 
-test('a file under a backlog root is offered no seal, since it is never evidence', async () => {
+test('a file under a backlog root is offered no seal, since it is never a raw artifact', async () => {
   const root = await project({
     record: 'docs/research/2026-01-02-record.md',
     taskBody: 'See docs/backlog/inbox/2026-01-02-example-target.md first.',

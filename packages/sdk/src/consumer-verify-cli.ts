@@ -6,9 +6,11 @@ import { fileURLToPath } from 'node:url';
 import { ConsumerCheckFailure } from './accountability/consumer-check-failure.ts';
 import { ambientEnvironmentWith, BUN_INSPECTOR_STRIPPED_ENVIRONMENT } from './command.ts';
 import { DEVKIT_VERIFY_USAGE, parseDevkitVerifyArgs } from './consumer-verify-args.ts';
+import { lstatOrNull } from './fs-presence.ts';
 import { assertInstalledSdkDependencyPins } from './installed-sdk-provider.ts';
 import { loadOnDemand } from './load-on-demand.ts';
 import { NODE_RUN_ENVIRONMENT } from './node-run-environment.ts';
+import { PACKAGE_PREVIEW_DIR_REL } from './package-preview-contract.ts';
 import { devkitPackageRoot } from './package-root.ts';
 import { SdkMetadataSchema } from './sdk-provider-resolution.ts';
 import { runTerminalCommand } from './terminal-command.ts';
@@ -94,11 +96,20 @@ export async function runVerifyCli(
 
   // The emitted verifier admits tool dependency pins before loading its command graph.
   if (!fileURLToPath(import.meta.url).endsWith('.ts')) {
+    const consumerRoot = path.resolve(parsed.consumerRoot ?? process.cwd());
+    const previews =
+      (await lstatOrNull(path.join(consumerRoot, PACKAGE_PREVIEW_DIR_REL))) !== null
+        ? await (
+            await loadOnDemand(() => import('./package-preview.ts'))
+          ).packagePreviewPins(consumerRoot)
+        : undefined;
     await assertInstalledSdkDependencyPins(
       devkitPackageRoot,
       SdkMetadataSchema.parse(
         JSON.parse(await readFile(path.join(devkitPackageRoot, 'package.json'), 'utf8')),
       ),
+      process.execPath,
+      previews,
     );
   }
 

@@ -173,11 +173,37 @@ describe('classifyForbiddenLocalDevSdkSpec and universal release guard', () => {
       extractAllManifestDependencySpecs({
         dependencies: { a: '1.0.0' },
         overrides: { b: { c: 'file:./x.tgz' } },
+        catalog: { d: '^2.0.0' },
+        catalogs: { team: { e: 'file:.devkit/trials/e-0123456789ab.tgz' }, bad: null },
+        workspaces: {
+          packages: ['packages/*'],
+          catalog: { f: '3.0.0' },
+          catalogs: { 'devkit-trial': { g: 'file:.devkit/trials/g-0123456789ab.tgz' } },
+        },
       }),
     ).toEqual([
       { section: 'dependencies', name: 'a', spec: '1.0.0' },
       { section: 'overrides', name: 'b > c', spec: 'file:./x.tgz' },
+      { section: 'catalog', name: 'd', spec: '^2.0.0' },
+      {
+        section: 'catalogs',
+        name: 'team > e',
+        spec: 'file:.devkit/trials/e-0123456789ab.tgz',
+      },
+      { section: 'workspaces.catalog', name: 'f', spec: '3.0.0' },
+      {
+        section: 'workspaces.catalogs',
+        name: 'devkit-trial > g',
+        spec: 'file:.devkit/trials/g-0123456789ab.tgz',
+      },
     ]);
+    expect(
+      extractAllManifestDependencySpecs({
+        workspaces: ['packages/*'],
+        catalog: null,
+        catalogs: 'ignored',
+      }),
+    ).toEqual([]);
   });
 });
 

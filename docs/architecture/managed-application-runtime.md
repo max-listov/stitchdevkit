@@ -4,7 +4,7 @@ description: Canonical release passport, component gates and bounded application
 type: architecture
 status: active
 created: 2026-08-23
-updated: 2026-12-16 23:32 +04:00
+updated: 2026-12-18 02:34 +04:00
 ---
 
 # Managed application runtime
@@ -698,9 +698,48 @@ The lifetime is one build:
 The kept files are copies, so retention removes the previous release on its own schedule. They are
 part of the release's identity on this node rather than an exception to it: the rehearsal receipt,
 the activation's process bindings and verification hash the output tree with them and the manifest,
-so a changed kept file changes the digest those checks compare, as any other byte of the output does. The digest a product
-publication records is taken before them, so it still names what the build made; a deployment
-installed from a publication starts with no serving release and keeps nothing.
+so a changed kept file changes the digest those checks compare, as any other byte of the output does.
+For outputs built by the candidate, the digest a product publication records is taken before them,
+so it names what the build made (a selective release that reuses an output through
+`reusedOutputBindings` records the predecessor's served process-binding digest instead). A
+deployment installed from a publication starts with no serving release and keeps nothing
+(`assertPublishedOutputTrees` checks the published artifact strictly with `hashOutputTrees`, and
+`keepPreviousBuildAssetsOfRelease` returns early when `deploymentInstall` is set).
+
+When a release declares `productRelease`, preparation withdraws any earlier inherited files from
+own built outputs (outside `deploymentInstall`), keeps previous-build assets, and calls
+`hashOutputWithPreviousBuildAssets` (in `packages/sdk/release/src/engine/output-tree-digest.ts`) to
+record `previousBuildAssetDigests` (`{ builtDigest, servedDigest }`) in `.release.json` for every
+built output that kept files (after verifying `builtDigest` against the published output digest), as
+well as for copied reused outputs whose on-disk served digest is anchored to the predecessor's
+metadata. When a release declares both `productRelease` and `previousBuildAssets` yet keeps zero
+files, `previousBuildAssetDigests` is written as `{}` so observation does not enter the
+compatibility fallback; releases without `previousBuildAssets` or `productRelease` omit the field.
+`hashOutputWithPreviousBuildAssets` reads and validates each manifest through `withAnchoredFilePath`
+and `readBoundedRegularBytes` (`O_NOFOLLOW`, `O_NONBLOCK`, `singleLink: true`, regular file,
+non-empty `files`, matching raw SHA-256 and byte count, non-symlinked parent chain, no overlap or
+duplicates, and `from` distinct from the release itself and absent when `previousSha` is `null`)
+before walking the output once in DFS `localeCompare` order, deriving `builtDigest` by omitting only
+the manifest and verified regular files.
+
+Host-app observation (`createHostAppsSnapshotReader` → `resolveProductReleaseOutputDigests` →
+`withHostAppProductRelease`) keeps the `HostAppRow` wire schema unchanged. When a running process's
+verified binding digest differs from every published artifact's matching `productRelease` output
+digest, observation checks `previousBuildAssetDigests` from the retained `.release.json` (confined
+by `assertBindingRoot`, exact canonical path match, `lstat` non-symlink checks on `releases/` and
+`releases/<sha>`, and `retained.sha === binding.releaseSha`, scoped per deployment identity and
+release root). This shares the trust boundary of `processActivation.bindings` without re-hashing
+output trees on every poll; post-activation writes on disk are caught by release verification,
+`outputsWrittenAfterActivation`, and the next activation. For retained `0.317.0`–`0.318.1` releases
+lacking `previousBuildAssetDigests` (bounded compatibility window scheduled for removal in the first
+release after `2027-02-01`), observation falls back to `hashOutputWithPreviousBuildAssets` over the
+aggregated `previousBuildAssets` and `runtimeStatePaths` of the retained `runtimeGenerations` when
+at least one regular `.previous-build.json` file exists, caching verified cacheable matches per
+reader instance in a `BoundedStatFingerprintCache` keyed by path-prefixed stat fingerprints of
+`.release.json` and the present manifests (confirmed unchanged after reading; one-shot CLI reads and
+failing reads re-walk). Any missing, corrupt, symlinked, hardlinked, escaped, or mismatched record
+fails closed so the affected row(s) report `degraded` without failing sibling deployments or the
+snapshot.
 
 ## Application state
 

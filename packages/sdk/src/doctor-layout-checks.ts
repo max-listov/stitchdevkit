@@ -1,7 +1,6 @@
 import path from 'node:path';
 import type { LoadedReleaseContext } from './accountability/inspect.ts';
 import { metadataOutput } from './accountability/support.ts';
-import { CONSUMER_DEV_BACKUP_REL } from './consumer-dev-delivery-spec.ts';
 import { classifyReleaseEngineLayout, inspectConsumerLayout } from './consumer-layout.ts';
 import type { DoctorCheck } from './doctor-schema.ts';
 import {
@@ -143,11 +142,6 @@ export async function layoutChecks(input: {
           entry.packageFiles.map((file) => path.join(root, file)),
         ),
         ...installRoots.map((installRoot) => path.join(installRoot, 'bun.lock')),
-        ...(loaded.release?.source === 'npm' && loaded.release.devDelivery !== undefined
-          ? installRoots.map((installRoot) =>
-              path.join(installRoot, CONSUMER_DEV_BACKUP_REL),
-            )
-          : []),
       ],
     });
     /*

@@ -15,9 +15,11 @@ import {
   renderQuickRunHelpText,
 } from './cli-format.ts';
 import {
+  assertQuickRunProcessType,
   assertQuickRunStopTimeoutMs,
   MAX_QUICK_RUN_STOP_TIMEOUT_MS,
   parseQuickRunEnvAssignment,
+  type QuickRunProcessType,
   QuickRunRefusal,
   type QuickRunRestartPolicy,
   QuickRunRestartPolicySchema,
@@ -105,6 +107,7 @@ interface ParsedRunArgs {
   bunPath?: string;
   restart?: QuickRunRestartPolicy;
   stopTimeoutMs?: number;
+  processType?: QuickRunProcessType;
   json: boolean;
   command: string[];
 }
@@ -191,6 +194,9 @@ function parseRunArgs(args: readonly string[]): ParsedRunArgs {
         MAX_QUICK_RUN_STOP_TIMEOUT_MS,
       );
       parsed.stopTimeoutMs = assertQuickRunStopTimeoutMs(value);
+      index += 1;
+    } else if (token === '--process-type') {
+      parsed.processType = assertQuickRunProcessType(takeValue(args, index, token));
       index += 1;
     } else if (token === '--json') {
       parsed.json = true;
@@ -351,6 +357,7 @@ export async function runQuickRunCli(input: {
         ...(parsed.stopTimeoutMs !== undefined
           ? { stopTimeoutMs: parsed.stopTimeoutMs }
           : {}),
+        ...(parsed.processType !== undefined ? { processType: parsed.processType } : {}),
         ...(input.driver !== undefined ? { driver: input.driver } : {}),
       }),
     );

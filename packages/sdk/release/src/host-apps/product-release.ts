@@ -1,14 +1,47 @@
+import type { OutputPreviousBuildAssetDigest } from '../contract/previous-build-assets-contract.ts';
 import type { ProductionRuntimeManifest } from '../contract/runtime-manifest.ts';
-import { productOutputForProcess } from '../product/product-release-contract.ts';
+import {
+  type ProductPublication,
+  productOutputForProcess,
+} from '../product/product-release-contract.ts';
 import type { HostAppRow, HostAppsCatalog } from './contract.ts';
 import { deploymentKey } from './row-projection.ts';
 
-/** A version follows the observed release link for static files and exact bindings for processes. */
-export function withHostAppProductRelease(
+/** Verified built/served output digest pairs keyed by `reconciledProductOutputKey`. */
+export type ReconciledProductOutputs = ReadonlyMap<
+  string,
+  Readonly<Record<string, OutputPreviousBuildAssetDigest>>
+>;
+
+/** Scopes reconciled digests to one deployment identity and release root to prevent cross-row spoofing. */
+export function reconciledProductOutputKey(
+  identity: HostAppRow['identity'],
+  releaseRoot: string,
+): string {
+  return `${deploymentKey(identity)}\0${releaseRoot}`;
+}
+
+export type MatchedProductReleaseTarget =
+  | {
+      readonly kind: 'static';
+      readonly manifest: ProductionRuntimeManifest;
+      readonly publication: ProductPublication;
+    }
+  | {
+      readonly kind: 'process';
+      readonly manifest: ProductionRuntimeManifest;
+      readonly publication: ProductPublication;
+      readonly processName: string | undefined;
+      readonly binding: NonNullable<HostAppRow['binding']> & { status: 'verified' };
+      readonly outputs: ReadonlyArray<[string, string]>;
+    };
+
+/** Locates the active manifest and target binding a running row must agree with, or `null`. */
+export function findProductReleaseTarget(
   row: HostAppRow,
-  manifests: ProductionRuntimeManifest[],
-): HostAppRow {
-  if (row.state !== 'running') return row;
+  manifests: readonly ProductionRuntimeManifest[],
+): MatchedProductReleaseTarget | null {
+  if (row.state !== 'running') return null;
   const manifest = manifests.find(
     (entry) =>
       entry.identity.projectId === row.identity.projectId &&
@@ -17,22 +50,46 @@ export function withHostAppProductRelease(
       entry.releaseSha === row.activeReleaseSha,
   );
   const publication = manifest?.productRelease;
-  if (!publication) return row;
+  if (!manifest || !publication) return null;
   const target = manifest.targets.find((entry) => entry.id === row.identity.targetId);
   if (target?.kind === 'static' && row.contract === 'static') {
-    return row.releaseSha === manifest.releaseSha
-      ? { ...row, productRelease: publication.release }
-      : row;
+    return { kind: 'static', manifest, publication };
   }
-  if (row.binding?.status !== 'verified') return row;
+  const binding = row.binding;
+  if (binding?.status !== 'verified') return null;
   const processName =
     target?.kind === 'systemd'
       ? (target.operator?.process ?? target.id)
       : target?.kind === 'docker'
         ? target.containerName
         : undefined;
-  const binding = row.binding;
-  const outputs = Object.entries(binding.outputs);
+  return {
+    kind: 'process',
+    manifest,
+    publication,
+    processName,
+    binding: { ...binding, status: 'verified' },
+    outputs: Object.entries(binding.outputs),
+  };
+}
+
+/** A version follows the observed release link for static files and exact bindings for processes. */
+export function withHostAppProductRelease(
+  row: HostAppRow,
+  manifests: readonly ProductionRuntimeManifest[],
+  reconciledOutputs?: ReconciledProductOutputs,
+): HostAppRow {
+  const matchedTarget = findProductReleaseTarget(row, manifests);
+  if (!matchedTarget) return row;
+  if (matchedTarget.kind === 'static') {
+    return row.releaseSha === matchedTarget.manifest.releaseSha
+      ? { ...row, productRelease: matchedTarget.publication.release }
+      : row;
+  }
+  const { publication, processName, binding, outputs } = matchedTarget;
+  const reconciledForRoot = reconciledOutputs?.get(
+    reconciledProductOutputKey(row.identity, binding.releaseRoot),
+  );
   let mismatch =
     processName === undefined
       ? 'runtime-process-not-declared'
@@ -54,8 +111,18 @@ export function withHostAppProductRelease(
           return false;
         }
         if (evidence.digest !== digest) {
-          mismatch = `output-digest-mismatch:${processName}:${output}`;
-          return false;
+          const reconciled =
+            reconciledForRoot !== undefined && Object.hasOwn(reconciledForRoot, output)
+              ? reconciledForRoot[output]
+              : undefined;
+          if (
+            reconciled === undefined ||
+            reconciled.servedDigest !== digest ||
+            reconciled.builtDigest !== evidence.digest
+          ) {
+            mismatch = `output-digest-mismatch:${processName}:${output}`;
+            return false;
+          }
         }
       }
       return true;

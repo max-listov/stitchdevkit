@@ -63,11 +63,20 @@ test('the packed SDK declares every package it imports, and dropping one declara
       await readFile(path.join(packageRoot, 'lib/package-imports.json'), 'utf8'),
     ),
   ).toEqual(inventory);
-  expect(inventory.imports.dotenv).toEqual(['dotenv']);
-  expect(Object.keys(manifest.dependencies)).toContain('dotenv');
-  const { dotenv: _dotenv, ...rest } = manifest.dependencies;
+  expect(inventory.imports['@modelcontextprotocol/client']).toEqual([
+    '@modelcontextprotocol/client',
+  ]);
+  expect(Object.keys(manifest.dependencies)).toContain('@modelcontextprotocol/client');
+  expect(inventory.imports.dotenv).toBeUndefined();
+  expect(Object.hasOwn(manifest.dependencies, 'dotenv')).toBe(false);
+  expect(Object.hasOwn(metadata.dependencies, 'dotenv')).toBe(false);
+  const { '@modelcontextprotocol/client': _mcp, ...rest } = manifest.dependencies;
   await expect(
     declaredPackageImports(packageRoot, { ...manifest, dependencies: rest }),
-  ).rejects.toThrow(/devkit-package-undeclared-import: dotenv \(release\/src\//);
-  expect(metadata.dependencies.dotenv).toMatch(/^\d+\.\d+\.\d+$/);
+  ).rejects.toThrow(
+    /devkit-package-undeclared-import: @modelcontextprotocol\/client \(release\/src\//,
+  );
+  expect(metadata.dependencies['@modelcontextprotocol/client']).toMatch(
+    /^\d+\.\d+\.\d+$/,
+  );
 }, 120_000);

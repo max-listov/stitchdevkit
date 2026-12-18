@@ -4,7 +4,7 @@ description: Iterating on StitchDevKit changes directly on fleet nodes and consu
 type: architecture
 status: active
 created: 2026-12-01 20:35 +08:00
-updated: 2026-12-17 09:44 +04:00
+updated: 2026-12-18 12:49 +04:00
 ---
 
 # Fast reversible dev delivery
@@ -20,8 +20,8 @@ isolation and verifiable rollback.
 | Layer | Command | What is built and installed |
 |---|---|---|
 | Local or remote node surface / CLI (and `devkit-switch` on Linux) | `bun run dev:deliver --local --confirm` or `--ssh <alias> --confirm` | Packs `packages/sdk` from the working tree, computes a SHA-256 `buildHash`, compiles into a dedicated `<libraryRoot>/<version>-dev.<shortHash>` generation slot (leaving the signed `<libraryRoot>/<version>` directory untouched), records `<stateRoot>/dev-build.json`, places an automatic update hold (when no manual hold existed), and verifies the active `buildHash` via `devkit status --json`. On Linux, when `/etc/stitchdevkit/traffic-switch.json` is present, builds `devkit-switch-<version>-linux-<arch>` from `traffic-switch/` (matching the target node's architecture via the pinned Go toolchain, cached once per architecture per run), passes it to `apps-install` (`--traffic-switch-asset` / `--traffic-switch-sha256`), and reconciles the running switch (or removes its units and binary when the declaration is absent), failing with `dev-delivery-traffic-switch-failed` if the switch refused or remains drifted (after recording `dev-build.json` so `dev:restore` stays available) |
-| Local consumer SDK | `bun run dev:deliver --consumer <dir> --confirm` (the same trial as `devkit preview try <archive>`, see [Trying a family package in a consumer](#trying-a-family-package-in-a-consumer)) | Refuses delivering into a nested directory already covered by an active ancestor backup (`dev-delivery-nested-consumer-already-managed`), backs up root, workspace, and standalone `package.json` manifests and boundary `bun.lock` files into `<dir>/.devkit/dev-delivery-restore.json`, hides the temporary `.devkit/dev-*` artifacts via a reversible `# stitchdevkit-dev-delivery` block in local `.git/info/exclude`, installs the packed working-tree tarball into `<dir>/.devkit/dev-tarballs/stitchdevkit-dev-<12hex>.tgz`, and runs `bun install` deepest-first across nested standalone boundaries before the consumer root |
-| Read-only status | `bun run dev:status [--local] [--consumer <dir>...]` / `devkit status --json` | Surfaces `devBuild` (`node-dev-delivery/v1`: `buildHash`, `generationName`, `previousReleaseVersion`, `holdCreatedByDevDelivery`) alongside `installedVersion` and `hold`; for each `--consumer`, the trials and previews it holds (`target: consumer`, `trials`, `previews`) |
+| Family package in a consumer (including `stitchdevkit`) | `devkit preview add <package-dir \| archive.tgz> [project-root] [--sha256 <hex>] --confirm` (see [A family package from a working tree in a consumer](#a-family-package-from-a-working-tree-in-a-consumer)) | Writes `vendor/<slug>/<slug>-preview-<12hex>.tgz`, points every declaring manifest at it with canonical `fileSpec` (`file:./vendor/...` at root, `file:../../vendor/...` nested), pins every copy across every install root via `overrides.<name>`, records `.devkit/previews/<slug>.json` (`package-preview/v1`), and installs boundaries deepest first. Leave uncommitted for a local trial; commit only when releasing on an unpublished version. Return to npm with `devkit preview retire <name> [--version <version>] --confirm` (or `devkit consumer-update .` for `stitchdevkit`). Maintainer batch helper from the DevKit checkout: `bun run dev:deliver --consumer <dir>... --preview --confirm` |
+| Read-only status | `bun run dev:status [--local] [--consumer <dir>...]` / `devkit status --json` / `devkit preview [project-root] [--json]` | Surfaces `devBuild` (`node-dev-delivery/v1`: `buildHash`, `generationName`, `previousReleaseVersion`, `holdCreatedByDevDelivery`) alongside `installedVersion` and `hold`; for each `--consumer`, the previews it holds (`target: consumer`, `previews`) |
 
 Before packing, the SDK sets executable files to `0755` and all other files to `0644`. This includes
 generated files, bundled dependencies and files restored from the build cache. The archive hash
@@ -75,7 +75,6 @@ the staging directory on exit.
 ```bash
 bun run dev:restore --local --confirm
 bun run dev:restore --ssh <alias> --confirm
-bun run dev:restore --consumer <dir> --confirm
 ```
 
 1. Releases the update hold only when `holdCreatedByDevDelivery` is `true`.
@@ -109,203 +108,124 @@ A dev build of the released version is that version's candidate tried early, so 
 release supersedes it; any other build or hold is somebody's decision about the node. The node is
 not the publication: none of these refuses the release, and `node-update` stays optional.
 
-For a consumer checkout, `dev:restore --consumer <dir> --confirm` restores every backed-up
-manifest (`package.json`, workspace and standalone manifests) and boundary `bun.lock` — restoring
-unmodified manifests byte-for-byte while preserving live edits (such as script changes) made while
-the dev build was active by reverting only the `stitchdevkit` pin — removes `.devkit/dev-tarballs`,
-`.devkit/dev-delivery-restore.json`, and the reversible `# stitchdevkit-dev-delivery` block from
-`.git/info/exclude`, and runs `bun install` deepest-first across each restored boundary (using
-`--frozen-lockfile` whenever lockfile-relevant dependency fields match the backup). Re-running
-`dev:deliver --consumer <dir> --confirm` while a dev build is already active preserves the original
-pre-dev backups, updates the active `buildHash`, and prunes stale tarballs from
-`.devkit/dev-tarballs/`.
+## A family package from a working tree in a consumer
 
-### Consumer verification and release isolation
-
-The shared verifier (`packages/sdk/src/consumer-dev-delivery.ts`,
-`packages/sdk/src/consumer-dev-delivery-spec.ts`) admits an active consumer dev-delivery build inside
-`verifyInstalledRelease`, `verifyInstalledConsumerRelease`, `devkit doctor`, `devkit verify --gate`,
-read-only `devkit consumer-update --check`, and dual-install runner delegation only when every
-condition holds together:
-
-- `package.json` declares the exact canonical `file:.devkit/dev-tarballs/stitchdevkit-dev-<12hex>.tgz`
-  spec (and any aligned child workspace or standalone boundary matches the same `buildHash` and
-  version);
-- `.devkit/dev-delivery-restore.json` parses under `consumer-dev-delivery-backup/v1`, its
-  `buildHash` prefix matches the tarball filename, and its backed-up `packageJson` pinned an exact
-  npm semantic version;
-- the regular `.tgz` archive exists on disk and its SHA-512 SRI integrity matches `bun.lock`;
-- `node_modules/stitchdevkit/package.json` resolves inside the consumer root and matches the
-  dev-delivery version.
-
-Under an active verified dev-delivery build, `devkit doctor` runs all checks normally, exits `0`
-when all blocking checks pass, and emits a non-blocking warning (`dev-delivery-active`) reminding
-the operator to run `dev:restore` before release. Any ordinary `file:` archive without a matching
-backup, any tampered or mismatched backup/tarball/lockfile, `devkit verify --signed-release`,
-mutating `devkit consumer-update`, and every release shipping path (`devkit check`,
-`runLocalReleaseCheck`, `runPreDeployChecks`, `deploy prepare`, `devkit deploy`, `devkit bundle`)
-fail closed (`release-dev-delivery-refused` / `consumer-update-dev-delivery-active`).
-
-## Releasing consumers with a DevKit preview
-
-A temporary delivery proves a working tree on a checkout; it cannot be released, so a DevKit change
-used to meet the projects that release with it only after DevKit had published it. A defect found
-then is found in a public release. A preview turns the order round: the consumers release with the
-candidate first, and DevKit publishes the version they proved.
+Every family package — including `stitchdevkit` itself — reaches a consumer checkout from its
+working tree in one form (`packages/sdk/src/package-preview-add.ts`,
+`packages/sdk/src/package-preview.ts`, `packages/sdk/src/package-preview-retire.ts`):
 
 ```bash
-bun run dev:deliver --consumer <dir> [--consumer <dir>...] --preview --confirm
+devkit preview add <package-dir> [project-root] --confirm
+devkit preview add <archive.tgz> [project-root] --sha256 <hex> --confirm
+devkit preview [project-root] [--json]
+devkit preview retire <name> [--version <version>] [project-root] [--confirm]
 ```
 
-1. Packs the working tree exactly as `dev:deliver` does (`packWorkingTreeDevBuild`, cold typecheck
-   unless `--no-check`) and writes the archive into the consumer as
-   `vendor/stitchdevkit/stitchdevkit-preview-<12hex>.tgz`, removing any earlier preview archive there.
-   The archive lives under `vendor/`, so it is committed with the consumer and travels in its
-   release tree like any vendored archive.
-2. Points every manifest that pins DevKit at it (`file:vendor/stitchdevkit/…`, editing only that
-   spec, so the manifest keeps its formatting) and installs each boundary.
-3. Writes `.devkit/devkit-preview.json` (`consumer-devkit-preview/v1`): the version the tree declared,
-   `buildHash` (SHA-256 of the archive), `npmVersion` (the pin before the preview, kept across
-   repeated previews), and `source` (the DevKit commit and whether the tree carried changes beyond it).
+To preview `stitchdevkit` from its source checkout, pass `<devkit-checkout>/packages/sdk` (the
+repository root `stitchdevkit-workspace` is refused with `package-preview-devkit-workspace`). To
+preview `stitchdevkit` into several consumer checkouts from its own checkout with one pack and the
+active `verify`/`gate` queue guard, run the thin batch wrapper
+`bun run dev:deliver --consumer <dir>... --preview [--no-check] --confirm`, which delegates each
+checkout to `previewPackage`. For a package whose owner publishes a local dev archive via
+`publishDevSdk` (`stitchdevkit/dev-sdk`), pass that `.tgz` path with `--sha256`.
 
-The consumer commits these files and releases as usual. Every verifier reads the preview as the
-active delivery of kind `preview` (`inspectConsumerDevkitPreview`,
-`packages/sdk/src/consumer-devkit-preview.ts`): the receipt parses, the root manifest's one DevKit
-spec is the archive the receipt names, the archive's SHA-256 is `buildHash`, `bun.lock` records its
-integrity and `node_modules/stitchdevkit` is that version. `devkit doctor` says
-`devkit-preview-active` as a non-blocking warning naming the command back to npm. The release paths
-(`assertNoConsumerDevDeliveryForRelease`) admit an intact preview and refuse one that is not
-(`release-devkit-preview-invalid`), and refuse a preview archive pinned without its receipt.
+### Layout, pinning, and single-copy guarantee
 
-An archive put in some other way — an `overrides` entry or a `file:` spec pointing at a packed tree,
-with the manifest still pinning the npm version — is not a preview: nothing records which tree it was
-packed from, so no verifier can say what its bytes are. `devkit verify` and `devkit doctor` refuse it as
-`npm-lockfile-mismatch`, and the refusal names the preview form (`.devkit/devkit-preview.json`, `bun run
-dev:deliver --consumer <dir> --preview --confirm`) rather than only the npm version it expected.
+1. **Archive:** For a package directory, `add` runs `bun pm pack` (so the package's `prepack`
+   builds it); for `stitchdevkit`, it spawns `bun --no-env-file <source>/src/package-cli.ts
+   --review-tree --no-cache` with `DEVKIT_LIBRARY_BUILD_CACHE` cleared so compiled binaries and
+   older installed CLIs pack the target tree directly. For a `.tgz`, `add` checks its SHA-256
+   against `--sha256` and reads `package/package.json` before writing anything
+   (`package-preview-archive-mismatch`, `package-preview-archive-unreadable`). The bytes are
+   written (mode `0644`) to `vendor/<slug>/<slug>-preview-<12hex>.tgz` (`@scope/name` becomes
+   `scope-name`).
+2. **Manifests:** Every manifest declaring the package is updated with the canonical `fileSpec`
+   relative path (`file:./vendor/...` at root, `file:../../vendor/...` in nested directories),
+   preserving formatting. For `stitchdevkit`, discovery covers root, declared workspaces,
+   `scripts/release(s)`, and standalone non-payload manifests (skipping nested manifests shipped
+   inside a publishable package's `files` payload).
+3. **Overrides:** `add` sets `overrides.<name>` to the archive in every install root that resolves
+   the package (resolved by workspace membership via `resolveConsumerInstallRoots`, plus any root
+   whose `bun.lock` holds a transitive copy). Unrelated `overrides` or `resolutions` entries for
+   the package are refused before writing (`package-preview-override-foreign`). After installing
+   boundaries deepest first, `bun.lock` is checked to confirm zero stray copies remain
+   (`package-preview-mixed`).
+4. **Receipt:** One receipt per package is written (mode `0644`) at
+   `.devkit/previews/<slug>.json` (`package-preview/v1`), recording `name`, `version`, `archive`,
+   `sha256`, `npmVersion` (the exact npm version before the first preview, or `null`),
+   `declaredSpecs` (the original spec of every declaring manifest, omitted if incomplete), `source`
+   (`{ commit, dirty }` or `{ kind: "archive" }`), and `installedAt`. Repeating `add` replaces the
+   previous `vendor/<slug>/<slug>-preview-*.tgz` in place only after installation and the
+   single-copy check succeed, keeping `npmVersion` and `declaredSpecs`. Any write, install, or
+   `package-preview-mixed` failure rolls back the snapshotted manifests, lockfiles, archive, and
+   receipt (`packages/sdk/src/file-rollback.ts`).
 
-Once DevKit publishes the version, `devkit consumer-update . --version <version>` pins it from npm,
-verifies the signed archive npm serves, and retires the receipt and the preview archive in the same
-transaction. `devkit verify --signed-release` refuses a preview: its bytes are not the signed ones.
+Leave the archive and receipt uncommitted in `vendor/` and `.devkit/previews/` for a local trial.
+Commit `vendor/`, `.devkit/previews/`, the updated manifests, and `bun.lock` only when releasing
+the consumer on an unpublished version.
 
-What a preview is not:
+### Verification, doctor, and returning to npm
 
-- **Not the published bytes.** The signed release is built and signed apart from it, so the receipt
-  names the source commit, and only the npm version is the release.
-- **Not a node update.** The archive reaches the node inside the consumer's release, so it carries
-  what the consumer's release runs there (the runner, the engine, the declaration expansion).
-  DevKit services installed on the node itself (`node-read-service`, the observation and owner
-  services, and `devkit-switch`) stay the node's installed version; those are tried on fleet nodes
-  with `--local` or `--ssh`.
-- **Not a dev delivery beside it.** A boundary carries one working-tree DevKit at a time: a dev
-  backup beside a preview receipt is refused, and a preview is declared once, at the consumer root.
+- `devkit preview [project-root] --json` emits `devkit-preview/v3` (`{ schema, previews }`) and
+  exits non-zero when any preview is invalid.
+- `inspectConsumerDevkitPreview` (`packages/sdk/src/consumer-devkit-preview.ts`) reads
+  `.devkit/previews/stitchdevkit.json`, requires at least one declaring manifest, checks symlink
+  safety, archive SHA-256, every declaring manifest's exact canonical `fileSpec`, and each
+  declaring manifest's reachable `node_modules/stitchdevkit` installation (walking upward to the
+  consumer root for both hoisted and isolated linkers). `verifyInstalledRelease` also verifies the
+  tarball's SRI integrity in `bun.lock`.
+- Intact previews are admitted by `devkit doctor` (one non-blocking `devkit-preview-active` warning
+  for `stitchdevkit`, `package-preview-active` for other packages), `devkit verify --gate`, and
+  `assertNoConsumerDevDeliveryForRelease`. `publishDevSdk` prereleases
+  (`<major.minor.patch>-dev.s<12hex>`) satisfy SDK dependency pins and peer ranges when their base
+  `major.minor.patch` meets the pin or range and the preview is intact; during build-failure
+  diagnosis, `programStitchkitRefusal` compares only the base `major.minor.patch` without reading
+  `.devkit/previews/` (release guards still enforce intact receipts and archives).
+- Tampered or mismatched previews fail closed (`release-devkit-preview-invalid` for `stitchdevkit`,
+  `release-package-preview-invalid` for other packages). `devkit verify --signed-release` refuses
+  a DevKit preview because its bytes carry no release signature.
+- An unreceipted `vendor/stitchdevkit/stitchdevkit-preview-<12hex>.tgz` declared in `package.json`
+  (`file-only`, without `.devkit/previews/stitchdevkit.json`) fails `devkit verify` with
+  `receipt-layout` and reports a blocking `legacy-preview-form` check in `devkit doctor`; when
+  `package.json` pins an exact semver while `bun.lock` or `overrides` resolves a `.tgz`, `devkit
+  verify` and `devkit doctor` fail with `npm-lockfile-mismatch`. Both point to
+  `devkit preview add <package-dir | archive.tgz> <dir> --confirm` or `devkit consumer-update .`.
+- `devkit preview retire <name> [--version <version>] [project-root] --confirm` restores
+  `--version` (never below `npmVersion`) or each manifest's saved `declaredSpecs` (refusing with
+  `package-preview-retire-version-required` if any pointing manifest lacks a saved spec). With
+  `--version`, a manifest that declared `catalog:` (or `catalog:<name>`) before the preview gets it
+  back, and the catalog entry in the root manifest of its install boundary takes the version in its
+  range form (`^0.146.0` → `^0.147.0`, exact stays exact). A range that names no single version is
+  refused with `package-preview-retire-catalog-range` and a version below the one the catalog names
+  with `package-preview-retire-downgrade`, before anything is written. It strips
+  the preview's `overrides.<name>` without reformatting untouched JSON arrays, installs affected
+  boundaries, and removes the archive and receipt only after installation succeeds (rolling back
+  manifests and lockfiles on failure). For `stitchdevkit`, `devkit consumer-update .` also retires
+  the preview receipt, archive, and `overrides.stitchdevkit` across all install roots when
+  switching to a signed npm release.
 
-### Trying a family package in a consumer
+### Retired forms and migration
 
-The owner of a family library puts its working tree into a consumer for a trial that never enters
-the consumer's commits, and gives the consumer back exactly as it was
-(`packages/sdk/src/package-trial.ts`, one mechanism in `packages/sdk/src/consumer-trial/`):
+`devkit preview try`, `devkit preview restore` (`package-preview-command-removed`),
+`dev:deliver --consumer` without `--preview` (`dev-delivery-consumer-preview-required`), and
+`dev:restore --consumer` (`dev-delivery-restore-consumer-removed`) are not supported. When a
+checkout still contains `.devkit/trials/`, `devkit-trial` catalogs, `.devkit/dev-tarballs/`,
+`.devkit/dev-delivery-restore.json`, `.devkit/devkit-preview.json`, or unreceipted
+`vendor/stitchdevkit` preview specs, `devkit doctor` reports a blocking `legacy-preview-form` check
+and `assertNoConsumerDevDeliveryForRelease` refuses (`release-package-trial-refused`,
+`release-dev-delivery-refused`, or `release-devkit-preview-invalid`) with the migration command:
 
-```bash
-devkit preview try <package-dir | archive.tgz> [project-root] [--sha256 <hex>] --confirm
-devkit preview [project-root] [--json]          # trials and previews, with the archive's SHA-256
-devkit preview restore [project-root] --confirm # every manifest and lockfile byte for byte
-```
+- To keep the archive under `vendor/`: `devkit preview add <legacy-archive.tgz> --confirm`.
+- To return to npm directly: `devkit preview retire <name> [--version <version>] --confirm` (or
+  `devkit consumer-update .` for `stitchdevkit`).
 
-`try` packs the tree with `bun pm pack` (its own `prepack` builds it), or takes an archive the
-owner already built and checked, refused unless its SHA-256 is the one `--sha256` names
-(`package-trial-archive-mismatch`). The owner's archive is the one `publishDevSdk` of
-`stitchdevkit/dev-sdk` keeps, packed under its dev version by `restampArchiveVersion`, so the
-consumer shows which build it holds. It writes the archive and a receipt (`package-trial/v1`) under
-`.devkit/trials/`, adds that directory to the checkout's `.git/info/exclude`, points every manifest
-that declares the package at the archive (a root that does not declare it is left alone), and
-installs every boundary. The receipt keeps the bytes of every manifest it rewrites, the root
-manifest and every boundary lockfile, taken at the first trial and kept through later builds. No
-`overrides` is written, so the copy DevKit itself depends on stays the one DevKit published.
-
-The archive is an install input. The manifests and lockfiles point at it by a relative `file:` path
-and Git never holds it, so wherever the checkout installs — a remote stand it is synced to, a
-container build context, a CI job — `.devkit/trials/` (for DevKit's own trial,
-`.devkit/dev-tarballs/`) travels with the checkout; a copy without it fails `bun install` with
-`ENOENT`, and a CI checkout from Git never has it. `try` and the state of `devkit preview` say so for
-each trial:
-
-```text
-✓ trying <name> <version> (<sha12>) in <manifests>; give it back with devkit preview restore --confirm
-  the archive .devkit/trials/<slug>-<sha12>.tgz is an install input: carry it wherever this checkout installs (a remote stand, a container, CI)
-```
-
-`--json` carries the same sentence as `installInput` beside `archive`, and so do the `trials` of
-`bun run dev:status --consumer <dir>`. DevKit itself moves no consumer checkout to install it
-somewhere else, so nothing of its own leaves the archive behind: `try` and `dev:deliver --consumer`
-install the checkout where it lies, a DEV stand runs its `wake.install` in its own project root
-(`node-dev-stand wake`), `dev:deliver --local` and `--ssh` carry DevKit to a node and not a
-consumer, and every release path refuses while a trial stands. A sync, an image build or a CI job
-that moves the checkout carries the directory itself.
-
-While a trial stands, `git status` shows only the manifests and lockfiles it changed, the release
-paths refuse with `release-package-trial-refused`, and a trial of a second package is refused
-(`package-trial-busy`). `restore` writes every original byte back, keeps an edit made meanwhile that
-is not the trial's, removes `.devkit/trials/` and its exclude entry, and installs again, frozen where
-a lockfile is the original one. DevKit is tried the same way from its archive: `try` hands it to the
-same mechanism `bun run dev:deliver --consumer` uses, which keeps `.devkit/dev-delivery-restore.json`
-because the checks of an installed DevKit read it; a DevKit checkout itself is packed with
-`dev:deliver` (`package-trial-devkit-tree`).
-
-### Previews of other family packages
-
-Any other package a consumer installs from npm is previewed the same way from the consumer's side
-(`packages/sdk/src/package-preview-add.ts`, `packages/sdk/src/package-preview.ts`):
-
-```bash
-devkit preview add <package-dir> [project-root] --confirm      # pack the tree into the consumer
-devkit preview add <archive.tgz> [project-root] --sha256 <hex> --confirm   # an archive its owner handed over
-devkit preview [project-root] [--json]                         # what the consumer holds
-devkit preview retire <name> [--version <version>] --confirm   # back to npm once it is published
-```
-
-`add` runs `bun pm pack` in the package directory, so the package's own `prepack` builds what it
-publishes, writes the archive as `vendor/<slug>/<slug>-preview-<12hex>.tgz` (`@scope/name` → `scope-name`),
-points every manifest that declares the package at it (root, workspace members, a release runner) and
-writes `.devkit/previews/<slug>.json` (`package-preview/v1`: name, version, archive, SHA-256, the npm
-version before the first preview, and the source: the commit the tree stood on, or `{ "kind": "archive" }`).
-
-A package whose tree is on another machine, or whose published archive a script of its repository
-assembles rather than `bun pm pack` of the root, is previewed from the archive its owner built:
-`add <archive.tgz>` reads the name and version from the archive's own `package/package.json`, checks
-the bytes against `--sha256` first, and writes nothing of the consumer before both are proved
-(`package-preview-archive-mismatch`, `package-preview-archive-unreadable`). The archive is read the
-same way by `try` (`packages/sdk/src/package-archive.ts`).
-
-A member that takes the package from the workspace catalog (`"catalog:"`) is pointed at the archive
-like any other declaration, and `retire` without `--version` gives `"catalog:"` back; the catalog
-entry itself is never written.
-
-A package the consumer also reaches through another one (StitchKit through the SDK, at the exact
-npm version the SDK names) would otherwise install twice, the preview and the registry build under
-the same version. So `add` also points `overrides.<name>` at the archive in the manifest of every
-install root that resolves the package (`packages/sdk/src/package-preview-pins.ts`): the root, and a
-release runner with its own `bun.lock`, whether it declares the package or holds it only through
-another. An `overrides` or `resolutions` entry for the package that is not the preview's own is
-refused by name before anything is written (`package-preview-override-foreign`), and an install that
-still leaves another copy stops the command (`package-preview-mixed`).
-
-`devkit doctor` says `package-preview-active` for each preview and fails `package-preview-invalid`
-when an archive or the root pin disagrees with its receipt, or when a lockfile of an install root
-resolves a copy of the package to anything but the archive, whatever its version; the release paths
-refuse that with `release-package-preview-invalid`. `retire` pins the published version, never below
-the one before the preview, or without `--version` the spec each manifest held before the first
-preview (kept in the receipt as `declaredSpecs`, so `^0.145.1` comes back as `^0.145.1`), takes the
-preview's `overrides` entries out, and removes the archive and the receipt. A preview pins DevKit's
-own copy of the package too, because the SDK checks ask for one copy per consumer; a trial does not.
-
-The SDK checks (`devkit doctor`, the plan and install of a consumer update, `--align`) take the
-preview's pin of a package the SDK installs at an exact version: an `overrides` entry or a declaration
-that points at the archive of an intact preview whose version is at least the SDK's is the preview,
-not a force, and is never offered for removal. Any other spec is still refused as
-`devkit-sdk-dependency-override`, and the refusal says why when a preview of the package exists: the
-spec is not its archive, the preview is not intact (its bytes changed, or a lockfile resolves a second
-build of the version), or its version is below the SDK's.
-DevKit itself is refused there (`package-preview-devkit-refused`): its preview is the one above.
+Both commands preserve original pins when readable, strip `devkit-trial` entries (and prune empty or
+malformed `devkit-trial` catalogs) from `catalogs` and `workspaces.catalogs`, remove matching
+top-level `overrides`/`resolutions`, delete only the migrated package's retired files (leaving
+sibling packages intact), and remove matching entries from the `# stitchdevkit-dev-delivery` block
+in `.git/info/exclude` only after installation succeeds. Orphaned empty/malformed `devkit-trial`
+keys, symlinked legacy directories, and manual nested `overrides` selectors are reported directly
+with their exact path to remove.
 
 ## End-to-end production release from a working tree
 
@@ -317,14 +237,15 @@ run as separate commands.
 
 ### 1. Put a commit-ready preview in the application checkout
 
-From the StitchDevKit working tree (dry-run without `--confirm` first if desired):
+From `<app-dir>` (dry-run without `--confirm` first if desired):
 
 ```bash
-bun run dev:deliver --consumer <app-dir> --preview --confirm
+devkit preview add <devkit-checkout>/packages/sdk . --confirm
 ```
 
-Do not omit `--preview`: a plain `--consumer` install is temporary and every release path refuses
-it with `release-dev-delivery-refused`.
+To install the same single-packed working tree across several consumer checkouts from the
+StitchDevKit checkout (with the active `verify`/`gate` queue guard), run
+`bun run dev:deliver --consumer <app-dir>... --preview --confirm`.
 
 Then, inside `<app-dir>`:
 
@@ -332,8 +253,8 @@ Then, inside `<app-dir>`:
    warning; `devkit verify --signed-release` intentionally refuses a preview).
 2. If the application uses `productRelease`, run `devkit verify --gate .` (and `devkit check` to
    validate release notes before deploying).
-3. Commit `vendor/stitchdevkit/stitchdevkit-preview-*.tgz`, `.devkit/devkit-preview.json`, and the
-   updated `package.json` / `bun.lock` files so the release tree is clean.
+3. Commit `vendor/stitchdevkit/stitchdevkit-preview-*.tgz`, `.devkit/previews/stitchdevkit.json`,
+   and the updated `package.json` / `bun.lock` files so the release tree is clean.
 
 ### 2. Declare `devkit-switch` on the target node (Linux `zero-downtime` only)
 
@@ -428,8 +349,9 @@ If an activation or verification fails after leaving or restoring the previous g
 
 If the release exposes a bug in StitchDevKit, fix it in the StitchDevKit working tree and repeat:
 
-1. Refresh the consumer preview (`bun run dev:deliver --consumer <app-dir> --preview --confirm` —
-   keeps the original `npmVersion` and replaces the earlier tarball) and commit the updated files.
+1. Refresh the consumer preview (`devkit preview add <devkit-checkout>/packages/sdk <app-dir> --confirm`
+   — keeps the original `npmVersion` and `declaredSpecs` and replaces the earlier tarball) and
+   commit the updated files.
 2. Re-deliver the node (`bun run dev:deliver --ssh <node-alias> --allow-production --confirm` —
    replaces the previous `-dev.<hash>` slot and reloads `devkit-switch` whenever its bytes or
    units changed). If only SDK code that runs inside the application changed, step 1 alone suffices;
@@ -441,8 +363,8 @@ If the release exposes a bug in StitchDevKit, fix it in the StitchDevKit working
 Once `<version>` is published to GitHub Releases and npm:
 
 1. In `<app-dir>`, switch back to npm and commit the change (this pins `<version>`, verifies the
-   signed archive, deletes the preview archive and `.devkit/devkit-preview.json`, and runs
-   `bun install`):
+   signed archive, deletes the preview archive and `.devkit/previews/stitchdevkit.json`, strips
+   `overrides.stitchdevkit`, and runs `bun install`):
 
    ```bash
    devkit consumer-update . --version <version>
@@ -466,10 +388,9 @@ To roll back a node **before** `<version>` is published, run `bun run dev:restor
 the previous minor version; wait until `<version>` is published if the node must stay on `<version>`
 features). To remove `devkit-switch` as well when leaving a node that should not run it, delete
 `/etc/stitchdevkit/traffic-switch.json` on the node before running `dev:restore` — the restore
-disables and removes the switch units and binary (keeping systemd's state directory) and checks
-that none remain. In `<app-dir>`, revert the preview commit (or replace the preview pin with
-`npmVersion` from `.devkit/devkit-preview.json`, remove `vendor/stitchdevkit/stitchdevkit-preview-*.tgz`
-and `.devkit/devkit-preview.json`, run `bun install`, and commit).
+disables and removes the switch units and binary (keeping systemd's state directory) and checks that none remain. In `<app-dir>`, run `devkit preview retire stitchdevkit --confirm`
+(which restores `declaredSpecs`, strips `overrides.stitchdevkit`, runs `bun install`, and removes
+the archive and `.devkit/previews/stitchdevkit.json`), then commit.
 
 ## Verification boundary: fast dev cycle vs full release
 

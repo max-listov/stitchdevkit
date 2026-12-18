@@ -10,7 +10,7 @@ import {
   ReleaseOptionsSchema,
 } from '../src/engine/options-schema.ts';
 import { ReleaseAttemptSchema } from '../src/engine/outcome-schema.ts';
-import { readPreviousBuildAssetsManifest } from '../src/engine/previous-build-assets.ts';
+import { readPreviousBuildAssetsManifest } from '../src/engine/output-tree-digest.ts';
 import { runRelease } from '../src/engine/release.ts';
 import { ComponentReleasePlanSchema } from '../src/plan/component-plan-contract.ts';
 import { boundReleaseProject } from './fixtures/bound-release-project.ts';

@@ -3,8 +3,13 @@
 import path from 'node:path';
 import { z } from 'zod';
 import { readHostAppsCatalog } from '../../host-apps/catalog.ts';
+import { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
 import { readHostAppsProfile } from '../../host-apps/profile.ts';
 import { createInstalledHostAppsOperator } from '../../host-apps/runtime.ts';
+import {
+  type LaunchdLogRotationOutcome,
+  rotateLaunchdProcessLogs,
+} from '../../supervisor/launchd-log-rotation.ts';
 import { runNodeCommandMain } from '../commands/answer.ts';
 import { createDefaultNginxFragmentDriver } from '../route/driver.ts';
 import { createCatalogHostRoutingInventoryReader } from '../route/routing.ts';
@@ -19,10 +24,33 @@ import { reconcileNodeRouteLog, rotateNodeRouteLogs } from './log-rotation.ts';
  * is non-zero only when a source failed or waits for reconciliation. `--reconcile <source>` takes the
  * `--state-digest` a pending outcome printed and the operator's `--decision`.
  */
+function serializeProcessLogOutcome(outcome: LaunchdLogRotationOutcome) {
+  if (outcome.status === 'failed') {
+    return { status: outcome.status, file: outcome.file, detail: outcome.detail };
+  }
+  return outcome;
+}
+
+function resolveLaunchdProcessLogDir(input: {
+  profileFile?: string;
+  processLogDir?: string;
+  stateRoot: string;
+}): string {
+  if (input.processLogDir) return input.processLogDir;
+  if (input.profileFile) {
+    return path.join(path.dirname(input.stateRoot), 'logs', 'process');
+  }
+  const logRoot =
+    hostAppsPlatformPaths({ platform: 'darwin' }).residentLogRoot ??
+    path.join(path.dirname(input.stateRoot), 'logs');
+  return path.join(logRoot, 'process');
+}
+
 export async function runNodeLogRotate(input: {
   args: string[];
   write?: (value: string) => void;
   profileFile?: string;
+  processLogDir?: string;
 }): Promise<number> {
   const options = parseFixedNodeReleaseArguments(input.args, {
     '--reconcile': 'string',
@@ -33,8 +61,32 @@ export async function runNodeLogRotate(input: {
   const profile = await readHostAppsProfile(
     input.profileFile ? { profileFile: input.profileFile } : {},
   );
+  const reconcile = options['--reconcile'];
   const ownership = profile.routes?.logging;
+  const processLogs =
+    profile.mode === 'launchd' && typeof reconcile !== 'string'
+      ? (
+          await rotateLaunchdProcessLogs(
+            resolveLaunchdProcessLogDir({
+              stateRoot: profile.stateRoot,
+              ...(input.profileFile ? { profileFile: input.profileFile } : {}),
+              ...(input.processLogDir ? { processLogDir: input.processLogDir } : {}),
+            }),
+          )
+        ).map(serializeProcessLogOutcome)
+      : undefined;
   if (!ownership) {
+    if (processLogs !== undefined) {
+      write(
+        JSON.stringify({
+          schema: 'node-log-rotation/v1',
+          status: 'checked',
+          sources: [],
+          processLogs,
+        }),
+      );
+      return processLogs.some((entry) => entry.status === 'failed') ? 1 : 0;
+    }
     write(
       JSON.stringify({
         schema: 'node-log-rotation/v1',
@@ -59,7 +111,6 @@ export async function runNodeLogRotate(input: {
     throughSwitch: await readSwitchedRouteEvidence(profile.stateRoot),
   }).read();
   const inventories = snapshot.rows.map((row) => row.logging);
-  const reconcile = options['--reconcile'];
   if (typeof reconcile === 'string') {
     write(
       JSON.stringify({
@@ -86,10 +137,18 @@ export async function runNodeLogRotate(input: {
     inventories,
     driver,
   });
-  write(JSON.stringify({ schema: 'node-log-rotation/v1', status: 'checked', sources }));
+  write(
+    JSON.stringify({
+      schema: 'node-log-rotation/v1',
+      status: 'checked',
+      sources,
+      ...(processLogs !== undefined ? { processLogs } : {}),
+    }),
+  );
   return sources.some(
     (source) => source.status === 'failed' || source.status === 'pending',
-  )
+  ) ||
+    (processLogs?.some((entry) => entry.status === 'failed') ?? false)
     ? 1
     : 0;
 }

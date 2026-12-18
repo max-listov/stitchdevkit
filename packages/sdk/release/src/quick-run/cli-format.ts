@@ -37,6 +37,7 @@ export function renderQuickRunHelpText(program = 'devkit process'): string {
     '  --bun-path <path>      Explicit absolute path to bun executable',
     '  --restart <policy>     Restart policy: on-failure (default), always, or no',
     '  --stop-timeout-ms <ms> Graceful stop timeout before SIGKILL in ms (1000..600000, default: 15000)',
+    '  --process-type <type>  macOS launchd ProcessType: Background, Standard, Adaptive, or Interactive',
     '  --json                 Emit machine-readable JSON output',
     '',
     'Options for logs / export:',
@@ -57,7 +58,9 @@ export function formatQuickRunStatusLine(entry: QuickRunStatusEntry): string {
       : '';
   const port = entry.port !== null ? ` port=${entry.port}` : '';
   const log = entry.logPath !== undefined ? ` log=${entry.logPath}` : '';
-  return `${entry.name} (${entry.unit}): ${entry.activeState}/${entry.subState} boot=${entry.enabledState}${pid}${mem}${port}${log} limit=${entry.memoryMb}MiB/${entry.cpuPercent}% stop=${entry.stopTimeoutMs}ms cwd=${entry.cwd}`;
+  const processType =
+    entry.processType !== undefined ? ` processType=${entry.processType}` : '';
+  return `${entry.name} (${entry.unit}): ${entry.activeState}/${entry.subState} boot=${entry.enabledState}${pid}${mem}${port}${log} limit=${entry.memoryMb}MiB/${entry.cpuPercent}% stop=${entry.stopTimeoutMs}ms${processType} cwd=${entry.cwd}`;
 }
 
 export function formatQuickRunStartText(result: StartQuickRunResult): string[] {

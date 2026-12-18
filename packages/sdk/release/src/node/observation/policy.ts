@@ -99,3 +99,9 @@ export const WORKTREE_OBSERVATION_HEARTBEAT_MS = 5_000;
  */
 export const WORKTREE_OBSERVATION_CLOSE_MS = 25_000;
 export const WORKTREE_OBSERVATION_MAX_FRAME_BYTES = 262_144;
+/**
+ * How long a worktree stays watched after its last subscription closes: twice the
+ * renewal window, so a reader that renews finds the watch it left instead of walking
+ * the tree again (`createSharedWorktreeWatches`).
+ */
+export const WORKTREE_WATCH_LINGER_MS = 2 * WORKTREE_OBSERVATION_LIFETIME_MS;

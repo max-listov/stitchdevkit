@@ -86,6 +86,7 @@ interface RenderManagedLaunchdPlistInput {
   readonly keepAlive: LaunchdPlistConfig['keepAlive'];
   readonly throttleInterval?: number;
   readonly exitTimeoutSec?: number;
+  readonly processType?: LaunchdPlistConfig['processType'];
   readonly schedule?: SystemdSchedule;
   readonly standardOutPath: string;
   readonly standardErrorPath: string;
@@ -444,6 +445,7 @@ export async function renderManagedLaunchdPlist(
       ...(input.exitTimeoutSec !== undefined
         ? { exitTimeoutSec: input.exitTimeoutSec }
         : {}),
+      ...(input.processType !== undefined ? { processType: input.processType } : {}),
       ...(launchdSchedule ?? {}),
       standardOutPath: input.standardOutPath,
       standardErrorPath: input.standardErrorPath,

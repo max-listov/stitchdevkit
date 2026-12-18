@@ -1,6 +1,4 @@
 import type { Actor } from '../../../../src/actor.ts';
-import { ambientEnvironmentWithoutInspector } from '../../../../src/command.ts';
-import { commandText, runFiniteCommand } from '../../../../src/index.ts';
 import type {
   AppsControlSurface,
   AppsControlTarget,
@@ -47,6 +45,8 @@ import {
   stopStandRoles,
   verifyStandReadinessAndRoutes,
 } from './role-control.ts';
+import { processesInTree, refuseProcessesInTree } from './tree-processes.ts';
+import { runDeclaredWakeCommand } from './wake-command.ts';
 
 function requireInstalledStand(
   config: NodeDevStandsConfig,
@@ -60,39 +60,6 @@ function requireInstalledStand(
     );
   }
   return { config, stand };
-}
-
-async function runDeclaredWakeCommand(input: {
-  label: string;
-  argv: readonly string[];
-  cwd: string;
-  timeoutMs: number;
-}): Promise<void> {
-  const [executable, ...args] = input.argv;
-  if (!executable) {
-    throw new DevStandError(
-      'wake-command-failed',
-      `wake ${input.label} command is empty`,
-    );
-  }
-  const result = await runFiniteCommand({
-    argv: [executable, ...args],
-    cwd: input.cwd,
-    environment: ambientEnvironmentWithoutInspector(),
-    descendants: 'terminate-after-leader',
-    output: { capture: { maxBytes: 262_144 } },
-    timeoutMs: input.timeoutMs,
-  });
-  if (result.exitCode !== 0) {
-    const detail =
-      commandText(result, 'stderr', { trim: true }) ||
-      commandText(result, 'stdout', { trim: true }) ||
-      'no output';
-    throw new DevStandError(
-      'wake-command-failed',
-      `wake ${input.label} exited ${result.exitCode ?? 'signal'}: ${detail.slice(0, 400)}`,
-    );
-  }
 }
 
 /**
@@ -110,6 +77,8 @@ export async function parkDevStand(input: {
   ownCgroup?: string | null;
   systemdUnitDir?: string | null;
   roleOptions?: RoleControlOptions;
+  /** Where processes are read (`/proc`); a test names its own. */
+  procRoot?: string;
   /** Who asks: the node CLI by default; DevKit's own sweep says `auto-park`. */
   surface?: AppsControlSurface;
   actor?: Actor;
@@ -166,6 +135,19 @@ export async function parkDevStand(input: {
         );
       }
       await assertRecoverablePathsSafeOnDisk(stand.projectRoot, stand.recoverablePaths);
+      refuseProcessesInTree(
+        stand.projectRoot,
+        await processesInTree({
+          root: stand.projectRoot,
+          excludedUnits: new Set(stand.roles.map((role) => role.unit)),
+          excludedPids: new Set(
+            (await observeStandRoles(stand, input.roleOptions)).flatMap((role) =>
+              role.pid === null ? [] : [role.pid],
+            ),
+          ),
+          ...(input.procRoot ? { procRoot: input.procRoot } : {}),
+        }),
+      );
       await stopStandRoles(stand, input.roleOptions);
       const runsAfterStop = await inspectNodeActiveRuns({
         stateRoot,
@@ -186,6 +168,14 @@ export async function parkDevStand(input: {
           `an active run appeared in the stand's tree (${standRunsAfterStop.count}) before deletion`,
         );
       }
+      /* The roles are stopped: nothing may work in the tree any more, theirs included. */
+      refuseProcessesInTree(
+        stand.projectRoot,
+        await processesInTree({
+          root: stand.projectRoot,
+          ...(input.procRoot ? { procRoot: input.procRoot } : {}),
+        }),
+      );
       const dfBefore = await measureFilesystemCapacity(stand.projectRoot);
       const { removedPaths, removedDirectoryBytes } = await removeRecoverablePaths(
         stand.projectRoot,
@@ -388,6 +378,8 @@ export async function sweepIdleDevStands(
     ownCgroup?: string | null;
     systemdUnitDir?: string | null;
     roleOptions?: RoleControlOptions;
+    /** Where processes are read (`/proc`); a test names its own. */
+    procRoot?: string;
   } = {},
 ): Promise<{
   policyConfigured: boolean;
@@ -484,6 +476,7 @@ export async function sweepIdleDevStands(
             ? { systemdUnitDir: input.systemdUnitDir }
             : {}),
           ...(input.roleOptions ? { roleOptions: input.roleOptions } : {}),
+          ...(input.procRoot ? { procRoot: input.procRoot } : {}),
           /* DevKit parks on its own: no person or agent asked. */
           surface: 'auto-park',
           actor: { kind: 'unknown' },

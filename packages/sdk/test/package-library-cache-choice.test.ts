@@ -10,6 +10,7 @@ import {
   libraryPreparedKey,
 } from '../src/package-library-prepared-cache.ts';
 import { stageLibrarySource } from '../src/package-library-source.ts';
+import { linkLibraryCompiler } from './fixtures/library-compiler.ts';
 
 const tempRoot = temporaryRoots();
 const sdkRoot = path.resolve(import.meta.dir, '..');
@@ -31,6 +32,7 @@ const MANIFEST = {
 async function markedCache(root: string) {
   const packageRoot = path.join(root, 'package');
   await mkdir(path.join(packageRoot, 'src'), { recursive: true });
+  await linkLibraryCompiler(root);
   await writeFile(path.join(packageRoot, 'package.json'), JSON.stringify(MANIFEST));
   await writeFile(
     path.join(packageRoot, 'tsconfig.json'),

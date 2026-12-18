@@ -93,8 +93,9 @@ async function go(
 }
 
 /**
- * Run Go commands with their build cache in `work`, or by default beside the toolchain in the
- * user's private cache: inside a gate that is the run's scratch, so every Go command of one gate
+ * Run Go commands with their build cache in `work`, or by default in the caller's own toolchain
+ * cache (mode 700 under it), never in the machine copy others read: inside a gate that is the
+ * run's scratch, so every Go command of one gate
  * run shares one cache and none outlives it. Go's cache is addressed by content and safe to share
  * between concurrent builds, but its objects are linked into the binary unchecked, so it is held
  * to the toolchain's rule: private to the caller, or refused.

@@ -1,7 +1,12 @@
+import path from 'node:path';
 import { canonicalDigest, canonicalJson } from '../../../src/index.ts';
 import { buildDataFingerprintId } from '../build/build-data.ts';
 import { resolveBuildMode } from '../build/build-mode.ts';
 import { assertCommandResourceIdentity } from '../build/build-resource-identity.ts';
+import type {
+  OutputPreviousBuildAssetDigest,
+  PreviousBuildAssetDigestMap,
+} from '../contract/previous-build-assets-contract.ts';
 import {
   assertInstallPublicationUnitCompatible,
   type ProductArtifact,
@@ -30,8 +35,13 @@ import type { ArtifactOperationEvidence, ReleaseMetadata } from './evidence-sche
 import { createReleaseLayout } from './layout.ts';
 import { readReleaseMetadata } from './metadata.ts';
 import type { ReleaseOptions } from './options-schema.ts';
+import {
+  getPreviousBuildAssets,
+  hashOutputWithPreviousBuildAssets,
+} from './output-tree-digest.ts';
 import { assertPreparedPlanDigest } from './previous-verification.ts';
 import type { ReusedOutputBindingMap } from './reused-output.ts';
+import { getRuntimeStatePaths } from './runtime-state.ts';
 import { adoptedArtifactGateEvidence } from './stages/prepare-transport-evidence.ts';
 
 export async function preflightEngineProductRelease(
@@ -159,6 +169,89 @@ export async function assertPreparedInstallation(
   });
 }
 
+/**
+ * Reconciles a copied reused output whose on-disk bytes include previous-build assets carried
+ * from `previousSha`, anchoring `servedDigest` to `previousMetadata` so a forged manifest inside
+ * the release root cannot satisfy `productRelease` without matching what `previousSha` served.
+ *
+ * When `previousMetadata.previousBuildAssetDigests` is absent (compatibility window for retained
+ * `0.317.0`–`0.318.1` releases, scheduled for removal in the first release after 2027-02-01),
+ * `servedDigest` must match an activated process binding with `sha === previousSha` rooted
+ * directly at `<releasesRoot>/<previousSha>`.
+ */
+async function reconcileCopiedReusedOutput(input: {
+  output: string;
+  observedDigest: string;
+  identity: { sha: string; digest: string };
+  releaseRoot: string;
+  releasesRoot: string;
+  previousSha: string;
+  previousMetadata: ReleaseMetadata;
+  previousBuildAssets: readonly string[];
+  runtimeStatePaths: readonly string[];
+}): Promise<OutputPreviousBuildAssetDigest> {
+  const { output } = input;
+  if (
+    input.previousMetadata.sha !== input.previousSha ||
+    !input.previousBuildAssets.some((assets) => assets.startsWith(`${output}/`))
+  ) {
+    throw new Error(`product-reused-output-evidence-mismatch: ${output}`);
+  }
+  let computed: OutputPreviousBuildAssetDigest & { manifestCount: number };
+  try {
+    computed = await hashOutputWithPreviousBuildAssets({
+      root: input.releaseRoot,
+      output,
+      runtimeStatePaths: input.runtimeStatePaths,
+      previousBuildAssets: input.previousBuildAssets,
+      releaseSha: input.identity.sha,
+      ...(input.identity.sha === input.previousSha
+        ? { previousSha: input.previousMetadata.previousSha }
+        : {}),
+    });
+  } catch (cause) {
+    throw new Error(`product-reused-output-evidence-mismatch: ${output}`, { cause });
+  }
+  if (
+    computed.manifestCount === 0 ||
+    computed.builtDigest !== input.identity.digest ||
+    computed.servedDigest !== input.observedDigest
+  ) {
+    throw new Error(`product-reused-output-evidence-mismatch: ${output}`);
+  }
+  const recordedMap = input.previousMetadata.previousBuildAssetDigests;
+  if (recordedMap !== undefined) {
+    const recorded = Object.hasOwn(recordedMap, output) ? recordedMap[output] : undefined;
+    if (
+      recorded?.servedDigest !== computed.servedDigest ||
+      recorded.builtDigest !== input.identity.digest
+    ) {
+      throw new Error(`product-reused-output-evidence-mismatch: ${output}`);
+    }
+  } else {
+    const expectedRoot = path.join(input.releasesRoot, input.previousSha);
+    const anchored = Object.values(
+      input.previousMetadata.processActivation?.bindings ?? {},
+    ).some(
+      (binding) =>
+        binding.sha === input.previousSha &&
+        binding.releaseRoot === expectedRoot &&
+        Object.hasOwn(binding.outputs, output) &&
+        binding.outputs[output] === computed.servedDigest,
+    );
+    if (!anchored) {
+      throw new Error(`product-reused-output-evidence-mismatch: ${output}`);
+    }
+  }
+  return { builtDigest: computed.builtDigest, servedDigest: computed.servedDigest };
+}
+
+export interface PublishedEngineProductRelease {
+  readonly publication: ProductPublication;
+  readonly outputTrees: Record<string, string>;
+  readonly copiedPreviousBuildAssetDigests: PreviousBuildAssetDigestMap;
+}
+
 export async function publishEngineProductRelease(input: {
   options: ReleaseOptions;
   fingerprints: Record<string, string>;
@@ -167,7 +260,7 @@ export async function publishEngineProductRelease(input: {
   copiedReusedOutputs: string[];
   previousSha: string | null;
   operations?: ArtifactOperationEvidence[];
-}): Promise<ProductPublication | undefined> {
+}): Promise<PublishedEngineProductRelease | undefined> {
   const declaration = input.options.project.productRelease;
   if (!declaration) return undefined;
   const measure = async <T>(
@@ -202,6 +295,7 @@ export async function publishEngineProductRelease(input: {
       { sha: input.options.sha, digest },
     ]),
   );
+  const copiedDigestEntries = new Map<string, OutputPreviousBuildAssetDigest>();
   if (input.copiedReusedOutputs.length > 0) {
     if (!input.previousSha) throw new Error('product-reuse-requires-previous-release');
     const previous = await retainedProductRelease({
@@ -211,13 +305,39 @@ export async function publishEngineProductRelease(input: {
     const prior = previous?.artifacts.find(
       (artifact) => artifact.target === declaration.target,
     );
+    let previousMetadata: ReleaseMetadata | undefined;
+    const previousBuildAssets = getPreviousBuildAssets(input.options.project);
+    const runtimeStatePaths = getRuntimeStatePaths(input.options.project);
     for (const output of input.copiedReusedOutputs) {
-      const identity = prior?.outputs[output];
-      if (!identity || 'processes' in identity || identity.digest !== trees[output])
+      const identity =
+        prior && Object.hasOwn(prior.outputs, output) ? prior.outputs[output] : undefined;
+      const observedDigest = Object.hasOwn(trees, output) ? trees[output] : undefined;
+      if (!identity || 'processes' in identity || observedDigest === undefined)
         throw new Error(`product-reused-output-evidence-mismatch: ${output}`);
+      if (identity.digest !== observedDigest) {
+        previousMetadata ??= await readReleaseMetadata(
+          createReleaseLayout({ ...input.options, sha: input.previousSha }),
+        );
+        copiedDigestEntries.set(
+          output,
+          await reconcileCopiedReusedOutput({
+            output,
+            observedDigest,
+            identity,
+            releaseRoot: layout.releaseRoot,
+            releasesRoot: layout.releasesRoot,
+            previousSha: input.previousSha,
+            previousMetadata,
+            previousBuildAssets,
+            runtimeStatePaths,
+          }),
+        );
+      }
       outputs[output] = identity;
     }
   }
+  const copiedPreviousBuildAssetDigests: PreviousBuildAssetDigestMap =
+    Object.fromEntries(copiedDigestEntries);
   for (const [output, binding] of Object.entries(input.reused)) {
     const processes = Object.fromEntries(
       Object.entries(binding.processes).map(([name, source]) => [
@@ -248,9 +368,9 @@ export async function publishEngineProductRelease(input: {
     );
     if (!expected || canonicalJson(expected) !== canonicalJson(artifact))
       throw new Error('deployment-install-published-outputs-changed');
-    return publication;
+    return { publication, outputTrees: trees, copiedPreviousBuildAssetDigests };
   }
-  return measure('product-publication', () =>
+  const publication = await measure('product-publication', () =>
     publishProductRelease({
       registryFile: declaration.registryFile,
       release,
@@ -258,6 +378,7 @@ export async function publishEngineProductRelease(input: {
       provisional: true,
     }),
   );
+  return { publication, outputTrees: trees, copiedPreviousBuildAssetDigests };
 }
 
 export async function sealEngineProductRelease(options: ReleaseOptions): Promise<void> {

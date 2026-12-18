@@ -1,11 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { NODE_ROOT_ENVIRONMENT } from '../../src/node-target-root.ts';
 import { runDevkitDev } from '../src/dev-stand/bin.ts';
 import { createDefaultDevStandHostDriver } from '../src/dev-stand/host-driver.ts';
+import { mutateDevStandsState } from '../src/node/dev-stands/policy-store.ts';
 import { createMockHost, expectRefusalCode } from './fixtures/dev-stand-launcher-host.ts';
 
 const tempRoot = temporaryRoots();
@@ -179,6 +180,35 @@ describe('devkit-dev CLI discovery, help, and explain --json', () => {
     expect(restarted.code).toBe(0);
     expect(restarted.text).toContain('Stopped DEV stand "full-cli"');
     expect(restarted.text).toContain('Started DEV stand "full-cli"');
+
+    /* Parked by the node: `restart` puts the dependencies back before a role starts, and a stand
+       with no lockfile to install from is refused there, before its roles are touched. */
+    const nodeState = path.join(host.driver.stateRoot, 'node');
+    const nodeProfile = path.join(host.driver.policyDir, 'apps-profile.json');
+    await writeFile(
+      nodeProfile,
+      `${JSON.stringify({ schema: 'host-apps-profile/v1', mode: 'systemd', nodeId: 'test-dev-node', environment: 'development', stateRoot: nodeState })}\n`,
+    );
+    await mutateDevStandsState(nodeState, (state) => {
+      state.stands['full-cli'] = {
+        state: 'cold',
+        since: '2026-12-18T07:00:00.000Z',
+        pin: null,
+        extendedUntil: null,
+        lastPark: {
+          at: '2026-12-18T07:00:00.000Z',
+          dfBeforeFreeBytes: 0,
+          dfAfterFreeBytes: 0,
+          freedBytes: 0,
+          removedDirectoryBytes: 0,
+        },
+        lastWake: null,
+      };
+    });
+    await expect(runCli(['restart', '--user', 'devuser', 'api'])).rejects.toMatchObject({
+      code: 'lockfile-missing',
+    });
+    await rm(nodeProfile);
 
     const down = await runCli(['down']);
     expect(down.code).toBe(0);

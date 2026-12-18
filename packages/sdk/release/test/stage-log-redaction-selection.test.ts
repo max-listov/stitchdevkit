@@ -278,4 +278,39 @@ describe('stage log redaction value selection', () => {
     expect(redaction.redact(`aws=${awsKeyId}`)).toBe('aws=[redacted]');
     expect(redaction.redact('socket=postgres:///sample-app')).toBe('socket=[redacted]');
   });
+
+  test('declaredSecrecy from declaration v2 overrides name heuristics while preserving value-shape redaction and undeclared fallback', () => {
+    const githubToken = 'ghp_1234567890abcdefghij123456';
+    const dbUrl = ['postgres://', 'user', ':', 'urlPass9911', '@127.0.0.1:5432/app'].join(
+      '',
+    );
+    const selected = selectStageLogRedactionValues({
+      environment: {
+        SESSION_SIGNING: 'opaque-signing-9988',
+        HOST: 'secret-host-value-7766',
+        NEXT_PUBLIC_WIDGET_KEY: 'public-widget-key-5544',
+        CUSTOM_API_KEY: 'nonsecret-api-key-3322',
+        LEAKED_SHAPE: githubToken,
+        LEAKED_URL: dbUrl,
+        UNDECLARED_TOKEN: 'undeclared-token-1100',
+      },
+      declaredSecrecy: new Map([
+        ['SESSION_SIGNING', true],
+        ['HOST', true],
+        ['NEXT_PUBLIC_WIDGET_KEY', false],
+        ['CUSTOM_API_KEY', false],
+        ['LEAKED_SHAPE', false],
+        ['LEAKED_URL', false],
+      ]),
+      declaredSecrets: ['NEXT_PUBLIC_WIDGET_KEY', 'CUSTOM_API_KEY'],
+    });
+    expect(selected).toContain('opaque-signing-9988');
+    expect(selected).toContain('secret-host-value-7766');
+    expect(selected).not.toContain('public-widget-key-5544');
+    expect(selected).not.toContain('nonsecret-api-key-3322');
+    expect(selected).toContain(githubToken);
+    expect(selected).toContain(dbUrl);
+    expect(selected).toContain('urlPass9911');
+    expect(selected).toContain('undeclared-token-1100');
+  });
 });

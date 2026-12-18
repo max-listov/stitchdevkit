@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { GitShaSchema, Sha256HexSchema, UtcInstantSchema } from '../../../src/index.ts';
 import { ArtifactIdentitySchema } from '../artifact/artifact-identity-contract.ts';
 import { OutputEnvironmentFileMapSchema } from '../build/environment-file-state.ts';
+import { PreviousBuildAssetDigestMapSchema } from '../contract/previous-build-assets-contract.ts';
 import { DeploymentRouteCheckpointSchema } from '../node/route/schema.ts';
 import { ComponentReleasePlanSchema } from '../plan/component-plan-contract.ts';
 import {
@@ -87,6 +88,15 @@ export const ReleaseMetadataSchema = z.object({
   runtimeGenerations: z.record(z.string(), RuntimeGenerationSchema).optional(),
   commandResourceDigest: Sha256HexSchema.optional(),
   productRelease: ProductPublicationSchema.optional(),
+  /**
+   * Built/served digest pairs for outputs that carry files copied from the previous build.
+   *
+   * Optional and not defaulted: absent when the release declares no `previousBuildAssets` (or no
+   * `productRelease`) or was written before DevKit 0.319.0; written as `{}` when a `0.319.0+`
+   * release declares `previousBuildAssets` and kept zero files, disabling the pre-0.319.0 on-disk
+   * compatibility fallback so unlisted outputs still require exact `productRelease` equality.
+   */
+  previousBuildAssetDigests: PreviousBuildAssetDigestMapSchema.optional(),
   releaseContent: ReleaseContentSchema.optional(),
   sha: GitShaSchema,
   subject: z.string(),

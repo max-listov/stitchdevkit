@@ -1,8 +1,10 @@
 import { access, constants, rm } from 'node:fs/promises';
+import path from 'node:path';
 import { type RunScratch, readConsumerOriginProfile } from '../../../../src/index.ts';
 import type { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
 import { readHostAppsProfile } from '../../host-apps/profile.ts';
 import { describeRunWorkloadFailure } from '../../run/workload/errors.ts';
+import { rotateLaunchdProcessLogs } from '../../supervisor/launchd-log-rotation.ts';
 import type { applyTrafficSwitchNode } from '../../traffic-switch/node-install.ts';
 import type { TrafficSwitchNodeLayout } from '../../traffic-switch/node-layout.ts';
 import { readInstalledAppsVersion } from '../commands/export-inventory.ts';
@@ -218,6 +220,21 @@ export async function preflightNodeUpdate(input: {
   signal.throwIfAborted();
   /* Before anything else is printed: the scheduled job appends its output to this file. */
   if (paths.updateLog) await boundNodeUpdateLog(paths.updateLog);
+  if (paths.platform === 'darwin' && paths.residentLogRoot && request.mode === 'apply') {
+    try {
+      const outcomes = await rotateLaunchdProcessLogs(
+        path.join(paths.residentLogRoot, 'process'),
+      );
+      for (const outcome of outcomes) {
+        if (outcome.status === 'failed') {
+          updateInput.onError?.(outcome.cause ?? new Error(outcome.detail));
+        }
+      }
+    } catch (error) {
+      // tolerates: periodic macOS process log rotation is best-effort and must never fail a node update.
+      updateInput.onError?.(error);
+    }
+  }
   const installed = await readInstalledAppsVersion(paths.libraryRoot);
   if (!state.abandoned) {
     state.fromVersion = installed;

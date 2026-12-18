@@ -18,28 +18,27 @@
         "react": "19.3.1",
         "react-dom": "19.3.1",
         "stitchdevkit": "workspace:*",
-        "stitchkit": "0.145.2",
+        "stitchkit": "0.147.0",
         "typescript": "7.0.2",
       },
     },
     "packages/sdk": {
       "name": "stitchdevkit",
-      "version": "0.318.1",
+      "version": "0.319.0",
       "bin": {
         "devkit": "./release/src/devkit-cli.ts",
       },
       "dependencies": {
         "@modelcontextprotocol/client": "2.5.0",
         "@stitchwire/client": "0.37.1",
-        "dotenv": "18.0.10",
         "jsonc-parser": "3.3.1",
         "ky": "2.3.0",
         "oxc-parser": "0.163.0",
-        "stitchkit": "0.145.2",
+        "stitchkit": "0.147.0",
         "yaml": "2.9.1",
       },
       "devDependencies": {
-        "stitchkit-tui": "0.5.19",
+        "stitchkit-tui": "0.5.21",
       },
       "optionalDependencies": {
         "@oxc-parser/binding-darwin-arm64": "0.163.0",
@@ -57,7 +56,7 @@
     },
   },
   "overrides": {
-    "stitchkit": "0.145.2",
+    "stitchkit": "0.147.0",
   },
   "packages": {
     "@biomejs/biome": ["@biomejs/biome@2.6.11", "", { "optionalDependencies": { "@biomejs/cli-android-arm64": "2.6.11", "@biomejs/cli-android-x64": "2.6.11", "@biomejs/cli-darwin-arm64": "2.6.11", "@biomejs/cli-darwin-x64": "2.6.11", "@biomejs/cli-linux-arm64": "2.6.11", "@biomejs/cli-linux-arm64-musl": "2.6.11", "@biomejs/cli-linux-x64": "2.6.11", "@biomejs/cli-linux-x64-musl": "2.6.11", "@biomejs/cli-win32-arm64": "2.6.11", "@biomejs/cli-win32-x64": "2.6.11" }, "bin": { "biome": "bin/biome" } }, "sha512-wq+B0OXvf8+cCQZmkkxA86PGQnzoDnfi5H3fKGMxVSR01eM9ujMHddkTbxGjt1uiUey/H7R6+7NJo7Z6HMY3uA=="],
@@ -314,8 +313,6 @@
 
     "diff": ["diff@9.0.0", "", {}, "sha512-svtcdpS8CgJyqAjEQIXdb3OjhFVVYjzGAPO8WGCmRbrml64SPw/jJD4GoE98aR7r25A0XcgrK3F02yw9R/vhQw=="],
 
-    "dotenv": ["dotenv@18.0.10", "", { "bin": { "dotenv": "dist/cli.cjs" } }, "sha512-89FAA1xchzK2mxVWdr5F/0rldwiueXs6zJM86rO66EzekR1iBdiXRthyG+m5GvkJaFH3C2LESzamTkgndmLT2A=="],
-
     "emoji-regex": ["emoji-regex@10.6.0", "", {}, "sha512-toUI84YS5YmxW219erniWD0CIVOo46xGKColeNQRgOzDorgBi1v4D71/OFzgD9GO2UGKIv1C3Sp8DAn0+j5w7A=="],
 
     "eventsource": ["eventsource@3.0.7", "", { "dependencies": { "eventsource-parser": "^3.0.1" } }, "sha512-CRT1WTyuQoD771GW56XEZFQ/ZoSfWid1alKGDYMmkt2yl8UXrVR4pspqWNEcqKvVIzg6PAltWjxcSSPrboA4iA=="],
@@ -378,9 +375,9 @@
 
     "stitchdevkit": ["stitchdevkit@workspace:packages/sdk"],
 
-    "stitchkit": ["stitchkit@0.145.2", "", { "dependencies": { "ky": "^2.3.0" }, "peerDependencies": { "@anthropic-ai/claude-agent-sdk": "^0.3.332", "@modelcontextprotocol/ext-apps": "^1.7.2 || ^2.0.0", "@modelcontextprotocol/server": "^2.0.0", "@opentelemetry/api": "^1.9.0", "@socket.io/bun-engine": "^0.1.2", "@socket.io/component-emitter": "^3.1.2", "@tanstack/react-query": "^5.103.0", "@types/bun": "^1.4.2", "ai": "^7.0.107", "google-auth-library": "^11.1.0", "grammy": "^1.46.0", "jose": "^6.1.0", "maxmind": "^5.0.7", "react": ">=18", "react-query-kit": "^3.3.3", "socket.io": "^4.8.3", "socket.io-client": "^4.8.3", "srvx": "^0.12.5 || ^1.0.5", "web-vitals": "^6.2.3", "zod": "^4.6.5" }, "optionalPeers": ["@anthropic-ai/claude-agent-sdk", "@modelcontextprotocol/ext-apps", "@modelcontextprotocol/server", "@opentelemetry/api", "@socket.io/bun-engine", "@socket.io/component-emitter", "@tanstack/react-query", "@types/bun", "ai", "google-auth-library", "grammy", "jose", "maxmind", "react", "react-query-kit", "socket.io", "socket.io-client", "srvx", "web-vitals"], "bin": { "stitchkit": "dist/entrypoints/bin/upgrade-cli.js" } }, "sha512-NSxiALa2nuZPEPPwpGJUkc5HCe51bRl3HWTT9c+mkdhwVlOFVj/bSZy09jT+xbgrjR8K16NNxkbFx54H3G3Lqg=="],
+    "stitchkit": ["stitchkit@0.147.0", "", { "dependencies": { "ky": "^2.3.0" }, "peerDependencies": { "@anthropic-ai/claude-agent-sdk": "^0.3.332", "@modelcontextprotocol/ext-apps": "^1.7.2 || ^2.0.0", "@modelcontextprotocol/server": "^2.0.0", "@opentelemetry/api": "^1.9.0", "@socket.io/bun-engine": "^0.1.2", "@socket.io/component-emitter": "^3.1.2", "@tanstack/react-query": "^5.103.0", "@types/bun": "^1.4.2", "ai": "^7.0.107", "google-auth-library": "^11.1.0", "grammy": "^1.46.0", "jose": "^6.1.0", "maxmind": "^5.0.7", "react": ">=18", "react-query-kit": "^3.3.3", "socket.io": "^4.8.3", "socket.io-client": "^4.8.3", "srvx": "^0.12.5 || ^1.0.5", "web-vitals": "^6.2.3", "zod": "^4.6.5" }, "optionalPeers": ["@anthropic-ai/claude-agent-sdk", "@modelcontextprotocol/ext-apps", "@modelcontextprotocol/server", "@opentelemetry/api", "@socket.io/bun-engine", "@socket.io/component-emitter", "@tanstack/react-query", "@types/bun", "ai", "google-auth-library", "grammy", "jose", "maxmind", "react", "react-query-kit", "socket.io", "socket.io-client", "srvx", "web-vitals"], "bin": { "stitchkit": "dist/entrypoints/bin/upgrade-cli.js" } }, "sha512-TWUR2XkFl41axJlQB/FC5amoBIDYBighbTP6+rMYIVCUEOg2lyPtWzAtY8NdyvimH8I7BZQqgjPBhQQSyyzNrQ=="],
 
-    "stitchkit-tui": ["stitchkit-tui@0.5.19", "", { "dependencies": { "zod": "^4.6.7" }, "peerDependencies": { "@opentui/core": "^0.8.2 || ^0.9.2", "@opentui/react": "^0.8.2 || ^0.9.2", "react": "^19.3.1", "stitchkit": "^0.145.0" }, "optionalPeers": ["stitchkit"], "bin": { "stitchkit-agent": "dist/cli.js", "stitchkit-tui-gallery": "dist/gallery/main.js" } }, "sha512-sSqP8ojJuhdyZbDOOYIDkCgNTYulbvJc39DOGaW5bs7keGVvcoQkmXoA0gR/JjjmdQWWvOXSKTPVdUBQsZTYYA=="],
+    "stitchkit-tui": ["stitchkit-tui@0.5.21", "", { "dependencies": { "zod": "^4.6.7" }, "peerDependencies": { "@opentui/core": "^0.8.2 || ^0.9.2", "@opentui/react": "^0.8.2 || ^0.9.2", "react": "^19.3.1", "stitchkit": "^0.147.0" }, "optionalPeers": ["stitchkit"], "bin": { "stitchkit-agent": "dist/cli.js", "stitchkit-tui-gallery": "dist/gallery/main.js" } }, "sha512-6CX5tbq1T7wKXRqEr3m5OwLcR30pxIjwWCwE3BiGP97MmLX1BAw6Mpk6emBgY+oiVVOv+el/VVyLUw/K7rrlCw=="],
 
     "string-width": ["string-width@7.2.0", "", { "dependencies": { "emoji-regex": "^10.3.0", "get-east-asian-width": "^1.0.0", "strip-ansi": "^7.1.0" } }, "sha512-tsaTIkKW9b4N+AEj+SVA+WhJzV7/zMhcSu78mLKWSk7cXMOSHsBKFWUs0fWwq8QyK3MgJBQRX6Gbi4kYbdvGkQ=="],
 

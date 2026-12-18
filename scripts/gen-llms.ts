@@ -28,7 +28,7 @@ const SUBPATH_DESCRIPTIONS: Readonly<Record<string, string>> = {
   './vendored-archives':
     'Vendored archive declaration, inspection and checksum-verified updates',
   './dev-sdk':
-    'Private content-addressed local dev-SDK tarball cache, its content key (`computeSdkContentHash`), integrity/freshness status, rotation and reversible consumer use/restore primitive',
+    'Private content-addressed local dev-SDK tarball cache, its content key (`computeSdkContentHash`), integrity/freshness status and rotation',
   './batch-land':
     'Dependency-ordered, locked, format/post-checked atomic batch landing with third-party-safe rollback and observer retouch verification',
   './app':

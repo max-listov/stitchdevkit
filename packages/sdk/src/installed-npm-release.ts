@@ -1,4 +1,4 @@
-import { lstat, realpath } from 'node:fs/promises';
+import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { readBoundedRegularFile } from './bounded-file.ts';
@@ -10,22 +10,26 @@ import {
 import { verifyDevTarballFileSri } from './consumer-dev-delivery.ts';
 import {
   type ActiveConsumerDevDelivery,
-  CONSUMER_PREVIEW_RECEIPT_REL,
+  extractDevkitManifestSpecs,
 } from './consumer-dev-delivery-spec.ts';
 import { resolveConsumerInstallRoots } from './consumer-install-roots.ts';
+import { resolveInstalledDevkitModuleUpwards } from './consumer-installed-devkit-module.ts';
+import {
+  formatInstallError,
+  MANIFEST_MAX_BYTES,
+  relativePosix,
+} from './consumer-manifest-discovery.ts';
+import { fileSpec } from './consumer-update/paths.ts';
 import { isMissing } from './fs-presence.ts';
 import {
   discoverNpmDevkitDeclarations,
-  extractDevkitSpecs,
-  formatInstallError,
-  MANIFEST_MAX_BYTES,
   type NpmDevkitDiscovery,
-  relativePosix,
   type ValidatedNpmPinEntry,
   validateDeclaredPins,
 } from './installed-npm-declarations.ts';
 import { InstalledReleaseRefusal } from './installed-release-refusal.ts';
 import { DEVKIT_PACKAGE_NAME } from './package-identity.ts';
+import { DEVKIT_PREVIEW_RECEIPT_REL } from './package-preview-contract.ts';
 
 const SRI_INTEGRITY_PATTERN = /^sha(256|384|512)-[A-Za-z0-9+/]+=*$/;
 
@@ -41,11 +45,11 @@ export interface NpmInstalledRelease {
   packageFiles: string[];
   installRoots: string[];
   installedPaths: string[];
-  /** Present only when a verified working-tree DevKit is active: a temporary delivery or a preview. */
+  /** Present only when a verified DevKit preview is active under `.devkit/previews/stitchdevkit.json`. */
   devDelivery?: {
-    kind: ActiveConsumerDevDelivery['kind'];
+    kind: 'preview';
     buildHash: string;
-    backedUpVersion: string;
+    backedUpVersion: string | null;
     tarballRelativePath: string;
   };
 }
@@ -60,11 +64,6 @@ function isDevkitLockPackageKey(key: string): boolean {
   return (
     parentSegment !== undefined && parentSegment !== '' && !parentSegment.startsWith('@')
   );
-}
-
-function isInsideDirectory(parentReal: string, candidateReal: string): boolean {
-  const relative = path.relative(parentReal, candidateReal);
-  return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
 }
 
 function parseBunLockfile(lockText: string, lockRelative: string): BunLock {
@@ -150,6 +149,12 @@ async function verifyLockfileBinding(input: {
           declared.devTarball.expectedLockResolvedId,
           declared.devTarball.tarballAbsolutePath,
         );
+        /* Root `overrides.stitchdevkit` causes Bun to record the lockfile resolution relative to the install root. */
+        const boundaryResolvedId = `${DEVKIT_PACKAGE_NAME}@${fileSpec(path.join(installRoot, 'package.json'), declared.devTarball.tarballAbsolutePath).slice('file:'.length)}`;
+        boundaryDevTarballResolutions.set(
+          boundaryResolvedId,
+          declared.devTarball.tarballAbsolutePath,
+        );
       } else {
         boundaryHasNpmSpec = true;
       }
@@ -160,7 +165,7 @@ async function verifyLockfileBinding(input: {
           `${lockRelative} does not declare workspace "${workspaceKey || '.'}" for ${relativePosix(input.root, file)}; run \`bun install\``,
         );
       }
-      const lockedSpecs = extractDevkitSpecs(workspaceEntry);
+      const lockedSpecs = extractDevkitManifestSpecs(workspaceEntry);
       if (
         lockedSpecs.length !== 1 ||
         lockedSpecs[0]?.spec !== expectedSpec ||
@@ -186,7 +191,7 @@ async function verifyLockfileBinding(input: {
 
     for (const [workspaceKey, workspaceEntry] of Object.entries(lock.workspaces)) {
       if (declaredWorkspaceKeys.has(workspaceKey)) continue;
-      const staleSpecs = extractDevkitSpecs(workspaceEntry);
+      const staleSpecs = extractDevkitManifestSpecs(workspaceEntry);
       if (staleSpecs.length > 0) {
         throw new InstalledReleaseRefusal(
           'npm-lockfile-mismatch',
@@ -325,47 +330,11 @@ async function resolveInstalledNpmModule(
   realRoot: string,
   packageFile: string,
 ): Promise<string> {
-  let directory = path.dirname(packageFile);
-  for (;;) {
-    const candidate = path.join(directory, 'node_modules', DEVKIT_PACKAGE_NAME);
-    let exists = false;
-    try {
-      await lstat(candidate);
-      exists = true;
-    } catch (cause) {
-      if (!isMissing(cause)) {
-        throw new InstalledReleaseRefusal(
-          'npm-package-missing',
-          `Cannot inspect ${relativePosix(root, candidate)} (${formatInstallError(cause)})`,
-        );
-      }
-    }
-    if (exists) {
-      let resolved: string;
-      try {
-        resolved = await realpath(candidate);
-      } catch (cause) {
-        throw new InstalledReleaseRefusal(
-          'npm-package-missing',
-          `${relativePosix(root, candidate)} is broken (${formatInstallError(cause)}); run \`bun install\``,
-        );
-      }
-      if (!isInsideDirectory(realRoot, resolved)) {
-        throw new InstalledReleaseRefusal(
-          'npm-installed-version-mismatch',
-          `${relativePosix(root, candidate)} resolves outside the consumer root (${resolved}); reinstall from npm with \`bun install\``,
-        );
-      }
-      return resolved;
-    }
-    if (directory === root) break;
-    const parent = path.dirname(directory);
-    if (parent === directory) break;
-    directory = parent;
-  }
+  const located = await resolveInstalledDevkitModuleUpwards(root, realRoot, packageFile);
+  if (located.ok) return located.resolved;
   throw new InstalledReleaseRefusal(
-    'npm-package-missing',
-    `${DEVKIT_PACKAGE_NAME} is not installed in node_modules for ${relativePosix(root, packageFile)}; run \`bun install\``,
+    located.code === 'outside' ? 'npm-installed-version-mismatch' : 'npm-package-missing',
+    located.reason,
   );
 }
 
@@ -423,7 +392,7 @@ async function verifyInstalledNpmModules(input: {
  */
 function archiveResolutionHint(resolvedId: unknown): string {
   if (typeof resolvedId !== 'string' || !/\.tgz$/.test(resolvedId)) return '';
-  return `; an archive is admitted only as a DevKit preview, which records its tree and SHA-256 in ${CONSUMER_PREVIEW_RECEIPT_REL}: from the DevKit checkout run \`bun run dev:deliver --consumer <dir> --preview --confirm\` instead of pointing a manifest or \`overrides\` at the archive`;
+  return `; an archive is admitted only as a DevKit preview, which records its tree and SHA-256 in ${DEVKIT_PREVIEW_RECEIPT_REL}: run \`devkit preview add <package-dir | archive.tgz> <dir> --confirm\` instead of pointing a manifest or \`overrides\` at the archive`;
 }
 
 /**
@@ -447,9 +416,6 @@ export async function verifyInstalledNpmRelease(
       ...(discovery.devDelivery === undefined
         ? {}
         : { devDelivery: discovery.devDelivery }),
-      ...(discovery.boundaryDevDeliveries === undefined
-        ? {}
-        : { boundaryDevDeliveries: discovery.boundaryDevDeliveries }),
     });
   const { installRoots, integrity } = await verifyLockfileBinding({
     root,

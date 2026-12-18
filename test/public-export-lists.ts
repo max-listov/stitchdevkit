@@ -172,8 +172,7 @@ export const CORE_ROOT: PublicList = {
   NpmInstalledRelease: SIGNATURE_TYPE,
   restoreDevkitArchive: null,
   publishHostedArchive: null,
-  InstalledReleaseRefusal:
-    'the error `verifyInstalledRelease` throws, with its code, for a reader that tells a missing archive from a forged record',
+  InstalledReleaseRefusal: null,
   buildPackageArtifact: null,
   canonicalDigest: null,
   canonicalJson: null,
@@ -259,6 +258,7 @@ export const CORE_ROOT: PublicList = {
   signalExitStatus: null,
   stageReleaseOrigin: null,
   statDescriptor: null,
+  sweepDeadRunScratch: null,
   verifyConsumerUpdateAuthority: null,
   verifyDevKitSuite: null,
   verifyInstalledConsumerRelease: CONSUMER_SCAN,
@@ -310,7 +310,7 @@ export const CORE_SUBPATHS: PublicList = {
   './darwin-native-packaging': null,
   './vendored-archives': null,
   './dev-sdk':
-    'reusable local dev-SDK tarball cache, status, and reversible consumer use/restore primitive for SDK repositories',
+    'reusable local dev-SDK tarball cache, status and rotation for SDK repositories',
   './batch-land': null,
   './app': null,
   './cli': null,

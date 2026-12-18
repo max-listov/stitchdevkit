@@ -1,13 +1,13 @@
-import { constants } from 'node:fs';
-import { open } from 'node:fs/promises';
 import { isLaunchdStartingState, parseLaunchctlPrint } from 'stitchkit/service-host';
 import { commandText, runFiniteCommand } from '../../../src/command.ts';
-import { isMissing } from '../../../src/fs-presence.ts';
-import { errnoCodeOf } from '../../../src/os-errno.ts';
 import { runTerminalCommand } from '../../../src/terminal-command.ts';
 import type { DevStandSystemdUnitSnapshot } from '../dev-stand/host-driver.ts';
 import { startedAtFromTimestamp } from '../runtime/driver/start-time.ts';
 import { processTreeResidentBytes } from '../system/process-tree-memory.ts';
+import {
+  LAUNCHD_PROCESS_LOG_MAX_BACKUPS,
+  readBoundedLogFileTail,
+} from './launchd-log-rotation.ts';
 import {
   LAUNCHCTL_NO_SUCH_SERVICE,
   type LaunchctlRunner,
@@ -386,8 +386,9 @@ export async function waitForLaunchdStartSettlement(
 }
 
 /**
- * Read up to `lines` trailing lines from a LaunchAgent log file within a bounded tail window.
- * Returns `''` cleanly when the log file does not yet exist; refuses symlinks and non-regular files.
+ * Read up to `lines` trailing lines from a LaunchAgent log file within a bounded tail window,
+ * backfilling from rotated `.1`..`.N` generations when the active file holds fewer lines.
+ * Returns `''` cleanly when the active log file does not yet exist; refuses symlinks and non-regular files.
  */
 export async function readLaunchdLogTail(
   logPath: string,
@@ -395,63 +396,37 @@ export async function readLaunchdLogTail(
   maxBytes: number = DEFAULT_LOG_TAIL_MAX_BYTES,
 ): Promise<string> {
   if (!Number.isFinite(lines) || lines <= 0) return '';
-  let handle: Awaited<ReturnType<typeof open>>;
-  try {
-    handle = await open(logPath, constants.O_RDONLY | constants.O_NOFOLLOW);
-  } catch (error) {
-    if (isMissing(error)) return '';
-    if (errnoCodeOf(error) === 'ELOOP') {
-      throw new LaunchdAgentRefusal(
-        'launchd-command-failed',
-        `log path must not be a symbolic link: ${logPath}`,
-        { cause: error },
-      );
-    }
-    throw new LaunchdAgentRefusal(
-      'launchd-command-failed',
-      `failed to open log file ${logPath}`,
-      { cause: error },
-    );
+  const targetLines = Math.trunc(lines);
+  let remainingBytes = Math.max(1, Math.trunc(maxBytes));
+  const active = await readBoundedLogFileTail(logPath, remainingBytes);
+  if (active.status === 'absent') return '';
+  if (active.status === 'refused') {
+    throw new LaunchdAgentRefusal('launchd-command-failed', active.detail, {
+      ...(active.cause !== undefined ? { cause: active.cause } : {}),
+    });
   }
-  try {
-    const fileStat = await handle.stat();
-    if (!fileStat.isFile()) {
-      throw new LaunchdAgentRefusal(
-        'launchd-command-failed',
-        `log path is not a regular file: ${logPath}`,
-      );
+  remainingBytes -= active.bytesRead;
+  let collected = active.lines;
+  let hasTrailingNewline = active.hasTrailingNewline;
+  let sawContent = active.bytesRead > 0;
+  if (!active.truncated && collected.length < targetLines && remainingBytes > 0) {
+    for (let index = 1; index <= LAUNCHD_PROCESS_LOG_MAX_BACKUPS; index += 1) {
+      const backup = await readBoundedLogFileTail(`${logPath}.${index}`, remainingBytes);
+      if (backup.status !== 'ok') break;
+      remainingBytes -= backup.bytesRead;
+      if (backup.bytesRead > 0) {
+        if (!sawContent) {
+          hasTrailingNewline = backup.hasTrailingNewline;
+          sawContent = true;
+        }
+        collected = [...backup.lines, ...collected];
+      }
+      if (backup.truncated || collected.length >= targetLines || remainingBytes <= 0)
+        break;
     }
-    if (fileStat.size === 0) return '';
-    const boundedMax = Math.max(1, Math.trunc(maxBytes));
-    const readLength = Math.min(fileStat.size, boundedMax);
-    const offset = fileStat.size - readLength;
-    const buffer = Buffer.alloc(readLength);
-    let totalRead = 0;
-    while (totalRead < readLength) {
-      const { bytesRead } = await handle.read(
-        buffer,
-        totalRead,
-        readLength - totalRead,
-        offset + totalRead,
-      );
-      if (bytesRead === 0) break;
-      totalRead += bytesRead;
-    }
-    let text = new TextDecoder('utf-8', { fatal: false }).decode(
-      buffer.subarray(0, totalRead),
-    );
-    if (offset > 0) {
-      const firstNewline = text.indexOf('\n');
-      if (firstNewline >= 0) text = text.slice(firstNewline + 1);
-    }
-    if (text.length === 0) return '';
-    const hasTrailingNewline = text.endsWith('\n');
-    const allLines = (hasTrailingNewline ? text.slice(0, -1) : text).split('\n');
-    const selected = allLines.slice(-Math.trunc(lines));
-    return `${selected.join('\n')}${hasTrailingNewline ? '\n' : ''}`;
-  } finally {
-    await handle.close();
   }
+  if (collected.length === 0) return '';
+  return `${collected.slice(-targetLines).join('\n')}${hasTrailingNewline ? '\n' : ''}`;
 }
 
 /** Stream live LaunchAgent log files in the operator's terminal via `/usr/bin/tail -F`. */

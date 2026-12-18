@@ -157,6 +157,29 @@ describe('devkit consumer-update on github-releases machines without origin-prof
       });
       expect(previewLatest.status).toBe('dry-run');
       expect(receivedStateRoot).toBe(stateRoot);
+      // An update that moves nothing says so, and where its version came from, not `updated X -> X`.
+      const latestAnswer = `already at public npm ${DEVKIT_PACKAGE_NAME} ${releaseAfterMinimum(2)}, the latest public release GitHub answered`;
+      expect(previewLatest.detail).toContain(latestAnswer);
+      expect(previewLatest.detail).not.toContain(' -> ');
+      const unchanged = await runConsumerUpdate({
+        ...commonInput,
+        readGithubHead: registry.githubHead(releaseAfterMinimum(2)),
+        request: { root: consumerRoot },
+      });
+      expect({ status: unchanged.status, detail: unchanged.detail }).toMatchObject({
+        status: 'applied',
+      });
+      expect(unchanged.detail).toContain(latestAnswer);
+      expect(unchanged.detail).toContain('--version X.Y.Z');
+      expect(unchanged.detail).not.toContain(' -> ');
+      const asked = await runConsumerUpdate({
+        ...commonInput,
+        readGithubHead: registry.githubHead(releaseAfterMinimum(2)),
+        request: { root: consumerRoot, version: releaseAfterMinimum(2), check: true },
+      });
+      expect(asked.detail).toContain(
+        `already at public npm ${DEVKIT_PACKAGE_NAME} ${releaseAfterMinimum(2)}, the version asked for`,
+      );
 
       const downgrade = await runConsumerUpdate({
         ...commonInput,

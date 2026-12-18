@@ -1,11 +1,14 @@
+import { applyEdits, modify, parse } from 'jsonc-parser';
 import { setJsonMember } from '../json-member.ts';
 import type { DependencySection } from './schemas.ts';
 
-function detectNewline(text: string): string {
+/** The line ending a manifest text uses. */
+export function detectNewline(text: string): string {
   return text.includes('\r\n') ? '\r\n' : '\n';
 }
 
-function detectIndent(text: string): string {
+/** The indentation a manifest text uses, two spaces when none is seen. */
+export function detectIndent(text: string): string {
   const lines = text.split(/\r?\n/u);
   for (const line of lines) {
     const match = /^([ \t]+)"/u.exec(line);
@@ -172,4 +175,58 @@ export function updateManifestDependencySpec(input: {
   if (spliced !== null) return spliced;
   const newline = detectNewline(input.text);
   return `${JSON.stringify(input.expected, null, 2).replaceAll('\n', newline)}${newline}`;
+}
+
+/** The object at `propertyPath` in a parsed document, or undefined when the path does not end in one. */
+export function readNestedObject(
+  document: unknown,
+  propertyPath: readonly string[],
+): Record<string, unknown> | undefined {
+  let current: unknown = document;
+  for (const segment of propertyPath) {
+    if (typeof current !== 'object' || current === null || Array.isArray(current))
+      return undefined;
+    if (!Object.hasOwn(current, segment)) return undefined;
+    current = Reflect.get(current, segment);
+  }
+  return typeof current === 'object' && current !== null && !Array.isArray(current)
+    ? Object.fromEntries(Object.entries(current))
+    : undefined;
+}
+
+/**
+ * Remove a JSON property at `propertyPath` while preserving surrounding formatting (indent, line
+ * endings and compact arrays). Optionally prunes up to `pruneDepth` enclosing parent objects when
+ * the removal leaves them empty. Returns `null` when the property is absent.
+ */
+export function removeJsonProperty(
+  text: string,
+  propertyPath: readonly string[],
+  pruneDepth = 0,
+): string | null {
+  if (propertyPath.length === 0) return null;
+  const document: unknown = parse(text);
+  const parentPath = propertyPath.slice(0, -1);
+  const leaf = propertyPath.at(-1);
+  if (leaf === undefined) return null;
+  const parent = readNestedObject(document, parentPath);
+  if (parent === undefined || !Object.hasOwn(parent, leaf)) return null;
+
+  const indent = detectIndent(text);
+  const newline = detectNewline(text);
+  const options = {
+    formattingOptions: {
+      insertSpaces: !indent.startsWith('\t'),
+      tabSize: indent.startsWith('\t') ? 1 : indent.length,
+      eol: newline,
+    },
+  };
+  let next = applyEdits(text, modify(text, [...propertyPath], undefined, options));
+  for (let depth = 0; depth < pruneDepth && parentPath.length - depth > 0; depth += 1) {
+    const ancestorPath = parentPath.slice(0, parentPath.length - depth);
+    const ancestor = readNestedObject(parse(next), ancestorPath);
+    if (ancestor === undefined || Object.keys(ancestor).length > 0) break;
+    next = applyEdits(next, modify(next, ancestorPath, undefined, options));
+  }
+  return next;
 }

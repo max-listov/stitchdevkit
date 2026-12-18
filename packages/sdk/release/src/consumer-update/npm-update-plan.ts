@@ -5,8 +5,11 @@ import { readConsumerReceiptFile } from '../../../src/accountability/receipt-rea
 import { CONSUMER_RECEIPT_PATH } from '../../../src/accountability/schemas.ts';
 import { readBoundedRegularFile } from '../../../src/bounded-file.ts';
 import { committedReleasePins } from '../../../src/committed-release.ts';
-import { CONSUMER_PREVIEW_RECEIPT_REL } from '../../../src/consumer-dev-delivery-spec.ts';
 import { resolveConsumerInstallRoots } from '../../../src/consumer-install-roots.ts';
+import {
+  isPlainRecord,
+  MANIFEST_MAX_BYTES,
+} from '../../../src/consumer-manifest-discovery.ts';
 import { defaultConsumerInstallDeclaration } from '../../../src/consumer-update/install.ts';
 import { orderInstallRootsDeepestFirst } from '../../../src/consumer-update/install-order.ts';
 import { updateManifestDependencySpec } from '../../../src/consumer-update/manifest-edit.ts';
@@ -17,15 +20,29 @@ import { lstatOrNull } from '../../../src/fs-presence.ts';
 import { compareSemanticVersions, DEVKIT_PACKAGE_NAME } from '../../../src/index.ts';
 import {
   discoverNpmDevkitDeclarations,
-  MANIFEST_MAX_BYTES,
+  type NpmDevkitDiscovery,
   validateDeclaredPins,
 } from '../../../src/installed-npm-declarations.ts';
+import { InstalledReleaseRefusal } from '../../../src/installed-release-refusal.ts';
+import {
+  isAnyPreviewArchiveSpec,
+  isLegacyPackageSpec,
+  readLegacyOriginalPins,
+} from '../../../src/legacy-consumer-forms.ts';
+import { inspectLegacyConsumerForms } from '../../../src/legacy-consumer-inspect.ts';
+import { DEVKIT_PREVIEW_RECEIPT_REL } from '../../../src/package-preview-contract.ts';
+import { SemanticVersionSchema } from '../../../src/semantic-version.ts';
 import {
   type GithubReleasesNodeUpdateSource,
   readGithubReleaseHead,
 } from '../node/update/source-github-releases.ts';
 import { readConsumerInstallDeclaration } from './install-declaration.ts';
 import type { SignedNpmArchive } from './npm-signed-archive.ts';
+import {
+  planInvalidDevkitPreviewRecovery,
+  resolveLegacyPreviewArchive,
+  stripRetiredOverridesAndCatalogs,
+} from './npm-update-preview.ts';
 import type { ConsumerUpdateRun } from './run-state.ts';
 
 type DependencySection =
@@ -53,11 +70,9 @@ export interface ConsumerNpmPlan {
   installRoots: string[];
   retireReceiptPath: string | null;
   retireArchivePath: string | null;
+  /** Remove the retired preview receipt, dev-delivery restore record, dev tarball directory and `.git/info/exclude` entries after verification. */
+  cleanupLegacyDevkit: boolean;
   previousPins: string[];
-}
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 async function checkArchiveDirectoryOwnership(
@@ -155,11 +170,12 @@ export async function buildNpmUpdatePlan(
     );
   }
 
-  let mode: ConsumerNpmPlan['mode'];
+  let mode: ConsumerNpmPlan['mode'] = 'npm-update';
   let installedVersion: string | null = null;
   let manifestTargets: Array<{ file: string; defaultSection?: DependencySection }> = [];
   let retireReceiptPath: string | null = null;
   let retireArchivePath: string | null = null;
+  let cleanupLegacyDevkit = false;
   const previousPins: string[] = [];
 
   if (suiteIdentity.status === 'installed') {
@@ -204,39 +220,109 @@ export async function buildNpmUpdatePlan(
       }
     }
   } else {
-    const discovered = await discoverNpmDevkitDeclarations(consumerRoot);
-    if (discovered.status === 'declared') {
+    const hasLegacyDevkitMarkers = async () =>
+      (await inspectLegacyConsumerForms(consumerRoot)).some(
+        (finding) => finding.packageName === DEVKIT_PACKAGE_NAME,
+      );
+    let discovered: NpmDevkitDiscovery | null = null;
+    try {
+      discovered = await discoverNpmDevkitDeclarations(consumerRoot);
+    } catch (error) {
       if (
-        discovered.devDelivery !== undefined &&
-        discovered.devDelivery.kind === 'dev' &&
-        !request.check
+        error instanceof InstalledReleaseRefusal &&
+        error.code === 'npm-version-not-exact'
       ) {
-        throw new Error(
-          `consumer-update-dev-delivery-active: temporary dev-delivery build (${discovered.devDelivery.version}, build ${discovered.devDelivery.shortHash}) is active; run dev:restore before running consumer-update`,
-        );
+        const recovered = await planInvalidDevkitPreviewRecovery(consumerRoot);
+        if (recovered !== null) {
+          mode = 'migrate-file-only';
+          installedVersion = recovered.installedVersion;
+          manifestTargets = recovered.files.map((file) => ({ file }));
+          retireReceiptPath = recovered.retireReceiptPath;
+          retireArchivePath = recovered.retireArchivePath;
+          if (retireArchivePath !== null) {
+            await checkArchiveDirectoryOwnership(consumerRoot, retireArchivePath);
+          }
+          cleanupLegacyDevkit = await hasLegacyDevkitMarkers();
+        } else {
+          throw error;
+        }
+      } else {
+        throw error;
       }
-      mode = 'npm-update';
-      const validated = validateDeclaredPins(discovered.declarations, {
-        ...(discovered.devDelivery === undefined
-          ? {}
-          : { devDelivery: discovered.devDelivery }),
-        ...(discovered.boundaryDevDeliveries === undefined
-          ? {}
-          : { boundaryDevDeliveries: discovered.boundaryDevDeliveries }),
-      });
-      installedVersion = discovered.devDelivery?.backedUpVersion ?? validated.version;
-      manifestTargets = validated.absolutePackageFiles.map((file) => ({ file }));
-      /* A preview is left the way it came: the npm version replaces its pin, and its receipt and archive go. */
-      if (discovered.devDelivery?.kind === 'preview') {
-        retireReceiptPath = path.join(consumerRoot, CONSUMER_PREVIEW_RECEIPT_REL);
-        retireArchivePath = discovered.devDelivery.tarballAbsolutePath;
-        await checkArchiveDirectoryOwnership(consumerRoot, retireArchivePath);
+    }
+
+    if (discovered === null) {
+      /* Handled by invalid DevKit preview recovery above. */
+    } else if (discovered.status === 'declared') {
+      const allSpecs = discovered.declarations.flatMap((entry) =>
+        entry.specs.map((item) => item.spec),
+      );
+      const nonExactSpecs = allSpecs.filter(
+        (spec) => !SemanticVersionSchema.safeParse(spec).success,
+      );
+      const isMixedLegacy =
+        discovered.devDelivery === undefined &&
+        nonExactSpecs.length > 0 &&
+        nonExactSpecs.every(
+          (spec) =>
+            isLegacyPackageSpec(spec, DEVKIT_PACKAGE_NAME) ||
+            isAnyPreviewArchiveSpec(spec, DEVKIT_PACKAGE_NAME),
+        ) &&
+        (await hasLegacyDevkitMarkers());
+      if (isMixedLegacy) {
+        const files = discovered.declarations.map((entry) => entry.file);
+        const legacy = await readLegacyOriginalPins(
+          consumerRoot,
+          DEVKIT_PACKAGE_NAME,
+          files,
+        );
+        mode = 'migrate-file-only';
+        installedVersion = legacy.npmVersion;
+        manifestTargets = files.map((file) => ({ file }));
+        cleanupLegacyDevkit = true;
+        retireArchivePath = await resolveLegacyPreviewArchive(consumerRoot, files);
+      } else {
+        mode = 'npm-update';
+        const validated = validateDeclaredPins(discovered.declarations, {
+          ...(discovered.devDelivery === undefined
+            ? {}
+            : { devDelivery: discovered.devDelivery }),
+        });
+        installedVersion =
+          discovered.devDelivery !== undefined
+            ? discovered.devDelivery.backedUpVersion
+            : validated.version;
+        manifestTargets = validated.absolutePackageFiles.map((file) => ({ file }));
+        /* A preview is left the way it came: the npm version replaces its pin, and its receipt and archive go. */
+        if (discovered.devDelivery !== undefined) {
+          retireReceiptPath = path.join(consumerRoot, DEVKIT_PREVIEW_RECEIPT_REL);
+          retireArchivePath = discovered.devDelivery.tarballAbsolutePath;
+          await checkArchiveDirectoryOwnership(consumerRoot, retireArchivePath);
+        }
+        cleanupLegacyDevkit = await hasLegacyDevkitMarkers();
+        if (cleanupLegacyDevkit && retireArchivePath === null) {
+          retireArchivePath = await resolveLegacyPreviewArchive(
+            consumerRoot,
+            validated.absolutePackageFiles,
+          );
+        }
       }
     } else if (discovered.status === 'file-only') {
+      const files = discovered.packageFiles.map((relative) =>
+        path.resolve(consumerRoot, relative),
+      );
       mode = 'migrate-file-only';
-      manifestTargets = discovered.packageFiles.map((relative) => ({
-        file: path.resolve(consumerRoot, relative),
-      }));
+      manifestTargets = files.map((file) => ({ file }));
+      if (await hasLegacyDevkitMarkers()) {
+        const legacy = await readLegacyOriginalPins(
+          consumerRoot,
+          DEVKIT_PACKAGE_NAME,
+          files,
+        );
+        installedVersion = legacy.npmVersion;
+        cleanupLegacyDevkit = true;
+        retireArchivePath = await resolveLegacyPreviewArchive(consumerRoot, files);
+      }
     } else {
       mode = 'first-install';
       const declaration = request.install
@@ -288,7 +374,18 @@ export async function buildNpmUpdatePlan(
     consumerRoot,
     manifestUpdates.map((entry) => entry.file),
   );
-  const installRoots = orderInstallRootsDeepestFirst(topology.packageRoots.values());
+  const installRootSet = new Set<string>(topology.packageRoots.values());
+  if (retireReceiptPath !== null || cleanupLegacyDevkit) {
+    await stripRetiredOverridesAndCatalogs({
+      consumerRoot,
+      manifestUpdates,
+      installRootSet,
+      retireReceiptPath,
+      retireArchivePath,
+      cleanupLegacyDevkit,
+    });
+  }
+  const installRoots = orderInstallRootsDeepestFirst(installRootSet);
 
   const committed = await committedReleasePins(consumerRoot);
   if (committed) {
@@ -305,6 +402,7 @@ export async function buildNpmUpdatePlan(
     installRoots,
     retireReceiptPath,
     retireArchivePath,
+    cleanupLegacyDevkit,
     previousPins: [...new Set(previousPins)],
   };
 }

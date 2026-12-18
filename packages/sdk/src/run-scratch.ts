@@ -205,6 +205,38 @@ async function createRunDirectory(
 }
 
 /**
+ * Sweep the dead runs of one prefix where `acquireRunScratch` would, without taking a directory.
+ *
+ * For a run that has to know the space before it starts: the disk guard of the node refuses a
+ * heavy run before its scratch is taken, so a run of the prefix killed by the OOM killer, whose
+ * workspace nothing caught, would otherwise keep the next run of it from ever starting.
+ */
+export async function sweepDeadRunScratch(input: {
+  prefix: string;
+  base?: string;
+  owner?: RunScratchAccount;
+  graceMs?: number;
+  signal?: AbortSignal;
+}): Promise<{ base: string; swept: SweptRunScratch[] }> {
+  input.signal?.throwIfAborted();
+  const base =
+    input.base ??
+    (await takeRunScratchRoot(
+      input.owner === undefined ? {} : { owner: input.owner },
+    ).catch(async (cause: unknown) => {
+      throw await unwritableBase(os.tmpdir(), cause);
+    }));
+  const swept = await sweepRunScratch({
+    prefix: input.prefix,
+    base,
+    ...(input.owner === undefined ? {} : { ownerUid: input.owner.uid }),
+    ...(input.graceMs === undefined ? {} : { graceMs: input.graceMs }),
+    ...(input.signal === undefined ? {} : { signal: input.signal }),
+  });
+  return { base, swept };
+}
+
+/**
  * Take a scratch directory, having first swept the ones nobody is coming back
  * for.
  *
@@ -246,17 +278,10 @@ export async function acquireRunScratch(input: {
 }): Promise<RunScratch> {
   input.signal?.throwIfAborted();
   const flock = await kernelFlock();
-  const base =
-    input.base ??
-    (await takeRunScratchRoot(
-      input.owner === undefined ? {} : { owner: input.owner },
-    ).catch(async (cause: unknown) => {
-      throw await unwritableBase(os.tmpdir(), cause);
-    }));
-  const swept = await sweepRunScratch({
+  const { base, swept } = await sweepDeadRunScratch({
     prefix: input.prefix,
-    base,
-    ...(input.owner === undefined ? {} : { ownerUid: input.owner.uid }),
+    ...(input.base === undefined ? {} : { base: input.base }),
+    ...(input.owner === undefined ? {} : { owner: input.owner }),
     ...(input.graceMs === undefined ? {} : { graceMs: input.graceMs }),
     ...(input.signal === undefined ? {} : { signal: input.signal }),
   });

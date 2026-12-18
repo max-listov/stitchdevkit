@@ -62,6 +62,8 @@ interface GateRunEntry {
    * environment carries the named run its stages register under.
    */
   run: (held: HeldNodeRun | null, environment?: CommandEnvironment) => Promise<number>;
+  /** What the run gives back before a full disk refuses it (`withNodeRunPlace`'s `reclaim`). */
+  reclaim?: () => Promise<string | null>;
   /** What a test replaces; the defaults are the real node, the real terminal and the real stop. */
   deps?: {
     held?: () => HeldNodeRun | null;
@@ -101,6 +103,7 @@ export async function enterGateRun(entry: GateRunEntry): Promise<number> {
       kind: 'gate',
       runtimeMaxSeconds: GATE_RUNTIME_MAX_SECONDS,
       ...(wait ? { wait } : {}),
+      ...(entry.reclaim ? { reclaim: entry.reclaim } : {}),
       deps: {
         ...(entry.deps?.held ? { held: entry.deps.held } : {}),
         ...(acquire ? { take: ({ label }) => acquire(label) } : {}),

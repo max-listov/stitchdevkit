@@ -8,6 +8,7 @@ import { moduleSpecifiers } from '../src/module-specifiers.ts';
 import { emitLibrary } from '../src/package-library-emit.ts';
 import { compileLibraryEmitOnce } from '../src/package-library-emit-cache.ts';
 import { stageLibrarySource } from '../src/package-library-source.ts';
+import { linkLibraryCompiler } from './fixtures/library-compiler.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -60,6 +61,7 @@ async function emittedFixture(
   const scratch = path.join(root, 'scratch');
   await mkdir(scratch);
   await mkdir(packageRoot);
+  await linkLibraryCompiler(root);
   await writeFile(path.join(packageRoot, 'tsconfig.json'), JSON.stringify(TSCONFIG));
   await writeFile(path.join(packageRoot, 'package.json'), '{}');
   for (const [relative, text] of Object.entries(FIXTURE)) {

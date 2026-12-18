@@ -1,4 +1,5 @@
 import { RELEASE_STATE_ROOT_ENV } from '../../../src/application-state-root.ts';
+import { normalizePosixPath } from '../../../src/posix-path.ts';
 import { processStopWaves } from '../process/process-stop-order.ts';
 import { TRAFFIC_SWITCH_ADDRESS_ENV } from '../traffic-switch/node-layout.ts';
 import {
@@ -6,6 +7,8 @@ import {
   RELEASE_ROOT_ENV,
   RELEASE_SHA_ENV,
 } from './environment.ts';
+import { isCanonicalRelativePosixPath, posixPathsOverlap } from './paths.ts';
+import { previousBuildAssetsManifestPath } from './previous-build-assets-contract.ts';
 import type { ProjectIssueSink, ReleaseProjectBase } from './project-validation-types.ts';
 import { STATIC_SUPERVISOR_ID } from './static-site-contract.ts';
 
@@ -224,25 +227,60 @@ function validatePreviousBuildAssets(
   project: ReleaseProjectBase,
   ctx: ProjectIssueSink,
 ): void {
-  const runtimeStatePaths = project.processes.flatMap(
-    (process) => process.runtimeStatePaths,
+  const normalizeRelative = (value: string) =>
+    normalizePosixPath(value).replace(/\/+$/, '');
+  const runtimeStatePaths = project.processes.flatMap((process) =>
+    process.runtimeStatePaths.map((entry) => ({
+      raw: entry,
+      normalized: normalizeRelative(entry),
+    })),
   );
-  const declared = new Set<string>();
-  const overlaps = (left: string, right: string) =>
-    left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
+  const executables = project.processes.map((process) =>
+    normalizeRelative(process.executable),
+  );
+  const declared: string[] = [];
   for (const process of project.processes) {
     for (const assets of process.previousBuildAssets ?? []) {
       const issue = (message: string) =>
         ctx.addIssue({ code: 'custom', path: ['processes'], message });
-      if (declared.has(assets))
+      if (!isCanonicalRelativePosixPath(assets)) {
+        issue(`previous build assets path must be canonical relative POSIX: ${assets}`);
+        continue;
+      }
+      const manifestPath = previousBuildAssetsManifestPath(assets);
+      if (declared.includes(assets))
         issue(`previous build assets must be declared by one process: ${assets}`);
-      declared.add(assets);
+      else {
+        const overlapping = declared.find(
+          (existing) =>
+            posixPathsOverlap(existing, assets) ||
+            posixPathsOverlap(existing, manifestPath) ||
+            posixPathsOverlap(previousBuildAssetsManifestPath(existing), assets),
+        );
+        if (overlapping !== undefined)
+          issue(
+            `previous build assets cannot overlap another declaration or its manifest: ${assets}, ${overlapping}`,
+          );
+      }
+      declared.push(assets);
       if (!process.outputs.some((output) => assets.startsWith(`${output}/`)))
         issue(`previous build assets must be nested inside a process output: ${assets}`);
-      const state = runtimeStatePaths.find((entry) => overlaps(entry, assets));
+      const state = runtimeStatePaths.find(
+        (entry) =>
+          posixPathsOverlap(entry.normalized, assets) ||
+          posixPathsOverlap(entry.normalized, manifestPath),
+      );
       if (state !== undefined)
-        issue(`previous build assets cannot overlap runtime state: ${assets}, ${state}`);
-      if (overlaps(process.executable, assets))
+        issue(
+          `previous build assets cannot overlap runtime state: ${assets}, ${state.raw}`,
+        );
+      if (
+        executables.some(
+          (executable) =>
+            posixPathsOverlap(executable, assets) ||
+            posixPathsOverlap(executable, manifestPath),
+        )
+      )
         issue(`process executable cannot be previous build assets: ${assets}`);
     }
   }

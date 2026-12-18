@@ -1,8 +1,10 @@
 import { readFile, readlink } from 'node:fs/promises';
 import path from 'node:path';
+import { z } from 'zod';
+import { parseJsonOrNull, Sha256HexSchema } from '../../../../../src/index.ts';
 import {
-  type ProductionRuntimeManifest,
-  ProductionRuntimeManifestSchema,
+  SystemdServiceUnitSchema,
+  SystemdTimerUnitSchema,
 } from '../../../contract/runtime-manifest.ts';
 import type { RetentionArtifact } from '../../../release/capacity-retention-contract.ts';
 import { standbySystemdUnit } from '../../../supervisor/systemd-standby-names.ts';
@@ -96,18 +98,60 @@ export function judgeRegisteredWorktree(input: {
   };
 }
 
-/** The targets of a release's runtime manifest, or none when it is missing or of a shape this version cannot read. */
+/*
+ * Only the systemd unit ownership facts of a release's `runtime-manifest/v1` are read here.
+ *
+ * Historical releases carry manifests sealed by earlier versions whose unrelated fields (such as a
+ * prior journal namespace format, a retired target kind or an older passport shape) no longer match
+ * today's strict `ProductionRuntimeManifestSchema`. Rejecting the whole manifest returned `[]`, so
+ * cleanup treated the engine's own `.release/systemd/*` files as consumer drift and refused to
+ * remove those releases forever. Unit and timer names still pass the exact filename schemas and
+ * fragment/policy digests, so foreign paths and malformed entries stay refused.
+ */
+const CleanupManifestBootSchema = z.object({
+  unitFragmentSha256: Sha256HexSchema,
+  logLifecycle: z.object({ policySha256: Sha256HexSchema }).nullish(),
+});
+
+const CleanupManifestScheduleSchema = z.object({
+  timer: SystemdTimerUnitSchema,
+  unitFragmentSha256: Sha256HexSchema,
+  timerFragmentSha256: Sha256HexSchema,
+});
+
+const CleanupManifestSystemdTargetSchema = z.object({
+  kind: z.literal('systemd'),
+  unit: SystemdServiceUnitSchema,
+  operator: z
+    .object({
+      boot: CleanupManifestBootSchema.nullish(),
+      schedule: CleanupManifestScheduleSchema.nullish(),
+    })
+    .nullish(),
+});
+
+const CleanupManifestEnvelopeSchema = z.object({
+  schema: z.literal('runtime-manifest/v1'),
+  targets: z.array(z.unknown()),
+});
+
+type CleanupManifestSystemdTarget = z.infer<typeof CleanupManifestSystemdTargetSchema>;
+
+/** The systemd targets of a release's `runtime-manifest/v1`, or none when missing, unreadable or of another schema. */
 export function readManifestTargets(
   runtimeManifest: string | null,
-): ProductionRuntimeManifest['targets'] {
+): CleanupManifestSystemdTarget[] {
   if (!runtimeManifest) return [];
-  let parsed: unknown = null;
-  try {
-    parsed = JSON.parse(runtimeManifest);
-  } catch {
-    parsed = null;
+  const envelope = CleanupManifestEnvelopeSchema.safeParse(
+    parseJsonOrNull(runtimeManifest),
+  );
+  if (!envelope.success) return [];
+  const targets: CleanupManifestSystemdTarget[] = [];
+  for (const entry of envelope.data.targets) {
+    const target = CleanupManifestSystemdTargetSchema.safeParse(entry);
+    if (target.success) targets.push(target.data);
   }
-  return ProductionRuntimeManifestSchema.safeParse(parsed).data?.targets ?? [];
+  return targets;
 }
 
 /**
@@ -130,7 +174,6 @@ async function engineOwnedPathsOf(
   ).catch(() => null);
   const manifestTargets = readManifestTargets(runtimeManifest);
   const managedUnits = manifestTargets.flatMap((runtimeTarget) => {
-    if (runtimeTarget.kind !== 'systemd') return [];
     if (runtimeTarget.operator?.schedule)
       return [runtimeTarget.unit, runtimeTarget.operator.schedule.timer];
     return runtimeTarget.operator?.boot
@@ -138,7 +181,7 @@ async function engineOwnedPathsOf(
       : [];
   });
   const managedJournalUnits = manifestTargets.flatMap((runtimeTarget) =>
-    runtimeTarget.kind === 'systemd' && runtimeTarget.operator?.boot?.logLifecycle
+    runtimeTarget.operator?.boot?.logLifecycle
       ? [runtimeTarget.unit, standbySystemdUnit(runtimeTarget.unit)]
       : [],
   );

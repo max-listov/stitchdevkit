@@ -4,8 +4,6 @@ import { z } from 'zod';
 import { SemanticVersionSchema } from '../semantic-version.ts';
 import { Sha256HexSchema, UtcInstantSchema } from '../wire-primitives.ts';
 
-/** Backup schema identifier written to `.devkit/dev-sdk-restore-<slug>.json`. */
-
 /** Current schema version for `<sdkDir>/current.json`. */
 export const DEV_SDK_MANIFEST_SCHEMA_VERSION = 1;
 
@@ -81,8 +79,7 @@ export type DevSdkRefusalCode =
   | 'dev-sdk-source-unreadable'
   | 'dev-sdk-pack-failed'
   | 'dev-sdk-integrity-mismatch'
-  | 'dev-sdk-manifest-invalid'
-  | 'dev-sdk-restore-missing';
+  | 'dev-sdk-manifest-invalid';
 
 /** Structured failure thrown when a dev-SDK operation refuses fail-closed. */
 export class DevSdkRefusal extends Error {
@@ -96,7 +93,7 @@ export class DevSdkRefusal extends Error {
   }
 }
 
-function escapeRegExp(value: string): string {
+export function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 }
 

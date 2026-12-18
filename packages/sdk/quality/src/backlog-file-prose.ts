@@ -2,6 +2,7 @@ import { FENCE } from './backlog-contract-corpus.ts';
 import { stagePathsInProse } from './backlog-contract-references.ts';
 import type { FileScan } from './backlog-file-scan.ts';
 import { BacklogStageSchema } from './backlog-reference.ts';
+import { RAW_ARTIFACT_DIRECTORY } from './registered-raw-artifact-contract.ts';
 
 type ProsePath = ReturnType<typeof stagePathsInProse>[number];
 
@@ -73,9 +74,9 @@ export function inspectProse(scan: FileScan): void {
  * A verbatim record is sealed by the raw artifact registry: exact bytes under a digest, kept
  * in `not settleable` and never read as prose. A blockquote seals nothing, since notes and
  * callouts are written in one, so the finding names the registry rather than the markup. The
- * place offered is one the registry accepts: `evidence/` under the nearest resolved
+ * place offered is one the registry accepts: `sources/` under the nearest resolved
  * documentation root holding the file, outside every backlog root. A file under a backlog root
- * is offered none, because a task, an outbox parcel or a backlog README is never evidence.
+ * is offered none, because a task, an outbox parcel or a backlog README is never a raw artifact.
  */
 function sealedRecordRoute(scan: FileScan): string {
   if (scan.location.kind !== 'outside') return '';
@@ -84,10 +85,10 @@ function sealedRecordRoute(scan: FileScan): string {
       (candidate) =>
         scan.file.startsWith(`${candidate}/`) &&
         !scan.backlogRoots.some((backlog) =>
-          `${candidate}/evidence/`.startsWith(`${backlog}/`),
+          `${candidate}/${RAW_ARTIFACT_DIRECTORY}/`.startsWith(`${backlog}/`),
         ),
     )
     .sort((left, right) => right.length - left.length)[0];
   if (root === undefined) return '';
-  return `. If this text is a verbatim record nobody may edit, seal it instead: move it unchanged to ${root}/evidence/<slug>/<name>.md, where slug and name start with a lowercase letter or a digit and continue in lowercase letters, digits and hyphens, and list that path with its exact sha256 in the registry named by rules.rawArtifactRegistry — a registered record is kept in not settleable rather than read as prose`;
+  return `. If this text is a verbatim record nobody may edit, seal it instead: move it unchanged to ${root}/${RAW_ARTIFACT_DIRECTORY}/<name>.md (or ${root}/${RAW_ARTIFACT_DIRECTORY}/<slug>/<name>.md), where each segment starts with a lowercase letter or a digit and continues in lowercase letters, digits and hyphens, and list that path with its exact sha256 in the registry named by rules.rawArtifactRegistry — a registered record is kept in not settleable rather than read as prose`;
 }

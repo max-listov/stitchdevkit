@@ -24,8 +24,6 @@ describe('the dev delivery command line', () => {
         'node-a',
         '--ssh',
         'node-b',
-        '--consumer',
-        '/tmp/app',
         '--allow-production',
         '--confirm',
       ]),
@@ -34,23 +32,31 @@ describe('the dev delivery command line', () => {
       confirm: true,
       allowProduction: true,
       sshHosts: ['node-a', 'node-b'],
-      consumers: ['/tmp/app'],
+      consumers: [],
     });
     expect(parseCliArgs(['status', '--help'])).toEqual({ command: 'help' });
   });
 
-  test('a preview goes to consumer checkouts only', () => {
+  test('a preview goes to consumer checkouts only, and temporary consumer deliver/restore are refused', () => {
     expect(
       parseCliArgs(['deliver', '--consumer', '/tmp/app', '--preview', '--confirm']),
     ).toMatchObject({ preview: true, local: false, consumers: ['/tmp/app'] });
-    expect(parseCliArgs(['deliver', '--consumer', '/tmp/app'])).toMatchObject({
-      preview: false,
-    });
+    for (const args of [
+      ['deliver', '--consumer', '/tmp/app'],
+      ['deliver', '--local', '--consumer', '/tmp/app'],
+      ['deliver', '--ssh', 'node-a', '--consumer', '/tmp/app'],
+    ])
+      expect(() => parseCliArgs(args)).toThrow('dev-delivery-consumer-preview-required');
+    for (const args of [
+      ['restore', '--consumer', '/tmp/app'],
+      ['restore', '--consumer', '/tmp/app', '--preview'],
+      ['restore', '--local', '--consumer', '/tmp/app'],
+    ])
+      expect(() => parseCliArgs(args)).toThrow('dev-delivery-restore-consumer-removed');
     for (const args of [
       ['deliver', '--preview'],
       ['deliver', '--local', '--consumer', '/tmp/app', '--preview'],
       ['deliver', '--ssh', 'node-a', '--consumer', '/tmp/app', '--preview'],
-      ['restore', '--consumer', '/tmp/app', '--preview'],
     ])
       expect(() => parseCliArgs(args)).toThrow('dev-delivery-preview-consumers-only');
   });

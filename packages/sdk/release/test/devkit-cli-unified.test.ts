@@ -117,6 +117,7 @@ describe('unified devkit binary surface', () => {
       { args: ['doctor', '--help'], expectText: 'devkit doctor' },
       { args: ['verify', '--help'], expectText: 'devkit verify' },
       { args: ['quality', 'gate-status', '--help'], expectText: 'gate-status' },
+      { args: ['quality', 'stamp', '--help'], expectText: '--participant-policy' },
       { args: ['vendored', '--help'], expectText: 'devkit vendored' },
       { args: ['preview', '--help'], expectText: 'devkit preview add' },
       { args: ['run', '--help'], expectText: 'devkit run' },

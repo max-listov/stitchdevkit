@@ -1,122 +1,194 @@
-import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { readBoundedRegularFile, readBoundedRegularFileOrNull } from './bounded-file.ts';
+import {
+  readBoundedRegularBytes,
+  readBoundedRegularFile,
+  readBoundedRegularFileOrNull,
+} from './bounded-file.ts';
 import { sha256Hex } from './canonical-json.ts';
 import {
-  CONSUMER_DEV_SHORT_HASH_LENGTH,
-  CONSUMER_PREVIEW_RECEIPT_REL,
-  CONSUMER_PREVIEW_RECEIPT_SCHEMA,
   type ConsumerDevDeliveryInspection,
-  ConsumerPreviewReceiptSchema,
-  consumerDevTarballRelativePath,
   extractDevkitManifestSpecs,
   parseConsumerDevTarballSpec,
 } from './consumer-dev-delivery-spec.ts';
-import { verifyInstalledDevModuleAtBoundary } from './consumer-installed-devkit-module.ts';
+import { verifyInstalledDevModuleAtManifest } from './consumer-installed-devkit-module.ts';
+import {
+  discoverConsumerManifests,
+  formatInstallError,
+  MANIFEST_MAX_BYTES,
+  relativePosix,
+} from './consumer-manifest-discovery.ts';
+import { assertConsumerPath, consumerPath, fileSpec } from './consumer-update/paths.ts';
 import { PackageSectionsSchema } from './consumer-update/schemas.ts';
-import { lstatOrNull } from './fs-presence.ts';
+import { isMissing } from './fs-presence.ts';
 import { DEVKIT_PACKAGE_NAME } from './package-identity.ts';
+import {
+  canonicalPreviewArchiveRel,
+  DEVKIT_PREVIEW_RECEIPT_REL,
+  PACKAGE_PREVIEW_SCHEMA,
+  PackagePreviewReceiptSchema,
+  PREVIEW_SHORT_HASH_LENGTH,
+} from './package-preview-contract.ts';
 
 const RECEIPT_MAX_BYTES = 64 * 1024;
-const MANIFEST_MAX_BYTES = 1_048_576;
 const TARBALL_MAX_BYTES = 256 * 1024 * 1024;
-
-function formatError(cause: unknown): string {
-  return cause instanceof Error ? cause.message : String(cause);
-}
 
 function invalid(reason: string): ConsumerDevDeliveryInspection {
   return { status: 'invalid', reason };
 }
 
+async function resolveDeclaringManifests(
+  root: string,
+  provided: readonly string[] | undefined,
+): Promise<readonly string[]> {
+  if (provided !== undefined) return provided;
+  const discovered = await discoverConsumerManifests(root, { strict: true });
+  const declaring: string[] = [];
+  for (const entry of discovered.manifests) {
+    if (entry.parsed === null) continue;
+    if (extractDevkitManifestSpecs(entry.parsed).length > 0) declaring.push(entry.file);
+  }
+  return declaring;
+}
+
 /**
- * Whether the boundary `rootInput` releases with a DevKit preview: a committed archive of a DevKit
- * version not published yet, named by `.devkit/devkit-preview.json`.
- *
- * `inactive` only when the receipt is absent. With a receipt every invariant is held fail-closed:
- * the receipt's schema, the one `file:vendor/stitchdevkit/stitchdevkit-preview-<12hex>.tgz` spec of
- * the root manifest, an archive whose SHA-256 is the receipt's `buildHash` (the archive is committed,
- * so its bytes are the identity the release ships), and `node_modules/stitchdevkit` at that version.
+ * Whether `rootInput` carries an intact DevKit preview under `.devkit/previews/stitchdevkit.json`
+ * (`package-preview/v1`). `inactive` only when the receipt is absent; otherwise receipt schema,
+ * canonical archive path, symlink safety, SHA-256 digest, every declaring manifest's `fileSpec`,
+ * and each declaring manifest's reachable `node_modules/stitchdevkit` installation are verified.
  */
 export async function inspectConsumerDevkitPreview(
   rootInput: string,
+  declaringManifestsInput?: readonly string[],
 ): Promise<ConsumerDevDeliveryInspection> {
   const root = path.resolve(rootInput);
+  const receiptAbs = path.join(root, DEVKIT_PREVIEW_RECEIPT_REL);
   let receiptText: string | null;
   try {
-    receiptText = await readBoundedRegularFileOrNull(
-      path.join(root, CONSUMER_PREVIEW_RECEIPT_REL),
-      RECEIPT_MAX_BYTES,
-    );
+    await assertConsumerPath(root, receiptAbs, DEVKIT_PREVIEW_RECEIPT_REL);
+    receiptText = await readBoundedRegularFileOrNull(receiptAbs, RECEIPT_MAX_BYTES);
   } catch (cause) {
     return invalid(
-      `${CONSUMER_PREVIEW_RECEIPT_REL} cannot be read (${formatError(cause)})`,
+      `${DEVKIT_PREVIEW_RECEIPT_REL} cannot be read (${formatInstallError(cause)})`,
     );
   }
   if (receiptText === null) return { status: 'inactive' };
+
   let rawReceipt: unknown;
   try {
     rawReceipt = JSON.parse(receiptText);
   } catch (cause) {
     return invalid(
-      `${CONSUMER_PREVIEW_RECEIPT_REL} is not valid JSON (${formatError(cause)})`,
+      `${DEVKIT_PREVIEW_RECEIPT_REL} is not valid JSON (${formatInstallError(cause)})`,
     );
   }
-  const parsed = ConsumerPreviewReceiptSchema.safeParse(rawReceipt);
-  if (!parsed.success)
+  const parsed = PackagePreviewReceiptSchema.safeParse(rawReceipt);
+  if (!parsed.success) {
     return invalid(
-      `${CONSUMER_PREVIEW_RECEIPT_REL} fails ${CONSUMER_PREVIEW_RECEIPT_SCHEMA} validation (${parsed.error.issues[0]?.message ?? 'invalid schema'})`,
+      `${DEVKIT_PREVIEW_RECEIPT_REL} fails ${PACKAGE_PREVIEW_SCHEMA} validation (${parsed.error.issues[0]?.message ?? 'invalid schema'})`,
     );
+  }
   const receipt = parsed.data;
-
-  const manifestFile = path.join(root, 'package.json');
-  let specs: ReturnType<typeof extractDevkitManifestSpecs>;
-  try {
-    specs = extractDevkitManifestSpecs(
-      PackageSectionsSchema.parse(
-        JSON.parse(await readBoundedRegularFile(manifestFile, MANIFEST_MAX_BYTES)),
-      ),
+  if (receipt.name !== DEVKIT_PACKAGE_NAME) {
+    return invalid(
+      `${DEVKIT_PREVIEW_RECEIPT_REL} names ${receipt.name}, expected ${DEVKIT_PACKAGE_NAME}`,
     );
+  }
+  const expectedArchiveRel = canonicalPreviewArchiveRel(
+    DEVKIT_PACKAGE_NAME,
+    receipt.sha256,
+  );
+  if (receipt.archive !== expectedArchiveRel) {
+    return invalid(
+      `${DEVKIT_PREVIEW_RECEIPT_REL} archive "${receipt.archive}" is not canonical "${expectedArchiveRel}"`,
+    );
+  }
+  const shortHash = receipt.sha256.slice(0, PREVIEW_SHORT_HASH_LENGTH);
+  let tarballAbs: string;
+  let bytes: Buffer;
+  try {
+    tarballAbs = consumerPath(root, receipt.archive, 'DevKit preview archive');
+    await assertConsumerPath(root, tarballAbs, 'DevKit preview archive');
+    bytes = await readBoundedRegularBytes(tarballAbs, TARBALL_MAX_BYTES);
+  } catch (cause) {
+    if (isMissing(cause)) {
+      return invalid(`DevKit preview archive ${receipt.archive} is missing`);
+    }
+    return invalid(
+      `DevKit preview archive ${receipt.archive} cannot be read (${formatInstallError(cause)})`,
+    );
+  }
+  const digest = sha256Hex(bytes);
+  if (digest !== receipt.sha256) {
+    return invalid(
+      `DevKit preview archive ${receipt.archive} has SHA-256 ${digest}, and ${DEVKIT_PREVIEW_RECEIPT_REL} names ${receipt.sha256}`,
+    );
+  }
+
+  const rootManifest = path.join(root, 'package.json');
+  try {
+    await assertConsumerPath(root, rootManifest, 'package.json');
+    const rootText = await readBoundedRegularFileOrNull(rootManifest, MANIFEST_MAX_BYTES);
+    if (rootText !== null) PackageSectionsSchema.parse(JSON.parse(rootText));
   } catch (cause) {
     return invalid(
-      `package.json cannot be read while ${CONSUMER_PREVIEW_RECEIPT_REL} is present (${formatError(cause)})`,
+      `package.json cannot be read while ${DEVKIT_PREVIEW_RECEIPT_REL} is present (${formatInstallError(cause)})`,
     );
   }
-  const expected = `file:${consumerDevTarballRelativePath(receipt.buildHash, 'preview')}`;
-  const spec = specs[0]?.spec ?? '';
-  if (specs.length !== 1)
-    return invalid(
-      `package.json declares ${DEVKIT_PACKAGE_NAME} in ${specs.length} section(s) while ${CONSUMER_PREVIEW_RECEIPT_REL} is present`,
-    );
-  const tarball = parseConsumerDevTarballSpec({
-    baseRoot: root,
-    manifestFile,
-    spec,
-    kind: 'preview',
-  });
-  const shortHash = receipt.buildHash.slice(0, CONSUMER_DEV_SHORT_HASH_LENGTH);
-  if (tarball === null || tarball.shortHash !== shortHash)
-    return invalid(
-      `package.json declares ${DEVKIT_PACKAGE_NAME} as "${spec}", and ${CONSUMER_PREVIEW_RECEIPT_REL} names the preview "${expected}": pin ${DEVKIT_PACKAGE_NAME} as "${expected}" in package.json (an \`overrides\` entry is not a preview), or install the preview again from the DevKit checkout with \`bun run dev:deliver --consumer <dir> --preview --confirm\``,
-    );
 
-  const stat = await lstatOrNull(tarball.tarballAbsolutePath);
-  if (stat === null || stat.isSymbolicLink() || !stat.isFile())
+  let declaringManifests: readonly string[];
+  try {
+    declaringManifests = await resolveDeclaringManifests(root, declaringManifestsInput);
+  } catch (cause) {
+    // tolerates: unreadable or escaping sibling manifest invalidates the preview instead of bypassing release checks.
     return invalid(
-      `DevKit preview archive ${tarball.tarballRelativePath} is missing or not a regular file`,
+      `consumer manifest cannot be read while ${DEVKIT_PREVIEW_RECEIPT_REL} is present (${formatInstallError(cause)})`,
     );
-  if (stat.size > TARBALL_MAX_BYTES)
+  }
+  if (declaringManifests.length === 0) {
     return invalid(
-      `DevKit preview archive ${tarball.tarballRelativePath} exceeds size limit`,
+      `no manifest under ${root} declares ${DEVKIT_PACKAGE_NAME} while ${DEVKIT_PREVIEW_RECEIPT_REL} is present`,
     );
-  const digest = sha256Hex(await readFile(tarball.tarballAbsolutePath));
-  if (digest !== receipt.buildHash)
-    return invalid(
-      `DevKit preview archive ${tarball.tarballRelativePath} has SHA-256 ${digest}, and ${CONSUMER_PREVIEW_RECEIPT_REL} names ${receipt.buildHash}`,
-    );
+  }
 
-  const moduleError = await verifyInstalledDevModuleAtBoundary(root, receipt.version);
-  if (moduleError !== null) return invalid(moduleError);
+  for (const manifestFile of [...new Set(declaringManifests)].sort()) {
+    const relative = relativePosix(root, manifestFile);
+    let specs: ReturnType<typeof extractDevkitManifestSpecs>;
+    try {
+      await assertConsumerPath(root, manifestFile, relative);
+      specs = extractDevkitManifestSpecs(
+        PackageSectionsSchema.parse(
+          JSON.parse(await readBoundedRegularFile(manifestFile, MANIFEST_MAX_BYTES)),
+        ),
+      );
+    } catch (cause) {
+      return invalid(
+        `${relative} cannot be read while ${DEVKIT_PREVIEW_RECEIPT_REL} is present (${formatInstallError(cause)})`,
+      );
+    }
+    if (specs.length !== 1) {
+      return invalid(
+        `${relative} declares ${DEVKIT_PACKAGE_NAME} in ${specs.length} section(s) while ${DEVKIT_PREVIEW_RECEIPT_REL} is present`,
+      );
+    }
+    const spec = specs[0]?.spec ?? '';
+    const expected = fileSpec(manifestFile, tarballAbs);
+    const tarball = parseConsumerDevTarballSpec({
+      baseRoot: root,
+      manifestFile,
+      spec,
+    });
+    if (tarball === null || tarball.shortHash !== shortHash) {
+      return invalid(
+        `${relative} declares ${DEVKIT_PACKAGE_NAME} as "${spec}", and ${DEVKIT_PREVIEW_RECEIPT_REL} names "${expected}": preview again with \`devkit preview add <package-dir | archive.tgz> --confirm\``,
+      );
+    }
+    const moduleError = await verifyInstalledDevModuleAtManifest({
+      root,
+      manifestFile,
+      expectedVersion: receipt.version,
+    });
+    if (moduleError !== null) return invalid(moduleError);
+  }
 
   return {
     status: 'active',
@@ -124,12 +196,12 @@ export async function inspectConsumerDevkitPreview(
       kind: 'preview',
       schema: receipt.schema,
       boundaryRoot: root,
-      buildHash: receipt.buildHash,
+      buildHash: receipt.sha256,
       shortHash,
       version: receipt.version,
       backedUpVersion: receipt.npmVersion,
-      tarballRelativePath: tarball.tarballRelativePath,
-      tarballAbsolutePath: tarball.tarballAbsolutePath,
+      tarballRelativePath: receipt.archive,
+      tarballAbsolutePath: tarballAbs,
       installedAt: receipt.installedAt,
     },
   };

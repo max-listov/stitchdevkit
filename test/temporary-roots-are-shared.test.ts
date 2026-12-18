@@ -137,6 +137,11 @@ const ABSOLUTE_ROOTS: readonly NamedPlace[] = [
       'another account plants a compiler in a directory open to it, and must traverse the fixture to reach that directory; the run scratch is root-owned 0700',
   },
   {
+    place: '/tmp/devkit-wake-owner-',
+    because:
+      "a wake started as root installs as the tree's owner, an account without root, which must traverse the fixture to reach its tree; the run scratch is root-owned 0700",
+  },
+  {
     place: '/run/devkit-socket-',
     because:
       'systemd PrivateTmp must reach the isolated socket producer and state outside the run-private temporary mount',

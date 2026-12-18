@@ -231,10 +231,16 @@ describe('owning restart cancellation', () => {
 
   test('finite deadline cancels a native manager that never returns', async () => {
     const f = await nativeFixture();
+    /*
+     * The deadline has to leave the manager time to start and publish its pid, or a loaded machine
+     * cancels it before it exists and the proof is about nothing: a manager started is one the
+     * deadline then has to stop.
+     */
+    const deadlineMs = 3_000;
     const task = f.operator.restart('owned-control-fixture', undefined, {
-      timeoutMs: 150,
+      timeoutMs: deadlineMs,
     });
-    const pid = await ownedPid(f.pidFile);
+    const pid = await ownedPid(f.pidFile, deadlineMs);
     expect(await task).toMatchObject({ status: 'cancelled', effect: 'unknown' });
     expect(f.cleaned()).toBe(true);
     expect(() => process.kill(pid, 0)).toThrow();

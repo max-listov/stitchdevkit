@@ -27,6 +27,12 @@ describe('consumer doctor', () => {
     expect(receipt?.detail).toContain('.devkit/dependencies.json cannot be read');
     expect(receipt?.detail).toContain('ENOTDIR');
     expect(receipt?.detail).not.toContain('is missing');
+    /* The earlier preview forms could not be looked at either: a blocking check, and the next step names why. */
+    const legacy = result.checks.find((check) => check.id === 'legacy-preview-form');
+    expect(legacy).toMatchObject({ status: 'failed', blocking: true });
+    expect(legacy?.detail).toContain('earlier preview forms cannot be inspected');
+    expect(legacy?.detail).toContain('ENOTDIR');
+    expect(result.nextCommand).toContain('ENOTDIR');
   });
 
   test('digests a tracked directory symlink without following its contents', async () => {

@@ -2,7 +2,8 @@ import path from 'node:path';
 import { acquireRunScratch, requireExitZero, runFiniteCommand } from 'stitchdevkit';
 import { ambientEnvironmentWithoutInspector } from '../../packages/sdk/src/command.ts';
 import { shellQuote } from '../../packages/sdk/src/shell-quote.ts';
-import { OUTPUT_LIMIT, PACK_TIMEOUT_MS, REPOSITORY_ROOT } from './pack.ts';
+import { OUTPUT_LIMIT } from './output-limit.ts';
+import { PACK_TIMEOUT_MS, REPOSITORY_ROOT } from './pack.ts';
 
 export const SSH_REMOTE_RUNNER_FILE = 'dev-delivery-remote.mjs';
 const REMOTE_CLI_ENTRY = path.resolve(import.meta.dir, 'remote-cli.ts');

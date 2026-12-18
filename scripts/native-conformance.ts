@@ -101,6 +101,7 @@ export const NATIVE_LANE_FILES: readonly string[] = [
   'packages/sdk/release/test/dev-stand-scheduled-role-native.test.ts',
   'packages/sdk/release/test/quick-run-systemd-native.test.ts',
   'packages/sdk/release/test/dev-stands-native-systemd.test.ts',
+  'packages/sdk/release/test/dev-stands-checkouts.test.ts',
   'packages/sdk/release/test/node-socket-cold-start-native.test.ts',
   'packages/sdk/release/test/node-socket-warm-restart-native.test.ts',
   'packages/sdk/release/test/node-contract-systemd-native.test.ts',

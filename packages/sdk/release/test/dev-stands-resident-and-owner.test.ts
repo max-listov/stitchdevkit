@@ -24,6 +24,7 @@ import {
   RUNTIME_OWNER_SERVICE,
 } from '../src/runtime/owner/owner-policy.ts';
 import { createRuntimeOwnerWireClient } from '../src/runtime/wire/owner-wire-client.ts';
+import { NO_PROCESSES } from './fixtures/no-processes.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -336,6 +337,7 @@ describe('dev stands resident read API and runtime-owner pin/unpin command', () 
       expect(pinnedRead.result.stands[0]?.pin?.setBy).toBe('observer-agent');
       await expect(
         parkDevStand({
+          procRoot: NO_PROCESSES,
           standId: 'demo-stand.v2_dev',
           profileFile,
           systemdUnitDir: unitDir,

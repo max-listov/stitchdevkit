@@ -6,6 +6,7 @@ import {
   type DevStandWakeDeclaration,
   DevStandWakeDeclarationSchema,
 } from '../../dev-stand/lifecycle-contract.ts';
+import type { DevStandCheckoutsPolicy } from './parking-policy.ts';
 
 export const NODE_DEV_STANDS_READ = 'node-dev-stands-read';
 
@@ -43,6 +44,8 @@ export interface NodeDevStandsConfig {
     projects: string[];
     units: string[];
   };
+  /** The checkouts the node parks as stands without roles; `null` when the policy names none. */
+  checkouts: DevStandCheckoutsPolicy | null;
   stands: NodeDevStandDeclaration[];
 }
 

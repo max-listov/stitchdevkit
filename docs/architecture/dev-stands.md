@@ -4,7 +4,7 @@ description: Unified systemd development stands from devkit.config.ts or devkit.
 type: architecture
 status: active
 created: 2026-11-23 21:38 +08:00
-updated: 2026-12-15 13:39 +04:00
+updated: 2026-12-18 11:52 +04:00
 ---
 
 # Development stands (`devkit-dev`) and node parking
@@ -182,7 +182,7 @@ gigabytes of recoverable directories (`node_modules`, `.next`, build caches).
 |---|---|
 | `devkit.config.ts` or `devkit.dev.ts` (in each stand repository) | Single source of truth for a stand's processes, readiness, memory pause classification, and optional lifecycle overrides (`permanent`, `recoverablePaths`, `wake`, `activity`), materialized into `[X-StitchDevKit-DevStand]` systemd units by `devkit-dev` |
 | `dev-stand-defaults.json` (next to `apps-profile.json`, `dev-stand-host-defaults/v1`) | Optional node-wide `devkit-dev` host defaults (`user`, `group`, `allowRoot`, `bunPath`, `preferredBinDirs`) managed through `node-policy` |
-| `dev-stand-parking.json` (next to `apps-profile.json`, `dev-stand-parking/v1`) | Optional node-level parking defaults (`autoPark`, `permanentServices.projects`, `permanentServices.units`) read by node discovery and managed through `node-policy` |
+| `dev-stand-parking.json` (next to `apps-profile.json`, `dev-stand-parking/v1`) | Optional node-level parking defaults (`autoPark`, `permanentServices.projects`, `permanentServices.units`, `checkouts`) read by node discovery and managed through `node-policy` |
 | `dev-stands/state.json` (in the node's `stateRoot`, `node-dev-stands-state/v1`) | Last observed state, active holds (`pin`), and statistics of freed bytes; updated atomically under the node's state lock |
 
 Node discovery (`discoverNodeDevStands` in `node/dev-stands/policy-store.ts`) scans installed
@@ -192,6 +192,36 @@ that `Root` and `Lifecycle` agree across units of the same stand, and resolves `
 stand's anchored `.passport.json` (falling back to `Id` when absent). Unconfigured lifecycle fields
 default to `permanent: false` and `recoverablePaths: ['node_modules']`, and absent
 `dev-stand-parking.json` defaults to `autoPark: { enabled: false, defaultIdleAfterSeconds: 3600 }`.
+
+### Checkouts without roles
+
+A node also holds checkouts that run nothing: projects a migration installed and nobody works in,
+each with its own `node_modules`. When the parking file declares `checkouts`, discovery adds every
+checkout under its roots as a stand without roles (`node/dev-stands/checkouts.ts`):
+
+```json
+{
+  "schema": "dev-stand-parking/v1",
+  "autoPark": { "enabled": true, "defaultIdleAfterSeconds": 7200 },
+  "checkouts": { "roots": ["/srv/projects"], "idleAfterSeconds": 43200, "recoverablePaths": ["node_modules", ".next"] }
+}
+```
+
+A checkout is a directory with `.git` (a directory, or the file of a worktree) and a regular
+`package.json`, at the root or up to two levels below it. Discovery does not descend into a
+checkout, a hidden directory, `node_modules` or a symbolic link, and refuses a walk past 4096
+directories (`policy-unreadable`) rather than parking part of a node. The root of an installed stand
+stays that stand's, and a checkout that a service unit of the node runs from or runs a program of
+(`WorkingDirectory=`, `RootDirectory=`, the program of an `Exec…=` line, in the unit directory) is
+left to that unit: a timer's job DevKit did not install starts again between two sweeps and would
+find its dependencies gone. A checkout's id is its path below the root (`work/app` → `work-app`), with a
+digest of the path added when it would repeat another's; its project is read from its
+`.passport.json`, so `permanentServices.projects` keeps an infrastructure checkout as it is.
+`idleAfterSeconds` (default 43200, twelve hours) is measured as for any stand, from the sources and
+the runs in the tree, and for a checkout also from its recoverable directories themselves: an
+install into a project nobody edited is work started there, not a leftover to remove at the next
+sweep. `recoverablePaths` defaults to `node_modules`. Without `checkouts` nothing
+but the installed stands is read.
 
 Keeping host defaults (`dev-stand-defaults.json`) and node parking defaults
 (`dev-stand-parking.json`) in separate sibling files beside `apps-profile.json` preserves
@@ -216,6 +246,17 @@ from `/proc/<pid>/cwd` of the admitted process or of the first process of an una
 its `since`. A run whose directory the node cannot read heats no stand, and holds the park of every
 one: parking deletes files, so a run that might be in the tree stops it.
 
+A park is also held by any process that works in the tree, admitted or not: an agent's shell, a dev
+server started by hand, an editor's language server, a program run from the tree with its working
+directory elsewhere (`node/dev-stands/tree-processes.ts`). The park reads `/proc/<pid>/cwd` and
+`/proc/<pid>/exe` of every process before it stops the roles, passing over its own process and its
+ancestors and the stand's own roles (the processes of its role units and the main process of each
+role with its descendants), and again after the roles have stopped, with no exception but its own.
+A process in another mount namespace (a container with the tree bind-mounted) is not seen by its
+paths. A process there refuses the park as `stand-active-run`,
+naming up to five of them; a process whose directory the node cannot read refuses it as
+`activity-unavailable`.
+
 Only a loaded systemd unit (`LoadState=loaded`) can be stopped or started. Any unloaded unit
 (`LoadState=not-found`) or `systemctl show` failure is treated fail-closed as `unknown`: the stand
 is not parked, no unit is stopped, and no files are deleted.
@@ -236,6 +277,21 @@ is not parked, no unit is stopped, and no files are deleted.
   the next `park` or `sweep` under the stand's lock.
 - **One operation per stand:** `park`, `wake`, `pin`, `unpin`, and `extend` take one stand lock. A
   `pin` arriving during parking waits for its end or receives `stand-busy`.
+- **Wake as the tree's owner:** a wake started as root runs the install and the build as the owner of
+  the stand's root, with that account's `HOME`, `USER` and `LOGNAME`, without root's Bun and cache
+  variables (`BUN_INSTALL`, `XDG_*`, `TMPDIR`) and without root's home on `PATH`
+  (`runuser -u <owner> -- env …`, `node/dev-stands/wake-command.ts`), so a wake never leaves root's
+  files in another account's tree and fills the owner's own Bun cache. Any other account runs them
+  as itself.
+- **Thaw before `up`:** `devkit dev up` and `restart` in the tree of an installed stand that a park
+  cleared (`node_modules` absent and among its `recoverablePaths`) first run the stand's wake install
+  and build, as the tree's owner, under the stand's lock, record the wake (so the next sweep counts
+  the idle time from it) and say so in one line (`node/dev-stands/thaw.ts`). Roles started without
+  their dependencies would fail at their first import. A tree that still has them is left without
+  reading the node; only the stand units are read, not the policy's checkouts; a thaw that ran and
+  failed stops the command, while a node that cannot say whether the stand is parked (a neighbour's
+  unreadable unit, an unreadable record) is said in one line and does not hold it. The thaw checks no
+  headroom; `node-dev-stand wake` does.
 
 ### Control from every surface
 

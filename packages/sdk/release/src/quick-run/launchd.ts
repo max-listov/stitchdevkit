@@ -1,7 +1,7 @@
 import { mkdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
-import { isLaunchdStartingState, type LaunchdPlistConfig } from 'stitchkit/service-host';
+import { isLaunchdStartingState } from 'stitchkit/service-host';
 import { sha256Hex } from '../../../src/canonical-json.ts';
 import { orNullWhenAbsent } from '../../../src/fs-presence.ts';
 import {
@@ -14,6 +14,10 @@ import {
   existingLaunchdOwner,
   launchdCommandOwner,
 } from '../supervisor/launchd-application.ts';
+import {
+  removeLaunchdProcessLogs,
+  rotateLaunchdLogFile,
+} from '../supervisor/launchd-log-rotation.ts';
 import {
   LaunchdAgentRefusal,
   loadAndStartLaunchdAgent,
@@ -28,20 +32,15 @@ import {
 } from '../supervisor/launchd-managed-inspect.ts';
 import {
   type ManagedLaunchdLauncher,
-  quickRunLaunchdLabel,
   quickRunLaunchdPlistFilename,
-  renderManagedLaunchdPlist,
-  stampManagedLaunchdPlist,
 } from '../supervisor/launchd-managed-plist.ts';
 import { requireConsistentLaunchdJob } from '../supervisor/launchd-signed-launcher.ts';
 import {
-  assertQuickRunName,
-  assertQuickRunStopTimeoutMs,
-  DEFAULT_QUICK_RUN_RESTART_SEC,
-  parseQuickRunEnvAssignment,
+  type QuickRunProcessType,
   QuickRunRefusal,
   type QuickRunRestartPolicy,
 } from './contract.ts';
+import { renderQuickRunLaunchdPlist } from './launchd-render.ts';
 import { signQuickRunLaunchd } from './launchd-signing.ts';
 import type {
   DeleteQuickRunResult,
@@ -62,113 +61,6 @@ import {
   verifyQuickRunLaunchdOwnership,
 } from './ownership.ts';
 
-function mapRestartPolicyToKeepAlive(
-  restart: QuickRunRestartPolicy,
-): LaunchdPlistConfig['keepAlive'] {
-  if (restart === 'always') return true;
-  if (restart === 'on-failure') return { successfulExit: false };
-  return false;
-}
-
-async function renderQuickRunLaunchdPlist(input: {
-  name: string;
-  cwd: string;
-  declaredExecutable: string;
-  resolvedExecutable: string;
-  args: readonly string[];
-  env: Readonly<Record<string, string>>;
-  envFile: string | null;
-  port: number | null;
-  memoryMb: number;
-  cpuPercent: number;
-  restart: QuickRunRestartPolicy;
-  stopTimeoutMs: number;
-  homeDir: string;
-  launchdLogRoot: string;
-  launcher: ManagedLaunchdLauncher;
-}): Promise<{
-  label: string;
-  logPath: string;
-  contents: string;
-  contentSha256: string;
-}> {
-  const name = assertQuickRunName(input.name);
-  if (input.args.length > 64) {
-    throw new QuickRunRefusal(
-      'quick-run-command-invalid',
-      `quick-run accepts at most 64 command arguments (received ${input.args.length})`,
-    );
-  }
-  if (
-    input.port !== null &&
-    (!Number.isSafeInteger(input.port) || input.port < 1 || input.port > 65_535)
-  ) {
-    throw new QuickRunRefusal(
-      'quick-run-args-invalid',
-      `port must be an integer between 1 and 65535 (received ${input.port})`,
-    );
-  }
-  for (const [key, value] of Object.entries(input.env)) {
-    parseQuickRunEnvAssignment(`${key}=${value}`);
-  }
-  const label = quickRunLaunchdLabel(name);
-  const logPath = quickRunLaunchdLogPath(input.launchdLogRoot, name);
-  const mergedEnv: Record<string, string> = { ...input.env };
-  if (input.port !== null && mergedEnv.PORT === undefined) {
-    mergedEnv.PORT = String(input.port);
-  }
-  const sortedEnv = Object.fromEntries(
-    Object.entries(mergedEnv).sort(([left], [right]) => left.localeCompare(right)),
-  );
-  const stopTimeoutMs = assertQuickRunStopTimeoutMs(input.stopTimeoutMs);
-  const exitTimeoutSec = Math.max(1, Math.ceil(stopTimeoutMs / 1_000));
-  const programArguments: [string, ...string[]] = [
-    input.resolvedExecutable,
-    ...input.args,
-  ];
-
-  try {
-    const plistXml = await renderManagedLaunchdPlist({
-      label,
-      programArguments,
-      launcher: input.launcher,
-      workingDirectory: input.cwd,
-      homeDir: input.homeDir,
-      ...(input.envFile !== null ? { envFiles: [input.envFile] } : {}),
-      env: input.env,
-      port: input.port,
-      runAtLoad: true,
-      keepAlive: mapRestartPolicyToKeepAlive(input.restart),
-      throttleInterval: DEFAULT_QUICK_RUN_RESTART_SEC,
-      exitTimeoutSec,
-      standardOutPath: logPath,
-      standardErrorPath: logPath,
-    });
-    const stamped = stampManagedLaunchdPlist(plistXml, 'quick-run', {
-      name,
-      cwd: input.cwd,
-      executable: input.declaredExecutable,
-      args: [...input.args],
-      env: sortedEnv,
-      envFile: input.envFile,
-      port: input.port,
-      memoryMb: input.memoryMb,
-      cpuPercent: input.cpuPercent,
-      restart: input.restart,
-      stopTimeoutMs,
-      logPath,
-    });
-    return {
-      label,
-      logPath,
-      contents: stamped.contents,
-      contentSha256: stamped.contentSha256,
-    };
-  } catch (error) {
-    mapLaunchdRefusal(error);
-  }
-}
-
 /** Create or update an owned macOS LaunchAgent for a quick-run process and start it. */
 export async function startQuickRunLaunchd(input: {
   driver: DevStandHostDriver;
@@ -185,6 +77,7 @@ export async function startQuickRunLaunchd(input: {
   cpuPercent: number;
   restart: QuickRunRestartPolicy;
   stopTimeoutMs: number;
+  processType?: QuickRunProcessType;
 }): Promise<StartQuickRunResult> {
   const { driver, name } = input;
   const plistPath = path.join(
@@ -229,6 +122,7 @@ export async function startQuickRunLaunchd(input: {
     cpuPercent: input.cpuPercent,
     restart: input.restart,
     stopTimeoutMs: input.stopTimeoutMs,
+    ...(input.processType !== undefined ? { processType: input.processType } : {}),
     homeDir: driver.homeDir,
     launchdLogRoot: driver.launchdLogRoot,
     launcher,
@@ -249,6 +143,7 @@ export async function startQuickRunLaunchd(input: {
 
   await mkdir(driver.launchdAgentsDir, { recursive: true });
   await mkdir(path.dirname(rendered.logPath), { recursive: true });
+  await rotateLaunchdLogFile(rendered.logPath);
 
   const existingSha =
     existingRead.status === 'present' ? sha256Hex(existingRead.bytes) : null;
@@ -346,6 +241,9 @@ export async function restartQuickRunLaunchd(
   owned: OwnedQuickRunUnitFile,
 ): Promise<RestartQuickRunResult> {
   const domain = await resolveQuickRunLaunchdDomain(driver);
+  await rotateLaunchdLogFile(
+    quickRunLaunchdLogPath(driver.launchdLogRoot, owned.ownership.name),
+  );
   if (await signQuickRunLaunchd(driver, owned)) {
     /* launchd reads a plist only when the job is loaded: a kickstart would run the old command. */
     let migratedInspection: LaunchdAgentInspection;
@@ -473,6 +371,9 @@ export async function deleteQuickRunLaunchd(
     mapLaunchdRefusal(error);
   }
   await orNullWhenAbsent(() => unlink(owned.path));
+  await removeLaunchdProcessLogs(
+    quickRunLaunchdLogPath(driver.launchdLogRoot, owned.ownership.name),
+  );
   return {
     name: owned.ownership.name,
     unit: owned.unit,

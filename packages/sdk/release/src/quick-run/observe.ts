@@ -26,6 +26,7 @@ import {
 } from '../supervisor/launchd-managed-plist.ts';
 import {
   assertQuickRunName,
+  type QuickRunProcessType,
   QuickRunRefusal,
   type QuickRunRestartPolicy,
   quickRunUnitName,
@@ -53,6 +54,7 @@ export interface QuickRunStatusEntry {
   cpuPercent: number;
   restart: QuickRunRestartPolicy;
   stopTimeoutMs: number;
+  processType?: QuickRunProcessType;
   loadState: string;
   activeState: string;
   subState: string;
@@ -199,6 +201,9 @@ export function buildQuickRunStatusEntry(input: {
     cpuPercent: ownership.cpuPercent,
     restart: ownership.restart,
     stopTimeoutMs: ownership.stopTimeoutMs,
+    ...(ownership.processType !== undefined
+      ? { processType: ownership.processType }
+      : {}),
     loadState: snapshot?.loadState ?? 'unknown',
     activeState: snapshot?.activeState ?? 'unknown',
     subState: snapshot?.subState ?? 'unknown',

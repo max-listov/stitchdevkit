@@ -1,7 +1,11 @@
 import { readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import type { LoadedReleaseContext } from './accountability/inspect.ts';
-import { sdkDependencyPins, sdkPeerRanges } from './consumer-dependency-overrides.ts';
+import {
+  type PreviewPin,
+  sdkDependencyPins,
+  sdkPeerRanges,
+} from './consumer-dependency-overrides.ts';
 import { resolveConsumerInstallRoots } from './consumer-install-roots.ts';
 import {
   assertConsumerSdkTopology,
@@ -21,10 +25,13 @@ import {
 import {
   assertApplicationSharesPeers,
   assertInstalledSdkDependencyPins,
+  installedDependencyMatchesPin,
+  installedPeerMatchesRange,
   installedSdk,
 } from './installed-sdk-provider.ts';
 import { DEVKIT_PACKAGE_NAME } from './package-identity.ts';
 import { readPackageImportInventory } from './package-import-inventory.ts';
+import { packagePreviewPins } from './package-preview.ts';
 import {
   assertPackageManagerSupply,
   packageSupplyOf,
@@ -110,7 +117,10 @@ interface SdkPinPlan {
   readonly platform: ReadonlyArray<readonly [string, string]>;
 }
 
-async function prepareSdkPinPlan(sdk: ResolvedSdk): Promise<SdkPinPlan> {
+async function prepareSdkPinPlan(
+  sdk: ResolvedSdk,
+  previews?: ReadonlyMap<string, PreviewPin>,
+): Promise<SdkPinPlan> {
   assertPackageManagerSupply(sdk.metadata);
   const inventory = await readPackageImportInventory(sdk.root, sdk.metadata);
   const wanted: WantedSpecifier[] = [];
@@ -126,7 +136,10 @@ async function prepareSdkPinPlan(sdk: ResolvedSdk): Promise<SdkPinPlan> {
     const dependency = SdkMetadataSchema.parse(
       JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')),
     );
-    if (dependency.name !== name || dependency.version !== version)
+    if (
+      dependency.name !== name ||
+      !installedDependencyMatchesPin(name, dependency.version, version, previews)
+    )
       throw new Error(
         `devkit-sdk-dependency-version-mismatch: ${name}@${dependency.version} !== ${version}`,
       );
@@ -139,7 +152,10 @@ async function prepareSdkPinPlan(sdk: ResolvedSdk): Promise<SdkPinPlan> {
     const peer = SdkMetadataSchema.parse(
       JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')),
     );
-    if (peer.name !== name || !Bun.semver.satisfies(peer.version, range))
+    if (
+      peer.name !== name ||
+      !installedPeerMatchesRange(name, peer.version, range, previews)
+    )
       throw new Error(
         `devkit-sdk-peer-version-mismatch: ${name}@${peer.version} does not satisfy ${range}`,
       );
@@ -180,6 +196,7 @@ async function peerRequestersForBoundary(input: {
 async function verifyBatchedPinPlan(
   plan: SdkPinPlan,
   slice: ReadonlyArray<string | null>,
+  previews?: ReadonlyMap<string, PreviewPin>,
 ): Promise<void> {
   const providers: ResolvedSdk[] = [];
   for (const [index, { name, specifier }] of plan.wanted.entries()) {
@@ -199,7 +216,10 @@ async function verifyBatchedPinPlan(
   }
   for (const [name, version] of plan.platform) {
     const provider = providers[plan.wanted.findIndex((item) => item.name === name)];
-    if (provider?.metadata.version !== version)
+    if (
+      provider === undefined ||
+      !installedDependencyMatchesPin(name, provider.metadata.version, version, previews)
+    )
       throw new Error(`devkit-sdk-dependency-version-mismatch: ${name}`);
   }
 }
@@ -281,6 +301,7 @@ async function verifyInstalledSdkPinsAndPeers(input: {
   sdkPeers: Readonly<Record<string, string>>;
   bunExecutable: string;
   frozenRoot?: string;
+  previews?: ReadonlyMap<string, PreviewPin>;
 }): Promise<number> {
   const uniqueSdks: ResolvedSdk[] = [];
   const seenSdkRoots = new Set<string>();
@@ -315,6 +336,7 @@ async function verifyInstalledSdkPinsAndPeers(input: {
             onlySdk.root,
             onlySdk.metadata,
             input.bunExecutable,
+            input.previews,
           )
         : Promise.resolve(),
       onlyBoundary
@@ -350,7 +372,7 @@ async function verifyInstalledSdkPinsAndPeers(input: {
     ),
   );
   const [pinPlanOutcomes, requesterOutcomes] = await Promise.all([
-    Promise.allSettled(uniqueSdks.map((sdk) => prepareSdkPinPlan(sdk))),
+    Promise.allSettled(uniqueSdks.map((sdk) => prepareSdkPinPlan(sdk, input.previews))),
     Promise.allSettled(
       uniqueBoundaries.map(({ boundary }) =>
         peerRequestersForBoundary({
@@ -449,6 +471,7 @@ async function verifyInstalledSdkPinsAndPeers(input: {
         await verifyBatchedPinPlan(
           pinOutcome.value,
           resolvedOutcome.value.slice(slice.start, slice.start + slice.count),
+          input.previews,
         );
       }
       checked.add(sdk.root);
@@ -544,6 +567,7 @@ async function assertNpmConsumerSdkDependencies(
     throw new Error('DevKit npm package absent from consumer declarations');
   }
 
+  const previews = await packagePreviewPins(loaded.root);
   const [topologyOutcome, importsOutcome] = await Promise.allSettled([
     assertConsumerSdkTopology({
       consumerRoot: loaded.root,
@@ -552,6 +576,7 @@ async function assertNpmConsumerSdkDependencies(
       packageContents: {},
       sdkDependencies,
       sdkPeers,
+      previews,
     }),
     findUndeclaredSdkImports({
       consumerRoot: loaded.root,
@@ -570,6 +595,7 @@ async function assertNpmConsumerSdkDependencies(
     resolvedSdks,
     sdkPeers,
     bunExecutable,
+    previews,
   });
 
   return {
@@ -634,6 +660,7 @@ export async function assertConsumerSdkDependencies(
     });
     const sdkDependencies = sdkDependencyPins(verified);
     const sdkPeers = sdkPeerRanges(verified);
+    const previews = await packagePreviewPins(loaded.root);
     const [topologyOutcome, importsOutcome, resolvedSdksOutcome] =
       await Promise.allSettled([
         assertConsumerSdkTopology({
@@ -643,6 +670,7 @@ export async function assertConsumerSdkDependencies(
           packageContents: {},
           sdkDependencies,
           sdkPeers,
+          previews,
         }),
         findUndeclaredSdkImports({
           consumerRoot: loaded.root,
@@ -668,6 +696,7 @@ export async function assertConsumerSdkDependencies(
       sdkPeers,
       bunExecutable,
       frozenRoot: frozen.root,
+      previews,
     });
   } finally {
     await frozen.scratch.release();

@@ -1,12 +1,15 @@
 import { describe, expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { parseArguments } from '../src/cli-arguments.ts';
 import { auditExitCode } from '../src/cli-backlog-report.ts';
 import { runSemanticCli } from '../src/cli-run.ts';
+import { PARTICIPANT_ROLES } from '../src/participant-identity.ts';
 import type { ParticipantIdentityIssue } from '../src/participant-identity-audit.ts';
 import { templateNames } from '../src/policy-plugins.ts';
+import { RepositoryPolicySchema } from '../src/repository-content-contract.ts';
 import { ownerEnvironment } from './fixtures/owner-zone.ts';
 
 const environment = await ownerEnvironment();
@@ -71,6 +74,29 @@ describe('the argument registry', () => {
     expect(parseArguments(['--report'])).toEqual({
       status: 'refused',
       message: '--report requires a value',
+    });
+  });
+
+  test('a flag followed by a switch is refused rather than consuming the switch as its value', () => {
+    const pairs: ReadonlyArray<readonly [string, string]> = [
+      ['--participant', '--help'],
+      ['--participant-policy', '--help'],
+      ['--project', '--write'],
+      ['--raw-artifact-registry', '--help'],
+      ['--report', '--json'],
+    ];
+    for (const [flag, switchFlag] of pairs) {
+      expect(parseArguments([flag, switchFlag])).toEqual({
+        status: 'refused',
+        message: `${flag} requires a value`,
+      });
+    }
+    expect(
+      parseArguments(['--raw-artifact-registry', 'data/artifacts.json', 'docs']),
+    ).toEqual({
+      status: 'parsed',
+      options: new Map([['--raw-artifact-registry', 'data/artifacts.json']]),
+      paths: ['docs'],
     });
   });
 });
@@ -273,12 +299,65 @@ describe('stamp and reply-to', () => {
     const root = await project({});
     expect((await cli(['stamp'], root)).code).toBe(2);
     expect((await cli(['stamp', 'a.md', '--report', 'r'], root)).code).toBe(2);
+    const emptyReport = await cli(['stamp', 'a.md', '--report', ''], root);
+    expect(emptyReport.code).toBe(2);
+    expect(emptyReport.err).toContain('Usage: devkit-quality stamp');
     const participant = await cli(
       ['stamp', '--participant', 'role=implemented', 'a.md', 'b.md'],
       root,
     );
     expect(participant.code).toBe(2);
     expect(participant.err).toContain('stamp --participant role=implemented');
+    expect(participant.err).toContain('--participant-policy');
+  });
+
+  test('stamp --help prints both modes to stdout, exits 0, and leaves files untouched', async () => {
+    const initial = document();
+    const root = await project({ 'task.md': initial });
+    const help = await cli(['stamp', '--help'], root);
+    expect(help.code).toBe(0);
+    expect(help.err).toBe('');
+    for (const token of [
+      'Usage: devkit-quality stamp [--completed] [--created] <document...>',
+      '--participant <fields>',
+      '--participant-policy <policy>',
+      '--project <project-key>',
+      '--created',
+      '--completed',
+      'key=value',
+      'JSON object with string values',
+      'participant-field-unknown',
+      'participant-policy-conflict',
+      'strictly one document',
+      '`--created` and `--completed` are ignored',
+      'ignored without --participant',
+      ...PARTICIPANT_ROLES,
+      ...RepositoryPolicySchema.options,
+    ]) {
+      expect(help.out).toContain(token);
+    }
+    const helpBeforeReport = await cli(['stamp', '--report', 'r', '--help'], root);
+    expect(helpBeforeReport.code).toBe(0);
+    expect(helpBeforeReport.err).toBe('');
+    expect(helpBeforeReport.out).toContain('--participant-policy');
+    const withParticipant = await cli(
+      ['stamp', '--participant', 'role=implemented', '--help', 'task.md'],
+      root,
+    );
+    expect(withParticipant.code).toBe(0);
+    expect(withParticipant.err).toBe('');
+    expect(withParticipant.out).toContain('--participant-policy');
+    expect(await readFile(path.join(root, 'task.md'), 'utf8')).toBe(initial);
+  });
+
+  test('stamp refuses a switch directly after a value flag with exit 2 and leaves the file untouched', async () => {
+    const initial = document();
+    const root = await project({ 'task.md': initial });
+    for (const flag of ['--participant', '--participant-policy', '--project']) {
+      const result = await cli(['stamp', flag, '--help', 'task.md'], root);
+      expect(result).toEqual({ code: 2, out: '', err: `${flag} requires a value` });
+    }
+    expect(await readFile(path.join(root, 'task.md'), 'utf8')).toBe(initial);
   });
 
   test('a participant row with a missing field is refused with the document named', async () => {
@@ -589,6 +668,32 @@ describe('the backlog command', () => {
     const registered = await cli(['backlog', '--keys', ''], root);
     expect(registered.code).toBe(1);
     expect(registered.out).toContain('unknown-repository-key');
+  });
+
+  test('backlog reads --raw-artifact-registry as an option rather than a positional path', async () => {
+    const raw = 'Quoted: docs/backlog/inbox/2026-09-01-a.md\n';
+    const digest = createHash('sha256').update(raw).digest('hex');
+    const root = await project({
+      'docs/backlog/inbox/2026-09-01-a.md': task('inbox'),
+      'docs/sources/record.md': raw,
+      'data/artifacts.json': JSON.stringify({
+        schemaVersion: 1,
+        files: [{ path: 'docs/sources/record.md', sha256: digest }],
+      }),
+    });
+    expect((await cli(['backlog'], root)).code).toBe(1);
+    const sealed = await cli(
+      ['backlog', '--raw-artifact-registry', 'data/artifacts.json'],
+      root,
+    );
+    expect(sealed.code).toBe(0);
+    expect(sealed.out).toContain('✅ backlog contract');
+    const missing = await cli(['backlog', '--raw-artifact-registry', '--help'], root);
+    expect(missing).toEqual({
+      code: 2,
+      out: '',
+      err: '--raw-artifact-registry requires a value',
+    });
   });
 
   test('the audit prints its own JSON and exits by what it found', async () => {

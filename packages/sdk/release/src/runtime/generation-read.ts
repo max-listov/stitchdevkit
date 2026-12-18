@@ -3,6 +3,10 @@ import { z } from 'zod';
 import { GitShaSchema } from '../../../src/index.ts';
 import type { ReleaseProcessContext } from '../contract/adapters.ts';
 import {
+  type PreviousBuildAssetDigestMap,
+  PreviousBuildAssetDigestMapSchema,
+} from '../contract/previous-build-assets-contract.ts';
+import {
   type ReleaseProcessBinding,
   ReleaseProcessBindingMapSchema,
 } from '../process/process-binding.ts';
@@ -13,6 +17,7 @@ import {
   verifyRuntimeGenerationLauncher,
 } from './generation.ts';
 import {
+  ObservationRuntimeGenerationSchema,
   type RuntimeGeneration,
   RuntimeGenerationSchema,
 } from './generation-contract.ts';
@@ -31,6 +36,63 @@ const RetainedReleaseSchema = z.object({
 });
 
 type RetainedRelease = z.infer<typeof RetainedReleaseSchema>;
+
+/** Maximum byte size accepted when reading a retained release metadata file. */
+export const MAX_RELEASE_METADATA_BYTES = 16 * 1024 * 1024;
+
+const RetainedPreviousBuildAssetHeaderSchema = z.object({
+  sha: GitShaSchema,
+  previousBuildAssetDigests: PreviousBuildAssetDigestMapSchema.optional(),
+});
+
+const RetainedObservationGenerationsSchema = z.object({
+  previousSha: GitShaSchema.nullable(),
+  runtimeGenerations: z.record(z.string(), ObservationRuntimeGenerationSchema).optional(),
+});
+
+export interface RetainedPreviousBuildAssetRecord {
+  readonly sha: string;
+  readonly previousSha?: string | null;
+  readonly previousBuildAssetDigests?: PreviousBuildAssetDigestMap;
+  readonly runtimeGenerations?: Record<string, RuntimeGeneration>;
+}
+
+/**
+ * Reads only the fields needed to reconcile a retained release's previous-build assets during
+ * observation, keeping `readRetainedRelease` strict for activation and recovery.
+ *
+ * When `previousBuildAssetDigests` is present, `runtimeGenerations` is not parsed so additive
+ * fields written by a newer engine cannot block reconciliation. Otherwise `previousSha` and
+ * `runtimeGenerations` are parsed through `ObservationRuntimeGenerationSchema` for the
+ * pre-0.319.0 compatibility window.
+ */
+export async function readRetainedPreviousBuildAssetRecord(
+  releaseRoot: string,
+  options?: { readonly signal?: AbortSignal },
+): Promise<RetainedPreviousBuildAssetRecord | null> {
+  let raw: unknown;
+  try {
+    raw = await readJson(releaseRoot, '.release.json', options?.signal);
+  } catch (error) {
+    if (error instanceof ManagedFileError && error.code === 'FILE_NOT_FOUND') return null;
+    throw error;
+  }
+  const header = RetainedPreviousBuildAssetHeaderSchema.parse(raw);
+  if (header.previousBuildAssetDigests !== undefined) {
+    return {
+      sha: header.sha,
+      previousBuildAssetDigests: header.previousBuildAssetDigests,
+    };
+  }
+  const generations = RetainedObservationGenerationsSchema.parse(raw);
+  return {
+    sha: header.sha,
+    previousSha: generations.previousSha,
+    ...(generations.runtimeGenerations !== undefined
+      ? { runtimeGenerations: generations.runtimeGenerations }
+      : {}),
+  };
+}
 
 /** The retained record of the release at `releaseRoot`, or `null` when it has none yet. */
 export async function readRetainedRelease(
@@ -71,15 +133,20 @@ function generationOf(
   return assertRuntimeGeneration(generation, name, binding, context.stateRoot);
 }
 
-async function readJson(root: string, relative: string): Promise<unknown> {
+async function readJson(
+  root: string,
+  relative: string,
+  signal?: AbortSignal,
+): Promise<unknown> {
   const boundary = await createManagedFileBoundary({
     root,
-    maxReadBytes: 16 * 1024 * 1024,
+    maxReadBytes: MAX_RELEASE_METADATA_BYTES,
   });
   const source = await boundary.read(relative, {
     rejectSymlinks: true,
     singleLink: true,
     stable: true,
+    ...(signal ? { signal } : {}),
   });
   return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(source.bytes));
 }

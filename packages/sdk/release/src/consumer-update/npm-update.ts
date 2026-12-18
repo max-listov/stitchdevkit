@@ -1,8 +1,7 @@
-import { mkdir, realpath, rename, rm, rmdir } from 'node:fs/promises';
+import { mkdir, realpath, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { withExclusiveLock, writeFileAtomic } from 'stitchkit/files';
 import { loadSelf } from '../../../src/accountability/inspect.ts';
-import { CONSUMER_RECEIPT_PATH } from '../../../src/accountability/schemas.ts';
 import {
   ambientEnvironmentWithoutInspector,
   requireExitZero,
@@ -32,7 +31,7 @@ import { qualityPluginsCommandIn } from '../../../src/consumer-update/plan.ts';
 import { scanConsumerReferences } from '../../../src/consumer-update/stale-references.ts';
 import { inspectConsumerUpdateAdoptionRequirement } from '../../../src/consumer-update/transaction.ts';
 import { warmWorkspaceTarballCache } from '../../../src/consumer-update/workspace-tarballs.ts';
-import { isMissing, statOrNull } from '../../../src/fs-presence.ts';
+import { statOrNull } from '../../../src/fs-presence.ts';
 import {
   ACTION_REQUIRED_EXIT,
   acquireRunScratch,
@@ -40,6 +39,10 @@ import {
   runConsumerMechanicalMigrations,
   verifyInstalledRelease,
 } from '../../../src/index.ts';
+import {
+  cleanupLegacyFormsForPackage,
+  removeEmptyDir,
+} from '../../../src/legacy-consumer-cleanup.ts';
 import type { GithubReleasesNodeUpdateSource } from '../node/update/source-github-releases.ts';
 import { pruneDependencyStore } from './dependency-store.ts';
 import { DEFAULT_NPM_REGISTRY, verifySignedNpmArchive } from './npm-signed-archive.ts';
@@ -143,11 +146,7 @@ async function applyNpmTransaction(
         archiveDir !== plan.consumerRoot &&
         archiveDir.startsWith(`${plan.consumerRoot}${path.sep}`)
       ) {
-        await rmdir(archiveDir).catch((error: unknown) => {
-          // tolerates: archive directory already absent or non-empty after removing receipt archive.
-          const code = error instanceof Error && 'code' in error ? error.code : undefined;
-          if (!isMissing(error) && code !== 'ENOTEMPTY') throw error;
-        });
+        await removeEmptyDir(archiveDir);
       }
     }
 
@@ -182,9 +181,13 @@ async function applyNpmTransaction(
     }
 
     const verified = await verifyInstalledRelease({ root: plan.consumerRoot });
-    if (verified.source !== 'npm' || verified.version !== plan.targetVersion) {
+    if (
+      verified.source !== 'npm' ||
+      verified.version !== plan.targetVersion ||
+      verified.devDelivery !== undefined
+    ) {
       throw new Error(
-        `consumer-update-npm-verification-mismatch: expected npm ${plan.targetVersion}, got ${verified.source} ${verified.version}`,
+        `consumer-update-npm-verification-mismatch: expected npm ${plan.targetVersion}, got ${verified.source} ${verified.version}${verified.source === 'npm' && verified.devDelivery !== undefined ? ' (preview still active)' : ''}`,
       );
     }
     if (verified.integrity !== signedIntegrity) {
@@ -197,6 +200,11 @@ async function applyNpmTransaction(
     const committedBackup = backup;
     backup = null;
     await commitAndRemoveNpmUpdateBackup(plan.consumerRoot, committedBackup.backupRoot);
+    if (plan.cleanupLegacyDevkit) {
+      await cleanupLegacyFormsForPackage(plan.consumerRoot, DEVKIT_PACKAGE_NAME, {
+        removeLegacyPreviewArchive: true,
+      });
+    }
     return { integrity: verified.integrity };
   } catch (error) {
     if (backup !== null) {
@@ -225,6 +233,38 @@ async function applyNpmTransaction(
  * signed GitHub Releases (`surfaceUpdateSource.kind === 'github-releases'`) without a local
  * private `origin-profile.json`.
  */
+/**
+ * What an update that moves nothing says instead of `updated X -> X`.
+ *
+ * Without `--version` the target is GitHub's answer for the latest public release, and GitHub serves
+ * that answer from a cache (`max-age=60` when it was measured): a consumer updated in the minute after
+ * a publication was told `updated 0.318.0 -> 0.318.0` while npm already served 0.318.1, and read it as
+ * an update. So the line names where the version came from and how to take a release just published.
+ */
+function unchangedVersionNote(
+  plan: Pick<
+    ConsumerNpmPlan,
+    | 'mode'
+    | 'installedVersion'
+    | 'targetVersion'
+    | 'retireReceiptPath'
+    | 'cleanupLegacyDevkit'
+  >,
+  requestedVersion: string | undefined,
+): string | null {
+  if (
+    plan.mode !== 'npm-update' ||
+    plan.retireReceiptPath !== null ||
+    plan.cleanupLegacyDevkit ||
+    plan.installedVersion !== plan.targetVersion
+  )
+    return null;
+  const current = `already at public npm ${DEVKIT_PACKAGE_NAME} ${plan.targetVersion}`;
+  return requestedVersion !== undefined
+    ? `${current}, the version asked for`
+    : `${current}, the latest public release GitHub answered; GitHub caches that answer for about a minute after a release is published, so one published since is taken with --version X.Y.Z`;
+}
+
 export async function runPublicNpmConsumerUpdate(
   run: ConsumerUpdateRun,
   githubSource: GithubReleasesNodeUpdateSource,
@@ -252,7 +292,9 @@ export async function runPublicNpmConsumerUpdate(
       .map((entry) => entry.relative)
       .join(', ');
     const retiredItems = [
-      ...(plan.retireReceiptPath ? [CONSUMER_RECEIPT_PATH] : []),
+      ...(plan.retireReceiptPath
+        ? [path.relative(plan.consumerRoot, plan.retireReceiptPath)]
+        : []),
       ...(plan.retireArchivePath
         ? [path.relative(plan.consumerRoot, plan.retireArchivePath)]
         : []),
@@ -264,12 +306,20 @@ export async function runPublicNpmConsumerUpdate(
       includePassport: true,
     });
     run.exitCode = 0;
+    const unchanged = unchangedVersionNote(plan, request.version);
     const action =
       plan.mode === 'migrate-from-origin'
         ? `preview: migrate ${plan.installedVersion} (origin-suite) -> public npm ${DEVKIT_PACKAGE_NAME}@${plan.targetVersion}`
-        : plan.mode === 'npm-update'
-          ? `preview: update public npm ${DEVKIT_PACKAGE_NAME} ${plan.installedVersion} -> ${plan.targetVersion}`
-          : `preview: adopt public npm ${DEVKIT_PACKAGE_NAME}@${plan.targetVersion}`;
+        : unchanged !== null
+          ? `preview: ${unchanged}; it would be reinstalled and verified`
+          : plan.mode === 'npm-update'
+            ? plan.installedVersion === null
+              ? `preview: switch ${DEVKIT_PACKAGE_NAME} to public npm ${DEVKIT_PACKAGE_NAME}@${plan.targetVersion}`
+              : plan.retireReceiptPath !== null &&
+                  plan.installedVersion === plan.targetVersion
+                ? `preview: switch ${DEVKIT_PACKAGE_NAME} from preview to public npm ${DEVKIT_PACKAGE_NAME}@${plan.targetVersion}`
+                : `preview: update public npm ${DEVKIT_PACKAGE_NAME} ${plan.installedVersion} -> ${plan.targetVersion}`
+            : `preview: adopt public npm ${DEVKIT_PACKAGE_NAME}@${plan.targetVersion}`;
     const retireDetail =
       retiredItems.length > 0 ? `; retire ${retiredItems.join(', ')}` : '';
     return runResult(run, 'dry-run', `${action} (${manifestsSummary}${retireDetail})`);
@@ -380,12 +430,20 @@ export async function runPublicNpmConsumerUpdate(
 
   run.exitCode = 0;
   const manifestsSummary = plan.manifestUpdates.map((entry) => entry.relative).join(', ');
+  const unchanged = unchangedVersionNote(plan, request.version);
   const appliedSummary =
     plan.mode === 'migrate-from-origin'
       ? `migrated ${plan.installedVersion} (origin-suite) -> public npm ${DEVKIT_PACKAGE_NAME}@${plan.targetVersion}`
-      : plan.mode === 'npm-update'
-        ? `updated public npm ${DEVKIT_PACKAGE_NAME} ${plan.installedVersion} -> ${plan.targetVersion}`
-        : `installed public npm ${DEVKIT_PACKAGE_NAME}@${plan.targetVersion}`;
+      : unchanged !== null
+        ? `${unchanged}; reinstalled`
+        : plan.mode === 'npm-update'
+          ? plan.installedVersion === null
+            ? `switched ${DEVKIT_PACKAGE_NAME} to public npm ${DEVKIT_PACKAGE_NAME}@${plan.targetVersion}`
+            : plan.retireReceiptPath !== null &&
+                plan.installedVersion === plan.targetVersion
+              ? `switched ${DEVKIT_PACKAGE_NAME} from preview to public npm ${DEVKIT_PACKAGE_NAME}@${plan.targetVersion}`
+              : `updated public npm ${DEVKIT_PACKAGE_NAME} ${plan.installedVersion} -> ${plan.targetVersion}`
+          : `installed public npm ${DEVKIT_PACKAGE_NAME}@${plan.targetVersion}`;
   return runResult(
     run,
     'applied',

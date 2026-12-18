@@ -279,6 +279,14 @@ describe('the verb a repository calls instead of its own copy', () => {
     expect(usage.exitCode).toBe(2);
     expect(usage.stderr).toContain('devkit-quality stamp');
   });
+
+  test('stamp --help prints participant flags on stdout and exits 0', async () => {
+    const help = await runProcess(['bun', cli, 'stamp', '--help'], process.cwd());
+    expect(help.exitCode).toBe(0);
+    expect(help.stderr).toBe('');
+    expect(help.stdout).toContain('--participant <fields>');
+    expect(help.stdout).toContain('--participant-policy <policy>');
+  });
 });
 
 const JOURNALLED = `---

@@ -16,7 +16,11 @@ async function repository(files: readonly string[], uncommitted: readonly string
   const root = await tempRoot('stitchdevkit-release-tree-');
   for (const file of [...files, ...uncommitted]) {
     await mkdir(path.dirname(path.join(root, file)), { recursive: true });
-    await writeFile(path.join(root, file), `${file}\n`);
+    /* A manifest is read before the tree is asked, so it has to be one. */
+    await writeFile(
+      path.join(root, file),
+      file.endsWith('package.json') ? '{ "name": "fixture" }\n' : `${file}\n`,
+    );
   }
   await git(root, 'init', '-b', 'main');
   await git(root, 'add', ...files);

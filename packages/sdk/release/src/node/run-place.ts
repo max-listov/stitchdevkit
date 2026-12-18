@@ -120,6 +120,20 @@ const TERMINAL_INTERRUPTS: NodeRunInterrupts = {
  * every outcome, and the scope this process opened is stopped by name; a scope it was started
  * inside belongs to whoever opened it, and stopping it from here would end this process too.
  */
+/** The disk's refusal, asked again after the run gave back what it could; `null` when it may start. */
+async function diskRefusalAfterReclaim(
+  disk: RunDiskGuard | null | undefined,
+  reclaim: (() => Promise<string | null>) | undefined,
+  report: (line: string) => void,
+): Promise<string | null> {
+  const full = (await disk?.refusal()) ?? null;
+  if (full === null || reclaim === undefined) return full;
+  const reclaimed = await reclaim();
+  if (reclaimed === null) return full;
+  report(`→ ${reclaimed}`);
+  return (await disk?.refusal()) ?? null;
+}
+
 export async function withNodeRunPlace<T>(input: {
   label: string;
   /** Project of an unmanaged run, when the current checkout does not supply a passport. */
@@ -134,6 +148,12 @@ export async function withNodeRunPlace<T>(input: {
   wait?: NodeRunWait;
   /** Where the lines about the envelope, the place and the queue go; standard output by default. */
   report?: (line: string) => void;
+  /**
+   * What the run gives back before a full disk refuses it, as the line that says so, or `null`
+   * when there was nothing: the scratch its own earlier runs left when they were killed. Asked only
+   * when the disk is short, and the disk is asked again after it.
+   */
+  reclaim?: () => Promise<string | null>;
   inside: (held: HeldNodeRun | null) => Promise<T>;
   unmanaged: (run: UnmanagedNodeRun) => Promise<T>;
   granted: (run: GrantedNodeRun) => Promise<T>;
@@ -210,7 +230,7 @@ export async function withNodeRunPlace<T>(input: {
       : input.deps.disk;
   try {
     /* Before the line: a run that would be refused for the disk does not wait an hour to learn it. */
-    const full = await disk?.refusal();
+    const full = await diskRefusalAfterReclaim(disk, input.reclaim, report);
     if (full) return { status: 'refused', message: full };
     const taken = await (input.deps?.take ?? takeNodeRunPlace)({
       label: input.label,

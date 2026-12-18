@@ -4,7 +4,7 @@ description: Single-command process launcher backed by Linux systemd and macOS l
 type: architecture
 status: active
 created: 2026-12-09 13:52 +04:00
-updated: 2026-12-13 00:12 +04:00
+updated: 2026-12-17 23:42 +04:00
 ---
 
 # Running a process without a declaration file
@@ -88,7 +88,7 @@ Each legacy PM2 command maps to exactly one DevKit command:
 | `pm2 logs <name>` | `devkit process logs <name>` | Reads `journald` output on Linux or the LaunchAgent log file on macOS (`-n <lines>`, `-f`/`--follow`). |
 | `pm2 restart <name>` | `devkit process restart <name>` | Restarts the owned service (`systemctl reset-failed` + `restart` on Linux; `launchctl kickstart -k` / `bootstrap` on macOS). Re-run `devkit process run` after editing `.env` on macOS so `EnvironmentVariables` are refreshed. |
 | `pm2 stop <name>` | `devkit process stop <name>` | Stops the owned service (`systemctl stop` on Linux; `launchctl bootout` on macOS) while leaving its unit/plist file intact on disk. |
-| `pm2 delete <name>` | `devkit process delete <name>` | Stops, disables/boots out, removes the owned `.service` or `.plist` file, and cleans up supervisor state. |
+| `pm2 delete <name>` | `devkit process delete <name>` | Stops, disables/boots out, removes the owned `.service` or `.plist` file (plus `<name>.log*` and its rotated generations on macOS), and cleans up supervisor state. |
 | `pm2 save` | `devkit process run ./bot.ts` | Persistence is automatic (`systemctl enable --now` on Linux; `RunAtLoad` in `~/Library/LaunchAgents/` on macOS), so there is no separate process-list dump step. |
 | `pm2 startup` | `devkit process status <name>` | Boot/login persistence is handled directly by `systemd` (`WantedBy=multi-user.target`) or `launchd` (`RunAtLoad=true`); status reports `boot=enabled`. |
 | `pm2 monit` | `apps` | Opens the live interactive host operator console (`apps top` sorts every process on the node by current memory). |
@@ -133,7 +133,40 @@ is passed verbatim to the process:
   (default `15000`), written to `TimeoutStopSec=<ms>ms` on Linux `systemd` and
   `ExitTimeOut=<ceil(ms/1000)>` on macOS `launchd`, preserved by `export`, shown in `status`
   (`stop=<ms>ms` / `stopTimeoutMs`), and respected by stop/restart wait budgets.
+- `--process-type <Background|Standard|Adaptive|Interactive>`: optional macOS `launchd`
+  `ProcessType` key (derived from `LaunchdPlistConfigSchema.shape.processType`). Omitted by default
+  so plists keep their exact bytes without `ProcessType`. Recorded in `stitchdevkit-quick-run:v1`
+  ownership metadata (optional for existing plists without the field), surfaced in `status`/`list`
+  (`processType=<type>` / `processType`), and reloaded via `bootout` + `bootstrap` when changed.
+  Refused fail-closed on non-macOS hosts (`quick-run-args-invalid`) and omitted with a warning when
+  exporting to `devkit.dev.ts`. Upgrade the host-installed `devkit` surface to `0.319.0` or later
+  before setting `--process-type` on a macOS host, because earlier strict readers reject the new
+  ownership key.
 - `--json`: emits structured JSON for scripting and automation.
+
+### macOS process log rotation
+
+Because `launchd` appends to `StandardOutPath`/`StandardErrorPath` through an open descriptor
+without rotating it, `packages/sdk/release/src/supervisor/launchd-log-rotation.ts` rotates
+`~/Library/Application Support/StitchDevKit/apps/logs/process/<name>.log` in place once it exceeds
+16 MiB (`LAUNCHD_PROCESS_LOG_MAX_BYTES`), preserving the inode under a non-blocking advisory
+`flock`:
+
+- The preceding bytes (capped at 16 MiB and aligned to a newline when trimming a larger file) are
+  streamed to a `0o600` `.log.1` archive, shifting older generations up to 3 backups
+  (`.log.1`..`.log.3`, `LAUNCHD_PROCESS_LOG_MAX_BACKUPS`).
+- The trailing 256 KiB of whole lines (`LAUNCHD_PROCESS_LOG_KEPT_BYTES`, plus any bounded bytes
+  appended during the archive copy) stay at offset `0` of `<name>.log`, and the file is truncated
+  so active `O_APPEND` descriptors continue writing immediately after the retained tail.
+- Rotation runs automatically during every scheduled `devkit update` (`apply` mode, every 15
+  minutes, even when held or unbound, without failing the update on a per-file error), on
+  `node-log-rotate` when the host profile uses `mode: "launchd"`, and on `devkit process run` /
+  `restart`.
+- Symlinks, non-regular files, and hardlinks are skipped untouched; non-regular staging or backup
+  files fail closed without modifying the active log.
+- `devkit process logs <name>` (`readLaunchdLogTail`) backfills from `.log.1`..`.log.3` within its
+  byte budget when the active file holds fewer lines than requested. `devkit process delete <name>`
+  removes `<name>.log`, any `.rotating` staging file, and numbered backup generations.
 
 Shell wrappers (`sh`, `bash`, `dash`, `zsh`, `fish`, `env`, and similar) are refused; pass a `.ts`
 or `.js` file directly (automatically invoked via verified `bun`) or a direct executable path.

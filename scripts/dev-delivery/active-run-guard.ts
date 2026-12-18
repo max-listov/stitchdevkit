@@ -105,7 +105,7 @@ function describeWaiterMatch(
 }
 
 /**
- * Refuse mutating a consumer checkout (`dev:deliver`, `dev:restore`, `dev:deliver --preview`)
+ * Refuse mutating a consumer checkout (`dev:deliver --consumer ... --preview`)
  * whenever the node's DevKit run queue holds or queues a `verify` (or `gate`) run for the same
  * checkout. Uses a strict three-tier checkout match so a run on a different checkout of the same
  * project never causes a false refusal while raw `devkit run --kind verify -- <cmd>` runs without

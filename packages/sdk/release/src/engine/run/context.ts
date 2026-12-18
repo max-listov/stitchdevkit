@@ -267,6 +267,7 @@ export async function openReleaseRun(
     attemptId,
     startedAt,
     progress,
+    sourceReady: admission.source.status === 'ready',
   });
   const attemptNumber =
     options.command === 'auto' ||

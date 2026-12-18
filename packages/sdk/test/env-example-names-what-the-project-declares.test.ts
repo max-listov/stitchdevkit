@@ -110,3 +110,53 @@ test('a declared project without an example fails, and a project with no declara
     )?.detail,
   ).toContain('project-declaration-invalid');
 });
+
+test('a schemaVersion 2 declaration with secret flags and number shape is checked by variable name', async () => {
+  const v2 = JSON.stringify({
+    schemaVersion: 2,
+    kind: 'application',
+    identity: { slug: 'fixture', name: 'Fixture', description: { en: 'Fixture' } },
+    roles: [
+      {
+        name: 'worker',
+        commands: {
+          development: { executable: 'bun', args: ['worker.ts'] },
+          production: { executable: 'bun', args: ['worker.ts'] },
+        },
+        drainFloorMs: 0,
+      },
+    ],
+    build: {
+      command: { executable: 'bun', args: ['run', 'build'] },
+      artifacts: ['dist'],
+    },
+    requires: [],
+    release: {},
+    env: {
+      variables: [
+        { name: 'SESSION_SIGNING', shape: 'string', required: true, secret: true },
+        { name: 'SAMPLE_RATE', shape: 'number', required: false, secret: false },
+      ],
+    },
+  });
+  expect(
+    await environmentExampleCheck(
+      await project({ declaration: v2, example: 'SESSION_SIGNING=\nSAMPLE_RATE=0.25\n' }),
+    ),
+  ).toEqual({
+    id: 'env-example',
+    status: 'passed',
+    blocking: true,
+    detail: '.env.example names the 2 variable(s) project.json declares',
+  });
+  expect(
+    await environmentExampleCheck(
+      await project({ declaration: v2, example: 'SESSION_SIGNING=\n' }),
+    ),
+  ).toEqual({
+    id: 'env-example',
+    status: 'failed',
+    blocking: true,
+    detail: '.env.example lacks SAMPLE_RATE declared in project.json',
+  });
+});

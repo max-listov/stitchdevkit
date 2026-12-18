@@ -4,7 +4,7 @@ description: The grammar of a reference between tasks, one checker with a repair
 type: architecture
 status: active
 created: 2026-09-01
-updated: 2026-11-28 10:38 +08:00
+updated: 2026-12-17 23:06 +04:00
 ---
 
 # Backlog reference contract
@@ -753,7 +753,8 @@ with exact `path` and `sha256`. The boundary is drawn apart on purpose: `validat
 ```
 
 Each registered file must be an ordinary `.md` in the immediate set
-`<declared-documentation-root>/evidence/<slug>/<name>.md`, outside the backlog. The check rejects
+`<declared-documentation-root>/sources/<name>.md` or
+`<declared-documentation-root>/sources/<slug>/<name>.md`, outside the backlog (`<declared-documentation-root>/evidence/` is reserved for version 3 task evidence manifests checked by `devkit-quality evidence` and is refused here). The check rejects
 duplicates, traversal, wildcards, a symlink of the file or of a parent, a missing file and a mismatched
 SHA-256 before giving a result. All entries are checked, even outside the actual markdown scan;
 the registry adds no right to read new documentation roots. A repeated read of the bytes
@@ -767,7 +768,7 @@ does not check stage paths in prose, but it serves examples and the documentatio
 seals nothing. A `>` blockquote and the word "verbatim" in the header are no exception: `>` is
 markup, notes and callouts are written in it too, and a statement in the header does not fix the bytes.
 So `stage-in-reference` in the prose of a document outside the backlog names the path to the seal:
-`evidence/<slug>/<name>.md` under the file's nearest expanded documentation root, outside all backlog
+`sources/<name>.md` (or `sources/<slug>/<name>.md`) under the file's nearest expanded documentation root, outside all backlog
 roots. The bytes are moved there unchanged, and the path with its exact `sha256` is written into the registry.
 A file under a backlog root (a task, an outbox parcel, a README) gets no such hint: it is never
 a raw artifact.

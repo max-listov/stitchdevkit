@@ -21,10 +21,12 @@ import {
 } from '../supervisor/unit-hidden-paths.ts';
 import {
   assertQuickRunName,
+  assertQuickRunProcessType,
   assertQuickRunStopTimeoutMs,
   DEFAULT_QUICK_RUN_STOP_TIMEOUT_MS,
   deriveQuickRunName,
   normalizeQuickRunCommand,
+  type QuickRunProcessType,
   QuickRunRefusal,
   type QuickRunRestartPolicy,
   quickRunUnitName,
@@ -71,6 +73,7 @@ interface StartQuickRunInput {
   bunPath?: string;
   restart?: QuickRunRestartPolicy;
   stopTimeoutMs?: number;
+  processType?: QuickRunProcessType;
   driver?: DevStandHostDriver;
 }
 
@@ -134,6 +137,16 @@ export async function startQuickRun(
 ): Promise<StartQuickRunResult> {
   const driver = input.driver ?? createDefaultDevStandHostDriver();
   assertQuickRunSupportedHost(driver, 'run');
+  const processType =
+    input.processType !== undefined
+      ? assertQuickRunProcessType(input.processType)
+      : undefined;
+  if (processType !== undefined && driver.platform !== 'darwin') {
+    throw new QuickRunRefusal(
+      'quick-run-args-invalid',
+      '--process-type is only supported on macOS (launchd)',
+    );
+  }
   assertQuickRunRootForSystemUnitDir(driver, 'run');
 
   const normalized = normalizeQuickRunCommand(input.command);
@@ -203,6 +216,7 @@ export async function startQuickRun(
       cpuPercent: defaults.cpuPercent,
       restart: input.restart ?? 'on-failure',
       stopTimeoutMs,
+      ...(processType !== undefined ? { processType } : {}),
     });
   }
 

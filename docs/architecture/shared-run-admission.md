@@ -4,7 +4,7 @@ description: One node slot, workload lifetime and enforcement envelope for all c
 type: architecture
 status: active
 created: 2026-10-01 22:54 +07:00
-updated: 2026-12-13 23:47 +04:00
+updated: 2026-12-17 15:27 +04:00
 ---
 
 # Shared admission of resource-bounded runs
@@ -349,6 +349,13 @@ A node names how full its disk may get in `disk-guard.json` beside its run polic
 filesystem with less free space is refused before it stands in the line
 (`run-disk-guard-refused`), and the refusal names the threshold, the free space and the largest
 build directories the node knows, by project.
+
+Before it refuses, the run gives back what its own dead runs left, when its caller says how
+(`withNodeRunPlace`'s `reclaim`), and the disk is asked again. A run the OOM killer stopped removed
+nothing, and its scratch is otherwise swept only by the next run of its prefix as it takes its
+own (`acquireRunScratch`), which the guard would not let start: one killed gate kept every later
+gate refused. The gate sweeps the dead `gates` workspaces of its account
+(`sweepDeadRunScratch`, `scripts/gates.ts`) and prints what it swept.
 
 A project names the directories its builds fill in `.devkit/build-directories.json`
 (`devkit-build-directories/v1`: `directories: [{ path, quotaGb? }]`, paths inside the project); a

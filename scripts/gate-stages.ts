@@ -61,7 +61,10 @@ export const GATE_STAGES: ReadonlyArray<GateStage> = [
  * A whole suite can occupy its workers for longer than the three other checks together.
  * Reserve one worker in six for those checks. Native jobs spend much of their time waiting
  * on the service manager. Starting them first keeps that wait off the suite's critical path.
- * The installed lane takes over the same workers and conformance runs its proofs one by one.
+ * The installed lane takes over the same workers. Conformance runs its proofs one by one and
+ * follows the suite, not the installed lane: by measurement (2026-12-18, 12 workers) the suite
+ * took 523–560 s on ten and native plus installed 548–590 s on two, so the longer lane is the
+ * reserved one and a sequential stage belongs at the end of the shorter.
  * A selective suite can finish much sooner, and a small pool cannot spare two workers.
  * Keep the original waves for those runs and for an operator's explicit worker count.
  */
@@ -78,9 +81,9 @@ export function gateStagesFor(
   return [
     ...PREPARATION,
     { ...suite, workers: workers - reserved },
+    { ...conformance, wave: suite.wave, afterPrevious: true },
     { ...native, wave: suite.wave, workers: reserved },
     { ...installed, wave: suite.wave, workers: reserved, afterPrevious: true },
-    { ...conformance, wave: suite.wave, afterPrevious: true },
     { ...verify, wave: suite.wave + 1 },
   ];
 }

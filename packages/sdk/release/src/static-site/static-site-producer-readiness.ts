@@ -13,6 +13,9 @@ import {
   peerRangeFindings,
 } from '../../../src/consumer-sdk-topology.ts';
 import { gateDeclarationCommand } from '../../../src/consumer-update/install.ts';
+import { lstatOrNull } from '../../../src/fs-presence.ts';
+import { packagePreviewPins } from '../../../src/package-preview.ts';
+import { PACKAGE_PREVIEW_DIR_REL } from '../../../src/package-preview-contract.ts';
 import { devkitPackageRoot } from '../../../src/package-root.ts';
 import { readPackageScripts } from '../../../src/package-scripts.ts';
 import { BunPackageManifestSchema } from '../adapters/bun-runtime.ts';
@@ -105,6 +108,10 @@ export async function inspectStaticSiteProducer(
       )) ?? '{}',
     ),
   ).peerDependencies;
+  const previews =
+    (await lstatOrNull(path.join(projectRoot, PACKAGE_PREVIEW_DIR_REL))) !== null
+      ? await packagePreviewPins(projectRoot)
+      : undefined;
   const findings = peerRangeFindings(
     await declaringManifests({
       boundary: projectRoot,
@@ -113,6 +120,7 @@ export async function inspectStaticSiteProducer(
       peerNames: Object.keys(peers),
     }),
     peers,
+    previews,
   );
   const peerProblems = [...findings.conflicts, ...findings.unreadable];
   checks.push(

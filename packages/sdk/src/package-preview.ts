@@ -1,8 +1,8 @@
-import { readFile, rm } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
-import { readBoundedRegularFileOrNull } from './bounded-file.ts';
+import { readBoundedRegularBytes, readBoundedRegularFileOrNull } from './bounded-file.ts';
 import { sha256Hex } from './canonical-json.ts';
 import {
   ambientEnvironmentWithoutInspector,
@@ -11,31 +11,41 @@ import {
   runFiniteCommand,
 } from './command.ts';
 import type { PreviewPin } from './consumer-dependency-overrides.ts';
+import { resolveConsumerInstallRoots } from './consumer-install-roots.ts';
+import { relativePosix } from './consumer-manifest-discovery.ts';
 import { orderInstallRootsDeepestFirst } from './consumer-update/install-order.ts';
 import { updateManifestDependencySpec } from './consumer-update/manifest-edit.ts';
-import { archiveFromSpec, assertConsumerPath } from './consumer-update/paths.ts';
+import {
+  archiveFromSpec,
+  assertConsumerPath,
+  consumerPath,
+  fileSpec,
+} from './consumer-update/paths.ts';
 import type { DependencySection } from './consumer-update/schemas.ts';
 import { isMissing, lstatOrNull, readdirOrEmpty } from './fs-presence.ts';
+import { DEVKIT_PACKAGE_NAME } from './package-identity.ts';
 import {
-  consumerManifests,
-  installRoots,
-  strayCopiesOf,
-  unpinOverride,
-} from './package-preview-pins.ts';
-import { SemanticVersionSchema } from './semantic-version.ts';
-import { GitShaSchema, Sha256HexSchema } from './wire-primitives.ts';
+  canonicalPreviewArchiveRel,
+  PACKAGE_PREVIEW_DIR_REL,
+  PACKAGE_PREVIEW_SCHEMA,
+  type PackagePreviewReceipt,
+  PackagePreviewReceiptSchema,
+  packagePreviewSlug,
+  receiptFile,
+} from './package-preview-contract.ts';
+import { consumerManifests, strayCopiesOf } from './package-preview-pins.ts';
 
 /**
- * A preview of a family package: the archive of its working tree, committed with a private consumer
- * so the consumer releases with a version the package has not published yet, and taken back to npm
- * once it has. DevKit's own preview has its own receipt (`dev:deliver --preview`), because the
- * verifiers of the installed DevKit read it; every other package is previewed here.
+ * A preview of any family package (including `stitchdevkit` itself): the archive of its working
+ * tree under `vendor/<slug>/`, every declaring manifest pointed at it, `overrides.<name>` pinning
+ * every copy in each install root, and a single receipt under `.devkit/previews/<slug>.json`.
+ * Leave it uncommitted for a local trial, commit it only when releasing on an unpublished version,
+ * and retire it back to npm with `devkit preview retire`.
  */
-export const PACKAGE_PREVIEW_SCHEMA = 'package-preview/v1';
-export const PACKAGE_PREVIEW_DIR_REL = '.devkit/previews';
-export const VENDOR_DIR_REL = 'vendor';
 const COMMAND_TIMEOUT_MS = 600_000;
 const OUTPUT_LIMIT = 4 * 1024 * 1024;
+const RECEIPT_MAX_BYTES = 64 * 1024;
+const TARBALL_MAX_BYTES = 256 * 1024 * 1024;
 const SECTIONS: readonly DependencySection[] = [
   'dependencies',
   'devDependencies',
@@ -44,48 +54,10 @@ const SECTIONS: readonly DependencySection[] = [
 ];
 const JsonObjectSchema = z.record(z.string(), z.unknown());
 
-export const PackagePreviewReceiptSchema = z.strictObject({
-  schema: z.literal(PACKAGE_PREVIEW_SCHEMA),
-  /** The npm name of the previewed package. */
-  name: z.string().min(1),
-  /** The version its tree declared when it was packed. */
-  version: SemanticVersionSchema,
-  /** The archive, relative to the consumer root. */
-  archive: z.string().min(1),
-  /** SHA-256 of the archive bytes, the identity of the preview. */
-  sha256: Sha256HexSchema,
-  /** The npm version the consumer pinned before the first preview, or null when it pinned none. */
-  npmVersion: SemanticVersionSchema.nullable(),
-  /**
-   * The spec each declaring manifest held before the first preview, by path relative to the
-   * consumer, which `retire` gives back without a version. Absent from a receipt written before it.
-   */
-  declaredSpecs: z.record(z.string().min(1), z.string().min(1)).optional(),
-  /**
-   * Where the archive came from: the commit the package tree it was packed from stood on and whether
-   * it carried changes beyond it, or `{ kind: 'archive' }` for an archive its owner handed over.
-   */
-  source: z.union([
-    z.strictObject({ commit: GitShaSchema, dirty: z.boolean() }),
-    z.strictObject({ kind: z.literal('archive') }),
-  ]),
-  installedAt: z.string().min(1),
-});
-export type PackagePreviewReceipt = z.infer<typeof PackagePreviewReceiptSchema>;
-
 /** One preview as the consumer holds it: intact, or the reason it is not. */
 type PackagePreviewState =
   | { readonly status: 'intact'; readonly receipt: PackagePreviewReceipt }
   | { readonly status: 'invalid'; readonly name: string; readonly reason: string };
-
-/** The file name a package's archive and receipt carry: `@scope/name` becomes `scope-name`. */
-export function packagePreviewSlug(name: string): string {
-  return name.replace(/^@/u, '').replace('/', '-');
-}
-
-export function receiptFile(root: string, name: string): string {
-  return path.join(root, PACKAGE_PREVIEW_DIR_REL, `${packagePreviewSlug(name)}.json`);
-}
 
 async function readManifest(root: string, file: string) {
   await assertConsumerPath(root, file, 'package manifest');
@@ -93,16 +65,17 @@ async function readManifest(root: string, file: string) {
   return { text, parsed: JsonObjectSchema.parse(JSON.parse(text)) };
 }
 
-function declaredSpec(
+function allDeclaredSpecs(
   parsed: Record<string, unknown>,
   name: string,
-): { section: DependencySection; spec: string } | null {
+): { section: DependencySection; spec: string }[] {
+  const found: { section: DependencySection; spec: string }[] = [];
   for (const section of SECTIONS) {
     const group = JsonObjectSchema.safeParse(parsed[section]);
     const spec = group.success ? group.data[name] : undefined;
-    if (typeof spec === 'string') return { section, spec };
+    if (typeof spec === 'string') found.push({ section, spec });
   }
-  return null;
+  return found;
 }
 
 /** Every manifest that declares `name`, with the section and the spec it declares. */
@@ -110,8 +83,14 @@ export async function declarationsOf(root: string, name: string) {
   const found: { file: string; section: DependencySection; spec: string }[] = [];
   for (const file of await consumerManifests(root)) {
     const { parsed } = await readManifest(root, file);
-    const declared = declaredSpec(parsed, name);
-    if (declared) found.push({ file, ...declared });
+    const specs = allDeclaredSpecs(parsed, name);
+    if (specs.length > 1) {
+      throw new Error(
+        `package-preview-manifest-invalid: ${relativePosix(root, file)} declares ${name} in multiple sections (${specs.map((item) => item.section).join(', ')})`,
+      );
+    }
+    const first = specs[0];
+    if (first) found.push({ file, ...first });
   }
   return found;
 }
@@ -124,7 +103,7 @@ export async function setDeclaredSpec(
   spec: string,
 ) {
   const { text, parsed } = await readManifest(root, file);
-  const declared = declaredSpec(parsed, name);
+  const declared = allDeclaredSpecs(parsed, name)[0];
   if (!declared)
     throw new Error(`package-preview-manifest-invalid: ${file} does not declare ${name}`);
   const group = { ...JsonObjectSchema.parse(parsed[declared.section]), [name]: spec };
@@ -140,15 +119,17 @@ export async function setDeclaredSpec(
   );
 }
 
-async function run(
+/** Run a bounded preview helper command with the ambient environment minus inspector flags. */
+export async function runPreviewCommand(
   argv: readonly [executable: string, ...args: string[]],
   cwd: string,
   label: string,
+  environmentAdditions: Readonly<Record<string, string | undefined>> = {},
 ): Promise<string> {
   const outcome = await runFiniteCommand({
     argv,
     cwd,
-    environment: ambientEnvironmentWithoutInspector(),
+    environment: ambientEnvironmentWithoutInspector(environmentAdditions),
     descendants: 'terminate-after-leader',
     output: { capture: { maxBytes: OUTPUT_LIMIT } },
     timeoutMs: COMMAND_TIMEOUT_MS,
@@ -161,15 +142,37 @@ async function run(
 export async function installPreviewedConsumer(
   root: string,
   files: readonly string[],
+  explicitRoots?: readonly string[],
 ): Promise<void> {
-  const roots = new Set([root]);
-  for (const file of files) {
-    const directory = path.dirname(file);
-    if ((await lstatOrNull(path.join(directory, 'bun.lock'))) !== null)
-      roots.add(directory);
+  let targetRoots: readonly string[];
+  if (explicitRoots !== undefined) {
+    targetRoots = explicitRoots;
+  } else {
+    const manifestFiles: string[] = [];
+    for (const file of files) {
+      if (path.basename(file) === 'package.json' && (await lstatOrNull(file)) !== null)
+        manifestFiles.push(file);
+    }
+    targetRoots =
+      manifestFiles.length > 0
+        ? (await resolveConsumerInstallRoots(root, manifestFiles)).roots
+        : [];
   }
-  for (const cwd of orderInstallRootsDeepestFirst(roots))
-    await run(['bun', 'install'], cwd, `bun install (${cwd})`);
+  const ordered = orderInstallRootsDeepestFirst(targetRoots);
+  for (let index = 0; index < ordered.length; index += 1) {
+    const cwd = ordered[index];
+    if (cwd === undefined) continue;
+    try {
+      await runPreviewCommand(['bun', 'install'], cwd, `bun install (${cwd})`);
+    } catch (error) {
+      if (index === 0) throw error;
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `${message}; manifest and lockfile edits were rolled back, but node_modules in earlier install roots was not restored`,
+        { cause: error },
+      );
+    }
+  }
 }
 
 /** How a package tree becomes one archive in `destination`. */
@@ -180,9 +183,19 @@ export async function packageTreeSource(
   packageRoot: string,
 ): Promise<{ commit: string; dirty: boolean }> {
   return {
-    commit: await run(['git', 'rev-parse', 'HEAD'], packageRoot, 'git rev-parse HEAD'),
+    commit: await runPreviewCommand(
+      ['git', 'rev-parse', 'HEAD'],
+      packageRoot,
+      'git rev-parse HEAD',
+    ),
     dirty:
-      (await run(['git', 'status', '--porcelain'], packageRoot, 'git status')).length > 0,
+      (
+        await runPreviewCommand(
+          ['git', 'status', '--porcelain'],
+          packageRoot,
+          'git status',
+        )
+      ).length > 0,
   };
 }
 
@@ -195,7 +208,7 @@ export async function packPackageTree(
   await (
     pack ??
     ((cwd, destination) =>
-      run(
+      runPreviewCommand(
         ['bun', 'pm', 'pack', '--destination', destination, '--quiet'],
         cwd,
         'bun pm pack',
@@ -211,157 +224,187 @@ export async function packPackageTree(
   return path.join(scratch, packed[0] ?? '');
 }
 
-/**
- * Take a previewed package back to npm: every manifest that points at the archive pins `version`,
- * or without one the spec it held before the preview, and the archive and its receipt go.
- * `version` is never below the npm version the consumer had before the preview.
- */
-export async function retirePackagePreview(input: {
-  consumerRoot: string;
-  name: string;
-  version?: string;
-  confirm: boolean;
-  /** Installs the consumer after the manifests change; `bun install` per boundary by default. */
-  install?: (root: string, files: readonly string[]) => Promise<void>;
-}): Promise<{ status: 'dry-run' | 'retired'; manifests: string[]; pinned: string }> {
-  const root = path.resolve(input.consumerRoot);
-  const receipt = await readPackagePreviewReceipt(root, input.name);
-  if (receipt === null)
-    throw new Error(`package-preview-absent: ${root} holds no preview of ${input.name}`);
-  const before = receipt.declaredSpecs;
-  if (input.version === undefined && before === undefined)
-    throw new Error(
-      `package-preview-retire-version-required: the preview of ${input.name} was taken before its receipt kept the specs it replaced; name the npm version with --version`,
-    );
-  const version =
-    input.version === undefined ? null : SemanticVersionSchema.parse(input.version);
-  const specOf = (file: string): string =>
-    version ??
-    before?.[path.relative(root, file).replaceAll(path.sep, '/')] ??
-    receipt.npmVersion ??
-    receipt.version;
-  if (
-    version !== null &&
-    receipt.npmVersion !== null &&
-    Bun.semver.order(version, receipt.npmVersion) < 0
-  )
-    throw new Error(
-      `package-preview-retire-downgrade: ${input.name} ${version} is below ${receipt.npmVersion}, the npm version before the preview`,
-    );
-  const pointing = (await declarationsOf(root, input.name)).filter(
-    (one) => archiveFromSpec(one.file, one.spec) === path.join(root, receipt.archive),
-  );
-  const archive = path.join(root, receipt.archive);
-  const pins: string[] = [];
-  for (const installRoot of await installRoots(root)) {
-    const file = path.join(installRoot, 'package.json');
-    if (await unpinOverride(file, input.name, archive, false)) pins.push(file);
-  }
-  const files = [...new Set([...pointing.map((one) => one.file), ...pins])];
-  const manifests = files.map((file) => path.relative(root, file)).sort();
-  const pinned = version ?? 'the specs it replaced';
-  if (!input.confirm) return { status: 'dry-run', manifests, pinned };
-  for (const one of pointing)
-    await setDeclaredSpec(root, one.file, input.name, specOf(one.file));
-  for (const file of pins) await unpinOverride(file, input.name, archive, true);
-  await rm(archive, { force: true });
-  await rm(receiptFile(root, input.name), { force: true });
-  await (input.install ?? installPreviewedConsumer)(root, files);
-  return { status: 'retired', manifests, pinned };
-}
-
 /** The receipt of the consumer's preview of `name`, or `null` when it holds none. */
 export async function readPackagePreviewReceipt(
   root: string,
   name: string,
 ): Promise<PackagePreviewReceipt | null> {
-  const text = await readBoundedRegularFileOrNull(receiptFile(root, name));
+  const file = receiptFile(root, name);
+  await assertConsumerPath(root, file, 'preview receipt');
+  const text = await readBoundedRegularFileOrNull(file, RECEIPT_MAX_BYTES);
   return text === null ? null : PackagePreviewReceiptSchema.parse(JSON.parse(text));
+}
+
+async function inspectOneReceipt(
+  root: string,
+  entry: string,
+): Promise<PackagePreviewState | null> {
+  const slugName = entry.slice(0, -'.json'.length);
+  const entryPath = path.join(root, PACKAGE_PREVIEW_DIR_REL, entry);
+  let rawJson: unknown;
+  try {
+    await assertConsumerPath(root, entryPath, 'preview receipt');
+    const text = await readBoundedRegularFileOrNull(entryPath, RECEIPT_MAX_BYTES);
+    if (text === null) return null;
+    rawJson = JSON.parse(text);
+  } catch (error) {
+    // tolerates: unreadable, empty, oversized, symlinked or malformed receipt is reported as invalid.
+    return {
+      status: 'invalid',
+      name: slugName,
+      reason: `${PACKAGE_PREVIEW_DIR_REL}/${entry} cannot be read (${error instanceof Error ? error.message : String(error)})`,
+    };
+  }
+  const parsed = PackagePreviewReceiptSchema.safeParse(rawJson);
+  if (!parsed.success) {
+    return {
+      status: 'invalid',
+      name: slugName,
+      reason: `${PACKAGE_PREVIEW_DIR_REL}/${entry} is not a ${PACKAGE_PREVIEW_SCHEMA} receipt`,
+    };
+  }
+  const receipt = parsed.data;
+  const expectedEntry = `${packagePreviewSlug(receipt.name)}.json`;
+  if (entry !== expectedEntry) {
+    return {
+      status: 'invalid',
+      name: slugName,
+      reason: `${PACKAGE_PREVIEW_DIR_REL}/${entry} names ${receipt.name}, expected filename ${expectedEntry}`,
+    };
+  }
+  const expectedArchive = canonicalPreviewArchiveRel(receipt.name, receipt.sha256);
+  if (receipt.archive !== expectedArchive) {
+    return {
+      status: 'invalid',
+      name: receipt.name,
+      reason: `archive "${receipt.archive}" does not match canonical path "${expectedArchive}"`,
+    };
+  }
+  let archiveAbs: string;
+  let bytes: Buffer;
+  try {
+    archiveAbs = consumerPath(root, receipt.archive, 'preview archive');
+    await assertConsumerPath(root, archiveAbs, 'preview archive');
+    bytes = await readBoundedRegularBytes(archiveAbs, TARBALL_MAX_BYTES);
+  } catch (error) {
+    if (isMissing(error)) {
+      return {
+        status: 'invalid',
+        name: receipt.name,
+        reason: `${receipt.archive} is missing`,
+      };
+    }
+    return {
+      status: 'invalid',
+      name: receipt.name,
+      reason: `${receipt.archive} cannot be read (${error instanceof Error ? error.message : String(error)})`,
+    };
+  }
+  if (sha256Hex(bytes) !== receipt.sha256) {
+    return {
+      status: 'invalid',
+      name: receipt.name,
+      reason: `${receipt.archive} is not the archive the receipt names (${receipt.sha256.slice(0, 12)})`,
+    };
+  }
+  let declarations: Awaited<ReturnType<typeof declarationsOf>>;
+  try {
+    declarations = await declarationsOf(root, receipt.name);
+  } catch (error) {
+    // tolerates: unreadable or conflicting manifest marks this preview invalid instead of crashing doctor.
+    return {
+      status: 'invalid',
+      name: receipt.name,
+      reason: error instanceof Error ? error.message : String(error),
+    };
+  }
+  if (receipt.name === DEVKIT_PACKAGE_NAME && declarations.length === 0) {
+    return {
+      status: 'invalid',
+      name: receipt.name,
+      reason: `no manifest declares ${receipt.name} while ${PACKAGE_PREVIEW_DIR_REL}/${entry} is present`,
+    };
+  }
+  for (const declared of declarations) {
+    const mismatch =
+      receipt.name === DEVKIT_PACKAGE_NAME
+        ? declared.spec !== fileSpec(declared.file, archiveAbs)
+        : archiveFromSpec(declared.file, declared.spec) !== archiveAbs;
+    if (mismatch) {
+      return {
+        status: 'invalid',
+        name: receipt.name,
+        reason: `${relativePosix(root, declared.file)} pins ${receipt.name} to ${declared.spec}, not to ${receipt.name === DEVKIT_PACKAGE_NAME ? fileSpec(declared.file, archiveAbs) : receipt.archive}`,
+      };
+    }
+  }
+  const stray = await strayCopiesOf(root, receipt.name, archiveAbs);
+  if (stray.length > 0) {
+    return {
+      status: 'invalid',
+      name: receipt.name,
+      reason: `${stray.join('; ')}: two builds of ${receipt.name} would run side by side; preview it again to pin every copy`,
+    };
+  }
+  return { status: 'intact', receipt };
 }
 
 /**
  * Every package preview the consumer holds, each intact or with the reason it is not: the receipt
- * parses, its archive is a file whose SHA-256 is the receipt's, and the root manifest points at it.
+ * parses under its own slug, its canonical archive matches SHA-256, every declaring manifest points
+ * at it, and no lockfile resolves a stray copy.
  */
 export async function inspectPackagePreviews(
   consumerRoot: string,
 ): Promise<PackagePreviewState[]> {
   const root = path.resolve(consumerRoot);
-  const states: PackagePreviewState[] = [];
-  for (const entry of (
-    await readdirOrEmpty(path.join(root, PACKAGE_PREVIEW_DIR_REL))
-  ).sort()) {
-    if (!entry.endsWith('.json')) continue;
-    const name = entry.slice(0, -'.json'.length);
-    const text = await readBoundedRegularFileOrNull(
-      path.join(root, PACKAGE_PREVIEW_DIR_REL, entry),
-    );
-    const parsed = PackagePreviewReceiptSchema.safeParse(
-      text === null ? null : JSON.parse(text),
-    );
-    if (!parsed.success) {
-      states.push({
+  const previewsDir = path.join(root, PACKAGE_PREVIEW_DIR_REL);
+  const dirStat = await lstatOrNull(previewsDir);
+  if (dirStat === null) return [];
+  if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+    return [
+      {
         status: 'invalid',
-        name,
-        reason: `${PACKAGE_PREVIEW_DIR_REL}/${entry} is not a ${PACKAGE_PREVIEW_SCHEMA} receipt`,
-      });
-      continue;
-    }
-    const receipt = parsed.data;
-    const invalid = (reason: string) =>
-      states.push({ status: 'invalid', name: receipt.name, reason });
-    let bytes: Uint8Array;
-    try {
-      bytes = new Uint8Array(await readFile(path.join(root, receipt.archive)));
-    } catch (error) {
-      if (!isMissing(error)) throw error;
-      invalid(`${receipt.archive} is missing`);
-      continue;
-    }
-    if (sha256Hex(bytes) !== receipt.sha256) {
-      invalid(
-        `${receipt.archive} is not the archive the receipt names (${receipt.sha256.slice(0, 12)})`,
-      );
-      continue;
-    }
-    const rootManifest = path.join(root, 'package.json');
-    const declared = declaredSpec(
-      (await readManifest(root, rootManifest)).parsed,
-      receipt.name,
-    );
-    if (
-      declared !== null &&
-      archiveFromSpec(rootManifest, declared.spec) !== path.join(root, receipt.archive)
-    ) {
-      invalid(
-        `package.json pins ${receipt.name} to ${declared.spec}, not to ${receipt.archive}`,
-      );
-      continue;
-    }
-    const stray = await strayCopiesOf(
-      root,
-      receipt.name,
-      path.join(root, receipt.archive),
-    );
-    if (stray.length > 0) {
-      invalid(
-        `${stray.join('; ')}: two builds of ${receipt.name} would run side by side; preview it again to pin every copy`,
-      );
-      continue;
-    }
-    states.push({ status: 'intact', receipt });
+        name: PACKAGE_PREVIEW_DIR_REL,
+        reason: `${PACKAGE_PREVIEW_DIR_REL} is not a regular directory`,
+      },
+    ];
+  }
+  let entries: string[];
+  try {
+    entries = (await readdirOrEmpty(previewsDir)).sort();
+  } catch (error) {
+    // tolerates: unreadable previews directory marks the preview state invalid instead of crashing doctor.
+    return [
+      {
+        status: 'invalid',
+        name: PACKAGE_PREVIEW_DIR_REL,
+        reason: `${PACKAGE_PREVIEW_DIR_REL} cannot be read (${error instanceof Error ? error.message : String(error)})`,
+      },
+    ];
+  }
+  const states: PackagePreviewState[] = [];
+  for (const entry of entries) {
+    if (!entry.endsWith('.json')) continue;
+    const state = await inspectOneReceipt(root, entry);
+    if (state !== null) states.push(state);
   }
   return states;
 }
 
 /** Refuse a release of a consumer holding a preview that is not intact; an intact one is released. */
-export async function assertPackagePreviewsIntact(consumerRoot: string): Promise<void> {
-  const invalid = (await inspectPackagePreviews(consumerRoot)).filter(
-    (state) => state.status === 'invalid',
+export async function assertPackagePreviewsIntact(
+  consumerRoot: string,
+  options: { readonly skipNames?: ReadonlySet<string> } = {},
+): Promise<void> {
+  const invalid = (await inspectPackagePreviews(consumerRoot)).flatMap((state) =>
+    state.status === 'invalid' && !options.skipNames?.has(state.name)
+      ? [`${state.name}: ${state.reason}`]
+      : [],
   );
   if (invalid.length > 0)
     throw new Error(
-      `release-package-preview-invalid: ${invalid.map((state) => `${state.name}: ${state.reason}`).join('; ')}; preview it again with devkit preview <package-dir>, or retire it with devkit preview retire <name> --version <version>`,
+      `release-package-preview-invalid: ${invalid.join('; ')}; preview it again with devkit preview add <package-dir | archive.tgz> --confirm, or retire it with devkit preview retire <name> --version <version> --confirm`,
     );
 }
 

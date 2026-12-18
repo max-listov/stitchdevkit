@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { readBoundedRegularFile } from './bounded-file.ts';
 import {
   assertNoDependencyOverrides,
+  isPreviewPin,
+  type PreviewPin,
   specAgreesWithPin,
 } from './consumer-dependency-overrides.ts';
 import { workspaceManifestFiles } from './consumer-install-roots.ts';
@@ -97,8 +99,10 @@ export async function assertConsumerSdkTopology(input: {
   sdkDependencies: Readonly<Record<string, string>>;
   /** The required peers of the verified SDK, by name, with their ranges: the application's own copies. */
   sdkPeers: Readonly<Record<string, string>>;
+  /** Optional pre-read map of the consumer's intact/invalid package previews. */
+  previews?: ReadonlyMap<string, PreviewPin>;
 }): Promise<void> {
-  const previews = await packagePreviewPins(input.consumerRoot);
+  const previews = input.previews ?? (await packagePreviewPins(input.consumerRoot));
   const roots = new Map<string, string[]>();
   for (const item of input.items) {
     const boundary = input.packageRoots.get(item.packageFile);
@@ -148,6 +152,7 @@ export async function assertConsumerSdkTopology(input: {
         peerNames: Object.keys(input.sdkPeers),
       }),
       input.sdkPeers,
+      previews,
     );
   }
 }
@@ -172,6 +177,7 @@ function namesAVersion(spec: string): boolean {
 export function peerRangeFindings(
   manifests: readonly DeclaringManifest[],
   peers: Readonly<Record<string, string>>,
+  previews?: ReadonlyMap<string, PreviewPin>,
 ): { conflicts: string[]; unreadable: string[] } {
   const conflicts: string[] = [];
   const unreadable: string[] = [];
@@ -180,6 +186,11 @@ export function peerRangeFindings(
       for (const [section, entries] of Object.entries(sections)) {
         const spec = entries?.[name];
         if (spec === undefined) continue;
+        if (
+          previews !== undefined &&
+          isPreviewPin({ manifestFile: file, name, spec, pin: range, previews })
+        )
+          continue;
         const at = `${file} ${section}["${name}"] is ${spec}`;
         if (!namesAVersion(spec)) unreadable.push(`${at}, which names no version`);
         else if (!specAgreesWithPin(spec, range))
@@ -191,8 +202,9 @@ export function peerRangeFindings(
 function assertPeerRangesHeld(
   manifests: readonly DeclaringManifest[],
   peers: Readonly<Record<string, string>>,
+  previews?: ReadonlyMap<string, PreviewPin>,
 ): void {
-  const { conflicts, unreadable } = peerRangeFindings(manifests, peers);
+  const { conflicts, unreadable } = peerRangeFindings(manifests, peers, previews);
   const advice = 'declare a version in that range in that manifest';
   if (conflicts.length > 0)
     throw new Error(

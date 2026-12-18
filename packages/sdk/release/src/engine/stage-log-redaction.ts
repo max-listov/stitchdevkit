@@ -172,6 +172,13 @@ export interface StageLogRedactionSource {
   readonly environment: Readonly<Record<string, string>>;
   /** Full connection strings issued by the node for this deployment. */
   readonly databaseValues?: readonly string[];
+  /**
+   * Authoritative per-variable secrecy from a project declaration version 2 (`env.variables[].secret`).
+   * Overrides name-based heuristics for declared names (`true` redacts, `false` does not);
+   * value-shape redaction (URL credentials and known token prefixes) still runs, and undeclared
+   * names keep the heuristic fallback. Absent for version 1 and undeclared projects.
+   */
+  readonly declaredSecrecy?: ReadonlyMap<string, boolean>;
   /** Secret environment names declared by the project (`env.secret` / `environmentNames.required`). */
   readonly declaredSecrets?: readonly string[];
   /** Database connection environment names declared by the project (`environmentNames.database`). */
@@ -254,10 +261,11 @@ function addRedactionValue(target: Set<string>, value: string): void {
 }
 
 /**
- * Selects only secret and credential-bearing values from a release environment so real secrets,
- * declared `env.secret` entries, and connection strings stay redacted while plain identifiers
- * (such as `APP_SLUG`, `NODE_ENV`, `NEXT_PUBLIC_*`, ports, and bare database names) do not
- * corrupt systemd unit names or stage logs.
+ * Selects only secret and credential-bearing values from a release environment. When a project
+ * declaration version 2 supplies `declaredSecrecy`, its boolean decides for every declared name
+ * while value-shape checks (credential-bearing URLs and known token prefixes) still catch secrets
+ * regardless of declaration; undeclared names, version 1 declarations, and undeclared projects
+ * rely on `declaredSecrets` and name heuristics so plain identifiers stay readable in stage logs.
  */
 export function selectStageLogRedactionValues(source: StageLogRedactionSource): string[] {
   const declaredSecrets = new Set(source.declaredSecrets ?? []);
@@ -277,6 +285,12 @@ export function selectStageLogRedactionValues(source: StageLogRedactionSource): 
     const secretShape = extractSecretValueShape(value);
     if (secretShape) {
       for (const secret of secretShape) addRedactionValue(values, secret);
+      continue;
+    }
+
+    const secrecy = source.declaredSecrecy?.get(key);
+    if (secrecy !== undefined) {
+      if (secrecy) addRedactionValue(values, value);
       continue;
     }
 

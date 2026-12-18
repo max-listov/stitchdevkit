@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { LaunchdPlistConfigSchema } from 'stitchkit/service-host';
 import { z } from 'zod';
 import { applicationBundleOf } from '../contract/macos-application.ts';
 import {
@@ -119,6 +120,23 @@ export class QuickRunRefusal extends Error {
 /** Restart policy accepted for quick-run systemd services. */
 export const QuickRunRestartPolicySchema = z.enum(['on-failure', 'always', 'no']);
 export type QuickRunRestartPolicy = z.infer<typeof QuickRunRestartPolicySchema>;
+
+/** macOS `launchd` `ProcessType` values accepted by quick-run (`--process-type`). */
+export const QuickRunProcessTypeSchema =
+  LaunchdPlistConfigSchema.shape.processType.unwrap();
+export type QuickRunProcessType = z.infer<typeof QuickRunProcessTypeSchema>;
+
+/** Validate a macOS `launchd` `ProcessType` value or throw `quick-run-args-invalid`. */
+export function assertQuickRunProcessType(raw: string): QuickRunProcessType {
+  const parsed = QuickRunProcessTypeSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new QuickRunRefusal(
+      'quick-run-args-invalid',
+      `--process-type must be Background, Standard, Adaptive, or Interactive: ${raw}`,
+    );
+  }
+  return parsed.data;
+}
 
 /** Map a validated quick-run process name to its systemd `.service` unit filename. */
 export function quickRunUnitName(name: string): string {

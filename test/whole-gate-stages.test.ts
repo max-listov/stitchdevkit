@@ -45,11 +45,13 @@ test('a whole gate shares one worker budget without changing any command or its 
       ),
   ).toEqual([
     [
-      [['test', 10]],
+      [
+        ['test', 10],
+        ['test:conformance', undefined],
+      ],
       [
         ['test:native', 2],
         ['test:runtime-generations', 2],
-        ['test:conformance', undefined],
       ],
     ],
     [[['verify:sdk', undefined]]],
@@ -127,19 +129,18 @@ test('the native workers are reused in order while the suite runs, then verifica
     ]);
     installed.resolve();
     await until(
+      () => events.includes('end test:runtime-generations'),
+      5_000,
+      'installed tests finished',
+    );
+    // Conformance follows the suite, the shorter lane, so the reserved lane ends with its tests.
+    expect(events).not.toContain('start test:conformance');
+    finish.resolve();
+    await until(
       () => events.includes('end test:conformance'),
       5_000,
       'conformance finished',
     );
-    expect(events).toEqual([
-      'start test',
-      'start test:native',
-      'end test:native',
-      'start test:runtime-generations',
-      'end test:runtime-generations',
-      'start test:conformance',
-      'end test:conformance',
-    ]);
   } finally {
     native.resolve();
     installed.resolve();
@@ -148,7 +149,18 @@ test('the native workers are reused in order while the suite runs, then verifica
   const { rows, exitCode } = await running;
   expect(exitCode).toBe(0);
   expect(rows.map((entry) => entry.stage)).toEqual(files.map((entry) => entry.name));
-  expect(events.slice(-3)).toEqual(['end test', 'start verify:sdk', 'end verify:sdk']);
+  expect(events).toEqual([
+    'start test',
+    'start test:native',
+    'end test:native',
+    'start test:runtime-generations',
+    'end test:runtime-generations',
+    'end test',
+    'start test:conformance',
+    'end test:conformance',
+    'start verify:sdk',
+    'end verify:sdk',
+  ]);
 });
 
 test('a failed native stage stops its lane, waits for the suite and leaves verification unstarted', async () => {

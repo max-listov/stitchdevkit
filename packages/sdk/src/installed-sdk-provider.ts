@@ -1,7 +1,11 @@
 import { readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import type { z } from 'zod';
-import { sdkPeerRanges } from './consumer-dependency-overrides.ts';
+import {
+  type PreviewPin,
+  previewVersionAgreesWithPin,
+  sdkPeerRanges,
+} from './consumer-dependency-overrides.ts';
 import { readPackageImportInventory } from './package-import-inventory.ts';
 import { assertPackageManagerSupply } from './package-supply-contract.ts';
 import {
@@ -72,10 +76,43 @@ export async function installedSdk(
   return provider;
 }
 
+/** Whether an installed dependency matches `version` directly or through an intact preview pin. */
+export function installedDependencyMatchesPin(
+  name: string,
+  installedVersion: string,
+  version: string,
+  previews?: ReadonlyMap<string, PreviewPin>,
+): boolean {
+  if (installedVersion === version) return true;
+  const preview = previews?.get(name);
+  return (
+    preview?.status === 'intact' &&
+    installedVersion === preview.version &&
+    previewVersionAgreesWithPin(preview.version, version)
+  );
+}
+
+/** Whether an installed peer satisfies `range` directly or through an intact preview pin. */
+export function installedPeerMatchesRange(
+  name: string,
+  installedVersion: string,
+  range: string,
+  previews?: ReadonlyMap<string, PreviewPin>,
+): boolean {
+  if (Bun.semver.satisfies(installedVersion, range)) return true;
+  const preview = previews?.get(name);
+  return (
+    preview?.status === 'intact' &&
+    installedVersion === preview.version &&
+    previewVersionAgreesWithPin(preview.version, range)
+  );
+}
+
 async function assertPinnedAt(
   name: string,
   version: string,
   requester: string,
+  previews?: ReadonlyMap<string, PreviewPin>,
 ): Promise<void> {
   const dependency = SdkMetadataSchema.parse(
     JSON.parse(
@@ -85,7 +122,10 @@ async function assertPinnedAt(
       ),
     ),
   );
-  if (dependency.name !== name || dependency.version !== version)
+  if (
+    dependency.name !== name ||
+    !installedDependencyMatchesPin(name, dependency.version, version, previews)
+  )
     throw new Error(
       `devkit-sdk-dependency-version-mismatch: ${name}@${dependency.version} !== ${version}`,
     );
@@ -99,6 +139,7 @@ async function assertPeerSatisfiedAt(
   name: string,
   range: string,
   requester: string,
+  previews?: ReadonlyMap<string, PreviewPin>,
 ): Promise<void> {
   const peer = SdkMetadataSchema.parse(
     JSON.parse(
@@ -108,7 +149,10 @@ async function assertPeerSatisfiedAt(
       ),
     ),
   );
-  if (peer.name !== name || !Bun.semver.satisfies(peer.version, range))
+  if (
+    peer.name !== name ||
+    !installedPeerMatchesRange(name, peer.version, range, previews)
+  )
     throw new Error(
       `devkit-sdk-peer-version-mismatch: ${name}@${peer.version} does not satisfy ${range}`,
     );
@@ -122,17 +166,18 @@ export async function assertInstalledSdkDependencyPins(
   sdkRoot: string,
   metadata: SdkMetadata,
   bunExecutable = process.execPath,
+  previews?: ReadonlyMap<string, PreviewPin>,
 ): Promise<void> {
   assertPackageManagerSupply(metadata);
   const inventory = await readPackageImportInventory(sdkRoot, metadata);
   const wanted: WantedSpecifier[] = [];
   for (const [name, version] of Object.entries(metadata.dependencies ?? {})) {
-    await assertPinnedAt(name, version, sdkRoot);
+    await assertPinnedAt(name, version, sdkRoot, previews);
     for (const specifier of inventory.imports[name] ?? [])
       wanted.push({ name, specifier });
   }
   for (const [name, range] of Object.entries(sdkPeerRanges(metadata))) {
-    await assertPeerSatisfiedAt(name, range, sdkRoot);
+    await assertPeerSatisfiedAt(name, range, sdkRoot, previews);
     for (const specifier of inventory.imports[name] ?? [])
       wanted.push({ name, specifier });
   }
@@ -143,7 +188,10 @@ export async function assertInstalledSdkDependencyPins(
   const providers = await installedProviders(sdkRoot, bunExecutable, wanted);
   for (const [name, version] of platform) {
     const provider = providers[wanted.findIndex((item) => item.name === name)];
-    if (provider?.metadata.version !== version)
+    if (
+      provider === undefined ||
+      !installedDependencyMatchesPin(name, provider.metadata.version, version, previews)
+    )
       throw new Error(`devkit-sdk-dependency-version-mismatch: ${name}`);
   }
 }

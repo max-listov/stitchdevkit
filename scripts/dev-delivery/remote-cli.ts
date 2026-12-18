@@ -16,7 +16,8 @@ import { ambientEnvironmentWithoutInspector } from '../../packages/sdk/src/comma
 import { parseJsonOrNull } from '../../packages/sdk/src/json-text.ts';
 import { NODE_ROOT_ENVIRONMENT } from '../../packages/sdk/src/node-target-root.ts';
 import { deliverDevBuildLocally, restoreLocalDevBuild } from './local-node.ts';
-import { OUTPUT_LIMIT, type PackedDevBuild } from './pack.ts';
+import { OUTPUT_LIMIT } from './output-limit.ts';
+import type { PackedDevBuild } from './pack.ts';
 
 type RemoteCliArgs =
   | {

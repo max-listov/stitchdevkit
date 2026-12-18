@@ -3,11 +3,13 @@ import { createHash } from 'node:crypto';
 import { chmod, mkdir, readdir, readFile, rm, symlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { mkdirExactMode } from 'stitchdevkit';
 import { writeFileAtomic } from 'stitchkit/files';
 import {
   ensureGoToolchain,
   GO_TOOLCHAIN,
   GoToolchainRefusal,
+  MACHINE_GO_TOOLCHAIN_CACHE,
   persistentGoToolchainCache,
   privateDirectory,
 } from '../scripts/go-toolchain.ts';
@@ -23,6 +25,9 @@ import { temporaryRoots } from './fixtures/temp-root.ts';
  */
 
 const roots = temporaryRoots();
+
+/** The mode of the caller's own cache root: root's is the machine copy every account reads. */
+const OWN_CACHE_MODE = process.getuid?.() === 0 ? 0o755 : 0o700;
 
 /** A stand-in archive in the official layout: `go/bin/go` and `go/bin/gofmt`. */
 async function standInArchive(root: string): Promise<{ file: string; sha256: string }> {
@@ -64,6 +69,7 @@ test('the declared archive is taken once, unpacked under its digest and read fro
   let toolchain: Awaited<ReturnType<typeof ensureGoToolchain>>;
   try {
     toolchain = await ensureGoToolchain({
+      machineCacheRoot: null,
       cacheRoot,
       platform: 'linux-amd64',
       downloadBase: `http://127.0.0.1:${server.port}/`,
@@ -78,6 +84,7 @@ test('the declared archive is taken once, unpacked under its digest and read fro
   expect(await requireProcess([toolchain.go], root)).toBe('stand-in');
   /* The server is gone: a second ask is answered by the cache alone. */
   const again = await ensureGoToolchain({
+    machineCacheRoot: null,
     cacheRoot,
     platform: 'linux-amd64',
     downloadBase: 'http://127.0.0.1:9/',
@@ -92,6 +99,7 @@ test('an entry of the cache that lost a file it does not open is unpacked again,
   const cacheRoot = path.join(root, 'cache');
   const ask = (port: number) =>
     ensureGoToolchain({
+      machineCacheRoot: null,
       cacheRoot,
       platform: 'linux-amd64',
       downloadBase: `http://127.0.0.1:${port}/`,
@@ -112,6 +120,9 @@ test('an entry of the cache that lost a file it does not open is unpacked again,
 
 test('the toolchain is cached where files are not aged out: the machine cache for root, the account cache for others', () => {
   expect(persistentGoToolchainCache(0, {})).toBe('/var/cache/stitchdevkit');
+  /* Root's cache is the machine's copy every account reads, named without a uid. */
+  expect(MACHINE_GO_TOOLCHAIN_CACHE).toBe('/var/cache/stitchdevkit/go-toolchain');
+  /* The tests below judge an account's own cache, so they read no machine copy the node may hold. */
   expect(
     persistentGoToolchainCache(1000, { XDG_CACHE_HOME: '/home/example-user/.cache' }),
   ).toBe('/home/example-user/.cache/stitchdevkit');
@@ -128,10 +139,11 @@ test('what a download killed under the hold left is removed by the next one, whi
   await writeFileAtomic(path.join(cacheRoot, `${entry}.partial`, 'go.tar.gz'), 'half', {
     mode: 0o600,
   });
-  await chmod(cacheRoot, 0o700);
+  await chmod(cacheRoot, OWN_CACHE_MODE);
   const server = serve(archive.file);
   try {
     await ensureGoToolchain({
+      machineCacheRoot: null,
       cacheRoot,
       platform: 'linux-amd64',
       downloadBase: `http://127.0.0.1:${server.port}/`,
@@ -151,6 +163,7 @@ test('an archive whose digest is not the declared one is refused, and nothing is
   try {
     const refusal = await refusalOf(
       ensureGoToolchain({
+        machineCacheRoot: null,
         cacheRoot,
         platform: 'linux-amd64',
         downloadBase: `http://127.0.0.1:${server.port}/`,
@@ -169,6 +182,7 @@ test('no network and no cache is a refusal that names what to do', async () => {
   const root = await roots('go-toolchain-');
   const refusal = await refusalOf(
     ensureGoToolchain({
+      machineCacheRoot: null,
       cacheRoot: path.join(root, 'cache'),
       platform: 'linux-amd64',
       downloadBase: 'http://127.0.0.1:9/',
@@ -185,6 +199,7 @@ async function outcomeOf(
   root: string,
 ): Promise<string> {
   return await ensureGoToolchain({
+    machineCacheRoot: null,
     cacheRoot,
     platform: 'linux-amd64',
     downloadBase: 'http://127.0.0.1:9/',
@@ -214,10 +229,14 @@ async function plantedEntry(cacheRoot: string, sha256: string): Promise<string> 
 test('a cache another account could write is refused by name before anything runs from it', async () => {
   const root = await roots('go-toolchain-');
   const archive = await standInArchive(root);
-  /* A cache root that is not private, and an ancestor others may write without the sticky bit. */
+  /*
+   * A cache root with a mode other than the caller's (root's is the machine copy, 755; any other
+   * account's is private, 700), and an ancestor others may write without the sticky bit.
+   */
+  const [owned, other] = process.getuid?.() === 0 ? ['755', '700'] : ['700', '755'];
   const open = path.join(root, 'open');
   await mkdir(open);
-  await chmod(open, 0o755);
+  await chmod(open, Number.parseInt(other, 8));
   await plantedEntry(open, archive.sha256);
   const shared = path.join(root, 'shared');
   await mkdir(shared);
@@ -225,7 +244,7 @@ test('a cache another account could write is refused by name before anything run
   await plantedEntry(path.join(shared, 'cache'), archive.sha256);
   await chmod(path.join(shared, 'cache'), 0o700);
   expect(await outcomeOf(open, archive.sha256, root)).toContain(
-    `go-toolchain-cache-unsafe: ${open} has mode 755, not 700`,
+    `go-toolchain-cache-unsafe: ${open} has mode ${other}, not ${owned}`,
   );
   expect(await outcomeOf(path.join(shared, 'cache'), archive.sha256, root)).toContain(
     `go-toolchain-cache-unsafe: ${shared} is writable by other accounts (mode 777)`,
@@ -243,8 +262,7 @@ test('an entry the cache did not publish, or published from another archive, is 
   const root = await roots('go-toolchain-');
   const archive = await standInArchive(root);
   const cacheRoot = path.join(root, 'cache');
-  await mkdir(cacheRoot, { mode: 0o700 });
-  await chmod(cacheRoot, 0o700);
+  await mkdirExactMode(cacheRoot, { mode: OWN_CACHE_MODE, recursive: false });
   const entry = await plantedEntry(cacheRoot, archive.sha256);
   expect(await outcomeOf(cacheRoot, archive.sha256, root)).toContain(
     `go-toolchain-cache-unsafe: ${entry}/.devkit-go-toolchain.json is missing from a published toolchain`,

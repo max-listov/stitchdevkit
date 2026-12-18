@@ -45,48 +45,42 @@ const DOCTOR_CLI = path.join(SDK_DIR, 'src/doctor-cli.ts');
 const VERIFY_CLI = path.join(SDK_DIR, 'src/consumer-verify-cli.ts');
 const VALID_NPM_INTEGRITY =
   'sha512-IYmmqSV13A2xotmJHbOkwh8/sIzK/ZzVsDxoSJL7lSr8I4JMCMLopR4rCJJzVKo8IyK8OU1lXUiQjBT35DiijQ==';
-const SAMPLE_DEV_HASH = sha256Hex('sample-consumer-dev-delivery-build-1');
-const SAMPLE_DEV_SHORT = SAMPLE_DEV_HASH.slice(0, 12);
-const SAMPLE_DEV_TARBALL_BYTES = new Uint8Array(
-  Buffer.from('synthetic-stitchdevkit-dev-tarball-payload-v1'),
+const SAMPLE_TARBALL_BYTES = new Uint8Array(
+  Buffer.from('synthetic-stitchdevkit-preview-tarball-payload-v1'),
 );
-const SAMPLE_DEV_TARBALL_SRI = `sha512-${createHash('sha512').update(SAMPLE_DEV_TARBALL_BYTES).digest('base64')}`;
+const SAMPLE_HASH = sha256Hex(SAMPLE_TARBALL_BYTES);
+const SAMPLE_SHORT = SAMPLE_HASH.slice(0, 12);
+const SAMPLE_TARBALL_SRI = `sha512-${createHash('sha512').update(SAMPLE_TARBALL_BYTES).digest('base64')}`;
 
-interface DevDeliveryFixtureOptions {
+interface PreviewFixtureOptions {
   readonly devVersion?: string;
   readonly backedUpVersion?: string | null;
-  readonly buildHash?: string;
   readonly tarballHashPrefix?: string;
   readonly installedVersion?: string;
-  readonly writeBackup?: boolean;
+  readonly writeReceipt?: boolean;
   readonly writeTarball?: boolean;
   readonly rootSpecOverride?: string;
   readonly workspaceMode?: 'none' | 'aligned-tarball' | 'same-semver' | 'skewed-semver';
-  readonly standaloneReleaseMode?:
-    | 'none'
-    | 'shared-root-tarball'
-    | 'own-matching-backup'
-    | 'own-mismatched-hash';
+  readonly standaloneReleaseMode?: 'none' | 'shared-root-tarball' | 'nested-receipt';
 }
 
-async function createDevDeliveryConsumer(
-  options: DevDeliveryFixtureOptions = {},
+async function createPreviewConsumer(
+  options: PreviewFixtureOptions = {},
 ): Promise<{ root: string; buildHash: string; shortHash: string; devVersion: string }> {
   const devVersion = options.devVersion ?? '0.310.0';
   const backedUpVersion =
     options.backedUpVersion === undefined ? '0.293.1' : options.backedUpVersion;
-  const buildHash = options.buildHash ?? SAMPLE_DEV_HASH;
-  const shortHash = options.tarballHashPrefix ?? buildHash.slice(0, 12);
+  const shortHash = options.tarballHashPrefix ?? SAMPLE_SHORT;
   const installedVersion = options.installedVersion ?? devVersion;
   const workspaceMode = options.workspaceMode ?? 'none';
   const standaloneMode = options.standaloneReleaseMode ?? 'none';
 
-  const root = await tempRoot('devkit-dev-delivery-consumer-');
+  const root = await tempRoot('devkit-preview-verify-consumer-');
   const rootSpec =
     options.rootSpecOverride ??
-    `file:.devkit/dev-tarballs/stitchdevkit-dev-${shortHash}.tgz`;
+    `file:./vendor/stitchdevkit/stitchdevkit-preview-${shortHash}.tgz`;
 
-  const makeRootManifest = (devkitSpec: string | null) => ({
+  const makeRootManifest = (devkitSpec: string) => ({
     name: 'sample-dev-consumer',
     private: true,
     type: 'module',
@@ -99,18 +93,15 @@ async function createDevDeliveryConsumer(
       'devkit:verify': 'devkit verify --gate .',
     },
     dependencies: { zod: '^4.6.7' },
-    ...(devkitSpec !== null ? { devDependencies: { stitchdevkit: devkitSpec } } : {}),
+    devDependencies: { stitchdevkit: devkitSpec },
   });
 
   await writeFile(
     path.join(root, 'package.json'),
     `${JSON.stringify(makeRootManifest(rootSpec), null, 2)}\n`,
   );
-  await writeFile(
-    path.join(root, '.gitignore'),
-    'node_modules/\n.devkit/gates.json\n.devkit/dev-tarballs/\n.devkit/dev-delivery-restore.json\n',
-  );
-  await mkdir(path.join(root, '.devkit'), { recursive: true });
+  await writeFile(path.join(root, '.gitignore'), 'node_modules/\n.devkit/gates.json\n');
+  await mkdir(path.join(root, '.devkit/previews'), { recursive: true });
   await writeFile(
     path.join(root, '.devkit/gate.json'),
     `${JSON.stringify(
@@ -142,10 +133,10 @@ async function createDevDeliveryConsumer(
   );
 
   if (options.writeTarball !== false) {
-    await mkdir(path.join(root, '.devkit/dev-tarballs'), { recursive: true });
+    await mkdir(path.join(root, 'vendor/stitchdevkit'), { recursive: true });
     await writeFile(
-      path.join(root, `.devkit/dev-tarballs/stitchdevkit-dev-${shortHash}.tgz`),
-      SAMPLE_DEV_TARBALL_BYTES,
+      path.join(root, `vendor/stitchdevkit/stitchdevkit-preview-${shortHash}.tgz`),
+      SAMPLE_TARBALL_BYTES,
     );
   }
 
@@ -163,7 +154,7 @@ async function createDevDeliveryConsumer(
         dependencies: { 'sample-sdk-dep': '1.0.0' },
         peerDependencies: { zod: '^4.6.7' },
       },
-      SAMPLE_DEV_TARBALL_SRI,
+      SAMPLE_TARBALL_SRI,
     ],
     'sample-sdk-dep': ['sample-sdk-dep@1.0.0', '', {}, VALID_NPM_INTEGRITY],
     zod: ['zod@4.6.7', '', {}, VALID_NPM_INTEGRITY],
@@ -174,7 +165,7 @@ async function createDevDeliveryConsumer(
     await mkdir(backendDir, { recursive: true });
     const backendSpec =
       workspaceMode === 'aligned-tarball'
-        ? `file:../../.devkit/dev-tarballs/stitchdevkit-dev-${shortHash}.tgz`
+        ? `file:../../vendor/stitchdevkit/stitchdevkit-preview-${shortHash}.tgz`
         : workspaceMode === 'same-semver'
           ? devVersion
           : '0.292.0';
@@ -194,25 +185,6 @@ async function createDevDeliveryConsumer(
       name: '@sample/backend',
       dependencies: { zod: '^4.6.7', stitchdevkit: backendSpec },
     };
-    lockPackages['@sample/backend/stitchdevkit'] =
-      workspaceMode === 'aligned-tarball'
-        ? [
-            `stitchdevkit@../../.devkit/dev-tarballs/stitchdevkit-dev-${shortHash}.tgz`,
-            {
-              dependencies: { 'sample-sdk-dep': '1.0.0' },
-              peerDependencies: { zod: '^4.6.7' },
-            },
-            SAMPLE_DEV_TARBALL_SRI,
-          ]
-        : [
-            `stitchdevkit@${backendSpec}`,
-            '',
-            {
-              dependencies: { 'sample-sdk-dep': '1.0.0' },
-              peerDependencies: { zod: '^4.6.7' },
-            },
-            VALID_NPM_INTEGRITY,
-          ];
   }
 
   await writeFile(
@@ -229,17 +201,21 @@ async function createDevDeliveryConsumer(
     )}\n`,
   );
 
-  if (options.writeBackup !== false) {
+  if (options.writeReceipt !== false) {
     await writeFile(
-      path.join(root, '.devkit/dev-delivery-restore.json'),
+      path.join(root, '.devkit/previews/stitchdevkit.json'),
       `${JSON.stringify(
         {
-          schema: 'consumer-dev-delivery-backup/v1',
-          buildHash,
+          schema: 'package-preview/v1',
+          name: 'stitchdevkit',
           version: devVersion,
-          tarballPath: `/tmp/stitchdevkit-${devVersion}.tgz`,
-          packageJson: `${JSON.stringify(makeRootManifest(backedUpVersion), null, 2)}\n`,
-          bunLock: '{}\n',
+          archive: `vendor/stitchdevkit/stitchdevkit-preview-${SAMPLE_SHORT}.tgz`,
+          sha256: SAMPLE_HASH,
+          npmVersion: backedUpVersion,
+          ...(backedUpVersion !== null
+            ? { declaredSpecs: { 'package.json': backedUpVersion } }
+            : {}),
+          source: { commit: 'c'.repeat(40), dirty: true },
           installedAt: '2026-12-10T09:00:00.000Z',
         },
         null,
@@ -253,22 +229,19 @@ async function createDevDeliveryConsumer(
   if (standaloneMode !== 'none') {
     const releaseDir = path.join(root, 'scripts/release');
     await mkdir(releaseDir, { recursive: true });
-    const otherHash = sha256Hex('mismatched-release-boundary-hash');
-    const relHash = standaloneMode === 'own-mismatched-hash' ? otherHash : buildHash;
-    const relShort = relHash.slice(0, 12);
-    const relSpec =
-      standaloneMode === 'shared-root-tarball'
-        ? `file:../../.devkit/dev-tarballs/stitchdevkit-dev-${shortHash}.tgz`
-        : `file:.devkit/dev-tarballs/stitchdevkit-dev-${relShort}.tgz`;
-    const makeRelManifest = (spec: string) => ({
-      name: 'sample-release-runner',
-      private: true,
-      type: 'module',
-      dependencies: { zod: '^4.6.7', stitchdevkit: spec },
-    });
+    const relSpec = `file:../../vendor/stitchdevkit/stitchdevkit-preview-${shortHash}.tgz`;
     await writeFile(
       path.join(releaseDir, 'package.json'),
-      `${JSON.stringify(makeRelManifest(relSpec), null, 2)}\n`,
+      `${JSON.stringify(
+        {
+          name: 'sample-release-runner',
+          private: true,
+          type: 'module',
+          dependencies: { zod: '^4.6.7', stitchdevkit: relSpec },
+        },
+        null,
+        2,
+      )}\n`,
     );
     await writeFile(
       path.join(releaseDir, 'bun.lock'),
@@ -289,7 +262,7 @@ async function createDevDeliveryConsumer(
                 dependencies: { 'sample-sdk-dep': '1.0.0' },
                 peerDependencies: { zod: '^4.6.7' },
               },
-              SAMPLE_DEV_TARBALL_SRI,
+              SAMPLE_TARBALL_SRI,
             ],
             'sample-sdk-dep': ['sample-sdk-dep@1.0.0', '', {}, VALID_NPM_INTEGRITY],
             zod: ['zod@4.6.7', '', {}, VALID_NPM_INTEGRITY],
@@ -299,27 +272,11 @@ async function createDevDeliveryConsumer(
         2,
       )}\n`,
     );
-    if (standaloneMode !== 'shared-root-tarball') {
-      await mkdir(path.join(releaseDir, '.devkit/dev-tarballs'), { recursive: true });
+    if (standaloneMode === 'nested-receipt') {
+      await mkdir(path.join(releaseDir, '.devkit/previews'), { recursive: true });
       await writeFile(
-        path.join(releaseDir, `.devkit/dev-tarballs/stitchdevkit-dev-${relShort}.tgz`),
-        SAMPLE_DEV_TARBALL_BYTES,
-      );
-      await writeFile(
-        path.join(releaseDir, '.devkit/dev-delivery-restore.json'),
-        `${JSON.stringify(
-          {
-            schema: 'consumer-dev-delivery-backup/v1',
-            buildHash: relHash,
-            version: devVersion,
-            tarballPath: `/tmp/stitchdevkit-${devVersion}.tgz`,
-            packageJson: `${JSON.stringify(makeRelManifest(backedUpVersion ?? devVersion), null, 2)}\n`,
-            bunLock: '{}\n',
-            installedAt: '2026-12-10T09:00:00.000Z',
-          },
-          null,
-          2,
-        )}\n`,
+        path.join(releaseDir, '.devkit/previews/stitchdevkit.json'),
+        '{}\n',
       );
     }
     await writeFile(path.join(releaseDir, 'declaration.ts'), 'export const ok = true;\n');
@@ -331,7 +288,7 @@ async function createDevDeliveryConsumer(
   requireProcessSync(['git', 'config', 'user.name', 'Test User'], root);
   requireProcessSync(['git', 'add', '.'], root);
   requireProcessSync(['git', 'commit', '-q', '-m', 'init'], root);
-  return { root, buildHash, shortHash, devVersion };
+  return { root, buildHash: SAMPLE_HASH, shortHash, devVersion };
 }
 
 const refusalCode = async (promise: Promise<unknown>): Promise<string> =>
@@ -341,18 +298,19 @@ const refusalCode = async (promise: Promise<unknown>): Promise<string> =>
       error instanceof InstalledReleaseRefusal ? error.code : String(error),
   );
 
-describe('active consumer dev-delivery verification, doctor warning, workspace/dual-install support, and fail-closed safety', () => {
-  test('single-manifest npm consumer with verified active dev-delivery passes verifyInstalledConsumerRelease, doctor (with warning), and devkit verify --gate', async () => {
-    const { root, buildHash, shortHash, devVersion } = await createDevDeliveryConsumer();
+describe('unified DevKit preview verification, doctor warning, dual-install support, and legacy release refusals', () => {
+  test('single-manifest npm consumer with verified DevKit preview passes verify, doctor (single warning), and gate', async () => {
+    const { root, buildHash, shortHash, devVersion } = await createPreviewConsumer();
 
     const release = await verifyInstalledConsumerRelease(root);
     expect(release.source).toBe('npm');
     expect(release.version).toBe(devVersion);
     if (release.source === 'npm') {
       expect(release.devDelivery).toMatchObject({
+        kind: 'preview',
         buildHash,
         backedUpVersion: '0.293.1',
-        tarballRelativePath: `.devkit/dev-tarballs/stitchdevkit-dev-${shortHash}.tgz`,
+        tarballRelativePath: `vendor/stitchdevkit/stitchdevkit-preview-${shortHash}.tgz`,
       });
     }
 
@@ -361,18 +319,17 @@ describe('active consumer dev-delivery verification, doctor warning, workspace/d
     expect(
       preDoctor.checks.find((check) => check.id === 'installed-release'),
     ).toMatchObject({ status: 'passed', blocking: true });
-    const devWarning = preDoctor.checks.find(
-      (check) => check.id === 'dev-delivery-active',
+    const warning = preDoctor.checks.find(
+      (check) => check.id === 'devkit-preview-active',
     );
-    expect(devWarning).toMatchObject({
-      status: 'warning',
-      blocking: false,
-    });
-    expect(devWarning?.detail).toContain('temporary dev-delivery build active');
-    expect(devWarning?.detail).toContain('run dev:restore before release');
-    expect(
-      preDoctor.checks.find((check) => check.id === 'sdk-dependencies'),
-    ).toMatchObject({ status: 'passed' });
+    expect(warning).toMatchObject({ status: 'warning', blocking: false });
+    expect(warning?.detail).toContain('devkit preview retire stitchdevkit --confirm');
+    expect(preDoctor.checks.some((check) => check.id === 'package-preview-active')).toBe(
+      false,
+    );
+    expect(preDoctor.checks.some((check) => check.id === 'dev-delivery-active')).toBe(
+      false,
+    );
     expect(
       preDoctor.checks.filter((check) => check.blocking && check.status === 'failed'),
     ).toEqual([]);
@@ -393,15 +350,12 @@ describe('active consumer dev-delivery verification, doctor warning, workspace/d
     const postDoctor = await doctorConsumer({ root });
     expect(postDoctor.state).toBe('verified');
     expect(postDoctor.ready).toBe(true);
-    expect(
-      postDoctor.checks.find((check) => check.id === 'dev-delivery-active'),
-    ).toMatchObject({ status: 'warning', blocking: false });
 
     const cliDoctor = await runProcess([process.execPath, DOCTOR_CLI, root], root, {
       timeoutMs: 30_000,
     });
     expect(cliDoctor.exitCode, cliDoctor.stderr).toBe(0);
-    expect(cliDoctor.stdout).toContain('⚠ temporary dev-delivery build active');
+    expect(cliDoctor.stdout).toContain('⚠ using DevKit preview');
 
     const cliGate = await runProcess(
       [process.execPath, VERIFY_CLI, '--gate', root],
@@ -411,8 +365,8 @@ describe('active consumer dev-delivery verification, doctor warning, workspace/d
     expect(cliGate.exitCode, cliGate.stderr).toBe(0);
   });
 
-  test('workspace consumers pass when child workspace aligns to dev tarball or keeps exact matching semver, and fail closed on version skew', async () => {
-    const aligned = await createDevDeliveryConsumer({
+  test('workspace consumers require every member to point at the preview archive (even matching semver is refused)', async () => {
+    const aligned = await createPreviewConsumer({
       workspaceMode: 'aligned-tarball',
       devVersion: '0.310.0',
       backedUpVersion: '0.309.1',
@@ -429,142 +383,116 @@ describe('active consumer dev-delivery verification, doctor warning, workspace/d
     ).toEqual([]);
     expect((await verifySelf({ root: aligned.root })).gates).toBe('executed');
 
-    const sameSemver = await createDevDeliveryConsumer({
+    const sameSemver = await createPreviewConsumer({
       workspaceMode: 'same-semver',
       devVersion: '0.310.0',
       backedUpVersion: '0.310.0',
     });
-    const sameSemverRelease = await verifyInstalledConsumerRelease(sameSemver.root);
-    expect(sameSemverRelease.source).toBe('npm');
-    const sameSemverDoctor = await doctorConsumer({ root: sameSemver.root });
-    expect(
-      sameSemverDoctor.checks.filter(
-        (check) => check.blocking && check.status === 'failed',
-      ),
-    ).toEqual([]);
-    expect((await verifySelf({ root: sameSemver.root })).gates).toBe('executed');
+    expect(await refusalCode(verifyInstalledRelease({ root: sameSemver.root }))).toBe(
+      'npm-version-not-exact',
+    );
 
-    const skewed = await createDevDeliveryConsumer({
+    const skewed = await createPreviewConsumer({
       workspaceMode: 'skewed-semver',
       devVersion: '0.310.0',
       backedUpVersion: '0.310.0',
     });
     expect(await refusalCode(verifyInstalledRelease({ root: skewed.root }))).toBe(
-      'npm-version-mismatch',
+      'npm-version-not-exact',
     );
   });
 
-  test('dual-install consumers (root + scripts/release) pass verifyInstalledConsumerRelease and runner delegation on matching buildHash, and fail closed on hash mismatch', async () => {
-    const dualOwn = await createDevDeliveryConsumer({
-      standaloneReleaseMode: 'own-matching-backup',
+  test('dual-install consumers pass with a single root preview receipt and refuse nested receipts', async () => {
+    const dualShared = await createPreviewConsumer({
+      standaloneReleaseMode: 'shared-root-tarball',
     });
-    const dualRelease = await verifyInstalledConsumerRelease(dualOwn.root);
+    const dualRelease = await verifyInstalledConsumerRelease(dualShared.root);
     expect(dualRelease.source).toBe('npm');
     expect(dualRelease.packageFiles).toEqual([
       'package.json',
       'scripts/release/package.json',
     ]);
     const realRootSdk = await realpath(
-      path.join(dualOwn.root, 'node_modules/stitchdevkit'),
+      path.join(dualShared.root, 'node_modules/stitchdevkit'),
     );
     const realReleaseSdk = await realpath(
-      path.join(dualOwn.root, 'scripts/release/node_modules/stitchdevkit'),
+      path.join(dualShared.root, 'scripts/release/node_modules/stitchdevkit'),
     );
-    if (dualRelease.source === 'npm') {
-      expect(dualRelease.installedPaths).toContain(realRootSdk);
-      expect(dualRelease.installedPaths).toContain(realReleaseSdk);
-    }
-
-    const declaration = path.join(dualOwn.root, 'scripts/release/declaration.ts');
+    const declaration = path.join(dualShared.root, 'scripts/release/declaration.ts');
     const delegated = await tryDelegateDualInstalledDevkitRelease({
-      cwd: dualOwn.root,
-      projectRoot: dualOwn.root,
+      cwd: dualShared.root,
+      projectRoot: dualShared.root,
       declaration,
       args: ['epoch', 'due', '--json'],
       packageRoot: realRootSdk,
-      version: dualOwn.devVersion,
+      version: dualShared.devVersion,
       execute: async () => 0,
     });
     expect(delegated).toEqual({ delegated: true, exitCode: 0 });
     await expect(
       assertReleaseRunnerDevkit({
-        projectRoot: dualOwn.root,
+        projectRoot: dualShared.root,
         declaration,
         packageRoot: realReleaseSdk,
-        version: dualOwn.devVersion,
+        version: dualShared.devVersion,
       }),
     ).resolves.toBeUndefined();
 
-    const dualShared = await createDevDeliveryConsumer({
-      standaloneReleaseMode: 'shared-root-tarball',
-    });
-    expect((await verifyInstalledConsumerRelease(dualShared.root)).source).toBe('npm');
     const sharedDoctor = await doctorConsumer({ root: dualShared.root });
     expect(
       sharedDoctor.checks.filter((check) => check.blocking && check.status === 'failed'),
     ).toEqual([]);
 
-    const dualMismatch = await createDevDeliveryConsumer({
-      standaloneReleaseMode: 'own-mismatched-hash',
+    const nested = await createPreviewConsumer({
+      standaloneReleaseMode: 'nested-receipt',
     });
-    expect(
-      await refusalCode(verifyInstalledRelease({ root: dualMismatch.root })),
-    ).not.toBe('accepted');
+    expect(await refusalCode(verifyInstalledRelease({ root: nested.root }))).not.toBe(
+      'accepted',
+    );
   });
 
-  test('fails closed on ordinary file: tarballs without backup, tampered backups, missing/tampered tarballs, mismatched node_modules, and --signed-release', async () => {
-    const noBackup = await createDevDeliveryConsumer({ writeBackup: false });
-    expect((await doctorConsumer({ root: noBackup.root })).state).toBe('not-adopted');
-    expect(await refusalCode(verifyInstalledRelease({ root: noBackup.root }))).toBe(
+  test('fails closed on missing receipt, wrong hash, non-canonical path, tampered tarball, wrong installed version, corrupt receipt, and --signed-release; permits consumer-update with null backedUpVersion', async () => {
+    const noReceipt = await createPreviewConsumer({ writeReceipt: false });
+    const noReceiptDoctor = await doctorConsumer({ root: noReceipt.root });
+    expect(noReceiptDoctor.state).toBe('adopted-unverified');
+    expect(
+      noReceiptDoctor.checks.some((check) => check.id === 'legacy-preview-form'),
+    ).toBe(true);
+    expect(noReceiptDoctor.nextCommand).toContain('devkit preview add');
+    expect(await refusalCode(verifyInstalledRelease({ root: noReceipt.root }))).toBe(
       'receipt-layout',
     );
 
-    const wrongHash = await createDevDeliveryConsumer({
-      tarballHashPrefix: 'ffffffffffff',
-    });
+    const wrongHash = await createPreviewConsumer({ tarballHashPrefix: 'ffffffffffff' });
     expect(await refusalCode(verifyInstalledRelease({ root: wrongHash.root }))).not.toBe(
       'accepted',
     );
 
-    const missingBackupSemver = await createDevDeliveryConsumer({
-      backedUpVersion: null,
+    const nonCanonical = await createPreviewConsumer({
+      rootSpecOverride: `file:vendor/stitchdevkit/stitchdevkit-preview-${SAMPLE_SHORT}.tgz`,
     });
     expect(
-      await refusalCode(verifyInstalledRelease({ root: missingBackupSemver.root })),
+      await refusalCode(verifyInstalledRelease({ root: nonCanonical.root })),
     ).not.toBe('accepted');
 
-    const rangeBackupSemver = await createDevDeliveryConsumer({
-      backedUpVersion: '^0.293.1',
-    });
-    expect(
-      await refusalCode(verifyInstalledRelease({ root: rangeBackupSemver.root })),
-    ).not.toBe('accepted');
-
-    const wrongPath = await createDevDeliveryConsumer({
-      rootSpecOverride: `file:.devkit/archives/stitchdevkit-dev-${SAMPLE_DEV_SHORT}.tgz`,
-    });
-    expect(await refusalCode(verifyInstalledRelease({ root: wrongPath.root }))).not.toBe(
-      'accepted',
-    );
-
-    const missingTarball = await createDevDeliveryConsumer({ writeTarball: false });
+    const missingTarball = await createPreviewConsumer({ writeTarball: false });
     expect(
       await refusalCode(verifyInstalledRelease({ root: missingTarball.root })),
     ).not.toBe('accepted');
 
-    const tamperedTarball = await createDevDeliveryConsumer();
+    const tamperedTarball = await createPreviewConsumer();
     await writeFile(
       path.join(
         tamperedTarball.root,
-        `.devkit/dev-tarballs/stitchdevkit-dev-${SAMPLE_DEV_SHORT}.tgz`,
+        `vendor/stitchdevkit/stitchdevkit-preview-${SAMPLE_SHORT}.tgz`,
       ),
       'tampered-bytes',
     );
     expect(
       await refusalCode(verifyInstalledRelease({ root: tamperedTarball.root })),
-    ).toBe('npm-lockfile-mismatch');
+    ).toBe('npm-version-not-exact');
 
-    const wrongInstalled = await createDevDeliveryConsumer({
+    const wrongInstalled = await createPreviewConsumer({
       devVersion: '0.310.0',
       installedVersion: '0.293.1',
     });
@@ -572,33 +500,29 @@ describe('active consumer dev-delivery verification, doctor warning, workspace/d
       await refusalCode(verifyInstalledRelease({ root: wrongInstalled.root })),
     ).not.toBe('accepted');
 
-    const corruptBackup = await createDevDeliveryConsumer();
+    const corruptReceipt = await createPreviewConsumer();
     await writeFile(
-      path.join(corruptBackup.root, '.devkit/dev-delivery-restore.json'),
+      path.join(corruptReceipt.root, '.devkit/previews/stitchdevkit.json'),
       '{ not json',
     );
     expect(
-      await refusalCode(verifyInstalledRelease({ root: corruptBackup.root })),
+      await refusalCode(verifyInstalledRelease({ root: corruptReceipt.root })),
     ).not.toBe('accepted');
 
-    const activeForSigned = await createDevDeliveryConsumer();
+    const activeForSigned = await createPreviewConsumer({ backedUpVersion: null });
     const keyPair = generateKeyPairSync('ed25519');
     const publicKeyPem = String(
       keyPair.publicKey.export({ type: 'spki', format: 'pem' }),
     );
     await expect(
-      verifySignedNpmConsumerRelease({
-        root: activeForSigned.root,
-        publicKeyPem,
-      }),
-    ).rejects.toThrow('dev-delivery');
+      verifySignedNpmConsumerRelease({ root: activeForSigned.root, publicKeyPem }),
+    ).rejects.toThrow('DevKit preview');
 
-    /* consumer-update --check previews from backed-up npm semver while apply refuses active dev-delivery. */
     const stubHead = async () => ({
-      version: '0.310.0',
-      tagName: 'v0.310.0',
-      archiveName: 'stitchdevkit-0.310.0.tgz',
-      archiveUrl: new URL('https://example.invalid/stitchdevkit-0.310.0.tgz'),
+      version: '0.309.0',
+      tagName: 'v0.309.0',
+      archiveName: 'stitchdevkit-0.309.0.tgz',
+      archiveUrl: new URL('https://example.invalid/stitchdevkit-0.309.0.tgz'),
       archiveSha256: 'a'.repeat(64),
       archiveBytes: 128,
       metadataBytes: 64,
@@ -608,28 +532,47 @@ describe('active consumer dev-delivery verification, doctor warning, workspace/d
       kind: 'github-releases',
       repository: 'example/devkit',
     };
-    const previewPlan = await buildNpmUpdatePlan(
+    const plan = await buildNpmUpdatePlan(
       openConsumerUpdateRun({
-        request: { root: activeForSigned.root, check: true },
+        request: { root: activeForSigned.root, check: false },
         readGithubHead: stubHead,
       }),
       fakeGithubSource,
     );
-    expect(previewPlan.mode).toBe('npm-update');
-    expect(previewPlan.installedVersion).toBe('0.293.1');
-    await expect(
-      buildNpmUpdatePlan(
-        openConsumerUpdateRun({
-          request: { root: activeForSigned.root, check: false },
-          readGithubHead: stubHead,
-        }),
-        fakeGithubSource,
-      ),
-    ).rejects.toThrow('consumer-update-dev-delivery-active');
+    expect(plan.mode).toBe('npm-update');
+    expect(plan.installedVersion).toBeNull();
+    expect(plan.retireReceiptPath).toBe(
+      path.join(activeForSigned.root, '.devkit/previews/stitchdevkit.json'),
+    );
   });
 
-  test('release check, pre-deploy checks, candidate prepare, deployProject, and bundle all refuse active dev-delivery fail-closed', async () => {
-    const { root } = await createDevDeliveryConsumer();
+  test('release gates refuse retired .devkit/dev-tarballs/ markers and forbidden local dev-sdk paths with migration hints', async () => {
+    const root = await tempRoot('devkit-legacy-release-refusal-');
+    await mkdir(path.join(root, '.devkit/dev-tarballs'), { recursive: true });
+    const legacyArchive = `.devkit/dev-tarballs/stitchdevkit-dev-${SAMPLE_SHORT}.tgz`;
+    await writeFile(path.join(root, legacyArchive), SAMPLE_TARBALL_BYTES);
+    await writeFile(path.join(root, '.devkit/dev-delivery-restore.json'), '{}\n');
+    await writeFile(
+      path.join(root, 'package.json'),
+      `${JSON.stringify(
+        {
+          name: 'sample-dev-consumer',
+          private: true,
+          type: 'module',
+          scripts: { build: 'true', start: 'true', check: 'true', test: 'true' },
+          dependencies: { zod: '^4.6.7' },
+          devDependencies: { stitchdevkit: `file:${legacyArchive}` },
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    const legacyDoctor = await doctorConsumer({ root });
+    expect(legacyDoctor.state).toBe('adopted-unverified');
+    expect(legacyDoctor.nextCommand).toContain(
+      `devkit preview add ${legacyArchive} --confirm`,
+    );
+
     const expanded = await expandApp(
       defineApp({ id: 'sample-dev-consumer', roles: { api: bunApi() } }),
       root,
@@ -640,9 +583,8 @@ describe('active consumer dev-delivery verification, doctor warning, workspace/d
       environmentFile: path.join(root, '.env'),
       productReleaseRegistryFile: path.join(root, '.products.json'),
     });
-    const reachable = reachableReleaseProject(bound, 'example-node');
     const config = defineReleaseDeployConfig({
-      project: reachable,
+      project: reachableReleaseProject(bound, 'example-node'),
       componentGraph: expanded.componentGraph,
       projectRoot: root,
       runnerEntrypoint: path.join(root, 'devkit.config.ts'),
@@ -675,13 +617,10 @@ describe('active consumer dev-delivery verification, doctor warning, workspace/d
       'release-dev-delivery-refused',
     );
 
-    /* Negative control: removing backup while leaving dev-tarball spec in package.json still refuses release check. */
     await rm(path.join(root, '.devkit/dev-delivery-restore.json'));
     await expect(
       runLocalReleaseCheck({ project: expanded.project, projectRoot: root }),
     ).rejects.toThrow('release-dev-delivery-refused');
-
-    /* Third-party local dev-sdk tarball in package.json blocks all release gates while non-release verify still allows it. */
     await rm(path.join(root, '.devkit/dev-tarballs'), { recursive: true, force: true });
     await writeInstalledSdkBoundary(root, '0.293.1');
     await writeFile(
@@ -691,13 +630,7 @@ describe('active consumer dev-delivery verification, doctor warning, workspace/d
           name: 'sample-dev-consumer',
           private: true,
           type: 'module',
-          scripts: {
-            build: 'true',
-            start: 'true',
-            check: 'true',
-            test: 'true',
-            'devkit:verify': 'devkit verify --gate .',
-          },
+          scripts: { build: 'true', start: 'true', check: 'true', test: 'true' },
           dependencies: {
             zod: '^4.6.7',
             'example-sdk':

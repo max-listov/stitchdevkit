@@ -23,6 +23,7 @@ import {
 import { readEnvironmentFileValues } from '../env.ts';
 import type { ReleaseLayout } from '../layout.ts';
 import type { ReleaseOptions } from '../options-schema.ts';
+import { readDeclaredEnvironmentAtSha } from '../private-environment-admission.ts';
 import type { ReleaseStage } from '../schema-core.ts';
 import { deactivateStageLog, StageLog } from '../stage-log.ts';
 import { selectStageLogRedactionValues } from '../stage-log-redaction.ts';
@@ -35,27 +36,36 @@ import { writeAttempt } from './attempt-record.ts';
 import type { ReleaseRunContext } from './context.ts';
 
 /**
- * Secret and credential-bearing values the release's commands receive that the log must not show:
- * declared secrets, secret-shaped keys/values, and connection strings from the environment file
- * plus the database connection strings the node issued the deployment. Non-secret plain values
- * (such as app slugs, `NODE_ENV`, `NEXT_PUBLIC_*`, ports, and bare database names) are excluded
- * so systemd unit names and stage output remain readable.
+ * Secret and credential-bearing values the release's commands receive that the log must not show.
+ * When `project.json` at `options.sha` has schema version 2, its `env.variables[].secret` flags
+ * supply authoritative per-variable secrecy; version 1 and undeclared projects keep the release
+ * declaration's `environmentNames.required` and name heuristics. Credential-bearing URLs, known
+ * token prefixes, and node-issued database connection strings are always redacted.
  *
  * The file is read before the first stage, and a project that reads no environment has its empty
  * file written by the release itself, in `prepare` (`ensureReleaseDirectories`). Before that first
  * release the file is absent, and absent means there is nothing in it to hide; any other failure
- * to read it is still a missing redaction source.
+ * to read it (or an unreadable/invalid `project.json` when source is ready) is still a missing
+ * redaction source.
  */
 export async function releaseRedactionValues(
   options: ReleaseOptions,
   layout: ReleaseLayout,
+  input?: { readonly readDeclaration?: boolean },
 ): Promise<string[]> {
-  const environment = await readEnvironmentFileValues(layout.environmentFile).catch(
+  const entries = await readEnvironmentFileValues(layout.environmentFile).catch(
     (error: unknown) => {
-      if (!layout.environmentRead && isMissing(error)) return {};
+      if (!layout.environmentRead && isMissing(error)) return [];
       throw error;
     },
   );
+  const declared =
+    input?.readDeclaration === false
+      ? null
+      : await readDeclaredEnvironmentAtSha({
+          repositoryRoot: layout.repositoryRoot,
+          sha: options.sha,
+        });
   const declaredPlainNames = [
     ...(options.project.environmentNames?.ports ?? []).map(barePortEnvironmentName),
     ...options.project.processes.flatMap((process) => [
@@ -65,13 +75,45 @@ export async function releaseRedactionValues(
       ...Object.keys(process.statePathsEnv),
     ]),
   ];
-  return selectStageLogRedactionValues({
-    environment,
-    databaseValues: Object.values(options.nodeIssuedDatabase),
-    declaredSecrets: options.project.environmentNames?.required ?? [],
-    declaredDatabaseNames: options.project.environmentNames?.database ?? [],
-    declaredPlainNames,
-  });
+  const layers: Array<Record<string, string>> = [];
+  const nextLayerIndex = new Map<string, number>();
+  for (const { key, value } of entries) {
+    const index = nextLayerIndex.get(key) ?? 0;
+    nextLayerIndex.set(key, index + 1);
+    let layer = layers[index];
+    if (layer === undefined) {
+      layer = {};
+      layers.push(layer);
+    }
+    Object.defineProperty(layer, key, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  if (layers.length === 0) layers.push({});
+  const declaredSecrecy = declared?.schemaVersion === 2 ? declared.secrecy : undefined;
+  const declaredSecrets =
+    declared?.schemaVersion === 2
+      ? []
+      : (options.project.environmentNames?.required ?? []);
+  const declaredDatabaseNames = options.project.environmentNames?.database ?? [];
+  const databaseValues = Object.values(options.nodeIssuedDatabase);
+  const values = new Set<string>();
+  for (const [index, environment] of layers.entries()) {
+    for (const secret of selectStageLogRedactionValues({
+      environment,
+      ...(index === 0 ? { databaseValues } : {}),
+      ...(declaredSecrecy ? { declaredSecrecy } : {}),
+      declaredSecrets,
+      declaredDatabaseNames,
+      declaredPlainNames,
+    })) {
+      values.add(secret);
+    }
+  }
+  return [...values];
 }
 
 /**
@@ -82,6 +124,7 @@ async function createReleaseStageLog(
   options: ReleaseOptions,
   layout: ReleaseLayout,
   attemptId: string,
+  sourceReady: boolean,
 ): Promise<{
   log: StageLog | null;
   failureReason: 'redaction-source-unavailable';
@@ -92,7 +135,7 @@ async function createReleaseStageLog(
     return {
       log: new StageLog(
         path.join(layout.attemptsRoot, attemptLogFileName(sha, attemptId)),
-        await releaseRedactionValues(options, layout),
+        await releaseRedactionValues(options, layout, { readDeclaration: sourceReady }),
         invocationId ? { invocationId, attemptId, sha } : null,
       ),
       failureReason: 'redaction-source-unavailable',
@@ -123,13 +166,14 @@ export async function openRunRecords(input: {
   attemptId: string;
   startedAt: string;
   progress: { activeStage: ReleaseStage };
+  sourceReady: boolean;
 }): Promise<{
   stageLog: StageLog | null;
   stageLogFailureReason: 'redaction-source-unavailable';
   activeControl: ActiveReleaseControl;
 }> {
-  const { options, layout, attemptId } = input;
-  const setup = await createReleaseStageLog(options, layout, attemptId);
+  const { options, layout, attemptId, sourceReady } = input;
+  const setup = await createReleaseStageLog(options, layout, attemptId, sourceReady);
   const abandoned = await closeAbandonedAttempts({ layout, currentAttemptId: attemptId });
   const abandonedNotice = describeAbandonedAttempts(abandoned);
   if (abandonedNotice) console.log(abandonedNotice);

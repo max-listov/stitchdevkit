@@ -3,7 +3,13 @@ import { createWriteStream } from 'node:fs';
 import { lstat, mkdir, readFile, realpath, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { requireExitZero, runFiniteCommand, Sha256HexSchema } from 'stitchdevkit';
+import {
+  isMissing,
+  mkdirExactMode,
+  requireExitZero,
+  runFiniteCommand,
+  Sha256HexSchema,
+} from 'stitchdevkit';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
 import { buildOnceUnderHold, publishByRename } from '../packages/sdk/src/process-hold.ts';
@@ -18,10 +24,16 @@ import { GATE_SCRATCH_ENVIRONMENT } from './gate-scratch-environment.ts';
  * The digests are the ones go.dev publishes for these archives.
  *
  * A compiler is executed only from a directory no other account can write: the cache root belongs
- * to the caller with mode 700 below a chain of directories other accounts can rewrite nothing in,
+ * to the caller, or to root, below a chain of directories other accounts can rewrite nothing in,
  * and each published toolchain carries the digest of the archive it was unpacked from. Root builds
  * the signed release binaries with it, so a compiler someone else placed is refused by name before
  * anything runs it.
+ *
+ * A machine keeps one copy. Root's cache is the machine's (`/var/cache/stitchdevkit/go-toolchain`,
+ * mode 755): every account may read it and none but root may write it, so an account without root
+ * runs the compiler root published there and keeps a private cache of its own only while root has
+ * published none. The node gate asks for the toolchain as root before it hands its stages to the
+ * gate account, so the account finds it there.
  */
 type GoHostPlatform = 'linux-amd64' | 'linux-arm64' | 'darwin-amd64' | 'darwin-arm64';
 
@@ -49,7 +61,8 @@ type GoToolchainRefusalCode =
   | 'go-toolchain-digest-mismatch'
   | 'go-toolchain-unavailable'
   | 'go-toolchain-platform-unsupported'
-  | 'go-toolchain-cache-unsafe';
+  | 'go-toolchain-cache-unsafe'
+  | 'go-toolchain-cache-unreadable';
 
 /** A refusal to provide the compiler, with what the operator does about it. */
 export class GoToolchainRefusal extends Error {
@@ -98,24 +111,35 @@ export function persistentGoToolchainCache(
   );
 }
 
-/** The user's cache: the gate run's scratch inside a gate, else the account's persistent cache. */
+/** The name of an account's cache directory: root's is the machine's, any other is per uid. */
+const cacheDirectoryName = (uid: number): string =>
+  uid === 0 ? 'go-toolchain' : `go-toolchain-${uid}`;
+
+/** The machine's copy: root's persistent cache, which every account reads before its own. */
+export const MACHINE_GO_TOOLCHAIN_CACHE = path.join(
+  persistentGoToolchainCache(0, {}),
+  cacheDirectoryName(0),
+);
+
+/** The caller's cache: the gate run's scratch inside a gate, else the account's persistent cache. */
 function goToolchainCacheRoot(
   environment: Readonly<Record<string, string | undefined>> = Bun.env,
 ): string {
-  const uid = process.getuid?.() ?? 0;
+  const uid = callerUid();
   const explicit = environment[GO_TOOLCHAIN_CACHE_ENVIRONMENT];
-  if (explicit) return path.join(explicit, `go-toolchain-${uid}`);
+  if (explicit) return path.join(explicit, cacheDirectoryName(uid));
   const scratch = environment[GATE_SCRATCH_ENVIRONMENT];
   return path.join(
     scratch || persistentGoToolchainCache(uid, environment),
-    `go-toolchain-${uid}`,
+    cacheDirectoryName(uid),
   );
 }
 
 export interface GoToolchain {
   readonly version: string;
-  /** The verified private cache root the toolchain lives in, as its real path. */
+  /** The caller's own verified cache root, as its real path: its Go builds keep their objects here. */
   readonly cacheRoot: string;
+  /** Where the compiler lives: below `cacheRoot`, or in the machine's copy that root published. */
   readonly goroot: string;
   readonly go: string;
   readonly gofmt: string;
@@ -178,15 +202,31 @@ async function trustedDirectory(directory: string): Promise<string> {
  * unless it is the caller's with mode 700, below a trusted chain. Returns its real path.
  */
 export async function privateDirectory(directory: string): Promise<string> {
+  return await ownedDirectory(directory, 0o700);
+}
+
+/**
+ * The cache root of the caller's toolchains: root's is the machine's, which every account reads
+ * (mode 755) and only root writes; any other account's is private (mode 700).
+ */
+async function toolchainCacheDirectory(directory: string): Promise<string> {
+  return await ownedDirectory(directory, callerUid() === 0 ? 0o755 : 0o700);
+}
+
+/** A directory of the caller with exactly `mode`, made when absent, below a trusted chain. */
+async function ownedDirectory(directory: string, mode: 0o700 | 0o755): Promise<string> {
   const parent = path.dirname(path.resolve(directory));
-  await mkdir(parent, { recursive: true });
+  /* The levels made here take the cache's mode, not the umask's: a machine copy below a parent
+     made 700 is one no other account can reach, and would be passed over for a private copy. */
+  await mkdirExactMode(parent, { mode, recursive: true });
   const root = path.join(await trustedDirectory(parent), path.basename(directory));
   /*
-   * Made only where nothing is, and judged by lstat: mkdir with `recursive` fails on a symbolic
-   * link with EEXIST instead of naming it. Two builds of one run may make it at the same moment.
+   * Made only where nothing is, with its exact mode whatever the umask, and judged by lstat:
+   * mkdir with `recursive` fails on a symbolic link with EEXIST instead of naming it. Two builds
+   * of one run may make it at the same moment.
    */
   if ((await lstatOrNull(root)) === null)
-    await mkdir(root, { mode: 0o700 }).catch((error: unknown) => {
+    await mkdirExactMode(root, { mode, recursive: false }).catch((error: unknown) => {
       // tolerates: EEXIST from a concurrent build of this run; the lstat below judges what is there.
       if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST'))
         throw error;
@@ -195,15 +235,16 @@ export async function privateDirectory(directory: string): Promise<string> {
   if (info.isSymbolicLink()) throw unsafe(root, 'is a symbolic link, not a directory');
   if (!info.isDirectory()) throw unsafe(root, 'is not a directory');
   if (info.uid !== callerUid()) throw unsafe(root, `belongs to uid ${info.uid}`);
-  if ((info.mode & 0o777) !== 0o700)
-    throw unsafe(root, `has mode ${modeText(info.mode)}, not 700`);
+  if ((info.mode & 0o777) !== mode)
+    throw unsafe(root, `has mode ${modeText(info.mode)}, not ${modeText(mode)}`);
   return root;
 }
 
 /**
  * Whether `target` holds the toolchain unpacked from the archive with `sha256`: absent is
- * `absent`; present, the path from `target` to `bin/go` and `bin/gofmt` is the caller's and
- * writable by it alone, and the marker names that archive, or it is refused. An entry this cache
+ * `absent`; present, the path from `target` to `bin/go` and `bin/gofmt` belongs to `owner` (the
+ * caller, or root for the machine's copy) and is writable by it alone, and the marker names that
+ * archive, or it is refused. An entry this cache
  * published (its marker names the archive) that has lost one of those files is `incomplete`, to be
  * unpacked again under the hold rather than refused: something removed a file of the caller's own
  * private cache, and nothing another account wrote is run from it.
@@ -211,13 +252,14 @@ export async function privateDirectory(directory: string): Promise<string> {
  * The marker is a claim the caller wrote when it unpacked the archive it had hashed, not a digest
  * of what is on disk now: the unpacked bytes are not hashed again, and the files below `bin`
  * (`pkg/tool/<platform>/compile` and the rest) are not walked. What keeps another account from
- * them is the cache root, which `privateDirectory` holds to the caller's uid and mode 700 at every
- * call; the caller itself can rewrite its own cache, and no check here could stop it.
+ * them is the cache root, which `ownedDirectory` holds to its owner and its mode at every call;
+ * the owner itself can rewrite its own cache, and no check here could stop it.
  */
 async function publishedToolchain(
   target: string,
-  toolchain: GoToolchain,
+  toolchain: Pick<GoToolchain, 'version' | 'goroot' | 'go' | 'gofmt'>,
   sha256: string,
+  owner: number = callerUid(),
 ): Promise<'absent' | 'incomplete' | 'published'> {
   if ((await lstatOrNull(target)) === null) return 'absent';
   const marker = path.join(target, MARKER_FILE);
@@ -239,7 +281,7 @@ async function publishedToolchain(
       continue;
     }
     if (info.isSymbolicLink()) throw unsafe(file, 'is a symbolic link');
-    if (info.uid !== callerUid()) throw unsafe(file, `belongs to uid ${info.uid}`);
+    if (info.uid !== owner) throw unsafe(file, `belongs to uid ${info.uid}`);
     if ((info.mode & 0o022) !== 0)
       throw unsafe(file, `is writable by other accounts (mode ${modeText(info.mode)})`);
   }
@@ -255,6 +297,49 @@ async function publishedToolchain(
       `names Go ${recorded.version} from archive ${recorded.archiveSha256}, not ${toolchain.version} from ${sha256}`,
     );
   return incomplete ? 'incomplete' : 'published';
+}
+
+/** The paths of a toolchain entry: its Go root and the two programs a published entry must hold. */
+function toolchainPaths(target: string): Omit<GoToolchain, 'cacheRoot'> {
+  const goroot = path.join(target, 'go');
+  return {
+    version: GO_TOOLCHAIN.version,
+    goroot,
+    go: path.join(goroot, 'bin', 'go'),
+    gofmt: path.join(goroot, 'bin', 'gofmt'),
+  };
+}
+
+/**
+ * The toolchain root published in the machine's copy, for an account without root, or `null` when
+ * root has published none there (or none this account can read). The copy is judged as the
+ * caller's own cache is: a trusted chain, a root that root alone may write, and an entry whose
+ * files are root's and whose marker names the declared archive. A copy that fails any of these is
+ * refused by name, not passed over: someone placed it.
+ */
+async function machineToolchain(
+  machineRoot: string,
+  entry: string,
+  sha256: string,
+): Promise<Omit<GoToolchain, 'cacheRoot'> | null> {
+  try {
+    await lstat(machineRoot);
+  } catch (error) {
+    if (isMissing(error)) return null;
+    throw new GoToolchainRefusal(
+      'go-toolchain-cache-unreadable',
+      `${machineRoot} cannot be read by uid ${callerUid()} (${error instanceof Error && 'code' in error ? String(error.code) : String(error)}), so the machine's toolchain is out of reach and a private copy would duplicate it`,
+      `Give the directories above ${machineRoot} mode 755, or set ${GO_TOOLCHAIN_CACHE_ENVIRONMENT} to a directory of this account`,
+    );
+  }
+  const real = await trustedDirectory(machineRoot);
+  const info = await lstat(real);
+  if (info.uid !== 0) throw unsafe(real, `belongs to uid ${info.uid}, not root`);
+  const paths = toolchainPaths(path.join(real, entry));
+  return (await publishedToolchain(path.join(real, entry), paths, sha256, 0)) ===
+    'published'
+    ? paths
+    : null;
 }
 
 /**
@@ -315,6 +400,11 @@ async function download(url: string, file: string, expected: string): Promise<vo
 export async function ensureGoToolchain(
   input: {
     cacheRoot?: string;
+    /**
+     * The machine's copy an account without root reads before its own cache; `null` reads none.
+     * Root's own cache is this copy, so root never reads it as another's.
+     */
+    machineCacheRoot?: string | null;
     platform?: GoHostPlatform;
     /** The origin the archive comes from; go.dev unless a test serves its own. */
     downloadBase?: string;
@@ -324,19 +414,20 @@ export async function ensureGoToolchain(
 ): Promise<GoToolchain> {
   const platform = input.platform ?? goHostPlatform();
   const expected = input.expectedSha256 ?? GO_TOOLCHAIN.archives[platform];
-  const cacheRoot = await privateDirectory(input.cacheRoot ?? goToolchainCacheRoot());
-  const target = path.join(
-    cacheRoot,
-    `go${GO_TOOLCHAIN.version}-${platform}-${expected}`,
+  const entry = `go${GO_TOOLCHAIN.version}-${platform}-${expected}`;
+  const cacheRoot = await toolchainCacheDirectory(
+    input.cacheRoot ?? goToolchainCacheRoot(),
   );
-  const goroot = path.join(target, 'go');
-  const toolchain: GoToolchain = {
-    version: GO_TOOLCHAIN.version,
-    cacheRoot,
-    goroot,
-    go: path.join(goroot, 'bin', 'go'),
-    gofmt: path.join(goroot, 'bin', 'gofmt'),
-  };
+  if (callerUid() !== 0 && input.machineCacheRoot !== null) {
+    const machine = await machineToolchain(
+      input.machineCacheRoot ?? MACHINE_GO_TOOLCHAIN_CACHE,
+      entry,
+      expected,
+    );
+    if (machine !== null) return { ...machine, cacheRoot };
+  }
+  const target = path.join(cacheRoot, entry);
+  const toolchain: GoToolchain = { ...toolchainPaths(target), cacheRoot };
   await buildOnceUnderHold({
     hold: `${target}.hold`,
     reuse: async () =>
@@ -358,7 +449,8 @@ export async function ensureGoToolchain(
           expected,
         );
         const unpacked = path.join(scratch, 'tree');
-        await mkdir(unpacked);
+        /* What the cache root lets in reads the entry: in the machine copy, every account. */
+        await mkdirExactMode(unpacked, { mode: 0o755, recursive: false });
         const extracted = await runFiniteCommand({
           argv: ['tar', '--no-same-owner', '-xzf', archive, '-C', unpacked],
           cwd: scratch,

@@ -1,21 +1,25 @@
 #!/usr/bin/env bun
 import path from 'node:path';
 import { readNodeUpdateStatus } from '../packages/sdk/release/src/node/update/status.ts';
-import { inspectPackagePreviews } from '../packages/sdk/src/package-preview.ts';
-import { inspectPackageTrials } from '../packages/sdk/src/package-trial.ts';
 import {
-  deliverDevBuildToConsumer,
-  restoreConsumerDevBuild,
-} from './dev-delivery/consumer.ts';
+  inspectPackagePreviews,
+  packageTreeSource,
+} from '../packages/sdk/src/package-preview.ts';
+import { previewPackage } from '../packages/sdk/src/package-preview-add.ts';
+import type { PackagePreviewReceipt } from '../packages/sdk/src/package-preview-contract.ts';
 import {
-  deliverDevkitPreviewToConsumers,
-  readPreviewSource,
-} from './dev-delivery/consumer-preview.ts';
+  type ActiveVerifyGuardOptions,
+  assertNoActiveVerifyForConsumer,
+} from './dev-delivery/active-run-guard.ts';
 import {
   deliverDevBuildLocally,
   restoreLocalDevBuild,
 } from './dev-delivery/local-node.ts';
-import { packWorkingTreeDevBuild, REPOSITORY_ROOT } from './dev-delivery/pack.ts';
+import {
+  type PackedDevBuild,
+  packWorkingTreeDevBuild,
+  REPOSITORY_ROOT,
+} from './dev-delivery/pack.ts';
 import {
   deliverDevBuildViaSsh,
   inspectDevStatusViaSsh,
@@ -26,9 +30,9 @@ import { createWorkingTreeTrafficSwitchResolver } from './dev-delivery/traffic-s
 function usage(): string {
   return [
     'Usage:',
-    '  bun run dev:deliver [--local] [--ssh <alias>...] [--consumer <dir>] [--target-root <dir>] [--home-directory <dir>] [--no-check] [--allow-production] [--confirm]',
-    '  bun run dev:deliver --consumer <dir>... --preview [--no-check] [--confirm]   commit-ready DevKit preview a consumer releases with until devkit consumer-update returns it to npm',
-    '  bun run dev:restore [--local] [--ssh <alias>...] [--consumer <dir>] [--target-root <dir>] [--home-directory <dir>] [--confirm]',
+    '  bun run dev:deliver [--local] [--ssh <alias>...] [--target-root <dir>] [--home-directory <dir>] [--no-check] [--allow-production] [--confirm]',
+    '  bun run dev:deliver --consumer <dir>... --preview [--no-check] [--confirm]   batch helper: packs once and runs devkit preview add on each consumer',
+    '  bun run dev:restore [--local] [--ssh <alias>...] [--target-root <dir>] [--home-directory <dir>] [--confirm]',
     '  bun run dev:status  [--local] [--ssh <alias>...] [--consumer <dir>...] [--target-root <dir>] [--home-directory <dir>]',
   ].join('\n');
 }
@@ -74,13 +78,24 @@ export function parseCliArgs(args: readonly string[]): ParsedDevDeliveryArgs {
     else if (arg === '--help' || arg === '-h') return { command: 'help' };
     else throw new Error(`Unknown option: ${arg}`);
   }
+  if (command === 'restore' && consumers.length > 0) {
+    throw new Error(
+      'dev-delivery-restore-consumer-removed: dev:restore --consumer was removed; run devkit preview retire stitchdevkit [project-root] --confirm or devkit consumer-update [project-root]',
+    );
+  }
+  if (command === 'deliver' && consumers.length > 0 && !preview) {
+    throw new Error(
+      'dev-delivery-consumer-preview-required: dev:deliver --consumer without --preview was removed; run devkit preview add <stitchdevkit>/packages/sdk <dir> --confirm (or dev:deliver --consumer <dir>... --preview --confirm)',
+    );
+  }
   if (
     preview &&
     (command !== 'deliver' || local || sshHosts.length > 0 || consumers.length === 0)
-  )
+  ) {
     throw new Error(
       'dev-delivery-preview-consumers-only: --preview delivers to consumer checkouts (dev:deliver --consumer <dir> --preview); a node takes a working-tree DevKit with --local or --ssh',
     );
+  }
   if (!local && sshHosts.length === 0 && consumers.length === 0) local = true;
   return {
     command,
@@ -97,12 +112,8 @@ export function parseCliArgs(args: readonly string[]): ParsedDevDeliveryArgs {
 }
 
 /**
- * What the command prints when it stops. A refusal is an `Error` DevKit throws on purpose, its
- * message naming its code (`dev-delivery-production-refused: …`, `Unknown option: …`); printed as
- * an uncaught error it came under a source frame and a stack, and the code had to be found in the
- * middle. A defect is one of JavaScript's own error types (a `TypeError` from an undefined value,
- * a `RangeError`, …) and keeps its stack, because the line it came from is the whole diagnosis.
- * The kind is read from the type, never from the text.
+ * What the command prints when it stops. A refusal is an `Error` DevKit throws on purpose;
+ * a defect is one of JavaScript's own error types and keeps its stack.
  */
 export function refusalText(error: unknown): string | null {
   if (!(error instanceof Error)) return null;
@@ -114,6 +125,61 @@ export function refusalText(error: unknown): string | null {
   )
     return null;
   return error.message;
+}
+
+/**
+ * Thin maintainer batch wrapper over `previewPackage`: verifies no active `verify`/`gate` run
+ * holds any checkout, preflights all consumers before mutating the first, then installs the single
+ * packed DevKit tarball into each via `vendor/stitchdevkit/` and `.devkit/previews/stitchdevkit.json`.
+ */
+export async function deliverDevkitPreviewToConsumers(input: {
+  consumerRoots: readonly string[];
+  build: Pick<PackedDevBuild, 'buildHash' | 'tarballPath'>;
+  source: PackagePreviewReceipt['source'];
+  confirm: boolean;
+  activeVerifyGuard?: ActiveVerifyGuardOptions;
+}): Promise<
+  Array<{
+    target: 'consumer';
+    consumerRoot: string;
+    status: 'dry-run' | 'previewed';
+    receipt: PackagePreviewReceipt;
+    warnings: string[];
+  }>
+> {
+  const roots = input.consumerRoots.map((dir) => path.resolve(dir));
+  for (const consumerRoot of roots) {
+    await assertNoActiveVerifyForConsumer(consumerRoot, input.activeVerifyGuard);
+  }
+  if (input.confirm) {
+    for (const consumerRoot of roots) {
+      await previewPackage({
+        consumerRoot,
+        source: input.build.tarballPath,
+        sha256: input.build.buildHash,
+        treeSource: input.source,
+        confirm: false,
+      });
+    }
+  }
+  const results: Array<{
+    target: 'consumer';
+    consumerRoot: string;
+    status: 'dry-run' | 'previewed';
+    receipt: PackagePreviewReceipt;
+    warnings: string[];
+  }> = [];
+  for (const consumerRoot of roots) {
+    const applied = await previewPackage({
+      consumerRoot,
+      source: input.build.tarballPath,
+      sha256: input.build.buildHash,
+      treeSource: input.source,
+      confirm: input.confirm,
+    });
+    results.push({ target: 'consumer', consumerRoot, ...applied });
+  }
+  return results;
 }
 
 async function main(argv: readonly string[]): Promise<void> {
@@ -132,17 +198,6 @@ async function main(argv: readonly string[]): Promise<void> {
         : undefined;
     const build = await packWorkingTreeDevBuild({ runCheck: !parsed.noCheck });
     try {
-      /* Preflight every consumer before mutating the host or the first consumer checkout. */
-      if (parsed.confirm && !parsed.preview) {
-        for (const consumerRoot of parsed.consumers) {
-          await deliverDevBuildToConsumer({
-            consumerRoot,
-            build,
-            confirm: false,
-            ...(activeVerifyGuard ? { activeVerifyGuard } : {}),
-          });
-        }
-      }
       const resolveTrafficSwitch =
         parsed.confirm && (parsed.local || parsed.sshHosts.length > 0)
           ? createWorkingTreeTrafficSwitchResolver(build)
@@ -173,26 +228,17 @@ async function main(argv: readonly string[]): Promise<void> {
           }),
         );
       }
-      if (parsed.preview)
+      if (parsed.preview) {
         results.push(
           ...(await deliverDevkitPreviewToConsumers({
             consumerRoots: parsed.consumers,
             build,
-            source: await readPreviewSource(REPOSITORY_ROOT),
+            source: await packageTreeSource(REPOSITORY_ROOT),
             confirm: parsed.confirm,
             ...(activeVerifyGuard ? { activeVerifyGuard } : {}),
           })),
         );
-      else
-        for (const consumerRoot of parsed.consumers)
-          results.push(
-            await deliverDevBuildToConsumer({
-              consumerRoot,
-              build,
-              confirm: parsed.confirm,
-              ...(activeVerifyGuard ? { activeVerifyGuard } : {}),
-            }),
-          );
+      }
       console.log(
         JSON.stringify(
           {
@@ -210,22 +256,6 @@ async function main(argv: readonly string[]): Promise<void> {
       await build.release();
     }
   } else if (parsed.command === 'restore') {
-    const activeVerifyGuard =
-      parsed.targetRoot || parsed.homeDirectory
-        ? {
-            ...(parsed.targetRoot ? { targetRoot: parsed.targetRoot } : {}),
-            ...(parsed.homeDirectory ? { homeDirectory: parsed.homeDirectory } : {}),
-          }
-        : undefined;
-    if (parsed.confirm) {
-      for (const consumerRoot of parsed.consumers) {
-        await restoreConsumerDevBuild({
-          consumerRoot,
-          confirm: false,
-          ...(activeVerifyGuard ? { activeVerifyGuard } : {}),
-        });
-      }
-    }
     const results: Record<string, unknown>[] = [];
     if (parsed.local) {
       results.push(
@@ -243,15 +273,6 @@ async function main(argv: readonly string[]): Promise<void> {
           confirm: parsed.confirm,
           ...(parsed.targetRoot ? { targetRoot: parsed.targetRoot } : {}),
           ...(parsed.homeDirectory ? { homeDirectory: parsed.homeDirectory } : {}),
-        }),
-      );
-    }
-    for (const consumerRoot of parsed.consumers) {
-      results.push(
-        await restoreConsumerDevBuild({
-          consumerRoot,
-          confirm: parsed.confirm,
-          ...(activeVerifyGuard ? { activeVerifyGuard } : {}),
         }),
       );
     }
@@ -281,7 +302,6 @@ async function main(argv: readonly string[]): Promise<void> {
       results.push({
         target: 'consumer',
         consumerRoot: path.resolve(consumer),
-        trials: await inspectPackageTrials(consumer),
         previews: await inspectPackagePreviews(consumer),
       });
     console.log(

@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { z } from 'zod';
+import { DEV_SDK_VERSION_PATTERN } from './dev-sdk/contract.ts';
 import { DEVKIT_PACKAGE_NAME } from './package-identity.ts';
 import { SemanticVersionSchema } from './semantic-version.ts';
 
@@ -167,6 +168,25 @@ export type PreviewPin =
   | { readonly status: 'intact'; readonly archive: string; readonly version: string }
   | { readonly status: 'invalid'; readonly reason: string };
 
+/** Extract `<major.minor.patch>` from a `publishDevSdk` prerelease (`X.Y.Z-dev.s<12hex>`), or null. */
+export function devSdkBaseVersion(version: string): string | null {
+  if (!DEV_SDK_VERSION_PATTERN.test(version)) return null;
+  const dash = version.indexOf('-');
+  return dash === -1 ? null : version.slice(0, dash);
+}
+
+/**
+ * Whether a preview archive's version satisfies what the SDK asks of `pin`. Local `publishDevSdk`
+ * prereleases sort below their base release in SemVer, so their base `X.Y.Z` is compared against `pin`.
+ */
+export function previewVersionAgreesWithPin(version: string, pin: string): boolean {
+  if (!SemanticVersionSchema.safeParse(version).success) return false;
+  if (declarationAgreesWithPin(version, pin)) return true;
+  if (SemanticVersionSchema.safeParse(pin).success && pin.includes('-')) return false;
+  const base = devSdkBaseVersion(version);
+  return base !== null && declarationAgreesWithPin(base, pin);
+}
+
 /**
  * Whether `spec`, written in the manifest `manifestFile`, is the pin of an intact preview of `name`
  * whose version the SDK's `pin` admits: the verified archive, not an arbitrary build.
@@ -184,7 +204,7 @@ export function isPreviewPin(input: {
     input.spec.startsWith('file:') &&
     path.resolve(path.dirname(input.manifestFile), input.spec.slice('file:'.length)) ===
       preview.archive &&
-    declarationAgreesWithPin(preview.version, input.pin)
+    previewVersionAgreesWithPin(preview.version, input.pin)
   );
 }
 
@@ -198,7 +218,7 @@ function previewRefusal(
   if (preview === undefined) return '';
   if (preview.status === 'invalid')
     return ` (the preview of ${name} is not intact: ${preview.reason})`;
-  return declarationAgreesWithPin(preview.version, pin)
+  return previewVersionAgreesWithPin(preview.version, pin)
     ? ` (not the archive of the preview of ${name})`
     : ` (the preview of ${name} is ${preview.version}, below what the SDK installs)`;
 }

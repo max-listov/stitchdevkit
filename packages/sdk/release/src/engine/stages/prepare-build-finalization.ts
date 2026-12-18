@@ -6,6 +6,10 @@ import {
   describeBuildInputVerdict,
 } from '../../build/hermetic-build.ts';
 import { barePortEnvironmentName } from '../../contract/port-variable.ts';
+import type {
+  OutputPreviousBuildAssetDigest,
+  PreviousBuildAssetDigestMap,
+} from '../../contract/previous-build-assets-contract.ts';
 import { readProductReleaseContent } from '../../release/content.ts';
 import {
   assertReleaseContentIdentity,
@@ -22,17 +26,85 @@ import type { ReleaseLayout } from '../layout.ts';
 import { createReleaseMetadata, writeReleaseMetadata } from '../metadata.ts';
 import type { ReleaseOptions } from '../options-schema.ts';
 import { recordOutputEnvironmentFiles } from '../output-environment-files.ts';
+import {
+  getPreviousBuildAssets,
+  hashOutputWithPreviousBuildAssets,
+} from '../output-tree-digest.ts';
 import { writePreparedIgnoredInventory } from '../prepared-ignored.ts';
-import { keepPreviousBuildAssetsOfRelease } from '../previous-build-assets.ts';
-import { publishEngineProductRelease } from '../product-release.ts';
+import {
+  type KeptPreviousBuildAssets,
+  keepPreviousBuildAssetsOfRelease,
+  withdrawEarlierPreviousBuildAssets,
+} from '../previous-build-assets.ts';
+import {
+  type PublishedEngineProductRelease,
+  publishEngineProductRelease,
+} from '../product-release.ts';
 import type { ReusedOutputBindingMap } from '../reused-output.ts';
-import { materializeRuntimeState } from '../runtime-state.ts';
+import { getRuntimeStatePaths, materializeRuntimeState } from '../runtime-state.ts';
 import type { ReleaseGateEvidence } from '../schema-core.ts';
 import { measureStageOperation } from '../stage-operations.ts';
 import { bindPreparedRelease } from './prepare-binding.ts';
 import type { executePreparedBuild } from './prepare-build-execution.ts';
 import { builtOutputsOf } from './prepare-candidate.ts';
 import type { ReleaseSourcePreparation } from './prepare-types.ts';
+
+/**
+ * Computes and verifies `{ builtDigest, servedDigest }` pairs for built outputs that received
+ * previous-build assets and merges any pairs carried forward from copied reused outputs.
+ *
+ * Returns `undefined` when the release carries no `productRelease` or declares no
+ * `previousBuildAssets` (and carries no copied pairs). Returns `{}` when a `productRelease`
+ * declares `previousBuildAssets` and kept zero files so observation does not fall back to the
+ * pre-0.319.0 on-disk compatibility walk.
+ */
+async function recordPreviousBuildAssetDigests(input: {
+  options: ReleaseOptions;
+  releaseRoot: string;
+  previousSha: string | null;
+  builtOutputs: readonly string[];
+  kept: readonly KeptPreviousBuildAssets[];
+  published: PublishedEngineProductRelease | undefined;
+}): Promise<PreviousBuildAssetDigestMap | undefined> {
+  const { published } = input;
+  if (!published) return undefined;
+  const digests = new Map<string, OutputPreviousBuildAssetDigest>(
+    Object.entries(published.copiedPreviousBuildAssetDigests),
+  );
+  const previousBuildAssets = getPreviousBuildAssets(input.options.project);
+  const affectedOutputs = [...new Set(input.builtOutputs)]
+    .filter((output) => input.kept.some((entry) => entry.assets.startsWith(`${output}/`)))
+    .sort();
+  if (affectedOutputs.length > 0) {
+    const runtimeStatePaths = getRuntimeStatePaths(input.options.project);
+    for (const output of affectedOutputs) {
+      const expectedBuilt = Object.hasOwn(published.outputTrees, output)
+        ? published.outputTrees[output]
+        : undefined;
+      const computed = await hashOutputWithPreviousBuildAssets({
+        root: input.releaseRoot,
+        output,
+        runtimeStatePaths,
+        previousBuildAssets,
+        releaseSha: input.options.sha,
+        previousSha: input.previousSha,
+      });
+      if (
+        expectedBuilt === undefined ||
+        computed.manifestCount === 0 ||
+        computed.builtDigest !== expectedBuilt
+      ) {
+        throw new Error(`previous-build-assets-built-digest-mismatch: ${output}`);
+      }
+      digests.set(output, {
+        builtDigest: computed.builtDigest,
+        servedDigest: computed.servedDigest,
+      });
+    }
+  }
+  if (digests.size === 0 && previousBuildAssets.length === 0) return undefined;
+  return Object.fromEntries(digests);
+}
 
 export async function finalizePreparedBuild({
   options,
@@ -191,17 +263,30 @@ export async function finalizePreparedBuild({
     releaseContent,
     options.deploymentInstall ? { summaryPolicy: 'optional' } : undefined,
   );
-  const productRelease = await publishEngineProductRelease({
+  const copiedReusedOutputs = reusedOutputs.filter(
+    (output) => reusedOutputBindings[output] === undefined,
+  );
+  const copiedSet = new Set(copiedReusedOutputs);
+  const ownBuiltOutputs = builtOutputsOf(options.plan).filter(
+    (output) => !copiedSet.has(output),
+  );
+  if (!options.deploymentInstall) {
+    await withdrawEarlierPreviousBuildAssets({
+      processes: options.project.processes,
+      releaseRoot: layout.releaseRoot,
+      builtOutputs: ownBuiltOutputs,
+    });
+  }
+  const published = await publishEngineProductRelease({
     operations: artifactOperations,
     options,
     fingerprints: sources.buildInputFingerprints,
     outputs: candidateOutputs,
     reused: reusedOutputBindings,
-    copiedReusedOutputs: reusedOutputs.filter(
-      (output) => reusedOutputBindings[output] === undefined,
-    ),
+    copiedReusedOutputs,
     previousSha,
   });
+  const productRelease = published?.publication;
   if (productRelease)
     assertReleaseContentIdentity(releaseContent, {
       sha: options.sha,
@@ -212,12 +297,20 @@ export async function finalizePreparedBuild({
    * After the publication, which names the bytes the build made, and before anything hashes the
    * candidate's output trees for this node: the kept files are part of what this release serves.
    */
-  await keepPreviousBuildAssetsOfRelease({
+  const keptPreviousBuildAssets = await keepPreviousBuildAssetsOfRelease({
     options,
     releaseRoot: layout.releaseRoot,
     releasesRoot: layout.releasesRoot,
     previousSha,
-    builtOutputs: builtOutputsOf(options.plan),
+    builtOutputs: ownBuiltOutputs,
+  });
+  const previousBuildAssetDigests = await recordPreviousBuildAssetDigests({
+    options,
+    releaseRoot: layout.releaseRoot,
+    previousSha,
+    builtOutputs: ownBuiltOutputs,
+    kept: keptPreviousBuildAssets,
+    published,
   });
   await writeReleaseMetadata(layout, {
     ...metadata,
@@ -228,6 +321,7 @@ export async function finalizePreparedBuild({
     }),
     artifactOperations,
     ...(productRelease ? { productRelease } : {}),
+    ...(previousBuildAssetDigests ? { previousBuildAssetDigests } : {}),
     releaseContent,
   });
   await bindPreparedRelease(options, layout);

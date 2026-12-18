@@ -1,7 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { writeFile } from 'node:fs/promises';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { ProjectEnvVariable } from 'stitchkit/declaration';
+import type {
+  ProjectDeclarationVersion1,
+  ProjectEnvVariable,
+} from 'stitchkit/declaration';
 import { commit, git } from '../../../../test/fixtures/git.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { declaredEnvNamesOf } from '../src/cli/env.ts';
@@ -28,10 +31,14 @@ import { createReleaseFixture } from './project-fixture.ts';
 const tempRoot = temporaryRoots();
 const CANARY = 'CANARY_VALUE_NEVER_PRINTED_4471';
 
-/** A project declaration (`stitchkit/declaration`, schema 1) with one listening role. */
-function projectDeclaration(variables: readonly ProjectEnvVariable[]): string {
+type ProjectEnvVariableV1 = ProjectDeclarationVersion1['env']['variables'][number];
+
+function declarationBody(
+  schemaVersion: 1 | 2,
+  variables: readonly (ProjectEnvVariable | ProjectEnvVariableV1)[],
+): string {
   return JSON.stringify({
-    schemaVersion: 1,
+    schemaVersion,
     kind: 'application',
     identity: { slug: 'fixture', name: 'Fixture', description: { en: 'Fixture' } },
     roles: [
@@ -59,7 +66,17 @@ function projectDeclaration(variables: readonly ProjectEnvVariable[]): string {
   });
 }
 
-const VARIABLES: readonly ProjectEnvVariable[] = [
+/** A project declaration (`stitchkit/declaration`, schema 1) with one listening role. */
+function projectDeclaration(variables: readonly ProjectEnvVariableV1[]): string {
+  return declarationBody(1, variables);
+}
+
+/** A project declaration (`stitchkit/declaration`, schema 2) with one listening role. */
+function projectDeclarationV2(variables: readonly ProjectEnvVariable[]): string {
+  return declarationBody(2, variables);
+}
+
+const VARIABLES: readonly ProjectEnvVariableV1[] = [
   { name: 'API_PORT', shape: 'integer', required: true },
   { name: 'BIND_HOST', shape: 'string', required: true },
   { name: 'PASSWORD', shape: 'string', required: true },
@@ -382,4 +399,134 @@ describe('the private file is admitted before a release switches', () => {
       environmentReadDifferently({ B: '1', A: '2', C: '3' }, { A: '3', C: '3' }),
     ).toEqual(['A', 'B']);
   });
+
+  test('declaration v2 validates finite number values without leaking them and exposes secrecy only on v2', () => {
+    const v1 = parseDeclaredEnvironment(projectDeclaration(VARIABLES), 'project.json');
+    expect(v1.schemaVersion).toBe(1);
+    expect(v1.secrecy).toBeUndefined();
+
+    const v2 = parseDeclaredEnvironment(
+      projectDeclarationV2([
+        { name: 'API_PORT', shape: 'integer', required: true, secret: false },
+        { name: 'BIND_HOST', shape: 'string', required: true, secret: false },
+        { name: 'RATIO', shape: 'number', required: true, secret: false },
+        { name: 'SESSION_SIGNING', shape: 'string', required: true, secret: true },
+      ]),
+      'project.json',
+    );
+    expect(v2.schemaVersion).toBe(2);
+    expect(v2.secrecy).toEqual(
+      new Map([
+        ['API_PORT', false],
+        ['BIND_HOST', false],
+        ['RATIO', false],
+        ['SESSION_SIGNING', true],
+      ]),
+    );
+    const supplied = new Set(['API_PORT', 'BIND_HOST']);
+    for (const valid of ['0.25', '1.5', '1e3', '-0.5', '0']) {
+      expect(
+        declaredEnvironmentProblems({
+          declared: v2,
+          values: { RATIO: valid, SESSION_SIGNING: 'signing-value-1234' },
+          supplied,
+        }),
+      ).toEqual([]);
+    }
+    for (const invalid of [`abc${CANARY}`, 'Infinity', '-Infinity', 'NaN']) {
+      const problems = declaredEnvironmentProblems({
+        declared: v2,
+        values: { RATIO: invalid, SESSION_SIGNING: 'signing-value-1234' },
+        supplied,
+      });
+      expect(problems).toEqual(['RATIO is not a finite number']);
+      expect(problems.join('\n')).not.toContain(CANARY);
+    }
+  });
+
+  test('runRelease redacts secret: true from declaration v2, keeps secret: false unmasked by name, and leaves v1 on heuristics', async () => {
+    const signingValue = 'opaque-signing-canary-9811';
+    const publicKeyValue = 'widget-public-canary-4422';
+    const customKeyValue = 'custom-label-canary-7733';
+    const envText = [
+      `SESSION_SIGNING=${signingValue}`,
+      `NEXT_PUBLIC_WIDGET_KEY=${publicKeyValue}`,
+      `CUSTOM_LABEL_KEY=${customKeyValue}`,
+      'SAMPLE_RATE=0.25',
+      '',
+    ].join('\n');
+    const gateCommand = {
+      executable: 'printf',
+      args: ['s=%s p=%s c=%s\n', signingValue, publicKeyValue, customKeyValue],
+    };
+
+    const runWith = async (declarationText: string): Promise<string> => {
+      const fixture = await createReleaseFixture();
+      const sha = await commitDeclaration(fixture, declarationText);
+      await writeFile(fixture.environmentFile, envText, { mode: 0o600 });
+      const options = ReleaseOptionsSchema.parse({
+        ...fixture.options,
+        sha,
+        project: {
+          ...fixture.options.project,
+          environmentNames: {
+            required: [],
+            ports: fixture.options.project.environmentNames?.ports ?? [],
+            database: [],
+          },
+          commands: { ...fixture.options.project.commands, gates: gateCommand },
+          componentCommands: {
+            ...fixture.options.project.componentCommands,
+            gates: {
+              'fixture-gate': { ...gateCommand, phase: 'validate', dependsOn: [] },
+            },
+          },
+        },
+      });
+      const layout = createReleaseLayout(options);
+      await runRelease(options);
+      const files = (await readdir(layout.attemptsRoot)).filter((name) =>
+        name.endsWith('.log.jsonl'),
+      );
+      expect(files.length).toBeGreaterThan(0);
+      const chunks = await Promise.all(
+        files.map((name) => readFile(path.join(layout.attemptsRoot, name), 'utf8')),
+      );
+      return chunks.join('\n');
+    };
+
+    const v2Log = await runWith(
+      projectDeclarationV2([
+        { name: 'API_PORT', shape: 'integer', required: true, secret: false },
+        { name: 'BIND_HOST', shape: 'string', required: true, secret: false },
+        { name: 'SESSION_SIGNING', shape: 'string', required: true, secret: true },
+        {
+          name: 'NEXT_PUBLIC_WIDGET_KEY',
+          shape: 'string',
+          required: true,
+          secret: false,
+        },
+        { name: 'CUSTOM_LABEL_KEY', shape: 'string', required: true, secret: false },
+        { name: 'SAMPLE_RATE', shape: 'number', required: true, secret: false },
+      ]),
+    );
+    expect(v2Log).not.toContain(signingValue);
+    expect(v2Log).toContain('s=[redacted]');
+    expect(v2Log).toContain(`p=${publicKeyValue}`);
+    expect(v2Log).toContain(`c=${customKeyValue}`);
+
+    const v1Log = await runWith(
+      projectDeclaration([
+        { name: 'API_PORT', shape: 'integer', required: true },
+        { name: 'BIND_HOST', shape: 'string', required: true },
+        { name: 'SESSION_SIGNING', shape: 'string', required: true },
+        { name: 'NEXT_PUBLIC_WIDGET_KEY', shape: 'string', required: true },
+        { name: 'CUSTOM_LABEL_KEY', shape: 'string', required: true },
+        { name: 'SAMPLE_RATE', shape: 'string', required: true },
+      ]),
+    );
+    expect(v1Log).toContain(`s=${signingValue}`);
+    expect(v1Log).toContain(`p=${publicKeyValue}`);
+    expect(v1Log).not.toContain(customKeyValue);
+  }, 120_000);
 });

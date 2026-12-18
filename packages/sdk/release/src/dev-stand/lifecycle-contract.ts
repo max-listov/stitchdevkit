@@ -43,7 +43,7 @@ export type DevStandActivityDeclaration = z.infer<
 >;
 
 /** Validated array of relative recoverable directory/build-info paths for parking a DEV stand. */
-const DevStandRecoverablePathsSchema = z
+export const DevStandRecoverablePathsSchema = z
   .array(z.string().min(1).max(256))
   .max(64)
   .superRefine((paths, ctx) => {

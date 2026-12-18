@@ -222,7 +222,9 @@ the ready vocabularies otherwise. Refusals keep an English frame and quote the t
 `rules.rawArtifactRegistry` shares the JSON file shape (`schemaVersion: 1`, optional `roots` and
 `files`) with consumer content validators (`RawArtifactRegistrySchema` / `RegisteredRawArtifactSchema` in `stitchdevkit/quality/policy`).
 Directory `roots` belong to content validation and grant no backlog exemptions: `backlog` seals
-only exact SHA-256 `files` under `<documentationRoot>/evidence/<slug>/<name>.md` and reports
+only exact SHA-256 `files` under `<documentationRoot>/sources/<name>.md` or
+`<documentationRoot>/sources/<slug>/<name>.md` (`<documentationRoot>/evidence/` is reserved for
+version 3 task evidence manifests) and reports
 `rawArtifactRegistryRootsIgnored` when `roots` are present.
 The former `backlogLanes` setting is refused by a repository's own check; a catalog reader
 passes it over, because the repository it reads may still be on a release that declared it.

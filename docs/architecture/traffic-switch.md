@@ -4,7 +4,7 @@ description: The node component between the front proxy and the roles that moves
 type: architecture
 status: active
 created: 2026-12-08 13:00 +04:00
-updated: 2026-12-16 23:32 +04:00
+updated: 2026-12-18 11:52 +04:00
 ---
 
 # Node traffic switch
@@ -410,29 +410,45 @@ operator keeps one, and otherwise in the account's persistent cache: `/var/cache
 root, `$XDG_CACHE_HOME/stitchdevkit` (else `~/.cache/stitchdevkit`) for any other account. Never the
 system temporary directory: `systemd-tmpfiles` ages out files nobody read for days there
 (`e /tmp - - - 3d` on a typical node, `10d` upstream), a toolchain loses the files a build does not
-open (`bin/gofmt`, most of `src`), and the entry stays under a marker that still names it. Its name
-carries the uid, so a cache another account created is never written. The native lane runs as root
-and takes root's persistent cache, so it downloads the archive once per declared version, not once
-per run; an entry of a version no longer declared stays until it is
-removed by hand, because another checkout on the node may still declare it. No network and no cache is
+open (`bin/gofmt`, most of `src`), and the entry stays under a marker that still names it.
+
+Root's cache is the machine's copy, `/var/cache/stitchdevkit/go-toolchain` with mode 755: every
+account reads it and only root writes it. Any other account's cache is private, mode 700, and its
+name carries the uid (`go-toolchain-<uid>`), so a cache another account created is never written.
+An account without root first runs the compiler root published in the machine copy and unpacks one
+of its own only while root has published none, so a node holds one compiler, not one per account.
+The node gate asks for the machine copy as root before it hands its stages to the gate account
+(`prepareMachineGoToolchain` in `scripts/gates.ts`); a refusal there is said and the run goes on,
+since a stage that needs the compiler asks again and is refused in the same words. The native lane
+runs as root and takes the machine copy, so it downloads the archive once per declared version, not
+once per run; an entry of a version no longer declared stays until it is removed by hand, because
+another checkout on the node may still declare it. No network and no cache is
 `go-toolchain-unavailable`, with the action. Nothing installs Go on a node or in a workflow.
 
 A cache entry is trusted by its owner and mode, not by its bytes. The marker beside it says which
 archive was unpacked there; at every use the path down to `bin/go` and `bin/gofmt` must be the
-caller's and writable by it alone, and the marker must name the declared archive. An entry whose marker names the declared archive
+caller's (root's, in the machine copy) and writable by it alone, and the marker must name the
+declared archive. A machine copy that fails this is refused by name, not passed over. An entry whose marker names the declared archive
 and that lost one of those files is unpacked again under the hold (`incomplete`), not refused: only
 the caller writes its private cache, so a missing file is something removed, not something planted;
 an entry without a marker, a file of another account, a link or a mode others may write is refused
 as before. The unpacked
-bytes are not hashed again and the files under `pkg/tool` are not walked: another account is kept
-out by the cache root, held to the caller's uid and mode 700, and the caller can rewrite its own
-cache whatever is checked.
+bytes are not hashed again and the files under `pkg/tool` are not walked: in a private cache another
+account is kept out by the cache root, held to its owner and mode 700; in the machine copy, mode 755,
+the files below `bin` keep the modes of the official archive, where nothing is writable by group or
+others, and only root could change that. The owner can rewrite its own cache whatever is checked.
+A machine copy an account cannot read (a directory above it made private) is refused as
+`go-toolchain-cache-unreadable`, not passed over: a private copy beside it is the duplicate the
+machine copy exists to avoid.
 
 `scripts/traffic-switch.ts check` is the Go stage (`bun run traffic-switch:check`): `gofmt -l`
 (any output is red), `go vet ./...`, `go test -race ./...` with `CGO_ENABLED=1` and the runner's
 C compiler. `build` makes the static binaries:
 `CGO_ENABLED=0 -trimpath -buildvcs=false -ldflags '-s -w -X main.version=<version>'`, for
-`linux/amd64` and `linux/arm64`. The build cache and module path live in the run's directory.
+`linux/amd64` and `linux/arm64`. The build cache and module path live in the run's directory, by
+default `go-work` in the caller's own cache, mode 700: Go links cached objects into a binary
+unchecked, so a build cache is never shared between accounts, and root signs the release binaries
+from its own.
 
 ## Gates and clean runner
 

@@ -93,8 +93,8 @@ export function libraryEmitKey(packageRoot: string, staged: string) {
   return libraryEmitInputs({
     packageRoot,
     staged,
-    compilerManifest: Bun.resolveSync('typescript/package.json', import.meta.dir),
-    typesManifest: Bun.resolveSync('@types/bun/package.json', import.meta.dir),
+    compilerManifest: Bun.resolveSync('typescript/package.json', packageRoot),
+    typesManifest: Bun.resolveSync('@types/bun/package.json', packageRoot),
     threadArguments: compilerThreadArguments(),
   });
 }
@@ -131,7 +131,7 @@ export async function emitLibrary(
         outDir: staged,
         typeRoots: [
           path.dirname(
-            path.dirname(Bun.resolveSync('@types/bun/package.json', import.meta.dir)),
+            path.dirname(Bun.resolveSync('@types/bun/package.json', packageRoot)),
           ),
         ],
       },
@@ -140,7 +140,7 @@ export async function emitLibrary(
       ),
     }),
   );
-  const compilerManifest = Bun.resolveSync('typescript/package.json', import.meta.dir);
+  const compilerManifest = Bun.resolveSync('typescript/package.json', packageRoot);
   const compiler = path.join(path.dirname(compilerManifest), 'bin/tsc');
   const threadArguments = compilerThreadArguments();
   const cacheRoot =

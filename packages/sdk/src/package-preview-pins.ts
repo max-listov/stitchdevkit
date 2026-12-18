@@ -5,10 +5,20 @@ import { z } from 'zod';
 import { readBoundedRegularFileOrNull } from './bounded-file.ts';
 import { BUN_LOCKFILE_MAX_BYTES, parseBunLockText } from './bun-lockfile.ts';
 import { sdkDependencyOverrides } from './consumer-dependency-overrides.ts';
-import { workspaceManifestFiles } from './consumer-install-roots.ts';
-import { updateManifestDependencySpec } from './consumer-update/manifest-edit.ts';
+import { resolveConsumerInstallRoots } from './consumer-install-roots.ts';
+import {
+  discoverConsumerManifests,
+  formatInstallError,
+} from './consumer-manifest-discovery.ts';
+import {
+  removeJsonProperty,
+  updateManifestDependencySpec,
+} from './consumer-update/manifest-edit.ts';
 import { archiveFromSpec } from './consumer-update/paths.ts';
+import { escapeRegExp } from './dev-sdk/contract.ts';
 import { lstatOrNull } from './fs-presence.ts';
+import { isLegacyPackageSpec } from './legacy-consumer-forms.ts';
+import { PREVIEW_SHORT_HASH_LENGTH } from './package-preview-contract.ts';
 
 /*
  * A previewed package reaches a consumer twice: directly, through the manifests that declare it,
@@ -31,10 +41,16 @@ async function lockedCopies(
   installRoot: string,
   name: string,
 ): Promise<{ copies: LockedCopy[] } | { unreadable: string }> {
-  const text = await readBoundedRegularFileOrNull(
-    path.join(installRoot, 'bun.lock'),
-    BUN_LOCKFILE_MAX_BYTES,
-  );
+  let text: string | null;
+  try {
+    text = await readBoundedRegularFileOrNull(
+      path.join(installRoot, 'bun.lock'),
+      BUN_LOCKFILE_MAX_BYTES,
+    );
+  } catch (error) {
+    // tolerates: symlinked, empty, oversized or unreadable bun.lock reports an invalid preview instead of crashing doctor.
+    return { unreadable: `cannot be read (${formatInstallError(error)})` };
+  }
   if (text === null) return { copies: [] };
   const parsed = parseBunLockText(text);
   if (!parsed.ok) return { unreadable: `does not read as a bun.lock (${parsed.reason})` };
@@ -85,16 +101,16 @@ async function strayCopies(
 function isPreviewArchive(root: string, slug: string, archive: string | null): boolean {
   if (archive === null) return false;
   const relative = path.relative(path.join(root, 'vendor', slug), archive);
-  return (
-    !relative.includes(path.sep) &&
-    relative.startsWith(`${slug}-preview-`) &&
-    relative.endsWith('.tgz')
+  const pattern = new RegExp(
+    `^${escapeRegExp(slug)}-preview-[0-9a-f]{${PREVIEW_SHORT_HASH_LENGTH}}\\.tgz$`,
+    'u',
   );
+  return !relative.includes(path.sep) && pattern.test(relative);
 }
 
 /**
- * The entries of `overrides` and `resolutions` in `file` that force `name` and are not the
- * preview's own `overrides.<name>`: a preview never writes over a decision it did not make.
+ * The entries of `overrides` and `resolutions` in `file` that force `name` and are neither the
+ * preview's own `overrides.<name>` nor a retired legacy override being migrated.
  */
 export async function foreignOverrides(
   root: string,
@@ -110,7 +126,8 @@ export async function foreignOverrides(
           entry.field === 'overrides' &&
           entry.path.length === 1 &&
           entry.path[0] === name &&
-          isPreviewArchive(root, slug, archiveFromSpec(file, entry.spec))
+          (isPreviewArchive(root, slug, archiveFromSpec(file, entry.spec)) ||
+            isLegacyPackageSpec(entry.spec, name))
         ),
     )
     .map(
@@ -141,88 +158,103 @@ export async function pinOverride(
 }
 
 /**
- * Take `overrides.<name>` out of the manifest `file` when it points at `archive`, and the field with
- * it when nothing else is left in it; without `confirm` only say whether it would. Returns whether
- * the manifest pins the archive.
+ * Remove `field.<name>` (`overrides` or `resolutions`) from `file` when its string value matches
+ * `matches`, pruning an empty parent object while preserving surrounding JSON formatting.
  */
-export async function unpinOverride(
+export async function unpinOverrideMatching(
   file: string,
   name: string,
-  archive: string,
+  matches: (spec: string) => boolean,
   confirm: boolean,
+  field: 'overrides' | 'resolutions' = 'overrides',
 ): Promise<boolean> {
-  const text = await readFile(file, 'utf8');
+  const text = await readBoundedRegularFileOrNull(file);
+  if (text === null) return false;
   const parsed = JsonObjectSchema.parse(JSON.parse(text));
-  const overrides = JsonObjectSchema.optional().parse(parsed.overrides);
-  const spec = overrides?.[name];
-  if (
-    overrides === undefined ||
-    typeof spec !== 'string' ||
-    archiveFromSpec(file, spec) !== archive
-  )
-    return false;
+  const section = JsonObjectSchema.optional().parse(parsed[field]);
+  const spec = section?.[name];
+  if (section === undefined || typeof spec !== 'string' || !matches(spec)) return false;
   if (!confirm) return true;
-  const { [name]: _pinned, ...rest } = overrides;
-  const { overrides: _all, ...others } = parsed;
-  const next = Object.keys(rest).length > 0 ? { ...parsed, overrides: rest } : others;
-  const newline = text.includes('\r\n') ? '\r\n' : '\n';
-  const indent = /^([ \t]+)"/mu.exec(text)?.[1] ?? '  ';
-  await writeFileAtomic(
-    file,
-    `${JSON.stringify(next, null, indent).replaceAll('\n', newline)}${newline}`,
-  );
+  const updated = removeJsonProperty(text, [field, name], 1);
+  if (updated === null) return false;
+  await writeFileAtomic(file, updated);
   return true;
 }
 
-/** Every manifest of the consumer a release installs from: the root, its workspaces, a release runner. */
+/**
+ * Every manifest of the consumer a preview considers: root, workspace members, `scripts/release(s)`,
+ * and standalone non-payload boundaries so every package stays aligned with legacy detection.
+ */
 export async function consumerManifests(root: string): Promise<string[]> {
-  const files = new Set([path.join(root, 'package.json')]);
-  for (const file of await workspaceManifestFiles(root)) files.add(file);
-  for (const relative of [
-    'scripts/release/package.json',
-    'scripts/releases/package.json',
-  ])
-    if ((await lstatOrNull(path.join(root, relative))) !== null)
-      files.add(path.join(root, relative));
-  return [...files].sort();
-}
-
-/** The install roots of the consumer: its root, and every manifest beside a lockfile of its own. */
-export async function installRoots(root: string): Promise<string[]> {
-  const roots = new Set([root]);
-  for (const file of await consumerManifests(root))
-    if ((await lstatOrNull(path.join(path.dirname(file), 'bun.lock'))) !== null)
-      roots.add(path.dirname(file));
-  return [...roots].sort();
+  const discovered = await discoverConsumerManifests(root, { strict: false });
+  return discovered.manifests.map((entry) => entry.file);
 }
 
 /**
- * The install roots that resolve `name`: those a declaring manifest installs into, and those whose
- * lockfile holds a copy through another package. Each is pinned to the preview through its overrides.
+ * Resolve install boundaries of the consumer by workspace membership (never lockfile existence),
+ * returning sorted unique install roots and the map from each manifest file to its install root.
+ */
+export async function installRootsFor(
+  root: string,
+  extraManifests: readonly string[] = [],
+): Promise<{ roots: string[]; packageRoots: Map<string, string> }> {
+  const candidates = new Set<string>([
+    ...(await consumerManifests(root)),
+    ...extraManifests.map((file) => path.resolve(root, file)),
+  ]);
+  const existing: string[] = [];
+  for (const file of candidates) {
+    if ((await lstatOrNull(file)) !== null) existing.push(file);
+  }
+  if (existing.length === 0) return { roots: [], packageRoots: new Map() };
+  const topology = await resolveConsumerInstallRoots(root, existing);
+  return {
+    roots: [...new Set(topology.roots)].sort(),
+    packageRoots: topology.packageRoots,
+  };
+}
+
+/**
+ * The install roots that resolve `name`: those a declaring manifest installs into (by workspace
+ * membership), and those whose lockfile holds a copy through another package.
  */
 export async function rootsResolving(
   root: string,
   name: string,
   declaring: readonly string[],
 ): Promise<string[]> {
-  const all = await installRoots(root);
-  /* A manifest installs into the root beside it when it has a lockfile of its own, else into the consumer root. */
+  const { roots: all, packageRoots } = await installRootsFor(root, declaring);
   const boundaries = new Set(
-    declaring.map((file) =>
-      all.includes(path.dirname(file)) ? path.dirname(file) : root,
-    ),
+    declaring.map((file) => packageRoots.get(path.resolve(root, file)) ?? root),
   );
-  const roots: string[] = [];
+  const resolved: string[] = [];
   for (const installRoot of all)
     if (boundaries.has(installRoot) || (await locksAnyCopy(installRoot, name)))
-      roots.push(installRoot);
-  return roots;
+      resolved.push(installRoot);
+  return resolved;
+}
+
+/** Install roots among `candidates` whose lockfile resolves a copy of `name` other than `archive`. */
+export async function installRootsWithStrayCopies(
+  root: string,
+  candidates: readonly string[],
+  name: string,
+  archive: string,
+): Promise<string[]> {
+  const affected: string[] = [];
+  for (const installRoot of candidates) {
+    if ((await strayCopies(root, installRoot, name, archive)).length > 0) {
+      affected.push(installRoot);
+    }
+  }
+  return affected;
 }
 
 /** Every copy of `name` an install root of the consumer resolves to something other than `archive`. */
 export async function strayCopiesOf(root: string, name: string, archive: string) {
+  const { roots } = await installRootsFor(root);
   const stray: string[] = [];
-  for (const installRoot of await installRoots(root))
+  for (const installRoot of roots)
     stray.push(...(await strayCopies(root, installRoot, name, archive)));
   return stray;
 }

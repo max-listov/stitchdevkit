@@ -571,9 +571,9 @@ describe('npm-installed stitchdevkit verification and doctor', () => {
     expect(archiveRefusal).toBeInstanceOf(InstalledReleaseRefusal);
     expect(archiveRefusal).toMatchObject({ code: 'npm-lockfile-mismatch' });
     expect(String(archiveRefusal)).toContain(
-      'bun run dev:deliver --consumer <dir> --preview --confirm',
+      'devkit preview add <package-dir | archive.tgz> <dir> --confirm',
     );
-    expect(String(archiveRefusal)).toContain('.devkit/devkit-preview.json');
+    expect(String(archiveRefusal)).toContain('.devkit/previews/stitchdevkit.json');
     const wrongResolvedRefusal = await verifyInstalledRelease({
       root: wrongResolved,
     }).then(

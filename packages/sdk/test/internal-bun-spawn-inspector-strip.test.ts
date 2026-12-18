@@ -12,6 +12,7 @@ import { installedSdk } from '../src/installed-sdk-provider.ts';
 import { buildPackageArtifact } from '../src/package-artifact.ts';
 import { emitLibrary } from '../src/package-library-emit.ts';
 import { stageLibrarySource } from '../src/package-library-source.ts';
+import { linkLibraryCompiler } from './fixtures/library-compiler.ts';
 
 const tempRoot = temporaryRoots();
 const SEMANTIC_CLI = Bun.resolveSync('../quality/src/semantic-cli.ts', import.meta.dir);
@@ -360,6 +361,7 @@ describe('internal Bun spawns strip inherited BUN_INSPECT* variables', () => {
     await mkdir(path.join(packageRoot, 'quality/src'), { recursive: true });
     await mkdir(scratch, { recursive: true });
     await mkdir(binDir, { recursive: true });
+    await linkLibraryCompiler(root);
     await writeFile(path.join(packageRoot, 'package.json'), '{}');
     await writeFile(
       path.join(packageRoot, 'tsconfig.json'),
