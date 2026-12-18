@@ -353,3 +353,92 @@ test('a record written by a newer node with additive future fields is proved, an
     }
   }
 });
+
+/*
+ * A newer writer recorded an optional field (`payload.availability.slowAnswers`) that the node's
+ * reader did not know yet: it delivered the projection without it and stated that event's digest.
+ * The owner's record still carries the field, so a reader that knows it projects more than was
+ * delivered, and the delivery is still the record's.
+ */
+test('a delivery from a node that did not know an optional recorded field is proved, and tampering is still refused', async () => {
+  const measured = verifiedV4();
+  const withSlowAnswers = {
+    ...measured,
+    payload: {
+      ...measured.payload,
+      availability: {
+        status: 'measured',
+        targetBindingStrategy: 'disruptive',
+        interruptionMs: 0,
+        resolution: { sampleIntervalMs: 300, slowestSampleMs: 2610 },
+        coverage: {
+          startedAt: '2026-10-10T13:04:00.000Z',
+          finishedAt: '2026-10-10T13:05:00.000Z',
+        },
+        sampleCount: 5,
+        readySamples: 5,
+        unreadySamples: 0,
+        slowAnswers: { samples: 3, slowestAnswerMs: 2610, deadlineMs: 300 },
+        intervals: [],
+      },
+    },
+  };
+  const [record] = await pageOf([withSlowAnswers]);
+  if (record?.sourceEvidence?.status !== 'available') throw new Error('no evidence');
+  expect(record.sourceEvidence.source.record.payload).toMatchObject({
+    availability: { slowAnswers: { samples: 3 } },
+  });
+  expect(verifyNodeSourceEvidence(record).status).toBe('proved');
+
+  /* What the earlier node delivered: the event without the field, and that event's digest. */
+  const older = structuredClone(record);
+  if (older.sourceEvidence?.status !== 'available') throw new Error('no evidence');
+  Reflect.deleteProperty(Reflect.get(older.event.payload, 'availability'), 'slowAnswers');
+  older.sourceEvidence.acceptedProjectionDigest = digest(older.event);
+  expect(older.sourceEvidence.acceptedProjectionDigest).not.toBe(
+    record.sourceEvidence.acceptedProjectionDigest,
+  );
+  expect(verifyNodeSourceEvidence(older)).toMatchObject({
+    status: 'proved',
+    projectionDigest: digest(older.event),
+  });
+
+  /* A value of the older delivery changed, under the digest of what was recorded. */
+  const altered = structuredClone(older);
+  Reflect.set(altered.event, 'occurredAt', '2026-10-10T13:06:00.000Z');
+  expect(verifyNodeSourceEvidence(altered)).toMatchObject({
+    status: 'refused',
+    field: 'event.occurredAt',
+  });
+  /* The same change with the digest of the changed event. */
+  const restated = structuredClone(altered);
+  if (restated.sourceEvidence?.status !== 'available') throw new Error('no evidence');
+  restated.sourceEvidence.acceptedProjectionDigest = digest(restated.event);
+  expect(verifyNodeSourceEvidence(restated)).toMatchObject({
+    status: 'refused',
+    field: 'sourceEvidence.acceptedProjectionDigest',
+  });
+  /* A field the owner never recorded, added to the older delivery. */
+  const added = structuredClone(older);
+  Reflect.set(added.event.payload, 'unrecordedNote', 'added');
+  expect(verifyNodeSourceEvidence(added)).toMatchObject({
+    status: 'refused',
+    field: 'event.payload.unrecordedNote',
+  });
+  /* A required field cut from the older delivery. */
+  const cut = structuredClone(older);
+  Reflect.deleteProperty(cut.event, 'sha');
+  expect(verifyNodeSourceEvidence(cut)).toMatchObject({
+    status: 'refused',
+    field: 'event.sha',
+  });
+  /* The older delivery under the digest of the whole projection: the digest is not the event's. */
+  const mismatched = structuredClone(older);
+  if (mismatched.sourceEvidence?.status !== 'available') throw new Error('no evidence');
+  mismatched.sourceEvidence.acceptedProjectionDigest =
+    record.sourceEvidence.acceptedProjectionDigest;
+  expect(verifyNodeSourceEvidence(mismatched)).toMatchObject({
+    status: 'refused',
+    field: 'sourceEvidence.acceptedProjectionDigest',
+  });
+});

@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.319.1 — 2026-12-18
+
+Stops the node read service from walking dev stand trees on every read, and proves events from older node readers.
+
+### Fixed
+
+- Prove with `verifyNodeSourceEvidence` a delivered event that leaves out an optional field its owner record carries, such as `payload.availability.slowAnswers` delivered by a node reader older than the writer.
+  - The delivered event may leave out keys of the projection, never change or add one; its stated `acceptedProjectionDigest` must then be the digest of the event as delivered.
+  - A changed value, a key the owner never recorded, a missing required field and a digest of the whole projection are still refused with the field named.
+- Keep a dev stand's measured `reclaimableBytes` while each recoverable path keeps its inode and modification time, instead of walking it again every 60 seconds ([dev-stands.md](../../docs/architecture/dev-stands.md)).
+  - On a node with 28 stands, among them checkouts parked by `checkouts` in `dev-stand-parking.json`, the minute-long cache walked every `node_modules` once a minute, kept `stitchdevkit-node-read` at about a third of a core, and made a `node-snapshot-read` wait up to 250 ms per stand still being walked (median 5 s, from under 1 s).
+  - An install that adds or removes entries, a tree replaced whole, a park and a wake each start a new walk, and an unchanged tree is walked again at least hourly; the count is shown and never decides a park.
+- Reuse a dev stand's source scan for 60 seconds across resident reads, instead of 5 ([dev-stands.md](../../docs/architecture/dev-stands.md)).
+  - A `node-snapshot-read` every 15 seconds walked the source trees of all 28 stands, some 60,000 files, on every read and kept `stitchdevkit-node-read` at about a tenth of a core.
+  - The read shows a stand's last edit no more than a minute old; `node-dev-stand sweep`, which parks, still walks the tree itself.
+
 ## 0.319.0 — 2026-12-18
 
 Upgrades to StitchKit 0.147.0 with declaration v2, moves raw artifacts to sources, adds macOS ProcessType, and unifies tree previews into vendor/.

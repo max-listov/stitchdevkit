@@ -107,19 +107,28 @@ export async function assertRecoverablePathsSafeOnDisk(
   return unique;
 }
 
-/** Fast non-recursive anchored presence check for declared recoverable paths (validates denylist, allowlist, symlinks and mount boundary). */
+/**
+ * Fast non-recursive anchored presence check for declared recoverable paths (validates denylist,
+ * allowlist, symlinks and mount boundary). `identity` names each present path by inode and
+ * modification time: an install that adds or removes entries, or a tree replaced whole, changes it.
+ */
 export async function inspectStandRecoverablePresence(
   projectRoot: string,
   recoverablePaths: readonly string[],
-): Promise<{ existingCount: number; paths: string[] }> {
+): Promise<{ existingCount: number; paths: string[]; identity: string }> {
   const unique = [...new Set(recoverablePaths.map(validateRecoverablePath))].sort();
   let existingCount = 0;
+  const identity: string[] = [];
   for (const relativePath of unique) {
     await withAnchoredRecoverableTarget(projectRoot, relativePath, async (target) => {
-      if (target.targetStat) existingCount += 1;
+      if (!target.targetStat) return;
+      existingCount += 1;
+      identity.push(
+        `${relativePath}:${target.targetStat.ino}:${target.targetStat.mtimeMs}`,
+      );
     });
   }
-  return { existingCount, paths: unique };
+  return { existingCount, paths: unique, identity: identity.join('\0') };
 }
 
 /** Measures total reclaimable bytes across a stand's declared recoverable paths. */

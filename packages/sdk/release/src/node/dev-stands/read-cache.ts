@@ -9,8 +9,19 @@ import {
   measureStandReclaimableBytes,
 } from './recoverable-paths.ts';
 
-const DEFAULT_RECLAIMABLE_TTL_MS = 60_000;
-const DEFAULT_SOURCE_TTL_MS = 5_000;
+/**
+ * A measured byte count is kept while the recoverable paths keep their inode and modification
+ * time, and is walked again at least hourly. Measured on a node with 28 stands, a one-minute
+ * lifetime walked every `node_modules` once a minute and kept the resident read service at a
+ * third of a core; the count is shown, never decided on.
+ */
+const DEFAULT_RECLAIMABLE_TTL_MS = 60 * 60_000;
+/**
+ * A source scan is kept for a minute across resident reads: the read shows a stand's last edit,
+ * and the sweep that parks walks the tree itself. A read every 15 s on a node with 28 stands
+ * walked some 60 000 files four times a minute and kept the resident at a tenth of a core.
+ */
+const DEFAULT_SOURCE_TTL_MS = 60_000;
 const DEFAULT_INLINE_BUDGET_MS = 250;
 const MAX_CACHE_ENTRIES = 256;
 
@@ -28,7 +39,7 @@ interface SourceCacheEntry {
 interface DevStandsReadCacheOptions {
   /** How long a measured reclaimable byte count stays fresh before triggering a background refresh. */
   reclaimableTtlMs?: number;
-  /** Short TTL for source tree scans across consecutive resident reads. */
+  /** How long a source tree scan is reused across resident reads. */
   sourceTtlMs?: number;
   /** Maximum time a single resident read waits inline for a cold reclaimable-bytes walk before returning `null` and letting the walk finish in the background. */
   inlineBudgetMs?: number;
@@ -136,7 +147,7 @@ export function createDevStandsReadCache(
 
   return {
     async measureReclaimable({ stand, generation }) {
-      let presence: { existingCount: number; paths: string[] };
+      let presence: { existingCount: number; paths: string[]; identity: string };
       try {
         presence = await inspectStandRecoverablePresence(
           stand.projectRoot,
@@ -147,7 +158,7 @@ export function createDevStandsReadCache(
         return { existingCount: null, reclaimableBytes: null };
       }
       const key = `${stand.id}\0${stand.projectRoot}\0${presence.paths.join('\0')}`;
-      const fullGeneration = `${generation}\0${presence.existingCount}`;
+      const fullGeneration = `${generation}\0${presence.existingCount}\0${presence.identity}`;
       if (presence.existingCount === 0) {
         reclaimableEntries.delete(key);
         return { existingCount: 0, reclaimableBytes: 0 };

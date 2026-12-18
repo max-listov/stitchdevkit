@@ -4,6 +4,7 @@ import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import type { DevStandLifecycle } from '../src/dev-stand/lifecycle-contract.ts';
 import { ownedByStand } from '../src/dev-stand/ownership-section.ts';
+import type { NodeDevStandDeclaration } from '../src/node/dev-stands/contract.ts';
 import { readNodeDevStands } from '../src/node/dev-stands/read.ts';
 import { createDevStandsReadCache } from '../src/node/dev-stands/read-cache.ts';
 
@@ -211,6 +212,117 @@ describe('dev stands resident read performance and shared source scans', () => {
     });
     expect(direct.stands[0]?.state).toBe('idle');
     expect(direct.stands[0]?.activity.sourceFileCount).toBe(1);
+  });
+
+  test('resident cache reuses a source scan for a minute and walks again after it', async () => {
+    const stand: NodeDevStandDeclaration = {
+      id: 'shop-dev',
+      projectId: 'shop',
+      projectRoot: '/srv/shop',
+      permanent: false,
+      recoverablePaths: ['node_modules'],
+      roles: [],
+    };
+    let clockMs = 1_000_000;
+    let scans = 0;
+    const cache = createDevStandsReadCache({
+      nowMs: () => clockMs,
+      scanSources: async () => {
+        scans += 1;
+        return { status: 'measured', lastSourceChangeMs: scans, sourceFileCount: 1 };
+      },
+    });
+
+    await cache.scanSources(stand);
+    clockMs += 15_000;
+    await cache.scanSources(stand);
+    clockMs += 44_999;
+    const reused = await cache.scanSources(stand);
+    expect(scans).toBe(1);
+    expect(reused).toEqual({
+      status: 'measured',
+      lastSourceChangeMs: 1,
+      sourceFileCount: 1,
+    });
+
+    clockMs += 1;
+    const walked = await cache.scanSources(stand);
+    expect(scans).toBe(2);
+    expect(walked).toEqual({
+      status: 'measured',
+      lastSourceChangeMs: 2,
+      sourceFileCount: 1,
+    });
+  });
+
+  test('resident cache keeps a byte count while the recoverable tree keeps its identity, and walks again when it changes or an hour passes', async () => {
+    const root = await tempRoot('dev-stands-cache-identity-');
+    const etcDir = path.join(root, 'etc');
+    const stateRoot = path.join(root, 'state');
+    const unitDir = path.join(root, 'systemd-units');
+    const projectRoot = path.join(root, 'stand');
+    await mkdir(etcDir, { recursive: true });
+    await mkdir(stateRoot, { recursive: true });
+    await mkdir(unitDir, { recursive: true });
+    await mkdir(path.join(projectRoot, 'node_modules/pkg'), { recursive: true });
+    await writeFile(path.join(projectRoot, 'node_modules/pkg/a.js'), 'x'.repeat(64));
+    const { systemctlCommand } = await createSystemctlStub(root);
+    const profileFile = path.join(etcDir, 'apps-profile.json');
+    await writeFile(
+      profileFile,
+      `${JSON.stringify({
+        schema: 'host-apps-profile/v1',
+        mode: 'systemd',
+        nodeId: 'cache-identity-node',
+        environment: 'development',
+        stateRoot,
+      })}\n`,
+    );
+    await writeDevStandUnit({
+      unitDir,
+      unitName: 'stand-dev-web.service',
+      standId: 'stand-dev',
+      roleId: 'web',
+      root: projectRoot,
+      lifecycle: { recoverablePaths: ['node_modules'] },
+    });
+    let clockMs = 1_770_000_000_000;
+    let measureCalls = 0;
+    const cache = createDevStandsReadCache({
+      nowMs: () => clockMs,
+      measureReclaimable: async () => {
+        measureCalls += 1;
+        return { existingCount: 1, reclaimableBytes: 64 };
+      },
+    });
+    const read = () =>
+      readNodeDevStands({
+        profileFile,
+        stateRoot,
+        systemdUnitDir: unitDir,
+        roleOptions: { systemctlCommand },
+        cache,
+        now: () => new Date(clockMs),
+      });
+    expect((await read()).stands[0]?.reclaimableBytes).toBe(64);
+    expect(measureCalls).toBe(1);
+    // Two minutes on, past what was once the whole lifetime: the same tree is not walked again.
+    clockMs += 120_000;
+    expect((await read()).stands[0]?.reclaimableBytes).toBe(64);
+    expect(measureCalls).toBe(1);
+    // An install changes the directory: it is walked again.
+    await mkdir(path.join(projectRoot, 'node_modules/other'));
+    await utimes(
+      path.join(projectRoot, 'node_modules'),
+      new Date(),
+      new Date(clockMs + 1_000),
+    );
+    await read();
+    expect(measureCalls).toBe(2);
+    // An unchanged tree is still walked once the hour is over.
+    clockMs += 60 * 60_000 + 1;
+    await read();
+    expect(measureCalls).toBe(3);
   });
 
   test('resident cache bounds slow reclaimable walks, deduplicates refreshes, invalidates on absence and fails closed on symlinks', async () => {

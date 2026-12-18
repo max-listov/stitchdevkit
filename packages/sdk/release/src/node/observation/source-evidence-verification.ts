@@ -118,6 +118,56 @@ export function statableProjectionDigests(record: unknown): string[] {
   ];
 }
 
+/**
+ * The first key of the delivered event, as it travelled, that neither the owner's record nor its
+ * projection holds, or that holds a value the record does not. A reader's schema drops keys it does
+ * not know, so the parsed event cannot show a key a node added to what it was given.
+ */
+function firstUnrecordedKey(
+  delivered: unknown,
+  projected: unknown,
+  recorded: unknown,
+  prefix: string,
+): string | null {
+  if (Array.isArray(delivered)) {
+    for (const [index, item] of delivered.entries()) {
+      const found = firstUnrecordedKey(
+        item,
+        Array.isArray(projected) ? projected[index] : undefined,
+        Array.isArray(recorded) ? recorded[index] : undefined,
+        `${prefix}.${index}`,
+      );
+      if (found !== null) return found;
+    }
+    return null;
+  }
+  if (typeof delivered !== 'object' || delivered === null) return null;
+  const holds = (value: unknown, key: string) =>
+    typeof value === 'object' && value !== null && Object.hasOwn(value, key);
+  for (const [key, value] of Object.entries(delivered).sort(([a], [b]) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  )) {
+    const field = `${prefix}.${key}`;
+    const inRecord = holds(recorded, key)
+      ? Reflect.get(Object(recorded), key)
+      : undefined;
+    if (holds(projected, key)) {
+      const found = firstUnrecordedKey(
+        value,
+        Reflect.get(Object(projected), key),
+        inRecord,
+        field,
+      );
+      if (found !== null) return found;
+    } else if (
+      !holds(recorded, key) ||
+      canonicalDigestPure(value) !== canonicalDigestPure(inRecord)
+    )
+      return field;
+  }
+  return null;
+}
+
 function pathOf(prefix: string, issue: z.core.$ZodIssue | undefined): string {
   const tail = issue?.path.map(String).join('.') ?? '';
   if (prefix === '') return tail === '' ? 'record' : tail;
@@ -187,17 +237,38 @@ export function verifyNodeSourceEvidence(input: unknown): NodeSourceEvidenceVerd
    * A node of an earlier release stated the digest of the event it had, before the schema learned a
    * field with a default (`recovery`, `recoveryReasons`). That event is the same record, and its
    * digest is the projection's without the keys the record never carried.
+   *
+   * A node whose reader did not yet know an optional field a newer writer recorded
+   * (`payload.availability.slowAnswers`) delivered the projection without it. Such an event may
+   * leave out keys of the projection, never change or add one, and its stated digest is then the
+   * digest of the event exactly as delivered.
    */
-  if (
-    !statableProjectionDigests(source.data.record).includes(
-      evidence.acceptedProjectionDigest,
-    )
-  )
+  const asDelivered = withoutUnrecordedKeys(projected.data, record.data.event);
+  const omitsKeys =
+    canonicalDigestPure(asDelivered) !== canonicalDigestPure(projected.data);
+  const deliveredEvent: unknown = Reflect.get(Object(input), 'event');
+  if (omitsKeys) {
+    const unrecorded = firstUnrecordedKey(
+      deliveredEvent,
+      projected.data,
+      stripJournalEnvelope(source.data.record),
+      'event',
+    );
+    if (unrecorded !== null)
+      return refused(
+        unrecorded,
+        'the delivered event holds a value the owner never recorded',
+      );
+  }
+  const statable = omitsKeys
+    ? [canonicalDigestPure(withoutUnrecordedKeys(projected.data, deliveredEvent))]
+    : statableProjectionDigests(source.data.record);
+  if (!statable.includes(evidence.acceptedProjectionDigest))
     return refused(
       'sourceEvidence.acceptedProjectionDigest',
       'the stated digest is not the digest of the projected owner record',
     );
-  const differing = firstDifference(projected.data, record.data.event, 'event');
+  const differing = firstDifference(asDelivered, record.data.event, 'event');
   if (differing !== null)
     return refused(
       differing,

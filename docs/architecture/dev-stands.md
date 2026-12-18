@@ -4,7 +4,7 @@ description: Unified systemd development stands from devkit.config.ts or devkit.
 type: architecture
 status: active
 created: 2026-11-23 21:38 +08:00
-updated: 2026-12-18 11:52 +04:00
+updated: 2026-12-18 15:04 +04:00
 ---
 
 # Development stands (`devkit-dev`) and node parking
@@ -387,8 +387,13 @@ keeps two files of 4 MiB each and is carried to the node event journal as `app.c
 - **Read-only reading:** the resident read socket exposes `node-dev-stands-read` with pure DTOs from
   `stitchdevkit/release/read-only` (without loading `engine` or `fs`). One `readNodeDevStands` call
   deduplicates source scans across stands sharing a `projectRoot`; the resident daemon bounds
-  multi-GB `reclaimableBytes` walks behind a TTL/singleflight cache while keeping anchored path
-  safety, live systemd role status, and pin state live on every read. A later schema version
+  multi-GB `reclaimableBytes` walks behind a singleflight cache while keeping anchored path
+  safety, live systemd role status, and pin state live on every read. A byte count is kept until a
+  recoverable path changes its inode or modification time (an install that adds or removes entries
+  changes it), a park or a wake happens, or an hour passes; a source scan is reused for a minute.
+  Both answer what the read shows and decide nothing: the sweep that parks measures the tree and
+  walks its sources itself, so a resident read costs a node with 28 stands one source walk a minute
+  rather than one per read. A later schema version
   (`node-dev-stands-read/vN`, N ≥ 2 without leading zeros) returns
   `status: 'unsupported-domain-version'`; any malformed tag returns `malformed` at
   `result.schema`.
