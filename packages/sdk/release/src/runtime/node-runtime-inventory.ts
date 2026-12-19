@@ -11,6 +11,10 @@ import {
   Sha256HexSchema,
 } from '../../../src/index.ts';
 import { syncDirectory } from '../../../src/sync-directory.ts';
+import {
+  BoundedStatFingerprintCache,
+  regularFileFingerprint,
+} from '../host-apps/stat-fingerprint-cache.ts';
 import { withNodeStateLock } from '../node/state-lock.ts';
 import {
   finalizeNodeRuntimeHolders,
@@ -83,6 +87,28 @@ async function resolveRuntimesDirectories(
   return { storeDirectory: declared, aliases: [declared] };
 }
 
+const runtimeDigests = new BoundedStatFingerprintCache<string>(64);
+
+/**
+ * The digest of a runtime executable, read again only when its `dev:ino:mtime:ctime:size` moves:
+ * a node snapshot read every few seconds hashed the 100 MB executable each time, a tenth of a
+ * second of a core per read. Bytes cannot change in place without moving `ctime`, and a digest is
+ * kept only when the file read is the one stated before and after the read.
+ */
+async function runtimeExecutableDigest(executable: string): Promise<string> {
+  const before = await regularFileFingerprint(executable);
+  const cached = runtimeDigests.get(executable, before);
+  if (cached.hit) return cached.value;
+  const digest = await fileSha256(executable);
+  const after = await regularFileFingerprint(executable);
+  runtimeDigests.set(
+    executable,
+    before !== null && before === after ? before : null,
+    digest,
+  );
+  return digest;
+}
+
 async function inspectRuntimeEntry(input: {
   storeDirectory: string;
   id: string;
@@ -126,7 +152,7 @@ async function inspectRuntimeEntry(input: {
       heldBy,
     };
   }
-  const digest = await presenceOf(() => fileSha256(executable));
+  const digest = await presenceOf(() => runtimeExecutableDigest(executable));
   if (digest.status !== 'ok') {
     return {
       id: input.id,

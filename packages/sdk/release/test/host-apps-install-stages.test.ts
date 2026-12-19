@@ -50,15 +50,21 @@ describe('the units the installer writes say what they are meant to', () => {
     expect(unit).toContain('RuntimeDirectoryMode=0750');
   });
 
-  test('a host root names only the consumer authority socket; a host-shaped root names every socket and itself', async () => {
+  test('a host root names the runtime switches and the consumer authority socket; a host-shaped root names every socket and itself', async () => {
     const targetRoot = await tempRoot('host-apps-units-');
     const paths = hostAppsPlatformPaths({ platform: 'linux', targetRoot });
     const environmentLines = (unit: string) =>
       unit.split('\n').filter((line) => line.startsWith('Environment='));
     const onHost = renderReadServiceUnit({ executable: '/x', paths, targetRoot: '/' });
     const shaped = renderReadServiceUnit({ executable: '/x', paths, targetRoot });
-    expect(environmentLines(onHost)).toHaveLength(1);
-    expect(environmentLines(shaped)).toHaveLength(5);
+    expect(environmentLines(onHost)).toEqual([
+      'Environment="BUN_GC_TIMER_DISABLE=1"',
+      'Environment="MIMALLOC_SCAVENGER=0"',
+      `Environment=${JSON.stringify(`DEVKIT_CONSUMER_UPDATE_AUTHORITY_SOCKET=${paths.consumerUpdateAuthoritySocket}`)}`,
+    ]);
+    expect(environmentLines(shaped)).toHaveLength(7);
+    expect(shaped).toContain('Environment="BUN_GC_TIMER_DISABLE=1"');
+    expect(shaped).toContain('Environment="MIMALLOC_SCAVENGER=0"');
     expect(shaped).toContain(JSON.stringify(`DEVKIT_NODE_ROOT=${targetRoot}`));
   });
 
@@ -106,6 +112,8 @@ describe('the units the installer writes say what they are meant to', () => {
       '/lib/<odd>&"name"/node-read-service',
     ]);
     expect(parsedQuiet.ThrottleInterval).toBe(1);
+    expect(parsedQuiet.EnvironmentVariables.BUN_GC_TIMER_DISABLE).toBe('1');
+    expect(parsedQuiet.EnvironmentVariables.MIMALLOC_SCAVENGER).toBe('0');
     expect(parsedQuiet.RunAtLoad).toBe(true);
     expect(parsedQuiet.KeepAlive).toBe(true);
     expect(quiet).not.toContain('StandardOutPath');

@@ -46,6 +46,8 @@ export interface HostAppsSystemdObservation {
   restartMaxDelayMs?: number | null;
   startLimitIntervalMs?: number | null;
   startLimitBurst?: number | null;
+  /** Unit enablement state from systemd (`UnitFileState`, e.g. `enabled`, `disabled`, `static`). */
+  unitFileState?: string;
 }
 
 /** A scheduled role's timer: whether systemd holds it armed, and when it elapses next. */

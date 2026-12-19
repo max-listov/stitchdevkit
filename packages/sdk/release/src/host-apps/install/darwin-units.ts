@@ -5,6 +5,7 @@ import { NODE_ROOT_ENVIRONMENT } from '../../../../src/node-target-root.ts';
 import { CONSUMER_UPDATE_AUTHORITY_SOCKET_ENVIRONMENT } from '../../consumer-update/authority-policy.ts';
 import { NODE_OBSERVATION_SOCKET_ENV } from '../../node/observation/policy.ts';
 import type { residentInstallTransaction } from '../../node/resident/install-transaction.ts';
+import { RESIDENT_RUNTIME_ENVIRONMENT } from '../../node/resident/resident-runtime-environment.ts';
 import { prepareNodeUpdateLaunchAgent } from '../../node/update/scheduler-install.ts';
 import {
   RESIDENT_READ_SOCKET_ENV,
@@ -55,6 +56,7 @@ export function renderRuntimeOwnerPlist(input: {
       ? [...(input.associatedBundleIdentifiers ?? [DEVKIT_BUNDLE_IDENTIFIER])]
       : undefined;
   const environmentVariables: Record<string, string> = {
+    ...RESIDENT_RUNTIME_ENVIRONMENT,
     [RESIDENT_READ_SOCKET_ENV]: paths.residentReadSocket,
     [NODE_OBSERVATION_SOCKET_ENV]: paths.nodeObservationSocket,
     [RUNTIME_OWNER_SOCKET_ENV]: paths.runtimeOwnerSocket,

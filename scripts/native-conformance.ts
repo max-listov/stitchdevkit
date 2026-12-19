@@ -138,6 +138,7 @@ export const NATIVE_LANE_FILES: readonly string[] = [
   'test/gate-scope.test.ts',
   'packages/sdk/release/test/a-run-short-of-memory-pauses-stands.test.ts',
   'packages/sdk/release/test/run-scope-stop.test.ts',
+  'packages/sdk/release/test/a-log-match-searches-the-whole-window-native.test.ts',
   'packages/sdk/release/test/an-installed-node-binary-guards-a-workload-as-root.test.ts',
   'packages/sdk/release/test/application-wire-native.test.ts',
   'packages/sdk/release/test/launch-diff-systemd-native.test.ts',

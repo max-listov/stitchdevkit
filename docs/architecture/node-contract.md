@@ -4,7 +4,7 @@ description: Unified multi-section node snapshot, segmented event stream, statel
 type: architecture
 status: active
 created: 2026-12-09
-updated: 2026-12-13 00:34 +04:00
+updated: 2026-12-19 10:40 +04:00
 ---
 
 # Node Observation Contract
@@ -30,6 +30,10 @@ socket (`/run/stitchdevkit/node-read.sock`) or the StitchWire observation servic
    adjacent entries, head and newer reads keep the oldest. All pages return lines in chronological
    order. Only an oversized first entry is marked `truncated`. The page's `omittedBytes` counts
    both the truncated suffix and whole lines deferred to the next page.
+   `journalctl` is asked only for the fields a page reads (`--output-fields=MESSAGE,PRIORITY,_PID,_TRANSPORT`,
+   the cursor and the time come with every entry), and the binding digest each cursor carries is
+   computed once per binding (`target-log-cursor.ts`): hashing it again for every line, and parsing
+   every field journald keeps, were most of the 50 ms of a core a 200-line page cost the resident.
 4. **Capabilities** — `node.capabilities` lists versioned `{ id, version }` pairs so observers check
    explicit capability declarations instead of inferring support from package versions or error
    strings.
@@ -74,7 +78,18 @@ health accurately when a newer node introduces a new state value.
 - When `accept` omits a section, the node serves the oldest supported major (`1`).
 - Passing previously observed section SHA-256 digests in `known` yields `status: 'unchanged'`
   without resending section payloads. Passing `acceptGzip: true` wraps the snapshot in
-  `node-snapshot-gzip/v1`.
+  `node-snapshot-gzip/v1`. The resident compresses synchronously (Bun's asynchronous zlib took 11 to
+  22 ms of a core for a 144 KB snapshot that compresses to the same bytes in under one) and goes
+  straight to the gzip payload when it fits both budgets without serializing an unused uncompressed
+  JSON copy first; the reader expands asynchronously, so its timeout still ends an expansion that
+  would not stop.
+- Within a single `node-snapshot-read`, systemd observations are shared across `apps`, dev-stand
+  roles and boot-start inspection via a request-scoped `AsyncLocalStorage` batch
+  (`node/snapshot/scoped-systemd-observations.ts`, never cached across requests), and
+  `trafficSwitch` queries its socket and service state in one `systemctl show` call.
+- `canonicalJson` (`packages/sdk/src/canonical-serialization.ts`) validates and emits canonical JSON
+  in a single pass without cloning intermediate objects or calling `Object.defineProperty` per key,
+  preserving all depth, node, byte, cycle, accessor and `-0` refusals.
 - `eventCursor` is captured **before** assembling sections so an observer following
   `node-events-read` from `snapshot.eventCursor` gets at-least-once delivery and reconciles
   idempotently by `sectionRevision`.
@@ -83,6 +98,24 @@ health accurately when a newer node introduces a new state value.
 
 - Events live under `<stateRoot>/node-events/` in 4 MiB JSONL segments bounded by 7 days and 64 MiB
   total retention, with a random 64-bit `epoch` in `meta.json` and persisted source `watermarks.json`.
+- The resident indexes its sources into the stream on every change it watches (including
+  `release-memory-pauses/` pause records and history, ignoring lock files) and on a rescheduling
+  fallback timer: every two seconds while runs or memory pauses are active, and every ten seconds
+  while idle. The application control and failure journals it reads there are parsed again only when
+  a file's `dev:ino:size:mtime:ctime` moves: an append grows a file and a rotation renames one, and
+  checking every line of an unchanged journal against its schema every two seconds was most of the
+  resident's CPU on a node that asked it little.
+- The file work of that pass is synchronous: the journals, the watermarks, the run admission
+  registry and run policy, the memory pause records, the quiet check of the release observation and
+  the kernel locks it takes. Each asynchronous file call in Bun is a round trip through its thread
+  pool that costs more than the call, and a pass of about a hundred such calls cost 7 ms of a core
+  where it now costs 4, thirty times a minute.
+- A read of the stream parses a segment once and then only past where it ended: a segment grows
+  only by an append and leaves only by an unlink, so the same inode at the same size and time holds
+  the same events. A segment whose bytes before that end are not a line's end, or that is not the
+  inode held, is read whole again; a line half written still answers `journal-corrupt` until it ends.
+  Each events poll had read and validated the whole segment, three and a half megabytes and nine
+  thousand records, a quarter of the resident's time.
 - Cursors that fall behind retention return `status: 'gap'` with `reason: 'retention'`; a wiped or
   reinitialized journal directory returns `reason: 'epoch-changed'`; malformed segments return
   `reason: 'journal-corrupt'`.
@@ -121,6 +154,13 @@ health accurately when a newer node introduces a new state value.
 - **`releases.publications`** are this machine's publications, from the journal
   `publication-observe` writes; a publication has no deployment, so `deploymentId` and `environment`
   carry its package and registry, and `packageName`, `registry`, `version` and `stage` name them.
+  The newest two hundred transitions are folded again only when the journal moved: a record enters
+  `entries/` by a rename and leaves by an unlink, and either moves the directory's `mtime`. A journal
+  that changed within the last second is folded on every read, because a file timestamp comes from a
+  coarse clock and two changes in one tick read the same.
+- **`memory`** and the run places read `release-memory-pauses/history.jsonl`, and the indexer reads
+  `run-arrivals.json`, parsed again only when a write replaced the file (`system/file-parse-memo.ts`,
+  by its `dev:ino:size:mtime:ctime`): both are written whole by a rename and read far more often.
 - **The stream** carries `run.queued`, `run.started` and `run.finished` for every run the node admits
   (`ref`: `node-snapshot-read` of `runs`), `memory.paused` and `memory.resumed`, and one
   `release.transition` in `releases` for each transition of a publication (`data.publication: true`,

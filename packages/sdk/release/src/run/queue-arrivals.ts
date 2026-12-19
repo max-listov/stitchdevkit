@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { readBoundedRegularFileOrNull } from '../../../src/bounded-file.ts';
 import { RunProgressKindSchema } from '../../../src/run-progress-contract.ts';
 import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
+import { fileParseMemo } from '../system/file-parse-memo.ts';
 
 /*
  * A wait or an entire run can fit between two resident reads. Keep only the facts
@@ -31,9 +32,20 @@ export function runArrivalsFile(stateRoot: string): string {
   return path.join(stateRoot, 'run-arrivals.json');
 }
 
-export async function readRunArrivals(stateRoot: string): Promise<Arrival[]> {
+async function readRunArrivals(stateRoot: string): Promise<Arrival[]> {
   const raw = await readBoundedRegularFileOrNull(runArrivalsFile(stateRoot), MAX_BYTES);
   return raw === null ? [] : RecentArrivalsSchema.parse(JSON.parse(raw)).entries;
+}
+
+const parsedArrivals = fileParseMemo<readonly Arrival[]>();
+
+/**
+ * The recent arrivals for a reader that keeps nothing it is handed: the event indexer reads them
+ * every two seconds, and the file is replaced only when a run is admitted.
+ */
+export function readRecentRunArrivals(stateRoot: string): Promise<readonly Arrival[]> {
+  const file = runArrivalsFile(stateRoot);
+  return parsedArrivals(file, () => readRunArrivals(stateRoot));
 }
 
 /**

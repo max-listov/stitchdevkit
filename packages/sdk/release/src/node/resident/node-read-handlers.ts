@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { devkitVersion } from '../../../../src/devkit-version.ts';
+import type { HostAppsSystemdObservation } from '../../host-apps/driver-contract.ts';
 import { createHostAppsPresentationAssetReader } from '../../host-apps/presentation.ts';
 import { type HostAppsProfile, readHostAppsProfile } from '../../host-apps/profile.ts';
 import { resolveHostAppsProfileFile } from '../../host-apps/profile-location.ts';
@@ -20,6 +21,8 @@ import { readNodeTargets } from '../read/targets-read.ts';
 import { readNodeTrafficSwitch } from '../read/traffic-switch-read.ts';
 import { readNodeRoutes } from '../route/routes-read.ts';
 import { assembleNodeSnapshot } from '../snapshot/assemble.ts';
+import { readUnitBootStartsFromObservations } from '../snapshot/host-units.ts';
+import { createScopedHostAppsDriver } from '../snapshot/scoped-systemd-observations.ts';
 import type { ResidentNodeReadHandlers } from './node-read-dispatch.ts';
 
 /**
@@ -39,8 +42,13 @@ export async function installedNodeReadHandlers(input: {
   const selection = input.profileFile ? { profileFile: input.profileFile } : {};
   const resolvedProfileFile = await resolveHostAppsProfileFile(selection);
   const profile = await readHostAppsProfile({ profileFile: resolvedProfileFile });
+  const scopedSystemd =
+    profile.mode === 'systemd'
+      ? createScopedHostAppsDriver(createDefaultHostAppsDriver())
+      : undefined;
   const operator = await createInstalledHostAppsOperator({
     profileFile: resolvedProfileFile,
+    ...(scopedSystemd ? { systemdDriver: scopedSystemd.driver } : {}),
   });
   const catalogFile = path.join(profile.stateRoot, 'catalog.json');
   const exporter = createNodeReleaseObservationExporter({
@@ -60,7 +68,9 @@ export async function installedNodeReadHandlers(input: {
   eventIndexer.start();
   lifetime.addEventListener('abort', () => eventIndexer.stop(), { once: true });
 
-  const readDevStands = () =>
+  const readDevStands = (
+    observedUnits?: ReadonlyMap<string, HostAppsSystemdObservation>,
+  ) =>
     readNodeDevStands({
       stateRoot: profile.stateRoot,
       cache: devStandsCache,
@@ -68,11 +78,17 @@ export async function installedNodeReadHandlers(input: {
       ...(input.devStandSystemdUnitDir !== undefined
         ? { systemdUnitDir: input.devStandSystemdUnitDir }
         : {}),
-      ...(input.devStandRoleOptions ? { roleOptions: input.devStandRoleOptions } : {}),
+      ...(input.devStandRoleOptions || observedUnits
+        ? {
+            roleOptions: {
+              ...input.devStandRoleOptions,
+              ...(observedUnits ? { observedUnits } : {}),
+            },
+          }
+        : {}),
     });
   const readTrafficSwitch = () => readNodeTrafficSwitch(selection);
-  const systemdDriver =
-    profile.mode === 'systemd' ? createDefaultHostAppsDriver() : undefined;
+  const systemdDriver = scopedSystemd?.driver;
 
   const handlers: ResidentNodeReadHandlers = {
     snapshot: () => operator.snapshot(),
@@ -93,7 +109,7 @@ export async function installedNodeReadHandlers(input: {
     routes: () => readNodeRoutes({ profile }),
     databases: () => readNodeDatabases(profile.stateRoot),
     executionCapability: () => readNodeExecutionCapability(selection),
-    devStands: readDevStands,
+    devStands: () => readDevStands(),
     trafficSwitch: readTrafficSwitch,
     receipt: async (request) => {
       await exporter.reconcile(lifetime);
@@ -111,22 +127,33 @@ export async function installedNodeReadHandlers(input: {
       }
       return first;
     },
-    nodeSnapshot: (request) =>
-      assembleNodeSnapshot(request, {
-        ...selection,
-        stateRoot: profile.stateRoot,
-        catalogFile,
-        devkitVersion: devkitVersion(),
-        ...(systemdDriver ? { driver: systemdDriver } : {}),
-        readEventHeadCursor: async () => {
-          await eventIndexer.syncNow();
-          return eventJournal.headCursor();
-        },
-        readHostAppsSnapshot: () => operator.snapshot(),
-        readObservationState: exporter.readIndexState,
-        readDevStands,
-        readTrafficSwitch,
-      }),
+    nodeSnapshot: (request) => {
+      const assemble = (
+        observedUnits?: ReadonlyMap<string, HostAppsSystemdObservation>,
+      ) =>
+        assembleNodeSnapshot(request, {
+          ...selection,
+          stateRoot: profile.stateRoot,
+          catalogFile,
+          devkitVersion: devkitVersion(),
+          ...(systemdDriver ? { driver: systemdDriver } : {}),
+          readEventHeadCursor: async () => {
+            await eventIndexer.syncNow();
+            return eventJournal.headCursor();
+          },
+          readHostAppsSnapshot: () => operator.snapshot(),
+          readObservationState: exporter.readIndexState,
+          readDevStands: () => readDevStands(observedUnits),
+          ...(observedUnits
+            ? {
+                readUnitBootStarts: (units) =>
+                  readUnitBootStartsFromObservations(units, observedUnits),
+              }
+            : {}),
+          readTrafficSwitch,
+        });
+      return scopedSystemd ? scopedSystemd.runScoped(assemble) : assemble();
+    },
     nodeEvents: async (request, options) => {
       await eventIndexer.syncNow();
       return eventJournal.read({

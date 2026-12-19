@@ -1,5 +1,8 @@
+import { lstat } from 'node:fs/promises';
 import { z } from 'zod';
+import { orNullWhenAbsent } from '../../../../src/fs-presence.ts';
 import { ReleasePublicationIdentitySchema } from '../../contract/observation.ts';
+import { settledDirectoryFingerprint } from '../../system/settled-directory.ts';
 import { readObservationJournal } from '../observation/observation-journal.ts';
 import {
   cursorOf,
@@ -42,6 +45,60 @@ interface RecentPublication {
 export async function readRecentPublications(
   publicationRoot: string,
   window = RECENT_PUBLICATION_TRANSITIONS,
+  nowMs: () => number = Date.now,
+): Promise<readonly RecentPublication[]> {
+  const memoKey = `${publicationRoot}\0${window}`;
+  const fingerprint = await journalFingerprint(publicationRoot, nowMs());
+  const memo = recentPublicationsMemo.get(memoKey);
+  if (fingerprint !== null && memo?.fingerprint === fingerprint) return memo.value;
+  const value = await foldRecentPublications(publicationRoot, window);
+  recentPublicationsMemo.delete(memoKey);
+  if (fingerprint !== null) {
+    recentPublicationsMemo.set(memoKey, { fingerprint, value });
+    if (recentPublicationsMemo.size > 8) {
+      const oldest = recentPublicationsMemo.keys().next().value;
+      if (oldest !== undefined) recentPublicationsMemo.delete(oldest);
+    }
+  }
+  return value;
+}
+
+const recentPublicationsMemo = new Map<
+  string,
+  { fingerprint: string; value: readonly RecentPublication[] }
+>();
+
+/**
+ * What the journal holds, as its directory and retention file say: a record is written by a rename
+ * into `entries/` and retired by an unlink there, and either moves the directory (see
+ * `settledDirectoryFingerprint`). A node snapshot read every nine seconds folded the same two
+ * hundred records each time, a tenth of a second of a core per read.
+ */
+async function journalFingerprint(
+  publicationRoot: string,
+  nowMs: number,
+): Promise<string | null> {
+  const layout = roots(publicationRoot);
+  const entries = await settledDirectoryFingerprint(layout.entries, nowMs);
+  if (entries === null) return null;
+  try {
+    /* A journal that never discarded a record has no retention file; its absence is part of the fingerprint. */
+    const retention = await orNullWhenAbsent(() =>
+      lstat(layout.retention, { bigint: true }),
+    );
+    const retained = retention
+      ? `${retention.dev}:${retention.ino}:${retention.mtimeNs}:${retention.ctimeNs}:${retention.size}`
+      : 'none';
+    return `${entries}\0${retained}`;
+  } catch {
+    // tolerates: an unreadable retention file is not fingerprinted; the fold reads it and answers as before.
+    return null;
+  }
+}
+
+async function foldRecentPublications(
+  publicationRoot: string,
+  window: number,
 ): Promise<readonly RecentPublication[]> {
   const tail = await observationJournalTail(roots(publicationRoot), null);
   if (tail.status !== 'ok' || tail.headCursor === null) return [];

@@ -1,5 +1,4 @@
-import type { BigIntStats } from 'node:fs';
-import { lstat, realpath } from 'node:fs/promises';
+import { type BigIntStats, lstatSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 
 const DEFAULT_MAX_ENTRIES = 1_024;
@@ -11,7 +10,9 @@ function formatRegularFingerprint(stats: BigIntStats): string {
 /**
  * Stat fingerprint of a regular non-symlink file, or `null` when absent, symlinked, oversized,
  * hard-linked (when `singleLink` is true), or unreadable so the caller falls through to its full
- * validation and refusal path.
+ * validation and refusal path. Asked on the calling thread: every cache of the resident reader
+ * asks it on every read, and an asynchronous `lstat` is a round trip through Bun's worker pool
+ * (`lstatOrNullSync`).
  */
 export async function regularFileFingerprint(
   filePath: string,
@@ -19,7 +20,7 @@ export async function regularFileFingerprint(
 ): Promise<string | null> {
   let stats: BigIntStats;
   try {
-    stats = await lstat(filePath, { bigint: true });
+    stats = lstatSync(filePath, { bigint: true });
   } catch {
     // tolerates: missing or unreadable path misses the cache so the caller runs its strict read path.
     return null;
@@ -56,22 +57,22 @@ export async function anchoredRegularFileFingerprint(
   const resolvedRoot = path.resolve(root);
   let current = resolvedRoot;
   try {
-    if ((await realpath(resolvedRoot)) !== resolvedRoot) return null;
-    const rootStats = await lstat(current, { bigint: true });
+    if (realpathSync(resolvedRoot) !== resolvedRoot) return null;
+    const rootStats = lstatSync(current, { bigint: true });
     if (!rootStats.isDirectory() || rootStats.isSymbolicLink()) return null;
     parts.push(`${rootStats.dev}:${rootStats.ino}`);
     for (let index = 0; index < segments.length - 1; index += 1) {
       const segment = segments[index];
       if (segment === undefined) return null;
       current = path.join(current, segment);
-      const dirStats = await lstat(current, { bigint: true });
+      const dirStats = lstatSync(current, { bigint: true });
       if (!dirStats.isDirectory() || dirStats.isSymbolicLink()) return null;
       parts.push(`${dirStats.dev}:${dirStats.ino}`);
     }
     const leaf = segments.at(-1);
     if (leaf === undefined) return null;
     const leafPath = path.join(current, leaf);
-    const leafStats = await lstat(leafPath, { bigint: true });
+    const leafStats = lstatSync(leafPath, { bigint: true });
     if (!leafStats.isFile() || leafStats.isSymbolicLink()) return null;
     if (options.singleLink === true && leafStats.nlink !== 1n) return null;
     if (options.maxBytes !== undefined && leafStats.size > BigInt(options.maxBytes)) {

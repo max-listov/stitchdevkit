@@ -1,9 +1,11 @@
 import path from 'node:path';
 import { sha256Hex } from '../../../src/canonical-json.ts';
 import { commandText } from '../../../src/command.ts';
+import { overranCommandBound } from '../../../src/command-error.ts';
 import {
   formatJournalctlSinceUtc,
   type HostAppsLogEntry,
+  journalctlNewestMatchesArgs,
   parseJournalJsonOutput,
   parseLogSinceInstant,
 } from '../host-apps/log-query.ts';
@@ -383,6 +385,27 @@ export async function statusDevStand(input: {
   };
 }
 
+/**
+ * Run a structured journal read, and refuse by name when its answer outgrows the output budget: the
+ * runner's own `host-command-output-budget-exceeded` named neither the units nor what to ask instead.
+ */
+async function captureJournalWithinBudget(
+  driver: DevStandHostDriver,
+  units: readonly string[],
+  args: readonly string[],
+): ReturnType<DevStandHostDriver['runJournalctlCapture']> {
+  try {
+    return await driver.runJournalctlCapture(args);
+  } catch (error) {
+    if (!overranCommandBound(error, 'output-budget')) throw error;
+    throw new DevStandRunnerRefusal(
+      'dev-stand-logs-output-budget-exceeded',
+      `the journal of ${units.join(', ')} for this read is larger than the 8 MiB a read may return; ask fewer lines (-n), a shorter --since, or --match`,
+      { cause: error },
+    );
+  }
+}
+
 /** Read bounded journal logs (`runFiniteCommand`) or stream live logs (`runTerminalCommand`). */
 export async function logsDevStand(input: {
   declaration: DevStandDeclaration;
@@ -468,24 +491,23 @@ export async function logsDevStand(input: {
     };
   }
 
-  const scanLines = match !== undefined ? Math.max(lines, 5_000) : lines;
-  const outcome = await driver.runJournalctlCapture([
+  const outcome = await captureJournalWithinBudget(driver, units, [
     '--no-pager',
     '--output=json',
     '--output-fields=MESSAGE',
     ...(sinceInstant !== null ? ['--since', formatJournalctlSinceUtc(sinceInstant)] : []),
+    ...(match !== undefined ? journalctlNewestMatchesArgs(match) : []),
     '-n',
-    String(scanLines),
+    String(lines),
     ...unitArgs,
   ]);
   requireSystemctlZero(outcome, `journalctl ${unitArgs.join(' ')}`);
   const parsed = parseJournalJsonOutput(
     commandText(outcome, 'stdout', { trim: false, invalid: 'replace' }),
   );
+  const ordered = match !== undefined ? parsed.entries.toReversed() : parsed.entries;
   const filtered =
-    match !== undefined
-      ? parsed.entries.filter((entry) => entry.line.includes(match))
-      : parsed.entries;
+    match !== undefined ? ordered.filter((entry) => entry.line.includes(match)) : ordered;
   const selected = filtered.slice(-lines);
   const cleanLines = selected.map((entry) => entry.line);
   const entries: HostAppsLogEntry[] = selected.map(({ ts, line }) => ({ ts, line }));

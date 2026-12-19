@@ -1,4 +1,4 @@
-import { constants } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
 import { open, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { z } from 'zod';
@@ -52,23 +52,38 @@ export function sequencedJournal<Record extends Sequenced>(input: {
   const previous = path.join(input.directory, 'previous.jsonl');
   const current = path.join(input.directory, 'current.jsonl');
   const limit = input.maximumJournalBytes ?? DEFAULT_JOURNAL_BYTES;
+  /*
+   * The records each file held when it was last parsed, by the file's `dev:ino:size:mtime:ctime`.
+   * A journal file only grows by an append or is replaced by the rename of a rotation, and either
+   * moves that fingerprint, so an unchanged one holds the same lines. The node event indexer read
+   * the application control and failure journals whole every two seconds and checked every line
+   * against its schema: most of the CPU of a resident that otherwise answered nothing. The open
+   * and the stat are synchronous for the same reader: each asynchronous file call in Bun is a round
+   * trip through its thread pool, which cost more than the two system calls themselves.
+   */
+  const parsed = new Map<string, { fingerprint: string; records: readonly Record[] }>();
 
-  async function readFile(
-    file: string,
-    into: Record[],
-  ): Promise<'ok' | 'corrupt' | 'unavailable'> {
-    const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW).catch(
-      (error: unknown) => {
-        if (isMissing(error)) return null;
-        throw error;
-      },
-    );
-    if (!handle) return 'ok';
+  function readFile(file: string, into: Record[]): 'ok' | 'corrupt' | 'unavailable' {
+    let fd: number;
     try {
-      const stat = await handle.stat();
-      if (!stat.isFile() || stat.size > limit + MAX_OVERRUN_BYTES) return 'unavailable';
-      const bytes = await handle.readFile('utf8');
+      fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+    } catch (error) {
+      if (isMissing(error)) return 'ok';
+      throw error;
+    }
+    try {
+      const stat = fstatSync(fd, { bigint: true });
+      if (!stat.isFile() || stat.size > BigInt(limit + MAX_OVERRUN_BYTES))
+        return 'unavailable';
+      const fingerprint = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+      const cached = parsed.get(file);
+      if (cached?.fingerprint === fingerprint) {
+        into.push(...cached.records);
+        return 'ok';
+      }
+      const bytes = readFileSync(fd, 'utf8');
       if (bytes && !bytes.endsWith('\n')) return 'corrupt';
+      const records: Record[] = [];
       for (const line of bytes.split('\n').filter(Boolean)) {
         let decoded: unknown;
         try {
@@ -76,13 +91,15 @@ export function sequencedJournal<Record extends Sequenced>(input: {
         } catch {
           return 'corrupt';
         }
-        const parsed = input.schema.safeParse(decoded);
-        if (!parsed.success) return 'corrupt';
-        into.push(parsed.data);
+        const checked = input.schema.safeParse(decoded);
+        if (!checked.success) return 'corrupt';
+        records.push(checked.data);
       }
+      into.push(...records);
+      parsed.set(file, { fingerprint, records });
       return 'ok';
     } finally {
-      await handle.close();
+      closeSync(fd);
     }
   }
 
@@ -90,7 +107,7 @@ export function sequencedJournal<Record extends Sequenced>(input: {
     const records: Record[] = [];
     try {
       for (const file of [previous, current]) {
-        const status = await readFile(file, records);
+        const status = readFile(file, records);
         if (status !== 'ok') return { status };
       }
     } catch {

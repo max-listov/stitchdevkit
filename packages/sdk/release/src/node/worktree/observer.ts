@@ -4,6 +4,7 @@ import { UtcInstantSchema } from '../../../../src/index.ts';
 import {
   readWorktreeSummary,
   type WorktreeCommand,
+  type WorktreeReadMemo,
   WorktreeSummarySchema,
 } from './read.ts';
 import { watchWorktree, worktreeWatchFailure } from './watch.ts';
@@ -64,6 +65,9 @@ export type WorktreeObservation = {
   close: () => void;
 };
 
+/** A watch of the tree, and what it remembers of the tree's last read when it is shared. */
+type WatchedTree = { close(): void; memo?: WorktreeReadMemo };
+
 /**
  * Watch one worktree and yield a frame when it changes.
  *
@@ -89,7 +93,7 @@ export function observeWorktree(input: {
     root: string,
     onEvent: (relative: string) => void,
     onError: (error: unknown) => void,
-  ) => { close: () => void } | Promise<{ close: () => void }>;
+  ) => WatchedTree | Promise<WatchedTree>;
 }): WorktreeObservation {
   const settleMs = input.settleMs ?? WORKTREE_SETTLE_MS;
   const now = input.now ?? (() => new Date());
@@ -109,7 +113,7 @@ export function observeWorktree(input: {
     wake();
   };
   const controller = new AbortController();
-  let watcher: { close(): void } | undefined;
+  let watcher: WatchedTree | undefined;
   let failure: Error | undefined;
   let expiry: ReturnType<typeof setTimeout> | null = null;
   const close = () => {
@@ -170,6 +174,7 @@ export function observeWorktree(input: {
           root: input.root,
           ...(input.witnesses ? { witnesses: input.witnesses } : {}),
           git: input.git,
+          ...(watcher?.memo ? { memo: watcher.memo } : {}),
         });
         if (failure) throw failure;
         if (closed) break;

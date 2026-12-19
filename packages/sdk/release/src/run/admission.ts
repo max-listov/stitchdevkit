@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { readFile, rm } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { WorkOwner } from 'stitchkit/service-host/work';
 import { z } from 'zod';
@@ -58,14 +59,17 @@ import { closeRunWorkloadScope, type RunWorkloadScope } from './workload/scope.t
 export async function readRunAdmissions(
   stateRoot: string,
 ): Promise<RunAdmissionRegistry> {
-  const raw = await readFile(runAdmissionsFile(stateRoot), 'utf8').catch(
-    (error: unknown) => {
-      if (isMissing(error)) return null;
+  // Synchronous: the node event indexer reads it every two seconds, and a pool round trip costs more.
+  let raw: string | null;
+  try {
+    raw = readFileSync(runAdmissionsFile(stateRoot), 'utf8');
+  } catch (error) {
+    if (!isMissing(error))
       throw new RunWorkloadError('run-admissions-unreadable', 'registry IO failed', {
         cause: error,
       });
-    },
-  );
+    raw = null;
+  }
   if (raw === null) return { schema: 'run-admissions/v2', admissions: [] };
   /*
    * A damaged registry is not an empty one, and reading it as empty would admit

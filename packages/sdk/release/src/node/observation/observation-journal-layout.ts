@@ -5,6 +5,7 @@ import { readBoundedRegularFileOrNull } from '../../../../src/bounded-file.ts';
 import { CANONICAL_JSON_LIMITS } from '../../../../src/canonical-json-policy.ts';
 import { isMissing } from '../../../../src/fs-presence.ts';
 import { UtcInstantSchema } from '../../../../src/wire-primitives.ts';
+import { settledDirectoryFingerprint } from '../../system/settled-directory.ts';
 import {
   OBSERVATION_JOURNAL_CURSOR_PATTERN,
   OBSERVATION_JOURNAL_CURSOR_WIDTH,
@@ -65,6 +66,37 @@ export async function entryNames(entries: string): Promise<string[]> {
     throw error;
   }
 }
+
+/**
+ * The record names of a journal's `entries/` as its readers see them, listed again only when the
+ * directory moved (`settledDirectoryFingerprint`). The event indexer and the snapshot each ask for
+ * the tail of the publication journal on every poll, and on a publishing machine that directory
+ * holds thirteen thousand names: a listing, a filter and a sort of all of them, a tenth of the
+ * read service's time. Writers list under their lock with `entryNames` and never read this.
+ */
+export async function settledEntryNames(
+  entries: string,
+  nowMs: number,
+): Promise<readonly string[]> {
+  const fingerprint = await settledDirectoryFingerprint(entries, nowMs);
+  const cached = listedEntries.get(entries);
+  if (fingerprint !== null && cached?.fingerprint === fingerprint) return cached.names;
+  const names = await entryNames(entries);
+  listedEntries.delete(entries);
+  if (fingerprint !== null) {
+    listedEntries.set(entries, { fingerprint, names });
+    if (listedEntries.size > 16) {
+      const oldest = listedEntries.keys().next().value;
+      if (oldest !== undefined) listedEntries.delete(oldest);
+    }
+  }
+  return names;
+}
+
+const listedEntries = new Map<
+  string,
+  { fingerprint: string; names: readonly string[] }
+>();
 
 export async function discardedThrough(
   layout: ObservationJournalLayout,
@@ -131,10 +163,11 @@ type ObservationJournalTail =
 export async function observationJournalTail(
   layout: ObservationJournalLayout,
   afterCursor: string | null,
+  nowMs: () => number = Date.now,
 ): Promise<ObservationJournalTail> {
   const after = afterCursor ? sequenceOf(afterCursor) : 0;
   const discarded = await discardedThrough(layout);
-  const all = await entryNames(layout.entries);
+  const all = await settledEntryNames(layout.entries, nowMs());
   const first = firstAfter(all, `${cursorOf(discarded)}.json`);
   const firstAvailableCursor = all[first]?.slice(0, -5) ?? null;
   if (after > 0 && after <= discarded) {

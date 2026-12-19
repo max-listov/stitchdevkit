@@ -262,6 +262,12 @@ export async function dispatchDelegatedDevkitSubcommand(
     }
 
     if (command === 'land') {
+      if (Bun.main.includes('$bunfs')) {
+        throw new CodedError(
+          'land-project-install-required',
+          'devkit land requires a project with stitchdevkit installed (native parser bindings are not bundled in the standalone host binary); run bun install in the project first',
+        );
+      }
       const { runBatchLandCli } = await loadOnDemand(
         () => import('../../../src/batch-land/cli.ts'),
       );

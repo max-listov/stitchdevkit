@@ -183,6 +183,7 @@ export const SYSTEMD_OBSERVATION_PROPERTIES = [
   'StartLimitIntervalUSec',
   'StartLimitBurst',
   'WorkingDirectory',
+  'UnitFileState',
 ];
 
 export function systemdObservation(
@@ -243,6 +244,9 @@ export function systemdObservation(
     startLimitIntervalMs:
       startLimitUsec === null ? null : Math.round(startLimitUsec / 1_000),
     startLimitBurst: nullableInteger(scalarProperty(fields, 'StartLimitBurst')),
+    ...(fields.has('UnitFileState')
+      ? { unitFileState: scalarProperty(fields, 'UnitFileState') ?? '' }
+      : {}),
   };
 }
 

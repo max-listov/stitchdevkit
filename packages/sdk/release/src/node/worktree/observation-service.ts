@@ -1,7 +1,7 @@
-import { realpath, stat } from 'node:fs/promises';
+import { realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { AppError } from 'stitchkit/server';
-import { orNullWhenAbsent } from '../../../../src/index.ts';
+import { orNullWhenAbsentSync } from '../../../../src/fs-presence.ts';
 import {
   MAX_NODE_WORKTREE_OBSERVATIONS,
   MAX_WORKTREE_OBSERVATIONS_PER_CALLER,
@@ -37,22 +37,21 @@ export async function resolveObservableWorktree(input: {
       'worktree-observation-undeclared: this node profile declares no observable worktree root, ' +
         'so it observes none. Declare observableWorktreeRoots in the node profile.',
     );
-  const resolved = await orNullWhenAbsent(() => realpath(input.requested));
+  const resolved = orNullWhenAbsentSync(() => realpathSync(input.requested));
   if (resolved === null)
     throw new Error(`worktree-observation-absent: ${input.requested}`);
-  const inside = async (root: string): Promise<boolean> => {
-    const declaredRoot = await orNullWhenAbsent(() => realpath(root));
+  const inside = (root: string): boolean => {
+    const declaredRoot = orNullWhenAbsentSync(() => realpathSync(root));
     if (declaredRoot === null) return false;
     const relative = path.relative(declaredRoot, resolved);
     return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
   };
-  const allowed = await Promise.all(input.declared.map(inside));
-  if (!allowed.some(Boolean))
+  if (!input.declared.some(inside))
     throw new Error(
       `worktree-observation-outside-declared-roots: ${input.requested} resolves to ${resolved}, ` +
         'which is not inside any root this node declares observable.',
     );
-  const git = await orNullWhenAbsent(() => stat(path.join(resolved, '.git')));
+  const git = orNullWhenAbsentSync(() => statSync(path.join(resolved, '.git')));
   if (!git)
     throw new Error(`worktree-observation-not-a-worktree: ${resolved} has no .git`);
   return resolved;

@@ -22,7 +22,7 @@ import {
   inspectStandRecoverablePresence,
   measureStandReclaimableBytes,
 } from './recoverable-paths.ts';
-import { observeStandRoles, type RoleControlOptions } from './role-control.ts';
+import { observeRolesOfStands, type RoleControlOptions } from './role-control.ts';
 
 /**
  * Read-only observation of all `devkit-dev` stands installed on this node.
@@ -79,10 +79,11 @@ export async function readNodeDevStands(
     return pending;
   };
   const stands: DevStandStatusView[] = [];
+  const rolesByStand = await observeRolesOfStands(config.stands, sharedRoleOptions);
 
   for (const stand of config.stands) {
     const stored = storedState.stands[stand.id];
-    const roles = await observeStandRoles(stand, sharedRoleOptions);
+    const roles = rolesByStand.get(stand.id) ?? [];
     let reclaimableBytes: number | null = null;
     let existingCount: number | null = null;
     if (input.cache) {

@@ -4,7 +4,7 @@ description: Validate, lock, topologically order, format-check, atomically land,
 type: architecture
 status: active
 created: 2026-12-04 20:50 +08:00
-updated: 2026-12-09 11:40 +04:00
+updated: 2026-12-18 23:07 +04:00
 ---
 
 # Dependency-ordered batch landing
@@ -23,12 +23,12 @@ When a multi-file change cannot be typed into a shared checkout one file at a ti
 
 - Library subpath: `stitchdevkit/batch-land` (`packages/sdk/src/batch-land/index.ts`)
   - `prepareBatchLandManifest` — diffs a staged directory against a checkout directory, skips byte-identical files into `unchanged`, verifies regular files and containment, and produces a validated `batch-land-manifest/v1`.
-  - `orderBatchWritePaths` — builds an intra-batch dependency graph from JS/TS module imports (relative and monorepo workspace package imports) and computes deterministic exporter-before-importer write order.
+  - `orderBatchWritePaths` — builds an intra-batch dependency graph from JS/TS module imports (relative and monorepo workspace package imports) and computes deterministic exporter-before-importer write order. An import of an asset (`.png`, `.css`, `.svg`, fonts, media, `.wasm`, `.html`, `.txt`, `.md`) names that file and is not looked for as `x.png.ts` or `x.png/index.ts`; a module candidate under a path that is a file (`ENOTDIR`) or that is itself a directory (`EISDIR`) is absent, as a missing one is. Reading `x.png/index.ts` failed with `ENOTDIR`, and with it the check of a batch whose graph reached an image import.
   - `resolveAffectedWorkspaces` — maps changed checkout-relative paths to their owning workspace packages plus transitive reverse workspace dependents and reports `tsconfig.json` presence for targeted typechecks.
   - `acquireBatchLandLock` and `resolveDefaultBatchLandLockDir` — exclusive inter-process `flock` per canonical checkout root with holder metadata written directly inside the locked descriptor (`0o700` state directory, `0o600` `O_NOFOLLOW` lock file, never unlinked on release). Importing `stitchdevkit/batch-land` is Node-neutral; acquiring the kernel lock at runtime requires Bun because `kernelFlock()` loads `bun:ffi` lazily.
   - `landPreparedBatch` — executes the full landing pipeline (lock, preflight, stand-restart discovery and sensitive-prefix warnings, pre-write/format checks, staging + private `0o700` backups, pre-commit `lstat` re-check, atomic dependency-ordered commit, post-land checks with third-party-safe rollback, monotonic `utimes`, and observer verification with retouch recovery).
   - `DEV_STAND_DECLARATION_FILE` (`.devkit/dev-stand.json`), `DESKTOP_DEV_STACK_FILE` (`devkit.desktop-dev.ts`), `BatchLandDevStandDeclarationSchema`, `BatchLandStandEntrySchema`, `BatchLandDesktopDevStandEntrySchema`, `BatchLandStandRestartPathSchema` — strict schemas and constants for repository dev-stand discovery.
-- CLI binary: `devkit-land` (`packages/sdk/src/batch-land/cli.ts`)
+- CLI binary: `devkit-land` (`packages/sdk/src/batch-land/cli.ts`), also `devkit land`. The standalone host binary does not carry the native parser land reads imports with, so there `devkit land` runs the project's installed `stitchdevkit` (the checkout of `--checkout`, else the working directory), as `doctor` and `quality` do; without one it refuses with `land-project-install-required` instead of the parser's `Cannot find native binding`.
   - `devkit-land prepare --checkout <dir> --staged <dir> [--path <rel>...] [--remove <rel>...] [--out <file>] [--json]`
   - `devkit-land apply --checkout <dir> --staged <dir> --manifest <file> [--check] [--wait-ms <ms>] [--label <text>] [--lock-dir <dir>] [--format-check <json>] [--before-write-check <json>...] [--post-land-check <json>...] [--warn-prefix <prefix>...] [--verify-url <url>...] [--expected-status <code>] [--content-type <text>] [--verify-command <json-argv>...] [--expect <text>...] [--forbid <text>...] [--timeout-ms <ms>] [--retouch-delay-ms <ms>] [--max-retouch-attempts <n>] [--json]`
 

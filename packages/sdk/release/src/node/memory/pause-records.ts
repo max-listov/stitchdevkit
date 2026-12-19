@@ -8,7 +8,7 @@ import {
   readBoundedRegularBytes,
 } from '../../../../src/bounded-file.ts';
 import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
-import { lstatOrNull, orNullWhenAbsent } from '../../../../src/fs-presence.ts';
+import { lstatOrNullSync, orNullWhenAbsent } from '../../../../src/fs-presence.ts';
 import {
   type RunProgressKind,
   RunProgressKindSchema,
@@ -213,9 +213,9 @@ async function readValidatedJsonFileOrNull<T>(input: {
     cause?: unknown,
   ) => Error;
 }): Promise<T | null> {
-  let metadata: Awaited<ReturnType<typeof lstatOrNull>>;
+  let metadata: ReturnType<typeof lstatOrNullSync>;
   try {
-    metadata = await lstatOrNull(input.file);
+    metadata = lstatOrNullSync(input.file);
   } catch (cause) {
     throw input.makeError(
       'records-unreadable',

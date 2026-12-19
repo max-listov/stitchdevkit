@@ -73,6 +73,7 @@ export const DevStandRefusalCodeSchema = z.enum([
   'dev-stand-job-failed',
   'dev-stand-command-failed',
   'dev-stand-args-invalid',
+  'dev-stand-logs-output-budget-exceeded',
 ]);
 
 /** Typed refusal codes produced by the DEV stand declaration, reconciler, and CLI. */

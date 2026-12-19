@@ -20,6 +20,7 @@ import {
 } from './node-report.ts';
 import {
   hostTrafficSwitchServiceProbe,
+  probeTrafficSwitchUnits,
   type TrafficSwitchServiceProbe,
   trafficSwitchCrashLooping,
 } from './node-service-state.ts';
@@ -117,25 +118,35 @@ export async function inspectTrafficSwitchNode(
   if (!declared && (installed || unitPresent))
     findings.push('installed-without-declaration');
   if (declared && !installed) findings.push('not-installed');
-  const socketState =
-    input.socketState ??
-    ((socketUnit: string) => readTrafficSwitchSocketState(socketUnit));
-  const states = await Promise.all(
-    [`${layout.unit}.socket`, `${layout.unit}-control.socket`].map(socketState),
-  );
+  const socketUnits = [`${layout.unit}.socket`, `${layout.unit}-control.socket`];
+  let states: (string | null)[];
+  let service: Awaited<ReturnType<TrafficSwitchServiceProbe>> | null;
+  if (input.socketState === undefined && input.serviceState === undefined) {
+    const probed = await probeTrafficSwitchUnits({
+      sockets: socketUnits,
+      service: installed ? `${layout.unit}.service` : null,
+    });
+    states = probed.socketStates;
+    service = probed.service;
+  } else {
+    const socketState =
+      input.socketState ??
+      ((socketUnit: string) => readTrafficSwitchSocketState(socketUnit));
+    states = await Promise.all(socketUnits.map(socketState));
+    // tolerates: systemd that cannot be asked; the state is null and the finding systemd-unreadable, never a count of zero.
+    service = installed
+      ? await (input.serviceState ?? hostTrafficSwitchServiceProbe())(
+          `${layout.unit}.service`,
+        ).catch((error: unknown) => {
+          if (error instanceof TrafficSwitchInstallRefusal) return null;
+          throw error;
+        })
+      : null;
+  }
   const socketActive = states.includes(null)
     ? null
     : states.every((state) => state === 'active');
   if (declared && socketActive === false) findings.push('socket-inactive');
-  // tolerates: systemd that cannot be asked; the state is null and the finding systemd-unreadable, never a count of zero.
-  const service = installed
-    ? await (input.serviceState ?? hostTrafficSwitchServiceProbe())(
-        `${layout.unit}.service`,
-      ).catch((error: unknown) => {
-        if (error instanceof TrafficSwitchInstallRefusal) return null;
-        throw error;
-      })
-    : null;
   if (socketActive === null || (installed && service === null))
     findings.push('systemd-unreadable');
   if (service !== null && trafficSwitchCrashLooping(service))

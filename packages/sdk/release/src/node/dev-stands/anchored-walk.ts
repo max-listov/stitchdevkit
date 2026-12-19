@@ -1,13 +1,20 @@
-import { constants, type Stats } from 'node:fs';
-import { type FileHandle, open, readdir, realpath } from 'node:fs/promises';
+import { closeSync, constants, openSync, realpathSync, type Stats } from 'node:fs';
+import { readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { anchoredChild, heldDirectoryIs } from '../../../../src/anchored-path.ts';
-import { lstatOrNull } from '../../../../src/index.ts';
+import { lstatOrNull, lstatOrNullSync } from '../../../../src/fs-presence.ts';
 import { canonicalRepositoryPath } from '../../system/repository-path.ts';
 import { DevStandError, type DevStandErrorCode } from './errors.ts';
 import { type MountPointReader, readMountPoints } from './mount-points.ts';
 
 const LINUX_O_PATH = 0o10000000;
+
+/**
+ * A directory descriptor held open by the walk, opened and closed on the calling thread: a
+ * snapshot walks every stand's root on every read, and each asynchronous open and close was a
+ * round trip through Bun's worker pool (`lstatOrNullSync`).
+ */
+type HeldDirectory = { readonly fd: number };
 
 type EntryStatReader = (targetPath: string) => Promise<Stats | null>;
 
@@ -28,10 +35,11 @@ function directoryOpenFlags(): number {
 async function openAnchoredRoot(projectRoot: string): Promise<{
   canonicalRoot: string;
   rootStat: Stats;
-  rootHandle: FileHandle;
+  rootHandle: HeldDirectory;
 }> {
   const resolved = path.resolve(projectRoot);
-  const rootStat = await lstatOrNull(resolved);
+  // Metadata on the calling thread: a snapshot walks every stand's root on every read (`lstatOrNullSync`).
+  const rootStat = lstatOrNullSync(resolved);
   if (!rootStat) {
     throw new DevStandError(
       'recoverable-path-forbidden',
@@ -44,10 +52,10 @@ async function openAnchoredRoot(projectRoot: string): Promise<{
       `project root must be a real directory, not a symlink: ${resolved}`,
     );
   }
-  const canonicalRoot = await realpath(resolved);
-  let rootHandle: FileHandle;
+  const canonicalRoot = realpathSync(resolved);
+  let rootHandle: HeldDirectory;
   try {
-    rootHandle = await open(resolved, directoryOpenFlags());
+    rootHandle = { fd: openSync(resolved, directoryOpenFlags()) };
   } catch (cause) {
     throw new DevStandError(
       'recoverable-path-symlink',
@@ -56,7 +64,7 @@ async function openAnchoredRoot(projectRoot: string): Promise<{
     );
   }
   if (!(await heldDirectoryIs(rootHandle, canonicalRoot))) {
-    await rootHandle.close();
+    closeSync(rootHandle.fd);
     throw new DevStandError(
       'recoverable-path-symlink',
       `project root changed or is reached via symlink: ${resolved}`,
@@ -88,7 +96,7 @@ export async function walkAnchoredParent<T>(input: {
   const { canonicalRoot, rootStat, rootHandle } = await openAnchoredRoot(
     input.projectRoot,
   );
-  const handles: Array<{ location: string; handle: FileHandle }> = [
+  const handles: Array<{ location: string; handle: HeldDirectory }> = [
     { location: canonicalRoot, handle: rootHandle },
   ];
   const invalidCode = input.invalidSegmentError ?? 'recoverable-path-symlink';
@@ -107,7 +115,7 @@ export async function walkAnchoredParent<T>(input: {
     if (!parent) throw new DevStandError('recoverable-path-forbidden', input.label);
     for (const segment of input.parentSegments) {
       const nextLocation = path.join(parent.location, segment);
-      const segmentStat = await lstatOrNull(
+      const segmentStat = lstatOrNullSync(
         anchoredChild(parent.location, parent.handle.fd, segment),
       );
       if (!segmentStat) {
@@ -137,12 +145,14 @@ export async function walkAnchoredParent<T>(input: {
           `intermediate segment crosses filesystem boundary: ${segment} in ${input.label}`,
         );
       }
-      let nextHandle: FileHandle;
+      let nextHandle: HeldDirectory;
       try {
-        nextHandle = await open(
-          anchoredChild(parent.location, parent.handle.fd, segment),
-          directoryOpenFlags(),
-        );
+        nextHandle = {
+          fd: openSync(
+            anchoredChild(parent.location, parent.handle.fd, segment),
+            directoryOpenFlags(),
+          ),
+        };
       } catch (cause) {
         throw new DevStandError(
           invalidCode,
@@ -151,7 +161,7 @@ export async function walkAnchoredParent<T>(input: {
         );
       }
       if (!(await heldDirectoryIs(nextHandle, nextLocation))) {
-        await nextHandle.close();
+        closeSync(nextHandle.fd);
         throw new DevStandError(
           invalidCode,
           `intermediate directory changed during walk: ${input.label}`,
@@ -169,7 +179,7 @@ export async function walkAnchoredParent<T>(input: {
       verifyChain,
     });
   } finally {
-    await Promise.all(handles.map(({ handle }) => handle.close()));
+    for (const { handle } of handles) closeSync(handle.fd);
   }
 }
 

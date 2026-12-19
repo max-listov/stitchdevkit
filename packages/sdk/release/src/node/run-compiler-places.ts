@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { chown, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
@@ -19,6 +19,7 @@ import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
 import { parseJsonOrNull } from '../../../src/json-text.ts';
 import { acquireRunScratch } from '../../../src/run-scratch.ts';
+import type { RunScratchAccount } from '../../../src/run-scratch-root.ts';
 import { resolveCacheBaseDirectory } from './bun-test-timings.ts';
 
 /*
@@ -228,6 +229,13 @@ export async function withRunCompilerPlaces<T>(
     declaredMb?: number | undefined;
     report: (line: string) => void;
     readCgroupMemoryLimitMb?: () => Promise<number | null>;
+    /**
+     * A directory the run already shares with every process it starts, to hold the places in
+     * instead of a scratch of their own, and the account it was handed to when the run started as
+     * root for one: the places and the weight log are handed to that account too, so a privileged
+     * holder and an unprivileged one take the same places and neither finds them closed to it.
+     */
+    within?: { directory: string; owner: RunScratchAccount | null };
   },
   action: (additions: Record<string, string>) => Promise<T>,
 ): Promise<T> {
@@ -247,15 +255,26 @@ export async function withRunCompilerPlaces<T>(
   const weight = compilerPlaceWeight({ declaredMb: input.declaredMb, measured: kept });
   const places = decideCompilerPlaces(memoryLimitMb, weight);
   input.report(describeCompilerPlaces({ places, memoryLimitMb, weight }));
-  const scratch = await acquireRunScratch({
-    prefix: 'compiler-places',
-    handleSignals: false,
-  });
-  const weightLog = path.join(scratch.root, 'weights.jsonl');
+  const scratch =
+    input.within === undefined
+      ? await acquireRunScratch({ prefix: 'compiler-places', handleSignals: false })
+      : null;
+  const holder =
+    scratch?.root ?? path.join(input.within?.directory ?? '', 'compiler-places');
+  const weightLog = path.join(holder, 'weights.jsonl');
+  const placesRoot = path.join(holder, 'places');
+  if (input.within !== undefined) {
+    await mkdir(placesRoot, { recursive: true });
+    await writeFile(weightLog, '');
+    const owner = input.within.owner;
+    if (owner !== null)
+      for (const made of [holder, placesRoot, weightLog])
+        await chown(made, owner.uid, owner.gid);
+  }
   let complete = false;
   try {
     const result = await action({
-      [COMPILER_SLOTS_ENVIRONMENT]: path.join(scratch.root, 'places'),
+      [COMPILER_SLOTS_ENVIRONMENT]: placesRoot,
       [COMPILER_SLOT_COUNT_ENVIRONMENT]: String(places),
       [COMPILER_WEIGHT_LOG_ENVIRONMENT]: weightLog,
     });
@@ -273,7 +292,7 @@ export async function withRunCompilerPlaces<T>(
         );
       }
     } finally {
-      await scratch.release();
+      await scratch?.release();
     }
   }
 }

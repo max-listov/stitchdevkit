@@ -4,7 +4,7 @@ import { lstat, readdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { anchoredChild } from '../../../../src/anchored-path.ts';
 import { measureDirectoryBytes } from '../../../../src/directory-bytes.ts';
-import { lstatOrNull } from '../../../../src/index.ts';
+import { lstatOrNull, lstatOrNullSync } from '../../../../src/fs-presence.ts';
 import {
   assertTreeWithinOneMount,
   type TreeProbes,
@@ -24,6 +24,26 @@ interface AnchoredTarget {
   rootStat: Stats;
   targetStat: Stats | null;
   verifyChain: () => Promise<void>;
+}
+
+/** A recoverable target is never a symbolic link and never on another filesystem than its root. */
+function assertRecoverableTargetStat(
+  targetStat: Stats,
+  rootStat: Stats,
+  label: string,
+): void {
+  if (targetStat.isSymbolicLink()) {
+    throw new DevStandError(
+      'recoverable-path-symlink',
+      `recoverable target is a symlink: ${label}`,
+    );
+  }
+  if (targetStat.dev !== rootStat.dev) {
+    throw new DevStandError(
+      'recoverable-path-cross-filesystem',
+      `recoverable target crosses filesystem boundary: ${label}`,
+    );
+  }
 }
 
 async function withAnchoredRecoverableTarget<T>(
@@ -52,21 +72,8 @@ async function withAnchoredRecoverableTarget<T>(
         });
       }
       const targetLinkPath = anchoredChild(parent.parentLocation, parent.parentFd, leaf);
-      const targetStat = await lstatOrNull(targetLinkPath);
-      if (targetStat) {
-        if (targetStat.isSymbolicLink()) {
-          throw new DevStandError(
-            'recoverable-path-symlink',
-            `recoverable target is a symlink: ${validated}`,
-          );
-        }
-        if (targetStat.dev !== parent.rootStat.dev) {
-          throw new DevStandError(
-            'recoverable-path-cross-filesystem',
-            `recoverable target crosses filesystem boundary: ${validated}`,
-          );
-        }
-      }
+      const targetStat = lstatOrNullSync(targetLinkPath);
+      if (targetStat) assertRecoverableTargetStat(targetStat, parent.rootStat, validated);
       await parent.verifyChain();
       return await action({
         relativePath: validated,
@@ -117,18 +124,45 @@ export async function inspectStandRecoverablePresence(
   recoverablePaths: readonly string[],
 ): Promise<{ existingCount: number; paths: string[]; identity: string }> {
   const unique = [...new Set(recoverablePaths.map(validateRecoverablePath))].sort();
-  let existingCount = 0;
-  const identity: string[] = [];
+  const byParent = new Map<string, string[]>();
   for (const relativePath of unique) {
-    await withAnchoredRecoverableTarget(projectRoot, relativePath, async (target) => {
-      if (!target.targetStat) return;
-      existingCount += 1;
-      identity.push(
-        `${relativePath}:${target.targetStat.ino}:${target.targetStat.mtimeMs}`,
-      );
+    const parent = path.posix.dirname(relativePath);
+    byParent.set(parent, [...(byParent.get(parent) ?? []), relativePath]);
+  }
+  const present = new Map<string, Stats>();
+  // One held walk per parent directory: a stand's paths mostly share its root, and opening and
+  // resolving the root again for each of them was most of what a snapshot's stands section cost.
+  for (const [parent, relativePaths] of byParent) {
+    await walkAnchoredParent({
+      projectRoot,
+      parentSegments: parent === '.' ? [] : parent.split('/'),
+      label: relativePaths.join(', '),
+      onMissingParent: 'pass-missing',
+      action: async (held) => {
+        if (held.missingParent) return;
+        for (const relativePath of relativePaths) {
+          const targetStat = lstatOrNullSync(
+            anchoredChild(
+              held.parentLocation,
+              held.parentFd,
+              path.posix.basename(relativePath),
+            ),
+          );
+          if (!targetStat) continue;
+          assertRecoverableTargetStat(targetStat, held.rootStat, relativePath);
+          present.set(relativePath, targetStat);
+        }
+        await held.verifyChain();
+      },
     });
   }
-  return { existingCount, paths: unique, identity: identity.join('\0') };
+  const identity: string[] = [];
+  for (const relativePath of unique) {
+    const targetStat = present.get(relativePath);
+    if (targetStat)
+      identity.push(`${relativePath}:${targetStat.ino}:${targetStat.mtimeMs}`);
+  }
+  return { existingCount: present.size, paths: unique, identity: identity.join('\0') };
 }
 
 /** Measures total reclaimable bytes across a stand's declared recoverable paths. */

@@ -1,11 +1,13 @@
 import { describe, expect, test } from 'bun:test';
-import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { chown, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { runProcess } from '../../../../test/fixtures/run-process.ts';
+import { testRequiring } from '../../../../test/fixtures/native-required.ts';
+import { runProcess, runProcessSync } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import {
   COMPILER_SLOT_COUNT,
   COMPILER_SLOT_COUNT_ENVIRONMENT,
+  COMPILER_SLOTS_ENVIRONMENT,
   COMPILER_WEIGHT_LOG_ENVIRONMENT,
   compilerSlotCount,
 } from '../../src/compiler-admission.ts';
@@ -473,3 +475,49 @@ describe('the number of places follows the weight of a place', () => {
     ).toBe(2_500);
   });
 });
+
+testRequiring(process.getuid?.() === 0 ? null : 'root')(
+  'a run started as root for another account hands it the places, so its processes and the privileged ones take the same',
+  async () => {
+    /*
+     * The gates start as root and run their ordinary stages as the gate account and their native
+     * lanes as root, in one scope. Each stage deciding its own places took the envelope once per
+     * lane, four compilers in a scope that holds two; one set for the run must be open to both.
+     */
+    const owner = { uid: 65534, gid: 65534 };
+    /* The run's own scratch, as the gates hand theirs to the gate account. */
+    const shared = await tempRoot.under('/tmp', 'devkit-places-owner-');
+    await chown(shared, owner.uid, owner.gid);
+    await withRunCompilerPlaces(
+      {
+        environment: {},
+        cwd: await tempRoot('places-owner-'),
+        argv: ['gates', 'full'],
+        memoryMb: 9216,
+        readCgroupMemoryLimitMb: async () => null,
+        report: () => {},
+        within: { directory: shared, owner },
+      },
+      async (named) => {
+        const places = named[COMPILER_SLOTS_ENVIRONMENT] ?? '';
+        const weights = named[COMPILER_WEIGHT_LOG_ENVIRONMENT] ?? '';
+        for (const handed of [places, weights])
+          expect((await stat(handed)).uid).toBe(owner.uid);
+        const unprivileged = runProcessSync(
+          ['/bin/mkdir', path.join(places, 'slot-0')],
+          '/',
+          {
+            ...owner,
+            environment: { PATH: '/usr/bin:/bin' },
+          },
+        );
+        expect(unprivileged.exitCode).toBe(0);
+        const privileged = runProcessSync(
+          ['/bin/mkdir', path.join(places, 'slot-1')],
+          '/',
+        );
+        expect(privileged.exitCode).toBe(0);
+      },
+    );
+  },
+);

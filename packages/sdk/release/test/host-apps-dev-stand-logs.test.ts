@@ -262,6 +262,21 @@ describe('systemd default driver journal JSON reader', () => {
       if (input.args.includes('2099-01-01 00:00:00.000000 UTC')) {
         return { exitCode: 0, stdout: '', stderr: '' };
       }
+      if (input.args.some((arg) => arg.startsWith('--grep='))) {
+        // What journalctl answers a search with: the newest matches, newest first (`--reverse`).
+        return {
+          exitCode: 0,
+          stdout: [
+            journalJsonLine({
+              tsMs: t3,
+              message: '{"level":"error","msg":"boom-2"}',
+              cursor: 'c3',
+            }),
+            '-- cursor: c3',
+          ].join('\n'),
+          stderr: '',
+        };
+      }
       return {
         exitCode: 0,
         stdout: [
@@ -309,7 +324,11 @@ describe('systemd default driver journal JSON reader', () => {
     expect(calls[0]).toContain('--output-fields=MESSAGE');
     expect(calls[0]).toContain('--since');
     expect(calls[0]).toContain('2026-12-11 12:00:00.000000 UTC');
-    expect(calls[0]).toContain('5000');
+    // The window is searched by journalctl itself: --lines bounds what is found, not what is read.
+    expect(calls[0]).toContain('--case-sensitive=true');
+    expect(calls[0]).toContain('--grep="level":"error"');
+    expect(calls[0]).toContain('--reverse');
+    expect(calls[0]?.[(calls[0]?.indexOf('--lines') ?? -2) + 1]).toBe('1');
 
     const emptyWindow = await driver.journal(
       'demo-api-dev.service',

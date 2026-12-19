@@ -116,12 +116,50 @@ async function nextProbe(next: LocalMemoryMeasurement | Error) {
   return refused.reason;
 }
 
-test('a fresh insufficient measurement preserves the exact budget and refuses before frontend launch', async () => {
-  const error = await nextProbe(measurement(INITIAL - 1));
+/*
+ * What the machine lacks is free memory, not a bound: a command that declares nothing starts in this
+ * state, so the one that declares its budget starts too, alone, and the record says why.
+ */
+test('a fresh measurement short of the budget starts the frontend alone, its exact budget in the record', async () => {
+  const events: string[] = [];
+  const records: {
+    command: string;
+    localMemoryAdmission: string;
+    requestedBytes: number | null;
+  }[] = [];
+  let probes = 0;
+  const admission = createLocalBuildMemoryAdmission({
+    nodeRunPlace: null,
+    measure: async () => measurement(++probes === 1 ? INITIAL : INITIAL - 1),
+    report: (record) => records.push(record),
+  });
+  await Promise.all([
+    admission.run(command('backend', 2048), async () => {
+      events.push('backend:end');
+    }),
+    admission.run(command('frontend', 5120), async () => {
+      events.push('frontend:start');
+    }),
+  ]);
+  expect(events).toEqual(['backend:end', 'frontend:start']);
+  expect(
+    records.map((record) => [
+      record.command,
+      record.localMemoryAdmission,
+      record.requestedBytes,
+    ]),
+  ).toEqual([
+    ['backend', 'admitted', 2048 * 1024 * 1024],
+    ['frontend', 'alone-short-of-memory', 5368709120],
+  ]);
+});
+
+test('a machine with no memory free refuses even a command that would run alone', async () => {
+  const error = await nextProbe(measurement(0));
   expect(error.detail).toEqual({
     reason: 'headroom-insufficient',
     requiredBytes: 5368709120,
-    measurement: measurement(INITIAL - 1),
+    measurement: measurement(0),
     command: 'frontend',
   });
 });
@@ -376,7 +414,7 @@ test('a command that fits passes an older one that does not, once, and the older
   expect(ledger.peak()).toBeLessThanOrEqual(10 * GIB);
 });
 
-test('a command that fits alone and not beside the running one waits and starts, and is refused only on an empty machine', async () => {
+test('a command that fits alone and not beside the running one waits and starts, and one larger than the machine runs alone once nothing else does', async () => {
   const ledger = ledgerOf(8 * GIB);
   const first = ledger.run('first', 6);
   const second = ledger.run('second', 6);
@@ -389,15 +427,17 @@ test('a command that fits alone and not beside the running one waits and starts,
   expect(ledger.events).toEqual(['first:start', 'first:end', 'second:start']);
   ledger.end('second');
   await second;
-  const refusal = await oversized;
-  if (!(refusal instanceof LocalBuildMemoryRefusedError))
-    throw new Error('expected a typed refusal');
-  expect(refusal.detail).toMatchObject({
-    reason: 'headroom-insufficient',
-    requiredBytes: 9 * GIB,
-    command: 'oversized',
-  });
-  expect(refusal.detail.measurement?.availableMemoryBytes).toBe(8 * GIB);
+  await ledger.decided();
+  expect(ledger.events.at(-1)).toBe('oversized:start');
+  const beside = ledger.run('beside', 1);
+  await ledger.decided();
+  expect(ledger.events).not.toContain('beside:start');
+  ledger.end('oversized');
+  expect(await oversized).toBeUndefined();
+  await ledger.decided();
+  expect(ledger.events.at(-1)).toBe('beside:start');
+  ledger.end('beside');
+  await beside;
 });
 
 test('a command that declares no memory still runs alone', async () => {
@@ -533,16 +573,18 @@ test('inside a node run place a stage that fits the place runs alone, and one la
   });
   expect(frontend.message).toContain(`node-run-place=${placeBytes}`);
   expect(events).not.toContain('frontend:start');
-  /* The control: the same stage outside a place is refused by the same measurement. */
-  const outside = await createLocalBuildMemoryAdmission({
+  /*
+   * The control: outside a place nothing bounds the stage but the machine's free memory, so the
+   * stage the place refused runs there alone, as one that declares nothing would.
+   */
+  const outsideRecords: string[] = [];
+  await createLocalBuildMemoryAdmission({
     nodeRunPlace: null,
     measure: async () => besideTheGate,
-    report: () => {},
-  })
-    .run(command('campaign', 7168), async () => {
-      events.push('outside:start');
-    })
-    .catch((error: unknown) => error);
-  expect(outside).toBeInstanceOf(LocalBuildMemoryRefusedError);
-  expect(events).not.toContain('outside:start');
+    report: (record) => outsideRecords.push(record.localMemoryAdmission),
+  }).run(command('frontend', 8192), async () => {
+    events.push('outside:start');
+  });
+  expect(events.at(-1)).toBe('outside:start');
+  expect(outsideRecords).toEqual(['alone-short-of-memory']);
 });

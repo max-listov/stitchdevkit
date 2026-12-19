@@ -1,9 +1,5 @@
 import { readHostUptimeSeconds } from '../system/boot-clock.ts';
-import {
-  type HostAppRow,
-  type HostAppsSnapshot,
-  HostAppsSnapshotSchema,
-} from './contract.ts';
+import type { HostAppRow, HostAppsSnapshot } from './contract.ts';
 import type { HostAppsLogSlice } from './contract-events.ts';
 import {
   type DevStandSnapshotError,
@@ -13,6 +9,7 @@ import {
   loadDevStandPassportsByRoot,
 } from './dev-stand-discovery.ts';
 import { createDevStandLogDecorator } from './dev-stand-logs.ts';
+import { withDevStandErrors, withDevStandRows } from './dev-stand-overlay.ts';
 import { failedDevStandRow, observedDevStandRow } from './dev-stand-rows.ts';
 import type { HostAppsDriver, HostAppsSystemdObservation } from './driver-contract.ts';
 import type { HostAppsLogQueryOptions } from './log-query.ts';
@@ -131,11 +128,7 @@ export function withSystemdDevStandsObservation<
     if (candidates.length === 0) {
       cpu.retainOnly(observedCpuSampleKeys);
       if (devStandErrors.length === 0) return baseSnapshot;
-      return HostAppsSnapshotSchema.parse({
-        ...baseSnapshot,
-        outcome: 'degraded',
-        errors: [...baseSnapshot.errors, ...devStandErrors],
-      });
+      return withDevStandErrors(baseSnapshot, devStandErrors);
     }
 
     const validUnits = candidates
@@ -244,20 +237,7 @@ export function withSystemdDevStandsObservation<
     }
 
     cpu.retainOnly(observedCpuSampleKeys);
-    const mergedRows = [...baseSnapshot.rows, ...devStandRows].sort((left, right) =>
-      left.selector.localeCompare(right.selector),
-    );
-    const mergedErrors = [...baseSnapshot.errors, ...devStandErrors];
-
-    return HostAppsSnapshotSchema.parse({
-      ...baseSnapshot,
-      outcome:
-        baseSnapshot.outcome === 'degraded' || mergedErrors.length > 0
-          ? 'degraded'
-          : 'ok',
-      rows: mergedRows,
-      errors: mergedErrors,
-    });
+    return withDevStandRows(baseSnapshot, devStandRows, devStandErrors);
   };
 
   const decoratedLogs = operator.logSlice

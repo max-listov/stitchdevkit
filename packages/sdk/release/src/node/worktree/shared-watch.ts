@@ -1,7 +1,10 @@
-import type { WorktreeCommand } from './read.ts';
+import { isObservableWorktreePath } from './observer.ts';
+import type { WorktreeCommand, WorktreeReadMemo } from './read.ts';
 import { watchWorktree } from './watch.ts';
 
 type WatchHandle = { close(): void };
+/** A subscriber's hold on a shared watch, with what the watch remembers of the tree's last read. */
+export type SharedWatchHandle = WatchHandle & { memo: WorktreeReadMemo };
 type Subscriber = {
   event: (relative: string) => void;
   failed: (error: unknown) => void;
@@ -11,6 +14,7 @@ type SharedWatch = {
   controller: AbortController;
   ready: Promise<WatchHandle>;
   linger: ReturnType<typeof setTimeout> | null;
+  memo: WorktreeReadMemo;
 };
 
 export type SharedWorktreeWatches = {
@@ -20,7 +24,7 @@ export type SharedWorktreeWatches = {
     witnesses?: readonly string[];
     event: (relative: string) => void;
     failed: (error: unknown) => void;
-  }) => Promise<WatchHandle>;
+  }) => Promise<SharedWatchHandle>;
   /** Watched trees, subscribed or lingering — the count the linger keeps bounded. */
   open: () => number;
   /** Close every watch now, subscribed or lingering: the owner is going away. */
@@ -56,12 +60,20 @@ export function createSharedWorktreeWatches(input: {
   const start = (key: string, root: string, witnesses?: readonly string[]) => {
     const subscribers = new Set<Subscriber>();
     const controller = new AbortController();
+    let generation = 0;
+    const memo: WorktreeReadMemo = { generation: () => generation, last: null };
     const ready = (input.watch ?? watchWorktree)({
       root,
       git: input.git(root, controller.signal),
       ...(witnesses ? { witnesses } : {}),
       signal: controller.signal,
       event: (relative) => {
+        /*
+         * Counted as the subscribers read it: inside `.git` only the index and HEAD. A neighbour's
+         * `git status` takes `.git/index.lock` and drops it without writing the index; counted, it
+         * walked eight trees at once every 25 s.
+         */
+        if (isObservableWorktreePath(relative)) generation += 1;
         for (const subscriber of [...subscribers]) subscriber.event(relative);
       },
       failed: (error) => {
@@ -70,7 +82,7 @@ export function createSharedWorktreeWatches(input: {
         for (const subscriber of [...subscribers]) subscriber.failed(error);
       },
     });
-    const shared: SharedWatch = { subscribers, controller, ready, linger: null };
+    const shared: SharedWatch = { subscribers, controller, ready, linger: null, memo };
     // tolerates: a watch that cannot open is refused to the subscriber awaiting it, below.
     ready.catch(() => retire(key, shared));
     watches.set(key, shared);
@@ -98,6 +110,7 @@ export function createSharedWorktreeWatches(input: {
       }
       let closed = false;
       return {
+        memo: shared.memo,
         close: () => {
           if (closed) return;
           closed = true;

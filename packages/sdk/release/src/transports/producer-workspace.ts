@@ -166,6 +166,7 @@ export async function installAndGenerate(input: {
       ...(input.signal ? { signal: input.signal } : {}),
     },
     input.workspace,
+    { operatorCache: {} },
   );
   input.signal?.throwIfAborted();
   await input.project.runtime.assertCurrent(input.workspace);

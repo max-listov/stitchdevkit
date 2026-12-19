@@ -1,4 +1,4 @@
-import { readdir, realpath } from 'node:fs/promises';
+import { readdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { withAnchoredFilePath } from '../../../src/anchored-path.ts';
@@ -151,7 +151,7 @@ export async function discoverManagedSystemdDevStands(input: {
   if (input.systemdUnitDir !== null) {
     let filenames: string[] = [];
     try {
-      filenames = await readdir(input.systemdUnitDir);
+      filenames = readdirSync(input.systemdUnitDir);
     } catch (error) {
       // tolerates: absent systemdUnitDir simply yields no unit files; non-ENOENT directory errors degrade the snapshot.
       if (!isMissing(error)) {
@@ -194,7 +194,7 @@ async function readDevStandProjectPassport(
 ): Promise<DevStandProjectPassport> {
   let canonicalRoot: string | null = null;
   try {
-    canonicalRoot = await realpath(projectRoot);
+    canonicalRoot = realpathSync(projectRoot);
   } catch {
     // tolerates: a stand whose projectRoot no longer resolves simply falls back to declared metadata without presentation.
     return { projectId: null, repositoryId: null, presentation: null };

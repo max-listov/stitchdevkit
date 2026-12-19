@@ -8,6 +8,7 @@ import {
   readManagedApplicationRuntimeProjection,
   undeclaredManagedApplicationRuntimeProjection,
 } from '../managed-application/managed-application-runtime-preset.ts';
+import { markValidatedHostAppsSnapshot } from '../node/resident/validated-snapshots.ts';
 import {
   type ActiveRuntimeManifestInventoryReadResult,
   createActiveRuntimeManifestInventoryReader,
@@ -425,38 +426,40 @@ export function createHostAppsSnapshotReader(reader: HostAppsSnapshotReader) {
       options,
     });
     const traffic = reader.trafficRoutes ? await reader.trafficRoutes() : null;
-    return HostAppsSnapshotSchema.parse({
-      schema: 'host-apps-snapshot/v3',
-      node:
-        nodeIdentity.status === 'installed'
-          ? {
-              nodeId: nodeIdentity.identity.nodeId,
-              assignedAt: nodeIdentity.identity.assignedAt,
-            }
-          : null,
-      catalogRevision: catalog.revision,
-      revisionSha256: catalogDigest(catalog),
-      capturedAt,
-      outcome: pass.errors.length === 0 ? 'ok' : 'degraded',
-      rows: pass.rows.map((row) => {
-        const release = withHostAppProductRelease(
-          row,
-          manifests,
-          reconciledProductOutputs,
-        );
-        const withRepository = withHostAppRepository(release, repositories);
-        return withHostAppTraffic(
-          withHostAppPresentation(withRepository, pass.presentations),
-          catalog,
-          traffic,
-        );
+    return markValidatedHostAppsSnapshot(
+      HostAppsSnapshotSchema.parse({
+        schema: 'host-apps-snapshot/v3',
+        node:
+          nodeIdentity.status === 'installed'
+            ? {
+                nodeId: nodeIdentity.identity.nodeId,
+                assignedAt: nodeIdentity.identity.assignedAt,
+              }
+            : null,
+        catalogRevision: catalog.revision,
+        revisionSha256: catalogDigest(catalog),
+        capturedAt,
+        outcome: pass.errors.length === 0 ? 'ok' : 'degraded',
+        rows: pass.rows.map((row) => {
+          const release = withHostAppProductRelease(
+            row,
+            manifests,
+            reconciledProductOutputs,
+          );
+          const withRepository = withHostAppRepository(release, repositories);
+          return withHostAppTraffic(
+            withHostAppPresentation(withRepository, pass.presentations),
+            catalog,
+            traffic,
+          );
+        }),
+        /*
+         * Read from the same registries that own these facts. Gathering them here
+         * is what turns "the node knows" into "a person can see".
+         */
+        ownership,
+        errors: pass.errors,
       }),
-      /*
-       * Read from the same registries that own these facts. Gathering them here
-       * is what turns "the node knows" into "a person can see".
-       */
-      ownership,
-      errors: pass.errors,
-    });
+    );
   };
 }

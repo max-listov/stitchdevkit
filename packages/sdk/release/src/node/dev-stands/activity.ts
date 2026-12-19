@@ -1,5 +1,12 @@
-import { lstatSync, readdirSync, type Stats } from 'node:fs';
-import { readFile, readlink, realpath } from 'node:fs/promises';
+import {
+  type Dirent,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  type Stats,
+} from 'node:fs';
 import path from 'node:path';
 import { isMissing } from '../../../../src/index.ts';
 import { readRunAdmissions } from '../../run/admission.ts';
@@ -176,18 +183,22 @@ function countRuns(
   };
 }
 
-async function processDirectory(procRoot: string, pid: number): Promise<string | null> {
+function processDirectory(procRoot: string, pid: number): string | null {
   try {
-    return await readlink(path.join(procRoot, String(pid), 'cwd'));
+    return readlinkSync(path.join(procRoot, String(pid), 'cwd'));
   } catch {
     // tolerates: a process that ended, or one this account may not read, cannot be placed in a stand.
     return null;
   }
 }
 
-async function scopeLeader(cgroup: string): Promise<number | null> {
-  // tolerates: a scope that emptied between the census and this read has no process to place.
-  const procs = await readFile(path.join(cgroup, 'cgroup.procs'), 'utf8').catch(() => '');
+function scopeLeader(cgroup: string): number | null {
+  let procs = '';
+  try {
+    procs = readFileSync(path.join(cgroup, 'cgroup.procs'), 'utf8');
+  } catch {
+    // tolerates: a scope that emptied between the census and this read has no process to place.
+  }
   const first = Number.parseInt(procs.split('\n')[0] ?? '', 10);
   return Number.isInteger(first) && first > 0 ? first : null;
 }
@@ -212,8 +223,16 @@ export async function standRuns(
   runs: Extract<NodeActiveRunsResult, { status: 'ok' }>,
   unknown: boolean,
 ): Promise<{ count: number; earliestStartedAt: string | null }> {
-  // tolerates: a root that no longer resolves is compared as declared.
-  const root = await realpath(stand.projectRoot).catch(() => stand.projectRoot);
+  if (runs.admitted.length === 0 && runs.scopes.length === 0) {
+    return { count: 0, earliestStartedAt: null };
+  }
+  let root: string;
+  try {
+    root = realpathSync(stand.projectRoot);
+  } catch {
+    // tolerates: a root that no longer resolves is compared as declared.
+    root = stand.projectRoot;
+  }
   return countRuns(
     runs.admitted.filter((run) => runsInStand(root, run.cwd, unknown)),
     runs.scopes.filter((run) => runsInStand(root, run.cwd, unknown)),
@@ -271,33 +290,45 @@ export async function scanStandSources(
     if (current.depth > MAX_WALK_DEPTH) {
       return { status: 'unavailable', reason: 'source-walk-depth-exceeded' };
     }
-    let names: string[];
+    let entries: Dirent[];
     try {
-      names = readdirSync(current.absolute);
+      entries = readdirSync(current.absolute, { withFileTypes: true });
     } catch {
       return { status: 'unavailable', reason: 'source-directory-unreadable' };
     }
-    for (const name of names) {
+    for (const entry of entries) {
+      const name = entry.name;
       observedEntries += 1;
       if (observedEntries > MAX_WALK_ENTRIES) {
         return { status: 'unavailable', reason: 'source-walk-limit-exceeded' };
       }
       const rel = current.relative ? `${current.relative}/${name}` : name;
       if (isIgnoredEntry(name, rel, extraIgnored)) continue;
+      if (entry.isSymbolicLink()) continue;
       const full = path.join(current.absolute, name);
-      let entryStat: Stats | null;
-      try {
-        entryStat = lstatSyncOrNull(full);
-      } catch {
-        return { status: 'unavailable', reason: 'source-entry-unreadable' };
-      }
-      if (!entryStat || entryStat.isSymbolicLink()) continue;
-      if (entryStat.isDirectory()) {
+      if (entry.isDirectory()) {
         queue.push({ absolute: full, relative: rel, depth: current.depth + 1 });
-      } else if (entryStat.isFile()) {
-        sourceFileCount += 1;
-        const modifiedMs = Math.trunc(entryStat.mtimeMs);
-        if (modifiedMs > lastSourceChangeMs) lastSourceChangeMs = modifiedMs;
+      } else if (
+        entry.isFile() ||
+        (!entry.isBlockDevice() &&
+          !entry.isCharacterDevice() &&
+          !entry.isFIFO() &&
+          !entry.isSocket())
+      ) {
+        let entryStat: Stats | null;
+        try {
+          entryStat = lstatSyncOrNull(full);
+        } catch {
+          return { status: 'unavailable', reason: 'source-entry-unreadable' };
+        }
+        if (!entryStat || entryStat.isSymbolicLink()) continue;
+        if (entryStat.isDirectory()) {
+          queue.push({ absolute: full, relative: rel, depth: current.depth + 1 });
+        } else if (entryStat.isFile()) {
+          sourceFileCount += 1;
+          const modifiedMs = Math.trunc(entryStat.mtimeMs);
+          if (modifiedMs > lastSourceChangeMs) lastSourceChangeMs = modifiedMs;
+        }
       }
       if (observedEntries % SOURCE_ENTRIES_PER_TURN === 0) await nextTurn();
     }

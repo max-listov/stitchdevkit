@@ -1,5 +1,6 @@
 import path from 'node:path';
-import { parseJsonOrNull, readdirOrEmpty, readTextOrNull } from '../../../src/index.ts';
+import { readdirOrEmptySync, readTextOrNullSync } from '../../../src/fs-presence.ts';
+import { parseJsonOrNull } from '../../../src/index.ts';
 import { activePortQuarantines } from '../deployment/reservation-contract.ts';
 import { readDeploymentReservations } from '../deployment/reservation-registry.ts';
 import { DeploymentRetirementSchema } from '../deployment/retirement.ts';
@@ -37,10 +38,11 @@ export async function readHostAppsOwnership(input: {
    * registry that cannot be read raises: the quarantine and the retirements are what keeps a
    * port from reading as free, and an empty answer from an unreadable source would say so.
    */
-  const entries = await readdirOrEmpty(retirementRoot);
+  // Synchronous: a handful of small records read on every snapshot (`lstatOrNullSync`).
+  const entries = readdirOrEmptySync(retirementRoot);
   for (const entry of entries) {
     if (!entry.endsWith('.json')) continue;
-    const raw = await readTextOrNull(path.join(retirementRoot, entry));
+    const raw = readTextOrNullSync(path.join(retirementRoot, entry));
     if (raw === null) continue;
     const parsed = DeploymentRetirementSchema.safeParse(parseJsonOrNull(raw));
     /*

@@ -109,11 +109,19 @@ for (const source of ['profile', 'policy'])
     // Fault injection is local to a subprocess, including under parallel test workers.
     const script = `
       import { mock } from 'bun:test';
+      const denied = () => Object.assign(new Error('denied'), {code:'EACCES'});
       const original = await import('node:fs/promises');
       const read = original.readFile;
       mock.module('node:fs/promises', () => ({...original, readFile: async (file, ...args) => {
-        if (String(file) === ${JSON.stringify(target)}) throw Object.assign(new Error('denied'), {code:'EACCES'});
+        if (String(file) === ${JSON.stringify(target)}) throw denied();
         return read(file, ...args);
+      }}));
+      // The policy is read synchronously, the profile asynchronously: both readers are denied.
+      const originalSync = await import('node:fs');
+      const readSync = originalSync.readFileSync;
+      mock.module('node:fs', () => ({...originalSync, readFileSync: (file, ...args) => {
+        if (String(file) === ${JSON.stringify(target)}) throw denied();
+        return readSync(file, ...args);
       }}));
       const { readNodeRunPolicy } = await import(${JSON.stringify(path.resolve(import.meta.dir, '../src/node/run-policy.ts'))});
       try { await readNodeRunPolicy(${JSON.stringify(profileFile)}); process.exitCode = 3; }

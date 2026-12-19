@@ -17,15 +17,22 @@ import {
 } from './contract.ts';
 
 /** Where a node keeps its application control journal, under the host-apps state root. */
+/* One journal per state root, so a reader keeps what it parsed while the files stand still. */
+const appsControlJournals = new Map<string, SequencedJournal<AppsControlRecord>>();
+
 export function appsControlJournal(
   stateRoot: string,
 ): SequencedJournal<AppsControlRecord> {
-  return sequencedJournal<AppsControlRecord>({
+  const existing = appsControlJournals.get(stateRoot);
+  if (existing) return existing;
+  const journal = sequencedJournal<AppsControlRecord>({
     directory: path.join(stateRoot, 'apps-control'),
     schema: AppsControlRecordSchema,
     fileMode: 0o640,
     directoryMode: 0o750,
   });
+  appsControlJournals.set(stateRoot, journal);
+  return journal;
 }
 
 type Environment = Readonly<Record<string, string | undefined>>;

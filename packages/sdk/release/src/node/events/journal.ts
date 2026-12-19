@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { appendFile, lstat, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
@@ -360,7 +361,8 @@ export function createNodeEventJournal(
     },
     async readWatermarks() {
       try {
-        const raw = await readFile(watermarksFile, 'utf8');
+        // Synchronous: the indexer reads it every two seconds, and a pool round trip costs more.
+        const raw = readFileSync(watermarksFile, 'utf8');
         return NodeEventWatermarksSchema.parse(JSON.parse(raw));
       } catch {
         // tolerates: missing or first-run watermarks.json initializes empty watermarks cleanly.

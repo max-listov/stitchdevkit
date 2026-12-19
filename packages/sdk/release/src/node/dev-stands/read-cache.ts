@@ -11,17 +11,21 @@ import {
 
 /**
  * A measured byte count is kept while the recoverable paths keep their inode and modification
- * time, and is walked again at least hourly. Measured on a node with 28 stands, a one-minute
- * lifetime walked every `node_modules` once a minute and kept the resident read service at a
- * third of a core; the count is shown, never decided on.
+ * time, and is walked again at least every six hours. Measured on a node with 28 stands, a
+ * one-minute lifetime walked every `node_modules` once a minute and kept the resident read service
+ * at a third of a core; one round over 29 stands and 22 GB is 27 s of a core, so an hourly one
+ * still cost the reader 0.76% of a core on its own. The count is shown, never decided on, and an
+ * install that adds or removes an entry is walked again at once.
  */
-const DEFAULT_RECLAIMABLE_TTL_MS = 60 * 60_000;
+const DEFAULT_RECLAIMABLE_TTL_MS = 6 * 60 * 60_000;
 /**
- * A source scan is kept for a minute across resident reads: the read shows a stand's last edit,
- * and the sweep that parks walks the tree itself. A read every 15 s on a node with 28 stands
- * walked some 60 000 files four times a minute and kept the resident at a tenth of a core.
+ * A source scan is kept for five minutes across resident reads: the read shows a stand's last
+ * edit, a stand turns idle after an hour by default, and the sweep that parks walks the tree
+ * itself. On a node with 28 stands one round walks some 60 000 files for about a second of a core:
+ * once per read kept the resident at a tenth of a core, and once a minute was still two percent.
  */
-const DEFAULT_SOURCE_TTL_MS = 60_000;
+const DEFAULT_SOURCE_TTL_MS = 5 * 60_000;
+const SOURCE_STAGGER_BUCKETS = 10;
 const DEFAULT_INLINE_BUDGET_MS = 250;
 const MAX_CACHE_ENTRIES = 256;
 
@@ -114,8 +118,45 @@ export function createDevStandsReadCache(
 
   const reclaimableEntries = new Map<string, ReclaimableCacheEntry>();
   const reclaimableInFlight = new Map<string, Promise<number | null>>();
+  /*
+   * Byte walks run one at a time. A resident that starts with every count cold began a walk per
+   * stand on its first read, and every turn of the event loop then served all of them: some
+   * twenty-eight thousand `lstat` calls between two steps of any other read, so a host apps
+   * snapshot of a tenth of a second outlived its client's two-second budget for some forty
+   * seconds after each update. One walk at a time takes longer to warm and holds a turn for one
+   * slice.
+   */
+  let walkQueue: Promise<unknown> = Promise.resolve();
+  let walksPending = 0;
+  let walkingKey: string | null = null;
   const sourceEntries = new Map<string, SourceCacheEntry>();
   const sourceInFlight = new Map<string, Promise<StandSourceScanResult>>();
+  const sourceInitialSlot = new Map<string, number>();
+  let nextSourceSlot = 0;
+
+  /*
+   * Spread initial source-scan expirations across the TTL window so a resident that warms dozens
+   * of stands on its first poll never expires and re-walks all of them in one snapshot five
+   * minutes later. Slot 0 keeps the full TTL; every subsequent refresh uses the full TTL, so no
+   * entry ever stays cached past `sourceTtlMs`.
+   */
+  function initialSourceTtlMs(key: string): number {
+    if (sourceTtlMs <= 0) return sourceTtlMs;
+    const existingSlot = sourceInitialSlot.get(key);
+    if (existingSlot !== undefined) return sourceTtlMs;
+    const slot = nextSourceSlot;
+    nextSourceSlot += 1;
+    sourceInitialSlot.set(key, slot);
+    pruneOldest(sourceInitialSlot);
+    const bucket = slot % SOURCE_STAGGER_BUCKETS;
+    if (bucket === 0) return sourceTtlMs;
+    return Math.max(
+      1,
+      Math.round(
+        (sourceTtlMs * (SOURCE_STAGGER_BUCKETS - bucket)) / SOURCE_STAGGER_BUCKETS,
+      ),
+    );
+  }
 
   function startReclaimableRefresh(
     key: string,
@@ -124,7 +165,12 @@ export function createDevStandsReadCache(
   ): Promise<number | null> {
     const existing = reclaimableInFlight.get(key);
     if (existing) return existing;
-    const task = measureImpl(stand.projectRoot, stand.recoverablePaths)
+    walksPending += 1;
+    const task = walkQueue
+      .then(() => {
+        walkingKey = key;
+        return measureImpl(stand.projectRoot, stand.recoverablePaths);
+      })
       .then((measured) => {
         if (!options.signal?.aborted) {
           reclaimableEntries.set(key, {
@@ -139,8 +185,11 @@ export function createDevStandsReadCache(
       // tolerates: background directory walk failure leaves reclaimableBytes as null until the next poll.
       .catch(() => null)
       .finally(() => {
+        walksPending -= 1;
+        if (walkingKey === key) walkingKey = null;
         if (reclaimableInFlight.get(key) === task) reclaimableInFlight.delete(key);
       });
+    walkQueue = task;
     reclaimableInFlight.set(key, task);
     return task;
   }
@@ -168,8 +217,10 @@ export function createDevStandsReadCache(
       if (cached && cached.generation === fullGeneration && now < cached.expiresAt) {
         return { existingCount: presence.existingCount, reclaimableBytes: cached.bytes };
       }
+      // A walk queued behind another cannot finish within the budget, so the read does not wait for it.
+      const walksNow = walksPending === 0 || walkingKey === key;
       const pending = startReclaimableRefresh(key, stand, fullGeneration);
-      const waited = await waitWithinBudget(pending, inlineBudgetMs);
+      const waited = await waitWithinBudget(pending, walksNow ? inlineBudgetMs : 0);
       if (waited.settled) {
         return { existingCount: presence.existingCount, reclaimableBytes: waited.value };
       }
@@ -190,7 +241,10 @@ export function createDevStandsReadCache(
       const task = scanImpl(stand)
         .then((result) => {
           if (!options.signal?.aborted) {
-            sourceEntries.set(key, { result, expiresAt: nowMs() + sourceTtlMs });
+            sourceEntries.set(key, {
+              result,
+              expiresAt: nowMs() + initialSourceTtlMs(key),
+            });
             pruneOldest(sourceEntries);
           }
           return result;

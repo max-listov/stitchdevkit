@@ -1,3 +1,4 @@
+import { totalmem } from 'node:os';
 import { z } from 'zod';
 import type { StageOperatorInput } from '../engine/command.ts';
 import { resolveHostAppsProfileFile } from '../host-apps/profile-location.ts';
@@ -25,10 +26,13 @@ import {
   type LocalBuildMemoryAdmissionRecord,
   reportLocalBuildMemoryAdmission,
 } from './local-build-memory-record.ts';
+import type { LocalMemoryAdmissionMode } from './local-memory-admission-mode.ts';
 
 export interface LocalMemoryMeasurement {
   availableMemoryBytes: number;
   hostAvailableMemoryBytes: number;
+  /** All the memory the machine has; a budget above it fits no order of the commands. Absent when unknown. */
+  hostTotalMemoryBytes?: number;
   cgroup: CgroupMemoryRoom | { status: 'not-applicable' };
 }
 export class LocalBuildMemoryRefusedError extends Error {
@@ -61,6 +65,7 @@ export async function measureLocalBuildMemory(
     group?: string | null;
     cgroupRoot?: string;
     hostAvailableMemoryBytes?: number;
+    hostTotalMemoryBytes?: number;
   } = {},
 ): Promise<LocalMemoryMeasurement> {
   const host = z
@@ -83,8 +88,32 @@ export async function measureLocalBuildMemory(
     availableMemoryBytes:
       cgroup.status === 'limited' ? Math.min(host, cgroup.headroomBytes) : host,
     hostAvailableMemoryBytes: host,
+    hostTotalMemoryBytes: input.hostTotalMemoryBytes ?? totalmem(),
     cgroup,
   };
+}
+/**
+ * How a command that does not fit beside nothing starts, or `null` when a bound refuses it.
+ *
+ * Inside a node run place it starts alone when the place holds it. Outside one, a cgroup's limit is
+ * a bound the kernel enforces: what does not fit its headroom is killed inside it, so it is refused
+ * before it starts, as a budget above all the machine's memory is. The machine's free memory is not
+ * a bound, and a command that declares nothing starts in exactly this state.
+ */
+function aloneOrRefused(
+  requiredBytes: number,
+  measured: LocalMemoryMeasurement,
+  place: { memoryLimitBytes: number | null } | null,
+): 'in-node-run' | 'short-of-memory' | null {
+  if (place !== null)
+    return place.memoryLimitBytes === null || requiredBytes <= place.memoryLimitBytes
+      ? 'in-node-run'
+      : null;
+  const pastCgroup =
+    measured.cgroup.status === 'limited' && requiredBytes > measured.cgroup.headroomBytes;
+  const pastMachine =
+    requiredBytes > (measured.hostTotalMemoryBytes ?? Number.POSITIVE_INFINITY);
+  return pastCgroup || pastMachine ? null : 'short-of-memory';
 }
 /** The run place this process holds, sized by its scope; `null` outside one. */
 function heldPlace(): { memoryLimitBytes: number | null } | null {
@@ -155,9 +184,11 @@ async function resolveRequiredBytes(
  * Every waiting command is considered, not only the oldest: one that fits starts, one that does
  * not waits. The oldest command that did not fit is then owed the memory that frees: later
  * commands may pass it in the measurement that found it waiting and in no later one, so its
- * wait is bounded by the commands already running. A command is refused only when it does not
- * fit while nothing runs, and inside a node's run place only when it does not fit the place
- * (`nodeRunPlace`).
+ * wait is bounded by the commands already running. One that does not fit the machine's free
+ * memory while nothing runs starts alone, as a command that declares nothing does
+ * (`alone-short-of-memory`). It is refused only by a bound that no order of the commands moves: a
+ * cgroup limit whose headroom it exceeds, the machine's total memory, a node's run place it does not
+ * fit (`nodeRunPlace`), or a machine with no memory free at all.
  */
 export function createLocalBuildMemoryAdmission(
   input: {
@@ -224,18 +255,26 @@ export function createLocalBuildMemoryAdmission(
   function start(
     request: PendingCommand,
     measured: LocalMemoryMeasurement,
-    alone = false,
+    alone: 'in-node-run' | 'short-of-memory' | null = null,
   ): void {
     pending.splice(pending.indexOf(request), 1);
     if (owed === request) owed = null;
     ledger.count += 1;
     ledger.reservedBytes += request.requiredBytes ?? 0;
-    ledger.exclusive = request.requiredBytes === null || alone;
+    ledger.exclusive = request.requiredBytes === null || alone !== null;
     const runningReservedBytes = ledger.reservedBytes;
     const waited =
       request.waitedForMemoryMs +
       (request.waitingSince === null ? 0 : performance.now() - request.waitingSince);
     const waitedMs = waited > 0 ? Math.max(1, Math.round(waited)) : 0;
+    const mode: LocalMemoryAdmissionMode =
+      request.requiredBytes === null
+        ? 'exclusive-unbudgeted'
+        : alone === 'in-node-run'
+          ? 'alone-in-node-run'
+          : alone === 'short-of-memory'
+            ? 'alone-short-of-memory'
+            : 'admitted';
     void (async () => {
       request.detach();
       try {
@@ -243,12 +282,7 @@ export function createLocalBuildMemoryAdmission(
         report({
           buildResources: 'not-enforced',
           reason: 'non-transferable-local-check',
-          localMemoryAdmission:
-            request.requiredBytes === null
-              ? 'exclusive-unbudgeted'
-              : alone
-                ? 'alone-in-node-run'
-                : 'admitted',
+          localMemoryAdmission: mode,
           command: request.input.command,
           requestedBytes: request.requiredBytes,
           runningReservedBytes:
@@ -256,6 +290,7 @@ export function createLocalBuildMemoryAdmission(
           waitedMs,
           measured,
         });
+        request.input.onLocalAdmission?.({ mode, waitedMs });
         await request.execute({
           ...request.input,
           ...(request.signal ? { signal: request.signal } : {}),
@@ -322,15 +357,13 @@ export function createLocalBuildMemoryAdmission(
       return 'started';
     }
     if (!idle) return 'waits-for-memory';
-    if (
-      place !== null &&
-      (place.memoryLimitBytes === null || request.requiredBytes <= place.memoryLimitBytes)
-    ) {
-      start(request, measured, true);
-      return 'started';
+    const alone = aloneOrRefused(request.requiredBytes, measured, place);
+    if (alone === null) {
+      refuse(request, measured);
+      return 'refused';
     }
-    refuse(request, measured);
-    return 'refused';
+    start(request, measured, alone);
+    return 'started';
   }
   function admit(measured: LocalMemoryMeasurement): void {
     if (ledger.count === 0) ledger.idle = measured;

@@ -1,5 +1,82 @@
 # Changelog
 
+## 0.320.0 — 2026-12-19
+
+Lighter node read service, release installs from a kept cache, and gates that say what they waited for and used.
+
+### Added
+
+- Say what each release gate spent: `queuedMs`, `runMs`, its local memory `admission` and its process tree's `peakRssBytes`, in `gate.finished`, in the source-gates timing of the release result (`gates[]`) and in the summary ([release-engine.md](../../docs/architecture/release-engine.md)).
+  - A consumer's 32 checks that declare no memory ran one after another, and a 0.3 s check read as 62 s; the summary now names `exclusive-unbudgeted ×32` beside the queue, with the peaks to declare `buildResourceLimits.memoryMb` from.
+- Keep the packages a release downloaded in the operator's install cache (`~/.cache/stitchdevkit/install-cache`) for the next local check, direct source gate and producer build ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md)).
+  - Every release downloaded every package again: 61 and 69 s of two releases with the same `bun.lock`. The cache starts again after eight distinct lockfiles, and only while no install holds it.
+
+### Changed
+
+- Start alone a local command whose declared memory does not fit the machine's free memory with nothing else running (`alone-short-of-memory`), instead of refusing it ([release-engine.md](../../docs/architecture/release-engine.md)).
+  - A command that declares nothing starts in that state, so a declaration turned a passing release red. A cgroup headroom it exceeds, more than the machine's total memory, a node run place it does not fit, and a machine with no memory free still refuse it.
+
+### Fixed
+
+- Run the resident's `reclaimableBytes` walks one at a time, and wait inline only for the walk that runs now ([dev-stands.md](../../docs/architecture/dev-stands.md)).
+  - After every update the first read started a walk per stand at once, and each turn of the event loop served all of them: `apps list --json` answered `RESIDENT_READ_UNAVAILABLE` for about 40 seconds, a `node-snapshot-read` took up to 42 s, and the release of 0.319.1 failed its `status` stage that way.
+  - A stand whose walk is queued behind another reads `reclaimableBytes: null` until it is done, instead of holding the read for its inline budget.
+- Reuse a dev stand's source scan for five minutes across resident reads, instead of one ([dev-stands.md](../../docs/architecture/dev-stands.md)).
+  - One round over 28 stands walks some 60,000 files for about a second of a core, so a scan a minute still kept `stitchdevkit-node-read` at two percent of a core; a stand turns idle after an hour by default, and `node-dev-stand sweep`, which parks, walks the tree itself.
+- Parse the node's application control and failure journals again only when a file's `dev:ino:size:mtime:ctime` moves ([node-contract.md](../../docs/architecture/node-contract.md)).
+  - The resident's event indexer read both journals whole every two seconds and checked every line against its schema, which was most of its CPU between reads.
+- Observe the systemd roles of every dev stand with one `systemctl show`, instead of one process per role ([dev-stands.md](../../docs/architecture/dev-stands.md)).
+  - A unit the batch does not answer for by its own name, such as an alias, and a failed batch are still asked unit by unit.
+- Hash a node runtime binary again only when its `dev:ino:mtime:ctime:size` moves ([host-apps-operator.md](../../docs/architecture/host-apps-operator.md)).
+  - Every `node-snapshot-read` hashed the 100 MB Bun binary for `nodeRuntimes`; a binary rewritten in place is still read again and refused as `digest-mismatch`.
+- Reclaim the record of a named run whose owner was killed between publishing it and removing its staged copy ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md)).
+  - Only the holder of a run's lease writes in its directory, so the next root now removes staging of a lease nobody holds at any age; it kept a seconds-old copy for an hour, and the directory could not be removed.
+- Find a `devkit dev logs --match` across the whole window, not only in its last 5,000 entries ([dev-stands.md](../../docs/architecture/dev-stands.md)).
+  - `journalctl --grep` searches the window on Linux and the whole rotated log is read on macOS, so `-n` bounds the matches; the node's target log read and the host apps journal search the same way. A day of a busy unit had 210 matches and the command returned 22.
+  - A read past the 8 MiB output budget refuses as `dev-stand-logs-output-budget-exceeded`, naming the units and what to ask instead.
+- Order a batch land whose graph reaches an asset import ([batch-land.md](../../docs/architecture/batch-land.md)).
+  - An import of `./x.png` names the file and is no longer looked for as `x.png/index.ts`, and a candidate under a file (`ENOTDIR`) or naming a directory (`EISDIR`) is absent; the whole check failed with `ENOTDIR` before.
+  - `devkit land` in the standalone host binary runs the project's installed `stitchdevkit`, and refuses as `land-project-install-required` without one, instead of `Cannot find native binding`.
+- Renew a worktree subscription of a quiet tree without walking it with `git status` or spawning `git` for loose `HEAD` refs ([node-control-plane.md](../../docs/architecture/node-control-plane.md)).
+  - The shared watch keeps the validated summary of its last read while it has delivered no event and `HEAD` and the branch answer as before, reading standard loose `.git/HEAD` and `refs/heads/<branch>` files directly with fallback to `git` for packed refs, unborn branches, linked worktrees and reftables; a panel holding eight trees otherwise asked for `git status` and `rev-parse` dozens of times a minute. Directory scans in the watcher and root checks use synchronous metadata reads.
+- Read a `node-target-log-read` page for about half its former cost ([node-contract.md](../../docs/architecture/node-contract.md)).
+  - A 200-line page cost the resident 68 ms of a core: the binding digest of every cursor was hashed again for each line, each journald entry was checked with a schema built for it, and journald sent every field it keeps. The digest is now remembered per binding, an entry is checked as a plain object, and `journalctl` is asked for the four fields a page reads; a page costs 30–35 ms.
+- Check a dev stand's recoverable paths under one held walk per parent directory, with the walk's metadata asked on the calling thread ([dev-stands.md](../../docs/architecture/dev-stands.md)).
+  - Every `node-snapshot-read` opened and resolved a stand's root again for each of its paths, 49 times for 28 stands and 40 ms of a core; one walk per parent is 23 ms, and 2.5 ms with the walk's `lstat`, `realpath`, `open` and `close` synchronous, with the same refusal of a link or another filesystem.
+- Ask the small files and the metadata a resident read touches on every request synchronously: `readBoundedRegularBytes`, the stat fingerprints of the read caches, a dev stand unit's bounded read and the walk that finds a node's checkouts ([host-apps-operator.md](../../docs/architecture/host-apps-operator.md)).
+  - Bun hands each asynchronous filesystem call to a worker of its pool and back, which measured about fifteen times the call itself (21.6 against 1.4 ms of a core for the same 217 calls); finding a node's dev stands fell from 41 to 9 ms of a core per read, and a whole `node-snapshot-read` from 152 to 120 ms. The functions keep their signatures.
+- Compress a gzipped node or host apps snapshot synchronously in the resident ([node-contract.md](../../docs/architecture/node-contract.md)).
+  - The same bytes in under 1 ms of a core instead of 11 to 22 for a 144 KB node snapshot; the reader still expands asynchronously, so its timeout ends an expansion that would not stop.
+- Take the node event indexer's two-second pass with synchronous file calls ([node-contract.md](../../docs/architecture/node-contract.md)).
+  - The journals, watermarks, run admission registry, run policy, memory pause records, the release observation's quiet check and the kernel lock's open, trace and close no longer go through Bun's thread pool; a pass costs 4 ms of a core instead of 7.
+- Validate a host apps snapshot once, in the operator that builds it ([host-apps-operator.md](../../docs/architecture/host-apps-operator.md)).
+  - The dev stand overlays and the node plane validated the whole snapshot again, three times a read; each now validates what it adds, and a snapshot costs 24 ms of a core instead of 31.
+- Walk a dev stand's `reclaimableBytes` again after six hours instead of one, and at once when a recoverable path changes ([dev-stands.md](../../docs/architecture/dev-stands.md)).
+  - One round over 29 stands and 22 GB costs 27 s of a core, which hourly was 0.76% of a core of the resident read service on its own; the count is shown and decides nothing.
+- Ask an application's interpreter its version again only when the file behind its path moves, also when `ExecStart` names it by a link ([node-contract.md](../../docs/architecture/node-contract.md)).
+  - A stopped application's `/usr/local/bin/bun` is a link, and a link was never kept: every `node-snapshot-read` started `bun --version` nineteen times on a node of dev stands. A link moved to another binary, and a binary rebuilt in place, are asked again.
+- Fold the recent publications of `releases` again only when the publication journal moved ([node-contract.md](../../docs/architecture/node-contract.md)).
+  - A journal changed within the last second is folded on every read, because two changes in one tick of the file clock leave the same timestamp.
+- Start the resident reader with `BUN_GC_TIMER_DISABLE=1` and `MIMALLOC_SCAVENGER=0` in its systemd unit and its LaunchAgent ([host-apps-operator.md](../../docs/architecture/host-apps-operator.md)).
+  - Bun's timed collections were half of the reader's CPU under ordinary polling (3.67% of a core with the timer and 1.86% without it, at the same memory), and mimalloc v3's 100 ms `mi-scavenger` thread spent another ~0.55% of a core waking continuously; disabling only the periodic scavenger thread leaves normal allocator purging (`purge_delay` and `purge_decommits`) intact so RSS stays bounded.
+- Share one per-snapshot `systemctl show` batch across `apps`, dev-stand roles and boot-start observation, and batch traffic-switch socket and service checks into one `systemctl show` ([node-contract.md](../../docs/architecture/node-contract.md)).
+  - A full `node-snapshot-read` previously ran `systemctl show` four times over the same dev-stand units and three separate queries for the traffic switch; the batch runs once per snapshot without caching across requests.
+- Skip redundant full-snapshot Zod re-validation and uncompressed `JSON.stringify` on producer-validated snapshots and gzipped resident responses, and write `resident-read/audit.jsonl` synchronously ([node-contract.md](../../docs/architecture/node-contract.md)).
+  - Unmarked or external payloads still go through full schema parsing fail-closed.
+- Serialize `canonicalJson` in a single validating pass without cloning intermediate objects or calling `Object.defineProperty` per key ([node-contract.md](../../docs/architecture/node-contract.md)).
+  - Cuts `canonicalDigest` CPU across node snapshot sections by ~37% while keeping every depth, node, byte, cycle, accessor and `-0` refusal unchanged.
+- Stagger initial dev-stand source-scan cache expirations across the five-minute TTL window and skip directory/symlink `lstatSync` calls in `scanStandSources` ([dev-stands.md](../../docs/architecture/dev-stands.md)).
+  - Warming dozens of stands on the first snapshot previously expired all of them together five minutes later in a single ~1 s read; no entry stays cached past the five-minute TTL.
+- Memoize unchanged resident metadata reads by stat fingerprint and back off the idle event indexer timer ([node-contract.md](../../docs/architecture/node-contract.md)).
+  - Dev-stand unit roles, checkout paths, unit declarations, engine freshness and host-apps profile reads re-parse only when their stat fingerprint moves; the event indexer watches `release-memory-pauses/` and uses a 10 s fallback timer while idle (2 s while active).
+- Parse a node event segment once and then only past where the last read ended, instead of reading the whole segment on every `node-events-read` ([node-contract.md](../../docs/architecture/node-contract.md)).
+  - Each events poll read and validated 3.5 MB and 9,000 records, a quarter of the resident's time; a segment that is not the inode held, or does not end where the last read did, is read whole again.
+- Parse `release-memory-pauses/history.jsonl` and `run-arrivals.json` again only when a write replaced them ([node-contract.md](../../docs/architecture/node-contract.md)).
+- List an observation journal's `entries/` again only when the directory moved, for readers of its tail ([release-observation.md](../../docs/architecture/release-observation.md)).
+  - The resident listed, filtered and sorted 13,000 record names of the publication journal on every poll; a directory changed within the last second is listed on every read.
+- Take the given `within.directory` for a run's compiler places in `withRunCompilerPlaces`, handed to `within.owner`, so a run started as root shares one set of places with the account its processes run as ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md)).
+  - DevKit's gate decides its places once for every stage: the suite and the native lane had each taken the whole envelope for two compilers, and four `tsc` in one 9 GiB scope ended a gate with `gate-scope-out-of-memory`.
+
 ## 0.319.1 — 2026-12-18
 
 Stops the node read service from walking dev stand trees on every read, and proves events from older node readers.

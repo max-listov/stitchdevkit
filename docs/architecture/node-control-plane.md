@@ -4,7 +4,7 @@ description: Canonical model for node-local releases, immutable serving, environ
 type: architecture
 status: active
 created: 2026-08-23
-updated: 2026-12-18 14:21 +04:00
+updated: 2026-12-19 10:40 +04:00
 ---
 
 # Symmetric node control plane
@@ -425,7 +425,7 @@ Observation bounds are declared rather than assumed:
   bound.
 - **How many watchers.** At most 1024 directories per subscription and 4096 native
   watchers per process, with at most 65536 entries in one discovery scan. Discovery
-  uses asynchronous directory enumeration and non-recursive watches; Git ignores
+  uses synchronous directory enumeration per level and non-recursive watches; Git ignores
   prune generated/dependency trees, except parents of tracked files and explicitly
   requested witnesses. New directories and ignore/index changes trigger coalesced
   rescans, never idle polling. Git queries have a 10-second/4-MiB bound and abort with
@@ -444,7 +444,19 @@ Observation bounds are declared rather than assumed:
   it and only reads the summary. A watch per subscription walked the whole tree on every
   renewal; measured on a node whose panel held eight trees, that was twenty-two walks a
   minute and a third of a core with nothing changing. A walk asks git for ignores once per
-  level of the tree, not once per directory.
+  level of the tree, not once per directory. The summary of a renewal walks nothing either:
+  the watch counts the events it delivers and keeps the validated summary of its last read, which a
+  renewal reuses while no event has arrived since and `HEAD` and the branch answer as before. For
+  standard loose `.git/HEAD` and `refs/heads/<branch>` layouts (and detached `HEAD`), `HEAD` and the
+  branch are read directly from disk without spawning `git`, falling back to `git rev-parse` /
+  `git symbolic-ref` for packed refs, unborn branches, linked worktrees with `commondir` and
+  reftables. It counts events as a subscriber reads them, so inside `.git`
+  only the index and HEAD: a neighbour's `git status` takes `.git/index.lock` in every tree at
+  once and drops it without writing the index. Without it the same panel's renewals asked
+  `git status --untracked-files=all` sixteen to twenty-four times a minute of trees where
+  nothing had moved, which was most of the resident read service's core. HEAD and the branch
+  are asked on every read because a ref can move where the watch does not listen: a push into
+  the checkout's branch writes only under `refs/heads`.
 
 Two details are load-bearing and both were established by mutation rather than
 reasoning. `.git` is ignored except `index` and `HEAD`, and git is run with

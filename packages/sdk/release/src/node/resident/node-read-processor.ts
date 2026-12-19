@@ -1,10 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { canonicalDigest } from '../../../../src/index.ts';
-import {
-  HostAppsConditionalReadResultSchema,
-  hostAppsStateRevision,
-} from '../../host-apps/conditional-read.ts';
-import { HostAppsSnapshotSchema } from '../../host-apps/contract.ts';
+import { hostAppsStateRevision } from '../../host-apps/conditional-read.ts';
 import { HOST_APPS_PRESENTATION_ASSET_READ } from '../../host-apps/presentation-contract.ts';
 import { NODE_EVENTS_READ } from '../events/contract.ts';
 import { NODE_TARGET_LOG_READ } from '../logs/contract.ts';
@@ -49,6 +45,10 @@ import {
   type ResidentReadDiagnostic,
   residentReadDiagnostic,
 } from './read-diagnostic.ts';
+import {
+  buildHostAppsConditionalResult,
+  parseOkResidentReadResponse,
+} from './validated-snapshots.ts';
 
 const MAX_CONCURRENT_REQUESTS = 8;
 /** Dedicated pool for long-polling reads (`waitMs > 0`); excess callers get `waitMs: 0` immediately. */
@@ -184,14 +184,11 @@ function decorateConditionalResult(input: {
     });
   }
   if (request.operation === 'host-apps-snapshot' && 'knownRevision' in request) {
-    const snapshot = HostAppsSnapshotSchema.parse(rawResult);
-    const revision = hostAppsStateRevision({ generation, caller, snapshot });
-    return HostAppsConditionalReadResultSchema.parse({
-      schema: 'host-apps-conditional-read/v1',
-      status: request.knownRevision === revision ? 'unchanged' : 'full',
-      revision,
+    return buildHostAppsConditionalResult({
+      rawResult,
+      knownRevision: request.knownRevision,
+      revisionOf: (snapshot) => hostAppsStateRevision({ generation, caller, snapshot }),
       observedAt,
-      ...(request.knownRevision === revision ? {} : { snapshot }),
     });
   }
   return attachIgnoredFields(rawResult, ignoredFields);
@@ -284,12 +281,10 @@ export function createResidentNodeReadProcessor(
         caller,
         observedAt: observedAt(),
       });
-      const response = ResidentNodeReadResponseSchema.parse({
-        schema: 'resident-node-read-response/v1',
-        requestId: request.requestId,
-        status: 'ok',
-        operation: request.operation,
+      const response = parseOkResidentReadResponse({
+        request,
         result,
+        ignoredFields,
       });
       const oversized = () =>
         measureReadResponse(

@@ -303,6 +303,7 @@ async function checkLocalCandidate(
           timeoutMs: STAGE_COMMAND_CEILING_MS,
         },
         candidate,
+        { operatorCache: {} },
       );
       installDurationMs = Date.now() - installStartedAt;
       const installMutation = (

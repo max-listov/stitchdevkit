@@ -1,4 +1,11 @@
-import { constants, type Stats } from 'node:fs';
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  openSync,
+  readFileSync,
+  type Stats,
+} from 'node:fs';
 import { open, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { isMissing, lstatOrNull, readdirOrEmpty } from '../../../src/fs-presence.ts';
@@ -44,9 +51,10 @@ interface HostUnitShadowCheckSnapshot {
 export async function readBoundedRegularFileNoFollow(
   target: string,
 ): Promise<BoundedNoFollowRead> {
-  let handle: Awaited<ReturnType<typeof open>>;
+  // On the calling thread: every snapshot reads the node's dev stand units (`lstatOrNullSync`).
+  let descriptor: number;
   try {
-    handle = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW);
+    descriptor = openSync(target, constants.O_RDONLY | constants.O_NOFOLLOW);
   } catch (error) {
     if (isMissing(error)) return { status: 'absent' };
     if (errnoCodeOf(error) === 'ELOOP') {
@@ -63,7 +71,7 @@ export async function readBoundedRegularFileNoFollow(
     };
   }
   try {
-    const fileStat = await handle.stat();
+    const fileStat = fstatSync(descriptor);
     if (!fileStat.isFile()) {
       return {
         status: 'refused',
@@ -78,9 +86,9 @@ export async function readBoundedRegularFileNoFollow(
         detail: `${target} exceeds ${MAX_SYSTEMD_UNIT_BYTES} bytes`,
       };
     }
-    return { status: 'present', bytes: await handle.readFile(), stat: fileStat };
+    return { status: 'present', bytes: readFileSync(descriptor), stat: fileStat };
   } finally {
-    await handle.close();
+    closeSync(descriptor);
   }
 }
 

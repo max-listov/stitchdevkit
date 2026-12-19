@@ -1,5 +1,6 @@
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { readTextOrNull } from '../fs-presence.ts';
+import { isMissing } from '../fs-presence.ts';
 import { moduleSpecifiers, type SourceSpecifier } from '../module-specifiers.ts';
 import type { BatchLandBrokenCycle, BatchLandWarning } from './contract.ts';
 import { comparePaths } from './paths.ts';
@@ -28,7 +29,58 @@ const JS_TS_EXTENSIONS: ReadonlySet<string> = new Set([
   '.cjs',
 ]);
 
+/**
+ * Imports that name an asset, not a module: the specifier is the file, and no `x.png.ts` or
+ * `x.png/index.ts` is looked for beside it. Reading `x.png/index.ts` failed with `ENOTDIR`, and the
+ * whole check of a batch that reached an image import with it.
+ */
+const ASSET_EXTENSIONS: ReadonlySet<string> = new Set([
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.gif',
+  '.webp',
+  '.avif',
+  '.svg',
+  '.ico',
+  '.bmp',
+  '.css',
+  '.scss',
+  '.sass',
+  '.less',
+  '.woff',
+  '.woff2',
+  '.ttf',
+  '.otf',
+  '.eot',
+  '.mp3',
+  '.mp4',
+  '.webm',
+  '.wav',
+  '.ogg',
+  '.wasm',
+  '.html',
+  '.txt',
+  '.md',
+]);
+
 const MAX_BARREL_HOPS = 4;
+
+/**
+ * A candidate module's text, or null when no file is there. A candidate under a path that is a
+ * file (`ENOTDIR`) or that is itself a directory (`EISDIR`) is no module either.
+ */
+async function readModuleCandidate(file: string): Promise<string | null> {
+  try {
+    return await readFile(file, 'utf8');
+  } catch (error) {
+    if (isMissing(error)) return null;
+    if (error instanceof Error && 'code' in error) {
+      if (error.code === 'ENOTDIR' || error.code === 'EISDIR') return null;
+    }
+    throw error;
+  }
+}
 
 interface DependencyEdge {
   readonly exporter: string;
@@ -45,6 +97,8 @@ function candidateFilePaths(base: string): string[] {
   const normalized = path.posix.normalize(base).replace(/^\.\//u, '');
   if (normalized === '' || normalized === '.' || normalized.startsWith('..')) return [];
   const candidates: string[] = [normalized];
+  if (ASSET_EXTENSIONS.has(path.posix.extname(normalized).toLowerCase()))
+    return candidates;
   if (normalized.endsWith('.js')) {
     const stem = normalized.slice(0, -3);
     candidates.push(`${stem}.ts`, `${stem}.tsx`, `${stem}.jsx`);
@@ -226,7 +280,7 @@ export async function orderBatchWritePaths(
   const readCheckoutTextCached = async (relativePath: string): Promise<string | null> => {
     const cached = existingFileCache.get(relativePath);
     if (cached !== undefined) return cached;
-    const text = await readTextOrNull(
+    const text = await readModuleCandidate(
       path.join(options.checkoutRoot, ...relativePath.split('/')),
     );
     existingFileCache.set(relativePath, text);

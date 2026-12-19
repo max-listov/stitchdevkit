@@ -6,9 +6,10 @@ import {
   readBoundedRegularBytes,
 } from '../../../../src/bounded-file.ts';
 import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
-import { lstatOrNull, orNullWhenAbsent } from '../../../../src/fs-presence.ts';
+import { lstatOrNullSync, orNullWhenAbsent } from '../../../../src/fs-presence.ts';
 import { RunProgressKindSchema } from '../../../../src/run-progress-contract.ts';
 import { UtcInstantSchema } from '../../../../src/wire-primitives.ts';
+import { fileParseMemo } from '../../system/file-parse-memo.ts';
 import { withKernelFileLock } from '../../system/kernel-file-lock.ts';
 
 const PAUSE_HISTORY_FILE = 'history.jsonl';
@@ -68,9 +69,9 @@ export class PauseHistoryReadError extends Error {
 async function readHistoryEntriesRaw(
   historyFile: string,
 ): Promise<NodeMemoryPauseHistoryEntry[]> {
-  let metadata: Awaited<ReturnType<typeof lstatOrNull>>;
+  let metadata: ReturnType<typeof lstatOrNullSync>;
   try {
-    metadata = await lstatOrNull(historyFile);
+    metadata = lstatOrNullSync(historyFile);
   } catch (cause) {
     throw new PauseHistoryReadError(
       'records-unreadable',
@@ -135,6 +136,13 @@ async function readHistoryEntriesRaw(
   return entries;
 }
 
+/**
+ * The history as last parsed while its file is the same file: `appendPauseHistory` replaces it by
+ * a rename. The read service parsed and validated the whole file, four hundred records, on every
+ * snapshot and every run-place read, a sixth of its time.
+ */
+const parsedHistory = fileParseMemo<readonly NodeMemoryPauseHistoryEntry[]>();
+
 function compareNewestFirst(
   left: NodeMemoryPauseHistoryEntry,
   right: NodeMemoryPauseHistoryEntry,
@@ -156,7 +164,10 @@ export async function readPauseHistory(
   records: string,
   options: { nowMs?: number; windowMs?: number } = {},
 ): Promise<NodeMemoryPauseHistoryEntry[]> {
-  const entries = await readHistoryEntriesRaw(path.join(records, PAUSE_HISTORY_FILE));
+  const historyFile = path.join(records, PAUSE_HISTORY_FILE);
+  const entries = await parsedHistory(historyFile, () =>
+    readHistoryEntriesRaw(historyFile),
+  );
   const nowMs = options.nowMs ?? Date.now();
   const windowMs = options.windowMs;
   const filtered =

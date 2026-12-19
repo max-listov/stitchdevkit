@@ -276,16 +276,21 @@ async function publicationHead(publicationRoot: string): Promise<string> {
  * `NodeEventJournal`. Persists progress in `watermarks.json` so restarts neither lose nor
  * duplicate already-indexed records.
  */
+const ACTIVE_POLL_INTERVAL_MS = 2_000;
+const IDLE_POLL_INTERVAL_MS = 10_000;
+
 export function createNodeEventIndexer(
   options: NodeEventIndexerOptions,
 ): NodeEventIndexer {
   const now = options.now ?? (() => new Date());
-  const pollIntervalMs = options.pollIntervalMs ?? 2_000;
+  const activePollMs = options.pollIntervalMs ?? ACTIVE_POLL_INTERVAL_MS;
+  const idlePollMs = options.pollIntervalMs ?? IDLE_POLL_INTERVAL_MS;
   const gateDir = options.gateIndexDir ?? gateFreshnessIndexDir(options.stateRoot);
   const publicationRoot =
     options.publicationRoot ?? hostAppsPlatformPaths({}).publicationRoot;
   let running = false;
-  let timer: ReturnType<typeof setInterval> | null = null;
+  let hasLiveActivity = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
   let inputs: ReturnType<typeof watchEventInputs> | undefined;
   let inFlight: Promise<number> | null = null;
 
@@ -359,13 +364,30 @@ export function createNodeEventIndexer(
         updatedAt: now().toISOString(),
       });
     }
+    hasLiveActivity =
+      activeRunIds.length > 0 || queuedRunIds.length > 0 || pausedUnits.length > 0;
     return pending.length;
   }
+
+  const scheduleNext = () => {
+    if (!running) return;
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    const delay = hasLiveActivity ? activePollMs : idlePollMs;
+    timer = setTimeout(() => {
+      timer = null;
+      triggerBackgroundSync();
+    }, delay);
+    timer.unref?.();
+  };
 
   const syncNow = (): Promise<number> => {
     if (inFlight !== null) return inFlight;
     const promise = runSync().finally(() => {
       inFlight = null;
+      if (running) scheduleNext();
     });
     inFlight = promise;
     return promise;
@@ -374,7 +396,9 @@ export function createNodeEventIndexer(
   const triggerBackgroundSync = () => {
     if (!running) return;
     // tolerates: background watch or poll tick retries cleanly on the next event or timer cycle.
-    void syncNow().catch(() => undefined);
+    void syncNow().catch(() => {
+      if (running) scheduleNext();
+    });
   };
 
   return {
@@ -388,13 +412,12 @@ export function createNodeEventIndexer(
         publicationRoot,
         onChange: triggerBackgroundSync,
       });
-      timer = setInterval(triggerBackgroundSync, pollIntervalMs);
-      timer.unref?.();
+      scheduleNext();
     },
     stop() {
       running = false;
       if (timer !== null) {
-        clearInterval(timer);
+        clearTimeout(timer);
         timer = null;
       }
       inputs?.close();

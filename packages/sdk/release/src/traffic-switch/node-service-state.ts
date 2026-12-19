@@ -1,5 +1,9 @@
 import { commandText, runFiniteCommand } from '../../../src/command.ts';
-import { parseProperties, scalarProperty } from '../foreign-text/systemctl.ts';
+import {
+  parseProperties,
+  parsePropertyRecords,
+  scalarProperty,
+} from '../foreign-text/systemctl.ts';
 import { type Systemctl, TrafficSwitchInstallRefusal } from './node-systemctl.ts';
 
 /**
@@ -77,6 +81,81 @@ export function hostTrafficSwitchServiceProbe(
       restarts: Number(restarts),
     };
   };
+}
+
+/**
+ * Inspect the switch's sockets and service in one `systemctl show` call instead of three separate
+ * spawns (`is-active` twice plus `show`), returning `null` for any side systemd could not answer.
+ */
+export async function probeTrafficSwitchUnits(
+  input: {
+    sockets: readonly string[];
+    service: string | null;
+  },
+  command: typeof runFiniteCommand = runFiniteCommand,
+): Promise<{
+  socketStates: (string | null)[];
+  service: TrafficSwitchServiceState | null;
+}> {
+  const units = [...input.sockets, ...(input.service ? [input.service] : [])];
+  if (units.length === 0) return { socketStates: [], service: null };
+  const outcome = await command({
+    argv: [
+      'systemctl',
+      'show',
+      '-p',
+      'Id',
+      '-p',
+      'ActiveState',
+      '-p',
+      'MainPID',
+      '-p',
+      'NRestarts',
+      ...units,
+    ],
+    cwd: '/',
+    environment: 'ambient',
+    descendants: 'terminate-after-leader',
+    output: { capture: { maxBytes: 64 * 1024 } },
+    timeoutMs: 30_000,
+    // tolerates: systemd absent or unreachable; callers mark systemd-unreadable from null states.
+  }).catch(() => null);
+  if (outcome === null || outcome.exitCode !== 0) {
+    return { socketStates: input.sockets.map(() => null), service: null };
+  }
+  const byId = new Map<string, Map<string, string[]>>();
+  for (const record of parsePropertyRecords(
+    commandText(outcome, 'stdout', { trim: false }),
+  )) {
+    const id = scalarProperty(record, 'Id');
+    if (id !== undefined && !byId.has(id)) byId.set(id, record);
+  }
+  const socketStates = input.sockets.map((socketUnit) => {
+    const record = byId.get(socketUnit);
+    const activeState = record ? scalarProperty(record, 'ActiveState') : undefined;
+    return activeState ?? null;
+  });
+  let service: TrafficSwitchServiceState | null = null;
+  if (input.service !== null) {
+    const record = byId.get(input.service);
+    const activeState = record ? scalarProperty(record, 'ActiveState') : undefined;
+    const mainPid = record ? scalarProperty(record, 'MainPID') : undefined;
+    const restarts = record ? scalarProperty(record, 'NRestarts') : undefined;
+    if (
+      activeState &&
+      mainPid &&
+      COUNT.test(mainPid) &&
+      restarts &&
+      COUNT.test(restarts)
+    ) {
+      service = {
+        activeState,
+        mainPid: Number(mainPid),
+        restarts: Number(restarts),
+      };
+    }
+  }
+  return { socketStates, service };
 }
 
 /** Restarts from which a switch is reported as crash-looping. */

@@ -14,6 +14,7 @@ import type { ReleaseObservationIdentity } from '../contract/observation.ts';
 import { ReleaseInvocationFailure } from '../transports/invocation-failure.ts';
 import { LauncherObservationError } from '../transports/launcher-observation.ts';
 import { wrapReleaseCanonicalJsonError } from './canonical-json-refusal.ts';
+import { describeGateMeasurements } from './gate-summary.ts';
 import {
   type MirrorOutcome,
   type ReleaseCommandResult,
@@ -194,6 +195,9 @@ export function formatReleaseResult(result: ReleaseCommandResult): string {
             `  source-ops  ${stage.operations.map((operation) => `${operation.id}=${(operation.durationMs / 1000).toFixed(3)}s (${operation.status}${operation.detail ? `: ${operation.detail}` : ''})`).join(' · ')}`,
           ]
         : [],
+    ),
+    ...result.orchestration.flatMap((stage) =>
+      describeGateMeasurements(stage.gates ?? []),
     ),
     `  remote      ${result.stages.map((stage) => `${stage.id}=${(stage.durationMs / 1000).toFixed(1)}s`).join(' · ')}`,
     `  activate-ops ${result.activationOperations.map((operation) => `${operation.id}=${(operation.durationMs / 1000).toFixed(1)}s`).join(' · ')}`,

@@ -498,6 +498,27 @@ describe('devkit dev native macOS launchd backend', () => {
       lines: 1,
     });
     expect(multiLogs.output).toBe('==> api <==\napi-3\n\n==> web <==\nweb-2\n');
+    // A search reads the whole log, its rotated copies included, not its last 5,000 lines.
+    await writeFile(
+      `${apiLog}.1`,
+      `needle a.(b)*\n${Array.from({ length: 6_000 }, (_, index) => `filler ${index + 1}`).join('\n')}\n`,
+    );
+    const searched = await logsDevStand({
+      declaration,
+      roles: ['api'],
+      driver: host.driver,
+      lines: 5,
+      match: 'needle a.(b)*',
+    });
+    expect(searched.lines).toEqual(['needle a.(b)*']);
+    const lastMatches = await logsDevStand({
+      declaration,
+      roles: ['api'],
+      driver: host.driver,
+      lines: 3,
+      match: 'filler 59',
+    });
+    expect(lastMatches.lines).toEqual(['filler 5997', 'filler 5998', 'filler 5999']);
     const followed = await logsDevStand({
       declaration,
       roles: ['api', 'web'],

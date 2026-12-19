@@ -214,7 +214,7 @@ describe('dev stands resident read performance and shared source scans', () => {
     expect(direct.stands[0]?.activity.sourceFileCount).toBe(1);
   });
 
-  test('resident cache reuses a source scan for a minute and walks again after it', async () => {
+  test('resident cache reuses a source scan for five minutes and walks again after it', async () => {
     const stand: NodeDevStandDeclaration = {
       id: 'shop-dev',
       projectId: 'shop',
@@ -236,7 +236,7 @@ describe('dev stands resident read performance and shared source scans', () => {
     await cache.scanSources(stand);
     clockMs += 15_000;
     await cache.scanSources(stand);
-    clockMs += 44_999;
+    clockMs += 284_999;
     const reused = await cache.scanSources(stand);
     expect(scans).toBe(1);
     expect(reused).toEqual({
@@ -255,7 +255,43 @@ describe('dev stands resident read performance and shared source scans', () => {
     });
   });
 
-  test('resident cache keeps a byte count while the recoverable tree keeps its identity, and walks again when it changes or an hour passes', async () => {
+  test('resident cache staggers initial source-scan expirations across multiple stands without exceeding TTL', async () => {
+    const stands: NodeDevStandDeclaration[] = Array.from({ length: 10 }, (_, index) => ({
+      id: `stand-${index}`,
+      projectId: `project-${index}`,
+      projectRoot: `/srv/stand-${index}`,
+      permanent: false,
+      recoverablePaths: ['node_modules'],
+      roles: [],
+    }));
+    let clockMs = 1_000_000;
+    const scansByStand = new Map<string, number>();
+    const cache = createDevStandsReadCache({
+      nowMs: () => clockMs,
+      scanSources: async (stand) => {
+        const next = (scansByStand.get(stand.id) ?? 0) + 1;
+        scansByStand.set(stand.id, next);
+        return { status: 'measured', lastSourceChangeMs: next, sourceFileCount: 1 };
+      },
+    });
+
+    for (const stand of stands) await cache.scanSources(stand);
+    expect([...scansByStand.values()].every((count) => count === 1)).toBe(true);
+
+    // Stepping every 30s across the 5-minute TTL refreshes exactly one stand per slice, never all 10 at once.
+    const refreshedPerStep: number[] = [];
+    for (let step = 1; step <= 10; step += 1) {
+      clockMs += 30_000;
+      const before = [...scansByStand.values()].reduce((sum, value) => sum + value, 0);
+      for (const stand of stands) await cache.scanSources(stand);
+      const after = [...scansByStand.values()].reduce((sum, value) => sum + value, 0);
+      refreshedPerStep.push(after - before);
+    }
+    expect(refreshedPerStep).toEqual([1, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
+    expect([...scansByStand.values()].every((count) => count === 2)).toBe(true);
+  });
+
+  test('resident cache keeps a byte count while the recoverable tree keeps its identity, and walks again when it changes or six hours pass', async () => {
     const root = await tempRoot('dev-stands-cache-identity-');
     const etcDir = path.join(root, 'etc');
     const stateRoot = path.join(root, 'state');
@@ -319,8 +355,11 @@ describe('dev stands resident read performance and shared source scans', () => {
     );
     await read();
     expect(measureCalls).toBe(2);
-    // An unchanged tree is still walked once the hour is over.
+    // An unchanged tree is not walked again within six hours, and is once they are over.
     clockMs += 60 * 60_000 + 1;
+    await read();
+    expect(measureCalls).toBe(2);
+    clockMs += 5 * 60 * 60_000;
     await read();
     expect(measureCalls).toBe(3);
   });

@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { WorkOwner } from 'stitchkit/service-host/work';
 import { z } from 'zod';
@@ -64,14 +64,19 @@ export async function readNodeRunPolicy(
   );
   const policyDirectory = path.dirname(resolvedProfileFile);
   const file = path.join(policyDirectory, NODE_RUN_ENVELOPE_FILE);
-  const raw = await readFile(file, 'utf8').catch((error: unknown) => {
-    if (isMissing(error)) return null;
-    throw new RunWorkloadError(
-      'run-envelope-unreadable',
-      `node policy IO failed for ${file} (${formatPolicyIoDetail(error)})`,
-      { cause: error },
-    );
-  });
+  // Synchronous: the node event indexer reads it twice every two seconds, and a pool round trip costs more.
+  let raw: string | null;
+  try {
+    raw = readFileSync(file, 'utf8');
+  } catch (error) {
+    if (!isMissing(error))
+      throw new RunWorkloadError(
+        'run-envelope-unreadable',
+        `node policy IO failed for ${file} (${formatPolicyIoDetail(error)})`,
+        { cause: error },
+      );
+    raw = null;
+  }
   if (raw === null) return null;
   const parsedJson = parseJsonOrNull(raw);
   if (parsedJson === null) {

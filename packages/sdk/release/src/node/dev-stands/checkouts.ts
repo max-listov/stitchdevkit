@@ -1,9 +1,9 @@
-import type { Dirent } from 'node:fs';
-import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
+import { type Dirent, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { sha256Hex } from '../../../../src/canonical-json.ts';
-import { isMissing } from '../../../../src/index.ts';
+import { isMissing, lstatOrNullSync } from '../../../../src/fs-presence.ts';
 import { loadDevStandPassportsByRoot } from '../../host-apps/dev-stand-discovery.ts';
+import { BoundedStatFingerprintCache } from '../../host-apps/stat-fingerprint-cache.ts';
 import { DevStandIdSchema, type NodeDevStandDeclaration } from './contract.ts';
 import { DevStandError } from './errors.ts';
 import type { DevStandCheckoutsPolicy } from './parking-policy.ts';
@@ -23,13 +23,24 @@ function isCheckout(entries: readonly Dirent[]): boolean {
   );
 }
 
+/** The real path of `declared`, or the path as declared when it does not resolve. */
+function realOrDeclared(declared: string): string {
+  try {
+    return realpathSync(declared);
+  } catch {
+    // tolerates: the caller compares an unresolvable path as declared.
+    return path.resolve(declared);
+  }
+}
+
 /** A directory looked into: not hidden, not installed dependencies, not a symbolic link. */
 const isSearched = (entry: Dirent): boolean =>
   entry.isDirectory() && !entry.name.startsWith('.') && entry.name !== 'node_modules';
 
-async function readDirectory(directory: string): Promise<Dirent[] | null> {
+/** Listed on the calling thread: the walk lists some eighty directories on every snapshot (`lstatOrNullSync`). */
+function readDirectory(directory: string): Dirent[] | null {
   try {
-    return await readdir(directory, { withFileTypes: true });
+    return readdirSync(directory, { withFileTypes: true });
   } catch (error) {
     if (isMissing(error)) return null;
     throw new DevStandError(
@@ -48,14 +59,10 @@ async function findCheckouts(roots: readonly string[]): Promise<string[]> {
   const found = new Set<string>();
   let read = 0;
   for (const declared of roots) {
-    const info = await lstat(declared).catch((error: unknown) => {
-      // tolerates: a declared root that is not there holds no checkout.
-      if (isMissing(error)) return null;
-      throw error;
-    });
+    const info = lstatOrNullSync(declared);
     if (info === null || info.isSymbolicLink() || !info.isDirectory()) continue;
     const queue: { directory: string; depth: number }[] = [
-      { directory: await realpath(declared), depth: 0 },
+      { directory: realpathSync(declared), depth: 0 },
     ];
     for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
       read += 1;
@@ -64,7 +71,7 @@ async function findCheckouts(roots: readonly string[]): Promise<string[]> {
           'policy-unreadable',
           `checkout roots ${roots.join(', ')} hold more than ${MAX_DIRECTORIES_READ} directories within ${MAX_CHECKOUT_DEPTH} levels; declare narrower roots in dev-stand-parking.json`,
         );
-      const entries = await readDirectory(next.directory);
+      const entries = readDirectory(next.directory);
       if (entries === null) continue;
       if (isCheckout(entries)) {
         found.add(next.directory);
@@ -116,6 +123,18 @@ function checkoutId(
 const MAX_UNIT_FILES_READ = 4_096;
 const UNIT_PATH_KEYS =
   /^\s*(?:WorkingDirectory|RootDirectory|ExecStart|ExecStartPre|ExecStartPost|ExecStop|ExecReload|ExecCondition)\s*=\s*(.*)$/;
+const unitReferencedPathsCache = new BoundedStatFingerprintCache<readonly string[]>();
+
+function unitFileFingerprintSync(unitPath: string): string | null {
+  try {
+    const stats = lstatSync(unitPath, { bigint: true });
+    if (!stats.isFile() || stats.isSymbolicLink()) return null;
+    return `${stats.dev}:${stats.ino}:${stats.mtimeNs}:${stats.ctimeNs}:${stats.size}`;
+  } catch {
+    // tolerates: unreadable or vanished unit misses cache so readFileSync reports the exact error.
+    return null;
+  }
+}
 
 /**
  * The absolute paths the service units in `directory` run from or run: their `WorkingDirectory=`
@@ -126,7 +145,7 @@ const UNIT_PATH_KEYS =
 export async function unitReferencedPaths(directory: string): Promise<string[]> {
   let entries: Dirent[];
   try {
-    entries = await readdir(directory, { withFileTypes: true });
+    entries = readdirSync(directory, { withFileTypes: true });
   } catch (error) {
     if (isMissing(error)) return [];
     throw new DevStandError(
@@ -144,9 +163,16 @@ export async function unitReferencedPaths(directory: string): Promise<string[]> 
     );
   const found = new Set<string>();
   for (const unit of units) {
+    const unitPath = path.join(directory, unit.name);
+    const fingerprint = unitFileFingerprintSync(unitPath);
+    const cached = unitReferencedPathsCache.get(unitPath, fingerprint);
+    if (cached.hit) {
+      for (const referenced of cached.value) found.add(referenced);
+      continue;
+    }
     let text: string;
     try {
-      text = await readFile(path.join(directory, unit.name), 'utf8');
+      text = readFileSync(unitPath, 'utf8');
     } catch (error) {
       if (isMissing(error)) continue;
       throw new DevStandError(
@@ -155,12 +181,20 @@ export async function unitReferencedPaths(directory: string): Promise<string[]> 
         { cause: error },
       );
     }
+    const perUnit: string[] = [];
     for (const line of text.split('\n')) {
       const value = UNIT_PATH_KEYS.exec(line)?.[1]
         ?.trim()
         .replace(/^[-@:+!]+/, '');
       const first = value?.split(/\s+/)[0]?.replace(/^"|"$/g, '');
-      if (first !== undefined && path.isAbsolute(first)) found.add(path.resolve(first));
+      if (first !== undefined && path.isAbsolute(first)) {
+        const resolved = path.resolve(first);
+        perUnit.push(resolved);
+        found.add(resolved);
+      }
+    }
+    if (fingerprint !== null && unitFileFingerprintSync(unitPath) === fingerprint) {
+      unitReferencedPathsCache.set(unitPath, fingerprint, perUnit);
     }
   }
   return [...found];
@@ -181,13 +215,13 @@ export async function discoverCheckoutStands(input: {
   for (const root of input.policy.roots)
     roots.push(
       // tolerates: a declared root that is not there is matched as declared and holds no checkout.
-      await realpath(root).catch(() => path.resolve(root)),
+      realOrDeclared(root),
     );
   const standRoots = new Set<string>();
   for (const stand of input.stands)
     standRoots.add(
       // tolerates: a stand whose root does not resolve is compared as declared.
-      await realpath(stand.projectRoot).catch(() => path.resolve(stand.projectRoot)),
+      realOrDeclared(stand.projectRoot),
     );
   const used = input.usedPaths ?? [];
   const checkouts = (await findCheckouts(input.policy.roots)).filter(

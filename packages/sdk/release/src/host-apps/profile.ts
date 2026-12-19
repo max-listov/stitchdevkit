@@ -16,6 +16,7 @@ import {
 } from '../release/lifecycle-notification.ts';
 import { RuntimeInventoryPolicySchema } from '../runtime/owner/installation-contract.ts';
 import { RuntimeOwnerServiceSchema } from '../runtime/owner/owner-declaration.ts';
+import { fileParseMemo } from '../system/file-parse-memo.ts';
 import { RetainedNodeSurfacesSchema } from './generations.ts';
 import { resolveHostAppsProfileFile } from './profile-location.ts';
 
@@ -267,11 +268,15 @@ export function explainUnreadableHostAppsProfile(
   );
 }
 
+const readHostAppsProfileMemo = fileParseMemo<HostAppsProfile>(16);
+
 export async function readHostAppsProfile(input: {
   platform?: NodeJS.Platform;
   homeDirectory?: string;
   profileFile?: string;
 }): Promise<HostAppsProfile> {
   const profileFile = await resolveHostAppsProfileFile(input);
-  return HostAppsProfileSchema.parse(JSON.parse(await readFile(profileFile, 'utf8')));
+  return readHostAppsProfileMemo(profileFile, async () =>
+    HostAppsProfileSchema.parse(JSON.parse(await readFile(profileFile, 'utf8'))),
+  );
 }

@@ -78,11 +78,24 @@ export interface ParsedTargetLogCursor {
   readonly bindingDigest: string;
 }
 
+const BINDING_DIGESTS_KEPT = 64;
+const bindingDigests = new Map<string, string>();
+
+/**
+ * The binding's digest, remembered per binding: every line of a page carries it, and hashing the
+ * same binding once per line was most of what a 200-line read cost the node's resident reader.
+ */
 export function targetLogBindingDigest(binding: TargetLogBinding): string {
-  return canonicalDigestPure({
+  const key = `${binding.unit}\0${binding.namespace ?? ''}\0${binding.namespace === null ? 0 : 1}`;
+  const known = bindingDigests.get(key);
+  if (known !== undefined) return known;
+  const digest = canonicalDigestPure({
     unit: binding.unit,
     namespace: binding.namespace,
   }).slice(0, 24);
+  if (bindingDigests.size >= BINDING_DIGESTS_KEPT) bindingDigests.clear();
+  bindingDigests.set(key, digest);
+  return digest;
 }
 
 export function encodeTargetLogCursor(

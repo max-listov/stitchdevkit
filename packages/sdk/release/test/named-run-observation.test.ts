@@ -270,6 +270,45 @@ test('an abrupt owner exit removes the run from observation while its crash reco
   expect(await readdir(directory)).toEqual([]);
 });
 
+test('an owner killed between publishing its record and removing the staged copy is reclaimed by the next root', async () => {
+  const directory = path.join(await roots('named-run-staged-'), 'runs');
+  const fixture = `
+    import { withNodeRunPlace } from ${JSON.stringify(import.meta.resolve('../src/node/run-place.ts'))};
+    await withNodeRunPlace({
+      label: 'killed-while-publishing', projectId:'fixture-project',
+      inside: () => { throw new Error('unexpected held place'); },
+      granted: () => { throw new Error('unexpected granted place'); },
+      unmanaged: async () => { await Bun.stdin.text(); },
+      deps: { held: () => null, take: async () => ({ status: 'unmanaged' }), namedRunDirectory: ${JSON.stringify(directory)} },
+    });`;
+  const child = spawnUnderTest([process.execPath, '-e', fixture], {
+    stdin: 'pipe',
+    stdout: 'ignore',
+    stderr: 'inherit',
+    detached: false,
+  });
+  try {
+    await until(
+      async () => (await readRuns(directory)).some((run) => run.pid === child.pid),
+      10_000,
+      'the owner registers the named run',
+    );
+  } finally {
+    child.kill('SIGKILL');
+    await child.exited;
+  }
+  const [record] = await readdir(directory);
+  if (record === undefined)
+    throw new Error('expected the killed run to leave its record');
+  /* What `link` then `unlink` leaves when the kill lands between the two: the staged copy. */
+  await writeFile(
+    path.join(directory, record, `.stitchkit-${'0'.repeat(24)}.tmp`),
+    'staged',
+  );
+  await inRun(directory, 'next-root', async () => 0);
+  expect(await readdir(directory)).toEqual([]);
+});
+
 function childRun(directory: string, parent: string | undefined) {
   const environment = { ...Bun.env };
   delete environment.DEVKIT_NAMED_RUN;

@@ -374,25 +374,46 @@ test('installed SDK verification reads Bun integrity metadata through hard-link 
   const tag = path.join(installed, '.bun-tag');
   await files.writeFile(tag, `sha512-${Buffer.alloc(64).toString('base64')}`);
   let linked = 0;
-  const restore = await observeDigestFile(tag, (handle, track) => {
-    const realStat = handle.stat.bind(handle);
-    function linkingStat(options?: StatOptions & { bigint?: false }): Promise<Stats>;
-    function linkingStat(options: StatOptions & { bigint: true }): Promise<BigIntStats>;
-    function linkingStat(options?: StatOptions): Promise<Stats | BigIntStats>;
-    // The first stat is the read's snapshot; a store link made right after it moves only ctime.
-    async function linkingStat(options?: StatOptions): Promise<Stats | BigIntStats> {
-      const metadata = await realStat(options);
-      if (linked === 0) linkSync(tag, path.join(root, `store-link-${++linked}`));
-      return metadata;
-    }
-    const stated = spyOn(handle, 'stat').mockImplementation(linkingStat);
-    track(() => stated.mockRestore());
+  // The test-only spy needs the module namespace to update the reader's named `node:fs` imports.
+  const fsNamespace = await loadOnDemand(() => import('node:fs'));
+  const realOpenSync = fsNamespace.openSync;
+  const realFstatSync = fsNamespace.fstatSync;
+  const realCloseSync = fsNamespace.closeSync;
+  const watchedDescriptors = new Set<number>();
+  const opened = spyOn(fsNamespace, 'openSync').mockImplementation((...args) => {
+    const fd = realOpenSync(...args);
+    if (args[0] === tag) watchedDescriptors.add(fd);
+    return fd;
+  });
+  function linkingFstatSync(
+    fd: number,
+    options?: StatOptions & { bigint?: false },
+  ): Stats;
+  function linkingFstatSync(
+    fd: number,
+    options: StatOptions & { bigint: true },
+  ): BigIntStats;
+  function linkingFstatSync(fd: number, options?: StatOptions): Stats | BigIntStats;
+  // The first fstat is the read's snapshot; a store link made right after it moves only ctime.
+  function linkingFstatSync(fd: number, options?: StatOptions): Stats | BigIntStats {
+    const metadata =
+      options === undefined ? realFstatSync(fd) : realFstatSync(fd, options);
+    if (watchedDescriptors.has(fd) && linked === 0)
+      linkSync(tag, path.join(root, `store-link-${++linked}`));
+    return metadata;
+  }
+  const stated = spyOn(fsNamespace, 'fstatSync').mockImplementation(linkingFstatSync);
+  const closed = spyOn(fsNamespace, 'closeSync').mockImplementation((fd) => {
+    watchedDescriptors.delete(fd);
+    return realCloseSync(fd);
   });
   try {
     await assertInstalledSdkFiles(installed, approved);
     expect(linked).toBe(1);
     expect(lstatSync(tag).nlink).toBe(2);
   } finally {
-    restore();
+    closed.mockRestore();
+    stated.mockRestore();
+    opened.mockRestore();
   }
 });

@@ -1,16 +1,13 @@
 import { activeStageLog, recordEngineEvidence } from '../engine/stage-log.ts';
 import { gibibytes } from '../terminal/gibibytes.ts';
 import type { LocalMemoryMeasurement } from './local-build-memory.ts';
+import type { LocalMemoryAdmissionMode } from './local-memory-admission-mode.ts';
 
 /** What one local build command was admitted with; the release log keeps it whole. */
 export interface LocalBuildMemoryAdmissionRecord {
   buildResources: 'not-enforced';
   reason: 'non-transferable-local-check';
-  /**
-   * `alone-in-node-run`: inside a node's run place a command that does not fit the room measured
-   * while nothing else runs starts alone instead of being refused; the place's scope bounds it.
-   */
-  localMemoryAdmission: 'exclusive-unbudgeted' | 'admitted' | 'alone-in-node-run';
+  localMemoryAdmission: LocalMemoryAdmissionMode;
   command: string;
   requestedBytes: number | null;
   /** What the running commands declared together once this one was admitted. */
@@ -44,7 +41,9 @@ export function describeLocalBuildMemoryAdmission(
       ? 'runs alone: it declares no memory'
       : record.localMemoryAdmission === 'alone-in-node-run'
         ? `runs alone in the node's run place: it declares ${gibibytes(record.requestedBytes)}, more than the room left beside the run that started it, and the place's scope bounds it`
-        : `admitted for ${gibibytes(record.requestedBytes)}${record.runningReservedBytes !== null && record.runningReservedBytes > record.requestedBytes ? ` (running commands reserve ${gibibytes(record.runningReservedBytes)} together)` : ''}`;
+        : record.localMemoryAdmission === 'alone-short-of-memory'
+          ? `runs alone: it declares ${gibibytes(record.requestedBytes)}, more than this machine has free with nothing else running`
+          : `admitted for ${gibibytes(record.requestedBytes)}${record.runningReservedBytes !== null && record.runningReservedBytes > record.requestedBytes ? ` (running commands reserve ${gibibytes(record.runningReservedBytes)} together)` : ''}`;
   const waited =
     record.waitedMs === 0
       ? ''
@@ -62,7 +61,11 @@ export function reportLocalBuildMemoryAdmission(
   record: LocalBuildMemoryAdmissionRecord,
 ): void {
   const text = JSON.stringify(record);
-  if (record.waitedMs > 0 || record.localMemoryAdmission === 'alone-in-node-run')
+  if (
+    record.waitedMs > 0 ||
+    record.localMemoryAdmission === 'alone-in-node-run' ||
+    record.localMemoryAdmission === 'alone-short-of-memory'
+  )
     recordEngineEvidence(text, describeLocalBuildMemoryAdmission(record));
   else activeStageLog()?.evidence(text);
 }

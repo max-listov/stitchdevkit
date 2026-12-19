@@ -1,3 +1,4 @@
+import { readlinkSync } from 'node:fs';
 import { lstat, readlink, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
@@ -117,11 +118,13 @@ export async function readInstalledAppsVersion(
   libraryRoot: string,
 ): Promise<string | null> {
   const current = path.join(libraryRoot, 'current');
-  const resolved = await readlink(current).catch((error: unknown) => {
+  let resolved: string;
+  try {
+    resolved = readlinkSync(current);
+  } catch (error: unknown) {
     if (isMissing(error)) return null;
     throw error;
-  });
-  if (resolved === null) return null;
+  }
   const name = path.basename(resolved);
   return parseNodeGenerationName(name)?.version ?? null;
 }

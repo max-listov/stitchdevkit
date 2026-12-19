@@ -4,7 +4,7 @@ description: Manifest-authorized host inventory, observation, logs, reconciliati
 type: architecture
 status: active
 created: 2026-08-23
-updated: 2026-12-16 21:27 +04:00
+updated: 2026-12-19 10:40 +04:00
 ---
 
 # Host applications operator surface
@@ -38,6 +38,34 @@ its own inodes, and losing a required endpoint ends the resident with an error f
 The service returns the exit status to the calling multicall entrypoint: `1` when the socket is lost,
 `0` on SIGTERM/SIGINT. The entry point sets the process exit code after writing the lifecycle
 `stopping`/`stopped`; assigning the code inside the service does not replace the returned result.
+
+The resident starts with `BUN_GC_TIMER_DISABLE=1` and `MIMALLOC_SCAVENGER=0`, in the systemd unit
+and in the LaunchAgent alike (`node/resident/resident-runtime-environment.ts`). Bun otherwise
+collects on a timer whether the heap grew or not, and for a reader that answers small reads all day
+that timer was half of what it spent: on a Linux node under its usual polling, the same build took
+3.67% of a core with the timer and 1.86% without it, at the same memory; collections still run as
+the heap grows. Likewise, mimalloc v3 spawns a `mi-scavenger` thread waking every 100 ms to scan
+arena bitmaps (~0.55% of a core continuously); `MIMALLOC_SCAVENGER=0` disables only that periodic
+polling thread while leaving normal allocator purging (`purge_delay` and `purge_decommits`) intact
+so RSS stays bounded.
+
+What the resident reads on every request — the stat fingerprints of its caches, small declared files
+(`readBoundedRegularBytes`), dev stand units, the anchored walks of recoverable paths and the walk
+that finds checkouts — is asked synchronously, on the thread that runs the read. Bun hands each
+asynchronous filesystem call to a worker of its pool and back, and for a local `lstat` that round
+trip measured about fifteen times the call: 217 calls of a presence check cost 21.6 ms of a core
+asynchronously and 1.4 ms synchronously. The event loop waits for one local metadata call, which
+is less than the handoff it saves; a tree walk of unbounded size (`measureDirectoryBytes`, the source
+scan) stays asynchronous and yields.
+
+A host apps snapshot is validated once, by the operator that builds it, and carried through the
+resident processor via a producer-validated `WeakMap` mark (`node/resident/validated-snapshots.ts`)
+so the response envelope does not re-parse the whole payload a second time (unmarked or external
+objects still go through full schema validation fail-closed). The dev stand overlays
+(`host-apps/dev-stand-overlay.ts`) validate the rows and errors they add, and the installed
+runtime the node plane and engine freshness it adds; validating the whole snapshot again in each
+layer cost a read 7 ms of a core. Local resident audit entries (`resident-read/audit.jsonl`) append
+synchronously with the same `0o750`/`0o640` permissions and 16 MiB rotation bound.
 
 For repeated machine reads the existing `stitchdevkit.node-observation` typed service is used, locally
 the resident client. `apps --json` remains an operator CLI and also reads the resident, but each run
@@ -480,7 +508,10 @@ that path in `runtimeStatePaths`; the refusal at `activate` names the same tree
 `apps doctor` also reports `nodeRuntimes` (`<nodeStateRoot>/runtimes/bun-<version>-<sha12>/bun`):
 every installed runtime binary, its integrity verdict (`verified`, `missing`, `digest-mismatch`, or
 `not-regular-file`), and every retained release across all deployments on the node that holds it.
-Missing, tampered, or unreadable runtime records degrade doctor status. Release cleanup removes
+Missing, tampered, or unreadable runtime records degrade doctor status. A process hashes a runtime
+binary again only when its `dev:ino:mtime:ctime:size` moves, and keeps a digest only when the file
+stated the same before and after the read: bytes cannot change in place without moving `ctime`, and a
+node snapshot read every few seconds hashed the 100 MB binary each time. Release cleanup removes
 runtime versions referenced by no retained release on the node and retains any version still held
 by at least one retained release of any deployment, failing closed when a holder or unsettled
 candidate cannot be read.

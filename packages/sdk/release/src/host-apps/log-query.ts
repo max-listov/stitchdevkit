@@ -134,6 +134,24 @@ export function isValidLogSinceQuery(raw: string): boolean {
   return parseLogSinceInstant(raw, new Date(Date.UTC(2026, 0, 1))) !== null;
 }
 
+/**
+ * The `journalctl` arguments that find `match` as a literal, case-sensitive substring of an entry's
+ * message across the whole window asked for, so `--lines` bounds what is found, not what is looked
+ * at. Reading the last 5,000 entries and filtering them found 22 of 210 matches in a day of a busy
+ * unit, and said nothing about the rest.
+ *
+ * The read runs newest first (`--reverse`), and the caller turns the answer oldest first: with
+ * `--lines` and `--grep` together and no `--reverse`, `journalctl` (systemd 259) prints the newest
+ * matches newest first, and entries of one burst share their millisecond, so no sort can repair it.
+ */
+export function journalctlNewestMatchesArgs(match: string): string[] {
+  return [
+    '--case-sensitive=true',
+    `--grep=${match.replace(/[\\^$.|?*+()[\]{}]/gu, '\\$&')}`,
+    '--reverse',
+  ];
+}
+
 /** Format an instant for `journalctl --since` using an unambiguous UTC string valid on systemd 240+. */
 export function formatJournalctlSinceUtc(instant: Date): string {
   const iso = instant.toISOString();

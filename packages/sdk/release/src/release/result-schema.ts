@@ -30,6 +30,7 @@ import {
 } from '../engine/schema-core.ts';
 import { ReleaseVerificationOperationSchema } from '../engine/verification-operation.ts';
 import { ComponentReleasePlanSchema } from '../plan/component-plan-contract.ts';
+import { GateMeasurementSchema } from '../plan/gate-measurement-contract.ts';
 import { ProcessActivationEvidenceSchema } from '../process/process-activation.ts';
 import { ProcessActivationOperationTimingSchema } from '../process/process-activation-stop.ts';
 import {
@@ -47,6 +48,8 @@ const ReleaseOrchestrationTimingSchema = z.object({
   finishedAt: UtcInstantSchema,
   durationMs: z.number().int().nonnegative(),
   operations: z.array(SourceGateOperationSchema).optional(),
+  /** What each gate of the stage spent: its queue, its work, its admission and its memory peak. */
+  gates: z.array(GateMeasurementSchema).optional(),
 });
 
 export type ReleaseOrchestrationTiming = z.infer<typeof ReleaseOrchestrationTimingSchema>;

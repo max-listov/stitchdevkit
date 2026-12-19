@@ -36,6 +36,8 @@ import {
   releaseGateDeclarationDigest,
   sealed,
 } from '../plan/gate-execution.ts';
+import type { GateMeasurement } from '../plan/gate-measurement-contract.ts';
+import { measuringGates } from '../plan/gate-measurements.ts';
 import { activeReleaseProgress } from '../progress/progress-stream.ts';
 import type { ReleaseOrchestrationTiming } from '../release/result-schema.ts';
 import { localCheckCacheRoot } from '../runner/local-check-cache.ts';
@@ -163,27 +165,34 @@ export async function executeDirectSourceGateRun(input: {
       async () => {
         const startedAt = new Date();
         const operations: SourceGateOperation[] = [];
+        const gates: GateMeasurement[] = [];
         let timing: DirectSourceGateRun['timing'];
         let run: Omit<DirectSourceGateRun, 'timing'>;
         try {
-          run = await withRunScratch(
-            {
-              prefix: DIRECT_GATE_SCRATCH_PREFIX,
-              onSweep: (swept) => console.log(`→ ${describeSweptRunScratch(swept)}`),
-              onCleanupOperation: (operation) => operations.push(operation),
-            },
-            (scratch) => {
-              const acquiredAt = new Date();
-              operations.push({
-                id: 'workspace-acquire',
-                startedAt: startedAt.toISOString(),
-                finishedAt: acquiredAt.toISOString(),
-                durationMs: acquiredAt.getTime() - startedAt.getTime(),
-                status: 'succeeded',
-                detail: null,
-              });
-              return directSourceGateRun({ ...input, scratch: scratch.root, operations });
-            },
+          run = await measuringGates(gates, () =>
+            withRunScratch(
+              {
+                prefix: DIRECT_GATE_SCRATCH_PREFIX,
+                onSweep: (swept) => console.log(`→ ${describeSweptRunScratch(swept)}`),
+                onCleanupOperation: (operation) => operations.push(operation),
+              },
+              (scratch) => {
+                const acquiredAt = new Date();
+                operations.push({
+                  id: 'workspace-acquire',
+                  startedAt: startedAt.toISOString(),
+                  finishedAt: acquiredAt.toISOString(),
+                  durationMs: acquiredAt.getTime() - startedAt.getTime(),
+                  status: 'succeeded',
+                  detail: null,
+                });
+                return directSourceGateRun({
+                  ...input,
+                  scratch: scratch.root,
+                  operations,
+                });
+              },
+            ),
           );
         } finally {
           const finishedAt = new Date();
@@ -193,6 +202,7 @@ export async function executeDirectSourceGateRun(input: {
             finishedAt: finishedAt.toISOString(),
             durationMs: finishedAt.getTime() - startedAt.getTime(),
             operations,
+            ...(gates.length > 0 ? { gates } : {}),
           };
           input.onTiming?.(timing);
         }
@@ -420,11 +430,13 @@ export function sealDirectGateEvidence(input: {
     canonicalDigest(input.run.gates) !== canonicalDigest(input.run.execution.gates)
   )
     throw new Error('Direct gate evidence requires engine-issued execution');
+  /* What each gate spent is the release result's to report; the evidence proves the run, not its cost. */
+  const { gates: _spent, ...timing } = input.run.timing;
   const content = {
     schemaVersion: 4,
     sha: input.sha,
     gates: input.run.gates,
-    timing: input.run.timing,
+    timing,
     sourceDigest: input.run.sourceDigest,
     gatePlanDigest: directGateDeclarationDigest({
       project: input.project,

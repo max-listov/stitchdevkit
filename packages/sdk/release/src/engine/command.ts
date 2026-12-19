@@ -15,6 +15,7 @@ import {
   runBuildResourceCommand,
 } from '../build/build-resource-command.ts';
 import type { BuildResourceLimits } from '../build/build-resource-limits.ts';
+import type { LocalMemoryAdmissionMode } from '../build/local-memory-admission-mode.ts';
 import { renderReleaseProgress } from '../progress/progress-render.ts';
 import {
   activeReleaseProgress,
@@ -89,6 +90,13 @@ export type StageOperatorInput = StageCommandBase &
     maxOutputBytes?: number;
     /** A file that receives the same output bytes the operator sees, appended. */
     outputCopy?: string;
+    /** How the machine's local memory admission let the command start, said once when it does. */
+    onLocalAdmission?: (admission: {
+      mode: LocalMemoryAdmissionMode;
+      waitedMs: number;
+    }) => void;
+    /** The command's leader exists, with its pid, which leads the command's own process group. */
+    onLeaderStarted?: (pid: number) => void;
   };
 
 /**
@@ -347,6 +355,11 @@ async function runOperatorCommand(
       timeoutMs: input.timeoutMs,
       signal: input.signal,
       ...(input.stdin === undefined ? {} : { stdin: encodeCommandStdin(input.stdin) }),
+      ...(input.onLeaderStarted === undefined
+        ? {}
+        : {
+            onLeaderStarted: ({ pid }: { pid: number }) => input.onLeaderStarted?.(pid),
+          }),
       ...(guard === undefined
         ? {}
         : { cleanupTimeoutMs: 12_000, onLeaderSettled: () => finishScope() }),

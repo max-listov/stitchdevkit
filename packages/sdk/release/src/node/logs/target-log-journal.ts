@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { isPlainRecord } from '../../../../src/consumer-manifest-discovery.ts';
 import {
   runStageCommand,
   STAGE_QUERY_TIMEOUT_MS,
@@ -7,6 +7,7 @@ import {
 import { isJournalctlEmptyNamespaceExit } from '../../foreign-text/journalctl.ts';
 import {
   formatJournalctlSinceUtc,
+  journalctlNewestMatchesArgs,
   parseLogSinceInstant,
 } from '../../host-apps/log-query.ts';
 import { MAX_TARGET_LOG_BYTES } from './contract.ts';
@@ -69,9 +70,8 @@ function parseJournalJsonLines(stdout: string): JournalJsonEntry[] {
       // tolerates: malformed non-JSON line from journalctl is skipped rather than crashing the page.
       continue;
     }
-    const parsedRecord = z.record(z.string(), z.unknown()).safeParse(parsed);
-    if (!parsedRecord.success) continue;
-    const record = parsedRecord.data;
+    if (!isPlainRecord(parsed)) continue;
+    const record = parsed;
     const cursor = typeof record.__CURSOR === 'string' ? record.__CURSOR : null;
     if (cursor === null || cursor.length === 0) continue;
     const rawTs =
@@ -122,8 +122,11 @@ export function createDefaultTargetJournalQuery(
      * journalctl refuses `--since=` when `--cursor=` is also passed. Anchor on `--cursor=`
      * and enforce the `since` window as a post-filter while keeping entry[0] intact for anchor checks.
      */
+    /* A window is searched by journalctl itself; a page from a cursor keeps its anchor and is filtered here. */
+    const grep = match !== undefined && query.cursor === undefined;
     const hasPostFilter =
-      match !== undefined || (query.cursor !== undefined && sinceMs !== undefined);
+      (match !== undefined && !grep) ||
+      (query.cursor !== undefined && sinceMs !== undefined);
     const scanLines = hasPostFilter
       ? Math.max(query.lines, 5_000)
       : Math.max(1, query.lines);
@@ -133,9 +136,12 @@ export function createDefaultTargetJournalQuery(
       query.unit,
       '--no-pager',
       '--output=json',
-      ...(query.reverse ? ['--reverse'] : []),
+      // A page reads six fields of an entry; the rest of journald's JSON was parsed for nothing.
+      '--output-fields=MESSAGE,PRIORITY,_PID,_TRANSPORT',
+      ...(query.reverse && !grep ? ['--reverse'] : []),
       ...(query.cursor ? [`--cursor=${query.cursor}`] : []),
       ...(!query.cursor && formattedSince ? [`--since=${formattedSince}`] : []),
+      ...(grep && match !== undefined ? journalctlNewestMatchesArgs(match) : []),
       '--lines',
       String(scanLines),
     ];
@@ -169,7 +175,9 @@ export function createDefaultTargetJournalQuery(
         `journalctl failed with exit code ${result.exitCode}: ${result.stderr.trim()}`,
       );
     }
-    const parsed = parseJournalJsonLines(result.stdout);
+    const read = parseJournalJsonLines(result.stdout);
+    /* Newest first from journalctl; a forward read turns it oldest first. */
+    const parsed = grep && !query.reverse ? read.toReversed() : read;
     if (!hasPostFilter) {
       return { status: 'ok', entries: parsed };
     }

@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
+import { CommandBoundError } from '../../src/command-error.ts';
 import {
   type DevStandDeclarationInput,
+  DevStandRunnerRefusal,
   defineDevStand,
   resolveDevStandRoleUnit,
 } from '../src/dev-stand/contract.ts';
@@ -477,5 +479,27 @@ describe('cross-platform explain and Linux identity/root guards', () => {
         }),
       'dev-stand-root-required',
     );
+  });
+});
+
+describe('dev logs past the output budget', () => {
+  test('refuses by name, naming the units and what to ask instead', async () => {
+    const host = await createMockHost({
+      runJournalctlCapture: async () => {
+        throw new CommandBoundError('output-budget');
+      },
+    });
+    const declaration = makeSampleDeclaration();
+    const refused = await logsDevStand({
+      declaration,
+      driver: host.driver,
+      since: '1h',
+      lines: 10_000,
+    }).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(DevStandRunnerRefusal);
+    const message = refused instanceof Error ? refused.message : '';
+    expect(message).toStartWith('dev-stand-logs-output-budget-exceeded: ');
+    expect(message).toContain('-api-dev.service');
+    expect(message).toContain('--match');
   });
 });

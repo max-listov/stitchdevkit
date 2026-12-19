@@ -6,10 +6,7 @@ import {
   localBuildResourceCheck,
   runLocalBuildResourceCheck,
 } from '../src/build/build-resource-context.ts';
-import {
-  LocalBuildMemoryRefusedError,
-  type LocalMemoryMeasurement,
-} from '../src/build/local-build-memory.ts';
+import type { LocalMemoryMeasurement } from '../src/build/local-build-memory.ts';
 import { createLocalReleaseMemoryReclaimer } from '../src/build/local-memory-pause.ts';
 import type { SystemdStandControl } from '../src/node/memory/systemd-stand-control.ts';
 import type { ReleaseMemory } from '../src/node/policy/release-memory-contract.ts';
@@ -169,7 +166,7 @@ describe('local deploy gates pause release-memory stands before refusing headroo
     );
   });
 
-  test('negative control: refuses with headroom-insufficient when no release-memory stand can free enough memory, restoring any paused stand', async () => {
+  test('negative control: when no release-memory stand can free enough memory, the stand is given back and the command starts alone', async () => {
     const temp = await tempRoot('devkit-local-mem-refuse-');
     const recordsDirectory = path.join(temp, 'pauses');
     await mkdir(recordsDirectory, { recursive: true });
@@ -193,7 +190,8 @@ describe('local deploy gates pause release-memory stands before refusing headroo
       },
     });
 
-    let caught: unknown;
+    const admissions: string[] = [];
+    let ran = false;
     try {
       await runLocalBuildResourceCheck(
         async () => {
@@ -209,33 +207,32 @@ describe('local deploy gates pause release-memory stands before refusing headroo
               timeoutMs: 60_000,
               buildResourceLimits: { memoryMb: 7 * 1024 },
             },
-            async () => {},
+            async () => {
+              ran = true;
+            },
           );
         },
         {
           nodeRunPlace: null,
           measure,
-          report: () => {},
+          report: (record) => admissions.push(record.localMemoryAdmission),
           reclaimMemory: reclaimer.reclaim,
         },
       );
-    } catch (error) {
-      caught = error;
     } finally {
       await reclaimer.restore();
     }
 
-    if (!(caught instanceof LocalBuildMemoryRefusedError)) {
-      throw new Error(`expected LocalBuildMemoryRefusedError, got ${String(caught)}`);
-    }
-    expect(caught.detail.reason).toBe('headroom-insufficient');
+    /* The machine's free memory is not a bound: a command that declares nothing starts here too. */
+    expect(ran).toBe(true);
+    expect(admissions).toEqual(['alone-short-of-memory']);
     expect(stopped).toEqual(['dev-frontend.service']);
     // Paused stand was immediately restored when pausing did not free enough memory.
     expect(started).toEqual(['dev-frontend.service']);
     expect(systemd.online.has('dev-frontend.service')).toBe(true);
   });
 
-  test('negative control: refuses with headroom-insufficient when no release-memory.json exists', async () => {
+  test('negative control: with no release-memory.json nothing is paused and the command starts alone', async () => {
     const temp = await tempRoot('devkit-local-mem-nopolicy-');
     const measure = async () => measured(4 * GIB);
     const reclaimer = createLocalReleaseMemoryReclaimer({
@@ -248,7 +245,8 @@ describe('local deploy gates pause release-memory stands before refusing headroo
       },
     });
 
-    let caught: unknown;
+    const admissions: string[] = [];
+    let ran = false;
     try {
       await runLocalBuildResourceCheck(
         async () => {
@@ -264,25 +262,23 @@ describe('local deploy gates pause release-memory stands before refusing headroo
               timeoutMs: 60_000,
               buildResourceLimits: { memoryMb: 7 * 1024 },
             },
-            async () => {},
+            async () => {
+              ran = true;
+            },
           );
         },
         {
           nodeRunPlace: null,
           measure,
-          report: () => {},
+          report: (record) => admissions.push(record.localMemoryAdmission),
           reclaimMemory: reclaimer.reclaim,
         },
       );
-    } catch (error) {
-      caught = error;
     } finally {
       await reclaimer.restore();
     }
 
-    if (!(caught instanceof LocalBuildMemoryRefusedError)) {
-      throw new Error(`expected LocalBuildMemoryRefusedError, got ${String(caught)}`);
-    }
-    expect(caught.detail.reason).toBe('headroom-insufficient');
+    expect(ran).toBe(true);
+    expect(admissions).toEqual(['alone-short-of-memory']);
   });
 });

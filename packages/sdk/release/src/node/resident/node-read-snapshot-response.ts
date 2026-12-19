@@ -70,11 +70,17 @@ export async function fitNodeSnapshotResponse(
   request: NodeSnapshotReadRequest,
   oversized: () => MeasuredReadResponse,
 ): Promise<ResidentReadReplies> {
-  const full = measureReadResponse(response);
   if (request.acceptGzip) {
     const encoded = await gzipNodeSnapshot(response.result);
     if (encoded !== null) {
       const compressed = measureReadResponse({ ...response, result: encoded });
+      if (
+        compressed.bytes <= UNIX_READ_PAYLOAD_BYTES &&
+        compressed.bytes <= NODE_OBSERVATION_MAX_RESPONSE_BYTES
+      ) {
+        return { local: compressed, observation: compressed };
+      }
+      const full = measureReadResponse(response);
       const fitCompressed = (budget: number) =>
         compressed.bytes <= budget
           ? compressed
@@ -87,6 +93,7 @@ export async function fitNodeSnapshotResponse(
       };
     }
   }
+  const full = measureReadResponse(response);
   const refusal = oversized();
   return {
     local: full.bytes <= UNIX_READ_PAYLOAD_BYTES ? full : refusal,

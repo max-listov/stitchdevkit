@@ -16,6 +16,7 @@ import { PauseContextReadError, PauseRecordReadError } from '../memory/pause-rec
 import { StandStateUnreadableError } from '../memory/stand-state-unreadable.ts';
 import { ObservationIndexRefusedError } from '../observation/release-state.ts';
 import type { IndexState } from '../observation/release-state-schema.ts';
+import { markValidatedNodeSnapshot } from '../resident/validated-snapshots.ts';
 import { NodeStateLockTimeoutError } from '../state-lock.ts';
 import {
   NODE_SNAPSHOT_SCHEMA_ID,
@@ -432,13 +433,15 @@ export async function assembleNodeSnapshot(
   ]);
 
   const revision = canonicalDigest(revisionMap);
-  return NodeSnapshotWriterSchema.parse({
-    schema: NODE_SNAPSHOT_SCHEMA_ID,
-    nodeId: resolvedNodeId,
-    bootId,
-    observedAt,
-    revision,
-    eventCursor,
-    sections,
-  });
+  return markValidatedNodeSnapshot(
+    NodeSnapshotWriterSchema.parse({
+      schema: NODE_SNAPSHOT_SCHEMA_ID,
+      nodeId: resolvedNodeId,
+      bootId,
+      observedAt,
+      revision,
+      eventCursor,
+      sections,
+    }),
+  );
 }

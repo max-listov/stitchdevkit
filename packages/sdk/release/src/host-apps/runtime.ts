@@ -1,6 +1,10 @@
 import path from 'node:path';
 import { nodeTargetRoot } from '../../../src/node-target-root.ts';
 import { readNodePlaneManifest } from '../node/read/plane-manifest.ts';
+import {
+  asValidatedHostAppsSnapshot,
+  markValidatedHostAppsSnapshot,
+} from '../node/resident/validated-snapshots.ts';
 import { readNodeEngineFreshness } from '../node/update/engine-freshness.ts';
 import {
   inspectNodeRuntimes,
@@ -106,7 +110,7 @@ function resolveLaunchdAgentsDir(input: {
 }
 
 function withInstalledNodePlane<
-  Operator extends { snapshot(options?: HostAppsReadOptions): Promise<unknown> },
+  Operator extends { snapshot(options?: HostAppsReadOptions): Promise<HostAppsSnapshot> },
 >(
   operator: Operator,
   input: { stateRoot: string; targetRoot?: string },
@@ -123,11 +127,16 @@ function withInstalledNodePlane<
         readNodePlaneManifest(input.stateRoot),
         readNodeEngineFreshness(input.targetRoot ? { targetRoot: input.targetRoot } : {}),
       ]);
-      return HostAppsSnapshotSchema.parse({
-        ...HostAppsSnapshotSchema.parse(snapshot),
-        nodePlane,
-        engineFreshness,
-      });
+      // The operator validated its snapshot; only the node facts added here are validated.
+      const next: HostAppsSnapshot = {
+        ...snapshot,
+        nodePlane: HostAppsSnapshotSchema.shape.nodePlane.parse(nodePlane),
+        engineFreshness:
+          HostAppsSnapshotSchema.shape.engineFreshness.parse(engineFreshness),
+      };
+      return asValidatedHostAppsSnapshot(snapshot) !== null
+        ? markValidatedHostAppsSnapshot(next)
+        : next;
     },
   };
 }

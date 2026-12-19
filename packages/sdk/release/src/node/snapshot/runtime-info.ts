@@ -1,4 +1,4 @@
-import { readlink } from 'node:fs/promises';
+import { readlink, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import {
   runStageCommand,
@@ -47,12 +47,32 @@ function normalizeVersionOutput(stdout: string): string | null {
   return firstLine.slice(0, 120);
 }
 
+/**
+ * The file an executable path runs, by the identity of that file, or `null` when it cannot be said.
+ *
+ * `ExecStart` names an interpreter by its link more often than not (`/usr/local/bin/bun`), and the
+ * link itself is not a file to fingerprint: kept by the link, every read of a stopped app ran the
+ * interpreter again to ask its version — nineteen processes per node snapshot on a node of dev stands.
+ * The link's target is in the key, so a link moved to another binary is asked again.
+ */
+async function executableFingerprint(executablePath: string): Promise<string | null> {
+  let target: string;
+  try {
+    target = await realpath(executablePath);
+  } catch {
+    // tolerates: an unresolvable path is not cached, and the probe below says what it runs.
+    return null;
+  }
+  const fingerprint = await regularFileFingerprint(target);
+  return fingerprint === null ? null : `${target}\0${fingerprint}`;
+}
+
 async function probeExecutableVersion(
   executablePath: string,
   args: readonly string[],
   capture: StageCapture,
 ): Promise<string | null> {
-  const fingerprint = await regularFileFingerprint(executablePath);
+  const fingerprint = await executableFingerprint(executablePath);
   const cacheKey = `${executablePath}\0${args.join(' ')}`;
   const cached = binaryVersionCache.get(cacheKey, fingerprint);
   if (cached.hit) return cached.value;

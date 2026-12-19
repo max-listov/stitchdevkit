@@ -17,6 +17,7 @@ import {
 import { NODE_OBSERVATION_SOCKET_ENV } from '../../node/observation/policy.ts';
 import type { residentInstallTransaction } from '../../node/resident/install-transaction.ts';
 import { NODE_READ_SOCKET_GROUP } from '../../node/resident/peer-credentials.ts';
+import { RESIDENT_RUNTIME_ENVIRONMENT } from '../../node/resident/resident-runtime-environment.ts';
 import { RESIDENT_STOP_TIMEOUT_MS } from '../../node/resident/stop-bound.ts';
 import {
   type NodeUpdateScheduler,
@@ -103,6 +104,10 @@ export function renderReadServiceUnit(input: {
     'Type=simple',
     `ExecStart=${input.executable}`,
     ...[
+      ...Object.entries(RESIDENT_RUNTIME_ENVIRONMENT).map(([name, value]) => ({
+        name,
+        value,
+      })),
       {
         name: CONSUMER_UPDATE_AUTHORITY_SOCKET_ENVIRONMENT,
         value: paths.consumerUpdateAuthoritySocket,

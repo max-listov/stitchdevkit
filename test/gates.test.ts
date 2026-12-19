@@ -16,12 +16,7 @@ import { RUN_PROGRESS_ENVIRONMENT } from '../packages/sdk/src/run-progress-contr
 import { isolatedTestEnvironment } from '../scripts/coverage-test-run.ts';
 import { GATE_SCRATCH_ENVIRONMENT } from '../scripts/gate-scratch-environment.ts';
 import { GATE_STAGES, type GateStage, gateWaves } from '../scripts/gate-stages.ts';
-import {
-  formatGateTimings,
-  gateStageCompilerProfileEnvironment,
-  runGateStages,
-  runScopePeakBytes,
-} from '../scripts/gates.ts';
+import { formatGateTimings, runGateStages, runScopePeakBytes } from '../scripts/gates.ts';
 import {
   compilerSlotPrefix,
   parseCompilerSlotCommand,
@@ -332,30 +327,6 @@ test('isolated test environments preserve enclosing compiler slots and strip gat
     '/tmp/stage-scratch',
   );
   expect(fallback[COMPILER_SLOTS_ENVIRONMENT]).toBe('/tmp/gate-scratch/compiler-slots');
-});
-
-test('gate stages pass profile cwd to every stage and account compiler cache only to unprivileged stages', () => {
-  expect(
-    gateStageCompilerProfileEnvironment({
-      checkout: '/repo/checkout',
-      requiresRoot: false,
-      gateAccountCompilerCache: '/var/cache/account/compiler-place-memory',
-    }),
-  ).toEqual({
-    [COMPILER_PROFILE_CWD_ENVIRONMENT]: '/repo/checkout',
-    [COMPILER_PLACE_CACHE_DIR_ENVIRONMENT]: '/var/cache/account/compiler-place-memory',
-  });
-
-  expect(
-    gateStageCompilerProfileEnvironment({
-      checkout: '/repo/checkout',
-      requiresRoot: true,
-      gateAccountCompilerCache: '/var/cache/account/compiler-place-memory',
-    }),
-  ).toEqual({
-    [COMPILER_PROFILE_CWD_ENVIRONMENT]: '/repo/checkout',
-    [COMPILER_PLACE_CACHE_DIR_ENVIRONMENT]: undefined,
-  });
 });
 
 test('compilerSlotPrefix forwards count, slot log and weight log across stripped release environments', async () => {

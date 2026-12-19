@@ -1,5 +1,6 @@
 import { lstat, mkdtemp, realpath, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { sha256Hex } from '../../../src/canonical-json.ts';
 import { BUN_INSPECTOR_STRIPPED_ENVIRONMENT } from '../../../src/command.ts';
 import {
   ambientEnvironmentWith,
@@ -15,6 +16,7 @@ import {
 } from '../engine/command.ts';
 import { writeOperatorDescriptor } from '../engine/command-output.ts';
 import { type ManagedInstall, ManagedInstallSchema } from './managed-install-contract.ts';
+import { withOperatorInstallCache } from './operator-install-cache.ts';
 
 function contained(root: string, child: string): boolean {
   const relative = path.relative(root, child);
@@ -61,7 +63,13 @@ async function boundary(scratch: { named: string; physical: string }, directory:
 export async function runManagedFrozenInstall(input: {
   scratchRoot: string;
   install: ManagedInstall;
+  /** A cache another owner keeps and leases to this install (a node's); never deleted here. */
   cacheRoot?: string;
+  /**
+   * Keep the packages in this user's install cache between runs (`withOperatorInstallCache`).
+   * With neither, the install downloads into a cache of its own and deletes it.
+   */
+  operatorCache?: { root?: string };
   command?: StageOperatorInput;
   signal?: AbortSignal;
   env?: Record<string, string>;
@@ -78,11 +86,17 @@ export async function runManagedFrozenInstall(input: {
   );
   if (new Set(boundaries.map((entry) => entry.directory)).size !== boundaries.length)
     throw new Error('managed-install-boundary-duplicate');
-  const cacheParent = path.join(root, 'node_modules/.cache');
-  if (!input.cacheRoot)
-    await mkdirExactMode(cacheParent, { recursive: true, mode: 0o700 });
-  const cache =
-    input.cacheRoot ?? (await mkdtemp(path.join(cacheParent, 'devkit-install-')));
+  if (input.operatorCache) {
+    const lockfileDigest = sha256Hex(boundaries.map((entry) => entry.digest).join('\n'));
+    return withOperatorInstallCache(
+      {
+        lockfileDigest,
+        ...(input.operatorCache.root ? { root: input.operatorCache.root } : {}),
+        ...(input.signal ? { signal: input.signal } : {}),
+      },
+      (cache) => installInto(input, scratch, boundaries, cache, false),
+    );
+  }
   /*
    * Bun extracts each package into `.<hash>-<n>.<name>` under its temporary directory and moves it into
    * the cache afterwards; an install stopped in between (deadline, kill) leaves that directory behind.
@@ -91,6 +105,27 @@ export async function runManagedFrozenInstall(input: {
    */
   const temporary = path.join(root, 'node_modules/.cache/bun-temporary');
   await mkdirExactMode(temporary, { recursive: true, mode: 0o700 });
+  if (input.cacheRoot)
+    return installInto(
+      input,
+      scratch,
+      boundaries,
+      { packages: input.cacheRoot, temporary },
+      false,
+    );
+  const packages = await mkdtemp(path.join(root, 'node_modules/.cache/devkit-install-'));
+  return installInto(input, scratch, boundaries, { packages, temporary }, true);
+}
+
+type InstallBoundary = Awaited<ReturnType<typeof boundary>>;
+
+async function installInto(
+  input: Parameters<typeof runManagedFrozenInstall>[0],
+  scratch: { named: string; physical: string },
+  boundaries: readonly InstallBoundary[],
+  { packages: cache, temporary }: { packages: string; temporary: string },
+  disposable: boolean,
+): Promise<void> {
   const started = performance.now();
   const execute = async (directory: string, args: string[]) => {
     const timeoutMs = Math.max(
@@ -172,7 +207,7 @@ export async function runManagedFrozenInstall(input: {
     failures.push(error);
   }
   // A failed runner may lack cleanup evidence; its owning disposable scope retains the tree.
-  if (!input.cacheRoot && failures.length === 0) {
+  if (disposable && failures.length === 0) {
     try {
       await rm(cache, { recursive: true, force: true });
     } catch (error) {
@@ -188,6 +223,7 @@ export async function runManagedFrozenInstall(input: {
 export async function runDisposableInstall(
   input: StageOperatorInput,
   scratchRoot: string,
+  options: { operatorCache?: { root?: string } } = {},
 ): Promise<void> {
   if (
     path.basename(input.command) !== 'bun' ||
@@ -197,6 +233,7 @@ export async function runDisposableInstall(
   return runManagedFrozenInstall({
     scratchRoot,
     install: { boundaries: [input.cwd] },
+    ...(options.operatorCache ? { operatorCache: options.operatorCache } : {}),
     command: input,
     signal: input.signal,
     timeoutMs: input.timeoutMs ?? 600_000,

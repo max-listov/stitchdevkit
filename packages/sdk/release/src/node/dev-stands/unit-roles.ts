@@ -1,6 +1,7 @@
+import { readdirSync } from 'node:fs';
 import path from 'node:path';
 import { AbsolutePathSchema } from '../../../../src/absolute-path.ts';
-import { readdirOrEmpty } from '../../../../src/fs-presence.ts';
+import { isMissing } from '../../../../src/fs-presence.ts';
 import { isReservedInfrastructureName } from '../../contract/reserved-names.ts';
 import { systemdTimerOf } from '../../contract/systemd-schedule.ts';
 import type { DevStandLifecycle } from '../../dev-stand/lifecycle-contract.ts';
@@ -10,6 +11,10 @@ import {
   isScheduledOneshotUnit,
   parseDevStandOwnership,
 } from '../../dev-stand/ownership-section.ts';
+import {
+  BoundedStatFingerprintCache,
+  regularFileFingerprint,
+} from '../../host-apps/stat-fingerprint-cache.ts';
 import { DevStandIdSchema, type DevStandRoleDeclaration } from './contract.ts';
 import { DevStandError } from './errors.ts';
 
@@ -57,6 +62,23 @@ function parseUnitStopTimeoutMs(bytes: Uint8Array): number {
   return parsedMs ?? DEFAULT_STOP_TIMEOUT_MS;
 }
 
+interface CachedUnitRole {
+  readonly role: DiscoveredUnitRole | null;
+  readonly timerPath: string | null;
+  readonly timerFingerprint: string | null;
+}
+
+const unitRoleCache = new BoundedStatFingerprintCache<CachedUnitRole>();
+
+function listUnitDirSync(systemdUnitDir: string): string[] {
+  try {
+    return readdirSync(systemdUnitDir).sort();
+  } catch (error) {
+    if (isMissing(error)) return [];
+    throw error;
+  }
+}
+
 /**
  * List installed service unit names whose `[X-StitchDevKit-DevStand]` ownership section matches
  * `root`, without failing on malformed `Lifecycle=` metadata in unrelated stands so `devkit apps`
@@ -66,7 +88,7 @@ export async function listInstalledDevStandUnitsByRoot(
   systemdUnitDir: string,
   root: string,
 ): Promise<string[]> {
-  const names = (await readdirOrEmpty(systemdUnitDir)).sort();
+  const names = listUnitDirSync(systemdUnitDir);
   const units: string[] = [];
   for (const name of names) {
     if (!isValidDevStandServiceUnit(name)) continue;
@@ -86,7 +108,7 @@ export async function scanDevStandUnitRoles(
 ): Promise<DiscoveredUnitRole[]> {
   let names: string[];
   try {
-    names = (await readdirOrEmpty(systemdUnitDir)).sort();
+    names = listUnitDirSync(systemdUnitDir);
   } catch (error) {
     throw new DevStandError(
       'policy-unreadable',
@@ -98,10 +120,36 @@ export async function scanDevStandUnitRoles(
   for (const name of names) {
     if (!isValidDevStandServiceUnit(name)) continue;
     const unitPath = path.join(systemdUnitDir, name);
+    const fingerprint = await regularFileFingerprint(unitPath);
+    const cached = unitRoleCache.get(unitPath, fingerprint);
+    if (cached.hit) {
+      const entry = cached.value;
+      if (entry.timerPath === null) {
+        if (entry.role !== null) discovered.push(entry.role);
+        continue;
+      }
+      const currentTimerFp = await regularFileFingerprint(entry.timerPath);
+      if (currentTimerFp === entry.timerFingerprint) {
+        if (entry.role !== null) discovered.push(entry.role);
+        continue;
+      }
+    }
     const read = await readBoundedRegularFileNoFollow(unitPath);
     if (read.status !== 'present') continue;
     const inspected = inspectDevStandUnit(read.bytes);
-    if (inspected.status === 'absent') continue;
+    if (inspected.status === 'absent') {
+      if (
+        fingerprint !== null &&
+        (await regularFileFingerprint(unitPath)) === fingerprint
+      ) {
+        unitRoleCache.set(unitPath, fingerprint, {
+          role: null,
+          timerPath: null,
+          timerFingerprint: null,
+        });
+      }
+      continue;
+    }
     if (inspected.status === 'invalid') {
       throw new DevStandError(
         'policy-unreadable',
@@ -120,11 +168,27 @@ export async function scanDevStandUnitRoles(
       );
     }
     let unit = name;
+    let timerPath: string | null = null;
+    let timerFingerprint: string | null = null;
     if (isScheduledOneshotUnit(read.bytes)) {
       const timerName = systemdTimerOf(name);
-      const timerPath = path.join(systemdUnitDir, timerName);
+      timerPath = path.join(systemdUnitDir, timerName);
+      timerFingerprint = await regularFileFingerprint(timerPath);
       const timerRead = await readBoundedRegularFileNoFollow(timerPath);
-      if (timerRead.status === 'absent') continue;
+      if (timerRead.status === 'absent') {
+        if (
+          fingerprint !== null &&
+          timerFingerprint === null &&
+          (await regularFileFingerprint(unitPath)) === fingerprint
+        ) {
+          unitRoleCache.set(unitPath, fingerprint, {
+            role: null,
+            timerPath,
+            timerFingerprint: null,
+          });
+        }
+        continue;
+      }
       if (timerRead.status === 'refused') {
         throw new DevStandError(
           'policy-unreadable',
@@ -157,7 +221,7 @@ export async function scanDevStandUnitRoles(
       }
       unit = timerName;
     }
-    discovered.push({
+    const found: DiscoveredUnitRole = {
       standId: ownership.id,
       root: ownership.root,
       role: {
@@ -169,7 +233,21 @@ export async function scanDevStandUnitRoles(
       },
       lifecycle,
       lifecycleCanonical,
-    });
+    };
+    if (
+      fingerprint !== null &&
+      (await regularFileFingerprint(unitPath)) === fingerprint &&
+      (timerPath === null ||
+        (timerFingerprint !== null &&
+          (await regularFileFingerprint(timerPath)) === timerFingerprint))
+    ) {
+      unitRoleCache.set(unitPath, fingerprint, {
+        role: found,
+        timerPath,
+        timerFingerprint,
+      });
+    }
+    discovered.push(found);
   }
   return discovered;
 }

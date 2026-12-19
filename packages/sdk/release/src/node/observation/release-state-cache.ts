@@ -1,5 +1,13 @@
-import { type BigIntStats, constants } from 'node:fs';
-import { lstat, open, readdir } from 'node:fs/promises';
+import {
+  type BigIntStats,
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { isMissing } from '../../../../src/fs-presence.ts';
 import { indexFile } from './release-identity.ts';
@@ -74,9 +82,14 @@ function formatStatKey(stats: BigIntStats): string {
   return `${stats.dev}:${stats.ino}:${stats.mtimeNs}:${stats.size}`;
 }
 
+/**
+ * Synchronous, like every file call of the quiet check: the node event indexer runs it every two
+ * seconds, and each asynchronous file call in Bun is a round trip through its thread pool that
+ * costs more than the call.
+ */
 async function inspectLstat(target: string): Promise<LstatOutcome> {
   try {
-    return { status: 'ok', stats: await lstat(target, { bigint: true }) };
+    return { status: 'ok', stats: lstatSync(target, { bigint: true }) };
   } catch (error: unknown) {
     // tolerates: missing or unreadable path resolves to absent or error so cache misses fail closed.
     return isMissing(error) ? { status: 'absent' } : { status: 'error' };
@@ -128,7 +141,7 @@ export async function cutoverSignature(cutoverDirectory: string): Promise<string
   if (!inspected.stats.isDirectory() || inspected.stats.isSymbolicLink()) return null;
   let names: string[];
   try {
-    names = await readdir(directory);
+    names = readdirSync(directory);
   } catch {
     // tolerates: unreadable receipt directory forces slow path so readIdentityCutoverReceipts reports the error.
     return null;
@@ -212,17 +225,17 @@ async function isAvailableSourceArtifact(
   filePath: string,
   expectedDedupeKey: string,
 ): Promise<boolean> {
-  let handle: Awaited<ReturnType<typeof open>>;
+  let fd: number;
   try {
-    handle = await open(filePath, constants.O_RDONLY | constants.O_NOFOLLOW);
+    fd = openSync(filePath, constants.O_RDONLY | constants.O_NOFOLLOW);
   } catch {
     // tolerates: unreadable or symlink source artifact is treated as uncaptured so slow path runs.
     return false;
   }
   try {
-    const metadata = await handle.stat();
+    const metadata = fstatSync(fd);
     if (!metadata.isFile() || metadata.size > MAX_INDEX_BYTES) return false;
-    const raw: unknown = JSON.parse(await handle.readFile('utf8'));
+    const raw: unknown = JSON.parse(readFileSync(fd, 'utf8'));
     if (!isRecord(raw)) return false;
     if (
       raw.schema !== 'node-release-source-artifact/v1' ||
@@ -235,7 +248,7 @@ async function isAvailableSourceArtifact(
     // tolerates: malformed source artifact is treated as uncaptured so slow path runs verification.
     return false;
   } finally {
-    await handle.close();
+    closeSync(fd);
   }
 }
 
@@ -282,7 +295,7 @@ export function createObservationIndexStateCache(): ObservationIndexStateCache {
       const directory = path.join(stateRoot, 'source-evidence');
       let names: string[];
       try {
-        names = await readdir(directory);
+        names = readdirSync(directory);
       } catch (error: unknown) {
         if (isMissing(error)) {
           availableEvidenceStatKeys.clear();

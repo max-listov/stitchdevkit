@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { open, rename, rm, stat } from 'node:fs/promises';
+import { closeSync, openSync, renameSync, rmSync, statSync, writeSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import type { Socket } from 'node:net';
 import path from 'node:path';
@@ -8,27 +8,60 @@ import {
   type ServiceDescriptor,
   serviceCaller,
 } from '@stitchwire/client';
-import { mkdirExactMode, orNullWhenAbsent } from '../../../../src/index.ts';
+import { isMissing, orNullWhenAbsentSync } from '../../../../src/fs-presence.ts';
+import { mkdirExactMode } from '../../../../src/index.ts';
 import type { NodeObservationAuditRecord } from '../observation/audit.ts';
 import type { ResidentNodeReadAuditRecord } from './node-read-contract.ts';
 
 const MAX_AUDIT_BYTES = 16 * 1_048_576;
+const MAX_ENSURED_AUDIT_DIRS = 64;
+const ensuredAuditDirs = new Set<string>();
 
+function rememberAuditDir(directory: string): void {
+  if (ensuredAuditDirs.has(directory)) return;
+  if (ensuredAuditDirs.size >= MAX_ENSURED_AUDIT_DIRS) {
+    const oldest = ensuredAuditDirs.keys().next().value;
+    if (oldest !== undefined) ensuredAuditDirs.delete(oldest);
+  }
+  ensuredAuditDirs.add(directory);
+}
+
+/**
+ * Append one audit line on the calling thread: every resident read appends a ~150-byte line
+ * dozens of times a minute, and five asynchronous `fs/promises` calls per line woke Bun's thread
+ * pool hundreds of times a minute for one append.
+ */
 export async function appendResidentReadAudit(
   auditFile: string,
   record: ResidentNodeReadAuditRecord | NodeObservationAuditRecord,
 ): Promise<void> {
-  await mkdirExactMode(path.dirname(auditFile), { mode: 0o750, recursive: true });
-  const current = await orNullWhenAbsent(() => stat(auditFile));
-  if (current && current.size >= MAX_AUDIT_BYTES) {
-    await rm(`${auditFile}.1`, { force: true });
-    await rename(auditFile, `${auditFile}.1`);
+  const directory = path.dirname(auditFile);
+  if (!ensuredAuditDirs.has(directory)) {
+    await mkdirExactMode(directory, { mode: 0o750, recursive: true });
+    rememberAuditDir(directory);
   }
-  const handle = await open(auditFile, 'a', 0o640);
+  const line = `${JSON.stringify(record)}\n`;
+  const appendSync = () => {
+    const current = orNullWhenAbsentSync(() => statSync(auditFile));
+    if (current && current.size >= MAX_AUDIT_BYTES) {
+      rmSync(`${auditFile}.1`, { force: true });
+      renameSync(auditFile, `${auditFile}.1`);
+    }
+    const fd = openSync(auditFile, 'a', 0o640);
+    try {
+      writeSync(fd, line);
+    } finally {
+      closeSync(fd);
+    }
+  };
   try {
-    await handle.writeFile(`${JSON.stringify(record)}\n`);
-  } finally {
-    await handle.close();
+    appendSync();
+  } catch (error: unknown) {
+    if (!isMissing(error)) throw error;
+    ensuredAuditDirs.delete(directory);
+    await mkdirExactMode(directory, { mode: 0o750, recursive: true });
+    rememberAuditDir(directory);
+    appendSync();
   }
 }
 

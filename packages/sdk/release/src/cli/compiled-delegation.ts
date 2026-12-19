@@ -36,6 +36,7 @@ const ProjectWorkspaceCommands: ReadonlySet<string> = new Set([
   'doctor',
   'quality',
   'verify',
+  'land',
 ]);
 
 function extractWorkspaceCandidatePaths(
@@ -86,6 +87,11 @@ function extractWorkspaceCandidatePaths(
         continue;
       }
       push(arg);
+    }
+  } else if (subcommand === 'land') {
+    for (let i = 0; i < args.length; i += 1) {
+      const next = args[i + 1];
+      if (args[i] === '--checkout' && next && !next.startsWith('-')) push(next);
     }
   } else if (subcommand === 'verify') {
     for (let i = 0; i < args.length; i += 1) {

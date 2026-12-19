@@ -1,6 +1,6 @@
 import { readNodeMemoryPauses } from '../../run/node-memory-pauses.ts';
 import { readResolvedNodeQueue } from '../../run/node-queue.ts';
-import { readRunArrivals } from '../../run/queue-arrivals.ts';
+import { readRecentRunArrivals } from '../../run/queue-arrivals.ts';
 import { resolveNodeQueueState } from '../run-policy.ts';
 import type { AppendNodeEventInput, NodeEventWatermarks } from './journal.ts';
 
@@ -38,7 +38,7 @@ export async function indexRunSource(
     // subsequent snapshot or have left. A concurrent arrival can appear in the
     // snapshot first, so keep the previous active and queued ids for deduplication.
     // tolerates: a damaged observation file must not suppress live queue changes.
-    const arrivals = await readRunArrivals(node.stateRoot).catch(() => null);
+    const arrivals = await readRecentRunArrivals(node.stateRoot).catch(() => null);
     const timestamp = now().toISOString();
     const queue = await readResolvedNodeQueue(node, timestamp, { now });
     if (queue.status !== 'ok') return watermarks;

@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto';
+import { lstatSync, readFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { sha256Hex } from '../../../../src/canonical-json.ts';
+import { orNullWhenAbsentSync, readTextOrNullSync } from '../../../../src/fs-presence.ts';
 import {
   commandText,
   declaredEnvironment,
@@ -222,6 +224,110 @@ async function witnessOne(
   return { at, present: true, digest: hash.digest('hex'), entries, truncated };
 }
 
+/** The part of a read that walks the tree: `git status` and the witnesses. */
+async function walkWorktree(input: {
+  root: string;
+  witnesses?: readonly string[];
+  git: WorktreeCommand;
+  maxWitnessEntries?: number;
+}): Promise<{ status: string; witnesses: WorktreeWitness[] }> {
+  const status = await input.git([
+    'status',
+    '--porcelain',
+    '--untracked-files=all',
+    '-z',
+  ]);
+  if (status.code !== 0)
+    throw new Error(
+      `worktree-status-unreadable: ${input.root} (git exit ${status.code})`,
+    );
+  const witnesses = await Promise.all(
+    (input.witnesses ?? []).map((at) =>
+      witnessOne(input.root, at, input.maxWitnessEntries ?? MAX_WORKTREE_WITNESS_ENTRIES),
+    ),
+  );
+  return { status: status.stdout, witnesses };
+}
+
+/**
+ * What a watched tree remembers of its last read: the walk that `git status` and the witnesses
+ * make, kept while the watch has seen no event since it began and HEAD names the same commit on
+ * the same branch.
+ *
+ * A subscription lives 25 s and its reader renews it, and every renewal opens with a read: a
+ * panel holding eight trees open asked `git status --untracked-files=all` sixteen to twenty-four
+ * times a minute of trees where nothing had moved, and that was most of the resident read
+ * service's core. The watch hears every write to the tree, its `.gitignore` files, the index and
+ * HEAD; HEAD and the branch are asked again on every read, so a ref that moves without touching
+ * the index (`reset --soft`, `update-ref`) still walks the tree again.
+ */
+/**
+ * Resolves `HEAD` and the current branch directly from loose git files when the checkout uses a
+ * standard `.git/HEAD` + loose `refs/heads/<branch>` layout. Any packed ref, unborn branch, linked
+ * worktree `commondir`, reftable store or unreadable path returns `null` so the caller falls back
+ * to `git rev-parse` / `git symbolic-ref`.
+ */
+function readLooseGitHead(
+  root: string,
+): { head: string | null; branch: string | null } | null {
+  try {
+    const dotGit = path.join(root, '.git');
+    const dotGitStats = lstatSync(dotGit);
+    let gitDir: string;
+    if (dotGitStats.isDirectory()) {
+      gitDir = dotGit;
+    } else if (dotGitStats.isFile()) {
+      const pointer = readFileSync(dotGit, 'utf8').trim();
+      if (!pointer.startsWith('gitdir:')) return null;
+      gitDir = path.resolve(root, pointer.slice('gitdir:'.length).trim());
+      if (
+        orNullWhenAbsentSync(() => lstatSync(path.join(gitDir, 'commondir'))) !== null
+      ) {
+        return null;
+      }
+    } else {
+      return null;
+    }
+    if (orNullWhenAbsentSync(() => lstatSync(path.join(gitDir, 'reftable'))) !== null) {
+      return null;
+    }
+    const rawHead = readTextOrNullSync(path.join(gitDir, 'HEAD'))?.trim();
+    if (!rawHead) return null;
+    if (GitShaSchema.safeParse(rawHead).success) {
+      return { head: rawHead, branch: null };
+    }
+    if (!rawHead.startsWith('ref: refs/heads/')) return null;
+    const branch = rawHead.slice('ref: refs/heads/'.length).trim();
+    if (!branch || /[\0\r\n]/.test(branch)) return null;
+    const headsDir = path.join(gitDir, 'refs', 'heads');
+    const refFile = path.resolve(headsDir, branch);
+    const relativeRef = path.relative(headsDir, refFile);
+    if (!relativeRef || relativeRef.startsWith('..') || path.isAbsolute(relativeRef)) {
+      return null;
+    }
+    const rawSha = readTextOrNullSync(refFile)?.trim();
+    if (!rawSha || !GitShaSchema.safeParse(rawSha).success) return null;
+    return { head: rawSha, branch };
+  } catch {
+    // tolerates: non-standard, packed or unreadable git ref layouts fall back to spawning git.
+    return null;
+  }
+}
+
+export type WorktreeReadMemo = {
+  /** Moves on every event the watch of this tree delivers. */
+  generation: () => number;
+  last: {
+    generation: number;
+    head: string | null;
+    branch: string | null;
+    witnessKey: string;
+    status: string;
+    witnesses: WorktreeWitness[];
+    summary: WorktreeSummary;
+  } | null;
+};
+
 /**
  * Read one worktree the way the node can: ask git, and witness what was asked
  * for.
@@ -239,30 +345,56 @@ export async function readWorktreeSummary(input: {
   git: WorktreeCommand;
   /** Injected so the bound is provable without building a tree the size of it. */
   maxWitnessEntries?: number;
+  /** The watch's memory of this tree: an unchanged tree is not walked again. */
+  memo?: WorktreeReadMemo;
 }): Promise<WorktreeSummary> {
-  const [head, branch, status] = await Promise.all([
-    input.git(['rev-parse', 'HEAD']),
-    input.git(['symbolic-ref', '--short', 'HEAD']),
-    input.git(['status', '--porcelain', '--untracked-files=all', '-z']),
-  ]);
-  if (status.code !== 0)
-    throw new Error(
-      `worktree-status-unreadable: ${input.root} (git exit ${status.code})`,
-    );
-  const witnesses = await Promise.all(
-    (input.witnesses ?? []).map((at) =>
-      witnessOne(input.root, at, input.maxWitnessEntries ?? MAX_WORKTREE_WITNESS_ENTRIES),
-    ),
-  );
+  const generation = input.memo?.generation();
+  const looseHead = readLooseGitHead(input.root);
+  let head: string | null;
+  let branch: string | null;
+  if (looseHead !== null) {
+    head = looseHead.head;
+    branch = looseHead.branch;
+  } else {
+    const [headAnswer, branchAnswer] = await Promise.all([
+      input.git(['rev-parse', 'HEAD']),
+      input.git(['symbolic-ref', '--short', 'HEAD']),
+    ]);
+    head = headAnswer.code === 0 ? headAnswer.stdout.trim() : null;
+    branch = branchAnswer.code === 0 ? branchAnswer.stdout.trim() : null;
+  }
+  const witnessKey = JSON.stringify(input.witnesses ?? []);
+  const kept = input.memo?.last;
+  if (
+    kept &&
+    kept.generation === generation &&
+    kept.head === head &&
+    kept.branch === branch &&
+    kept.witnessKey === witnessKey
+  ) {
+    return kept.summary;
+  }
+  const walked = await walkWorktree(input);
   const summary = {
     schema: 'node-worktree-summary/v1',
-    head: head.code === 0 ? head.stdout.trim() : null,
-    branch: branch.code === 0 ? branch.stdout.trim() : null,
-    changes: countWorktreeChanges(status.stdout),
-    witnesses,
+    head,
+    branch,
+    changes: countWorktreeChanges(walked.status),
+    witnesses: walked.witnesses,
   };
   const revision = sha256Hex(
     JSON.stringify([summary.head, summary.branch, summary.changes, summary.witnesses]),
   );
-  return WorktreeSummarySchema.parse({ ...summary, revision });
+  const validated = WorktreeSummarySchema.parse({ ...summary, revision });
+  if (input.memo && generation !== undefined) {
+    input.memo.last = {
+      ...walked,
+      generation,
+      head,
+      branch,
+      witnessKey,
+      summary: validated,
+    };
+  }
+  return validated;
 }

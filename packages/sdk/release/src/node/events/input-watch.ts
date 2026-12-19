@@ -4,6 +4,7 @@ import { appsControlJournal } from '../../apps-control/journal.ts';
 import { runQueueFile } from '../../run/admission-queue.ts';
 import { runAdmissionsFile } from '../../run/admission-registry.ts';
 import { runArrivalsFile } from '../../run/queue-arrivals.ts';
+import { RELEASE_MEMORY_PAUSES } from '../memory/stand-pause.ts';
 import { roots } from '../observation/observation-journal-layout.ts';
 
 /**
@@ -18,7 +19,7 @@ export function watchEventInputs(input: {
   onChange: (file: string) => void;
 }) {
   const sources: FSWatcher[] = [];
-  let queue: { root: string; watcher: FSWatcher } | undefined;
+  let queue: { root: string; watcher: FSWatcher; pauseWatcher?: FSWatcher } | undefined;
 
   function subscribe(directory: string, accepts: (name: string) => boolean) {
     try {
@@ -60,16 +61,24 @@ export function watchEventInputs(input: {
     followQueue(root: string) {
       if (queue?.root === root) return;
       queue?.watcher.close();
+      queue?.pauseWatcher?.close();
       const names = new Set(
         [runAdmissionsFile(root), runQueueFile(root), runArrivalsFile(root)].map((file) =>
           path.basename(file),
         ),
       );
       const watcher = subscribe(root, (name) => names.has(name));
-      queue = watcher ? { root, watcher } : undefined;
+      const pauseWatcher = subscribe(
+        path.join(root, RELEASE_MEMORY_PAUSES),
+        (name) => json(name) || name === 'history.jsonl',
+      );
+      queue = watcher
+        ? { root, watcher, ...(pauseWatcher ? { pauseWatcher } : {}) }
+        : undefined;
     },
     close() {
       queue?.watcher.close();
+      queue?.pauseWatcher?.close();
       for (const watcher of sources) watcher.close();
     },
   };

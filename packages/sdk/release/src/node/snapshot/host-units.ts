@@ -5,6 +5,7 @@ import {
   STAGE_QUERY_TIMEOUT_MS,
   type StageCapture,
 } from '../../engine/command.ts';
+import type { HostAppsSystemdObservation } from '../../host-apps/driver-contract.ts';
 import type { NodeThirdPartyDeclaration } from '../../runtime/driver/third-party.ts';
 import type { NodeUnitDeclaration } from '../../runtime/target/unit-declarations.ts';
 import type { UnitsSectionDataWriter } from './section-contracts-extra.ts';
@@ -75,6 +76,44 @@ export async function readUnitBootStartsDefault(
       unit,
       own === 'static' ? bootStartOf(states.get(timerOf(unit))) : bootStartOf(own),
     );
+  }
+  return starts;
+}
+
+/**
+ * Derive boot-start booleans from `UnitFileState` already collected during this snapshot read,
+ * falling back to `systemctl show` only for units absent from `observed` or marked `static`
+ * without an already-observed `.timer` unit.
+ */
+export async function readUnitBootStartsFromObservations(
+  units: readonly string[],
+  observed: ReadonlyMap<string, HostAppsSystemdObservation>,
+  capture: StageCapture = runStageCommand,
+): Promise<ReadonlyMap<string, boolean | null>> {
+  const starts = new Map<string, boolean | null>();
+  if (units.length === 0) return starts;
+  const timerOf = (unit: string) => unit.replace(/\.service$/, '.timer');
+  const unresolved: string[] = [];
+  for (const unit of units) {
+    const entry = observed.get(unit);
+    if (entry === undefined || entry.unitFileState === undefined) {
+      unresolved.push(unit);
+      continue;
+    }
+    if (entry.unitFileState === 'static') {
+      const timerEntry = observed.get(timerOf(unit));
+      if (timerEntry?.unitFileState !== undefined) {
+        starts.set(unit, bootStartOf(timerEntry.unitFileState));
+      } else {
+        unresolved.push(unit);
+      }
+      continue;
+    }
+    starts.set(unit, bootStartOf(entry.unitFileState));
+  }
+  if (unresolved.length > 0) {
+    const fetched = await readUnitBootStartsDefault(unresolved, capture);
+    for (const [unit, value] of fetched) starts.set(unit, value);
   }
   return starts;
 }

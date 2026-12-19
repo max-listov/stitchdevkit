@@ -4,7 +4,7 @@ description: Unified systemd development stands from devkit.config.ts or devkit.
 type: architecture
 status: active
 created: 2026-11-23 21:38 +08:00
-updated: 2026-12-18 15:04 +04:00
+updated: 2026-12-19 10:40 +04:00
 ---
 
 # Development stands (`devkit-dev`) and node parking
@@ -111,7 +111,7 @@ devkit-dev status [role...] [--json]           # live state, PID, restarts, star
 devkit-dev ready [role...] [--wait <s>] [--json]
 devkit-dev ports [role...] [--json]
 devkit-dev graph [--json]
-devkit-dev logs [role...] [-f|--follow] [-n|--lines <count>]
+devkit-dev logs [role...] [-f|--follow] [-n|--lines <count>] [--since <when>] [--match <text>] [--json]
 devkit-dev remove [--sync-memory-policy]       # stop, disable, unlink owned units, prune memory policy
 ```
 
@@ -134,6 +134,15 @@ When no declaration exists in the directory ancestry, `devkit-dev` falls back to
   read in UTC, launchd's process start from `ps -o lstart`), or `null` when the role runs no process.
   Both are whole seconds rounded down: a process started at 08:52:19.077 reads `08:52:19.000Z`, so a
   start is compared with another moment at the second, not the millisecond. The text form prints them as `restarts=<n> since=<iso>`.
+- **`logs [role...] [--since <when>] [--match <text>]` (`dev-stand/observe.ts`):** `--match` finds
+  a literal, case-sensitive substring across the whole window: on Linux `journalctl --grep` searches
+  it (newest first with `--reverse`, then turned oldest first), so `-n` bounds what is found, not
+  what is looked at; on macOS the role's log and its rotated copies are read whole, keeping only the
+  last `-n` lines that fall in the window and match. Reading the last 5,000 entries and filtering
+  them found 22 of 210 matches in a day of a busy unit and said nothing about the rest. A read whose
+  answer outgrows the 8 MiB a read may return refuses as `dev-stand-logs-output-budget-exceeded`,
+  naming the units and what to ask instead. The node's target log read and the host apps journal
+  search the same way.
 - **`ports [role...] [--json]`:** reads the listening TCP ports of all processes inside each
   selected role's systemd control group.
 - **`graph [--json]`:** reports provider-first start wave `order`, per-role `dependsOn` conditions,
@@ -260,6 +269,11 @@ naming up to five of them; a process whose directory the node cannot read refuse
 Only a loaded systemd unit (`LoadState=loaded`) can be stopped or started. Any unloaded unit
 (`LoadState=not-found`) or `systemctl show` failure is treated fail-closed as `unknown`: the stand
 is not parked, no unit is stopped, and no files are deleted.
+
+A read observes the roles of every stand with one `systemctl show` naming all their units, and
+takes each record by the `Id` it states. A unit the batch does not answer for by its own name (an
+alias answers under the unit it points at) and a batch that fails are asked unit by unit, so the
+status is the one a lone `systemctl show` gives.
 
 ### Safe stopping, starting, and disk cleanup
 
@@ -390,10 +404,23 @@ keeps two files of 4 MiB each and is carried to the node event journal as `app.c
   multi-GB `reclaimableBytes` walks behind a singleflight cache while keeping anchored path
   safety, live systemd role status, and pin state live on every read. A byte count is kept until a
   recoverable path changes its inode or modification time (an install that adds or removes entries
-  changes it), a park or a wake happens, or an hour passes; a source scan is reused for a minute.
+  changes it), a park or a wake happens, or six hours pass (one round over 29 stands and 22 GB is
+  27 s of a core); a source scan is reused for five minutes, with initial expirations staggered
+  across ten buckets inside that five-minute window (never exceeding the TTL) so stands warmed
+  together on startup do not expire and re-walk all at once, and `scanStandSources` uses
+  `readdirSync(..., { withFileTypes: true })` to skip directory and symlink `lstatSync` calls.
+  Unchanged unit roles, checkout paths and node unit declarations are memoized by stat fingerprint.
+  Whether a recoverable path is there is
+  read on every read, under one held walk per parent directory (`inspectStandRecoverablePresence`):
+  opening and resolving the stand's root again for each of its paths cost 40 ms of a core per read
+  on 28 stands, one walk per parent 23 ms.
   Both answer what the read shows and decide nothing: the sweep that parks measures the tree and
-  walks its sources itself, so a resident read costs a node with 28 stands one source walk a minute
-  rather than one per read. A later schema version
+  walks its sources itself, so a resident read costs a node with 28 stands one source walk every
+  five minutes rather than one per read. The resident runs one byte walk at a time: after a restart every count
+  is cold, and a walk per stand started at once left other reads waiting behind all of them on every
+  turn of the event loop. A read waits up to its inline budget only for the walk that runs now; a
+  stand whose walk is queued behind another reads `reclaimableBytes: null` until its walk is done.
+  A later schema version
   (`node-dev-stands-read/vN`, N ≥ 2 without leading zeros) returns
   `status: 'unsupported-domain-version'`; any malformed tag returns `malformed` at
   `result.schema`.

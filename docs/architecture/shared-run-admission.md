@@ -4,7 +4,7 @@ description: One node slot, workload lifetime and enforcement envelope for all c
 type: architecture
 status: active
 created: 2026-10-01 22:54 +07:00
-updated: 2026-12-17 15:27 +04:00
+updated: 2026-12-18 19:32 +04:00
 ---
 
 # Shared admission of resource-bounded runs
@@ -205,9 +205,15 @@ instead of blocking admission; corrupt `run-actor/v1` sidecars fail `readNodeQue
 
 Every process a run starts shares one directory of compiler places (`DEVKIT_COMPILER_SLOTS`,
 `packages/sdk/src/compiler-admission.ts`): the workers of `bun test --parallel=N`, the shards of
-`--shards`, whatever the command starts. `devkit-run` names the directory in the run's scratch, as
-the gate names its own for its stages and workers; a run whose environment already names one keeps
-it. Without it each process held three compilers of its own, and `--parallel=2` held six.
+`--shards`, whatever the command starts. `devkit-run` names the directory in the run's scratch; a
+run whose environment already names one keeps it. Without it each process held three compilers of
+its own, and `--parallel=2` held six.
+
+The gate decides its places once, for all its stages, in its own scratch (`scripts/gates.ts`), and
+hands the directory and the weight log to the gate account, so the native lanes, which keep root,
+and the ordinary stages take the same places. While each stage decided for itself, the suite and the
+native lane, which run beside each other in one scope, each took the whole 9 GiB envelope for two
+compilers: four `tsc` of 2.3 GiB met in the scope, and the kernel killed two of them and the run.
 
 How many places the run has follows from what one compiler weighs
 (`packages/sdk/release/src/node/run-compiler-places.ts`): `min(3, floor(memory × 2/3 / weight))`,
@@ -1191,6 +1197,17 @@ A shared store requires a separate consumer pilot under
 
 The cold release candidate, the isolated local-check candidate and the direct source-gate workspace
 use the same managed install/prune for an exact declared `bun install --frozen-lockfile`.
+On the operator's machine — the local check, the direct source gates and a producer's build — the
+install keeps the packages it downloaded in the user's install cache between runs
+(`~/.cache/stitchdevkit/install-cache`, `packages/sdk/release/src/build/operator-install-cache.ts`).
+It used to start from an empty cache it deleted afterwards, so every release downloaded every package
+again: 61 and 69 s of two releases of one consumer, 19 minutes apart, with the same `bun.lock`. With
+the packages already held, Bun links them instead (the same monorepo: 13.3 s from an empty cache, 2.5 s
+from a warm one on a Linux node), and the tree it builds is still the one the frozen lockfile names.
+Installs hold the cache shared. Bun's cache only grows, so it is started again after eight distinct
+lockfiles, and only while no install holds it: the reset asks for it alone without waiting, and an
+install already running moves it to the next idle moment. The node's own release install keeps its
+leased cache below.
 Custom install commands keep their declared semantics; automatic prune does not extend them.
 An editable development source and an active serving workspace are not disposable boundaries.
 

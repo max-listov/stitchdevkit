@@ -1,7 +1,7 @@
-import { readdir } from 'node:fs/promises';
+import { readdirSync } from 'node:fs';
 import path from 'node:path';
 import type { z } from 'zod';
-import { orNullWhenAbsent } from '../../../src/fs-presence.ts';
+import { orNullWhenAbsentSync } from '../../../src/fs-presence.ts';
 import {
   type NodeRunProgress,
   type RunProgressHistoryFile,
@@ -200,7 +200,7 @@ export async function readNodeMemoryPauses(
 
   let entries: string[] | null;
   try {
-    entries = await orNullWhenAbsent(() => readdir(records));
+    entries = orNullWhenAbsentSync(() => readdirSync(records));
   } catch (error) {
     return unavailable('records-unreadable', error);
   }

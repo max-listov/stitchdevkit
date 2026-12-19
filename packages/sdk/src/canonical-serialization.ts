@@ -33,7 +33,6 @@ export class CanonicalJsonLimitError extends TypeError {
   }
 }
 
-const ARRAY_INDEX_RE = /^(0|[1-9][0-9]*)$/;
 const MAX_ARRAY_LENGTH = 2 ** 32 - 1;
 
 function jsonStringSize(text: string, budget: number): number {
@@ -73,143 +72,160 @@ function compareCodeUnits(left: string, right: string): number {
   return 0;
 }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function canonicalText(value: unknown): string | undefined {
-  if (Array.isArray(value)) {
-    return `[${Array.from(value, (item) => canonicalText(item) ?? 'null').join(',')}]`;
-  }
-  if (!isPlainRecord(value)) return JSON.stringify(value);
-  const members: string[] = [];
-  for (const key of Object.keys(value).sort(compareCodeUnits)) {
-    const text = canonicalText(value[key]);
-    if (text !== undefined) members.push(`${JSON.stringify(key)}:${text}`);
-  }
-  return `{${members.join(',')}}`;
-}
-
-function snapshotJsonData(
+function serializeCanonicalJson(
   value: unknown,
   limits: { maxDepth: number; maxNodes: number; maxBytes: number },
-): { ok: true; value: unknown } | { ok: false; refusal: CanonicalJsonRefusal } {
+): { ok: true; text: string } | { ok: false; refusal: CanonicalJsonRefusal } {
   let refusal: CanonicalJsonRefusal | undefined;
   const refuse = (reason: CanonicalJsonRefusal): false => {
     refusal ??= reason;
     return false;
   };
   const ancestors = new Set<object>();
+  const parts: string[] = [];
   let nodes = 0;
   let bytes = 0;
   const charge = (amount: number): boolean => {
     bytes += amount;
     return bytes <= limits.maxBytes || refuse('bytes');
   };
-  const chargeText = (text: string): boolean =>
-    charge(jsonStringSize(text, limits.maxBytes - bytes));
-
-  const visit = (
-    item: unknown,
-    depth: number,
-    target: Record<string, unknown> | unknown[] | undefined,
-    key: string | undefined,
-  ): boolean => {
-    if (++nodes > limits.maxNodes) return refuse('nodes');
-    if (depth > limits.maxDepth) return refuse('depth');
-    let captured: unknown = item;
-    if (item === null) {
-      if (!charge(4)) return false;
-    } else if (typeof item === 'string') {
-      if (!chargeText(item)) return false;
-    } else if (typeof item === 'boolean') {
-      if (!charge(item ? 4 : 5)) return false;
-    } else if (typeof item === 'number') {
-      if (!Number.isFinite(item)) return refuse('not-json');
-      if (Object.is(item, -0)) return refuse('negative-zero');
-      if (!charge(String(item).length)) return false;
-    } else {
-      if (typeof item !== 'object') return refuse('not-json');
-      if (ancestors.has(item)) return refuse('cycle');
-      const array = Array.isArray(item);
-      const prototype: unknown = Object.getPrototypeOf(item);
-      if (
-        array
-          ? prototype !== Array.prototype
-          : prototype !== Object.prototype && prototype !== null
-      ) {
-        return refuse('not-json');
-      }
-      let length = 0;
-      if (array) {
-        const descriptor = Object.getOwnPropertyDescriptor(item, 'length');
-        if (!descriptor || !('value' in descriptor)) return refuse('not-json');
-        const capturedLength: unknown = descriptor.value;
-        if (
-          typeof capturedLength !== 'number' ||
-          !Number.isInteger(capturedLength) ||
-          capturedLength < 0 ||
-          capturedLength > MAX_ARRAY_LENGTH
-        ) {
-          return refuse('not-json');
-        }
-        length = capturedLength;
-        if (length > limits.maxNodes - nodes) return refuse('nodes');
-        if (Math.max(2, length * 2 + 1) > limits.maxBytes - bytes) return refuse('bytes');
-      }
-      const keys = Reflect.ownKeys(item);
-      if (keys.length > limits.maxNodes - nodes + (array ? 1 : 0)) {
-        return refuse('nodes');
-      }
-      if (array && keys.length !== length + 1) return refuse('not-json');
-      if (!charge(2)) return false;
-      const copy: Record<string, unknown> | unknown[] | undefined = target
-        ? array
-          ? []
-          : {}
-        : undefined;
-      ancestors.add(item);
-      try {
-        let members = 0;
-        for (const memberKey of keys) {
-          if (array && memberKey === 'length') continue;
-          if (typeof memberKey !== 'string') return refuse('not-json');
-          if (array && (!ARRAY_INDEX_RE.test(memberKey) || Number(memberKey) >= length)) {
-            return refuse('not-json');
-          }
-          const descriptor = Object.getOwnPropertyDescriptor(item, memberKey);
-          if (!descriptor?.enumerable || !('value' in descriptor)) {
-            return refuse('not-json');
-          }
-          const memberValue: unknown = descriptor.value;
-          if (!array && memberValue === undefined) {
-            if (++nodes > limits.maxNodes) return refuse('nodes');
-            continue;
-          }
-          if (members++ > 0 && !charge(1)) return false;
-          if (!array && (!chargeText(memberKey) || !charge(1))) return false;
-          if (!visit(memberValue, depth + 1, copy, memberKey)) return false;
-        }
-        captured = copy;
-      } finally {
-        ancestors.delete(item);
+  const emitString = (text: string): boolean => {
+    const remaining = limits.maxBytes - bytes;
+    if (text.length + 2 > remaining) return refuse('bytes');
+    let cleanAscii = true;
+    for (let index = 0; index < text.length; index += 1) {
+      const unit = text.charCodeAt(index);
+      if (unit < 32 || unit >= 128 || unit === 34 || unit === 92) {
+        cleanAscii = false;
+        break;
       }
     }
-    if (target && key !== undefined) {
-      Object.defineProperty(target, key, {
-        value: captured,
-        enumerable: true,
-        configurable: true,
-        writable: true,
-      });
+    if (cleanAscii) {
+      if (!charge(text.length + 2)) return false;
+      parts.push(`"${text}"`);
+      return true;
     }
+    if (!charge(jsonStringSize(text, remaining))) return false;
+    parts.push(JSON.stringify(text));
     return true;
   };
 
-  const snapshot: { value?: unknown } = {};
+  const visit = (item: unknown, depth: number): boolean => {
+    if (++nodes > limits.maxNodes) return refuse('nodes');
+    if (depth > limits.maxDepth) return refuse('depth');
+    if (item === null) {
+      if (!charge(4)) return false;
+      parts.push('null');
+      return true;
+    }
+    if (typeof item === 'string') {
+      return emitString(item);
+    }
+    if (typeof item === 'boolean') {
+      if (!charge(item ? 4 : 5)) return false;
+      parts.push(item ? 'true' : 'false');
+      return true;
+    }
+    if (typeof item === 'number') {
+      if (!Number.isFinite(item)) return refuse('not-json');
+      if (Object.is(item, -0)) return refuse('negative-zero');
+      const serialized = String(item);
+      if (!charge(serialized.length)) return false;
+      parts.push(serialized);
+      return true;
+    }
+    if (typeof item !== 'object') return refuse('not-json');
+    if (ancestors.has(item)) return refuse('cycle');
+    const array = Array.isArray(item);
+    const prototype: unknown = Object.getPrototypeOf(item);
+    if (
+      array
+        ? prototype !== Array.prototype
+        : prototype !== Object.prototype && prototype !== null
+    ) {
+      return refuse('not-json');
+    }
+    if (array) {
+      const lengthDescriptor = Object.getOwnPropertyDescriptor(item, 'length');
+      if (!lengthDescriptor || !('value' in lengthDescriptor)) return refuse('not-json');
+      const capturedLength: unknown = lengthDescriptor.value;
+      if (
+        typeof capturedLength !== 'number' ||
+        !Number.isInteger(capturedLength) ||
+        capturedLength < 0 ||
+        capturedLength > MAX_ARRAY_LENGTH
+      ) {
+        return refuse('not-json');
+      }
+      if (capturedLength > limits.maxNodes - nodes) return refuse('nodes');
+      if (Math.max(2, capturedLength * 2 + 1) > limits.maxBytes - bytes) {
+        return refuse('bytes');
+      }
+      const keys = Reflect.ownKeys(item);
+      if (keys.length !== capturedLength + 1) return refuse('not-json');
+      if (!charge(2)) return false;
+      parts.push('[');
+      ancestors.add(item);
+      try {
+        for (let index = 0; index < capturedLength; index += 1) {
+          const descriptor = Object.getOwnPropertyDescriptor(item, index);
+          if (!descriptor?.enumerable || !('value' in descriptor)) {
+            return refuse('not-json');
+          }
+          if (index > 0) {
+            if (!charge(1)) return false;
+            parts.push(',');
+          }
+          if (!visit(descriptor.value, depth + 1)) return false;
+        }
+      } finally {
+        ancestors.delete(item);
+      }
+      parts.push(']');
+      return true;
+    }
+    const keys = Reflect.ownKeys(item);
+    if (keys.length > limits.maxNodes - nodes) return refuse('nodes');
+    if (!charge(2)) return false;
+    const entries: Array<[string, unknown]> = [];
+    for (const memberKey of keys) {
+      if (typeof memberKey !== 'string') return refuse('not-json');
+      const descriptor = Object.getOwnPropertyDescriptor(item, memberKey);
+      if (!descriptor?.enumerable || !('value' in descriptor)) {
+        return refuse('not-json');
+      }
+      const memberValue: unknown = descriptor.value;
+      if (memberValue === undefined) {
+        if (++nodes > limits.maxNodes) return refuse('nodes');
+        continue;
+      }
+      entries.push([memberKey, memberValue]);
+    }
+    entries.sort((left, right) => compareCodeUnits(left[0], right[0]));
+    parts.push('{');
+    ancestors.add(item);
+    try {
+      for (let index = 0; index < entries.length; index += 1) {
+        const entry = entries[index];
+        if (!entry) continue;
+        if (index > 0) {
+          if (!charge(1)) return false;
+          parts.push(',');
+        }
+        if (!emitString(entry[0]) || !charge(1)) return false;
+        parts.push(':');
+        if (!visit(entry[1], depth + 1)) return false;
+      }
+    } finally {
+      ancestors.delete(item);
+    }
+    parts.push('}');
+    return true;
+  };
+
   try {
-    return visit(value, 0, snapshot, 'value')
-      ? { ok: true, value: snapshot.value }
+    return visit(value, 0)
+      ? { ok: true, text: parts.join('') }
       : { ok: false, refusal: refusal ?? 'not-json' };
   } catch {
     // tolerates: hostile proxies or throwing property traps are refused as non-JSON data.
@@ -219,7 +235,7 @@ function snapshotJsonData(
 
 /** Finite signed-envelope canonical JSON serializer shared by Node and browser consumers. */
 export function canonicalJson(value: unknown): string {
-  const result = snapshotJsonData(value, CANONICAL_JSON_LIMITS);
+  const result = serializeCanonicalJson(value, CANONICAL_JSON_LIMITS);
   if (!result.ok) throw new CanonicalJsonLimitError(result.refusal);
-  return canonicalText(result.value) ?? 'undefined';
+  return result.text;
 }

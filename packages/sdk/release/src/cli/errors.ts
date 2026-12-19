@@ -93,6 +93,9 @@ export function suggestNextCommand(command: string, error: unknown): string {
   if (code === 'dev-stand-declaration-missing') {
     return 'devkit dev --help';
   }
+  if (code === 'dev-stand-logs-output-budget-exceeded') {
+    return 'devkit dev logs <role> -n <fewer lines> --since <shorter window> --match <text>';
+  }
   if (code.startsWith('quick-run-')) {
     return 'devkit process list';
   }

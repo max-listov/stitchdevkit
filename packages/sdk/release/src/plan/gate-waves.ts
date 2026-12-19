@@ -1,5 +1,6 @@
 import { statSync } from 'node:fs';
 import { openRunProgress, type RunProgressSession } from '../../../src/run-progress.ts';
+import type { LocalMemoryAdmissionMode } from '../build/local-memory-admission-mode.ts';
 import { declaredStageConcurrency } from '../build/stage-concurrency.ts';
 import type { ReleaseGateStep } from '../contract/commands.ts';
 import { resolveReleaseCommand } from '../contract/environment.ts';
@@ -25,6 +26,12 @@ import type {
   ReleaseProgressBody,
 } from '../progress/progress-stream.ts';
 import { activeReleaseProgress, progressText } from '../progress/progress-stream.ts';
+import {
+  type CommandMemoryPeaks,
+  sampleCommandMemoryPeaks,
+} from '../system/command-memory-peaks.ts';
+import type { GateMeasurement } from './gate-measurement-contract.ts';
+import { recordGateMeasurement } from './gate-measurements.ts';
 
 /** Bytes of a failed gate's output its event points at: the end of it, where a runner reports. */
 const GATE_FAILURE_TAIL_BYTES = 16_384;
@@ -94,6 +101,7 @@ export async function runGateWaves(input: {
   }));
   const passed = new Set<string>();
   const failures: { wave: number; stepId: string; error: Error }[] = [];
+  const peaks = sampleCommandMemoryPeaks();
   let preparing = waiting.filter((gate) => gate.step.phase === 'prepare').length;
   let running = 0;
   const settled = Promise.withResolvers<void>();
@@ -176,6 +184,7 @@ export async function runGateWaves(input: {
         progress,
         runProgress,
         scopedHandoffRoot,
+        peaks,
       ).then(
         guarded((outcome) => finish(gate, outcome.error)),
         guarded((error: unknown) =>
@@ -189,9 +198,11 @@ export async function runGateWaves(input: {
   try {
     await settled.promise;
   } catch (error) {
+    await peaks.finish();
     await runProgress.finish('failed', failures[0]?.stepId ?? null);
     throw error;
   }
+  await peaks.finish();
   const stopAfter = failedWave();
   const independentFailures =
     input.signal?.aborted === true
@@ -255,10 +266,33 @@ async function runGate(
   progress: ReleaseProgress | null,
   runProgress: RunProgressSession,
   scopedHandoffRoot: string | undefined,
+  peaks: CommandMemoryPeaks,
 ): Promise<{ error: Error | null }> {
   const { command } = step;
   const text = progressText(`${command.executable} ${command.args.join(' ')}`);
   const startedAt = performance.now();
+  let leaderStartedAt: number | null = null;
+  let admission: LocalMemoryAdmissionMode | null = null;
+  /* What the gate spent, split into its wait and its work; said in `gate.finished` and kept for the receipt. */
+  const measured = (outcome: 'passed' | 'failed') => {
+    const finishedAt = performance.now();
+    const ran = leaderStartedAt ?? finishedAt;
+    const measurement: GateMeasurement = {
+      gate: step.id,
+      outcome,
+      queuedMs: Math.round(ran - startedAt),
+      runMs: Math.round(finishedAt - ran),
+      admission,
+      peakRssBytes: peaks.untrack(step.id)?.peakBytes ?? null,
+    };
+    recordGateMeasurement(measurement);
+    return {
+      durationMs: Math.round(finishedAt - startedAt),
+      queuedMs: measurement.queuedMs,
+      admission: measurement.admission,
+      peakRssBytes: measurement.peakRssBytes,
+    };
+  };
   const outputCopy = progress?.gateOutputFile(step.id);
   const childProgress = runProgress.childEnvironment();
   const gateEnv: Record<string, string | undefined> = {
@@ -280,6 +314,13 @@ async function runGate(
     descendants: 'terminate-after-leader',
     output: 'operator',
     timeoutMs: STAGE_COMMAND_CEILING_MS,
+    onLocalAdmission: ({ mode }) => {
+      admission = mode;
+    },
+    onLeaderStarted: (pid) => {
+      leaderStartedAt = performance.now();
+      peaks.track(step.id, pid);
+    },
   };
   if (firstWave && commandWasExecuted(invocation, input.alreadyExecuted ?? [])) {
     void runProgress.finishStep(step.id, 'skipped');
@@ -300,25 +341,27 @@ async function runGate(
   try {
     await runStageCommand(invocation);
     void runProgress.finishStep(step.id, 'passed');
+    const spent = measured('passed');
     progress?.record({
       kind: 'gate.finished',
       gate: step.id,
       command: text,
       outcome: 'passed',
       exitCode: 0,
-      durationMs: Math.round(performance.now() - startedAt),
+      ...spent,
     });
     return { error: null };
   } catch (error) {
     void runProgress.finishStep(step.id, 'failed');
     const failure = error instanceof Error ? error : new Error('Release gate failed');
+    const spent = measured('failed');
     progress?.record({
       kind: 'gate.finished',
       gate: step.id,
       command: text,
       outcome: 'failed',
       exitCode: failure instanceof StageCommandFailed ? failure.exitCode : null,
-      durationMs: Math.round(performance.now() - startedAt),
+      ...spent,
       failure: {
         code: 'gate-failed',
         message: progressText(failure.message.split('\n')[0] ?? failure.message),

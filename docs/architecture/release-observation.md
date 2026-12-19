@@ -4,7 +4,7 @@ description: Stable identity, durable journal, lifecycle events, verified verdic
 type: architecture
 status: active
 created: 2026-08-22
-updated: 2026-12-16 19:18 +04:00
+updated: 2026-12-18 17:25 +04:00
 ---
 
 # Release observation
@@ -435,6 +435,13 @@ The lock order: deploy → evidence → journal; the writer holds the evidence l
 The engine owns `state/runtime/observation`. Each event is one atomically renamed record under
 `entries/`; a process-safe append lock serializes cursor allocation. Cursors are opaque `v1-*`
 tokens. `eventId` is the idempotency key: an exact repeat returns the retained record; a different complete source body under that ID refuses with a source evidence collision.
+
+A reader of the tail (`observationJournalTail`, and the page read on it) lists `entries/` again only
+when the directory moved (`settledDirectoryFingerprint`: its `dev:ino:mtime:ctime`); a directory
+changed within the last second is listed on every read, because two changes inside one tick of the
+file clock leave the same timestamp. Writers list it under their lock and never take a held list. On
+a publishing machine the directory holds thirteen thousand names, and the resident's indexer and
+snapshot listed, filtered and sorted them on every poll.
 
 `readObservationJournal({ afterCursor, limit })` returns one of `ok`, `expired-cursor` or
 `corrupt-record`. Empty `ok` is therefore never confused with retention or corruption. Compaction

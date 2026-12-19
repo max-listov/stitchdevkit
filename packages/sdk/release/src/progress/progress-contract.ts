@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { GitShaSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import { BuildAdmissionContextSchema } from '../build/build-admission-contract.ts';
 import { ReleaseInvocationIdSchema } from '../engine/schema-core.ts';
+import { GateMeasurementSchema } from '../plan/gate-measurement-contract.ts';
 
 /**
  * The progress of one release as events a program reads, `release-progress/v1`.
@@ -156,7 +157,11 @@ export const ReleaseProgressEventSchema = z.discriminatedUnion('kind', [
     command: TextSchema,
     outcome: z.enum(['passed', 'failed', 'satisfied']),
     exitCode: z.number().int().nullable(),
+    /** From the gate's turn in its wave to its end: `queuedMs` of waiting, then its work. */
     durationMs: DurationSchema,
+    queuedMs: GateMeasurementSchema.shape.queuedMs.optional(),
+    admission: GateMeasurementSchema.shape.admission.optional(),
+    peakRssBytes: GateMeasurementSchema.shape.peakRssBytes.optional(),
     failure: ReleaseProgressFailureSchema.optional(),
   }),
   z.object({

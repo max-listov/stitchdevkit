@@ -1,5 +1,5 @@
 import { promisify } from 'node:util';
-import { gunzip, gzip } from 'node:zlib';
+import { gunzip, gzipSync } from 'node:zlib';
 import { z } from 'zod';
 import {
   NODE_SNAPSHOT_GZIP_SCHEMA_ID,
@@ -21,7 +21,12 @@ import type { HostAppsSnapshotV2Response } from './node-read-snapshot-version.ts
 
 // Give the snapshot room for the new row metadata while bounding decompression on both transports.
 const MAX_DECODED_SNAPSHOT_BYTES = 2 * MAX_RESIDENT_NODE_READ_RESPONSE_BYTES;
-const gzipAsync = promisify(gzip);
+/*
+ * The reader expands asynchronously, so its timeout still ends an expansion that would not stop. The
+ * resident compresses synchronously: Bun's asynchronous zlib took 11 to 22 ms of a core to compress
+ * a 144 KB node snapshot that `gzipSync` compresses to the same bytes in under one, for every
+ * snapshot read, and what it compresses is bounded by the decoded limit.
+ */
 const gunzipAsync = promisify(gunzip);
 
 export async function gzipHostAppsSnapshot(
@@ -31,7 +36,7 @@ export async function gzipHostAppsSnapshot(
   if (Buffer.byteLength(json) > MAX_DECODED_SNAPSHOT_BYTES) return null;
   return {
     schema: 'host-apps-snapshot-gzip/v1',
-    base64: (await gzipAsync(json)).toString('base64'),
+    base64: gzipSync(json).toString('base64'),
   };
 }
 
@@ -42,7 +47,7 @@ export async function gzipNodeSnapshot(
   if (Buffer.byteLength(json) > MAX_DECODED_SNAPSHOT_BYTES) return null;
   return {
     schema: NODE_SNAPSHOT_GZIP_SCHEMA_ID,
-    base64: (await gzipAsync(json)).toString('base64'),
+    base64: gzipSync(json).toString('base64'),
   };
 }
 

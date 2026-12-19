@@ -22,6 +22,7 @@ import { verifyInstalledNodeRuntimeLauncher } from '../runtime/node-runtime-stor
 import type { HostAppsDriver, HostAppsSystemdObservation } from './driver-contract.ts';
 import {
   formatJournalctlSinceUtc,
+  journalctlNewestMatchesArgs,
   parseJournalJsonOutput,
   parseLogSinceInstant,
 } from './log-query.ts';
@@ -67,8 +68,10 @@ async function readSystemdJournal(
   const match =
     options.match !== undefined && options.match.length > 0 ? options.match : undefined;
   const sinceMs = sinceInstant !== null ? sinceInstant.getTime() : undefined;
+  /* A window is searched by journalctl itself; a page after a cursor is scanned and filtered here. */
+  const grep = match !== undefined && !cursor;
   const hasPostFilter =
-    match !== undefined || (cursor !== undefined && sinceMs !== undefined);
+    (match !== undefined && !grep) || (cursor !== undefined && sinceMs !== undefined);
   const scanLines = hasPostFilter ? Math.max(lines, 5_000) : Math.max(1, lines);
   const readOptions = {
     ...(options.signal !== undefined ? { signal: options.signal } : {}),
@@ -87,6 +90,7 @@ async function readSystemdJournal(
       ...(!cursor && sinceInstant !== null
         ? ['--since', formatJournalctlSinceUtc(sinceInstant)]
         : []),
+      ...(grep && match !== undefined ? journalctlNewestMatchesArgs(match) : []),
       '--lines',
       String(scanLines),
       ...(cursor ? ['--after-cursor', cursor] : []),
@@ -107,7 +111,8 @@ async function readSystemdJournal(
     }
     return cursor ? { status: 'gap' } : { status: 'unavailable' };
   }
-  const parsed = parseJournalJsonOutput(result.stdout);
+  const read = parseJournalJsonOutput(result.stdout);
+  const parsed = grep ? { ...read, entries: read.entries.toReversed() } : read;
   const filtered = hasPostFilter
     ? parsed.entries.filter((entry) => {
         if (match !== undefined && !entry.line.includes(match)) return false;

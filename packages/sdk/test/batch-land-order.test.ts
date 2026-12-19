@@ -6,6 +6,42 @@ import { writeBatchTree } from './fixtures/batch-land-helpers.ts';
 const temp = temporaryRoots();
 
 describe('orderBatchWritePaths', () => {
+  test('an asset import names the asset: a module beside it with its name and a code extension is not its dependency', async () => {
+    const checkoutRoot = await temp('batch-order-asset-name-');
+    await writeBatchTree(checkoutRoot, {
+      'src/b.ts': "import url from './x.png';\nexport const b = url;\n",
+      'src/x.png': 'not a module',
+      'src/x.png.ts': "import { c } from './c';\nexport const x = c;\n",
+    });
+    const staged: Record<string, string> = {
+      'src/a.ts': "import { b } from './b';\nexport const a = b;\n",
+      'src/c.ts': 'export const c = 1;\n',
+    };
+    const result = await orderBatchWritePaths({
+      paths: Object.keys(staged),
+      checkoutRoot,
+      readSource: async (rel) => staged[rel] ?? null,
+    });
+    expect(result.writeOrder).toEqual(['src/a.ts', 'src/c.ts']);
+  });
+
+  test('a batch whose graph reaches an image import is ordered, and the image is not read as a module directory', async () => {
+    const checkoutRoot = await temp('batch-order-asset-');
+    await writeBatchTree(checkoutRoot, {
+      'src/b.ts':
+        "import url from './x.png';\nimport './dir.ts';\nexport const b = url;\n",
+      'src/x.png': 'not a module',
+      'src/dir.ts/keep': '',
+    });
+    const result = await orderBatchWritePaths({
+      paths: ['src/a.ts'],
+      checkoutRoot,
+      readSource: async (rel) =>
+        rel === 'src/a.ts' ? "import { b } from './b';\nexport const a = b;\n" : null,
+    });
+    expect(result.writeOrder).toEqual(['src/a.ts']);
+  });
+
   test('orders relative, extension-mapped, JSON, workspace package and transitive barrel imports', async () => {
     const checkoutRoot = await temp('batch-order-monorepo-');
     await writeBatchTree(checkoutRoot, {

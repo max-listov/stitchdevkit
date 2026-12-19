@@ -1,5 +1,14 @@
-import { constants } from 'node:fs';
-import { type FileHandle, open } from 'node:fs/promises';
+import {
+  closeSync,
+  constants,
+  fchmodSync,
+  fstatSync,
+  ftruncateSync,
+  openSync,
+  readSync,
+  statSync,
+  writeSync,
+} from 'node:fs';
 import { hostname } from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
@@ -54,10 +63,10 @@ export class KernelFileLockTimeoutError extends Error {
  * The trace of a lock somebody holds, when its writer still lives here. A trace from another
  * machine, without a machine, or of a process that is gone names nobody who holds it now.
  */
-async function readLockTrace(handle: FileHandle): Promise<KernelFileLockHolder | null> {
+function readLockTrace(fd: number): KernelFileLockHolder | null {
   try {
     const buffer = Buffer.alloc(LOCK_TRACE_MAX_BYTES);
-    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+    const bytesRead = readSync(fd, buffer, 0, buffer.length, 0);
     if (bytesRead === 0) return null;
     const text = new TextDecoder('utf-8', { fatal: true }).decode(
       buffer.subarray(0, bytesRead),
@@ -102,50 +111,69 @@ function refusePathKind(lockFile: string, cause: unknown): never {
  * 0600 and shuts the group out), so the owner sets the exact mode through its
  * descriptor, whoever created the file.
  */
-async function openLockFile(
+function openLockFile(
   lockFile: string,
   preserveExisting = false,
-): Promise<{ handle: FileHandle; writable: boolean }> {
+): { fd: number; writable: boolean } {
   try {
     const flags =
       constants.O_RDWR | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW;
-    const handle = await open(
+    const fd = openSync(
       lockFile,
       preserveExisting ? flags | constants.O_EXCL : flags,
       LOCK_FILE_MODE,
     );
-    await restoreLockFileMode(handle).catch(async (cause: unknown) => {
-      await handle.close();
+    try {
+      restoreLockFileMode(fd);
+    } catch (cause) {
+      closeSync(fd);
       throw cause;
-    });
-    return { handle, writable: true };
+    }
+    return { fd, writable: true };
   } catch (cause) {
     const code = errnoCodeOf(cause);
     if (code === 'EACCES' || (preserveExisting && code === 'EEXIST'))
-      return { handle: await openReadOnlyLockFile(lockFile), writable: false };
+      return { fd: openReadOnlyLockFile(lockFile), writable: false };
     return refusePathKind(lockFile, cause);
   }
 }
 
-async function openReadOnlyLockFile(lockFile: string): Promise<FileHandle> {
-  const handle = await open(
-    lockFile,
-    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-  ).catch((cause: unknown) => refusePathKind(lockFile, cause));
+function openReadOnlyLockFile(lockFile: string): number {
+  let fd: number;
   try {
-    if (!(await handle.stat()).isFile())
-      throw new Error(`kernel-file-lock-path-not-regular: ${lockFile}`);
-    return handle;
+    fd = openSync(
+      lockFile,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
   } catch (cause) {
-    await handle.close();
+    return refusePathKind(lockFile, cause);
+  }
+  try {
+    if (!fstatSync(fd).isFile())
+      throw new Error(`kernel-file-lock-path-not-regular: ${lockFile}`);
+    return fd;
+  } catch (cause) {
+    closeSync(fd);
     throw cause;
   }
 }
 
-async function restoreLockFileMode(handle: FileHandle): Promise<void> {
-  const { mode, uid } = await handle.stat();
+function restoreLockFileMode(fd: number): void {
+  const { mode, uid } = fstatSync(fd);
   if ((mode & PERMISSION_BITS) !== LOCK_FILE_MODE && uid === process.geteuid?.())
-    await handle.chmod(LOCK_FILE_MODE);
+    fchmodSync(fd, LOCK_FILE_MODE);
+}
+
+/**
+ * The directory of a lock exists on every take but the first, so it is looked at before it is made.
+ * The descriptor work of a take is synchronous too: each asynchronous file call in Bun is a round
+ * trip through its thread pool, and the node event indexer took two locks every two seconds, which
+ * made the trip most of what a take cost.
+ */
+async function ensureLockDirectory(lockFile: string): Promise<void> {
+  const directory = path.dirname(lockFile);
+  if (statSync(directory, { throwIfNoEntry: false })?.isDirectory()) return;
+  await mkdirExactMode(directory, { mode: 0o750, recursive: true });
 }
 
 /**
@@ -179,28 +207,28 @@ export async function withKernelFileLock<T>(
 ): Promise<T> {
   signal?.throwIfAborted();
   const flock = await kernelFlock();
-  await mkdirExactMode(path.dirname(lockFile), { mode: 0o750, recursive: true });
-  const { handle, writable } = await openLockFile(lockFile, options.preserveExisting);
+  await ensureLockDirectory(lockFile);
+  const { fd, writable } = openLockFile(lockFile, options.preserveExisting);
   const deadline = performance.now() + waitMs;
   try {
-    while (!flock.tryLock(handle.fd, options.mode ?? 'exclusive')) {
+    while (!flock.tryLock(fd, options.mode ?? 'exclusive')) {
       signal?.throwIfAborted();
       const remaining = deadline - performance.now();
       if (remaining <= 0) {
-        const holder = await readLockTrace(handle);
+        const holder = readLockTrace(fd);
         throw new KernelFileLockTimeoutError(lockFile, waitMs, holder);
       }
       await sleepAbortable(Math.min(POLL_MS, remaining), signal);
     }
     // Cancellation revokes a queued claim, never an action already writing under lock.
     signal?.throwIfAborted();
-    if (writable && options.trace !== false) await writeTrace(handle);
+    if (writable && options.trace !== false) writeTrace(fd);
     return await action();
   } finally {
     try {
-      flock.unlock(handle.fd);
+      flock.unlock(fd);
     } finally {
-      await handle.close();
+      closeSync(fd);
     }
   }
 }
@@ -214,9 +242,10 @@ export async function withKernelFileLock<T>(
  * A completed write makes the trace visible while the node runs. The protected
  * action sets the durability of its own records independently.
  */
-async function writeTrace(handle: FileHandle): Promise<void> {
-  await handle.truncate(0);
-  await handle.writeFile(
+function writeTrace(fd: number): void {
+  ftruncateSync(fd, 0);
+  writeSync(
+    fd,
     `${JSON.stringify({
       holder: 'kernel-flock',
       note: 'the flock on the open descriptor is the lock; this line is a trace of who last took it, and a dead pid here blocks nothing',
@@ -237,20 +266,20 @@ async function writeTrace(handle: FileHandle): Promise<void> {
  */
 export async function kernelFileLockIsAvailable(lockFile: string): Promise<boolean> {
   const flock = await kernelFlock();
-  let opened: { handle: FileHandle; writable: boolean };
+  let opened: { fd: number; writable: boolean };
   try {
-    opened = await openLockFile(lockFile);
+    opened = openLockFile(lockFile);
   } catch (error) {
     if (!isMissing(error)) throw error;
     await mkdirExactMode(path.dirname(lockFile), { mode: 0o750, recursive: true });
-    opened = await openLockFile(lockFile);
+    opened = openLockFile(lockFile);
   }
-  const { handle } = opened;
+  const { fd } = opened;
   try {
-    if (!flock.tryLock(handle.fd, 'exclusive')) return false;
-    flock.unlock(handle.fd);
+    if (!flock.tryLock(fd, 'exclusive')) return false;
+    flock.unlock(fd);
     return true;
   } finally {
-    await handle.close();
+    closeSync(fd);
   }
 }

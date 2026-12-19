@@ -211,6 +211,19 @@ describe('devkit CLI machine and workspace delegation', () => {
     const qualityStderr = commandText(qualityDelegated, 'stderr', { trim: false });
     expect(qualityStderr).not.toContain('Cannot find native binding');
     expect(qualityDelegated.exitCode, `${qualityStdout}\n${qualityStderr}`).toBe(0);
+
+    const landDelegated = await runFiniteCommand({
+      argv: [compiledDevkit, 'land', '--help'],
+      cwd: docsRepo,
+      environment: env,
+      descendants: 'terminate-after-leader',
+      output: { capture: { maxBytes: 2 * 1024 * 1024 } },
+      timeoutMs: 30_000,
+    });
+    const landStderr = commandText(landDelegated, 'stderr', { trim: false });
+    expect(landStderr).not.toContain('Cannot find native binding');
+    expect(landDelegated.exitCode, landStderr).toBe(0);
+    expect(commandText(landDelegated, 'stdout', { trim: false })).toContain('prepare');
   }, 180_000);
 
   test('compiled host devkit handles standalone doctor on a repo without installed stitchdevkit without crashing in $bunfs', async () => {
@@ -262,6 +275,19 @@ describe('devkit CLI machine and workspace delegation', () => {
     expect(qualityStandalone.exitCode).toBe(1);
     expect(qualityBareStderr).toContain('quality-project-install-required');
     expect(qualityBareStderr).not.toContain('npm has a bug');
+
+    const landStandalone = await runFiniteCommand({
+      argv: [compiledDevkit, 'land', '--help'],
+      cwd: bareRepo,
+      environment: env,
+      descendants: 'terminate-after-leader',
+      output: { capture: { maxBytes: 2 * 1024 * 1024 } },
+      timeoutMs: 30_000,
+    });
+    const landBareStderr = commandText(landStandalone, 'stderr', { trim: false });
+    expect(landStandalone.exitCode).toBe(1);
+    expect(landBareStderr).toContain('land-project-install-required');
+    expect(landBareStderr).not.toContain('npm has a bug');
 
     /* Passport validation inside compiled $bunfs reports the real DevKit version, not "of an unknown version". */
     await writeFile(

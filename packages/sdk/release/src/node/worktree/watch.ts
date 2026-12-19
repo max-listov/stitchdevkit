@@ -1,8 +1,7 @@
-import { watch } from 'node:fs';
-import { opendir, stat } from 'node:fs/promises';
+import { readdirSync, statSync, watch } from 'node:fs';
 import path from 'node:path';
 import { AppError } from 'stitchkit/server';
-import { isMissing } from '../../../../src/fs-presence.ts';
+import { isMissing, orNullWhenAbsentSync } from '../../../../src/fs-presence.ts';
 import type { WorktreeCommand } from './read.ts';
 
 /** Bounds are independent of the size of ignored build/dependency trees. */
@@ -161,13 +160,12 @@ export async function watchWorktree(input: {
             throw error;
           }
           desired.add(directory);
-          const listing = await opendir(directory).catch((error: unknown) => {
-            if (isMissing(error)) return null;
-            throw error;
-          });
+          const listing = orNullWhenAbsentSync(() =>
+            readdirSync(directory, { withFileTypes: true }),
+          );
           if (!listing) continue;
           let directoryChildren = 0;
-          for await (const entry of listing) {
+          for (const entry of listing) {
             if (closed) break;
             entries += 1;
             if (entries > MAX_SCAN_ENTRIES) throw budgetExceeded();
@@ -201,7 +199,7 @@ export async function watchWorktree(input: {
           .map((relative) => path.join(input.root, relative));
       }
       // Linked worktrees keep HEAD and index outside the checkout.
-      if (!closed && (await stat(path.join(input.root, '.git'))).isFile()) {
+      if (!closed && statSync(path.join(input.root, '.git')).isFile()) {
         const gitDir = await input.git(['rev-parse', '--absolute-git-dir']);
         if (gitDir.code !== 0) throw new Error('worktree-watch-git-directory-unreadable');
         const directory = gitDir.stdout.trim();

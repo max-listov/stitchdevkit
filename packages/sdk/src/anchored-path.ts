@@ -1,4 +1,4 @@
-import { constants } from 'node:fs';
+import { constants, fstatSync, realpathSync } from 'node:fs';
 import { type FileHandle, lstat, open, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -33,14 +33,15 @@ export function anchoredChild(
  * descriptor.
  */
 export async function heldDirectoryIs(
-  directory: FileHandle,
+  directory: { readonly fd: number },
   location: string,
   platform: NodeJS.Platform = process.platform,
 ): Promise<boolean> {
+  // Synchronous: a held descriptor's path is asked on every anchored step (`lstatOrNullSync`).
   if (platform === 'linux')
-    return (await realpath(`/proc/self/fd/${directory.fd}`)) === location;
+    return realpathSync(`/proc/self/fd/${directory.fd}`) === location;
   if ((await realpath(location)) !== location) return false;
-  const [held, named] = await Promise.all([directory.stat(), stat(location)]);
+  const [held, named] = [fstatSync(directory.fd), await stat(location)];
   return held.dev === named.dev && held.ino === named.ino;
 }
 

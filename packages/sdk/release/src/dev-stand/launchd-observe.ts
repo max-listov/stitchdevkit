@@ -3,10 +3,10 @@ import { sha256Hex } from '../../../src/canonical-json.ts';
 import { statOrNull } from '../../../src/fs-presence.ts';
 import {
   extractLogLineTimestamp,
-  filterLogEntries,
   type HostAppsLogEntry,
 } from '../host-apps/log-query.ts';
 import type { NodeMemoryPauseSnapshot } from '../run/node-memory-pauses.ts';
+import { forEachLaunchdLogLine } from '../supervisor/launchd-log-search.ts';
 import {
   inspectLaunchdAgent,
   type LaunchdAgentInspection,
@@ -313,6 +313,54 @@ export async function statusLaunchdDevStand(input: {
   };
 }
 
+/**
+ * The last `lines` lines of a role's whole log that fall in the window and contain `match`, kept as
+ * they are found so memory holds only them. `--since` reads a line without a time as part of the
+ * window when the last timed line before it was, and does not narrow a log that has no times at all,
+ * as `filterLogEntries` does.
+ */
+async function searchLaunchdLog(
+  logPath: string,
+  lines: number,
+  sinceMs: number | undefined,
+  match: string | undefined,
+): Promise<HostAppsLogEntry[]> {
+  const timed: HostAppsLogEntry[] = [];
+  const untimed: HostAppsLogEntry[] = [];
+  const keep = (into: HostAppsLogEntry[], entry: HostAppsLogEntry) => {
+    into.push(entry);
+    if (into.length > lines * 2) into.splice(0, into.length - lines);
+  };
+  let sawTime = false;
+  let lastKnownMs: number | null = null;
+  await forEachLaunchdLogLine(logPath, (line) => {
+    if (match !== undefined && !line.includes(match)) {
+      const ts = extractLogLineTimestamp(line);
+      const ms = ts === null ? Number.NaN : Date.parse(ts);
+      if (Number.isFinite(ms)) {
+        sawTime = true;
+        lastKnownMs = ms;
+      }
+      return;
+    }
+    const entry = { ts: extractLogLineTimestamp(line), line };
+    if (sinceMs === undefined) {
+      keep(timed, entry);
+      return;
+    }
+    keep(untimed, entry);
+    const ms = entry.ts === null ? Number.NaN : Date.parse(entry.ts);
+    if (Number.isFinite(ms)) {
+      sawTime = true;
+      lastKnownMs = ms;
+      if (ms >= sinceMs) keep(timed, entry);
+    } else if (lastKnownMs !== null && lastKnownMs >= sinceMs) {
+      keep(timed, entry);
+    }
+  });
+  return (sinceMs === undefined || sawTime ? timed : untimed).slice(-lines);
+}
+
 /** Read bounded per-role log tails or stream live logs via `driver.followLogFiles` on macOS. */
 export async function logsLaunchdDevStand(input: {
   readonly declaration: DevStandDeclaration;
@@ -356,27 +404,25 @@ export async function logsLaunchdDevStand(input: {
       const info = await statOrNull(logPath);
       if (info === null || info.mtimeMs < input.sinceMs) return [];
     }
-    const scanLines =
-      input.sinceMs !== undefined || input.match !== undefined
-        ? Math.max(input.lines, 5_000)
-        : input.lines;
+    if (input.sinceMs !== undefined || input.match !== undefined) {
+      try {
+        return await searchLaunchdLog(logPath, input.lines, input.sinceMs, input.match);
+      } catch (error) {
+        rethrowLaunchdRefusal(error);
+      }
+    }
     let tail: string;
     try {
-      tail = await readLaunchdLogTail(logPath, scanLines, 4 * 1_048_576);
+      tail = await readLaunchdLogTail(logPath, input.lines, 4 * 1_048_576);
     } catch (error) {
       rethrowLaunchdRefusal(error);
     }
     if (tail.length === 0) return [];
     const trimmed = tail.endsWith('\n') ? tail.slice(0, -1) : tail;
-    const rawEntries: HostAppsLogEntry[] = trimmed.split('\n').map((line) => ({
-      ts: extractLogLineTimestamp(line),
-      line,
-    }));
-    return filterLogEntries({
-      entries: rawEntries,
-      ...(input.sinceMs !== undefined ? { sinceMs: input.sinceMs } : {}),
-      ...(input.match !== undefined ? { match: input.match } : {}),
-    }).slice(-input.lines);
+    return trimmed
+      .split('\n')
+      .map((line) => ({ ts: extractLogLineTimestamp(line), line }))
+      .slice(-input.lines);
   };
 
   if (structured) {

@@ -207,7 +207,13 @@ export async function sweepAbandonedNamedRuns(directory: string): Promise<void> 
       if (unfinished === null || unfinished.mtimeMs >= old) continue;
     }
     if (await namedRunLeaseHeld(directory, id)) continue;
-    await sweepAtomicStaging({ directory: lease, olderThanMs: ABANDONED_AGE_MS });
+    /*
+     * Only the holder of the lease writes in its directory, so a lease nobody holds leaves staging
+     * that no one will finish, however new. An owner killed between publishing its record and
+     * removing the staged copy (`replace: false` links, then unlinks) left one seconds old, and the
+     * hour this kept it for left the directory unremovable.
+     */
+    await sweepAtomicStaging({ directory: lease, olderThanMs: 1 });
     await removeNamedRunRecord(directory, id);
     reclaimed += 1;
     if (reclaimed === 16) break;

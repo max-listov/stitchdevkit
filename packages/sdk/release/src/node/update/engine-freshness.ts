@@ -12,8 +12,14 @@ import { nodeTargetRoot } from '../../../../src/node-target-root.ts';
 import { ReleaseVersionSchema } from '../../../../src/release-version.ts';
 import { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
 import { readHostAppsProfile } from '../../host-apps/profile.ts';
+import {
+  anchoredRegularFileFingerprint,
+  BoundedStatFingerprintCache,
+} from '../../host-apps/stat-fingerprint-cache.ts';
 import { readInstalledAppsVersion } from '../commands/export-inventory.ts';
-import { NodeUpdateResultSchema } from './contract.ts';
+import { type NodeUpdateResult, NodeUpdateResultSchema } from './contract.ts';
+
+const githubUpdateReceiptCache = new BoundedStatFingerprintCache<NodeUpdateResult>(32);
 
 export const NodeEngineFreshnessSchema = z.strictObject({
   schema: z.literal('node-engine-freshness/v1'),
@@ -34,28 +40,50 @@ async function readGithubReleasesFreshness(input: {
   checkedAt: string;
   signal?: AbortSignal;
 }): Promise<NodeEngineFreshness> {
-  // tolerates: no update check has run yet or the receipt is unreadable; freshness stays unavailable without network I/O.
-  const receipt = await createManagedFileBoundary({
-    root: input.stateRoot,
-    maxReadBytes: 262_144,
-  })
-    .then((boundary) =>
-      boundary.read('node-update.json', {
-        rejectSymlinks: true,
-        singleLink: true,
-        stable: true,
-        ...(input.signal ? { signal: input.signal } : {}),
-      }),
-    )
-    .then((file) =>
-      NodeUpdateResultSchema.parse(
-        JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(file.bytes)),
-      ),
-    )
-    .catch((error: unknown) => {
-      if (input.signal?.aborted) throw error;
-      return null;
-    });
+  const receiptKey = path.join(path.resolve(input.stateRoot), 'node-update.json');
+  const receiptFingerprint = await anchoredRegularFileFingerprint(
+    input.stateRoot,
+    'node-update.json',
+    { maxBytes: 262_144, singleLink: true },
+  );
+  const cachedReceipt = githubUpdateReceiptCache.get(receiptKey, receiptFingerprint);
+  let receipt: NodeUpdateResult | null;
+  if (cachedReceipt.hit) {
+    receipt = cachedReceipt.value;
+  } else {
+    // tolerates: no update check has run yet or the receipt is unreadable; freshness stays unavailable without network I/O.
+    receipt = await createManagedFileBoundary({
+      root: input.stateRoot,
+      maxReadBytes: 262_144,
+    })
+      .then((boundary) =>
+        boundary.read('node-update.json', {
+          rejectSymlinks: true,
+          singleLink: true,
+          stable: true,
+          ...(input.signal ? { signal: input.signal } : {}),
+        }),
+      )
+      .then((file) =>
+        NodeUpdateResultSchema.parse(
+          JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(file.bytes)),
+        ),
+      )
+      .catch((error: unknown) => {
+        if (input.signal?.aborted) throw error;
+        return null;
+      });
+    if (receipt !== null && receiptFingerprint !== null) {
+      const afterFingerprint = await anchoredRegularFileFingerprint(
+        input.stateRoot,
+        'node-update.json',
+        { maxBytes: 262_144, singleLink: true },
+      );
+      if (afterFingerprint === receiptFingerprint) {
+        githubUpdateReceiptCache.set(receiptKey, receiptFingerprint, receipt);
+      }
+    }
+  }
   const authority = receipt?.available ?? receipt?.target ?? null;
   if (
     !authority ||

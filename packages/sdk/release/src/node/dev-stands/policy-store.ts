@@ -1,8 +1,8 @@
-import { lstat, readFile, realpath } from 'node:fs/promises';
+import { readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
+import { isMissing, lstatOrNullSync } from '../../../../src/fs-presence.ts';
 import {
-  isMissing,
   mkdirExactMode,
   parseJsonOrNull,
   UtcInstantSchema,
@@ -65,11 +65,11 @@ export function isStandPermanent(
   return false;
 }
 
-async function canonicalizeRoot(projectRoot: string): Promise<string> {
+function canonicalizeRoot(projectRoot: string): string {
   try {
-    const stats = await lstat(projectRoot);
-    if (stats.isSymbolicLink()) return path.resolve(projectRoot);
-    return await realpath(projectRoot);
+    const stats = lstatOrNullSync(projectRoot);
+    if (stats === null || stats.isSymbolicLink()) return path.resolve(projectRoot);
+    return realpathSync(projectRoot);
   } catch {
     // tolerates: a stand whose checkout moved or is temporarily absent still compares by resolved path.
     return path.resolve(projectRoot);
@@ -161,7 +161,7 @@ export async function discoverNodeUnitStands(
 
   const canonicalByRawRoot = new Map<string, string>();
   for (const rawRoot of new Set(discovered.map((entry) => entry.root))) {
-    canonicalByRawRoot.set(rawRoot, await canonicalizeRoot(rawRoot));
+    canonicalByRawRoot.set(rawRoot, canonicalizeRoot(rawRoot));
   }
 
   const byStandId = new Map<string, GroupedStand>();
@@ -262,12 +262,18 @@ function devStandsStateFile(stateRoot: string): string {
 /** Reads `<stateRoot>/dev-stands/state.json`. Absent -> empty state; corrupt/unreadable -> fail-closed error. */
 export async function readDevStandsState(stateRoot: string): Promise<NodeDevStandsState> {
   const file = devStandsStateFile(stateRoot);
-  const raw = await readFile(file, 'utf8').catch((error: unknown) => {
-    if (isMissing(error)) return null;
-    throw new DevStandError('state-unreadable', `dev stands state IO failed: ${file}`, {
-      cause: error,
-    });
-  });
+  let raw: string | null;
+  try {
+    raw = readFileSync(file, 'utf8');
+  } catch (error: unknown) {
+    if (isMissing(error)) {
+      raw = null;
+    } else {
+      throw new DevStandError('state-unreadable', `dev stands state IO failed: ${file}`, {
+        cause: error,
+      });
+    }
+  }
   if (raw === null) return { schema: 'node-dev-stands-state/v1', stands: {} };
   const parsed = NodeDevStandsStateSchema.safeParse(parseJsonOrNull(raw));
   if (!parsed.success) {

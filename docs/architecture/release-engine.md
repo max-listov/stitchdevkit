@@ -4,7 +4,7 @@ description: One-command exact-SHA state machine, immutable outputs and recovery
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-17 23:53 +04:00
+updated: 2026-12-18 19:39 +04:00
 ---
 
 # Release engine
@@ -287,11 +287,28 @@ running. A refusal for lack of memory is issued only on a fresh measurement,
 when nothing is running. Admission in batches waited for the longest command of the batch and took the
 queue only from the head: on one consumer sixteen source gates took 82 s with the longest one
 at 35 s. The graph, prerequisites, deduplication and the full set of gates do not change.
-A command without a known memory budget runs alone with `exclusive-unbudgeted`;
-its peak stays unknown, not zero. This is serialization, not a memory ceiling guarantee.
-A class-only declaration requires an owning node policy; an unavailable measurement or
-a single budget that does not fit yield `LocalBuildMemoryRefusedError` with the code
+A command without a known memory budget runs alone with `exclusive-unbudgeted`.
+This is serialization, not a memory ceiling guarantee.
+A command whose budget does not fit the machine's free memory even with nothing running starts alone
+too (`alone-short-of-memory`): a command that declares nothing starts in exactly that state, so a
+declaration must not turn a passing release red. It is refused only by a bound no order of the commands
+moves: a cgroup limit whose headroom it exceeds, all the memory the machine has, a node run place it does
+not fit, or a machine with no memory free at all. A class-only declaration requires an owning node policy; an unavailable measurement
+or a refused budget yield `LocalBuildMemoryRefusedError` with the code
 `local-build-memory-refused`, a cause and the measured boundary before the payload.
+
+Each gate says what it spent, split where the reader needs it split
+(`packages/sdk/release/src/plan/gate-measurements.ts`): `queuedMs` from its turn in the wave to its
+command's start, `runMs` from that start to its end, the `admission` it was let start with, and
+`peakRssBytes`, the highest resident memory of its process tree that a reading found. One reading of
+the process table, once a second, serves every running gate. A gate shorter than the first reading has
+no peak (`null`), never zero. `gate.finished` in the progress stream carries all four, its
+`durationMs` stays the sum of the wait and the work, and the source-gates timing of the release
+result keeps them as `gates[]`, which the summary prints as one line for the gates together
+(`gates 32 ran 284.7s and queued 230.1s in all · exclusive-unbudgeted ×32`) and one line per gate
+with its work, its wait, its peak and its admission. A consumer's gates that ran one after another
+used to read as 285 s of checks with 62 s for a 0.3 s command; the line now names the cause, and the
+peaks beside it are what `buildResourceLimits.memoryMb` is declared from.
 Admission does not hold memory back from other processes and does not bound a command
 that violates its declared budget. Node hard limits remain a separate acceptance.
 Such a result is always local and

@@ -2,6 +2,18 @@
 
 This register records every breaking change between published minor versions of `stitchdevkit`.
 
+## 0.319.1 → 0.320.0
+
+Starts a local command that declares more memory than the machine has free alone instead of refusing it, splits each gate's time into its queue and its work with its admission and memory peak, keeps the operator's downloaded packages between releases, and starts the resident reader without Bun's timed collections or mimalloc's periodic scavenger thread.
+
+| Area | Now | What to do when upgrading |
+|---|---|---|
+| Local memory admission (`LocalBuildMemoryAdmissionRecord.localMemoryAdmission`) | A command whose declared memory does not fit the machine's free memory with nothing else running starts alone as `alone-short-of-memory` (was refused `headroom-insufficient`). A cgroup headroom it exceeds, more than the machine's total memory, a node run place it does not fit, and a machine with no memory free still refuse it. | A strict reader of the admission record accepts `alone-short-of-memory`; a test that expected the refusal on free memory expects the start. |
+| `gate.finished` progress event | Adds optional `queuedMs`, `admission` and `peakRssBytes`; `durationMs` is unchanged, the wait and the work together. | A strict reader of the progress stream accepts the three fields. |
+| `ReleaseCommandResultSchema` `orchestration[]` | Adds optional `gates[]` (`gate`, `outcome`, `queuedMs`, `runMs`, `admission`, `peakRssBytes`) to the source-gates timing; the summary prints them under `gates`. | Additive; a strict reader of the result accepts `gates`. |
+| Disposable installs on the operator's machine (local check, direct source gates, producer build) | Keep their packages in `~/.cache/stitchdevkit/install-cache` (or `$XDG_CACHE_HOME/stitchdevkit/install-cache`), started again after eight distinct lockfiles. | Nothing; the directory can be removed to give its space back, and the next install downloads again. |
+| Resident reader unit (`stitchdevkit-node-read.service`, the runtime-owner LaunchAgent) | Starts with `BUN_GC_TIMER_DISABLE=1` and `MIMALLOC_SCAVENGER=0`. | `devkit update` rewrites the unit; nothing to change by hand. |
+
 ## 0.318.1 → 0.319.0
 
 Upgrades to `stitchkit@0.147.0` (and `stitchkit-tui@0.5.21`), adopts `parseEnvFileText` and `project.json` schema version 2 (`secret` and `number`, reading version 1 for one release), moves `rules.rawArtifactRegistry` sealed files from `evidence/` to `sources/`, adds macOS `launchd` `ProcessType` and process log rotation, and unifies all consumer working-tree package installs (including `stitchdevkit`) into one `vendor/` preview form.

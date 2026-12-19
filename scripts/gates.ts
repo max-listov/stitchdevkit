@@ -1,5 +1,4 @@
 import { readFile } from 'node:fs/promises';
-import path from 'node:path';
 import {
   ambientEnvironmentWith,
   type CommandEnvironment,
@@ -13,8 +12,8 @@ import {
 import type { HeldNodeRun } from 'stitchdevkit/release';
 import { ownCgroup } from 'stitchdevkit/release';
 import {
-  COMPILER_PLACE_CACHE_DIR_ENVIRONMENT,
   COMPILER_PROFILE_CWD_ENVIRONMENT,
+  withRunCompilerPlaces,
 } from '../packages/sdk/release/src/node/run-compiler-places.ts';
 import {
   ambientEnvironmentWithoutInspector,
@@ -139,7 +138,10 @@ export function formatGateTimings(
  * run of a patch to a widely imported module took 265 s there (177 s of suite for 315 of 1014
  * test files, 66 s of lanes), where the same tree run whole took 694 s. The whole budget was
  * 800 s until the two lanes had four workers each: the whole run then took 475 s (the suite
- * 284 s, the lanes 172 s and 140 s beside each other where they had taken 340 s).
+ * 284 s, the lanes 172 s and 140 s beside each other where they had taken 340 s). At about 1,560
+ * test files the whole run took 637 s and 651 s in a 9 GiB run envelope, whose limit its page cache
+ * met, 611 s in 13 GiB, and 577 s in 13.5 GiB, the first envelope that holds three compiler places
+ * instead of two: the budget is met by giving the run the node's memory, not by raising it.
  */
 export const GATE_BUDGET_SECONDS: Readonly<Record<GateBudgetMode, number>> = {
   selective: 300,
@@ -279,25 +281,6 @@ export async function runGateStages(
 }
 
 /**
- * Compiler place profile coordinates for a gate stage: every stage keys its profile by the
- * checkout rather than its ephemeral snapshot directory, and only unprivileged stages write into
- * the gate account's persistent compiler-place cache so privileged lanes never leave root-owned
- * files in the unprivileged account's cache.
- */
-export function gateStageCompilerProfileEnvironment(input: {
-  checkout: string;
-  requiresRoot: boolean;
-  gateAccountCompilerCache: string | null;
-}): Record<string, string | undefined> {
-  return {
-    [COMPILER_PROFILE_CWD_ENVIRONMENT]: input.checkout,
-    ...(!input.requiresRoot && input.gateAccountCompilerCache
-      ? { [COMPILER_PLACE_CACHE_DIR_ENVIRONMENT]: input.gateAccountCompilerCache }
-      : { [COMPILER_PLACE_CACHE_DIR_ENVIRONMENT]: undefined }),
-  };
-}
-
-/**
  * The whole run, inside the place `enterGateRun` took for it: every stage runs in the one
  * scope that was opened, with the one admission and headroom check that preceded it.
  *
@@ -359,9 +342,6 @@ async function runAllStages(
               XDG_CACHE_HOME: `${accountHome}/.cache`,
             })
           : null);
-      const gateAccountCompilerCache = accountHome
-        ? path.join(accountHome, '.cache', 'stitchdevkit', 'compiler-place-memory')
-        : null;
       const stages = gateStagesFor(scope.mode, held, Bun.env);
       const runProgress = await openRunProgress({
         kind: 'gate',
@@ -373,43 +353,63 @@ async function runAllStages(
       });
       let progressSettled = false;
       try {
-        const { rows, waves, exitCode, wallSeconds } = await runGateStages(
-          stages,
-          (entry, overlapping) => {
-            const environment = ambientEnvironmentWith({
-              ...BUN_INSPECTOR_STRIPPED_ENVIRONMENT,
-              ...inherited,
-              ...runProgress.childEnvironment(),
-              ...(entry.workers
-                ? { [TEST_WORKERS_ENVIRONMENT]: String(entry.workers) }
-                : {}),
-              [GATE_SCRATCH_ENVIRONMENT]: scratch.root,
-              [GATE_SELECTION_FILE_ENVIRONMENT]: scopeFile,
-              ...gateStageCompilerProfileEnvironment({
-                checkout,
-                requiresRoot: Boolean(entry.requiresRoot),
-                gateAccountCompilerCache,
-              }),
-              ...(!entry.requiresRoot && gateAccountGoCache
-                ? { [GO_TOOLCHAIN_CACHE_ENVIRONMENT]: gateAccountGoCache }
-                : {}),
-              ...(entry.usesPreparedSdk ? { DEVKIT_TEST_PREPARED_SDK: descriptor } : {}),
-            });
-            const stage = !entry.requiresRoot
-              ? { ...entry, argv: asGateAccount(entry.argv, runAs) }
-              : entry;
-            return overlapping
-              ? runOverlappingStage(stage, environment, snapshot.root)
-              : runTerminalCommand({ argv: stage.argv, cwd: snapshot.root, environment });
-          },
-          () => runScopePeakBytes(),
+        /*
+         * One set of compiler places for the whole run, decided from the run's memory: the stages
+         * of one wave share the scope, and each stage deciding for itself took the whole envelope
+         * twice — the suite and the native lane held two compilers each, four `tsc` of 2.3 GiB in
+         * a 9 GiB scope, and the kernel killed two of them. The places live in the gate account's
+         * scratch, so the privileged lanes and the gate account's stages take the same ones.
+         */
+        const { rows, waves, exitCode, wallSeconds } = await withRunCompilerPlaces(
           {
-            usage: runScopeUsage(),
-            onStep: {
-              started: (name) => runProgress.startStep(name),
-              finished: (name, outcome) => runProgress.finishStep(name, outcome),
-            },
+            environment: { ...Bun.env, [COMPILER_PROFILE_CWD_ENVIRONMENT]: checkout },
+            cwd: checkout,
+            argv: ['gates', scope.mode],
+            memoryMb: null,
+            within: { directory: scratch.root, owner },
+            report: (line) => console.log(line),
           },
+          (places) =>
+            runGateStages(
+              stages,
+              (entry, overlapping) => {
+                const environment = ambientEnvironmentWith({
+                  ...BUN_INSPECTOR_STRIPPED_ENVIRONMENT,
+                  ...inherited,
+                  ...runProgress.childEnvironment(),
+                  ...(entry.workers
+                    ? { [TEST_WORKERS_ENVIRONMENT]: String(entry.workers) }
+                    : {}),
+                  ...places,
+                  [GATE_SCRATCH_ENVIRONMENT]: scratch.root,
+                  [GATE_SELECTION_FILE_ENVIRONMENT]: scopeFile,
+                  ...(!entry.requiresRoot && gateAccountGoCache
+                    ? { [GO_TOOLCHAIN_CACHE_ENVIRONMENT]: gateAccountGoCache }
+                    : {}),
+                  ...(entry.usesPreparedSdk
+                    ? { DEVKIT_TEST_PREPARED_SDK: descriptor }
+                    : {}),
+                });
+                const stage = !entry.requiresRoot
+                  ? { ...entry, argv: asGateAccount(entry.argv, runAs) }
+                  : entry;
+                return overlapping
+                  ? runOverlappingStage(stage, environment, snapshot.root)
+                  : runTerminalCommand({
+                      argv: stage.argv,
+                      cwd: snapshot.root,
+                      environment,
+                    });
+              },
+              () => runScopePeakBytes(),
+              {
+                usage: runScopeUsage(),
+                onStep: {
+                  started: (name) => runProgress.startStep(name),
+                  finished: (name, outcome) => runProgress.finishStep(name, outcome),
+                },
+              },
+            ),
         );
         const failedStage = rows.find((row) => row.exitCode !== 0)?.stage ?? null;
         console.log(formatGateTimings(rows, wallSeconds));
