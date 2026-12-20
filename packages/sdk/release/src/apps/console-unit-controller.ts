@@ -26,7 +26,10 @@ import {
   restartLaunchdAgent,
   stopLaunchdAgent,
 } from '../supervisor/launchd-managed-agent.ts';
-import { defaultDarwinLaunchdPaths } from '../supervisor/launchd-managed-plist.ts';
+import {
+  defaultDarwinLaunchdPaths,
+  QUICK_RUN_LAUNCHD_LABEL_PREFIX,
+} from '../supervisor/launchd-managed-plist.ts';
 import type { AppsUnitController } from './console-control.ts';
 import {
   type AppsRemoveHostOptions,
@@ -227,10 +230,16 @@ async function controlStandUnits(input: {
   readonly options: AppsUnitControllerOptions | undefined;
   readonly removeUnits: (units: readonly string[]) => Promise<AppsUnitControlResult>;
 }): Promise<AppsUnitControlResult> {
-  const { action, options } = input;
+  const { action, options, platform } = input;
+  const launchdAgentsDir =
+    platform === 'darwin'
+      ? (options?.agentsDir ?? defaultDarwinLaunchdPaths().agentsDir)
+      : undefined;
   const { stands, unplaced } = await standsOfUnits({
     units: input.units,
+    platform,
     systemdUnitDir: options?.systemdUnitDir ?? '/etc/systemd/system',
+    ...(launchdAgentsDir !== undefined ? { launchdAgentsDir } : {}),
   });
   if (unplaced.length > 0) {
     return {
@@ -270,19 +279,30 @@ async function controlStandUnits(input: {
     : { status: 'ok' };
 }
 
-/** Units of quick runs, controlled by the quick-run lifecycle `devkit process` calls. */
+/** Extract ad-hoc process slug from either a systemd `.service` unit or macOS launchd label. */
+function adHocNameFromUnit(unit: string): string {
+  if (unit.startsWith(QUICK_RUN_LAUNCHD_LABEL_PREFIX)) {
+    return unit.slice(QUICK_RUN_LAUNCHD_LABEL_PREFIX.length);
+  }
+  return unit.replace(/\.service$/, '');
+}
+
+/** Units of ad-hoc processes, controlled by the lifecycle `devkit process` calls. */
 async function controlQuickRunUnits(input: {
   readonly action: AppsControlAction;
   readonly units: readonly string[];
+  readonly platform: NodeJS.Platform;
   readonly stateRoot: string;
   readonly options: AppsUnitControllerOptions | undefined;
 }): Promise<AppsUnitControlResult> {
   const control = input.options?.controlProcess ?? controlQuickRun;
   for (const unit of input.units) {
     const answer = await control({
-      name: unit.replace(/\.service$/, ''),
+      name: adHocNameFromUnit(unit),
       action: input.action,
+      platform: input.platform,
       stateRoot: input.stateRoot,
+      ...(input.options?.persist ? { persist: true } : {}),
       ...callerOf(input.options),
     });
     if (answer.status !== 'ok') return answer;
@@ -293,9 +313,9 @@ async function controlQuickRunUnits(input: {
 /**
  * Build the default host unit controller.
  *
- * On Linux a dev stand is controlled by `devkit dev` in its root and a quick run by its lifecycle
- * (`controlStandUnits`, `controlQuickRunUnits`): the console has no second way to act on what
- * DevKit owns. Other units, and every unit on macOS, go to `systemctl` or `launchctl`. A request
+ * On both Linux and macOS, a dev stand is controlled by `devkit dev` in its root and an ad-hoc
+ * process by its lifecycle (`controlStandUnits`, `controlQuickRunUnits`): the console has no
+ * second way to act on what DevKit owns. Other units go to `systemctl` or `launchctl`. A request
  * whose unit names are refused never reaches the service manager or the journal. Every other
  * request is written to the node's application control journal before and after it runs, and one
  * the journal cannot record is refused.
@@ -349,7 +369,7 @@ export function createDefaultAppsUnitController(
         throw error;
       }
     };
-    if (platform === 'linux' && target?.kind === 'dev-stand') {
+    if (target?.kind === 'dev-stand') {
       return controlStandUnits({
         action,
         units,
@@ -358,8 +378,14 @@ export function createDefaultAppsUnitController(
         removeUnits: (removed) => direct('remove', removed),
       });
     }
-    if (platform === 'linux' && target?.kind === 'quick-run') {
-      return controlQuickRunUnits({ action, units, stateRoot, options: hostOptions });
+    if (target?.kind === 'ad-hoc' || target?.kind === 'quick-run') {
+      return controlQuickRunUnits({
+        action,
+        units,
+        platform,
+        stateRoot,
+        options: hostOptions,
+      });
     }
     return direct(action, units);
   };

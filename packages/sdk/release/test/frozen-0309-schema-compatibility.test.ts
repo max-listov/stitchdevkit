@@ -9,6 +9,7 @@ import { createReleaseLayout, getActiveReleaseSha } from '../src/engine/layout.t
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { runRelease } from '../src/engine/release.ts';
 import { HostAppRowSchema, HostAppsSnapshotSchema } from '../src/host-apps/contract.ts';
+import { hostAppsSnapshotV3 } from '../src/host-apps/snapshot-v2.ts';
 import { ManagedApplicationReleaseDeclarationSchema } from '../src/managed-application/managed-application-release-schema.ts';
 import {
   ReleaseMemoryPauseSchema,
@@ -174,7 +175,7 @@ describe('frozen 0.309 schema compatibility and removed-contract refusals', () =
     );
   });
 
-  test('host-apps-snapshot/v3 systemd row matches frozen 0.309 schema and tolerates unknown legacy contract as unsupported', () => {
+  test('host-apps-snapshot/v4 systemd row projects cleanly to frozen 0.309 v3 schema and tolerates unknown legacy contract as unsupported', () => {
     const baseRow = {
       identity: {
         schemaVersion: 1,
@@ -183,6 +184,7 @@ describe('frozen 0.309 schema compatibility and removed-contract refusals', () =
         environment: 'production',
         targetId: 'api',
       },
+      management: 'release',
       selector: 'shop/primary/production/api',
       alias: 'shop-api',
       process: 'shop-api',
@@ -207,7 +209,7 @@ describe('frozen 0.309 schema compatibility and removed-contract refusals', () =
       contract: 'operator-v1',
     };
     const snapshot = HostAppsSnapshotSchema.parse({
-      schema: 'host-apps-snapshot/v3',
+      schema: 'host-apps-snapshot/v4',
       catalogRevision: 1,
       revisionSha256: 'b'.repeat(64),
       capturedAt: '2026-12-09T00:00:00.000Z',
@@ -215,9 +217,9 @@ describe('frozen 0.309 schema compatibility and removed-contract refusals', () =
       rows: [baseRow],
       errors: [],
     });
-    expect(Frozen0309SnapshotV3Schema.parse(snapshot).rows[0]?.contract).toBe(
-      'operator-v1',
-    );
+    expect(
+      Frozen0309SnapshotV3Schema.parse(hostAppsSnapshotV3(snapshot)).rows[0]?.contract,
+    ).toBe('operator-v1');
 
     const readBackLegacy = HostAppRowSchema.parse({
       ...baseRow,

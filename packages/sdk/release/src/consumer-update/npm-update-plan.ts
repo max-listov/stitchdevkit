@@ -15,6 +15,10 @@ import { orderInstallRootsDeepestFirst } from '../../../src/consumer-update/inst
 import { updateManifestDependencySpec } from '../../../src/consumer-update/manifest-edit.ts';
 import { assertConsumerPath, consumerPath } from '../../../src/consumer-update/paths.ts';
 import { parseConsumerReceipt } from '../../../src/consumer-update/receipt-layout.ts';
+import {
+  type DependencySection,
+  INSTALL_DEPENDENCY_SECTIONS,
+} from '../../../src/consumer-update/schemas.ts';
 import { readConsumerSuiteIdentity } from '../../../src/consumer-update/update-target.ts';
 import { lstatOrNull } from '../../../src/fs-presence.ts';
 import { compareSemanticVersions, DEVKIT_PACKAGE_NAME } from '../../../src/index.ts';
@@ -44,16 +48,6 @@ import {
   stripRetiredOverridesAndCatalogs,
 } from './npm-update-preview.ts';
 import type { ConsumerUpdateRun } from './run-state.ts';
-
-type DependencySection =
-  'dependencies' | 'devDependencies' | 'optionalDependencies' | 'peerDependencies';
-
-const DEPENDENCY_SECTIONS: readonly DependencySection[] = [
-  'dependencies',
-  'devDependencies',
-  'optionalDependencies',
-  'peerDependencies',
-];
 
 export interface ConsumerNpmPlan {
   mode: 'migrate-from-origin' | 'migrate-file-only' | 'npm-update' | 'first-install';
@@ -110,7 +104,7 @@ async function rewriteManifestVersion(input: {
       `consumer-update-manifest-invalid: ${input.file} is not a JSON object`,
     );
   }
-  const sectionsPresent = DEPENDENCY_SECTIONS.filter((section) => {
+  const sectionsPresent = INSTALL_DEPENDENCY_SECTIONS.filter((section) => {
     const group = parsed[section];
     return isPlainRecord(group) && DEVKIT_PACKAGE_NAME in group;
   });

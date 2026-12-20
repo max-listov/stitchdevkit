@@ -1,11 +1,19 @@
 import { z } from 'zod';
 import { Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import {
+  DevStandBootPolicySchema,
+  DevStandDeploymentEnvironmentSchema,
+  DevStandProcessTypeSchema,
+  LoopbackReadinessUrlSchema,
+} from '../dev-stand/platform-schemas.ts';
+import {
   DEFAULT_QUICK_RUN_STOP_TIMEOUT_MS,
   MAX_QUICK_RUN_STOP_TIMEOUT_MS,
   MIN_QUICK_RUN_STOP_TIMEOUT_MS,
+  QuickRunEnvironmentSchema,
   QuickRunNameSchema,
   QuickRunProcessTypeSchema,
+  QuickRunProjectSchema,
   QuickRunRestartPolicySchema,
 } from '../quick-run/contract.ts';
 import { parseManagedLaunchdPlistOwnership } from './launchd-managed-plist.ts';
@@ -13,6 +21,10 @@ import { parseManagedLaunchdPlistOwnership } from './launchd-managed-plist.ts';
 /** Canonical ownership metadata embedded in a macOS quick-run LaunchAgent plist comment. */
 const LaunchdQuickRunOwnershipSchema = z.strictObject({
   name: QuickRunNameSchema,
+  project: QuickRunProjectSchema.optional(),
+  environment: QuickRunEnvironmentSchema.optional(),
+  boot: DevStandBootPolicySchema.optional(),
+  readinessUrl: LoopbackReadinessUrlSchema.optional(),
   cwd: z.string().startsWith('/'),
   executable: z.string().min(1),
   args: z.array(z.string()).max(64),
@@ -44,7 +56,9 @@ const LaunchdDevStandOwnershipSchema = z.strictObject({
   unit: z.string().min(1),
   kind: z.enum(['service', 'job', 'scheduled']),
   logPath: z.string().startsWith('/'),
-  processType: QuickRunProcessTypeSchema.optional(),
+  environment: DevStandDeploymentEnvironmentSchema.optional(),
+  boot: DevStandBootPolicySchema.optional(),
+  processType: DevStandProcessTypeSchema.optional(),
   digest: Sha256HexSchema,
 });
 

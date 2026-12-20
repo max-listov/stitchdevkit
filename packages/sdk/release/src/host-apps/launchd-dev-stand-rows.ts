@@ -178,6 +178,7 @@ export function failedLaunchdRow(input: {
   const failed = evidence('observer-failed', LAUNCHD_METRIC_SOURCE, input.capturedAt);
   return {
     identity: input.identity,
+    management: input.entry.management,
     selector: selector(input.identity),
     ...(input.passport?.repositoryId
       ? { repositoryId: input.passport.repositoryId }
@@ -263,6 +264,7 @@ export function observedLaunchdRow(input: {
 
   return {
     identity: input.identity,
+    management: input.entry.management,
     selector: rowSelector,
     ...(input.passport?.repositoryId
       ? { repositoryId: input.passport.repositoryId }

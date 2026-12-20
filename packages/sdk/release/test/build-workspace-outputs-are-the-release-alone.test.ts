@@ -2,7 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { transferWorkspaceOutputs } from '../src/engine/stable-build-workspace.ts';
+import {
+  transferWorkspaceOutputs,
+  withStableBuildWorkspace,
+} from '../src/engine/stable-build-workspace.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -64,5 +67,74 @@ describe('a build workspace hands its outputs to the release', () => {
     await expect(
       lstat(path.join(releaseRoot, 'packages/frontend/.next/cache/entry')),
     ).rejects.toThrow();
+  });
+
+  test('withStableBuildWorkspace releases hard-linked passport and asset files on exit while keeping unmanaged caches', async () => {
+    const root = await tempRoot('build-workspace-release-links-');
+    const workspaceRoot = path.join(root, 'build-workspace');
+    const releaseRoot = path.join(root, 'releases', 'b'.repeat(40));
+    await mkdir(path.join(releaseRoot, 'assets'), { recursive: true });
+    await writeFile(
+      path.join(releaseRoot, '.passport.json'),
+      '{"schemaVersion":1,"identity":{"repositoryId":"example/app"}}\n',
+    );
+    await writeFile(path.join(releaseRoot, 'assets/logo.png'), 'png-bytes');
+    await writeFile(path.join(releaseRoot, '.git'), 'gitdir: /tmp/example\n');
+
+    const planWithCache = {
+      workspaceRoot,
+      lockFile: path.join(root, '.build-workspace.lock'),
+      unmanagedNextCaches: ['.next/cache'],
+      transferPaths: ['.next'],
+      excludedTransferPaths: ['.next/cache'],
+    };
+
+    let nlinkDuringBuild = 0;
+    await withStableBuildWorkspace(
+      {
+        options: { project: { lockWaitSeconds: 10 } },
+        layout: { runtimeRoot: root, releaseRoot },
+        plan: planWithCache,
+      },
+      async (builtRoot) => {
+        nlinkDuringBuild = (await lstat(path.join(releaseRoot, '.passport.json'))).nlink;
+        await mkdir(path.join(builtRoot, '.next/cache'), { recursive: true });
+        await writeFile(path.join(builtRoot, '.next/cache/warm'), 'cached');
+      },
+    );
+
+    expect(nlinkDuringBuild).toBe(2);
+    expect((await lstat(path.join(releaseRoot, '.passport.json'))).nlink).toBe(1);
+    expect((await lstat(path.join(releaseRoot, 'assets/logo.png'))).nlink).toBe(1);
+    expect(await readFile(path.join(workspaceRoot, '.next/cache/warm'), 'utf8')).toBe(
+      'cached',
+    );
+    await expect(lstat(path.join(workspaceRoot, '.passport.json'))).rejects.toThrow();
+    await expect(lstat(path.join(workspaceRoot, '.git'))).rejects.toThrow();
+
+    /* Even when the build throws and no unmanaged caches exist, every hard link and workspace dir are cleaned up. */
+    const planNoCache = {
+      workspaceRoot,
+      lockFile: path.join(root, '.build-workspace.lock'),
+      unmanagedNextCaches: [],
+      transferPaths: ['.next'],
+      excludedTransferPaths: [],
+    };
+    await expect(
+      withStableBuildWorkspace(
+        {
+          options: { project: { lockWaitSeconds: 10 } },
+          layout: { runtimeRoot: root, releaseRoot },
+          plan: planNoCache,
+        },
+        async () => {
+          throw new Error('simulated build failure');
+        },
+      ),
+    ).rejects.toThrow('simulated build failure');
+
+    expect((await lstat(path.join(releaseRoot, '.passport.json'))).nlink).toBe(1);
+    expect((await lstat(path.join(releaseRoot, 'assets/logo.png'))).nlink).toBe(1);
+    await expect(lstat(workspaceRoot)).rejects.toThrow();
   });
 });

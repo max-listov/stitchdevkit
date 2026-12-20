@@ -10,12 +10,14 @@ export type AppsControlAction = z.infer<typeof AppsControlActionSchema>;
 
 /**
  * Where the request was made: the console (`devkit apps`), the stand's own commands (`devkit dev`),
- * a quick run (`devkit process`), the catalog restart (`devkit apps restart`), a typed call, the
- * node's park and wake (`node-dev-stand`), or DevKit itself parking an idle stand (`auto-park`).
+ * an ad-hoc process (`devkit process`), the catalog restart (`devkit apps restart`), a typed call,
+ * the node's park and wake (`node-dev-stand`), or DevKit itself parking an idle stand (`auto-park`).
+ * Historical `'quick-run'` remains readable for retained `apps-control.jsonl` records.
  */
 export const AppsControlSurfaceSchema = z.enum([
   'apps-console',
   'devkit-dev',
+  'devkit-process',
   'quick-run',
   'apps-restart',
   'typed-call',
@@ -35,9 +37,9 @@ export type AppsControlOutcome = z.infer<typeof AppsControlOutcomeSchema>;
 
 const Text = (max: number) => z.string().min(1).max(max);
 
-/** The application the request names: a stand, a quick run, a deployment, or bare units. */
+/** The application the request names: a stand, an ad-hoc process, a deployment, or bare units. */
 export const AppsControlTargetSchema = z.strictObject({
-  kind: z.enum(['dev-stand', 'quick-run', 'deployment', 'units']),
+  kind: z.enum(['dev-stand', 'ad-hoc', 'quick-run', 'deployment', 'units']),
   id: Text(256),
   roles: z.array(Text(128)).max(64),
   units: z.array(Text(256)).max(64),
@@ -84,9 +86,44 @@ export const AppsControlRecordSchema = z.strictObject({
 });
 export type AppsControlRecord = z.infer<typeof AppsControlRecordSchema>;
 
+/**
+ * Forward-compatible structural envelope for `apps-control-record/v1` lines written by a newer
+ * DevKit release that introduces new `phase`, `action`, `surface`, `target.kind`, `actor.kind`,
+ * `outcome` tokens or additive fields. Preserves structural invariants so genuinely damaged lines
+ * are still rejected as corrupt while valid newer variants are never misdiagnosed as corruption.
+ */
+export const AppsControlRecordForwardEnvelopeSchema = z.object({
+  schema: z.literal(APPS_CONTROL_RECORD_SCHEMA),
+  sequence: z.number().int().positive(),
+  requestId: z.uuid(),
+  phase: Text(64),
+  at: UtcInstantSchema,
+  action: Text(64),
+  surface: Text(64),
+  target: z.object({
+    kind: Text(64),
+    id: Text(256),
+    roles: z.array(Text(128)).max(64),
+    units: z.array(Text(256)).max(64),
+  }),
+  actor: z.object({
+    kind: Text(64),
+  }),
+  origin: z.object({
+    host: Text(256),
+    pid: z.number().int().positive(),
+  }),
+  outcome: Text(64).nullable(),
+  detail: z.string().max(2_048).nullable(),
+  durationMs: z.number().int().nonnegative().nullable(),
+});
+
 const UnitNameSchema = z
   .string()
-  .regex(/^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,247}\.(service|timer)$/);
+  .regex(
+    /^(?:[A-Za-z0-9][A-Za-z0-9_.@:-]{0,247}\.(?:service|timer)|com\.stitchdevkit\.(?:dev|process)\.[a-z0-9][a-z0-9._-]{0,127})$/,
+  )
+  .refine((value) => !value.includes('..'), 'unit must not contain ".."');
 
 /**
  * A typed request to control applications of the node (`app-control` of the runtime owner): the
@@ -94,7 +131,7 @@ const UnitNameSchema = z
  */
 export const AppsControlCallSchema = z.strictObject({
   action: AppsControlActionSchema,
-  kind: z.enum(['dev-stand', 'quick-run']),
+  kind: z.enum(['dev-stand', 'ad-hoc', 'quick-run']),
   units: z.array(UnitNameSchema).min(1).max(64),
   /** `stop` only: keep a stand's roles down after a reboot too (`devkit dev down --persist`). */
   persist: z.boolean().default(false),

@@ -1,10 +1,14 @@
 import { expect, test } from 'bun:test';
-import { lstat, readFile, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { spawnUnderTest, stopProcessGroup } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import { until, untilRead } from '../../../test/fixtures/until.ts';
-import { BoundedFileReadError, readBoundedRegularFile } from '../src/bounded-file.ts';
+import {
+  BoundedFileReadError,
+  readBoundedRegularBytes,
+  readBoundedRegularFile,
+} from '../src/bounded-file.ts';
 
 const roots = temporaryRoots();
 
@@ -104,4 +108,96 @@ for (;;) { writeSync(fd, data, 0, data.length, 0); writeSync(fd, other, 0, other
   } finally {
     await stopProcessGroup(worker);
   }
+});
+
+test('singleLink accepts an exact anchored companion hard link and refuses external, third, self, or symlinked companions', async () => {
+  const root = await roots('bounded-companion-');
+  const releaseFile = path.join(root, 'releases', 'a'.repeat(40), '.passport.json');
+  const workspaceDir = path.join(root, 'build-workspace');
+  const workspaceFile = path.join(workspaceDir, '.passport.json');
+  await mkdir(path.dirname(releaseFile), { recursive: true });
+  await mkdir(workspaceDir, { recursive: true });
+  await writeFile(releaseFile, '{"ok":true}\n');
+  await link(releaseFile, workspaceFile);
+
+  const companion = {
+    root,
+    relativePath: path.join('build-workspace', '.passport.json'),
+    primaryPath: releaseFile,
+  };
+
+  /* Positive control: exact nlink === 2 with anchored companion in build-workspace succeeds. */
+  expect(
+    (
+      await readBoundedRegularBytes(releaseFile, 1024, {
+        singleLink: true,
+        allowedHardLinkCompanion: companion,
+      })
+    ).toString('utf8'),
+  ).toBe('{"ok":true}\n');
+
+  /* Negative control 1: without companion declaration, nlink === 2 fails with reason hard-linked. */
+  const refusedWithoutCompanion = await readBoundedRegularBytes(releaseFile, 1024, {
+    singleLink: true,
+  }).catch((error: unknown) => error);
+  expect(refusedWithoutCompanion).toBeInstanceOf(BoundedFileReadError);
+  expect(
+    refusedWithoutCompanion instanceof BoundedFileReadError
+      ? refusedWithoutCompanion.reason
+      : null,
+  ).toBe('hard-linked');
+
+  /* Negative control 2: self-referential companion (pointing to the primary path itself) is refused. */
+  const refusedSelf = await readBoundedRegularBytes(releaseFile, 1024, {
+    singleLink: true,
+    allowedHardLinkCompanion: {
+      root,
+      relativePath: path.join('releases', 'a'.repeat(40), '.passport.json'),
+      primaryPath: releaseFile,
+    },
+  }).catch((error: unknown) => error);
+  expect(refusedSelf).toBeInstanceOf(BoundedFileReadError);
+  expect(refusedSelf instanceof BoundedFileReadError ? refusedSelf.reason : null).toBe(
+    'hard-linked',
+  );
+
+  /* Negative control 3: a third hard link outside the deployment root turns nlink to 3 and fails closed. */
+  const outsideRoot = await roots('bounded-companion-outside-');
+  const externalLink = path.join(outsideRoot, 'leaked.json');
+  await link(releaseFile, externalLink);
+  const refusedThird = await readBoundedRegularBytes(releaseFile, 1024, {
+    singleLink: true,
+    allowedHardLinkCompanion: companion,
+  }).catch((error: unknown) => error);
+  expect(refusedThird).toBeInstanceOf(BoundedFileReadError);
+  expect(refusedThird instanceof BoundedFileReadError ? refusedThird.reason : null).toBe(
+    'hard-linked',
+  );
+
+  /* Negative control 4: symlinked build-workspace pointing at the external file is refused even with nlink === 2. */
+  const symlinkRoot = await roots('bounded-companion-symlink-');
+  const symReleaseFile = path.join(
+    symlinkRoot,
+    'releases',
+    'b'.repeat(40),
+    '.passport.json',
+  );
+  const symOutside = path.join(outsideRoot, 'external-dir');
+  await mkdir(path.dirname(symReleaseFile), { recursive: true });
+  await mkdir(symOutside, { recursive: true });
+  await writeFile(symReleaseFile, '{"ok":true}\n');
+  await link(symReleaseFile, path.join(symOutside, '.passport.json'));
+  await symlink(symOutside, path.join(symlinkRoot, 'build-workspace'));
+  const refusedSymlink = await readBoundedRegularBytes(symReleaseFile, 1024, {
+    singleLink: true,
+    allowedHardLinkCompanion: {
+      root: symlinkRoot,
+      relativePath: path.join('build-workspace', '.passport.json'),
+      primaryPath: symReleaseFile,
+    },
+  }).catch((error: unknown) => error);
+  expect(refusedSymlink).toBeInstanceOf(BoundedFileReadError);
+  expect(
+    refusedSymlink instanceof BoundedFileReadError ? refusedSymlink.reason : null,
+  ).toBe('hard-linked');
 });

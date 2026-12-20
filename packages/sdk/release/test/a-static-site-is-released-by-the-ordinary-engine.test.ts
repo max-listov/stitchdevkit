@@ -322,7 +322,7 @@ test('a static site release with CalVer productRelease seals the version and exp
     readUptimeSeconds: async () => 1,
   });
   const snapshot = await operator.snapshot();
-  expect(snapshot.schema).toBe('host-apps-snapshot/v3');
+  expect(snapshot.schema).toBe('host-apps-snapshot/v4');
   expect(snapshot.rows[0]).toMatchObject({
     contract: 'static',
     state: 'running',

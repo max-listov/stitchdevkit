@@ -79,6 +79,7 @@ function fixture() {
   const row = (id: string, sha: string) =>
     HostAppRowSchema.parse({
       identity: { ...manifest.identity, targetId: id },
+      management: 'release',
       selector: `sample-${id}`,
       alias: 'sample',
       process: id,

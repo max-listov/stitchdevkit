@@ -29,6 +29,10 @@ import {
   HostAppsSnapshotReadFields,
   KnownRevisionSchema,
 } from '../resident/node-read-request.ts';
+import {
+  NODE_ROUTE_LOGS_READ,
+  NodeRouteLogsReadInputSchema,
+} from '../route-logs/contract.ts';
 import { NODE_SNAPSHOT_READ, NodeSnapshotReadInputSchema } from '../snapshot/contract.ts';
 import { WorktreeFrameSchema } from '../worktree/observer.ts';
 import {
@@ -84,7 +88,7 @@ const NodeReleaseLiveLogReadRequestSchema = RequestIdentitySchema.extend(
   NodeReleaseLiveLogReadInputSchema.shape,
 ).strict();
 /*
- * The three node-contract reads tolerate unknown future fields at the transport edge so the
+ * The four node-contract reads tolerate unknown future fields at the transport edge so the
  * processor can strip and echo them back in `ignoredFields` without breaking forward evolution.
  */
 const NodeSnapshotReadWireInputSchema = z.looseObject({
@@ -98,6 +102,10 @@ const NodeEventsReadWireInputSchema = z.looseObject({
 const NodeTargetLogReadWireInputSchema = z.looseObject({
   requestId: z.uuid(),
   ...NodeTargetLogReadInputBaseSchema.shape,
+});
+const NodeRouteLogsReadWireInputSchema = z.looseObject({
+  requestId: z.uuid(),
+  ...NodeRouteLogsReadInputSchema.shape,
 });
 
 /**
@@ -152,6 +160,7 @@ type ObservationEndpoints = {
   [NODE_SNAPSHOT_READ]: ReadEndpoint<typeof NodeSnapshotReadWireInputSchema>;
   [NODE_EVENTS_READ]: ReadEndpoint<typeof NodeEventsReadWireInputSchema>;
   [NODE_TARGET_LOG_READ]: ReadEndpoint<typeof NodeTargetLogReadWireInputSchema>;
+  [NODE_ROUTE_LOGS_READ]: ReadEndpoint<typeof NodeRouteLogsReadWireInputSchema>;
   'worktree-observe': EndpointDef & {
     method: 'POST';
     effect: 'read';
@@ -354,6 +363,16 @@ export const nodeObservationContract: ScopedContractDef<
       path: '/node-target-log-read',
       desc: 'Read declared target journald logs by stateless cursor',
       input: NodeTargetLogReadWireInputSchema,
+      output: ResponseSchema,
+      maxJsonBodyBytes: NODE_OBSERVATION_MAX_REQUEST_BYTES,
+      timeout: NODE_OBSERVATION_TIMEOUT_MS,
+    },
+    [NODE_ROUTE_LOGS_READ]: {
+      method: 'POST',
+      effect: 'read',
+      path: '/node-route-logs-read',
+      desc: 'Read bounded L7 HTTP request logs and sliding latency/status aggregates from the traffic switch and project nginx access logs',
+      input: NodeRouteLogsReadWireInputSchema,
       output: ResponseSchema,
       maxJsonBodyBytes: NODE_OBSERVATION_MAX_REQUEST_BYTES,
       timeout: NODE_OBSERVATION_TIMEOUT_MS,

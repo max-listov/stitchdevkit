@@ -17,6 +17,7 @@ import {
   DevkitEnvListOutputSchema,
   DevkitEnvSetOutputSchema,
   DevkitEnvUnsetOutputSchema,
+  detectAgentSignal,
   detectCliEnvironment,
   formatCliError,
   isAgentEnvironment,
@@ -315,7 +316,7 @@ describe('devkit env zero-echo secret safety and exact 0600 mode', () => {
 });
 
 describe('agent detection, actionable Next errors and failed role log tails', () => {
-  test('auto-detects CI, CLAUDECODE, CODEX_*, ANTIGRAVITY_*, NO_COLOR and non-TTY with 0 ANSI escapes and 0 interactive prompts', async () => {
+  test('auto-detects active coding-agent session markers, CI, NO_COLOR and non-TTY while ignoring static vendor config variables', async () => {
     const cleanTty = detectCliEnvironment({
       env: {},
       stdinTty: true,
@@ -331,11 +332,75 @@ describe('agent detection, actionable Next errors and failed role log tails', ()
       color: true,
     });
 
+    const staticUserConfigEnvs: Array<Record<string, string>> = [
+      { CODEX_APP_SERVER_USE_LOCAL_DAEMON: '1' },
+      { CODEX_HOME: '/tmp/codex-home' },
+      { CODEX_SQLITE_HOME: '/tmp/codex-sqlite' },
+      { CODEX_API_KEY: 'test-placeholder' },
+      { CODEX_APP_SERVER_USE_LOCAL_DAEMON: '1', CODEX_HOME: '/tmp/codex-home' },
+      { ANTIGRAVITY_APP_DATA_DIR: '/tmp/antigravity-data' },
+      { ANTIGRAVITY_EDITOR_APP_ROOT: '/opt/editor' },
+      { ANTIGRAVITY_VSCODE_HOST: '1' },
+      { CODEX_CUSTOM_SETTING: '1', ANTIGRAVITY_CUSTOM_SETTING: '1' },
+      { CODEX_CI: '0', CODEX_THREAD_ID: '', ANTIGRAVITY_AGENT: 'false' },
+    ];
+    for (const env of staticUserConfigEnvs) {
+      expect(detectAgentSignal(env)).toBeNull();
+      expect(isAgentEnvironment(env)).toBe(false);
+      expect(
+        detectCliEnvironment({
+          env,
+          stdinTty: true,
+          stdoutTty: true,
+          term: 'xterm-256color',
+          noColor: null,
+        }),
+      ).toEqual({
+        agent: false,
+        agentSignal: null,
+        ci: false,
+        interactive: true,
+        color: true,
+      });
+      expect(
+        terminalCapabilities({
+          env,
+          stdinTty: true,
+          stdoutTty: true,
+          term: 'xterm-256color',
+          noColor: null,
+        }),
+      ).toEqual({
+        interactive: true,
+        color: true,
+      });
+    }
+
     const agentEnvs: Array<Record<string, string>> = [
       { CI: '1' },
       { CLAUDECODE: '1' },
+      { CLAUDE_CODE_ENTRYPOINT: 'cli' },
+      { CODEX_THREAD_ID: 'thread-abc' },
+      { CODEX_SESSION_ID: 'session-abc' },
+      { CODEX_SANDBOX: 'seatbelt' },
+      { CODEX_SANDBOX_NETWORK_DISABLED: '1' },
       { CODEX_CI: '1' },
+      { CODEX_NON_INTERACTIVE: '1' },
+      { CODEX_TOOL_CALL_ID: 'call-123' },
+      { CODEX_MANAGED_BY_NPM: '1' },
+      { CODEX_MANAGED_BY_BUN: '1' },
+      { CODEX_MANAGED_BY_PNPM: '1' },
+      { CODEX_MANAGED_BY_VITE_PLUS: '1' },
       { ANTIGRAVITY_AGENT: '1' },
+      { ANTIGRAVITY_CONVERSATION_ID: 'conv-123' },
+      { ANTIGRAVITY_ROOT_CONVERSATION_ID: 'conv-root-123' },
+      { ANTIGRAVITY_TRAJECTORY_ID: 'traj-123' },
+      { AGY_CONVERSATION_ID: 'conv-456' },
+      { OPENCODE: '1' },
+      { OPENCODE_SESSION_ID: 'ses_abc123' },
+      { AI_AGENT: '1' },
+      { DEVKIT_NON_INTERACTIVE: '1' },
+      { CODEX_APP_SERVER_USE_LOCAL_DAEMON: '1', CODEX_THREAD_ID: 'thread-mixed' },
       { NO_COLOR: '1' },
     ];
     for (const env of agentEnvs) {
@@ -344,18 +409,24 @@ describe('agent detection, actionable Next errors and failed role log tails', ()
         stdinTty: true,
         stdoutTty: true,
         term: 'xterm-256color',
+        noColor: 'NO_COLOR' in env ? env.NO_COLOR : null,
       });
       expect(detected.color).toBe(false);
-      if (!('NO_COLOR' in env)) {
-        expect(detected.interactive).toBe(false);
+      expect(detected.interactive).toBe(false);
+      if (!('NO_COLOR' in env) && !('CI' in env)) {
+        expect(detected.agent).toBe(true);
+        expect(detected.agentSignal).not.toBeNull();
+        expect(detected.agentSignal).not.toBe('CODEX_APP_SERVER_USE_LOCAL_DAEMON');
       }
       const caps = terminalCapabilities({
         env,
         stdinTty: true,
         stdoutTty: true,
         term: 'xterm-256color',
+        noColor: 'NO_COLOR' in env ? env.NO_COLOR : null,
       });
       expect(caps.color).toBe(false);
+      expect(caps.interactive).toBe(false);
 
       let out = '';
       let err = '';
@@ -389,8 +460,13 @@ describe('agent detection, actionable Next errors and failed role log tails', ()
     }
 
     expect(isAgentEnvironment({ CLAUDECODE: '1' })).toBe(true);
-    expect(isAgentEnvironment({ CODEX_THREAD: 'abc' })).toBe(true);
-    expect(isAgentEnvironment({ ANTIGRAVITY_CLI: '1' })).toBe(true);
+    expect(isAgentEnvironment({ CODEX_THREAD_ID: 'abc' })).toBe(true);
+    expect(isAgentEnvironment({ CODEX_SANDBOX: 'seatbelt' })).toBe(true);
+    expect(isAgentEnvironment({ ANTIGRAVITY_AGENT: '1' })).toBe(true);
+    expect(isAgentEnvironment({ ANTIGRAVITY_CONVERSATION_ID: 'conv-1' })).toBe(true);
+    expect(isAgentEnvironment({ CODEX_APP_SERVER_USE_LOCAL_DAEMON: '1' })).toBe(false);
+    expect(isAgentEnvironment({ CODEX_HOME: '/tmp/codex' })).toBe(false);
+    expect(isAgentEnvironment({ ANTIGRAVITY_APP_DATA_DIR: '/tmp/ag' })).toBe(false);
     expect(isAgentEnvironment({})).toBe(false);
   });
 

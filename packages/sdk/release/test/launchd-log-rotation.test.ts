@@ -25,7 +25,7 @@ import {
   restartQuickRun,
   startQuickRun,
 } from '../src/quick-run/lifecycle.ts';
-import { logsQuickRun } from '../src/quick-run/observe.ts';
+import { logsQuickRun } from '../src/quick-run/logs.ts';
 import {
   LAUNCHD_PROCESS_LOG_KEPT_BYTES,
   LAUNCHD_PROCESS_LOG_MAX_BYTES,
@@ -409,7 +409,12 @@ describe('launchd in-place log rotation', () => {
             ? outcome(0, `${t} = {\n\tpath = ${p}\n\tstate = running\n\tpid = 99\n}\n`)
             : missing;
         }
-        if (cmd === 'enable' || cmd === 'kickstart') return outcome(0);
+        if (cmd === 'print-disabled' && t) {
+          return outcome(0, 'disabled services = {\n}\n');
+        }
+        if (cmd === 'enable' || cmd === 'disable' || cmd === 'kickstart') {
+          return outcome(0);
+        }
         if (cmd === 'bootstrap' && t && third) {
           const label = parsePlistDict(await readFile(third, 'utf8')).get('Label');
           if (label?.kind === 'string') jobs.set(`${t}/${label.value}`, third);

@@ -91,7 +91,7 @@ export function dependencyIssues(roles: readonly DevStandRole[]): RoleIssue[] {
             path: ['roles', index, field],
             message: `role "${role.id}" is a job and declares ${why}`,
           });
-    if (role.job !== undefined && role.memoryPause.mode === 'pausable')
+    if (role.job !== undefined && role.memoryPause?.mode === 'pausable')
       issues.push({
         path: ['roles', index, 'memoryPause', 'mode'],
         message: `role "${role.id}" is a job and is pausable: a pause stops its unit and the return runs the job again; declare memoryPause.mode 'keep'`,

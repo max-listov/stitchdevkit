@@ -4,7 +4,7 @@ description: Typed desired runtime state sealed into exact releases and publishe
 type: architecture
 status: active
 created: 2026-08-22
-updated: 2026-11-24 22:55 +08:00
+updated: 2026-12-19 16:47 +04:00
 ---
 
 # Production runtime manifest
@@ -280,7 +280,13 @@ an identical inventory has an identical revision regardless of JSON formatting.
 
 Typed negative outcomes: `corrupt-registry`, `missing-artifact`, `invalid-artifact`,
 `digest-mismatch` and `oversized`. None of them turns into a partial inventory; the consumer must
-treat the snapshot as unproven.
+treat the snapshot as unproven. Active registry reads (`ReadableActiveRuntimeManifestSetSchema`
+built on `ObservationActivationSetIdentitySchema`) preserve unknown additive JSON fields inside
+digest-sealed `activationSet` bindings written by newer DevKit releases so an older node reader
+does not misreport a newer verified deployment as `corrupt-registry`, while still verifying both
+`runtimeGeneration.digest` and `activationSet.digest` cryptographically over the full object so
+any tampered or malformed registry still fails closed as `corrupt-registry`. Writers validate new
+entries strictly against `ActiveRuntimeManifestEntrySchema`.
 
 A settled `ok` is not reread. The reader remembers it against the identity of the files — device, inode,
 size and mtime of the registry and of every artifact that registry named — so a hit costs one

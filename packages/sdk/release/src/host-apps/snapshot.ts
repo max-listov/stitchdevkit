@@ -24,6 +24,11 @@ import {
 import type { HostAppsDriver } from './driver-contract.ts';
 import { readNodeIdentity } from './node-identity.ts';
 import {
+  isTargetOperatorStopped,
+  type OperatorStoppedEntry,
+  readOperatorStoppedTargets,
+} from './operator-stopped.ts';
+import {
   EMPTY_HOST_APPS_OWNERSHIP,
   type HostAppsOwnership,
   readHostAppsOwnership,
@@ -83,6 +88,7 @@ interface HostAppsSnapshotReader {
 interface SnapshotPass extends HostAppsSnapshotObservers {
   capturedAt: string;
   options: HostAppsReadOptions;
+  operatorStopped: ReadonlyMap<string, OperatorStoppedEntry>;
   rows: HostAppRow[];
   presentations: Map<string, ReleasePresentationRead>;
   errors: HostAppsSnapshot['errors'];
@@ -214,9 +220,20 @@ async function targetRows(
       });
       const schedule = target.operator.schedule;
       if (schedule && !reader.driver.observeTimer) throw new Error('no timer observer');
+      const effectiveRow: HostAppRow =
+        schedule === undefined &&
+        observation.loadState !== 'not-found' &&
+        observation.activeState === 'inactive' &&
+        isTargetOperatorStopped(
+          pass.operatorStopped,
+          row.identity,
+          active.manifest.releaseSha,
+        )
+          ? { ...row, state: 'stopped', incident: 'operator-stopped' }
+          : row;
       pass.rows.push(
         schedule && reader.driver.observeTimer
-          ? await scheduledRow(row, {
+          ? await scheduledRow(effectiveRow, {
               runtimeRoot: context.runtimeRoot,
               service: observation,
               timer: await reader.driver.observeTimer(schedule.timer, options),
@@ -224,7 +241,7 @@ async function targetRows(
               // tolerates: an unreadable uptime leaves a monotonic timer's next run unknown (`nextRunAt: null`), never invented.
               uptimeSeconds: await reader.readUptimeSeconds().catch(() => null),
             })
-          : row,
+          : effectiveRow,
       );
     } catch {
       pass.rows.push(
@@ -380,18 +397,30 @@ export function createHostAppsSnapshotReader(reader: HostAppsSnapshotReader) {
         };
       }),
     );
+    const stateRoot = path.dirname(reader.catalogFile);
+    let operatorStopped: ReadonlyMap<string, OperatorStoppedEntry> = new Map();
+    const initialErrors: HostAppsSnapshot['errors'] = [];
+    try {
+      operatorStopped = await readOperatorStoppedTargets(stateRoot);
+    } catch (cause) {
+      console.error('host-apps-operator-stopped-unavailable', cause);
+      initialErrors.push({
+        deployment: 'node-operator-stopped',
+        outcome: 'observation-failed',
+      });
+    }
     const pass: SnapshotPass = {
       capturedAt,
       options,
+      operatorStopped,
       rows: [],
       presentations: new Map(),
-      errors: [],
+      errors: initialErrors,
       observedCpuSampleKeys: new Set<string>(),
       ...(await batchSnapshotObservers(reader, declaredTargets(inventories), options)),
     };
     for (const deployment of inventories) await deploymentRows(reader, pass, deployment);
     reader.cpu.retainOnly(pass.observedCpuSampleKeys);
-    const stateRoot = path.dirname(reader.catalogFile);
     let ownership: HostAppsOwnership = EMPTY_HOST_APPS_OWNERSHIP;
     try {
       ownership = await readHostAppsOwnership({
@@ -428,7 +457,7 @@ export function createHostAppsSnapshotReader(reader: HostAppsSnapshotReader) {
     const traffic = reader.trafficRoutes ? await reader.trafficRoutes() : null;
     return markValidatedHostAppsSnapshot(
       HostAppsSnapshotSchema.parse({
-        schema: 'host-apps-snapshot/v3',
+        schema: 'host-apps-snapshot/v4',
         node:
           nodeIdentity.status === 'installed'
             ? {

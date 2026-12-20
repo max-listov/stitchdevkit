@@ -42,6 +42,7 @@
         "packages/sdk/quality/src/passport-entry.ts",
         "packages/sdk/quality/src/backlog-entry.ts",
         "packages/sdk/quality/src/backlog-browser-entry.ts",
+        "packages/sdk/quality/src/document-blocks-entry.ts",
         "packages/sdk/quality/src/requirements-entry.ts",
         "packages/sdk/quality/src/policy-entry.ts",
         "packages/sdk/release/src/index.ts",

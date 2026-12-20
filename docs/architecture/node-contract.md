@@ -1,10 +1,10 @@
 ---
 title: Node observation contract
-description: Unified multi-section node snapshot, segmented event stream, stateless journald target logs, dual-projection evolution rules, and local read socket permissions.
+description: Unified multi-section node snapshot, segmented event stream, stateless journald target logs, L7 route request logs and sliding metrics, dual-projection evolution rules, and local read socket permissions.
 type: architecture
 status: active
 created: 2026-12-09
-updated: 2026-12-19 10:40 +04:00
+updated: 2026-12-19 23:55 +04:00
 ---
 
 # Node Observation Contract
@@ -13,16 +13,18 @@ A single, versioned read contract for external fleet observers reading a node ov
 socket (`/run/stitchdevkit/node-read.sock`) or the StitchWire observation service
 (`stitchdevkit.node-observation`).
 
-## Three operations and versioned capabilities
+## Four operations and versioned capabilities
 
 1. **`node-snapshot-read` (`node-snapshot/v1`)** — multi-section state snapshot across ten
    independent sections (`node`, `apps`, `releases`, `runs`, `memory`, `gate`, `stands`,
-   `trafficSwitch`, `scheduled`, `units`).
+   `trafficSwitch`, `scheduled`, `units`). When the traffic switch answers, `trafficSwitch.l7`
+   additively carries its sliding 15-minute L7 metrics (`NodeRouteL7Metrics`), or `null` when no
+   metrics are available.
 2. **`node-events-read` (`node-event-page/v1`, `node-event/v1`)** — segmented on-disk event stream
    (`ne1_<epoch>_<sequence>`) with long polling (`waitMs <= 25_000`) and reference pointers (`ref`)
    to detailed read operations (`host-app-failure-read`, `node-release-observation-read`,
    `node-release-receipt-read`, `node-release-log-read`, `node-target-log-read`,
-   `node-snapshot-read`).
+   `node-route-logs-read`, `node-snapshot-read`).
 3. **`node-target-log-read` (`node-target-log-page/v1`)** — journald log reader for declared DevKit
    targets using stateless cursors (`tl1_<base64url>`), byte budgets (`maxBytes <= 1 MiB`), and
    `not-found` refusal for undeclared host units.
@@ -34,9 +36,27 @@ socket (`/run/stitchdevkit/node-read.sock`) or the StitchWire observation servic
    the cursor and the time come with every entry), and the binding digest each cursor carries is
    computed once per binding (`target-log-cursor.ts`): hashing it again for every line, and parsing
    every field journald keeps, were most of the 50 ms of a core a 200-line page cost the resident.
-4. **Capabilities** — `node.capabilities` lists versioned `{ id, version }` pairs so observers check
-   explicit capability declarations instead of inferring support from package versions or error
-   strings.
+4. **`node-route-logs-read` (`node-route-logs-page/v1`)** — read-only L7 HTTP request log and
+   sliding metrics reader using stateless cursors (`rl1_<base64url>`), strict `limit <= 500` and
+   `maxBytes <= 512 KiB` ceilings, and optional `includeMetrics` (`windowMinutes` 1–60, default 15).
+   - **Sources:** combines `devkit-switch` (`GET /v1/requests`, `GET /v1/metrics`) and
+     project-scoped nginx access logs resolved from `profile.routes.logging` (`scope === 'project'`,
+     strictly excluding `shared-security` access logs) and effective nginx servers (`O_RDONLY | O_NOFOLLOW | O_NONBLOCK`, never following symlinks). When `source: 'all'` reads both, nginx
+     entries matching a route already served by `devkit-switch` are suppressed to prevent
+     double-counting.
+   - **Automatic attribution and secret exclusion:** maps `host` + longest `pathPrefix` (and switch
+     service names) to `(projectId, deploymentId, environment, routeId)` from `catalog.json` and
+     `routes.json` without manual dictionaries. Query strings, fragments, headers and unsafe request
+     IDs are stripped; `durationMs` and latency quantiles stay `null` (never fabricated `0`) when a
+     plain `combined`/`vhost_combined` nginx format omits `$request_time`.
+   - **Honest status:** returns `status: 'not-configured'` when neither switch nor project nginx
+     access logs exist on the node, `status: 'unavailable'` when configured sources cannot be read,
+     `status: 'gap'` on switch restart/handover (`switch-restarted`), ring eviction (`ring-evicted`),
+     log rotation (`log-rotated`) or invalid cursor (`cursor-invalid`), and `events` / `idle`
+     otherwise.
+5. **Capabilities** — `node.capabilities` lists versioned `{ id, version }` pairs (including
+   `node-route-logs-read` v1) so observers check explicit capability declarations instead of
+   inferring support from package versions or error strings.
 
 ## Evolution rules and dual projections
 
@@ -62,8 +82,9 @@ health accurately when a newer node introduces a new state value.
 
 - An unrecognized `operation` on the resident socket returns `status: 'refused'` with
   `reason: 'unsupported-operation'` instead of `invalid-request`.
-- Unknown top-level request fields on `node-snapshot-read`, `node-events-read`, and
-  `node-target-log-read` are stripped and echoed back in `ignoredFields: string[]`.
+- Unknown top-level request fields on `node-snapshot-read`, `node-events-read`,
+  `node-target-log-read`, and `node-route-logs-read` are stripped and echoed back in
+  `ignoredFields: string[]`.
 - Adding a new operation to `stitchdevkit.node-observation` does not bump
   `NODE_OBSERVATION_REVISION` (`'4'`); only breaking changes to an existing operation bump the
   service revision.
@@ -200,8 +221,9 @@ under its own root. An explicit socket path is used as given.
 ## Public consumer entrypoints
 
 - `stitchdevkit/release/contracts` (browser-safe, `zod` only): tolerant reader schemas and types
-  for all snapshot sections, events, target logs, cursor helpers, dual-projection evolution helpers,
-  and tolerant CLI action contracts (`deployment-install-result/v1`, `local-check-cache-plan/v1`,
-  `local-check-cache-receipt/v1`, memory pause snapshots).
-- `stitchdevkit/release/read-only`: `readNodeSnapshot`, `readNodeEvents`, `followNodeEvents`, and
-  `readTargetLog` helpers built over `createNodeReadOnlyClient`.
+  for all snapshot sections, events, target logs, route L7 logs and metrics (`node-route-logs-page/v1`,
+  `rl1_` cursor helpers), dual-projection evolution helpers, and tolerant CLI action contracts
+  (`deployment-install-result/v1`, `local-check-cache-plan/v1`, `local-check-cache-receipt/v1`,
+  memory pause snapshots).
+- `stitchdevkit/release/read-only`: `readNodeSnapshot`, `readNodeEvents`, `followNodeEvents`,
+  `readTargetLog`, and `readRouteLogs` helpers built over `createNodeReadOnlyClient`.

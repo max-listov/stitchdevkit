@@ -43,8 +43,9 @@ export async function readFailureJournal(
   stateRoot: string,
 ): Promise<
   | { status: 'ok'; events: HostAppFailureEvent[] }
-  | { status: 'corrupt' }
-  | { status: 'unavailable' }
+  | { status: 'corrupt'; detail: string }
+  | { status: 'incompatible-contract'; detail: string }
+  | { status: 'unavailable'; detail?: string }
 > {
   const read = await failureJournal(stateRoot).read();
   return read.status === 'ok' ? { status: 'ok', events: read.records } : read;

@@ -306,7 +306,7 @@ export async function runLinuxUnitRemove(
     if (!isOwnedLinuxUnit(read.bytes)) {
       return {
         status: 'failed',
-        detail: `Refused to remove foreign unit ${unit}: missing DevKit DEV-stand or quick-run ownership`,
+        detail: `Refused to remove foreign unit ${unit}: missing DevKit DEV-stand or ad-hoc process ownership`,
       };
     }
     verifiedUnits.push(unit);
@@ -448,7 +448,7 @@ export async function runDarwinUnitRemove(
     if (!isOwnedDarwinPlist(read.bytes)) {
       return {
         status: 'failed',
-        detail: `Refused to delete foreign LaunchAgent ${validated.label}: missing DevKit DEV-stand or quick-run ownership`,
+        detail: `Refused to delete foreign LaunchAgent ${validated.label}: missing DevKit DEV-stand or ad-hoc process ownership`,
       };
     }
     verified.push({ label: validated.label, plistPath });

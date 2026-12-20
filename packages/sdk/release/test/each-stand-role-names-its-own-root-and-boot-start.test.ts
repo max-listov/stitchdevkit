@@ -73,7 +73,7 @@ const RUNNING_WEB = new Map<string, string[]>([
 
 function shopWebRow() {
   return HostAppsSnapshotSchema.parse({
-    schema: 'host-apps-snapshot/v3',
+    schema: 'host-apps-snapshot/v4',
     node: { nodeId: 'node-alpha', assignedAt: NOW },
     catalogRevision: 1,
     revisionSha256: 'a'.repeat(64),
@@ -88,6 +88,7 @@ function shopWebRow() {
           environment: 'development',
           targetId: 'web',
         },
+        management: 'declared',
         repositoryId: 'example/shop',
         selector: 'shop/shop-dev/development/web',
         alias: 'shop-dev',

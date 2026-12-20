@@ -3,9 +3,10 @@ import path from 'node:path';
 import { isMissing } from '../../../src/fs-presence.ts';
 import { canonicalDigest, canonicalJson, parseJsonOrNull } from '../../../src/index.ts';
 import {
+  ActiveRuntimeManifestEntrySchema,
   type ActiveRuntimeManifestSet,
-  ActiveRuntimeManifestSetSchema,
   ProductionRuntimeManifestSchema,
+  ReadableActiveRuntimeManifestSetSchema,
 } from '../contract/runtime-manifest.ts';
 import {
   type DeploymentReservationRegistry,
@@ -297,18 +298,20 @@ export async function buildIdentityCutoverPlan(input: {
           left.variable.localeCompare(right.variable),
       ),
   });
-  const nextActiveManifests = ActiveRuntimeManifestSetSchema.parse({
+  const nextActiveManifests = ReadableActiveRuntimeManifestSetSchema.parse({
     ...activeManifests,
     manifests: activeManifests.manifests
       .filter((entry) => !sameIdentity(entry.identity, request.sourceIdentity))
-      .concat({
-        identity: targetIdentity,
-        releaseSha: manifest.releaseSha,
-        manifestSha256,
-        activatedAt: now,
-        activationSet: null,
-        rollbackReleaseSha: null,
-      })
+      .concat(
+        ActiveRuntimeManifestEntrySchema.parse({
+          identity: targetIdentity,
+          releaseSha: manifest.releaseSha,
+          manifestSha256,
+          activatedAt: now,
+          activationSet: null,
+          rollbackReleaseSha: null,
+        }),
+      )
       .sort((left, right) =>
         canonicalJson(left.identity).localeCompare(canonicalJson(right.identity)),
       ),

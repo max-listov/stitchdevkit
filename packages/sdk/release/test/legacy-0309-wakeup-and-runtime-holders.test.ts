@@ -358,6 +358,142 @@ describe('sealed RuntimeGeneration verification in node-release-observation and 
 });
 
 describe('node-runtime-holders and runtime GC fail-closed guards', () => {
+  test('positive controls: retained manifests with legacy journal namespaces and retired process-named targets stay scannable and protect held runtimes', async () => {
+    const root = await tempRoot.shortRoot('rn-hist-');
+    const stateRoot = path.join(root, 'state');
+    const systemdAppRoot = path.join(root, 'srv', 'legacy-ns-app');
+    const processNamedAppRoot = path.join(root, 'srv', 'legacy-proc-app');
+    const systemdReleaseDir = path.join(systemdAppRoot, 'releases', SHA_LEGACY);
+    const processNamedReleaseDir = path.join(processNamedAppRoot, 'releases', SHA_LEGACY);
+    await mkdir(path.join(systemdReleaseDir, '.release'), { recursive: true });
+    await mkdir(path.join(processNamedReleaseDir, '.release'), { recursive: true });
+    await mkdir(stateRoot, { recursive: true });
+
+    const heldSystemdRuntime = await installStandInNodeRuntime(
+      stateRoot,
+      '1.4.4',
+      '#!/bin/sh\necho held-systemd\n',
+    );
+    const heldProcessRuntime = await installStandInNodeRuntime(
+      stateRoot,
+      '1.4.5',
+      '#!/bin/sh\necho held-process\n',
+    );
+    const unusedRuntime = await installStandInNodeRuntime(
+      stateRoot,
+      '1.4.3',
+      '#!/bin/sh\necho unused\n',
+    );
+
+    const legacyNs = 'legacy-367cc9ce0887abfc55883e3a';
+    await writeFile(
+      path.join(systemdReleaseDir, '.release', 'runtime-manifest.json'),
+      JSON.stringify(
+        buildRuntimeManifest({
+          releaseSha: SHA_LEGACY,
+          targetOverride: {
+            id: 'api',
+            kind: 'systemd',
+            unit: 'example-api.service',
+            lifecycle: 'continuous',
+            criticality: 'critical',
+            probes: ['readiness'],
+            resourceBudget: { memoryMb: 256, cpuPercent: 50 },
+            operator: {
+              app: 'example-app',
+              process: 'example-api',
+              log: { kind: 'journal', namespace: legacyNs },
+              boot: {
+                unitFragmentSha256: 'd'.repeat(64),
+                executable: 'dist/index.js',
+                cwd: '.',
+                environmentFile: 'runtime/systemd/example-api.environment',
+                launcher: heldSystemdRuntime.executable,
+                launcherSha256: heldSystemdRuntime.sha256,
+                logLifecycle: {
+                  schema: 'managed-log-lifecycle-evidence/v1',
+                  status: 'ready',
+                  authority: 'systemd-journal-namespace',
+                  namespace: legacyNs,
+                  policySha256: 'e'.repeat(64),
+                },
+                probe: { kind: 'application-state', timeoutMs: 30_000 },
+              },
+            },
+          },
+        }),
+      ),
+    );
+
+    await writeFile(
+      path.join(processNamedReleaseDir, '.release', 'runtime-manifest.json'),
+      JSON.stringify(
+        buildRuntimeManifest({
+          releaseSha: SHA_LEGACY,
+          targetOverride: {
+            id: 'worker',
+            kind: 'legacy-supervisor',
+            processName: 'example-worker',
+            lifecycle: 'continuous',
+            criticality: 'critical',
+            probes: ['worker-readiness'],
+            resourceBudget: { memoryMb: 512, cpuPercent: 100 },
+            operator: {
+              app: 'example-app',
+              log: { kind: 'file', relativePath: 'logs/worker.log' },
+              boot: {
+                launcher: heldProcessRuntime.executable,
+                launcherSha256: heldProcessRuntime.sha256,
+              },
+            },
+          },
+          manifestOverride: {
+            managedApplicationRuntime: {
+              schema: 'managed-application-runtime-passport/v2',
+              declaration: {
+                runtime: { mode: 'legacy-supervisor', processName: 'example-worker' },
+              },
+            },
+          },
+        }),
+      ),
+    );
+
+    const report = await inspectNodeRuntimes(stateRoot, {
+      extraRuntimeRoots: [systemdAppRoot, processNamedAppRoot],
+    });
+    expect(report.status).toBe('ok');
+    expect(nodeRuntimesHealthy(report)).toBe(true);
+    if (report.status !== 'ok') throw new Error('expected ok report');
+    expect(report.unreadableHolders).toEqual([]);
+    expect(report.runtimes.find((r) => r.id === heldSystemdRuntime.id)?.heldBy).toEqual([
+      {
+        deployment: 'legacy-ns-app',
+        runtimeRoot: systemdAppRoot,
+        releaseSha: SHA_LEGACY,
+        processes: ['example-api'],
+      },
+    ]);
+    expect(report.runtimes.find((r) => r.id === heldProcessRuntime.id)?.heldBy).toEqual([
+      {
+        deployment: 'legacy-proc-app',
+        runtimeRoot: processNamedAppRoot,
+        releaseSha: SHA_LEGACY,
+        processes: ['example-worker'],
+      },
+    ]);
+
+    const gc = await collectUnusedNodeRuntimes({
+      nodeStateRoot: stateRoot,
+      extraRuntimeRoots: [systemdAppRoot, processNamedAppRoot],
+    });
+    expect(gc.skippedReason).toBeNull();
+    expect(gc.removed).toEqual([unusedRuntime.id]);
+    expect(gc.retained.sort()).toEqual(
+      [heldSystemdRuntime.id, heldProcessRuntime.id].sort(),
+    );
+  });
+
   test('negative controls: corrupt JSON, unknown target kind, invalid manifest, and corrupt metadata stay unreadableHolders and block GC', async () => {
     const cases: Array<{ label: string; write: (releaseDir: string) => Promise<void> }> =
       [
@@ -400,6 +536,59 @@ describe('node-runtime-holders and runtime GC fail-closed guards', () => {
                 buildRuntimeManifest({
                   releaseSha: SHA_LEGACY,
                   manifestOverride: { corruptTopLevel: true },
+                }),
+              ),
+            );
+          },
+        },
+        {
+          label: 'retired process-named target with unexpected extra key',
+          write: async (releaseDir) => {
+            await writeFile(
+              path.join(releaseDir, '.release', 'runtime-manifest.json'),
+              JSON.stringify(
+                buildRuntimeManifest({
+                  releaseSha: SHA_LEGACY,
+                  targetOverride: {
+                    id: 'api',
+                    kind: 'legacy-supervisor',
+                    processName: 'example-api',
+                    lifecycle: 'continuous',
+                    criticality: 'critical',
+                    probes: [],
+                    resourceBudget: { memoryMb: 256, cpuPercent: 50 },
+                    extraBad: true,
+                  },
+                }),
+              ),
+            );
+          },
+        },
+        {
+          label: 'historical systemd target with malformed relative launcher path',
+          write: async (releaseDir) => {
+            await writeFile(
+              path.join(releaseDir, '.release', 'runtime-manifest.json'),
+              JSON.stringify(
+                buildRuntimeManifest({
+                  releaseSha: SHA_LEGACY,
+                  targetOverride: {
+                    id: 'api',
+                    kind: 'systemd',
+                    unit: 'example-api.service',
+                    lifecycle: 'continuous',
+                    criticality: 'critical',
+                    probes: [],
+                    resourceBudget: { memoryMb: 256, cpuPercent: 50 },
+                    operator: {
+                      app: 'example-app',
+                      log: {
+                        kind: 'journal',
+                        namespace: 'legacy-367cc9ce0887abfc55883e3a',
+                      },
+                      boot: { launcher: 'relative/bin/bun' },
+                    },
+                  },
                 }),
               ),
             );

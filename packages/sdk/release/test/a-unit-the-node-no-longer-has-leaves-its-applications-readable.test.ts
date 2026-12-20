@@ -25,7 +25,7 @@ const NOT_FOUND = new Map<string, string[]>([
 
 function missingRow() {
   return HostAppsSnapshotSchema.parse({
-    schema: 'host-apps-snapshot/v3',
+    schema: 'host-apps-snapshot/v4',
     node: { nodeId: 'node-alpha', assignedAt: NOW },
     catalogRevision: 1,
     revisionSha256: 'a'.repeat(64),
@@ -40,6 +40,7 @@ function missingRow() {
           environment: 'development',
           targetId: 'api',
         },
+        management: 'declared',
         repositoryId: 'example/shop',
         selector: 'shop/shop-dev/development/api',
         alias: 'shop-dev',

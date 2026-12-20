@@ -1,5 +1,6 @@
 import { isLaunchdStartingState } from 'stitchkit/service-host';
 import { processStopWaves } from '../process/process-stop-order.ts';
+import { rotateLaunchdLogFile } from '../supervisor/launchd-log-rotation.ts';
 import {
   loadAndStartLaunchdAgent,
   restartLaunchdAgent,
@@ -98,6 +99,7 @@ async function bringLaunchdRole(input: {
         runLaunchctl: driver.runLaunchctl,
         ...(driver.sleep !== undefined ? { sleep: driver.sleep } : {}),
         startNow: false,
+        disableAtBoot: role.boot === 'manual',
       });
     } catch (error) {
       rethrowLaunchdRefusal(error);
@@ -107,6 +109,10 @@ async function bringLaunchdRole(input: {
     return;
   }
 
+  if (paths.kind === 'service') {
+    // tolerates: best-effort macOS dev-stand log rotation before start/restart must never block launch.
+    await rotateLaunchdLogFile(paths.logPath).catch(() => undefined);
+  }
   if (mode === 'restart' && !drifted) {
     try {
       const restarted = await restartLaunchdAgent({
@@ -115,6 +121,7 @@ async function bringLaunchdRole(input: {
         plistPath: paths.plistPath,
         runLaunchctl: driver.runLaunchctl,
         ...(driver.sleep !== undefined ? { sleep: driver.sleep } : {}),
+        disableAtBoot: role.boot === 'manual',
       });
       await waitForLaunchdStartSettlement({
         domain,
@@ -153,7 +160,11 @@ async function bringLaunchdRole(input: {
   }
 
   try {
-    /* A service plist sets RunAtLoad=true so bootstrap starts it once without double-kickstart races. */
+    /*
+     * Auto-boot plists set RunAtLoad=true so bootstrap starts once without double-kickstart races;
+     * manual-boot plists set RunAtLoad=false and need explicit kickstart plus launchctl disable
+     * so KeepAlive never respawns them automatically on login.
+     */
     await loadAndStartLaunchdAgent({
       domain,
       label: paths.label,
@@ -161,7 +172,8 @@ async function bringLaunchdRole(input: {
       stopTimeoutMs: role.stopTimeoutMs,
       runLaunchctl: driver.runLaunchctl,
       ...(driver.sleep !== undefined ? { sleep: driver.sleep } : {}),
-      startNow: false,
+      startNow: role.boot === 'manual',
+      disableAtBoot: role.boot === 'manual',
     });
     await waitForLaunchdStartSettlement({
       domain,

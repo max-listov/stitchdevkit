@@ -1,13 +1,18 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir } from 'node:fs/promises';
+import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { formatDevGenerationName } from '../packages/sdk/release/src/node/update/dev-build.ts';
 import { sha256Hex } from '../packages/sdk/src/canonical-json.ts';
+import {
+  deliverDevBuildLocally,
+  resolveDevDeliveryPaths,
+} from '../scripts/dev-delivery/local-node.ts';
 import {
   parseRemoteDevDeliveryArgs,
   runRemoteDevDeliveryCli,
 } from '../scripts/dev-delivery/remote-cli.ts';
 import { writeNodeZone } from './fixtures/node-zone.ts';
+import { runProcess } from './fixtures/run-process.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
 const tempRoot = temporaryRoots();
@@ -195,5 +200,88 @@ describe('the dev delivery remote runner', () => {
       homeDirectory,
     ]);
     expect(result.status).toBe('already-release');
+  });
+
+  test('deliver installs a dev-suffixed --tarball without renaming and surfaces the bun add cause on failure', async () => {
+    const workRoot = await tempRoot('dev-delivery-remote-tarball-');
+    const targetRoot = path.join(workRoot, 'target');
+    const homeDirectory = path.join(workRoot, 'home');
+    const bundleDir = path.join(workRoot, 'bundle');
+    await mkdir(homeDirectory, { recursive: true });
+    await mkdir(bundleDir, { recursive: true });
+    const { paths } = resolveDevDeliveryPaths({ targetRoot, homeDirectory });
+    await mkdir(paths.stateRoot, { recursive: true });
+    await mkdir(paths.libraryRoot, { recursive: true });
+    await writeNodeZone(targetRoot, 'inner\n');
+
+    const devTarball = path.join(bundleDir, `stitchdevkit-${GENERATION}.tgz`);
+    await writeFile(devTarball, 'fake-dev-tarball');
+
+    const recordedAddArgFile = path.join(workRoot, 'recorded-add-arg.txt');
+    const fakeRuntime = path.join(workRoot, 'fake-bun.sh');
+    await writeFile(
+      fakeRuntime,
+      [
+        '#!/bin/sh',
+        'set -eu',
+        'if [ "$1" = "add" ]; then',
+        `  printf '%s' "$2" > ${JSON.stringify(recordedAddArgFile)}`,
+        '  test -f "$2"',
+        '  mkdir -p node_modules/stitchdevkit',
+        `  printf '%s\\n' '{"name":"stitchdevkit","entrypoints":{"apps-install":"install.js"}}' > node_modules/stitchdevkit/package.json`,
+        '  printf "" > node_modules/stitchdevkit/install.js',
+        '  exit 0',
+        'fi',
+        'exit 0',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    await chmod(fakeRuntime, 0o755);
+
+    const delivered = await deliverDevBuildLocally({
+      build: {
+        version: VERSION,
+        buildHash: HASH,
+        generationName: GENERATION,
+        tarballName: path.basename(devTarball),
+        tarballPath: devTarball,
+        suiteRoot: bundleDir,
+        release: async () => {},
+      },
+      confirm: true,
+      targetRoot,
+      homeDirectory,
+      runtime: fakeRuntime,
+    });
+    expect(delivered.status).toBe('delivered');
+    expect(await readFile(recordedAddArgFile, 'utf8')).toBe(devTarball);
+
+    /* Negative control: missing dev-suffixed tarball fails with both code and bun add cause on stderr. */
+    const missingTarball = path.join(bundleDir, `missing-stitchdevkit-${GENERATION}.tgz`);
+    const failed = await runProcess(
+      [
+        process.execPath,
+        path.join(import.meta.dir, '../scripts/dev-delivery/remote-cli.ts'),
+        'deliver',
+        '--tarball',
+        missingTarball,
+        '--version',
+        VERSION,
+        '--build-hash',
+        HASH,
+        '--generation-name',
+        GENERATION,
+        '--target-root',
+        targetRoot,
+        '--home-directory',
+        homeDirectory,
+      ],
+      workRoot,
+    );
+    expect(failed.exitCode).toBe(1);
+    expect(failed.stderr).toContain('node-update-candidate-package-failed');
+    expect(failed.stderr).toContain(' <- ');
+    expect(failed.stderr).toContain(path.basename(missingTarball));
   });
 });

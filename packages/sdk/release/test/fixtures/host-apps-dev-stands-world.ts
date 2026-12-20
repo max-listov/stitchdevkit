@@ -101,7 +101,7 @@ export function makeBaseSnapshot(
   overrides: Partial<HostAppsSnapshot> = {},
 ): HostAppsSnapshot {
   return HostAppsSnapshotSchema.parse({
-    schema: 'host-apps-snapshot/v3',
+    schema: 'host-apps-snapshot/v4',
     node: null,
     catalogRevision: 3,
     revisionSha256: 'a'.repeat(64),

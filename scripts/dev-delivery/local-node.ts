@@ -224,6 +224,7 @@ export async function deliverDevBuildLocally(input: {
     const applied = await (input.apply ?? nodeSurfaceApply(runtime))({
       version: input.build.version,
       suiteRoot: input.build.suiteRoot,
+      ...(input.build.tarballPath ? { archivePath: input.build.tarballPath } : {}),
       ...(trafficSwitch ? { trafficSwitch } : {}),
       scratchRoot: applyScratch.root,
       targetRoot: where.targetRoot,

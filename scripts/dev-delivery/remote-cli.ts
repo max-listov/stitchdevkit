@@ -11,6 +11,7 @@ import {
   NodeUpdateResultSchema,
 } from '../../packages/sdk/release/src/node/update/contract.ts';
 import { formatDevGenerationName } from '../../packages/sdk/release/src/node/update/dev-build.ts';
+import { describeFailure } from '../../packages/sdk/release/src/terminal/failure-text.ts';
 import type { TrafficSwitchAsset } from '../../packages/sdk/release/src/traffic-switch/node-install.ts';
 import { ambientEnvironmentWithoutInspector } from '../../packages/sdk/src/command.ts';
 import { parseJsonOrNull } from '../../packages/sdk/src/json-text.ts';
@@ -258,8 +259,7 @@ if (import.meta.main) {
     const result = await runRemoteDevDeliveryCli(Bun.argv.slice(2));
     process.stdout.write(`${JSON.stringify(result)}\n`);
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    process.stderr.write(`${message}\n`);
+    process.stderr.write(`${describeFailure(error)}\n`);
     process.exit(1);
   }
 }

@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { devkitVersion } from '../../../../src/devkit-version.ts';
+import { lstatOrNull } from '../../../../src/fs-presence.ts';
 import type { HostAppsSystemdObservation } from '../../host-apps/driver-contract.ts';
 import { createHostAppsPresentationAssetReader } from '../../host-apps/presentation.ts';
 import { type HostAppsProfile, readHostAppsProfile } from '../../host-apps/profile.ts';
@@ -7,6 +8,8 @@ import { resolveHostAppsProfileFile } from '../../host-apps/profile-location.ts'
 import { createInstalledHostAppsOperator } from '../../host-apps/runtime.ts';
 import { createDefaultHostAppsDriver } from '../../host-apps/systemd-driver.ts';
 import { readNodeExecutionCapability } from '../../system/execution-capability.ts';
+import { trafficSwitchClient } from '../../traffic-switch/client.ts';
+import { trafficSwitchNodeLayout } from '../../traffic-switch/node-layout.ts';
 import { readNodeDevStands } from '../dev-stands/read.ts';
 import { createDevStandsReadCache } from '../dev-stands/read-cache.ts';
 import type { RoleControlOptions } from '../dev-stands/role-control.ts';
@@ -20,6 +23,7 @@ import { readNodePlane } from '../read/plane-read.ts';
 import { readNodeTargets } from '../read/targets-read.ts';
 import { readNodeTrafficSwitch } from '../read/traffic-switch-read.ts';
 import { readNodeRoutes } from '../route/routes-read.ts';
+import { readNodeRouteLogs } from '../route-logs/route-logs-read.ts';
 import { assembleNodeSnapshot } from '../snapshot/assemble.ts';
 import { readUnitBootStartsFromObservations } from '../snapshot/host-units.ts';
 import { createScopedHostAppsDriver } from '../snapshot/scoped-systemd-observations.ts';
@@ -88,6 +92,19 @@ export async function installedNodeReadHandlers(input: {
         : {}),
     });
   const readTrafficSwitch = () => readNodeTrafficSwitch(selection);
+  const readTrafficSwitchMetrics = async () => {
+    const layout = trafficSwitchNodeLayout();
+    // tolerates: unreadable or absent control socket yields l7: null without failing node snapshot.
+    const socketStat = await lstatOrNull(layout.controlSocket).catch(() => null);
+    if (!socketStat?.isSocket()) return null;
+    // tolerates: unreachable or older traffic switch without /v1/metrics yields l7: null.
+    return trafficSwitchClient({
+      socketPath: layout.controlSocket,
+      statusTimeoutMs: 1_500,
+    })
+      .metrics({ windowMinutes: 15 })
+      .catch(() => null);
+  };
   const systemdDriver = scopedSystemd?.driver;
 
   const handlers: ResidentNodeReadHandlers = {
@@ -151,6 +168,7 @@ export async function installedNodeReadHandlers(input: {
               }
             : {}),
           readTrafficSwitch,
+          readTrafficSwitchMetrics,
         });
       return scopedSystemd ? scopedSystemd.runScoped(assemble) : assemble();
     },
@@ -171,6 +189,13 @@ export async function installedNodeReadHandlers(input: {
         ...(input.devStandSystemdUnitDir !== undefined
           ? { systemdUnitDir: input.devStandSystemdUnitDir }
           : {}),
+        signal: options?.signal ?? lifetime,
+      }),
+    nodeRouteLogs: (request, options) =>
+      readNodeRouteLogs(request, {
+        stateRoot: profile.stateRoot,
+        profileFile: resolvedProfileFile,
+        profile,
         signal: options?.signal ?? lifetime,
       }),
   };

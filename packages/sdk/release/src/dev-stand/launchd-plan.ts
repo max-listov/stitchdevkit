@@ -274,6 +274,7 @@ export async function renderDevStandLaunchdPlan(input: {
     'homeDir' | 'launchdAgentsDir' | 'launchdLogRoot' | 'signedLaunchdLauncher'
   >;
   readonly includeEnvFiles: boolean;
+  readonly selectedRoleIds?: readonly string[];
 }): Promise<RenderedDevStandLaunchdPlan> {
   const { declaration, canonicalRepoRoot, driver } = input;
   const launcher = await driver.signedLaunchdLauncher();
@@ -283,9 +284,15 @@ export async function renderDevStandLaunchdPlan(input: {
       resolveDevStandRoleUnit(declaration.id, role),
     ]),
   );
+  const selectedSet =
+    input.selectedRoleIds !== undefined ? new Set(input.selectedRoleIds) : null;
+  const rolesToRender =
+    selectedSet === null
+      ? declaration.roles
+      : declaration.roles.filter((role) => selectedSet.has(role.id));
 
   const roles: RenderedLaunchdRolePlist[] = [];
-  for (const role of declaration.roles) {
+  for (const role of rolesToRender) {
     const executable = input.resolvedExecutables[role.id];
     if (executable === undefined) {
       throw new DevStandRunnerRefusal(
@@ -324,7 +331,7 @@ export async function renderDevStandLaunchdPlan(input: {
       paths.kind === 'service'
         ? Math.max(1, role.restartSec ?? DEFAULT_DEV_STAND_RESTART_SEC)
         : undefined;
-    const runAtLoad = paths.kind !== 'scheduled';
+    const runAtLoad = paths.kind !== 'scheduled' && role.boot !== 'manual';
     const keepAlive: LaunchdPlistConfig['keepAlive'] =
       paths.kind === 'service' ? keepAliveForServiceRole(role) : false;
 
@@ -344,6 +351,7 @@ export async function renderDevStandLaunchdPlan(input: {
         keepAlive,
         ...(throttleInterval !== undefined ? { throttleInterval } : {}),
         exitTimeoutSec,
+        ...(role.processType !== undefined ? { processType: role.processType } : {}),
         ...(paths.kind === 'scheduled' && role.schedule !== undefined
           ? { schedule: role.schedule.schedule }
           : {}),
@@ -357,6 +365,11 @@ export async function renderDevStandLaunchdPlan(input: {
         unit: paths.unit,
         kind: paths.kind,
         logPath: paths.logPath,
+        ...(declaration.deploymentEnvironment !== 'development'
+          ? { environment: declaration.deploymentEnvironment }
+          : {}),
+        ...(role.boot !== 'auto' ? { boot: role.boot } : {}),
+        ...(role.processType !== undefined ? { processType: role.processType } : {}),
       });
     } catch (error) {
       rethrowLaunchdRefusal(error);

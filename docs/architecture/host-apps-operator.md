@@ -4,7 +4,7 @@ description: Manifest-authorized host inventory, observation, logs, reconciliati
 type: architecture
 status: active
 created: 2026-08-23
-updated: 2026-12-19 10:40 +04:00
+updated: 2026-12-19 23:30 +04:00
 ---
 
 # Host applications operator surface
@@ -106,13 +106,15 @@ initialization is lazy and shared within the command invocation; inventory and m
 require valid node configuration and report initialization failures through the CLI error contract.
 `systemd` reads authoritative active manifests plus systemd/cgroups on Linux; macOS uses `launchd`.
 On Linux `mode: 'systemd'` nodes, the read-only operator also merges managed `systemd` development
-stands discovered strictly from installed `[X-StitchDevKit-DevStand]` unit files (and quick-run
-`[X-StitchDevKit-QuickRun]` units) into `host-apps-snapshot/v3` and `operator.presentations()`
+stands discovered strictly from installed `[X-StitchDevKit-DevStand]` unit files (and ad-hoc
+`[X-StitchDevKit-QuickRun]` units) into `host-apps-snapshot/v4` and `operator.presentations()`
 (`host-apps-presentation-asset-read`).
 Foreign systemd units, symlinks, and reserved infrastructure prefixes are ignored; base `revisionSha256`
 and `catalogRevision` remain unchanged so observed restarts stay fenced, while `hostAppsStateRevision`
-observes row transitions. `apps doctor` accepts `stopped` rows in `environment: 'development'` while
-degrading on `failed`, `missing`, `degraded`, or `observer-unknown` dev rows and any `stopped` production row.
+observes row transitions. `apps doctor` accepts `stopped` rows whose `management` is `'declared'` or
+`'ad-hoc'` and `stopped` `'release'` rows with an explicit `operator-stopped` intent, while
+degrading on `failed`, `missing`, `degraded`, or `observer-unknown` rows and any unexpectedly
+`stopped` `'release'` row.
 It does not supervise processes, persist a mutable process dump, discover projects from the
 filesystem or introduce a daemon. Production installation uses `systemd` on Linux and `launchd` on macOS.
 
@@ -385,14 +387,17 @@ collisions return `ambiguous-target`, especially for mutations.
 
 ## Read and mutation behavior
 
-`apps --json` emits `host-apps-snapshot/v3`. Unknown counters remain `null`; a missing process keeps
-its row. `v3` adds a row's `nextRestartDelayMs`, `schedule` and `traffic` (where the node sends the
-routes of the row's target: through its traffic switch, straight to the process, or `unavailable`
-with the reason; `docs/architecture/traffic-switch.md`) and the states `crash-looping` (a role
-restarted `CRASH_LOOP_RESTARTS` times or more, or whose restart delay reached its backoff ceiling)
-and `scheduled` (a scheduled role between runs, its timer armed and its last run not failed); `doctor`
-counts `crash-looping` as degraded and `scheduled` as healthy. A scheduled role's row reads its
-timer and the two records systemd writes as each run starts and ends
+`apps --json` emits `host-apps-snapshot/v4`. Unknown counters remain `null`; a missing process keeps
+its row. `v4` adds the required `management` discriminator (`'release' | 'declared' | 'ad-hoc'`) so
+management origin is separated from `identity.environment`, and ad-hoc rows carry a deterministic
+normalized `targetId` derived from the process name (upgrading from the legacy `"process"` target
+resets persisted log cursors once). `v3` added `nextRestartDelayMs`, `schedule` and `traffic` (where
+the node sends the routes of the row's target: through its traffic switch, straight to the process,
+or `unavailable` with the reason; `docs/architecture/traffic-switch.md`) and the states
+`crash-looping` (a role restarted `CRASH_LOOP_RESTARTS` times or more, or whose restart delay
+reached its backoff ceiling) and `scheduled` (a scheduled role between runs, its timer armed and its
+last run not failed); `doctor` counts `crash-looping` as degraded and `scheduled` as healthy. A
+scheduled role's row reads its timer and the two records systemd writes as each run starts and ends
 (`state/runtime/systemd/<unit>.run-started.json`, `.run-finished.json`): `failed` with
 `scheduled-run-<result>/<code>/<status>` after a failed run, `stopped` while its timer is not armed,
 `missing` when the timer's file is gone, and `observer-unknown` when systemd's answer names no
@@ -401,17 +406,18 @@ A failed run is also a `terminal-failure` event of the node: the event drop-in s
 the service stops records it like any other unit's. `apps restart` refuses a scheduled row with
 `unsupported-contract` before anything changes: it has no verb for a timer.
 
-Readers before DevKit 0.310.0 parse `host-apps-snapshot/v2` strictly, so the resident node read
-answers `v3` only to a request that names `snapshotSchema: 'host-apps-snapshot/v3'` and `v2` to any
-other: without the new fields, `crash-looping` as `failed`, `scheduled` as `running`. A reader of
-0.310.0 asks for `v3` and lifts the `v2` answer of an older node. The window is one release wide and
-closes in the first release after 2027-03-01 (`HOST_APPS_SNAPSHOT_V2_REMOVAL_DATE`,
-`host-apps/snapshot-v2.ts`), which removes the `v2` answer and the lift. The port map has the same
+Older readers strictly parse `host-apps-snapshot/v2` or `host-apps-snapshot/v3`, so the resident
+node read answers `v4` to requests naming `snapshotSchema: 'host-apps-snapshot/v4'`, `v3` (omitting
+`management`) to `snapshotSchema: 'host-apps-snapshot/v3'`, and `v2` to any other: without
+`management`, `nextRestartDelayMs`, `schedule` or `traffic`, projecting `crash-looping` as `failed`
+and `scheduled` as `running`. Current readers ask for `v4` first and fall back through `v3` and `v2`,
+lifting older answers to `v4` with inferred `management`. The `v2` window closes in the first release
+after 2027-03-01 (`HOST_APPS_SNAPSHOT_V2_REMOVAL_DATE`, `host-apps/snapshot-v2.ts`), which removes
+the `v2` answer and the lift. The port map has the same
 window: a node read of the ports that does not name `portMapSchema: 'node-port-map/v2'` is answered
 `node-port-map/v1`, where a standby port is the row the registry holds under its standby key
 (`devkit-standby:<VAR>`) rather than a field, and never among the free ones, until
-2027-03-01 (`NODE_PORT_MAP_V1_REMOVAL_DATE`, `node/port-map-v1.ts`). Non-TTY and explicit `apps list` are a single stable snapshot. Bare `apps` on a TTY opens
-the live console. Inventory and evidence reads run independently of terminal input. Selection is
+2027-03-01 (`NODE_PORT_MAP_V1_REMOVAL_DATE`, `node/port-map-v1.ts`). Non-TTY, coding-agent environments, and explicit `apps list` / `apps top` emit a single compact flat snapshot without box-drawing characters: a concise node summary followed by one tab-separated line per visible process (`APP`, `STATE`, `PID`, `CPU`, `MEM`, `RESTARTS`, `UPTIME`, `RELEASE`, disambiguating duplicate `alias/process` labels with the full `selector`, collapsing single ad-hoc rows whose process matches their alias to `alias` alone, and keeping every cell unsliced after terminal sanitization). The stdout format stays identical across human shells, pipes, and agent environments without silently switching to JSON; `--json` remains the explicit full machine contract, global view flags (`--table`, `--count-by`, `--sort`, `--top`) bypass the TUI through the CLI transport, and bare `apps` on an interactive TTY opens the live console. In single-node grouped mode, both `declared` stands and `ad-hoc` processes sharing a `projectId` fold under one project header (using one shared group key across tree rendering and footer counts) while single-process projects stay 1-line rows; nested `ad-hoc` rows show their distinct process name (trimming a redundant `<project>-` prefix when siblings stay unique) across the table, group inspector, and control confirmations instead of repeating `process`. Inventory and evidence reads run independently of terminal input. Selection is
 bound to the row identity and survives reordered inventory. Running counts describe process state;
 unknown metrics remain unknown and aggregate metrics include measured coverage. Reads have finite
 deadlines; failure retains prior evidence with an explicit stale/refusal marker. Navigation never
@@ -441,10 +447,28 @@ against injected controls; JSON retains the original typed data. Raw mode, curso
 are restored on quit, interrupt, EOF and error. Both stdin and stdout must be TTY; `NO_COLOR`
 or `TERM=dumb` selects plain output with no control codes.
 
-Human `apps list/status/top/logs/failures/events/doctor/reconcile/restart/audit` and cutover
-commands use readable domain views. `--json` selects schema-valid machine output; log follow
-uses the declared JSONL stream. All commands share one StitchKit parser/registry/invoker and
-one lazy operator. Help/version and invalid arguments never initialize the runtime owner.
+Human `apps list/status/top/logs/failures/events/doctor/reconcile/start/stop/restart/audit` and
+cutover commands use readable domain views. `apps start`, `apps stop [--persist]`, `apps restart`,
+and `apps logs` accept a single target selector, deployment, or `projectId`:
+
+- Single-target `apps restart <target> --json` preserves its exact `HostAppsRestartResultSchema`
+  contract (including `not-found` and `ambiguous-target` results) for `release` deployments and
+  existing automation.
+- Multi-target or `declared`/`ad-hoc` `start`/`stop`/`restart` dispatch through the unified
+  `apps-control` unit controller on both Linux (`systemd` units) and macOS (`launchd` labels
+  `com.stitchdevkit.dev.*` and `com.stitchdevkit.process.*`), recording every action in the control
+  audit journal. Stopping a `release` deployment writes a durable `operator-stopped.json` intent
+  keyed by `(projectId, deploymentId, environment, targetId, releaseSha)` so `apps reconcile` skips
+  auto-restarting it and `apps doctor` stays healthy until `apps start`, `apps restart`, or a new
+  release clears the intent. `remove` remains explicitly unsupported for `release` deployments
+  (retirement uses `deployment-retire`).
+- `apps logs <project>` merges bounded slices (or streams live with `--follow`) across every target
+  belonging to that project, prefixing each line with `[<role>]`, while single-target `apps logs`
+  preserves its exact `HostAppsLogSliceSchema` contract and cursor semantics.
+
+`--json` selects schema-valid machine output; log follow uses the declared JSONL stream. All
+commands share one StitchKit parser/registry/invoker and one lazy operator. Help/version and invalid
+arguments never initialize the runtime owner.
 
 Quitting during a confirmed restart restores the terminal immediately, cancels the owning
 invocation and waits for its bounded child cleanup. `cancelled.effect: not-started` proves no
@@ -508,7 +532,13 @@ that path in `runtimeStatePaths`; the refusal at `activate` names the same tree
 `apps doctor` also reports `nodeRuntimes` (`<nodeStateRoot>/runtimes/bun-<version>-<sha12>/bun`):
 every installed runtime binary, its integrity verdict (`verified`, `missing`, `digest-mismatch`, or
 `not-regular-file`), and every retained release across all deployments on the node that holds it.
-Missing, tampered, or unreadable runtime records degrade doctor status. A process hashes a runtime
+Missing, tampered, or unreadable runtime records degrade doctor status. Retained
+`runtime-manifest/v1` files sealed by earlier DevKit versions (prior journal namespace formats,
+retired process-named targets carrying `processName`, or earlier managed-application passport
+shapes) remain scannable for their `boot`/`schedule` launcher references so historical retained
+releases do not degrade `apps doctor` or stall runtime GC, while corrupt JSON, unknown top-level
+keys, unknown target shapes, and malformed launcher paths or digests still fail closed as
+`unreadableHolders`. A process hashes a runtime
 binary again only when its `dev:ino:mtime:ctime:size` moves, and keeps a digest only when the file
 stated the same before and after the read: bytes cannot change in place without moving `ctime`, and a
 node snapshot read every few seconds hashed the 100 MB binary each time. Release cleanup removes
@@ -1153,7 +1183,11 @@ not declare application-state export without changing the strict row schema:
 - Target with no `managedApplicationRuntime` passport (low-level release targets, `static` targets,
   `dev-stand` and `quick-run` rows, and unreadable or orphaned rows): `row.application` is absent
   (`undefined`); no synthetic passport digest is fabricated. Unreadable manifests always emit
-  `contract: 'unsupported'`, `outcome: 'degraded'`, and an entry in `snapshot.errors`.
+  `contract: 'unsupported'`, `outcome: 'degraded'`, and an entry in `snapshot.errors`. This
+  degradation is deliberate and scoped: every healthy deployment in the node catalog continues to
+  be read and reported in `snapshot.rows`, while `snapshot.errors` names only the affected
+  deployment and its exact refusal (`corrupt-registry`, `digest-mismatch`, etc.), so downstream
+  readers must not treat a single deployment error as an unreadable node catalog.
 
 Reconcile treats a runtime root as read-only observed state. It uses the bounded double-read
 inventory reader and never takes a lock, creates a directory or replaces a file below the declared
@@ -1286,14 +1320,22 @@ well.
 (`<runtimeRoot>/releases/<sha>/.passport.json`, section `presentation`):
 `{ icon: string | null, asset: … | null }`. `asset` is `{ status: 'available', sha256,
 bytes, mediaType }` (`image/png`, `image/jpeg`, `image/webp`, `image/svg+xml`, `image/avif`) or
-`{ status: 'unavailable', reason }`, when the node cannot serve the declared picture: `asset-missing`,
-`asset-outside-root`, `asset-not-a-file` (including a file with a second hard link),
-`asset-too-large` (larger than 256 KiB), `asset-content-mismatch`, `asset-unreadable`.
+`{ status: 'unavailable', reason }`, when the node cannot serve the declared picture or read the
+release passport: `asset-missing`, `asset-outside-root`, `asset-not-a-file`, `hard-linked` (a file
+with a second hard link not accounted for by its own `<runtimeRoot>/build-workspace/` companion),
+`asset-too-large` (larger than 256 KiB), `asset-content-mismatch`, `asset-unreadable`,
+`passport-unreadable`.
 The picture is checked by the same function as the passport in Quality (`readProjectPresentationAsset`).
-A release without a declaration, a passport with an incorrect section, a presentation declaring only
-`shortName` (no `icon` or `asset`), and a row of another release leave
-the field absent. The same rules apply to PM2 deployments in the catalog. A `mode: pm2` profile observes
-processes directly and returns rows without `presentation`.
+A release with no `.passport.json` (`ENOENT`), a passport without a `presentation` section, a
+presentation declaring only `shortName` (no `icon` or `asset`), and a row of another release leave
+the field absent. When `.passport.json` exists and is refused (external hard link, symlinked
+directory or file, corrupt JSON, invalid `presentation` section), the row carries
+`{ icon: null, asset: { status: 'unavailable', reason } }` (`hard-linked` or `passport-unreadable`)
+rather than collapsing the refusal to absent. A release whose `.passport.json` or picture has
+`nlink === 2` with the sole second link at the matching anchored path inside
+`<runtimeRoot>/build-workspace/` is accepted and served. The same rules apply to PM2 deployments in
+the catalog. A `mode: pm2` profile observes processes directly and returns rows without
+`presentation`.
 
 The snapshot reads the face once per active deployment, using the same index its rows are taken from.
 A change of the face changes the conditional-read revision. The reading account needs access

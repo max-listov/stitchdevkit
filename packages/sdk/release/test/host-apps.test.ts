@@ -862,6 +862,7 @@ describe('host apps operator', () => {
         environment: 'production',
         targetId: 'backend',
       },
+      management: 'release',
       selector: 'alpha-api-backend',
       alias: 'alpha',
       process: 'backend',
@@ -1871,7 +1872,7 @@ describe('host apps operator', () => {
     expect(output.endsWith('\u001b[?1049l')).toBe(true);
   });
 
-  test('explicit apps list remains a single deterministic snapshot on a TTY', async () => {
+  test('bare apps still enters the TUI when static vendor config variables are set, but stays static under active agent session variables', async () => {
     const root = await tempRoot('devkit-host-apps-');
     const catalogFile = path.join(root, 'catalog.json');
     await installManifest({
@@ -1884,22 +1885,189 @@ describe('host apps operator', () => {
         targets: [{ id: 'web', unit: 'alpha.service', app: 'alpha' }],
       }),
     });
-    let output = '';
+    const operator = createHostAppsOperator({
+      catalogFile,
+      driver: driver(new Map([['alpha.service', 'active']]), []),
+    });
+
+    let interactiveOut = '';
     expect(
       await runHostAppsCli({
-        args: ['list'],
+        noColor: null,
+        env: {
+          CODEX_APP_SERVER_USE_LOCAL_DAEMON: '1',
+          CODEX_HOME: '/tmp/codex-home',
+          ANTIGRAVITY_APP_DATA_DIR: '/tmp/antigravity-data',
+        },
+        args: [],
         isTTY: true,
         term: 'xterm-256color',
-        operator: createHostAppsOperator({
-          catalogFile,
-          driver: driver(new Map([['alpha.service', 'active']]), []),
-        }),
-        write: (value) => (output += value),
+        operator,
+        readKey: () => 'q',
+        refreshMs: 0,
+        maxRefreshes: 5,
+        write: (value) => (interactiveOut += value),
       }),
     ).toBe(0);
-    expect(output).toContain('APP / PROCESS');
-    expect(output).not.toContain('DEVKIT APPS');
-    expect(output).not.toContain('\u001b');
+    expect(interactiveOut.startsWith('\u001b[?1049h')).toBe(true);
+    expect(interactiveOut).toContain('DEVKIT APPS');
+    expect(interactiveOut.endsWith('\u001b[?1049l')).toBe(true);
+
+    let agentOut = '';
+    expect(
+      await runHostAppsCli({
+        noColor: null,
+        env: {
+          CODEX_APP_SERVER_USE_LOCAL_DAEMON: '1',
+          CODEX_THREAD_ID: 'thread-123',
+        },
+        args: [],
+        isTTY: true,
+        term: 'xterm-256color',
+        operator,
+        readKey: () => {
+          throw new Error('non-interactive agent mode must not open the TUI');
+        },
+        write: (value) => (agentOut += value),
+      }),
+    ).toBe(0);
+    expect(agentOut.includes('\u001b[?1049h')).toBe(false);
+    expect(agentOut).not.toContain('\u001b');
+    expect(agentOut).not.toMatch(/[\u2500-\u257f]/);
+    expect(agentOut).toContain('APP\tSTATE\tPID\tCPU\tMEM\tRESTARTS\tUPTIME\tRELEASE');
+    expect(agentOut).toContain('alpha/web\trunning\t');
+  });
+
+  test('explicit apps list, piped non-TTY apps, and agent apps share identical compact flat TSV without box-drawing while preserving --json and view flags', async () => {
+    const root = await tempRoot('devkit-host-apps-');
+    const catalogFile = path.join(root, 'catalog.json');
+    await installManifest({
+      root: path.join(root, 'api'),
+      catalogFile,
+      manifest: manifest({
+        projectId: 'alpha',
+        deploymentId: 'api',
+        releaseSha: 'a'.repeat(40),
+        targets: [
+          { id: 'web', unit: 'alpha-web.service', app: 'alpha' },
+          { id: 'worker', unit: 'alpha-worker.service', app: 'alpha' },
+        ],
+      }),
+    });
+    await installManifest({
+      root: path.join(root, 'stage'),
+      catalogFile,
+      manifest: manifest({
+        projectId: 'alpha',
+        deploymentId: 'stage',
+        releaseSha: 'b'.repeat(40),
+        targets: [{ id: 'web', unit: 'alpha-stage-web.service', app: 'alpha' }],
+      }),
+    });
+    const fixedOperator = createHostAppsOperator({
+      catalogFile,
+      driver: driver(
+        new Map([
+          ['alpha-web.service', 'active'],
+          ['alpha-worker.service', 'active'],
+          ['alpha-stage-web.service', 'active'],
+        ]),
+        [],
+      ),
+    });
+    const frozenSnapshot = await fixedOperator.snapshot();
+    const stableOperator: typeof fixedOperator = {
+      ...fixedOperator,
+      snapshot: async () => frozenSnapshot,
+    };
+
+    const runCapture = async (
+      args: string[],
+      extra: { isTTY: boolean; env?: Record<string, string> },
+    ) => {
+      let stdout = '';
+      let stderr = '';
+      const code = await runHostAppsCli({
+        args,
+        isTTY: extra.isTTY,
+        term: 'xterm-256color',
+        noColor: null,
+        env: extra.env ?? {},
+        operator: stableOperator,
+        readKey: () => {
+          throw new Error('snapshot/view/json calls must not open the TUI');
+        },
+        write: (value) => (stdout += value),
+        stderr: (value) => (stderr += value),
+      });
+      return { code, stdout, stderr };
+    };
+
+    const ttyList = await runCapture(['list'], { isTTY: true });
+    const pipedBare = await runCapture([], { isTTY: false });
+    const agentBare = await runCapture([], {
+      isTTY: true,
+      env: { CODEX_THREAD_ID: 'thread-compact' },
+    });
+    const agentList = await runCapture(['list'], {
+      isTTY: true,
+      env: { ANTIGRAVITY_AGENT: '1' },
+    });
+
+    expect(ttyList.code).toBe(0);
+    expect(pipedBare.code).toBe(0);
+    expect(agentBare.code).toBe(0);
+    expect(agentList.code).toBe(0);
+
+    // Human `apps list`, piped `apps`, and agent `apps` produce identical compact TSV (never silently JSON)
+    expect(pipedBare.stdout).toBe(ttyList.stdout);
+    expect(agentBare.stdout).toBe(ttyList.stdout);
+    expect(agentList.stdout).toBe(ttyList.stdout);
+    expect(ttyList.stdout.trimStart().startsWith('{')).toBe(false);
+    expect(ttyList.stdout).not.toContain('DEVKIT APPS');
+    expect(ttyList.stdout).not.toContain('\u001b');
+    expect(ttyList.stdout).not.toMatch(/[\u2500-\u257f]/);
+
+    const lines = ttyList.stdout.trimEnd().split('\n');
+    const headerIdx = lines.indexOf(
+      'APP\tSTATE\tPID\tCPU\tMEM\tRESTARTS\tUPTIME\tRELEASE',
+    );
+    expect(headerIdx).toBeGreaterThan(-1);
+    const dataLines = lines.slice(headerIdx + 1, headerIdx + 4);
+    expect(dataLines).toHaveLength(3);
+    for (const line of dataLines) {
+      expect(line.split('\t')).toHaveLength(8);
+    }
+    // Colliding alias/process (`alpha/web` across two deployments) disambiguates to full selector; unique keeps compact label
+    expect(dataLines.some((l) => l.startsWith('alpha/api/production/web\t'))).toBe(true);
+    expect(dataLines.some((l) => l.startsWith('alpha/stage/production/web\t'))).toBe(
+      true,
+    );
+    expect(dataLines.some((l) => l.startsWith('alpha/worker\t'))).toBe(true);
+
+    // Explicit --json preserves the exact HostAppsSnapshot contract
+    const jsonResult = await runCapture(['--json'], {
+      isTTY: true,
+      env: { CODEX_THREAD_ID: 'thread-compact' },
+    });
+    expect(jsonResult.code).toBe(0);
+    const parsedJson = JSON.parse(jsonResult.stdout);
+    expect(parsedJson.schema).toBe('host-apps-snapshot/v4');
+    expect(parsedJson.rows).toHaveLength(3);
+
+    // Global view flags (--table, --count-by, --sort, --top) bypass TUI even on interactive TTY and keep their CLI contract
+    for (const viewArgs of [
+      ['--table', 'selector,state'],
+      ['--count-by', 'state'],
+      ['--sort', 'pid'],
+      ['--top', '2'],
+    ]) {
+      const ttyView = await runCapture(viewArgs, { isTTY: true });
+      const pipeView = await runCapture(viewArgs, { isTTY: false });
+      expect(ttyView.code).toBe(pipeView.code);
+      expect(ttyView.stdout).toBe(pipeView.stdout);
+      expect(ttyView.stderr).toBe(pipeView.stderr);
+    }
   });
 
   test('TTY input preserves split arrow sequences and redraws at the current width', async () => {

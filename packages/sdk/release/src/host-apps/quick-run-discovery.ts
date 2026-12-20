@@ -1,10 +1,11 @@
+import { DEFAULT_QUICK_RUN_ENVIRONMENT } from '../quick-run/contract.ts';
 import { parseQuickRunOwnership } from '../quick-run/ownership.ts';
-import type { DiscoveredDevStandUnit } from './dev-stand-discovery.ts';
+import { adHocRoleId, type DiscoveredDevStandUnit } from './discovered-unit.ts';
 
 /**
  * Project a systemd unit file carrying `[X-StitchDevKit-QuickRun]` into the shared node
  * discovery contract so `apps list`, `apps status`, `apps top`, and read-only snapshots observe
- * declaration-free processes beside managed applications and DEV stands.
+ * declaration-free ad-hoc processes beside managed applications and DEV stands.
  */
 export function discoverQuickRunUnitFromBytes(
   unit: string,
@@ -17,10 +18,11 @@ export function discoverQuickRunUnitFromBytes(
     unit,
     validUnit: true,
     standId: ownership.name,
-    declaredProjectId: ownership.name,
+    declaredProjectId: ownership.project ?? null,
     projectRoot: ownership.cwd,
-    roleId: 'process',
+    roleId: adHocRoleId(ownership.name),
     timer: null,
-    environment: 'quick-run',
+    management: 'ad-hoc',
+    environment: ownership.environment ?? DEFAULT_QUICK_RUN_ENVIRONMENT,
   };
 }

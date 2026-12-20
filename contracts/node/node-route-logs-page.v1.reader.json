@@ -1,0 +1,601 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "node-route-logs-page/v1",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": "node-route-logs-page/v1"
+    },
+    "status": {
+      "type": "string",
+      "enum": ["events", "idle", "gap", "not-configured", "unavailable"]
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "x-devkit-open-enum": ["switch", "nginx"]
+      }
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "time": {
+            "type": "string",
+            "minLength": 20
+          },
+          "projectId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deploymentId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "environment": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "routeId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "service": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "host": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "method": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "status": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 599
+          },
+          "durationMs": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "x-devkit-open-enum": ["switch", "nginx"]
+          },
+          "requestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "deploymentId",
+          "durationMs",
+          "environment",
+          "host",
+          "method",
+          "path",
+          "projectId",
+          "routeId",
+          "service",
+          "source",
+          "status",
+          "time"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "nextCursor": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^rl1_[A-Za-z0-9_-]{4,1024}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "returnedBytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "truncated": {
+      "type": "boolean"
+    },
+    "metrics": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "windowSec": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "capturedAt": {
+              "type": "string",
+              "minLength": 20
+            },
+            "source": {
+              "type": "string",
+              "minLength": 1,
+              "x-devkit-open-enum": ["switch", "nginx", "mixed", "none"]
+            },
+            "summary": {
+              "type": "object",
+              "properties": {
+                "counts": {
+                  "type": "object",
+                  "properties": {
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "s2xx": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "s3xx": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "s4xx": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "s5xx": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "other": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": ["other", "s2xx", "s3xx", "s4xx", "s5xx", "total"],
+                  "additionalProperties": true
+                },
+                "rps": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "errorRate": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "latencyMs": {
+                  "type": "object",
+                  "properties": {
+                    "p50": {
+                      "anyOf": [
+                        {
+                          "type": "number",
+                          "minimum": 0
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "p75": {
+                      "anyOf": [
+                        {
+                          "type": "number",
+                          "minimum": 0
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "p95": {
+                      "anyOf": [
+                        {
+                          "type": "number",
+                          "minimum": 0
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": ["p50", "p75", "p95"],
+                  "additionalProperties": true
+                }
+              },
+              "required": ["counts", "errorRate", "latencyMs", "rps"],
+              "additionalProperties": true
+            },
+            "buckets": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "start": {
+                    "type": "string",
+                    "minLength": 20
+                  },
+                  "counts": {
+                    "type": "object",
+                    "properties": {
+                      "total": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "s2xx": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "s3xx": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "s4xx": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "s5xx": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "other": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    },
+                    "required": ["other", "s2xx", "s3xx", "s4xx", "s5xx", "total"],
+                    "additionalProperties": true
+                  },
+                  "rps": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "latencyMs": {
+                    "type": "object",
+                    "properties": {
+                      "p50": {
+                        "anyOf": [
+                          {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "p75": {
+                        "anyOf": [
+                          {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "p95": {
+                        "anyOf": [
+                          {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": ["p50", "p75", "p95"],
+                    "additionalProperties": true
+                  }
+                },
+                "required": ["counts", "latencyMs", "rps", "start"],
+                "additionalProperties": true
+              }
+            },
+            "routes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "projectId": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "deploymentId": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "routeId": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "service": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "host": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "counts": {
+                    "type": "object",
+                    "properties": {
+                      "total": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "s2xx": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "s3xx": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "s4xx": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "s5xx": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "other": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    },
+                    "required": ["other", "s2xx", "s3xx", "s4xx", "s5xx", "total"],
+                    "additionalProperties": true
+                  },
+                  "rps": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "errorRate": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "latencyMs": {
+                    "type": "object",
+                    "properties": {
+                      "p50": {
+                        "anyOf": [
+                          {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "p75": {
+                        "anyOf": [
+                          {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "p95": {
+                        "anyOf": [
+                          {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": ["p50", "p75", "p95"],
+                    "additionalProperties": true
+                  }
+                },
+                "required": [
+                  "counts",
+                  "deploymentId",
+                  "errorRate",
+                  "host",
+                  "latencyMs",
+                  "projectId",
+                  "routeId",
+                  "rps",
+                  "service"
+                ],
+                "additionalProperties": true
+              }
+            }
+          },
+          "required": [
+            "buckets",
+            "capturedAt",
+            "routes",
+            "source",
+            "summary",
+            "windowSec"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "gap": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "type": "string",
+              "minLength": 1,
+              "x-devkit-open-enum": [
+                "switch-restarted",
+                "ring-evicted",
+                "log-rotated",
+                "cursor-invalid"
+              ]
+            },
+            "detail": {
+              "type": "string",
+              "maxLength": 512
+            }
+          },
+          "required": ["reason"],
+          "additionalProperties": true
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "detail": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 512
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "ignoredFields": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      }
+    }
+  },
+  "required": [
+    "events",
+    "nextCursor",
+    "returnedBytes",
+    "schema",
+    "sources",
+    "status",
+    "truncated"
+  ],
+  "additionalProperties": true
+}

@@ -29,7 +29,7 @@ export function assertQuickRunSupportedHost(
     if (error instanceof DevStandRunnerRefusal) {
       throw new QuickRunRefusal(
         'quick-run-linux-required',
-        `quick-run ${command} requires Linux systemd or macOS launchd (current platform: ${driver.platform})`,
+        `devkit process ${command} requires Linux systemd or macOS launchd (current platform: ${driver.platform})`,
         { cause: error },
       );
     }
@@ -48,7 +48,7 @@ export function assertQuickRunRootForSystemUnitDir(
     if (error instanceof DevStandRunnerRefusal) {
       throw new QuickRunRefusal(
         'quick-run-root-required',
-        `quick-run ${command} requires root privileges to manage units in ${driver.systemdUnitDir}; re-run with sudo`,
+        `devkit process ${command} requires root privileges to manage units in ${driver.systemdUnitDir}; re-run with sudo`,
         { cause: error },
       );
     }

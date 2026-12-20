@@ -206,6 +206,7 @@ export async function discoverNodeUnitStands(
       projectRoot: entry.root,
       roleId: entry.roles[0]?.id ?? 'default',
       timer: null,
+      management: 'declared',
     })),
   );
 

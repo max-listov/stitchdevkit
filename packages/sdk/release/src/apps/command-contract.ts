@@ -286,7 +286,10 @@ export async function hostAppsDoctor(
           row.state === 'running' ||
           row.state === 'scheduled' ||
           row.state === 'retired' ||
-          (row.state === 'stopped' && row.identity.environment === 'development'),
+          (row.state === 'stopped' &&
+            (row.management === 'declared' ||
+              row.management === 'ad-hoc' ||
+              row.incident === 'operator-stopped')),
       ) &&
       intents.size === 0 &&
       written.length === 0 &&

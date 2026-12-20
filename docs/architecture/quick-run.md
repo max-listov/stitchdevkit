@@ -1,25 +1,25 @@
 ---
-title: Running a process without a declaration file (Quick Run and PM2 replacement)
-description: Single-command process launcher backed by Linux systemd and macOS launchd with node defaults, standard isolation, shared inventory visibility, declaration export, and the 1-to-1 PM2 command replacement reference.
+title: Running an ad-hoc process without a declaration file (PM2 replacement)
+description: Single-command ad-hoc process launcher backed by Linux systemd and macOS launchd with node defaults, standard isolation, shared inventory visibility, declaration export, and the 1-to-1 PM2 command replacement reference.
 type: architecture
 status: active
 created: 2026-12-09 13:52 +04:00
-updated: 2026-12-17 23:42 +04:00
+updated: 2026-12-19 23:30 +04:00
 ---
 
 # Running a process without a declaration file
 
 For a single-file bot, worker, or small service, writing a declaration file upfront should not be
-required. Quick Run (`devkit process ...` and `devkit-dev run ...`) launches any Bun script or
-direct binary as a managed host service without creating any declaration file inside the project:
+required. `devkit process` launches any Bun script or direct binary as an ad-hoc managed host
+service (`management: 'ad-hoc'`) without creating any declaration file inside the project:
 a `systemd` `.service` unit on Linux and a user-domain `launchd` LaunchAgent
 (`~/Library/LaunchAgents/com.stitchdevkit.process.<name>.plist`, `gui/<uid>`) on macOS without
 requiring `root`/`sudo`.
 
-On Linux, every quick-run unit inherits node defaults, runs non-root by default, applies the
+On Linux, every ad-hoc process unit inherits node defaults, runs non-root by default, applies the
 standard `systemd` isolation profile (`renderServiceConfinement`), restarts automatically on failure
 with exponential backoff (`renderRestartDirectives`), writes logs to `journald`, and survives host
-reboot (`systemctl enable --now`). On macOS, every quick-run LaunchAgent writes a `0o600` XML plist
+reboot (`systemctl enable --now`). On macOS, every ad-hoc LaunchAgent writes a `0o600` XML plist
 validated by `parsePlistDict`, merges `.env` values into `EnvironmentVariables`, maps restart policy
 to `KeepAlive` + `ThrottleInterval`, sets `RunAtLoad`, writes combined chronological logs to
 `~/Library/Application Support/StitchDevKit/apps/logs/process/<name>.log`, and reloads cleanly via
@@ -82,21 +82,29 @@ Each legacy PM2 command maps to exactly one DevKit command:
 
 | Legacy PM2 command | DevKit command | What it does |
 |---|---|---|
-| `pm2 start ./bot.ts` | `devkit process run ./bot.ts` | On Linux, renders an isolated, resource-bounded `.service` unit with `[X-StitchDevKit-QuickRun]` and runs `systemctl enable --now`. On macOS, writes a `0o600` LaunchAgent `.plist` (`RunAtLoad`) and bootstraps it in `gui/<uid>`. |
-| `pm2 list` | `apps list` | Lists every managed application, DEV stand, and quick-run process on the node from the unified read contract (`host-apps-snapshot/v3`). |
-| `pm2 status` | `devkit process status <name>` | Shows live active/sub state, PID, current memory, limits, and boot-enablement (`enabled`) for the named quick-run process. |
-| `pm2 logs <name>` | `devkit process logs <name>` | Reads `journald` output on Linux or the LaunchAgent log file on macOS (`-n <lines>`, `-f`/`--follow`). |
-| `pm2 restart <name>` | `devkit process restart <name>` | Restarts the owned service (`systemctl reset-failed` + `restart` on Linux; `launchctl kickstart -k` / `bootstrap` on macOS). Re-run `devkit process run` after editing `.env` on macOS so `EnvironmentVariables` are refreshed. |
-| `pm2 stop <name>` | `devkit process stop <name>` | Stops the owned service (`systemctl stop` on Linux; `launchctl bootout` on macOS) while leaving its unit/plist file intact on disk. |
+| `pm2 start ./bot.ts` | `devkit process run ./bot.ts` | On Linux, renders an isolated, resource-bounded `.service` unit with `[X-StitchDevKit-QuickRun]` and runs `systemctl enable --now` (or `systemctl start` without enabling when `--no-boot` is set). On macOS, writes a `0o600` LaunchAgent `.plist` (`RunAtLoad` unless `--no-boot`) and bootstraps it in `gui/<uid>`. |
+| `pm2 restart <name> --update-env` | `devkit process update <name> --env K=V` | Updates env vars (`--env`/`--unset-env`), `--env-file`, `--port`, limits, `--restart`, `--process-type`, `--environment`, `--project`, `--boot`/`--no-boot`, or `--readiness` in place without re-entering the command or `cwd` (`--no-restart` updates only the unit/plist; `--dry-run` previews without mutating). |
+| `pm2 list` | `apps list` | Lists every managed application, declared DEV stand, and ad-hoc process on the node from the unified read contract (`host-apps-snapshot/v4`). |
+| `pm2 status` | `devkit process status <name>` | Shows live active/sub state, PID, environment, current memory, limits, and truthful boot enablement (`systemctl is-enabled` on Linux, `launchctl print-disabled` on macOS). |
+| `pm2 logs <name>` | `devkit process logs <name>` | Reads or filters (`-n`, `-f`/`--follow`, `--since`, `--match`) `journald` output on Linux or rotated LaunchAgent log files on macOS; `--flush` truncates macOS log files in place preserving inode. |
+| `pm2 restart <name>` | `devkit process restart <name>` | Restarts the owned service (`systemctl reset-failed` + `restart` on Linux; `launchctl kickstart -k` / `bootstrap` on macOS). Re-run `devkit process update` or `run` after editing `.env` on macOS so `EnvironmentVariables` are refreshed. |
+| `pm2 stop <name>` | `devkit process stop <name> [--persist]` | Stops the owned service (`systemctl stop` on Linux; `launchctl bootout` on macOS) while leaving its unit/plist file intact on disk; `--persist` also disables boot/login auto-start (`systemctl disable` / `launchctl disable`). |
 | `pm2 delete <name>` | `devkit process delete <name>` | Stops, disables/boots out, removes the owned `.service` or `.plist` file (plus `<name>.log*` and its rotated generations on macOS), and cleans up supervisor state. |
-| `pm2 save` | `devkit process run ./bot.ts` | Persistence is automatic (`systemctl enable --now` on Linux; `RunAtLoad` in `~/Library/LaunchAgents/` on macOS), so there is no separate process-list dump step. |
-| `pm2 startup` | `devkit process status <name>` | Boot/login persistence is handled directly by `systemd` (`WantedBy=multi-user.target`) or `launchd` (`RunAtLoad=true`); status reports `boot=enabled`. |
+| `pm2 save` | `devkit process run ./bot.ts` | Persistence is automatic (`systemctl enable --now` on Linux; `RunAtLoad` in `~/Library/LaunchAgents/` on macOS), so there is no separate process-list dump step. Pass `--no-boot` for on-demand processes. |
+| `pm2 startup` | `devkit process status <name>` | Boot/login persistence is handled directly by `systemd` (`WantedBy=multi-user.target`) or `launchd` (`RunAtLoad=true`); status reports honest `boot=enabled`, `boot=disabled`, or `boot=unknown`. |
 | `pm2 monit` | `apps` | Opens the live interactive host operator console (`apps top` sorts every process on the node by current memory). |
 
-To inspect only declaration-free quick-run units (without managed applications or DEV stands), run
-`devkit process list`. The same subcommands are also reachable through `devkit-dev run`,
-`devkit-dev list`, `devkit-dev stop`, `devkit-dev delete`, `devkit-dev export`, and
-`devkit-dev quick <subcommand>`.
+To inspect only declaration-free ad-hoc units (without managed releases or declared DEV stands), run
+`devkit process list`. Declared development stands remain under `devkit dev`, unified project-wide
+control (`start`, `stop`, `restart`, `logs`) lives under `devkit apps`, and one-shot shared
+run-queue jobs remain under `devkit run`.
+
+### Explicit boundaries (intentional non-goals in `devkit process`)
+
+- **Schedules / cron:** periodic tasks stay in typed `devkit.dev.ts` (`schedule`) or release
+  declarations where missed-run policies, timers, and failure receipts are declared explicitly.
+- **File watching:** hot-reload and watch loops belong to the native language/framework runtime
+  (`bun --watch`, `next dev`, `tauri dev`), never a second supervisor file-watcher daemon.
 
 ## Launch options and node defaults
 
@@ -113,6 +121,19 @@ is passed verbatim to the process:
   deterministic slug from the working directory and script/binary name and refuses reserved
   infrastructure prefixes (`stitchdevkit-*`, `stitchwire*`, `devkitbuild*`, `devkit-standby*`) and
   standby unit suffixes (`*-standby.service`).
+- `--environment <slug>`: optional deployment environment slug (for example `local`, `development`,
+  `stage`, `production`; defaults to `local` and refuses the reserved legacy value `quick-run`).
+  Omitted from unit/plist metadata when left at default `local` so existing bytes stay unchanged;
+  legacy units/plists without the field read back as `environment: "local"` with
+  `management: "ad-hoc"`.
+- `--project <id>`: optional explicit lowercase project id (`/^[a-z0-9-]+$/`, max 64 characters)
+  used to bind an ad-hoc process to a project when its `cwd` sits outside any repository (or to
+  override repository `.passport.json` grouping). Omitted by default so unit and plist bytes stay
+  unchanged without the flag. Recorded in `[X-StitchDevKit-QuickRun]` (`Project=`) on Linux and in
+  `stitchdevkit-quick-run:v1` (`project`, optional for existing plists) on macOS, surfaced in
+  `status`/`list` (`project=<id>` / `project`), and noted with a warning on `export`. Upgrade the
+  host-installed `devkit` surface before setting `--project` on a macOS host, because earlier strict
+  readers reject the new ownership key.
 - `--cwd <dir>`: working directory (defaults to the caller's current directory). On Linux, paths under `/tmp`
   or `/var/tmp` are refused before writing a unit because `PrivateTmp=true` hides them at runtime.
 - `--env KEY=VALUE`: repeatable single-line environment variable.
@@ -137,19 +158,33 @@ is passed verbatim to the process:
   `ProcessType` key (derived from `LaunchdPlistConfigSchema.shape.processType`). Omitted by default
   so plists keep their exact bytes without `ProcessType`. Recorded in `stitchdevkit-quick-run:v1`
   ownership metadata (optional for existing plists without the field), surfaced in `status`/`list`
-  (`processType=<type>` / `processType`), and reloaded via `bootout` + `bootstrap` when changed.
-  Refused fail-closed on non-macOS hosts (`quick-run-args-invalid`) and omitted with a warning when
-  exporting to `devkit.dev.ts`. Upgrade the host-installed `devkit` surface to `0.319.0` or later
+  (`processType=<type>` / `processType`), reloaded via `bootout` + `bootstrap` when changed, and
+  preserved directly in `devkit.dev.ts` on `export`. Refused fail-closed on non-macOS hosts
+  (`quick-run-args-invalid`). Upgrade the host-installed `devkit` surface to `0.319.0` or later
   before setting `--process-type` on a macOS host, because earlier strict readers reject the new
   ownership key.
+- `--no-boot` / `--boot <auto|manual>`: controls whether the service starts automatically at boot
+  or login (`auto` by default). With `--no-boot`, Linux starts the unit without `systemctl enable`
+  (disabling it if previously enabled) and macOS renders `RunAtLoad=false`, starts the job once via
+  `kickstart`, and runs `launchctl disable` so login does not respawn it. `stop --persist` applies
+  the same boot/login disablement when stopping an existing service.
+- `--readiness <loopback-http-url>`: optional loopback HTTP URL (`http://127.0.0.1`,
+  `http://localhost`, or `http://[::1]`, without credentials) polled after start/restart until healthy
+  or fail-fast when the process crashes/exits (`quick-run-readiness-failed`); external URLs are
+  refused (`quick-run-args-invalid`).
+- `--dry-run`: runs full validation, preflight, and rendering without creating directories, writing
+  unit/plist files, rotating logs, calling `systemctl`/`launchctl`, or appending to the control audit
+  journal; prints the rendered unit/plist (or JSON payload with `contents` and `contentSha256`).
 - `--json`: emits structured JSON for scripting and automation.
 
 ### macOS process log rotation
 
 Because `launchd` appends to `StandardOutPath`/`StandardErrorPath` through an open descriptor
-without rotating it, `packages/sdk/release/src/supervisor/launchd-log-rotation.ts` rotates
-`~/Library/Application Support/StitchDevKit/apps/logs/process/<name>.log` in place once it exceeds
-16 MiB (`LAUNCHD_PROCESS_LOG_MAX_BYTES`), preserving the inode under a non-blocking advisory
+without rotating it, `packages/sdk/release/src/supervisor/launchd-log-rotation.ts` and
+`packages/sdk/release/src/supervisor/launchd-log-maintenance.ts` rotate every active `*.log` under
+both `~/Library/Application Support/StitchDevKit/apps/logs/process/` and
+`~/Library/Application Support/StitchDevKit/apps/logs/dev-stand/<stand>/` in place once a file
+exceeds 16 MiB (`LAUNCHD_PROCESS_LOG_MAX_BYTES`), preserving the inode under a non-blocking advisory
 `flock`:
 
 - The preceding bytes (capped at 16 MiB and aligned to a newline when trimming a larger file) are
@@ -160,8 +195,10 @@ without rotating it, `packages/sdk/release/src/supervisor/launchd-log-rotation.t
   so active `O_APPEND` descriptors continue writing immediately after the retained tail.
 - Rotation runs automatically during every scheduled `devkit update` (`apply` mode, every 15
   minutes, even when held or unbound, without failing the update on a per-file error), on
-  `node-log-rotate` when the host profile uses `mode: "launchd"`, and on `devkit process run` /
-  `restart`.
+  `node-log-rotate` when the host profile uses `mode: "launchd"`, on `devkit process run` /
+  `restart`, and on `devkit dev up` / `restart` on macOS.
+- `devkit process logs <name> --flush` truncates a macOS LaunchAgent log file to 0 bytes in place
+  under the same advisory `flock` without breaking open descriptors (refused on Linux journald logs).
 - Symlinks, non-regular files, and hardlinks are skipped untouched; non-regular staging or backup
   files fail closed without modifying the active log.
 - `devkit process logs <name>` (`readLaunchdLogTail`) backfills from `.log.1`..`.log.3` within its
@@ -183,10 +220,18 @@ XML-safe `<!-- stitchdevkit-quick-run:v1:<base64> -->` marker on macOS `launchd`
   a matching ownership record or would shadow an existing host/vendor service.
 - **Shared inventory:** `packages/sdk/release/src/host-apps/quick-run-discovery.ts` (Linux) and
   `packages/sdk/release/src/host-apps/launchd-dev-stand-discovery.ts` (macOS) project owned
-  quick-run services into the same `HostAppsSnapshot` (`host-apps-snapshot/v3`) read path used by
-  managed applications and DEV stands, with `identity.environment: "quick-run"`,
-  `contract: "operator-v1"`, and truthful live process metrics (`systemd-cgroup` on Linux,
-  `launchd-ps` on macOS).
+  ad-hoc services into the same `HostAppsSnapshot` (`host-apps-snapshot/v4`) read path used by
+  managed releases and declared DEV stands, with `management: "ad-hoc"`, honest
+  `identity.environment` (default `"local"`, or explicit `--environment`), a deterministic
+  normalized `targetId` derived from the process name (upgrading from the legacy `"process"` stub
+  resets persisted log cursors once), `contract: "operator-v1"`, and truthful live process metrics
+  (`systemd-cgroup` on Linux, `launchd-ps` on macOS). For ad-hoc processes started inside a
+  monorepo subdirectory, passport discovery walks upward from canonical `cwd` to locate the
+  enclosing repository's `.passport.json` (anchoring `projectId`, `repositoryId`, and presentation
+  assets at that root) while stopping at any non-missing `.passport.json` entry (failing closed on
+  broken or symlinked files), `.git`, `$HOME`, `tmpdir`, `/`, or filesystem mount boundaries;
+  explicit `--project <id>` takes precedence over `.passport.json` when set. DEV stands keep strict
+  exact-root passport reads with no upward traversal.
 
 ## Graduating to a typed declaration (`export`)
 
@@ -195,15 +240,17 @@ export its live quick-run unit into a validated `devkit.dev.ts`:
 
 ```bash
 devkit process export demo-bot --out /srv/example/demo-bot/devkit.dev.ts
+devkit process export --project demo-app --out /srv/example/demo-app/devkit.dev.ts
 ```
 
 The generated file imports `defineDevStand` from `stitchdevkit/release/dev-stand`, preserves the
-command, arguments, inline environment, relative `envFile`, memory limit, stop timeout, and restart
-policy, and is validated against `DevStandDeclarationSchema` before writing. Pass `--force` to
-overwrite an existing file, or omit `--out` to print the declaration to standard output.
+command, arguments, inline environment, relative `envFile`, relative `cwd` (in `--project` batch
+exports), memory limit, stop timeout, restart policy, `boot`, `processType`, and `readiness`, and is
+validated against `DevStandDeclarationSchema` before writing. Pass `--force` to overwrite an
+existing file, or omit `--out` to print the declaration to standard output.
 
 ## Related specifications
 
 - [`systemd-migration.md`](./systemd-migration.md) — Migrating production applications and shared DEV stands from PM2 to systemd
-- [`host-apps-operator.md`](./host-apps-operator.md) — Unified `apps` operator surface and `host-apps-snapshot/v3` contract
+- [`host-apps-operator.md`](./host-apps-operator.md) — Unified `apps` operator surface and `host-apps-snapshot/v4` contract
 - [`dev-stands.md`](./dev-stands.md) — Parking and waking development stands on shared hosts

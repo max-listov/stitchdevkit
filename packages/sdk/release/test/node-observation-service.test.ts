@@ -230,19 +230,22 @@ describe('contract-derived node observation service', () => {
           },
           response: unary,
         },
-        ...['node-snapshot-read', 'node-events-read', 'node-target-log-read'].map(
-          (id) => ({
-            id,
-            path: `/v1/node-observation/${id}`,
-            ...read,
-            limits: {
-              requestBytes: 65_536,
-              responseBytes: 1_048_576,
-              timeoutMs: 30_000,
-            },
-            response: unary,
-          }),
-        ),
+        ...[
+          'node-snapshot-read',
+          'node-events-read',
+          'node-target-log-read',
+          'node-route-logs-read',
+        ].map((id) => ({
+          id,
+          path: `/v1/node-observation/${id}`,
+          ...read,
+          limits: {
+            requestBytes: 65_536,
+            responseBytes: 1_048_576,
+            timeoutMs: 30_000,
+          },
+          response: unary,
+        })),
       ],
     });
   });
@@ -820,8 +823,8 @@ test('the ingress envelope accepts exactly the operations the contract declares'
       )
     ).status === 200;
 
-  /* The denominator: eighteen, not the four this list used to be frozen at (node-publications-read retired). */
-  expect(declared).toHaveLength(18);
+  /* The denominator: nineteen, not the four this list used to be frozen at (node-publications-read retired, node-route-logs-read added). */
+  expect(declared).toHaveLength(19);
   const refused: string[] = [];
   for (const operation of declared)
     if (!(await envelope(operation))) refused.push(operation);

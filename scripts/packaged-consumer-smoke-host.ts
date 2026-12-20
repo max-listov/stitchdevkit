@@ -205,7 +205,7 @@ async function probeInstalledApps(
     callOutcome(['logs', 'missing/process', '-f', '--json']),
   ]);
   const installedSnapshot = JSON.parse(installedSnapshotText);
-  if (installedSnapshot.schema !== 'host-apps-snapshot/v3') {
+  if (installedSnapshot.schema !== 'host-apps-snapshot/v4') {
     throw new Error('Packaged host executable returned an invalid snapshot');
   }
   const explicitSnapshot = JSON.parse(explicitSnapshotText);

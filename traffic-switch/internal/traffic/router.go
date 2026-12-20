@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"trafficswitch/internal/observe"
 	"trafficswitch/internal/state"
 	"trafficswitch/internal/wire"
 )
@@ -32,6 +33,7 @@ type deployTicket struct{ cancel context.CancelFunc }
 type Router struct {
 	options *Options
 	log     *slog.Logger
+	obs     *observe.Recorder
 
 	mu       sync.RWMutex
 	services map[string]*Service
@@ -53,9 +55,20 @@ func NewRouter(options *Options) *Router {
 	return &Router{
 		options:  options,
 		log:      options.Logger,
+		obs:      observe.NewRecorder(observe.DefaultRingCapacity),
 		services: map[string]*Service{},
 		deploys:  map[string]*deployTicket{},
 	}
+}
+
+// Requests returns a bounded cursor slice of observed HTTP requests from the in-memory ring.
+func (rt *Router) Requests(q observe.RequestQuery) wire.RequestsResponse {
+	return rt.obs.QueryRequests(q)
+}
+
+// Metrics returns the sliding 1-minute L7 metrics snapshot across windowMinutes (1..60).
+func (rt *Router) Metrics(now time.Time, windowMinutes int) wire.MetricsResponse {
+	return rt.obs.SnapshotMetrics(now, windowMinutes)
 }
 
 func hostOnly(host string) string {
@@ -86,18 +99,39 @@ func (rt *Router) match(r *http.Request) *Service {
 	return best
 }
 
-// ServeHTTP routes one request.
+// ServeHTTP routes one request and records sanitized L7 metadata in the in-memory observer.
 func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	ow := &observeWriter{
+		ResponseWriter: w,
+		recorder:       rt.obs,
+		started:        time.Now(),
+		host:           r.Host,
+		method:         r.Method,
+		path:           r.URL.Path,
+		reqID:          requestIDFromHeader(r.Header),
+		status:         http.StatusOK,
+	}
+	defer func() {
+		if p := recover(); p != nil {
+			if p == http.ErrAbortHandler {
+				ow.recordOnce(499)
+			}
+			panic(p)
+		}
+		ow.recordOnce(ow.status)
+	}()
+
 	if rt.unreadable.Load() != nil {
-		answer(w, http.StatusServiceUnavailable, ReasonStateUnreadable, 1)
+		answer(ow, http.StatusServiceUnavailable, ReasonStateUnreadable, 1)
 		return
 	}
 	s := rt.match(r)
 	if s == nil {
-		answer(w, http.StatusNotFound, ReasonNoRoute, 0)
+		answer(ow, http.StatusNotFound, ReasonNoRoute, 0)
 		return
 	}
-	s.serve(w, r)
+	ow.service = s.name
+	s.serve(ow, r)
 }
 
 // SetUnreadable starts the router without routes on a state it could not trust.

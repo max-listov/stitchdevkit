@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"time"
 
+	"trafficswitch/internal/observe"
 	"trafficswitch/internal/traffic"
 	"trafficswitch/internal/wire"
 )
@@ -98,6 +99,22 @@ func Handler(router *traffic.Router, identity Identity, handover Handover) http.
 			Services:        router.Status(),
 		})
 	})
+	mux.HandleFunc("GET /v1/requests", func(w http.ResponseWriter, r *http.Request) {
+		q, refusal := parseRequestsQuery(r)
+		if refusal != nil {
+			refuse(w, refusal)
+			return
+		}
+		reply(w, http.StatusOK, router.Requests(q))
+	})
+	mux.HandleFunc("GET /v1/metrics", func(w http.ResponseWriter, r *http.Request) {
+		windowMinutes, refusal := parseMetricsWindow(r)
+		if refusal != nil {
+			refuse(w, refusal)
+			return
+		}
+		reply(w, http.StatusOK, router.Metrics(time.Now(), windowMinutes))
+	})
 	mux.HandleFunc("PUT /v1/state", func(w http.ResponseWriter, r *http.Request) {
 		var body wire.ReplaceRequest
 		if decode(w, r, &body) {
@@ -140,10 +157,89 @@ func Handler(router *traffic.Router, identity Identity, handover Handover) http.
 		refuse(w, &traffic.Refusal{
 			Code: "unknown-operation", Status: http.StatusNotFound,
 			Message: fmt.Sprintf("%s %s is not an operation of protocol v1", r.Method, r.URL.Path),
-			Action:  "use GET /v1/status, PUT /v1/state, POST /v1/handover or POST /v1/services/{name}/{deploy|pause|resume|remove}",
+			Action:  "use GET /v1/status, GET /v1/requests, GET /v1/metrics, PUT /v1/state, POST /v1/handover or POST /v1/services/{name}/{deploy|pause|resume|remove}",
 		})
 	})
 	return mux
+}
+
+func parseRequestsQuery(r *http.Request) (observe.RequestQuery, *traffic.Refusal) {
+	values := r.URL.Query()
+	q := observe.RequestQuery{
+		Epoch:      values.Get("epoch"),
+		Service:    values.Get("service"),
+		Host:       values.Get("host"),
+		Method:     values.Get("method"),
+		PathPrefix: values.Get("pathPrefix"),
+	}
+	if raw := values.Get("statusClass"); raw != "" {
+		switch raw {
+		case "2xx", "3xx", "4xx", "5xx":
+			q.StatusClass = raw
+		default:
+			return q, &traffic.Refusal{
+				Code:    "invalid-request",
+				Status:  http.StatusBadRequest,
+				Message: fmt.Sprintf("statusClass %q must be one of 2xx, 3xx, 4xx, 5xx", raw),
+				Action:  "pass statusClass=2xx|3xx|4xx|5xx or omit it",
+			}
+		}
+	}
+	if raw := values.Get("afterSeq"); raw != "" {
+		v, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil {
+			return q, &traffic.Refusal{
+				Code:    "invalid-request",
+				Status:  http.StatusBadRequest,
+				Message: fmt.Sprintf("afterSeq %q must be an unsigned integer", raw),
+				Action:  "pass a non-negative integer sequence number",
+			}
+		}
+		q.AfterSeq = v
+		q.HasAfterSeq = true
+	}
+	if raw := values.Get("limit"); raw != "" {
+		v, err := strconv.Atoi(raw)
+		if err != nil || v < 1 || v > observe.MaxQueryLimit {
+			return q, &traffic.Refusal{
+				Code:    "invalid-request",
+				Status:  http.StatusBadRequest,
+				Message: fmt.Sprintf("limit %q must be between 1 and %d", raw, observe.MaxQueryLimit),
+				Action:  "pass a bounded limit within range",
+			}
+		}
+		q.Limit = v
+	}
+	if raw := values.Get("since"); raw != "" {
+		parsed, err := time.Parse(time.RFC3339Nano, raw)
+		if err != nil {
+			return q, &traffic.Refusal{
+				Code:    "invalid-request",
+				Status:  http.StatusBadRequest,
+				Message: fmt.Sprintf("since %q must be an RFC3339 timestamp", raw),
+				Action:  "pass an ISO-8601 UTC timestamp such as 2026-12-19T12:00:00Z",
+			}
+		}
+		q.Since = parsed
+	}
+	return q, nil
+}
+
+func parseMetricsWindow(r *http.Request) (int, *traffic.Refusal) {
+	raw := r.URL.Query().Get("windowMinutes")
+	if raw == "" {
+		return 15, nil
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v < 1 || v > 60 {
+		return 0, &traffic.Refusal{
+			Code:    "invalid-request",
+			Status:  http.StatusBadRequest,
+			Message: fmt.Sprintf("windowMinutes %q must be between 1 and 60", raw),
+			Action:  "pass windowMinutes=1..60 or omit it",
+		}
+	}
+	return v, nil
 }
 
 func decode(w http.ResponseWriter, r *http.Request, into any) bool {

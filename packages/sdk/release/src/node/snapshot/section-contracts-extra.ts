@@ -20,6 +20,7 @@ import {
   type ReaderOf,
   type WriterOf,
 } from '../../contract/node-contract-shape.ts';
+import { NodeRouteL7MetricsContractDef } from '../route-logs/contract.ts';
 
 /*
  * Sections 6-10 of `node-snapshot/v1`: `gate`, `stands`, `trafficSwitch`, `scheduled`, `units`.
@@ -140,6 +141,7 @@ const TrafficSwitchSectionDataContractDef = contractObject(
     status: openEnum(['ready', 'degraded', 'unavailable', 'not-applicable']),
     domains: contractArray(TrafficSwitchDomainContract),
     detail: contractNullable(contractString({ max: 512 })),
+    l7: contractAdded(contractNullable(NodeRouteL7MetricsContractDef)),
   },
   { title: 'traffic-switch-section/v1' },
 );

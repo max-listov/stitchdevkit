@@ -336,6 +336,7 @@ const SCHEDULED_ROW = {
     environment: 'production',
     targetId: 'sweep',
   },
+  management: 'release',
   selector: 'sweeper/primary/production/sweep',
   alias: 'sweeper',
   process: 'sweep',
@@ -445,7 +446,7 @@ describe('the row of a scheduled role', () => {
 
   test('a v2 reader reads a scheduled row as running, without the schedule; doctor counts it healthy', async () => {
     const snapshot = HostAppsSnapshotSchema.parse({
-      schema: 'host-apps-snapshot/v3',
+      schema: 'host-apps-snapshot/v4',
       catalogRevision: 1,
       revisionSha256: 'b'.repeat(64),
       capturedAt: '2026-12-08T10:00:00.000Z',

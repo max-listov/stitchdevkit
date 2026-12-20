@@ -26,6 +26,7 @@ import {
   type ResidentNodeReadRequest,
   ResidentNodeReadRequestSchema,
 } from '../resident/node-read-request.ts';
+import { NODE_ROUTE_LOGS_READ, NodeRouteLogsPageSchema } from '../route-logs/contract.ts';
 import { NODE_SNAPSHOT_READ, NodeSnapshotSchema } from '../snapshot/contract.ts';
 import { NodeIdentityLineagePageSchema } from './identity-lineage-contract.ts';
 
@@ -54,6 +55,7 @@ const CompatibleResidentNodeOperationSchema = z.enum([
   NODE_SNAPSHOT_READ,
   NODE_EVENTS_READ,
   NODE_TARGET_LOG_READ,
+  NODE_ROUTE_LOGS_READ,
 ]);
 
 /*
@@ -242,6 +244,11 @@ const CompatibleResidentNodeReadResponseSchema = z.union([
     status: z.literal('ok'),
     operation: z.literal(NODE_TARGET_LOG_READ),
     result: NodeTargetLogPageSchema,
+  }),
+  CompatibleResponseBaseSchema.extend({
+    status: z.literal('ok'),
+    operation: z.literal(NODE_ROUTE_LOGS_READ),
+    result: NodeRouteLogsPageSchema,
   }),
   CompatibleResponseBaseSchema.extend({
     status: z.literal('refused'),

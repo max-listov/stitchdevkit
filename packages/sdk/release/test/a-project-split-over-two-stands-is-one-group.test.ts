@@ -12,6 +12,7 @@ function standRow(stand: string, role: string, releaseSha = DEV_STAND_ZERO_RELEA
       environment: 'development',
       targetId: role,
     },
+    management: releaseSha === DEV_STAND_ZERO_RELEASE_SHA ? 'declared' : 'release',
     selector: `voice/${stand}/development/${role}`,
     alias: stand,
     process: role,

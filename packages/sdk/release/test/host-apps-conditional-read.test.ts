@@ -402,7 +402,7 @@ function snapshotRead(knownRevision?: string | null, caller = 'reader') {
     operation: 'host-apps-snapshot',
     payload: JSON.stringify({
       requestId,
-      snapshotSchema: 'host-apps-snapshot/v3',
+      snapshotSchema: 'host-apps-snapshot/v4',
       ...(knownRevision === undefined ? {} : { knownRevision }),
     }),
   };
@@ -456,7 +456,7 @@ describe('conditional host-apps reads through the owner service', () => {
       const declared = await post(service.httpSocketPath, snapshotRead());
       expect(declared.body).toMatchObject({
         status: 'ok',
-        result: { schema: 'host-apps-snapshot/v3', outcome: 'ok' },
+        result: { schema: 'host-apps-snapshot/v4', outcome: 'ok' },
       });
 
       const first = await post(service.httpSocketPath, snapshotRead(null));
@@ -539,7 +539,7 @@ describe('a consumer reads the conditional answer', () => {
     result,
   });
   const snapshot = {
-    schema: 'host-apps-snapshot/v3',
+    schema: 'host-apps-snapshot/v4',
     catalogRevision: 0,
     revisionSha256: 'd'.repeat(64),
     capturedAt: observedAt,
@@ -642,7 +642,7 @@ describe('a consumer reads the conditional answer', () => {
       requestId: request.requestId,
       knownRevision: revision,
       acceptGzip: true,
-      snapshotSchema: 'host-apps-snapshot/v3',
+      snapshotSchema: 'host-apps-snapshot/v4',
     });
   });
 });

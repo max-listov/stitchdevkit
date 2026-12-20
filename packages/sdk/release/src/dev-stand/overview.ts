@@ -9,10 +9,14 @@ import {
   assertSupportedHost,
   type DevStandHostDriver,
   type DevStandSystemdUnitSnapshot,
-  selectDevStandRoleIds,
 } from './host-driver.ts';
 import { inspectLaunchdRoleSnapshots } from './launchd-observe.ts';
 import { resolveLaunchdDomain } from './launchd-plan.ts';
+import {
+  filterDevStandForPlatform,
+  narrowDevStandDeclarationRoles,
+  selectDevStandRoleIdsForProfile,
+} from './profile-selection.ts';
 import {
   type DevStandDependencyCondition,
   dependencyCondition,
@@ -99,15 +103,21 @@ async function roleReadiness(
  */
 export async function readyDevStand(input: {
   declaration: DevStandDeclaration;
+  profile?: string;
   roles?: readonly string[];
   driver: DevStandHostDriver;
   waitMs?: number;
 }): Promise<DevStandReadyResult> {
-  const { declaration, driver } = input;
+  const { driver } = input;
   assertSupportedHost(driver, 'ready');
+  const declaration = filterDevStandForPlatform(input.declaration, driver.platform);
   const nowMs = () => (driver.now ?? (() => new Date()))().getTime();
   const sleep = driver.sleep ?? ((ms: number) => Bun.sleep(ms));
-  const selected = selectDevStandRoleIds(declaration, input.roles);
+  const selected = selectDevStandRoleIdsForProfile({
+    osDeclaration: declaration,
+    ...(input.profile !== undefined ? { profile: input.profile } : {}),
+    ...(input.roles !== undefined ? { roles: input.roles } : {}),
+  });
   const roles = declaration.roles.filter((role) => selected.includes(role.id));
   const launchdDomain =
     driver.platform === 'darwin' ? await resolveLaunchdDomain(driver) : null;
@@ -159,12 +169,18 @@ export interface DevStandPortsResult {
 /** The listening TCP ports of each selected role, read from its cgroup (Linux) or process tree (macOS). */
 export async function portsDevStand(input: {
   declaration: DevStandDeclaration;
+  profile?: string;
   roles?: readonly string[];
   driver: DevStandHostDriver;
 }): Promise<DevStandPortsResult> {
-  const { declaration, driver } = input;
+  const { driver } = input;
   assertSupportedHost(driver, 'ports');
-  const selected = selectDevStandRoleIds(declaration, input.roles);
+  const declaration = filterDevStandForPlatform(input.declaration, driver.platform);
+  const selected = selectDevStandRoleIdsForProfile({
+    osDeclaration: declaration,
+    ...(input.profile !== undefined ? { profile: input.profile } : {}),
+    ...(input.roles !== undefined ? { roles: input.roles } : {}),
+  });
   const roles = declaration.roles.filter((role) => selected.includes(role.id));
   const units = roles.map((role) => resolveDevStandRoleUnit(declaration.id, role));
   const isDarwin = driver.platform === 'darwin';
@@ -233,10 +249,17 @@ export interface DevStandGraphResult {
 /** The roles, their conditions, their start order, and the chain that held the last one up. */
 export async function graphDevStand(input: {
   declaration: DevStandDeclaration;
+  profile?: string;
   driver: DevStandHostDriver;
 }): Promise<DevStandGraphResult> {
-  const { declaration, driver } = input;
+  const { driver } = input;
   assertSupportedHost(driver, 'graph');
+  const osDeclaration = filterDevStandForPlatform(input.declaration, driver.platform);
+  const selectedIds = selectDevStandRoleIdsForProfile({
+    osDeclaration,
+    ...(input.profile !== undefined ? { profile: input.profile } : {}),
+  });
+  const declaration = narrowDevStandDeclarationRoles(osDeclaration, selectedIds);
   const roleById = new Map(declaration.roles.map((role) => [role.id, role]));
   const units = declaration.roles.map((role) =>
     resolveDevStandRoleUnit(declaration.id, role),

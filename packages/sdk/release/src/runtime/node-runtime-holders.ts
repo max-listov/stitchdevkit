@@ -3,8 +3,17 @@ import path from 'node:path';
 import { z } from 'zod';
 import { AbsolutePathSchema } from '../../../src/absolute-path.ts';
 import { GitShaSchema, presenceOf, Sha256HexSchema } from '../../../src/index.ts';
-import type { ReleaseObservationIdentity } from '../contract/observation.ts';
-import { ProductionRuntimeManifestSchema } from '../contract/runtime-manifest.ts';
+import {
+  ProjectIdSchema,
+  type ReleaseObservationIdentity,
+  ReleaseObservationIdentitySchema,
+} from '../contract/observation.ts';
+import {
+  DeploymentRepositoryKeySchema,
+  ProductionRuntimeManifestSchema,
+  RuntimeResourceBudgetSchema,
+  SystemdServiceUnitSchema,
+} from '../contract/runtime-manifest.ts';
 import {
   deploymentRootRegistryFile,
   readDeploymentRootRegistry,
@@ -32,6 +41,107 @@ const LooseMetadataRuntimeGenerationsSchema = z.object({
       }),
     )
     .optional(),
+});
+
+const HistoricalLauncherCarrierSchema = z.object({
+  launcher: AbsolutePathSchema.optional(),
+  launcherSha256: Sha256HexSchema.optional(),
+});
+
+const HistoricalTargetOperatorSchema = z.object({
+  app: ProjectIdSchema.optional(),
+  process: z.string().min(1).optional(),
+  boot: HistoricalLauncherCarrierSchema.optional(),
+  schedule: HistoricalLauncherCarrierSchema.optional(),
+});
+
+const HistoricalTargetCommonFields = {
+  id: z.string().regex(/^[a-z0-9-]+$/),
+  lifecycle: z.enum(['continuous', 'scheduled', 'one-shot']),
+  criticality: z.enum(['critical', 'non-critical']),
+  probes: z.array(z.string().min(1)).default([]),
+  checks: z.unknown().optional(),
+};
+
+const HistoricalSystemdHolderTargetSchema = z.strictObject({
+  ...HistoricalTargetCommonFields,
+  resourceBudget: RuntimeResourceBudgetSchema,
+  kind: z.literal('systemd'),
+  unit: SystemdServiceUnitSchema,
+  operator: HistoricalTargetOperatorSchema.optional(),
+});
+
+const HistoricalDockerHolderTargetSchema = z.strictObject({
+  ...HistoricalTargetCommonFields,
+  resourceBudget: RuntimeResourceBudgetSchema,
+  kind: z.literal('docker'),
+  containerName: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]+$/),
+});
+
+const HistoricalStaticHolderTargetSchema = z.strictObject({
+  ...HistoricalTargetCommonFields,
+  kind: z.literal('static'),
+  serving: z.record(z.string(), z.unknown()),
+});
+
+/*
+ * Retired process-named supervisor targets sealed by earlier releases keep an explicit
+ * `processName` (distinguishing them from arbitrary unknown kinds) and remain scannable for
+ * any `operator.boot` / `operator.schedule` launcher reference before runtime GC runs.
+ */
+const HistoricalProcessNamedHolderTargetSchema = z.strictObject({
+  ...HistoricalTargetCommonFields,
+  resourceBudget: RuntimeResourceBudgetSchema,
+  kind: z
+    .string()
+    .regex(/^[a-z0-9-]+$/)
+    .refine((value) => value !== 'systemd' && value !== 'docker' && value !== 'static', {
+      message: 'retired process-named target kind cannot collide with active kinds',
+    }),
+  processName: z.string().min(1),
+  operator: HistoricalTargetOperatorSchema.optional(),
+});
+
+const HistoricalRetainedHolderTargetSchema = z.union([
+  HistoricalSystemdHolderTargetSchema,
+  HistoricalDockerHolderTargetSchema,
+  HistoricalStaticHolderTargetSchema,
+  HistoricalProcessNamedHolderTargetSchema,
+]);
+
+type HistoricalRetainedHolderTarget = z.infer<
+  typeof HistoricalRetainedHolderTargetSchema
+>;
+
+/*
+ * Fallback holder reader for retained `runtime-manifest/v1` files sealed by earlier DevKit
+ * versions (prior journal namespace formats, retired process-named targets, or earlier
+ * passport shapes). Top-level fields, target structure, and launcher/digest types stay
+ * strictly validated so corrupt manifests still fail closed and block runtime GC.
+ */
+const HistoricalRetainedRuntimeManifestForHoldersSchema = z.strictObject({
+  schema: z.literal('runtime-manifest/v1'),
+  productRelease: z.record(z.string(), z.unknown()).optional(),
+  identity: ReleaseObservationIdentitySchema,
+  repositoryId: DeploymentRepositoryKeySchema.optional(),
+  releaseSha: GitShaSchema,
+  rollbackIdentity: z
+    .strictObject({
+      releaseSha: GitShaSchema,
+    })
+    .nullable(),
+  policy: z.strictObject({
+    mode: z.literal('production'),
+    dev: z.literal(false),
+    watch: z.literal(false),
+    hmr: z.literal(false),
+    build: z.literal(false),
+    typecheck: z.literal(false),
+  }),
+  targets: z.array(HistoricalRetainedHolderTargetSchema).min(1),
+  routes: z.array(z.record(z.string(), z.unknown())).default([]),
+  notApplicable: z.record(z.string(), z.unknown()).optional(),
+  managedApplicationRuntime: z.record(z.string(), z.unknown()).optional(),
 });
 
 export interface NodeRuntimeHolderBucket {
@@ -149,6 +259,41 @@ function scanManifestTargets(
   }
 }
 
+function scanHistoricalManifestTargets(
+  scan: NodeRuntimeHolderScan,
+  runtimesDirs: readonly string[],
+  input: {
+    targets: ReadonlyArray<HistoricalRetainedHolderTarget>;
+    deployment: string;
+    runtimeRoot: string;
+    releaseSha: string;
+  },
+): void {
+  for (const target of input.targets) {
+    if (!('unit' in target) && !('processName' in target)) continue;
+    const processName =
+      'processName' in target
+        ? (target.operator?.process ?? target.processName)
+        : (target.operator?.process ?? target.id);
+    recordReference(scan, runtimesDirs, {
+      launcher: target.operator?.boot?.launcher,
+      launcherSha256: target.operator?.boot?.launcherSha256,
+      deployment: input.deployment,
+      runtimeRoot: input.runtimeRoot,
+      releaseSha: input.releaseSha,
+      processName,
+    });
+    recordReference(scan, runtimesDirs, {
+      launcher: target.operator?.schedule?.launcher,
+      launcherSha256: target.operator?.schedule?.launcherSha256,
+      deployment: input.deployment,
+      runtimeRoot: input.runtimeRoot,
+      releaseSha: input.releaseSha,
+      processName,
+    });
+  }
+}
+
 async function scanReleaseDirectory(
   scan: NodeRuntimeHolderScan,
   runtimesDirs: readonly string[],
@@ -198,15 +343,26 @@ async function scanReleaseDirectory(
     });
   } else if (manifestPresence.status === 'ok') {
     try {
-      const parsed = ProductionRuntimeManifestSchema.parse(
-        JSON.parse(manifestPresence.value),
-      );
-      scanManifestTargets(scan, runtimesDirs, {
-        targets: parsed.targets,
-        deployment: input.deployment,
-        runtimeRoot: input.runtimeRoot,
-        releaseSha: input.releaseSha,
-      });
+      const raw: unknown = JSON.parse(manifestPresence.value);
+      const parsed = ProductionRuntimeManifestSchema.safeParse(raw);
+      if (parsed.success) {
+        scanManifestTargets(scan, runtimesDirs, {
+          targets: parsed.data.targets,
+          deployment: input.deployment,
+          runtimeRoot: input.runtimeRoot,
+          releaseSha: input.releaseSha,
+        });
+      } else {
+        const historical =
+          HistoricalRetainedRuntimeManifestForHoldersSchema.safeParse(raw);
+        if (!historical.success) throw parsed.error;
+        scanHistoricalManifestTargets(scan, runtimesDirs, {
+          targets: historical.data.targets,
+          deployment: input.deployment,
+          runtimeRoot: input.runtimeRoot,
+          releaseSha: input.releaseSha,
+        });
+      }
     } catch (error) {
       scan.unreadableHolders.push({ path: manifestFile, reason: errorMessage(error) });
     }

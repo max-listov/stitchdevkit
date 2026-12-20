@@ -100,6 +100,7 @@ describe('managed systemd DEV-stand edge cases and security boundaries', () => {
             environment: 'production',
             targetId: 'base',
           },
+          management: 'release',
           selector: 'edge-app/base-dep/production/base',
           alias: 'base-dep',
           process: 'base',

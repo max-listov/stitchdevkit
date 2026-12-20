@@ -24,6 +24,12 @@ import {
   readNodeExportInventory,
 } from '../node/commands/export-inventory.ts';
 import { sanitizeTerminalText } from '../terminal/terminal-presentation.ts';
+import {
+  followMultiTargetAppsLogs,
+  HostAppsMultiLogsResultSchema,
+  readMultiTargetAppsLogs,
+  resolveAppsTargetRows,
+} from './cli-control-actions.ts';
 import type { AppsCommandContext } from './command-context.ts';
 import {
   HostAppsSelectionSchema,
@@ -45,12 +51,10 @@ export function appsReadCommands(context: AppsCommandContext) {
   let latestActivity: AppsNodeActivity | undefined;
   const snapshotPresentation = (
     result: z.infer<typeof HostAppsSnapshotSchema>,
-    options: { readonly details?: boolean; readonly grouped?: boolean } = {},
+    options: { readonly details?: boolean } = {},
   ) =>
     renderAppsSnapshot(result, {
-      width: context.columns?.() ?? process.stdout.columns ?? 120,
       ...(options.details !== undefined ? { details: options.details } : {}),
-      ...(options.grouped !== undefined ? { grouped: options.grouped } : {}),
       ...(latestActivity ? { activity: latestActivity } : {}),
     });
   const readSnapshotWithOptionalActivity = async (json: boolean) => {
@@ -106,7 +110,12 @@ export function appsReadCommands(context: AppsCommandContext) {
       output: z.union([HostAppsSnapshotSchema, HostAppsStreamedSchema]),
       handler: async ({ input, options }) => {
         const explicitListSubcommand = context.args[0] === 'list';
-        if (context.interactive && !options.json && !explicitListSubcommand)
+        if (
+          context.interactive &&
+          !options.json &&
+          !options.view &&
+          !explicitListSubcommand
+        )
           return HostAppsStreamedSchema.parse({
             schema: 'host-apps-streamed/v1',
             exitCode: await runAppsConsole({
@@ -193,14 +202,13 @@ export function appsReadCommands(context: AppsCommandContext) {
         };
       },
       present: ({ result, options }) =>
-        options.json
-          ? `${JSON.stringify(result)}\n`
-          : snapshotPresentation(result, { grouped: false }),
+        options.json ? `${JSON.stringify(result)}\n` : snapshotPresentation(result),
       exitCode: () => 0,
     }),
     defineCliCommand({
       name: 'logs',
-      description: 'Read bounded cursor logs; --follow streams explicit slices.',
+      description:
+        'Read bounded logs for a target, deployment, or project; --follow streams live.',
       input: z.strictObject({
         target: z.string().min(1),
         lines: z.number().int().positive().max(1_000).default(100),
@@ -217,25 +225,98 @@ export function appsReadCommands(context: AppsCommandContext) {
           .optional(),
         match: z.string().min(1).max(512).optional(),
       }),
-      output: z.union([HostAppsLogSliceSchema, HostAppsStreamedSchema]),
-      handler: async ({ input, options }) =>
-        input.follow
-          ? HostAppsStreamedSchema.parse({
-              schema: 'host-apps-streamed/v1',
-              exitCode: await followAppsLogs(context, { ...input, json: options.json }),
-            })
-          : (await context.operator()).logSlice(input.target, input.lines, input.cursor, {
+      output: z.union([
+        HostAppsLogSliceSchema,
+        HostAppsMultiLogsResultSchema,
+        HostAppsStreamedSchema,
+      ]),
+      handler: async ({ input, options }) => {
+        const operator = await context.operator();
+        if (input.follow) {
+          let followTarget = input.target;
+          if (input.cursor === undefined) {
+            const snapshot = await operator.snapshot();
+            const matchedRows = resolveAppsTargetRows(snapshot, input.target);
+            if (matchedRows.length > 1) {
+              return HostAppsStreamedSchema.parse({
+                schema: 'host-apps-streamed/v1',
+                exitCode: await followMultiTargetAppsLogs({
+                  context,
+                  target: input.target,
+                  rows: matchedRows,
+                  lines: input.lines,
+                  ...(input.since !== undefined ? { since: input.since } : {}),
+                  ...(input.match !== undefined ? { match: input.match } : {}),
+                  json: options.json,
+                }),
+              });
+            }
+            if (matchedRows.length === 1 && matchedRows[0] !== undefined) {
+              followTarget = matchedRows[0].selector;
+            }
+          }
+          return HostAppsStreamedSchema.parse({
+            schema: 'host-apps-streamed/v1',
+            exitCode: await followAppsLogs(context, {
+              ...input,
+              target: followTarget,
+              json: options.json,
+            }),
+          });
+        }
+        const singleSlice = await operator.logSlice(
+          input.target,
+          input.lines,
+          input.cursor,
+          {
+            ...(input.since !== undefined ? { since: input.since } : {}),
+            ...(input.match !== undefined ? { match: input.match } : {}),
+          },
+        );
+        if (
+          input.cursor === undefined &&
+          singleSlice.status === 'unavailable' &&
+          (singleSlice.reason === 'target-unavailable' ||
+            singleSlice.reason === 'ambiguous-target')
+        ) {
+          const snapshot = await operator.snapshot();
+          const matchedRows = resolveAppsTargetRows(snapshot, input.target);
+          if (matchedRows.length === 1 && matchedRows[0] !== undefined) {
+            return await operator.logSlice(
+              matchedRows[0].selector,
+              input.lines,
+              input.cursor,
+              {
+                ...(input.since !== undefined ? { since: input.since } : {}),
+                ...(input.match !== undefined ? { match: input.match } : {}),
+              },
+            );
+          }
+          if (matchedRows.length > 1) {
+            return await readMultiTargetAppsLogs({
+              context,
+              target: input.target,
+              rows: matchedRows,
+              lines: input.lines,
               ...(input.since !== undefined ? { since: input.since } : {}),
               ...(input.match !== undefined ? { match: input.match } : {}),
-            }),
-      present: ({ result, options }) =>
-        result.schema === 'host-apps-streamed/v1'
-          ? ''
-          : options.json
-            ? `${JSON.stringify(result)}\n`
-            : result.status === 'ok'
-              ? `${result.lines.map(sanitizeTerminalText).join('\n')}${result.lines.length ? '\n' : ''}`
-              : `${result.status}: ${'reason' in result ? result.reason : 'cursor-expired'} · rerun without --cursor to reload\n`,
+            });
+          }
+        }
+        return singleSlice;
+      },
+      present: ({ result, options }) => {
+        if (result.schema === 'host-apps-streamed/v1') return '';
+        if (options.json) return `${JSON.stringify(result)}\n`;
+        if (result.schema === 'host-apps-multi-logs/v1') {
+          return result.status === 'ok'
+            ? `${result.lines.map(sanitizeTerminalText).join('\n')}${result.lines.length ? '\n' : ''}`
+            : `unavailable: could not read logs for ${sanitizeTerminalText(result.target)}\n`;
+        }
+        return result.status === 'ok'
+          ? `${result.lines.map(sanitizeTerminalText).join('\n')}${result.lines.length ? '\n' : ''}`
+          : `${result.status}: ${'reason' in result ? result.reason : 'cursor-expired'} · rerun without --cursor to reload\n`;
+      },
       exitCode: (result) =>
         result.schema === 'host-apps-streamed/v1'
           ? result.exitCode

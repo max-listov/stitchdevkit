@@ -40,6 +40,7 @@ import {
 } from './read-options.ts';
 import { createHostAppsReadiness } from './readiness.ts';
 import { createHostAppsReconciler } from './reconcile.ts';
+import { createHostAppsReleaseController } from './release-control.ts';
 import { createHostAppsRestarter } from './restart.ts';
 import { createHostAppsCpuSampler, matchingRows } from './row-projection.ts';
 import { createHostAppsSnapshotReader } from './snapshot.ts';
@@ -196,6 +197,13 @@ export function createHostAppsOperator(input: {
     waitForReadiness,
     events: { appendEvent, appendCancelledEvent, updatePendingRestart },
   });
+  const { stopTarget, startTarget } = createHostAppsReleaseController({
+    catalogFile,
+    driver,
+    now,
+    snapshot,
+    waitForReadiness,
+  });
 
   async function eventEvidence(
     target?: string,
@@ -241,6 +249,8 @@ export function createHostAppsOperator(input: {
   return {
     snapshot,
     restart,
+    stopTarget,
+    startTarget,
     events,
     eventEvidence,
     pendingRestartIntents,

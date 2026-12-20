@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.321.0 — 2026-12-20
+
+Unifies process management and cross-platform dev stands, adds L7 route logs and document block schemas, and hardens preview and release reads.
+
+### ⚠️ Breaking changes
+
+**Who must act:** Consumers reading `host-apps-snapshot` or `stitchdevkit/node` rows, scripts invoking `devkit dev quick` or scraping bordered `devkit apps` output, hosts sharing `apps-control/current.jsonl` with older CLIs, and repositories with invalid `base-*` blocks under `docs/`.
+
+- Retire `quick-run` naming and separate management origin from deployment environment on `host-apps-snapshot/v4` ([breaking changes register](./CONSUMER_BREAKING_CHANGES.md), [host-apps-operator.md](../../docs/architecture/host-apps-operator.md), [quick-run.md](../../docs/architecture/quick-run.md)).
+  - Adds required `management: 'release' | 'declared' | 'ad-hoc'` (`HostAppManagementSchema`), replaces synthetic `environment: 'quick-run'` with honest `--environment` (defaulting to `'local'`, rejecting `'quick-run'`), removes the `targetId: 'process'` placeholder, and removes `devkit dev quick`.
+  - Projects `host-apps-snapshot/v4` cleanly to `v2`/`v3` for older readers and emits `source: 'ad-hoc'` (while tolerating legacy `source: 'quick-run'` filters) in `stitchdevkit/node`.
+- Emit compact flat TSV instead of box-drawn ASCII tables in non-interactive and agent-detected `devkit apps` output ([devkit-cli.md](../../docs/architecture/devkit-cli.md)).
+  - Eliminates border noise in piped and agent output while keeping interactive PTY TUI and `--json` contracts intact.
+- Validate fenced `base-*` document data blocks during `devkit quality check` ([document-data-blocks.md](../../docs/architecture/document-data-blocks.md)).
+  - Repositories with invalid JSON, invalid `tone`, or unknown fields inside `base-*` fenced blocks now fail `devkit quality check`.
+
+### Added
+
+- Export canonical browser-safe document data block schemas and validators from `stitchdevkit/quality/document-blocks` plus `devkit quality doc-blocks` ([document-data-blocks.md](../../docs/architecture/document-data-blocks.md)).
+  - Covers all eight `base-*` block schemas (`base-callout`, `base-metrics`, `base-flow`, `base-timeline`, `base-graph`, `base-offers`, `base-benchmark`, `base-bench`) and generic hyphenated `RecordsBlock` arrays with strict unknown-field (`droppedFields`) detection, nested fence handling, and `--schemas` JSON Schema export without React or Node dependencies.
+- Support cross-platform `devkit.dev.ts` roles with `platforms` (`linux` | `darwin`), named `profiles`, macOS `processType`, and `boot: 'auto' | 'manual'` policies ([dev-stands.md](../../docs/architecture/dev-stands.md)).
+  - Isolates stale cleanup and cross-profile dependencies per selected `--profile`, implements working `devkit dev down --persist` on macOS `launchd`, applies platform-aware validation on `.app` and memory fields, and preserves repository-anchored `cwd`.
+- Unify process lifecycle controls in `devkit apps start | stop | restart | logs <project | deployment | target>` and expand `devkit process` parity ([host-apps-operator.md](../../docs/architecture/host-apps-operator.md), [quick-run.md](../../docs/architecture/quick-run.md)).
+  - Adds `devkit process update`, `--no-boot`, `stop --persist`, `--readiness`, `--dry-run`, `logs --match`/`--flush`, `export --project` with `processType` and `boot`, honest macOS `enabledState`, and launchd label support in `apps-control` (while keeping single-release `devkit apps restart --json` backwards compatible and keeping production `remove` disallowed).
+- Add read-only `node-route-logs-read` (`node-route-logs-page/v1`) over the resident read socket and sliding-window L7 HTTP metrics from `devkit-switch` and node-owned nginx access logs ([node-contract.md](../../docs/architecture/node-contract.md), [traffic-switch.md](../../docs/architecture/traffic-switch.md)).
+  - Exposes cursor-paginated, secret-sanitized request logs attributed to `projectId`/`routeId` alongside per-route and summary RPS, status-class counts, error rates, and p50/p75/p95 latencies, exported on `stitchdevkit/release/contracts` and `stitchdevkit/release/read-only`.
+
+### Changed
+
+- Group ad-hoc processes by project in `devkit apps` TUI and walk up repository ancestors to resolve `.passport.json` identity and presentation for processes started in monorepo subdirectories ([host-apps-operator.md](../../docs/architecture/host-apps-operator.md), [quick-run.md](../../docs/architecture/quick-run.md)).
+  - Adds `--project` override on `devkit process run` and renders distinguishable per-process labels inside grouped views.
+
+### Fixed
+
+- Allow library manifests declaring a package in both `peerDependencies` and an install section across `devkit preview`, `doctor`, `verify`, release guards, and `consumer-update` ([dev-delivery.md](../../docs/architecture/dev-delivery.md)).
+  - Covers `devDependencies`, `dependencies`, and `optionalDependencies` alongside `peerDependencies`, leaving `peerDependencies` semver ranges untouched while still refusing duplicate install sections (`package-preview-manifest-invalid`) and local `file:` specs inside `peerDependencies`.
+- Keep `apps-control/current.jsonl` forward-compatible across mixed CLI versions so newer `surface` or `target.kind` values do not corrupt the journal for readers ([host-apps-operator.md](../../docs/architecture/host-apps-operator.md)).
+- Allow historical pre-migration `stopExitPolicy`, `interpreterArgs`, and `restart` fields inside `processActivation.predecessorBindings` when reading serving release metadata during `prepare` ([production-runtime-manifest.md](../../docs/architecture/production-runtime-manifest.md)).
+- Allow hardlinked `.passport.json` files inside node-assembled releases when reading release presentation, restoring project icons and covers built from shared workspaces ([release-acceleration.md](../../docs/architecture/release-acceleration.md)).
+- Preserve active registry readability when a retained release uses an older runtime manifest schema or legacy log namespace format, preventing false `corrupt-registry` and `nodeRuntimes.unreadableHolders` degradation in `devkit apps doctor` ([production-runtime-manifest.md](../../docs/architecture/production-runtime-manifest.md)).
+- Restrict coding-agent environment detection to runtime agent variables so `CODEX_APP_SERVER_USE_LOCAL_DAEMON=1` on macOS GUI sessions no longer disables interactive `devkit` TUI and colors ([devkit-cli.md](../../docs/architecture/devkit-cli.md)).
+- Honor the exact `--tarball` archive filename in `dev-delivery-remote` and print the underlying `error.cause` on candidate installation failure ([dev-delivery.md](../../docs/architecture/dev-delivery.md)).
+
 ## 0.320.0 — 2026-12-19
 
 Lighter node read service, release installs from a kept cache, and gates that say what they waited for and used.

@@ -13,13 +13,13 @@ import {
 } from '../../../src/index.ts';
 import {
   type ActiveRuntimeManifestSet,
-  ActiveRuntimeManifestSetSchema,
   type ProductionRuntimeManifest,
   ProductionRuntimeManifestSchema,
+  ReadableActiveRuntimeManifestSetSchema,
   RuntimeManifestLifecycleTransitionSchema,
 } from '../contract/runtime-manifest.ts';
 import { RUNTIME_MANIFEST_RELATIVE_PATH } from '../engine/owned-release-paths.ts';
-import { ActivationSetIdentitySchema } from '../process/process-binding.ts';
+import { ObservationActivationSetIdentitySchema } from '../process/observation-process-activation.ts';
 import {
   activeRuntimeManifestSetPath,
   digestRuntimeManifestSource,
@@ -35,7 +35,7 @@ type ActiveRuntimeManifestInventoryReadInput = z.input<
 const ActiveRuntimeManifestInventoryDeploymentSchema = z.strictObject({
   activatedAt: UtcInstantSchema,
   manifestSha256: Sha256HexSchema,
-  activationSet: ActivationSetIdentitySchema.nullable(),
+  activationSet: ObservationActivationSetIdentitySchema.nullable(),
   rollbackReleaseSha: GitShaSchema.nullable(),
   manifest: ProductionRuntimeManifestSchema,
 });
@@ -157,12 +157,12 @@ async function readInventoryUnlocked(
     try {
       registry =
         registryRead.status === 'missing'
-          ? ActiveRuntimeManifestSetSchema.parse({
+          ? ReadableActiveRuntimeManifestSetSchema.parse({
               schema: 'active-runtime-manifest-set/v1',
               manifests: [],
               transitions: [],
             })
-          : ActiveRuntimeManifestSetSchema.parse(JSON.parse(registryRead.bytes));
+          : ReadableActiveRuntimeManifestSetSchema.parse(JSON.parse(registryRead.bytes));
     } catch (error) {
       if (error instanceof SyntaxError || error instanceof z.ZodError) {
         return { status: 'corrupt-registry' };

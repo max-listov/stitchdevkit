@@ -29,11 +29,16 @@ import {
   syncReleaseMemoryForDevStand,
 } from './policy-sync.ts';
 import {
+  filterDevStandForPlatform,
+  selectDevStandRoleIdsForProfile,
+} from './profile-selection.ts';
+import {
   devStandUnitFiles,
   type RenderedDevStandPlan,
   renderDevStandPlan,
 } from './render.ts';
 import { dependencyRoleIds } from './role-dependencies.ts';
+import { devStandRoleUnits } from './role-units.ts';
 import {
   readDevStandHostOptions,
   resolveDevStandHostIdentity,
@@ -79,6 +84,8 @@ export interface ApplyDevStandResult {
 export async function explainDevStand(input: {
   declaration: DevStandDeclaration;
   repoRoot: string;
+  profile?: string;
+  roles?: readonly string[];
   driver?: DevStandHostDriver;
   user?: string;
   group?: string;
@@ -87,11 +94,19 @@ export async function explainDevStand(input: {
   hostDefaults?: DevStandHostDefaults | null;
 }): Promise<ExplainDevStandResult> {
   const driver = input.driver ?? createDefaultDevStandHostDriver();
+  const osDeclaration = filterDevStandForPlatform(input.declaration, driver.platform);
+  const selectedIds = selectDevStandRoleIdsForProfile({
+    osDeclaration,
+    ...(input.profile !== undefined ? { profile: input.profile } : {}),
+    ...(input.roles !== undefined ? { roles: input.roles } : {}),
+  });
+  const selectedSet = new Set(selectedIds);
+  const selectedRoles = osDeclaration.roles.filter((role) => selectedSet.has(role.id));
   const options = await readDevStandHostOptions(input, driver);
   const { canonicalRepoRoot } = options;
   const identity = await resolveDevStandHostIdentity(options, driver);
   const resolvedExecutables = await resolveDevStandRoleExecutables({
-    roles: input.declaration.roles,
+    roles: selectedRoles,
     canonicalRepoRoot,
     lookup: options.effective,
     driver,
@@ -103,7 +118,8 @@ export async function explainDevStand(input: {
     driver.platform === 'darwin'
       ? toExplainRenderedPlan(
           await renderDevStandLaunchdPlan({
-            declaration: input.declaration,
+            declaration: osDeclaration,
+            selectedRoleIds: selectedIds,
             canonicalRepoRoot,
             user: identity.user,
             group: identity.group,
@@ -112,10 +128,11 @@ export async function explainDevStand(input: {
             driver,
             includeEnvFiles: false,
           }),
-          input.declaration.slice,
+          osDeclaration.slice,
         )
       : renderDevStandPlan({
-          declaration: input.declaration,
+          declaration: osDeclaration,
+          selectedRoleIds: selectedIds,
           repoRoot: canonicalRepoRoot,
           user: identity.user,
           group: identity.group,
@@ -123,11 +140,11 @@ export async function explainDevStand(input: {
         });
 
   const stopWaves = processStopWaves(
-    input.declaration.roles.map((role) => ({
+    osDeclaration.roles.map((role) => ({
       name: role.id,
       dependsOn: dependencyRoleIds(role),
     })),
-    new Set(input.declaration.roles.map((role) => role.id)),
+    selectedSet,
   );
   const startWaves = [...stopWaves].reverse();
 
@@ -142,6 +159,8 @@ export async function explainDevStand(input: {
 export async function applyDevStand(input: {
   declaration: DevStandDeclaration;
   repoRoot: string;
+  profile?: string;
+  roles?: readonly string[];
   driver?: DevStandHostDriver;
   user?: string;
   group?: string;
@@ -153,15 +172,29 @@ export async function applyDevStand(input: {
   const driver = input.driver ?? createDefaultDevStandHostDriver();
   assertSupportedHost(driver, 'apply');
   assertRootForSystemUnitDir(driver, 'apply');
+  const osDeclaration = filterDevStandForPlatform(input.declaration, driver.platform);
+  const selectedIds = selectDevStandRoleIdsForProfile({
+    osDeclaration,
+    ...(input.profile !== undefined ? { profile: input.profile } : {}),
+    ...(input.roles !== undefined ? { roles: input.roles } : {}),
+  });
   if (driver.platform === 'darwin') {
-    return await applyLaunchdDevStand({ ...input, driver });
+    return await applyLaunchdDevStand({
+      ...input,
+      declaration: osDeclaration,
+      selectedRoleIds: selectedIds,
+      driver,
+    });
   }
 
+  const selectedSet = new Set(selectedIds);
+  const selectedRoles = osDeclaration.roles.filter((role) => selectedSet.has(role.id));
+  const roleById = new Map(osDeclaration.roles.map((role) => [role.id, role]));
   const options = await readDevStandHostOptions(input, driver);
   const { canonicalRepoRoot } = options;
   const identity = await resolveDevStandHostIdentity(options, driver);
   const resolvedExecutables = await resolveDevStandRoleExecutables({
-    roles: input.declaration.roles,
+    roles: selectedRoles,
     canonicalRepoRoot,
     lookup: options.effective,
     driver,
@@ -169,14 +202,15 @@ export async function applyDevStand(input: {
     mode: 'verify',
   });
   await verifyDevStandEnvFiles({
-    declaration: input.declaration,
-    roles: input.declaration.roles,
+    declaration: osDeclaration,
+    roles: selectedRoles,
     canonicalRepoRoot,
     identity,
   });
 
   const plan = renderDevStandPlan({
-    declaration: input.declaration,
+    declaration: osDeclaration,
+    selectedRoleIds: selectedIds,
     repoRoot: canonicalRepoRoot,
     user: identity.user,
     group: identity.group,
@@ -285,14 +319,20 @@ export async function applyDevStand(input: {
   const created = new Set(
     appliedUnits.flatMap((entry) => (entry.action === 'created' ? [entry.unit] : [])),
   );
+  const updated = new Set(
+    appliedUnits.flatMap((entry) => (entry.action === 'updated' ? [entry.unit] : [])),
+  );
   const installed = plan.units
-    .filter(
-      (entry) =>
+    .filter((entry) => {
+      const role = roleById.get(entry.roleId);
+      if (role?.boot === 'manual') return false;
+      return (
         created.has(entry.unit) ||
         (entry.timer !== undefined &&
           entry.timer !== null &&
-          created.has(entry.timer.unit)),
-    )
+          created.has(entry.timer.unit))
+      );
+    })
     .map((entry) => entry.timer?.unit ?? entry.unit);
   if (installed.length > 0) {
     requireSystemctlZero(
@@ -300,11 +340,31 @@ export async function applyDevStand(input: {
       `systemctl enable ${installed.join(' ')}`,
     );
   }
-  const unitNames = unitFiles.map((entry) => entry.unit);
+  const manualUpdated = plan.units
+    .filter((entry) => {
+      const role = roleById.get(entry.roleId);
+      if (role?.boot !== 'manual') return false;
+      return (
+        updated.has(entry.unit) ||
+        (entry.timer !== undefined &&
+          entry.timer !== null &&
+          updated.has(entry.timer.unit))
+      );
+    })
+    .map((entry) => entry.timer?.unit ?? entry.unit);
+  if (manualUpdated.length > 0) {
+    requireSystemctlZero(
+      await driver.runSystemctl(['disable', '--', ...manualUpdated]),
+      `systemctl disable ${manualUpdated.join(' ')}`,
+    );
+  }
+  const allOsUnits = osDeclaration.roles.flatMap((role) =>
+    devStandRoleUnits(osDeclaration.id, role),
+  );
 
   const memoryPolicy = await syncReleaseMemoryForDevStand({
     action: 'apply',
-    declaration: input.declaration,
+    declaration: osDeclaration,
     policyDir: driver.policyDir,
     stateRoot: driver.stateRoot,
     explicitSync: Boolean(input.syncMemoryPolicy),
@@ -316,17 +376,17 @@ export async function applyDevStand(input: {
   });
 
   const outsideQueue = await checkOutsideQueueForDevStand({
-    slice: input.declaration.slice,
+    slice: osDeclaration.slice,
     policyDir: driver.policyDir,
     platform: driver.platform,
   });
 
   const staleUnits = await findStaleDevStandUnits({
     systemdUnitDir: driver.systemdUnitDir,
-    declarationId: input.declaration.id,
+    declarationId: osDeclaration.id,
     canonicalRepoRoot,
-    declaredUnits: new Set(unitNames),
-    declaredRoleIds: new Set(input.declaration.roles.map((role) => role.id)),
+    declaredUnits: new Set(allOsUnits),
+    declaredRoleIds: new Set(osDeclaration.roles.map((role) => role.id)),
   });
 
   const warnings: string[] = [...memoryPolicy.warnings];

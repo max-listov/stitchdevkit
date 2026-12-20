@@ -15,7 +15,7 @@ test('a process list never substitutes a local snapshot for a console view', asy
   const root = await tempRoot('list-source-');
   let reads = 0;
   const snapshot = HostAppsSnapshotSchema.parse({
-    schema: 'host-apps-snapshot/v3',
+    schema: 'host-apps-snapshot/v4',
     node: { nodeId: 'host-a', assignedAt: '2026-10-01T00:00:00.000Z' },
     catalogRevision: 1,
     revisionSha256: 'b'.repeat(64),

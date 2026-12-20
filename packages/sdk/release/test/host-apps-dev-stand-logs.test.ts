@@ -568,10 +568,10 @@ describe('devkit apps logs for Linux systemd dev-stand and quick-run targets', (
       reason: 'ambiguous-target',
     });
 
-    // 5. Quick-run resolved by 4-part selector, alias/process, AND unique alias
+    // 5. Ad-hoc process resolved by 4-part selector, alias/process, AND unique alias
     for (const selectorForm of [
-      'helper-sync/helper-sync/quick-run/process',
-      'helper-sync/process',
+      'helper-sync/helper-sync/local/helper-sync',
+      'helper-sync/helper-sync',
       'helper-sync',
     ]) {
       const quickSlice = await operator.logSlice(selectorForm, 5);

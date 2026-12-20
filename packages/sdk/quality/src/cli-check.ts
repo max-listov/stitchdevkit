@@ -15,6 +15,7 @@ import {
   describeFailure,
   refuse,
 } from './cli-context.ts';
+import { runDocBlocks } from './cli-doc-blocks.ts';
 import { runEvidence } from './cli-evidence.ts';
 import { runImports } from './cli-imports.ts';
 import { runPolicy } from './cli-policy.ts';
@@ -217,6 +218,10 @@ export const runCheck: CliCommand = async (context) => {
   steps.push({
     name: 'evidence',
     run: (inner) => asStep(runEvidence, inner, { paths: [] }),
+  });
+  steps.push({
+    name: 'document blocks',
+    run: (inner) => asStep(runDocBlocks, inner, { paths: [] }),
   });
   steps.push({
     name: 'changelog',

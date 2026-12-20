@@ -1,6 +1,10 @@
 import type { HostAppRow } from '../host-apps/contract.ts';
-import { DEV_STAND_ZERO_RELEASE_SHA } from '../host-apps/dev-stand-discovery.ts';
 import { formatTerminalBytes } from '../terminal/terminal-presentation.ts';
+import {
+  appsGroupChildLabel,
+  appsGroupChildLabels,
+  appsRowGroupId,
+} from './console-group-identity.ts';
 import {
   measuredRowMetric,
   sumMeasuredRowMetric,
@@ -60,6 +64,7 @@ export type AppsVisibleItem =
       readonly key: string;
       readonly row: HostAppRow;
       readonly parentAlias: string | null;
+      readonly childLabel?: string;
       readonly branch: 'mid' | 'last' | null;
       readonly origin?: AppsRowOrigin;
     };
@@ -200,17 +205,6 @@ export function formatGroupRestartsCell(group: AppsGroupSummary): string {
 }
 
 /**
- * A row of a development stand. A project's stands are one group whatever the stands are called:
- * a project that splits its roles over two stands is still one project on the node.
- */
-function isDevelopmentStandRow(row: HostAppRow): boolean {
-  return (
-    row.releaseSha === DEV_STAND_ZERO_RELEASE_SHA &&
-    row.identity.environment === 'development'
-  );
-}
-
-/**
  * Group multi-role applications under a foldable summary header while keeping single-role
  * applications as compact 1-line rows. Live daemons appear before completed oneshot jobs.
  */
@@ -258,10 +252,7 @@ export function buildVisibleAppsItems(
     Array<{ row: HostAppRow; key: string; origin?: AppsRowOrigin }>
   >();
   for (const entry of located) {
-    const groupId =
-      groupBy === 'project' || isDevelopmentStandRow(entry.row)
-        ? entry.row.identity.projectId
-        : entry.row.alias;
+    const groupId = appsRowGroupId(entry.row, groupBy);
     const existing = buckets.get(groupId);
     if (existing) existing.push(entry);
     else buckets.set(groupId, [entry]);
@@ -287,7 +278,9 @@ export function buildVisibleAppsItems(
             right.origin?.environment ?? right.row.identity.environment,
           ) ||
           (left.origin?.nodeId ?? '').localeCompare(right.origin?.nodeId ?? '') ||
-          left.row.process.localeCompare(right.row.process),
+          appsGroupChildLabel(left.row, alias).localeCompare(
+            appsGroupChildLabel(right.row, alias),
+          ),
       );
     }
     const ordered = showCompletedJobs
@@ -324,12 +317,18 @@ export function buildVisibleAppsItems(
     });
     items.push({ kind: 'group', key: group.key, group });
     if (!collapsed) {
+      const childLabels = appsGroupChildLabels(
+        ordered.map((entry) => entry.row),
+        alias,
+      );
       for (const [index, entry] of ordered.entries()) {
         items.push({
           kind: 'row',
           key: entry.key,
           row: entry.row,
           parentAlias: alias,
+          childLabel:
+            childLabels.get(entry.row.selector) ?? appsGroupChildLabel(entry.row, alias),
           branch: index === ordered.length - 1 ? 'last' : 'mid',
           ...(entry.origin ? { origin: entry.origin } : {}),
         });

@@ -59,13 +59,13 @@ export const GATE_STAGES: ReadonlyArray<GateStage> = [
 
 /**
  * A whole suite can occupy its workers for longer than the three other checks together.
- * Reserve one worker in six for those checks. Native jobs spend much of their time waiting
- * on the service manager. Starting them first keeps that wait off the suite's critical path.
- * The installed lane takes over the same workers. Conformance runs its proofs one by one and
- * follows the suite, not the installed lane: by measurement (2026-12-18, 12 workers) the suite
- * took 523–560 s on ten and native plus installed 548–590 s on two, so the longer lane is the
- * reserved one and a sequential stage belongs at the end of the shorter.
- * A selective suite can finish much sooner, and a small pool cannot spare two workers.
+ * Give the wait-bound native and installed lanes a quarter of the worker budget (3 on 12 cores)
+ * while deducting only half as many workers from the suite (11 on 12 cores): by measurement
+ * (2026-12-20, 12 cores), 10 suite + 2 native/installed workers averaged only 7.97 of 12 cores
+ * while both lanes outgrew the 600 s wall budget (583 s and 607 s). With 3 workers, native plus
+ * installed becomes the shorter lane (~415 s), so the sequential conformance stage runs at its tail
+ * and leaves the 11-worker suite alone on the critical path.
+ * A selective suite can finish much sooner, and a small pool cannot spare three reserved workers.
  * Keep the original waves for those runs and for an operator's explicit worker count.
  */
 export function gateStagesFor(
@@ -76,14 +76,14 @@ export function gateStagesFor(
   if (mode !== 'full' || !held || environment[TEST_WORKERS_ENVIRONMENT])
     return GATE_STAGES;
   const workers = testWorkers({}, held);
-  const reserved = Math.floor(workers / 6);
-  if (reserved < 2) return GATE_STAGES;
+  const reserved = Math.floor(workers / 4);
+  if (reserved < 3) return GATE_STAGES;
   return [
     ...PREPARATION,
-    { ...suite, workers: workers - reserved },
-    { ...conformance, wave: suite.wave, afterPrevious: true },
+    { ...suite, workers: workers - Math.floor(reserved / 2) },
     { ...native, wave: suite.wave, workers: reserved },
     { ...installed, wave: suite.wave, workers: reserved, afterPrevious: true },
+    { ...conformance, wave: suite.wave, afterPrevious: true },
     { ...verify, wave: suite.wave + 1 },
   ];
 }

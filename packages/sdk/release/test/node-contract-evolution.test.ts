@@ -33,6 +33,12 @@ import {
 } from '../src/node/logs/contract.ts';
 import { encodeTargetLogCursor } from '../src/node/logs/target-log-cursor.ts';
 import {
+  NodeRouteLogsPageContract,
+  NodeRouteLogsPageSchema,
+  NodeRouteLogsPageWriterSchema,
+} from '../src/node/route-logs/contract.ts';
+import { encodeRouteLogsCursor } from '../src/node/route-logs/cursor.ts';
+import {
   NODE_SNAPSHOT_SECTION_CONTRACTS,
   NodeSnapshotContract,
   NodeSnapshotSchema,
@@ -135,6 +141,7 @@ function sampleSections() {
           alias: 'shop-api',
           unit: 'shop-api.service',
           source: 'release',
+          management: 'release',
           presentation: {
             icon: 'lucide:box',
             asset: {
@@ -374,6 +381,7 @@ function sampleSections() {
         },
       ],
       detail: null,
+      l7: null,
     },
     scheduled: {
       items: [
@@ -487,12 +495,74 @@ function sampleSections() {
     omittedBytes: 0,
   });
 
-  return { sectionPayloads, snapshot, eventPage, logPage };
+  const routeLogsCursor = encodeRouteLogsCursor({
+    switchPos: { epoch: SAMPLE_EPOCH, seq: 12 },
+  });
+  const routeLogsPage = NodeRouteLogsPageWriterSchema.parse({
+    schema: 'node-route-logs-page/v1',
+    status: 'events',
+    sources: ['switch'],
+    events: [
+      {
+        time: SAMPLE_NOW,
+        projectId: 'shop',
+        deploymentId: 'primary',
+        environment: 'production',
+        routeId: 'web',
+        service: 'shop-web',
+        host: 'shop.example.com',
+        method: 'GET',
+        path: '/health',
+        status: 200,
+        durationMs: 4.2,
+        source: 'switch',
+        requestId: 'req-1',
+      },
+    ],
+    nextCursor: routeLogsCursor,
+    returnedBytes: 220,
+    truncated: false,
+    metrics: {
+      windowSec: 900,
+      capturedAt: SAMPLE_NOW,
+      source: 'switch',
+      summary: {
+        counts: { total: 1, s2xx: 1, s3xx: 0, s4xx: 0, s5xx: 0, other: 0 },
+        rps: 0.0011,
+        errorRate: 0,
+        latencyMs: { p50: 4.2, p75: 4.2, p95: 4.2 },
+      },
+      buckets: [
+        {
+          start: SAMPLE_NOW,
+          counts: { total: 1, s2xx: 1, s3xx: 0, s4xx: 0, s5xx: 0, other: 0 },
+          rps: 0.0167,
+          latencyMs: { p50: 4.2, p75: 4.2, p95: 4.2 },
+        },
+      ],
+      routes: [
+        {
+          projectId: 'shop',
+          deploymentId: 'primary',
+          routeId: 'web',
+          service: 'shop-web',
+          host: 'shop.example.com',
+          counts: { total: 1, s2xx: 1, s3xx: 0, s4xx: 0, s5xx: 0, other: 0 },
+          rps: 0.0011,
+          errorRate: 0,
+          latencyMs: { p50: 4.2, p75: 4.2, p95: 4.2 },
+        },
+      ],
+    },
+  });
+
+  return { sectionPayloads, snapshot, eventPage, logPage, routeLogsPage };
 }
 
 describe('node contract dual-projection evolution rules', () => {
   test('current writer payloads pass all frozen reader JSON Schemas and evolution checks', async () => {
-    const { sectionPayloads, snapshot, eventPage, logPage } = sampleSections();
+    const { sectionPayloads, snapshot, eventPage, logPage, routeLogsPage } =
+      sampleSections();
     const sectionNames: readonly NodeSnapshotSectionName[] = [
       'node',
       'apps',
@@ -546,6 +616,16 @@ describe('node contract dual-projection evolution rules', () => {
     ).toEqual([]);
     expect(validateAgainstReaderJsonDocument(frozenLogs, logPage)).toEqual([]);
     expect(NodeTargetLogPageSchema.safeParse(logPage).success).toBe(true);
+
+    const frozenRouteLogs = await loadFrozenSchema('node-route-logs-page.v1.reader.json');
+    expect(
+      checkReaderSchemaEvolution(
+        frozenRouteLogs,
+        freezeReaderJsonDocument('node-route-logs-page/v1', NodeRouteLogsPageContract),
+      ),
+    ).toEqual([]);
+    expect(validateAgainstReaderJsonDocument(frozenRouteLogs, routeLogsPage)).toEqual([]);
+    expect(NodeRouteLogsPageSchema.safeParse(routeLogsPage).success).toBe(true);
   });
 
   test('additive field and new openEnum value pass old reader, while removing a field or expanding closed condition fails', async () => {

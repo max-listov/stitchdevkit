@@ -21,7 +21,10 @@ import {
   consumerPath,
   fileSpec,
 } from './consumer-update/paths.ts';
-import type { DependencySection } from './consumer-update/schemas.ts';
+import {
+  type DependencySection,
+  INSTALL_DEPENDENCY_SECTIONS,
+} from './consumer-update/schemas.ts';
 import { isMissing, lstatOrNull, readdirOrEmpty } from './fs-presence.ts';
 import { DEVKIT_PACKAGE_NAME } from './package-identity.ts';
 import {
@@ -46,12 +49,6 @@ const COMMAND_TIMEOUT_MS = 600_000;
 const OUTPUT_LIMIT = 4 * 1024 * 1024;
 const RECEIPT_MAX_BYTES = 64 * 1024;
 const TARBALL_MAX_BYTES = 256 * 1024 * 1024;
-const SECTIONS: readonly DependencySection[] = [
-  'dependencies',
-  'devDependencies',
-  'optionalDependencies',
-  'peerDependencies',
-];
 const JsonObjectSchema = z.record(z.string(), z.unknown());
 
 /** One preview as the consumer holds it: intact, or the reason it is not. */
@@ -70,7 +67,7 @@ function allDeclaredSpecs(
   name: string,
 ): { section: DependencySection; spec: string }[] {
   const found: { section: DependencySection; spec: string }[] = [];
-  for (const section of SECTIONS) {
+  for (const section of INSTALL_DEPENDENCY_SECTIONS) {
     const group = JsonObjectSchema.safeParse(parsed[section]);
     const spec = group.success ? group.data[name] : undefined;
     if (typeof spec === 'string') found.push({ section, spec });
@@ -103,7 +100,13 @@ export async function setDeclaredSpec(
   spec: string,
 ) {
   const { text, parsed } = await readManifest(root, file);
-  const declared = allDeclaredSpecs(parsed, name)[0];
+  const specs = allDeclaredSpecs(parsed, name);
+  if (specs.length > 1) {
+    throw new Error(
+      `package-preview-manifest-invalid: ${relativePosix(root, file)} declares ${name} in multiple sections (${specs.map((item) => item.section).join(', ')})`,
+    );
+  }
+  const declared = specs[0];
   if (!declared)
     throw new Error(`package-preview-manifest-invalid: ${file} does not declare ${name}`);
   const group = { ...JsonObjectSchema.parse(parsed[declared.section]), [name]: spec };

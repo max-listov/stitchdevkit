@@ -10,6 +10,7 @@ import {
   isSystemdUnitActive,
 } from '../dev-stand/host-driver.ts';
 import { readBoundedRegularFileNoFollow } from '../dev-stand/ownership.ts';
+import type { DevStandBootPolicy } from '../dev-stand/platform-schemas.ts';
 import {
   existingLaunchdOwner,
   launchdCommandOwner,
@@ -21,6 +22,7 @@ import {
 import {
   LaunchdAgentRefusal,
   loadAndStartLaunchdAgent,
+  requireLaunchctlZero,
   restartLaunchdAgent,
   sameLaunchdPlistPath,
   stopLaunchdAgent,
@@ -30,12 +32,14 @@ import {
   launchdSnapshotToUnitSnapshot,
   waitForLaunchdStartSettlement,
 } from '../supervisor/launchd-managed-inspect.ts';
+import { parseLaunchdQuickRunOwnership } from '../supervisor/launchd-managed-ownership.ts';
 import {
   type ManagedLaunchdLauncher,
   quickRunLaunchdPlistFilename,
 } from '../supervisor/launchd-managed-plist.ts';
 import { requireConsistentLaunchdJob } from '../supervisor/launchd-signed-launcher.ts';
 import {
+  DEFAULT_QUICK_RUN_ENVIRONMENT,
   type QuickRunProcessType,
   QuickRunRefusal,
   type QuickRunRestartPolicy,
@@ -49,6 +53,7 @@ import type {
   StopQuickRunResult,
 } from './lifecycle.ts';
 import {
+  buildQuickRunStatusEntry,
   inspectQuickRunLaunchdEntry,
   inspectQuickRunLaunchdRaw,
   loadOwnedQuickRunUnit,
@@ -60,11 +65,56 @@ import {
   type OwnedQuickRunUnitFile,
   verifyQuickRunLaunchdOwnership,
 } from './ownership.ts';
+import { waitForQuickRunReadiness } from './readiness.ts';
+
+async function settleLaunchdJob(
+  driver: DevStandHostDriver,
+  input: {
+    domain: string;
+    label: string;
+    mode: 'bootstrap' | 'kickstart';
+    previousPid?: number | null;
+    previousRuns?: number | null;
+    timeoutMs?: number;
+  },
+): Promise<LaunchdAgentInspection> {
+  return await waitForLaunchdStartSettlement({
+    ...input,
+    runLaunchctl: driver.runLaunchctl,
+    readProcessMetrics: driver.readLaunchdProcessMetrics,
+    ...(driver.now !== undefined ? { now: driver.now } : {}),
+    ...(driver.sleep !== undefined ? { sleep: driver.sleep } : {}),
+  });
+}
+
+async function applyLaunchdBootFlag(
+  driver: DevStandHostDriver,
+  domain: string,
+  label: string,
+  isManualBoot: boolean,
+): Promise<void> {
+  try {
+    const bootCmd = isManualBoot ? 'disable' : 'enable';
+    requireLaunchctlZero(
+      await driver.runLaunchctl([bootCmd, `${domain}/${label}`]),
+      `launchctl ${bootCmd} ${domain}/${label}`,
+    );
+  } catch (error) {
+    mapLaunchdRefusal(error);
+  }
+}
 
 /** Create or update an owned macOS LaunchAgent for a quick-run process and start it. */
 export async function startQuickRunLaunchd(input: {
   driver: DevStandHostDriver;
   name: string;
+  project?: string;
+  environment?: string;
+  boot: DevStandBootPolicy;
+  readinessUrl?: string;
+  readinessTimeoutMs?: number;
+  dryRun: boolean;
+  noRestart: boolean;
   cwd: string;
   declaredExecutable: string;
   resolvedExecutable: string;
@@ -111,6 +161,10 @@ export async function startQuickRunLaunchd(input: {
   }
   const rendered = await renderQuickRunLaunchdPlist({
     name,
+    ...(input.project !== undefined ? { project: input.project } : {}),
+    ...(input.environment !== undefined ? { environment: input.environment } : {}),
+    boot: input.boot,
+    ...(input.readinessUrl !== undefined ? { readinessUrl: input.readinessUrl } : {}),
     cwd: input.cwd,
     declaredExecutable: input.declaredExecutable,
     resolvedExecutable: input.resolvedExecutable,
@@ -128,6 +182,46 @@ export async function startQuickRunLaunchd(input: {
     launcher,
   });
 
+  if (input.dryRun) {
+    const previewOwnership = parseLaunchdQuickRunOwnership(rendered.contents);
+    if (previewOwnership === null) {
+      throw new QuickRunRefusal(
+        'quick-run-command-failed',
+        `rendered LaunchAgent plist for "${name}" failed internal ownership parse`,
+      );
+    }
+    return {
+      action: 'dry-run',
+      dryRun: true,
+      unitPath: plistPath,
+      contentSha256: rendered.contentSha256,
+      contents: rendered.contents,
+      user: input.identity.user,
+      group: input.identity.group,
+      process: buildQuickRunStatusEntry({
+        unit: rendered.label,
+        ownership: {
+          ...previewOwnership,
+          environment:
+            previewOwnership.environment ??
+            input.environment ??
+            DEFAULT_QUICK_RUN_ENVIRONMENT,
+        },
+        snapshot: {
+          unit: rendered.label,
+          loadState: 'dry-run',
+          activeState: 'inactive',
+          subState: 'dead',
+          fragmentPath: plistPath,
+          mainPid: null,
+          memoryCurrentBytes: null,
+        },
+        enabledState: input.boot === 'manual' ? 'disabled' : 'enabled',
+        logPath: rendered.logPath,
+      }),
+    };
+  }
+
   const domain = await resolveQuickRunLaunchdDomain(driver);
   const before = await inspectQuickRunLaunchdRaw({
     driver,
@@ -143,11 +237,13 @@ export async function startQuickRunLaunchd(input: {
 
   await mkdir(driver.launchdAgentsDir, { recursive: true });
   await mkdir(path.dirname(rendered.logPath), { recursive: true });
-  await rotateLaunchdLogFile(rendered.logPath);
+  if (!input.noRestart) {
+    await rotateLaunchdLogFile(rendered.logPath);
+  }
 
   const existingSha =
     existingRead.status === 'present' ? sha256Hex(existingRead.bytes) : null;
-  let action: StartQuickRunResult['action'];
+  let action: 'created' | 'updated' | 'unchanged';
   if (existingSha === null) {
     await writeFileAtomic(plistPath, rendered.contents, {
       mode: 0o600,
@@ -164,8 +260,11 @@ export async function startQuickRunLaunchd(input: {
     action = 'unchanged';
   }
 
+  const isManualBoot = input.boot === 'manual';
   let settledInspection: LaunchdAgentInspection | undefined;
-  if (
+  if (input.noRestart) {
+    await applyLaunchdBootFlag(driver, domain, rendered.label, isManualBoot);
+  } else if (
     action !== 'unchanged' ||
     !before.loaded ||
     (before.state !== 'running' && !isLaunchdStartingState(before.state))
@@ -181,16 +280,13 @@ export async function startQuickRunLaunchd(input: {
         ),
         runLaunchctl: driver.runLaunchctl,
         ...(driver.sleep !== undefined ? { sleep: driver.sleep } : {}),
-        startNow: false,
+        startNow: isManualBoot,
+        disableAtBoot: isManualBoot,
       });
-      settledInspection = await waitForLaunchdStartSettlement({
+      settledInspection = await settleLaunchdJob(driver, {
         domain,
         label: rendered.label,
         mode: 'bootstrap',
-        runLaunchctl: driver.runLaunchctl,
-        readProcessMetrics: driver.readLaunchdProcessMetrics,
-        ...(driver.now !== undefined ? { now: driver.now } : {}),
-        ...(driver.sleep !== undefined ? { sleep: driver.sleep } : {}),
       });
     } catch (error) {
       if (
@@ -204,18 +300,41 @@ export async function startQuickRunLaunchd(input: {
     }
   } else if (isLaunchdStartingState(before.state)) {
     try {
-      settledInspection = await waitForLaunchdStartSettlement({
+      settledInspection = await settleLaunchdJob(driver, {
         domain,
         label: rendered.label,
         mode: 'bootstrap',
-        runLaunchctl: driver.runLaunchctl,
-        readProcessMetrics: driver.readLaunchdProcessMetrics,
-        ...(driver.now !== undefined ? { now: driver.now } : {}),
-        ...(driver.sleep !== undefined ? { sleep: driver.sleep } : {}),
       });
     } catch (error) {
       mapLaunchdRefusal(error);
     }
+  } else {
+    await applyLaunchdBootFlag(driver, domain, rendered.label, isManualBoot);
+  }
+
+  if (!input.noRestart && input.readinessUrl !== undefined) {
+    await waitForQuickRunReadiness({
+      name,
+      unit: rendered.label,
+      readinessUrl: input.readinessUrl,
+      ...(input.readinessTimeoutMs !== undefined
+        ? { timeoutMs: input.readinessTimeoutMs }
+        : {}),
+      driver,
+      inspectState: async () =>
+        launchdSnapshotToUnitSnapshot(
+          rendered.label,
+          plistPath,
+          true,
+          await inspectQuickRunLaunchdRaw({ driver, domain, label: rendered.label }),
+          'service',
+        ),
+    });
+    settledInspection = await inspectQuickRunLaunchdRaw({
+      driver,
+      domain,
+      label: rendered.label,
+    });
   }
 
   const owned = await loadOwnedQuickRunUnit({ name, driver });
@@ -227,6 +346,7 @@ export async function startQuickRunLaunchd(input: {
   });
   return {
     action,
+    ...(input.noRestart ? { restarted: false } : {}),
     unitPath: plistPath,
     contentSha256: rendered.contentSha256,
     user: input.identity.user,
@@ -241,12 +361,13 @@ export async function restartQuickRunLaunchd(
   owned: OwnedQuickRunUnitFile,
 ): Promise<RestartQuickRunResult> {
   const domain = await resolveQuickRunLaunchdDomain(driver);
+  const isManualBoot = owned.ownership.boot === 'manual';
   await rotateLaunchdLogFile(
     quickRunLaunchdLogPath(driver.launchdLogRoot, owned.ownership.name),
   );
+  let settledInspection: LaunchdAgentInspection;
   if (await signQuickRunLaunchd(driver, owned)) {
     /* launchd reads a plist only when the job is loaded: a kickstart would run the old command. */
-    let migratedInspection: LaunchdAgentInspection;
     try {
       await loadAndStartLaunchdAgent({
         domain,
@@ -255,54 +376,59 @@ export async function restartQuickRunLaunchd(
         stopTimeoutMs: owned.ownership.stopTimeoutMs,
         runLaunchctl: driver.runLaunchctl,
         ...(driver.sleep !== undefined ? { sleep: driver.sleep } : {}),
-        startNow: false,
+        startNow: isManualBoot,
+        disableAtBoot: isManualBoot,
       });
-      migratedInspection = await waitForLaunchdStartSettlement({
+      settledInspection = await settleLaunchdJob(driver, {
         domain,
         label: owned.unit,
         mode: 'bootstrap',
-        runLaunchctl: driver.runLaunchctl,
-        readProcessMetrics: driver.readLaunchdProcessMetrics,
-        ...(driver.now !== undefined ? { now: driver.now } : {}),
-        ...(driver.sleep !== undefined ? { sleep: driver.sleep } : {}),
       });
     } catch (error) {
       mapLaunchdRefusal(error);
     }
-    return {
+  } else {
+    try {
+      const restarted = await restartLaunchdAgent({
+        domain,
+        label: owned.unit,
+        plistPath: owned.path,
+        runLaunchctl: driver.runLaunchctl,
+        ...(driver.sleep !== undefined ? { sleep: driver.sleep } : {}),
+        disableAtBoot: isManualBoot,
+      });
+      settledInspection = await settleLaunchdJob(driver, {
+        domain,
+        label: owned.unit,
+        mode: restarted.mode === 'kickstarted' ? 'kickstart' : 'bootstrap',
+        previousPid: restarted.previousPid ?? null,
+        previousRuns: restarted.previousRuns ?? null,
+        timeoutMs: Math.max(5_000, owned.ownership.stopTimeoutMs + 5_000),
+      });
+    } catch (error) {
+      mapLaunchdRefusal(error);
+    }
+  }
+  if (owned.ownership.readinessUrl !== undefined) {
+    await waitForQuickRunReadiness({
       name: owned.ownership.name,
       unit: owned.unit,
-      process: await inspectQuickRunLaunchdEntry({
-        driver,
-        domain,
-        owned,
-        inspection: migratedInspection,
-      }),
-    };
-  }
-  let settledInspection: LaunchdAgentInspection;
-  try {
-    const restarted = await restartLaunchdAgent({
+      readinessUrl: owned.ownership.readinessUrl,
+      driver,
+      inspectState: async () =>
+        launchdSnapshotToUnitSnapshot(
+          owned.unit,
+          owned.path,
+          true,
+          await inspectQuickRunLaunchdRaw({ driver, domain, label: owned.unit }),
+          'service',
+        ),
+    });
+    settledInspection = await inspectQuickRunLaunchdRaw({
+      driver,
       domain,
       label: owned.unit,
-      plistPath: owned.path,
-      runLaunchctl: driver.runLaunchctl,
-      ...(driver.sleep !== undefined ? { sleep: driver.sleep } : {}),
     });
-    settledInspection = await waitForLaunchdStartSettlement({
-      domain,
-      label: owned.unit,
-      mode: restarted.mode === 'kickstarted' ? 'kickstart' : 'bootstrap',
-      previousPid: restarted.previousPid ?? null,
-      previousRuns: restarted.previousRuns ?? null,
-      runLaunchctl: driver.runLaunchctl,
-      readProcessMetrics: driver.readLaunchdProcessMetrics,
-      ...(driver.now !== undefined ? { now: driver.now } : {}),
-      ...(driver.sleep !== undefined ? { sleep: driver.sleep } : {}),
-      timeoutMs: Math.max(5_000, owned.ownership.stopTimeoutMs + 5_000),
-    });
-  } catch (error) {
-    mapLaunchdRefusal(error);
   }
   const processEntry = await inspectQuickRunLaunchdEntry({
     driver,
@@ -321,6 +447,7 @@ export async function restartQuickRunLaunchd(
 export async function stopQuickRunLaunchd(
   driver: DevStandHostDriver,
   owned: OwnedQuickRunUnitFile,
+  options?: { persist?: boolean },
 ): Promise<StopQuickRunResult> {
   const domain = await resolveQuickRunLaunchdDomain(driver);
   const before = await inspectQuickRunLaunchdRaw({ driver, domain, label: owned.unit });
@@ -336,6 +463,12 @@ export async function stopQuickRunLaunchd(
       runLaunchctl: driver.runLaunchctl,
       ...(driver.sleep !== undefined ? { sleep: driver.sleep } : {}),
     });
+    if (options?.persist) {
+      requireLaunchctlZero(
+        await driver.runLaunchctl(['disable', `${domain}/${owned.unit}`]),
+        `launchctl disable ${domain}/${owned.unit}`,
+      );
+    }
   } catch (error) {
     mapLaunchdRefusal(error);
   }
@@ -344,6 +477,7 @@ export async function stopQuickRunLaunchd(
     name: owned.ownership.name,
     unit: owned.unit,
     wasActive,
+    ...(options?.persist ? { persistedOffAtBoot: true } : {}),
     process: processEntry,
   };
 }

@@ -2,7 +2,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { parseJsonOrNull, readTextOrNull } from '../../../src/index.ts';
 import type { ProductionRuntimeTarget } from '../contract/runtime-manifest.ts';
-import { ReleaseProcessBindingMapSchema } from '../process/process-binding.ts';
+import { ObservationReleaseProcessBindingMapSchema } from '../process/observation-process-activation.ts';
 import type { HostAppRow } from './contract.ts';
 
 export async function readProcessBindings(input: {
@@ -20,7 +20,7 @@ export async function readProcessBindings(input: {
   const parsed = z
     .object({
       processActivation: z
-        .object({ bindings: ReleaseProcessBindingMapSchema })
+        .object({ bindings: ObservationReleaseProcessBindingMapSchema })
         .loose()
         .nullable(),
     })

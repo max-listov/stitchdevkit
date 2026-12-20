@@ -66,7 +66,7 @@ function fakeAppsOperator(): Pick<
   return {
     snapshot: async () =>
       HostAppsSnapshotSchema.parse({
-        schema: 'host-apps-snapshot/v3',
+        schema: 'host-apps-snapshot/v4',
         outcome: 'ok',
         capturedAt: '2026-12-01T10:00:00.000Z',
         catalogRevision: 1,

@@ -336,6 +336,7 @@ describe('node run progress observation (run-progress/v1)', () => {
       'typescript coverage',
       'import boundary',
       'evidence',
+      'document blocks',
       'changelog',
     ]);
 
@@ -366,6 +367,7 @@ describe('node run progress observation (run-progress/v1)', () => {
       'typescript coverage',
       'import boundary',
       'evidence',
+      'document blocks',
       'changelog',
     ]);
 

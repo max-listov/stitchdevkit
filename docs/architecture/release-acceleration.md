@@ -4,7 +4,7 @@ description: Reduce release latency through one job, parallel dependency waves, 
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-09 14:39 +04:00
+updated: 2026-12-19 16:17 +04:00
 ---
 
 # Release acceleration
@@ -100,8 +100,11 @@ refused and no stale worktree pointer outlives the build. Declared `buildCaches`
 undeclared `.next/cache` directories stay workspace-owned across releases via atomic rename and are
 excluded from output transfer (since `materializeRuntimeState` replaces `.next/cache` in
 `releases/<sha>` with a SHA-scoped runtime-state link). Once build waves succeed,
-`build-workspace-transfer` hard-links built outputs (and declared build caches for
-`build-cache-save`) back into `releases/<sha>`.
+`build-workspace-transfer` moves built outputs (and declared build caches for `build-cache-save`)
+back into `releases/<sha>` so each output owns its inode alone. On exit from the workspace lock
+(whether the build succeeded or failed), every remaining hard-linked candidate file (passport,
+presentation assets, sources and `.git`) is cleared from `<runtimeRoot>/build-workspace`, leaving
+only preserved unmanaged `.next/cache` directories so `releases/<sha>` files keep `nlink === 1`.
 
 Relocation of Next.js 16.5 outputs from `<runtimeRoot>/build-workspace` into `releases/<sha>` was
 verified across webpack and Turbopack, `next start` and `output: 'standalone'`, and both root and

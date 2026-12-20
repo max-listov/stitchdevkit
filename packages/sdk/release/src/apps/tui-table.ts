@@ -166,7 +166,15 @@ function renderGroupCell(
     }
     case 'pid': {
       const count = group.rows.length;
-      const label = count < 10 ? `${count} roles` : `${count} rls`;
+      const isAdHocOnly =
+        count > 0 && group.rows.every((row) => row.management === 'ad-hoc');
+      const label = isAdHocOnly
+        ? count < 10
+          ? `${count} procs`
+          : `${count} prc`
+        : count < 10
+          ? `${count} roles`
+          : `${count} rls`;
       return formatStyledCell(label, column.width, {
         align: 'right',
         fg: TUI_ANSI.muted,
@@ -211,7 +219,9 @@ function renderGroupCell(
         fg:
           group.release === '—'
             ? TUI_ANSI.muted
-            : group.release === 'dev'
+            : group.release === 'dev' ||
+                group.release === 'ad-hoc' ||
+                group.release === 'local'
               ? TUI_ANSI.cyan
               : TUI_ANSI.softText,
         bg,
@@ -257,17 +267,19 @@ function renderRowCell(
   options: {
     readonly selected: boolean;
     readonly bg: string;
+    readonly childLabel?: string;
     readonly pause?: AppsPauseFact;
     readonly completedOneshot: boolean;
     readonly origin?: AppsRowOrigin;
     readonly showOverlayOrigin: boolean;
   },
 ): string {
-  const { selected, bg, pause, completedOneshot, origin, showOverlayOrigin } = options;
+  const { selected, bg, childLabel, pause, completedOneshot, origin, showOverlayOrigin } =
+    options;
   switch (column.field) {
     case 'application': {
       const base = branch
-        ? formatTreeChildCell(row, branch, column.width, selected, bg)
+        ? formatTreeChildCell(row, branch, column.width, selected, bg, childLabel)
         : formatAppCell(row, column.width, selected, bg);
       return showOverlayOrigin && origin
         ? formatOverlayRowCell(base, origin, column.width, bg)
@@ -317,7 +329,9 @@ function renderRowCell(
         fg:
           fields.release === '—'
             ? TUI_ANSI.muted
-            : fields.release === 'dev'
+            : fields.release === 'dev' ||
+                fields.release === 'ad-hoc' ||
+                fields.release === 'local'
               ? TUI_ANSI.cyan
               : TUI_ANSI.softText,
         bg,
@@ -359,6 +373,7 @@ function renderItemCells(
       renderRowCell(column, item.row, item.branch, fields, {
         selected,
         bg,
+        ...(item.childLabel !== undefined ? { childLabel: item.childLabel } : {}),
         pause,
         completedOneshot,
         ...(item.origin ? { origin: item.origin } : {}),

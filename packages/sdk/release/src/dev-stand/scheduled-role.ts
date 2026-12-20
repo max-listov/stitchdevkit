@@ -56,7 +56,7 @@ export function scheduledDevStandRoleIssues(
             message: `role "${role.id}" is scheduled and declares ${why}`,
           });
       }
-      if (role.memoryPause.mode === 'pausable')
+      if (role.memoryPause?.mode === 'pausable')
         issues.push({
           path: ['roles', index, 'memoryPause', 'mode'],
           message: `role "${role.id}" is scheduled and is pausable: a pause stops its service and the return starts it, which is one run more; declare memoryPause.mode 'keep'`,

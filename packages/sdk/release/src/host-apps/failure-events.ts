@@ -193,7 +193,7 @@ export function createHostAppFailureEvents(
         reason: 'evidence-corrupt',
       };
     }
-    if (journal.status === 'unavailable') {
+    if (journal.status === 'unavailable' || journal.status === 'incompatible-contract') {
       return {
         schema: 'host-app-failure-event-slice/v1',
         status: 'unavailable',

@@ -2,11 +2,17 @@ import path from 'node:path';
 import { LaunchdPlistConfigSchema } from 'stitchkit/service-host';
 import { z } from 'zod';
 import { applicationBundleOf } from '../contract/macos-application.ts';
+import { ProjectIdSchema } from '../contract/observation.ts';
 import {
   isReservedInfrastructureName,
   isReservedStandbyName,
 } from '../contract/reserved-names.ts';
 import { isForbiddenShellExecutable } from '../dev-stand/contract.ts';
+import {
+  type DevStandBootPolicy,
+  DevStandBootPolicySchema,
+  LoopbackReadinessUrlSchema,
+} from '../dev-stand/platform-schemas.ts';
 
 /** Default memory limit (MiB) when neither CLI nor `node-profile.json` sets one. */
 export const DEFAULT_QUICK_RUN_MEMORY_MB = 512;
@@ -81,6 +87,9 @@ const GENERIC_DIR_NAMES: ReadonlySet<string> = new Set([
   'bin',
 ]);
 
+/** Default readiness probe timeout (ms) when `--readiness` is supplied. */
+export const DEFAULT_QUICK_RUN_READINESS_TIMEOUT_MS = 30_000;
+
 /** Schema of typed refusal codes produced by declaration-free quick-run operations. */
 export const QuickRunRefusalCodeSchema = z.enum([
   'quick-run-args-invalid',
@@ -98,6 +107,7 @@ export const QuickRunRefusalCodeSchema = z.enum([
   'quick-run-unit-shadows-host-unit',
   'quick-run-not-found',
   'quick-run-policy-refused',
+  'quick-run-readiness-failed',
   'quick-run-command-failed',
   'quick-run-export-refused',
 ]);
@@ -126,6 +136,46 @@ export const QuickRunProcessTypeSchema =
   LaunchdPlistConfigSchema.shape.processType.unwrap();
 export type QuickRunProcessType = z.infer<typeof QuickRunProcessTypeSchema>;
 
+/** Default deployment environment for ad-hoc processes when `--environment` is omitted. */
+export const DEFAULT_QUICK_RUN_ENVIRONMENT = 'local';
+
+/** Explicit project ID accepted by `devkit process` (`--project`) for grouping processes whose cwd sits outside a repository. */
+export const QuickRunProjectSchema = ProjectIdSchema.max(64);
+
+/** Deployment environment accepted by `devkit process` (`--environment`); forbids reserved `'quick-run'`. */
+export const QuickRunEnvironmentSchema = z
+  .string()
+  .regex(/^[a-z0-9][a-z0-9-]{0,63}$/)
+  .refine((value) => value !== 'quick-run', {
+    error:
+      'environment "quick-run" is reserved; use local, development, stage, or production',
+  });
+
+/** Validate a `devkit process --environment` value or throw `quick-run-args-invalid`. */
+export function assertQuickRunEnvironment(raw: string): string {
+  const parsed = QuickRunEnvironmentSchema.safeParse(raw);
+  if (!parsed.success) {
+    const detail =
+      raw === 'quick-run'
+        ? '--environment "quick-run" is reserved; use local, development, stage, or production'
+        : `--environment must be a lowercase slug matching /^[a-z0-9][a-z0-9-]{0,63}$/: ${raw}`;
+    throw new QuickRunRefusal('quick-run-args-invalid', detail);
+  }
+  return parsed.data;
+}
+
+/** Validate a quick-run `--project` value or throw `quick-run-args-invalid`. */
+export function assertQuickRunProject(raw: string): string {
+  const parsed = QuickRunProjectSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new QuickRunRefusal(
+      'quick-run-args-invalid',
+      `--project must be a lowercase project id matching /^[a-z0-9-]+$/ (at most 64 characters): ${raw}`,
+    );
+  }
+  return parsed.data;
+}
+
 /** Validate a macOS `launchd` `ProcessType` value or throw `quick-run-args-invalid`. */
 export function assertQuickRunProcessType(raw: string): QuickRunProcessType {
   const parsed = QuickRunProcessTypeSchema.safeParse(raw);
@@ -136,6 +186,42 @@ export function assertQuickRunProcessType(raw: string): QuickRunProcessType {
     );
   }
   return parsed.data;
+}
+
+/** Validate a `devkit process` boot policy (`auto` | `manual`) or throw `quick-run-args-invalid`. */
+export function assertQuickRunBootPolicy(raw: string): DevStandBootPolicy {
+  const parsed = DevStandBootPolicySchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new QuickRunRefusal(
+      'quick-run-args-invalid',
+      `--boot must be auto or manual: ${raw}`,
+    );
+  }
+  return parsed.data;
+}
+
+/** Validate a `--readiness` loopback HTTP URL or throw `quick-run-args-invalid`. */
+export function assertQuickRunReadinessUrl(raw: string): string {
+  const parsed = LoopbackReadinessUrlSchema.safeParse(raw);
+  if (!parsed.success) {
+    const detail = parsed.error.issues.map((issue) => issue.message).join('; ');
+    throw new QuickRunRefusal(
+      'quick-run-args-invalid',
+      `--readiness must be a loopback HTTP URL (127.0.0.1, localhost, or [::1]) without credentials: ${detail}`,
+    );
+  }
+  return parsed.data;
+}
+
+/** Validate an environment variable name for `--unset-env` or throw `quick-run-env-invalid`. */
+export function assertQuickRunEnvKey(raw: string): string {
+  if (!ENV_KEY_PATTERN.test(raw)) {
+    throw new QuickRunRefusal(
+      'quick-run-env-invalid',
+      `environment variable name must match /^[A-Za-z_][A-Za-z0-9_]*$/: ${raw}`,
+    );
+  }
+  return raw;
 }
 
 /** Map a validated quick-run process name to its systemd `.service` unit filename. */

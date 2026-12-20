@@ -53,6 +53,7 @@ server {
 function app(route: typeof web) {
   return HostAppRowSchema.parse({
     identity: { ...route.deployment, targetId: route.targetId },
+    management: 'release',
     selector: `${route.deployment.projectId}/${route.deployment.deploymentId}/production/${route.targetId}`,
     alias: 'sample',
     process: route.targetId,

@@ -113,7 +113,7 @@ describe('the native lane runs where pm2 does not exist', () => {
           '  stateRoot: path.join(work, "apps-state"),',
           '});',
           'HostAppsSnapshotSchema.parse({',
-          "  schema: 'host-apps-snapshot/v3',",
+          "  schema: 'host-apps-snapshot/v4',",
           '  catalogRevision: 1,',
           "  revisionSha256: 'b'.repeat(64),",
           "  capturedAt: '2026-12-09T00:00:00.000Z',",

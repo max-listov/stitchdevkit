@@ -167,6 +167,7 @@ export function systemdOperatorRow(input: {
   const mismatch = resourceMismatch(observation, target);
   return {
     identity,
+    management: 'release',
     selector: selector(identity),
     alias: target.operator.app,
     process: target.operator.process ?? target.id,
@@ -219,6 +220,7 @@ export function ownedUnitRow(input: {
   const identity = { ...deployment.identity, targetId: owned.id };
   return {
     identity,
+    management: 'release',
     selector: selector(identity),
     alias: deployment.identity.projectId,
     process: owned.id,

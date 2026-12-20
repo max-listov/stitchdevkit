@@ -13,6 +13,18 @@ import {
 } from '../process/process-stop-order.ts';
 import { DevStandLifecycleShape } from './lifecycle-contract.ts';
 import {
+  platformAndProfileIssues,
+  validateExplicitRoleUnitSyntax,
+} from './platform-profiles.ts';
+import {
+  DevStandBootPolicySchema,
+  DevStandDeploymentEnvironmentSchema,
+  DevStandPlatformsListSchema,
+  DevStandProcessTypeSchema,
+  DevStandProfilesListSchema,
+  LoopbackReadinessUrlSchema,
+} from './platform-schemas.ts';
+import {
   DevStandDependencySchema,
   DevStandJobSchema,
   dependencyIssues,
@@ -26,7 +38,6 @@ import {
 const DEFAULT_DEV_STAND_SLICE = 'dev-stands.slice';
 
 const SLUG_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
-const SERVICE_UNIT_PATTERN = /^[a-z0-9][a-z0-9._-]{0,127}\.service$/;
 const SLICE_UNIT_PATTERN = /^[a-z0-9][a-z0-9._-]{0,127}\.slice$/;
 const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const BARE_EXECUTABLE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
@@ -67,6 +78,8 @@ export const DevStandRefusalCodeSchema = z.enum([
   'dev-stand-executable-unsafe',
   'dev-stand-policy-refused',
   'dev-stand-unknown-role',
+  'dev-stand-unknown-profile',
+  'dev-stand-no-roles-for-platform',
   'dev-stand-paused-by-run',
   'dev-stand-dependency-refused',
   'dev-stand-readiness-failed',
@@ -137,10 +150,7 @@ function validateExecutable(value: string): string | null {
     return 'executable must be single-line without NUL bytes or trailing backslash';
   }
   if (value.includes('\\')) return 'executable must not contain backslashes';
-  if (
-    /\s/.test(value) &&
-    (process.platform !== 'darwin' || applicationBundleOf(value) === null)
-  ) {
+  if (/\s/.test(value) && applicationBundleOf(value) === null) {
     return 'executable must not contain whitespace; pass arguments in command.args';
   }
   if (isForbiddenShellExecutable(value)) {
@@ -211,31 +221,10 @@ const SlugSchema = z
   .string()
   .regex(SLUG_PATTERN, 'must be a lowercase slug matching /^[a-z0-9][a-z0-9._-]{0,63}$/');
 
-const ExplicitServiceUnitSchema = z.string().superRefine((value, ctx) => {
-  if (value.includes('@')) {
-    ctx.addIssue({
-      code: 'custom',
-      message: 'systemd template units (@.service) are not permitted',
-    });
-    return;
-  }
-  if (!SERVICE_UNIT_PATTERN.test(value)) {
-    ctx.addIssue({
-      code: 'custom',
-      message:
-        'unit must be a lowercase systemd .service name matching /^[a-z0-9][a-z0-9._-]*\\.service$/',
-    });
-    return;
-  }
-  if (value.includes('..')) {
-    ctx.addIssue({ code: 'custom', message: 'unit must not contain ".."' });
-    return;
-  }
-  if (isReservedInfrastructureName(value)) {
-    ctx.addIssue({
-      code: 'custom',
-      message: `unit "${value}" uses a reserved infrastructure prefix`,
-    });
+const ExplicitRoleUnitSchema = z.string().superRefine((value, ctx) => {
+  const problem = validateExplicitRoleUnitSyntax(value);
+  if (problem !== null) {
+    ctx.addIssue({ code: 'custom', message: problem });
   }
 });
 
@@ -262,21 +251,6 @@ const DevStandSliceSchema = z.string().superRefine((value, ctx) => {
     });
   }
 });
-
-const LoopbackReadinessUrlSchema = z
-  .url()
-  .refine((value) => !/[\0\r\n]/.test(value), 'readiness.url must be single-line')
-  .refine((value) => {
-    const parsed = new URL(value);
-    return (
-      parsed.protocol === 'http:' &&
-      (parsed.hostname === '127.0.0.1' ||
-        parsed.hostname === 'localhost' ||
-        parsed.hostname === '[::1]') &&
-      parsed.username === '' &&
-      parsed.password === ''
-    );
-  }, 'readiness.url must be loopback HTTP (127.0.0.1, localhost, or [::1]) without credentials');
 
 /** Direct runtime command executed by a DEV stand role (shell wrappers refused). */
 export const DevStandCommandSchema = z.strictObject({
@@ -317,7 +291,15 @@ export type DevStandReadiness = z.infer<typeof DevStandReadinessSchema>;
 export const DevStandRoleSchema = z
   .strictObject({
     id: SlugSchema,
-    unit: ExplicitServiceUnitSchema.optional(),
+    unit: ExplicitRoleUnitSchema.optional(),
+    /** Host platforms this role runs on; absent means both Linux and macOS. */
+    platforms: DevStandPlatformsListSchema.optional(),
+    /** Optional profile names (`devkit dev <cmd> --profile <name>`); absent means shared on matching OS. */
+    profiles: DevStandProfilesListSchema.optional(),
+    /** Optional macOS `launchd` `ProcessType`; refused on linux-only roles. */
+    processType: DevStandProcessTypeSchema.optional(),
+    /** Whether the role starts automatically at host boot / login (`auto`) or only on explicit `up` (`manual`). */
+    boot: DevStandBootPolicySchema.default('auto'),
     cwd: RelativeCwdSchema.default('.'),
     envFile: EnvFilePathSchema.optional(),
     command: DevStandCommandSchema,
@@ -342,7 +324,7 @@ export const DevStandRoleSchema = z
     /** The role's process reports its own readiness (`Type=notify`), as a release role can. */
     handshake: SystemdHandshakeSchema.optional(),
     dependsOn: z.array(DevStandDependencySchema).max(32).optional(),
-    memoryPause: DevStandMemoryPauseSchema,
+    memoryPause: DevStandMemoryPauseSchema.optional(),
     readiness: DevStandReadinessSchema.optional(),
     /** The role runs to its end when the stand comes up, as a migration does (`role-dependencies.ts`). */
     job: DevStandJobSchema.optional(),
@@ -381,6 +363,8 @@ export const DevStandDeclarationSchema = z
       'stand id uses a reserved infrastructure prefix',
     ).refine((value) => !value.includes('..'), 'stand id must not contain ".."'),
     slice: DevStandSliceSchema.default(DEFAULT_DEV_STAND_SLICE),
+    /** Deployment environment recorded in ownership markers and `HostAppRow` identity. */
+    deploymentEnvironment: DevStandDeploymentEnvironmentSchema.default('development'),
     envFile: EnvFilePathSchema.optional(),
     ...DevStandLifecycleShape,
     roles: z.array(DevStandRoleSchema).min(1).max(32),
@@ -400,7 +384,7 @@ export const DevStandDeclarationSchema = z
       }
 
       const unit = resolveDevStandRoleUnit(declaration.id, role);
-      const unitCheck = ExplicitServiceUnitSchema.safeParse(unit);
+      const unitCheck = ExplicitRoleUnitSchema.safeParse(unit);
       if (!unitCheck.success) {
         ctx.addIssue({
           code: 'custom',
@@ -411,7 +395,7 @@ export const DevStandDeclarationSchema = z
         ctx.addIssue({
           code: 'custom',
           path: ['roles', index, 'unit'],
-          message: `duplicate resolved systemd unit "${unit}"`,
+          message: `duplicate resolved unit "${unit}"`,
         });
       } else {
         seenUnits.add(unit);
@@ -438,6 +422,7 @@ export const DevStandDeclarationSchema = z
     }
 
     for (const issue of [
+      ...platformAndProfileIssues(declaration.id, declaration.roles),
       ...scheduledDevStandRoleIssues(declaration.roles),
       ...dependencyIssues(declaration.roles),
     ])

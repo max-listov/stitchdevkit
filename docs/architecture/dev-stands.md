@@ -4,7 +4,7 @@ description: Unified systemd development stands from devkit.config.ts or devkit.
 type: architecture
 status: active
 created: 2026-11-23 21:38 +08:00
-updated: 2026-12-19 10:40 +04:00
+updated: 2026-12-20 09:58 +04:00
 ---
 
 # Development stands (`devkit-dev`) and node parking
@@ -115,8 +115,8 @@ devkit-dev logs [role...] [-f|--follow] [-n|--lines <count>] [--since <when>] [-
 devkit-dev remove [--sync-memory-policy]       # stop, disable, unlink owned units, prune memory policy
 ```
 
-When no declaration exists in the directory ancestry, `devkit-dev` falls back to quick-run dispatch
-(see [`quick-run.md`](./quick-run.md)).
+When no declaration exists in the directory ancestry, `devkit-dev` refuses cleanly; use
+`devkit process` for standalone ad-hoc background processes (see [`quick-run.md`](./quick-run.md)).
 
 - **`ready [role...] [--wait <seconds>] [--json]` (`dev-stand/overview.ts`):** checks every selected
   role's unit state (active for services, `active/exited` for jobs, armed timer for scheduled roles)
@@ -381,7 +381,7 @@ and appears among the node's `app.*` events rather than in this journal.
 |---|---|
 | `phase` | `requested` before the request runs, `finished` after, with one `requestId` |
 | `action`, `surface` | `start`, `stop`, `restart` or `remove`, and the command that asked |
-| `target` | kind (`dev-stand`, `quick-run`, `deployment`, `units`), id, roles and units |
+| `target` | kind (`dev-stand`, `ad-hoc`, `deployment`, `units`; `v1` wire compatibility keeps `quick-run` on disk while readers normalize to `ad-hoc` / `devkit-process`), id, roles and units |
 | `actor` | who asked: an agent, a person, CI or unknown, as the release actor is resolved |
 | `origin` | host, account and uid, pid, working directory, terminal and SSH client address |
 | `caller` | the StitchWire service of a typed call, as the node verified it; `null` otherwise |
@@ -393,6 +393,17 @@ and the inspector of `devkit apps` shows it as `Last action`.
 A request the journal cannot record is refused before it runs (`apps-control-audit-unwritable`);
 a `finished` record that cannot be written leaves the request's result as it was. The journal
 keeps two files of 4 MiB each and is carried to the node event journal as `app.control`.
+
+Because `<stateRoot>/apps-control/current.jsonl` is shared on a live node by both the machine CLI
+and project-local `node_modules/.bin/devkit` installations across consecutive minor releases,
+`sequencedJournal` separates file corruption (`corrupt`: unterminated trailing line, malformed
+JSON, structurally invalid record, or sequence regression) from contract evolution: structurally
+valid `apps-control-record/v1` entries carrying newer enum values or additive fields and newer
+`apps-control-record/v2+` records are skipped during reads while advancing `lastSequence` so appends
+never collide or fail with a false `corrupt` diagnosis, while unrelated schemas fail explicitly with
+`incompatible-contract`. While `apps-control-record/v1` remains the shared wire format, writers emit
+the `v1`-closed wire tokens (`quick-run`) on disk so earlier `v1` checkouts continue reading and
+appending cleanly, and readers normalize them to `devkit-process` / `ad-hoc`.
 
 ### Node interfaces
 
@@ -432,11 +443,37 @@ keeps two files of 4 MiB each and is carried to the node event journal as `app.c
   | `source-unavailable` | file exists, connection refused/dropped (`ECONNREFUSED`, `ECONNRESET`, EOF) | process died without cleanup (`SIGKILL`, OOM, crash) |
   | `delivery-failed` | any other connection error (for example `EACCES`) | reader lacks permission to reach the socket |
 
-- **Host applications snapshot integration:** on Linux nodes, managed `systemd` dev-stand roles from
-  installed `[X-StitchDevKit-DevStand]` unit files are projected into `host-apps-snapshot/v3`
-  (`apps list` and `node-read.sock`) and `host-apps-presentation-asset-read` with anchored
-  `.passport.json` identity and presentation, while keeping `node-dev-stands-read/v1` unchanged for
-  park/wake/pin telemetry.
+- **Host applications snapshot integration:** on Linux and macOS nodes, managed dev-stand roles
+  from installed `[X-StitchDevKit-DevStand]` unit files and `stitchdevkit-dev-stand:v1` LaunchAgent
+  plists are projected into `host-apps-snapshot/v4` (`management: 'declared'`, `identity.environment`
+  taken from `deploymentEnvironment`, defaulting to `'development'`) and
+  `host-apps-presentation-asset-read` with anchored `.passport.json` identity and presentation,
+  while keeping `node-dev-stands-read/v1` unchanged for park/wake/pin telemetry.
+- **Cross-platform declarations, profiles, and boot policy:** a single `devkit.dev.ts` (or `dev`
+  section in `defineApp`) can declare roles across Linux and macOS:
+  - `platforms?: ('linux' | 'darwin')[]` restricts a role to specific host OSes (omitted means
+    both). Validation of macOS `.app` executable paths containing spaces, optional `memoryPause`,
+    and bare `<slug>` `unit` names depends strictly on `role.platforms` (`['darwin']`), never on
+    the host running the validator. `processType` (`Background | Standard | Adaptive | Interactive`)
+    is accepted on roles targeting macOS and refused on linux-only roles.
+  - `profiles?: string[]` groups roles under `--profile <name>`. Every `dependsOn` edge `A -> B`
+    must satisfy `platforms(A) ⊆ platforms(B)` and, when `B.profiles` is set,
+    `profiles(A) ⊆ profiles(B)`. Running `apply`, `up`, `down`, `restart`, `status`, `ready`,
+    `ports`, `graph`, `logs`, or `explain` with `--profile <name>` selects matching roles plus
+    their transitive dependencies on the current OS, while stale-unit cleanup and
+    `release-memory.json` sync always observe all roles declared for the current OS so sibling
+    profiles are never stopped or deleted.
+  - `boot?: 'auto' | 'manual'` (default `'auto'`) controls boot/login persistence: `manual` omits
+    `systemctl enable` on Linux and sets `RunAtLoad=false` + `launchctl disable` after kickstart
+    on macOS. `devkit dev down --persist` disables selected units on Linux and selected LaunchAgents
+    via `launchctl disable` on macOS, reporting disabled units in `offAtBoot`.
+  - `deploymentEnvironment?: 'development' | 'local'` (default `'development'`) is persisted in
+    ownership metadata when non-default and projected into `HostAppRow.identity.environment`.
+  - **Repo-anchored `cwd` and `desktop-dev` boundary:** `role.cwd` remains strictly relative to the
+    repository root (`RelativeCwdSchema`); external-directory daemons or interactive desktop dev
+    shells managed by `stitchdevkit/release/desktop-dev` either run from the repository root with
+    their data path passed via environment variable or stay ad-hoc under
+    `devkit process --project <id>`.
 - **Remote hold:** runtime-owner accepts `dev-stand-pin`, `dev-stand-unpin`, and read-only
   `dev-stand-pin-grants` (`effect: 'read'`, returning `{ schema: 'dev-stand-pin-grants/v1', targets
   }`) under the dedicated narrow scope `dev-stand-pin` in `apps-profile.json`, without requiring

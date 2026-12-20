@@ -70,6 +70,7 @@ export const ProjectPresentationAssetRefusalSchema = z.enum([
   'asset-missing',
   'asset-outside-root',
   'asset-not-a-file',
+  'hard-linked',
   'asset-too-large',
   'asset-content-mismatch',
 ]);

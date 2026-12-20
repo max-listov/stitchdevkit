@@ -11,6 +11,7 @@ import {
 import { NodePlaneManifestSchema } from '../node/read/plane-manifest.ts';
 import { NodeEngineFreshnessSchema } from '../node/update/engine-freshness.ts';
 import { ProductReleaseSchema } from '../product/product-release-contract.ts';
+import { HostAppManagementSchema } from './management-contract.ts';
 import { HostAppPresentationSchema } from './presentation-contract.ts';
 import { HostAppProcessInstanceSchema } from './process-instance.ts';
 
@@ -229,6 +230,8 @@ const HostAppTrafficSchema = z.discriminatedUnion('via', [
 export const HostAppRowSchema = z.strictObject({
   productRelease: ProductReleaseSchema.optional(),
   identity: HostAppIdentitySchema,
+  /** How this process is managed on the node (`release`, `declared`, or `ad-hoc`). New in `host-apps-snapshot/v4`. */
+  management: HostAppManagementSchema,
   /**
    * Which repository this process belongs to, carried from the deployment's
    * own manifest rather than from a reader's dictionary.
@@ -313,12 +316,12 @@ export const HostAppRowSchema = z.strictObject({
 });
 
 /**
- * The node's picture of its applications. `v3` adds `nextRestartDelayMs`, `schedule` and `traffic` to a row
- * and the `crash-looping` and `scheduled` states; a reader that does not ask for `v3` is answered in `v2`
- * (`snapshot-v2.ts`), for one release.
+ * The node's picture of its applications. `v4` adds `management` (`release` | `declared` | `ad-hoc`)
+ * to every row so process origin is separate from `identity.environment`; older readers receive `v3`
+ * or `v2` (`snapshot-v2.ts`) for one release window.
  */
 export const HostAppsSnapshotSchema = z.strictObject({
-  schema: z.literal('host-apps-snapshot/v3'),
+  schema: z.literal('host-apps-snapshot/v4'),
   /**
    * Who this machine is, read from its own identity file. Additive and
    * nullable so retained snapshots — written before a node knew its own

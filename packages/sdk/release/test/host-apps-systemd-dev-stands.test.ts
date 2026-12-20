@@ -101,6 +101,7 @@ describe('managed systemd DEV-stand observation in host-apps-snapshot/v3', () =>
             environment: 'production',
             targetId: 'main',
           },
+          management: 'release',
           selector: 'prod-service/prod-service-main/production/main',
           alias: 'prod-service-main',
           process: 'main',

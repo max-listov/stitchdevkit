@@ -6,11 +6,15 @@ import {
   readProjectPresentationAsset,
 } from '../../../quality/src/passport-presentation.ts';
 import { withAnchoredFilePath } from '../../../src/anchored-path.ts';
-import { readBoundedRegularBytes } from '../../../src/bounded-file.ts';
+import {
+  type AllowedHardLinkCompanion,
+  BoundedFileReadError,
+  readBoundedRegularBytes,
+} from '../../../src/bounded-file.ts';
 import { sha256Hex } from '../../../src/canonical-json.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
 import { RELEASE_CURRENT_LINK } from '../contract/static-site-contract.ts';
-import { getActiveReleaseSha } from '../engine/layout.ts';
+import { BUILD_WORKSPACE_DIR_NAME, getActiveReleaseSha } from '../engine/layout.ts';
 import { createActiveRuntimeManifestInventoryReader } from '../read-only/active-runtime-manifest-inventory.ts';
 import {
   presentationFromPassport,
@@ -46,10 +50,22 @@ export type ReleasePresentationRead = {
   releaseSha: string;
   releaseRoot: string;
   assetPath: string | null;
+  /** Physical deployment root whose `build-workspace` may hold the one companion hard link of release files. */
+  companionRoot?: string;
 };
 
 /** The presentation of every deployment whose active release declares one, by deployment key. */
 export type HostAppsPresentations = ReadonlyMap<string, ReleasePresentationRead>;
+
+function buildWorkspaceCompanion(
+  runtimeRoot: string,
+  relativePath: string,
+): Omit<AllowedHardLinkCompanion, 'primaryPath'> {
+  return {
+    root: runtimeRoot,
+    relativePath: path.join(BUILD_WORKSPACE_DIR_NAME, ...relativePath.split('/')),
+  };
+}
 
 function presentationAssetRefusal(
   error: unknown,
@@ -60,6 +76,32 @@ function presentationAssetRefusal(
 }
 
 /**
+ * Classify a `.passport.json` read failure for a deployment row: absence (`ENOENT`) leaves
+ * presentation undeclared (`null`), while a security refusal or unreadable passport is reported
+ * explicitly instead of collapsing to `null`.
+ */
+export function unavailablePassportPresentation(
+  directory: string,
+  releaseSha: string,
+  error: unknown,
+): ReleasePresentationRead | null {
+  if (isMissing(error)) return null;
+  const reason =
+    error instanceof BoundedFileReadError && error.reason === 'hard-linked'
+      ? 'hard-linked'
+      : 'passport-unreadable';
+  return {
+    releaseSha,
+    releaseRoot: directory,
+    assetPath: null,
+    presentation: {
+      icon: null,
+      asset: { status: 'unavailable', reason },
+    },
+  };
+}
+
+/**
  * Project a parsed `.passport.json` object into a `ReleasePresentationRead` anchored strictly to
  * `directory` (without following symlinks through `directory`).
  */
@@ -67,17 +109,40 @@ export async function readHostAppDirectoryPresentationFromPassport(
   directory: string,
   releaseSha: string,
   written: unknown,
+  options?: { companionRoot?: string },
 ): Promise<ReleasePresentationRead | null> {
   const declared = presentationFromPassport(written);
-  if (declared.status !== 'declared') return null;
+  if (declared.status === 'absent') return null;
+  if (declared.status === 'unreadable') {
+    return {
+      releaseSha,
+      releaseRoot: directory,
+      assetPath: null,
+      presentation: {
+        icon: null,
+        asset: { status: 'unavailable', reason: 'passport-unreadable' },
+      },
+    };
+  }
   if (declared.icon === null && declared.asset === null) return null;
-  const read = { releaseSha, releaseRoot: directory, assetPath: declared.asset };
+  const companionRoot = options?.companionRoot;
+  const read = {
+    releaseSha,
+    releaseRoot: directory,
+    assetPath: declared.asset,
+    ...(companionRoot !== undefined ? { companionRoot } : {}),
+  };
   if (declared.asset === null)
     return { ...read, presentation: { icon: declared.icon, asset: null } };
   const assetRelPath = declared.asset;
-  const assetKey = `${directory}\0${assetRelPath}`;
+  const assetCompanion =
+    companionRoot !== undefined
+      ? buildWorkspaceCompanion(companionRoot, assetRelPath)
+      : undefined;
+  const assetKey = `${directory}\0${companionRoot ?? ''}\0${assetRelPath}`;
   const assetFingerprint = await anchoredRegularFileFingerprint(directory, assetRelPath, {
     singleLink: true,
+    ...(assetCompanion ? { allowedHardLinkCompanion: assetCompanion } : {}),
   });
   const cachedAsset = presentationAssetDigestCache.get(assetKey, assetFingerprint);
   if (cachedAsset.hit) {
@@ -87,6 +152,7 @@ export async function readHostAppDirectoryPresentationFromPassport(
     root: directory,
     asset: assetRelPath,
     singleLink: true,
+    ...(assetCompanion ? { allowedHardLinkCompanion: assetCompanion } : {}),
   })
     .then(async ({ bytes, mediaType }): Promise<HostAppPresentationAsset> => {
       const available: Extract<HostAppPresentationAsset, { status: 'available' }> = {
@@ -98,6 +164,7 @@ export async function readHostAppDirectoryPresentationFromPassport(
       if (assetFingerprint !== null) {
         const after = await anchoredRegularFileFingerprint(directory, assetRelPath, {
           singleLink: true,
+          ...(assetCompanion ? { allowedHardLinkCompanion: assetCompanion } : {}),
         });
         if (after === assetFingerprint) {
           presentationAssetDigestCache.set(assetKey, assetFingerprint, available);
@@ -114,17 +181,29 @@ export async function readHostAppDirectoryPresentationFromPassport(
   return { ...read, presentation: { icon: declared.icon, asset } };
 }
 
-/** What one release tree declares, or `null` when its passport declares none or cannot be read. */
+/**
+ * What one release tree declares: `null` when its passport is absent or declares no icon/picture,
+ * or an explicit `unavailable` presentation when the passport or picture cannot be read.
+ */
 export async function readHostAppReleasePresentation(
   runtimeRoot: string,
   releaseSha: string,
 ): Promise<ReleasePresentationRead | null> {
-  const releaseRoot = path.join(runtimeRoot, 'releases', releaseSha);
+  const resolvedRuntimeRoot = path.resolve(runtimeRoot);
+  const releaseRoot = path.join(resolvedRuntimeRoot, 'releases', releaseSha);
+  const passportCompanion = buildWorkspaceCompanion(
+    resolvedRuntimeRoot,
+    RELEASE_PASSPORT_FILE,
+  );
   const cacheKey = `${releaseRoot}\0${releaseSha}`;
   const passportFingerprint = await anchoredRegularFileFingerprint(
     releaseRoot,
     RELEASE_PASSPORT_FILE,
-    { maxBytes: PASSPORT_MAX_BYTES, singleLink: true },
+    {
+      maxBytes: PASSPORT_MAX_BYTES,
+      singleLink: true,
+      allowedHardLinkCompanion: passportCompanion,
+    },
   );
   const cached = releasePresentationCache.get(cacheKey, passportFingerprint);
   if (cached.hit) {
@@ -132,7 +211,13 @@ export async function readHostAppReleasePresentation(
     const currentAssetFp = await anchoredRegularFileFingerprint(
       releaseRoot,
       cached.value.assetPath,
-      { singleLink: true },
+      {
+        singleLink: true,
+        allowedHardLinkCompanion: buildWorkspaceCompanion(
+          resolvedRuntimeRoot,
+          cached.value.assetPath,
+        ),
+      },
     );
     if (currentAssetFp !== null && currentAssetFp === cached.value.assetFingerprint) {
       return cached.value.result;
@@ -143,24 +228,35 @@ export async function readHostAppReleasePresentation(
     written = JSON.parse(
       (
         await withAnchoredFilePath(releaseRoot, RELEASE_PASSPORT_FILE, (file) =>
-          readBoundedRegularBytes(file, PASSPORT_MAX_BYTES, { singleLink: true }),
+          readBoundedRegularBytes(file, PASSPORT_MAX_BYTES, {
+            singleLink: true,
+            allowedHardLinkCompanion: {
+              ...passportCompanion,
+              primaryPath: path.join(releaseRoot, RELEASE_PASSPORT_FILE),
+            },
+          }),
         )
       ).toString('utf8'),
     );
-  } catch {
-    // tolerates: a release tree whose passport cannot be read shows no presentation; its identity is judged elsewhere.
-    return null;
+  } catch (error) {
+    // tolerates: missing passport means undeclared; refusal or unreadable passport is reported explicitly in the row.
+    return unavailablePassportPresentation(releaseRoot, releaseSha, error);
   }
   const result = await readHostAppDirectoryPresentationFromPassport(
     releaseRoot,
     releaseSha,
     written,
+    { companionRoot: resolvedRuntimeRoot },
   );
   if (passportFingerprint !== null) {
     const afterPassportFp = await anchoredRegularFileFingerprint(
       releaseRoot,
       RELEASE_PASSPORT_FILE,
-      { maxBytes: PASSPORT_MAX_BYTES, singleLink: true },
+      {
+        maxBytes: PASSPORT_MAX_BYTES,
+        singleLink: true,
+        allowedHardLinkCompanion: passportCompanion,
+      },
     );
     if (afterPassportFp === passportFingerprint) {
       const assetPath = result?.assetPath ?? null;
@@ -168,6 +264,10 @@ export async function readHostAppReleasePresentation(
         assetPath !== null && result?.presentation.asset?.status === 'available'
           ? await anchoredRegularFileFingerprint(releaseRoot, assetPath, {
               singleLink: true,
+              allowedHardLinkCompanion: buildWorkspaceCompanion(
+                resolvedRuntimeRoot,
+                assetPath,
+              ),
             })
           : null;
       if (assetPath === null || assetFingerprint !== null) {
@@ -290,10 +390,15 @@ export async function readHostAppsPresentationAsset(
     return { schema, status: 'presentation-asset-unknown', sha256 };
   let picture: Awaited<ReturnType<typeof readProjectPresentationAsset>>;
   try {
+    const assetCompanion =
+      read.companionRoot !== undefined
+        ? buildWorkspaceCompanion(read.companionRoot, read.assetPath)
+        : undefined;
     picture = await readProjectPresentationAsset({
       root: read.releaseRoot,
       asset: read.assetPath,
       singleLink: true,
+      ...(assetCompanion ? { allowedHardLinkCompanion: assetCompanion } : {}),
     });
   } catch (error) {
     return {

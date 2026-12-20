@@ -4,7 +4,7 @@ description: The node component between the front proxy and the roles that moves
 type: architecture
 status: active
 created: 2026-12-08 13:00 +04:00
-updated: 2026-12-18 11:52 +04:00
+updated: 2026-12-19 23:55 +04:00
 ---
 
 # Node traffic switch
@@ -257,6 +257,8 @@ machine itself runs.
 | Operation | Body | Returns when |
 |---|---|---|
 | `GET /v1/status` | — | at once: `traffic-switch-status/v1` |
+| `GET /v1/requests` | — (query: `epoch`, `afterSeq`, `service`, `host`, `method`, `statusClass`, `pathPrefix`, `since`, `limit`) | at once: `traffic-switch-requests/v1` from the in-process ring buffer (4 096 entries) |
+| `GET /v1/metrics` | — (query: `windowMinutes`, 1–60, default 15) | at once: `traffic-switch-metrics/v1` sliding 1-minute buckets, status counts, RPS, error rate and latency quantiles (`p50`/`p75`/`p95`) |
 | `PUT /v1/state` | `services [{name, target, hosts, pathPrefix, health, maxConnections}]`, `drainTimeoutMs` | the targets it stopped routing finished or were ended |
 | `POST /v1/handover` | `{}` | the successor serves and systemd knows it as the main process |
 | `POST /v1/services/{name}/deploy` | `target`, `hosts`, `pathPrefix`, `health {path, timeoutMs, intervalMs, requestTimeoutMs}`, `drainTimeoutMs`, `maxConnections` | the previous target finished what it held, or its drain deadline passed |
@@ -364,6 +366,26 @@ One JSON line per event on stdout (the journal): `start`, `route`, `switch`, `dr
 `state-unreadable`, `state-problem-stale`, `state-problem-unrecorded`, `state-write-abandoned`,
 `state-write-failed`. With
 `--log-requests`, one `request` line per request.
+
+### In-process L7 request ring and sliding metrics
+
+Independently of `--log-requests` (so journald does not grow under load), the switch records every
+proxied HTTP request, WebSocket `101` upgrade (captured immediately upon switching protocols so
+long-lived connections are visible before close) and client abort (`499` when the upstream proxy
+aborts via `http.ErrAbortHandler`) inside an in-memory observer (`traffic-switch/internal/observe/`):
+
+- **Bounded request ring (`GET /v1/requests`, `traffic-switch-requests/v1`):** fixed-capacity 4 096
+  entry ring keyed by a cryptographic per-process `epoch` and strictly increasing `seq`. Callers
+  poll incrementally with `epoch` + `afterSeq` and receive `gap: true` after a restart, handover or
+  ring wrap. Paths strip query strings, fragments and control characters (capped at 256 bytes);
+  `X-Request-Id` is retained only when it matches `^[A-Za-z0-9._:-]{1,128}$`; no headers, cookies,
+  query secrets or bodies are retained.
+- **Sliding L7 metrics (`GET /v1/metrics`, `traffic-switch-metrics/v1`):** 60 one-minute buckets
+  tracking status counts (`2xx`/`3xx`/`4xx`/`5xx`/`other`), RPS, 5xx error rate and reservoir-sampled
+  latency quantiles (`p50`, `p75`, `p95`; `null` when a window has no samples; multi-minute windows
+  pool per-minute reservoirs) both node-wide and per service (capped at 256 services per one-minute
+  bucket). Measured overhead of `observe.Recorder.Record`: 544.5 ns/op, 64 B/op (4 allocs/op) on
+  `BenchmarkRecord` (`go test -bench=BenchmarkRecord ./internal/observe`).
 
 ## Measured
 

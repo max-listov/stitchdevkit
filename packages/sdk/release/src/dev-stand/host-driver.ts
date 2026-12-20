@@ -33,7 +33,7 @@ import {
   type ManagedLaunchdLauncher,
 } from '../supervisor/launchd-managed-plist.ts';
 import { lookupPosixGroup, lookupPosixPasswd } from '../system/os-identity.ts';
-import { type DevStandDeclaration, DevStandRunnerRefusal } from './contract.ts';
+import { DevStandRunnerRefusal } from './contract.ts';
 import { hostExecutableLookup } from './executable.ts';
 import {
   readControlGroupListeningPorts,
@@ -482,24 +482,6 @@ export async function resolveDevStandIdentity(input: {
     uid: passwd.uid,
     gid: groupEntry.gid,
   };
-}
-
-/** Validate optional role filters against `declaration.roles` and return deduplicated role IDs. */
-export function selectDevStandRoleIds(
-  declaration: DevStandDeclaration,
-  requestedRoles?: readonly string[],
-): string[] {
-  const declaredIds = declaration.roles.map((role) => role.id);
-  if (requestedRoles === undefined || requestedRoles.length === 0) return declaredIds;
-  const declaredSet = new Set(declaredIds);
-  const unknown = requestedRoles.filter((roleId) => !declaredSet.has(roleId));
-  if (unknown.length > 0) {
-    throw new DevStandRunnerRefusal(
-      'dev-stand-unknown-role',
-      `unknown role(s) for stand "${declaration.id}": ${unknown.join(', ')} (declared: ${declaredIds.join(', ')})`,
-    );
-  }
-  return [...new Set(requestedRoles)];
 }
 
 /** Whether systemd currently considers a unit running or transitioning (`active`/`activating`/`reloading`/`deactivating`). */

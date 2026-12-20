@@ -54,6 +54,7 @@ test('domain observation is independent of generator policy and refuses duplicat
   });
   const row = HostAppRowSchema.parse({
     identity: { ...identity, targetId: 'web' },
+    management: 'release',
     selector: 'sample/primary/production/web',
     alias: 'sample',
     process: 'web',

@@ -373,6 +373,7 @@ describe('project validation and observation reconciliation boundaries', () => {
       });
       const row = HostAppRowSchema.parse({
         identity: { ...identity, targetId: 'web' },
+        management: 'release',
         selector: `${projectId}-web`,
         alias: projectId,
         process: 'web',

@@ -44,7 +44,7 @@ import {
 /** A node's v3 snapshot with one role in a crash loop, as it would answer a reader. */
 function crashLoopingSnapshot() {
   return HostAppsSnapshotSchema.parse({
-    schema: 'host-apps-snapshot/v3',
+    schema: 'host-apps-snapshot/v4',
     catalogRevision: 1,
     revisionSha256: 'b'.repeat(64),
     capturedAt: '2026-12-08T10:00:00.000Z',
@@ -58,6 +58,7 @@ function crashLoopingSnapshot() {
           environment: 'production',
           targetId: 'api',
         },
+        management: 'release',
         selector: 'fixture/primary/production/api',
         alias: 'api',
         process: 'api',

@@ -17,6 +17,11 @@ import {
   resolveAppDevelopmentPorts,
 } from './from-app-ports.ts';
 import { extractDevStandLifecycle } from './lifecycle-contract.ts';
+import {
+  type DevStandDeploymentEnvironment,
+  devStandRoleSupportsPlatform,
+  isDarwinOnlyDevStandRole,
+} from './platform-schemas.ts';
 
 const SHELL_METACHAR_RE = /[|&;<>`$()]/;
 const DEVKIT_DEV_INVOCATION_RE =
@@ -72,12 +77,15 @@ export function isAppDeclarationCandidate(candidate: unknown): boolean {
 }
 
 /** The reservation identity a `defineApp` stand owns in the node's reservation registry. */
-function devStandIdentityForApp(appId: string): ReleaseObservationIdentity {
+function devStandIdentityForApp(
+  appId: string,
+  environment: DevStandDeploymentEnvironment = 'development',
+): ReleaseObservationIdentity {
   return {
     schemaVersion: 1,
     projectId: appId,
     deploymentId: 'dev',
-    environment: 'development',
+    environment,
   };
 }
 
@@ -227,6 +235,7 @@ export async function devStandFromApp(input: {
   stateRoot: string;
   policyDir: string;
   persistReservations: boolean;
+  platform?: NodeJS.Platform;
 }): Promise<{
   declaration: DevStandDeclaration;
   identity: ReleaseObservationIdentity;
@@ -241,10 +250,29 @@ export async function devStandFromApp(input: {
     );
   }
   const app: AppDeclaration = parsed.data;
-  const roleEntries = Object.entries(app.roles);
-  const identity = devStandIdentityForApp(app.id);
+  const hostPlatform = input.platform ?? process.platform;
+  const allRoleEntries = Object.entries(app.roles);
+  const roleEntries = allRoleEntries.filter(([, role]) => {
+    const devConfig = typeof role.dev === 'object' ? role.dev : undefined;
+    return devStandRoleSupportsPlatform(
+      { platforms: devConfig?.platforms },
+      hostPlatform,
+    );
+  });
+  if (roleEntries.length === 0) {
+    throw new DevStandRunnerRefusal(
+      'dev-stand-no-roles-for-platform',
+      `DEV stand "${app.id}" declares no roles for platform "${hostPlatform}"`,
+    );
+  }
+  const deploymentEnvironment = app.dev?.deploymentEnvironment ?? 'development';
+  const identity = devStandIdentityForApp(app.id, deploymentEnvironment);
+  const platformApp: AppDeclaration = {
+    ...app,
+    roles: Object.fromEntries(roleEntries),
+  };
   const issuedPorts = await resolveAppDevelopmentPorts({
-    app,
+    app: platformApp,
     identity,
     projectRoot: input.projectRoot,
     stateRoot: input.stateRoot,
@@ -298,9 +326,27 @@ export async function devStandFromApp(input: {
     }
     const singleAppUnit =
       roleEntries.length === 1 && roleId === app.id ? `${app.id}-dev.service` : undefined;
+    const darwinOnly = isDarwinOnlyDevStandRole({ platforms: devConfig.platforms });
+    const memoryPause: DevStandRole['memoryPause'] =
+      devConfig.memoryPause !== undefined
+        ? devConfig.memoryPause
+        : darwinOnly
+          ? undefined
+          : {
+              mode: 'pausable',
+              reason: `${app.id} ${roleId} local development role`,
+            };
     roles.push({
       id: roleId,
       ...(singleAppUnit !== undefined ? { unit: singleAppUnit } : {}),
+      ...(devConfig.platforms !== undefined
+        ? { platforms: [...devConfig.platforms] }
+        : {}),
+      ...(devConfig.profiles !== undefined ? { profiles: [...devConfig.profiles] } : {}),
+      ...(devConfig.processType !== undefined
+        ? { processType: devConfig.processType }
+        : {}),
+      ...(devConfig.boot !== undefined ? { boot: devConfig.boot } : {}),
       cwd: role.dir,
       command,
       ...(devConfig.envFile !== undefined ? { envFile: devConfig.envFile } : {}),
@@ -310,10 +356,7 @@ export async function devStandFromApp(input: {
       ...(devConfig.after !== undefined && devConfig.after.length > 0
         ? { dependsOn: [...devConfig.after] }
         : {}),
-      memoryPause: devConfig.memoryPause ?? {
-        mode: 'pausable',
-        reason: `${app.id} ${roleId} local development role`,
-      },
+      ...(memoryPause !== undefined ? { memoryPause } : {}),
       ...(readiness !== undefined ? { readiness } : {}),
     });
   }
@@ -322,6 +365,9 @@ export async function devStandFromApp(input: {
   const declaration = defineDevStand({
     id: app.id,
     ...(app.dev?.slice !== undefined ? { slice: app.dev.slice } : {}),
+    ...(app.dev?.deploymentEnvironment !== undefined
+      ? { deploymentEnvironment: app.dev.deploymentEnvironment }
+      : {}),
     ...(standEnvFile !== undefined ? { envFile: standEnvFile } : {}),
     ...(lifecycle !== undefined ? lifecycle : {}),
     roles,

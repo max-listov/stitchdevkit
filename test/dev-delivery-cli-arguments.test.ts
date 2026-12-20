@@ -73,6 +73,13 @@ describe('the dev delivery command line', () => {
       'Command failed (1): ssh dry-run dev build on node-a\ndev-delivery-production-refused: node profile declares environment=production',
     );
     expect(refusalText(refusal)).toBe(refusal.message);
+    expect(
+      refusalText(
+        new Error('node-update-candidate-package-failed', {
+          cause: new Error('error: FileNotFound opening tarball'),
+        }),
+      ),
+    ).toBe('node-update-candidate-package-failed <- error: FileNotFound opening tarball');
     expect(refusalText(new Error('Unknown option: --confrim'))).toBe(
       'Unknown option: --confrim',
     );

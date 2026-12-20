@@ -78,6 +78,7 @@ const manifest = ProductionRuntimeManifestSchema.parse({
 });
 const row = HostAppRowSchema.parse({
   identity: { ...manifest.identity, targetId: 'backend' },
+  management: 'release',
   selector: 'example-backend',
   alias: 'example',
   process: 'backend',

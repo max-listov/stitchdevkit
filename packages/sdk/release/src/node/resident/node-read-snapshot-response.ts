@@ -1,5 +1,6 @@
 import { hostAppsStateRevision } from '../../host-apps/conditional-read.ts';
 import type { HostAppsSnapshot } from '../../host-apps/contract.ts';
+import { HOST_APPS_SNAPSHOT_V4 } from '../../host-apps/snapshot-v2.ts';
 import { NODE_OBSERVATION_MAX_RESPONSE_BYTES } from '../observation/policy.ts';
 import type { NodeSnapshotWriter } from '../snapshot/contract.ts';
 import type {
@@ -15,6 +16,7 @@ import type { HostAppsGzipSnapshotResponse } from './node-read-response-envelope
 import { gzipHostAppsSnapshot, gzipNodeSnapshot } from './node-read-snapshot-encoding.ts';
 import {
   type HostAppsSnapshotV2Response,
+  type HostAppsSnapshotV3Response,
   snapshotResponseForReader,
 } from './node-read-snapshot-version.ts';
 
@@ -128,6 +130,7 @@ async function compactHostAppsSnapshotResponse(
   input: SnapshotReplyContext,
 ): Promise<
   | HostAppsSnapshotResponse
+  | HostAppsSnapshotV3Response
   | HostAppsSnapshotV2Response
   | HostAppsGzipSnapshotResponse
   | null
@@ -151,13 +154,13 @@ function withoutPresentation(
   // An older reader keeps the same capacity for its original row fields.
   if (result.schema === 'host-apps-conditional-read/v1' && result.status === 'unchanged')
     return null;
-  const snapshot = result.schema === 'host-apps-snapshot/v3' ? result : result.snapshot;
+  const snapshot = result.schema === HOST_APPS_SNAPSHOT_V4 ? result : result.snapshot;
   if (!snapshot.rows.some((row) => row.presentation !== undefined)) return null;
   const legacy: HostAppsSnapshot = {
     ...snapshot,
     rows: snapshot.rows.map(({ presentation: _presentation, ...row }) => row),
   };
-  if (result.schema === 'host-apps-snapshot/v3') return { ...response, result: legacy };
+  if (result.schema === HOST_APPS_SNAPSHOT_V4) return { ...response, result: legacy };
   const revision = hostAppsStateRevision({
     generation: input.generation,
     caller: input.caller,

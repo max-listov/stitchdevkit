@@ -136,6 +136,21 @@ function sectionRevisionOf(name: NodeSnapshotSectionName, data: unknown): string
     }
     return canonicalDigest({ section: name, major: 1, data: stable });
   }
+  if (name === 'trafficSwitch' && typeof data === 'object' && data !== null) {
+    const stable: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(data)) {
+      if (key === 'l7' && typeof value === 'object' && value !== null) {
+        const stableL7: Record<string, unknown> = {};
+        for (const [l7Key, l7Val] of Object.entries(value)) {
+          if (l7Key !== 'capturedAt') stableL7[l7Key] = l7Val;
+        }
+        stable[key] = stableL7;
+      } else {
+        stable[key] = value;
+      }
+    }
+    return canonicalDigest({ section: name, major: 1, data: stable });
+  }
   return canonicalDigest({ section: name, major: 1, data });
 }
 
@@ -410,7 +425,7 @@ export async function assembleNodeSnapshot(
       status: 'ok',
       data: await buildGateSection(context, options),
     })),
-    runIsolated('trafficSwitch', async () => buildTrafficSwitchSection(options)),
+    runIsolated('trafficSwitch', async () => buildTrafficSwitchSection(context, options)),
     runIsolated('scheduled', async () => {
       const hostApps = await getHostAppsSnapshot();
       return buildScheduledSection(hostApps);

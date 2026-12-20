@@ -5,6 +5,7 @@ import {
   discoverManagedSystemdDevStands,
   hostAppIdentityOfDevStandUnit,
   loadDevStandPassportsByRoot,
+  passportOfDevStandEntry,
 } from '../../host-apps/dev-stand-discovery.ts';
 import { discoverManagedLaunchdDevStands } from '../../host-apps/launchd-dev-stand-discovery.ts';
 import { readHostAppsFileLog } from '../../host-apps/log-file-reader.ts';
@@ -107,8 +108,7 @@ function matchesDevStandSelector(
   return (
     entry.standId === selectorInput.deployment.deploymentId &&
     entry.roleId === selectorInput.role &&
-    (selectorInput.deployment.environment === 'development' ||
-      selectorInput.deployment.environment === 'quick-run')
+    identity.environment === selectorInput.deployment.environment
   );
 }
 
@@ -179,7 +179,7 @@ export async function resolveDeclaredTargetLogBinding(
       );
       const passports = await loadDevStandPassportsByRoot(eligible);
       for (const entry of eligible) {
-        const passport = passports.get(entry.projectRoot);
+        const passport = passportOfDevStandEntry(passports, entry);
         const identity = hostAppIdentityOfDevStandUnit(entry, passport, usedSelectors);
         const canonical = selector(identity);
         if (matchesDevStandSelector(selectorInput, entry, identity, canonical)) {
@@ -208,7 +208,7 @@ export async function resolveDeclaredTargetLogBinding(
     );
     const passports = await loadDevStandPassportsByRoot(eligible);
     for (const entry of eligible) {
-      const passport = passports.get(entry.projectRoot);
+      const passport = passportOfDevStandEntry(passports, entry);
       const identity = hostAppIdentityOfDevStandUnit(entry, passport, usedSelectors);
       const canonical = selector(identity);
       if (matchesDevStandSelector(selectorInput, entry, identity, canonical)) {

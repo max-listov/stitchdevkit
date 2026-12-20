@@ -228,7 +228,7 @@ nativeTest(
           devkitVersion: '0.320.0',
           readHostAppsSnapshot: async () =>
             HostAppsSnapshotSchema.parse({
-              schema: 'host-apps-snapshot/v3',
+              schema: 'host-apps-snapshot/v4',
               node: null,
               nodePlane: null,
               engineFreshness: null,

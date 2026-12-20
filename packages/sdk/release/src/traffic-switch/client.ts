@@ -7,6 +7,8 @@ import {
   TrafficSwitchErrorSchema,
   type TrafficSwitchHandoverResult,
   TrafficSwitchHandoverResultSchema,
+  type TrafficSwitchMetricsResponse,
+  TrafficSwitchMetricsResponseSchema,
   type TrafficSwitchPauseRequest,
   TrafficSwitchPauseRequestSchema,
   type TrafficSwitchPauseResult,
@@ -20,6 +22,8 @@ import {
   TrafficSwitchReplaceRequestSchema,
   type TrafficSwitchReplaceResult,
   TrafficSwitchReplaceResultSchema,
+  type TrafficSwitchRequestsResponse,
+  TrafficSwitchRequestsResponseSchema,
   type TrafficSwitchResumeRequest,
   TrafficSwitchResumeRequestSchema,
   type TrafficSwitchResumeResult,
@@ -81,8 +85,25 @@ interface TrafficSwitchClientOptions {
   operationTimeoutMs?: number;
 }
 
+/** Query parameters accepted by `GET /v1/requests` on the traffic switch control socket. */
+export interface TrafficSwitchRequestsQuery {
+  readonly epoch?: string;
+  readonly afterSeq?: number;
+  readonly service?: string;
+  readonly host?: string;
+  readonly method?: string;
+  readonly statusClass?: '2xx' | '3xx' | '4xx' | '5xx';
+  readonly pathPrefix?: string;
+  readonly since?: string;
+  readonly limit?: number;
+}
+
 export interface TrafficSwitchClient {
   status(): Promise<TrafficSwitchStatus>;
+  requests(query?: TrafficSwitchRequestsQuery): Promise<TrafficSwitchRequestsResponse>;
+  metrics(options?: {
+    readonly windowMinutes?: number;
+  }): Promise<TrafficSwitchMetricsResponse>;
   deploy(
     service: string,
     request: TrafficSwitchDeployRequest,
@@ -218,6 +239,39 @@ export function trafficSwitchClient(
   return {
     status: () =>
       call('GET', '/v1/status', undefined, TrafficSwitchStatusSchema, statusTimeout),
+    requests: (query = {}) => {
+      const params = new URLSearchParams();
+      if (query.epoch) params.set('epoch', query.epoch);
+      if (query.afterSeq !== undefined) params.set('afterSeq', String(query.afterSeq));
+      if (query.service) params.set('service', query.service);
+      if (query.host) params.set('host', query.host);
+      if (query.method) params.set('method', query.method);
+      if (query.statusClass) params.set('statusClass', query.statusClass);
+      if (query.pathPrefix) params.set('pathPrefix', query.pathPrefix);
+      if (query.since) params.set('since', query.since);
+      if (query.limit !== undefined) params.set('limit', String(query.limit));
+      const qs = params.toString();
+      return call(
+        'GET',
+        qs ? `/v1/requests?${qs}` : '/v1/requests',
+        undefined,
+        TrafficSwitchRequestsResponseSchema,
+        statusTimeout,
+      );
+    },
+    metrics: (opts = {}) => {
+      const qs =
+        opts.windowMinutes !== undefined
+          ? `?windowMinutes=${encodeURIComponent(String(opts.windowMinutes))}`
+          : '';
+      return call(
+        'GET',
+        `/v1/metrics${qs}`,
+        undefined,
+        TrafficSwitchMetricsResponseSchema,
+        statusTimeout,
+      );
+    },
     deploy: async (service, request) =>
       call(
         'POST',

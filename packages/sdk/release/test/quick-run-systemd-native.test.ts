@@ -32,7 +32,8 @@ import {
   startQuickRun,
   stopQuickRun,
 } from '../src/quick-run/lifecycle.ts';
-import { listQuickRuns, logsQuickRun, statusQuickRun } from '../src/quick-run/observe.ts';
+import { logsQuickRun } from '../src/quick-run/logs.ts';
+import { listQuickRuns, statusQuickRun } from '../src/quick-run/observe.ts';
 import { sliceCgroupPath } from '../src/run/envelope.ts';
 import { PROBE_ACCOUNT, unitProperty } from './fixtures/real-systemd-release.ts';
 import { freePort } from './fixtures/release-path-host.ts';
@@ -233,7 +234,8 @@ nativeTest(
       expect(snapshotRow).toBeDefined();
       expect(snapshotRow).toMatchObject({
         alias: probeName,
-        process: 'process',
+        process: probeName,
+        management: 'ad-hoc',
         state: 'running',
         pid: firstPid,
         memoryLimitBytes: 256 * 1_048_576,
@@ -242,8 +244,8 @@ nativeTest(
           schemaVersion: 1,
           projectId: probeName,
           deploymentId: probeName,
-          environment: 'quick-run',
-          targetId: 'process',
+          environment: 'local',
+          targetId: probeName,
         },
       });
 

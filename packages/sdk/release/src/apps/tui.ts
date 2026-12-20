@@ -2,6 +2,7 @@ import type { HostAppsSnapshot } from '../host-apps/contract.ts';
 import { clipTerminalText } from '../terminal/terminal-presentation.ts';
 import { visibleTerminalFeedRange } from '../terminal-core.ts';
 import { describePendingControl } from './console-control.ts';
+import { appsRowGroupId } from './console-group-identity.ts';
 import { partitionCompletedOneshots } from './console-metrics.ts';
 import {
   APPS_SPLIT_MIN_COLUMNS,
@@ -289,7 +290,8 @@ function renderStatusFooter(
       );
   const visibleRows = model.showCompletedJobs ? filtered : activeRows;
   const rowCount = visibleRows.length;
-  const groupCount = new Set(visibleRows.map((row) => row.alias)).size;
+  const groupBy = model.nodeMode === 'overlay' ? 'project' : 'alias';
+  const groupCount = new Set(visibleRows.map((row) => appsRowGroupId(row, groupBy))).size;
   const initMeta =
     completedRows.length > 0
       ? [

@@ -30,6 +30,7 @@ const rows = Array.from({ length: 110 }, (_, index) =>
       environment: 'development',
       targetId: `p${index}`,
     },
+    management: 'release',
     selector: `fixture/terminal/development/p${index}`,
     alias: `app-${String(index).padStart(3, '0')}`,
     process: 'main',
@@ -62,7 +63,7 @@ const operator = {
     if ((mode === 'slow-first' && reads === 1) || (mode === 'slow-refresh' && reads > 1))
       await waitForHostAppsRead(2_000, options.signal);
     return HostAppsSnapshotSchema.parse({
-      schema: 'host-apps-snapshot/v3',
+      schema: 'host-apps-snapshot/v4',
       catalogRevision: 1,
       revisionSha256: 'b'.repeat(64),
       capturedAt: new Date().toISOString(),

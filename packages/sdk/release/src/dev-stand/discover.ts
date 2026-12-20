@@ -166,6 +166,7 @@ export async function loadDevStandDeclaration(input: {
   policyDir?: string;
   stateRoot?: string;
   persistReservations?: boolean;
+  platform?: NodeJS.Platform;
   skipDevkitCheck?: boolean;
   hostSurface?: boolean;
   packageRoot?: string;
@@ -214,6 +215,7 @@ export async function loadDevStandDeclaration(input: {
       policyDir: input.policyDir ?? defaultPolicyDir,
       stateRoot: input.stateRoot ?? defaultStateRoot,
       persistReservations: input.persistReservations ?? false,
+      ...(input.platform !== undefined ? { platform: input.platform } : {}),
     });
     return {
       ...discovered,

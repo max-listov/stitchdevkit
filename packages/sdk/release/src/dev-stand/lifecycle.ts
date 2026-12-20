@@ -13,7 +13,6 @@ import {
   createDefaultDevStandHostDriver,
   type DevStandHostDriver,
   requireSystemctlZero,
-  selectDevStandRoleIds,
 } from './host-driver.ts';
 import {
   restartLaunchdDevStand,
@@ -35,6 +34,10 @@ import {
   type DevStandPauseHold,
 } from './observe.ts';
 import { readBoundedRegularFileNoFollow } from './ownership.ts';
+import {
+  filterDevStandForPlatform,
+  selectDevStandRoleIdsForProfile,
+} from './profile-selection.ts';
 import { type ApplyDevStandResult, applyDevStand } from './reconcile.ts';
 import { devStandUnitFiles } from './render.ts';
 import { devStandInstalledUnit } from './role-units.ts';
@@ -70,6 +73,7 @@ interface DevStandIdentityOptions {
 interface DevStandUpInput extends DevStandIdentityOptions {
   declaration: DevStandDeclaration;
   repoRoot: string;
+  profile?: string;
   roles?: readonly string[];
   driver?: DevStandHostDriver;
   bunPath?: string;
@@ -113,6 +117,7 @@ async function verifySelectedRolesBeforeStart(
 
 async function reconcileBeforeUpIfNeeded(
   input: DevStandUpInput,
+  osDeclaration: DevStandDeclaration,
   options: DevStandHostOptions,
   selectedIds: readonly string[],
   roleById: ReadonlyMap<string, DevStandRole>,
@@ -123,7 +128,7 @@ async function reconcileBeforeUpIfNeeded(
     if (driver.platform === 'darwin') {
       const domain = await resolveLaunchdDomain(driver);
       const missingPlists = await assertSelectedLaunchdPlistsOwned({
-        declaration: input.declaration,
+        declaration: osDeclaration,
         selectedIds,
         roleById,
         canonicalRepoRoot,
@@ -139,7 +144,7 @@ async function reconcileBeforeUpIfNeeded(
       return null;
     }
     const missingUnits = await assertSelectedUnitsOwned(
-      input.declaration,
+      osDeclaration,
       selectedIds,
       roleById,
       canonicalRepoRoot,
@@ -154,8 +159,13 @@ async function reconcileBeforeUpIfNeeded(
     return null;
   }
 
+  const reconcileRoleIds = selectDevStandRoleIdsForProfile({
+    osDeclaration,
+    ...(input.profile !== undefined ? { profile: input.profile } : {}),
+  });
   const applyInput = {
-    declaration: input.declaration,
+    declaration: osDeclaration,
+    ...(input.profile !== undefined ? { profile: input.profile } : {}),
     driver,
     repoRoot: canonicalRepoRoot,
     ...identityOptionsOf(input),
@@ -169,7 +179,8 @@ async function reconcileBeforeUpIfNeeded(
 
   if (driver.platform === 'darwin') {
     const needsApply = await needsLaunchdApply({
-      declaration: input.declaration,
+      declaration: osDeclaration,
+      selectedRoleIds: reconcileRoleIds,
       options,
       driver,
     });
@@ -177,7 +188,8 @@ async function reconcileBeforeUpIfNeeded(
   }
 
   const desiredPlan = await computeDesiredDevStandPlan({
-    declaration: input.declaration,
+    declaration: osDeclaration,
+    selectedRoleIds: reconcileRoleIds,
     canonicalRepoRoot,
     driver,
     ...(effective.user !== undefined ? { user: effective.user } : {}),
@@ -243,9 +255,14 @@ export async function upDevStand(input: DevStandUpInput): Promise<UpDevStandResu
   assertSupportedHost(driver, 'up');
   assertRootForSystemUnitDir(driver, 'up');
 
-  const selectedIds = selectDevStandRoleIds(input.declaration, input.roles);
+  const osDeclaration = filterDevStandForPlatform(input.declaration, driver.platform);
+  const selectedIds = selectDevStandRoleIdsForProfile({
+    osDeclaration,
+    ...(input.profile !== undefined ? { profile: input.profile } : {}),
+    ...(input.roles !== undefined ? { roles: input.roles } : {}),
+  });
   const selectedSet = new Set(selectedIds);
-  const roleById = new Map(input.declaration.roles.map((role) => [role.id, role]));
+  const roleById = new Map(osDeclaration.roles.map((role) => [role.id, role]));
   const selectedRoles = selectedIds
     .map((roleId) => roleById.get(roleId))
     .filter((role): role is DevStandRole => role !== undefined);
@@ -253,17 +270,23 @@ export async function upDevStand(input: DevStandUpInput): Promise<UpDevStandResu
 
   const applied = await reconcileBeforeUpIfNeeded(
     input,
+    osDeclaration,
     options,
     selectedIds,
     roleById,
     driver,
   );
   if (applied === null) {
-    await verifySelectedRolesBeforeStart(input, options, selectedRoles, driver);
+    await verifySelectedRolesBeforeStart(
+      { ...input, declaration: osDeclaration },
+      options,
+      selectedRoles,
+      driver,
+    );
   }
   const warnings: string[] = applied ? [...applied.warnings] : [];
   const targetUnits = selectedRoles.map((role) =>
-    resolveDevStandRoleUnit(input.declaration.id, role),
+    resolveDevStandRoleUnit(osDeclaration.id, role),
   );
   warnings.push(...(await checkActivePauseHolds(targetUnits, driver, input.force)));
 
@@ -276,28 +299,30 @@ export async function upDevStand(input: DevStandUpInput): Promise<UpDevStandResu
   const started =
     driver.platform === 'darwin'
       ? await startLaunchdDevStandRoles({
-          declaration: input.declaration,
+          declaration: osDeclaration,
           selectedIds,
           driver,
           restartUnits,
         })
       : await startDevStandRoles({
-          declaration: input.declaration,
+          declaration: osDeclaration,
           selectedIds,
           driver,
           restartUnits,
         });
   if (driver.platform !== 'darwin') {
-    /* A role started by hand starts at boot again, whatever `down --persist` left. */
-    const bootUnits = selectedRoles.map((role) =>
-      devStandInstalledUnit(input.declaration.id, role),
-    );
-    requireSystemctlZero(
-      await driver.runSystemctl(['enable', '--', ...bootUnits]),
-      `systemctl enable ${bootUnits.join(' ')}`,
-    );
+    /* Auto-boot roles started by hand start at boot again; manual roles stay disabled at boot. */
+    const bootUnits = selectedRoles
+      .filter((role) => role.boot !== 'manual')
+      .map((role) => devStandInstalledUnit(osDeclaration.id, role));
+    if (bootUnits.length > 0) {
+      requireSystemctlZero(
+        await driver.runSystemctl(['enable', '--', ...bootUnits]),
+        `systemctl enable ${bootUnits.join(' ')}`,
+      );
+    }
   }
-  return { id: input.declaration.id, applied, ...started, warnings };
+  return { id: osDeclaration.id, applied, ...started, warnings };
 }
 
 /** Stop selected roles in stop-wave order, then start them again in start-wave order. */
@@ -307,36 +332,59 @@ export async function restartDevStand(
   const driver = input.driver ?? createDefaultDevStandHostDriver();
   assertSupportedHost(driver, 'restart');
   assertRootForSystemUnitDir(driver, 'restart');
+  const osDeclaration = filterDevStandForPlatform(input.declaration, driver.platform);
   const options = await readDevStandHostOptions(input, driver);
-  const selectedIds = selectDevStandRoleIds(input.declaration, input.roles);
-  const roleById = new Map(input.declaration.roles.map((role) => [role.id, role]));
+  const selectedIds = selectDevStandRoleIdsForProfile({
+    osDeclaration,
+    ...(input.profile !== undefined ? { profile: input.profile } : {}),
+    ...(input.roles !== undefined ? { roles: input.roles } : {}),
+  });
+  const roleById = new Map(osDeclaration.roles.map((role) => [role.id, role]));
   const selectedRoles = selectedIds
     .map((roleId) => roleById.get(roleId))
     .filter((role): role is DevStandRole => role !== undefined);
-  await verifySelectedRolesBeforeStart(input, options, selectedRoles, driver);
+  await verifySelectedRolesBeforeStart(
+    { ...input, declaration: osDeclaration },
+    options,
+    selectedRoles,
+    driver,
+  );
   const targetUnits = selectedRoles.map((role) =>
-    resolveDevStandRoleUnit(input.declaration.id, role),
+    resolveDevStandRoleUnit(osDeclaration.id, role),
   );
   const pauseWarnings = await checkActivePauseHolds(targetUnits, driver, input.force);
 
   if (driver.platform === 'darwin') {
     return await restartLaunchdDevStand({
-      declaration: input.declaration,
+      declaration: osDeclaration,
       canonicalRepoRoot: options.canonicalRepoRoot,
       selectedIds,
       driver,
       reconcile: () =>
-        reconcileBeforeUpIfNeeded(input, options, selectedIds, roleById, driver),
+        reconcileBeforeUpIfNeeded(
+          input,
+          osDeclaration,
+          options,
+          selectedIds,
+          roleById,
+          driver,
+        ),
       warnings: pauseWarnings,
     });
   }
 
   const down = await downDevStand({
-    declaration: input.declaration,
+    declaration: osDeclaration,
     repoRoot: input.repoRoot,
+    ...(input.profile !== undefined ? { profile: input.profile } : {}),
     ...(input.roles !== undefined ? { roles: input.roles } : {}),
     driver,
   });
-  const up = await upDevStand({ ...input, driver, hostDefaults: options.hostDefaults });
-  return { id: input.declaration.id, down, up };
+  const up = await upDevStand({
+    ...input,
+    declaration: osDeclaration,
+    driver,
+    hostDefaults: options.hostDefaults,
+  });
+  return { id: osDeclaration.id, down, up };
 }

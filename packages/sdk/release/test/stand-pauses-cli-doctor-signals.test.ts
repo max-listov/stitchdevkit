@@ -71,7 +71,7 @@ describe('stand pause doctor signals', () => {
     const fakeOperator: Parameters<typeof hostAppsDoctor>[0] = {
       snapshot: async () =>
         HostAppsSnapshotSchema.parse({
-          schema: 'host-apps-snapshot/v3',
+          schema: 'host-apps-snapshot/v4',
           outcome: 'ok',
           capturedAt: nowIso,
           catalogRevision: 1,

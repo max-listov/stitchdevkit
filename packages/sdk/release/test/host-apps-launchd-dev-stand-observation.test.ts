@@ -278,7 +278,8 @@ describe('native macOS launchd discovery and live observation in host-apps', () 
     expect(snapshot.rows).toHaveLength(8);
     const bySelector = new Map(snapshot.rows.map((row) => [row.selector, row]));
 
-    const qrRow = bySelector.get('scratch-worker/scratch-worker/quick-run/process');
+    const qrRow = bySelector.get('scratch-worker/scratch-worker/local/scratch-worker');
+    expect(qrRow?.management).toBe('ad-hoc');
     expect(qrRow?.state).toBe('running');
     expect(qrRow?.unit).toBe(qr.label);
     expect(qrRow?.pid).toBe(4101);
@@ -348,7 +349,7 @@ describe('native macOS launchd discovery and live observation in host-apps', () 
     ).toBe('running');
     expect(
       projectedV2.rows.find(
-        (row) => row.selector === 'scratch-worker/scratch-worker/quick-run/process',
+        (row) => row.selector === 'scratch-worker/scratch-worker/local/scratch-worker',
       )?.metricEvidence.cpuPercent.source,
     ).toBe('none');
   });
@@ -432,7 +433,7 @@ describe('native macOS launchd discovery and live observation in host-apps', () 
     expect(degraded.outcome).toBe('degraded');
     expect(degraded.errors).toEqual([
       {
-        deployment: 'broken-agent/broken-agent/quick-run',
+        deployment: 'broken-agent/broken-agent/local',
         outcome: 'observation-failed',
       },
     ]);

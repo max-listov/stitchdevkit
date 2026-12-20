@@ -11,6 +11,8 @@ import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
 const TRAFFIC_SWITCH_STATUS_SCHEMA = 'traffic-switch-status/v1';
 const TRAFFIC_SWITCH_RESULT_SCHEMA = 'traffic-switch-result/v1';
 const TRAFFIC_SWITCH_ERROR_SCHEMA = 'traffic-switch-error/v1';
+const TRAFFIC_SWITCH_REQUESTS_SCHEMA = 'traffic-switch-requests/v1';
+const TRAFFIC_SWITCH_METRICS_SCHEMA = 'traffic-switch-metrics/v1';
 
 /**
  * Pause ceiling of the node's traffic switch (2 minutes, matching `DefaultMaxPause` in
@@ -228,3 +230,76 @@ export const TrafficSwitchErrorSchema = z.strictObject({
   action: z.string().min(1),
 });
 export type TrafficSwitchError = z.infer<typeof TrafficSwitchErrorSchema>;
+
+const TrafficSwitchRequestEventSchema = z.strictObject({
+  seq: z.number().int().positive(),
+  time: UtcInstantSchema,
+  service: z.string().optional(),
+  host: z.string(),
+  method: z.string().min(1),
+  path: z.string().min(1),
+  status: z.number().int().min(100).max(599),
+  durationMs: z.number().nonnegative(),
+  requestId: z.string().optional(),
+});
+
+export const TrafficSwitchRequestsResponseSchema = z.strictObject({
+  schema: z.literal(TRAFFIC_SWITCH_REQUESTS_SCHEMA),
+  epoch: z.string().min(1),
+  earliestSeq: z.number().int().nonnegative(),
+  latestSeq: z.number().int().nonnegative(),
+  gap: z.boolean(),
+  truncated: z.boolean(),
+  events: z.array(TrafficSwitchRequestEventSchema),
+});
+export type TrafficSwitchRequestsResponse = z.infer<
+  typeof TrafficSwitchRequestsResponseSchema
+>;
+
+const TrafficSwitchStatusCountsSchema = z.strictObject({
+  total: z.number().int().nonnegative(),
+  s2xx: z.number().int().nonnegative(),
+  s3xx: z.number().int().nonnegative(),
+  s4xx: z.number().int().nonnegative(),
+  s5xx: z.number().int().nonnegative(),
+  other: z.number().int().nonnegative(),
+});
+
+const TrafficSwitchLatencyQuantilesSchema = z.strictObject({
+  p50: z.number().nonnegative().nullable(),
+  p75: z.number().nonnegative().nullable(),
+  p95: z.number().nonnegative().nullable(),
+});
+
+const TrafficSwitchMetricsBucketSchema = z.strictObject({
+  start: UtcInstantSchema,
+  counts: TrafficSwitchStatusCountsSchema,
+  rps: z.number().nonnegative(),
+  latencyMs: TrafficSwitchLatencyQuantilesSchema,
+});
+
+const TrafficSwitchServiceMetricsSchema = z.strictObject({
+  service: z.string().min(1),
+  counts: TrafficSwitchStatusCountsSchema,
+  rps: z.number().nonnegative(),
+  errorRate: z.number().min(0).max(1),
+  latencyMs: TrafficSwitchLatencyQuantilesSchema,
+});
+
+export const TrafficSwitchMetricsResponseSchema = z.strictObject({
+  schema: z.literal(TRAFFIC_SWITCH_METRICS_SCHEMA),
+  epoch: z.string().min(1),
+  capturedAt: UtcInstantSchema,
+  windowSec: z.number().int().positive(),
+  summary: z.strictObject({
+    counts: TrafficSwitchStatusCountsSchema,
+    rps: z.number().nonnegative(),
+    errorRate: z.number().min(0).max(1),
+    latencyMs: TrafficSwitchLatencyQuantilesSchema,
+  }),
+  buckets: z.array(TrafficSwitchMetricsBucketSchema),
+  services: z.array(TrafficSwitchServiceMetricsSchema),
+});
+export type TrafficSwitchMetricsResponse = z.infer<
+  typeof TrafficSwitchMetricsResponseSchema
+>;

@@ -100,7 +100,7 @@ async function sweepRow(
     {
       async snapshot() {
         return HostAppsSnapshotSchema.parse({
-          schema: 'host-apps-snapshot/v3',
+          schema: 'host-apps-snapshot/v4',
           node: null,
           catalogRevision: 1,
           revisionSha256: 'a'.repeat(64),
@@ -249,7 +249,7 @@ test('a completed Type=oneshot RemainAfterExit=yes DEV job unit is reported as r
     {
       async snapshot() {
         return HostAppsSnapshotSchema.parse({
-          schema: 'host-apps-snapshot/v3',
+          schema: 'host-apps-snapshot/v4',
           node: null,
           catalogRevision: 1,
           revisionSha256: 'a'.repeat(64),

@@ -32,6 +32,18 @@ export const DependencySectionSchema = z.enum([
 ]);
 export type DependencySection = z.infer<typeof DependencySectionSchema>;
 
+/**
+ * Sections a package manager installs into `node_modules` and DevKit rewrites or verifies as
+ * pinned declarations. `peerDependencies` is a compatibility range promised to downstream
+ * consumers: never rewritten to `file:./vendor/...` and never a section conflict alongside an
+ * install section.
+ */
+export const INSTALL_DEPENDENCY_SECTIONS: readonly DependencySection[] = [
+  'dependencies',
+  'devDependencies',
+  'optionalDependencies',
+];
+
 const UpdateItemSchema = z.object({
   name: DevKitPackageNameSchema,
   packageFile: z.string().min(1),

@@ -2,8 +2,9 @@ import { canonicalJson } from '../../../src/index.ts';
 import type { PlacementNotApplicable } from '../contract/placement-applicability.ts';
 import type { ReleaseProject } from '../contract/project.ts';
 import {
+  ActiveRuntimeManifestEntrySchema,
   type ActiveRuntimeManifestSet,
-  ActiveRuntimeManifestSetSchema,
+  ReadableActiveRuntimeManifestSetSchema,
 } from '../contract/runtime-manifest.ts';
 import type { ReleaseLayout } from '../engine/layout.ts';
 import { readReleaseMetadata } from '../engine/metadata.ts';
@@ -113,19 +114,21 @@ export async function publishActiveRuntimeManifest(input: {
     const manifests = current.manifests.filter(
       (entry) => canonicalJson(entry.identity) !== identityKey,
     );
-    manifests.push({
-      identity: manifest.identity,
-      releaseSha: manifest.releaseSha,
-      manifestSha256: digest,
-      activatedAt: input.activatedAt ?? new Date().toISOString(),
-      activationSet: metadata.processActivation?.activationSet ?? null,
-      rollbackReleaseSha:
-        active?.releaseSha ?? manifest.rollbackIdentity?.releaseSha ?? null,
-    });
+    manifests.push(
+      ActiveRuntimeManifestEntrySchema.parse({
+        identity: manifest.identity,
+        releaseSha: manifest.releaseSha,
+        manifestSha256: digest,
+        activatedAt: input.activatedAt ?? new Date().toISOString(),
+        activationSet: metadata.processActivation?.activationSet ?? null,
+        rollbackReleaseSha:
+          active?.releaseSha ?? manifest.rollbackIdentity?.releaseSha ?? null,
+      }),
+    );
     manifests.sort((left, right) =>
       canonicalJson(left.identity).localeCompare(canonicalJson(right.identity)),
     );
-    const next = ActiveRuntimeManifestSetSchema.parse({
+    const next = ReadableActiveRuntimeManifestSetSchema.parse({
       ...current,
       manifests,
     });

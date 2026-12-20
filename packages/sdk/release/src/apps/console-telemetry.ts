@@ -254,8 +254,19 @@ export function formatRowRelease(row: HostAppRow, fact?: AppsRowNodeFact): strin
   if (row.productRelease) return row.productRelease.version;
   if (fact?.productRelease) return fact.productRelease;
   if (row.releaseSha !== DEV_STAND_ZERO_RELEASE_SHA) return row.releaseSha.slice(0, 7);
-  if (fact?.source === 'dev-stand') return 'dev';
-  if (fact?.source === 'quick-run') return 'quick-run';
+  if (row.management === 'declared' || fact?.source === 'dev-stand') {
+    return row.identity.environment === 'development' ? 'dev' : row.identity.environment;
+  }
+  if (
+    row.management === 'ad-hoc' ||
+    fact?.source === 'ad-hoc' ||
+    fact?.source === 'quick-run'
+  ) {
+    return row.identity.environment !== 'local' &&
+      row.identity.environment !== 'quick-run'
+      ? row.identity.environment
+      : 'ad-hoc';
+  }
   return '—';
 }
 

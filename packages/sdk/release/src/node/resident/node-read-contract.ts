@@ -34,6 +34,10 @@ import {
 } from '../read/plane-read.ts';
 import { NodeTargetsReadResultSchema } from '../read/targets-contract.ts';
 import { NodeRoutesReadResultSchema } from '../route/routes-read.ts';
+import {
+  NODE_ROUTE_LOGS_READ,
+  NodeRouteLogsPageWriterSchema,
+} from '../route-logs/contract.ts';
 import { NODE_SNAPSHOT_READ, NodeSnapshotWriterSchema } from '../snapshot/contract.ts';
 import {
   HostAppsGzipSnapshotResponseSchema,
@@ -41,7 +45,10 @@ import {
   NodeSnapshotGzipResponseSchema,
   ResponseBaseSchema,
 } from './node-read-response-envelope.ts';
-import { HostAppsSnapshotV2ResponseSchema } from './node-read-snapshot-version.ts';
+import {
+  HostAppsSnapshotV2ResponseSchema,
+  HostAppsSnapshotV3ResponseSchema,
+} from './node-read-snapshot-version.ts';
 import { ResidentReadDiagnosticSchema } from './read-diagnostic.ts';
 
 export const MAX_RESIDENT_NODE_READ_REPLAY_BYTES = 8 * 1_048_576;
@@ -146,6 +153,11 @@ export const ResidentNodeReadResponseSchema = z.union([
     result: NodeTargetLogPageWriterSchema,
   }).strict(),
   ResponseBaseSchema.extend({
+    status: z.literal('ok'),
+    operation: z.literal(NODE_ROUTE_LOGS_READ),
+    result: NodeRouteLogsPageWriterSchema,
+  }).strict(),
+  ResponseBaseSchema.extend({
     status: z.literal('refused'),
     reason: z.enum([
       'invalid-request',
@@ -161,10 +173,11 @@ export const ResidentNodeReadResponseSchema = z.union([
 ]);
 export type ResidentNodeReadResponse = z.infer<typeof ResidentNodeReadResponseSchema>;
 
-/** What travels: the answers above, a compressed snapshot, and a snapshot for a `v2` reader. */
+/** What travels: the answers above, a compressed snapshot, and snapshots for `v3`/`v2` readers. */
 export const ResidentNodeReadWireResponseSchema = z.union([
   ...ResidentNodeReadResponseSchema.options,
   HostAppsGzipSnapshotResponseSchema,
+  HostAppsSnapshotV3ResponseSchema,
   HostAppsSnapshotV2ResponseSchema,
   NodeSnapshotGzipResponseSchema,
 ]);
@@ -210,6 +223,7 @@ export const ResidentNodeReadAuditRecordSchema = z.strictObject({
     NODE_SNAPSHOT_READ,
     NODE_EVENTS_READ,
     NODE_TARGET_LOG_READ,
+    NODE_ROUTE_LOGS_READ,
     'unsupported',
     'invalid',
   ]),

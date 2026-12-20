@@ -19,10 +19,6 @@ import {
 } from '../src/dev-stand/host-driver.ts';
 import { runQuickRunCli } from '../src/quick-run/cli.ts';
 import { QuickRunRefusal, type QuickRunRefusalCode } from '../src/quick-run/contract.ts';
-import {
-  tryDirectQuickRunDispatch,
-  tryQuickRunFallbackDispatch,
-} from '../src/quick-run/dev-dispatch.ts';
 import { exportQuickRun } from '../src/quick-run/export.ts';
 import {
   deleteQuickRun,
@@ -30,7 +26,8 @@ import {
   startQuickRun,
   stopQuickRun,
 } from '../src/quick-run/lifecycle.ts';
-import { listQuickRuns, logsQuickRun, statusQuickRun } from '../src/quick-run/observe.ts';
+import { logsQuickRun } from '../src/quick-run/logs.ts';
+import { listQuickRuns, statusQuickRun } from '../src/quick-run/observe.ts';
 import {
   LAUNCHCTL_NO_SUCH_PROCESS,
   LAUNCHCTL_NO_SUCH_SERVICE,
@@ -173,7 +170,10 @@ async function createDarwinHost(options?: { guiSession?: boolean }) {
         job.onPrint?.(job, job.printCount);
         return outcome(0, renderLaunchctlPrint(target, job));
       }
-      if (cmd === 'enable') return outcome(0);
+      if (cmd === 'print-disabled' && target !== undefined) {
+        return outcome(0, 'disabled services = {\n}\n');
+      }
+      if (cmd === 'enable' || cmd === 'disable') return outcome(0);
       if (cmd === 'bootstrap' && target !== undefined && third !== undefined) {
         const label = parsePlistDict(await readFile(third, 'utf8')).get('Label');
         if (label?.kind !== 'string') return outcome(1, '', 'missing Label');
@@ -333,7 +333,7 @@ describe('quick-run native macOS launchd backend', () => {
     const statusOut: string[] = [];
     expect((await listQuickRuns({ driver: host.driver }))[0]?.unit).toBe(label);
     expect(
-      await tryDirectQuickRunDispatch({
+      await runQuickRunCli({
         cwd: host.projectDir,
         args: ['list', '--json'],
         driver: host.driver,
@@ -344,11 +344,9 @@ describe('quick-run native macOS launchd backend', () => {
 
     host.setMetricsAvailable(false);
     expect(
-      await tryQuickRunFallbackDispatch({
+      await runQuickRunCli({
         cwd: host.projectDir,
         args: ['status', 'demo-bot', '--json'],
-        command: 'status',
-        roles: ['demo-bot'],
         driver: host.driver,
         write: (line) => statusOut.push(line),
       }),

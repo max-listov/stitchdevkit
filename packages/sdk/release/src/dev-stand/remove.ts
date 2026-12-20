@@ -16,12 +16,13 @@ import {
   requireSystemctlZero,
   waveStopCommandTimeoutMs,
 } from './host-driver.ts';
-import { removeLaunchdDevStand } from './launchd-reconcile.ts';
+import { removeLaunchdDevStand } from './launchd-remove.ts';
 import { readBoundedRegularFileNoFollow, verifyDevStandOwnership } from './ownership.ts';
 import {
   type ReleaseMemorySyncResult,
   syncReleaseMemoryForDevStand,
 } from './policy-sync.ts';
+import { filterDevStandForPlatform } from './profile-selection.ts';
 import { dependencyRoleIds } from './role-dependencies.ts';
 import { devStandInstalledUnit, devStandRoleUnits } from './role-units.ts';
 
@@ -53,17 +54,18 @@ export async function removeDevStand(input: {
   const driver = input.driver ?? createDefaultDevStandHostDriver();
   assertSupportedHost(driver, 'remove');
   assertRootForSystemUnitDir(driver, 'remove');
+  const osDeclaration = filterDevStandForPlatform(input.declaration, driver.platform);
   if (driver.platform === 'darwin') {
-    return await removeLaunchdDevStand({ ...input, driver });
+    return await removeLaunchdDevStand({ ...input, declaration: osDeclaration, driver });
   }
 
   const canonicalRepoRoot = await realpath(input.repoRoot);
-  const roleById = new Map(input.declaration.roles.map((role) => [role.id, role]));
-  const unitsOf = (role: DevStandRole) => devStandRoleUnits(input.declaration.id, role);
+  const roleById = new Map(osDeclaration.roles.map((role) => [role.id, role]));
+  const unitsOf = (role: DevStandRole) => devStandRoleUnits(osDeclaration.id, role);
   const presentUnits: string[] = [];
   const alreadyAbsentUnits: string[] = [];
 
-  for (const role of input.declaration.roles) {
+  for (const role of osDeclaration.roles) {
     for (const unit of unitsOf(role)) {
       const unitPath = path.join(driver.systemdUnitDir, unit);
       const read = await readBoundedRegularFileNoFollow(unitPath);
@@ -73,7 +75,7 @@ export async function removeDevStand(input: {
       if (read.status === 'present') {
         verifyDevStandOwnership({
           unitPath,
-          declarationId: input.declaration.id,
+          declarationId: osDeclaration.id,
           roleId: role.id,
           canonicalRepoRoot,
           bytes: read.bytes,
@@ -85,14 +87,14 @@ export async function removeDevStand(input: {
     }
   }
 
-  const allUnits = input.declaration.roles.flatMap(unitsOf);
+  const allUnits = osDeclaration.roles.flatMap(unitsOf);
   const liveSnapshots = await driver.showUnits(allUnits);
   const stopWaves = processStopWaves(
-    input.declaration.roles.map((role) => ({
+    osDeclaration.roles.map((role) => ({
       name: role.id,
       dependsOn: dependencyRoleIds(role),
     })),
-    new Set(input.declaration.roles.map((role) => role.id)),
+    new Set(osDeclaration.roles.map((role) => role.id)),
   );
 
   const stoppedWaves: string[][] = [];
@@ -115,8 +117,8 @@ export async function removeDevStand(input: {
   }
 
   const present = new Set(presentUnits);
-  const installed = input.declaration.roles
-    .map((role) => devStandInstalledUnit(input.declaration.id, role))
+  const installed = osDeclaration.roles
+    .map((role) => devStandInstalledUnit(osDeclaration.id, role))
     .filter((unit) => present.has(unit));
   if (installed.length > 0) {
     requireSystemctlZero(
@@ -137,7 +139,7 @@ export async function removeDevStand(input: {
 
   const memoryPolicy = await syncReleaseMemoryForDevStand({
     action: 'remove',
-    declaration: input.declaration,
+    declaration: osDeclaration,
     policyDir: driver.policyDir,
     stateRoot: driver.stateRoot,
     explicitSync: Boolean(input.syncMemoryPolicy),

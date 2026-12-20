@@ -349,7 +349,7 @@ describe('host apps standalone command publication', () => {
       { environmentWith: { [NODE_ROOT_ENVIRONMENT]: targetRoot } },
     );
     expect(exitCode).toBe(0);
-    expect(JSON.parse(stdout).schema).toBe('host-apps-snapshot/v3');
+    expect(JSON.parse(stdout).schema).toBe('host-apps-snapshot/v4');
     const { exitCode: versionExitCode, stdout: versionOutput } = await runProcess(
       [receipt.executable, '--version'],
       process.cwd(),

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { generateKeyPairSync } from 'node:crypto';
-import { chmod, mkdir, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { type CliBuildManifest, type CliTrustRoot, signCliManifest } from 'stitchkit/cli';
 import { requireProcess } from '../../../../test/fixtures/run-process.ts';
@@ -186,6 +186,81 @@ describe('nodeSurfaceApply install stage completion lifecycle', () => {
       'install:started',
       'install:completed',
     ]);
+  });
+
+  test('honors explicit archivePath over <suiteRoot>/stitchdevkit-<version>.tgz and preserves bun add stderr in cause', async () => {
+    const root = await tempRoot('node-apply-archive-path-');
+    const recordedArg = path.join(root, 'add-arg.txt');
+    const customArchive = path.join(
+      root,
+      'custom',
+      'stitchdevkit-1.0.0-dev.abcdef012345.tgz',
+    );
+    const runtimeOk = path.join(root, 'runtime-ok.sh');
+    await writeFile(
+      runtimeOk,
+      [
+        '#!/bin/sh',
+        'if [ "$1" = "add" ]; then',
+        `  printf '%s' "$2" > ${JSON.stringify(recordedArg)}`,
+        '  mkdir -p node_modules/stitchdevkit',
+        `  printf '%s\\n' '{"name":"stitchdevkit","entrypoints":{"apps-install":"install.js"}}' > node_modules/stitchdevkit/package.json`,
+        '  printf "" > node_modules/stitchdevkit/install.js',
+        '  exit 0',
+        'fi',
+        'exit 0',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    await chmod(runtimeOk, 0o755);
+
+    const applied = await nodeSurfaceApply(runtimeOk)({
+      version: '1.0.0',
+      suiteRoot: path.join(root, 'unused-suite'),
+      archivePath: customArchive,
+      scratchRoot: path.join(root, 'scratch-ok'),
+      targetRoot: path.join(root, 'target-ok'),
+    });
+    expect(applied.ok).toBe(true);
+    expect(await readFile(recordedArg, 'utf8')).toBe(customArchive);
+
+    const runtimeFail = path.join(root, 'runtime-fail.sh');
+    await writeFile(
+      runtimeFail,
+      [
+        '#!/bin/sh',
+        'if [ "$1" = "add" ]; then',
+        '  printf "error: FileNotFound: %s\\n" "$2" >&2',
+        '  exit 1',
+        'fi',
+        'exit 0',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    await chmod(runtimeFail, 0o755);
+
+    let caught: unknown;
+    try {
+      await nodeSurfaceApply(runtimeFail)({
+        version: '1.0.0',
+        suiteRoot: path.join(root, 'unused-suite'),
+        archivePath: customArchive,
+        scratchRoot: path.join(root, 'scratch-fail'),
+        targetRoot: path.join(root, 'target-fail'),
+      });
+    } catch (error) {
+      caught = error;
+    }
+    if (!(caught instanceof Error)) {
+      throw new Error('Expected NodeUpdateRefusal Error');
+    }
+    expect(caught.message).toBe('node-update-candidate-package-failed');
+    if (!(caught.cause instanceof Error)) {
+      throw new Error('Expected Error cause on candidate-package-failed');
+    }
+    expect(caught.cause.message).toContain(`FileNotFound: ${customArchive}`);
   });
 });
 

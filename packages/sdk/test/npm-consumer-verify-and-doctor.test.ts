@@ -56,6 +56,7 @@ interface NpmFixtureOptions {
     }
   >;
   duplicateSection?: boolean;
+  peerDependencies?: Record<string, string>;
   extraLockWorkspaces?: Record<string, Record<string, unknown>>;
   extraLockPackages?: Record<string, unknown[]>;
 }
@@ -92,6 +93,7 @@ async function createNpmConsumer(options: NpmFixtureOptions = {}): Promise<strin
       zod: '^4.6.7',
       ...(options.duplicateSection ? { stitchdevkit: spec } : {}),
     },
+    ...(options.peerDependencies ? { peerDependencies: options.peerDependencies } : {}),
   };
   rootSections[section] = { ...(rootSections[section] ?? {}), stitchdevkit: spec };
   const rootPackage: Record<string, unknown> = {
@@ -131,6 +133,7 @@ async function createNpmConsumer(options: NpmFixtureOptions = {}): Promise<strin
 
   const rootLockSections: Record<string, Record<string, string>> = {
     dependencies: { zod: '^4.6.7' },
+    ...(options.peerDependencies ? { peerDependencies: options.peerDependencies } : {}),
   };
   rootLockSections[lockSection] = {
     ...(rootLockSections[lockSection] ?? {}),
@@ -538,6 +541,26 @@ describe('npm-installed stitchdevkit verification and doctor', () => {
     expect(await refusalCode(verifyInstalledRelease({ root: duplicated }))).toBe(
       'npm-spec-invalid',
     );
+
+    const libraryWithPeer = await createNpmConsumer({
+      version: '0.293.1',
+      peerDependencies: { stitchdevkit: '>=0.293.0 <1' },
+    });
+    const verifiedPeer = await verifyInstalledRelease({ root: libraryWithPeer });
+    expect(verifiedPeer).toMatchObject({ source: 'npm', version: '0.293.1' });
+    const doctorPeer = await doctorConsumer({ root: libraryWithPeer });
+    expect(
+      doctorPeer.checks.find((check) => check.id === 'installed-release'),
+    ).toMatchObject({ status: 'passed' });
+    expect(
+      doctorPeer.checks.find((check) => check.id === 'managed-packages'),
+    ).toMatchObject({ status: 'passed' });
+    expect(
+      doctorPeer.checks.find((check) => check.id === 'sdk-dependencies'),
+    ).toMatchObject({ status: 'passed' });
+    expect(
+      doctorPeer.checks.filter((check) => check.blocking && check.status === 'failed'),
+    ).toEqual([]);
   });
 
   test('refuses missing, invalid, mismatched or integrity-less bun.lock and missing node_modules', async () => {

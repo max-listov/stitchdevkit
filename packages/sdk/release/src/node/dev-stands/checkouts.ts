@@ -240,6 +240,7 @@ export async function discoverCheckoutStands(input: {
       projectRoot: checkout,
       roleId: 'default',
       timer: null,
+      management: 'declared',
     })),
   );
   return checkouts.map((checkout, index) => {

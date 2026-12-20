@@ -210,18 +210,18 @@ async function verifyFailedScheduledRunEvent(): Promise<void> {
     });
     expect({ exit, status }).toMatchObject({ exit: 0 });
     expect(asked).toEqual([
-      expect.objectContaining({ snapshotSchema: 'host-apps-snapshot/v3' }),
+      expect.objectContaining({ snapshotSchema: 'host-apps-snapshot/v4' }),
     ]);
     expect(status).toContain('Last run   exit-code (exited 7)');
-    const v3 = ResidentNodeReadResponseSchema.parse(
-      snapshotResponseForReader(response, { snapshotSchema: 'host-apps-snapshot/v3' }),
+    const v4 = ResidentNodeReadResponseSchema.parse(
+      snapshotResponseForReader(response, { snapshotSchema: 'host-apps-snapshot/v4' }),
     );
     const v2 = HostAppsSnapshotV2ResponseSchema.parse(
       snapshotResponseForReader(response, {}),
     );
     const rowOf = (answer: unknown) =>
       JSON.stringify(answer).includes(`"selector":"${selector}"`);
-    expect(rowOf(v3) && JSON.stringify(v3).includes('"exitStatus":"7"')).toBe(true);
+    expect(rowOf(v4) && JSON.stringify(v4).includes('"exitStatus":"7"')).toBe(true);
     const v2Row =
       'rows' in v2.result
         ? v2.result.rows.find((entry) => entry.selector === selector)

@@ -7,6 +7,7 @@ import {
   discoverManagedSystemdDevStands,
   hostAppIdentityOfDevStandUnit,
   loadDevStandPassportsByRoot,
+  passportOfDevStandEntry,
 } from './dev-stand-discovery.ts';
 import { createDevStandLogDecorator } from './dev-stand-logs.ts';
 import { withDevStandErrors, withDevStandRows } from './dev-stand-overlay.ts';
@@ -151,7 +152,7 @@ export function withSystemdDevStandsObservation<
     const devStandRows: HostAppRow[] = [];
 
     for (const entry of candidates) {
-      const passport = passports.get(entry.projectRoot);
+      const passport = passportOfDevStandEntry(passports, entry);
       const identity = hostAppIdentityOfDevStandUnit(entry, passport, usedSelectors);
       if (!entry.validUnit) {
         devStandErrors.push({
@@ -282,7 +283,7 @@ export function withSystemdDevStandsObservation<
     const passports = await loadDevStandPassportsByRoot(discovered.entries);
     /* A presentation belongs to a deployment, which a role's collision never renames. */
     for (const entry of discovered.entries) {
-      const passport = passports.get(entry.projectRoot);
+      const passport = passportOfDevStandEntry(passports, entry);
       if (!passport?.presentation) continue;
       const key = deploymentKey(devStandDeploymentOf(entry, passport));
       if (!merged.has(key)) merged.set(key, passport.presentation);

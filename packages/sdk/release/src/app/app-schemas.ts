@@ -27,6 +27,12 @@ import {
 } from '../contract/routing.ts';
 import { RuntimeResourceBudgetSchema } from '../contract/runtime-manifest.ts';
 import { SingleInstanceSchema } from '../contract/single-instance.ts';
+import {
+  DevStandBootPolicySchema,
+  DevStandPlatformsListSchema,
+  DevStandProcessTypeSchema,
+  DevStandProfilesListSchema,
+} from '../dev-stand/platform-schemas.ts';
 import { ExclusiveResourceSchema } from '../managed-application/application-role.ts';
 import { ManagedApplicationResourceLimitsSchema } from '../managed-application/managed-application-universal-gates.ts';
 
@@ -91,6 +97,14 @@ const AppRoleDevCommandSchema = z.union([
 const AppRoleDevConfigSchema = z.strictObject({
   /** Command that runs this role in the local DEV stand; derived from the preset when omitted. */
   command: AppRoleDevCommandSchema.optional(),
+  /** Host platforms this role runs on in `devkit dev`; absent means both Linux and macOS. */
+  platforms: DevStandPlatformsListSchema.optional(),
+  /** Optional profile names (`devkit dev <cmd> --profile <name>`). */
+  profiles: DevStandProfilesListSchema.optional(),
+  /** Optional macOS `launchd` `ProcessType` (darwin roles only). */
+  processType: DevStandProcessTypeSchema.optional(),
+  /** Boot auto-start policy (`auto` or `manual`). */
+  boot: DevStandBootPolicySchema.optional(),
   /** Fixed local development port override for listening roles; falls back to `.passport.json` development placement or dynamic reservation. */
   port: PortSchema.optional(),
   /** Memory limit in MiB for the local DEV stand unit. */

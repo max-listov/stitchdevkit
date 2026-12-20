@@ -5,10 +5,11 @@ import type { HostAppIdentity } from './contract.ts';
 import { type HostAppsLogSlice, HostAppsLogSliceSchema } from './contract-events.ts';
 import {
   DEV_STAND_ZERO_RELEASE_SHA,
-  type DiscoveredDevStandUnit,
   hostAppIdentityOfDevStandUnit,
   loadDevStandPassportsByRoot,
+  passportOfDevStandEntry,
 } from './dev-stand-discovery.ts';
+import type { DiscoveredDevStandUnit } from './discovered-unit.ts';
 import type { HostAppsDriver } from './driver-contract.ts';
 import {
   createHostAppsLogCursorStore,
@@ -167,7 +168,7 @@ export function createDevStandLogDecorator(config: {
       readonly targetSelector: string;
     }> = [];
     for (const item of eligibleTargets) {
-      const passport = passports.get(item.entry.projectRoot);
+      const passport = passportOfDevStandEntry(passports, item.entry);
       const identity = hostAppIdentityOfDevStandUnit(item.entry, passport, usedSelectors);
       const targetSelector = selector(identity);
       if (

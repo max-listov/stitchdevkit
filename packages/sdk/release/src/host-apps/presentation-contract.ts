@@ -19,10 +19,14 @@ const AssetByteCountSchema = z
   .positive()
   .max(MAX_PROJECT_PRESENTATION_ASSET_BYTES);
 
-/** Why a declared picture is not served: the passport check's reason, or a tree that cannot be read. */
+/**
+ * Why a release's face is not served: a picture refusal (including an external hard link), an
+ * unreadable picture, or a release passport that could not be read or validated.
+ */
 const HostAppPresentationUnavailableReasonSchema = z.union([
   ProjectPresentationAssetRefusalSchema,
   z.literal('asset-unreadable'),
+  z.literal('passport-unreadable'),
 ]);
 
 const HostAppPresentationAssetSchema = z.discriminatedUnion('status', [

@@ -112,7 +112,7 @@ const READ_ONLY_LOCAL = path.resolve(
 );
 
 const snapshot = HostAppsSnapshotSchema.parse({
-  schema: 'host-apps-snapshot/v3',
+  schema: 'host-apps-snapshot/v4',
   catalogRevision: 0,
   revisionSha256: 'a'.repeat(64),
   capturedAt: '2026-08-26T00:00:00.000Z',
@@ -612,7 +612,7 @@ describe('resident node read service', () => {
       expect(first).toMatchObject({
         status: 'ok',
         operation: 'host-apps-snapshot',
-        result: { schema: 'host-apps-snapshot/v3' },
+        result: { schema: 'host-apps-snapshot/v4' },
       });
       expect(snapshots).toBe(1);
 

@@ -45,13 +45,11 @@ test('a whole gate shares one worker budget without changing any command or its 
       ),
   ).toEqual([
     [
+      [['test', 11]],
       [
-        ['test', 10],
+        ['test:native', 3],
+        ['test:runtime-generations', 3],
         ['test:conformance', undefined],
-      ],
-      [
-        ['test:native', 2],
-        ['test:runtime-generations', 2],
       ],
     ],
     [[['verify:sdk', undefined]]],
@@ -128,19 +126,14 @@ test('the native workers are reused in order while the suite runs, then verifica
       'start test:runtime-generations',
     ]);
     installed.resolve();
-    await until(
-      () => events.includes('end test:runtime-generations'),
-      5_000,
-      'installed tests finished',
-    );
-    // Conformance follows the suite, the shorter lane, so the reserved lane ends with its tests.
-    expect(events).not.toContain('start test:conformance');
-    finish.resolve();
+    // Conformance follows the shorter reserved lane so the suite stays alone on the critical path.
     await until(
       () => events.includes('end test:conformance'),
       5_000,
       'conformance finished',
     );
+    expect(events).not.toContain('end test');
+    finish.resolve();
   } finally {
     native.resolve();
     installed.resolve();
@@ -155,9 +148,9 @@ test('the native workers are reused in order while the suite runs, then verifica
     'end test:native',
     'start test:runtime-generations',
     'end test:runtime-generations',
-    'end test',
     'start test:conformance',
     'end test:conformance',
+    'end test',
     'start verify:sdk',
     'end verify:sdk',
   ]);

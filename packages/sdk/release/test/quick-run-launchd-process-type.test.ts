@@ -117,7 +117,10 @@ async function createDarwinHost() {
           `${target} = {\n\tpath = ${job.plistPath}\n\tstate = running\n\tpid = ${job.pid}\n}\n`,
         );
       }
-      if (cmd === 'enable') return outcome(0);
+      if (cmd === 'print-disabled' && target !== undefined) {
+        return outcome(0, 'disabled services = {\n}\n');
+      }
+      if (cmd === 'enable' || cmd === 'disable') return outcome(0);
       if (cmd === 'bootstrap' && target !== undefined && third !== undefined) {
         const label = parsePlistDict(await readFile(third, 'utf8')).get('Label');
         if (label?.kind !== 'string') return outcome(1, '', 'missing Label');
@@ -260,10 +263,9 @@ describe('quick-run macOS launchd --process-type', () => {
     expect(statusWith.join('\n')).toContain('processType=Interactive');
 
     const exported = await exportQuickRun({ name: 'svc', driver: host.driver });
-    expect(exported.warnings.some((w) => w.includes('processType "Interactive"'))).toBe(
-      true,
-    );
-    expect(exported.contents).toContain('processType "Interactive"');
+    expect(exported.declaration.roles[0]?.processType).toBe('Interactive');
+    expect(exported.warnings.some((w) => w.includes('processType'))).toBe(false);
+    expect(exported.contents).toContain('processType: "Interactive"');
 
     // Direct-to-signed migration preserves ProcessType in both plist and ownership metadata
     const direct = directLaunchdPlist(

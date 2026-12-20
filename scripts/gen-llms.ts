@@ -75,6 +75,8 @@ const SUBPATH_DESCRIPTIONS: Readonly<Record<string, string>> = {
     'Backlog contract inspection, stamps, participants, relations, plan numbers and research contracts',
   './quality/backlog/browser':
     'Browser-safe backlog, participant, relation, research, passport and waiting-on contracts and parsers (zero node: imports)',
+  './quality/document-blocks':
+    'Browser-safe Zod schemas, strict unknown-field parser, Markdown fence validator, records reader and JSON Schema exporter for document data blocks (zero node: imports)',
   './quality/requirements':
     'Declared/release requirements, trace verification and task-result proof contracts',
   './quality/policy':

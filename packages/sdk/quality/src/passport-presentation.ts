@@ -1,7 +1,11 @@
-import { lstat, realpath } from 'node:fs/promises';
+import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { withAnchoredFilePath } from '../../src/anchored-path.ts';
-import { readBoundedRegularBytes } from '../../src/bounded-file.ts';
+import {
+  type AllowedHardLinkCompanion,
+  BoundedFileReadError,
+  readBoundedRegularBytes,
+} from '../../src/bounded-file.ts';
 import {
   MAX_PROJECT_PRESENTATION_ASSET_BYTES,
   type ProjectPresentation,
@@ -152,9 +156,12 @@ export async function readProjectPresentationAsset(input: {
   root: string;
   asset: string;
   /**
-   * A node serving release bytes holds the directory chain and refuses a file with a second name.
+   * A node serving release bytes holds the directory chain and refuses a file with a second name,
+   * unless `allowedHardLinkCompanion` proves that the sole second link is its own build-workspace
+   * copy inside the same deployment root.
    */
   singleLink?: boolean;
+  allowedHardLinkCompanion?: Omit<AllowedHardLinkCompanion, 'primaryPath'>;
 }): Promise<{ bytes: Uint8Array; mediaType: ProjectPresentationMediaType }> {
   const { asset } = input;
   const mediaType = mediaTypeOf(asset);
@@ -171,7 +178,12 @@ export async function readProjectPresentationAsset(input: {
       'asset-not-a-file',
       `presentation.asset names the root directory: ${asset}`,
     );
-  const read = (file: string) => readPresentationFile(file, asset, input.singleLink);
+  const allowedHardLinkCompanion =
+    input.singleLink && input.allowedHardLinkCompanion !== undefined
+      ? { ...input.allowedHardLinkCompanion, primaryPath: target }
+      : undefined;
+  const read = (file: string) =>
+    readPresentationFile(file, asset, input.singleLink, allowedHardLinkCompanion);
   const bytes = input.singleLink
     ? await withAnchoredFilePath(root, path.relative(root, target), read)
     : await read(target);
@@ -183,21 +195,28 @@ async function readPresentationFile(
   file: string,
   asset: string,
   singleLink?: boolean,
+  allowedHardLinkCompanion?: AllowedHardLinkCompanion,
 ): Promise<Uint8Array> {
-  const metadata = await lstat(file);
-  if (!metadata.isFile() || (singleLink && metadata.nlink !== 1))
-    throw new ProjectPresentationAssetError(
-      'asset-not-a-file',
-      `presentation.asset is not a file of its own: ${asset}`,
-    );
-  if (metadata.size > MAX_PROJECT_PRESENTATION_ASSET_BYTES)
-    throw new ProjectPresentationAssetError(
-      'asset-too-large',
-      `presentation.asset exceeds ${MAX_PROJECT_PRESENTATION_ASSET_BYTES} bytes`,
-    );
   return readBoundedRegularBytes(file, MAX_PROJECT_PRESENTATION_ASSET_BYTES, {
     ...(singleLink ? { singleLink } : {}),
+    ...(allowedHardLinkCompanion ? { allowedHardLinkCompanion } : {}),
   }).catch((error: unknown) => {
+    if (error instanceof BoundedFileReadError) {
+      if (error.reason === 'too-large') {
+        throw new ProjectPresentationAssetError(
+          'asset-too-large',
+          `presentation.asset exceeds ${MAX_PROJECT_PRESENTATION_ASSET_BYTES} bytes`,
+          { cause: error },
+        );
+      }
+      if (error.reason === 'hard-linked') {
+        throw new ProjectPresentationAssetError(
+          'hard-linked',
+          `presentation.asset has an unexpected hard link: ${asset}`,
+          { cause: error },
+        );
+      }
+    }
     throw new ProjectPresentationAssetError(
       'asset-not-a-file',
       `presentation.asset changed or is not a regular file: ${asset}`,

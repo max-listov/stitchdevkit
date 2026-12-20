@@ -25,7 +25,8 @@ const NODE_CONTRACT_CAPABILITIES: readonly { id: string; version: number }[] = [
   { id: 'node-snapshot-read', version: 1 },
   { id: 'node-events-read', version: 1 },
   { id: 'node-target-log-read', version: 1 },
-  { id: 'host-apps-snapshot', version: 3 },
+  { id: 'node-route-logs-read', version: 1 },
+  { id: 'host-apps-snapshot', version: 4 },
   { id: 'host-app-failure-read', version: 1 },
   { id: 'host-apps-presentation-asset-read', version: 1 },
   { id: 'node-targets-read', version: 1 },
@@ -103,6 +104,7 @@ function mapIncident(
   if (row.state === 'crash-looping') return 'crash-loop';
   const raw = row.incident;
   if (!raw) return 'none';
+  if (raw === 'operator-stopped') return 'operator-stopped';
   if (raw.includes('oom')) return 'oom-killed';
   if (raw.includes('start-limit')) return 'start-limit';
   if (raw.includes('crash')) return 'crash-loop';
@@ -317,7 +319,7 @@ export async function buildAppsSection(
           : null);
 
       const deploymentPorts: AppsSectionDataWriter['items'][number]['ports'] = [];
-      if (portMap) {
+      if (row.management === 'release' && portMap) {
         for (const reservation of portMap.deployments) {
           if (
             reservation.identity.projectId === row.identity.projectId &&
@@ -335,7 +337,7 @@ export async function buildAppsSection(
       }
 
       const deploymentRoutes: AppsSectionDataWriter['items'][number]['routes'] = [];
-      if (routesResult) {
+      if (row.management === 'release' && routesResult) {
         for (const route of routesResult.registry.routes) {
           if (
             route.identity.projectId === row.identity.projectId &&
@@ -355,10 +357,10 @@ export async function buildAppsSection(
 
       const lastFail = latestFailureBySelector.get(row.selector);
       const source: AppsSectionDataWriter['items'][number]['source'] =
-        row.identity.environment === 'development'
+        row.management === 'declared'
           ? 'dev-stand'
-          : row.identity.environment === 'quick-run'
-            ? 'quick-run'
+          : row.management === 'ad-hoc'
+            ? 'ad-hoc'
             : 'release';
 
       const activeEnteredAt =
@@ -381,6 +383,7 @@ export async function buildAppsSection(
         alias: row.alias ?? null,
         unit,
         source,
+        management: row.management,
         presentation: row.presentation
           ? {
               icon: row.presentation.icon,

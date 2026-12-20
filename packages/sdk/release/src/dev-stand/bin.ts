@@ -4,10 +4,6 @@ import { auditedAppsControl } from '../apps-control/journal.ts';
 import { releaseDeploymentReservations } from '../deployment/reservation-release.ts';
 import { DevStandError } from '../node/dev-stands/errors.ts';
 import { thawParkedStand } from '../node/dev-stands/thaw.ts';
-import {
-  tryDirectQuickRunDispatch,
-  tryQuickRunFallbackDispatch,
-} from '../quick-run/dev-dispatch.ts';
 import { parseDevkitDevArgs, renderDevkitDevHelpText } from './bin-args.ts';
 import {
   formatApplyText,
@@ -21,7 +17,6 @@ import {
   formatStatusText,
   formatUpText,
 } from './bin-format.ts';
-import { DevStandRunnerRefusal } from './contract.ts';
 import { loadDevStandDeclaration } from './discover.ts';
 import {
   createDefaultDevStandHostDriver,
@@ -50,14 +45,6 @@ export async function runDevkitDev(input: {
   env?: Readonly<Record<string, string | undefined>>;
 }): Promise<number> {
   const write = input.write ?? ((line: string) => console.log(line));
-  const directCode = await tryDirectQuickRunDispatch({
-    cwd: input.cwd,
-    args: input.args,
-    ...(input.driver !== undefined ? { driver: input.driver } : {}),
-    write,
-  });
-  if (directCode !== null) return directCode;
-
   const parsed = parseDevkitDevArgs(input.args);
   if (parsed.help || parsed.command === null) {
     write(renderDevkitDevHelpText());
@@ -92,42 +79,23 @@ export async function runDevkitDev(input: {
     if (thawed !== null && !parsed.json)
       write(`thawed parked stand ${thawed.standId}: ${thawed.commands.join(', then ')}`);
   }
-  let loaded: Awaited<ReturnType<typeof loadDevStandDeclaration>>;
-  try {
-    loaded = await loadDevStandDeclaration({
-      cwd: input.cwd,
-      ...(parsed.configPath !== undefined ? { configPath: parsed.configPath } : {}),
-      ...(parsed.bunPath !== undefined ? { bunPath: parsed.bunPath } : {}),
-      ...(input.driver?.policyDir !== undefined
-        ? { policyDir: input.driver.policyDir }
-        : {}),
-      ...(input.driver?.stateRoot !== undefined
-        ? { stateRoot: input.driver.stateRoot }
-        : {}),
-      persistReservations,
-      ...(input.skipDevkitCheck !== undefined
-        ? { skipDevkitCheck: input.skipDevkitCheck }
-        : {}),
-      ...(input.hostSurface !== undefined ? { hostSurface: input.hostSurface } : {}),
-    });
-  } catch (error) {
-    if (
-      error instanceof DevStandRunnerRefusal &&
-      error.code === 'dev-stand-declaration-missing'
-    ) {
-      const fallbackCode = await tryQuickRunFallbackDispatch({
-        cwd: input.cwd,
-        args: input.args,
-        command: parsed.command,
-        ...(parsed.configPath !== undefined ? { configPath: parsed.configPath } : {}),
-        roles: parsed.roles,
-        ...(input.driver !== undefined ? { driver: input.driver } : {}),
-        write,
-      });
-      if (fallbackCode !== null) return fallbackCode;
-    }
-    throw error;
-  }
+  const loaded = await loadDevStandDeclaration({
+    cwd: input.cwd,
+    ...(parsed.configPath !== undefined ? { configPath: parsed.configPath } : {}),
+    ...(parsed.bunPath !== undefined ? { bunPath: parsed.bunPath } : {}),
+    ...(input.driver?.policyDir !== undefined
+      ? { policyDir: input.driver.policyDir }
+      : {}),
+    ...(input.driver?.stateRoot !== undefined
+      ? { stateRoot: input.driver.stateRoot }
+      : {}),
+    ...(input.driver?.platform !== undefined ? { platform: input.driver.platform } : {}),
+    persistReservations,
+    ...(input.skipDevkitCheck !== undefined
+      ? { skipDevkitCheck: input.skipDevkitCheck }
+      : {}),
+    ...(input.hostSurface !== undefined ? { hostSurface: input.hostSurface } : {}),
+  });
 
   /* `up`, `down`, `restart` and `remove` are written to the node's application control journal. */
   const audited = <Result>(
@@ -157,6 +125,7 @@ export async function runDevkitDev(input: {
     );
 
   const commonIdentity = {
+    ...(parsed.profile !== undefined ? { profile: parsed.profile } : {}),
     ...(parsed.user !== undefined ? { user: parsed.user } : {}),
     ...(parsed.group !== undefined ? { group: parsed.group } : {}),
     ...(parsed.allowRoot ? { allowRoot: true } : {}),
@@ -210,6 +179,7 @@ export async function runDevkitDev(input: {
       downDevStand({
         declaration: loaded.declaration,
         repoRoot: loaded.projectRoot,
+        ...(parsed.profile !== undefined ? { profile: parsed.profile } : {}),
         ...(parsed.roles.length > 0 ? { roles: parsed.roles } : {}),
         ...(input.driver !== undefined ? { driver: input.driver } : {}),
         persist: parsed.persist,
@@ -257,11 +227,13 @@ export async function runDevkitDev(input: {
   ) {
     const driver = input.driver ?? createDefaultDevStandHostDriver();
     const roles = parsed.roles.length > 0 ? { roles: parsed.roles } : {};
+    const profileOpt = parsed.profile !== undefined ? { profile: parsed.profile } : {};
     const declaration = loaded.declaration;
     if (parsed.command === 'ready') {
       const result = await readyDevStand({
         declaration,
         driver,
+        ...profileOpt,
         ...roles,
         ...(parsed.waitSeconds !== undefined
           ? { waitMs: parsed.waitSeconds * 1_000 }
@@ -273,8 +245,8 @@ export async function runDevkitDev(input: {
     }
     const result =
       parsed.command === 'ports'
-        ? await portsDevStand({ declaration, driver, ...roles })
-        : await graphDevStand({ declaration, driver });
+        ? await portsDevStand({ declaration, driver, ...profileOpt, ...roles })
+        : await graphDevStand({ declaration, driver, ...profileOpt });
     if (parsed.json) write(JSON.stringify(result, null, 2));
     else
       for (const line of 'criticalChain' in result
@@ -287,6 +259,7 @@ export async function runDevkitDev(input: {
   if (parsed.command === 'logs') {
     const result = await logsDevStand({
       declaration: loaded.declaration,
+      ...(parsed.profile !== undefined ? { profile: parsed.profile } : {}),
       ...(parsed.roles.length > 0 ? { roles: parsed.roles } : {}),
       ...(input.driver !== undefined ? { driver: input.driver } : {}),
       ...(parsed.lines !== undefined ? { lines: parsed.lines } : {}),

@@ -204,6 +204,44 @@ export async function inspectLaunchdAgent(input: {
   };
 }
 
+/**
+ * Parse `launchctl print-disabled <domain>` output into a map from service label to whether
+ * launchd has disabled automatic launch (`true` = disabled, `false` = explicitly enabled).
+ * Handles both modern (`disabled`/`enabled`) and legacy (`true`/`false`) macOS formats.
+ */
+export function parseLaunchctlDisabledMap(stdout: string): Map<string, boolean> {
+  const result = new Map<string, boolean>();
+  for (const rawLine of stdout.split('\n')) {
+    const match = /^\s*"([^"]+)"\s*=>\s*(disabled|enabled|true|false)\s*$/u.exec(rawLine);
+    if (match?.[1] === undefined || match[2] === undefined) continue;
+    const state = match[2];
+    result.set(match[1], state === 'disabled' || state === 'true');
+  }
+  return result;
+}
+
+/**
+ * Query `launchctl print-disabled <domain>` once for all services in `domain`.
+ * Returns `null` when `launchctl` fails or exits non-zero so callers report `'unknown'` honestly
+ * instead of fabricating `'enabled'`.
+ */
+export async function queryLaunchdDisabledMap(input: {
+  readonly domain: string;
+  readonly runLaunchctl?: LaunchctlRunner;
+}): Promise<Map<string, boolean> | null> {
+  const runLaunchctl = input.runLaunchctl ?? runLaunchctlCommand;
+  try {
+    const outcome = await runLaunchctl(['print-disabled', input.domain]);
+    if (outcome.exitCode !== 0) return null;
+    return parseLaunchctlDisabledMap(
+      commandText(outcome, 'stdout', { trim: false, invalid: 'replace' }),
+    );
+  } catch {
+    // tolerates: failing `launchctl print-disabled` leaves boot enablement unknown rather than crashing status.
+    return null;
+  }
+}
+
 /** Map a LaunchAgent inspection honestly into `DevStandSystemdUnitSnapshot`. */
 export function launchdSnapshotToUnitSnapshot(
   unit: string,

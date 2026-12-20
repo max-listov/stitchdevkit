@@ -30,9 +30,13 @@ test('catalog smoke requires a valid snapshot, not a successful wrapper or versi
       }, nodes)
     ).state,
   ).toBe('ok');
-  /* A node of this release prints `v3`; it is read the same way. */
+  /* Nodes of recent releases print `v3` or `v4`; both are read the same way. */
   const v3 = JSON.stringify({ ...JSON.parse(out), schema: 'host-apps-snapshot/v3' });
   expect((await readCatalogs(async () => ({ code: 0, out: v3 }), nodes)).state).toBe(
+    'ok',
+  );
+  const v4 = JSON.stringify({ ...JSON.parse(out), schema: 'host-apps-snapshot/v4' });
+  expect((await readCatalogs(async () => ({ code: 0, out: v4 }), nodes)).state).toBe(
     'ok',
   );
   expect((await readCatalogs(async () => ({ code: 0, out: '{}' }), nodes)).state).toBe(

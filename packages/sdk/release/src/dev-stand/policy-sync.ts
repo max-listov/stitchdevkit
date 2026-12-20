@@ -145,11 +145,17 @@ export async function syncReleaseMemoryForDevStand(input: {
         const existing =
           existingText === null ? null : parseExistingReleaseMemory(target, existingText);
 
-        const standEntries = input.declaration.roles.map((role) => ({
-          unit: resolveDevStandRoleUnit(input.declaration.id, role),
-          mode: role.memoryPause.mode,
-          reason: role.memoryPause.reason,
-        }));
+        const standEntries = input.declaration.roles.flatMap((role) =>
+          role.memoryPause === undefined
+            ? []
+            : [
+                {
+                  unit: resolveDevStandRoleUnit(input.declaration.id, role),
+                  mode: role.memoryPause.mode,
+                  reason: role.memoryPause.reason,
+                },
+              ],
+        );
         const standUnitSet = new Set(standEntries.map((entry) => entry.unit));
 
         const retainedPauseSystemd = (existing?.pauseSystemd ?? []).filter(

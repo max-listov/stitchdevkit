@@ -10,6 +10,11 @@ import {
   type NodeTargetLogReadInput,
 } from '../logs/contract.ts';
 import {
+  NODE_ROUTE_LOGS_READ,
+  type NodeRouteLogsPage,
+  type NodeRouteLogsReadInput,
+} from '../route-logs/contract.ts';
+import {
   NODE_SNAPSHOT_READ,
   type NodeSnapshot,
   type NodeSnapshotReadInput,
@@ -173,6 +178,31 @@ export async function readTargetLog(
     reply.status === 'supported' &&
     reply.response.status === 'ok' &&
     reply.response.operation === NODE_TARGET_LOG_READ
+  ) {
+    return {
+      status: 'ok',
+      data: reply.response.result,
+      requestId: reply.response.requestId,
+    };
+  }
+  return mapFailureOutcome(reply);
+}
+
+/** Reads bounded L7 HTTP request logs and optional sliding metrics using stateless `rl1_` cursors. */
+export async function readRouteLogs(
+  client: NodeReadOnlyClient,
+  input: NodeRouteLogsReadInput = {},
+  options: { signal?: AbortSignal } = {},
+): Promise<NodeContractReadOutcome<NodeRouteLogsPage>> {
+  const request = nodeReadRequest({
+    operation: NODE_ROUTE_LOGS_READ,
+    ...input,
+  });
+  const reply = await client.call(request, options);
+  if (
+    reply.status === 'supported' &&
+    reply.response.status === 'ok' &&
+    reply.response.operation === NODE_ROUTE_LOGS_READ
   ) {
     return {
       status: 'ok',

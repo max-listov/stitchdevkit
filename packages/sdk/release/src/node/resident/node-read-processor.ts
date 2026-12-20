@@ -9,6 +9,7 @@ import {
   NodePlaneReadResultSchema,
   nodePlaneRevision,
 } from '../read/plane-read.ts';
+import { NODE_ROUTE_LOGS_READ } from '../route-logs/contract.ts';
 import { NODE_SNAPSHOT_READ } from '../snapshot/contract.ts';
 import {
   MAX_RESIDENT_NODE_READ_REPLAY_BYTES,
@@ -256,7 +257,8 @@ export function createResidentNodeReadProcessor(
       const bypassCoalescing =
         request.operation === HOST_APPS_PRESENTATION_ASSET_READ ||
         request.operation === NODE_EVENTS_READ ||
-        request.operation === NODE_TARGET_LOG_READ;
+        request.operation === NODE_TARGET_LOG_READ ||
+        request.operation === NODE_ROUTE_LOGS_READ;
       const operationKey = bypassCoalescing
         ? digest
         : residentNodeReadSemanticDigest(request);

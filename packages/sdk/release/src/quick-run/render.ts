@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { DEFAULT_SYSTEMD_START_LIMIT } from '../contract/systemd-policy.ts';
+import type { DevStandBootPolicy } from '../dev-stand/platform-schemas.ts';
 import { assertValidPosixIdentitySyntax } from '../dev-stand/render.ts';
 import { renderServiceConfinement } from '../supervisor/systemd-service-confinement.ts';
 import {
@@ -14,8 +15,13 @@ import {
   encodeSystemdAbsolutePath,
 } from '../supervisor/systemd-unit-values.ts';
 import {
+  assertQuickRunBootPolicy,
+  assertQuickRunEnvironment,
   assertQuickRunName,
+  assertQuickRunProject,
+  assertQuickRunReadinessUrl,
   assertQuickRunStopTimeoutMs,
+  DEFAULT_QUICK_RUN_ENVIRONMENT,
   DEFAULT_QUICK_RUN_RESTART_SEC,
   DEFAULT_QUICK_RUN_STOP_TIMEOUT_MS,
   QuickRunRefusal,
@@ -27,6 +33,10 @@ import { ownedByQuickRun } from './ownership.ts';
 /** Pure inputs required to render one quick-run systemd `.service` unit. */
 interface RenderQuickRunUnitInput {
   name: string;
+  project?: string;
+  environment?: string;
+  boot?: DevStandBootPolicy;
+  readinessUrl?: string;
   cwd: string;
   declaredExecutable: string;
   resolvedExecutable: string;
@@ -86,6 +96,23 @@ function buildQuickRunPathEnvironment(resolvedExecutable: string, cwd: string): 
 /** Render a standalone quick-run systemd `.service` unit purely without host I/O. */
 export function renderQuickRunUnit(input: RenderQuickRunUnitInput): RenderedQuickRunUnit {
   const name = assertQuickRunName(input.name);
+  const project =
+    input.project !== undefined ? assertQuickRunProject(input.project) : undefined;
+  const environment =
+    input.environment !== undefined
+      ? assertQuickRunEnvironment(input.environment)
+      : undefined;
+  const stampedEnvironment =
+    environment !== undefined && environment !== DEFAULT_QUICK_RUN_ENVIRONMENT
+      ? environment
+      : undefined;
+  const boot =
+    input.boot !== undefined ? assertQuickRunBootPolicy(input.boot) : undefined;
+  const stampedBoot = boot === 'manual' ? boot : undefined;
+  const readinessUrl =
+    input.readinessUrl !== undefined
+      ? assertQuickRunReadinessUrl(input.readinessUrl)
+      : undefined;
   const unit = quickRunUnitName(name);
   const cwd = assertAbsolutePosixPath(input.cwd, 'cwd');
   const resolvedExecutable = assertAbsolutePosixPath(
@@ -114,7 +141,7 @@ export function renderQuickRunUnit(input: RenderQuickRunUnitInput): RenderedQuic
 
   const linesWithoutOwnership: string[] = [
     '[Unit]',
-    `Description=${encodeScalar(`StitchDevKit quick-run ${name}`, 'Description')}`,
+    `Description=${encodeScalar(`StitchDevKit process ${name}`, 'Description')}`,
     'After=network-online.target',
     'Wants=network-online.target',
     `StartLimitIntervalSec=${DEFAULT_SYSTEMD_START_LIMIT.intervalMs}ms`,
@@ -156,6 +183,10 @@ export function renderQuickRunUnit(input: RenderQuickRunUnitInput): RenderedQuic
 
   const { contents, bodyDigest, contentSha256 } = ownedByQuickRun(linesWithoutOwnership, {
     name,
+    ...(project !== undefined ? { project } : {}),
+    ...(stampedEnvironment !== undefined ? { environment: stampedEnvironment } : {}),
+    ...(stampedBoot !== undefined ? { boot: stampedBoot } : {}),
+    ...(readinessUrl !== undefined ? { readinessUrl } : {}),
     cwd,
     executable: input.declaredExecutable,
     args: input.args,

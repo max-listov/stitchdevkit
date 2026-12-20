@@ -4,7 +4,10 @@ import {
   ProcessStopOrderError,
   processStopWaves,
 } from '../process/process-stop-order.ts';
-import { stopLaunchdAgent } from '../supervisor/launchd-managed-agent.ts';
+import {
+  requireLaunchctlZero,
+  stopLaunchdAgent,
+} from '../supervisor/launchd-managed-agent.ts';
 import type { LaunchdAgentInspection } from '../supervisor/launchd-managed-inspect.ts';
 import {
   type DevStandDeclaration,
@@ -151,6 +154,7 @@ export async function downLaunchdDevStand(input: {
   readonly repoRoot: string;
   readonly selectedIds: readonly string[];
   readonly driver: DevStandHostDriver;
+  readonly persist?: boolean;
 }): Promise<DownDevStandResult> {
   const { declaration, selectedIds, driver } = input;
   const roleById = new Map(declaration.roles.map((role) => [role.id, role]));
@@ -185,5 +189,24 @@ export async function downLaunchdDevStand(input: {
     driver,
   });
 
-  return { id: declaration.id, stoppedWaves, alreadyStoppedUnits, offAtBoot: [] };
+  const offAtBoot: string[] = [];
+  if (input.persist) {
+    for (const roleId of selectedIds) {
+      const role = roleById.get(roleId);
+      if (role === undefined) continue;
+      const paths = devStandLaunchdRolePaths(declaration.id, role, driver);
+      const service = `${domain}/${paths.label}`;
+      try {
+        requireLaunchctlZero(
+          await driver.runLaunchctl(['disable', service]),
+          `launchctl disable ${service}`,
+        );
+      } catch (error) {
+        rethrowLaunchdRefusal(error);
+      }
+      offAtBoot.push(paths.unit);
+    }
+  }
+
+  return { id: declaration.id, stoppedWaves, alreadyStoppedUnits, offAtBoot };
 }

@@ -83,13 +83,14 @@ function apps(
     sampleWindowMs: null,
   };
   return HostAppsSnapshotSchema.parse({
-    schema: 'host-apps-snapshot/v3',
+    schema: 'host-apps-snapshot/v4',
     catalogRevision: 1,
     revisionSha256: '0'.repeat(64),
     capturedAt: '2026-08-24T05:00:00.000Z',
     outcome: 'ok',
     rows: rows.map((row) => ({
       identity: { ...row.identity, targetId: row.targetId },
+      management: 'release',
       selector: `${row.identity.projectId}/${row.identity.deploymentId}/${row.identity.environment}/${row.targetId}`,
       alias: row.identity.projectId,
       process: row.targetId,

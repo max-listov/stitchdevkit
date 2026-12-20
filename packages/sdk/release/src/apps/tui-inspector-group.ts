@@ -1,9 +1,11 @@
+import type { HostAppRow } from '../host-apps/contract.ts';
 import {
   formatTerminalBytes,
   formatTerminalDuration,
   sanitizeTerminalText,
 } from '../terminal/terminal-presentation.ts';
 import { collectGroupDomains } from './console-domains.ts';
+import { appsGroupChildLabel, appsGroupChildLabels } from './console-group-identity.ts';
 import { measuredRowMetric } from './console-metrics.ts';
 import { type AppsReleaseEntry, findLatestProjectRelease } from './console-releases.ts';
 import { type AppsNodeActivity, isCompletedOneshot } from './console-telemetry.ts';
@@ -32,9 +34,14 @@ export function buildGroupInspectorRows(input: {
 }): string[] {
   const { group, activity, resolvedDomains, releases, nowMs, innerWidth } = input;
   const lines: string[] = [];
+  const isAdHocOnly =
+    group.rows.length > 0 && group.rows.every((row) => row.management === 'ad-hoc');
+  const childLabels = appsGroupChildLabels(group.rows, group.alias);
+  const labelOf = (row: HostAppRow) =>
+    childLabels.get(row.selector) ?? appsGroupChildLabel(row, group.alias);
 
   const breakdown = [
-    `${group.rows.length} roles`,
+    `${group.rows.length} ${isAdHocOnly ? 'procs' : 'roles'}`,
     ...(group.runningCount > 0 ? [`${group.runningCount} live`] : []),
     ...(group.doneCount > 0 ? [`${group.doneCount} done`] : []),
     ...(group.scheduledCount > 0 ? [`${group.scheduledCount} sched`] : []),
@@ -59,8 +66,8 @@ export function buildGroupInspectorRows(input: {
     const summary = incidentRoles
       .map((row) =>
         row.incident
-          ? `${sanitizeTerminalText(row.process)}: ${sanitizeTerminalText(row.incident)}`
-          : `${sanitizeTerminalText(row.process)}: ${row.state}`,
+          ? `${sanitizeTerminalText(labelOf(row))}: ${sanitizeTerminalText(row.incident)}`
+          : `${sanitizeTerminalText(labelOf(row))}: ${row.state}`,
       )
       .join(', ');
     const tone = group.failedCount > 0 ? TUI_ANSI.boldRed : TUI_ANSI.boldYellow;
@@ -212,7 +219,7 @@ export function buildGroupInspectorRows(input: {
 
   if (group.hiddenCompletedRows.length > 0) {
     const names = group.hiddenCompletedRows
-      .map((row) => sanitizeTerminalText(row.process))
+      .map((row) => sanitizeTerminalText(appsGroupChildLabel(row, group.alias)))
       .join(', ');
     lines.push(
       kvLine(
@@ -226,7 +233,7 @@ export function buildGroupInspectorRows(input: {
   }
 
   lines.push('');
-  lines.push(paint('ROLES', TUI_ANSI.boldCyan));
+  lines.push(paint(isAdHocOnly ? 'PROCESSES' : 'ROLES', TUI_ANSI.boldCyan));
 
   const cpuWidth = 7;
   const memWidth = 9;
@@ -241,7 +248,7 @@ export function buildGroupInspectorRows(input: {
     const completed = isCompletedOneshot(row, fact, rowActivity);
     const badge = stateBadgeParts(row.state, pause, true, completed);
     const dot = badge.glyph;
-    const roleName = clipPlain(sanitizeTerminalText(row.process), nameWidth);
+    const roleName = clipPlain(sanitizeTerminalText(labelOf(row)), nameWidth);
     const nameCell = formatStyledCell(roleName, nameWidth, {
       align: 'left',
       fg: completed ? TUI_ANSI.dimText : TUI_ANSI.softText,

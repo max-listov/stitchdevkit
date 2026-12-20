@@ -24,7 +24,6 @@ import {
   type DevStandHostDriver,
   requireSystemctlZero,
   resolveDevStandIdentity,
-  selectDevStandRoleIds,
 } from './host-driver.ts';
 import { logsLaunchdDevStand, statusLaunchdDevStand } from './launchd-observe.ts';
 import {
@@ -33,7 +32,12 @@ import {
   type StaleDevStandUnit,
 } from './ownership.ts';
 import { parseDevStandOwnership } from './ownership-section.ts';
+import {
+  filterDevStandForPlatform,
+  selectDevStandRoleIdsForProfile,
+} from './profile-selection.ts';
 import { type RenderedDevStandPlan, renderDevStandPlan } from './render.ts';
+import { devStandRoleUnits } from './role-units.ts';
 import {
   readDevStandHostOptions,
   resolveDevStandRoleExecutables,
@@ -129,6 +133,7 @@ export function activePauseHoldByUnit(
 /** Render the desired plan for drift comparison without running `apply` side effects. */
 export async function computeDesiredDevStandPlan(input: {
   declaration: DevStandDeclaration;
+  selectedRoleIds?: readonly string[];
   canonicalRepoRoot: string;
   driver: DevStandHostDriver;
   user?: string;
@@ -138,6 +143,12 @@ export async function computeDesiredDevStandPlan(input: {
   bunPath?: string;
   preferredBinDirs?: readonly string[];
 }): Promise<RenderedDevStandPlan> {
+  const selectedSet =
+    input.selectedRoleIds !== undefined ? new Set(input.selectedRoleIds) : null;
+  const rolesToResolve =
+    selectedSet === null
+      ? input.declaration.roles
+      : input.declaration.roles.filter((role) => selectedSet.has(role.id));
   const identity = await resolveDevStandIdentity({
     canonicalRepoRoot: input.canonicalRepoRoot,
     driver: input.driver,
@@ -147,7 +158,7 @@ export async function computeDesiredDevStandPlan(input: {
     ...(input.allowRootOnReadOnly ? { allowRootOnReadOnly: true } : {}),
   });
   const resolvedExecutables = await resolveDevStandRoleExecutables({
-    roles: input.declaration.roles,
+    roles: rolesToResolve,
     canonicalRepoRoot: input.canonicalRepoRoot,
     lookup: {
       ...(input.bunPath !== undefined ? { bunPath: input.bunPath } : {}),
@@ -161,6 +172,9 @@ export async function computeDesiredDevStandPlan(input: {
   });
   return renderDevStandPlan({
     declaration: input.declaration,
+    ...(input.selectedRoleIds !== undefined
+      ? { selectedRoleIds: input.selectedRoleIds }
+      : {}),
     repoRoot: input.canonicalRepoRoot,
     user: identity.user,
     group: identity.group,
@@ -236,6 +250,7 @@ function unitFileStateOf(input: {
 export async function statusDevStand(input: {
   declaration: DevStandDeclaration;
   repoRoot: string;
+  profile?: string;
   roles?: readonly string[];
   driver?: DevStandHostDriver;
   user?: string;
@@ -247,12 +262,18 @@ export async function statusDevStand(input: {
   const driver = input.driver ?? createDefaultDevStandHostDriver();
   assertSupportedHost(driver, 'status');
 
-  const selectedIds = selectDevStandRoleIds(input.declaration, input.roles);
+  const osDeclaration = filterDevStandForPlatform(input.declaration, driver.platform);
+  const selectedIds = selectDevStandRoleIdsForProfile({
+    osDeclaration,
+    ...(input.profile !== undefined ? { profile: input.profile } : {}),
+    ...(input.roles !== undefined ? { roles: input.roles } : {}),
+  });
   if (driver.platform === 'darwin') {
     const pauseSnapshot = await driver.readMemoryPauses();
     const pauseHolds = activePauseHoldByUnit(pauseSnapshot);
     return await statusLaunchdDevStand({
       ...input,
+      declaration: osDeclaration,
       selectedIds,
       driver,
       pauseSnapshot,
@@ -266,8 +287,8 @@ export async function statusDevStand(input: {
     string,
     Awaited<ReturnType<typeof readBoundedRegularFileNoFollow>>
   >();
-  for (const role of input.declaration.roles) {
-    const unit = resolveDevStandRoleUnit(input.declaration.id, role);
+  for (const role of osDeclaration.roles) {
+    const unit = resolveDevStandRoleUnit(osDeclaration.id, role);
     unitReads.set(
       unit,
       await readBoundedRegularFileNoFollow(path.join(driver.systemdUnitDir, unit)),
@@ -277,13 +298,14 @@ export async function statusDevStand(input: {
   const inferredIdentity = effective.hasExplicitIdentity
     ? null
     : inferInstalledOwnedIdentity({
-        declaration: input.declaration,
+        declaration: osDeclaration,
         canonicalRepoRoot,
         unitReads,
       });
 
   const desiredPlan = await computeDesiredDevStandPlan({
-    declaration: input.declaration,
+    declaration: osDeclaration,
+    selectedRoleIds: selectedIds,
     canonicalRepoRoot,
     driver,
     ...(inferredIdentity !== null
@@ -369,10 +391,12 @@ export async function statusDevStand(input: {
 
   const staleUnits = await findStaleDevStandUnits({
     systemdUnitDir: driver.systemdUnitDir,
-    declarationId: input.declaration.id,
+    declarationId: osDeclaration.id,
     canonicalRepoRoot,
-    declaredUnits: new Set(desiredPlan.units.map((entry) => entry.unit)),
-    declaredRoleIds: new Set(input.declaration.roles.map((role) => role.id)),
+    declaredUnits: new Set(
+      osDeclaration.roles.flatMap((role) => devStandRoleUnits(osDeclaration.id, role)),
+    ),
+    declaredRoleIds: new Set(osDeclaration.roles.map((role) => role.id)),
   });
 
   return {
@@ -409,6 +433,7 @@ async function captureJournalWithinBudget(
 /** Read bounded journal logs (`runFiniteCommand`) or stream live logs (`runTerminalCommand`). */
 export async function logsDevStand(input: {
   declaration: DevStandDeclaration;
+  profile?: string;
   roles?: readonly string[];
   driver?: DevStandHostDriver;
   lines?: number;
@@ -444,14 +469,19 @@ export async function logsDevStand(input: {
     );
   }
 
-  const selectedIds = selectDevStandRoleIds(input.declaration, input.roles);
-  const roleById = new Map(input.declaration.roles.map((role) => [role.id, role]));
+  const osDeclaration = filterDevStandForPlatform(input.declaration, driver.platform);
+  const selectedIds = selectDevStandRoleIdsForProfile({
+    osDeclaration,
+    ...(input.profile !== undefined ? { profile: input.profile } : {}),
+    ...(input.roles !== undefined ? { roles: input.roles } : {}),
+  });
+  const roleById = new Map(osDeclaration.roles.map((role) => [role.id, role]));
   const selectedRoles = selectedIds
     .map((roleId) => roleById.get(roleId))
     .filter((role): role is DevStandRole => role !== undefined);
   if (driver.platform === 'darwin') {
     return await logsLaunchdDevStand({
-      declaration: input.declaration,
+      declaration: osDeclaration,
       selectedRoles,
       driver,
       lines,
@@ -462,7 +492,7 @@ export async function logsDevStand(input: {
     });
   }
   const units = selectedRoles.map((role) =>
-    resolveDevStandRoleUnit(input.declaration.id, role),
+    resolveDevStandRoleUnit(osDeclaration.id, role),
   );
   const unitArgs = units.flatMap((unit) => ['-u', unit]);
 

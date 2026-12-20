@@ -19,6 +19,7 @@ import {
 } from './process-activation-stop.ts';
 import {
   ActivationSetIdentitySchema,
+  PredecessorProcessBindingMapSchema,
   ProcessNameSchema,
   type ReleaseProcessAction,
   ReleaseProcessActionMapSchema,
@@ -265,7 +266,7 @@ export const ProcessActivationEvidenceSchema = z
     activationSet: ActivationSetIdentitySchema.nullable().default(null),
     before: ReleaseProcessSnapshotMapSchema,
     after: ReleaseProcessSnapshotMapSchema,
-    predecessorBindings: ReleaseProcessBindingMapSchema.optional(),
+    predecessorBindings: PredecessorProcessBindingMapSchema.optional(),
   })
   .superRefine(refineProcessActivationEvidence);
 export type ProcessActivationEvidence = z.infer<typeof ProcessActivationEvidenceSchema>;

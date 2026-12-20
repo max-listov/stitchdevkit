@@ -20,6 +20,7 @@ import {
   appsApplicationLabel,
   formatRelativeAge,
   formatTerminalNanoseconds,
+  nonReleaseOriginLabel,
 } from './presenters.ts';
 import {
   cardBottomBorder,
@@ -138,16 +139,15 @@ export function buildInspectorRows(input: {
   }
 
   let releaseValue: string;
+  const originLabel = nonReleaseOriginLabel(row, fact);
   if (row.productRelease) {
     releaseValue = `${paint(row.productRelease.version, TUI_ANSI.boldCyan)} ${paint(`(${row.releaseSha.slice(0, 10)})`, TUI_ANSI.muted)}`;
   } else if (fact?.productRelease) {
     releaseValue = paint(fact.productRelease, TUI_ANSI.boldCyan);
   } else if (row.releaseSha !== DEV_STAND_ZERO_RELEASE_SHA) {
     releaseValue = paint(describeHostAppRelease(row), TUI_ANSI.cyan);
-  } else if (fact?.source === 'dev-stand') {
-    releaseValue = `${paint('dev-stand', TUI_ANSI.cyan)}${fact.runtime ? paint(` · ${fact.runtime}`, TUI_ANSI.softText) : ''}`;
-  } else if (fact?.source === 'quick-run') {
-    releaseValue = `${paint('quick-run', TUI_ANSI.cyan)}${fact.runtime ? paint(` · ${fact.runtime}`, TUI_ANSI.softText) : ''}`;
+  } else if (originLabel !== null) {
+    releaseValue = `${paint(originLabel, TUI_ANSI.cyan)}${fact?.runtime ? paint(` · ${fact.runtime}`, TUI_ANSI.softText) : ''}`;
   } else {
     releaseValue = paint('unbound', TUI_ANSI.muted);
   }

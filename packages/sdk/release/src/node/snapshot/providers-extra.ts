@@ -5,8 +5,11 @@ import {
 import type { HostAppsSnapshot } from '../../host-apps/contract.ts';
 import { readNodeThirdPartyDeclarations } from '../../runtime/driver/third-party.ts';
 import { readNodeUnitDeclarations } from '../../runtime/target/unit-declarations.ts';
+import type { TrafficSwitchMetricsResponse } from '../../traffic-switch/contract.ts';
 import type { TrafficSwitchNodeReport } from '../../traffic-switch/node-report.ts';
 import type { NodeDevStandsReadResult } from '../dev-stands/contract.ts';
+import { projectTrafficSwitchMetricsToL7 } from '../route-logs/metrics.ts';
+import { buildNodeRouteAttributionIndex } from '../route-logs/route-index.ts';
 import {
   attributeHostUnits,
   type ListSystemdUnits,
@@ -31,6 +34,7 @@ export interface ExtraProvidersOptions {
   readonly gateIndexDir?: string;
   readonly readDevStands?: () => Promise<NodeDevStandsReadResult>;
   readonly readTrafficSwitch?: () => Promise<TrafficSwitchNodeReport>;
+  readonly readTrafficSwitchMetrics?: () => Promise<TrafficSwitchMetricsResponse | null>;
   readonly listSystemdUnits?: ListSystemdUnits;
   readonly readUnitBootStarts?: ReadUnitBootStarts;
 }
@@ -164,6 +168,7 @@ export async function buildStandsSection(
 }
 
 export async function buildTrafficSwitchSection(
+  context: SnapshotContext,
   extra: ExtraProvidersOptions,
 ): Promise<
   | { status: 'ok'; data: TrafficSwitchSectionDataWriter }
@@ -200,6 +205,71 @@ export async function buildTrafficSwitchSection(
       : report.answer.status !== 'answering' && report.answer.status !== 'not-asked'
         ? report.answer.detail.slice(0, 512)
         : null;
+  let l7: TrafficSwitchSectionDataWriter['l7'] = null;
+  if (report.answer.status === 'answering' && extra.readTrafficSwitchMetrics) {
+    // tolerates: L7 metrics unavailability leaves trafficSwitch section readable with `l7: null`.
+    const rawMetrics = await extra.readTrafficSwitchMetrics().catch(() => null);
+    if (rawMetrics !== null) {
+      const switchServiceRoutes = new Map<
+        string,
+        { readonly hosts: readonly string[]; readonly pathPrefix: string }
+      >();
+      for (const svc of report.answer.switch.services) {
+        switchServiceRoutes.set(svc.name, {
+          hosts: svc.hosts,
+          pathPrefix: svc.pathPrefix || '/',
+        });
+      }
+      const routeByService = new Map<
+        string,
+        {
+          readonly projectId: string;
+          readonly deploymentId: string;
+          readonly environment: string;
+          readonly routeId: string;
+          readonly domains: readonly string[];
+          readonly pathPrefix: string;
+        }
+      >();
+      if (report.routes.status === 'observed') {
+        for (const item of report.routes.items) {
+          if (item.identity !== null && !routeByService.has(item.service)) {
+            const spec = switchServiceRoutes.get(item.service);
+            routeByService.set(item.service, {
+              projectId: item.identity.projectId,
+              deploymentId: item.identity.deploymentId,
+              environment: item.identity.environment,
+              routeId: item.route,
+              domains: spec?.hosts ?? [],
+              pathPrefix: spec?.pathPrefix ?? '/',
+            });
+          }
+        }
+      }
+      const hasUnattributedService = rawMetrics.services.some(
+        (svc) => !routeByService.has(svc.service),
+      );
+      const fallbackIndex = hasUnattributedService
+        ? await buildNodeRouteAttributionIndex({
+            stateRoot: context.stateRoot,
+            profile: null,
+            switchServiceRoutes,
+            now: context.now,
+            // tolerates: unreadable catalog/route registry leaves fallback attribution empty without failing trafficSwitch.
+          }).catch(() => null)
+        : null;
+      l7 = projectTrafficSwitchMetricsToL7(
+        rawMetrics,
+        {
+          lookupBySwitchService: (service, host, pathPrefix) =>
+            (service ? routeByService.get(service) : undefined) ??
+            fallbackIndex?.lookupBySwitchService(service, host, pathPrefix) ??
+            null,
+        },
+        switchServiceRoutes,
+      );
+    }
+  }
   return {
     status: 'ok',
     data: {
@@ -208,6 +278,7 @@ export async function buildTrafficSwitchSection(
       status,
       domains,
       detail,
+      l7,
     },
   };
 }
@@ -313,10 +384,7 @@ export async function buildUnitsSection(
   if (snapshot) {
     for (const row of snapshot.rows) {
       if (!row.unit) continue;
-      if (
-        row.identity.environment === 'development' ||
-        row.identity.environment === 'quick-run'
-      ) {
+      if (row.management !== 'release') {
         devStandUnits.set(row.unit, row.selector);
         if (row.schedule?.timer) devStandUnits.set(row.schedule.timer, row.selector);
       } else {

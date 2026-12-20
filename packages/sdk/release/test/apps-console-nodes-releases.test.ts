@@ -65,8 +65,13 @@ function makeRow(overrides: {
   state?: 'running' | 'stopped' | 'failed';
   incident?: string | null;
   releaseSha?: string;
+  management?: 'release' | 'declared' | 'ad-hoc';
 }) {
   const env = overrides.environment ?? 'development';
+  const releaseSha = overrides.releaseSha ?? '0'.repeat(40);
+  const management =
+    overrides.management ??
+    (releaseSha !== '0'.repeat(40) ? 'release' : env === 'local' ? 'ad-hoc' : 'declared');
   return HostAppRowSchema.parse({
     identity: {
       schemaVersion: 1,
@@ -75,13 +80,14 @@ function makeRow(overrides: {
       environment: env,
       targetId: overrides.process,
     },
+    management,
     selector:
       overrides.selector ?? `${overrides.projectId}/primary/${env}/${overrides.process}`,
     alias: overrides.alias,
     process: overrides.process,
     state: overrides.state ?? 'running',
     incident: overrides.incident ?? null,
-    releaseSha: overrides.releaseSha ?? '0'.repeat(40),
+    releaseSha,
     unit:
       overrides.unit === undefined
         ? `${overrides.alias}-${overrides.process}.service`
@@ -102,7 +108,7 @@ function makeRow(overrides: {
 
 function makeSnapshot(nodeId: string, rows: ReturnType<typeof makeRow>[]) {
   return HostAppsSnapshotSchema.parse({
-    schema: 'host-apps-snapshot/v3',
+    schema: 'host-apps-snapshot/v4',
     node: { nodeId, assignedAt: '2026-10-01T00:00:00.000Z' },
     catalogRevision: 1,
     revisionSha256: 'b'.repeat(64),
@@ -500,7 +506,7 @@ describe('apps console multi-node overlay, domains, and releases analytics', () 
       errors: [],
     };
     const lifted = parseRemoteAppsSnapshot(legacyV2);
-    expect(lifted.schema).toBe('host-apps-snapshot/v3');
+    expect(lifted.schema).toBe('host-apps-snapshot/v4');
     expect(lifted.rows[0]?.memoryCurrentBytes).toBe(64 * 1_048_576);
     expect(lifted.rows[0]?.metricEvidence.memoryCurrentBytes.status).toBe('measured');
   });
@@ -803,9 +809,10 @@ describe('apps console multi-node overlay, domains, and releases analytics', () 
     });
     const quickRunRow = makeRow({
       projectId: 'quick-demo',
-      environment: 'quick-run',
+      environment: 'local',
+      management: 'ad-hoc',
       alias: 'quick-demo',
-      process: 'run',
+      process: 'quick-demo',
       unit: 'devkit-quick-demo.service',
       pid: 4201,
       state: 'running',
@@ -936,9 +943,9 @@ describe('apps console multi-node overlay, domains, and releases analytics', () 
       kind: 'units',
       units: ['devkit-quick-demo.service'],
       target: {
-        kind: 'quick-run',
-        id: 'quick-demo/run',
-        roles: ['run'],
+        kind: 'ad-hoc',
+        id: 'quick-demo',
+        roles: ['quick-demo'],
         units: ['devkit-quick-demo.service'],
       },
     });

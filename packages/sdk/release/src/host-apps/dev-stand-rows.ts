@@ -6,8 +6,8 @@ import type { HostAppIdentity, HostAppRow } from './contract.ts';
 import {
   DEV_STAND_ZERO_RELEASE_SHA,
   type DevStandProjectPassport,
-  type DiscoveredDevStandUnit,
 } from './dev-stand-discovery.ts';
+import type { DiscoveredDevStandUnit } from './discovered-unit.ts';
 import type { HostAppsSystemdObservation } from './driver-contract.ts';
 import type { HostAppProcessInstance } from './process-instance.ts';
 import {
@@ -99,6 +99,7 @@ export function failedDevStandRow(input: {
   const unavailable = evidence('observer-failed', 'systemd-cgroup', input.capturedAt);
   return {
     identity: input.identity,
+    management: input.entry.management,
     selector: selector(input.identity),
     ...(input.passport?.repositoryId
       ? { repositoryId: input.passport.repositoryId }
@@ -176,6 +177,7 @@ export async function observedDevStandRow(input: {
 
   return {
     identity: input.identity,
+    management: input.entry.management,
     selector: rowSelector,
     ...(input.passport?.repositoryId
       ? { repositoryId: input.passport.repositoryId }

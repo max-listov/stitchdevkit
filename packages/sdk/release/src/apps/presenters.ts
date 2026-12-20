@@ -3,12 +3,11 @@ import { DEV_STAND_ZERO_RELEASE_SHA } from '../host-apps/dev-stand-discovery.ts'
 import { describeHostAppsOwnership } from '../host-apps/ownership.ts';
 import { describeHostAppRelease } from '../host-apps/product-release.ts';
 import {
-  clipTerminalText,
   formatTerminalBytes,
   formatTerminalDuration,
   sanitizeTerminalText,
-  terminalWidth,
 } from '../terminal/terminal-presentation.ts';
+import { isCollapsedAdHocRow } from './console-group-identity.ts';
 import {
   measuredRowMetric,
   partitionCompletedOneshots,
@@ -22,13 +21,6 @@ import {
   formatRowRelease,
   isCompletedOneshot,
 } from './console-telemetry.ts';
-import {
-  buildVisibleAppsItems,
-  describeAppsGroupState,
-  formatGroupCpuCell,
-  formatGroupMemoryCell,
-  formatGroupRestartsCell,
-} from './console-tree.ts';
 
 export function matchHostAppsRows(
   snapshot: HostAppsSnapshot,
@@ -43,7 +35,7 @@ export function matchHostAppsRows(
 }
 
 export function appsApplicationLabel(row: HostAppRow): string {
-  return `${row.alias}/${row.process}`;
+  return isCollapsedAdHocRow(row) ? row.alias : `${row.alias}/${row.process}`;
 }
 
 /** Human-readable CPU time from exact uint64 nanoseconds; never folds missing values to zero. */
@@ -114,14 +106,36 @@ function trafficDetailLine(traffic: HostAppRow['traffic']): string[] {
   return [`Traffic    switch · ${summary || 'no routes'}`];
 }
 
+/** Format the non-release origin/environment badge shared by `appsRowDetails` and the TUI inspector. */
+export function nonReleaseOriginLabel(
+  row: Pick<HostAppRow, 'management' | 'identity'>,
+  fact?: Pick<AppsRowNodeFact, 'source'>,
+): string | null {
+  if (row.management === 'declared' || fact?.source === 'dev-stand') {
+    return row.identity.environment === 'development'
+      ? 'dev-stand'
+      : `dev-stand (${row.identity.environment})`;
+  }
+  if (
+    row.management === 'ad-hoc' ||
+    fact?.source === 'ad-hoc' ||
+    fact?.source === 'quick-run'
+  ) {
+    const env =
+      row.identity.environment === 'quick-run' ? 'local' : row.identity.environment;
+    return `ad-hoc (${env})`;
+  }
+  return null;
+}
+
 function detailedReleaseLabel(row: HostAppRow, fact?: AppsRowNodeFact): string {
   if (row.productRelease || row.releaseSha !== DEV_STAND_ZERO_RELEASE_SHA)
     return describeHostAppRelease(row);
   if (fact?.productRelease) return fact.productRelease;
-  if (fact?.source === 'dev-stand')
-    return fact.runtime ? `dev-stand · ${fact.runtime}` : 'dev-stand';
-  if (fact?.source === 'quick-run')
-    return fact.runtime ? `quick-run · ${fact.runtime}` : 'quick-run';
+  const originLabel = nonReleaseOriginLabel(row, fact);
+  if (originLabel !== null) {
+    return fact?.runtime ? `${originLabel} · ${fact.runtime}` : originLabel;
+  }
   return describeHostAppRelease(row);
 }
 
@@ -247,183 +261,78 @@ function appsSnapshotSummary(
   ].map(sanitizeTerminalText);
 }
 
-interface PlainSnapshotRow {
-  readonly application: string;
-  readonly state: string;
-  readonly pid: string;
-  readonly cpu: string;
-  readonly memory: string;
-  readonly restarts: string;
-  readonly uptime: string;
-  readonly release: string;
-  readonly updated: string;
-}
+const COMPACT_SNAPSHOT_HEADER = [
+  'APP',
+  'STATE',
+  'PID',
+  'CPU',
+  'MEM',
+  'RESTARTS',
+  'UPTIME',
+  'RELEASE',
+].join('\t');
 
-interface SnapshotTableColumn {
-  readonly label: string;
-  readonly align: 'left' | 'right';
-  readonly minWidth: number;
-  readonly value: (fields: PlainSnapshotRow) => string;
-}
-
-function snapshotColumnsForWidth(width: number): readonly SnapshotTableColumn[] {
-  const col = (
-    label: string,
-    align: 'left' | 'right',
-    minWidth: number,
-    key: keyof PlainSnapshotRow,
-  ): SnapshotTableColumn => ({ label, align, minWidth, value: (fields) => fields[key] });
-  const base = col('APP / PROCESS', 'left', 14, 'application');
-  const state = col('STATE', 'left', 7, 'state');
-  const pid = col('PID', 'right', 5, 'pid');
-  const cpu = col('CPU', 'right', 5, 'cpu');
-  const memory = col('MEMORY', 'right', 6, 'memory');
-  const restarts = col('↺', 'right', 2, 'restarts');
-  const uptime = col('UPTIME', 'right', 6, 'uptime');
-  const release = col('RELEASE', 'left', 7, 'release');
-  if (width < 58) return [base, state, memory, uptime];
-  if (width < 88) return [base, state, cpu, memory, restarts, uptime];
-  return [base, state, pid, cpu, memory, restarts, uptime, release];
-}
-
-function fitPlainCell(text: string, width: number, align: 'left' | 'right'): string {
-  const clean = sanitizeTerminalText(text);
-  const clipped =
-    terminalWidth(clean) > width
-      ? width > 1
-        ? `${clipTerminalText(clean, width - 1)}…`
-        : clipTerminalText(clean, width)
-      : clean;
-  const pad = ' '.repeat(Math.max(0, width - terminalWidth(clipped)));
-  return align === 'right' ? `${pad}${clipped}` : `${clipped}${pad}`;
-}
-
-function renderPlainBorderedTable(
+/**
+ * Render one flat tab-separated line per visible process without box-drawing
+ * frames or column padding so pipes, scripts, and coding agents read compact,
+ * deterministic output with zero truncation.
+ */
+function renderPlainCompactList(
   snapshot: HostAppsSnapshot,
-  width: number,
   activity?: AppsNodeActivity,
-  grouped = true,
   showCompletedJobs = false,
 ): string[] {
   const capturedMs = Date.parse(snapshot.capturedAt);
   const referenceMs = Number.isFinite(capturedMs) ? capturedMs : 0;
-  const columns = snapshotColumnsForWidth(width);
-  const items = buildVisibleAppsItems(snapshot.rows, {
-    grouped,
+  const { activeRows, completedRows } = partitionCompletedOneshots(
+    snapshot.rows,
     activity,
-    expandAll: true,
-    showCompletedJobs,
-  });
-  const rows = items.map((item) => {
-    if (item.kind === 'group') {
-      const { group } = item;
-      const roleCount = group.rows.length;
-      return {
-        application: `▼ ${group.alias}`,
-        state: describeAppsGroupState(group, true).text,
-        pid: roleCount < 10 ? `${roleCount} roles` : `${roleCount} rls`,
-        cpu: formatGroupCpuCell(group),
-        memory: formatGroupMemoryCell(group),
-        restarts: formatGroupRestartsCell(group),
-        uptime: formatTerminalDuration(group.uptimeMs),
-        release: group.release,
-        updated: formatRelativeAge(group.latestUpdatedAt, referenceMs),
-      };
-    }
-    const fact = activity?.appFacts.get(item.row.selector);
-    const pause = item.row.unit ? activity?.pausedUnits.get(item.row.unit) : undefined;
-    const fields = appsRowTerminalFields(item.row, fact, referenceMs);
-    const done = isCompletedOneshot(item.row, fact, activity);
+  );
+  const visibleRows = showCompletedJobs ? [...activeRows, ...completedRows] : activeRows;
+  if (visibleRows.length === 0) {
+    return ['No processes in this captured inventory'];
+  }
+  const labelCounts = new Map<string, number>();
+  for (const row of visibleRows) {
+    const label = appsApplicationLabel(row);
+    labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+  }
+  const dataLines = visibleRows.map((row) => {
+    const fact = activity?.appFacts.get(row.selector);
+    const pause = row.unit ? activity?.pausedUnits.get(row.unit) : undefined;
+    const fields = appsRowTerminalFields(row, fact, referenceMs);
+    const done = isCompletedOneshot(row, fact, activity);
     const state = done
       ? 'done (oneshot)'
-      : item.row.state === 'stopped' && pause
+      : row.state === 'stopped' && pause
         ? 'paused'
         : fields.state;
     const application =
-      item.branch === 'last'
-        ? `└─ ${item.row.process}`
-        : item.branch === 'mid'
-          ? `├─ ${item.row.process}`
-          : fields.application;
-    return { ...fields, application, state };
+      (labelCounts.get(fields.application) ?? 0) > 1 ? row.selector : fields.application;
+    return [
+      application,
+      state,
+      fields.pid,
+      fields.cpu,
+      fields.memory,
+      fields.restarts,
+      fields.uptime,
+      fields.release,
+    ]
+      .map(sanitizeTerminalText)
+      .join('\t');
   });
-  const natural = columns.map((column) =>
-    Math.max(
-      column.minWidth,
-      terminalWidth(column.label),
-      ...rows.map((fields) => terminalWidth(sanitizeTerminalText(column.value(fields)))),
-    ),
-  );
-  const borderOverhead = columns.length * 3 + 1;
-  const budget = Math.max(columns.length, width - borderOverhead);
-  const widths = [...natural];
-  let excess = widths.reduce((sum, entry) => sum + entry, 0) - budget;
-  for (const shrinkIndex of [0, widths.length - 1, 1]) {
-    if (excess <= 0) break;
-    const col = columns[shrinkIndex];
-    const current = widths[shrinkIndex];
-    if (!col || current === undefined) continue;
-    const reducible = Math.max(0, current - col.minWidth);
-    const take = Math.min(excess, reducible);
-    widths[shrinkIndex] = current - take;
-    excess -= take;
-  }
-  while (excess > 0) {
-    let shrunk = false;
-    for (let index = 0; index < widths.length && excess > 0; index += 1) {
-      const current = widths[index] ?? 1;
-      if (current > 1) {
-        widths[index] = current - 1;
-        excess -= 1;
-        shrunk = true;
-      }
-    }
-    if (!shrunk) break;
-  }
-  const top = `╭${widths.map((w) => '─'.repeat(w + 2)).join('┬')}╮`;
-  const mid = `├${widths.map((w) => '─'.repeat(w + 2)).join('┼')}┤`;
-  const bot = `╰${widths.map((w) => '─'.repeat(w + 2)).join('┴')}╯`;
-  const header = `│${columns
-    .map(
-      (column, index) =>
-        ` ${fitPlainCell(column.label, widths[index] ?? 1, column.align)} `,
-    )
-    .join('│')}│`;
-  const dataLines =
-    rows.length === 0
-      ? [
-          `│ ${fitPlainCell(
-            'No processes in this captured inventory',
-            Math.max(
-              1,
-              widths.reduce((sum, entry) => sum + entry + 3, -3),
-            ),
-            'left',
-          )} │`,
-        ]
-      : rows.map(
-          (fields) =>
-            `│${columns
-              .map(
-                (column, index) =>
-                  ` ${fitPlainCell(column.value(fields), widths[index] ?? 1, column.align)} `,
-              )
-              .join('│')}│`,
-        );
-  return [top, header, mid, ...dataLines, bot];
+  return [COMPACT_SNAPSHOT_HEADER, ...dataLines];
 }
 
 export function renderAppsSnapshot(
   snapshot: HostAppsSnapshot,
   options: {
-    width?: number;
     details?: boolean;
-    grouped?: boolean;
     showCompletedJobs?: boolean;
     activity?: AppsNodeActivity;
   } = {},
 ): string {
-  const width = options.width ?? 120;
   const capturedMs = Date.parse(snapshot.capturedAt);
   const referenceMs = Number.isFinite(capturedMs) ? capturedMs : 0;
   const showCompletedJobs = options.showCompletedJobs ?? false;
@@ -435,28 +344,19 @@ export function renderAppsSnapshot(
         firstRow?.unit ? options.activity?.pausedUnits.get(firstRow.unit) : undefined,
         referenceMs,
       )
-    : renderPlainBorderedTable(
-        snapshot,
-        width,
-        options.activity,
-        options.grouped ?? true,
-        showCompletedJobs,
-      );
-  return `${[
-    ...appsSnapshotSummary(
-      snapshot,
-      options.activity,
-      options.details || showCompletedJobs,
-    ),
-    '',
-    ...bodyLines,
+    : renderPlainCompactList(snapshot, options.activity, showCompletedJobs);
+  const summaryLines = appsSnapshotSummary(
+    snapshot,
+    options.activity,
+    options.details || showCompletedJobs,
+  );
+  const footerLines = [
     ...snapshot.errors.map(
       (error) => `Attention: ${error.deployment} · ${error.outcome}`,
     ),
     ...describeHostAppsOwnership(snapshot.ownership),
-  ]
-    .map((line) => clipTerminalText(sanitizeTerminalText(line), width))
-    .join('\n')}\n`;
+  ].map(sanitizeTerminalText);
+  return `${[...summaryLines, '', ...bodyLines, ...footerLines].join('\n')}\n`;
 }
 
 function evidenceLines(value: unknown, prefix = '', depth = 0): string[] {

@@ -6,7 +6,7 @@ import {
   type HostAppsLogEntry,
 } from '../host-apps/log-query.ts';
 import type { NodeMemoryPauseSnapshot } from '../run/node-memory-pauses.ts';
-import { forEachLaunchdLogLine } from '../supervisor/launchd-log-search.ts';
+import { searchLaunchdLog } from '../supervisor/launchd-log-maintenance.ts';
 import {
   inspectLaunchdAgent,
   type LaunchdAgentInspection,
@@ -210,8 +210,9 @@ export async function statusLaunchdDevStand(input: {
   const options = await readDevStandHostOptions(input, driver);
   const { canonicalRepoRoot } = options;
   const identity = await resolveDevStandHostIdentity(options, driver);
+  const selectedRoles = declaration.roles.filter((role) => selectedSet.has(role.id));
   const resolvedExecutables = await resolveDevStandRoleExecutables({
-    roles: declaration.roles,
+    roles: selectedRoles,
     canonicalRepoRoot,
     lookup: options.effective,
     driver,
@@ -220,6 +221,7 @@ export async function statusLaunchdDevStand(input: {
   });
   const desiredPlan = await renderDevStandLaunchdPlan({
     declaration,
+    selectedRoleIds: input.selectedIds,
     canonicalRepoRoot,
     user: identity.user,
     group: identity.group,
@@ -294,7 +296,9 @@ export async function statusLaunchdDevStand(input: {
     declarationId: declaration.id,
     canonicalRepoRoot,
     declaredPlistFilenames: new Set(
-      desiredPlan.roles.map((entry) => entry.plistFilename),
+      declaration.roles.map(
+        (role) => devStandLaunchdRolePaths(declaration.id, role, driver).plistFilename,
+      ),
     ),
     declaredRoleIds: new Set(declaration.roles.map((role) => role.id)),
   });
@@ -311,54 +315,6 @@ export async function statusLaunchdDevStand(input: {
     })),
     memoryPauseStatus: input.pauseSnapshot.status,
   };
-}
-
-/**
- * The last `lines` lines of a role's whole log that fall in the window and contain `match`, kept as
- * they are found so memory holds only them. `--since` reads a line without a time as part of the
- * window when the last timed line before it was, and does not narrow a log that has no times at all,
- * as `filterLogEntries` does.
- */
-async function searchLaunchdLog(
-  logPath: string,
-  lines: number,
-  sinceMs: number | undefined,
-  match: string | undefined,
-): Promise<HostAppsLogEntry[]> {
-  const timed: HostAppsLogEntry[] = [];
-  const untimed: HostAppsLogEntry[] = [];
-  const keep = (into: HostAppsLogEntry[], entry: HostAppsLogEntry) => {
-    into.push(entry);
-    if (into.length > lines * 2) into.splice(0, into.length - lines);
-  };
-  let sawTime = false;
-  let lastKnownMs: number | null = null;
-  await forEachLaunchdLogLine(logPath, (line) => {
-    if (match !== undefined && !line.includes(match)) {
-      const ts = extractLogLineTimestamp(line);
-      const ms = ts === null ? Number.NaN : Date.parse(ts);
-      if (Number.isFinite(ms)) {
-        sawTime = true;
-        lastKnownMs = ms;
-      }
-      return;
-    }
-    const entry = { ts: extractLogLineTimestamp(line), line };
-    if (sinceMs === undefined) {
-      keep(timed, entry);
-      return;
-    }
-    keep(untimed, entry);
-    const ms = entry.ts === null ? Number.NaN : Date.parse(entry.ts);
-    if (Number.isFinite(ms)) {
-      sawTime = true;
-      lastKnownMs = ms;
-      if (ms >= sinceMs) keep(timed, entry);
-    } else if (lastKnownMs !== null && lastKnownMs >= sinceMs) {
-      keep(timed, entry);
-    }
-  });
-  return (sinceMs === undefined || sawTime ? timed : untimed).slice(-lines);
 }
 
 /** Read bounded per-role log tails or stream live logs via `driver.followLogFiles` on macOS. */

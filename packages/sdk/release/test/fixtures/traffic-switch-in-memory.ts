@@ -158,6 +158,8 @@ export function switchInMemory(initial: Record<string, string> = {}) {
     },
     replaceState: unsupported,
     handover: unsupported,
+    requests: unsupported,
+    metrics: unsupported,
   };
   return {
     client,

@@ -28,6 +28,7 @@ const loopbackUpstream = ['http:', '', '127.0.0.1:3000'].join('/');
 
 const appRow = HostAppRowSchema.parse({
   identity: { ...deployment, targetId: 'web' },
+  management: 'release',
   selector: 'alpha-api-web',
   alias: 'alpha',
   process: 'web',
@@ -68,7 +69,7 @@ const appRow = HostAppRowSchema.parse({
 });
 
 const appSnapshot = HostAppsSnapshotSchema.parse({
-  schema: 'host-apps-snapshot/v3',
+  schema: 'host-apps-snapshot/v4',
   catalogRevision: 7,
   revisionSha256: 'b'.repeat(64),
   capturedAt: '2026-08-23T00:00:00.000Z',

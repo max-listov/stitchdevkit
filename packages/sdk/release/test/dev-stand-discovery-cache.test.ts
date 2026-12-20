@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from 'bun:test';
-import { mkdir, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { link, mkdir, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { loadOnDemand } from '../../src/load-on-demand.ts';
@@ -230,6 +230,33 @@ describe('dev-stand discovery and presentation stat-fingerprint caches', () => {
           : null;
       expect(secondSha).not.toBe(firstSha);
       expect(readSpy.mock.calls.length).toBeGreaterThan(0);
+
+      /* Build-workspace hard-linked release files hit the cache on warm reads and invalidate immediately on a 3rd link. */
+      const workspaceDir = path.join(root, 'build-workspace');
+      await mkdir(path.join(workspaceDir, 'docs/presentation'), { recursive: true });
+      await link(
+        path.join(releaseDir, '.passport.json'),
+        path.join(workspaceDir, '.passport.json'),
+      );
+      await link(logoFile, path.join(workspaceDir, ASSET_REL));
+
+      const linkedFirst = await readHostAppReleasePresentation(root, sha);
+      expect(linkedFirst?.presentation.asset?.status).toBe('available');
+      const callsBeforeWarm = readSpy.mock.calls.length;
+      const linkedWarm = await readHostAppReleasePresentation(root, sha);
+      expect(linkedWarm).toEqual(linkedFirst);
+      expect(readSpy.mock.calls.length).toBe(callsBeforeWarm);
+
+      const outsideDir = await tempRoot('devkit-release-pres-cache-outside-');
+      await link(
+        path.join(releaseDir, '.passport.json'),
+        path.join(outsideDir, 'extra-passport.json'),
+      );
+      const afterThirdLink = await readHostAppReleasePresentation(root, sha);
+      expect(afterThirdLink?.presentation).toEqual({
+        icon: null,
+        asset: { status: 'unavailable', reason: 'hard-linked' },
+      });
     } finally {
       readSpy.mockRestore();
     }

@@ -9,6 +9,7 @@ import {
   requireSystemctlZero,
 } from '../dev-stand/host-driver.ts';
 import { readBoundedRegularFileNoFollow } from '../dev-stand/ownership.ts';
+import type { DevStandBootPolicy } from '../dev-stand/platform-schemas.ts';
 import {
   LaunchdAgentRefusal,
   resolveLaunchdUserDomain,
@@ -17,7 +18,7 @@ import {
   inspectLaunchdAgent,
   type LaunchdAgentInspection,
   launchdSnapshotToUnitSnapshot,
-  readLaunchdLogTail,
+  queryLaunchdDisabledMap,
 } from '../supervisor/launchd-managed-inspect.ts';
 import {
   LaunchdPlistRefusal,
@@ -26,6 +27,7 @@ import {
 } from '../supervisor/launchd-managed-plist.ts';
 import {
   assertQuickRunName,
+  DEFAULT_QUICK_RUN_ENVIRONMENT,
   type QuickRunProcessType,
   QuickRunRefusal,
   type QuickRunRestartPolicy,
@@ -44,6 +46,10 @@ import { assertQuickRunSupportedHost } from './preflight.ts';
 /** Live systemd or launchd and ownership status of one quick-run process. */
 export interface QuickRunStatusEntry {
   name: string;
+  project?: string;
+  environment: string;
+  boot: DevStandBootPolicy;
+  readinessUrl?: string;
   unit: string;
   cwd: string;
   executable: string;
@@ -62,15 +68,6 @@ export interface QuickRunStatusEntry {
   mainPid: number | null;
   memoryCurrentBytes: number | null;
   logPath?: string;
-}
-
-/** Result of `logsQuickRun`. */
-interface LogsQuickRunResult {
-  name: string;
-  unit: string;
-  followed: boolean;
-  exitCode: number;
-  output: string;
 }
 
 /** Canonical log file path for a macOS quick-run LaunchAgent. */
@@ -191,6 +188,12 @@ export function buildQuickRunStatusEntry(input: {
   const { ownership, snapshot } = input;
   return {
     name: ownership.name,
+    ...(ownership.project !== undefined ? { project: ownership.project } : {}),
+    environment: ownership.environment ?? DEFAULT_QUICK_RUN_ENVIRONMENT,
+    boot: ownership.boot ?? 'auto',
+    ...(ownership.readinessUrl !== undefined
+      ? { readinessUrl: ownership.readinessUrl }
+      : {}),
     unit: input.unit,
     cwd: ownership.cwd,
     executable: ownership.executable,
@@ -214,20 +217,42 @@ export function buildQuickRunStatusEntry(input: {
   };
 }
 
+/** Compute honest macOS boot enablement from `launchctl print-disabled` and declared `boot`. */
+function resolveQuickRunLaunchdEnabledState(
+  label: string,
+  ownership: QuickRunOwnershipRecord,
+  disabledMap: ReadonlyMap<string, boolean> | null,
+): string {
+  if (disabledMap === null) return 'unknown';
+  const override = disabledMap.get(label);
+  if (override === true) return 'disabled';
+  if (override === false) return 'enabled';
+  return ownership.boot === 'manual' ? 'disabled' : 'enabled';
+}
+
 /** Inspect one owned macOS quick-run LaunchAgent and project it into `QuickRunStatusEntry`. */
 export async function inspectQuickRunLaunchdEntry(input: {
   driver: DevStandHostDriver;
   domain: string;
   owned: OwnedQuickRunUnitFile;
   inspection?: LaunchdAgentInspection;
+  disabledMap?: ReadonlyMap<string, boolean> | null;
 }): Promise<QuickRunStatusEntry> {
-  const inspection =
-    input.inspection ??
-    (await inspectQuickRunLaunchdRaw({
-      driver: input.driver,
-      domain: input.domain,
-      label: input.owned.unit,
-    }));
+  const [inspection, disabledMap] = await Promise.all([
+    input.inspection !== undefined
+      ? Promise.resolve(input.inspection)
+      : inspectQuickRunLaunchdRaw({
+          driver: input.driver,
+          domain: input.domain,
+          label: input.owned.unit,
+        }),
+    input.disabledMap !== undefined
+      ? Promise.resolve(input.disabledMap)
+      : queryLaunchdDisabledMap({
+          domain: input.domain,
+          runLaunchctl: input.driver.runLaunchctl,
+        }),
+  ]);
   const snapshot = launchdSnapshotToUnitSnapshot(
     input.owned.unit,
     input.owned.path,
@@ -239,7 +264,11 @@ export async function inspectQuickRunLaunchdEntry(input: {
     unit: input.owned.unit,
     ownership: input.owned.ownership,
     snapshot,
-    enabledState: 'enabled',
+    enabledState: resolveQuickRunLaunchdEnabledState(
+      input.owned.unit,
+      input.owned.ownership,
+      disabledMap,
+    ),
     ...(input.owned.logPath !== undefined ? { logPath: input.owned.logPath } : {}),
   });
 }
@@ -260,7 +289,7 @@ export async function loadOwnedQuickRunUnit(input: {
     if (read.status === 'absent') {
       throw new QuickRunRefusal(
         'quick-run-not-found',
-        `quick-run process "${name}" (${label}) is not installed in ${input.driver.launchdAgentsDir}`,
+        `managed process "${name}" (${label}) is not installed in ${input.driver.launchdAgentsDir}`,
       );
     }
     if (read.status === 'refused') {
@@ -285,7 +314,7 @@ export async function loadOwnedQuickRunUnit(input: {
   if (read.status === 'absent') {
     throw new QuickRunRefusal(
       'quick-run-not-found',
-      `quick-run process "${name}" (${unit}) is not installed in ${input.driver.systemdUnitDir}`,
+      `managed process "${name}" (${unit}) is not installed in ${input.driver.systemdUnitDir}`,
     );
   }
   if (read.status === 'refused') {
@@ -315,8 +344,14 @@ export async function listQuickRuns(
     const owned = await scanOwnedQuickRunLaunchdAgents(driver.launchdAgentsDir);
     if (owned.length === 0) return [];
     const domain = await resolveQuickRunLaunchdDomain(driver);
+    const disabledMap = await queryLaunchdDisabledMap({
+      domain,
+      runLaunchctl: driver.runLaunchctl,
+    });
     return await Promise.all(
-      owned.map((entry) => inspectQuickRunLaunchdEntry({ driver, domain, owned: entry })),
+      owned.map((entry) =>
+        inspectQuickRunLaunchdEntry({ driver, domain, owned: entry, disabledMap }),
+      ),
     );
   }
 
@@ -370,79 +405,4 @@ export async function statusQuickRun(input: {
     snapshot: snapshots.get(owned.unit),
     enabledState,
   });
-}
-
-/** Read or follow logs for one named quick-run process (journald on Linux, log file on macOS). */
-export async function logsQuickRun(input: {
-  name: string;
-  lines?: number;
-  follow?: boolean;
-  driver?: DevStandHostDriver;
-}): Promise<LogsQuickRunResult> {
-  const driver = input.driver ?? createDefaultDevStandHostDriver();
-  assertQuickRunSupportedHost(driver, 'logs');
-  const lines = input.lines ?? 100;
-  if (!Number.isSafeInteger(lines) || lines < 1 || lines > 10_000) {
-    throw new QuickRunRefusal(
-      'quick-run-args-invalid',
-      `--lines must be an integer between 1 and 10000: ${lines}`,
-    );
-  }
-  const owned = await loadOwnedQuickRunUnit({
-    name: input.name,
-    driver,
-  });
-  if (driver.platform === 'darwin') {
-    const logPath =
-      owned.logPath ??
-      quickRunLaunchdLogPath(driver.launchdLogRoot, owned.ownership.name);
-    if (input.follow) {
-      const exitCode = await driver.followLogFiles([logPath], lines);
-      return {
-        name: owned.ownership.name,
-        unit: owned.unit,
-        followed: true,
-        exitCode,
-        output: '',
-      };
-    }
-    let output: string;
-    try {
-      output = await readLaunchdLogTail(logPath, lines);
-    } catch (error) {
-      mapLaunchdRefusal(error);
-    }
-    return {
-      name: owned.ownership.name,
-      unit: owned.unit,
-      followed: false,
-      exitCode: 0,
-      output,
-    };
-  }
-  const unitArgs = ['-u', owned.unit];
-  if (input.follow) {
-    const exitCode = await driver.runJournalctlFollow([
-      '-n',
-      String(lines),
-      '-f',
-      ...unitArgs,
-    ]);
-    return {
-      name: owned.ownership.name,
-      unit: owned.unit,
-      followed: true,
-      exitCode,
-      output: '',
-    };
-  }
-  const outcome = await driver.runJournalctlCapture(['-n', String(lines), ...unitArgs]);
-  requireQuickRunSystemctlZero(outcome, `journalctl -u ${owned.unit}`);
-  return {
-    name: owned.ownership.name,
-    unit: owned.unit,
-    followed: false,
-    exitCode: 0,
-    output: commandText(outcome, 'stdout', { trim: false, invalid: 'replace' }),
-  };
 }

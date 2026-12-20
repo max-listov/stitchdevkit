@@ -39,6 +39,7 @@ const roots = temporaryRoots();
 
 const row = HostAppRowSchema.parse({
   identity: { ...identity, targetId: 'api' },
+  management: 'release',
   selector: 'face-fixture/primary/production/api',
   alias: 'face-api',
   process: 'main',
@@ -126,7 +127,7 @@ describe('the face of a deployment', () => {
         },
       ],
       [
-        'asset-not-a-file',
+        'hard-linked',
         async (releaseRoot) => {
           await Bun.write(path.join(releaseRoot, 'docs', '.keep'), '');
           await link(await outsidePicture(), path.join(releaseRoot, 'docs', 'face.png'));
@@ -172,9 +173,181 @@ describe('the face of a deployment', () => {
       const moved = `${original}.moved`;
       await rename(original, moved);
       await symlink(moved, original);
-      expect((await read()).presentation).toBeUndefined();
+      expect((await read()).presentation).toEqual({
+        icon: null,
+        asset: { status: 'unavailable', reason: 'passport-unreadable' },
+      });
     },
   );
+
+  test('accepts a release passport and picture hard-linked only to its own build-workspace, and serves the picture bytes', async () => {
+    const { catalogFile, releaseRoot } = await createPresentationNodeFixture(
+      { version: 1, icon: 'lucide:rocket', asset: 'docs/face.png' },
+      { linkedRuntimeRoot: true },
+    );
+    const runtimeRoot = path.dirname(path.dirname(releaseRoot));
+    const workspaceRoot = path.join(runtimeRoot, 'build-workspace');
+    const releasePassport = path.join(releaseRoot, '.passport.json');
+    const releaseAsset = path.join(releaseRoot, 'docs', 'face.png');
+    await Bun.write(releaseAsset, PNG);
+    await mkdir(path.join(workspaceRoot, 'docs'), { recursive: true });
+    await link(releasePassport, path.join(workspaceRoot, '.passport.json'));
+    await link(releaseAsset, path.join(workspaceRoot, 'docs', 'face.png'));
+
+    const presentations = await readHostAppsPresentations(catalogFile);
+    const faced = withHostAppPresentation(row, presentations);
+    expect(faced.presentation).toEqual({
+      icon: 'lucide:rocket',
+      asset: {
+        status: 'available',
+        sha256: sha256(PNG),
+        bytes: PNG.length,
+        mediaType: 'image/png',
+      },
+    });
+    expect(HostAppRowSchema.parse(faced)).toEqual(faced);
+
+    const served = await readHostAppsPresentationAsset(presentations, sha256(PNG));
+    expect(served.status).toBe('resolved');
+    if (served.status === 'resolved') {
+      expect(sha256(Buffer.from(served.base64, 'base64'))).toBe(sha256(PNG));
+    }
+
+    /* Adding a third external link turns both catalog read and asset byte fetch into hard-linked refusals. */
+    const outside = await roots('host-apps-face-third-link-');
+    await link(releaseAsset, path.join(outside, 'extra-face.png'));
+    const afterAssetLink = withHostAppPresentation(
+      row,
+      await readHostAppsPresentations(catalogFile),
+    );
+    expect(afterAssetLink.presentation).toEqual({
+      icon: 'lucide:rocket',
+      asset: { status: 'unavailable', reason: 'hard-linked' },
+    });
+    expect(await readHostAppsPresentationAsset(presentations, sha256(PNG))).toEqual({
+      schema: 'host-apps-presentation-asset/v1',
+      status: 'presentation-asset-unavailable',
+      sha256: sha256(PNG),
+      reason: 'hard-linked',
+    });
+
+    await link(releasePassport, path.join(outside, 'extra-passport.json'));
+    const afterPassportLink = withHostAppPresentation(
+      row,
+      await readHostAppsPresentations(catalogFile),
+    );
+    expect(afterPassportLink.presentation).toEqual({
+      icon: null,
+      asset: { status: 'unavailable', reason: 'hard-linked' },
+    });
+  });
+
+  test('names passport read refusals explicitly instead of collapsing them to absent presentation', async () => {
+    const outside = await roots('host-apps-face-passport-refusal-');
+
+    /* External hard link on .passport.json reports hard-linked, never absent. */
+    const externalHardLink = await createPresentationNodeFixture({
+      version: 1,
+      icon: 'lucide:rocket',
+    });
+    await link(
+      path.join(externalHardLink.releaseRoot, '.passport.json'),
+      path.join(outside, 'external-passport.json'),
+    );
+    expect(
+      withHostAppPresentation(
+        row,
+        await readHostAppsPresentations(externalHardLink.catalogFile),
+      ).presentation,
+    ).toEqual({
+      icon: null,
+      asset: { status: 'unavailable', reason: 'hard-linked' },
+    });
+
+    /* Symlinked build-workspace cannot excuse a hard link outside the deployment root. */
+    const symlinkWorkspace = await createPresentationNodeFixture({
+      version: 1,
+      icon: 'lucide:rocket',
+    });
+    const symOutsideDir = path.join(outside, 'fake-workspace');
+    await mkdir(symOutsideDir, { recursive: true });
+    await link(
+      path.join(symlinkWorkspace.releaseRoot, '.passport.json'),
+      path.join(symOutsideDir, '.passport.json'),
+    );
+    await symlink(
+      symOutsideDir,
+      path.join(
+        path.dirname(path.dirname(symlinkWorkspace.releaseRoot)),
+        'build-workspace',
+      ),
+    );
+    expect(
+      withHostAppPresentation(
+        row,
+        await readHostAppsPresentations(symlinkWorkspace.catalogFile),
+      ).presentation,
+    ).toEqual({
+      icon: null,
+      asset: { status: 'unavailable', reason: 'hard-linked' },
+    });
+
+    /* Corrupt JSON, symlinked passport, and invalid presentation section report passport-unreadable. */
+    for (const sabotage of [
+      async (releaseRoot: string) => {
+        await writeFile(path.join(releaseRoot, '.passport.json'), '{not-json');
+      },
+      async (releaseRoot: string) => {
+        const externalTarget = path.join(outside, `sym-${Math.random()}.json`);
+        await writeFile(
+          externalTarget,
+          JSON.stringify({
+            schemaVersion: 1,
+            identity: { repositoryId: 'example/face' },
+            presentation: { version: 1, icon: 'lucide:rocket' },
+          }),
+        );
+        await rm(path.join(releaseRoot, '.passport.json'));
+        await symlink(externalTarget, path.join(releaseRoot, '.passport.json'));
+      },
+      async (releaseRoot: string) => {
+        await writeFile(
+          path.join(releaseRoot, '.passport.json'),
+          JSON.stringify({
+            schemaVersion: 1,
+            identity: { repositoryId: 'example/face' },
+            presentation: { version: 2 },
+          }),
+        );
+      },
+    ]) {
+      const fixture = await createPresentationNodeFixture({
+        version: 1,
+        icon: 'lucide:rocket',
+      });
+      await sabotage(fixture.releaseRoot);
+      expect(
+        withHostAppPresentation(row, await readHostAppsPresentations(fixture.catalogFile))
+          .presentation,
+      ).toEqual({
+        icon: null,
+        asset: { status: 'unavailable', reason: 'passport-unreadable' },
+      });
+    }
+
+    /* Positive absence control: missing .passport.json still leaves presentation absent. */
+    const absentFixture = await createPresentationNodeFixture({
+      version: 1,
+      icon: 'lucide:rocket',
+    });
+    await rm(path.join(absentFixture.releaseRoot, '.passport.json'));
+    expect(
+      withHostAppPresentation(
+        row,
+        await readHostAppsPresentations(absentFixture.catalogFile),
+      ).presentation,
+    ).toBeUndefined();
+  });
 
   test('is shown only on a row of the release that declares it', async () => {
     const { catalogFile, releaseRoot } = await createPresentationNodeFixture({
@@ -310,7 +483,7 @@ describe('the picture by its sum', () => {
         snapshot.status !== 'supported' ||
         snapshot.response.status !== 'ok' ||
         snapshot.response.operation !== 'host-apps-snapshot' ||
-        snapshot.response.result.schema !== 'host-apps-snapshot/v3'
+        snapshot.response.result.schema !== 'host-apps-snapshot/v4'
       )
         throw new Error(`unexpected resident snapshot outcome: ${snapshot.status}`);
       const [snapshotRow] = HostAppsSnapshotSchema.parse(snapshot.response.result).rows;

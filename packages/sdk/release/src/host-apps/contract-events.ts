@@ -177,6 +177,7 @@ export const HostAppsReconcileReceiptSchema = z.strictObject({
       status: z.enum([
         'already-running',
         'started',
+        'operator-stopped',
         'retired',
         'not-boot-owned',
         'migration-required',

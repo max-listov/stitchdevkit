@@ -90,12 +90,54 @@ function refineRuntimeGeneration(
   }
 }
 
+const SealedHistoricalStopExitPolicySchema = z.strictObject({
+  kind: z.literal('signal-exit-code'),
+  codes: z
+    .array(z.union([z.literal(130), z.literal(143)]))
+    .min(1)
+    .max(2)
+    .refine(
+      (codes) => new Set(codes).size === codes.length,
+      'signal exit codes must be unique',
+    ),
+});
+
+const SealedHistoricalRestartPolicySchema = z.strictObject({
+  maxMemoryBytes: z.number().int().positive().optional(),
+  minUptimeMs: z.number().int().nonnegative().optional(),
+  maxRestarts: z.number().int().nonnegative().optional(),
+  backoffMs: z.number().int().positive().optional(),
+});
+
+const HistoricalSealedReleaseProcessSchema = z.strictObject({
+  ...ReleaseProcessSchema.shape,
+  stopExitPolicy: SealedHistoricalStopExitPolicySchema.optional(),
+  interpreterArgs: z.array(z.string()).max(256).optional(),
+  restart: SealedHistoricalRestartPolicySchema.optional(),
+});
+
 export const RuntimeGenerationSchema = ContentSchema.extend({
   digest: Sha256HexSchema,
 })
   .strict()
   .superRefine(refineRuntimeGeneration);
 export type RuntimeGeneration = z.infer<typeof RuntimeGenerationSchema>;
+
+/**
+ * Strict read schema for sealed `runtime-generation/v1` records preserved in historical
+ * `predecessorBindings` of serving receipts written before retired process fields left
+ * production predecessors. Retains only the closed set of retired `0.309.x` process fields so
+ * `canonicalDigestPure` verifies the original sealed bytes while refusing unknown keys and
+ * tampering; active bindings and new declarations continue to pass `RuntimeGenerationSchema`.
+ */
+export const HistoricalRuntimeGenerationSchema = z
+  .strictObject({
+    ...ContentCommonShape,
+    process: HistoricalSealedReleaseProcessSchema,
+    boot: RuntimeGenerationBootSchema,
+    digest: Sha256HexSchema,
+  })
+  .superRefine(refineRuntimeGeneration);
 
 const ObservationWireServiceRequestSchema = z.union([
   z.object(WireServiceSchema.shape).catchall(z.json()),
@@ -135,11 +177,20 @@ export const ObservationRuntimeGenerationSchema: z.ZodType<RuntimeGeneration> = 
 const KNOWN_GENERATION_KEYS = new Set([...Object.keys(ContentSchema.shape), 'digest']);
 const KNOWN_BOOT_KEYS = new Set(Object.keys(RuntimeGenerationBootSchema.shape));
 const KNOWN_PROCESS_KEYS = new Set(Object.keys(ReleaseProcessSchema.shape));
+const KNOWN_HISTORICAL_PROCESS_KEYS = new Set(
+  Object.keys(HistoricalSealedReleaseProcessSchema.shape),
+);
 const KNOWN_LOGS_KEYS = new Set(Object.keys(ReleaseProcessSchema.shape.logs.shape));
 const KNOWN_OS_IDENTITY_KEYS = new Set(Object.keys(RuntimeOsIdentitySchema.shape));
 const KNOWN_WIRE_SERVICE_KEYS = new Set(Object.keys(WireServiceSchema.shape));
 const KNOWN_WIRE_KIT_SERVICE_KEYS = new Set(Object.keys(WireKitServiceSchema.shape));
 const KNOWN_SINGLE_INSTANCE_KEYS = new Set(Object.keys(SingleInstancePolicySchema.shape));
+const KNOWN_STOP_EXIT_KEYS = new Set(
+  Object.keys(SealedHistoricalStopExitPolicySchema.shape),
+);
+const KNOWN_RESTART_KEYS = new Set(
+  Object.keys(SealedHistoricalRestartPolicySchema.shape),
+);
 
 export function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -162,6 +213,7 @@ export function collectUnknownRuntimeGenerationKeys(
   generation: unknown,
   prefix: string,
   found: Set<string>,
+  options?: { readonly allowHistoricalPredecessorFields?: boolean },
 ): void {
   if (!isPlainRecord(generation)) return;
   recordUnknownObjectKeys(generation, KNOWN_GENERATION_KEYS, prefix, found);
@@ -169,7 +221,13 @@ export function collectUnknownRuntimeGenerationKeys(
   const proc = generation.process;
   if (!isPlainRecord(proc)) return;
   const processPrefix = `${prefix}.process`;
-  recordUnknownObjectKeys(proc, KNOWN_PROCESS_KEYS, processPrefix, found);
+  const allowHistorical = options?.allowHistoricalPredecessorFields === true;
+  recordUnknownObjectKeys(
+    proc,
+    allowHistorical ? KNOWN_HISTORICAL_PROCESS_KEYS : KNOWN_PROCESS_KEYS,
+    processPrefix,
+    found,
+  );
   recordUnknownObjectKeys(proc.logs, KNOWN_LOGS_KEYS, `${processPrefix}.logs`, found);
   recordUnknownObjectKeys(
     proc.osIdentity,
@@ -193,6 +251,20 @@ export function collectUnknownRuntimeGenerationKeys(
       proc.singleInstance,
       KNOWN_SINGLE_INSTANCE_KEYS,
       `${processPrefix}.singleInstance`,
+      found,
+    );
+  }
+  if (allowHistorical) {
+    recordUnknownObjectKeys(
+      proc.stopExitPolicy,
+      KNOWN_STOP_EXIT_KEYS,
+      `${processPrefix}.stopExitPolicy`,
+      found,
+    );
+    recordUnknownObjectKeys(
+      proc.restart,
+      KNOWN_RESTART_KEYS,
+      `${processPrefix}.restart`,
       found,
     );
   }

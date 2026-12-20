@@ -21,6 +21,7 @@ import {
 } from './control-options.ts';
 import type { HostAppsDriver } from './driver-contract.ts';
 import type { createHostAppsEventJournal } from './event-journal.ts';
+import { clearOperatorStoppedTarget } from './operator-stopped.ts';
 import type {
   ApplicationStateReadinessContext,
   createHostAppsReadiness,
@@ -199,6 +200,10 @@ export function createHostAppsRestarter(config: HostAppsRestarter) {
         emit,
       }) => {
         try {
+          await clearOperatorStoppedTarget({
+            stateRoot: path.dirname(catalogFile),
+            identity: row.identity,
+          });
           const restartTimeoutMs =
             boot.stopTimeoutMs !== undefined
               ? Math.max(control.timeoutMs, boot.stopTimeoutMs + 30_000)

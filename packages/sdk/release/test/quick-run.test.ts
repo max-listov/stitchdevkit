@@ -30,7 +30,8 @@ import {
   startQuickRun,
   stopQuickRun,
 } from '../src/quick-run/lifecycle.ts';
-import { listQuickRuns, logsQuickRun, statusQuickRun } from '../src/quick-run/observe.ts';
+import { logsQuickRun } from '../src/quick-run/logs.ts';
+import { listQuickRuns, statusQuickRun } from '../src/quick-run/observe.ts';
 import { parseQuickRunOwnership } from '../src/quick-run/ownership.ts';
 import { renderQuickRunUnit } from '../src/quick-run/render.ts';
 import {
@@ -273,9 +274,9 @@ describe('quick-run lifecycle, node defaults, CLI dispatch, export, and host-app
       }),
     );
 
-    // Start via `devkit-dev run` with NO devkit.dev.ts in the project
+    // Start via `devkit process run` with NO devkit.dev.ts in the project
     const runOut: string[] = [];
-    const runCode = await runDevkitDev({
+    const runCode = await runQuickRunCli({
       cwd: host.repoRoot,
       args: [
         'run',
@@ -325,16 +326,26 @@ describe('quick-run lifecycle, node defaults, CLI dispatch, export, and host-app
     expect(listed).toHaveLength(1);
     expect(listed[0]?.name).toBe('demo-bot');
 
-    const fallbackStatusOut: string[] = [];
+    const statusOut: string[] = [];
     expect(
-      await runDevkitDev({
+      await runQuickRunCli({
         cwd: host.repoRoot,
         args: ['status', 'demo-bot', '--json'],
         driver: host.driver,
-        write: (line) => fallbackStatusOut.push(line),
+        write: (line) => statusOut.push(line),
       }),
     ).toBe(0);
-    expect(JSON.parse(fallbackStatusOut.join('\n')).enabledState).toBe('enabled');
+    expect(JSON.parse(statusOut.join('\n')).enabledState).toBe('enabled');
+
+    // `devkit dev quick` and `devkit dev list` no longer shadow `devkit process`
+    await expect(
+      runDevkitDev({
+        cwd: host.repoRoot,
+        args: ['quick', 'list'],
+        driver: host.driver,
+        write: () => {},
+      }),
+    ).rejects.toThrow(/unknown command: quick/);
 
     // Logs (capture & follow)
     const logs = await logsQuickRun({ name: 'demo-bot', lines: 25, driver: host.driver });
@@ -441,7 +452,7 @@ describe('quick-run lifecycle, node defaults, CLI dispatch, export, and host-app
       }),
     ).toBe(0);
     expect(processHelp).toContain(
-      'Usage: devkit process <run|start|list|status|logs|restart|stop|delete|export>',
+      'Usage: devkit process <run|start|update|list|status|logs|restart|stop|delete|export>',
     );
   });
 
@@ -544,7 +555,8 @@ describe('quick-run lifecycle, node defaults, CLI dispatch, export, and host-app
     expect(snapshot.rows).toHaveLength(1);
     expect(snapshot.rows[0]).toMatchObject({
       alias: 'demo-worker',
-      process: 'process',
+      process: 'demo-worker',
+      management: 'ad-hoc',
       unit: 'demo-worker.service',
       state: 'running',
       pid: 4201,
@@ -554,8 +566,8 @@ describe('quick-run lifecycle, node defaults, CLI dispatch, export, and host-app
         schemaVersion: 1,
         projectId: 'demo-worker',
         deploymentId: 'demo-worker',
-        environment: 'quick-run',
-        targetId: 'process',
+        environment: 'local',
+        targetId: 'demo-worker',
       },
     });
 
@@ -585,7 +597,7 @@ describe('quick-run lifecycle, node defaults, CLI dispatch, export, and host-app
       }),
     ).toBe(0);
     expect(JSON.parse(statusOut).rows[0].selector).toBe(
-      'demo-worker/demo-worker/quick-run/process',
+      'demo-worker/demo-worker/local/demo-worker',
     );
   });
 

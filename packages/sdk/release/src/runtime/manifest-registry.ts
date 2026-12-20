@@ -15,7 +15,7 @@ import {
 import type { ReleaseProject } from '../contract/project.ts';
 import {
   type ActiveRuntimeManifestSet,
-  ActiveRuntimeManifestSetSchema,
+  ReadableActiveRuntimeManifestSetSchema,
 } from '../contract/runtime-manifest.ts';
 import type { ReleaseLayout } from '../engine/layout.ts';
 import { pathExists } from '../engine/layout.ts';
@@ -75,7 +75,9 @@ export async function readActiveRuntimeManifestSet(
   if (!(await pathExists(target))) {
     return { schema: 'active-runtime-manifest-set/v1', manifests: [], transitions: [] };
   }
-  return ActiveRuntimeManifestSetSchema.parse(JSON.parse(await readFile(target, 'utf8')));
+  return ReadableActiveRuntimeManifestSetSchema.parse(
+    JSON.parse(await readFile(target, 'utf8')),
+  );
 }
 
 /**

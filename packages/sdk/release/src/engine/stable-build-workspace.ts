@@ -260,13 +260,15 @@ function preservedSlot(preservedRoot: string, index: number): string {
 }
 
 /**
- * Replace the workspace contents with the exact candidate tree (`layout.releaseRoot`) while
- * keeping any unmanaged `.next/cache` directories across releases via atomic `rename`.
+ * Replace `plan.workspaceRoot` while keeping any unmanaged `.next/cache` directories across the
+ * reset via atomic `rename`. Without `populate` (the post-build cleanup), every hard-linked
+ * candidate file is released so `releases/<sha>` owns its inodes alone (`nlink === 1`), and an
+ * empty workspace without unmanaged caches is removed completely.
  */
-async function syncCandidateIntoWorkspace(
-  releaseRoot: string,
+async function replaceWorkspacePreservingUnmanagedCaches(
   runtimeRoot: string,
   plan: StableBuildPlan,
+  populate?: () => Promise<void>,
 ): Promise<void> {
   const preservedRoot = path.join(runtimeRoot, PRESERVED_CACHE_DIR_NAME);
   const moved: Array<{ cacheDir: string; slot: string }> = [];
@@ -286,12 +288,12 @@ async function syncCandidateIntoWorkspace(
   }
 
   await rm(plan.workspaceRoot, { recursive: true, force: true });
-  await mkdirExactMode(plan.workspaceRoot, { mode: 0o750, recursive: true });
-  await linkOrCopyTree({
-    source: releaseRoot,
-    target: plan.workspaceRoot,
-    copyNamesAtRoot: new Set(['.git']),
-  });
+  if (populate || moved.length > 0) {
+    await mkdirExactMode(plan.workspaceRoot, { mode: 0o750, recursive: true });
+  }
+  if (populate) {
+    await populate();
+  }
 
   for (const { cacheDir, slot } of moved) {
     const destination = path.join(plan.workspaceRoot, cacheDir);
@@ -300,6 +302,24 @@ async function syncCandidateIntoWorkspace(
     await rename(slot, destination);
   }
   await rm(preservedRoot, { recursive: true, force: true });
+}
+
+/**
+ * Replace the workspace contents with the exact candidate tree (`layout.releaseRoot`) while
+ * keeping any unmanaged `.next/cache` directories across releases via atomic `rename`.
+ */
+async function syncCandidateIntoWorkspace(
+  releaseRoot: string,
+  runtimeRoot: string,
+  plan: StableBuildPlan,
+): Promise<void> {
+  await replaceWorkspacePreservingUnmanagedCaches(runtimeRoot, plan, () =>
+    linkOrCopyTree({
+      source: releaseRoot,
+      target: plan.workspaceRoot,
+      copyNamesAtRoot: new Set(['.git']),
+    }),
+  );
 }
 
 /**
@@ -336,12 +356,13 @@ export async function transferWorkspaceOutputs(input: {
 
 /**
  * Hold the project's workspace lock, sync the exact candidate into `<runtimeRoot>/build-workspace`,
- * execute the build phase there, and strip the temporary `.git` pointer on exit.
+ * execute the build phase there, and release every hard-linked candidate file (including the
+ * temporary `.git` pointer) on exit while keeping unmanaged `.next/cache` directories intact.
  */
 export async function withStableBuildWorkspace<T>(
   input: {
-    options: ReleaseOptions;
-    layout: ReleaseLayout;
+    options: { project: Pick<ReleaseOptions['project'], 'lockWaitSeconds'> };
+    layout: Pick<ReleaseLayout, 'runtimeRoot' | 'releaseRoot'>;
     plan: StableBuildPlan;
   },
   action: (workspaceRoot: string) => Promise<T>,
@@ -361,11 +382,10 @@ export async function withStableBuildWorkspace<T>(
       try {
         return await action(input.plan.workspaceRoot);
       } finally {
-        /* Never retain a stale worktree pointer to a release that later cleanup may prune. */
-        await rm(path.join(input.plan.workspaceRoot, '.git'), {
-          recursive: true,
-          force: true,
-        });
+        await replaceWorkspacePreservingUnmanagedCaches(
+          input.layout.runtimeRoot,
+          input.plan,
+        );
       }
     },
     undefined,

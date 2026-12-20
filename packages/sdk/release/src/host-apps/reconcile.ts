@@ -14,6 +14,11 @@ import {
   HostAppsReconcileReceiptSchema,
 } from './contract-events.ts';
 import type { HostAppsDriver } from './driver-contract.ts';
+import {
+  isTargetOperatorStopped,
+  type OperatorStoppedEntry,
+  readOperatorStoppedTargets,
+} from './operator-stopped.ts';
 import { type createHostAppsReadiness, DEFAULT_MAX_STATE_AGE_MS } from './readiness.ts';
 import { catalogDigest, selector, stateOf } from './row-projection.ts';
 
@@ -41,6 +46,7 @@ const INVENTORY_REFUSAL_STATUS: Record<
 const SETTLED_STATUSES: readonly ReconcileTarget['status'][] = [
   'already-running',
   'started',
+  'operator-stopped',
   'retired',
   'not-boot-owned',
 ];
@@ -52,6 +58,7 @@ interface ReconcileDependencies {
   driver: HostAppsDriver;
   now: () => Date;
   waitForReadiness: ReturnType<typeof createHostAppsReadiness>['waitForReadiness'];
+  operatorStopped: ReadonlyMap<string, OperatorStoppedEntry>;
 }
 
 function everyTarget(
@@ -66,7 +73,7 @@ function everyTarget(
 
 /** Proves the unit's boot binding, starts it when it is not running and waits for readiness. */
 async function reconcileBootTarget(
-  { driver, now, waitForReadiness }: ReconcileDependencies,
+  { driver, now, waitForReadiness, operatorStopped }: ReconcileDependencies,
   deployment: ReconcileDeployment,
   active: ActiveDeployment,
   target: ActiveDeployment['manifest']['targets'][number],
@@ -74,6 +81,9 @@ async function reconcileBootTarget(
   const identity = { ...deployment.identity, targetId: target.id };
   if (target.kind !== 'systemd' || target.lifecycle !== 'continuous') {
     return { identity, status: 'not-boot-owned' };
+  }
+  if (isTargetOperatorStopped(operatorStopped, identity, active.manifest.releaseSha)) {
+    return { identity, status: 'operator-stopped' };
   }
   const boot = target.operator?.boot;
   if (!boot) return { identity, status: 'migration-required' };
@@ -195,12 +205,14 @@ export function createHostAppsReconciler(config: {
   syncFailureEventBindings: () => Promise<void>;
   waitForReadiness: ReconcileDependencies['waitForReadiness'];
 }) {
-  const { catalogFile, receiptFile, syncFailureEventBindings, ...dependencies } = config;
+  const { catalogFile, receiptFile, syncFailureEventBindings, ...baseDeps } = config;
 
   return async function reconcile(): Promise<HostAppsReconcileReceipt> {
     await syncFailureEventBindings();
     const catalog = await readHostAppsCatalog(catalogFile);
     const initialCatalogDigest = catalogDigest(catalog);
+    const operatorStopped = await readOperatorStoppedTargets(path.dirname(catalogFile));
+    const dependencies: ReconcileDependencies = { ...baseDeps, operatorStopped };
     const targets: ReconcileTarget[] = [];
     for (const deployment of catalog.deployments) {
       targets.push(...(await reconcileDeployment(dependencies, deployment)));

@@ -1,10 +1,11 @@
-import { readdirSync, realpathSync } from 'node:fs';
+import { lstatSync, readdirSync, realpathSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import { withAnchoredFilePath } from '../../../src/anchored-path.ts';
 import { readBoundedRegularBytes } from '../../../src/bounded-file.ts';
 import { sha256Hex } from '../../../src/canonical-json.ts';
-import { isMissing } from '../../../src/fs-presence.ts';
+import { isMissing, presenceOfSync } from '../../../src/fs-presence.ts';
 import { PassportRepositoryIdentitySchema } from '../../../src/passport-repository-identity.ts';
 import { ProjectIdSchema } from '../contract/observation.ts';
 import { isReservedInfrastructureName } from '../contract/reserved-names.ts';
@@ -14,11 +15,14 @@ import {
   isScheduledOneshotUnit,
   parseDevStandOwnership,
 } from '../dev-stand/ownership-section.ts';
+import { DEFAULT_QUICK_RUN_ENVIRONMENT } from '../quick-run/contract.ts';
 import { RELEASE_PASSPORT_FILE } from '../release/passport-read.ts';
 import type { HostAppIdentity, HostAppsSnapshot } from './contract.ts';
+import { type DiscoveredDevStandUnit, slugifyIdentityPart } from './discovered-unit.ts';
 import {
   type ReleasePresentationRead,
   readHostAppDirectoryPresentationFromPassport,
+  unavailablePassportPresentation,
 } from './presentation.ts';
 import { discoverQuickRunUnitFromBytes } from './quick-run-discovery.ts';
 import { selector } from './row-projection.ts';
@@ -31,8 +35,8 @@ import {
 export const DEV_STAND_ZERO_RELEASE_SHA = '0'.repeat(40);
 const UNIT_FILE_MAX_BYTES = 1_048_576;
 const PASSPORT_MAX_BYTES = 1_048_576;
+const MAX_PASSPORT_ANCESTOR_DEPTH = 16;
 const DEV_STAND_SERVICE_UNIT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,247}\.service$/;
-const IDENTITY_SLUG_PATTERN = /^[a-z0-9-]+$/;
 
 interface ParsedServiceUnitFile {
   timer: string | null;
@@ -84,19 +88,6 @@ const PassportIdentitySchema = z.object({ identity: PassportRepositoryIdentitySc
 
 export type DevStandSnapshotError = HostAppsSnapshot['errors'][number];
 
-export interface DiscoveredDevStandUnit {
-  unit: string;
-  validUnit: boolean;
-  standId: string;
-  declaredProjectId: string | null;
-  projectRoot: string;
-  roleId: string;
-  /** The timer of a scheduled role, whose service runs once per instant; `null` for one that stays up. */
-  timer: string | null;
-  /** Observation environment (`'development'` for DEV stands, `'quick-run'` for single-command units). */
-  environment?: 'development' | 'quick-run';
-}
-
 export interface DevStandProjectPassport {
   projectId: string | null;
   repositoryId: string | null;
@@ -124,17 +115,6 @@ function isValidDevStandServiceUnit(name: string): boolean {
  */
 function scheduledTimerOf(unit: string, bytes: Uint8Array): string | null {
   return isScheduledOneshotUnit(bytes) ? systemdTimerOf(unit) : null;
-}
-
-function slugifyIdentityPart(raw: string, fallbackPrefix: string): string {
-  if (IDENTITY_SLUG_PATTERN.test(raw)) return raw;
-  const cleaned = raw
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .replace(/-{2,}/g, '-');
-  const suffix = sha256Hex(raw).slice(0, 8);
-  return cleaned.length > 0 ? `${cleaned}-${suffix}` : `${fallbackPrefix}-${suffix}`;
 }
 
 /**
@@ -179,6 +159,8 @@ export async function discoverManagedSystemdDevStands(input: {
           projectRoot: parsed.ownership.root,
           roleId: parsed.ownership.role,
           timer: parsed.timer,
+          management: 'declared',
+          environment: parsed.ownership.environment ?? 'development',
         });
         continue;
       }
@@ -189,8 +171,46 @@ export async function discoverManagedSystemdDevStands(input: {
   return { entries: [...byUnit.values()], errors };
 }
 
+/**
+ * Walk upward from a canonical process working directory to locate the nearest `.passport.json`
+ * within the same repository and filesystem, stopping at `.git`, `$HOME`, `tmpdir`, or `/`.
+ *
+ * A non-missing `.passport.json` entry (including unreadable or symlinked entries) stops the walk
+ * at that directory so the anchored reader fails closed instead of climbing past a broken file.
+ */
+export function resolveDevStandPassportRoot(canonicalRoot: string): string | null {
+  const startStat = presenceOfSync(() => lstatSync(canonicalRoot));
+  if (startStat.status !== 'ok') return null;
+  const rootDev = startStat.value.dev;
+  const homePresence = presenceOfSync(() => realpathSync(os.homedir()));
+  const homeRoot = homePresence.status === 'ok' ? homePresence.value : null;
+  const tmpPresence = presenceOfSync(() => realpathSync(os.tmpdir()));
+  const tmpRoot = tmpPresence.status === 'ok' ? tmpPresence.value : null;
+
+  let current = canonicalRoot;
+  for (let depth = 0; depth <= MAX_PASSPORT_ANCESTOR_DEPTH; depth += 1) {
+    const passportPresence = presenceOfSync(() =>
+      lstatSync(path.join(current, RELEASE_PASSPORT_FILE)),
+    );
+    if (passportPresence.status !== 'absent') return current;
+
+    const gitPresence = presenceOfSync(() => lstatSync(path.join(current, '.git')));
+    if (gitPresence.status !== 'absent') return null;
+
+    const parent = path.dirname(current);
+    if (parent === current || parent === '/') return null;
+    if (homeRoot !== null && parent === homeRoot) return null;
+    if (tmpRoot !== null && parent === tmpRoot) return null;
+    const parentStat = presenceOfSync(() => lstatSync(parent));
+    if (parentStat.status !== 'ok' || parentStat.value.dev !== rootDev) return null;
+    current = parent;
+  }
+  return null;
+}
+
 async function readDevStandProjectPassport(
   projectRoot: string,
+  searchAncestors: boolean,
 ): Promise<DevStandProjectPassport> {
   let canonicalRoot: string | null = null;
   try {
@@ -199,16 +219,22 @@ async function readDevStandProjectPassport(
     // tolerates: a stand whose projectRoot no longer resolves simply falls back to declared metadata without presentation.
     return { projectId: null, repositoryId: null, presentation: null };
   }
+  const passportRoot = searchAncestors
+    ? resolveDevStandPassportRoot(canonicalRoot)
+    : canonicalRoot;
+  if (passportRoot === null) {
+    return { projectId: null, repositoryId: null, presentation: null };
+  }
   const passportFingerprint = await anchoredRegularFileFingerprint(
-    canonicalRoot,
+    passportRoot,
     RELEASE_PASSPORT_FILE,
     { maxBytes: PASSPORT_MAX_BYTES, singleLink: true },
   );
-  const cachedPassport = devStandPassportCache.get(canonicalRoot, passportFingerprint);
+  const cachedPassport = devStandPassportCache.get(passportRoot, passportFingerprint);
   if (cachedPassport.hit) {
     if (cachedPassport.value.assetPath === null) return cachedPassport.value.passport;
     const currentAssetFp = await anchoredRegularFileFingerprint(
-      canonicalRoot,
+      passportRoot,
       cachedPassport.value.assetPath,
       { singleLink: true },
     );
@@ -221,13 +247,21 @@ async function readDevStandProjectPassport(
   }
   let written: unknown;
   try {
-    const raw = await withAnchoredFilePath(canonicalRoot, RELEASE_PASSPORT_FILE, (file) =>
+    const raw = await withAnchoredFilePath(passportRoot, RELEASE_PASSPORT_FILE, (file) =>
       readBoundedRegularBytes(file, PASSPORT_MAX_BYTES, { singleLink: true }),
     );
     written = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw));
-  } catch {
-    // tolerates: missing, symlinked, or unreadable .passport.json omits passport identity and presentation.
-    return { projectId: null, repositoryId: null, presentation: null };
+  } catch (error) {
+    // tolerates: missing .passport.json omits identity and presentation; refusal or unreadable passport keeps identity null and names the failure.
+    return {
+      projectId: null,
+      repositoryId: null,
+      presentation: unavailablePassportPresentation(
+        passportRoot,
+        DEV_STAND_ZERO_RELEASE_SHA,
+        error,
+      ),
+    };
   }
   const parsedIdentity = PassportIdentitySchema.safeParse(written);
   let projectId: string | null = null;
@@ -241,14 +275,14 @@ async function readDevStandProjectPassport(
     if (ProjectIdSchema.safeParse(rawProject).success) projectId = rawProject;
   }
   const presentation = await readHostAppDirectoryPresentationFromPassport(
-    canonicalRoot,
+    passportRoot,
     DEV_STAND_ZERO_RELEASE_SHA,
     written,
   );
   const passport: DevStandProjectPassport = { projectId, repositoryId, presentation };
   if (passportFingerprint !== null) {
     const afterPassportFp = await anchoredRegularFileFingerprint(
-      canonicalRoot,
+      passportRoot,
       RELEASE_PASSPORT_FILE,
       { maxBytes: PASSPORT_MAX_BYTES, singleLink: true },
     );
@@ -256,12 +290,12 @@ async function readDevStandProjectPassport(
       const assetPath = presentation?.assetPath ?? null;
       const assetFingerprint =
         assetPath !== null && presentation?.presentation.asset?.status === 'available'
-          ? await anchoredRegularFileFingerprint(canonicalRoot, assetPath, {
+          ? await anchoredRegularFileFingerprint(passportRoot, assetPath, {
               singleLink: true,
             })
           : null;
       if (assetPath === null || assetFingerprint !== null) {
-        devStandPassportCache.set(canonicalRoot, passportFingerprint, {
+        devStandPassportCache.set(passportRoot, passportFingerprint, {
           assetPath,
           assetFingerprint,
           passport,
@@ -272,20 +306,63 @@ async function readDevStandProjectPassport(
   return passport;
 }
 
-/** Read anchored `.passport.json` identity and presentation once per unique `projectRoot`. */
+const AD_HOC_PASSPORT_KEY_PREFIX = 'ad-hoc\0';
+
+/** Look up the loaded passport for one discovered DEV-stand or ad-hoc process entry. */
+export function passportOfDevStandEntry(
+  passports: ReadonlyMap<string, DevStandProjectPassport>,
+  entry: Pick<DiscoveredDevStandUnit, 'projectRoot' | 'management'>,
+): DevStandProjectPassport | undefined {
+  if (entry.management === 'ad-hoc') {
+    return (
+      passports.get(`${AD_HOC_PASSPORT_KEY_PREFIX}${entry.projectRoot}`) ??
+      passports.get(entry.projectRoot)
+    );
+  }
+  return passports.get(entry.projectRoot);
+}
+
+/**
+ * Read anchored `.passport.json` identity and presentation once per unique `(projectRoot, scope)`.
+ * DEV stands read strictly at `projectRoot` (no upward traversal); ad-hoc processes walk upward
+ * within their repository to locate a monorepo root `.passport.json`.
+ */
 export async function loadDevStandPassportsByRoot(
   entries: readonly DiscoveredDevStandUnit[],
 ): Promise<Map<string, DevStandProjectPassport>> {
-  const uniqueRoots = [...new Set(entries.map((entry) => entry.projectRoot))];
+  const requests = new Map<
+    string,
+    { readonly projectRoot: string; readonly searchAncestors: boolean }
+  >();
+  const devStandRoots = new Set<string>();
+  for (const entry of entries) {
+    const searchAncestors = entry.management === 'ad-hoc';
+    const key = searchAncestors
+      ? `${AD_HOC_PASSPORT_KEY_PREFIX}${entry.projectRoot}`
+      : entry.projectRoot;
+    if (!searchAncestors) devStandRoots.add(entry.projectRoot);
+    if (!requests.has(key)) {
+      requests.set(key, { projectRoot: entry.projectRoot, searchAncestors });
+    }
+  }
   const pairs = await Promise.all(
-    uniqueRoots.map(
-      async (root): Promise<[string, DevStandProjectPassport]> => [
-        root,
-        await readDevStandProjectPassport(root),
+    [...requests.entries()].map(
+      async ([key, req]): Promise<[string, string, boolean, DevStandProjectPassport]> => [
+        key,
+        req.projectRoot,
+        req.searchAncestors,
+        await readDevStandProjectPassport(req.projectRoot, req.searchAncestors),
       ],
     ),
   );
-  return new Map(pairs);
+  const result = new Map<string, DevStandProjectPassport>();
+  for (const [key, projectRoot, searchAncestors, passport] of pairs) {
+    result.set(key, passport);
+    if (searchAncestors && !devStandRoots.has(projectRoot)) {
+      result.set(projectRoot, passport);
+    }
+  }
+  return result;
 }
 
 /**
@@ -296,20 +373,22 @@ export async function loadDevStandPassportsByRoot(
 export function devStandDeploymentOf(
   entry: DiscoveredDevStandUnit,
   passport: DevStandProjectPassport | undefined,
-): { projectId: string; deploymentId: string; environment: 'development' | 'quick-run' } {
+): { projectId: string; deploymentId: string; environment: string } {
   const declaredProject =
     entry.declaredProjectId !== null &&
     ProjectIdSchema.safeParse(entry.declaredProjectId).success
       ? entry.declaredProjectId
       : null;
   const projectId =
-    passport?.projectId ??
     declaredProject ??
+    passport?.projectId ??
     slugifyIdentityPart(entry.declaredProjectId ?? entry.standId, 'stand');
   return {
     projectId,
     deploymentId: slugifyIdentityPart(entry.standId, 'stand'),
-    environment: entry.environment ?? 'development',
+    environment:
+      entry.environment ??
+      (entry.management === 'ad-hoc' ? DEFAULT_QUICK_RUN_ENVIRONMENT : 'development'),
   };
 }
 

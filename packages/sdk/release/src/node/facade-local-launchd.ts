@@ -2,6 +2,7 @@ import os from 'node:os';
 import {
   hostAppIdentityOfDevStandUnit,
   loadDevStandPassportsByRoot,
+  passportOfDevStandEntry,
 } from '../host-apps/dev-stand-discovery.ts';
 import {
   type DiscoveredLaunchdDevStandEntry,
@@ -97,8 +98,7 @@ function matchesLaunchdTarget(
   return (
     entry.standId === target.deployment.deploymentId &&
     entry.roleId === target.role &&
-    (target.deployment.environment === 'development' ||
-      target.deployment.environment === 'quick-run')
+    identity.environment === target.deployment.environment
   );
 }
 
@@ -198,7 +198,7 @@ export async function readLocalLaunchdNodeApps(
   const apps: NodeAppSummary[] = [];
 
   for (const entry of discovered.entries) {
-    const passport = passports.get(entry.projectRoot);
+    const passport = passportOfDevStandEntry(passports, entry);
     const identity = hostAppIdentityOfDevStandUnit(entry, passport, usedSelectors);
     const inspection = inspectionByUnit.get(entry.unit) ?? null;
     const row =
@@ -226,7 +226,8 @@ export async function readLocalLaunchdNodeApps(
       role: row.identity.targetId,
       alias: row.alias,
       unit: row.unit ?? entry.label,
-      source: row.identity.environment === 'quick-run' ? 'quick-run' : 'dev-stand',
+      source: row.management === 'ad-hoc' ? 'ad-hoc' : 'dev-stand',
+      management: row.management,
       state: row.state,
       condition: mapHostAppCondition(row.state),
       incident: row.incident,
@@ -325,7 +326,7 @@ export async function readLocalLaunchdTargetLogs(
     readonly canonical: string;
   }> = [];
   for (const entry of discovered.entries) {
-    const passport = passports.get(entry.projectRoot);
+    const passport = passportOfDevStandEntry(passports, entry);
     const identity = hostAppIdentityOfDevStandUnit(entry, passport, usedSelectors);
     const canonical = selector(identity);
     if (matchesLaunchdTarget(normalized, entry, identity, canonical)) {

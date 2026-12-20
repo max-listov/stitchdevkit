@@ -77,6 +77,8 @@ export interface RenderDevStandPlanInput {
   group: string;
   /** Resolved absolute executable path keyed by `role.id`. */
   resolvedExecutables: Readonly<Record<string, string>>;
+  /** Optional subset of role IDs to render (resolving dependencies across `declaration.roles`). */
+  selectedRoleIds?: readonly string[];
 }
 
 /** Validate syntax of a POSIX user or group name without performing host lookups. */
@@ -227,12 +229,17 @@ function renderRoleUnit(input: {
     ...(run === undefined ? ['[Install]', 'WantedBy=multi-user.target', ''] : []),
   ];
   const lifecycle = extractDevStandLifecycle(declaration);
+  const ownershipOptions = {
+    environment: declaration.deploymentEnvironment,
+    boot: role.boot,
+  };
   const { contents, bodyDigest, contentSha256 } = ownedByStand(
     linesWithoutDigest,
     declaration.id,
     role.id,
     repoRoot,
     lifecycle,
+    ownershipOptions,
   );
   const timer =
     run === undefined
@@ -250,6 +257,7 @@ function renderRoleUnit(input: {
             role.id,
             repoRoot,
             lifecycle,
+            ownershipOptions,
           ),
         };
 
@@ -308,7 +316,13 @@ export function renderDevStandPlan(input: RenderDevStandPlanInput): RenderedDevS
     ]),
   );
 
-  const units = input.declaration.roles.map((role) => {
+  const selectedSet =
+    input.selectedRoleIds !== undefined ? new Set(input.selectedRoleIds) : null;
+  const rolesToRender =
+    selectedSet === null
+      ? input.declaration.roles
+      : input.declaration.roles.filter((role) => selectedSet.has(role.id));
+  const units = rolesToRender.map((role) => {
     const rawExecutable = input.resolvedExecutables[role.id];
     if (rawExecutable === undefined) {
       throw new DevStandRunnerRefusal(

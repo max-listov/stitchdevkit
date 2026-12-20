@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { decodeBase64Url, encodeBase64Url } from '../../../../src/base64url-pure.ts';
 import { canonicalDigestPure } from '../../../../src/canonical-digest-pure.ts';
 
 /*
@@ -11,53 +12,6 @@ import { canonicalDigestPure } from '../../../../src/canonical-digest-pure.ts';
  *
  * Pure browser-safe module: uses Web TextEncoder/TextDecoder and pure SHA-256 only (zero `node:*`).
  */
-
-const BASE64URL_ALPHABET =
-  'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
-const BASE64URL_DECODE = new Map<string, number>();
-for (let index = 0; index < BASE64URL_ALPHABET.length; index += 1) {
-  const char = BASE64URL_ALPHABET[index];
-  if (char !== undefined) BASE64URL_DECODE.set(char, index);
-}
-
-function encodeBase64Url(bytes: Uint8Array): string {
-  let out = '';
-  for (let index = 0; index < bytes.length; index += 3) {
-    const a = bytes[index] ?? 0;
-    const b = bytes[index + 1] ?? 0;
-    const c = bytes[index + 2] ?? 0;
-    const triple = (a << 16) | (b << 8) | c;
-    out += BASE64URL_ALPHABET[(triple >> 18) & 0x3f] ?? '';
-    out += BASE64URL_ALPHABET[(triple >> 12) & 0x3f] ?? '';
-    if (index + 1 < bytes.length) {
-      out += BASE64URL_ALPHABET[(triple >> 6) & 0x3f] ?? '';
-    }
-    if (index + 2 < bytes.length) {
-      out += BASE64URL_ALPHABET[triple & 0x3f] ?? '';
-    }
-  }
-  return out;
-}
-
-function decodeBase64Url(encoded: string): Uint8Array | null {
-  if (encoded.length === 0 || encoded.length % 4 === 1) return null;
-  const output: number[] = [];
-  for (let index = 0; index < encoded.length; index += 4) {
-    const c0 = BASE64URL_DECODE.get(encoded[index] ?? '');
-    const c1 = BASE64URL_DECODE.get(encoded[index + 1] ?? '');
-    if (c0 === undefined || c1 === undefined) return null;
-    const c2Char = encoded[index + 2];
-    const c3Char = encoded[index + 3];
-    const c2 = c2Char === undefined ? 0 : BASE64URL_DECODE.get(c2Char);
-    const c3 = c3Char === undefined ? 0 : BASE64URL_DECODE.get(c3Char);
-    if (c2 === undefined || c3 === undefined) return null;
-    const triple = (c0 << 18) | (c1 << 12) | (c2 << 6) | c3;
-    output.push((triple >> 16) & 0xff);
-    if (c2Char !== undefined) output.push((triple >> 8) & 0xff);
-    if (c3Char !== undefined) output.push(triple & 0xff);
-  }
-  return new Uint8Array(output);
-}
 
 export const TARGET_LOG_CURSOR_PATTERN = /^tl1_[A-Za-z0-9_-]{8,1024}$/;
 export const NodeTargetLogCursorSchema = z.string().regex(TARGET_LOG_CURSOR_PATTERN);

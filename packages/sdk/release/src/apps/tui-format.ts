@@ -5,6 +5,7 @@ import {
   sanitizeTerminalText,
   terminalWidth,
 } from '../terminal/terminal-presentation.ts';
+import { appsGroupChildLabel, isCollapsedAdHocRow } from './console-group-identity.ts';
 import { measuredRowMetric } from './console-metrics.ts';
 import type { AppsHostMetrics, AppsPauseFact } from './console-telemetry.ts';
 import { type AppsGroupSummary, describeAppsGroupState } from './console-tree.ts';
@@ -132,7 +133,7 @@ export function formatStyledCell(
   return bg || fg ? `${bg}${content}${TUI_ANSI.reset}` : content;
 }
 
-/** Format an application `alias/process` cell with selection marker and crisp split coloring. */
+/** Format an application cell (`alias/process` or collapsed `alias` for solo ad-hoc rows). */
 export function formatAppCell(
   row: HostAppRow,
   width: number,
@@ -142,8 +143,9 @@ export function formatAppCell(
   const limit = Math.max(0, Math.floor(width));
   const marker = selected ? '› ' : '  ';
   const alias = sanitizeTerminalText(row.alias);
+  const collapsedAdHoc = isCollapsedAdHocRow(row);
   const proc = sanitizeTerminalText(row.process);
-  const full = `${marker}${alias}/${proc}`;
+  const full = collapsedAdHoc ? `${marker}${alias}` : `${marker}${alias}/${proc}`;
   const fullWidth = terminalWidth(full);
   if (limit <= 2) {
     return formatStyledCell(full, limit, {
@@ -153,7 +155,7 @@ export function formatAppCell(
   }
   const clipped = fullWidth > limit ? `${clipTerminalText(full, limit - 1)}…` : full;
   const deficit = Math.max(0, limit - terminalWidth(clipped));
-  const slashIndex = clipped.indexOf('/');
+  const slashIndex = collapsedAdHoc ? -1 : clipped.indexOf('/');
   const markerPart = clipped.slice(0, 2);
   const markerTone = selected ? TUI_ANSI.boldCyan : TUI_ANSI.muted;
   let body: string;
@@ -164,7 +166,7 @@ export function formatAppCell(
     const procTone = selected ? TUI_ANSI.boldCyan : TUI_ANSI.white;
     body = `${aliasTone}${aliasPart}${TUI_ANSI.fgReset}${TUI_ANSI.muted}/${TUI_ANSI.fgReset}${procTone}${procPart}${TUI_ANSI.fgReset}`;
   } else {
-    const nameTone = selected ? TUI_ANSI.boldWhite : TUI_ANSI.softText;
+    const nameTone = selected ? TUI_ANSI.boldWhite : TUI_ANSI.white;
     body = `${nameTone}${clipped.slice(2)}${TUI_ANSI.fgReset}`;
   }
   return `${bg}${markerTone}${markerPart}${TUI_ANSI.fgReset}${body}${' '.repeat(deficit)}${TUI_ANSI.reset}`;
@@ -197,18 +199,19 @@ export function formatGroupHeaderCell(
   return `${bg}${markerTone}${clipped.slice(0, 2)}${TUI_ANSI.fgReset}${caretTone}${clipped.slice(2, 4)}${TUI_ANSI.fgReset}${TUI_ANSI.boldWhite}${titlePart}${TUI_ANSI.fgReset}${' '.repeat(deficit)}${TUI_ANSI.reset}`;
 }
 
-/** Format a nested role row inside an expanded group (`├─ role` / `└─ role`). */
+/** Format a nested role or process row inside an expanded group (`├─ name` / `└─ name`). */
 export function formatTreeChildCell(
   row: HostAppRow,
   branch: 'mid' | 'last',
   width: number,
   selected: boolean,
   bg: string,
+  childLabel?: string,
 ): string {
   const limit = Math.max(0, Math.floor(width));
   const marker = selected ? '› ' : '  ';
   const glyph = branch === 'last' ? '└─ ' : '├─ ';
-  const proc = sanitizeTerminalText(row.process);
+  const proc = sanitizeTerminalText(childLabel ?? appsGroupChildLabel(row));
   const full = `${marker}${glyph}${proc}`;
   if (limit <= 5) {
     return formatStyledCell(full, limit, {

@@ -258,6 +258,20 @@ export function createDefaultHostAppsDriver(
       if (result.exitCode !== 0)
         throw new Error('systemd restart failed', { cause: result });
     },
+    async stop(unit, options = {}) {
+      const result = await capture({
+        command: 'systemctl',
+        args: ['stop', '--', unit],
+        cwd: '/',
+        pathPolicy: 'bounded-system',
+        timeoutMs: options.timeoutMs ?? 300_000,
+        signal: options.signal,
+        descendants: 'terminate-after-leader',
+        output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
+      });
+      if (result.exitCode !== 0)
+        throw new Error('systemd stop failed', { cause: result });
+    },
     async journal(unit, lines, cursor, namespace, options = {}) {
       return readSystemdJournal(capture, unit, lines, cursor, namespace, options);
     },

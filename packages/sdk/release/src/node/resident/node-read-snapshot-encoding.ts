@@ -17,7 +17,10 @@ import {
   NodeSnapshotGzipResponseSchema,
   ResponseBaseSchema,
 } from './node-read-response-envelope.ts';
-import type { HostAppsSnapshotV2Response } from './node-read-snapshot-version.ts';
+import type {
+  HostAppsSnapshotV2Response,
+  HostAppsSnapshotV3Response,
+} from './node-read-snapshot-version.ts';
 
 // Give the snapshot room for the new row metadata while bounding decompression on both transports.
 const MAX_DECODED_SNAPSHOT_BYTES = 2 * MAX_RESIDENT_NODE_READ_RESPONSE_BYTES;
@@ -30,7 +33,10 @@ const MAX_DECODED_SNAPSHOT_BYTES = 2 * MAX_RESIDENT_NODE_READ_RESPONSE_BYTES;
 const gunzipAsync = promisify(gunzip);
 
 export async function gzipHostAppsSnapshot(
-  result: HostAppsSnapshotResponse['result'] | HostAppsSnapshotV2Response['result'],
+  result:
+    | HostAppsSnapshotResponse['result']
+    | HostAppsSnapshotV3Response['result']
+    | HostAppsSnapshotV2Response['result'],
 ): Promise<HostAppsGzipSnapshotResponse['result'] | null> {
   const json = JSON.stringify(result);
   if (Buffer.byteLength(json) > MAX_DECODED_SNAPSHOT_BYTES) return null;
@@ -87,9 +93,9 @@ export async function expandHostAppsSnapshot(
 
 /**
  * Asks for the snapshot the way this reader reads it best, and less of it from a resident that
- * does not know a field: old residents reject an extra request field before reserving the request
- * ID. First `v3` compressed, then compressed (a resident before 0.310.0, which answers `v2`), then
- * neither (one before compression).
+ * does not know a field or version: old residents reject an unknown request field or literal
+ * before reserving the request ID. First `v4` compressed, then `v3` compressed, then compressed
+ * (a resident before 0.310.0, which answers `v2`), then legacy uncompressed.
  */
 export async function requestHostAppsSnapshot<Response>(
   request: ResidentNodeReadRequest,
@@ -99,6 +105,7 @@ export async function requestHostAppsSnapshot<Response>(
   if (request.operation !== 'host-apps-snapshot') return send(request);
   const { acceptGzip: _acceptGzip, snapshotSchema: _snapshotSchema, ...legacy } = request;
   const attempts: ResidentNodeReadRequest[] = [
+    { ...legacy, acceptGzip: true, snapshotSchema: 'host-apps-snapshot/v4' },
     { ...legacy, acceptGzip: true, snapshotSchema: 'host-apps-snapshot/v3' },
     { ...legacy, acceptGzip: true },
     legacy,

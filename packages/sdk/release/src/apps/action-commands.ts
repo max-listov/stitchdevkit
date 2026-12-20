@@ -1,9 +1,6 @@
 import { defineCliCommand } from 'stitchkit/cli';
 import { z } from 'zod';
-import {
-  HostAppsReconcileReceiptSchema,
-  HostAppsRestartResultSchema,
-} from '../host-apps/contract-events.ts';
+import { HostAppsReconcileReceiptSchema } from '../host-apps/contract-events.ts';
 import {
   HostAppsIdentityCutoverExecuteRequestSchema,
   HostAppsIdentityCutoverExecuteResultSchema,
@@ -15,6 +12,13 @@ import {
   ResidentAuditLookupSchema,
   readResidentAudit,
 } from '../node/resident/read-audit.ts';
+import {
+  executeAppsControlAction,
+  executeAppsRestart,
+  HostAppsControlBatchResultSchema,
+  HostAppsRestartOrControlResultSchema,
+  renderAppsControlBatchResult,
+} from './cli-control-actions.ts';
 import type { AppsCommandContext } from './command-context.ts';
 import {
   AbsoluteJsonFileSchema,
@@ -102,28 +106,104 @@ export function appsActionCommands(context: AppsCommandContext) {
         result.status === 'committed' || result.status === 'replayed' ? 0 : 1,
     }),
     defineCliCommand({
-      name: 'restart',
-      description: 'Restart an exact process and wait for declared readiness.',
+      name: 'start',
+      description:
+        'Start a project, deployment, or process target and wait for readiness.',
       input: z.strictObject({ target: z.string().min(1) }),
-      output: HostAppsRestartResultSchema,
+      output: HostAppsControlBatchResultSchema,
       handler: async ({ input }) => {
         const abort = new AbortController();
         const cancel = () => abort.abort();
         const signals: NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
         for (const signal of signals) process.on(signal, cancel);
         try {
-          return await (await context.operator()).restart(input.target, undefined, {
+          return await executeAppsControlAction({
+            context,
+            action: 'start',
+            target: input.target,
             signal: abort.signal,
-            timeoutMs: 300_000,
           });
         } finally {
           for (const signal of signals) process.off(signal, cancel);
         }
       },
       present: ({ result, options }) =>
-        options.json ? `${JSON.stringify(result)}\n` : renderAppsEvidence(result),
+        options.json
+          ? `${JSON.stringify(result)}\n`
+          : renderAppsControlBatchResult(result),
       exitCode: (result) =>
-        result.status === 'restarted' ? 0 : result.status === 'cancelled' ? 130 : 1,
+        result.status === 'ok' ? 0 : result.status === 'cancelled' ? 130 : 1,
+    }),
+    defineCliCommand({
+      name: 'stop',
+      description:
+        'Stop a project, deployment, or process target (keeps releases stopped across reconcile).',
+      input: z.strictObject({
+        target: z.string().min(1),
+        persist: z.boolean().default(false),
+      }),
+      output: HostAppsControlBatchResultSchema,
+      handler: async ({ input }) => {
+        const abort = new AbortController();
+        const cancel = () => abort.abort();
+        const signals: NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+        for (const signal of signals) process.on(signal, cancel);
+        try {
+          return await executeAppsControlAction({
+            context,
+            action: 'stop',
+            target: input.target,
+            persist: input.persist,
+            signal: abort.signal,
+          });
+        } finally {
+          for (const signal of signals) process.off(signal, cancel);
+        }
+      },
+      present: ({ result, options }) =>
+        options.json
+          ? `${JSON.stringify(result)}\n`
+          : renderAppsControlBatchResult(result),
+      exitCode: (result) =>
+        result.status === 'ok' ? 0 : result.status === 'cancelled' ? 130 : 1,
+    }),
+    defineCliCommand({
+      name: 'restart',
+      description:
+        'Restart a project, deployment, or process target and wait for declared readiness.',
+      input: z.strictObject({ target: z.string().min(1) }),
+      output: HostAppsRestartOrControlResultSchema,
+      handler: async ({ input }) => {
+        const abort = new AbortController();
+        const cancel = () => abort.abort();
+        const signals: NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+        for (const signal of signals) process.on(signal, cancel);
+        try {
+          return await executeAppsRestart({
+            context,
+            target: input.target,
+            signal: abort.signal,
+          });
+        } finally {
+          for (const signal of signals) process.off(signal, cancel);
+        }
+      },
+      present: ({ result, options }) =>
+        options.json
+          ? `${JSON.stringify(result)}\n`
+          : 'schema' in result
+            ? renderAppsControlBatchResult(result)
+            : renderAppsEvidence(result),
+      exitCode: (result) => {
+        if ('schema' in result) {
+          return result.status === 'ok' ? 0 : result.status === 'cancelled' ? 130 : 1;
+        }
+        return result.status === 'restarted'
+          ? 0
+          : result.status === 'cancelled'
+            ? 130
+            : 1;
+      },
     }),
   ];
 }

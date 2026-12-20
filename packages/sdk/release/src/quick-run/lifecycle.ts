@@ -1,27 +1,20 @@
-import { mkdir, unlink } from 'node:fs/promises';
-import path from 'node:path';
-import { writeFileAtomic } from 'stitchkit/files';
-import { sha256Hex } from '../../../src/canonical-json.ts';
+import { unlink } from 'node:fs/promises';
 import { commandText } from '../../../src/command.ts';
 import { orNullWhenAbsent } from '../../../src/fs-presence.ts';
 import { startSystemdUnit } from '../adapters/systemd-unit-start.ts';
-import { DevStandRunnerRefusal } from '../dev-stand/contract.ts';
 import {
   createDefaultDevStandHostDriver,
   type DevStandHostDriver,
   isSystemdUnitActive,
 } from '../dev-stand/host-driver.ts';
+import type { DevStandBootPolicy } from '../dev-stand/platform-schemas.ts';
 import {
-  readBoundedRegularFileNoFollow,
-  verifyNoHostUnitShadowing,
-} from '../dev-stand/ownership.ts';
-import {
-  refuseHostUnitHidingItsPaths,
-  UnitPathHiddenByIsolationRefusal,
-} from '../supervisor/unit-hidden-paths.ts';
-import {
+  assertQuickRunBootPolicy,
+  assertQuickRunEnvironment,
   assertQuickRunName,
   assertQuickRunProcessType,
+  assertQuickRunProject,
+  assertQuickRunReadinessUrl,
   assertQuickRunStopTimeoutMs,
   DEFAULT_QUICK_RUN_STOP_TIMEOUT_MS,
   deriveQuickRunName,
@@ -29,7 +22,6 @@ import {
   type QuickRunProcessType,
   QuickRunRefusal,
   type QuickRunRestartPolicy,
-  quickRunUnitName,
 } from './contract.ts';
 import {
   deleteQuickRunLaunchd,
@@ -45,7 +37,6 @@ import {
   queryUnitEnabledState,
   requireQuickRunSystemctlZero,
 } from './observe.ts';
-import { verifyQuickRunOwnership } from './ownership.ts';
 import {
   assertQuickRunRootForSystemUnitDir,
   assertQuickRunSupportedHost,
@@ -55,13 +46,21 @@ import {
   verifyQuickRunExecutable,
   verifyQuickRunScriptFile,
 } from './preflight.ts';
-import { renderQuickRunUnit } from './render.ts';
+import { waitForQuickRunReadiness } from './readiness.ts';
+import { resetFailedAndRestartSystemdUnit, startQuickRunSystemd } from './systemd.ts';
 
-/** Inputs to start or update a declaration-free quick-run systemd process. */
-interface StartQuickRunInput {
+/** Inputs to start, update, or preview a declaration-free ad-hoc managed process. */
+export interface StartQuickRunInput {
   command: readonly string[];
   cwd: string;
   name?: string;
+  project?: string;
+  environment?: string;
+  boot?: DevStandBootPolicy;
+  readinessUrl?: string;
+  readinessTimeoutMs?: number;
+  dryRun?: boolean;
+  noRestart?: boolean;
   env?: Readonly<Record<string, string>>;
   envFile?: string;
   port?: number;
@@ -77,11 +76,14 @@ interface StartQuickRunInput {
   driver?: DevStandHostDriver;
 }
 
-/** Result of `startQuickRun`. */
+/** Result of `startQuickRun` and `updateQuickRun`. */
 export interface StartQuickRunResult {
-  action: 'created' | 'updated' | 'unchanged';
+  action: 'created' | 'updated' | 'unchanged' | 'dry-run';
+  dryRun?: true;
+  restarted?: boolean;
   unitPath: string;
   contentSha256: string;
+  contents?: string;
   user: string;
   group: string;
   process: QuickRunStatusEntry;
@@ -92,6 +94,7 @@ export interface StopQuickRunResult {
   name: string;
   unit: string;
   wasActive: boolean;
+  persistedOffAtBoot?: boolean;
   process: QuickRunStatusEntry;
 }
 
@@ -110,27 +113,9 @@ export interface DeleteQuickRunResult {
   wasActive: boolean;
 }
 
-async function resetFailedAndRestartUnit(
-  driver: DevStandHostDriver,
-  unit: string,
-  stopTimeoutMs?: number,
-): Promise<void> {
-  // tolerates: reset-failed exits non-zero when the unit is not currently in failed state.
-  await driver.runSystemctl(['reset-failed', '--', unit]).catch(() => undefined);
-  const timeoutMs =
-    stopTimeoutMs !== undefined ? Math.max(30_000, stopTimeoutMs + 15_000) : undefined;
-  requireQuickRunSystemctlZero(
-    await driver.runSystemctl(
-      ['restart', '--', unit],
-      timeoutMs !== undefined ? { timeoutMs } : undefined,
-    ),
-    `systemctl restart ${unit}`,
-  );
-}
-
 /**
- * Create (or atomically update) an isolated, resource-bounded systemd `.service` unit for a
- * command without any declaration file, enable it at boot, and start it via `systemctl enable --now`.
+ * Create (or atomically update, or preview with `dryRun`) an isolated, resource-bounded
+ * systemd `.service` unit or macOS LaunchAgent for a command without any declaration file.
  */
 export async function startQuickRun(
   input: StartQuickRunInput,
@@ -141,13 +126,28 @@ export async function startQuickRun(
     input.processType !== undefined
       ? assertQuickRunProcessType(input.processType)
       : undefined;
+  const project =
+    input.project !== undefined ? assertQuickRunProject(input.project) : undefined;
+  const environment =
+    input.environment !== undefined
+      ? assertQuickRunEnvironment(input.environment)
+      : undefined;
+  const boot = input.boot !== undefined ? assertQuickRunBootPolicy(input.boot) : 'auto';
+  const readinessUrl =
+    input.readinessUrl !== undefined
+      ? assertQuickRunReadinessUrl(input.readinessUrl)
+      : undefined;
   if (processType !== undefined && driver.platform !== 'darwin') {
     throw new QuickRunRefusal(
       'quick-run-args-invalid',
       '--process-type is only supported on macOS (launchd)',
     );
   }
-  assertQuickRunRootForSystemUnitDir(driver, 'run');
+  const dryRun = input.dryRun === true;
+  const noRestart = input.noRestart === true;
+  if (!dryRun) {
+    assertQuickRunRootForSystemUnitDir(driver, 'run');
+  }
 
   const normalized = normalizeQuickRunCommand(input.command);
   const canonicalCwd = await resolveQuickRunCwd(input.cwd);
@@ -155,7 +155,6 @@ export async function startQuickRun(
     input.name !== undefined
       ? assertQuickRunName(input.name)
       : deriveQuickRunName({ cwd: canonicalCwd, command: normalized });
-  const unit = quickRunUnitName(name);
 
   const defaults = await resolveQuickRunDefaults({
     canonicalCwd,
@@ -200,34 +199,23 @@ export async function startQuickRun(
       ? assertQuickRunStopTimeoutMs(input.stopTimeoutMs)
       : DEFAULT_QUICK_RUN_STOP_TIMEOUT_MS;
 
-  if (driver.platform === 'darwin') {
-    return await startQuickRunLaunchd({
-      driver,
-      name,
-      cwd: canonicalCwd,
-      declaredExecutable: normalized.executable,
-      resolvedExecutable,
-      args: normalized.args,
-      identity: defaults.identity,
-      env: input.env ?? {},
-      envFile: canonicalEnvFile,
-      port: input.port ?? null,
-      memoryMb: defaults.memoryMb,
-      cpuPercent: defaults.cpuPercent,
-      restart: input.restart ?? 'on-failure',
-      stopTimeoutMs,
-      ...(processType !== undefined ? { processType } : {}),
-    });
-  }
-
-  const rendered = renderQuickRunUnit({
+  const common = {
+    driver,
     name,
+    ...(project !== undefined ? { project } : {}),
+    ...(environment !== undefined ? { environment } : {}),
+    boot,
+    ...(readinessUrl !== undefined ? { readinessUrl } : {}),
+    ...(input.readinessTimeoutMs !== undefined
+      ? { readinessTimeoutMs: input.readinessTimeoutMs }
+      : {}),
+    dryRun,
+    noRestart,
     cwd: canonicalCwd,
     declaredExecutable: normalized.executable,
     resolvedExecutable,
     args: normalized.args,
-    user: defaults.identity.user,
-    group: defaults.identity.group,
+    identity: defaults.identity,
     env: input.env ?? {},
     envFile: canonicalEnvFile,
     port: input.port ?? null,
@@ -235,117 +223,15 @@ export async function startQuickRun(
     cpuPercent: defaults.cpuPercent,
     restart: input.restart ?? 'on-failure',
     stopTimeoutMs,
-  });
-
-  const unitPath = path.join(driver.systemdUnitDir, unit);
-  const existingRead = await readBoundedRegularFileNoFollow(unitPath);
-  if (existingRead.status === 'refused') {
-    throw new QuickRunRefusal('quick-run-ownership-refused', existingRead.detail);
-  }
-  if (existingRead.status === 'present') {
-    verifyQuickRunOwnership({
-      unitPath,
-      expectedName: name,
-      bytes: existingRead.bytes,
-    });
-  } else {
-    const existingSnapshots = await driver.showUnits([unit]);
-    try {
-      await verifyNoHostUnitShadowing({
-        unit,
-        systemdUnitDir: driver.systemdUnitDir,
-        vendorUnitDirs: driver.vendorUnitDirs,
-        showUnit: async (targetUnit) => existingSnapshots.get(targetUnit) ?? null,
-      });
-    } catch (error) {
-      if (error instanceof DevStandRunnerRefusal) {
-        throw new QuickRunRefusal('quick-run-unit-shadows-host-unit', error.message, {
-          cause: error,
-        });
-      }
-      throw error;
-    }
-  }
-
-  try {
-    refuseHostUnitHidingItsPaths(unitPath, rendered.contents);
-  } catch (error) {
-    if (error instanceof UnitPathHiddenByIsolationRefusal) {
-      throw new QuickRunRefusal('quick-run-cwd-invalid', error.message, { cause: error });
-    }
-    throw error;
-  }
-
-  await mkdir(driver.systemdUnitDir, { recursive: true });
-  const existingSha =
-    existingRead.status === 'present' ? sha256Hex(existingRead.bytes) : null;
-  let action: StartQuickRunResult['action'];
-  if (existingSha === null) {
-    await writeFileAtomic(unitPath, rendered.contents, {
-      mode: 0o644,
-      durability: 'directory',
-    });
-    action = 'created';
-  } else if (existingSha !== rendered.contentSha256) {
-    await writeFileAtomic(unitPath, rendered.contents, {
-      mode: 0o644,
-      durability: 'directory',
-    });
-    action = 'updated';
-  } else {
-    action = 'unchanged';
-  }
-
-  requireQuickRunSystemctlZero(
-    await driver.runSystemctl(['daemon-reload']),
-    'systemctl daemon-reload',
-  );
-
-  const beforeStart = (await driver.showUnits([unit])).get(unit);
-  const wasActive = isSystemdUnitActive(beforeStart);
-  if (action === 'updated' && wasActive) {
-    requireQuickRunSystemctlZero(
-      await driver.runSystemctl(['enable', '--', unit]),
-      `systemctl enable ${unit}`,
-    );
-    await resetFailedAndRestartUnit(driver, unit, stopTimeoutMs);
-  } else if (!wasActive) {
-    if (beforeStart?.activeState === 'failed') {
-      // tolerates: reset-failed clears a spent start limit before enabling and starting.
-      await driver.runSystemctl(['reset-failed', '--', unit]).catch(() => undefined);
-    }
-    requireQuickRunSystemctlZero(
-      await driver.runSystemctl(['enable', '--now', '--', unit]),
-      `systemctl enable --now ${unit}`,
-    );
-  } else {
-    requireQuickRunSystemctlZero(
-      await driver.runSystemctl(['enable', '--', unit]),
-      `systemctl enable ${unit}`,
-    );
-  }
-
-  const [liveSnapshots, enabledState] = await Promise.all([
-    driver.showUnits([unit]),
-    queryUnitEnabledState(driver, unit),
-  ]);
-  const owned = await loadOwnedQuickRunUnit({
-    name,
-    driver,
-  });
-  return {
-    action,
-    unitPath,
-    contentSha256: rendered.contentSha256,
-    user: defaults.identity.user,
-    group: defaults.identity.group,
-    process: buildQuickRunStatusEntry({
-      unit,
-      ownership: owned.ownership,
-      snapshot: liveSnapshots.get(unit),
-      enabledState,
-    }),
   };
+
+  if (driver.platform === 'darwin') {
+    return await startQuickRunLaunchd({
+      ...common,
+      ...(processType !== undefined ? { processType } : {}),
+    });
+  }
+  return await startQuickRunSystemd(common);
 }
 
 /** Restart an owned quick-run service, clearing any failed systemd start-limit first. */
@@ -356,16 +242,17 @@ export async function restartQuickRun(input: {
   const driver = input.driver ?? createDefaultDevStandHostDriver();
   assertQuickRunSupportedHost(driver, 'restart');
   assertQuickRunRootForSystemUnitDir(driver, 'restart');
-  const owned = await loadOwnedQuickRunUnit({
-    name: input.name,
-    driver,
-  });
+  const owned = await loadOwnedQuickRunUnit({ name: input.name, driver });
   if (driver.platform === 'darwin') {
     return await restartQuickRunLaunchd(driver, owned);
   }
   const live = (await driver.showUnits([owned.unit])).get(owned.unit);
   if (isSystemdUnitActive(live)) {
-    await resetFailedAndRestartUnit(driver, owned.unit, owned.ownership.stopTimeoutMs);
+    await resetFailedAndRestartSystemdUnit(
+      driver,
+      owned.unit,
+      owned.ownership.stopTimeoutMs,
+    );
   } else {
     const systemctl = async (args: readonly string[]) => {
       const outcome = await driver.runSystemctl(args);
@@ -373,6 +260,9 @@ export async function restartQuickRun(input: {
       return commandText(outcome, 'stdout', { trim: false, invalid: 'replace' });
     };
     try {
+      if (owned.ownership.boot !== 'manual') {
+        await systemctl(['enable', owned.unit]);
+      }
       await startSystemdUnit(owned.unit, {
         query: systemctl,
         run: async (args) => {
@@ -387,6 +277,15 @@ export async function restartQuickRun(input: {
         { cause: error },
       );
     }
+  }
+  if (owned.ownership.readinessUrl !== undefined) {
+    await waitForQuickRunReadiness({
+      name: owned.ownership.name,
+      unit: owned.unit,
+      readinessUrl: owned.ownership.readinessUrl,
+      driver,
+      inspectState: async () => (await driver.showUnits([owned.unit])).get(owned.unit),
+    });
   }
   const [snapshots, enabledState] = await Promise.all([
     driver.showUnits([owned.unit]),
@@ -407,17 +306,17 @@ export async function restartQuickRun(input: {
 /** Stop an owned quick-run service while keeping its unit/plist file on disk. */
 export async function stopQuickRun(input: {
   name: string;
+  persist?: boolean;
   driver?: DevStandHostDriver;
 }): Promise<StopQuickRunResult> {
   const driver = input.driver ?? createDefaultDevStandHostDriver();
   assertQuickRunSupportedHost(driver, 'stop');
   assertQuickRunRootForSystemUnitDir(driver, 'stop');
-  const owned = await loadOwnedQuickRunUnit({
-    name: input.name,
-    driver,
-  });
+  const owned = await loadOwnedQuickRunUnit({ name: input.name, driver });
   if (driver.platform === 'darwin') {
-    return await stopQuickRunLaunchd(driver, owned);
+    return await stopQuickRunLaunchd(driver, owned, {
+      ...(input.persist ? { persist: true } : {}),
+    });
   }
   const live = (await driver.showUnits([owned.unit])).get(owned.unit);
   const wasActive = isSystemdUnitActive(live);
@@ -430,6 +329,12 @@ export async function stopQuickRun(input: {
       `systemctl stop ${owned.unit}`,
     );
   }
+  if (input.persist) {
+    requireQuickRunSystemctlZero(
+      await driver.runSystemctl(['disable', '--', owned.unit]),
+      `systemctl disable ${owned.unit}`,
+    );
+  }
   const [snapshots, enabledState] = await Promise.all([
     driver.showUnits([owned.unit]),
     queryUnitEnabledState(driver, owned.unit),
@@ -438,6 +343,7 @@ export async function stopQuickRun(input: {
     name: owned.ownership.name,
     unit: owned.unit,
     wasActive,
+    ...(input.persist ? { persistedOffAtBoot: true } : {}),
     process: buildQuickRunStatusEntry({
       unit: owned.unit,
       ownership: owned.ownership,
@@ -455,10 +361,7 @@ export async function deleteQuickRun(input: {
   const driver = input.driver ?? createDefaultDevStandHostDriver();
   assertQuickRunSupportedHost(driver, 'delete');
   assertQuickRunRootForSystemUnitDir(driver, 'delete');
-  const owned = await loadOwnedQuickRunUnit({
-    name: input.name,
-    driver,
-  });
+  const owned = await loadOwnedQuickRunUnit({ name: input.name, driver });
   if (driver.platform === 'darwin') {
     return await deleteQuickRunLaunchd(driver, owned);
   }

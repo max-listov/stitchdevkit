@@ -1,4 +1,5 @@
 import type { LaunchdPlistConfig } from 'stitchkit/service-host';
+import type { DevStandBootPolicy } from '../dev-stand/platform-schemas.ts';
 import {
   type ManagedLaunchdLauncher,
   quickRunLaunchdLabel,
@@ -6,9 +7,14 @@ import {
   stampManagedLaunchdPlist,
 } from '../supervisor/launchd-managed-plist.ts';
 import {
+  assertQuickRunBootPolicy,
+  assertQuickRunEnvironment,
   assertQuickRunName,
   assertQuickRunProcessType,
+  assertQuickRunProject,
+  assertQuickRunReadinessUrl,
   assertQuickRunStopTimeoutMs,
+  DEFAULT_QUICK_RUN_ENVIRONMENT,
   DEFAULT_QUICK_RUN_RESTART_SEC,
   parseQuickRunEnvAssignment,
   type QuickRunProcessType,
@@ -28,6 +34,10 @@ function mapRestartPolicyToKeepAlive(
 /** Validate, render, and stamp a managed macOS LaunchAgent plist for a quick-run process. */
 export async function renderQuickRunLaunchdPlist(input: {
   name: string;
+  project?: string;
+  environment?: string;
+  boot?: DevStandBootPolicy;
+  readinessUrl?: string;
   cwd: string;
   declaredExecutable: string;
   resolvedExecutable: string;
@@ -50,10 +60,27 @@ export async function renderQuickRunLaunchdPlist(input: {
   contentSha256: string;
 }> {
   const name = assertQuickRunName(input.name);
+  const project =
+    input.project !== undefined ? assertQuickRunProject(input.project) : undefined;
+  const environment =
+    input.environment !== undefined
+      ? assertQuickRunEnvironment(input.environment)
+      : undefined;
+  const stampedEnvironment =
+    environment !== undefined && environment !== DEFAULT_QUICK_RUN_ENVIRONMENT
+      ? environment
+      : undefined;
+  const boot =
+    input.boot !== undefined ? assertQuickRunBootPolicy(input.boot) : undefined;
+  const stampedBoot = boot === 'manual' ? boot : undefined;
+  const readinessUrl =
+    input.readinessUrl !== undefined
+      ? assertQuickRunReadinessUrl(input.readinessUrl)
+      : undefined;
   if (input.args.length > 64) {
     throw new QuickRunRefusal(
       'quick-run-command-invalid',
-      `quick-run accepts at most 64 command arguments (received ${input.args.length})`,
+      `devkit process accepts at most 64 command arguments (received ${input.args.length})`,
     );
   }
   if (
@@ -98,7 +125,7 @@ export async function renderQuickRunLaunchdPlist(input: {
       ...(input.envFile !== null ? { envFiles: [input.envFile] } : {}),
       env: input.env,
       port: input.port,
-      runAtLoad: true,
+      runAtLoad: boot !== 'manual',
       keepAlive: mapRestartPolicyToKeepAlive(input.restart),
       throttleInterval: DEFAULT_QUICK_RUN_RESTART_SEC,
       exitTimeoutSec,
@@ -108,6 +135,10 @@ export async function renderQuickRunLaunchdPlist(input: {
     });
     const stamped = stampManagedLaunchdPlist(plistXml, 'quick-run', {
       name,
+      ...(project !== undefined ? { project } : {}),
+      ...(stampedEnvironment !== undefined ? { environment: stampedEnvironment } : {}),
+      ...(stampedBoot !== undefined ? { boot: stampedBoot } : {}),
+      ...(readinessUrl !== undefined ? { readinessUrl } : {}),
       cwd: input.cwd,
       executable: input.declaredExecutable,
       args: [...input.args],

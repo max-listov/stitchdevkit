@@ -18,6 +18,10 @@ import type {
   NodeReleaseReceiptReadInput,
 } from '../read/read-inputs.ts';
 import {
+  NODE_ROUTE_LOGS_READ,
+  type NodeRouteLogsReadParsedInput,
+} from '../route-logs/contract.ts';
+import {
   NODE_SNAPSHOT_READ,
   type NodeSnapshotReadParsedInput,
 } from '../snapshot/contract.ts';
@@ -55,6 +59,10 @@ export type ResidentNodeReadHandlers = {
   ) => Promise<unknown>;
   nodeTargetLog?: (
     input: NodeTargetLogReadParsedInput,
+    options?: { signal?: AbortSignal },
+  ) => Promise<unknown>;
+  nodeRouteLogs?: (
+    input: NodeRouteLogsReadParsedInput,
     options?: { signal?: AbortSignal },
   ) => Promise<unknown>;
 };
@@ -179,6 +187,26 @@ export async function dispatchResidentNodeRead(
       limit: request.limit,
       maxBytes: request.maxBytes,
       waitMs: request.waitMs,
+    });
+  }
+  if (request.operation === NODE_ROUTE_LOGS_READ) {
+    if (!input.handlers.nodeRouteLogs)
+      throw new Error('node-route-logs-read is not served by this reader');
+    return input.handlers.nodeRouteLogs({
+      ...(request.project ? { project: request.project } : {}),
+      ...(request.deployment ? { deployment: request.deployment } : {}),
+      ...(request.routeId ? { routeId: request.routeId } : {}),
+      ...(request.host ? { host: request.host } : {}),
+      ...(request.method ? { method: request.method } : {}),
+      ...(request.statusClass ? { statusClass: request.statusClass } : {}),
+      ...(request.pathPrefix ? { pathPrefix: request.pathPrefix } : {}),
+      ...(request.since ? { since: request.since } : {}),
+      source: request.source,
+      ...(request.cursor ? { cursor: request.cursor } : {}),
+      limit: request.limit,
+      maxBytes: request.maxBytes,
+      includeMetrics: request.includeMetrics,
+      windowMinutes: request.windowMinutes,
     });
   }
   return input.handlers.observations({

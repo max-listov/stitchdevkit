@@ -6,6 +6,7 @@ import { GitShaSchema, Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import { ArtifactIdentitySchema } from '../artifact/artifact-identity-contract.ts';
 import { CANONICAL_RELEASE_ENV_NAMES } from '../contract/release-environment-prefix.ts';
 import {
+  HistoricalRuntimeGenerationSchema,
   ObservationRuntimeGenerationSchema,
   RuntimeGenerationSchema,
 } from '../runtime/generation-contract.ts';
@@ -327,6 +328,20 @@ export const ReleaseProcessBindingMapSchema = z.record(
   ProcessNameSchema,
   ReleaseProcessBindingSchema,
 );
+export type ReleaseProcessBindingMap = z.infer<typeof ReleaseProcessBindingMapSchema>;
+
+const PredecessorProcessBindingSchema = z.object({
+  ...ReleaseProcessBindingCommonShape,
+  runtimeGeneration: HistoricalRuntimeGenerationSchema.optional(),
+  observationIdentity: z
+    .strictObject(ReleaseProcessBindingObservationIdentityShape)
+    .optional(),
+});
+
+export const PredecessorProcessBindingMapSchema = z.record(
+  ProcessNameSchema,
+  PredecessorProcessBindingSchema,
+);
 
 export function refineActivationSetIdentity(
   identity: { digest: string } & Record<string, unknown>,
@@ -366,7 +381,7 @@ export const ActivationSetIdentitySchema = ActivationSetContentSchema.extend({
 })
   .strict()
   .superRefine(refineActivationSetIdentity);
-type ActivationSetIdentity = z.infer<typeof ActivationSetIdentitySchema>;
+export type ActivationSetIdentity = z.infer<typeof ActivationSetIdentitySchema>;
 
 export function createActivationSetIdentity(input: {
   logicalReleaseSha: string;

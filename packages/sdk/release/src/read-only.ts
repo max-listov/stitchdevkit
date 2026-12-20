@@ -60,6 +60,7 @@ export {
   type NodeContractReadOutcome,
   readNodeEvents,
   readNodeSnapshot,
+  readRouteLogs,
   readTargetLog,
 } from './node/read/node-contract-client.ts';
 export {
@@ -88,6 +89,20 @@ export {
   readCompatibleResidentNodeResponse,
 } from './node/read/read-only-contract.ts';
 export { createLocalResidentNodeReadDelivery } from './node/read/read-only-local.ts';
+export {
+  type NodeRouteL7Metrics,
+  NodeRouteL7MetricsSchema,
+  type NodeRouteLogEvent,
+  NodeRouteLogEventSchema,
+  type NodeRouteLogsPage,
+  NodeRouteLogsPageSchema,
+  type NodeRouteLogsReadInput,
+  NodeRouteLogsReadInputSchema,
+} from './node/route-logs/contract.ts';
+export {
+  type NodeRouteLogsCursor,
+  NodeRouteLogsCursorSchema,
+} from './node/route-logs/cursor.ts';
 export {
   type NodeSnapshot,
   type NodeSnapshotReadInput,

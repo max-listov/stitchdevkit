@@ -3,6 +3,7 @@ import path from 'node:path';
 import { readBoundedRegularBytes } from '../../../src/bounded-file.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
 import { isReservedInfrastructureName } from '../contract/reserved-names.ts';
+import { DEFAULT_QUICK_RUN_ENVIRONMENT } from '../quick-run/contract.ts';
 import {
   parseLaunchdDevStandOwnership,
   parseLaunchdQuickRunOwnership,
@@ -15,10 +16,8 @@ import {
   quickRunLaunchdLabel,
   quickRunLaunchdPlistFilename,
 } from '../supervisor/launchd-managed-plist.ts';
-import type {
-  DevStandSnapshotError,
-  DiscoveredDevStandUnit,
-} from './dev-stand-discovery.ts';
+import type { DevStandSnapshotError } from './dev-stand-discovery.ts';
+import { adHocRoleId, type DiscoveredDevStandUnit } from './discovered-unit.ts';
 import {
   BoundedStatFingerprintCache,
   regularFileFingerprint,
@@ -84,7 +83,8 @@ function projectManagedLaunchdPlist(
       projectRoot: devStand.root,
       roleId: devStand.role,
       timer: null,
-      environment: 'development',
+      management: 'declared',
+      environment: devStand.environment ?? 'development',
       kind: devStand.kind,
     };
   }
@@ -105,11 +105,12 @@ function projectManagedLaunchdPlist(
       unit: label,
       validUnit: true,
       standId: quickRun.name,
-      declaredProjectId: quickRun.name,
+      declaredProjectId: quickRun.project ?? null,
       projectRoot: quickRun.cwd,
-      roleId: 'process',
+      roleId: adHocRoleId(quickRun.name),
       timer: null,
-      environment: 'quick-run',
+      management: 'ad-hoc',
+      environment: quickRun.environment ?? DEFAULT_QUICK_RUN_ENVIRONMENT,
       kind: 'service',
     };
   }

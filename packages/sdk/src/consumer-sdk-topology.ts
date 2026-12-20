@@ -8,6 +8,7 @@ import {
   specAgreesWithPin,
 } from './consumer-dependency-overrides.ts';
 import { workspaceManifestFiles } from './consumer-install-roots.ts';
+import { INSTALL_DEPENDENCY_SECTIONS } from './consumer-update/schemas.ts';
 import { isMissing } from './fs-presence.ts';
 import { DEVKIT_PACKAGE_NAME } from './package-identity.ts';
 import { packagePreviewPins } from './package-preview.ts';
@@ -116,9 +117,10 @@ export async function assertConsumerSdkTopology(input: {
       input.packageContents[manifest] ??
       (await readBoundedRegularFile(manifest, MANIFEST_MAX_BYTES));
     const sections = SectionsSchema.parse(JSON.parse(text));
-    const specs = Object.values(sections).flatMap((section) =>
-      section?.[DEVKIT_PACKAGE_NAME] === undefined ? [] : [section[DEVKIT_PACKAGE_NAME]],
-    );
+    const specs = INSTALL_DEPENDENCY_SECTIONS.flatMap((section) => {
+      const value = sections[section]?.[DEVKIT_PACKAGE_NAME];
+      return value === undefined ? [] : [value];
+    });
     const spec = specs[0];
     const matchesFileSpec =
       spec?.startsWith('file:') &&

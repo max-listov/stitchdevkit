@@ -86,7 +86,7 @@ test('units left without a declaration are a finding, and the doctor is degraded
   const operator: Parameters<typeof hostAppsDoctor>[0] = {
     snapshot: async () =>
       HostAppsSnapshotSchema.parse({
-        schema: 'host-apps-snapshot/v3',
+        schema: 'host-apps-snapshot/v4',
         outcome: 'ok',
         capturedAt: '2026-12-08T00:00:00.000Z',
         catalogRevision: 1,

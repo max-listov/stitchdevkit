@@ -329,6 +329,7 @@ export function buildManifestAndRow(input: {
   });
   const row = HostAppRowSchema.parse({
     identity: { ...identity, targetId: processName },
+    management: 'release',
     selector: `${projectId}-${processName}`,
     alias: projectId,
     process: processName,

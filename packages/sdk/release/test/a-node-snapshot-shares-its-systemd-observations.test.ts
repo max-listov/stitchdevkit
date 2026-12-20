@@ -255,7 +255,7 @@ test('probeTrafficSwitchUnits batches socket and service queries into one system
 test('validated snapshot fast path accepts producer-validated snapshots and rejects unmarked malformed payloads', async () => {
   const snapshot = markValidatedHostAppsSnapshot(
     HostAppsSnapshotSchema.parse({
-      schema: 'host-apps-snapshot/v3',
+      schema: 'host-apps-snapshot/v4',
       node: { nodeId: 'node-alpha', assignedAt: NOW },
       catalogRevision: 1,
       revisionSha256: 'a'.repeat(64),

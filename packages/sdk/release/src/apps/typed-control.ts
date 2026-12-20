@@ -20,11 +20,17 @@ export function controlAppsByCall(
   options?: AppsUnitControllerOptions,
 ): (call: AppsControlCall & { readonly caller: string }) => Promise<AppsControlAnswer> {
   return async (call) => {
-    if (call.persist && (call.action !== 'stop' || call.kind !== 'dev-stand')) {
+    if (
+      call.persist &&
+      (call.action !== 'stop' ||
+        (call.kind !== 'dev-stand' &&
+          call.kind !== 'ad-hoc' &&
+          call.kind !== 'quick-run'))
+    ) {
       return {
         status: 'failed',
         detail:
-          'dev-stand-args-invalid: persist keeps stopped dev-stand roles down; it goes with stop only',
+          'dev-stand-args-invalid: persist keeps stopped processes or dev-stand roles down; it goes with stop only',
       };
     }
     const target: AppsControlTarget = {

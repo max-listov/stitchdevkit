@@ -55,17 +55,17 @@ const DELEGATED_HELP_ENTRIES: ReadonlyArray<{
   {
     name: 'dev',
     description:
-      'Manage the current repository DEV stand over systemd (<explain|apply|up|down|restart|status|logs|remove> [options]).',
+      'Manage the current repository declared dev stand over systemd (Linux) or launchd (macOS) (<explain|apply|up|down|restart|status|ready|ports|graph|logs|remove> [options]).',
   },
   {
     name: 'process',
     description:
-      'Run and manage standalone systemd processes without a declaration file (<run|list|status|logs|restart|stop|delete|export> [options]).',
+      'Run and manage ad-hoc background daemons over systemd (Linux) or launchd (macOS) without a declaration file (<run|update|list|status|logs|restart|stop|delete|export> [options]).',
   },
   {
     name: 'run',
     description:
-      'Run a heavy command in the shared node queue and bounded scope (--label <name> [--project <id>] -- <command> ...).',
+      'Run a one-shot heavy command (test/build/gate) in the shared node admission queue — not a background daemon (--label <name> [--project <id>] -- <command> ...).',
   },
   {
     name: 'doctor',
@@ -111,7 +111,8 @@ const DELEGATED_HELP_ENTRIES: ReadonlyArray<{
   },
   {
     name: 'apps',
-    description: 'Read-only observation and deployment inspection CLI on a node.',
+    description:
+      'Observe and control host applications, declared dev stands, and ad-hoc processes on a node (<list|status|top|start|stop|restart|logs|doctor>).',
   },
   {
     name: 'apps-install',

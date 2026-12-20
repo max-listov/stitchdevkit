@@ -5,6 +5,11 @@ import { readdirOrEmpty } from '../../../src/fs-presence.ts';
 import { Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import { readBoundedRegularFileNoFollow } from '../dev-stand/ownership.ts';
 import {
+  type DevStandBootPolicy,
+  DevStandBootPolicySchema,
+  LoopbackReadinessUrlSchema,
+} from '../dev-stand/platform-schemas.ts';
+import {
   type LaunchdQuickRunOwnership,
   parseLaunchdQuickRunOwnership,
 } from '../supervisor/launchd-managed-ownership.ts';
@@ -17,8 +22,10 @@ import {
   DEFAULT_QUICK_RUN_STOP_TIMEOUT_MS,
   MAX_QUICK_RUN_STOP_TIMEOUT_MS,
   MIN_QUICK_RUN_STOP_TIMEOUT_MS,
+  QuickRunEnvironmentSchema,
   QuickRunNameSchema,
   type QuickRunProcessType,
+  QuickRunProjectSchema,
   QuickRunRefusal,
   type QuickRunRestartPolicy,
   QuickRunRestartPolicySchema,
@@ -38,6 +45,10 @@ const QuickRunEnvJsonSchema = z.record(z.string().min(1), z.string());
 /** Metadata recorded in `[X-StitchDevKit-QuickRun]` on a managed quick-run `.service` file. */
 export interface QuickRunOwnershipRecord {
   name: string;
+  project?: string;
+  environment?: string;
+  boot?: DevStandBootPolicy;
+  readinessUrl?: string;
   cwd: string;
   executable: string;
   args: readonly string[];
@@ -55,6 +66,10 @@ export interface QuickRunOwnershipRecord {
 /** Input metadata stamped into `[X-StitchDevKit-QuickRun]` before computing the digest. */
 interface QuickRunOwnershipStamp {
   name: string;
+  project?: string;
+  environment?: string;
+  boot?: DevStandBootPolicy;
+  readinessUrl?: string;
   cwd: string;
   executable: string;
   args: readonly string[];
@@ -93,6 +108,22 @@ export function ownedByQuickRun(
     `CpuPercent=${stamp.cpuPercent}`,
     `RestartPolicy=${encodeScalar(stamp.restart, 'X-StitchDevKit-QuickRun RestartPolicy')}`,
     `StopTimeoutMs=${stamp.stopTimeoutMs ?? DEFAULT_QUICK_RUN_STOP_TIMEOUT_MS}`,
+    ...(stamp.project !== undefined
+      ? [`Project=${encodeScalar(stamp.project, 'X-StitchDevKit-QuickRun Project')}`]
+      : []),
+    ...(stamp.environment !== undefined
+      ? [
+          `Environment=${encodeScalar(stamp.environment, 'X-StitchDevKit-QuickRun Environment')}`,
+        ]
+      : []),
+    ...(stamp.boot === 'manual'
+      ? [`Boot=${encodeScalar(stamp.boot, 'X-StitchDevKit-QuickRun Boot')}`]
+      : []),
+    ...(stamp.readinessUrl !== undefined
+      ? [
+          `ReadinessUrl=${encodeScalar(stamp.readinessUrl, 'X-StitchDevKit-QuickRun ReadinessUrl')}`,
+        ]
+      : []),
   ];
   const bodyDigest = sha256Hex(`${owned.join('\n')}\n`);
   const contents = `${[...owned, `Digest=${bodyDigest}`].join('\n')}\n`;
@@ -222,6 +253,41 @@ export function parseQuickRunOwnership(
     rawStopTimeoutMs === undefined
       ? null
       : PositiveIntStringSchema.safeParse(rawStopTimeoutMs);
+  const rawProject = values.get('Project');
+  const projectDecoded =
+    rawProject === undefined ? undefined : decodeSystemdScalar(rawProject);
+  const projectParsed =
+    rawProject === undefined
+      ? null
+      : projectDecoded === null
+        ? null
+        : QuickRunProjectSchema.safeParse(projectDecoded);
+  const rawEnvironment = values.get('Environment');
+  const environmentDecoded =
+    rawEnvironment === undefined ? undefined : decodeSystemdScalar(rawEnvironment);
+  const environmentParsed =
+    rawEnvironment === undefined
+      ? null
+      : environmentDecoded === null
+        ? null
+        : QuickRunEnvironmentSchema.safeParse(environmentDecoded);
+  const rawBoot = values.get('Boot');
+  const bootDecoded = rawBoot === undefined ? undefined : decodeSystemdScalar(rawBoot);
+  const bootParsed =
+    rawBoot === undefined
+      ? null
+      : bootDecoded === null
+        ? null
+        : DevStandBootPolicySchema.safeParse(bootDecoded);
+  const rawReadinessUrl = values.get('ReadinessUrl');
+  const readinessDecoded =
+    rawReadinessUrl === undefined ? undefined : decodeSystemdScalar(rawReadinessUrl);
+  const readinessParsed =
+    rawReadinessUrl === undefined
+      ? null
+      : readinessDecoded === null
+        ? null
+        : LoopbackReadinessUrlSchema.safeParse(readinessDecoded);
   const restartDecoded = decodeSystemdScalar(rawRestart);
   const restartParsed = QuickRunRestartPolicySchema.safeParse(restartDecoded);
   const digestParsed = Sha256HexSchema.safeParse(rawDigest);
@@ -244,6 +310,12 @@ export function parseQuickRunOwnership(
       (!stopTimeoutParsed.success ||
         stopTimeoutParsed.data < MIN_QUICK_RUN_STOP_TIMEOUT_MS ||
         stopTimeoutParsed.data > MAX_QUICK_RUN_STOP_TIMEOUT_MS)) ||
+    (rawProject !== undefined && (projectParsed === null || !projectParsed.success)) ||
+    (rawEnvironment !== undefined &&
+      (environmentParsed === null || !environmentParsed.success)) ||
+    (rawBoot !== undefined && (bootParsed === null || !bootParsed.success)) ||
+    (rawReadinessUrl !== undefined &&
+      (readinessParsed === null || !readinessParsed.success)) ||
     !digestParsed.success
   ) {
     return null;
@@ -251,6 +323,10 @@ export function parseQuickRunOwnership(
 
   return {
     name,
+    ...(projectParsed?.success ? { project: projectParsed.data } : {}),
+    ...(environmentParsed?.success ? { environment: environmentParsed.data } : {}),
+    ...(bootParsed?.success ? { boot: bootParsed.data } : {}),
+    ...(readinessParsed?.success ? { readinessUrl: readinessParsed.data } : {}),
     cwd,
     executable,
     args,
@@ -265,6 +341,38 @@ export function parseQuickRunOwnership(
         ? DEFAULT_QUICK_RUN_STOP_TIMEOUT_MS
         : stopTimeoutParsed.data,
     digest: digestParsed.data,
+  };
+}
+
+/** Read `User=` and `Group=` from the `[Service]` section of a rendered systemd `.service` unit. */
+export function parseSystemdServiceIdentity(contents: string | Uint8Array): {
+  user?: string;
+  group?: string;
+} {
+  const text =
+    typeof contents === 'string'
+      ? contents
+      : new TextDecoder('utf-8', { fatal: false }).decode(contents);
+  let insideService = false;
+  let user: string | undefined;
+  let group: string | undefined;
+  for (const rawLine of text.split('\n')) {
+    const line = rawLine.trim();
+    if (line.length === 0 || line.startsWith('#') || line.startsWith(';')) continue;
+    if (line.startsWith('[') && line.endsWith(']')) {
+      insideService = line === '[Service]';
+      continue;
+    }
+    if (!insideService) continue;
+    if (line.startsWith('User=') && user === undefined) {
+      user = line.slice('User='.length).trim() || undefined;
+    } else if (line.startsWith('Group=') && group === undefined) {
+      group = line.slice('Group='.length).trim() || undefined;
+    }
+  }
+  return {
+    ...(user !== undefined ? { user } : {}),
+    ...(group !== undefined ? { group } : {}),
   };
 }
 
@@ -284,7 +392,7 @@ export function verifyQuickRunOwnership(input: {
   if (parsed.name !== input.expectedName) {
     throw new QuickRunRefusal(
       'quick-run-ownership-refused',
-      `${input.unitPath} is owned by quick-run "${parsed.name}", not "${input.expectedName}"`,
+      `${input.unitPath} is owned by ad-hoc process "${parsed.name}", not "${input.expectedName}"`,
     );
   }
   return parsed;
@@ -306,7 +414,7 @@ export function verifyQuickRunLaunchdOwnership(input: {
   if (parsed.name !== input.expectedName) {
     throw new QuickRunRefusal(
       'quick-run-ownership-refused',
-      `${input.plistPath} is owned by quick-run "${parsed.name}", not "${input.expectedName}"`,
+      `${input.plistPath} is owned by ad-hoc process "${parsed.name}", not "${input.expectedName}"`,
     );
   }
   return parsed;

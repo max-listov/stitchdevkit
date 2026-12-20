@@ -1,8 +1,4 @@
 import { isValidLogSinceQuery } from '../host-apps/log-query.ts';
-import {
-  QUICK_RUN_DEV_HELP_COMMANDS,
-  QUICK_RUN_DEV_HELP_USAGE,
-} from '../quick-run/dev-dispatch.ts';
 import { DevStandRunnerRefusal } from './contract.ts';
 
 const DEVKIT_DEV_USAGE =
@@ -48,6 +44,7 @@ const ROLE_FILTER_COMMANDS: ReadonlySet<DevStandCommandName> = new Set([
 interface ParsedDevkitDevArgs {
   help: boolean;
   command: DevStandCommandName | null;
+  profile?: string;
   roles: string[];
   configPath?: string;
   user?: string;
@@ -71,7 +68,6 @@ interface ParsedDevkitDevArgs {
 export function renderDevkitDevHelpText(): string {
   return [
     DEVKIT_DEV_USAGE,
-    QUICK_RUN_DEV_HELP_USAGE,
     '',
     'Commands:',
     '  explain              Preview rendered systemd units or launchd plists and start/stop waves',
@@ -86,10 +82,10 @@ export function renderDevkitDevHelpText(): string {
     '  logs [role...]       Read or follow service logs (journald on Linux, log files on macOS)',
     '  remove               Stop, unload/disable, unlink managed units/plists, and prune policy',
     '                       (every surface and its journal: docs/architecture/dev-stands.md)',
-    ...QUICK_RUN_DEV_HELP_COMMANDS,
     '',
     'Options:',
     '  --config <path>      Explicit path to devkit.config.ts or devkit.dev.ts',
+    '  --profile <name>     Select one declared role profile (plus shared dependencies) on this OS',
     '  --user <name>        Target systemd User= account',
     '  --group <name>       Target systemd Group= name',
     '  --allow-root         Explicitly allow User=root when repository is owned by uid 0',
@@ -155,6 +151,9 @@ export function parseDevkitDevArgs(args: readonly string[]): ParsedDevkitDevArgs
     }
     if (token === '--config') {
       parsed.configPath = takeFlagValue(args, index, token);
+      index += 1;
+    } else if (token === '--profile') {
+      parsed.profile = takeFlagValue(args, index, token);
       index += 1;
     } else if (token === '--user') {
       parsed.user = takeFlagValue(args, index, token);
@@ -248,6 +247,12 @@ export function parseDevkitDevArgs(args: readonly string[]): ParsedDevkitDevArgs
     throw new DevStandRunnerRefusal(
       'dev-stand-args-invalid',
       '--apply and --no-apply cannot be combined',
+    );
+  }
+  if (parsed.profile !== undefined && parsed.command === 'remove') {
+    throw new DevStandRunnerRefusal(
+      'dev-stand-args-invalid',
+      '--profile cannot be combined with remove; remove tears down the stand on this OS',
     );
   }
   if (parsed.roles.length > 0 && !ROLE_FILTER_COMMANDS.has(parsed.command)) {

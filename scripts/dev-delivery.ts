@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import path from 'node:path';
 import { readNodeUpdateStatus } from '../packages/sdk/release/src/node/update/status.ts';
+import { describeFailure } from '../packages/sdk/release/src/terminal/failure-text.ts';
 import {
   inspectPackagePreviews,
   packageTreeSource,
@@ -124,7 +125,7 @@ export function refusalText(error: unknown): string | null {
     error instanceof SyntaxError
   )
     return null;
-  return error.message;
+  return describeFailure(error);
 }
 
 /**

@@ -205,6 +205,8 @@ export async function loadAndStartLaunchdAgent(input: {
   readonly runLaunchctl?: LaunchctlRunner;
   readonly sleep?: (ms: number) => Promise<void>;
   readonly startNow?: boolean;
+  /** Disable future automatic login/boot start after loading (used for `boot: 'manual'` / `--no-boot`). */
+  readonly disableAtBoot?: boolean;
 }): Promise<LoadLaunchdAgentResult> {
   const runLaunchctl = input.runLaunchctl ?? runLaunchctlCommand;
   const service = `${input.domain}/${input.label}`;
@@ -298,6 +300,11 @@ export async function loadAndStartLaunchdAgent(input: {
     }
   }
 
+  if (input.disableAtBoot) {
+    const disabled = await runLaunchctl(['disable', service]);
+    requireLaunchctlZero(disabled, `launchctl disable ${service}`);
+  }
+
   return {
     domain: input.domain,
     label: input.label,
@@ -318,6 +325,7 @@ export async function restartLaunchdAgent(input: {
   readonly expectPlistPath?: string;
   readonly runLaunchctl?: LaunchctlRunner;
   readonly sleep?: (ms: number) => Promise<void>;
+  readonly disableAtBoot?: boolean;
 }): Promise<RestartLaunchdAgentResult> {
   const runLaunchctl = input.runLaunchctl ?? runLaunchctlCommand;
   const service = `${input.domain}/${input.label}`;
@@ -334,6 +342,10 @@ export async function restartLaunchdAgent(input: {
     const previousRuns = parsed.runs;
     const kick = await runLaunchctl(['kickstart', '-k', service]);
     requireLaunchctlZero(kick, `launchctl kickstart -k ${service}`);
+    if (input.disableAtBoot) {
+      const disabled = await runLaunchctl(['disable', service]);
+      requireLaunchctlZero(disabled, `launchctl disable ${service}`);
+    }
     return {
       domain: input.domain,
       label: input.label,

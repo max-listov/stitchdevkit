@@ -1,10 +1,14 @@
 import type { AppsControlAction, AppsControlTarget } from '../apps-control/contract.ts';
 import type { HostAppRow } from '../host-apps/contract.ts';
-import { DEV_STAND_ZERO_RELEASE_SHA } from '../host-apps/dev-stand-discovery.ts';
 import {
   type HostAppsRestartObservation,
   observeHostAppsRestart,
 } from '../host-apps/restart-observation.ts';
+import {
+  appsGroupChildLabel,
+  appsGroupChildLabels,
+  isAdHocRow,
+} from './console-group-identity.ts';
 import { type AppsConsoleModel, selectedAppsItem } from './console-model.ts';
 import type { AppsUnitControlResult } from './console-remove.ts';
 import { isCompletedOneshot } from './console-telemetry.ts';
@@ -40,17 +44,19 @@ function controlTargetOf(
   rows: readonly HostAppRow[],
   units: readonly string[],
 ): AppsControlTarget {
-  const environments = new Set(rows.map((row) => row.identity.environment));
+  const managements = new Set(rows.map((row) => row.management));
   const kind =
-    environments.size === 1 && environments.has('quick-run')
-      ? 'quick-run'
-      : [...environments].every((environment) => environment === 'development')
+    managements.size === 1 && managements.has('ad-hoc')
+      ? 'ad-hoc'
+      : managements.size === 1 && managements.has('declared')
         ? 'dev-stand'
         : 'deployment';
   return {
     kind,
     id: label,
-    roles: [...new Set(rows.map((row) => row.process))].slice(0, 64),
+    roles: [
+      ...new Set(rows.map((row) => (isAdHocRow(row) ? row.alias : row.process))),
+    ].slice(0, 64),
     units: [...units].slice(0, 64),
   };
 }
@@ -68,11 +74,7 @@ const MANAGED_REMOVE_REFUSAL =
   'Cannot remove managed production deployment from console; use release retire';
 
 function isLocallyRemovableDevRow(row: HostAppRow): boolean {
-  return (
-    row.releaseSha === DEV_STAND_ZERO_RELEASE_SHA &&
-    (row.identity.environment === 'development' ||
-      row.identity.environment === 'quick-run')
-  );
+  return row.management !== 'release';
 }
 
 function formatActionVerb(action: AppsControlAction): string {
@@ -82,8 +84,14 @@ function formatActionVerb(action: AppsControlAction): string {
   return 'Restart';
 }
 
-function summarizeRoleNames(rows: readonly HostAppRow[]): string {
-  const names = rows.map((row) => row.process);
+function summarizeRoleNames(
+  rows: readonly HostAppRow[],
+  parentAlias: string | null = null,
+): string {
+  const labels = appsGroupChildLabels(rows, parentAlias);
+  const names = rows.map(
+    (row) => labels.get(row.selector) ?? appsGroupChildLabel(row, parentAlias),
+  );
   if (names.length <= 4) return names.join(', ');
   return `${names.slice(0, 3).join(', ')}, +${names.length - 3} more`;
 }
@@ -126,7 +134,7 @@ export function planAppsControlAction(
       if (units.length === 0) {
         return { kind: 'refused', message: `${alias} has no removable service units.` };
       }
-      const summary = `Remove ${alias} (${units.length} ${units.length === 1 ? 'unit' : 'units'}: ${summarizeRoleNames(allGroupRows)})`;
+      const summary = `Remove ${alias} (${units.length} ${units.length === 1 ? 'unit' : 'units'}: ${summarizeRoleNames(allGroupRows, alias)})`;
       return {
         kind: 'ready',
         pending: {
@@ -174,7 +182,7 @@ export function planAppsControlAction(
       }
     }
     const units = [...new Set(targets.flatMap((row) => (row.unit ? [row.unit] : [])))];
-    const summary = `${formatActionVerb(action)} ${alias} (${targets.length} ${targets.length === 1 ? 'process' : 'processes'}: ${summarizeRoleNames(targets)})`;
+    const summary = `${formatActionVerb(action)} ${alias} (${targets.length} ${targets.length === 1 ? 'process' : 'processes'}: ${summarizeRoleNames(targets, alias)})`;
     return {
       kind: 'ready',
       pending: {
@@ -221,7 +229,7 @@ export function planAppsControlAction(
   }
 
   if (action === 'restart') {
-    if (row.releaseSha !== DEV_STAND_ZERO_RELEASE_SHA && model.snapshot) {
+    if (row.management === 'release' && model.snapshot) {
       const frozen = observeHostAppsRestart(model.snapshot, row);
       if (frozen) {
         return {

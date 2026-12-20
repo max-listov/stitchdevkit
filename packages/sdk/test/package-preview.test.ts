@@ -251,4 +251,171 @@ describe('a family package preview', () => {
       'package-preview-command-removed',
     );
   });
+
+  test('preserves peerDependencies range alongside devDependencies through add and retire, while still refusing install-section duplicates', async () => {
+    const library = await tempRoot('package-preview-peer-lib-');
+    const consumerDir = await tempRoot('package-preview-peer-consumer-');
+    await writeFile(
+      path.join(library, 'package.json'),
+      `${JSON.stringify({ name: 'stitchdevkit', version: '0.320.0' }, null, 2)}\n`,
+    );
+    const manifestPath = path.join(consumerDir, 'package.json');
+    const peerRange = '>=0.320.0 <1';
+    const initialManifest = `${JSON.stringify(
+      {
+        name: '@sample/ui-library',
+        version: '0.1.0',
+        peerDependencies: {
+          stitchdevkit: peerRange,
+          [NAME]: '>=1.0.0 <2',
+        },
+        devDependencies: {
+          stitchdevkit: '0.320.0',
+          [NAME]: '1.0.0',
+        },
+      },
+      null,
+      2,
+    )}\n`;
+    await writeFile(manifestPath, initialManifest);
+
+    /* Positive: peerDependencies + devDependencies succeeds for preview add, inspect, and retire. */
+    const added = await previewPackage({
+      consumerRoot: consumerDir,
+      source: library,
+      confirm: true,
+      pack: async (_packageRoot, destination) => {
+        await writeFile(
+          path.join(destination, 'stitchdevkit-0.320.0.tgz'),
+          'sdk-preview',
+        );
+      },
+      treeSource: SOURCE,
+      install: noInstall,
+    });
+    expect(added.status).toBe('previewed');
+    expect(added.receipt).toMatchObject({
+      name: 'stitchdevkit',
+      version: '0.320.0',
+      npmVersion: '0.320.0',
+      declaredSpecs: { 'package.json': '0.320.0' },
+    });
+    const afterAdd = JSON.parse(await readFile(manifestPath, 'utf8'));
+    expect(afterAdd.peerDependencies.stitchdevkit).toBe(peerRange);
+    expect(afterAdd.devDependencies.stitchdevkit).toBe(`file:./${added.receipt.archive}`);
+    expect(afterAdd.overrides.stitchdevkit).toBe(`file:./${added.receipt.archive}`);
+    expect(await inspectPackagePreviews(consumerDir)).toEqual([
+      { status: 'intact', receipt: added.receipt },
+    ]);
+    await assertPackagePreviewsIntact(consumerDir);
+
+    /* Retire without --version restores devDependencies, removes overrides, and never touches peerDependencies. */
+    const retired = await retirePackagePreview({
+      consumerRoot: consumerDir,
+      name: 'stitchdevkit',
+      confirm: true,
+      install: noInstall,
+    });
+    expect(retired).toEqual({
+      status: 'retired',
+      manifests: ['package.json'],
+      pinned: 'the specs it replaced',
+    });
+    const afterRetire = JSON.parse(await readFile(manifestPath, 'utf8'));
+    expect(afterRetire.peerDependencies.stitchdevkit).toBe(peerRange);
+    expect(afterRetire.devDependencies.stitchdevkit).toBe('0.320.0');
+    expect(afterRetire.overrides).toBeUndefined();
+    expect(await inspectPackagePreviews(consumerDir)).toEqual([]);
+
+    /* Re-add and retire with explicit --version updates devDependencies only, keeping peerDependencies intact. */
+    await previewPackage({
+      consumerRoot: consumerDir,
+      source: library,
+      confirm: true,
+      pack: async (_packageRoot, destination) => {
+        await writeFile(
+          path.join(destination, 'stitchdevkit-0.320.0.tgz'),
+          'sdk-preview-v2',
+        );
+      },
+      treeSource: SOURCE,
+      install: noInstall,
+    });
+    await retirePackagePreview({
+      consumerRoot: consumerDir,
+      name: 'stitchdevkit',
+      version: '0.321.0',
+      confirm: true,
+      install: noInstall,
+    });
+    const afterVersionRetire = JSON.parse(await readFile(manifestPath, 'utf8'));
+    expect(afterVersionRetire.peerDependencies.stitchdevkit).toBe(peerRange);
+    expect(afterVersionRetire.devDependencies.stitchdevkit).toBe('0.321.0');
+    expect(afterVersionRetire.overrides).toBeUndefined();
+
+    /* Peer-only declaration (without an install section) is refused as undeclared and never rewritten. */
+    await writeFile(
+      manifestPath,
+      `${JSON.stringify(
+        {
+          name: '@sample/peer-only',
+          version: '0.1.0',
+          peerDependencies: { stitchdevkit: peerRange },
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    await expect(
+      previewPackage({
+        consumerRoot: consumerDir,
+        source: library,
+        confirm: true,
+        pack: async (_packageRoot, destination) => {
+          await writeFile(
+            path.join(destination, 'stitchdevkit-0.320.0.tgz'),
+            'sdk-preview',
+          );
+        },
+        treeSource: SOURCE,
+        install: noInstall,
+      }),
+    ).rejects.toThrow('package-preview-undeclared');
+    expect(
+      JSON.parse(await readFile(manifestPath, 'utf8')).peerDependencies.stitchdevkit,
+    ).toBe(peerRange);
+
+    /* Negative: duplicating in dependencies and devDependencies (even with peerDependencies) still refuses. */
+    await writeFile(
+      manifestPath,
+      `${JSON.stringify(
+        {
+          name: '@sample/conflict-lib',
+          version: '0.1.0',
+          dependencies: { stitchdevkit: '0.320.0' },
+          devDependencies: { stitchdevkit: '0.320.0' },
+          peerDependencies: { stitchdevkit: peerRange },
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    await expect(
+      previewPackage({
+        consumerRoot: consumerDir,
+        source: library,
+        confirm: true,
+        pack: async (_packageRoot, destination) => {
+          await writeFile(
+            path.join(destination, 'stitchdevkit-0.320.0.tgz'),
+            'sdk-preview',
+          );
+        },
+        treeSource: SOURCE,
+        install: noInstall,
+      }),
+    ).rejects.toThrow(
+      'package-preview-manifest-invalid: package.json declares stitchdevkit in multiple sections (dependencies, devDependencies)',
+    );
+  });
 });

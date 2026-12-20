@@ -25,6 +25,7 @@ function rowInput(name: string): z.input<typeof HostAppRowSchema> {
       environment: 'development',
       targetId: name,
     },
+    management: 'declared',
     selector: `fixture/primary/development/${name}`,
     alias: name,
     process: name,
@@ -47,7 +48,7 @@ function rowInput(name: string): z.input<typeof HostAppRowSchema> {
 
 function base(): HostAppsSnapshot {
   return HostAppsSnapshotSchema.parse({
-    schema: 'host-apps-snapshot/v3',
+    schema: 'host-apps-snapshot/v4',
     catalogRevision: 1,
     revisionSha256: 'b'.repeat(64),
     capturedAt: '2026-12-18T20:00:00.000Z',

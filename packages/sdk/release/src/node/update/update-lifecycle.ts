@@ -1,10 +1,9 @@
 import { access, constants, rm } from 'node:fs/promises';
-import path from 'node:path';
 import { type RunScratch, readConsumerOriginProfile } from '../../../../src/index.ts';
 import type { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
 import { readHostAppsProfile } from '../../host-apps/profile.ts';
 import { describeRunWorkloadFailure } from '../../run/workload/errors.ts';
-import { rotateLaunchdProcessLogs } from '../../supervisor/launchd-log-rotation.ts';
+import { rotateAllManagedLaunchdLogs } from '../../supervisor/launchd-log-maintenance.ts';
 import type { applyTrafficSwitchNode } from '../../traffic-switch/node-install.ts';
 import type { TrafficSwitchNodeLayout } from '../../traffic-switch/node-layout.ts';
 import { readInstalledAppsVersion } from '../commands/export-inventory.ts';
@@ -222,9 +221,7 @@ export async function preflightNodeUpdate(input: {
   if (paths.updateLog) await boundNodeUpdateLog(paths.updateLog);
   if (paths.platform === 'darwin' && paths.residentLogRoot && request.mode === 'apply') {
     try {
-      const outcomes = await rotateLaunchdProcessLogs(
-        path.join(paths.residentLogRoot, 'process'),
-      );
+      const outcomes = await rotateAllManagedLaunchdLogs(paths.residentLogRoot);
       for (const outcome of outcomes) {
         if (outcome.status === 'failed') {
           updateInput.onError?.(outcome.cause ?? new Error(outcome.detail));

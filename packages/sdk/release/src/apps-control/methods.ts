@@ -1,12 +1,19 @@
 import path from 'node:path';
 import type { Actor } from '../../../src/actor.ts';
+import { readdirOrEmpty } from '../../../src/fs-presence.ts';
 import { runDevkitDev } from '../dev-stand/bin.ts';
 import { DevStandRunnerRefusal } from '../dev-stand/contract.ts';
 import { findDevStandConfig } from '../dev-stand/discover.ts';
+import type { DevStandHostDriver } from '../dev-stand/host-driver.ts';
 import { readBoundedRegularFileNoFollow } from '../dev-stand/ownership.ts';
 import { parseDevStandOwnership } from '../dev-stand/ownership-section.ts';
 import { listInstalledDevStandUnitsByRoot } from '../node/dev-stands/unit-roles.ts';
 import { deleteQuickRun, restartQuickRun, stopQuickRun } from '../quick-run/lifecycle.ts';
+import { parseLaunchdDevStandOwnership } from '../supervisor/launchd-managed-ownership.ts';
+import {
+  devStandLaunchdLabel,
+  quickRunLaunchdLabel,
+} from '../supervisor/launchd-managed-plist.ts';
 import type {
   AppsControlAction,
   AppsControlAnswer,
@@ -35,25 +42,72 @@ export interface StandOfUnits {
   readonly allUnits: readonly string[];
 }
 
-/** The stand a unit file says it belongs to (`[X-StitchDevKit-DevStand]`), or null. */
-async function ownershipOf(systemdUnitDir: string, unit: string) {
-  const read = await readBoundedRegularFileNoFollow(path.join(systemdUnitDir, unit));
-  return read.status === 'present' ? parseDevStandOwnership(read.bytes) : null;
+/** The stand a unit/plist file says it belongs to, or null. */
+async function ownershipOf(input: {
+  readonly platform: NodeJS.Platform;
+  readonly systemdUnitDir: string;
+  readonly launchdAgentsDir?: string;
+  readonly unit: string;
+}): Promise<{ root: string; role: string } | null> {
+  if (input.platform === 'darwin') {
+    if (!input.launchdAgentsDir) return null;
+    const filename = input.unit.endsWith('.plist') ? input.unit : `${input.unit}.plist`;
+    const read = await readBoundedRegularFileNoFollow(
+      path.join(input.launchdAgentsDir, filename),
+    );
+    if (read.status !== 'present') return null;
+    const owned = parseLaunchdDevStandOwnership(read.bytes);
+    return owned === null ? null : { root: owned.root, role: owned.role };
+  }
+  const read = await readBoundedRegularFileNoFollow(
+    path.join(input.systemdUnitDir, input.unit),
+  );
+  if (read.status !== 'present') return null;
+  const owned = parseDevStandOwnership(read.bytes);
+  return owned === null ? null : { root: owned.root, role: owned.role };
+}
+
+async function listInstalledLaunchdStandLabelsByRoot(
+  launchdAgentsDir: string,
+  root: string,
+): Promise<string[]> {
+  const entries = await readdirOrEmpty(launchdAgentsDir);
+  const labels: string[] = [];
+  for (const name of entries.sort()) {
+    if (!name.endsWith('.plist')) continue;
+    const read = await readBoundedRegularFileNoFollow(path.join(launchdAgentsDir, name));
+    if (read.status !== 'present') continue;
+    const owned = parseLaunchdDevStandOwnership(read.bytes);
+    if (owned !== null && path.resolve(owned.root) === path.resolve(root)) {
+      labels.push(devStandLaunchdLabel(owned.unit));
+    }
+  }
+  return labels;
 }
 
 /**
- * Place each unit in the stand it belongs to from its `[X-StitchDevKit-DevStand]` ownership
- * section. Any unit without installed stand ownership is `unplaced`, and a request reaching one
+ * Place each unit or macOS launchd label in the stand it belongs to from its ownership marker.
+ * Any unit without installed stand ownership is `unplaced`, and a request reaching one
  * is refused whole.
  */
 export async function standsOfUnits(input: {
   readonly units: readonly string[];
   readonly systemdUnitDir: string;
+  readonly platform?: NodeJS.Platform;
+  readonly launchdAgentsDir?: string;
 }): Promise<{ stands: StandOfUnits[]; unplaced: string[] }> {
+  const platform = input.platform ?? 'linux';
   const byRoot = new Map<string, { roles: Set<string>; units: string[] }>();
   const unplaced: string[] = [];
   for (const unit of input.units) {
-    const owned = await ownershipOf(input.systemdUnitDir, unit);
+    const owned = await ownershipOf({
+      platform,
+      systemdUnitDir: input.systemdUnitDir,
+      ...(input.launchdAgentsDir !== undefined
+        ? { launchdAgentsDir: input.launchdAgentsDir }
+        : {}),
+      unit,
+    });
     if (owned === null) {
       unplaced.push(unit);
       continue;
@@ -66,8 +120,11 @@ export async function standsOfUnits(input: {
   const stands: StandOfUnits[] = [];
   for (const [root, stand] of byRoot) {
     const allUnits = new Set<string>();
-    for (const unit of await installedUnitsOfRoot(input.systemdUnitDir, root))
-      allUnits.add(unit);
+    const installed =
+      platform === 'darwin' && input.launchdAgentsDir !== undefined
+        ? await listInstalledLaunchdStandLabelsByRoot(input.launchdAgentsDir, root)
+        : await installedUnitsOfRoot(input.systemdUnitDir, root);
+    for (const unit of installed) allUnits.add(unit);
     stands.push({
       root,
       roles: [...stand.roles].sort(),
@@ -167,13 +224,19 @@ export async function controlQuickRun(
     readonly name: string;
     readonly action: AppsControlAction;
     readonly stateRoot: string;
+    readonly platform?: NodeJS.Platform;
+    readonly persist?: boolean;
+    readonly driver?: DevStandHostDriver;
   },
 ): Promise<AppsControlAnswer> {
+  const platform = input.platform ?? input.driver?.platform ?? process.platform;
+  const unitName =
+    platform === 'darwin' ? quickRunLaunchdLabel(input.name) : `${input.name}.service`;
   const target: AppsControlTarget = {
-    kind: 'quick-run',
+    kind: 'ad-hoc',
     id: input.name,
     roles: [],
-    units: [`${input.name}.service`],
+    units: [unitName],
   };
   try {
     await auditedAppsControl(
@@ -187,9 +250,18 @@ export async function controlQuickRun(
         ...(input.env ? { env: input.env } : {}),
       },
       async () => {
-        if (input.action === 'stop') await stopQuickRun({ name: input.name });
-        else if (input.action === 'remove') await deleteQuickRun({ name: input.name });
-        else await restartQuickRun({ name: input.name });
+        const driverOpt = input.driver ? { driver: input.driver } : {};
+        if (input.action === 'stop') {
+          await stopQuickRun({
+            name: input.name,
+            ...(input.persist ? { persist: true } : {}),
+            ...driverOpt,
+          });
+        } else if (input.action === 'remove') {
+          await deleteQuickRun({ name: input.name, ...driverOpt });
+        } else {
+          await restartQuickRun({ name: input.name, ...driverOpt });
+        }
       },
       () => ({ outcome: 'ok' }),
     );

@@ -4,7 +4,7 @@ description: Single devkit binary replacing the 12 legacy devkit-* commands, wit
 type: architecture
 status: active
 created: 2026-12-09 20:17 +04:00
-updated: 2026-12-16 16:45 +04:00
+updated: 2026-12-19 17:46 +04:00
 ---
 
 # Unified `devkit` CLI
@@ -68,7 +68,7 @@ come from `environmentNames.required` and `app.env` as before.
 
 - Every CLI refusal prints an actionable `Next: devkit ...` command (`formatCliError`, `suggestNextCommand`).
 - When release verification or a probe fails, the engine immediately captures bounded, secret-redacted tails (`failedRoleLogs`, up to 40 lines / 8 KiB per role) from the failing role's logs and surfaces them in stderr, the attempt receipt, and `ReleaseCommandResult.failure.failedRoleLogs`.
-- `detectCliEnvironment` automatically detects coding agents and non-interactive shells (`CI`, `CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`, `CODEX_*`, `ANTIGRAVITY_*`, `AI_AGENT`, `DEVKIT_NON_INTERACTIVE`, `NO_COLOR`, `TERM=dumb`, `!stdoutTty`). Under any of these signals, CLI output contains zero ANSI escape sequences and skips all interactive prompts.
+- `detectCliEnvironment` automatically detects active coding-agent sessions and non-interactive shells from an explicit runtime allowlist (`CI`, `CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`, `CODEX_THREAD_ID`, `CODEX_SESSION_ID`, `CODEX_SANDBOX`, `CODEX_SANDBOX_NETWORK_DISABLED`, `CODEX_CI`, `CODEX_NON_INTERACTIVE`, `CODEX_TOOL_CALL_ID`, `CODEX_MANAGED_BY_{NPM,BUN,PNPM,VITE_PLUS}`, `ANTIGRAVITY_AGENT`, `ANTIGRAVITY_CONVERSATION_ID`, `ANTIGRAVITY_ROOT_CONVERSATION_ID`, `ANTIGRAVITY_TRAJECTORY_ID`, `AGY_CONVERSATION_ID`, `OPENCODE`, `OPENCODE_SESSION_ID`, `AI_AGENT`, `DEVKIT_NON_INTERACTIVE`, `NO_COLOR`, `TERM=dumb`, `!stdoutTty`). Static vendor, editor, or daemon configuration variables such as `CODEX_APP_SERVER_USE_LOCAL_DAEMON`, `CODEX_HOME`, or `ANTIGRAVITY_APP_DATA_DIR` are ignored so interactive human terminals keep TUI and ANSI color output. Under any active agent or non-interactive signal, CLI output contains zero ANSI escape sequences and skips all interactive prompts.
 
 ## Published Zod output schemas (`stitchdevkit/cli`)
 

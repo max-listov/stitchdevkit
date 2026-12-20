@@ -71,6 +71,7 @@ function row(index: number) {
       environment: 'development',
       targetId: `p${index}`,
     },
+    management: 'release',
     selector: `fixture/terminal/development/p${index}`,
     alias: `app-${index}`,
     process: 'main',
@@ -98,7 +99,7 @@ function row(index: number) {
 }
 function snapshot(rows = [row(0), row(1)]) {
   return HostAppsSnapshotSchema.parse({
-    schema: 'host-apps-snapshot/v3',
+    schema: 'host-apps-snapshot/v4',
     catalogRevision: 1,
     revisionSha256: 'b'.repeat(64),
     capturedAt: '2026-10-02T13:00:00.000Z',
@@ -353,7 +354,18 @@ describe('apps console state and input boundaries', () => {
       expect(rendered).not.toContain('\r');
       expect(rendered).not.toContain('\u202e');
     }
-    expect(renderAppsSnapshot(snapshot([hostile]))).not.toContain('\u001b');
+    const hostileSnapshot = renderAppsSnapshot(
+      snapshot([{ ...hostile, process: 'main\tinjected\nline' }]),
+    );
+    expect(hostileSnapshot).not.toContain('\u001b');
+    expect(hostileSnapshot).not.toContain('\u202e');
+    expect(hostileSnapshot).not.toMatch(/[\u2500-\u257f]/);
+    const hostileLines = hostileSnapshot.trimEnd().split('\n');
+    const hostileHeader = hostileLines.indexOf(
+      'APP\tSTATE\tPID\tCPU\tMEM\tRESTARTS\tUPTIME\tRELEASE',
+    );
+    expect(hostileHeader).toBeGreaterThan(-1);
+    expect(hostileLines[hostileHeader + 1]?.split('\t')).toHaveLength(8);
   });
   test('column header and End paging keep the final selected row and footer inside each viewport', () => {
     for (const dimensions of [
@@ -574,6 +586,7 @@ describe('apps console state and input boundaries', () => {
                     alias: 'app-0',
                     unit: 'app-0.service',
                     source: 'release',
+                    management: 'release',
                     presentation: null,
                     productRelease: '2.4.0',
                     releaseSha: 'a'.repeat(40),
@@ -918,13 +931,11 @@ describe('apps console state and input boundaries', () => {
     expect(wideVisible).toContain('2h ago');
     expect(wideVisible).not.toContain('INSPECTOR');
 
-    // Static snapshot renders clean rounded Unicode borders with zero ANSI escapes
-    const plain = renderAppsSnapshot(snapshot([running, stopped, failed]), {
-      width: 120,
-    });
+    // Static snapshot renders compact flat TSV with zero ANSI escapes and zero box-drawing characters
+    const plain = renderAppsSnapshot(snapshot([running, stopped, failed]));
     expect(plain).not.toContain('\u001b');
-    expect(plain).toContain('╭');
-    expect(plain).toContain('╰');
+    expect(plain).not.toMatch(/[\u2500-\u257f]/);
+    expect(plain).toContain('APP\tSTATE\tPID\tCPU\tMEM\tRESTARTS\tUPTIME\tRELEASE');
     expect(plain).toContain('42.5%');
     expect(plain).toContain('—');
   });
@@ -1200,29 +1211,30 @@ describe('apps console state and input boundaries', () => {
     expect(model.collection.selectedKey).toBe(api.selector);
     expect(Bun.stripANSI(renderAppsTui(model))).toContain('g group');
 
-    // Static plain snapshot hides completed oneshot by default and keeps clean group totals
-    const plainGrouped = renderAppsSnapshot(
+    // Static plain snapshot is flat (one TSV line per process), hides completed oneshot by default, and uses zero box-drawing
+    const plainCompact = renderAppsSnapshot(
       snapshot([migrate, api, web, solo, unmeasuredA, unmeasuredB]),
-      { width: 120, activity },
+      { activity },
     );
-    expect(plainGrouped).not.toContain('\u001b');
-    expect(plainGrouped).toContain('▼ app-a');
-    expect(plainGrouped).toContain('2 roles');
-    expect(plainGrouped).toContain('├─ api');
-    expect(plainGrouped).toContain('└─ web');
-    expect(plainGrouped).not.toContain('db-migrate');
-    expect(plainGrouped).not.toContain('≥18.0%');
-    expect(plainGrouped).toContain('18.0%');
-    expect(plainGrouped).toContain('1 init hidden');
-    expect(plainGrouped).toContain('solo/bot');
+    expect(plainCompact).not.toContain('\u001b');
+    expect(plainCompact).not.toMatch(/[\u2500-\u257f]/);
+    expect(plainCompact).not.toContain('▼ app-a');
+    expect(plainCompact).toContain(
+      'APP\tSTATE\tPID\tCPU\tMEM\tRESTARTS\tUPTIME\tRELEASE',
+    );
+    expect(plainCompact).toContain('app-a/api\trunning\t2001\t12.5%\t256 MiB\t1\t');
+    expect(plainCompact).toContain('app-a/web\trunning\t2002\t5.5%\t512 MiB\t2\t');
+    expect(plainCompact).not.toContain('db-migrate');
+    expect(plainCompact).toContain('1 init hidden');
+    expect(plainCompact).toContain('solo/bot\t');
 
-    // Explicit showCompletedJobs: true in plain snapshot reveals completed oneshots
+    // Explicit showCompletedJobs: true in plain snapshot reveals completed oneshots at the end
     const plainWithJobs = renderAppsSnapshot(
       snapshot([migrate, api, web, solo, unmeasuredA, unmeasuredB]),
-      { width: 120, activity, showCompletedJobs: true },
+      { activity, showCompletedJobs: true },
     );
-    expect(plainWithJobs).toContain('└─ db-migrate');
-    expect(plainWithJobs).toContain('done (oneshot)');
+    expect(plainWithJobs).not.toMatch(/[\u2500-\u257f]/);
+    expect(plainWithJobs).toContain('app-a/db-migrate\tdone (oneshot)\t');
   });
 
   test('group metrics honor metricEvidence, mark partial sums explicitly, and suppress RAM % bar unless every role is measured and bounded', () => {
@@ -1297,12 +1309,12 @@ describe('apps console state and input boundaries', () => {
     expect(partialTui).toContain('Restarts   ≥2 (1/2 measured)');
     expect(partialTui).not.toContain('33%');
 
-    const partialPlain = renderAppsSnapshot(snapshot([measuredRole, unmeasuredRole]), {
-      width: 120,
-    });
-    expect(partialPlain).toContain('≥12.5%');
-    expect(partialPlain).toContain('≥512 MiB');
-    expect(partialPlain).toContain('≥2');
+    const partialPlain = renderAppsSnapshot(snapshot([measuredRole, unmeasuredRole]));
+    expect(partialPlain).not.toMatch(/[\u2500-\u257f]/);
+    expect(partialPlain).toContain('CPU 12.5% · 1/2 measured');
+    expect(partialPlain).toContain('MEM 512 MiB · 1/2 measured');
+    expect(partialPlain).toContain('partial/api\trunning\t');
+    expect(partialPlain).toContain('partial/worker\trunning\t');
 
     // Negative control: one unlimited role must NEVER produce a >100% bar against the other role's limit
     const boundedHeavy = HostAppRowSchema.parse({
@@ -1524,7 +1536,7 @@ describe('apps console state and input boundaries', () => {
     expect(tui).toContain('2 unexpected');
     expect(tui).toContain('2 retired');
 
-    const plain = renderAppsSnapshot(snapshot(allRows), { width: 140 });
+    const plain = renderAppsSnapshot(snapshot(allRows));
     expect(plain).toContain('2 missing');
     expect(plain).toContain('2 unknown');
     expect(plain).toContain('2 unexpected');
@@ -2021,7 +2033,10 @@ describe('apps console state and input boundaries', () => {
       }),
     ).toBe(0);
     const listText = listOut.join('');
-    expect(listText).toContain('4 roles');
+    expect(listText).not.toMatch(/[\u2500-\u257f]/);
+    expect(listText).toContain('2 init hidden');
+    expect(listText).toContain('chat/backend\trunning\t');
+    expect(listText).toContain('chat/frontend\trunning\t');
     expect(listText).toContain('12.5%');
     expect(listText).not.toContain('≥12.5%');
     expect(listText).not.toContain('db-migrate');
@@ -2069,6 +2084,7 @@ describe('apps console state and input boundaries', () => {
     const schoolBackend = HostAppRowSchema.parse({
       ...row(0),
       identity: { ...row(0).identity, projectId: 'school-app' },
+      management: 'declared',
       selector: 'suite/school/development/backend',
       alias: 'school-app',
       process: 'backend',
@@ -2079,6 +2095,7 @@ describe('apps console state and input boundaries', () => {
     const schoolFrontend = HostAppRowSchema.parse({
       ...row(1),
       identity: { ...row(1).identity, projectId: 'school-app' },
+      management: 'declared',
       selector: 'suite/school/development/frontend',
       alias: 'school-app',
       process: 'frontend',
@@ -2089,6 +2106,7 @@ describe('apps console state and input boundaries', () => {
     const stoppedBot = HostAppRowSchema.parse({
       ...row(2),
       identity: { ...row(2).identity, projectId: 'solo-bot' },
+      management: 'declared',
       selector: 'suite/bot/development/bot',
       alias: 'solo-bot',
       process: 'bot',

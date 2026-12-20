@@ -113,9 +113,11 @@ func (t *Target) serveWebSocket(w http.ResponseWriter, r *http.Request, f *fligh
 	err = writeSwitching(client, res)
 	pair.toClient.Unlock()
 	if err != nil {
+		recordObservedStatus(w, 499)
 		pair.shut()
 		return
 	}
+	recordObservedStatus(w, http.StatusSwitchingProtocols)
 	pair.run()
 }
 

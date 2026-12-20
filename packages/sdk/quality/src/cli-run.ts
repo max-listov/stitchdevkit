@@ -4,6 +4,7 @@ import { runCheck } from './cli-check.ts';
 import { runClientSourceNames } from './cli-client-source-names.ts';
 import { type CliCommand, CliExit, type ProcessEnvironment } from './cli-context.ts';
 import { runDeclaredRequirements } from './cli-declared-requirements.ts';
+import { runDocBlocks } from './cli-doc-blocks.ts';
 import { runEpochs } from './cli-epochs.ts';
 import { runEvidence } from './cli-evidence.ts';
 import { runGateStatus } from './cli-gate-status.ts';
@@ -39,6 +40,7 @@ const OPERATIONS: Record<string, CliCommand> = {
   'workspace-versions': runWorkspaceVersions,
   'rule-links': runRuleLinks,
   backlog: runBacklog,
+  'doc-blocks': runDocBlocks,
   evidence: runEvidence,
   epochs: runEpochs,
   'declared-requirements': runDeclaredRequirements,
@@ -52,7 +54,7 @@ const OPERATIONS: Record<string, CliCommand> = {
   'client-source-names': runClientSourceNames,
 };
 const PATH_OPERATIONS = ['scan'];
-const JSON_OPERATIONS = new Set(['gate-status', 'client-source-names']);
+const JSON_OPERATIONS = new Set(['gate-status', 'client-source-names', 'doc-blocks']);
 
 /** `test` is not in the table: its arguments after `--` belong to `bun test`, so it leaves before the flag registry reads them. */
 const USAGE = `Usage: devkit-quality <${[...Object.keys(OPERATIONS), 'test'].join('|')}> [paths...] [--write] [--write-stages <a,b>] [--fields <a,b>] [--keys <a,b>] [--backlog-roots <a,b>] [--documentation-roots <a,b>] [--repository-key <owner/repo>] [--require <field:date>] [--epochs-dir <path>] [--due] [--now <iso>]`;

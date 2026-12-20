@@ -15,14 +15,39 @@ export interface CliEnvironmentInput {
   readonly noColor?: string | null;
 }
 
-const DIRECT_AGENT_VARIABLES: readonly string[] = [
+/**
+ * Explicit runtime markers exported by active coding-agent sessions or
+ * non-interactive overrides.
+ *
+ * Static user, editor, or daemon configuration variables sharing a vendor
+ * prefix (for example `CODEX_APP_SERVER_USE_LOCAL_DAEMON`, `CODEX_HOME`, or
+ * `ANTIGRAVITY_APP_DATA_DIR`) are deliberately excluded so interactive human
+ * terminals retain full TUI and ANSI color capabilities.
+ */
+const AGENT_SESSION_VARIABLES: readonly string[] = [
   'CLAUDECODE',
   'CLAUDE_CODE_ENTRYPOINT',
   'AI_AGENT',
   'DEVKIT_NON_INTERACTIVE',
+  'CODEX_THREAD_ID',
+  'CODEX_SESSION_ID',
+  'CODEX_SANDBOX',
+  'CODEX_SANDBOX_NETWORK_DISABLED',
+  'CODEX_CI',
+  'CODEX_NON_INTERACTIVE',
+  'CODEX_TOOL_CALL_ID',
+  'CODEX_MANAGED_BY_NPM',
+  'CODEX_MANAGED_BY_BUN',
+  'CODEX_MANAGED_BY_PNPM',
+  'CODEX_MANAGED_BY_VITE_PLUS',
+  'ANTIGRAVITY_AGENT',
+  'ANTIGRAVITY_CONVERSATION_ID',
+  'ANTIGRAVITY_ROOT_CONVERSATION_ID',
+  'ANTIGRAVITY_TRAJECTORY_ID',
+  'AGY_CONVERSATION_ID',
+  'OPENCODE',
+  'OPENCODE_SESSION_ID',
 ];
-
-const AGENT_PREFIXES: readonly string[] = ['CODEX_', 'ANTIGRAVITY_'];
 
 function isTruthyVariable(value: string | undefined): boolean {
   if (value === undefined) return false;
@@ -40,16 +65,8 @@ function isTruthyVariable(value: string | undefined): boolean {
 export function detectAgentSignal(
   env: Readonly<Record<string, string | undefined>> = Bun.env,
 ): string | null {
-  for (const name of DIRECT_AGENT_VARIABLES) {
+  for (const name of AGENT_SESSION_VARIABLES) {
     if (isTruthyVariable(env[name])) return name;
-  }
-  for (const key of Object.keys(env).sort()) {
-    if (
-      AGENT_PREFIXES.some((prefix) => key.startsWith(prefix)) &&
-      isTruthyVariable(env[key])
-    ) {
-      return key;
-    }
   }
   return null;
 }

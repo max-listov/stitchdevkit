@@ -1,6 +1,6 @@
 {
   "name": "stitchdevkit",
-  "version": "0.320.0",
+  "version": "0.321.0",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -48,6 +48,7 @@
     "./quality/passport": "./quality/src/passport-entry.ts",
     "./quality/backlog": "./quality/src/backlog-entry.ts",
     "./quality/backlog/browser": "./quality/src/backlog-browser-entry.ts",
+    "./quality/document-blocks": "./quality/src/document-blocks-entry.ts",
     "./quality/requirements": "./quality/src/requirements-entry.ts",
     "./quality/policy": "./quality/src/policy-entry.ts"
   },

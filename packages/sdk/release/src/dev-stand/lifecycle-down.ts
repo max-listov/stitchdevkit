@@ -17,11 +17,14 @@ import {
   type DevStandSystemdUnitSnapshot,
   isSystemdUnitActive,
   requireSystemctlZero,
-  selectDevStandRoleIds,
   waveStopCommandTimeoutMs,
 } from './host-driver.ts';
 import { downLaunchdDevStand } from './launchd-down.ts';
 import { readBoundedRegularFileNoFollow, verifyDevStandOwnership } from './ownership.ts';
+import {
+  filterDevStandForPlatform,
+  selectDevStandRoleIdsForProfile,
+} from './profile-selection.ts';
 import { dependencyRoleIds } from './role-dependencies.ts';
 import { devStandInstalledUnit, devStandRoleUnits } from './role-units.ts';
 
@@ -113,11 +116,12 @@ export async function assertSelectedUnitsOwned(
 export async function downDevStand(input: {
   declaration: DevStandDeclaration;
   repoRoot: string;
+  profile?: string;
   roles?: readonly string[];
   driver?: DevStandHostDriver;
   /**
-   * Keep the roles down after a reboot too: their units are disabled after they stop. Without it a
-   * stop lasts until the next boot, which starts every enabled unit; `up` enables them again.
+   * Keep the roles down after a reboot/login too: disables their units/agents after stopping.
+   * Without it, a stop lasts until the next boot/login; `up` re-enables auto-boot roles.
    */
   persist?: boolean;
 }): Promise<DownDevStandResult> {
@@ -125,27 +129,27 @@ export async function downDevStand(input: {
   assertSupportedHost(driver, 'down');
   assertRootForSystemUnitDir(driver, 'down');
 
-  const selectedIds = selectDevStandRoleIds(input.declaration, input.roles);
+  const osDeclaration = filterDevStandForPlatform(input.declaration, driver.platform);
+  const selectedIds = selectDevStandRoleIdsForProfile({
+    osDeclaration,
+    ...(input.profile !== undefined ? { profile: input.profile } : {}),
+    ...(input.roles !== undefined ? { roles: input.roles } : {}),
+  });
   if (driver.platform === 'darwin') {
-    if (input.persist) {
-      throw new DevStandRunnerRefusal(
-        'dev-stand-args-invalid',
-        "down --persist is a systemd stand's: a LaunchAgent of a stand loads at the next login whatever it was",
-      );
-    }
     return await downLaunchdDevStand({
-      declaration: input.declaration,
+      declaration: osDeclaration,
       repoRoot: input.repoRoot,
       selectedIds,
       driver,
+      persist: Boolean(input.persist),
     });
   }
-  const roleById = new Map(input.declaration.roles.map((role) => [role.id, role]));
+  const roleById = new Map(osDeclaration.roles.map((role) => [role.id, role]));
   const canonicalRepoRoot = await realpath(input.repoRoot);
-  const unitsOf = (role: DevStandRole) => devStandRoleUnits(input.declaration.id, role);
-  const liveSnapshots = await driver.showUnits(input.declaration.roles.flatMap(unitsOf));
+  const unitsOf = (role: DevStandRole) => devStandRoleUnits(osDeclaration.id, role);
+  const liveSnapshots = await driver.showUnits(osDeclaration.roles.flatMap(unitsOf));
   await assertSelectedUnitsOwned(
-    input.declaration,
+    osDeclaration,
     selectedIds,
     roleById,
     canonicalRepoRoot,
@@ -156,14 +160,14 @@ export async function downDevStand(input: {
   const activeUnitsOf = (role: DevStandRole) =>
     unitsOf(role).filter((unit) => isSystemdUnitActive(liveSnapshots.get(unit)));
   const liveRunningRoleIds = new Set<string>();
-  for (const role of input.declaration.roles) {
+  for (const role of osDeclaration.roles) {
     if (activeUnitsOf(role).length > 0) liveRunningRoleIds.add(role.id);
   }
 
   let stopWaves: string[][];
   try {
     stopWaves = processStopWaves(
-      roleGraphNodes(input.declaration),
+      roleGraphNodes(osDeclaration),
       new Set(selectedIds),
       liveRunningRoleIds,
     );

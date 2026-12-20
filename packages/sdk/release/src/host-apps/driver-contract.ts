@@ -76,6 +76,8 @@ export interface HostAppsDriver {
     options?: HostAppsReadOptions,
   ): Promise<ReadonlyMap<string, HostAppsSystemdObservation>>;
   restart(unit: string, options?: HostAppsReadOptions): Promise<void>;
+  /** Stop one systemd unit cleanly (`systemctl stop -- <unit>`). */
+  stop?(unit: string, options?: HostAppsReadOptions): Promise<void>;
   journal(
     unit: string,
     lines: number,

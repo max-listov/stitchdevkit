@@ -36,6 +36,7 @@ const SWITCHES = [
   '--audit-participants',
   '--due',
   '--json',
+  '--schemas',
 ];
 
 type ParsedArguments =

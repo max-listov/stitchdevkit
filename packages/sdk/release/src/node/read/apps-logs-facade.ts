@@ -5,6 +5,10 @@ import {
   type OpenEnumValue,
 } from '../../contract/node-contract-shape.ts';
 import { parseLogSinceInstant } from '../../host-apps/log-query.ts';
+import {
+  type HostAppManagement,
+  HostAppManagementSchema,
+} from '../../host-apps/management-contract.ts';
 import type {
   NodeTargetLogFrom,
   NodeTargetLogPage,
@@ -50,7 +54,8 @@ export interface NodeAppsFilter {
   readonly environment?: string;
   readonly unit?: string;
   readonly role?: string;
-  readonly source?: 'release' | 'dev-stand' | 'quick-run';
+  readonly source?: 'release' | 'dev-stand' | 'ad-hoc';
+  readonly management?: HostAppManagement;
 }
 
 /** Normalized application row returned across Linux Unix socket, macOS launchd, and StitchWire. */
@@ -63,6 +68,7 @@ export const NodeAppSummarySchema = z.strictObject({
   alias: z.string().min(1).nullable(),
   unit: z.string().min(1),
   source: z.string().min(1),
+  management: HostAppManagementSchema,
   state: z.string().min(1),
   condition: z.string().min(1),
   incident: z.string().min(1).nullable(),
@@ -243,6 +249,9 @@ export function filterNodeAppSummaries(
     if (filter.unit !== undefined && item.unit !== filter.unit) return false;
     if (filter.role !== undefined && item.role !== filter.role) return false;
     if (filter.source !== undefined && item.source !== filter.source) return false;
+    if (filter.management !== undefined && item.management !== filter.management) {
+      return false;
+    }
     return true;
   });
 }
@@ -264,12 +273,26 @@ function openEnumText(value: OpenEnumValue<string>): string {
   return isUnknownEnumValue(value) ? value.raw : value;
 }
 
+function inferManagementFromSource(source: string): HostAppManagement {
+  if (source === 'ad-hoc' || source === 'quick-run') return 'ad-hoc';
+  if (source === 'dev-stand') return 'declared';
+  return 'release';
+}
+
 function projectSnapshotAppItem(
   item: AppsSectionData['items'][number],
   capturedAt: string,
 ): NodeAppSummary {
   const state = openEnumText(item.state);
   const incident = openEnumText(item.incident);
+  const rawSource = openEnumText(item.source);
+  const source = rawSource === 'quick-run' ? 'ad-hoc' : rawSource;
+  const rawManagement =
+    item.management !== undefined ? openEnumText(item.management) : undefined;
+  const parsedManagement = HostAppManagementSchema.safeParse(rawManagement);
+  const management = parsedManagement.success
+    ? parsedManagement.data
+    : inferManagementFromSource(source);
   return {
     selector: item.selector,
     projectId: item.deployment.projectId,
@@ -278,7 +301,8 @@ function projectSnapshotAppItem(
     role: item.role,
     alias: item.alias,
     unit: item.unit,
-    source: openEnumText(item.source),
+    source,
+    management,
     state,
     condition: item.condition,
     incident: incident === 'none' ? null : incident,

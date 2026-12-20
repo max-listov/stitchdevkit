@@ -19,6 +19,7 @@ import {
 } from '../release/sealed-identity.ts';
 import { withKernelFileLock } from '../system/kernel-file-lock.ts';
 import { type HostAppsCatalog, HostAppsCatalogSchema } from './contract.ts';
+import { clearOperatorStoppedForDeployment } from './operator-stopped.ts';
 import { hostAppsPlatformPaths } from './paths.ts';
 
 export const DEFAULT_HOST_APPS_CATALOG_FILE = '/var/lib/stitchdevkit/apps/catalog.json';
@@ -344,7 +345,13 @@ export async function registerHostAppsDeployment(input: {
         input.catalogFile,
         `${JSON.stringify(next, null, 2)}\n`,
       );
-    else await writeHostAppsCatalogUnderLock(input.catalogFile, next);
+    else {
+      await writeHostAppsCatalogUnderLock(input.catalogFile, next);
+      await clearOperatorStoppedForDeployment({
+        stateRoot: path.dirname(input.catalogFile),
+        identity: input.manifest.identity,
+      });
+    }
     return next;
   });
 }
@@ -457,6 +464,10 @@ export async function unregisterHostAppsDeployment(input: {
       deployments,
     });
     await writeHostAppsCatalogUnderLock(input.catalogFile, next);
+    await clearOperatorStoppedForDeployment({
+      stateRoot: path.dirname(input.catalogFile),
+      identity: input.identity,
+    });
     return {
       catalog: next,
       removed: true,

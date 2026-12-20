@@ -53,6 +53,8 @@ const ACTION_COMMANDS: ReadonlySet<string> = new Set([
   'reconcile',
   'identity-cutover-preview',
   'identity-cutover-execute',
+  'start',
+  'stop',
   'restart',
 ]);
 const READ_COMMANDS: ReadonlySet<string> = new Set([
@@ -396,6 +398,8 @@ export async function runHostAppsCli(input: {
     },
     'observation-retired-source-preview': { positionals: [] },
     'observation-retired-source-recover': { positionals: [] },
+    start: { positionals: ['target'] },
+    stop: { positionals: ['target'] },
     restart: { positionals: ['target'] },
     ports: { positionals: [] },
     'ports-reconcile': { positionals: ['projects'] },

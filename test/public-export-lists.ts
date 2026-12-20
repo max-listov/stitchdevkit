@@ -329,6 +329,7 @@ export const QUALITY_SUBPATHS: PublicList = {
   './passport': null,
   './backlog': null,
   './backlog/browser': null,
+  './document-blocks': null,
   './requirements': null,
   './policy': null,
 };

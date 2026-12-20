@@ -14,6 +14,7 @@ import {
 } from '../contract/project-schema.ts';
 import { ReleaseRefusal } from '../contract/release-refusal.ts';
 import { DevStandLifecycleShape } from '../dev-stand/lifecycle-contract.ts';
+import { DevStandDeploymentEnvironmentSchema } from '../dev-stand/platform-schemas.ts';
 import { ManagedApplicationReleaseDeclarationSchema } from '../managed-application/managed-application-release-schema.ts';
 import { ReleaseSummaryPolicySchema } from '../release/changelog-summary.ts';
 import { ReleaseUnitKeySchema } from '../release/unit-contract.ts';
@@ -147,6 +148,7 @@ export const AppDeclarationSchema = z
     dev: z
       .strictObject({
         slice: SliceSchema.optional(),
+        deploymentEnvironment: DevStandDeploymentEnvironmentSchema.optional(),
         envFile: RelativePathSchema.optional(),
         ...DevStandLifecycleShape,
       })

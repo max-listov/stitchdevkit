@@ -19,9 +19,11 @@ import {
 } from './process-activation.ts';
 import {
   ActivationSetContentSchema,
+  type ActivationSetIdentity,
   ObservationReleaseProcessSnapshotSchema,
   ProcessNameSchema,
   ReleaseProcessBindingCommonShape,
+  type ReleaseProcessBindingMap,
   ReleaseProcessBindingObservationIdentityShape,
   ReleaseProcessBindingSchema,
   refineActivationSetIdentity,
@@ -67,17 +69,15 @@ const ObservationReleaseProcessBindingSchema = z
     }
   });
 
-const ObservationReleaseProcessBindingMapSchema = z.record(
-  ProcessNameSchema,
-  ObservationReleaseProcessBindingSchema,
-);
+export const ObservationReleaseProcessBindingMapSchema: z.ZodType<ReleaseProcessBindingMap> =
+  z.record(ProcessNameSchema, ObservationReleaseProcessBindingSchema);
 
 const ObservationReleaseProcessSnapshotMapSchema = z.record(
   ProcessNameSchema,
   ObservationReleaseProcessSnapshotSchema,
 );
 
-const ObservationActivationSetIdentitySchema = z
+export const ObservationActivationSetIdentitySchema: z.ZodType<ActivationSetIdentity> = z
   .object({
     schema: z.literal('activation-set/v1'),
     logicalReleaseSha: GitShaSchema,
@@ -119,6 +119,7 @@ function collectUnknownProcessBindingKeys(
   binding: unknown,
   prefix: string,
   found: Set<string>,
+  options?: { readonly allowHistoricalPredecessorFields?: boolean },
 ): void {
   if (!isPlainRecord(binding)) return;
   recordUnknownObjectKeys(binding, KNOWN_BINDING_KEYS, prefix, found);
@@ -127,6 +128,7 @@ function collectUnknownProcessBindingKeys(
       binding.runtimeGeneration,
       `${prefix}.runtimeGeneration`,
       found,
+      options,
     );
   }
   const identity = binding.observationIdentity;
@@ -154,10 +156,11 @@ function collectUnknownBindingMapKeys(
   bindings: unknown,
   prefix: string,
   found: Set<string>,
+  options?: { readonly allowHistoricalPredecessorFields?: boolean },
 ): void {
   if (!isPlainRecord(bindings)) return;
   for (const binding of Object.values(bindings)) {
-    collectUnknownProcessBindingKeys(binding, `${prefix}.*`, found);
+    collectUnknownProcessBindingKeys(binding, `${prefix}.*`, found, options);
   }
 }
 
@@ -193,6 +196,7 @@ export function collectUnknownProcessActivationKeys(
     activation.predecessorBindings,
     `${prefix}.predecessorBindings`,
     found,
+    { allowHistoricalPredecessorFields: true },
   );
   if (isPlainRecord(activation.activationSet)) {
     const activationSetPrefix = `${prefix}.activationSet`;

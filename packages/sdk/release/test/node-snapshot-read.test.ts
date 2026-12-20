@@ -165,7 +165,7 @@ async function buildSnapshotFixture(
   });
 
   const hostAppsSnapshot = HostAppsSnapshotSchema.parse({
-    schema: 'host-apps-snapshot/v3',
+    schema: 'host-apps-snapshot/v4',
     node: { nodeId: 'node-alpha', assignedAt: NOW_ISO },
     catalogRevision: 2,
     revisionSha256: DIGEST_A,
@@ -180,6 +180,7 @@ async function buildSnapshotFixture(
           environment: 'production',
           targetId: 'api',
         },
+        management: 'release',
         repositoryId: 'example/shop',
         selector: 'shop/primary/production:api',
         alias: 'shop-api',
@@ -211,6 +212,7 @@ async function buildSnapshotFixture(
                 environment: 'production',
                 targetId: 'cleanup',
               },
+              management: 'release',
               repositoryId: 'example/shop',
               selector: 'shop/primary/production:cleanup',
               alias: 'shop-cleanup',

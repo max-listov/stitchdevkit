@@ -6,6 +6,7 @@ import { readHostAppsCatalog } from '../../host-apps/catalog.ts';
 import { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
 import { readHostAppsProfile } from '../../host-apps/profile.ts';
 import { createInstalledHostAppsOperator } from '../../host-apps/runtime.ts';
+import { rotateAllManagedLaunchdLogs } from '../../supervisor/launchd-log-maintenance.ts';
 import {
   type LaunchdLogRotationOutcome,
   rotateLaunchdProcessLogs,
@@ -65,14 +66,16 @@ export async function runNodeLogRotate(input: {
   const ownership = profile.routes?.logging;
   const processLogs =
     profile.mode === 'launchd' && typeof reconcile !== 'string'
-      ? (
-          await rotateLaunchdProcessLogs(
-            resolveLaunchdProcessLogDir({
-              stateRoot: profile.stateRoot,
-              ...(input.profileFile ? { profileFile: input.profileFile } : {}),
-              ...(input.processLogDir ? { processLogDir: input.processLogDir } : {}),
-            }),
-          )
+      ? (input.processLogDir
+          ? await rotateLaunchdProcessLogs(input.processLogDir)
+          : await rotateAllManagedLaunchdLogs(
+              path.dirname(
+                resolveLaunchdProcessLogDir({
+                  stateRoot: profile.stateRoot,
+                  ...(input.profileFile ? { profileFile: input.profileFile } : {}),
+                }),
+              ),
+            )
         ).map(serializeProcessLogOutcome)
       : undefined;
   if (!ownership) {

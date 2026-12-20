@@ -36,6 +36,7 @@ async function previewConsumer(
     archive?: Uint8Array;
     devBackup?: boolean;
     manifestSpec?: string;
+    peerDependencies?: Record<string, string>;
   } = {},
 ): Promise<string> {
   const root = await tempRoot('devkit-preview-consumer-');
@@ -49,6 +50,9 @@ async function previewConsumer(
         scripts: { build: 'true', check: 'true', test: 'true' },
         dependencies: { zod: '^4.6.7' },
         devDependencies: { stitchdevkit: options.manifestSpec ?? SPEC },
+        ...(options.peerDependencies
+          ? { peerDependencies: options.peerDependencies }
+          : {}),
       },
       null,
       2,
@@ -71,6 +75,9 @@ async function previewConsumer(
             name: 'sample-preview-consumer',
             dependencies: { zod: '^4.6.7' },
             devDependencies: { stitchdevkit: SPEC },
+            ...(options.peerDependencies
+              ? { peerDependencies: options.peerDependencies }
+              : {}),
           },
         },
         packages: {
@@ -223,6 +230,42 @@ describe('a consumer releases with a DevKit preview and returns to npm', () => {
     });
     expect(plan.manifestUpdates[0]?.nextContent).toContain(
       `"stitchdevkit": "${PREVIEW_VERSION}"`,
+    );
+  });
+
+  test('library with peerDependencies range alongside devDependencies preview passes verify, doctor, release guard, and consumer-update', async () => {
+    const peerRange = `>=${NPM_VERSION} <1`;
+    const root = await previewConsumer({
+      peerDependencies: { stitchdevkit: peerRange },
+    });
+    const release = await verifyInstalledConsumerRelease(root);
+    expect(release).toMatchObject({ source: 'npm', version: PREVIEW_VERSION });
+    const doctor = await doctorConsumer({ root });
+    expect(doctor.checks.find((check) => check.id === 'installed-release')).toMatchObject(
+      { status: 'passed' },
+    );
+    expect(doctor.checks.find((check) => check.id === 'managed-packages')).toMatchObject({
+      status: 'passed',
+    });
+    await assertNoConsumerDevDeliveryForRelease(root);
+
+    const plan = await buildNpmUpdatePlan(
+      openConsumerUpdateRun({
+        request: { root, check: false },
+        readGithubHead: stubHead,
+      }),
+      githubSource,
+    );
+    const updated = JSON.parse(plan.manifestUpdates[0]?.nextContent ?? '{}');
+    expect(updated.devDependencies.stitchdevkit).toBe(PREVIEW_VERSION);
+    expect(updated.peerDependencies.stitchdevkit).toBe(peerRange);
+
+    /* Negative: a forbidden local dev-SDK file: spec placed in peerDependencies is still refused. */
+    const forbiddenPeer = await previewConsumer({
+      peerDependencies: { stitchdevkit: 'file:/tmp/dev-sdk/stitchdevkit-0.312.1.tgz' },
+    });
+    await expect(assertNoConsumerDevDeliveryForRelease(forbiddenPeer)).rejects.toThrow(
+      'release-dev-delivery-refused',
     );
   });
 });

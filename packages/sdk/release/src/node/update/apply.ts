@@ -22,6 +22,8 @@ import { nodeUpdateChildEnvironment } from './verification.ts';
 export type NodeSurfaceApply = (input: {
   version: string;
   suiteRoot: string;
+  /** Explicit archive path to install; defaults to `<suiteRoot>/stitchdevkit-<version>.tgz`. */
+  archivePath?: string;
   /** The node's traffic switch for this machine, downloaded and checked beside the archive. */
   trafficSwitch?: TrafficSwitchAsset;
   scratchRoot: string;
@@ -71,15 +73,11 @@ export function nodeSurfaceApply(runtime: string): NodeSurfaceApply {
       BUN_INSTALL_CACHE_DIR: path.join(input.scratchRoot, 'cache'),
     };
     input.onStage?.('compile', 'started');
+    const archivePath =
+      input.archivePath ??
+      path.join(input.suiteRoot, packageArchiveName(DEVKIT_PACKAGE_NAME, input.version));
     const added = await runFiniteCommand({
-      argv: [
-        runtime,
-        'add',
-        path.join(
-          input.suiteRoot,
-          packageArchiveName(DEVKIT_PACKAGE_NAME, input.version),
-        ),
-      ],
+      argv: [runtime, 'add', archivePath],
       cwd: packageRoot,
       environment: { declared: env },
       descendants: 'terminate-after-leader',
@@ -87,10 +85,15 @@ export function nodeSurfaceApply(runtime: string): NodeSurfaceApply {
       timeoutMs: NODE_UPDATE_COMPILE_TIMEOUT_MS,
       ...(input.signal ? { signal: input.signal } : {}),
     });
-    if (added.exitCode !== 0)
+    if (added.exitCode !== 0) {
+      const detail =
+        commandText(added, 'stderr', { trim: true }) ||
+        commandText(added, 'stdout', { trim: true }) ||
+        `bun add exited ${String(added.exitCode ?? added.signal ?? 'unknown')}`;
       throw new NodeUpdateRefusal('candidate-package-failed', {
-        cause: new Error(commandText(added, 'stderr', { trim: false })),
+        cause: new Error(detail),
       });
+    }
     input.onStage?.('compile', 'completed');
     input.signal?.throwIfAborted();
     await input.beforeSwitch?.();

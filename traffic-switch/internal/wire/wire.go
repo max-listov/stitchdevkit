@@ -5,9 +5,11 @@ package wire
 
 // The schema names. A change to a shape is a new version, never a silent edit of an old one.
 const (
-	StatusSchema = "traffic-switch-status/v1"
-	ResultSchema = "traffic-switch-result/v1"
-	ErrorSchema  = "traffic-switch-error/v1"
+	StatusSchema   = "traffic-switch-status/v1"
+	ResultSchema   = "traffic-switch-result/v1"
+	ErrorSchema    = "traffic-switch-error/v1"
+	RequestsSchema = "traffic-switch-requests/v1"
+	MetricsSchema  = "traffic-switch-metrics/v1"
 )
 
 // HealthCheck says how a candidate proves it is ready: a GET on Path that answers 2xx.
@@ -222,3 +224,81 @@ const (
 	StateRunning = "running"
 	StatePaused  = "paused"
 )
+
+// RequestEvent is one bounded, sanitized HTTP request observed by the switch data plane.
+// Query strings, headers, cookies, and bodies are never recorded.
+type RequestEvent struct {
+	Seq        uint64  `json:"seq"`
+	Time       string  `json:"time"`
+	Service    string  `json:"service,omitempty"`
+	Host       string  `json:"host"`
+	Method     string  `json:"method"`
+	Path       string  `json:"path"`
+	Status     int     `json:"status"`
+	DurationMs float64 `json:"durationMs"`
+	RequestID  string  `json:"requestId,omitempty"`
+}
+
+// RequestsResponse is the bounded cursor slice returned by GET /v1/requests.
+type RequestsResponse struct {
+	Schema      string         `json:"schema"`
+	Epoch       string         `json:"epoch"`
+	EarliestSeq uint64         `json:"earliestSeq"`
+	LatestSeq   uint64         `json:"latestSeq"`
+	Gap         bool           `json:"gap"`
+	Truncated   bool           `json:"truncated"`
+	Events      []RequestEvent `json:"events"`
+}
+
+// StatusCounts groups HTTP response counts by status class.
+type StatusCounts struct {
+	Total uint64 `json:"total"`
+	S2xx  uint64 `json:"s2xx"`
+	S3xx  uint64 `json:"s3xx"`
+	S4xx  uint64 `json:"s4xx"`
+	S5xx  uint64 `json:"s5xx"`
+	Other uint64 `json:"other"`
+}
+
+// LatencyQuantiles holds millisecond latency percentiles, or nil when no samples exist.
+type LatencyQuantiles struct {
+	P50 *float64 `json:"p50"`
+	P75 *float64 `json:"p75"`
+	P95 *float64 `json:"p95"`
+}
+
+// MetricsSummary summarizes counts, request rate, and latency quantiles across a time span.
+type MetricsSummary struct {
+	Counts    StatusCounts     `json:"counts"`
+	RPS       float64          `json:"rps"`
+	ErrorRate float64          `json:"errorRate"`
+	LatencyMs LatencyQuantiles `json:"latencyMs"`
+}
+
+// MetricsBucket is one 1-minute UTC bucket in the sliding L7 window.
+type MetricsBucket struct {
+	Start     string           `json:"start"`
+	Counts    StatusCounts     `json:"counts"`
+	RPS       float64          `json:"rps"`
+	LatencyMs LatencyQuantiles `json:"latencyMs"`
+}
+
+// ServiceMetrics rolls up counts, request rate, and latency quantiles for one switch service.
+type ServiceMetrics struct {
+	Service   string           `json:"service"`
+	Counts    StatusCounts     `json:"counts"`
+	RPS       float64          `json:"rps"`
+	ErrorRate float64          `json:"errorRate"`
+	LatencyMs LatencyQuantiles `json:"latencyMs"`
+}
+
+// MetricsResponse is the sliding L7 snapshot returned by GET /v1/metrics.
+type MetricsResponse struct {
+	Schema     string           `json:"schema"`
+	Epoch      string           `json:"epoch"`
+	CapturedAt string           `json:"capturedAt"`
+	WindowSec  int              `json:"windowSec"`
+	Summary    MetricsSummary   `json:"summary"`
+	Buckets    []MetricsBucket  `json:"buckets"`
+	Services   []ServiceMetrics `json:"services"`
+}

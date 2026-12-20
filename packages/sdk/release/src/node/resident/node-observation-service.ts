@@ -5,6 +5,7 @@ import { NODE_DEV_STANDS_READ } from '../dev-stands/contract.ts';
 import { NODE_EVENTS_READ } from '../events/contract.ts';
 import { NODE_TARGET_LOG_READ } from '../logs/contract.ts';
 import { nodeObservationContract } from '../observation/contract.ts';
+import { NODE_ROUTE_LOGS_READ } from '../route-logs/contract.ts';
 import { NODE_SNAPSHOT_READ } from '../snapshot/contract.ts';
 import type { WorktreeObservationService } from '../worktree/observation-service.ts';
 import type { createResidentNodeReadProcessor } from './node-read-processor.ts';
@@ -163,6 +164,16 @@ export function residentNodeObservationService(input: {
         {
           schema: 'resident-node-read-request/v1',
           operation: NODE_TARGET_LOG_READ,
+          ...request,
+        },
+        'observation',
+      ),
+    [NODE_ROUTE_LOGS_READ]: ({ input: request, req }) =>
+      processRequest(
+        callerOf(req),
+        {
+          schema: 'resident-node-read-request/v1',
+          operation: NODE_ROUTE_LOGS_READ,
           ...request,
         },
         'observation',

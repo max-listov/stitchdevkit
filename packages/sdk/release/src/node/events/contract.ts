@@ -81,6 +81,7 @@ const NodeEventRefOperationContract = openEnum([
   'node-release-log-read',
   'node-release-live-log-read',
   'node-target-log-read',
+  'node-route-logs-read',
   'node-snapshot-read',
 ]);
 

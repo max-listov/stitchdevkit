@@ -280,6 +280,7 @@ describe('managed systemd DEV-stand states, scoping and doctor contracts', () =>
                 environment,
                 targetId: 'api',
               },
+              management: environment === 'development' ? 'declared' : 'release',
               selector: `sample/sample-stand/${environment}/api`,
               alias: 'sample-stand',
               process: 'api',

@@ -108,6 +108,7 @@ export function unsupportedRow(input: {
   const identity = { ...input.deployment.identity, targetId: input.target.id };
   return {
     identity,
+    management: 'release',
     selector: selector(identity),
     alias: input.deployment.identity.projectId,
     process: input.target.id,

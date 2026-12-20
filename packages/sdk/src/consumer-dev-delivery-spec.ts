@@ -2,9 +2,10 @@ import path from 'node:path';
 import type { z } from 'zod';
 import { isPlainRecord } from './consumer-manifest-discovery.ts';
 import { fileSpec } from './consumer-update/paths.ts';
-import type {
-  DependencySection,
-  PackageSectionsSchema,
+import {
+  type DependencySection,
+  INSTALL_DEPENDENCY_SECTIONS,
+  type PackageSectionsSchema,
 } from './consumer-update/schemas.ts';
 import { DEVKIT_PACKAGE_NAME } from './package-identity.ts';
 import {
@@ -72,18 +73,17 @@ interface MatchedConsumerDevDeliverySpec {
   readonly expectedLockResolvedId: string;
 }
 
+/**
+ * Installed `stitchdevkit` declarations in a manifest or lockfile workspace entry. Excludes
+ * `peerDependencies` so library packages can publish a peer compatibility range alongside a
+ * concrete `devDependencies` or `dependencies` pin.
+ */
 export function extractDevkitManifestSpecs(
   sections: z.infer<typeof PackageSectionsSchema>,
 ): Array<{ section: DependencySection; spec: string }> {
-  const entries: Array<[DependencySection, Record<string, string> | undefined]> = [
-    ['dependencies', sections.dependencies],
-    ['devDependencies', sections.devDependencies],
-    ['optionalDependencies', sections.optionalDependencies],
-    ['peerDependencies', sections.peerDependencies],
-  ];
   const matched: Array<{ section: DependencySection; spec: string }> = [];
-  for (const [section, record] of entries) {
-    const spec = record?.[DEVKIT_PACKAGE_NAME];
+  for (const section of INSTALL_DEPENDENCY_SECTIONS) {
+    const spec = sections[section]?.[DEVKIT_PACKAGE_NAME];
     if (spec !== undefined) matched.push({ section, spec });
   }
   return matched;

@@ -6,6 +6,12 @@ import {
   DevStandLifecycleSchema,
   extractDevStandLifecycle,
 } from './lifecycle-contract.ts';
+import {
+  type DevStandBootPolicy,
+  DevStandBootPolicySchema,
+  type DevStandDeploymentEnvironment,
+  DevStandDeploymentEnvironmentSchema,
+} from './platform-schemas.ts';
 
 /** The section every unit a DEV stand writes carries, naming the stand, the role and the checkout. */
 const DEV_STAND_OWNERSHIP_SECTION = '[X-StitchDevKit-DevStand]';
@@ -17,7 +23,15 @@ export interface DevStandOwnershipRecord {
   id: string;
   role: string;
   root: string;
+  environment?: DevStandDeploymentEnvironment;
+  boot?: DevStandBootPolicy;
   digest: string;
+}
+
+/** Optional metadata stamped into `[X-StitchDevKit-DevStand]` when non-default. */
+export interface DevStandOwnershipOptions {
+  environment?: DevStandDeploymentEnvironment;
+  boot?: DevStandBootPolicy;
 }
 
 /** A unit body with the stand's ownership section and the digest of everything above it. */
@@ -27,14 +41,32 @@ export function ownedByStand(
   roleId: string,
   repoRoot: string,
   lifecycle?: DevStandLifecycle,
+  options?: DevStandOwnershipOptions,
 ): { contents: string; bodyDigest: string; contentSha256: string } {
   const effectiveLifecycle = extractDevStandLifecycle(lifecycle);
+  const stampedEnvironment =
+    options?.environment !== undefined && options.environment !== 'development'
+      ? options.environment
+      : undefined;
+  const stampedBoot =
+    options?.boot !== undefined && options.boot !== 'auto' ? options.boot : undefined;
   const owned = [
     ...lines,
     DEV_STAND_OWNERSHIP_SECTION,
     `Id=${encodeScalar(standId, 'X-StitchDevKit-DevStand Id')}`,
     `Role=${encodeScalar(roleId, 'X-StitchDevKit-DevStand Role')}`,
     `Root=${encodeScalar(repoRoot, 'X-StitchDevKit-DevStand Root')}`,
+    ...(stampedEnvironment !== undefined
+      ? [
+          `Environment=${encodeScalar(
+            stampedEnvironment,
+            'X-StitchDevKit-DevStand Environment',
+          )}`,
+        ]
+      : []),
+    ...(stampedBoot !== undefined
+      ? [`Boot=${encodeScalar(stampedBoot, 'X-StitchDevKit-DevStand Boot')}`]
+      : []),
     ...(effectiveLifecycle !== undefined
       ? [
           `Lifecycle=${encodeScalar(
@@ -179,9 +211,36 @@ function parseOwnershipSectionRaw(
   ) {
     return { status: 'invalid', detail: 'malformed ownership scalar or digest' };
   }
+  const rawEnvironment = values.get('Environment');
+  let environment: DevStandDeploymentEnvironment | undefined;
+  if (rawEnvironment !== undefined) {
+    const decodedEnv = decodeSystemdScalar(rawEnvironment);
+    const parsedEnv = DevStandDeploymentEnvironmentSchema.safeParse(decodedEnv);
+    if (!parsedEnv.success) {
+      return { status: 'invalid', detail: 'malformed ownership Environment field' };
+    }
+    environment = parsedEnv.data;
+  }
+  const rawBoot = values.get('Boot');
+  let boot: DevStandBootPolicy | undefined;
+  if (rawBoot !== undefined) {
+    const decodedBoot = decodeSystemdScalar(rawBoot);
+    const parsedBoot = DevStandBootPolicySchema.safeParse(decodedBoot);
+    if (!parsedBoot.success) {
+      return { status: 'invalid', detail: 'malformed ownership Boot field' };
+    }
+    boot = parsedBoot.data;
+  }
   return {
     status: 'present',
-    ownership: { id, role, root, digest: rawDigest },
+    ownership: {
+      id,
+      role,
+      root,
+      ...(environment !== undefined ? { environment } : {}),
+      ...(boot !== undefined ? { boot } : {}),
+      digest: rawDigest,
+    },
     rawLifecycle: values.get('Lifecycle') ?? null,
   };
 }
