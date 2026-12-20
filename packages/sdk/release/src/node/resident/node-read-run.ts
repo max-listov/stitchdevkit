@@ -1,8 +1,17 @@
-import { readdirSync, readFileSync, writeSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import packageMetadata from '../../../../package.json' with { type: 'json' };
+import { describeFailure } from '../../terminal/failure-text.ts';
+import { writeFdSyncSafely, writeResidentLifecycleLine } from './lifecycle-line.ts';
 import { startLoopClock } from './loop-clock.ts';
 import { startResidentNodeReadService } from './node-read-service.ts';
 import { RESIDENT_STOP_DRAIN_GRACE_MS, RESIDENT_STOP_WATCHDOG_MS } from './stop-bound.ts';
+
+const UNREPORTED_CLOSE_ERROR = Symbol('resident-unreported-close-error');
+
+function formatFatalDetail(error: unknown): string {
+  if (error instanceof Error) return error.stack ?? error.message;
+  return describeFailure(error);
+}
 
 /* The processes this one started and has not reaped, where the kernel says so. */
 function ownChildren(): { pid: number; command: string }[] | null {
@@ -92,30 +101,65 @@ export async function runResidentNodeReadService(
    * A signal arriving BEFORE this point — during startup — still writes nothing, and
    * that remains the documented meaning of no line at all.
    */
+  let receivedSignal: NodeJS.Signals | null = null;
+  let onFirstSignal: ((signal: NodeJS.Signals) => void) | null = null;
+  const handleSignal = (incoming: NodeJS.Signals) => {
+    if (receivedSignal !== null) return;
+    receivedSignal = incoming;
+    onFirstSignal?.(incoming);
+  };
   const signalled = new Promise<NodeJS.Signals>((resolve) => {
-    process.once('SIGTERM', () => resolve('SIGTERM'));
-    process.once('SIGINT', () => resolve('SIGINT'));
+    onFirstSignal = resolve;
+    process.on('SIGTERM', handleSignal);
+    process.on('SIGINT', handleSignal);
   });
   /* Read in the same turn the signal is answered, before anything else runs. */
   const noticed = () => ({ at: performance.now(), floor: clock.signalFloor() });
   const servingSince = performance.now();
-  process.stdout.write(
-    `${JSON.stringify({
-      schema: 'resident-node-read-lifecycle/v1',
-      event: 'serving',
-      version: packageMetadata.version,
-      pid: process.pid,
-      sockets: {
-        residentRead: service.socketPath,
-        nodeObservation: service.httpSocketPath,
-        runtimeOwner: service.runtimeOwnerHttpServer
-          ? service.runtimeOwnerSocketPath
-          : null,
-        consumerUpdateAuthority: service.consumerUpdateAuthoritySocketPath,
-      },
-      at: new Date().toISOString(),
-    })}\n`,
+  const uptimeMs = () => Math.max(0, Math.round(performance.now() - servingSince));
+  let reportedCloseError: unknown = UNREPORTED_CLOSE_ERROR;
+  let fatalHandled = false;
+  const onFatal = (kind: 'uncaughtException' | 'unhandledRejection', error: unknown) => {
+    if (fatalHandled) return;
+    fatalHandled = true;
+    clock.stop();
+    if (error !== reportedCloseError) {
+      writeResidentLifecycleLine({
+        event: 'stop-failed',
+        signal: kind,
+        reason: describeFailure(error),
+        exitCode: 1,
+        pid: process.pid,
+        uptimeMs: uptimeMs(),
+        at: new Date().toISOString(),
+      });
+    }
+    writeFdSyncSafely(
+      2,
+      `node-read-service: fatal ${kind}: ${formatFatalDetail(error)}\n`,
+    );
+    process.exit(1);
+  };
+  process.on('uncaughtException', (error: unknown) =>
+    onFatal('uncaughtException', error),
   );
+  process.on('unhandledRejection', (reason: unknown) =>
+    onFatal('unhandledRejection', reason),
+  );
+  writeResidentLifecycleLine({
+    event: 'serving',
+    version: packageMetadata.version,
+    pid: process.pid,
+    sockets: {
+      residentRead: service.socketPath,
+      nodeObservation: service.httpSocketPath,
+      runtimeOwner: service.runtimeOwnerHttpServer
+        ? service.runtimeOwnerSocketPath
+        : null,
+      consumerUpdateAuthority: service.consumerUpdateAuthoritySocketPath,
+    },
+    at: new Date().toISOString(),
+  });
   const signal = await Promise.race([signalled, service.socketLost]);
   const notice = noticed();
   /*
@@ -129,16 +173,13 @@ export async function runResidentNodeReadService(
    * reader most needs the line for, and a line written afterwards is the line that
    * never arrives.
    */
-  process.stdout.write(
-    `${JSON.stringify({
-      schema: 'resident-node-read-lifecycle/v1',
-      event: 'stopping',
-      signal,
-      signalLagMs,
-      pid: process.pid,
-      at: new Date().toISOString(),
-    })}\n`,
-  );
+  writeResidentLifecycleLine({
+    event: 'stopping',
+    signal,
+    signalLagMs,
+    pid: process.pid,
+    at: new Date().toISOString(),
+  });
   /*
    * A watchdog for what the resident does not know it holds — a safeguard, not the
    * bound. The bound is systemd's SIGKILL.
@@ -168,45 +209,68 @@ export async function runResidentNodeReadService(
     watchdogMs - (performance.now() - notice.floor),
   );
   setTimeout(() => {
-    writeSync(
-      1,
-      `${JSON.stringify({
-        schema: 'resident-node-read-lifecycle/v1',
-        event: 'stop-overran',
-        signal,
-        pid: process.pid,
-        phase,
-        watchdogMs,
-        signalLagMs,
-        inFlight: service.inFlight(),
-        children: ownChildren(),
-        at: new Date().toISOString(),
-      })}\n`,
-    );
+    writeResidentLifecycleLine({
+      event: 'stop-overran',
+      signal,
+      exitCode: 1,
+      pid: process.pid,
+      phase,
+      watchdogMs,
+      signalLagMs,
+      inFlight: service.inFlight(),
+      children: ownChildren(),
+      at: new Date().toISOString(),
+    });
     process.exit(1);
   }, remainingMs).unref();
-  await service.close();
+  try {
+    await service.close();
+  } catch (closeError) {
+    phase = 'exiting';
+    clock.stop();
+    reportedCloseError = closeError;
+    writeResidentLifecycleLine({
+      event: 'stop-failed',
+      signal,
+      reason: describeFailure(closeError),
+      exitCode: 1,
+      pid: process.pid,
+      uptimeMs: uptimeMs(),
+      at: new Date().toISOString(),
+    });
+    throw closeError;
+  }
   phase = 'exiting';
   clock.stop();
-  process.stdout.write(
-    `${JSON.stringify({
-      schema: 'resident-node-read-lifecycle/v1',
-      event: 'stopped',
+  if (signal === 'resident-required-socket-lost') {
+    writeResidentLifecycleLine({
+      event: 'stop-failed',
+      signal,
+      reason: signal,
+      exitCode: 1,
       pid: process.pid,
-      /*
-       * How long this life lasted, measured by the process about itself.
-       *
-       * The timestamps already allow the subtraction, and the operator who reads
-       * these files asked for the number anyway with a reason worth keeping: between
-       * lives the file is appended to, so `serving` and `stopped` can end up screens
-       * apart, and arithmetic across a scroll is arithmetic somebody gets wrong. It
-       * sits on `stopped` and nowhere else, because that is the only line that knows
-       * it — an unclean death writes no line at all, and the absence of a duration is
-       * then the same signal as the absence of `stopped`.
-       */
-      uptimeMs: Math.max(0, Math.round(performance.now() - servingSince)),
+      uptimeMs: uptimeMs(),
       at: new Date().toISOString(),
-    })}\n`,
-  );
-  return signal === 'resident-required-socket-lost' ? 1 : 0;
+    });
+    return 1;
+  }
+  writeResidentLifecycleLine({
+    event: 'stopped',
+    exitCode: 0,
+    pid: process.pid,
+    /*
+     * How long this life lasted, measured by the process about itself.
+     *
+     * The timestamps already allow the subtraction, and the operator who reads
+     * these files asked for the number anyway with a reason worth keeping: between
+     * lives the file is appended to, so `serving` and `stopped` can end up screens
+     * apart, and arithmetic across a scroll is arithmetic somebody gets wrong. It
+     * sits on the terminal stop line (`stopped` or `stop-failed`), because that is
+     * the line that knows it — an abrupt kill writes no terminal line at all, and the
+     * absence of a duration is then the same signal as the absence of a terminal line.
+     */
+    uptimeMs: uptimeMs(),
+    at: new Date().toISOString(),
+  });
+  return 0;
 }

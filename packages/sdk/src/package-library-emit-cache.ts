@@ -111,6 +111,14 @@ export async function libraryEmitInputs(input: {
     hash.update('\0');
   };
   part('emitter', await readFile(path.join(import.meta.dir, 'package-library-emit.ts')));
+  part(
+    'declaration-rewrite',
+    await readFile(path.join(import.meta.dir, 'package-library-declaration-rewrite.ts')),
+  );
+  part(
+    'module-specifiers',
+    await readFile(path.join(import.meta.dir, 'module-specifiers.ts')),
+  );
   part('cache', await readFile(import.meta.path));
   for (const config of await tsconfigChain(path.join(input.packageRoot, 'tsconfig.json')))
     part('tsconfig', config);

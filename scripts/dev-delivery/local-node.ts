@@ -3,6 +3,7 @@ import { acquireRunScratch } from 'stitchdevkit';
 import { NODE_MULTICALL_BINARY } from '../../packages/sdk/release/src/host-apps/install.ts';
 import { hostAppsPlatformPaths } from '../../packages/sdk/release/src/host-apps/paths.ts';
 import { readInstalledAppsVersion } from '../../packages/sdk/release/src/node/commands/export-inventory.ts';
+import { withNodeStateLock } from '../../packages/sdk/release/src/node/state-lock.ts';
 import { nodeSurfaceApply } from '../../packages/sdk/release/src/node/update/apply.ts';
 import {
   cleanupDevGenerations,
@@ -121,6 +122,8 @@ export function resolveDevDeliveryPaths(input: {
   };
 }
 
+const DEV_DELIVERY_NODE_LOCK_WAIT_MS = 120_000;
+
 /** Deliver a packed tree dev build to a local node surface (or isolated `targetRoot`). */
 export async function deliverDevBuildLocally(input: {
   build: PackedDevBuild;
@@ -132,6 +135,7 @@ export async function deliverDevBuildLocally(input: {
   targetRoot?: string;
   homeDirectory?: string;
   runtime?: string;
+  lockWaitMs?: number;
   apply?: ReturnType<typeof nodeSurfaceApply>;
   trafficSwitch?: TrafficSwitchAsset;
   resolveTrafficSwitch?: (arch: TrafficSwitchArchitecture) => Promise<TrafficSwitchAsset>;
@@ -153,15 +157,6 @@ export async function deliverDevBuildLocally(input: {
     allowProduction: input.allowProduction === true,
   });
 
-  const existingDev = await readNodeDevBuild(paths.stateRoot);
-  const currentVersion = await readInstalledAppsVersion(paths.libraryRoot);
-  const devCurrentlyActive = await isDevGenerationActive(paths.libraryRoot);
-  const previousReleaseVersion = devCurrentlyActive
-    ? existingDev !== null
-      ? existingDev.previousReleaseVersion
-      : currentVersion
-    : currentVersion;
-
   const switchLayout =
     input.trafficSwitchLayout ??
     trafficSwitchNodeLayout({ targetRoot: where.targetRoot });
@@ -170,6 +165,14 @@ export async function deliverDevBuildLocally(input: {
     (where.targetRoot === '/' || input.trafficSwitchLayout !== undefined);
 
   if (!input.confirm) {
+    const existingDev = await readNodeDevBuild(paths.stateRoot);
+    const currentVersion = await readInstalledAppsVersion(paths.libraryRoot);
+    const devCurrentlyActive = await isDevGenerationActive(paths.libraryRoot);
+    const previousReleaseVersion = devCurrentlyActive
+      ? existingDev !== null
+        ? existingDev.previousReleaseVersion
+        : currentVersion
+      : currentVersion;
     const declared = (await lstatOrNull(switchLayout.policyFile)) !== null;
     return {
       status: 'dry-run',
@@ -185,21 +188,6 @@ export async function deliverDevBuildLocally(input: {
       },
     };
   }
-
-  const previousBinarySha256 =
-    existingDev !== null
-      ? existingDev.previousBinarySha256
-      : previousReleaseVersion
-        ? await fileSha256OrNull(
-            path.join(paths.libraryRoot, previousReleaseVersion, NODE_MULTICALL_BINARY),
-          )
-        : null;
-
-  /* Fail closed if an existing manual surface-hold.json is corrupt so restore cannot destroy it. */
-  const existingHold = await readNodeSurfaceHold(paths.stateRoot);
-  const holdCreatedByDevDelivery = existingDev
-    ? existingDev.holdCreatedByDevDelivery
-    : existingHold === null;
 
   let trafficSwitch = input.trafficSwitch;
   if (
@@ -218,68 +206,123 @@ export async function deliverDevBuildLocally(input: {
   }
 
   const runtime = input.runtime ?? process.execPath;
-  const applyScratch = await acquireRunScratch({ prefix: 'devkit-devbuild-apply' });
-  let switchOutcome: string | undefined;
-  try {
-    const applied = await (input.apply ?? nodeSurfaceApply(runtime))({
-      version: input.build.version,
-      suiteRoot: input.build.suiteRoot,
-      ...(input.build.tarballPath ? { archivePath: input.build.tarballPath } : {}),
-      ...(trafficSwitch ? { trafficSwitch } : {}),
-      scratchRoot: applyScratch.root,
-      targetRoot: where.targetRoot,
-      devBuildHash: input.build.buildHash,
-      ...(where.homeDirectory ? { homeDirectory: where.homeDirectory } : {}),
-    });
-    if (!applied.ok) {
-      throw new Error(`dev-delivery-apply-failed: ${applied.detail}`);
-    }
-    switchOutcome = applied.trafficSwitch;
-  } finally {
-    await applyScratch.release();
-  }
-
-  const record: NodeDevBuildRecord = {
-    schema: 'node-dev-delivery/v1',
-    buildHash: input.build.buildHash,
-    generationName: input.build.generationName,
-    baseVersion: input.build.version,
-    installedAt: new Date().toISOString(),
-    previousReleaseVersion,
-    previousBinarySha256,
-    holdCreatedByDevDelivery,
-    sourceLabel: input.sourceLabel ?? 'working-tree',
-  };
-  await writeNodeDevBuild(paths.stateRoot, record);
-  if (holdCreatedByDevDelivery) {
-    await holdNodeSurface({
+  /* Serialize with scheduled `node-update` and plant the surface hold before switching generations. */
+  return withNodeStateLock(
+    {
       stateRoot: paths.stateRoot,
-      reason: `dev-build ${input.build.buildHash.slice(0, 12)} active; restore signed release with bun run dev:restore`,
-      version: input.build.version,
-    });
-  }
-  await cleanupDevGenerations(paths.libraryRoot, input.build.generationName);
-  if (manageTrafficSwitch) {
-    await assertDeliveredTrafficSwitch({
-      layout: switchLayout,
-      expectedSha256: trafficSwitch?.sha256 ?? null,
-      outcome: switchOutcome,
-      generationName: input.build.generationName,
-      ...(input.assessTrafficSwitch ? { assess: input.assessTrafficSwitch } : {}),
-    });
-  }
+      name: 'node-update',
+      waitMs: input.lockWaitMs ?? DEV_DELIVERY_NODE_LOCK_WAIT_MS,
+    },
+    async () => {
+      const existingDev = await readNodeDevBuild(paths.stateRoot);
+      const currentVersion = await readInstalledAppsVersion(paths.libraryRoot);
+      const devCurrentlyActive = await isDevGenerationActive(paths.libraryRoot);
+      const previousReleaseVersion = devCurrentlyActive
+        ? existingDev !== null
+          ? existingDev.previousReleaseVersion
+          : currentVersion
+        : currentVersion;
+      const previousBinarySha256 =
+        existingDev !== null
+          ? existingDev.previousBinarySha256
+          : previousReleaseVersion
+            ? await fileSha256OrNull(
+                path.join(
+                  paths.libraryRoot,
+                  previousReleaseVersion,
+                  NODE_MULTICALL_BINARY,
+                ),
+              )
+            : null;
 
-  return {
-    status: 'delivered',
-    buildHash: input.build.buildHash,
-    generationName: input.build.generationName,
-    version: input.build.version,
-    previousReleaseVersion,
-    holdCreatedByDevDelivery,
-    ...(switchOutcome !== undefined && switchOutcome !== 'absent'
-      ? { trafficSwitch: switchOutcome }
-      : {}),
-  };
+      /* Fail closed if an existing manual surface-hold.json is corrupt so restore cannot destroy it. */
+      const existingHold = await readNodeSurfaceHold(paths.stateRoot);
+      const holdCreatedByDevDelivery = existingDev
+        ? existingDev.holdCreatedByDevDelivery
+        : existingHold === null;
+      const holdReason = `dev-build ${input.build.buildHash.slice(0, 12)} active; restore signed release with bun run dev:restore`;
+      const createdHoldBeforeApply = holdCreatedByDevDelivery && existingHold === null;
+      if (createdHoldBeforeApply) {
+        await holdNodeSurface({
+          stateRoot: paths.stateRoot,
+          reason: holdReason,
+          version: input.build.version,
+        });
+      }
+
+      const applyScratch = await acquireRunScratch({ prefix: 'devkit-devbuild-apply' });
+      let switchOutcome: string | undefined;
+      try {
+        const applied = await (input.apply ?? nodeSurfaceApply(runtime))({
+          version: input.build.version,
+          suiteRoot: input.build.suiteRoot,
+          ...(input.build.tarballPath ? { archivePath: input.build.tarballPath } : {}),
+          ...(trafficSwitch ? { trafficSwitch } : {}),
+          scratchRoot: applyScratch.root,
+          targetRoot: where.targetRoot,
+          devBuildHash: input.build.buildHash,
+          ...(where.homeDirectory ? { homeDirectory: where.homeDirectory } : {}),
+        });
+        if (!applied.ok) {
+          throw new Error(`dev-delivery-apply-failed: ${applied.detail}`);
+        }
+        switchOutcome = applied.trafficSwitch;
+      } catch (error) {
+        if (createdHoldBeforeApply) {
+          try {
+            await releaseNodeSurfaceHold(paths.stateRoot);
+          } catch {
+            // tolerates: hold cleanup failure during rollback must not mask the original apply error.
+          }
+        }
+        throw error;
+      } finally {
+        await applyScratch.release();
+      }
+
+      const record: NodeDevBuildRecord = {
+        schema: 'node-dev-delivery/v1',
+        buildHash: input.build.buildHash,
+        generationName: input.build.generationName,
+        baseVersion: input.build.version,
+        installedAt: new Date().toISOString(),
+        previousReleaseVersion,
+        previousBinarySha256,
+        holdCreatedByDevDelivery,
+        sourceLabel: input.sourceLabel ?? 'working-tree',
+      };
+      await writeNodeDevBuild(paths.stateRoot, record);
+      if (holdCreatedByDevDelivery && !createdHoldBeforeApply) {
+        await holdNodeSurface({
+          stateRoot: paths.stateRoot,
+          reason: holdReason,
+          version: input.build.version,
+        });
+      }
+      await cleanupDevGenerations(paths.libraryRoot, input.build.generationName);
+      if (manageTrafficSwitch) {
+        await assertDeliveredTrafficSwitch({
+          layout: switchLayout,
+          expectedSha256: trafficSwitch?.sha256 ?? null,
+          outcome: switchOutcome,
+          generationName: input.build.generationName,
+          ...(input.assessTrafficSwitch ? { assess: input.assessTrafficSwitch } : {}),
+        });
+      }
+
+      return {
+        status: 'delivered',
+        buildHash: input.build.buildHash,
+        generationName: input.build.generationName,
+        version: input.build.version,
+        previousReleaseVersion,
+        holdCreatedByDevDelivery,
+        ...(switchOutcome !== undefined && switchOutcome !== 'absent'
+          ? { trafficSwitch: switchOutcome }
+          : {}),
+      };
+    },
+  );
 }
 
 /** Restore a local node surface (or isolated `targetRoot`) back to its signed release. */

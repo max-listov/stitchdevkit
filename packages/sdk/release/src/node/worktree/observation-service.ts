@@ -68,6 +68,8 @@ export type WorktreeObservationService = {
   open: () => Record<string, number>;
   /** Watched trees, subscribed or lingering after their last subscription. */
   watched: () => number;
+  /** Close every active subscription and lingering tree watch on shutdown. */
+  close: () => Promise<void>;
 };
 
 export function createWorktreeObservationService(input: {
@@ -82,7 +84,9 @@ export function createWorktreeObservationService(input: {
   watches?: SharedWorktreeWatches;
 }): WorktreeObservationService {
   const open = new Map<string, number>();
+  const activeObservations = new Set<WorktreeObservation>();
   let total = 0;
+  let closed = false;
   const watches =
     input.watches ??
     createSharedWorktreeWatches({
@@ -92,8 +96,18 @@ export function createWorktreeObservationService(input: {
   return {
     open: () => Object.fromEntries([...open].sort()),
     watched: () => watches.open(),
+    close: async () => {
+      closed = true;
+      for (const observation of [...activeObservations]) observation.close();
+      await watches.close();
+    },
     observe: async (request) => {
       request.signal.throwIfAborted();
+      if (closed)
+        throw new AppError('WORKTREE_WATCH_UNAVAILABLE', {
+          message: 'Worktree observation is closing',
+          status: 503,
+        });
       const held = open.get(request.caller) ?? 0;
       if (held >= MAX_WORKTREE_OBSERVATIONS_PER_CALLER)
         throw new AppError('WORKTREE_CALLER_LIMIT', {
@@ -116,6 +130,7 @@ export function createWorktreeObservationService(input: {
         if (released) return;
         released = true;
         request.signal.removeEventListener('abort', release);
+        if (observation) activeObservations.delete(observation);
         observation?.close();
         total -= 1;
         const current = open.get(request.caller) ?? 0;
@@ -129,6 +144,11 @@ export function createWorktreeObservationService(input: {
           declared: await input.declaredRoots(),
         });
         request.signal.throwIfAborted();
+        if (closed)
+          throw new AppError('WORKTREE_WATCH_UNAVAILABLE', {
+            message: 'Worktree observation is closing',
+            status: 503,
+          });
         const started = (input.observe ?? observeWorktree)({
           root,
           ...(request.witnesses ? { witnesses: request.witnesses } : {}),
@@ -146,7 +166,8 @@ export function createWorktreeObservationService(input: {
           onClose: release,
         });
         observation = started;
-        if (released) started.close();
+        if (released || closed) started.close();
+        else activeObservations.add(started);
         async function* frames(): AsyncGenerator<WorktreeFrame> {
           try {
             for await (const frame of started.frames) {

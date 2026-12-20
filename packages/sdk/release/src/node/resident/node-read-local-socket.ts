@@ -10,6 +10,7 @@ import {
   readUnixPeerCredentials,
   resolveSystemGroupId,
 } from './peer-credentials.ts';
+import { endSocketSafely, reportPeerSocketError } from './peer-socket-error.ts';
 import { listenResidentSocket } from './socket-listen.ts';
 import type { createResidentSocketOwnership } from './socket-ownership.ts';
 
@@ -31,6 +32,9 @@ export async function listenLocalReadSocket(input: {
   const answering = new Set<Promise<void>>();
   const server = createServer((socket: Socket) => {
     sockets.add(socket);
+    socket.on('error', (error: unknown) =>
+      reportPeerSocketError('resident-local-socket', error),
+    );
     socket.once('close', () => sockets.delete(socket));
     const peerCredentialsPromise = readUnixPeerCredentials(socket);
     socket.setEncoding('utf8');
@@ -42,7 +46,9 @@ export async function listenLocalReadSocket(input: {
       if (Buffer.byteLength(received) > MAX_RESIDENT_NODE_READ_REQUEST_BYTES) {
         handled = true;
         const requestId = '00000000-0000-4000-8000-000000000000';
-        socket.end(
+        endSocketSafely(
+          'resident-local-socket',
+          socket,
           `${JSON.stringify(errorResponse(requestId, 'refused', 'request-oversized'))}\n`,
         );
         return;
@@ -57,7 +63,15 @@ export async function listenLocalReadSocket(input: {
           input.processRequest(null, raw, 'unix', { peerCredentials }),
         )
         .then((response) => {
-          socket.end(`${JSON.stringify(response)}\n`);
+          endSocketSafely(
+            'resident-local-socket',
+            socket,
+            `${JSON.stringify(response)}\n`,
+          );
+        })
+        .catch((error: unknown) => {
+          reportPeerSocketError('resident-local-socket', error);
+          if (!socket.destroyed) socket.destroy();
         });
       answering.add(answer);
       void answer.finally(() => answering.delete(answer));
@@ -70,6 +84,12 @@ export async function listenLocalReadSocket(input: {
       : process.getuid?.() === 0
         ? await resolveSystemGroupId(NODE_READ_SOCKET_GROUP)
         : null;
+
+  server.once('listening', () => {
+    server.on('error', (error: unknown) =>
+      reportPeerSocketError('resident-local-server', error),
+    );
+  });
 
   await listenResidentSocket({
     server,
@@ -88,7 +108,8 @@ export async function listenLocalReadSocket(input: {
         }, 250);
         server.close((error) => {
           clearTimeout(forced);
-          if (error) reject(error);
+          if (error && !('code' in error && error.code === 'ERR_SERVER_NOT_RUNNING'))
+            reject(error);
           else resolve();
         });
       });

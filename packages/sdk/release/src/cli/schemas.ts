@@ -7,6 +7,7 @@ import {
 import { RunQueueAuditSchema } from '../../../src/doctor-run-queue.ts';
 import { ConsumerDoctorResultSchema } from '../../../src/doctor-schema.ts';
 import { DevkitPreviewOutputSchema } from '../../../src/package-preview-cli.ts';
+import { DevkitPrismaGenerateOutputSchema } from '../../../src/prisma/generate.ts';
 import { DevkitVendoredOutputSchema } from '../../../src/vendored-archives-cli.ts';
 import { DevkitArtifactGateOutputSchema } from '../artifact-channel/gate-cli.ts';
 import { ConsumerUpdateIssuerConfigureResultSchema } from '../consumer-update/authority-configure.ts';
@@ -14,6 +15,10 @@ import { DependencyStorePruneSchema } from '../consumer-update/dependency-store.
 import { GateDeclarationResultSchema } from '../consumer-update/gate-declaration.ts';
 import { ConsumerUpdateRunResultSchema } from '../consumer-update/run-contract.ts';
 import { LaunchDiffReportSchema } from '../launch-diff/contract.ts';
+import {
+  DevStandNextCachePlanSchema,
+  DevStandNextCacheReceiptSchema,
+} from '../node/dev-stands/next-cache-schema.ts';
 import { DevkitNodePolicyActionOutputSchema } from '../node/policy/cli.ts';
 import { NodeUpdateSourceResultSchema } from '../node/update/configuration.ts';
 import { NodeUpdateResultSchema } from '../node/update/contract.ts';
@@ -165,6 +170,7 @@ export const DevkitCliOutputSchemas = {
   'artifact-gate': DevkitArtifactGateOutputSchema,
   land: DevkitLandOutputSchema,
   deps: DevkitDepsOutputSchema,
+  prisma: DevkitPrismaGenerateOutputSchema,
   dev: DevkitDevOutputSchema,
   process: DevkitProcessOutputSchema,
   releases: DevkitReleasesOutputSchema,
@@ -184,6 +190,8 @@ export const DevkitCliOutputSchemas = {
   'stand-pauses': NodeMemoryPauseSnapshotSchema,
   'local-check-cache-plan': LocalCheckCachePlanSchema,
   'local-check-cache-apply': LocalCheckCacheReceiptSchema,
+  'dev-stand-next-cache-plan': DevStandNextCachePlanSchema,
+  'dev-stand-next-cache-apply': DevStandNextCacheReceiptSchema,
   'consumer-update': ConsumerUpdateRunResultSchema,
   'gate-declaration': GateDeclarationResultSchema,
   'dependency-store': DependencyStorePruneSchema,
@@ -209,6 +217,7 @@ export const DEVKIT_SUBCOMMANDS: readonly DevkitSubcommandName[] = Object.freeze
   'artifact-gate',
   'land',
   'deps',
+  'prisma',
   'dev',
   'process',
   'releases',
@@ -228,6 +237,8 @@ export const DEVKIT_SUBCOMMANDS: readonly DevkitSubcommandName[] = Object.freeze
   'stand-pauses',
   'local-check-cache-plan',
   'local-check-cache-apply',
+  'dev-stand-next-cache-plan',
+  'dev-stand-next-cache-apply',
   'consumer-update',
   'gate-declaration',
   'dependency-store',

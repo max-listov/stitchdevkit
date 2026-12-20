@@ -2,6 +2,14 @@
 
 This register records every breaking change between published minor versions of `stitchdevkit`.
 
+## 0.321.0 → 0.322.0
+
+Closes the one-release compatibility window for `project.json` schema version 1, fixes resident `node-read` graceful shutdown and PostgreSQL recovery scratch database drops, and removes re-export barrel leaks from emitted `.d.ts` declarations.
+
+| Area | Now | What to do when upgrading |
+|---|---|---|
+| `project.json` declaration reading (`DeclaredEnvironment`, `parseDeclaredEnvironment`, release log redaction) | Accepts only `schemaVersion: 2` (`ProjectEnvVariable` with explicit per-variable `secret` flags); removes the `schemaVersion === 1` branch and `ProjectDeclarationVersion1` compatibility handling, refusing version 1 declarations with `project-declaration-invalid`. | Upgrade any remaining `project.json` file to `schemaVersion: 2` before upgrading to `0.322.0`. |
+
 ## 0.320.0 → 0.321.0
 
 Retires `quick-run` naming in favor of explicit `management` (`release | declared | ad-hoc`) on `host-apps-snapshot/v4`, replaces `devkit dev quick` and box-drawn non-interactive `devkit apps` tables with unified `devkit apps` / `devkit process` controls and flat TSV output, adds cross-platform `devkit.dev.ts` profiles and `boot` policies, adds `node-route-logs-read` and L7 metrics, and exports canonical `base-*` document data block schemas at `stitchdevkit/quality/document-blocks`.

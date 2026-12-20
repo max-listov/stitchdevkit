@@ -66,7 +66,9 @@ export function createReleaseJournalWatch(changed: () => void) {
         )
           changed();
       });
-      watcher.on('error', (error) => fail(error));
+      watcher.on('error', (error) => {
+        if (!closed) fail(error);
+      });
       watched.set(directory, { watcher, identity, names });
       current?.watcher.close();
     }

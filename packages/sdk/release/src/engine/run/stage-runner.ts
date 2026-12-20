@@ -37,10 +37,10 @@ import type { ReleaseRunContext } from './context.ts';
 
 /**
  * Secret and credential-bearing values the release's commands receive that the log must not show.
- * When `project.json` at `options.sha` has schema version 2, its `env.variables[].secret` flags
- * supply authoritative per-variable secrecy; version 1 and undeclared projects keep the release
- * declaration's `environmentNames.required` and name heuristics. Credential-bearing URLs, known
- * token prefixes, and node-issued database connection strings are always redacted.
+ * When `project.json` at `options.sha` is present, its `env.variables[].secret` flags supply
+ * authoritative per-variable secrecy; undeclared projects keep the release declaration's
+ * `environmentNames.required` and name heuristics. Credential-bearing URLs, known token prefixes,
+ * and node-issued database connection strings are always redacted.
  *
  * The file is read before the first stage, and a project that reads no environment has its empty
  * file written by the release itself, in `prepare` (`ensureReleaseDirectories`). Before that first
@@ -93,11 +93,10 @@ export async function releaseRedactionValues(
     });
   }
   if (layers.length === 0) layers.push({});
-  const declaredSecrecy = declared?.schemaVersion === 2 ? declared.secrecy : undefined;
-  const declaredSecrets =
-    declared?.schemaVersion === 2
-      ? []
-      : (options.project.environmentNames?.required ?? []);
+  const declaredSecrecy = declared ? declared.secrecy : undefined;
+  const declaredSecrets = declared
+    ? []
+    : (options.project.environmentNames?.required ?? []);
   const declaredDatabaseNames = options.project.environmentNames?.database ?? [];
   const databaseValues = Object.values(options.nodeIssuedDatabase);
   const values = new Set<string>();

@@ -285,6 +285,39 @@ export async function devStandFromApp(input: {
   const plainEnv = app.env?.plain ?? {};
 
   const roles: Parameters<typeof defineDevStand>[0]['roles'] = [];
+  const injectPrismaGenerate =
+    app.migrate !== undefined &&
+    !roleEntries.some(([roleId]) => roleId === 'prisma-generate');
+  if (injectPrismaGenerate && app.migrate !== undefined) {
+    const prismaArgs = [
+      'x',
+      '--no-install',
+      'devkit',
+      'prisma',
+      'generate',
+      ...(app.migrate.schema !== undefined
+        ? ['--schema', app.migrate.schema]
+        : app.migrate.config !== undefined
+          ? ['--config', app.migrate.config]
+          : app.migrate.dir !== '.'
+            ? ['--cwd', app.migrate.dir]
+            : []),
+      ...(app.migrate.schema !== undefined && app.migrate.config !== undefined
+        ? ['--config', app.migrate.config]
+        : []),
+    ];
+    roles.push({
+      id: 'prisma-generate',
+      cwd: '.',
+      command: { executable: 'bun', args: prismaArgs },
+      job: { timeoutMs: 120_000 },
+      memoryPause: {
+        mode: 'keep',
+        reason:
+          'One-shot Prisma client generation must not re-run when heavy runs restore paused services',
+      },
+    });
+  }
   for (const [roleId, role] of roleEntries) {
     const devConfig =
       typeof role.dev === 'string' ? { command: role.dev } : (role.dev ?? {});
@@ -336,6 +369,10 @@ export async function devStandFromApp(input: {
               mode: 'pausable',
               reason: `${app.id} ${roleId} local development role`,
             };
+    const dependsOn = [
+      ...(injectPrismaGenerate ? ['prisma-generate'] : []),
+      ...(devConfig.after ?? []),
+    ];
     roles.push({
       id: roleId,
       ...(singleAppUnit !== undefined ? { unit: singleAppUnit } : {}),
@@ -353,9 +390,7 @@ export async function devStandFromApp(input: {
       ...(Object.keys(environment).length > 0 ? { environment } : {}),
       ...(devConfig.memoryMb !== undefined ? { memoryMb: devConfig.memoryMb } : {}),
       stopTimeoutMs: devConfig.stopTimeoutMs ?? role.stopMs ?? 15_000,
-      ...(devConfig.after !== undefined && devConfig.after.length > 0
-        ? { dependsOn: [...devConfig.after] }
-        : {}),
+      ...(dependsOn.length > 0 ? { dependsOn } : {}),
       ...(memoryPause !== undefined ? { memoryPause } : {}),
       ...(readiness !== undefined ? { readiness } : {}),
     });

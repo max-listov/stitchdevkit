@@ -1,4 +1,4 @@
-import { writeSync } from 'node:fs';
+import { writeResidentLifecycleLine } from './lifecycle-line.ts';
 
 /*
  * How late the event loop is, from the loop itself.
@@ -28,16 +28,12 @@ export function startLoopClock(input: { stallMs?: number } = {}) {
     last = now;
     if (late < stallMs) return;
     // Synchronous, like the watchdog: a stall is often followed by a kill.
-    writeSync(
-      1,
-      `${JSON.stringify({
-        schema: 'resident-node-read-lifecycle/v1',
-        event: 'loop-stalled',
-        pid: process.pid,
-        stalledMs: Math.round(late),
-        at: new Date().toISOString(),
-      })}\n`,
-    );
+    writeResidentLifecycleLine({
+      event: 'loop-stalled',
+      pid: process.pid,
+      stalledMs: Math.round(late),
+      at: new Date().toISOString(),
+    });
   }, LOOP_TICK_MS);
   timer.unref();
   return {

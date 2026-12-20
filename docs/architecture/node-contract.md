@@ -4,7 +4,7 @@ description: Unified multi-section node snapshot, segmented event stream, statel
 type: architecture
 status: active
 created: 2026-12-09
-updated: 2026-12-19 23:55 +04:00
+updated: 2026-12-20 18:45 +04:00
 ---
 
 # Node Observation Contract
@@ -224,6 +224,6 @@ under its own root. An explicit socket path is used as given.
   for all snapshot sections, events, target logs, route L7 logs and metrics (`node-route-logs-page/v1`,
   `rl1_` cursor helpers), dual-projection evolution helpers, and tolerant CLI action contracts
   (`deployment-install-result/v1`, `local-check-cache-plan/v1`, `local-check-cache-receipt/v1`,
-  memory pause snapshots).
+  `dev-stand-next-cache-plan/v1`, `dev-stand-next-cache-receipt/v1`, memory pause snapshots).
 - `stitchdevkit/release/read-only`: `readNodeSnapshot`, `readNodeEvents`, `followNodeEvents`,
   `readTargetLog`, and `readRouteLogs` helpers built over `createNodeReadOnlyClient`.

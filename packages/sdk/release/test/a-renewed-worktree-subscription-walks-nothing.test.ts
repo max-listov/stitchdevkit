@@ -79,7 +79,7 @@ test('a renewed subscription reuses the watch its predecessor left and still hea
   } finally {
     renewed.controller.abort();
     await renewed.iterator.return?.(undefined);
-    watches.close();
+    await watches.close();
   }
   expect(service.watched()).toBe(0);
 });
@@ -105,6 +105,7 @@ test('a watch nobody renews is closed after its linger, and the next subscriptio
   } finally {
     later.controller.abort();
     await later.iterator.return?.(undefined);
+    await service.close();
   }
 });
 
@@ -240,7 +241,7 @@ test('a renewal of a quiet tree does not walk it with git status, and a write or
     await listening.iterator.return?.(undefined);
     expect((await renew())?.changes.untracked).toBe((quiet?.changes.untracked ?? 0) + 1);
   } finally {
-    watches.close();
+    await watches.close();
   }
 });
 
@@ -270,6 +271,6 @@ test('a shared watch counts what its subscribers read: the index and HEAD, not a
     expect(held.memo.generation()).toBe(before + 2);
   } finally {
     held.close();
-    watches.close();
+    await watches.close();
   }
 });

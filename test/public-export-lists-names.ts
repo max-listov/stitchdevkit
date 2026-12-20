@@ -149,6 +149,8 @@ export const CORE_SUBPATH_NAMES: SubpathNames = {
     'DevkitLandOutputSchema',
     'DevkitNodePolicyOutputSchema',
     'DevkitNodePolicyShowOutputSchema',
+    'DevkitPrismaGenerateOutput',
+    'DevkitPrismaGenerateOutputSchema',
     'DevkitProcessOutputSchema',
     'DevkitQualityOutputSchema',
     'DevkitReleaseEntry',

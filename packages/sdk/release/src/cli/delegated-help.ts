@@ -110,6 +110,11 @@ const DELEGATED_HELP_ENTRIES: ReadonlyArray<{
       'Upgrade project dependencies while honoring passport pins and quarantines [--json].',
   },
   {
+    name: 'prisma',
+    description:
+      'Watch-safe Prisma client generation with a gitignored fingerprint inside the output directory (generate [--check] [--force] [--json]).',
+  },
+  {
     name: 'apps',
     description:
       'Observe and control host applications, declared dev stands, and ad-hoc processes on a node (<list|status|top|start|stop|restart|logs|doctor>).',

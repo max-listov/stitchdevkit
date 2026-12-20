@@ -10,6 +10,16 @@ import {
 import type { runConsumerUpdate } from '../consumer-update/run.ts';
 import { hostAppsPlatformPaths } from '../host-apps/paths.ts';
 import { readInstalledAppsVersion } from '../node/commands/export-inventory.ts';
+import {
+  applyDevStandNextCacheRetention,
+  planDevStandNextCacheRetention,
+} from '../node/dev-stands/next-cache-retention.ts';
+import {
+  type DevStandNextCachePlan,
+  DevStandNextCachePlanSchema,
+  type DevStandNextCacheReceipt,
+  DevStandNextCacheReceiptSchema,
+} from '../node/dev-stands/next-cache-schema.ts';
 import { standPausesCliCommand } from '../node/memory/stand-pauses-cli.ts';
 import { nodeUpdateCancellation } from '../node/update/cancellation.ts';
 import {
@@ -136,6 +146,30 @@ function renderLocalCheckCacheReceipt(receipt: LocalCheckCacheReceipt): string {
     .map(
       (entry) =>
         `${entry.outcome === 'removed' ? '✓' : entry.outcome === 'refused' ? '!' : '·'} ${sanitizeTerminalText(entry.name)} · ${entry.outcome}${entry.reason ? ` (${entry.reason})` : ''}\n`,
+    )
+    .join('')}removed ${formatTerminalBytes(receipt.removedBytes)}\n`;
+}
+
+function renderDevStandNextCachePlan(plan: DevStandNextCachePlan): string {
+  const expired = plan.entries.filter((entry) => entry.verdict === 'expired');
+  const maxAgeHours = Math.round(plan.maxAgeMs / 3_600_000);
+  return (
+    `dev-stand next cache (max age ${maxAgeHours} h):\n` +
+    plan.entries
+      .map(
+        (entry) =>
+          `${entry.verdict === 'expired' ? '−' : entry.verdict === 'fresh' ? '·' : '!'} ${sanitizeTerminalText(entry.standId)} · ${sanitizeTerminalText(entry.relativePath)} · ${entry.verdict}${entry.reason ? ` (${entry.reason})` : ''} · ${formatTerminalBytes(entry.bytes)} · last used ${entry.lastUsedAt ?? '—'}\n`,
+      )
+      .join('') +
+    `${expired.length} expired, ${formatTerminalBytes(expired.reduce((sum, entry) => sum + entry.bytes, 0))}; apply: devkit dev-stand-next-cache-apply --plan <file of this plan as --json>\n`
+  );
+}
+
+function renderDevStandNextCacheReceipt(receipt: DevStandNextCacheReceipt): string {
+  return `${receipt.entries
+    .map(
+      (entry) =>
+        `${entry.outcome === 'removed' ? '✓' : entry.outcome === 'refused' ? '!' : '·'} ${sanitizeTerminalText(entry.standId)} · ${sanitizeTerminalText(entry.relativePath)} · ${entry.outcome}${entry.reason ? ` (${entry.reason})` : ''}\n`,
     )
     .join('')}removed ${formatTerminalBytes(receipt.removedBytes)}\n`;
 }
@@ -295,6 +329,42 @@ export async function runDevkitNodeTerminalCli(input: {
         options.json
           ? `${JSON.stringify(result)}\n`
           : renderLocalCheckCacheReceipt(result),
+    }),
+    defineCliCommand({
+      name: 'dev-stand-next-cache-plan',
+      description:
+        'Plan the removal of stale .next/dev and .next/diagnostics caches of stopped dev stands; changes nothing, and with --json prints the plan for apply.',
+      input: z.strictObject({
+        'max-age-hours': z.coerce.number().int().min(0).max(8_760).optional(),
+      }),
+      output: DevStandNextCachePlanSchema,
+      handler: ({ input: options }) =>
+        planDevStandNextCacheRetention(
+          options['max-age-hours'] === undefined
+            ? {}
+            : { maxAgeMs: options['max-age-hours'] * 3_600_000 },
+        ),
+      present: ({ result, options }) =>
+        options.json
+          ? `${JSON.stringify(result)}\n`
+          : renderDevStandNextCachePlan(result),
+    }),
+    defineCliCommand({
+      name: 'dev-stand-next-cache-apply',
+      description:
+        'Apply an unchanged dev-stand Next.js cache plan: --plan <file>; re-checks stand status, lock, active runs, and /proc before removal.',
+      input: z.strictObject({ plan: NodeUpdateAbsolutePathSchema }),
+      output: DevStandNextCacheReceiptSchema,
+      handler: async ({ input: options }) =>
+        applyDevStandNextCacheRetention(
+          JSON.parse(
+            await readBoundedRegularFile(options.plan, LOCAL_CHECK_CACHE_PLAN_MAX_BYTES),
+          ),
+        ),
+      present: ({ result, options }) =>
+        options.json
+          ? `${JSON.stringify(result)}\n`
+          : renderDevStandNextCacheReceipt(result),
     }),
     defineCliCommand({
       name: 'hold',

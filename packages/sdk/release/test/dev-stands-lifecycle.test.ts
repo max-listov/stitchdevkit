@@ -371,6 +371,7 @@ describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idl
         kind: 'systemd',
         id: 'web',
         unit: renderedUnit.unit,
+        workingDirectory: projectRoot,
         stopTimeoutMs: 15_000,
         startTimeoutMs: 30_000,
       },

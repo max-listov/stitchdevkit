@@ -60,7 +60,15 @@ async function answers(url: string, count: number): Promise<Record<string, numbe
   for (let index = 0; index < count; index++) {
     let key: string;
     try {
-      const response = await fetch(url, { method: 'POST', body: 'order' });
+      /*
+       * Close each connection so a pooled keep-alive socket from before `systemctl stop/restart`
+       * never races its FIN against the next non-idempotent POST that wakes the socket-held unit.
+       */
+      const response = await fetch(url, {
+        method: 'POST',
+        body: 'order',
+        headers: { connection: 'close' },
+      });
       const body = await response.text();
       key = `${response.status} ${response.headers.get('x-switch-reason') ?? body} retry-after=${response.headers.get('retry-after')}`;
     } catch (error) {

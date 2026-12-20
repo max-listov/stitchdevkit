@@ -5,6 +5,7 @@ import { requireProcess } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import { until } from '../../../test/fixtures/until.ts';
 import { moduleSpecifiers } from '../src/module-specifiers.ts';
+import { rewriteEmittedDeclarations } from '../src/package-library-declaration-rewrite.ts';
 import { emitLibrary } from '../src/package-library-emit.ts';
 import { compileLibraryEmitOnce } from '../src/package-library-emit-cache.ts';
 import { stageLibrarySource } from '../src/package-library-source.ts';
@@ -273,4 +274,129 @@ test('a hold left by a process that is gone is taken over, not waited out', asyn
   });
   expect(compiled).toBe(1);
   expect(await readdir(cacheRoot)).toEqual(['k']);
+});
+
+test('emitLibrary canonicalizes barrel TSImportType references back to the defining declaration module', async () => {
+  const { staged } = await emittedFixture('library-emit-canonical-import-type-', {
+    edit: async (packageRoot) => {
+      await mkdir(path.join(packageRoot, 'src/nested/deep'), { recursive: true });
+      await mkdir(path.join(packageRoot, 'src/sub/leaf'), { recursive: true });
+      await writeFile(
+        path.join(packageRoot, 'src/nested/deep/token.ts'),
+        [
+          'export type DeepToken<T extends string> = T | { readonly raw: string };',
+          'export function makeToken<const T extends string>(value: T): DeepToken<T> {',
+          '  return value;',
+          '}',
+        ].join('\n'),
+      );
+      /* Shorter relative path (`../../a-barrel.js`) than `../../nested/deep/token.js`. */
+      await writeFile(
+        path.join(packageRoot, 'src/a-barrel.ts'),
+        "export { type DeepToken } from './nested/deep/token.ts';\n",
+      );
+      await writeFile(
+        path.join(packageRoot, 'src/sub/leaf/consumer.ts'),
+        [
+          "import { makeToken } from '../../nested/deep/token.ts';",
+          "export const exportedToken = makeToken('alpha');",
+        ].join('\n'),
+      );
+    },
+  });
+  const dts = await readFile(
+    path.join(staged, 'types/src/sub/leaf/consumer.d.ts'),
+    'utf8',
+  );
+  expect(dts).not.toContain('a-barrel.js');
+  expect(dts).toContain('../../nested/deep/token.js');
+  expect(dts).toContain('DeepToken');
+});
+
+test('rewriteEmittedDeclarations handles direct, transitive, aliased, export-star, external, and cyclic re-exports', async () => {
+  const root = await tempRoot('decl-rewrite-');
+  const write = async (rel: string, content: string) => {
+    const target = path.join(root, rel);
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, content);
+    return target;
+  };
+
+  const def = await write(
+    'deep/def.d.ts',
+    [
+      'export type Direct = string;',
+      'export type Original = number;',
+      'export interface StarType { readonly ok: boolean; }',
+      'export declare namespace OrigNs { export type Inner = boolean; }',
+      'export type ViaImport = bigint;',
+    ].join('\n'),
+  );
+  const mid = await write(
+    'mid/reexport.d.ts',
+    [
+      "export { type Direct, type Original as MidAlias } from '../deep/def.js';",
+      "export * from '../deep/def.js';",
+    ].join('\n'),
+  );
+  const barrel = await write(
+    'barrel.d.ts',
+    [
+      "import type { ViaImport as LocalVia } from './deep/def.js';",
+      'export { type LocalVia as ExposedVia };',
+      "export { type Direct, type MidAlias as PublicAlias } from './mid/reexport.js';",
+      "export { type OrigNs as PublicNs } from './deep/def.js';",
+      "export * from './mid/reexport.js';",
+      "export { type ExternalType } from 'external-pkg';",
+    ].join('\n'),
+  );
+  const ambigA = await write('ambig/a.d.ts', 'export type Clash = 1;\n');
+  const ambigB = await write('ambig/b.d.ts', 'export type Clash = 2;\n');
+  const ambigBarrel = await write(
+    'ambig/barrel.d.ts',
+    "export * from './a.js';\nexport * from './b.js';\n",
+  );
+  const cycA = await write('cycle/a.d.ts', "export { type Loop } from './b.js';\n");
+  const cycB = await write('cycle/b.d.ts', "export { type Loop } from './a.js';\n");
+  const consumer = await write(
+    'sub/consumer.d.ts',
+    [
+      'export type A = import("../barrel.js").Direct;',
+      'export type B = import("../barrel.js").PublicAlias;',
+      'export type C = import("../barrel.js").StarType;',
+      'export type D = import("../barrel.js").PublicNs.Inner;',
+      'export type E = import("../barrel.js", { with: { "resolution-mode": "import" } }).ExposedVia;',
+      'export type F = import("../barrel.js").ExternalType;',
+      'export type G = typeof import("../barrel.js");',
+      'export type H = import("../ambig/barrel.js").Clash;',
+      'export type I = import("../cycle/a.js").Loop;',
+    ].join('\n'),
+  );
+
+  await rewriteEmittedDeclarations([
+    def,
+    mid,
+    barrel,
+    ambigA,
+    ambigB,
+    ambigBarrel,
+    cycA,
+    cycB,
+    consumer,
+  ]);
+
+  const out = await readFile(consumer, 'utf8');
+  expect(out).toBe(
+    [
+      'export type A = import("../deep/def.js").Direct;',
+      'export type B = import("../deep/def.js").Original;',
+      'export type C = import("../deep/def.js").StarType;',
+      'export type D = import("../deep/def.js").OrigNs.Inner;',
+      'export type E = import("../deep/def.js", { with: { "resolution-mode": "import" } }).ViaImport;',
+      'export type F = import("../barrel.js").ExternalType;',
+      'export type G = typeof import("../barrel.js");',
+      'export type H = import("../ambig/barrel.js").Clash;',
+      'export type I = import("../cycle/a.js").Loop;',
+    ].join('\n'),
+  );
 });

@@ -4,7 +4,7 @@ description: Exact-byte compatibility admission, online/maintenance strategy and
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-16 00:24 +04:00
+updated: 2026-12-20 17:40 +04:00
 ---
 
 # Migration safety
@@ -339,8 +339,13 @@ maintenance: {
   `COMMENT` (`TABLE`, `COLUMN`, `FUNCTION`, `SCHEMA`) intact. Both schemas are digested from
   `pg_dump --schema-only --no-owner --no-acl --no-tablespaces` without the ledger table, comment
   lines and the per-run `\restrict` lines; unequal digests, or a live schema that moved during the
-  proof, are `postgres-recovery-schema-mismatch`. The scratch database is dropped whatever happened,
-  and one that could not be dropped is said (`postgres-recovery-scratch-left`). The declared
+  proof, are `postgres-recovery-schema-mismatch`. The scratch database is dropped whatever happened:
+  cleanup blocks new connections (`ALLOW_CONNECTIONS false`), terminates only own-role client
+  sessions, runs `DROP DATABASE IF EXISTS` without `WITH (FORCE)` so PostgreSQL itself cancels
+  transient superuser `autovacuum` workers for a non-superuser owner, and retries with bounded
+  backoff on transient active-session or termination-permission refusals; a scratch database that
+  still cannot be dropped is said (`postgres-recovery-scratch-left`, combined in an
+  `AggregateError` with any preceding proof failure). The declared
   database receives only reads and `pg_dump`; the connection role needs `CREATEDB` for the scratch
   database and never needs `SUPERUSER`. Databases that carry untrusted extensions (such as
   `pgvector`) prepare one `IS_TEMPLATE` database on the server with the same extensions installed

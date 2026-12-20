@@ -110,6 +110,7 @@ export function createWorktreeGit(root: string, signal?: AbortSignal): WorktreeC
         PATH: boundedEngineCommandPath(),
       }),
       descendants: 'terminate-after-leader',
+      stop: { target: 'group', graceMs: 1_000 },
       ...(stdin === undefined ? {} : { stdin: new TextEncoder().encode(stdin) }),
       // Bound discovery/status reads inside the 25s subscription lifetime.
       timeoutMs: WORKTREE_GIT_TIMEOUT_MS,

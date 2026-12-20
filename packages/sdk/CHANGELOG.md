@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.322.0 — 2026-12-20
+
+Closes project declaration v1 reading, adds stopped dev-stand Next cache retention, fixes resident shutdown and Postgres drops, and canonicalizes types.
+
+### ⚠️ Breaking changes
+
+**Who must act:** Projects still carrying a schema version 1 `project.json` when running releases or `devkit quality` environment checks.
+
+- Remove `project.json` schema version 1 reading and require schema version 2 across release environment validation and log redaction ([breaking changes register](./CONSUMER_BREAKING_CHANGES.md), [release-engine.md](../../docs/architecture/release-engine.md)).
+  - Removes `ProjectDeclarationVersion1` and `schemaVersion === 1` handling from `DeclaredEnvironment`, `parseDeclaredEnvironment`, and `stage-runner`; declarations with `schemaVersion: 1` are now refused with `project-declaration-invalid`.
+
+### Added
+
+- Add `devkit prisma generate` for watch-safe Prisma client generation, `devStandFromApp` oneshot job wiring, and `devkit doctor` Prisma hygiene checks ([prisma-generation.md](../../docs/architecture/prisma-generation.md), [devkit-cli.md](../../docs/architecture/devkit-cli.md), [dev-stands.md](../../docs/architecture/dev-stands.md)).
+  - Computes canonical SHA-256 input and output fingerprints (`devkit-prisma-fingerprint/v1`) stored inside gitignored generator output directories, skips unchanged runs without touching files, stages regeneration in `node_modules/.cache` with watch-safe atomic swaps (new/changed files before entrypoints, obsolete removals last), injects a shared `prisma-generate` oneshot job in `devStandFromApp` for `migrate: prisma(...)` declarations, publishes `DevkitPrismaGenerateOutputSchema` on `stitchdevkit/cli`, and flags unignored Prisma outputs or Git-tracked schema fingerprints in `devkit doctor`.
+- Add `devkit dev-stand-next-cache-plan` and `devkit dev-stand-next-cache-apply` for stopped dev-stand `.next/dev` and `.next/diagnostics` retention ([dev-stands.md](../../docs/architecture/dev-stands.md), [devkit-cli.md](../../docs/architecture/devkit-cli.md), [node-contract.md](../../docs/architecture/node-contract.md)).
+  - Plans and applies digest-bound removals (`dev-stand-next-cache-plan/v1` and `dev-stand-next-cache-receipt/v1`, with browser-safe tolerant readers on `stitchdevkit/release/contracts` and `stitchdevkit/release/read-only`) guarded by role `WorkingDirectory=` status, `release-memory` pause holds, active DevKit runs, `/proc` liveness, `withDevStandLock`, and single-mount anchored renames while protecting active stands and `.next/cache`.
+
+### Fixed
+
+- Canonicalize relative `TSImportType` references in emitted `.d.ts` files back to their defining declaration module instead of re-export barrels.
+  - Eliminates `import("../../read-only.js").OpenEnumValue` leaks from `types/release/src/node/` and barrel back-edges across the package so `stitchdevkit/release/contracts` stays strictly within its browser-safe source closure and consumers emitting `.d.ts` never reference `stitchdevkit/release/read-only`.
+- Harden `stitchdevkit-node-read` graceful shutdown and socket recovery so clean `SIGTERM` stops always exit `0` without lingering watchers or unhandled peer socket resets ([node-control-plane.md](../../docs/architecture/node-control-plane.md)).
+  - Closes all shared worktree watchers on shutdown, guards socket-open and peer-reset failures, restores clean exit correspondence after socket recovery, and serializes `dev:deliver` surface holds under the `node-update` state lock.
+- Avoid PostgreSQL `DROP DATABASE ... WITH (FORCE)` permission failures and retry transient autovacuum races when dropping recovery scratch databases ([migration-safety.md](../../docs/architecture/migration-safety.md)).
+  - Disables new connections, terminates own-role client sessions, drops without `WITH (FORCE)` so non-superuser `CREATEDB` owners cancel background autovacuum workers, retries transient `55006` occupancy with exponential backoff up to 30 seconds, and fails immediately on non-retryable errors.
+
 ## 0.321.0 — 2026-12-20
 
 Unifies process management and cross-platform dev stands, adds L7 route logs and document block schemas, and hardens preview and release reads.

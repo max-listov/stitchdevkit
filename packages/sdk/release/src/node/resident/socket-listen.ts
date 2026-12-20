@@ -58,7 +58,7 @@ export async function listenResidentSocket(input: {
       probe.setTimeout(100);
       probe.once('connect', () => finish(true));
       probe.once('timeout', () => finish(false));
-      probe.once('error', (error: NodeJS.ErrnoException) =>
+      probe.on('error', (error: NodeJS.ErrnoException) =>
         finish(
           error.code === 'ECONNREFUSED' || isMissing(error)
             ? false

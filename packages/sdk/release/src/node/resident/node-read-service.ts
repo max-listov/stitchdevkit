@@ -101,6 +101,7 @@ export async function startResidentNodeReadService(
   const lifetime = new AbortController();
   const socketOwnership = createResidentSocketOwnership();
   let profile: HostAppsProfile | null = null;
+  let installedClose: (() => Promise<void>) | null = null;
   let auditFile: string;
   let declaredAuditFile: string;
   if (input.handlers) {
@@ -121,6 +122,7 @@ export async function startResidentNodeReadService(
     });
     handlers = installed.handlers;
     profile = installed.profile;
+    installedClose = installed.close;
     auditFile =
       input.auditFile ?? path.join(profile.stateRoot, 'resident-read', 'audit.jsonl');
     declaredAuditFile =
@@ -256,9 +258,11 @@ export async function startResidentNodeReadService(
   const closeServices = async () => {
     lifetime.abort();
     const results = await Promise.allSettled([
-      wakeup?.close(),
-      declaredHttp.close(),
-      closeResident(),
+      Promise.resolve().then(() => wakeup?.close()),
+      Promise.resolve().then(() => worktree.close()),
+      Promise.resolve().then(() => declaredHttp.close()),
+      Promise.resolve().then(() => closeResident()),
+      Promise.resolve().then(() => installedClose?.()),
     ]);
     const failures = results.flatMap((result) =>
       result.status === 'rejected' ? [result.reason] : [],

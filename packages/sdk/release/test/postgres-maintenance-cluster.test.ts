@@ -8,13 +8,20 @@ import {
   needs,
   testRequiring,
 } from '../../../../test/fixtures/native-required.ts';
-import { requireProcess } from '../../../../test/fixtures/run-process.ts';
+import {
+  requireProcess,
+  spawnUnderTest,
+  stopProcessGroup,
+} from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { runFiniteCommand } from '../../src/command.ts';
 import {
   createPostgresMaintenance,
   type PostgresMaintenanceDeclaration,
   type PostgresMigrationPrecondition,
 } from '../src/adapters/index.ts';
+import { postgresClient } from '../src/adapters/postgres-connection.ts';
+import { verifyPostgresRecovery } from '../src/adapters/postgres-recovery.ts';
 import { codeOf } from './postgres-stand-in.ts';
 
 const tempRoot = temporaryRoots();
@@ -486,4 +493,226 @@ clusterTest(
       await postgres.stop();
     }
   },
+  30_000,
+);
+
+clusterTest(
+  'non-superuser CREATEDB recovery drops scratch database across transient superuser and lingering own sessions, and fails closed when a superuser stays connected',
+  async () => {
+    const root = await tempRoot.shortRoot('pg-drop-race-');
+    const postgres = await isolatedPostgres(root);
+    const sqlAs = (role: string, database: string, text: string) =>
+      requireProcess(
+        [
+          postgres.psql,
+          '-X',
+          '-q',
+          '-A',
+          '-t',
+          '-v',
+          'ON_ERROR_STOP=1',
+          '-h',
+          postgres.socket,
+          '-U',
+          role,
+          '-d',
+          database,
+          '-c',
+          text,
+        ],
+        root,
+        { environment: postgres.environment },
+      );
+
+    /** Start a real psql session on `database` and wait until PostgreSQL confirms it is connected. */
+    const openSession = async (role: string, database: string, holdSeconds: number) => {
+      const child = spawnUnderTest(
+        [
+          postgres.psql,
+          '-X',
+          '-q',
+          '-A',
+          '-t',
+          '-h',
+          postgres.socket,
+          '-U',
+          role,
+          '-d',
+          database,
+          '-c',
+          "SELECT 'CONNECTED'",
+          '-c',
+          `SELECT pg_sleep(${holdSeconds})`,
+        ],
+        {
+          cwd: root,
+          env: postgres.environment,
+          stdout: 'pipe',
+          stderr: 'pipe',
+        },
+      );
+      const reader = child.stdout.getReader();
+      let seen = '';
+      const decoder = new TextDecoder();
+      while (!seen.includes('CONNECTED')) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        seen += decoder.decode(chunk.value, { stream: true });
+      }
+      reader.releaseLock();
+      expect(seen).toContain('CONNECTED');
+      return child;
+    };
+
+    const activeHolders: Bun.Subprocess<'ignore', 'pipe', 'pipe'>[] = [];
+    try {
+      await sqlAs(
+        'fixture',
+        'postgres',
+        'CREATE ROLE app_user LOGIN NOSUPERUSER CREATEDB',
+      );
+      await sqlAs('fixture', 'postgres', 'CREATE DATABASE app OWNER app_user');
+      await sqlAs('app_user', 'app', `${LEDGER_DDL}; ${MIGRATIONS[INIT]}`);
+      await sqlAs(
+        'app_user',
+        'app',
+        `INSERT INTO "_prisma_migrations" (id, checksum, finished_at, migration_name)
+         VALUES (gen_random_uuid()::text, '${sha256(MIGRATIONS[INIT])}', now(), '${INIT}')`,
+      );
+      await sqlAs(
+        'app_user',
+        'app',
+        "INSERT INTO accounts VALUES (1, 'one@example.invalid')",
+      );
+      expect(
+        (
+          await sqlAs(
+            'app_user',
+            'app',
+            'SELECT rolsuper, rolcreatedb FROM pg_roles WHERE rolname = current_user',
+          )
+        ).trim(),
+      ).toBe('f|t');
+
+      const releaseRoot = path.join(root, 'release');
+      for (const [name, text] of Object.entries(MIGRATIONS)) {
+        await mkdir(path.join(releaseRoot, 'db/migrations', name), { recursive: true });
+        await writeFile(
+          path.join(releaseRoot, 'db/migrations', name, 'migration.sql'),
+          text,
+        );
+      }
+
+      const context = {
+        sha: SHA,
+        releaseRoot,
+        stateRoot: path.join(root, 'state'),
+        environment: {
+          DATABASE_URL: `postgresql://app_user@localhost/app?host=${encodeURIComponent(postgres.socket)}`,
+        },
+        pendingMigrations: [ADD_STATUS],
+      };
+
+      const baseDeclaration = {
+        connectionVariable: 'DATABASE_URL',
+        binDirectory: path.dirname(postgres.psql),
+        backupDirectory: (ctx: { stateRoot: string }) =>
+          path.join(ctx.stateRoot, 'backups'),
+        prismaMigrations: { directory: 'db/migrations' },
+      };
+      const maintenance = createPostgresMaintenance(baseDeclaration);
+      const evidence = await maintenance.backup(context);
+      await sqlAs('app_user', 'app', MIGRATIONS[ADD_STATUS]);
+      await sqlAs(
+        'app_user',
+        'app',
+        `INSERT INTO "_prisma_migrations" (id, checksum, finished_at, migration_name)
+         VALUES (gen_random_uuid()::text, '${sha256(MIGRATIONS[ADD_STATUS])}', now(), '${ADD_STATUS}')`,
+      );
+
+      const scratchCount = () =>
+        sqlAs(
+          'fixture',
+          'postgres',
+          "SELECT count(*) FROM pg_database WHERE datname LIKE 'devkit_recovery_%'",
+        );
+
+      // Positive control: right before DROP starts, attach BOTH a lingering non-superuser own-role
+      // session (30s) AND a transient superuser session (0.35s) to the scratch DB.
+      let injectedPositive = false;
+      const positiveHolders: Bun.Subprocess<'ignore', 'pipe', 'pipe'>[] = [];
+      const positiveDeclaration: PostgresMaintenanceDeclaration = {
+        ...baseDeclaration,
+        run: async (spec) => {
+          const sqlArg = spec.argv[spec.argv.indexOf('-c') + 1] ?? '';
+          const alterMatch =
+            /^ALTER DATABASE "([^"]+)" WITH \(ALLOW_CONNECTIONS false\)$/.exec(sqlArg);
+          if (alterMatch?.[1] && !injectedPositive) {
+            injectedPositive = true;
+            const own = await openSession('app_user', alterMatch[1], 30);
+            const transientSuper = await openSession('fixture', alterMatch[1], 0.35);
+            positiveHolders.push(own, transientSuper);
+            activeHolders.push(own, transientSuper);
+          }
+          return runFiniteCommand(spec);
+        },
+      };
+      const proof = await verifyPostgresRecovery(
+        context,
+        evidence,
+        positiveDeclaration,
+        postgresClient(context, positiveDeclaration),
+        { dropRetry: { deadlineMs: 10_000, initialDelayMs: 50, maxDelayMs: 150 } },
+      );
+      expect(injectedPositive).toBe(true);
+      expect(proof.schemaDigest).toBe(proof.expectedSchemaDigest);
+      expect((await scratchCount()).trim()).toBe('0');
+      for (const holder of positiveHolders) await stopProcessGroup(holder);
+
+      // Negative control: a persistent superuser session held past the retry deadline still fails
+      // closed with postgres-recovery-scratch-left and preserves PostgreSQL's refusal diagnostic.
+      let persistentScratch = '';
+      const negativeHolders: Bun.Subprocess<'ignore', 'pipe', 'pipe'>[] = [];
+      const negativeDeclaration: PostgresMaintenanceDeclaration = {
+        ...baseDeclaration,
+        run: async (spec) => {
+          const sqlArg = spec.argv[spec.argv.indexOf('-c') + 1] ?? '';
+          const alterMatch =
+            /^ALTER DATABASE "([^"]+)" WITH \(ALLOW_CONNECTIONS false\)$/.exec(sqlArg);
+          if (alterMatch?.[1] && persistentScratch === '') {
+            persistentScratch = alterMatch[1];
+            const persistentSuper = await openSession('fixture', persistentScratch, 30);
+            negativeHolders.push(persistentSuper);
+            activeHolders.push(persistentSuper);
+          }
+          return runFiniteCommand(spec);
+        },
+      };
+      const failure = await verifyPostgresRecovery(
+        context,
+        evidence,
+        negativeDeclaration,
+        postgresClient(context, negativeDeclaration),
+        { dropRetry: { deadlineMs: 300, initialDelayMs: 50, maxDelayMs: 100 } },
+      ).then(
+        () => null,
+        (error: unknown) => error,
+      );
+      expect(failure).toMatchObject({ code: 'postgres-recovery-scratch-left' });
+      expect(String(failure)).toContain('is being accessed by other users');
+      for (const holder of negativeHolders) await stopProcessGroup(holder);
+      if (persistentScratch) {
+        await sqlAs(
+          'fixture',
+          'postgres',
+          `DROP DATABASE IF EXISTS "${persistentScratch}" WITH (FORCE)`,
+        );
+      }
+      expect((await scratchCount()).trim()).toBe('0');
+    } finally {
+      for (const holder of activeHolders) await stopProcessGroup(holder);
+      await postgres.stop();
+    }
+  },
+  30_000,
 );

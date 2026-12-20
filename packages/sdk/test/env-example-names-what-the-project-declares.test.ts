@@ -8,7 +8,7 @@ const tempRoot = temporaryRoots();
 
 function declaration(names: readonly string[]): string {
   return JSON.stringify({
-    schemaVersion: 1,
+    schemaVersion: 2,
     kind: 'application',
     identity: { slug: 'fixture', name: 'Fixture', description: { en: 'Fixture' } },
     roles: [
@@ -28,7 +28,12 @@ function declaration(names: readonly string[]): string {
     requires: [],
     release: {},
     env: {
-      variables: names.map((name) => ({ name, shape: 'string', required: true })),
+      variables: names.map((name) => ({
+        name,
+        shape: 'string',
+        required: true,
+        secret: false,
+      })),
     },
   });
 }
@@ -106,6 +111,13 @@ test('a declared project without an example fails, and a project with no declara
     (
       await environmentExampleCheck(
         await project({ declaration: '{"schemaVersion": 99}' }),
+      )
+    )?.detail,
+  ).toContain('project-declaration-invalid');
+  expect(
+    (
+      await environmentExampleCheck(
+        await project({ declaration: '{"schemaVersion": 1}' }),
       )
     )?.detail,
   ).toContain('project-declaration-invalid');

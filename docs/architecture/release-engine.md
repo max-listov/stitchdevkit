@@ -4,7 +4,7 @@ description: One-command exact-SHA state machine, immutable outputs and recovery
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-18 19:39 +04:00
+updated: 2026-12-20 18:00 +04:00
 ---
 
 # Release engine
@@ -1873,14 +1873,14 @@ place (`deploymentSuppliedEnvironmentNames`):
 - the database names, but only when the node issued this deployment a database (`nodeIssuedDatabase`).
   Otherwise the deployment keeps the database its private file points at.
 
-When `project.json` at the released commit uses schema version 2, stage-log redaction
-(`engine/stage-log-redaction.ts`, `engine/run/stage-runner.ts`) branches on `schemaVersion` and uses
-`env.variables[].secret` as the authoritative per-variable decision for declared names (`true`
-redacts regardless of name, `false` does not redact by name). Value-shape redaction (URL credentials
-and known token prefixes) still runs for every value, and undeclared names keep the heuristic
-fallback. Schema version 1 and projects without `project.json` keep `environmentNames.required` /
-`app.env.secret` and name heuristics; an unreadable or invalid `project.json` causes stage-log
-creation to fail closed (`redaction-source-unavailable`).
+When `project.json` at the released commit is present, stage-log redaction
+(`engine/stage-log-redaction.ts`, `engine/run/stage-runner.ts`) uses `env.variables[].secret` as
+the authoritative per-variable decision for declared names (`true` redacts regardless of name,
+`false` does not redact by name). Value-shape redaction (URL credentials and known token prefixes)
+still runs for every value, and undeclared names keep the heuristic fallback. Projects without
+`project.json` keep `environmentNames.required` / `app.env.secret` and name heuristics; an
+unreadable or invalid `project.json` (including retired schema version 1) causes stage-log creation
+to fail closed (`redaction-source-unavailable`).
 
 `devkit doctor` holds `.env.example` to the declaration (`env-example`, blocking). The example has to
 name exactly the declared variables, and it is read by the same grammar.

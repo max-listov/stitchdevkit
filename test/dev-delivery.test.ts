@@ -7,6 +7,10 @@ import { NODE_MULTICALL_BINARY } from '../packages/sdk/release/src/host-apps/ins
 import { parseHostAppsInstallOptions } from '../packages/sdk/release/src/host-apps/install-cli-options.ts';
 import { hostAppsPlatformPaths } from '../packages/sdk/release/src/host-apps/paths.ts';
 import { readInstalledAppsVersion } from '../packages/sdk/release/src/node/commands/export-inventory.ts';
+import {
+  NodeStateLockTimeoutError,
+  withNodeStateLock,
+} from '../packages/sdk/release/src/node/state-lock.ts';
 import { configureNodeUpdateSource } from '../packages/sdk/release/src/node/update/configuration.ts';
 import type { NodeUpdateProof } from '../packages/sdk/release/src/node/update/contract.ts';
 import {
@@ -1120,5 +1124,131 @@ describe('fast reversible dev delivery', () => {
         'utf8',
       ),
     ).toBe('export const dev = true;\n');
+  });
+
+  test('serializes dev delivery on the node-update lock, writes the surface hold before apply, and rolls back only a newly created hold on failure', async () => {
+    const workRoot = await tempRoot('dev-delivery-lock-hold-');
+    const targetRoot = path.join(workRoot, 'node');
+    await writeNodeZone(targetRoot, 'outer\n');
+    const paths = hostAppsPlatformPaths({ platform: 'linux', targetRoot });
+    await mkdir(path.dirname(paths.profileFile), { recursive: true });
+    await mkdir(paths.stateRoot, { recursive: true });
+    await mkdir(path.join(paths.libraryRoot, '0.297.0'), { recursive: true });
+    await writeFile(
+      path.join(paths.libraryRoot, '0.297.0', NODE_MULTICALL_BINARY),
+      'signed-0.297.0-bytes',
+    );
+    await symlink(
+      path.join(paths.libraryRoot, '0.297.0'),
+      path.join(paths.libraryRoot, 'current'),
+    );
+    await writeFile(
+      paths.profileFile,
+      JSON.stringify({
+        schema: 'host-apps-profile/v1',
+        mode: 'systemd',
+        nodeId: 'outer-race-node',
+        environment: 'production',
+        stateRoot: paths.stateRoot,
+      }),
+    );
+
+    const build1 = makeFakeBuild(workRoot, 'lock-one');
+    const build2 = makeFakeBuild(workRoot, 'lock-two');
+
+    // 1. Contention with a concurrent node-update lock refuses before touching hold or apply.
+    let applyCalledUnderLock = false;
+    await withNodeStateLock(
+      { stateRoot: paths.stateRoot, name: 'node-update' },
+      async () => {
+        await expect(
+          deliverDevBuildLocally({
+            build: build1,
+            confirm: true,
+            allowProduction: true,
+            platform: 'linux',
+            targetRoot,
+            lockWaitMs: 60,
+            apply: async () => {
+              applyCalledUnderLock = true;
+              return { ok: true, detail: 'should never run while locked' };
+            },
+          }),
+        ).rejects.toBeInstanceOf(NodeStateLockTimeoutError);
+      },
+    );
+    expect(applyCalledUnderLock).toBe(false);
+    expect(await readNodeSurfaceHold(paths.stateRoot)).toBeNull();
+
+    // 2. Fresh delivery writes surface-hold.json BEFORE apply() runs, and rolls it back if apply() fails.
+    const holdsSeenDuringFailedApply: (string | null)[] = [];
+    await expect(
+      deliverDevBuildLocally({
+        build: build1,
+        confirm: true,
+        allowProduction: true,
+        platform: 'linux',
+        targetRoot,
+        apply: async () => {
+          holdsSeenDuringFailedApply.push(
+            (await readNodeSurfaceHold(paths.stateRoot))?.reason ?? null,
+          );
+          return { ok: false, detail: 'simulated apply refusal' };
+        },
+      }),
+    ).rejects.toThrow('dev-delivery-apply-failed: simulated apply refusal');
+    expect(holdsSeenDuringFailedApply[0]).toContain(build1.buildHash.slice(0, 12));
+    expect(await readNodeSurfaceHold(paths.stateRoot)).toBeNull();
+    expect(await readNodeDevBuild(paths.stateRoot)).toBeNull();
+
+    // 3. Successful fresh delivery keeps hold created before apply(), and a failed repeat delivery preserves it.
+    const holdsSeenDuringGoodApply: (string | null)[] = [];
+    const delivered = await deliverDevBuildLocally({
+      build: build1,
+      confirm: true,
+      allowProduction: true,
+      platform: 'linux',
+      targetRoot,
+      apply: async (applyInput) => {
+        holdsSeenDuringGoodApply.push(
+          (await readNodeSurfaceHold(paths.stateRoot))?.reason ?? null,
+        );
+        const slot = formatDevGenerationName(
+          applyInput.version,
+          applyInput.devBuildHash ?? build1.buildHash,
+        );
+        const slotDir = path.join(paths.libraryRoot, slot);
+        await mkdir(slotDir, { recursive: true });
+        await writeFile(path.join(slotDir, NODE_MULTICALL_BINARY), `bytes-${slot}`);
+        const currentLink = path.join(paths.libraryRoot, 'current');
+        const tmpLink = `${currentLink}.tmp`;
+        await symlink(slotDir, tmpLink);
+        await rename(tmpLink, currentLink);
+        return { ok: true, detail: `installed ${slot}` };
+      },
+    });
+    expect(delivered.status).toBe('delivered');
+    expect(delivered.holdCreatedByDevDelivery).toBe(true);
+    expect(holdsSeenDuringGoodApply[0]).toContain(build1.buildHash.slice(0, 12));
+    expect((await readNodeSurfaceHold(paths.stateRoot))?.reason).toContain(
+      build1.buildHash.slice(0, 12),
+    );
+
+    await expect(
+      deliverDevBuildLocally({
+        build: build2,
+        confirm: true,
+        allowProduction: true,
+        platform: 'linux',
+        targetRoot,
+        apply: async () => {
+          throw new Error('simulated repeat apply crash');
+        },
+      }),
+    ).rejects.toThrow('simulated repeat apply crash');
+    // Pre-existing dev hold stays intact because build1 is still active on the node.
+    expect((await readNodeSurfaceHold(paths.stateRoot))?.reason).toContain(
+      build1.buildHash.slice(0, 12),
+    );
   });
 });

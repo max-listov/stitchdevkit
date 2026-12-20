@@ -2,6 +2,10 @@
 export {
   type CompatibleDeploymentInstallResult,
   CompatibleDeploymentInstallResultSchema,
+  type CompatibleDevStandNextCachePlan,
+  CompatibleDevStandNextCachePlanSchema,
+  type CompatibleDevStandNextCacheReceipt,
+  CompatibleDevStandNextCacheReceiptSchema,
   type CompatibleLocalCheckCachePlan,
   CompatibleLocalCheckCachePlanSchema,
   type CompatibleLocalCheckCacheReceipt,

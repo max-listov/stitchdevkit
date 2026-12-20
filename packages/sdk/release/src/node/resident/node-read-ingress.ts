@@ -12,6 +12,7 @@ import { isMissing, orNullWhenAbsentSync } from '../../../../src/fs-presence.ts'
 import { mkdirExactMode } from '../../../../src/index.ts';
 import type { NodeObservationAuditRecord } from '../observation/audit.ts';
 import type { ResidentNodeReadAuditRecord } from './node-read-contract.ts';
+import { endResponseSafely, reportPeerSocketError } from './peer-socket-error.ts';
 
 const MAX_AUDIT_BYTES = 16 * 1_048_576;
 const MAX_ENSURED_AUDIT_DIRS = 64;
@@ -122,18 +123,30 @@ export function createDeclaredHttpServer(input: {
   const pending = new Set<Promise<void>>();
   let closing: Promise<void> | undefined;
   const server = createHttpServer((request, response) => {
+    let controller: AbortController | null = null;
+    request.on('error', (error: unknown) => {
+      controller?.abort();
+      reportPeerSocketError('resident-http-request', error);
+    });
+    response.on('error', (error: unknown) => {
+      controller?.abort();
+      reportPeerSocketError('resident-http-response', error);
+    });
     if (closing) {
-      response.writeHead(503).end();
+      endResponseSafely('resident-http-response', response, { statusCode: 503 });
       return;
     }
     if (request.method !== 'POST' || request.url !== ingress.path) {
-      response.writeHead(request.method === 'POST' ? 404 : 405).end();
+      endResponseSafely('resident-http-response', response, {
+        statusCode: request.method === 'POST' ? 404 : 405,
+      });
       return;
     }
-    const controller = new AbortController();
-    controllers.add(controller);
-    request.once('aborted', () => controller.abort());
-    response.once('close', () => controller.abort());
+    const activeController = new AbortController();
+    controller = activeController;
+    controllers.add(activeController);
+    request.once('aborted', () => activeController.abort());
+    response.once('close', () => activeController.abort());
     const task = (async () => {
       const startedAt = performance.now();
       const note: { call: CallNote | null } = { call: null };
@@ -157,7 +170,7 @@ export function createDeclaredHttpServer(input: {
           bytes += encoded.byteLength;
           if (bytes > ingress.maxBytes) {
             await record(413, 'oversized');
-            response.writeHead(413).end();
+            endResponseSafely('resident-http-response', response, { statusCode: 413 });
             return;
           }
           chunks.push(encoded);
@@ -170,7 +183,7 @@ export function createDeclaredHttpServer(input: {
          * see them.
          */
         let deadline: ReturnType<typeof setTimeout> | null = setTimeout(
-          () => controller.abort(),
+          () => activeController.abort(),
           ingress.timeoutMs,
         );
         const clearDeadline = () => {
@@ -183,7 +196,7 @@ export function createDeclaredHttpServer(input: {
               new Request(`http://ingress.invalid${ingress.path}`, {
                 method: 'POST',
                 body: Buffer.concat(chunks),
-                signal: controller.signal,
+                signal: activeController.signal,
               }),
             ),
           );
@@ -196,9 +209,11 @@ export function createDeclaredHttpServer(input: {
             (owner.headers.get('content-type') ?? '').startsWith('text/event-stream');
           if (!streaming) {
             const body = Buffer.from(await owner.arrayBuffer());
-            response
-              .writeHead(owner.status, Object.fromEntries(owner.headers.entries()))
-              .end(body);
+            endResponseSafely('resident-http-response', response, {
+              statusCode: owner.status,
+              headers: Object.fromEntries(owner.headers.entries()),
+              body,
+            });
             return;
           }
           /*
@@ -209,49 +224,81 @@ export function createDeclaredHttpServer(input: {
            * contract's lifetime owns the end.
            */
           clearDeadline();
-          response.writeHead(owner.status, Object.fromEntries(owner.headers.entries()));
+          if (
+            activeController.signal.aborted ||
+            response.destroyed ||
+            response.writableEnded
+          ) {
+            // tolerates: client disconnected before SSE headers were written; cancelling discards the unused stream.
+            await owner.body?.cancel().catch(() => undefined);
+            endResponseSafely('resident-http-response', response);
+            return;
+          }
           const reader = owner.body?.getReader();
           try {
+            response.writeHead(owner.status, Object.fromEntries(owner.headers.entries()));
             while (reader) {
               const chunk = await reader.read();
               if (chunk.done) break;
+              if (response.destroyed || response.writableEnded) break;
               if (!response.write(Buffer.from(chunk.value)))
                 await new Promise<void>((resolve) => {
                   const resume = () => {
                     response.off('drain', resume);
                     response.off('close', resume);
-                    controller.signal.removeEventListener('abort', resume);
+                    response.off('error', resume);
+                    activeController.signal.removeEventListener('abort', resume);
                     resolve();
                   };
                   response.once('drain', resume);
                   response.once('close', resume);
-                  controller.signal.addEventListener('abort', resume, { once: true });
-                  if (controller.signal.aborted || response.destroyed) resume();
+                  response.once('error', resume);
+                  activeController.signal.addEventListener('abort', resume, {
+                    once: true,
+                  });
+                  if (
+                    activeController.signal.aborted ||
+                    response.destroyed ||
+                    response.writableEnded
+                  )
+                    resume();
                 });
-              controller.signal.throwIfAborted();
+              activeController.signal.throwIfAborted();
+            }
+          } catch (streamError) {
+            if (!activeController.signal.aborted) {
+              reportPeerSocketError('resident-http-response', streamError);
             }
           } finally {
             // tolerates: a reader that is already closed; cancelling it has nothing left to do.
             await reader?.cancel().catch(() => undefined);
-            response.end();
+            endResponseSafely('resident-http-response', response);
           }
         } catch {
-          if (!response.headersSent) response.writeHead(400).end();
-          else response.end();
+          endResponseSafely('resident-http-response', response, { statusCode: 400 });
         } finally {
           clearDeadline();
         }
       } catch {
-        if (!response.destroyed) response.end();
+        endResponseSafely('resident-http-response', response);
       } finally {
-        controllers.delete(controller);
+        controllers.delete(activeController);
       }
     })();
     pending.add(task);
-    void task.finally(() => pending.delete(task));
+    // tolerates: any unexpected rejection is prevented above; this branch only keeps the pending set accurate.
+    void task.finally(() => pending.delete(task)).catch(() => undefined);
+  });
+  server.once('listening', () => {
+    server.on('error', (error: unknown) =>
+      reportPeerSocketError('resident-http-server', error),
+    );
   });
   server.on('connection', (socket) => {
     sockets.add(socket);
+    socket.on('error', (error: unknown) =>
+      reportPeerSocketError('resident-http-socket', error),
+    );
     socket.once('close', () => sockets.delete(socket));
   });
   return {
@@ -277,7 +324,7 @@ export function createDeclaredHttpServer(input: {
             else resolve();
           });
         });
-        await Promise.all(pending);
+        await Promise.allSettled(pending);
       })();
       return closing;
     },

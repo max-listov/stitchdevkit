@@ -1,10 +1,11 @@
+import { AppError } from 'stitchkit/server';
 import { isObservableWorktreePath } from './observer.ts';
 import type { WorktreeCommand, WorktreeReadMemo } from './read.ts';
 import { watchWorktree } from './watch.ts';
 
-type WatchHandle = { close(): void };
+type WatchHandle = { close(): void | Promise<void> };
 /** A subscriber's hold on a shared watch, with what the watch remembers of the tree's last read. */
-export type SharedWatchHandle = WatchHandle & { memo: WorktreeReadMemo };
+export type SharedWatchHandle = { close(): void; memo: WorktreeReadMemo };
 type Subscriber = {
   event: (relative: string) => void;
   failed: (error: unknown) => void;
@@ -27,9 +28,16 @@ export type SharedWorktreeWatches = {
   }) => Promise<SharedWatchHandle>;
   /** Watched trees, subscribed or lingering — the count the linger keeps bounded. */
   open: () => number;
-  /** Close every watch now, subscribed or lingering: the owner is going away. */
-  close: () => void;
+  /** Close every watch now, subscribed or lingering, and wait for in-flight scans to finish. */
+  close: () => Promise<void>;
 };
+
+function watchesClosingError(): AppError {
+  return new AppError('WORKTREE_WATCH_UNAVAILABLE', {
+    message: 'Worktree observation is closing',
+    status: 503,
+  });
+}
 
 /**
  * Watch each worktree once, however many subscriptions read it, and keep the watch
@@ -47,21 +55,30 @@ export type SharedWorktreeWatches = {
 export function createSharedWorktreeWatches(input: {
   git: (root: string, signal: AbortSignal) => WorktreeCommand;
   lingerMs: number;
-  watch?: typeof watchWorktree;
+  watch?: (input: Parameters<typeof watchWorktree>[0]) => Promise<WatchHandle>;
 }): SharedWorktreeWatches {
   const watches = new Map<string, SharedWatch>();
-  const retire = (key: string, shared: SharedWatch) => {
+  const retiring = new Set<Promise<void>>();
+  let ownerClosed = false;
+  const retire = (key: string, shared: SharedWatch): Promise<void> => {
     if (watches.get(key) === shared) watches.delete(key);
-    if (shared.linger !== null) clearTimeout(shared.linger);
+    if (shared.linger !== null) {
+      clearTimeout(shared.linger);
+      shared.linger = null;
+    }
     shared.controller.abort();
     // tolerates: a watch that never opened has nothing to close; its subscribers already heard why.
-    void shared.ready.then((handle) => handle.close()).catch(() => undefined);
+    const settled = shared.ready.then((handle) => handle.close()).catch(() => undefined);
+    retiring.add(settled);
+    void settled.finally(() => retiring.delete(settled));
+    return settled;
   };
   const start = (key: string, root: string, witnesses?: readonly string[]) => {
     const subscribers = new Set<Subscriber>();
     const controller = new AbortController();
     let generation = 0;
     const memo: WorktreeReadMemo = { generation: () => generation, last: null };
+    let shared: SharedWatch | undefined;
     const ready = (input.watch ?? watchWorktree)({
       root,
       git: input.git(root, controller.signal),
@@ -77,23 +94,26 @@ export function createSharedWorktreeWatches(input: {
         for (const subscriber of [...subscribers]) subscriber.event(relative);
       },
       failed: (error) => {
-        const current = watches.get(key);
-        if (current) retire(key, current);
+        if (shared && watches.get(key) === shared) void retire(key, shared);
         for (const subscriber of [...subscribers]) subscriber.failed(error);
       },
     });
-    const shared: SharedWatch = { subscribers, controller, ready, linger: null, memo };
+    shared = { subscribers, controller, ready, linger: null, memo };
+    const created = shared;
     // tolerates: a watch that cannot open is refused to the subscriber awaiting it, below.
-    ready.catch(() => retire(key, shared));
-    watches.set(key, shared);
-    return shared;
+    void ready.catch(() => retire(key, created));
+    watches.set(key, created);
+    return created;
   };
   return {
     open: () => watches.size,
-    close: () => {
-      for (const [key, shared] of [...watches]) retire(key, shared);
+    close: async () => {
+      ownerClosed = true;
+      for (const [key, shared] of [...watches]) void retire(key, shared);
+      await Promise.allSettled([...retiring]);
     },
     acquire: async (request) => {
+      if (ownerClosed) throw watchesClosingError();
       const key = JSON.stringify([request.root, [...(request.witnesses ?? [])].sort()]);
       const shared = watches.get(key) ?? start(key, request.root, request.witnesses);
       if (shared.linger !== null) {
@@ -108,6 +128,11 @@ export function createSharedWorktreeWatches(input: {
         shared.subscribers.delete(subscriber);
         throw error;
       }
+      if (ownerClosed) {
+        shared.subscribers.delete(subscriber);
+        void retire(key, shared);
+        throw watchesClosingError();
+      }
       let closed = false;
       return {
         memo: shared.memo,
@@ -115,8 +140,14 @@ export function createSharedWorktreeWatches(input: {
           if (closed) return;
           closed = true;
           shared.subscribers.delete(subscriber);
+          if (ownerClosed) {
+            void retire(key, shared);
+            return;
+          }
           if (shared.subscribers.size > 0 || watches.get(key) !== shared) return;
-          shared.linger = setTimeout(() => retire(key, shared), input.lingerMs);
+          shared.linger = setTimeout(() => {
+            void retire(key, shared);
+          }, input.lingerMs);
           shared.linger.unref?.();
         },
       };

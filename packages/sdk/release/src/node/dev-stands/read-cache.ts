@@ -168,10 +168,12 @@ export function createDevStandsReadCache(
     walksPending += 1;
     const task = walkQueue
       .then(() => {
+        if (options.signal?.aborted) return null;
         walkingKey = key;
         return measureImpl(stand.projectRoot, stand.recoverablePaths);
       })
       .then((measured) => {
+        if (measured === null) return null;
         if (!options.signal?.aborted) {
           reclaimableEntries.set(key, {
             bytes: measured.reclaimableBytes,

@@ -40,7 +40,11 @@ process.exitCode = await runResidentNodeReadService({ socketPath: ${JSON.stringi
     );
     await unlink(`${socketPath}.http`);
     expect(await child.exited).toBe(1);
-    expect(await stdout).toContain('resident-required-socket-lost');
+    const out = await stdout;
+    expect(out).toContain('resident-required-socket-lost');
+    expect(out).toContain('"event":"stop-failed"');
+    expect(out).toContain('"exitCode":1');
+    expect(out).not.toContain('"event":"stopped"');
     expect(await stderr).toBe('');
   } finally {
     await stopProcessGroup(child);

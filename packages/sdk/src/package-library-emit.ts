@@ -1,4 +1,4 @@
-import { chmod, readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
+import { chmod, readdir, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   ambientEnvironmentWithoutInspector,
@@ -7,7 +7,7 @@ import {
 } from './command.ts';
 import { withCompilerSlot } from './compiler-admission.ts';
 import { compilerThreadArguments } from './compiler-threads.ts';
-import { moduleSpecifiers } from './module-specifiers.ts';
+import { rewriteEmittedDeclarations } from './package-library-declaration-rewrite.ts';
 import {
   compileLibraryEmitOnce,
   libraryBuildCacheRoot,
@@ -17,59 +17,13 @@ import { inLibraryBatches } from './package-library-files.ts';
 
 const SOURCE_DIRECTORIES = ['src', 'release/src', 'quality/src'];
 
-function rewrittenDeclarationSpecifier(specifier: string): string | null {
-  if (!specifier.startsWith('.')) return null;
-  if (
-    specifier.endsWith('.d.ts') ||
-    specifier.endsWith('.d.mts') ||
-    specifier.endsWith('.d.cts')
-  )
-    return null;
-  if (specifier.endsWith('.ts')) return `${specifier.slice(0, -3)}.js`;
-  if (specifier.endsWith('.mts')) return `${specifier.slice(0, -4)}.mjs`;
-  if (specifier.endsWith('.cts')) return `${specifier.slice(0, -4)}.cjs`;
-  return null;
-}
-
-/**
- * Rewrite relative `.ts`/`.mts`/`.cts` module specifiers in emitted `.d.ts` declarations to
- * `.js`/`.mjs`/`.cjs` using the AST spans from `moduleSpecifiers`. Consumers compiling with
- * `skipLibCheck: false` under `Bundler` or `NodeNext` without `allowImportingTsExtensions`
- * resolve `./x.js` to `./x.d.ts` cleanly, while raw `.ts` specifiers trigger TS5097.
- */
-function rewriteDeclarationSpecifiers(file: string, source: string): string {
-  const edits: Array<{ start: number; end: number; replacement: string }> = [];
-  for (const edge of moduleSpecifiers(file, source)) {
-    const next = rewrittenDeclarationSpecifier(edge.value);
-    if (next === null) continue;
-    const raw = source.slice(edge.start, edge.end);
-    const quote = raw[0];
-    if ((quote !== "'" && quote !== '"') || raw.at(-1) !== quote) continue;
-    edits.push({
-      start: edge.start,
-      end: edge.end,
-      replacement: `${quote}${next}${quote}`,
-    });
-  }
-  if (edits.length === 0) return source;
-  edits.sort((left, right) => right.start - left.start);
-  let rewritten = source;
-  for (const edit of edits)
-    rewritten = `${rewritten.slice(0, edit.start)}${edit.replacement}${rewritten.slice(edit.end)}`;
-  return rewritten;
-}
-
 async function rewriteDeclarationExtensions(typesRoot: string): Promise<void> {
   const declarations: string[] = [];
   await visitLibraryFiles(typesRoot, async (file) => {
     if (file.endsWith('.d.ts') || file.endsWith('.d.mts') || file.endsWith('.d.cts'))
       declarations.push(file);
   });
-  await inLibraryBatches(declarations, async (file) => {
-    const source = await readFile(file, 'utf8');
-    const rewritten = rewriteDeclarationSpecifiers(file, source);
-    if (rewritten !== source) await writeFile(file, rewritten);
-  });
+  await rewriteEmittedDeclarations(declarations);
 }
 
 export async function visitLibraryFiles(

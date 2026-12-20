@@ -4,7 +4,7 @@ description: Unified systemd development stands from devkit.config.ts or devkit.
 type: architecture
 status: active
 created: 2026-11-23 21:38 +08:00
-updated: 2026-12-20 09:58 +04:00
+updated: 2026-12-20 19:17 +04:00
 ---
 
 # Development stands (`devkit-dev`) and node parking
@@ -58,6 +58,10 @@ Projects declared with `defineApp` from `stitchdevkit/app` need no separate `dev
   `package.json` defines a `dev` script, `bun x --no-install next dev` for `nextApp`, or
   `bun --watch <src-entry>` otherwise. String commands containing shell operators (`|&;<>`$()`) are
   refused with `dev-stand-executable-unsafe`.
+- When `app.migrate` declares `prisma(...)` and no role already uses the `prisma-generate` id,
+  `devStandFromApp` prepends a shared oneshot job role `prisma-generate` (`job: { timeoutMs: 120_000 }`,
+  `memoryPause: { mode: 'keep' }`) invoking `bun x --no-install devkit prisma generate` and adds
+  `prisma-generate` to every runtime role's `dependsOn` ([`prisma-generation.md`](./prisma-generation.md)).
 
 ### Lower-level `devkit.dev.ts` (`defineDevStand`)
 
@@ -488,3 +492,25 @@ appending cleanly, and readers normalize them to `devkit-process` / `ad-hoc`.
   `devkit dev down --persist`, and goes with `stop` only. `operator` is the person or agent the
   caller acts for; the journal records it as `actor` beside the verified `caller`, and a call without
   it as `unknown`, never as the owner process. The scope opens no runtime operation and no pin.
+
+## Stopped-stand Next.js dev cache retention
+
+DevKit owns retention of `.next/dev` and `.next/diagnostics` directories inside discovered
+`[X-StitchDevKit-DevStand]` stands and parking-policy checkouts (`node/dev-stands/next-cache-retention.ts`),
+leaving `.next/cache`, production builds, and active stands untouched:
+
+- `devkit dev-stand-next-cache-plan [--max-age-hours <n>] [--json]` inspects stands read-only
+  (writing no lock files or disk mutations) and prints a digest-bound `dev-stand-next-cache-plan/v1`
+  (default idle age: 24 hours). Each discovered `.next/dev`, `.next/diagnostics`, or interrupted
+  staging directory is checked against: owning role status (matched by unit `WorkingDirectory=`,
+  falling back fail-closed to all roles), active `release-memory` pauses (`memory-paused`), active
+  DevKit runs in the stand tree (`active-run`), `/proc` `cwd`/`exe`/`fd` liveness (`live`, or
+  fail-closed `liveness-unmeasurable`), existing stand lock (`occupied`), and symlink/mount safety.
+- `devkit dev-stand-next-cache-apply --plan <file> [--json]` verifies the unchanged `planId`,
+  acquires `withDevStandLock` non-blockingly per stand, re-verifies every guard (live role status,
+  memory pauses, active runs, `/proc`, exact `dev`/`ino` identity, nanosecond `lastUsedAt` age, and
+  single-mount anchored walk), atomically renames expired targets to `.next/.devkit-next-cache-removing-<uuid>`
+  under the lock, removes the staged tree outside the lock, and emits `dev-stand-next-cache-receipt/v1`.
+- Browser-safe tolerant reader contracts (`CompatibleDevStandNextCachePlanSchema`,
+  `CompatibleDevStandNextCacheReceiptSchema`) are exported from `stitchdevkit/release/contracts` and
+  `stitchdevkit/release/read-only`.

@@ -37,7 +37,7 @@ Adopt StitchDevKit in this repository: read https://raw.githubusercontent.com/ma
 ```
 
 > [!TIP]
-> **LLM-native by design:** [`llms.txt`](./llms.txt) maps all 41 entrypoints, 1 CLI and 52 architecture specs · [`AGENTS.md`](./AGENTS.md) & [`CLAUDE.md`](./CLAUDE.md) encode every invariant · `devkit doctor --json` returns machine-readable diagnostics.
+> **LLM-native by design:** [`llms.txt`](./llms.txt) maps all 41 entrypoints, 1 CLI and 53 architecture specs · [`AGENTS.md`](./AGENTS.md) & [`CLAUDE.md`](./CLAUDE.md) encode every invariant · `devkit doctor --json` returns machine-readable diagnostics.
 
 ---
 
@@ -256,7 +256,7 @@ Compiled `.js` + strict `.d.ts` (`Bundler` & `NodeNext`, `skipLibCheck: false`).
 
 **Remaining subpaths:** `stitchdevkit/canonical-json-web`, `stitchdevkit/program-stitchkit`, `stitchdevkit/darwin-native-packaging`, `stitchdevkit/vendored-archives`, `stitchdevkit/batch-land`, `stitchdevkit/release/adapters`, `stitchdevkit/release/epochs`, `stitchdevkit/release/read-only/wire-client`, `stitchdevkit/release/probes/mcp`, `stitchdevkit/release/library`, `stitchdevkit/release/npm`, `stitchdevkit/release/publication`, `stitchdevkit/release/desktop-dev`, `stitchdevkit/release/dev-stand`, `stitchdevkit/quality/biome`, `stitchdevkit/quality/biome-core`, `stitchdevkit/quality/biome-tailwind`, `stitchdevkit/quality/plugins/*`, `stitchdevkit/quality/passport`, `stitchdevkit/quality/backlog`, `stitchdevkit/quality/policy`.
 
-**CLI binary:** `devkit` (subcommands: `setup`, `deploy`, `releases`, `rollback`, `env`, `bind`, `explain`, `check`, `launch-diff`, `release`, `dev`, `process`, `run`, `doctor`, `verify`, `quality`, `vendored`, `artifact-gate`, `land`, `deps`, `status`, `update`, `node-policy`, `apps`, `apps-install`, `source`, `hold`, `resume`, `stand-pauses`).
+**CLI binary:** `devkit` (subcommands: `setup`, `deploy`, `releases`, `rollback`, `env`, `bind`, `explain`, `check`, `launch-diff`, `release`, `dev`, `process`, `run`, `doctor`, `verify`, `quality`, `vendored`, `artifact-gate`, `land`, `deps`, `prisma`, `status`, `update`, `node-policy`, `apps`, `apps-install`, `source`, `hold`, `resume`, `stand-pauses`).
 
 </details>
 
@@ -315,7 +315,7 @@ Signed host tarball install: [`contrib/install.sh`](./contrib/install.sh) · [`d
 | **Operating & hacking** | [Vision](./docs/VISION.md) · [Boundaries](docs/architecture/package-boundaries.md) · [Release Engine](docs/architecture/release-engine.md) · [Control Plane](docs/architecture/node-control-plane.md) · [`CONTRIBUTING.md`](./CONTRIBUTING.md) · [`CLAUDE.md`](./CLAUDE.md) |
 
 <details>
-<summary>Full architecture &amp; decision reference (52 architecture docs + ADR)</summary>
+<summary>Full architecture &amp; decision reference (53 architecture docs + ADR)</summary>
 
 #### Quality, passports & repository contracts
 - [`passport.md`](docs/architecture/passport.md) — Current shape of `.passport.json`, naming history and schema/reader boundary
@@ -362,6 +362,7 @@ Signed host tarball install: [`contrib/install.sh`](./contrib/install.sh) · [`d
 - [`launch-diff.md`](docs/architecture/launch-diff.md) — Read-only pre-release comparison of declared process launch fields against live systemd units or legacy snapshots
 - [`systemd-migration.md`](docs/architecture/systemd-migration.md) — One-time migration from legacy PM2 setups to native systemd and `devkit-dev`
 - [`migration-safety.md`](docs/architecture/migration-safety.md) — Destructive migration verdicts
+- [`prisma-generation.md`](docs/architecture/prisma-generation.md) — Watch-safe `devkit prisma generate`, gitignored input/output fingerprinting, `devStandFromApp` job wiring and `devkit doctor` hygiene checks
 - [`static-site-release.md`](docs/architecture/static-site-release.md) — Releasing prebuilt static sites with directory routes and node probes
 - [`site-verification.md`](docs/architecture/site-verification.md) — Checking dynamic HTTP sitemaps and server-rendered pages, resuming a crawl and comparing builds
 - [`desktop-release.md`](docs/architecture/desktop-release.md) — Signing nested macOS binaries, notarization, Gatekeeper verification and update packages

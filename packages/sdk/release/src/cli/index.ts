@@ -1,4 +1,8 @@
 export {
+  type DevkitPrismaGenerateOutput,
+  DevkitPrismaGenerateOutputSchema,
+} from '../../../src/prisma/generate.ts';
+export {
   DEVKIT_ENV_USAGE,
   type DeploymentEnvKeysRead,
   DeploymentEnvKeysReadSchema,

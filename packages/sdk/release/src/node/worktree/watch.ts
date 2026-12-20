@@ -22,12 +22,13 @@ export function worktreeWatchFailure(error: unknown): AppError {
   });
 }
 
-type WatchHandle = { close(): void };
+type DirectoryWatchHandle = { close(): void };
+type WorktreeWatchHandle = { close(): Promise<void> };
 type WatchDirectory = (
   root: string,
   event: (name: string, topologyChanged?: boolean) => void,
   failed: (error: unknown) => void,
-) => WatchHandle;
+) => DirectoryWatchHandle;
 const nativeWatch: WatchDirectory = (root, event, failed) => {
   const watcher = watch(root, { recursive: false }, (kind, name) => {
     if (name) event(String(name), kind === 'rename');
@@ -51,28 +52,39 @@ export async function watchWorktree(input: {
   failed: (error: unknown) => void;
   watchDirectory?: WatchDirectory;
   maxDirectories?: number;
-}): Promise<WatchHandle> {
-  const handles = new Map<string, WatchHandle>();
+}): Promise<WorktreeWatchHandle> {
+  const handles = new Map<string, DirectoryWatchHandle>();
   const factory = input.watchDirectory ?? nativeWatch;
   const limit = input.maxDirectories ?? MAX_WORKTREE_WATCH_DIRECTORIES;
   let closed = false;
   let dirty = false;
   let scanning = false;
+  let activeScan: Promise<void> | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const close = () => {
+  const closeSync = () => {
     if (closed) return;
     closed = true;
     clearTimeout(timer);
-    input.signal.removeEventListener('abort', close);
+    input.signal.removeEventListener('abort', closeSync);
     for (const handle of handles.values()) {
-      handle.close();
-      allocated -= 1;
+      try {
+        handle.close();
+      } catch {
+        // tolerates: closing one FSWatcher must not prevent closing the rest or updating allocated count.
+      } finally {
+        allocated -= 1;
+      }
     }
     handles.clear();
   };
+  const close = async () => {
+    closeSync();
+    // tolerates: an aborted scan settles after its git child exits; its failure was already routed or cancelled.
+    await activeScan?.catch(() => undefined);
+  };
   const fail = (error: unknown) => {
     if (closed) return;
-    close();
+    closeSync();
     input.failed(worktreeWatchFailure(error));
   };
   input.signal.throwIfAborted();
@@ -82,7 +94,7 @@ export async function watchWorktree(input: {
       throw new Error('worktree-witness-outside-root');
     return relative;
   });
-  input.signal.addEventListener('abort', close, { once: true });
+  input.signal.addEventListener('abort', closeSync, { once: true });
   const neededWitness = (relative: string) =>
     witnesses.some(
       (at) =>
@@ -96,12 +108,19 @@ export async function watchWorktree(input: {
       message: 'Worktree observation exceeds its directory budget',
       status: 503,
     });
+  const startScan = (): Promise<void> => {
+    const run = scan().finally(() => {
+      if (activeScan === run) activeScan = null;
+    });
+    activeScan = run;
+    return run;
+  };
   const requestScan = () => {
     dirty = true;
     if (scanning || timer || closed) return;
     timer = setTimeout(() => {
       timer = undefined;
-      void scan().catch(fail);
+      void startScan().catch(fail);
     }, 120);
   };
   const acquire = (directory: string) => {
@@ -218,11 +237,11 @@ export async function watchWorktree(input: {
     }
   }
   try {
-    await scan();
+    await startScan();
     input.signal.throwIfAborted();
     return { close };
   } catch (error) {
-    close();
+    closeSync();
     if (input.signal.aborted) throw error;
     throw worktreeWatchFailure(error);
   }

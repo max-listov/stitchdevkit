@@ -1,8 +1,6 @@
+import type { ProjectEnvVariable } from 'stitchkit/declaration';
 import { z } from 'zod';
-import type {
-  DeclaredEnvironment,
-  DeclaredEnvironmentVariable,
-} from './declared-environment.ts';
+import type { DeclaredEnvironment } from './declared-environment.ts';
 
 /**
  * What a value of each declared shape has to read as, in the words of the Zod schema an
@@ -27,10 +25,7 @@ const SHAPE_WORDS = {
 };
 
 /** Why one value does not have its declared shape, or `null`. Never the value itself. */
-function shapeProblem(
-  variable: DeclaredEnvironmentVariable,
-  value: string,
-): string | null {
+function shapeProblem(variable: ProjectEnvVariable, value: string): string | null {
   if (variable.shape === 'string') return null;
   if (variable.shape === 'enum') {
     const members = variable.members ?? [];

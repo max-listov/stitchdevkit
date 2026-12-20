@@ -62,6 +62,27 @@ function parseUnitStopTimeoutMs(bytes: Uint8Array): number {
   return parsedMs ?? DEFAULT_STOP_TIMEOUT_MS;
 }
 
+function parseUnitWorkingDirectory(bytes: Uint8Array): string | undefined {
+  const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  let found: string | undefined;
+  for (const rawLine of text.split('\n')) {
+    const line = rawLine.trim();
+    if (!line.startsWith('WorkingDirectory=')) continue;
+    let value = line.slice('WorkingDirectory='.length).trim();
+    if (value.startsWith('-')) value = value.slice(1).trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1);
+    }
+    if (AbsolutePathSchema.safeParse(value).success) {
+      found = path.resolve(value);
+    }
+  }
+  return found;
+}
+
 interface CachedUnitRole {
   readonly role: DiscoveredUnitRole | null;
   readonly timerPath: string | null;
@@ -221,6 +242,7 @@ export async function scanDevStandUnitRoles(
       }
       unit = timerName;
     }
+    const workingDirectory = parseUnitWorkingDirectory(read.bytes);
     const found: DiscoveredUnitRole = {
       standId: ownership.id,
       root: ownership.root,
@@ -228,6 +250,7 @@ export async function scanDevStandUnitRoles(
         kind: 'systemd',
         id: ownership.role,
         unit,
+        ...(workingDirectory === undefined ? {} : { workingDirectory }),
         stopTimeoutMs: parseUnitStopTimeoutMs(read.bytes),
         startTimeoutMs: DEFAULT_START_TIMEOUT_MS,
       },

@@ -4,6 +4,8 @@ import path from 'node:path';
 import { z } from 'zod';
 import {
   CompatibleDeploymentInstallResultSchema,
+  CompatibleDevStandNextCachePlanSchema,
+  CompatibleDevStandNextCacheReceiptSchema,
   CompatibleLocalCheckCachePlanSchema,
   CompatibleLocalCheckCacheReceiptSchema,
   CompatibleNodeMemoryPauseSnapshotSchema,
@@ -821,6 +823,52 @@ describe('node contract dual-projection evolution rules', () => {
       futureReceiptTag: 'v2',
     });
     expect(cacheReceipt.removedBytes).toBe(4096);
+
+    const nextCachePlan = CompatibleDevStandNextCachePlanSchema.parse({
+      schema: 'dev-stand-next-cache-plan/v1',
+      plannedAt: SAMPLE_NOW,
+      maxAgeMs: 86_400_000,
+      planId: SAMPLE_DIGEST,
+      entries: [
+        {
+          standId: 'shop',
+          projectId: 'shop',
+          projectRoot: '/srv/shop',
+          relativePath: 'packages/frontend/.next/dev',
+          kind: 'next-dev',
+          identity: { dev: 1, ino: 4 },
+          lastUsedAt: SAMPLE_NOW,
+          bytes: 8192,
+          verdict: 'refused',
+          reason: 'future-stand-reason',
+        },
+      ],
+      futurePlanField: true,
+    });
+    expect(nextCachePlan.entries[0]?.reason).toEqual({
+      value: 'unknown',
+      raw: 'future-stand-reason',
+    });
+
+    const nextCacheReceipt = CompatibleDevStandNextCacheReceiptSchema.parse({
+      schema: 'dev-stand-next-cache-receipt/v1',
+      planId: SAMPLE_DIGEST,
+      appliedAt: SAMPLE_NOW,
+      entries: [
+        {
+          standId: 'shop',
+          projectId: 'shop',
+          relativePath: 'packages/frontend/.next/dev',
+          kind: 'next-dev',
+          outcome: 'removed',
+          reason: null,
+          bytes: 8192,
+        },
+      ],
+      removedBytes: 8192,
+      futureReceiptField: 'v2',
+    });
+    expect(nextCacheReceipt.removedBytes).toBe(8192);
 
     const pauses = CompatibleNodeMemoryPauseSnapshotSchema.parse({
       status: 'unavailable',

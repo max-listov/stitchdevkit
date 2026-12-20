@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { z } from 'zod';
+import { sleepAbortable } from '../../../../src/abortable-sleep.ts';
 import { UtcInstantSchema } from '../../../../src/index.ts';
 import {
   readWorktreeSummary,
@@ -66,7 +67,7 @@ export type WorktreeObservation = {
 };
 
 /** A watch of the tree, and what it remembers of the tree's last read when it is shared. */
-type WatchedTree = { close(): void; memo?: WorktreeReadMemo };
+type WatchedTree = { close(): void | Promise<void>; memo?: WorktreeReadMemo };
 
 /**
  * Watch one worktree and yield a frame when it changes.
@@ -201,7 +202,10 @@ export function observeWorktree(input: {
           if (pending.size > 0 || closed) wake();
         });
         if (closed) break;
-        if (settleMs > 0) await Bun.sleep(settleMs);
+        if (settleMs > 0) {
+          // tolerates: closing the observation aborts the burst settle sleep immediately.
+          await sleepAbortable(settleMs, controller.signal).catch(() => undefined);
+        }
       }
       if (failure) throw failure;
     } finally {

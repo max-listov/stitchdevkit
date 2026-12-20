@@ -39,6 +39,7 @@ interface NodeEventIndexer {
   syncNow(): Promise<number>;
   start(): void;
   stop(): void;
+  close(): Promise<void>;
 }
 
 function setsEqual(left: readonly string[], right: readonly string[]): boolean {
@@ -401,6 +402,16 @@ export function createNodeEventIndexer(
     });
   };
 
+  const stop = () => {
+    running = false;
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    inputs?.close();
+    inputs = undefined;
+  };
+
   return {
     syncNow,
     start() {
@@ -414,14 +425,11 @@ export function createNodeEventIndexer(
       });
       scheduleNext();
     },
-    stop() {
-      running = false;
-      if (timer !== null) {
-        clearTimeout(timer);
-        timer = null;
-      }
-      inputs?.close();
-      inputs = undefined;
+    stop,
+    async close() {
+      stop();
+      // tolerates: a background sync in flight at shutdown may fail on aborted readers; close only awaits settlement.
+      await inFlight?.catch(() => undefined);
     },
   };
 }

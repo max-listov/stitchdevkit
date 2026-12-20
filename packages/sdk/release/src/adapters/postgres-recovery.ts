@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { sleepAbortable } from '../../../src/abortable-sleep.ts';
 import { sha256Hex } from '../../../src/canonical-json.ts';
 import { CodedError } from '../../../src/coded-error.ts';
 import { writeFileExactMode } from '../../../src/exact-mode-file.ts';
 import { withRunScratch } from '../../../src/run-scratch.ts';
 import type { DatabaseBackupEvidence } from '../contract/database-adapters.ts';
 import type { DatabaseMaintenanceRecoveryValidation } from '../deployment/database-maintenance-recovery-contract.ts';
+import { classifyPsqlDropDatabaseStderr } from '../foreign-text/psql.ts';
 import {
   authenticatePostgresBackup,
   dumpTimeout,
@@ -15,6 +17,7 @@ import {
   type PostgresClient,
   type PostgresMaintenanceContext,
   quoteIdentifier,
+  quoteLiteral,
   requireSuccess,
 } from './postgres-connection.ts';
 import {
@@ -45,12 +48,24 @@ export interface PostgresRecoveryDeclaration extends PostgresBackupDeclaration {
   ): Promise<string>;
 }
 
+export interface ScratchDropRetryOptions {
+  /** Total wall-clock budget for retrying transient scratch-database drop refusals. */
+  deadlineMs?: number;
+  /** Delay after the first transient refusal; doubles on each subsequent retry. */
+  initialDelayMs?: number;
+  /** Ceiling for the per-attempt exponential backoff delay. */
+  maxDelayMs?: number;
+}
+
 const DEFAULT_SCRATCH_TEMPLATE = 'template0';
 const SCHEMA_TIMEOUT_MS = 300_000;
 const SCHEMA_OUTPUT_BYTES = 256 * 1024 * 1024;
 const ADMIN_TIMEOUT_MS = 120_000;
 const LIST_TIMEOUT_MS = 120_000;
 const LIST_OUTPUT_BYTES = 64 * 1024 * 1024;
+const SCRATCH_DROP_DEADLINE_MS = 30_000;
+const SCRATCH_DROP_INITIAL_DELAY_MS = 200;
+const SCRATCH_DROP_MAX_DELAY_MS = 2_000;
 const EXTENSION_COMMENT_TOC_LINE = /^\d+;\s+\d+\s+\d+\s+COMMENT\s+-\s+EXTENSION\s+/;
 
 /**
@@ -89,6 +104,54 @@ async function schemaDigest(client: PostgresClient, database: string): Promise<s
 }
 
 /**
+ * Drop the invocation's scratch database without `WITH (FORCE)`.
+ *
+ * Under a non-superuser `CREATEDB` role, `DROP DATABASE ... WITH (FORCE)` calls PostgreSQL's
+ * `TerminateOtherDBBackends`, which fails with `permission denied to terminate process` whenever
+ * a transient superuser `autovacuum` worker is connected. Plain `DROP DATABASE` lets PostgreSQL
+ * cancel `autovacuum` workers itself; we block new ordinary connections, terminate only own-role
+ * lingering client sessions, and retry boundedly on transient busy/termination refusals.
+ */
+async function dropScratchDatabase(
+  admin: (sql: string) => ReturnType<PostgresClient['exec']>,
+  name: string,
+  retry: ScratchDropRetryOptions = {},
+): Promise<{ ok: true } | { ok: false; stderr: string }> {
+  const deadlineMs = retry.deadlineMs ?? SCRATCH_DROP_DEADLINE_MS;
+  const initialDelayMs = retry.initialDelayMs ?? SCRATCH_DROP_INITIAL_DELAY_MS;
+  const maxDelayMs = retry.maxDelayMs ?? SCRATCH_DROP_MAX_DELAY_MS;
+  const quotedName = quoteIdentifier(name);
+  const literalName = quoteLiteral(name);
+
+  /* Best-effort: prevent new ordinary sessions from attaching; DROP DATABASE IF EXISTS remains authoritative. */
+  await admin(`ALTER DATABASE ${quotedName} WITH (ALLOW_CONNECTIONS false)`);
+
+  const terminateOwnClientsSql =
+    'SELECT pg_terminate_backend(pid) FROM pg_stat_activity ' +
+    `WHERE datname = ${literalName} AND pid <> pg_backend_pid() ` +
+    "AND backend_type = 'client backend' " +
+    "AND usename IS NOT NULL AND pg_has_role(current_user, usename, 'MEMBER')";
+
+  const deadline = performance.now() + deadlineMs;
+  let delayMs = initialDelayMs;
+  for (;;) {
+    /* Best-effort: release lingering own-role client sessions without signaling superuser workers. */
+    await admin(terminateOwnClientsSql);
+    const dropped = await admin(`DROP DATABASE IF EXISTS ${quotedName}`);
+    if (dropped.exitCode === 0) return { ok: true };
+    const remainingMs = deadline - performance.now();
+    if (
+      classifyPsqlDropDatabaseStderr(dropped.stderr) !== 'transient-busy' ||
+      remainingMs <= 0
+    ) {
+      return { ok: false, stderr: dropped.stderr };
+    }
+    await sleepAbortable(Math.min(delayMs, remainingMs));
+    delayMs = Math.min(delayMs * 2, maxDelayMs);
+  }
+}
+
+/**
  * A database of this invocation alone, created from `template` (default `template0`) on the same
  * server and dropped afterwards whatever happened. Its name is unpredictable and never the
  * declared database, so the drop can reach nothing else.
@@ -98,6 +161,7 @@ async function withScratchDatabase<T>(
   sha: string,
   template: string,
   work: (database: string) => Promise<T>,
+  dropRetry?: ScratchDropRetryOptions,
 ): Promise<T> {
   const name = `devkit_recovery_${sha.slice(0, 12)}_${randomUUID().replaceAll('-', '').slice(0, 16)}`;
   const admin = (sql: string) =>
@@ -113,10 +177,8 @@ async function withScratchDatabase<T>(
   );
   /** A scratch database left behind is said, beside the failure that came first. */
   const drop = async (failure: unknown) => {
-    const dropped = await admin(
-      `DROP DATABASE IF EXISTS ${quoteIdentifier(name)} WITH (FORCE)`,
-    );
-    if (dropped.exitCode === 0) return;
+    const dropped = await dropScratchDatabase(admin, name, dropRetry);
+    if (dropped.ok) return;
     const cleanup = new CodedError(
       'postgres-recovery-scratch-left',
       `The scratch database ${name} was not dropped: ${dropped.stderr.slice(-2000)}`,
@@ -202,6 +264,7 @@ export async function verifyPostgresRecovery(
   backup: DatabaseBackupEvidence,
   declaration: PostgresRecoveryDeclaration,
   client: PostgresClient,
+  options?: { dropRetry?: ScratchDropRetryOptions },
 ): Promise<DatabaseMaintenanceRecoveryValidation> {
   const dump = declaration.retainedDump
     ? await declaration.retainedDump(context, backup)
@@ -242,6 +305,7 @@ export async function verifyPostgresRecovery(
         );
       return schemaDigest(client, scratch);
     },
+    options?.dropRetry,
   );
   if (actual !== expected || (await schemaDigest(client, client.database)) !== actual)
     throw new CodedError(

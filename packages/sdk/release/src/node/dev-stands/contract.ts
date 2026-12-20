@@ -19,6 +19,7 @@ export interface DevStandRoleDeclaration {
   kind: 'systemd';
   id: string;
   unit: string;
+  workingDirectory?: string;
   stopTimeoutMs: number;
   startTimeoutMs: number;
 }

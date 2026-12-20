@@ -4,7 +4,7 @@ description: Canonical model for node-local releases, immutable serving, environ
 type: architecture
 status: active
 created: 2026-08-23
-updated: 2026-12-19 10:40 +04:00
+updated: 2026-12-20 16:38 +04:00
 ---
 
 # Symmetric node control plane
@@ -572,10 +572,21 @@ Linux node-surface installation is also the resident service activation transact
 the immutable version-root executable, installation performs `daemon-reload` and a service restart
 before reclaiming any older generation, then verifies `/proc/<MainPID>/exe` against that exact
 binary. A host-shaped staging root only projects the unit and never mutates the host manager.
-Shutdown closes admission and all three listeners together, aborts held HTTP request signals,
-and waits for their handler and stream cleanup, and for answers still owed on the local socket,
-before reporting `stopped`. A 250 ms connection grace releases incomplete clients; SSE
-backpressure waits end on cancellation or socket close.
+Shutdown closes admission, all declared listeners, active and lingering worktree watches, and the
+background event indexer together, aborts held HTTP request signals and resident lifetime reads,
+and waits for their handler, scan, and stream cleanup, and for answers still owed on the local
+socket, before emitting the terminal lifecycle line. A 250 ms connection grace releases incomplete
+clients; SSE backpressure waits end on cancellation, error, or socket close; peer socket disconnect
+errors (`EPIPE`, `ECONNRESET`) on local and HTTP listeners are absorbed on the peer socket rather
+than turning into unhandled process exceptions.
+
+Every resident lifecycle line (`serving`, `stopping`, `loop-stalled`, `stopped`, `stop-failed`,
+`stop-overran`) is written synchronously so log order matches actual execution and exit status:
+- Clean signal shutdown writes `stopped` (`exitCode: 0`) and exits 0.
+- Losing a required socket, a failing `service.close()`, or an unexpected `uncaughtException` /
+  `unhandledRejection` writes `stop-failed` (`exitCode: 1`, with `signal` and `reason`) instead of
+  `stopped` and exits 1 (fatal errors exit immediately rather than deferring exit 1 to the next
+  stop). Repeat `SIGTERM`/`SIGINT` signals during drain are latched so shutdown finishes cleanly.
 Release observation, receipt and log reads on both ingresses and the local socket carry the
 resident lifetime through queued catalog/index lock claims. The installer owns the catalog
 lock while restarting the resident: an uncancelled read waiting for that lock would otherwise

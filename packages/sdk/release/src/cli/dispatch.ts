@@ -85,6 +85,119 @@ async function maybePrintSetupHelp(
   return true;
 }
 
+async function dispatchRepositoryToolSubcommand(input: {
+  readonly command: string;
+  readonly rest: readonly string[];
+  readonly cwd: string;
+  readonly dispatch: DelegatedDispatchInput;
+}): Promise<number | null> {
+  const { command, rest, cwd, dispatch } = input;
+  if (command === 'doctor') {
+    const { runDoctorCli } = await loadOnDemand(
+      () => import('../../../src/doctor-cli.ts'),
+    );
+    return await runDoctorCli(rest, {
+      stdout: writeLine(dispatch.stdout),
+      stderr: writeLine(dispatch.stderr),
+    });
+  }
+
+  if (command === 'site') {
+    const { runSiteCli } = await loadOnDemand(() => import('../site/cli.ts'));
+    return await runSiteCli(rest, { ...dispatch, cwd });
+  }
+
+  if (command === 'verify') {
+    const { runVerifyCli } = await loadOnDemand(
+      () => import('../../../src/consumer-verify-cli.ts'),
+    );
+    return await runVerifyCli(rest, {
+      stdout: writeLine(dispatch.stdout),
+      stderr: writeLine(dispatch.stderr),
+    });
+  }
+
+  if (command === 'quality') {
+    if (Bun.main.includes('$bunfs')) {
+      throw new CodedError(
+        'quality-project-install-required',
+        'devkit quality requires a project with stitchdevkit installed (native parser bindings are not bundled in the standalone host binary); run bun install in the project first',
+      );
+    }
+    const { runQualityCli } = await loadOnDemand(
+      () => import('../../../quality/src/semantic-cli.ts'),
+    );
+    return await runQualityCli(rest, {
+      cwd,
+      ...(dispatch.env ? { environment: dispatch.env } : {}),
+      out: writeLine(dispatch.stdout),
+      err: writeLine(dispatch.stderr),
+    });
+  }
+
+  if (command === 'preview') {
+    const { runPackagePreviewCli } = await loadOnDemand(
+      () => import('../../../src/package-preview-cli.ts'),
+    );
+    return await runPackagePreviewCli(rest, { stdout: writeLine(dispatch.stdout) });
+  }
+
+  if (command === 'vendored') {
+    const { runVendoredCli } = await loadOnDemand(
+      () => import('../../../src/vendored-archives-cli.ts'),
+    );
+    return await runVendoredCli(rest, { stdout: writeLine(dispatch.stdout) });
+  }
+
+  if (command === 'artifact-gate') {
+    const { runArtifactGateCli } = await loadOnDemand(
+      () => import('../artifact-channel/gate-cli.ts'),
+    );
+    return await runArtifactGateCli(rest, {
+      stdout: writeLine(dispatch.stdout),
+      stderr: writeLine(dispatch.stderr),
+    });
+  }
+
+  if (command === 'land') {
+    if (Bun.main.includes('$bunfs')) {
+      throw new CodedError(
+        'land-project-install-required',
+        'devkit land requires a project with stitchdevkit installed (native parser bindings are not bundled in the standalone host binary); run bun install in the project first',
+      );
+    }
+    const { runBatchLandCli } = await loadOnDemand(
+      () => import('../../../src/batch-land/cli.ts'),
+    );
+    return await runBatchLandCli(rest, {
+      stdout: writeLine(dispatch.stdout),
+      stderr: writeLine(dispatch.stderr),
+    });
+  }
+
+  if (command === 'deps') {
+    const { runDepsCli } = await loadOnDemand(() => import('../../../src/deps-cli.ts'));
+    return await runDepsCli(rest, {
+      stdout: writeLine(dispatch.stdout),
+      stderr: writeLine(dispatch.stderr),
+    });
+  }
+
+  if (command === 'prisma') {
+    const { runPrismaCli } = await loadOnDemand(
+      () => import('../../../src/prisma-cli.ts'),
+    );
+    return await runPrismaCli(rest, {
+      cwd,
+      ...(dispatch.env ? { env: dispatch.env } : {}),
+      stdout: writeLine(dispatch.stdout),
+      stderr: writeLine(dispatch.stderr),
+    });
+  }
+
+  return null;
+}
+
 /**
  * Attempt to dispatch a top-level delegated `devkit <subcommand>`.
  * Returns `null` when the command belongs to `runTerminalCli` in `devkit-cli.ts`.
@@ -170,62 +283,13 @@ export async function dispatchDelegatedDevkitSubcommand(
       }
     }
 
-    if (command === 'doctor') {
-      const { runDoctorCli } = await loadOnDemand(
-        () => import('../../../src/doctor-cli.ts'),
-      );
-      return await runDoctorCli(rest, {
-        stdout: writeLine(input.stdout),
-        stderr: writeLine(input.stderr),
-      });
-    }
-
-    if (command === 'site') {
-      const { runSiteCli } = await loadOnDemand(() => import('../site/cli.ts'));
-      return await runSiteCli(rest, { ...input, cwd });
-    }
-
-    if (command === 'verify') {
-      const { runVerifyCli } = await loadOnDemand(
-        () => import('../../../src/consumer-verify-cli.ts'),
-      );
-      return await runVerifyCli(rest, {
-        stdout: writeLine(input.stdout),
-        stderr: writeLine(input.stderr),
-      });
-    }
-
-    if (command === 'quality') {
-      if (Bun.main.includes('$bunfs')) {
-        throw new CodedError(
-          'quality-project-install-required',
-          'devkit quality requires a project with stitchdevkit installed (native parser bindings are not bundled in the standalone host binary); run bun install in the project first',
-        );
-      }
-      const { runQualityCli } = await loadOnDemand(
-        () => import('../../../quality/src/semantic-cli.ts'),
-      );
-      return await runQualityCli(rest, {
-        cwd,
-        ...(input.env ? { environment: input.env } : {}),
-        out: writeLine(input.stdout),
-        err: writeLine(input.stderr),
-      });
-    }
-
-    if (command === 'preview') {
-      const { runPackagePreviewCli } = await loadOnDemand(
-        () => import('../../../src/package-preview-cli.ts'),
-      );
-      return await runPackagePreviewCli(rest, { stdout: writeLine(input.stdout) });
-    }
-
-    if (command === 'vendored') {
-      const { runVendoredCli } = await loadOnDemand(
-        () => import('../../../src/vendored-archives-cli.ts'),
-      );
-      return await runVendoredCli(rest, { stdout: writeLine(input.stdout) });
-    }
+    const repositoryToolCode = await dispatchRepositoryToolSubcommand({
+      command,
+      rest,
+      cwd,
+      dispatch: input,
+    });
+    if (repositoryToolCode !== null) return repositoryToolCode;
 
     if (command === 'apps-install') {
       const { runHostAppsInstallProtocol } = await loadOnDemand(
@@ -248,40 +312,6 @@ export async function dispatchDelegatedDevkitSubcommand(
         write: input.stdout,
         stderr: input.stderr,
         ...(input.env ? { env: input.env } : {}),
-      });
-    }
-
-    if (command === 'artifact-gate') {
-      const { runArtifactGateCli } = await loadOnDemand(
-        () => import('../artifact-channel/gate-cli.ts'),
-      );
-      return await runArtifactGateCli(rest, {
-        stdout: writeLine(input.stdout),
-        stderr: writeLine(input.stderr),
-      });
-    }
-
-    if (command === 'land') {
-      if (Bun.main.includes('$bunfs')) {
-        throw new CodedError(
-          'land-project-install-required',
-          'devkit land requires a project with stitchdevkit installed (native parser bindings are not bundled in the standalone host binary); run bun install in the project first',
-        );
-      }
-      const { runBatchLandCli } = await loadOnDemand(
-        () => import('../../../src/batch-land/cli.ts'),
-      );
-      return await runBatchLandCli(rest, {
-        stdout: writeLine(input.stdout),
-        stderr: writeLine(input.stderr),
-      });
-    }
-
-    if (command === 'deps') {
-      const { runDepsCli } = await loadOnDemand(() => import('../../../src/deps-cli.ts'));
-      return await runDepsCli(rest, {
-        stdout: writeLine(input.stdout),
-        stderr: writeLine(input.stderr),
       });
     }
 

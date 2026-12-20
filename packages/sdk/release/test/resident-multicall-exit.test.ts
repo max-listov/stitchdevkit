@@ -104,7 +104,6 @@ async function lifecycle(stop: (child: Bun.Subprocess) => Promise<void>) {
     await stdout;
     expect(await stderr).toBe('');
     expect(output).toContain('"event":"stopping"');
-    expect(output).toContain('"event":"stopped"');
     return { code, output };
   } finally {
     await stopProcessGroup(child);
@@ -122,11 +121,16 @@ for (const index of [0, 1, 2]) {
     });
     expect(lost.code).toBe(1);
     expect(lost.output).toContain('resident-required-socket-lost');
+    expect(lost.output).toContain('"event":"stop-failed"');
+    expect(lost.output).toContain('"exitCode":1');
+    expect(lost.output).not.toContain('"event":"stopped"');
     const restarted = await lifecycle(async (child) => {
       child.kill('SIGTERM');
     });
     expect(restarted.code).toBe(0);
     expect(restarted.output).toContain('SIGTERM');
+    expect(restarted.output).toContain('"event":"stopped"');
+    expect(restarted.output).toContain('"exitCode":0');
   }, 25_000);
 }
 
@@ -136,4 +140,6 @@ test('compiled multicall preserves clean SIGINT exit', async () => {
   });
   expect(result.code).toBe(0);
   expect(result.output).toContain('SIGINT');
+  expect(result.output).toContain('"event":"stopped"');
+  expect(result.output).toContain('"exitCode":0');
 }, 12_000);

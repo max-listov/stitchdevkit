@@ -42,7 +42,11 @@ export async function installedNodeReadHandlers(input: {
   lifetime: AbortSignal;
   devStandSystemdUnitDir?: string | null;
   devStandRoleOptions?: RoleControlOptions;
-}): Promise<{ handlers: ResidentNodeReadHandlers; profile: HostAppsProfile }> {
+}): Promise<{
+  handlers: ResidentNodeReadHandlers;
+  profile: HostAppsProfile;
+  close: () => Promise<void>;
+}> {
   const selection = input.profileFile ? { profileFile: input.profileFile } : {};
   const resolvedProfileFile = await resolveHostAppsProfileFile(selection);
   const profile = await readHostAppsProfile({ profileFile: resolvedProfileFile });
@@ -108,13 +112,14 @@ export async function installedNodeReadHandlers(input: {
   const systemdDriver = scopedSystemd?.driver;
 
   const handlers: ResidentNodeReadHandlers = {
-    snapshot: () => operator.snapshot(),
+    snapshot: () => operator.snapshot({ signal: lifetime }),
     presentationAsset: createHostAppsPresentationAssetReader(operator.presentations),
     failures: (request) =>
       operator.failureEventSlice(
         request.target,
         request.limit,
         request.after ?? undefined,
+        { signal: lifetime },
       ),
     targets: (request) =>
       readNodeTargets(catalogFile, request, {
@@ -158,7 +163,7 @@ export async function installedNodeReadHandlers(input: {
             await eventIndexer.syncNow();
             return eventJournal.headCursor();
           },
-          readHostAppsSnapshot: () => operator.snapshot(),
+          readHostAppsSnapshot: () => operator.snapshot({ signal: lifetime }),
           readObservationState: exporter.readIndexState,
           readDevStands: () => readDevStands(observedUnits),
           ...(observedUnits
@@ -199,5 +204,5 @@ export async function installedNodeReadHandlers(input: {
         signal: options?.signal ?? lifetime,
       }),
   };
-  return { handlers, profile };
+  return { handlers, profile, close: () => eventIndexer.close() };
 }

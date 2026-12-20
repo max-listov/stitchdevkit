@@ -102,6 +102,9 @@ export function suggestNextCommand(command: string, error: unknown): string {
   if (code.startsWith('env-') || code === 'environment-missing') {
     return 'devkit env list';
   }
+  if (code.startsWith('prisma-')) {
+    return 'devkit prisma generate';
+  }
   if (code === 'unknown-command' || command === '' || command === 'devkit') {
     return 'devkit --help';
   }

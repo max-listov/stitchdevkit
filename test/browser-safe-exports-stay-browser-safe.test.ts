@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createContext, runInContext } from 'node:vm';
@@ -61,7 +61,11 @@ async function inspectBrowserImportGraph(
   entryFile: string,
   baseRoot: string,
   options?: { includeTypeOnly?: boolean; allowedBare?: ReadonlySet<string> },
-): Promise<{ visitedFiles: number; violations: BrowserGraphViolation[] }> {
+): Promise<{
+  visitedFiles: number;
+  visitedPaths: string[];
+  violations: BrowserGraphViolation[];
+}> {
   const includeTypeOnly = options?.includeTypeOnly ?? false;
   const allowedBare = options?.allowedBare;
   const seen = new Set<string>();
@@ -95,7 +99,13 @@ async function inspectBrowserImportGraph(
       }
     }
   }
-  return { visitedFiles: seen.size, violations };
+  return {
+    visitedFiles: seen.size,
+    visitedPaths: [...seen]
+      .map((file) => path.relative(baseRoot, file).replaceAll('\\', '/'))
+      .sort(),
+    violations,
+  };
 }
 
 const TRIPLE_SLASH_REFERENCE_RE =
@@ -480,9 +490,19 @@ describe('browser-safe exports stay browser-safe', () => {
     await requireProcess(['tar', '-xzf', archivePath, '-C', extracted], repositoryRoot);
 
     const packageDir = path.join(extracted, 'package');
+    const sourceManifest: { exports: Record<string, string> } = JSON.parse(
+      await readFile(path.join(sdkRoot, 'package.json'), 'utf8'),
+    );
     const packedManifest: {
       exports: Record<string, string | { types?: string; default?: string }>;
     } = JSON.parse(await readFile(path.join(packageDir, 'package.json'), 'utf8'));
+
+    const dtsToSourcePath = (dtsRelPath: string) =>
+      dtsRelPath
+        .replace(/^types\//, '')
+        .replace(/\.d\.ts$/, '.ts')
+        .replace(/\.d\.mts$/, '.mts')
+        .replace(/\.d\.cts$/, '.cts');
 
     for (const subpath of BROWSER_SAFE_EXPORTS) {
       const entryExport = packedManifest.exports[subpath];
@@ -493,17 +513,35 @@ describe('browser-safe exports stay browser-safe', () => {
           : undefined;
       expect(typesEntry).toBeDefined();
       if (!typesEntry) continue;
+      const sourceTarget = sourceManifest.exports[subpath];
+      expect(sourceTarget).toBeDefined();
+      if (!sourceTarget) continue;
+
+      const sourceGraph = await inspectBrowserImportGraph(
+        path.resolve(sdkRoot, sourceTarget),
+        sdkRoot,
+        { includeTypeOnly: true },
+      );
+      const sourceFiles = new Set(sourceGraph.visitedPaths);
       const closure = await inspectDeclarationClosure(
         path.resolve(packageDir, typesEntry),
         packageDir,
       );
       expect(closure.unresolved).toEqual([]);
       expect(closure.visitedFiles.length).toBeGreaterThan(0);
+
+      /* Every emitted .d.ts in a browser-safe closure must belong to its browser-safe source graph. */
+      const extraDeclarations = closure.visitedFiles.filter(
+        (file) => !sourceFiles.has(dtsToSourcePath(file)),
+      );
+      expect(extraDeclarations).toEqual([]);
+
       if (subpath === './release/contracts') {
         expect(typesEntry).toBe('./types/release/src/release-contracts.d.ts');
         expect(
           closure.visitedFiles.some(
             (file) =>
+              file.endsWith('/read-only.d.ts') ||
               file.endsWith('/project.d.ts') ||
               file.endsWith('/build-resource-policy.d.ts'),
           ),
@@ -516,10 +554,127 @@ describe('browser-safe exports stay browser-safe', () => {
       }
     }
 
+    /* No emitted declaration under types/release/src/node/ may reference ../../read-only.js. */
+    const nodeTypesDir = path.join(packageDir, 'types/release/src/node');
+    const nodeReadOnlyLeaks: string[] = [];
+    for (const entry of await readdir(nodeTypesDir, {
+      recursive: true,
+      withFileTypes: true,
+    })) {
+      if (!entry.isFile() || !entry.name.endsWith('.d.ts')) continue;
+      const fullPath = path.join(entry.parentPath, entry.name);
+      const content = await readFile(fullPath, 'utf8');
+      if (content.includes('read-only.js')) {
+        nodeReadOnlyLeaks.push(path.relative(packageDir, fullPath).replaceAll('\\', '/'));
+      }
+    }
+    expect(nodeReadOnlyLeaks).toEqual([]);
+
+    /* A consumer importing solely stitchdevkit/release/contracts emits .d.ts with zero read-only references. */
+    const consumerRoot = path.join(root, 'consumer');
+    await mkdir(path.join(consumerRoot, 'src'), { recursive: true });
+    await mkdir(path.join(consumerRoot, 'node_modules'), { recursive: true });
+    await cp(packageDir, path.join(consumerRoot, 'node_modules/stitchdevkit'), {
+      recursive: true,
+    });
+    await symlink(
+      path.dirname(Bun.resolveSync('zod/package.json', sdkRoot)),
+      path.join(consumerRoot, 'node_modules/zod'),
+    );
+    await writeFile(
+      path.join(consumerRoot, 'src/contracts-consumer.ts'),
+      [
+        'import {',
+        '  NodeEventSchema,',
+        '  NodeRouteLogEventSchema,',
+        '  NodeRouteLogsPageSchema,',
+        '  NodeSnapshotSchema,',
+        '  NodeTargetLogLineSchema,',
+        '  NodeTargetLogPageSchema,',
+        '  type NodeEvent,',
+        '  type NodeRouteLogEvent,',
+        '  type NodeRouteLogsPage,',
+        '  type NodeSnapshot,',
+        '  type NodeTargetLogLine,',
+        "} from 'stitchdevkit/release/contracts';",
+        '',
+        'export const logLineSchema = NodeTargetLogLineSchema;',
+        'export const logPageSchema = NodeTargetLogPageSchema;',
+        'export const routeLogEventSchema = NodeRouteLogEventSchema;',
+        'export const routeLogsPageSchema = NodeRouteLogsPageSchema;',
+        'export const eventSchema = NodeEventSchema;',
+        'export const snapshotSchema = NodeSnapshotSchema;',
+        'export function sampleLogStream(line: NodeTargetLogLine) { return line.stream; }',
+        'export function sampleRouteSource(event: NodeRouteLogEvent) { return event.source; }',
+        'export function sampleRoutePageSource(page: NodeRouteLogsPage) { return page.sources[0]; }',
+        'export function sampleEventKind(event: NodeEvent) { return event.kind; }',
+        'export function sampleSnapshotNode(snapshot: NodeSnapshot) { return snapshot.nodeId; }',
+      ].join('\n'),
+    );
+    const tscBin = path.join(
+      path.dirname(Bun.resolveSync('typescript/package.json', sdkRoot)),
+      'bin/tsc',
+    );
+    for (const mode of [
+      { name: 'bundler', module: 'ESNext', moduleResolution: 'bundler' },
+      { name: 'nodenext', module: 'NodeNext', moduleResolution: 'NodeNext' },
+    ]) {
+      const tsconfigPath = path.join(consumerRoot, `tsconfig.${mode.name}.json`);
+      const outDir = path.join(consumerRoot, `dist-${mode.name}`);
+      await writeFile(
+        tsconfigPath,
+        JSON.stringify({
+          compilerOptions: {
+            target: 'ES2022',
+            module: mode.module,
+            moduleResolution: mode.moduleResolution,
+            strict: true,
+            declaration: true,
+            emitDeclarationOnly: true,
+            rootDir: './src',
+            outDir: `./dist-${mode.name}`,
+            skipLibCheck: false,
+          },
+          include: ['src/**/*.ts'],
+        }),
+      );
+      await requireProcess(['bun', tscBin, '-p', tsconfigPath], consumerRoot);
+      const emittedDts = await readFile(
+        path.join(outDir, 'contracts-consumer.d.ts'),
+        'utf8',
+      );
+      expect(emittedDts).toContain('stitchdevkit/release/contracts');
+      expect(emittedDts).toContain('OpenEnumValue');
+      expect(emittedDts).not.toContain('stitchdevkit/release/read-only');
+      expect(emittedDts).not.toContain('read-only');
+    }
+
     const mutatedRoot = path.join(root, 'mutated');
     await cp(path.join(packageDir, 'types'), path.join(mutatedRoot, 'types'), {
       recursive: true,
     });
+    const logsContractDts = path.join(
+      mutatedRoot,
+      'types/release/src/node/logs/contract.d.ts',
+    );
+    const originalLogsContractDts = await readFile(logsContractDts, 'utf8');
+    expect(originalLogsContractDts).toContain(
+      'import("../../contract/node-contract-shape.js").OpenEnumValue',
+    );
+    await writeFile(
+      logsContractDts,
+      originalLogsContractDts.replace(
+        'import("../../contract/node-contract-shape.js").OpenEnumValue',
+        'import("../../read-only.js").OpenEnumValue',
+      ),
+    );
+    const leakedReadOnly = await inspectDeclarationClosure(
+      path.join(mutatedRoot, 'types/release/src/release-contracts.d.ts'),
+      mutatedRoot,
+    );
+    expect(leakedReadOnly.visitedFiles).toContain('types/release/src/read-only.d.ts');
+    await writeFile(logsContractDts, originalLogsContractDts);
+
     const observationDts = path.join(
       mutatedRoot,
       'types/release/src/contract/observation.d.ts',
@@ -541,7 +696,7 @@ describe('browser-safe exports stay browser-safe', () => {
     expect(leaked.unresolved).toEqual([]);
     expect(leaked.visitedFiles).toContain('types/release/src/contract/project.d.ts');
     expect(leaked.externals).toContain('node:fs');
-    expect(leaked.externals).toContain('@stitchwire/client');
+    expect(leaked.externals).toContain('stitchkit/process');
     expect(
       leaked.externals.some(
         (spec) => spec.startsWith('stitchkit/') && spec !== 'stitchkit/primitives',

@@ -580,6 +580,7 @@ describe('dev stands systemd role driver', () => {
         kind: 'systemd',
         id: 'worker',
         unit: 'long-stand-worker-dev.service',
+        workingDirectory: projectRoot,
         stopTimeoutMs: 310_000,
         startTimeoutMs: 30_000,
       },

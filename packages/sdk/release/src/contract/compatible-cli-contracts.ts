@@ -163,6 +163,94 @@ export type CompatibleLocalCheckCacheReceipt = ReaderOf<
   typeof CompatibleLocalCheckCacheReceiptContract
 >;
 
+const DevStandNextCacheKindContract = openEnum([
+  'next-dev',
+  'next-diagnostics',
+  'interrupted-removal',
+]);
+
+const DevStandNextCacheEntryRefusalContract = openEnum([
+  'symlink',
+  'not-a-directory',
+  'cross-filesystem',
+  'unreadable',
+  'stand-running',
+  'stand-status-unknown',
+  'memory-paused',
+  'active-run',
+  'activity-unavailable',
+  'live',
+  'liveness-unmeasurable',
+  'occupied',
+]);
+
+const CompatibleDevStandNextCachePlanContract = contractObject({
+  schema: contractLiteral('dev-stand-next-cache-plan/v1'),
+  plannedAt: contractUtcInstant(),
+  maxAgeMs: contractNonNegInt(),
+  planId: contractSha256Hex(),
+  entries: contractArray(
+    contractObject({
+      standId: contractNonEmptyString(128),
+      projectId: contractNonEmptyString(128),
+      projectRoot: contractNonEmptyString(1_024),
+      relativePath: contractNonEmptyString(1_024),
+      kind: DevStandNextCacheKindContract,
+      identity: LocalCheckIdentityContract,
+      lastUsedAt: contractNullable(contractUtcInstant()),
+      bytes: contractNonNegInt(),
+      verdict: openEnum(['expired', 'fresh', 'refused']),
+      reason: contractNullable(DevStandNextCacheEntryRefusalContract),
+    }),
+  ),
+});
+export const CompatibleDevStandNextCachePlanSchema =
+  CompatibleDevStandNextCachePlanContract.reader;
+export type CompatibleDevStandNextCachePlan = ReaderOf<
+  typeof CompatibleDevStandNextCachePlanContract
+>;
+
+const DevStandNextCacheApplyRefusalContract = openEnum([
+  'symlink',
+  'not-a-directory',
+  'cross-filesystem',
+  'unreadable',
+  'stand-running',
+  'stand-status-unknown',
+  'memory-paused',
+  'active-run',
+  'activity-unavailable',
+  'live',
+  'liveness-unmeasurable',
+  'occupied',
+  'stand-changed',
+  'identity-changed',
+  'changed-after-plan',
+]);
+
+const CompatibleDevStandNextCacheReceiptContract = contractObject({
+  schema: contractLiteral('dev-stand-next-cache-receipt/v1'),
+  planId: contractString(),
+  appliedAt: contractUtcInstant(),
+  entries: contractArray(
+    contractObject({
+      standId: contractNonEmptyString(128),
+      projectId: contractNonEmptyString(128),
+      relativePath: contractNonEmptyString(1_024),
+      kind: DevStandNextCacheKindContract,
+      outcome: openEnum(['removed', 'kept', 'refused', 'gone']),
+      reason: contractNullable(DevStandNextCacheApplyRefusalContract),
+      bytes: contractNonNegInt(),
+    }),
+  ),
+  removedBytes: contractNonNegInt(),
+});
+export const CompatibleDevStandNextCacheReceiptSchema =
+  CompatibleDevStandNextCacheReceiptContract.reader;
+export type CompatibleDevStandNextCacheReceipt = ReaderOf<
+  typeof CompatibleDevStandNextCacheReceiptContract
+>;
+
 /** The reader of `node-stand-pauses-read --json`, from the one declaration its writer uses. */
 export const CompatibleNodeMemoryPauseSnapshotSchema =
   NodeMemoryPauseSnapshotContract.reader;
