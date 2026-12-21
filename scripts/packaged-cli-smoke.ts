@@ -42,6 +42,12 @@ const subcommandProbes: readonly SubcommandProbe[] = [
   },
   {
     command: 'devkit',
+    args: ['quality', 'owner-leaks', '--help'],
+    exitCode: 0,
+    evidence: 'Usage: devkit-quality owner-leaks',
+  },
+  {
+    command: 'devkit',
     args: ['vendored', '.'],
     exitCode: 1,
     evidence: '.devkit/vendored-archives.json is not there',

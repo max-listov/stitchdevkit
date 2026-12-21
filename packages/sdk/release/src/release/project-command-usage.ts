@@ -1,6 +1,14 @@
+import { extractEnvironmentFlag } from '../app/release-env-flag.ts';
+import { DEVKIT_RELEASES_USAGE } from '../cli/releases.ts';
+import { DEVKIT_ROLLBACK_USAGE } from '../cli/rollback.ts';
+import { DEVKIT_SETUP_USAGE } from '../cli/setup-contract.ts';
+import { DESKTOP_RELEASE_USAGE } from '../desktop/desktop-release-command.ts';
 import { EPOCH_USAGE } from '../epochs/repo-cli.ts';
+import { LAUNCH_DIFF_USAGE } from '../launch-diff/command.ts';
 import { RELEASE_GATE_USAGE } from '../runner/runner-gate.ts';
 import { deployUsage } from '../transports/schemas.ts';
+import { RELEASE_CHECK_USAGE } from './check.ts';
+import { RELEASE_EXPLAIN_USAGE } from './project-explain-cli.ts';
 import { RELEASE_TERMINAL_RESULT_USAGE } from './terminal-result.ts';
 
 function hasHelpFlagBeforeSeparator(args: readonly string[]): boolean {
@@ -45,6 +53,31 @@ export function offlineReleaseSubcommandHelp(
     return 'Usage: devkit bind <environment> --node <ssh-alias> [--json]\n\nBind an environment of this project to its target node on this machine.';
   }
   return null;
+}
+
+/**
+ * Resolve offline help text for top-level or subcommand `devkit release ...` invocations before
+ * inspecting declarations or `node_modules`.
+ */
+export function offlineReleaseCommandHelp(
+  args: readonly string[],
+  program: string,
+): string | null {
+  const extractedEnv = extractEnvironmentFlag(args);
+  const effectiveArgs = extractedEnv.error === undefined ? extractedEnv.args : args;
+  const [command = '', ...rest] = effectiveArgs;
+  if (command === '--help' || command === '-h' || command === 'help') {
+    return releaseProjectUsage(program);
+  }
+  if (!hasHelpFlagBeforeSeparator(rest)) return null;
+  if (command === 'setup') return DEVKIT_SETUP_USAGE;
+  if (command === 'releases') return DEVKIT_RELEASES_USAGE;
+  if (command === 'rollback') return DEVKIT_ROLLBACK_USAGE;
+  if (command === 'check') return RELEASE_CHECK_USAGE;
+  if (command === 'explain') return RELEASE_EXPLAIN_USAGE;
+  if (command === 'launch-diff') return LAUNCH_DIFF_USAGE;
+  if (command === 'desktop') return DESKTOP_RELEASE_USAGE;
+  return offlineReleaseSubcommandHelp(command, rest);
 }
 
 /** The operator's commands, one line each: what `runner.ts --help` and a bare `runner.ts` print. */

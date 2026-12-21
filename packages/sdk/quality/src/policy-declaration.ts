@@ -79,6 +79,8 @@ export async function readPolicyDeclaration(root: string): Promise<PolicyDeclara
   return policy;
 }
 
+const BUILTIN_DEFERRABLE_RULES = new Set(['owner-home-path']);
+
 /**
  * A deferral must name a rule this suite ships: an unknown name is a typo that would defer
  * nothing while the declaration says otherwise.
@@ -90,7 +92,9 @@ export function ruleCoverageProblems(
   return Object.keys(declaration.deferred)
     .filter(
       (rule) =>
-        !shipped.includes(rule) && !SEMANTIC_RULES.some((entry) => entry.id === rule),
+        !shipped.includes(rule) &&
+        !SEMANTIC_RULES.some((entry) => entry.id === rule) &&
+        !BUILTIN_DEFERRABLE_RULES.has(rule),
     )
     .map((rule) => `${rule} is not a rule this suite ships`);
 }

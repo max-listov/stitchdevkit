@@ -343,6 +343,14 @@ export const ReleaseProjectBaseSchema = z.strictObject({
     sourceInstall: ReleaseCommandSchema.optional(),
     generate: ReleaseCommandSchema.optional(),
     build: ReleaseCommandSchema,
+    /**
+     * Optional verification command executed in `releases/<sha>` after built outputs are
+     * transferred and the transient `build-workspace` has been cleared (skipped on artifact
+     * adoption and zero-build selective plans). On selective releases, bound reused outputs are
+     * not copied into `releases/<sha>`, so multi-component `postBuild` commands should inspect
+     * only outputs present or built in `releases/<sha>`.
+     */
+    postBuild: ReleaseCommandSchema.optional(),
     preflight: ReleaseCommandSchema.optional(),
   }),
   componentCommands: z

@@ -463,6 +463,33 @@ Imports in `.vue`, `.svelte`, `.astro` and `.mdx` files count, and so do the imp
 
 `non-utc-release-version-zone` (blocking, ceiling `0`) runs in the shared semantic scanner (`devkit-quality check` / `scan`) across `rules.scan.roots` and any `scripts/release/` directory even when `scripts/` is outside `rules.scan.roots`. It flags non-UTC `timeZone` literals in calendar `versionStrategy` / `planCalendarVersion` declarations (including local `const` bindings) and secondary non-UTC release/version day literals (`RELEASE_*TIME_?ZONE` / `VERSION_*TIME_?ZONE` or non-UTC `Intl.DateTimeFormat`/`toLocaleDateString` calls inside release/version-day files or functions), while skipping test files, test fixture directories (`test/`, `tests/`, `__tests__/`), `.d.*` declarations and unrelated business time zones.
 
+## CJS path globals in ESM sources
+
+`no-cjs-dirname-filename` (blocking, ceiling `0`) runs in the shared semantic scanner (`devkit-quality check` / `scan`) over ESM source modules (`.mts`/`.mjs`, `.ts`/`.tsx` unless the nearest `package.json` declares `"type": "commonjs"`, and `.js`/`.jsx` when the nearest `package.json` declares `"type": "module"`, excluding non-ESM classic browser scripts under `public/`). It flags free runtime references to `__dirname` and `__filename` (including `typeof __dirname`, which `bun build --target bun` still replaces with a literal absolute build path) while skipping `.cjs`/`.cts`, `.d.*` declarations, test and test-support files (`*.test.*`, `*.spec.*`, `test/`, `tests/`, `__tests__/`, `fixtures/`), lexically or `var`-shadowed bindings, non-computed member properties (`globalThis.__dirname`), non-computed object/class keys, string literals and pure TypeScript type positions (`type T = typeof __dirname`). Intentional exceptions require `// cjs-dirname: <reason>` attached to the reference or enclosing statement, and an idle `// cjs-dirname:` marker that excuses no reference is refused.
+
+## Owner leaks and private names
+
+`devkit-quality check` (and standalone `devkit-quality owner-leaks`) enforces two complementary leak checks without storing any private words, hostnames, device names, or LAN subnets in product repositories or in `stitchdevkit`:
+
+1. **Structural `owner-home-path` (Layer 1, enabled by default with ceiling `0`):** runs automatically inside `devkit-quality check` for every repository whose `.passport.json` does not declare `identity.policy: "own-private"` (covering `public-source`, `client-source`, and product repositories that omit `identity.policy`). It scans `rules.scan.roots` plus `docs/` (when `docs/` is not a backlog root) for real OS home paths (macOS `/Users`, Windows `C:\Users`, `file:///home`, and Linux `/home` with home subdirectories), allowing synthetic placeholder usernames (`tester`, `example`, `example-user`, `fixture-user`, `someone`, `builder`, `alice`, `bob`, `user`, `dev`, `runner`, `ci`, `agent`, etc.), HTTP(S) URL pathnames, and web/API routes under `/home` (for example `/home/devices`). Genuine test fixtures for privacy scanners may attach `// owner-home-path: <reason>` on the matching line or immediately above it (an idle exemption is refused); temporary repo-level migration waivers use `rules.deferred["owner-home-path"]` in `.passport.json`.
+2. **External private dictionary `private-name` (Layer 2, opt-in via `--private-names <file>` or `DEVKIT_PRIVATE_NAMES=<file>`):** reads a newline-delimited dictionary file stored outside the product repository (for example, in the companion private `-dev` workspace):
+   - Blank lines and `# ...` comments are ignored.
+   - Bare entries match case-insensitively as whole words (Unicode word boundaries, so `HomeTV` matches `hometv` without matching `myhometv2`).
+   - `prefix:<literal>` entries match case-insensitively as substrings/prefixes inside URLs, IP addresses, paths, and suffixed hostnames (for example `prefix:198.51.100.` or `prefix:studio-box`).
+   - Passing a missing, unreadable, or invalid dictionary file fails closed (`private-names-file-missing`, `private-names-file-unreadable`, `owner-leaks-invalid-private-names`); clean runs (text and `--json`) never disclose dictionary contents.
+
+```bash
+# Full check from a product checkout with an external dictionary stored in the private companion workspace
+DEVKIT_PRIVATE_NAMES=../my-app-dev/tools/private-names.txt devkit-quality check
+devkit-quality check --private-names ../my-app-dev/tools/private-names.txt
+
+# Standalone scan (whole repo or changed files from git diff)
+devkit-quality owner-leaks --root ../my-app --private-names tools/private-names.txt
+devkit-quality owner-leaks --root ../my-app --private-names tools/private-names.txt --json src/a.ts src/b.ts
+```
+
+Projects that previously maintained local `owner-home-path` and `private-reference` counters (such as a local `scripts/code-shape-counters.ts` duplicate) can remove them once `devkit-quality check` runs on this release and point their companion `-dev` wrapper at `devkit-quality owner-leaks --private-names <file>` (or `DEVKIT_PRIVATE_NAMES=<file> devkit-quality check`).
+
 ## Strict owner file reading
 
 `stitchdevkit/quality/backlog` exports `readOwnerFile`, `OwnerFileError`, `OwnerFileErrorCode` and `ResolvedOwnerFile` beside `ownerFilePath` and `OwnerFileSchema`. Unlike `resolveDocumentStampZone`, `readOwnerFile(environment)` never falls back to the system time zone: it resolves `$XDG_CONFIG_HOME/devkit/owner.json` (falling back to `$HOME/.config/devkit/owner.json`) and refuses missing environments, absent files (`owner-file-missing`), unreadable paths (`owner-file-unreadable`), malformed JSON, schema violations and unknown IANA zones (`owner-file-invalid`) with the exact file path and reason. `devkit-doctor` runs the matching `owner-file` check, failing blockingly on unreadable or invalid owner files and warning non-blockingly (`status: 'warning'`, `⚠`) when the file is absent or diverges from `/etc/localtime` on macOS.

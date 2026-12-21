@@ -4,7 +4,7 @@ description: Reduce release latency through one job, parallel dependency waves, 
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-19 16:17 +04:00
+updated: 2026-12-21 16:00 +04:00
 ---
 
 # Release acceleration
@@ -105,6 +105,18 @@ back into `releases/<sha>` so each output owns its inode alone. On exit from the
 (whether the build succeeded or failed), every remaining hard-linked candidate file (passport,
 presentation assets, sources and `.git`) is cleared from `<runtimeRoot>/build-workspace`, leaving
 only preserved unmanaged `.next/cache` directories so `releases/<sha>` files keep `nlink === 1`.
+
+Immediately after the workspace is cleared (and before finalization or activation),
+`build-workspace-leak-check` scans the candidate's built non-Next outputs (excluding paths inside
+any `.next` segment, declared `buildCaches`, `*.map` source maps and binary files) for embedded
+references to `<runtimeRoot>/build-workspace` (and its `realpath` equivalent) in both regular file
+contents and symlink targets. Any match fails preparation closed with `build-workspace-path-leak`,
+naming the file, line and matched path. Projects that also want to execute a post-transfer smoke
+command against the relocated artifact after `build-workspace` removal declare optional
+`commands.postBuild`, which runs in `releases/<sha>` after `build-workspace-leak-check` (skipped on
+artifact adoption and zero-build selective plans) and re-checks tracked-file cleanliness. On
+selective releases, bound reused outputs are not copied into `releases/<sha>`, so multi-component
+`postBuild` scripts inspect only outputs present or built in `releases/<sha>`.
 
 Relocation of Next.js 16.5 outputs from `<runtimeRoot>/build-workspace` into `releases/<sha>` was
 verified across webpack and Turbopack, `next start` and `output: 'standalone'`, and both root and

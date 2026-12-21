@@ -56,7 +56,7 @@ interface StableBuildExecutionHook {
   transferOutputs: () => Promise<void>;
 }
 
-async function assertCleanTrackedFiles(root: string): Promise<void> {
+export async function assertCleanTrackedFiles(root: string): Promise<void> {
   const dirty = (
     await runStageCommand({
       command: 'git',
@@ -152,5 +152,12 @@ export async function executePreparedBuild(
     });
 
   await assertCleanTrackedFiles(layout.releaseRoot);
-  return { buildMode, bounds, suppliedBuildData, releaseEnvironment };
+  return {
+    buildMode,
+    bounds,
+    suppliedBuildData,
+    releaseEnvironment,
+    buildEnvironment,
+    ranBuilds: buildBatches.length > 0,
+  };
 }

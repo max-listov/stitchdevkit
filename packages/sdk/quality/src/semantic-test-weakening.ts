@@ -10,6 +10,16 @@ import {
 /** A file the test runners of the family pick up: `*.test.*`, `*.spec.*` and anything under `__tests__/`. */
 export const TEST_FILE = /(?:\.(?:test|spec)\.[cm]?[jt]sx?$)|(?:^|\/)__tests__\//;
 
+/** A directory holding tests or test fixtures (`test/`, `tests/`). */
+export const TEST_DIRECTORY = /(?:^|\/)(?:test|tests)\//;
+
+/**
+ * A module that is not itself a test but exists for tests, by the names the family gives one:
+ * `*.test-support.*`, `*.fixture.*`, `testing/`, `fixtures/`, `test-support/`.
+ */
+export const TEST_SUPPORT_FILE =
+  /(?:\.(?:test-support|test-helpers?|fixtures?)\.[cm]?[jt]sx?$)|(?:^|\/)(?:testing|test-support|fixtures|__fixtures__|__mocks__)\/|(?:^|\/)testing-[^/]+\.[cm]?[jt]sx?$/;
+
 const TEST_RECEIVERS = new Set(['test', 'it', 'describe', 'suite']);
 const TEST_WEAKENING_METHODS = new Set([
   'skip',

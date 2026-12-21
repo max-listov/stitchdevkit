@@ -90,6 +90,13 @@ export function suggestNextCommand(command: string, error: unknown): string {
   if (code === 'release-declaration-missing') {
     return 'devkit doctor';
   }
+  if (
+    code === 'release-project-install-required' ||
+    code === 'quality-project-install-required' ||
+    code === 'land-project-install-required'
+  ) {
+    return 'bun install';
+  }
   if (code === 'dev-stand-declaration-missing') {
     return 'devkit dev --help';
   }

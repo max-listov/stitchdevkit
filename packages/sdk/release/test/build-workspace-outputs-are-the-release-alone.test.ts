@@ -45,6 +45,7 @@ describe('a build workspace hands its outputs to the release', () => {
       plan: {
         workspaceRoot,
         lockFile: path.join(root, 'build-workspace.lock'),
+        builtOutputs: ['packages/backend/dist', 'packages/frontend/.next'],
         unmanagedNextCaches: ['packages/frontend/.next/cache'],
         transferPaths: ['packages/backend/dist', 'packages/frontend/.next'],
         excludedTransferPaths: ['packages/frontend/.next/cache'],
@@ -84,6 +85,7 @@ describe('a build workspace hands its outputs to the release', () => {
     const planWithCache = {
       workspaceRoot,
       lockFile: path.join(root, '.build-workspace.lock'),
+      builtOutputs: ['.next'],
       unmanagedNextCaches: ['.next/cache'],
       transferPaths: ['.next'],
       excludedTransferPaths: ['.next/cache'],
@@ -116,6 +118,7 @@ describe('a build workspace hands its outputs to the release', () => {
     const planNoCache = {
       workspaceRoot,
       lockFile: path.join(root, '.build-workspace.lock'),
+      builtOutputs: ['.next'],
       unmanagedNextCaches: [],
       transferPaths: ['.next'],
       excludedTransferPaths: [],

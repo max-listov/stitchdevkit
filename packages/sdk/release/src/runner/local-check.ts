@@ -489,4 +489,7 @@ async function runAllReleaseBuilds(
       )
     : [[project.commands.build]];
   for (const batch of batches) await runCommandWave(batch, root, env);
+  if (batches.length > 0 && project.commands.postBuild) {
+    await runCommandWave([project.commands.postBuild], root, env);
+  }
 }

@@ -97,6 +97,12 @@ export const SEMANTIC_RULES = [
     summary: 'non-UTC calendar release version time zone(s)',
     hint: 'Use UTC (or omit timeZone, which defaults to UTC) for calendar versionStrategy and release-day helpers.',
   },
+  {
+    id: 'no-cjs-dirname-filename',
+    severity: 'error',
+    summary: 'CJS __dirname/__filename reference(s) in ESM source',
+    hint: "Avoid CJS __dirname/__filename in ESM modules (bun build bakes absolute build paths); use import.meta.dir / import.meta.url or static import ... with { type: 'text' }, or document // cjs-dirname: <reason>.",
+  },
 ] satisfies readonly SemanticRule[];
 
 export type SemanticRuleId = (typeof SEMANTIC_RULES)[number]['id'];

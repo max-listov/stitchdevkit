@@ -100,12 +100,13 @@ export function sourceBuildBounds(
 
 /** The commands the node runs to produce a release from source. */
 function sourceBuildCommands(project: RepositoryReleaseProject): ReleaseCommand[] {
-  const { install, generate, build, gates } = project.commands;
+  const { install, generate, build, postBuild, gates } = project.commands;
   return [
     install,
     ...(generate ? [generate] : []),
     gates,
     build,
+    ...(postBuild ? [postBuild] : []),
     ...Object.values(project.componentCommands?.gates ?? {}),
     ...Object.values(project.componentCommands?.builds ?? {}),
   ];

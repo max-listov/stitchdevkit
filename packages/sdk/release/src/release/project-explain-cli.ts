@@ -15,7 +15,7 @@ import {
 
 const MAX_EXPLAIN_BASELINE_BYTES = 10 * 1024 * 1024;
 
-const RELEASE_EXPLAIN_USAGE = [
+export const RELEASE_EXPLAIN_USAGE = [
   'Usage: explain [options]',
   '',
   '  --json               emit versioned JSON (release-explain/v1, or release-explain-diff/v1 with --diff)',

@@ -26,6 +26,7 @@ const FLAGS = [
   '--root',
   '--source',
   '--private-keys',
+  '--private-names',
 ];
 /* Valueless switches; listed apart so a flag expecting a value never eats one. */
 const SWITCHES = [

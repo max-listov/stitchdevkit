@@ -10,6 +10,7 @@ export function commandResourceIdentity(project: ReleaseProject): {
     generate: project.commands.generate,
     gates: project.commands.gates,
     build: project.commands.build,
+    postBuild: project.commands.postBuild,
     ...Object.fromEntries(
       Object.entries(project.componentCommands?.gates ?? {}).map(([id, command]) => [
         `gate:${id}`,

@@ -145,17 +145,27 @@ export async function withProducedArtifact<T>(
                 building: batches.length > 0,
               });
               const buildStarted = performance.now();
+              const buildEnvironment = hermeticBuildEnvironment({
+                declared: project.environmentNames?.required ?? [],
+                values: {},
+                ambient: Bun.env,
+              });
               await runReleaseBuildWaves({
                 root: workspace,
                 batches,
-                environment: hermeticBuildEnvironment({
-                  declared: project.environmentNames?.required ?? [],
-                  values: {},
-                  ambient: Bun.env,
-                }),
+                environment: buildEnvironment,
                 buildMode,
                 wrapper: bounds.wrapper,
               });
+              if (batches.length > 0 && project.commands.postBuild) {
+                await runReleaseBuildWaves({
+                  root: workspace,
+                  batches: [[project.commands.postBuild]],
+                  environment: buildEnvironment,
+                  buildMode,
+                  wrapper: bounds.wrapper,
+                });
+              }
               const buildMs = Math.max(0, Math.round(performance.now() - buildStarted));
               const gateStarted = performance.now();
               const gates = await withMaterializedRetiredHandoff(

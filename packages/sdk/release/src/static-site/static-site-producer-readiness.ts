@@ -147,6 +147,7 @@ export async function inspectStaticSiteProducer(
   const commands = [
     project.commands.install,
     ...(project.commands.sourceInstall ? [project.commands.sourceInstall] : []),
+    ...(project.commands.postBuild ? [project.commands.postBuild] : []),
     ...Object.values(project.componentCommands?.gates ?? {}),
     ...Object.values(project.componentCommands?.builds ?? {}),
   ];

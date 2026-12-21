@@ -6,7 +6,7 @@ import { fileState } from '../../../src/doctor-schema.ts';
 import { verifyInstalledRelease } from '../../../src/installed-release.ts';
 import { InstalledReleaseRefusal } from '../../../src/installed-release-refusal.ts';
 import { loadOnDemand } from '../../../src/load-on-demand.ts';
-import { devkitPackageRoot } from '../../../src/package-root.ts';
+import { devkitPackageRoot, isVirtualPackageRoot } from '../../../src/package-root.ts';
 import {
   RELEASE_PROJECT_MODULES,
   RELEASE_RUNNER_PATH,
@@ -15,7 +15,10 @@ import {
 import { releaseDeclarationOf } from '../app/app-module.ts';
 import { extractEnvironmentFlag, targetEnvironmentOf } from '../app/release-env-flag.ts';
 import { runReleaseProjectCommand } from '../release/project-command.ts';
-import { offlineReleaseSubcommandHelp } from '../release/project-command-usage.ts';
+import {
+  offlineReleaseCommandHelp,
+  offlineReleaseSubcommandHelp,
+} from '../release/project-command-usage.ts';
 import type { ReleaseProjectDeclaration } from '../release/project-declaration.ts';
 import type { ReleaseNodeBindingContext } from '../release/project-node-binding.ts';
 import { releaseProfileImportRefusal } from '../release/release-profile-removal.ts';
@@ -30,6 +33,7 @@ export class ReleaseRunnerRefusal extends Error {
   constructor(
     readonly code:
       | 'release-declaration-missing'
+      | 'release-project-install-required'
       | 'release-runner-file-present'
       | 'release-runner-deploy-config-exported'
       | 'release-runner-devkit-mismatch',
@@ -110,7 +114,8 @@ export async function assertReleaseRunnerDevkit(input: {
   version?: string;
   verify?: (root: string) => Promise<DevkitReleasePinVerification>;
 }): Promise<void> {
-  const packageRoot = await realpath(input.packageRoot ?? devkitPackageRoot);
+  const rawPackageRoot = input.packageRoot ?? devkitPackageRoot;
+  const standaloneHost = isVirtualPackageRoot(rawPackageRoot);
   const version = input.version ?? devkitVersion();
   let manifest: string;
   try {
@@ -119,12 +124,28 @@ export async function assertReleaseRunnerDevkit(input: {
       path.dirname(input.declaration),
     );
   } catch (cause) {
+    const relativeDeclaration = path.relative(input.projectRoot, input.declaration);
+    const reason = cause instanceof Error ? cause.message : String(cause);
+    if (standaloneHost) {
+      throw new ReleaseRunnerRefusal(
+        'release-project-install-required',
+        `${relativeDeclaration} requires installed project dependencies (${reason}); standalone devkit ${version} cannot execute project release declarations without node_modules — run \`bun install\` in ${input.projectRoot} first`,
+      );
+    }
+    const packageRoot = await realpath(rawPackageRoot);
     throw new ReleaseRunnerRefusal(
       'release-runner-devkit-mismatch',
-      `${path.relative(input.projectRoot, input.declaration)} resolves no stitchdevkit (${cause instanceof Error ? cause.message : String(cause)}), and devkit-release ${version} runs from ${packageRoot}: install stitchdevkit where the declaration imports it`,
+      `${relativeDeclaration} resolves no stitchdevkit (${reason}), and devkit-release ${version} runs from ${packageRoot}: install stitchdevkit where the declaration imports it`,
     );
   }
   const declared = await realpath(path.dirname(manifest));
+  if (standaloneHost) {
+    throw new ReleaseRunnerRefusal(
+      'release-project-install-required',
+      `standalone devkit ${version} cannot execute ${path.relative(input.projectRoot, input.declaration)} directly from its bundled binary; ensure \`bun\` is on PATH or run the project's installed stitchdevkit from ${declared}`,
+    );
+  }
+  const packageRoot = await realpath(rawPackageRoot);
   if (declared !== packageRoot) {
     const declaredVersion = InstalledManifestSchema.safeParse(
       JSON.parse(await readFile(path.join(declared, 'package.json'), 'utf8')),
@@ -173,6 +194,11 @@ export async function runDevkitRelease(input: {
     'projectRoot' | 'declaration'
   >;
 }): Promise<void> {
+  const offlineHelp = offlineReleaseCommandHelp(input.args, 'devkit release');
+  if (offlineHelp !== null) {
+    (input.write ?? console.log)(offlineHelp);
+    return;
+  }
   const { projectRoot, declaration } = await findReleaseProject(input.cwd);
   await assertNoRunnerFile(projectRoot, declaration);
   const delegation = await tryDelegateDualInstalledDevkitRelease({

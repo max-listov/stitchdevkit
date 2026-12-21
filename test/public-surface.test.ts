@@ -185,8 +185,8 @@ describe('public surface', () => {
   test('recognises structural private facts without carrying a private-name denylist', () => {
     const samples = [
       'responsible: Example Harness · model · session',
-      'stateRoot: /Users/personal-account/Library/Application Support/Tool',
-      'workspaceRoot: /home/personal-account/project',
+      'stateRoot: /Users/personal-account/Library/Application Support/Tool', // owner-home-path: synthetic leak probe
+      'workspaceRoot: /home/personal-account/project', // owner-home-path: synthetic leak probe
       'installed on ORG-PRODUCTION-NODE',
       'https://user:secret@example.test/archive',
     ];
@@ -201,7 +201,7 @@ describe('public surface', () => {
     await mkdir(path.join(root, 'package'), { recursive: true });
     await writeFile(
       path.join(root, 'package', 'generated.md'),
-      '/home/personal-account/private\n',
+      '/home/personal-account/private\n', // owner-home-path: synthetic leak probe
     );
     expect(await inspectPublicationPaths({ root, paths: ['package'] })).toEqual([
       {

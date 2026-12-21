@@ -32,6 +32,8 @@ const DIR_WALK_CONCURRENCY = 8;
 interface StableBuildPlan {
   workspaceRoot: string;
   lockFile: string;
+  /** Built outputs declared for this candidate (excluding reused outputs and caches). */
+  builtOutputs: readonly string[];
   /** Next `.next/cache` directories kept directly in the workspace (not owned by `buildCaches`). */
   unmanagedNextCaches: readonly string[];
   /** Relative paths copied/linked back from the workspace into `layout.releaseRoot`. */
@@ -63,6 +65,11 @@ function isNextStandaloneOutputPath(relativePath: string): boolean {
 function isNextBuildCachePath(relativePath: string): boolean {
   const normalized = normalizeRelative(relativePath);
   return normalized === '.next/cache' || normalized.endsWith('/.next/cache');
+}
+
+/** Whether any path segment lies at or inside a Next.js `.next` output tree. */
+export function isInsideNextOutputPath(relativePath: string): boolean {
+  return normalizeRelative(relativePath).split('/').includes('.next');
 }
 
 /** Drop redundant descendants when an ancestor is already in the transfer list. */
@@ -139,6 +146,7 @@ export function resolveStableBuildPlan(
   return {
     workspaceRoot: buildWorkspaceRoot(layout.runtimeRoot),
     lockFile: buildWorkspaceLockFile(layout.runtimeRoot),
+    builtOutputs: [...new Set(builtOutputs)].sort(),
     unmanagedNextCaches: unmanagedNextCaches.sort(),
     transferPaths: pruneNestedPaths(transferCandidates),
     excludedTransferPaths: unmanagedNextCaches.sort(),

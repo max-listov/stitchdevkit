@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { lineOf, type SemanticNode, snippetAt } from './semantic-ast.ts';
-import { TEST_FILE } from './semantic-test-weakening.ts';
+import { TEST_DIRECTORY, TEST_FILE } from './semantic-test-weakening.ts';
 
 /**
  * Flags non-UTC calendar version strategy declarations and secondary non-UTC release/version
@@ -15,7 +15,6 @@ interface CalendarVersionZoneHit {
 }
 
 const UTC_ZONE = 'UTC';
-const TEST_DIRECTORY = /(?:^|\/)(?:test|tests)\//;
 const RELEASE_ZONE_NAME = /(?:release|version)[a-z0-9_]*(?:time_?zone|tz)$/i;
 const RELEASE_DAY_CONTEXT = /(?:release|version)[-_.]?(?:day|date|plan|strategy|config)/i;
 

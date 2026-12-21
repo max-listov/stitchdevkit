@@ -1,5 +1,7 @@
 import type { OutputEnvironmentFile } from '../../build/environment-file-state.ts';
+import { runReleaseBuildWaves } from '../../build/release-build-waves.ts';
 import { restoreBuildCaches } from '../build-cache.ts';
+import { assertNoBuildWorkspacePathLeaks } from '../build-workspace-leak.ts';
 import type { ArtifactOperationEvidence } from '../evidence-schema.ts';
 import { getActiveReleaseSha, type ReleaseLayout } from '../layout.ts';
 import type { ReleaseOptions } from '../options-schema.ts';
@@ -15,7 +17,10 @@ import {
   withStableBuildWorkspace,
 } from '../stable-build-workspace.ts';
 import { measureStageOperation } from '../stage-operations.ts';
-import { executePreparedBuild } from './prepare-build-execution.ts';
+import {
+  assertCleanTrackedFiles,
+  executePreparedBuild,
+} from './prepare-build-execution.ts';
 import { reusePreparedOutputs } from './prepare-output-reuse.ts';
 import type { GateCreatedOutputEvidence } from './prepare-types.ts';
 
@@ -97,6 +102,33 @@ export async function runBuildPhase(input: {
   const { buildCaches, execution } = stableBuild
     ? await withStableBuildWorkspace({ options, layout, plan: stableBuild }, runInRoot)
     : await runInRoot(layout.releaseRoot);
+  if (stableBuild) {
+    await measureStageOperation('build-workspace-leak-check', () =>
+      assertNoBuildWorkspacePathLeaks({
+        releaseRoot: layout.releaseRoot,
+        runtimeRoot: layout.runtimeRoot,
+        workspaceRoot: stableBuild.workspaceRoot,
+        outputs: stableBuild.builtOutputs,
+        excludedPaths: [
+          ...stableBuild.excludedTransferPaths,
+          ...options.project.buildCaches.map((cache) => cache.candidatePath),
+        ],
+      }),
+    );
+  }
+  const postBuildCommand = options.project.commands.postBuild;
+  if (!options.releaseArtifact && execution.ranBuilds && postBuildCommand) {
+    await measureStageOperation('post-build', async () => {
+      await runReleaseBuildWaves({
+        root: layout.releaseRoot,
+        batches: [[postBuildCommand]],
+        environment: execution.buildEnvironment,
+        buildMode: execution.buildMode,
+        wrapper: execution.bounds.wrapper,
+      });
+      await assertCleanTrackedFiles(layout.releaseRoot);
+    });
+  }
   await assertBuildEnvironmentFileUnchanged(options, layout, environmentFile);
   return {
     previousSha,

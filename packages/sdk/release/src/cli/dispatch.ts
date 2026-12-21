@@ -72,16 +72,33 @@ export function withDefaultCommand(args: readonly string[]): readonly string[] {
   return args;
 }
 
-async function maybePrintSetupHelp(
+function looksLikeReleaseHelpRequest(command: string, rest: readonly string[]): boolean {
+  if (command === 'release' && rest[0] === 'help') return true;
+  for (const token of rest) {
+    if (token === '--') return false;
+    if (token === '--help' || token === '-h') return true;
+  }
+  return false;
+}
+
+async function maybePrintReleaseHelp(
   command: string,
   rest: readonly string[],
   stdout: (text: string) => void,
 ): Promise<boolean> {
-  if (command !== 'setup' || (!rest.includes('--help') && !rest.includes('-h'))) {
+  if (
+    !ProjectReleaseCommands.has(command) ||
+    !looksLikeReleaseHelpRequest(command, rest)
+  ) {
     return false;
   }
-  const { DEVKIT_SETUP_USAGE } = await loadOnDemand(() => import('./setup-contract.ts'));
-  stdout(`${DEVKIT_SETUP_USAGE}\n`);
+  const releaseArgs = command === 'release' ? [...rest] : [command, ...rest];
+  const { offlineReleaseCommandHelp } = await loadOnDemand(
+    () => import('../release/project-command-usage.ts'),
+  );
+  const help = offlineReleaseCommandHelp(releaseArgs, 'devkit release');
+  if (help === null) return false;
+  stdout(`${help}\n`);
   return true;
 }
 
@@ -395,7 +412,7 @@ export async function dispatchDelegatedDevkitSubcommand(
       });
     }
 
-    if (await maybePrintSetupHelp(command, rest, input.stdout)) return 0;
+    if (await maybePrintReleaseHelp(command, rest, input.stdout)) return 0;
 
     if (ProjectReleaseCommands.has(command)) {
       const { runReleaseRunnerCli } = await loadOnDemand(

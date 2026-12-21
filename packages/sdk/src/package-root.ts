@@ -11,3 +11,8 @@ export const devkitPackageRoot = path.resolve(
     ? '..'
     : DEVKIT_PACKAGE_ROOT_FROM_ENTRY,
 );
+
+/** Standalone `bun build --compile` binaries resolve inside Bun's virtual `/$bunfs` filesystem. */
+export function isVirtualPackageRoot(packageRoot: string): boolean {
+  return packageRoot.includes('$bunfs');
+}

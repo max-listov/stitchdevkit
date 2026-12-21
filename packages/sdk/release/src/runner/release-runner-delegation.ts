@@ -5,7 +5,7 @@ import { ambientEnvironmentWithoutInspector } from '../../../src/command.ts';
 import { devkitVersion } from '../../../src/devkit-version.ts';
 import { signalExitStatus } from '../../../src/index.ts';
 import { verifyInstalledRelease } from '../../../src/installed-release.ts';
-import { devkitPackageRoot } from '../../../src/package-root.ts';
+import { devkitPackageRoot, isVirtualPackageRoot } from '../../../src/package-root.ts';
 import {
   runTerminalCommand,
   TerminalCommandSignal,
@@ -113,7 +113,11 @@ export async function tryDelegateDualInstalledDevkitRelease(input: {
     return { delegated: false };
   }
   const version = input.version ?? devkitVersion();
-  const packageRoot = await realpath(input.packageRoot ?? devkitPackageRoot);
+  const rawPackageRoot = input.packageRoot ?? devkitPackageRoot;
+  if (isVirtualPackageRoot(rawPackageRoot)) {
+    return { delegated: false };
+  }
+  const packageRoot = await realpath(rawPackageRoot);
   let manifest: string;
   try {
     manifest = Bun.resolveSync(

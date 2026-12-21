@@ -2,6 +2,17 @@
 
 This register records every breaking change between published minor versions of `stitchdevkit`.
 
+## 0.323.0 → 0.324.0
+
+Refuses relocated non-Next outputs that still embed `<runtimeRoot>/build-workspace`, adds optional `commands.postBuild` executed after `build-workspace` cleanup, adds the blocking `no-cjs-dirname-filename` semantic rule, and enables structural `owner-home-path` and external `--private-names` scanning in `devkit quality`.
+
+| Area | Now | What to do when upgrading |
+|---|---|---|
+| Stable build workspace output transfer (`build-workspace-leak-check`) | Scans non-Next built outputs transferred from `<runtimeRoot>/build-workspace` into `releases/<sha>` (excluding `.next` trees, declared `buildCaches`, `*.map` source maps, and binaries) for `<runtimeRoot>/build-workspace` in file contents and symlink targets, failing closed with `build-workspace-path-leak` before finalization or activation. | Replace CJS `__dirname`/`__filename` in bundled ESM code with `import.meta.dir`/`import.meta.url` or static `import ... with { type: 'text' }`, and mark CJS dependencies that resolve runtime files via `__dirname` (such as `pino` / `thread-stream`) as `--external` in bundle scripts. |
+| Release commands (`commands.postBuild`, `release-explain/v1`) | Adds optional `commands.postBuild` executed in `releases/<sha>` after `build-workspace` cleanup (skipped on artifact adoption and zero-build selective plans) and exposed on `ReleaseExplainCommandsSchema`. | Additive; adopt `commands.postBuild` when built-bundle smoke checks must run against the relocated release after `build-workspace` removal. |
+| Semantic quality scan (`no-cjs-dirname-filename`) | `devkit quality check` and `devkit quality scan` fail closed on free runtime `__dirname`/`__filename` references in ESM source modules (skipping `.cjs`/`.cts`, `.d.*`, tests, shadowed bindings, non-computed properties, and classic scripts under `public/`). | Replace `__dirname`/`__filename` with `import.meta.dir`/`import.meta.url` or static `import ... with { type: 'text' }`, document an explicit `// cjs-dirname: <reason>` where unbundled CJS globals are intentional, or defer `no-cjs-dirname-filename` in `.passport.json` while migrating. |
+| Owner leak and private-names gate (`owner leaks`, `devkit quality owner-leaks`) | `devkit quality check` runs structural `owner-home-path` scanning by default (ceiling `0`) on repositories that do not declare `identity.policy: "own-private"`, and runs Layer 2 `private-name` scanning whenever `--private-names <file>` or `DEVKIT_PRIVATE_NAMES` is set (failing closed on missing or invalid dictionary files). | Replace real OS home-path literals (macOS `/Users`, Windows `C:\Users`, Linux `/home`) in product repositories with synthetic placeholders (`tester`, `example-user`, `runner`, etc.), mark deliberate scanner-test fixtures with `// owner-home-path: <reason>`, or defer `owner-home-path` in `.passport.json` during migration; wire companion `-dev` `private-names.txt` through `DEVKIT_PRIVATE_NAMES` / `--private-names` and remove local `owner-home-path` / `private-reference` script duplicates. |
+
 ## 0.322.0 → 0.323.0
 
 Scopes `devkit-switch` service names by project identity with ownership enforcement and atomic legacy migration, adds node-wide switch reconciliation and ingress parity checks, exports declared routes, boot probes, and tolerant host-app read schemas, and fixes `devkit rollback` across runtime-manifest changes and `singleInstance` `pause` owner backfill.

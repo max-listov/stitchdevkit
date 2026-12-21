@@ -9,6 +9,7 @@ import { runEpochs } from './cli-epochs.ts';
 import { runEvidence } from './cli-evidence.ts';
 import { runGateStatus } from './cli-gate-status.ts';
 import { runImports } from './cli-imports.ts';
+import { runOwnerLeaks } from './cli-owner-leaks.ts';
 import {
   runPlanNumbers,
   runRequirementsIndex,
@@ -52,9 +53,15 @@ const OPERATIONS: Record<string, CliCommand> = {
   'stage-scope': runStageScope,
   'gate-status': runGateStatus,
   'client-source-names': runClientSourceNames,
+  'owner-leaks': runOwnerLeaks,
 };
 const PATH_OPERATIONS = ['scan'];
-const JSON_OPERATIONS = new Set(['gate-status', 'client-source-names', 'doc-blocks']);
+const JSON_OPERATIONS = new Set([
+  'gate-status',
+  'client-source-names',
+  'owner-leaks',
+  'doc-blocks',
+]);
 
 /** `test` is not in the table: its arguments after `--` belong to `bun test`, so it leaves before the flag registry reads them. */
 const USAGE = `Usage: devkit-quality <${[...Object.keys(OPERATIONS), 'test'].join('|')}> [paths...] [--write] [--write-stages <a,b>] [--fields <a,b>] [--keys <a,b>] [--backlog-roots <a,b>] [--documentation-roots <a,b>] [--repository-key <owner/repo>] [--require <field:date>] [--epochs-dir <path>] [--due] [--now <iso>]`;

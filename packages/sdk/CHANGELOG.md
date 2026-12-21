@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.324.0 — 2026-12-21
+
+Blocks build-workspace and owner-home-path leaks, adds post-build hooks and private-names scanning, and flags CJS path globals in ESM.
+
+### Added
+
+- Refuse relocated non-Next outputs that embed `<runtimeRoot>/build-workspace` immediately after `withStableBuildWorkspace` clears the transient workspace ([release-acceleration.md](../../docs/architecture/release-acceleration.md)).
+  - Scans the candidate's built outputs (excluding `.next` paths, declared `buildCaches`, `*.map` source maps, and binaries) in bounded chunks for both file contents and symlink targets against `<runtimeRoot>/build-workspace` and its `realpath` equivalent, failing closed with `build-workspace-path-leak` before finalization or activation.
+- Add optional `commands.postBuild` to release project declarations so post-build smoke checks run in `releases/<sha>` after `build-workspace` removal and before finalization ([release-acceleration.md](../../docs/architecture/release-acceleration.md)).
+  - Executes through `runReleaseBuildWaves` (preserving hermetic environment, bounds, and resource admission), verifies tracked-file cleanliness afterward, skips artifact adoption and zero-build selective plans, and integrates with `release-explain`, capability rules, producer builds, and local candidate checks.
+- Add the blocking `no-cjs-dirname-filename` semantic quality rule in `devkit quality check` and `devkit quality scan` ([quality README](./README.md)).
+  - Flags free runtime references to CJS `__dirname` and `__filename` in ESM sources (including `typeof __dirname`, ambient `declare` bindings, type-only imports, and runtime TypeScript constructs) while skipping `.cjs`/`.cts`, `.d.*`, tests, shadowed bindings, non-computed properties, and non-ESM scripts under `public/`, with `// cjs-dirname: <reason>` exemptions and idle-exemption refusal.
+- Add the two-layer `owner leaks` quality gate (`owner-home-path` and external `--private-names` / `DEVKIT_PRIVATE_NAMES`) to `devkit quality check` and standalone `devkit quality owner-leaks` ([quality README](./quality/README.md)).
+  - Runs structural `owner-home-path` scanning by default with ceiling `0` on non-`own-private` repositories (catching real macOS `/Users`, Windows `C:\Users`, `file:///home`, and Linux `/home` home-directory paths while allowing synthetic placeholder usernames, HTTP(S) URL pathnames, web/API routes under `/home`, and documented `// owner-home-path: <reason>` fixture exemptions).
+  - Supports external private-names dictionaries via `--private-names <file>` or `DEVKIT_PRIVATE_NAMES` (with `#` comments, whole-word Unicode boundaries, and `prefix:<literal>` substrings for LAN subnets, host prefixes, and paths), failing closed on missing or invalid explicit files without disclosing dictionary entries on clean runs so companion `-dev` workspaces can wire `private-names.txt` and drop local counter duplicates.
+
+### Fixed
+
+- Stop standalone compiled `devkit` binaries (`/$bunfs`) from crashing with `ENOENT: no such file or directory, realpath '/$bunfs'` when running release commands inside projects without installed `node_modules` ([devkit-cli.md](../../docs/architecture/devkit-cli.md)).
+  - Answers `--help` offline for all project release commands (`release`, `releases`, `deploy`, `explain`, `check`, `rollback`, `launch-diff`, `setup`, `bind`) before inspecting declarations or `node_modules`, skips `realpath` on virtual `$bunfs` package roots, and returns a structured `release-project-install-required` refusal with `Next: bun install` when project dependencies are missing.
+
 ## 0.323.0 — 2026-12-21
 
 Isolates multi-project traffic-switch services with ownership and reconcile, exports read-only routes and tolerant host-app schemas, and fixes rollbacks.

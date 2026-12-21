@@ -18,11 +18,17 @@ import {
 import { runDocBlocks } from './cli-doc-blocks.ts';
 import { runEvidence } from './cli-evidence.ts';
 import { runImports } from './cli-imports.ts';
+import {
+  resolveOwnerLeakScanRoots,
+  resolvePrivateNamesOption,
+} from './cli-owner-leaks.ts';
 import { runPolicy } from './cli-policy.ts';
 import { printFindings } from './cli-scan.ts';
 import { runWorkspaceVersions } from './cli-workspace-versions.ts';
+import { inspectOwnerLeaks } from './owner-leaks.ts';
 import { readPassport } from './passport.ts';
 import { formatPairedReposReminder } from './passport-content.ts';
+import { declaredRepositoryPolicy } from './passport-policy.ts';
 import { PASSPORT_FILE } from './passport-schema.ts';
 import { policyFromDeclaration } from './policy-declaration.ts';
 import { inspectTypeScriptCoverage } from './typescript-coverage.ts';
@@ -205,6 +211,57 @@ export const runCheck: CliCommand = async (context) => {
     name: 'import boundary',
     run: (inner) => asStep(runImports, inner, { paths: [...roots] }),
   });
+  const policyDeclaration = policyFromDeclaration(declared);
+  const effectivePolicy = declaredRepositoryPolicy(declared);
+  let privateNamesFile: string | undefined;
+  try {
+    privateNamesFile = resolvePrivateNamesOption(context);
+  } catch (error) {
+    return refuse(context, describeFailure(error), 2);
+  }
+  const ownerHomePathEnabled =
+    effectivePolicy !== 'own-private' &&
+    policyDeclaration?.deferred['owner-home-path'] === undefined;
+  if (ownerHomePathEnabled || privateNamesFile !== undefined) {
+    const ownerLeakRoots = resolveOwnerLeakScanRoots(context.cwd, declared, roots);
+    steps.push({
+      name: 'owner leaks',
+      run: async (inner) => {
+        try {
+          const report = await inspectOwnerLeaks({
+            root: inner.cwd,
+            scanRoots: ownerLeakRoots,
+            checkOwnerHomePath: ownerHomePathEnabled,
+            ...(privateNamesFile === undefined ? {} : { privateNamesFile }),
+          });
+          if (report.status === 'clean') {
+            const parts = [
+              ...(report.ownerHomePathEnabled ? ['owner-home-path'] : []),
+              ...(privateNamesFile !== undefined
+                ? [`${report.privatePatternCount} private pattern(s)`]
+                : []),
+            ];
+            inner.out(
+              `✅ owner leaks: ${report.checkedFiles} file(s) clean (${parts.join(', ')})`,
+            );
+            return 0;
+          }
+          for (const finding of report.findings) {
+            inner.err(
+              `  ${finding.file}:${finding.line}  ${finding.kind} (${finding.match})`,
+            );
+          }
+          inner.err(
+            `❌ owner leaks: ${report.findings.length} finding(s) across ${report.checkedFiles} file(s)`,
+          );
+          return 1;
+        } catch (error) {
+          inner.err(describeFailure(error));
+          return 1;
+        }
+      },
+    });
+  }
   if (await shouldCheckWorkspaceVersions(context.cwd, declared))
     steps.push({
       name: 'workspace versions',

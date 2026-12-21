@@ -6,6 +6,8 @@ import type { StrictSignalsProfile } from './passport-rules-schema.ts';
 import { lineOf, type SourceComment, semanticNode, snippetAt } from './semantic-ast.ts';
 import { attachedComments } from './semantic-attached-comments.ts';
 import { findCalendarVersionZoneHits } from './semantic-calendar-version-zone.ts';
+import { findCjsDirnameFindings } from './semantic-cjs-dirname.ts';
+import type { PackageModuleType } from './semantic-cjs-dirname-scope.ts';
 import {
   judgeEmptyDefault,
   TypeDeclarations,
@@ -23,7 +25,7 @@ import {
   isStrictSignalSubject,
   TOLERATES_MARKER,
 } from './semantic-strict-signals.ts';
-import { TEST_FILE } from './semantic-test-weakening.ts';
+import { TEST_FILE, TEST_SUPPORT_FILE } from './semantic-test-weakening.ts';
 import { legacyZodCalls } from './semantic-zod.ts';
 
 const SKIP_DIRECTORIES = new Set(['node_modules', 'dist', 'build', '.next', 'generated']);
@@ -167,15 +169,6 @@ function inspectParameters(
 function holdsDomainDefaults(relative: string): boolean {
   return !TEST_FILE.test(relative) && !TEST_SUPPORT_FILE.test(relative);
 }
-
-/**
- * A module that is not itself a test but exists for tests, by the names the family gives one:
- * `*.test-support.*`, `*.fixture.*`, `testing/`, `fixtures/`, `test-support/`. Its empty default
- * is the fixture as much as a test file's is: a consumer's eight remaining findings of the rule
- * outside production code were all factories in such modules (`runtimeSession(over = {})`).
- */
-const TEST_SUPPORT_FILE =
-  /(?:\.(?:test-support|test-helpers?|fixtures?)\.[cm]?[jt]sx?$)|(?:^|\/)(?:testing|test-support|fixtures|__fixtures__|__mocks__)\/|(?:^|\/)testing-[^/]+\.[cm]?[jt]sx?$/;
 
 function inspectNode(
   node: unknown,
@@ -338,6 +331,7 @@ export function findSemanticFindings(
   const findings: SemanticFinding[] = [];
   const root = options.root === undefined ? undefined : resolve(options.root);
   const types = new TypeDeclarations();
+  const packageTypeCache = new Map<string, PackageModuleType>();
   for (const file of files) {
     const source = readFileSync(file, 'utf8');
     const parsed = parseSync(file, source);
@@ -418,6 +412,23 @@ export function findSemanticFindings(
     })) {
       findings.push({
         rule: 'non-utc-release-version-zone',
+        severity: 'error',
+        file,
+        line: hit.line,
+        snippet: hit.snippet,
+        detail: hit.detail,
+      });
+    }
+    for (const hit of findCjsDirnameFindings({
+      file,
+      ...(root === undefined ? {} : { root }),
+      source,
+      program: parsed.program,
+      comments: parsed.comments,
+      packageTypeCache,
+    })) {
+      findings.push({
+        rule: 'no-cjs-dirname-filename',
         severity: 'error',
         file,
         line: hit.line,

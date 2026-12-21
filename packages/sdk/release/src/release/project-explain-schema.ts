@@ -114,6 +114,7 @@ const ReleaseExplainCommandsSchema = z.strictObject({
   sourceInstall: ReleaseCommandSchema.optional(),
   generate: ReleaseCommandSchema.optional(),
   build: ReleaseCommandSchema,
+  postBuild: ReleaseCommandSchema.optional(),
   preflight: ReleaseCommandSchema.optional(),
 });
 
@@ -250,6 +251,7 @@ export const ReleaseExplainReaderSchema = z.looseObject({
     sourceInstall: TolerantCommandSchema.optional(),
     generate: TolerantCommandSchema.optional(),
     build: TolerantCommandSchema,
+    postBuild: TolerantCommandSchema.optional(),
     preflight: TolerantCommandSchema.optional(),
   }),
   componentCommands: z

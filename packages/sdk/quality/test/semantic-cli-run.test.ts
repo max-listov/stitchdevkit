@@ -108,7 +108,7 @@ describe('the command line as a whole', () => {
       const result = await cli(argv, root);
       expect(result.code).toBe(2);
       expect(result.err).toContain(
-        'Usage: devkit-quality <scan|check|imports|policy|policy-profile|plugins|unused-deps|workspace-versions|rule-links|backlog|doc-blocks|evidence|epochs|declared-requirements|reply-to|stamp|plan-numbers|requirements-index|requirements-trace|stage-scope|gate-status|client-source-names|test>',
+        'Usage: devkit-quality <scan|check|imports|policy|policy-profile|plugins|unused-deps|workspace-versions|rule-links|backlog|doc-blocks|evidence|epochs|declared-requirements|reply-to|stamp|plan-numbers|requirements-index|requirements-trace|stage-scope|gate-status|client-source-names|owner-leaks|test>',
       );
     }
   });
@@ -175,7 +175,7 @@ describe('scan and check', () => {
     const root = await project({ 'src/a.ts': 'export const a = 1;\n' });
     expect(await cli(['check', 'src'], root)).toMatchObject({
       code: 2,
-      err: 'Usage: devkit-quality check (what to scan is declared as rules.scan.roots in .passport.json)',
+      err: 'Usage: devkit-quality check [--private-names <file>] (what to scan is declared as rules.scan.roots in .passport.json)',
     });
   });
 });

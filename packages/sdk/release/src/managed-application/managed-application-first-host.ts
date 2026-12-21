@@ -202,6 +202,9 @@ function declaredExecutables(release: BoundManagedApplicationRelease): string[] 
     release.project.commands.gates.executable,
     release.project.commands.install.executable,
     release.project.commands.build.executable,
+    ...(release.project.commands.postBuild
+      ? [release.project.commands.postBuild.executable]
+      : []),
     ...(release.project.commands.generate
       ? [release.project.commands.generate.executable]
       : []),
