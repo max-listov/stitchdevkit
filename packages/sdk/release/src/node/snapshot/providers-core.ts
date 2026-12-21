@@ -220,6 +220,96 @@ type LastFailureKind = NonNullable<
   AppsSectionDataWriter['items'][number]['lastFailure']
 >['kind'];
 
+function projectDeploymentRoutes(
+  row: HostAppRow,
+  routesResult: Awaited<ReturnType<typeof readNodeRoutes>> | null,
+): AppsSectionDataWriter['items'][number]['routes'] {
+  const deploymentRoutes: AppsSectionDataWriter['items'][number]['routes'] = [];
+  if (row.routes && row.routes.length > 0) {
+    for (const declared of row.routes) {
+      const binding = declared.switchBinding;
+      const brokenSwitch =
+        binding.status === 'missing' ||
+        binding.status === 'target-mismatch' ||
+        binding.status === 'host-conflict';
+      for (const domain of declared.domains) {
+        deploymentRoutes.push({
+          domain,
+          target: row.identity.targetId,
+          status: brokenSwitch ? 'inactive' : 'active',
+          routeId: declared.routeId,
+          pathPrefix: declared.pathPrefix,
+          upstream: declared.upstream,
+          switchStatus: binding.status,
+          switchService: binding.service,
+          switchActiveTarget: binding.activeTarget,
+          switchHosts: [...binding.hosts],
+          switchDetail: binding.detail ?? null,
+        });
+      }
+    }
+    return deploymentRoutes;
+  }
+  if (row.management !== 'release' || !routesResult) return deploymentRoutes;
+  const declaredForTarget = routesResult.declared.filter(
+    (route) =>
+      route.identity.projectId === row.identity.projectId &&
+      route.identity.deploymentId === row.identity.deploymentId &&
+      route.identity.environment === row.identity.environment &&
+      route.targetId === row.identity.targetId,
+  );
+  if (declaredForTarget.length > 0) {
+    for (const declared of declaredForTarget) {
+      const binding = declared.switchBinding;
+      const brokenSwitch =
+        binding !== undefined &&
+        (binding.status === 'missing' ||
+          binding.status === 'target-mismatch' ||
+          binding.status === 'host-conflict');
+      for (const domain of declared.domains) {
+        deploymentRoutes.push({
+          domain,
+          target: row.identity.targetId,
+          status: brokenSwitch ? 'inactive' : 'active',
+          routeId: declared.routeId,
+          pathPrefix: declared.pathPrefix,
+          upstream: declared.upstream,
+          switchStatus: binding?.status ?? null,
+          switchService: binding?.service ?? null,
+          switchActiveTarget: binding?.activeTarget ?? null,
+          switchHosts: binding ? [...binding.hosts] : [],
+          switchDetail: binding?.detail ?? null,
+        });
+      }
+    }
+    return deploymentRoutes;
+  }
+  for (const route of routesResult.registry.routes) {
+    if (
+      route.identity.projectId === row.identity.projectId &&
+      route.identity.deploymentId === row.identity.deploymentId &&
+      route.identity.environment === row.identity.environment
+    ) {
+      for (const domain of route.domains) {
+        deploymentRoutes.push({
+          domain,
+          target: row.identity.targetId,
+          status: 'active',
+          routeId: route.routeId,
+          pathPrefix: '/',
+          upstream: route.upstream,
+          switchStatus: null,
+          switchService: null,
+          switchActiveTarget: null,
+          switchHosts: [],
+          switchDetail: null,
+        });
+      }
+    }
+  }
+  return deploymentRoutes;
+}
+
 export async function buildAppsSection(
   context: SnapshotContext,
   snapshot: HostAppsSnapshot,
@@ -336,24 +426,7 @@ export async function buildAppsSection(
         }
       }
 
-      const deploymentRoutes: AppsSectionDataWriter['items'][number]['routes'] = [];
-      if (row.management === 'release' && routesResult) {
-        for (const route of routesResult.registry.routes) {
-          if (
-            route.identity.projectId === row.identity.projectId &&
-            route.identity.deploymentId === row.identity.deploymentId &&
-            route.identity.environment === row.identity.environment
-          ) {
-            for (const domain of route.domains) {
-              deploymentRoutes.push({
-                domain,
-                target: row.identity.targetId,
-                status: 'active',
-              });
-            }
-          }
-        }
-      }
+      const deploymentRoutes = projectDeploymentRoutes(row, routesResult);
 
       const lastFail = latestFailureBySelector.get(row.selector);
       const source: AppsSectionDataWriter['items'][number]['source'] =
@@ -494,6 +567,9 @@ export async function buildAppsSection(
                 ? 'unhealthy'
                 : 'not-configured',
           checkedAt: null,
+          kind: row.healthProbe?.kind ?? null,
+          path: row.healthProbe?.path ?? null,
+          url: row.healthProbe?.url ?? null,
         },
         lastFailure: lastFail
           ? {

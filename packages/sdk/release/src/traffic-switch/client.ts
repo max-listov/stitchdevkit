@@ -18,6 +18,10 @@ import {
   TrafficSwitchRemoveRequestSchema,
   type TrafficSwitchRemoveResult,
   TrafficSwitchRemoveResultSchema,
+  type TrafficSwitchRenameRequest,
+  TrafficSwitchRenameRequestSchema,
+  type TrafficSwitchRenameResult,
+  TrafficSwitchRenameResultSchema,
   type TrafficSwitchReplaceRequest,
   TrafficSwitchReplaceRequestSchema,
   type TrafficSwitchReplaceResult,
@@ -99,7 +103,7 @@ export interface TrafficSwitchRequestsQuery {
 }
 
 export interface TrafficSwitchClient {
-  status(): Promise<TrafficSwitchStatus>;
+  status(options?: { readonly includeOwner?: boolean }): Promise<TrafficSwitchStatus>;
   requests(query?: TrafficSwitchRequestsQuery): Promise<TrafficSwitchRequestsResponse>;
   metrics(options?: {
     readonly windowMinutes?: number;
@@ -120,6 +124,11 @@ export interface TrafficSwitchClient {
     service: string,
     request?: TrafficSwitchRemoveRequest,
   ): Promise<TrafficSwitchRemoveResult>;
+  /** Atomically renames a routed service without detaching its target or dropping traffic. */
+  rename?(
+    service: string,
+    request: TrafficSwitchRenameRequest,
+  ): Promise<TrafficSwitchRenameResult>;
   /** Replaces the whole routing at once; written by the switch before it is in force. */
   replaceState(request: TrafficSwitchReplaceRequest): Promise<TrafficSwitchReplaceResult>;
   /**
@@ -236,9 +245,19 @@ export function trafficSwitchClient(
   const operationTimeout = options.operationTimeoutMs ?? OPERATION_TIMEOUT_MS;
   const servicePath = (service: string, operation: string) =>
     `/v1/services/${encodeURIComponent(service)}/${operation}`;
+  const isUnknownOwnerFieldRefusal = (error: unknown): boolean =>
+    error instanceof TrafficSwitchRefusal &&
+    error.code === 'invalid-request' &&
+    error.detail.includes('unknown field "owner"');
   return {
-    status: () =>
-      call('GET', '/v1/status', undefined, TrafficSwitchStatusSchema, statusTimeout),
+    status: (opts = {}) =>
+      call(
+        'GET',
+        opts.includeOwner === false ? '/v1/status' : '/v1/status?includeOwner=1',
+        undefined,
+        TrafficSwitchStatusSchema,
+        statusTimeout,
+      ),
     requests: (query = {}) => {
       const params = new URLSearchParams();
       if (query.epoch) params.set('epoch', query.epoch);
@@ -272,14 +291,30 @@ export function trafficSwitchClient(
         statusTimeout,
       );
     },
-    deploy: async (service, request) =>
-      call(
-        'POST',
-        servicePath(service, 'deploy'),
-        checked(TrafficSwitchDeployRequestSchema, request),
-        TrafficSwitchDeployResultSchema,
-        operationTimeout,
-      ),
+    deploy: async (service, request) => {
+      const validated = checked(TrafficSwitchDeployRequestSchema, request);
+      try {
+        return await call(
+          'POST',
+          servicePath(service, 'deploy'),
+          validated,
+          TrafficSwitchDeployResultSchema,
+          operationTimeout,
+        );
+      } catch (error) {
+        if (validated.owner !== undefined && isUnknownOwnerFieldRefusal(error)) {
+          const { owner: _owner, ...withoutOwner } = validated;
+          return call(
+            'POST',
+            servicePath(service, 'deploy'),
+            withoutOwner,
+            TrafficSwitchDeployResultSchema,
+            operationTimeout,
+          );
+        }
+        throw error;
+      }
+    },
     pause: async (service, request = {}) =>
       call(
         'POST',
@@ -304,14 +339,43 @@ export function trafficSwitchClient(
         TrafficSwitchRemoveResultSchema,
         operationTimeout,
       ),
-    replaceState: async (request) =>
+    rename: async (service, request) =>
       call(
-        'PUT',
-        '/v1/state',
-        checked(TrafficSwitchReplaceRequestSchema, request),
-        TrafficSwitchReplaceResultSchema,
+        'POST',
+        servicePath(service, 'rename'),
+        checked(TrafficSwitchRenameRequestSchema, request),
+        TrafficSwitchRenameResultSchema,
         operationTimeout,
       ),
+    replaceState: async (request) => {
+      const validated = checked(TrafficSwitchReplaceRequestSchema, request);
+      try {
+        return await call(
+          'PUT',
+          '/v1/state',
+          validated,
+          TrafficSwitchReplaceResultSchema,
+          operationTimeout,
+        );
+      } catch (error) {
+        if (
+          validated.services.some((svc) => svc.owner !== undefined) &&
+          isUnknownOwnerFieldRefusal(error)
+        ) {
+          return call(
+            'PUT',
+            '/v1/state',
+            {
+              ...validated,
+              services: validated.services.map(({ owner: _owner, ...svc }) => svc),
+            },
+            TrafficSwitchReplaceResultSchema,
+            operationTimeout,
+          );
+        }
+        throw error;
+      }
+    },
     handover: async () =>
       call(
         'POST',

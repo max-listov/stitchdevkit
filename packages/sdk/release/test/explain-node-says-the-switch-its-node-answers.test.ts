@@ -99,7 +99,7 @@ const answering = async (): Promise<NodeTrafficSwitchAnswer> => ({
   status: 'answering',
   listen: LISTEN,
   version: 'test',
-  services: ['primary-production-web'],
+  services: ['shop-primary-production-web'],
 });
 
 /** `explain` or `explain --node`, on a node whose traffic `askTraffic` answers. */
@@ -166,7 +166,7 @@ test('explain says what the declaration decides and names the switch as the node
       {
         route: 'web',
         process: 'shop-web',
-        service: 'primary-production-web',
+        service: 'shop-primary-production-web',
         throughSwitch: null,
       },
     ],

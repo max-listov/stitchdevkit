@@ -17,7 +17,7 @@ import {
   projectOwnedRoutesThroughSwitch,
   safeEffectiveNginx,
 } from './node-nginx-routes.ts';
-import { switchServiceName } from './service-name.ts';
+import { sameSwitchOwner, switchServiceName } from './service-name.ts';
 
 /** A service the switch should hold: a route the node installed to it, and its deployment's port. */
 export interface ExpectedSwitchService {
@@ -39,6 +39,8 @@ type SwitchServiceFinding =
   | 'switch-service-missing'
   /** The switch routes the service to an address that is not its deployment's port. */
   | 'switch-target-foreign'
+  /** The switch holds the service under a different deployment owner than expected. */
+  | 'switch-service-owner-mismatch'
   /** The service holds its requests: a pause outlived the release that made it. */
   | 'switch-service-paused'
   /** A target the service left still has requests or streams: a drain that did not end. */
@@ -96,11 +98,7 @@ export async function readExpectedSwitchServices(input: {
         ...(input.domainPolicies ? { domainPolicies: input.domainPolicies } : {}),
       })?.proxyPolicies[fragment.routeId]?.upstreamAlias ?? null;
     expected.push({
-      name: switchServiceName([
-        fragment.identity.deploymentId,
-        fragment.identity.environment,
-        fragment.routeId,
-      ]),
+      name: switchServiceName(fragment.identity, fragment.routeId),
       route: fragment.routeId,
       target: canonical.host,
       identity: fragment.identity,
@@ -152,11 +150,7 @@ export async function readExpectedSwitchServices(input: {
           const canonical = new URL(candidate.route.upstream);
           const standbyPort = standbyFor(candidate.identity, Number(canonical.port));
           expected.push({
-            name: switchServiceName([
-              candidate.identity.deploymentId,
-              candidate.identity.environment,
-              candidate.route.id,
-            ]),
+            name: switchServiceName(candidate.identity, candidate.route.id),
             route: candidate.route.id,
             target: canonical.host,
             identity: candidate.identity,
@@ -198,6 +192,13 @@ export function switchServiceFindings(
       continue;
     }
     if (held.target.address !== one.target) add('switch-target-foreign');
+    if (
+      one.identity !== undefined &&
+      held.owner !== undefined &&
+      !sameSwitchOwner(held.owner, one.identity)
+    ) {
+      add('switch-service-owner-mismatch');
+    }
     if (held.state === 'paused') add('switch-service-paused');
     if (held.draining.length > 0) add('switch-target-draining');
   }

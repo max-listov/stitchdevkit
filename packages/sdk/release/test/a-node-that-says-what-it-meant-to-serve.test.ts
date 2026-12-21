@@ -140,6 +140,19 @@ describe('a node says what it was given, what it wrote and what was declared', (
         installed: false,
         pathPrefix: '/',
         writer: 'project',
+        healthProbe: {
+          kind: 'application-state',
+          path: null,
+          url: null,
+        },
+        switchBinding: {
+          status: 'switch-absent',
+          service: 'shop-primary-production-web',
+          expectedTarget: '127.0.0.1:3065',
+          activeTarget: null,
+          hosts: [],
+          detail: 'node declares no devkit-switch',
+        },
       },
     ]);
   });

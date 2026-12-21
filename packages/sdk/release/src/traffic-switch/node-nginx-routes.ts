@@ -501,3 +501,124 @@ export function projectOwnedRoutesThroughSwitch(input: {
   }
   return matched;
 }
+
+/** Observed nginx proxying for one served `(host, pathPrefix)` pair relative to `devkit-switch`. */
+export interface ObservedNginxHostProxy {
+  readonly host: string;
+  readonly pathPrefix: string;
+  readonly upstreams: readonly string[];
+  readonly routesToSwitch: boolean;
+  readonly bypassUpstreams: readonly string[];
+}
+
+function collectProxyPassesByPrefix(
+  directives: readonly NginxDirective[],
+  currentPrefix: string,
+  out: Map<string, Set<string>>,
+): void {
+  for (const directive of directives) {
+    if (directive.name === 'proxy_pass' && directive.args[0]) {
+      const bucket = out.get(currentPrefix) ?? new Set<string>();
+      bucket.add(directive.args[0]);
+      out.set(currentPrefix, bucket);
+      continue;
+    }
+    if (directive.children && directive.name === 'location') {
+      const prefix = locationPrefix(directive);
+      const nextPrefix = prefix === null ? currentPrefix : normalizePathPrefix(prefix);
+      collectProxyPassesByPrefix(directive.children, nextPrefix, out);
+      continue;
+    }
+    if (
+      directive.children &&
+      (directive.name === 'if' || directive.name === 'limit_except')
+    ) {
+      collectProxyPassesByPrefix(directive.children, currentPrefix, out);
+    }
+  }
+}
+
+/**
+ * Inspect every non-redirect nginx `server` block in `effectiveText` and classify each served
+ * `(host, pathPrefix)` by whether its `proxy_pass` targets `devkit-switch` at `listen` or
+ * bypasses it directly to another upstream. Returns `null` on unparseable or unresolved config.
+ */
+export function observeNginxSwitchParity(input: {
+  readonly effectiveText: string;
+  readonly listen: string;
+}): readonly ObservedNginxHostProxy[] | null {
+  const parsedListen = URL.parse(`http://${input.listen}`);
+  if (parsedListen === null) return null;
+  const switchOrigin = parsedListen.origin;
+  let tree: ReturnType<typeof parseEffectiveNginxConfig>;
+  try {
+    tree = parseEffectiveNginxConfig(input.effectiveText);
+  } catch {
+    // tolerates: malformed, oversized, or recursively included nginx dump; fail closed.
+    return null;
+  }
+  if (tree.unresolved.length > 0) return null;
+  const servers = collectHttpServers(tree.directives);
+  const upstreamCache = new Map<string, string | null>();
+  const resolveUpstream = (raw: string): string | null => {
+    if (upstreamCache.has(raw)) return upstreamCache.get(raw) ?? null;
+    const resolved = resolveNginxProxyUpstream(input.effectiveText, raw);
+    upstreamCache.set(raw, resolved);
+    return resolved;
+  };
+  const byKey = new Map<
+    string,
+    {
+      readonly host: string;
+      readonly pathPrefix: string;
+      readonly upstreams: Set<string>;
+      routesToSwitch: boolean;
+      readonly bypassUpstreams: Set<string>;
+    }
+  >();
+  for (const server of servers) {
+    if (server.domains.length === 0 || isRedirectOnly(server)) continue;
+    const rawByPrefix = new Map<string, Set<string>>();
+    collectProxyPassesByPrefix(server.body, '/', rawByPrefix);
+    for (const [pathPrefix, rawTargets] of rawByPrefix.entries()) {
+      for (const host of server.domains) {
+        const key = `${host}\u0000${pathPrefix}`;
+        let entry = byKey.get(key);
+        if (!entry) {
+          entry = {
+            host,
+            pathPrefix,
+            upstreams: new Set<string>(),
+            routesToSwitch: false,
+            bypassUpstreams: new Set<string>(),
+          };
+          byKey.set(key, entry);
+        }
+        for (const raw of rawTargets) {
+          const resolved = resolveUpstream(raw);
+          const url = resolved === null ? null : URL.parse(resolved);
+          if (url === null) continue;
+          entry.upstreams.add(url.origin);
+          if (url.origin === switchOrigin) {
+            entry.routesToSwitch = true;
+          } else {
+            entry.bypassUpstreams.add(url.origin);
+          }
+        }
+      }
+    }
+  }
+  return [...byKey.values()]
+    .map((entry) => ({
+      host: entry.host,
+      pathPrefix: entry.pathPrefix,
+      upstreams: [...entry.upstreams].sort(),
+      routesToSwitch: entry.routesToSwitch,
+      bypassUpstreams: [...entry.bypassUpstreams].sort(),
+    }))
+    .sort((left, right) =>
+      left.host === right.host
+        ? left.pathPrefix.localeCompare(right.pathPrefix)
+        : left.host.localeCompare(right.host),
+    );
+}

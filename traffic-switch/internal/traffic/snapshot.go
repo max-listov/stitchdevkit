@@ -10,8 +10,15 @@ import (
 	"trafficswitch/internal/wire"
 )
 
-// Status is the observable snapshot of every service, sorted by name.
+// Status is the observable snapshot of every service, sorted by name, without owner metadata
+// for strict v1 readers.
 func (rt *Router) Status() []wire.ServiceStatus {
+	return rt.StatusWithOptions(false)
+}
+
+// StatusWithOptions is the observable snapshot of every service, optionally carrying deployment
+// owner metadata when the caller opts in (`?includeOwner=1`).
+func (rt *Router) StatusWithOptions(includeOwner bool) []wire.ServiceStatus {
 	rt.mu.RLock()
 	services := make([]*Service, 0, len(rt.services))
 	for _, s := range rt.services {
@@ -20,7 +27,7 @@ func (rt *Router) Status() []wire.ServiceStatus {
 	rt.mu.RUnlock()
 	out := make([]wire.ServiceStatus, 0, len(services))
 	for _, s := range services {
-		out = append(out, s.status())
+		out = append(out, s.status(includeOwner))
 	}
 	slices.SortFunc(out, func(a, b wire.ServiceStatus) int { return strings.Compare(a.Name, b.Name) })
 	return out
@@ -36,7 +43,7 @@ func (s *Service) record() (state.Service, bool) {
 		return state.Service{}, false
 	}
 	out := state.Service{
-		Name:       s.name,
+		Name:       s.currentName(),
 		Hosts:      append([]string{}, rt.hosts...),
 		PathPrefix: rt.prefix,
 		Target:     s.active.address,
@@ -70,7 +77,8 @@ func (rt *Router) stateFile(override map[string]*state.Service) state.File {
 	rt.mu.RUnlock()
 	file := state.File{Schema: state.Schema, Services: []state.Service{}}
 	for _, s := range services {
-		if _, replaced := override[s.name]; replaced {
+		name := s.currentName()
+		if _, replaced := override[name]; replaced {
 			continue
 		}
 		if record, ok := s.record(); ok {
@@ -86,10 +94,44 @@ func (rt *Router) stateFile(override map[string]*state.Service) state.File {
 	return file
 }
 
-// write persists a state file. A router whose process handed over writes nothing: the file
-// belongs to its successor.
-func (rt *Router) write(file state.File) error {
-	if rt.options.Save == nil || rt.retired.Load() {
+// ownersMap is the service ownership table as it is now, with override applied (nil removes).
+func (rt *Router) ownersMap(override map[string]*wire.ServiceOwner) map[string]wire.ServiceOwner {
+	rt.mu.RLock()
+	services := make([]*Service, 0, len(rt.services))
+	for _, s := range rt.services {
+		services = append(services, s)
+	}
+	rt.mu.RUnlock()
+	out := map[string]wire.ServiceOwner{}
+	for _, s := range services {
+		name := s.currentName()
+		if _, replaced := override[name]; replaced {
+			continue
+		}
+		if owner := s.currentOwner(); owner != nil {
+			out[name] = *owner
+		}
+	}
+	for name, owner := range override {
+		if owner != nil {
+			out[name] = *owner
+		}
+	}
+	return out
+}
+
+// write persists both owner metadata and the state file. A router whose process handed over writes
+// nothing: the files belong to its successor.
+func (rt *Router) write(file state.File, owners map[string]wire.ServiceOwner) error {
+	if rt.retired.Load() {
+		return nil
+	}
+	if rt.options.SaveOwners != nil {
+		if err := rt.options.SaveOwners(owners); err != nil {
+			return err
+		}
+	}
+	if rt.options.Save == nil {
 		return nil
 	}
 	return rt.options.Save(file)
@@ -101,21 +143,22 @@ func (rt *Router) write(file state.File) error {
 func (rt *Router) save() {
 	rt.saveMu.Lock()
 	defer rt.saveMu.Unlock()
-	if err := rt.write(rt.stateFile(nil)); err != nil {
+	if err := rt.write(rt.stateFile(nil), rt.ownersMap(nil)); err != nil {
 		rt.log.Error("state not written", "event", "state-write-failed", "error", err.Error())
 	}
 }
 
 // commit writes the state as it will be once a change is applied, and applies it only when the
-// write succeeded: a deploy, a remove or a replace that could not be persisted changes nothing.
-// check runs first under the same lock, so what it found still holds when apply runs.
-func (rt *Router) commit(check func() error, build func() state.File, apply func()) error {
+// write succeeded: a deploy, a remove, a rename or a replace that could not be persisted changes
+// nothing. check runs first under the same lock, so what it found still holds when apply runs.
+func (rt *Router) commit(check func() error, build func() (state.File, map[string]wire.ServiceOwner), apply func()) error {
 	rt.saveMu.Lock()
 	defer rt.saveMu.Unlock()
 	if err := check(); err != nil {
 		return err
 	}
-	if err := rt.write(build()); err != nil {
+	file, owners := build()
+	if err := rt.write(file, owners); err != nil {
 		rt.log.Error("state not written; the change was refused", "event", "state-write-failed", "error", err.Error())
 		return stateNotPersisted(err)
 	}
@@ -135,7 +178,7 @@ func (rt *Router) Flush() error {
 		// Nothing to write: the mark stands, and the file is to be given whole.
 		return nil
 	}
-	if err := rt.write(rt.stateFile(nil)); err != nil {
+	if err := rt.write(rt.stateFile(nil), rt.ownersMap(nil)); err != nil {
 		return stateNotPersisted(err)
 	}
 	return nil
@@ -144,12 +187,25 @@ func (rt *Router) Flush() error {
 // Restore routes the services of a state file. Targets are taken as they were: their health was
 // proved when they were deployed, and the switch restarting does not restart them.
 func (rt *Router) Restore(file state.File) error {
+	return rt.RestoreWithOwners(file, nil)
+}
+
+// RestoreWithOwners routes the services of a state file and attaches persisted deployment owners.
+func (rt *Router) RestoreWithOwners(file state.File, owners map[string]wire.ServiceOwner) error {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	for _, record := range file.Services {
+		var owner *wire.ServiceOwner
+		if raw, ok := owners[record.Name]; ok {
+			normalized, err := NormalizeOwner(&raw)
+			if err != nil {
+				return fmt.Errorf("service %q owner in the owners file: %w", record.Name, err)
+			}
+			owner = normalized
+		}
 		d, err := NormalizeDeploy(record.Name, wire.DeployRequest{
 			Target: record.Target, Hosts: record.Hosts, PathPrefix: record.PathPrefix,
-			Health: record.Health, MaxConnections: record.MaxConns,
+			Health: record.Health, MaxConnections: record.MaxConns, Owner: owner,
 		})
 		if err != nil {
 			return fmt.Errorf("service %q in the state file: %w", record.Name, err)

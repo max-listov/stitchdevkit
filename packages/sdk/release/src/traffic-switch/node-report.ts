@@ -45,12 +45,37 @@ const TrafficSwitchNodeFindingSchema = z.enum([
   'nginx-unreadable',
 ]);
 
+/**
+ * Node-wide parity finding between `catalog.json`, live `devkit-switch`, and effective `nginx`:
+ * - `nginx-switch-host-unrouted`: nginx proxies a host to `devkit-switch` (`:8080`), but no switch
+ *   route matches it (requests fail with 404 `X-Switch-Reason: no-route`).
+ * - `switch-service-nginx-bypass`: `devkit-switch` holds a route for a host, but nginx still
+ *   proxies that host directly to a non-switch upstream bypassing `devkit-switch`.
+ * - `switch-service-orphaned`: `devkit-switch` holds a service that matches no active catalog route.
+ * - `switch-service-legacy-name`: `devkit-switch` holds an active route under a legacy unscoped
+ *   service name (`<deploymentId>-<environment>-<routeId>`).
+ */
+const TrafficSwitchParityFindingSchema = z.strictObject({
+  code: z.enum([
+    'nginx-switch-host-unrouted',
+    'switch-service-nginx-bypass',
+    'switch-service-orphaned',
+    'switch-service-legacy-name',
+  ]),
+  service: z.string().min(1).nullable(),
+  host: z.string().min(1).nullable(),
+  pathPrefix: z.string().min(1).nullable(),
+  detail: z.string().min(1),
+});
+export type TrafficSwitchParityFinding = z.infer<typeof TrafficSwitchParityFindingSchema>;
+
 const SwitchServiceFindingSchema = z.strictObject({
   service: z.string().min(1),
   route: z.string().min(1),
   finding: z.enum([
     'switch-service-missing',
     'switch-target-foreign',
+    'switch-service-owner-mismatch',
     'switch-service-paused',
     'switch-target-draining',
     'switch-upstream-alias-elsewhere',
@@ -131,6 +156,8 @@ export const TrafficSwitchNodeReportSchema = z.strictObject({
   findings: z.array(TrafficSwitchNodeFindingSchema),
   /** The services the node's routes expect of the switch that it does not hold as they expect. */
   services: z.array(SwitchServiceFindingSchema),
+  /** Node-wide `catalog.json <-> devkit-switch <-> nginx` parity findings when observed. */
+  parity: z.array(TrafficSwitchParityFindingSchema).optional(),
   routes: TrafficSwitchNodeRoutesSchema,
 });
 export type TrafficSwitchNodeReport = z.infer<typeof TrafficSwitchNodeReportSchema>;

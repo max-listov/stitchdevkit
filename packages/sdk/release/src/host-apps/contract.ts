@@ -1,5 +1,9 @@
 import { z } from 'zod';
 import { GitShaSchema, Sha256HexSchema, UtcInstantSchema } from '../../../src/index.ts';
+import {
+  DeclaredRouteHealthProbeSchema,
+  DeclaredRouteSwitchBindingSchema,
+} from '../contract/declared-node-route.ts';
 import { ManagedApplicationRuntimeProjectionSchema } from '../contract/managed-application-runtime.ts';
 import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
 import { PlacementNotApplicableSchema } from '../contract/placement-applicability.ts';
@@ -227,6 +231,15 @@ const HostAppTrafficSchema = z.discriminatedUnion('via', [
   }),
 ]);
 
+const HostAppDeclaredRouteSchema = z.strictObject({
+  routeId: z.string().min(1),
+  targetId: z.string().min(1),
+  domains: z.array(z.string().min(1)),
+  pathPrefix: z.string().min(1),
+  upstream: z.string().min(1).nullable(),
+  switchBinding: DeclaredRouteSwitchBindingSchema,
+});
+
 export const HostAppRowSchema = z.strictObject({
   productRelease: ProductReleaseSchema.optional(),
   identity: HostAppIdentitySchema,
@@ -289,6 +302,10 @@ export const HostAppRowSchema = z.strictObject({
   schedule: HostAppScheduleSchema.optional(),
   /** Where the node sends the row's routes; absent for a row no route serves and where nobody read the switch. */
   traffic: HostAppTrafficSchema.optional(),
+  /** Declared catalog routes bound to this target, with live `devkit-switch` binding status. */
+  routes: z.array(HostAppDeclaredRouteSchema).optional(),
+  /** Declared boot readiness probe (`kind`, `path`, `url`) for this target, when configured. */
+  healthProbe: DeclaredRouteHealthProbeSchema.nullable().optional(),
   cpuUsageNSec: NullableExactNumericCounterSchema,
   cpuUsageNSecExact: z
     .string()

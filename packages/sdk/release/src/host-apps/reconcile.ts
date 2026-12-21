@@ -12,6 +12,7 @@ import type { HostAppsCatalog } from './contract.ts';
 import {
   type HostAppsReconcileReceipt,
   HostAppsReconcileReceiptSchema,
+  type HostAppsReconcileTrafficSwitch,
 } from './contract-events.ts';
 import type { HostAppsDriver } from './driver-contract.ts';
 import {
@@ -204,8 +205,18 @@ export function createHostAppsReconciler(config: {
   now: () => Date;
   syncFailureEventBindings: () => Promise<void>;
   waitForReadiness: ReconcileDependencies['waitForReadiness'];
+  reconcileTrafficSwitch?: (input: {
+    readonly catalog: HostAppsCatalog;
+    readonly targets: readonly ReconcileTarget[];
+  }) => Promise<HostAppsReconcileTrafficSwitch>;
 }) {
-  const { catalogFile, receiptFile, syncFailureEventBindings, ...baseDeps } = config;
+  const {
+    catalogFile,
+    receiptFile,
+    syncFailureEventBindings,
+    reconcileTrafficSwitch,
+    ...baseDeps
+  } = config;
 
   return async function reconcile(): Promise<HostAppsReconcileReceipt> {
     await syncFailureEventBindings();
@@ -220,6 +231,13 @@ export function createHostAppsReconciler(config: {
     targets.sort((left, right) =>
       selector(left.identity).localeCompare(selector(right.identity)),
     );
+    const trafficSwitch = reconcileTrafficSwitch
+      ? await reconcileTrafficSwitch({ catalog, targets })
+      : undefined;
+    const trafficSwitchHealthy =
+      trafficSwitch === undefined ||
+      trafficSwitch.status === 'undeclared' ||
+      trafficSwitch.status === 'ok';
     const finalCatalog = await readHostAppsCatalog(catalogFile);
     const catalogChanged = catalogDigest(finalCatalog) !== initialCatalogDigest;
     const receipt = HostAppsReconcileReceiptSchema.parse({
@@ -229,10 +247,12 @@ export function createHostAppsReconciler(config: {
       revisionSha256: catalogDigest(catalog),
       outcome:
         !catalogChanged &&
-        targets.every((entry) => SETTLED_STATUSES.includes(entry.status))
+        targets.every((entry) => SETTLED_STATUSES.includes(entry.status)) &&
+        trafficSwitchHealthy
           ? 'ok'
           : 'degraded',
       targets,
+      ...(trafficSwitch !== undefined ? { trafficSwitch } : {}),
     });
     await persistReceipt(receiptFile, receipt);
     return receipt;

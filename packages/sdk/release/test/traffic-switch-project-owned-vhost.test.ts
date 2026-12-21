@@ -561,7 +561,10 @@ describe('project-owned nginx vhosts behind devkit-switch', () => {
         status: 'answering',
         listen: LISTEN,
         version: '0.317.0',
-        services: ['primary-production-api', 'primary-production-web'],
+        services: [
+          'zero-downtime-systemd-primary-production-api',
+          'zero-downtime-systemd-primary-production-web',
+        ],
       }),
       installed: async () => [],
       routes: [
@@ -636,7 +639,7 @@ describe('project-owned nginx vhosts behind devkit-switch', () => {
     expect(mixedExplained.release).toBe('puts-routes-behind-switch');
     expect(mixedExplained.refusal).toBeNull();
     expect(mixedExplained.detail).toContain(
-      'restarts its processes once instead of moving them (disruptive), which puts api behind it and registers primary-production-web in it; then, for web, this node holds no domain grant for web',
+      'restarts its processes once instead of moving them (disruptive), which puts api behind it and registers zero-downtime-systemd-primary-production-web in it; then, for web, this node holds no domain grant for web',
     );
     expect(mixedExplained.detail).toContain('point your nginx vhost proxy_pass');
 
@@ -675,7 +678,7 @@ describe('project-owned nginx vhosts behind devkit-switch', () => {
     expect(firstRelease.release).toBe('restarts-direct');
     expect(firstRelease.refusal).toBeNull();
     expect(firstRelease.detail).toContain(
-      'registers primary-production-api, primary-production-web in it; then, for api, web, this node holds no domain grant',
+      'registers zero-downtime-systemd-primary-production-api, zero-downtime-systemd-primary-production-web in it; then, for api, web, this node holds no domain grant',
     );
     expect(firstRelease.detail).toContain('the next release moves without interruption');
 
@@ -786,7 +789,9 @@ describe('project-owned nginx vhosts behind devkit-switch', () => {
     ).toBe(0);
 
     /* assertRoutedThroughSwitch accepts switched project-owned vhost and refuses direct port. */
-    const { client } = switchInMemory({ 'primary-stage-api': '127.0.0.1:4000' });
+    const { client } = switchInMemory({
+      'storefront-primary-stage-api': '127.0.0.1:4000',
+    });
     const role: OverlapSwitchRole = {
       mode: 'overlap',
       routeId: 'api',
@@ -794,7 +799,7 @@ describe('project-owned nginx vhosts behind devkit-switch', () => {
       standbySha256: '0'.repeat(64),
       standbyPorts: { API_PORT: '4001' },
       service: {
-        name: 'primary-stage-api',
+        name: 'storefront-primary-stage-api',
         process: 'api',
         host: '127.0.0.1',
         canonicalPort: 4000,
@@ -912,7 +917,7 @@ describe('project-owned nginx vhosts behind devkit-switch', () => {
     });
     expect(services).toMatchObject([
       {
-        name: 'primary-stage-web',
+        name: 'storefront-primary-stage-web',
         route: 'web',
         target: '127.0.0.1:3295',
         upstreamAlias: null,
@@ -929,7 +934,7 @@ describe('project-owned nginx vhosts behind devkit-switch', () => {
     await writeFile(layout.serviceUnitFile, '[Service]\n');
     await mkdir(path.dirname(layout.controlSocket), { recursive: true });
     const status = await switchInMemory({
-      'primary-stage-web': '127.0.0.1:3295',
+      'storefront-primary-stage-web': '127.0.0.1:3295',
     }).client.status();
     const server = Bun.serve({
       unix: layout.controlSocket,
@@ -953,7 +958,9 @@ describe('project-owned nginx vhosts behind devkit-switch', () => {
       expect(calls).toBe(1);
       expect(report.routes).toMatchObject({
         status: 'observed',
-        items: [{ service: 'primary-stage-web', route: 'web', slot: 'canonical' }],
+        items: [
+          { service: 'storefront-primary-stage-web', route: 'web', slot: 'canonical' },
+        ],
       });
     } finally {
       server.stop(true);

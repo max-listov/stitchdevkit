@@ -298,6 +298,7 @@ export async function hostAppsDoctor(
       standPausesHealthy &&
       trafficSwitch.findings.length === 0 &&
       trafficSwitch.services.length === 0 &&
+      (trafficSwitch.parity?.length ?? 0) === 0 &&
       nodeRuntimesHealthy(nodeRuntimes)
         ? 'ok'
         : 'degraded',

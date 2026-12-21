@@ -122,11 +122,35 @@ const AppRouteContract = contractObject({
   domain: contractNonEmptyString(256),
   target: contractNonEmptyString(128),
   status: openEnum(['active', 'inactive', 'pending', 'unknown']),
+  routeId: contractAdded(contractNullable(contractNonEmptyString(128))),
+  pathPrefix: contractAdded(contractNullable(contractNonEmptyString(256))),
+  upstream: contractAdded(contractNullable(contractNonEmptyString(512))),
+  switchStatus: contractAdded(
+    contractNullable(
+      openEnum([
+        'bound',
+        'missing',
+        'target-mismatch',
+        'host-conflict',
+        'switch-absent',
+        'not-measured',
+      ]),
+    ),
+  ),
+  switchService: contractAdded(contractNullable(contractNonEmptyString(128))),
+  switchActiveTarget: contractAdded(contractNullable(contractNonEmptyString(256))),
+  switchHosts: contractAdded(contractArray(contractNonEmptyString(256))),
+  switchDetail: contractAdded(contractNullable(contractString({ max: 512 }))),
 });
 
 const AppProbeContract = contractObject({
   status: openEnum(['healthy', 'unhealthy', 'not-configured', 'skipped', 'unknown']),
   checkedAt: contractNullable(contractUtcInstant()),
+  kind: contractAdded(
+    contractNullable(openEnum(['http', 'application-state', 'process'])),
+  ),
+  path: contractAdded(contractNullable(contractNonEmptyString(512))),
+  url: contractAdded(contractNullable(contractNonEmptyString(1_024))),
 });
 
 /** The last start, stop, restart or remove of the application, from the node's control journal. */

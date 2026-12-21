@@ -63,6 +63,7 @@ export async function publishRuntimeManifest(context: ReleaseRunContext): Promis
       project: options.project,
       nodeStateRoot: options.nodeStateRoot,
       expectedActiveReleaseSha: context.publishedManifestSha,
+      mode: options.command === 'rollback' ? 'retained' : 'candidate',
     });
     context.runtimePublication = {
       status: published ? 'published' : 'not-configured',

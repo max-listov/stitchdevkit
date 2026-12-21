@@ -24,7 +24,7 @@ func (rt *Router) Replace(req wire.ReplaceRequest) (wire.ReplaceResult, error) {
 	for _, r := range req.Services {
 		d, err := NormalizeDeploy(r.Name, wire.DeployRequest{
 			Target: r.Target, Hosts: r.Hosts, PathPrefix: r.PathPrefix, Health: r.Health,
-			MaxConnections: r.MaxConnections,
+			MaxConnections: r.MaxConnections, Owner: r.Owner,
 		})
 		if err != nil {
 			return wire.ReplaceResult{}, err
@@ -34,7 +34,7 @@ func (rt *Router) Replace(req wire.ReplaceRequest) (wire.ReplaceResult, error) {
 		}
 		for other, o := range desired {
 			if (&route{hosts: o.Hosts, prefix: o.Prefix}).overlaps(d.Hosts, d.Prefix) {
-				return wire.ReplaceResult{}, conflict(r.Name, other, d.Prefix)
+				return wire.ReplaceResult{}, conflict(r.Name, other, d.Prefix, o.Owner)
 			}
 		}
 		desired[r.Name] = d
@@ -57,12 +57,25 @@ func (rt *Router) Replace(req wire.ReplaceRequest) (wire.ReplaceResult, error) {
 			return busy(name)
 		}
 		return nil
-	}, func() state.File {
+	}, func() (state.File, map[string]wire.ServiceOwner) {
 		file := state.File{Schema: state.Schema, Services: []state.Service{}}
+		owners := map[string]wire.ServiceOwner{}
+		rt.mu.RLock()
+		for _, name := range names {
+			d := desired[name]
+			if d.Owner != nil {
+				owners[name] = *d.Owner
+			} else if existing := rt.services[name]; existing != nil {
+				if prev := existing.currentOwner(); prev != nil {
+					owners[name] = *prev
+				}
+			}
+		}
+		rt.mu.RUnlock()
 		for _, name := range names {
 			file.Services = append(file.Services, *rt.recordFor(name, desired[name], now, false))
 		}
-		return file
+		return file, owners
 	}, func() {
 		rt.mu.Lock()
 		defer rt.mu.Unlock()

@@ -1,6 +1,7 @@
 import { commandText, runFiniteCommand } from '../../../src/command.ts';
 import { devkitVersion } from '../../../src/devkit-version.ts';
 import { lstatOrNull } from '../../../src/fs-presence.ts';
+import type { HostAppsCatalog } from '../host-apps/contract.ts';
 import type { NginxEffectiveConfig } from '../node/nginx/nginx-effective-config.ts';
 import {
   TrafficSwitchFailure,
@@ -13,6 +14,7 @@ import {
   type TrafficSwitchNodeLayout,
   trafficSwitchNodeLayout,
 } from './node-layout.ts';
+import { auditTrafficSwitchParity } from './node-parity.ts';
 import {
   TRAFFIC_SWITCH_NODE_REPORT_SCHEMA,
   type TrafficSwitchNodeReport,
@@ -79,8 +81,10 @@ export async function inspectTrafficSwitchNode(
     serviceState?: TrafficSwitchServiceProbe;
     /** The services the node's routes expect of a switch listening on `listen`; none when absent. */
     expectedServices?: (listen: string) => Promise<readonly ExpectedSwitchService[]>;
-    /** The configuration nginx serves, read only when a route's grant names an `upstream` block. */
+    /** The configuration nginx serves, used for upstream alias resolution and `nginx <-> devkit-switch` parity. */
     effectiveNginx?: () => Promise<NginxEffectiveConfig>;
+    /** Optional catalog reader for orphaned/legacy switch service detection during parity audit. */
+    catalog?: () => Promise<HostAppsCatalog | null>;
   } = {},
 ): Promise<TrafficSwitchNodeReport> {
   const layout = input.layout ?? trafficSwitchNodeLayout();
@@ -165,7 +169,7 @@ export async function inspectTrafficSwitchNode(
         : null;
   if (declared && binaryVersion !== null && binaryVersion !== version)
     findings.push('version-differs');
-  const { services, routes } = await routesOfSwitch(answer, input, findings);
+  const { services, routes, parity } = await routesOfSwitch(answer, input, findings);
   return TrafficSwitchNodeReportSchema.parse({
     schema: TRAFFIC_SWITCH_NODE_REPORT_SCHEMA,
     declared,
@@ -178,6 +182,7 @@ export async function inspectTrafficSwitchNode(
     answer,
     findings,
     services,
+    ...(parity !== undefined ? { parity } : {}),
     routes,
   });
 }
@@ -187,10 +192,10 @@ async function routesOfSwitch(
   answer: AskedSwitchAnswer,
   input: Pick<
     Parameters<typeof inspectTrafficSwitchNode>[0] & object,
-    'expectedServices' | 'effectiveNginx'
+    'expectedServices' | 'effectiveNginx' | 'catalog'
   >,
   findings: TrafficSwitchNodeReport['findings'],
-): Promise<Pick<TrafficSwitchNodeReport, 'services' | 'routes'>> {
+): Promise<Pick<TrafficSwitchNodeReport, 'services' | 'routes' | 'parity'>> {
   if (!input.expectedServices) return { services: [], routes: { status: 'not-asked' } };
   if (answer.status !== 'answering')
     return {
@@ -217,13 +222,26 @@ async function routesOfSwitch(
     };
   }
   let nginx: string | undefined;
-  if (input.effectiveNginx && expected.some((one) => one.upstreamAlias)) {
+  if (input.effectiveNginx) {
     const effective = await input.effectiveNginx();
     if (effective.status === 'ok') nginx = effective.text;
-    else findings.push('nginx-unreadable');
+    else if (expected.some((one) => one.upstreamAlias)) findings.push('nginx-unreadable');
   }
+  const catalog = input.catalog
+    ? // tolerates: unreadable catalog is already diagnosed by expectedServices; parity degrades gracefully.
+      await input.catalog().catch(() => null)
+    : undefined;
+  const parity =
+    nginx !== undefined || catalog !== undefined
+      ? auditTrafficSwitchParity({
+          status: answer.switch,
+          ...(catalog !== undefined ? { catalog } : {}),
+          ...(nginx !== undefined ? { effectiveNginxText: nginx } : {}),
+        })
+      : undefined;
   return {
     services: switchServiceFindings(answer.switch, expected, nginx),
+    ...(parity !== undefined ? { parity } : {}),
     routes: { status: 'observed', items: switchRouteViews(answer.switch, expected) },
   };
 }

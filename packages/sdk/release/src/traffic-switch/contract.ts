@@ -29,6 +29,15 @@ export const TRAFFIC_SWITCH_DEFAULT_PAUSE_MS = 30_000;
 
 const Milliseconds = z.number().int().nonnegative();
 const ServiceNameSchema = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,62}$/u);
+const OwnerSegmentSchema = z.string().regex(/^[a-z0-9-]+$/u);
+
+/** Deployment ownership metadata stored beside a service in `devkit-switch`. */
+export const TrafficSwitchServiceOwnerSchema = z.strictObject({
+  projectId: OwnerSegmentSchema,
+  deploymentId: OwnerSegmentSchema,
+  environment: OwnerSegmentSchema,
+});
+export type TrafficSwitchServiceOwner = z.infer<typeof TrafficSwitchServiceOwnerSchema>;
 
 /*
  * In a request, a field left out takes the switch's default (the Go side owns the defaults:
@@ -49,6 +58,8 @@ export const TrafficSwitchDeployRequestSchema = z.strictObject({
   drainTimeoutMs: Milliseconds.optional(),
   /** The connections to the target at once; requests beyond it wait for one. */
   maxConnections: z.number().int().min(1).max(65_535).optional(),
+  /** Deployment ownership enforced by `devkit-switch` against cross-project overwrites. */
+  owner: TrafficSwitchServiceOwnerSchema.optional(),
 });
 export type TrafficSwitchDeployRequest = z.infer<typeof TrafficSwitchDeployRequestSchema>;
 
@@ -69,6 +80,12 @@ export const TrafficSwitchRemoveRequestSchema = z.strictObject({
   drainTimeoutMs: Milliseconds.optional(),
 });
 export type TrafficSwitchRemoveRequest = z.infer<typeof TrafficSwitchRemoveRequestSchema>;
+
+export const TrafficSwitchRenameRequestSchema = z.strictObject({
+  to: ServiceNameSchema,
+  expectedOwner: TrafficSwitchServiceOwnerSchema.optional(),
+});
+export type TrafficSwitchRenameRequest = z.infer<typeof TrafficSwitchRenameRequestSchema>;
 
 /** One service of a whole desired state: a deploy without its health check and drain. */
 const TrafficSwitchRouteRecordSchema = TrafficSwitchDeployRequestSchema.omit({
@@ -129,6 +146,15 @@ export const TrafficSwitchRemoveResultSchema = z.strictObject({
 });
 export type TrafficSwitchRemoveResult = z.infer<typeof TrafficSwitchRemoveResultSchema>;
 
+export const TrafficSwitchRenameResultSchema = z.strictObject({
+  schema: z.literal(TRAFFIC_SWITCH_RESULT_SCHEMA),
+  operation: z.literal('rename'),
+  from: ServiceNameSchema,
+  to: ServiceNameSchema,
+  owner: TrafficSwitchServiceOwnerSchema.optional(),
+});
+export type TrafficSwitchRenameResult = z.infer<typeof TrafficSwitchRenameResultSchema>;
+
 export const TrafficSwitchReplaceResultSchema = z.strictObject({
   schema: z.literal(TRAFFIC_SWITCH_RESULT_SCHEMA),
   operation: z.literal('replace'),
@@ -183,6 +209,7 @@ const TrafficSwitchServiceStatusSchema = z.strictObject({
     targetErrors: z.number().int().nonnegative(),
   }),
   lastSwitchAt: UtcInstantSchema.nullable(),
+  owner: TrafficSwitchServiceOwnerSchema.optional(),
 });
 
 export const TrafficSwitchStatusSchema = z.strictObject({
@@ -212,6 +239,7 @@ const TrafficSwitchRefusalCodeSchema = z.enum([
   'deploy-cancelled',
   'candidate-unhealthy',
   'route-conflict',
+  'owner-conflict',
   'service-not-paused',
   'state-not-persisted',
   'switch-state-unreadable',

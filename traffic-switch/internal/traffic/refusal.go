@@ -3,6 +3,8 @@ package traffic
 import (
 	"fmt"
 	"net/http"
+
+	"trafficswitch/internal/wire"
 )
 
 // Refusal is an operation the switch declined: a machine code, the HTTP status the control
@@ -62,12 +64,25 @@ func unhealthy(name, target string, budgetMs int64, last string) *Refusal {
 	}
 }
 
-func conflict(name, other, prefix string) *Refusal {
+func conflict(name, other, prefix string, otherOwner *wire.ServiceOwner) *Refusal {
+	ownerNote := ""
+	if otherOwner != nil {
+		ownerNote = fmt.Sprintf(" (owned by %s)", ownerLabel(otherOwner))
+	}
 	return &Refusal{
 		Code:    "route-conflict",
 		Status:  http.StatusConflict,
-		Message: fmt.Sprintf("service %q would share host and path prefix %q with service %q", name, prefix, other),
+		Message: fmt.Sprintf("service %q would share host and path prefix %q with service %q%s", name, prefix, other, ownerNote),
 		Action:  "give the service its own host or path prefix, or remove the other service first",
+	}
+}
+
+func ownerConflict(format string, args ...any) *Refusal {
+	return &Refusal{
+		Code:    "owner-conflict",
+		Status:  http.StatusConflict,
+		Message: fmt.Sprintf(format, args...),
+		Action:  "use a project-scoped service name owned by this deployment, or migrate the existing service explicitly",
 	}
 }
 

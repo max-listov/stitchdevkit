@@ -1,10 +1,25 @@
 import path from 'node:path';
 import { z } from 'zod';
+import { canonicalJson } from '../../../../src/index.ts';
 import { DeclaredNodeRouteSchema } from '../../contract/declared-node-route.ts';
 import { NotApplicableDeploymentSchema } from '../../contract/placement-applicability.ts';
 import { runtimeRouteDestination } from '../../contract/static-site.ts';
-import { catalogNotApplicable, readHostAppsCatalog } from '../../host-apps/catalog.ts';
+import { readDeploymentReservations } from '../../deployment/reservation-registry.ts';
+import { standbyReservationOf } from '../../deployment/standby-reservation.ts';
+import {
+  catalogNotApplicable,
+  DEFAULT_HOST_APPS_CATALOG_FILE,
+  readHostAppsCatalog,
+} from '../../host-apps/catalog.ts';
 import type { HostAppsProfile } from '../../host-apps/profile.ts';
+import type { TrafficSwitchClient } from '../../traffic-switch/client.ts';
+import {
+  extractTargetHealthProbe,
+  readSwitchBindingObservation,
+  resolveDeclaredRouteSwitchBinding,
+  type SwitchBindingObservation,
+} from '../../traffic-switch/declared-route-binding.ts';
+import type { TrafficSwitchNodeLayout } from '../../traffic-switch/node-layout.ts';
 import { acceptedRouteDomainPolicy } from './domain-policy.ts';
 import { nodeRouteOwnership } from './plan.ts';
 import { NodeRouteRegistrySchema, readNodeRouteRegistry } from './registry.ts';
@@ -63,12 +78,48 @@ export function routeWriterOf(input: {
  */
 export async function readNodeRoutes(input: {
   profile: HostAppsProfile;
+  switchLayout?: TrafficSwitchNodeLayout;
+  switchClient?: TrafficSwitchClient;
+  switchObservation?: SwitchBindingObservation;
 }): Promise<NodeRoutesReadResult> {
   const registry = await readNodeRouteRegistry(input.profile.stateRoot);
   const ownership = nodeRouteOwnership(input.profile);
   const catalog = await readHostAppsCatalog(
     path.join(input.profile.stateRoot, 'catalog.json'),
   );
+  const isHostStateRoot =
+    path.resolve(input.profile.stateRoot) ===
+    path.resolve(path.dirname(DEFAULT_HOST_APPS_CATALOG_FILE));
+  const [switchObservation, reservations] = await Promise.all([
+    input.switchObservation !== undefined
+      ? Promise.resolve(input.switchObservation)
+      : readSwitchBindingObservation({
+          ...(input.switchLayout ? { layout: input.switchLayout } : {}),
+          ...(input.switchClient ? { client: input.switchClient } : {}),
+          enableHostSwitch: isHostStateRoot,
+        }),
+    readDeploymentReservations(input.profile.stateRoot)
+      .then((res) => res.reservations)
+      // tolerates: absent or unreadable reservations still allows canonical switch target checks.
+      .catch(() => []),
+  ]);
+  const standbyFor = (
+    identity: (typeof catalog.deployments)[number]['identity'],
+    upstream: string | undefined,
+  ): string | null => {
+    const parsed = upstream ? URL.parse(upstream) : null;
+    if (parsed === null || parsed.port === '') return null;
+    const port = Number(parsed.port);
+    const role = reservations.find(
+      (entry) =>
+        canonicalJson(entry.identity) === canonicalJson(identity) && entry.port === port,
+    );
+    const standbyPort =
+      role === undefined
+        ? undefined
+        : standbyReservationOf(reservations, role.identity, role.variable)?.port;
+    return standbyPort === undefined ? null : `${parsed.hostname}:${standbyPort}`;
+  };
   const written = new Set(
     registry.routes.map(
       (fragment) =>
@@ -76,23 +127,37 @@ export async function readNodeRoutes(input: {
     ),
   );
   const declared = catalog.deployments.flatMap((deployment) =>
-    deployment.routes.map((route) => ({
-      identity: deployment.identity,
-      routeId: route.id,
-      targetId: route.targetId,
-      domains: [...route.domains],
-      upstream: runtimeRouteDestination(route, deployment.runtimeRoot),
-      pathPrefix: route.pathPrefix,
-      writer: routeWriterOf({
+    deployment.routes.map((route) => {
+      const target = deployment.targets.find((one) => one.id === route.targetId);
+      const upstream = runtimeRouteDestination(route, deployment.runtimeRoot);
+      return {
         identity: deployment.identity,
-        domains: route.domains,
-        includeRoot: ownership.includeRoot,
-        domainPolicies: ownership.domainPolicies,
-      }),
-      installed: written.has(
-        `${deployment.identity.projectId} ${deployment.identity.deploymentId} ${deployment.identity.environment} ${route.id}`,
-      ),
-    })),
+        routeId: route.id,
+        targetId: route.targetId,
+        domains: [...route.domains],
+        upstream,
+        pathPrefix: route.pathPrefix,
+        writer: routeWriterOf({
+          identity: deployment.identity,
+          domains: route.domains,
+          includeRoot: ownership.includeRoot,
+          domainPolicies: ownership.domainPolicies,
+        }),
+        installed: written.has(
+          `${deployment.identity.projectId} ${deployment.identity.deploymentId} ${deployment.identity.environment} ${route.id}`,
+        ),
+        healthProbe: extractTargetHealthProbe(target),
+        switchBinding: resolveDeclaredRouteSwitchBinding({
+          identity: deployment.identity,
+          routeId: route.id,
+          domains: route.domains,
+          pathPrefix: route.pathPrefix,
+          upstream: route.upstream ?? null,
+          standbyTarget: standbyFor(deployment.identity, route.upstream),
+          observation: switchObservation,
+        }),
+      };
+    }),
   );
   return NodeRoutesReadResultSchema.parse({
     schema: 'node-routes-read/v1',

@@ -25,6 +25,8 @@ type Options struct {
 	Logger                *slog.Logger
 	// Save persists the state after every change; nil keeps it in memory only.
 	Save func(state.File) error
+	// SaveOwners persists deployment ownership metadata beside state.json; nil keeps it in memory only.
+	SaveOwners func(map[string]wire.ServiceOwner) error
 }
 
 type deployTicket struct{ cancel context.CancelFunc }
@@ -130,7 +132,7 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		answer(ow, http.StatusNotFound, ReasonNoRoute, 0)
 		return
 	}
-	ow.service = s.name
+	ow.service = s.currentName()
 	s.serve(ow, r)
 }
 
@@ -165,7 +167,7 @@ func (rt *Router) lookup(name string) (*Service, error) {
 func (rt *Router) conflictLocked(name string, hosts []string, prefix string) error {
 	for other, s := range rt.services {
 		if other != name && s.route.Load().overlaps(hosts, prefix) {
-			return conflict(name, other, prefix)
+			return conflict(name, other, prefix, s.currentOwner())
 		}
 	}
 	return nil
@@ -190,6 +192,11 @@ func (rt *Router) Deploy(ctx context.Context, name string, req wire.DeployReques
 		rt.mu.Unlock()
 		cancel()
 		return wire.DeployResult{}, busy(name)
+	}
+	if err := rt.checkOwnerConflictLocked(name, d); err != nil {
+		rt.mu.Unlock()
+		cancel()
+		return wire.DeployResult{}, err
 	}
 	if err := rt.conflictLocked(name, d.Hosts, d.Prefix); err != nil {
 		rt.mu.Unlock()
@@ -226,9 +233,16 @@ func (rt *Router) Deploy(ctx context.Context, name string, req wire.DeployReques
 		if rt.deploys[name] != ticket {
 			return cancelled(name)
 		}
+		if err := rt.checkOwnerConflictLocked(name, d); err != nil {
+			return err
+		}
 		return rt.conflictLocked(name, d.Hosts, d.Prefix)
-	}, func() state.File {
-		return rt.stateFile(map[string]*state.Service{name: rt.recordFor(name, d, now, true)})
+	}, func() (state.File, map[string]wire.ServiceOwner) {
+		var ownerOverride map[string]*wire.ServiceOwner
+		if d.Owner != nil {
+			ownerOverride = map[string]*wire.ServiceOwner{name: d.Owner}
+		}
+		return rt.stateFile(map[string]*state.Service{name: rt.recordFor(name, d, now, true)}), rt.ownersMap(ownerOverride)
 	}, func() {
 		rt.mu.Lock()
 		defer rt.mu.Unlock()
@@ -271,7 +285,7 @@ func (rt *Router) newService(name string) *Service {
 	s := newService(name)
 	s.gate.onExpired = func() {
 		if _, paused, ok := s.gate.resume(); ok {
-			rt.log.Warn("pause expired", "event", "pause-expired", "service", name, "pausedMs", paused.Milliseconds())
+			rt.log.Warn("pause expired", "event", "pause-expired", "service", s.currentName(), "pausedMs", paused.Milliseconds())
 			rt.save()
 		}
 	}
@@ -359,8 +373,8 @@ func (rt *Router) Remove(name string, req wire.RemoveRequest) (wire.RemoveResult
 	}
 	var ticket *deployTicket
 	var s *Service
-	err = rt.commit(rt.guard, func() state.File {
-		return rt.stateFile(map[string]*state.Service{name: nil})
+	err = rt.commit(rt.guard, func() (state.File, map[string]wire.ServiceOwner) {
+		return rt.stateFile(map[string]*state.Service{name: nil}), rt.ownersMap(map[string]*wire.ServiceOwner{name: nil})
 	}, func() {
 		rt.mu.Lock()
 		defer rt.mu.Unlock()

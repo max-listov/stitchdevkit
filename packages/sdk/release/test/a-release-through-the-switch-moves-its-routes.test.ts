@@ -88,8 +88,8 @@ async function release(options: {
     options.empty
       ? {}
       : {
-          'primary-production-api': '127.0.0.1:4000',
-          'primary-production-web': '127.0.0.1:3000',
+          'zero-downtime-systemd-primary-production-api': '127.0.0.1:4000',
+          'zero-downtime-systemd-primary-production-web': '127.0.0.1:3000',
         },
   );
   /*
@@ -244,12 +244,14 @@ describe('a release through the switch moves its routes', () => {
     expect(result.after.api?.releaseSha).toBe(TARGET_SHA);
     expect(result.after.web?.releaseSha).toBe(TARGET_SHA);
     expect(routing.calls).toEqual([
-      'deploy primary-production-api 127.0.0.1:4901 health=/ready',
-      'deploy primary-production-web 127.0.0.1:3901 health=/ready',
-      'deploy primary-production-api 127.0.0.1:4000 health=/ready',
-      'deploy primary-production-web 127.0.0.1:3000 health=/ready',
+      'deploy zero-downtime-systemd-primary-production-api 127.0.0.1:4901 health=/ready',
+      'deploy zero-downtime-systemd-primary-production-web 127.0.0.1:3901 health=/ready',
+      'deploy zero-downtime-systemd-primary-production-api 127.0.0.1:4000 health=/ready',
+      'deploy zero-downtime-systemd-primary-production-web 127.0.0.1:3000 health=/ready',
     ]);
-    expect(routing.target('primary-production-api')).toBe('127.0.0.1:4000');
+    expect(routing.target('zero-downtime-systemd-primary-production-api')).toBe(
+      '127.0.0.1:4000',
+    );
     expect(through.moves.map((move) => move.generation)).toEqual([
       'candidate',
       'candidate',
@@ -268,13 +270,13 @@ describe('a release through the switch moves its routes', () => {
         generation: 'candidate',
         services: [
           {
-            service: 'primary-production-api',
+            service: 'zero-downtime-systemd-primary-production-api',
             target: '127.0.0.1:4901',
             previous: '127.0.0.1:4000',
             drain: drained,
           },
           {
-            service: 'primary-production-web',
+            service: 'zero-downtime-systemd-primary-production-web',
             target: '127.0.0.1:3901',
             previous: '127.0.0.1:3000',
             drain: drained,
@@ -285,13 +287,13 @@ describe('a release through the switch moves its routes', () => {
         generation: 'final',
         services: [
           {
-            service: 'primary-production-api',
+            service: 'zero-downtime-systemd-primary-production-api',
             target: '127.0.0.1:4000',
             previous: '127.0.0.1:4901',
             drain: drained,
           },
           {
-            service: 'primary-production-web',
+            service: 'zero-downtime-systemd-primary-production-web',
             target: '127.0.0.1:3000',
             previous: '127.0.0.1:3901',
             drain: drained,
@@ -421,10 +423,12 @@ describe('a release through the switch moves its routes', () => {
       routes: ['api', 'web'],
     });
     expect(routing.calls).toEqual([
-      'deploy primary-production-api 127.0.0.1:4000 health=/ready',
-      'deploy primary-production-web 127.0.0.1:3000 health=/ready',
+      'deploy zero-downtime-systemd-primary-production-api 127.0.0.1:4000 health=/ready',
+      'deploy zero-downtime-systemd-primary-production-web 127.0.0.1:3000 health=/ready',
     ]);
-    expect(routing.target('primary-production-api')).toBe('127.0.0.1:4000');
+    expect(routing.target('zero-downtime-systemd-primary-production-api')).toBe(
+      '127.0.0.1:4000',
+    );
     /* Settled once, it is not moved again. */
     await upstreams();
     expect(routing.calls).toHaveLength(2);

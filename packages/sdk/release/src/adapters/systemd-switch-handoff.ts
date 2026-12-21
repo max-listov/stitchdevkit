@@ -1,8 +1,12 @@
+import path from 'node:path';
 import type {
   ReleaseProcessActivationInput,
   ReleaseProcessContext,
 } from '../contract/adapters.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
+import { installedRouteSurface } from '../engine/stages/activation-route-surface.ts';
+import { readHostAppsCatalog } from '../host-apps/catalog.ts';
+import { hostAppsPlatformPaths } from '../host-apps/paths.ts';
 import type { ProcessActivationResult } from '../process/process-activation.ts';
 import {
   type TrafficSwitchClient,
@@ -18,6 +22,11 @@ import {
   trafficSwitchNodeLayout,
 } from '../traffic-switch/node-layout.ts';
 import type { EffectiveNginxReader } from '../traffic-switch/node-nginx-routes.ts';
+import {
+  assertNoSwitchServiceCollision,
+  backfillOwnedSwitchServiceOwners,
+  migrateOwnedLegacySwitchServices,
+} from '../traffic-switch/service-migration.ts';
 import type { SystemdRuntime, SystemdTargetBindingHandoff } from './systemd-runtime.ts';
 import { enrichCandidateUnhealthyError } from './systemd-switch-diagnostics.ts';
 import { explainSwitchTraffic } from './systemd-switch-explain.ts';
@@ -186,6 +195,34 @@ export function createSwitchTargetBindingHandoff(
     const client = input.client ?? (await nodeTrafficSwitch(input.layout));
     return { client, roles };
   };
+  const preflightSwitchCollisions = async (
+    client: TrafficSwitchClient,
+    roles: readonly (OverlapSwitchRole | PauseSwitchRole)[],
+    process: ReleaseProcessContext,
+  ) => {
+    if (roles.length === 0) return;
+    const status = await client.status();
+    if (status.stateUnreadable) return;
+    let catalog: Awaited<ReturnType<typeof readHostAppsCatalog>> | null = null;
+    if (process.nodeProfileFile !== undefined || input.installedRoutes === undefined) {
+      try {
+        const surface = await installedRouteSurface(process.nodeProfileFile);
+        const stateRoot = surface.stateRoot ?? hostAppsPlatformPaths({}).stateRoot;
+        catalog = await readHostAppsCatalog(path.join(stateRoot, 'catalog.json'));
+      } catch {
+        // tolerates: absent or unreadable catalog in isolated tests; direct switch-state collision checks still run.
+        catalog = null;
+      }
+    }
+    for (const role of roles) {
+      assertNoSwitchServiceCollision({
+        status,
+        service: role.service,
+        catalog,
+        allowMigratableLegacy: true,
+      });
+    }
+  };
   const declared: Pick<
     SystemdTargetBindingHandoff,
     | 'standbyPorts'
@@ -234,7 +271,8 @@ export function createSwitchTargetBindingHandoff(
     },
     async preflight(process, activation, runtime) {
       if (activation.targetBindingStrategy === 'zero-downtime') {
-        await resolve(process, activation.actions, runtime);
+        const { client, roles } = await resolve(process, activation.actions, runtime);
+        await preflightSwitchCollisions(client, roles, process);
         return;
       }
       /*
@@ -242,7 +280,8 @@ export function createSwitchTargetBindingHandoff(
        * (`routeUpstreams`): the roles must be routable and the switch must answer before anything
        * restarts, or the release learns it only after its processes stopped.
        */
-      await resolveDisruptive(process, runtime);
+      const target = await resolveDisruptive(process, runtime);
+      if (target) await preflightSwitchCollisions(target.client, target.roles, process);
     },
     async routeUpstreams(process, runtime) {
       const target = await resolveDisruptive(process, runtime);
@@ -296,12 +335,28 @@ export function createSwitchTargetBindingHandoff(
           ? { effectiveNginx: nginxOptions.effectiveNginx }
           : {}),
       });
-      const activePauseRoles = pauseRoles.filter(
-        (role) =>
-          through.has(role.routeId) &&
-          status.services.some((service) => service.name === role.service.name),
+      const throughPauseRoles = pauseRoles.filter((role) => through.has(role.routeId));
+      await migrateOwnedLegacySwitchServices({
+        client: target.client,
+        services: throughPauseRoles.map((role) => role.service),
+      });
+      const freshStatus =
+        throughPauseRoles.length > 0 ? await target.client.status() : status;
+      const activePauseRoles = throughPauseRoles.filter((role) =>
+        freshStatus.services.some((service) => service.name === role.service.name),
       );
       if (activePauseRoles.length === 0) return null;
+      for (const role of activePauseRoles) {
+        assertNoSwitchServiceCollision({
+          status: freshStatus,
+          service: role.service,
+        });
+      }
+      await backfillOwnedSwitchServiceOwners({
+        client: target.client,
+        services: activePauseRoles.map((role) => role.service),
+        status: freshStatus,
+      });
       return createDisruptiveSwitchPause(target.client, activePauseRoles, {
         onCandidateUnhealthy: (error, { service, slot }) =>
           enrichCandidateUnhealthyError(error, {

@@ -19,8 +19,15 @@ import {
 } from '../contract/single-instance.ts';
 import { RUNTIME_MANIFEST_RELATIVE_PATH } from '../engine/owned-release-paths.ts';
 import { createStandbySystemdUnits } from '../supervisor/systemd-standby-units.ts';
-import { TRAFFIC_SWITCH_MAX_PAUSE_MS } from '../traffic-switch/contract.ts';
-import { switchServiceName } from '../traffic-switch/service-name.ts';
+import {
+  TRAFFIC_SWITCH_MAX_PAUSE_MS,
+  type TrafficSwitchServiceOwner,
+} from '../traffic-switch/contract.ts';
+import {
+  legacyUnscopedSwitchServiceName,
+  switchOwnerOf,
+  switchServiceName,
+} from '../traffic-switch/service-name.ts';
 import type { SystemdRuntime } from './systemd-runtime.ts';
 import type {
   SwitchCanonicalService,
@@ -51,6 +58,8 @@ interface SwitchRoleDeclaration {
   routeId: string;
   targetId: string;
   service: string;
+  legacyService: string;
+  owner: TrafficSwitchServiceOwner;
   process: string;
   /** The name of the port the route is behind. */
   variable: string;
@@ -168,8 +177,11 @@ export function switchRoleDeclarations(input: {
         },
       };
     const binding = input.runtime.processes[processName];
-    const probe = binding?.boot?.probe;
-    const readiness = probe === undefined ? null : readinessInfo(probe);
+    const sealedProbe = target.operator?.boot?.probe;
+    const bindingProbe = binding?.boot?.probe;
+    const readiness =
+      (sealedProbe !== undefined ? readinessInfo(sealedProbe) : null) ??
+      (bindingProbe !== undefined ? readinessInfo(bindingProbe) : null);
     if (readiness === null)
       return {
         roles,
@@ -181,7 +193,9 @@ export function switchRoleDeclarations(input: {
     roles.push({
       routeId: route.id,
       targetId: route.targetId,
-      service: switchServiceName([identity.deploymentId, identity.environment, route.id]),
+      service: switchServiceName(identity, route.id),
+      legacyService: legacyUnscopedSwitchServiceName(identity, route.id),
+      owner: switchOwnerOf(identity),
       process: processName,
       variable,
       healthPath: readiness.path,
@@ -298,6 +312,8 @@ export async function switchRolesOf(
       });
     const baseService: SwitchCanonicalService = {
       name: role.service,
+      legacyName: role.legacyService,
+      owner: role.owner,
       process: role.process,
       host: upstream.hostname,
       canonicalPort: Number(upstream.port),

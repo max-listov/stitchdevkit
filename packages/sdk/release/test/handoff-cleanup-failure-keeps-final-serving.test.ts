@@ -209,8 +209,8 @@ describe('handoff cleanup failure keeps serving final generation and reports int
     const driver = new CleanupFailingDriver();
     driver.failStopFor = 'api-standby.service';
     const routing = switchInMemory({
-      'primary-production-api': '127.0.0.1:4000',
-      'primary-production-web': '127.0.0.1:3000',
+      'zero-downtime-systemd-primary-production-api': '127.0.0.1:4000',
+      'zero-downtime-systemd-primary-production-web': '127.0.0.1:3000',
     });
     const through = createSwitchTargetBindingHandoff({
       client: routing.client,
@@ -314,8 +314,12 @@ describe('handoff cleanup failure keeps serving final generation and reports int
       expect(driver.units.get('web.service')?.state).toBe('active');
       expect(result.after.api?.releaseSha).toBe(TARGET_SHA);
       expect(result.after.web?.releaseSha).toBe(TARGET_SHA);
-      expect(routing.target('primary-production-api')).toBe('127.0.0.1:4000');
-      expect(routing.target('primary-production-web')).toBe('127.0.0.1:3000');
+      expect(routing.target('zero-downtime-systemd-primary-production-api')).toBe(
+        '127.0.0.1:4000',
+      );
+      expect(routing.target('zero-downtime-systemd-primary-production-web')).toBe(
+        '127.0.0.1:3000',
+      );
       /* Sibling standby unit was still retired and api-standby unit file was still restored. */
       expect(driver.calls).toContain('stop:web-standby.service');
       expect(driver.calls).toContain('restoreUnit:web-standby.service');

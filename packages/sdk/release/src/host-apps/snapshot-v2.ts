@@ -34,7 +34,11 @@ function inferLegacyRowManagement(row: {
   return 'release';
 }
 
-const HostAppRowV3Schema = HostAppRowSchema.omit({ management: true });
+const HostAppRowV3Schema = HostAppRowSchema.omit({
+  management: true,
+  routes: true,
+  healthProbe: true,
+});
 
 export const HostAppsSnapshotV3Schema = HostAppsSnapshotSchema.extend({
   schema: z.literal(HOST_APPS_SNAPSHOT_V3),
@@ -42,12 +46,15 @@ export const HostAppsSnapshotV3Schema = HostAppsSnapshotSchema.extend({
 });
 export type HostAppsSnapshotV3 = z.infer<typeof HostAppsSnapshotV3Schema>;
 
-/** The snapshot a `v3` reader is given: omits `management` added in `v4`. */
+/** The snapshot a `v3` reader is given: omits `management`, `routes`, and `healthProbe` added after `v3`. */
 export function hostAppsSnapshotV3(snapshot: HostAppsSnapshot): HostAppsSnapshotV3 {
   return {
     ...snapshot,
     schema: HOST_APPS_SNAPSHOT_V3,
-    rows: snapshot.rows.map(({ management: _management, ...row }) => row),
+    rows: snapshot.rows.map(
+      ({ management: _management, routes: _routes, healthProbe: _healthProbe, ...row }) =>
+        row,
+    ),
   };
 }
 
@@ -90,6 +97,8 @@ const HostAppRowV2Schema = HostAppRowSchema.omit({
   nextRestartDelayMs: true,
   schedule: true,
   traffic: true,
+  routes: true,
+  healthProbe: true,
 }).extend({
   state: HostAppRowSchema.shape.state.exclude(['crash-looping', 'scheduled']),
   metricEvidence: z
@@ -151,6 +160,8 @@ export function hostAppsSnapshotV2(snapshot: HostAppsSnapshot): HostAppsSnapshot
         nextRestartDelayMs: _delay,
         schedule: _schedule,
         traffic: _traffic,
+        routes: _routes,
+        healthProbe: _healthProbe,
         metricEvidence,
         ...row
       }) => ({

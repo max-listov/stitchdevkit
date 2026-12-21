@@ -12,6 +12,13 @@ const (
 	MetricsSchema  = "traffic-switch-metrics/v1"
 )
 
+// ServiceOwner identifies the deployment that owns a switch service.
+type ServiceOwner struct {
+	ProjectID    string `json:"projectId"`
+	DeploymentID string `json:"deploymentId"`
+	Environment  string `json:"environment"`
+}
+
 // HealthCheck says how a candidate proves it is ready: a GET on Path that answers 2xx.
 // TimeoutMs is the whole budget, IntervalMs the pause between attempts and RequestTimeoutMs
 // the bound of one attempt. Zero takes the default.
@@ -28,23 +35,40 @@ type HealthCheck struct {
 // at once; requests beyond it wait for a connection, so a released pause queue reaches the target
 // at that width. Zero takes the default.
 type DeployRequest struct {
-	Target         string      `json:"target"`
-	Hosts          []string    `json:"hosts"`
-	PathPrefix     string      `json:"pathPrefix"`
-	Health         HealthCheck `json:"health"`
-	DrainTimeoutMs int64       `json:"drainTimeoutMs"`
-	MaxConnections int         `json:"maxConnections"`
+	Target         string        `json:"target"`
+	Hosts          []string      `json:"hosts"`
+	PathPrefix     string        `json:"pathPrefix"`
+	Health         HealthCheck   `json:"health"`
+	DrainTimeoutMs int64         `json:"drainTimeoutMs"`
+	MaxConnections int           `json:"maxConnections"`
+	Owner          *ServiceOwner `json:"owner,omitempty"`
 }
 
 // RouteRecord is one service of a whole desired state: what a deploy declares, without a health
 // check, because the caller asserts its targets are the ones serving.
 type RouteRecord struct {
-	Name           string      `json:"name"`
-	Target         string      `json:"target"`
-	Hosts          []string    `json:"hosts"`
-	PathPrefix     string      `json:"pathPrefix"`
-	Health         HealthCheck `json:"health"`
-	MaxConnections int         `json:"maxConnections"`
+	Name           string        `json:"name"`
+	Target         string        `json:"target"`
+	Hosts          []string      `json:"hosts"`
+	PathPrefix     string        `json:"pathPrefix"`
+	Health         HealthCheck   `json:"health"`
+	MaxConnections int           `json:"maxConnections"`
+	Owner          *ServiceOwner `json:"owner,omitempty"`
+}
+
+// RenameRequest atomically moves a routed service to a new name without detaching its target.
+type RenameRequest struct {
+	To            string        `json:"to"`
+	ExpectedOwner *ServiceOwner `json:"expectedOwner,omitempty"`
+}
+
+// RenameResult answers an atomic rename.
+type RenameResult struct {
+	Schema    string        `json:"schema"`
+	Operation string        `json:"operation"`
+	From      string        `json:"from"`
+	To        string        `json:"to"`
+	Owner     *ServiceOwner `json:"owner,omitempty"`
 }
 
 // ReplaceRequest replaces the whole routing at once: the services listed are routed as listed,
@@ -192,6 +216,7 @@ type ServiceStatus struct {
 	Draining       []TargetStatus `json:"draining"`
 	Counters       Counters       `json:"counters"`
 	LastSwitchAt   *string        `json:"lastSwitchAt"`
+	Owner          *ServiceOwner  `json:"owner,omitempty"`
 }
 
 // TargetStatus is one target and what it is serving now.

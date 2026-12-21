@@ -177,11 +177,11 @@ const systemd = {
 test('each route through the switch is read with its two ports, where it is sent and what drains', async () => {
   const stateRoot = await nodeState();
   const node = await answeringSwitch([
-    held('primary-production-web', '127.0.0.1:3000'),
-    held('primary-production-api', '127.0.0.1:4001', {
+    held('shop-primary-production-web', '127.0.0.1:3000'),
+    held('shop-primary-production-api', '127.0.0.1:4001', {
       draining: [{ address: '127.0.0.1:4000', inflight: 2, webSockets: 1 }],
     }),
-    held('primary-production-admin', '127.0.0.1:5900'),
+    held('shop-primary-production-admin', '127.0.0.1:5900'),
   ]);
   try {
     const report = await inspectTrafficSwitchNode({
@@ -199,7 +199,7 @@ test('each route through the switch is read with its two ports, where it is sent
           identity,
           route: 'web',
           targetId: 'web',
-          service: 'primary-production-web',
+          service: 'shop-primary-production-web',
           canonical: '127.0.0.1:3000',
           standby: '127.0.0.1:3001',
           target: '127.0.0.1:3000',
@@ -211,7 +211,7 @@ test('each route through the switch is read with its two ports, where it is sent
           identity,
           route: 'api',
           targetId: 'api',
-          service: 'primary-production-api',
+          service: 'shop-primary-production-api',
           canonical: '127.0.0.1:4000',
           standby: '127.0.0.1:4001',
           target: '127.0.0.1:4001',
@@ -223,7 +223,7 @@ test('each route through the switch is read with its two ports, where it is sent
           identity,
           route: 'admin',
           targetId: 'admin',
-          service: 'primary-production-admin',
+          service: 'shop-primary-production-admin',
           canonical: '127.0.0.1:5000',
           standby: '127.0.0.1:5001',
           target: '127.0.0.1:5900',
@@ -235,7 +235,7 @@ test('each route through the switch is read with its two ports, where it is sent
           identity,
           route: 'docs',
           targetId: 'docs',
-          service: 'primary-production-docs',
+          service: 'shop-primary-production-docs',
           canonical: '127.0.0.1:6000',
           standby: null,
           target: null,
@@ -345,10 +345,10 @@ test("a grant's upstream block that does not reach the switch is a finding, and 
     ['docs', null],
   ]);
   const node = await answeringSwitch([
-    held('primary-production-web', '127.0.0.1:3000'),
-    held('primary-production-api', '127.0.0.1:4000'),
-    held('primary-production-admin', '127.0.0.1:5000'),
-    held('primary-production-docs', '127.0.0.1:6000'),
+    held('shop-primary-production-web', '127.0.0.1:3000'),
+    held('shop-primary-production-api', '127.0.0.1:4000'),
+    held('shop-primary-production-admin', '127.0.0.1:5000'),
+    held('shop-primary-production-docs', '127.0.0.1:6000'),
   ]);
   /* shop_web lists the switch; shop_api still lists the process the switch now stands before. */
   const nginx = [
@@ -372,7 +372,7 @@ test("a grant's upstream block that does not reach the switch is a finding, and 
     expect(report.findings).toEqual([]);
     expect(report.services).toEqual([
       {
-        service: 'primary-production-api',
+        service: 'shop-primary-production-api',
         route: 'api',
         finding: 'switch-upstream-alias-elsewhere',
       },

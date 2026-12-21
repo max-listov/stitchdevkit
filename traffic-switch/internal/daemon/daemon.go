@@ -86,6 +86,7 @@ func Run(ctx context.Context, cfg Config) error {
 			return err
 		}
 		options.Save = store.Save
+		options.SaveOwners = store.SaveOwners
 		router = traffic.NewRouter(options)
 		problem, recordErr := store.Distrust(wire.StateProblem{File: cfg.StatePath, Detail: err.Error()}, time.Now())
 		if recordErr != nil {
@@ -173,11 +174,16 @@ func restore(store state.Store, options *traffic.Options) (*traffic.Router, bool
 	if err != nil {
 		return nil, false, 0, err
 	}
+	owners, err := store.LoadOwners()
+	if err != nil {
+		return nil, false, 0, err
+	}
 	router := traffic.NewRouter(options)
-	if err := router.Restore(file); err != nil {
+	if err := router.RestoreWithOwners(file, owners); err != nil {
 		return nil, false, 0, fmt.Errorf("%w: %s: %v", state.ErrUnreadable, store.Path, err)
 	}
 	options.Save = store.Save
+	options.SaveOwners = store.SaveOwners
 	return router, found, len(file.Services), nil
 }
 

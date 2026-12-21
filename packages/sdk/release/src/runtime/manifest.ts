@@ -2,7 +2,8 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { sha256Hex } from '../../../src/canonical-json.ts';
 import { orNullWhenAbsent } from '../../../src/fs-presence.ts';
-import { lstatOrNull, readTextOrNull } from '../../../src/index.ts';
+import { canonicalJson, lstatOrNull, readTextOrNull } from '../../../src/index.ts';
+import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
 import type { PlacementNotApplicable } from '../contract/placement-applicability.ts';
 import type { ReleaseProject } from '../contract/project.ts';
 import {
@@ -27,6 +28,10 @@ import {
   managedApplicationRuntimeIdentityPath,
   manifestPath,
 } from './manifest-paths.ts';
+import {
+  digestRuntimeManifestSource,
+  readActiveRuntimeManifestSet,
+} from './manifest-registry.ts';
 import { recordedReleaseUnits, withRecordedRendering } from './release-units.ts';
 
 const SUPPORTED_MANIFEST_TARGET_KINDS = new Set(['systemd', 'docker', 'static']);
@@ -142,24 +147,123 @@ export async function restoreRuntimeManifestRollbackIdentity(
   return 'restored';
 }
 
+/**
+ * Verify the self-consistency of a retained release's sealed `runtime-manifest.json` during
+ * rollback without comparing it against a newer checkout's evolved `devkit.config.ts`.
+ *
+ * Refuses release-SHA mismatches, cross-deployment/repository mismatches, digest drift against
+ * the active manifest registry (when this release is registered there), and unit-digest drift
+ * against the retained release's own `.release.json` activation bindings.
+ */
+async function assertRetainedRuntimeManifestIntegrity(input: {
+  readonly layout: ReleaseLayout;
+  readonly project: ReleaseProject;
+  readonly repositoryId: string;
+  readonly source: string;
+  readonly actual: ProductionRuntimeManifest;
+}): Promise<void> {
+  const { layout, project, repositoryId, source, actual } = input;
+  const expectedSha = path.basename(layout.releaseRoot);
+  if (actual.releaseSha !== expectedSha) {
+    throw new Error(
+      `Production runtime manifest releaseSha differs from release root: expected ${expectedSha}, got ${actual.releaseSha}`,
+    );
+  }
+  const declaredIdentity = resolveReleaseObservationIdentity(project);
+  if (
+    declaredIdentity &&
+    canonicalJson(actual.identity) !== canonicalJson(declaredIdentity)
+  ) {
+    throw new Error(
+      'Production runtime manifest identity differs from deployment identity',
+    );
+  }
+  if (actual.repositoryId && actual.repositoryId !== repositoryId) {
+    throw new Error(
+      `Production runtime manifest repositoryId differs from release passport: expected ${repositoryId}, got ${actual.repositoryId}`,
+    );
+  }
+  const activeSet = await readActiveRuntimeManifestSet(layout.runtimeRoot);
+  const identityKey = canonicalJson(actual.identity);
+  const active = activeSet.manifests.find(
+    (entry) => canonicalJson(entry.identity) === identityKey,
+  );
+  if (
+    active?.releaseSha === actual.releaseSha &&
+    active.manifestSha256 !== digestRuntimeManifestSource(source)
+  ) {
+    throw new Error('Active runtime manifest digest conflicts with retained artifact');
+  }
+  const metadata = await orNullWhenAbsent(() => readReleaseMetadata(layout));
+  const bindings = metadata?.processActivation?.bindings;
+  const runtimeBindings = project.processSupervisor.runtimeBindings;
+  if (bindings && runtimeBindings?.kind === 'systemd') {
+    const unitShaByName = new Map(
+      recordedReleaseUnits(actual).map((unit) => [unit.unit, unit.sha256]),
+    );
+    for (const [processName, binding] of Object.entries(bindings)) {
+      if (binding.sha !== actual.releaseSha || !binding.supervisorDefinitionSha256)
+        continue;
+      const unitName = runtimeBindings.processes[processName]?.unit;
+      if (!unitName) continue;
+      const recordedSha = unitShaByName.get(unitName);
+      if (
+        recordedSha !== undefined &&
+        recordedSha !== binding.supervisorDefinitionSha256
+      ) {
+        throw new Error(
+          `Production runtime manifest unit digest conflicts with retained release metadata: ${unitName}`,
+        );
+      }
+    }
+  }
+}
+
 export async function assertProductionRuntimeManifestForActivation(
-  input: RuntimeManifestSubject & { previousSha: string | null },
+  input: RuntimeManifestSubject & {
+    previousSha: string | null;
+    /**
+     * `'candidate'` (default): forward release — compares the manifest against `input.project`'s
+     * current declaration. `'retained'`: rollback to a previously sealed release — verifies the
+     * retained release's own manifest, active-registry digest, unit artifacts, journal policies,
+     * and application passport without requiring it to match a newer `devkit.config.ts`.
+     */
+    mode?: 'candidate' | 'retained';
+  },
 ): Promise<ProductionRuntimeManifest | null> {
   const declaration = input.project.runtimeManifest;
-  const actual = await readProductionRuntimeManifest(input.layout);
+  const source = await readProductionRuntimeManifestSource(input.layout);
+  const actual =
+    source === null
+      ? null
+      : (() => {
+          const parsed: unknown = JSON.parse(source);
+          assertSupportedManifestTargetKinds(parsed);
+          return ProductionRuntimeManifestSchema.parse(parsed);
+        })();
   if (!declaration) {
     if (actual)
       throw new Error('Release contains an undeclared production runtime manifest');
     return null;
   }
-  if (!actual)
+  if (!actual || source === null)
     throw new Error('Prepared release is missing its production runtime manifest');
-  const expected = await expectedProductionRuntimeManifest(input);
-  /* The declaration is compared; what the DevKit that prepared the release rendered is the release's. */
-  if (!expected || !manifestsEqual(actual, withRecordedRendering(expected, actual))) {
-    throw new Error(
-      'Production runtime manifest differs from the exact release declaration',
-    );
+  if (input.mode === 'retained') {
+    await assertRetainedRuntimeManifestIntegrity({
+      layout: input.layout,
+      project: input.project,
+      repositoryId: input.repositoryId,
+      source,
+      actual,
+    });
+  } else {
+    const expected = await expectedProductionRuntimeManifest(input);
+    /* The declaration is compared; what the DevKit that prepared the release rendered is the release's. */
+    if (!expected || !manifestsEqual(actual, withRecordedRendering(expected, actual))) {
+      throw new Error(
+        'Production runtime manifest differs from the exact release declaration',
+      );
+    }
   }
   for (const unit of recordedReleaseUnits(actual)) {
     const artifact = revisionBoundSystemdUnitArtifactPath(

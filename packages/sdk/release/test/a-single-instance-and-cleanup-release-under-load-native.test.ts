@@ -228,7 +228,9 @@ nativeTest(
         socketPath: env.node.layout.controlSocket,
       }).status();
       expect(
-        status.services.find((s) => s.name === 'primary-production-api')?.target.address,
+        status.services.find(
+          (s) => s.name === 'zero-downtime-systemd-primary-production-api',
+        )?.target.address,
       ).toBe(`127.0.0.1:${env.api}`);
     } finally {
       warn.mockRestore();
@@ -335,7 +337,9 @@ nativeTest(
         socketPath: env.node.layout.controlSocket,
       }).status();
       expect(
-        status.services.find((s) => s.name === 'primary-production-api')?.state,
+        status.services.find(
+          (s) => s.name === 'zero-downtime-systemd-primary-production-api',
+        )?.state,
       ).toBe('running');
     } finally {
       env.listeners.closeAll();
@@ -432,7 +436,9 @@ nativeTest(
       const status = await trafficSwitchClient({
         socketPath: env.node.layout.controlSocket,
       }).status();
-      const apiService = status.services.find((s) => s.name === 'primary-production-api');
+      const apiService = status.services.find(
+        (s) => s.name === 'zero-downtime-systemd-primary-production-api',
+      );
       expect(apiService?.state).toBe('running');
       expect(apiService?.pausedAt).toBeNull();
     } finally {
@@ -486,7 +492,7 @@ nativeTest(
       });
       const apiState = async () =>
         (await switchClient.status()).services.find(
-          (one) => one.name === 'primary-production-api',
+          (one) => one.name === 'zero-downtime-systemd-primary-production-api',
         )?.state ?? 'missing';
       const apiStateAt: Array<{ step: string; api: string }> = [];
       let reloadMs = 0;

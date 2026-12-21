@@ -2,6 +2,16 @@
 
 This register records every breaking change between published minor versions of `stitchdevkit`.
 
+## 0.322.0 → 0.323.0
+
+Scopes `devkit-switch` service names by project identity with ownership enforcement and atomic legacy migration, adds node-wide switch reconciliation and ingress parity checks, exports declared routes, boot probes, and tolerant host-app read schemas, and fixes `devkit rollback` across runtime-manifest changes and `singleInstance` `pause` owner backfill.
+
+| Area | Now | What to do when upgrading |
+|---|---|---|
+| `devkit-switch` service names and ownership (`switchServiceName`, `POST /v1/services/{name}/deploy`, `POST /v1/services/{name}/rename`, `PUT /v1/state`) | Names managed switch services `<projectId>-<deploymentId>-<environment>-<routeId>` (instead of `<deploymentId>-<environment>-<routeId>`), stamps deployment `owner` (`{projectId, deploymentId, environment}`), refuses foreign ownership collisions with `409 owner-conflict`, and atomically migrates owned legacy unscoped entries via `POST /v1/services/{name}/rename` on deploy or `devkit apps reconcile` without dropping traffic. `GET /v1/status` omits `owner` unless `?includeOwner=1` is requested. | Update any script or diagnostic expecting bare `<deploymentId>-<environment>-<routeId>` switch service names; run `devkit apps reconcile` (or redeploy) on multi-project nodes to migrate legacy entries and backfill missing owners. |
+| Node-wide switch reconciliation and ingress parity (`devkit apps reconcile`, `node-switch-inspect`) | Reconciles all active catalog routes into `devkit-switch` (restoring missing services, migrating owned legacy names, backfilling missing owners) and reports `catalog <-> devkit-switch <-> nginx` parity findings (including nginx vhosts bypassing `devkit-switch`). | Inspect reconcile findings after upgrading multi-project nodes and point any reported bypassing nginx vhosts at `devkit-switch`. |
+| Host apps snapshot and read-only contracts (`HostAppRow`, `node-snapshot-read` `apps` section, `stitchdevkit/release/read-only`, `stitchdevkit/release/contracts`) | Adds optional `routes` (with `routeId`, `pathPrefix`, `upstream`, `switchBinding`) and `healthProbe` (`kind`, `path`, `url`) on `HostAppRow` and `node-snapshot-read`, and exports browser-safe `CompatibleHostAppsSnapshotReadSchema` / `CompatibleHostAppRowReadSchema` tolerant reader contracts. | Additive; update strict custom `HostAppRow` readers or switch to `CompatibleHostAppsSnapshotReadSchema` / `CompatibleHostAppRowReadSchema` from `stitchdevkit/release/read-only` or `stitchdevkit/release/contracts`. |
+
 ## 0.321.0 → 0.322.0
 
 Closes the one-release compatibility window for `project.json` schema version 1, fixes resident `node-read` graceful shutdown and PostgreSQL recovery scratch database drops, and removes re-export barrel leaks from emitted `.d.ts` declarations.

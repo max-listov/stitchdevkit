@@ -59,7 +59,7 @@ async function setupScenario(options: {
   const initialServices: Record<string, string> = {};
   if (options.behindSwitch !== false) {
     for (const route of options.routes) {
-      initialServices[`primary-production-${route.id}`] =
+      initialServices[`zero-downtime-systemd-primary-production-${route.id}`] =
         route.id === 'api' ? '127.0.0.1:4000' : '127.0.0.1:3000';
     }
   }
@@ -261,14 +261,22 @@ describe('single-instance role switch pause ceiling, activation, and rollback li
     expect(result.after.api?.releaseSha).toBe(TARGET_SHA);
     expect(currentSwitches).toBe(1);
     expect(routing.calls).toEqual([
-      'pause primary-production-api maxPauseMs=15000',
-      'resume primary-production-api health=/ready',
+      'rename zero-downtime-systemd-primary-production-api zero-downtime-systemd-primary-production-api',
+      'pause zero-downtime-systemd-primary-production-api maxPauseMs=15000',
+      'resume zero-downtime-systemd-primary-production-api health=/ready',
     ]);
-    expect(routing.lastPauseRequest('primary-production-api')).toMatchObject({
+    expect(routing.owner('zero-downtime-systemd-primary-production-api')).toEqual({
+      projectId: 'zero-downtime-systemd',
+      deploymentId: 'primary',
+      environment: 'production',
+    });
+    expect(
+      routing.lastPauseRequest('zero-downtime-systemd-primary-production-api'),
+    ).toMatchObject({
       maxPauseMs: 15_000,
       waitTimeoutMs: 15_000,
     });
-    expect(routing.state('primary-production-api')).toBe('running');
+    expect(routing.state('zero-downtime-systemd-primary-production-api')).toBe('running');
     expect(driver.calls.some((call) => call.includes('standby'))).toBe(false);
     expect(
       ProcessActivationTimelineSchema.parse(result.timeline)?.trafficPauses,
@@ -281,10 +289,10 @@ describe('single-instance role switch pause ceiling, activation, and rollback li
     ).toEqual([
       'installUnit:api.service',
       'commitUnits:api.service',
-      'pause:primary-production-api',
+      'pause:zero-downtime-systemd-primary-production-api',
       'stop:api.service',
       'start:api.service',
-      'resume:primary-production-api',
+      'resume:zero-downtime-systemd-primary-production-api',
     ]);
   });
 
@@ -350,7 +358,9 @@ describe('single-instance role switch pause ceiling, activation, and rollback li
       expect(failure.result.after.api?.releaseSha).toBe(PREVIOUS_SHA);
       expect(driver.units.get('api.service')?.state).toBe('active');
       /* Pause is NEVER left stuck after rollback. */
-      expect(routing.state('primary-production-api')).toBe('running');
+      expect(routing.state('zero-downtime-systemd-primary-production-api')).toBe(
+        'running',
+      );
       if (failureMode === 'resume-unhealthy') {
         expect(currentRestored).toBe(1);
         expect(failure.message).toContain('candidate-unhealthy');
@@ -398,10 +408,16 @@ describe('single-instance role switch pause ceiling, activation, and rollback li
     });
     expect(result.after.api?.releaseSha).toBe(TARGET_SHA);
     expect(routing.calls).toEqual([
-      'pause primary-production-api maxPauseMs=10000',
-      'resume primary-production-api health=/ready',
+      'rename zero-downtime-systemd-primary-production-api zero-downtime-systemd-primary-production-api',
+      'pause zero-downtime-systemd-primary-production-api maxPauseMs=10000',
+      'resume zero-downtime-systemd-primary-production-api health=/ready',
     ]);
-    expect(routing.state('primary-production-api')).toBe('running');
+    expect(routing.owner('zero-downtime-systemd-primary-production-api')).toEqual({
+      projectId: 'zero-downtime-systemd',
+      deploymentId: 'primary',
+      environment: 'production',
+    });
+    expect(routing.state('zero-downtime-systemd-primary-production-api')).toBe('running');
     expect(result.timeline?.trafficPauses).toHaveLength(1);
     expect(driver.calls.some((call) => call.includes('standby'))).toBe(false);
   });
@@ -450,11 +466,17 @@ describe('single-instance role switch pause ceiling, activation, and rollback li
     expect(result.timeline?.trafficSwitches).toHaveLength(2);
     expect(result.timeline?.trafficPauses).toHaveLength(1);
     expect(routing.calls).toEqual([
-      'deploy primary-production-web 127.0.0.1:3921 health=/ready',
-      'pause primary-production-api maxPauseMs=15000',
-      'resume primary-production-api health=/ready',
-      'deploy primary-production-web 127.0.0.1:3000 health=/ready',
+      'rename zero-downtime-systemd-primary-production-api zero-downtime-systemd-primary-production-api',
+      'deploy zero-downtime-systemd-primary-production-web 127.0.0.1:3921 health=/ready',
+      'pause zero-downtime-systemd-primary-production-api maxPauseMs=15000',
+      'resume zero-downtime-systemd-primary-production-api health=/ready',
+      'deploy zero-downtime-systemd-primary-production-web 127.0.0.1:3000 health=/ready',
     ]);
+    expect(routing.owner('zero-downtime-systemd-primary-production-api')).toEqual({
+      projectId: 'zero-downtime-systemd',
+      deploymentId: 'primary',
+      environment: 'production',
+    });
     expect(driver.calls).toContain('start:web-standby.service');
     expect(driver.calls.some((call) => call.includes('api-standby'))).toBe(false);
   });

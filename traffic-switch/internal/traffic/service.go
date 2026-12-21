@@ -50,7 +50,7 @@ func (r *route) overlaps(hosts []string, prefix string) bool {
 // Service is one routed name: its route, its active target, the targets still draining, its
 // pause gate and its counters.
 type Service struct {
-	name     string
+	name     atomic.Pointer[string]
 	route    atomic.Pointer[route]
 	counters counters
 	gate     pauseGate
@@ -58,14 +58,36 @@ type Service struct {
 	mu         sync.Mutex
 	active     *Target
 	health     Health
+	owner      *wire.ServiceOwner
 	draining   map[*Target]struct{}
 	lastSwitch time.Time
 }
 
 func newService(name string) *Service {
-	s := &Service{name: name, draining: map[*Target]struct{}{}}
+	s := &Service{draining: map[*Target]struct{}{}}
+	nameCopy := name
+	s.name.Store(&nameCopy)
 	s.route.Store(&route{prefix: "/"})
 	return s
+}
+
+func (s *Service) currentName() string {
+	if ptr := s.name.Load(); ptr != nil {
+		return *ptr
+	}
+	return ""
+}
+
+func (s *Service) currentOwner() *wire.ServiceOwner {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return cloneOwner(s.owner)
+}
+
+func (s *Service) setOwner(owner *wire.ServiceOwner) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.owner = cloneOwner(owner)
 }
 
 func (s *Service) current() *Target {
@@ -81,6 +103,9 @@ func (s *Service) install(d Deploy, options *Options, now time.Time) *Target {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.health = d.Health
+	if d.Owner != nil {
+		s.owner = cloneOwner(d.Owner)
+	}
 	if s.active != nil && s.active.address == d.Target && s.active.maxConns == d.MaxConns {
 		return nil
 	}
@@ -197,11 +222,12 @@ func (s *Service) quiesce(timeout time.Duration) wire.DrainOutcome {
 	}
 }
 
-func (s *Service) status() wire.ServiceStatus {
+func (s *Service) status(includeOwner bool) wire.ServiceStatus {
 	rt := s.route.Load()
 	pause := s.gate.state()
 	s.mu.Lock()
 	active := s.active
+	owner := cloneOwner(s.owner)
 	draining := make([]*Target, 0, len(s.draining))
 	for t := range s.draining {
 		draining = append(draining, t)
@@ -210,7 +236,7 @@ func (s *Service) status() wire.ServiceStatus {
 	s.mu.Unlock()
 
 	out := wire.ServiceStatus{
-		Name:       s.name,
+		Name:       s.currentName(),
 		Hosts:      append([]string{}, rt.hosts...),
 		PathPrefix: rt.prefix,
 		State:      wire.StateRunning,
@@ -228,6 +254,9 @@ func (s *Service) status() wire.ServiceStatus {
 			Rejected:     s.counters.rejected.Load(),
 			TargetErrors: s.counters.targetErrors.Load(),
 		},
+	}
+	if includeOwner && owner != nil {
+		out.Owner = owner
 	}
 	if pause.paused {
 		out.State = wire.StatePaused

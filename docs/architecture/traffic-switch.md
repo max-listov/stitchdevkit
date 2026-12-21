@@ -4,7 +4,7 @@ description: The node component between the front proxy and the roles that moves
 type: architecture
 status: active
 created: 2026-12-08 13:00 +04:00
-updated: 2026-12-19 23:55 +04:00
+updated: 2026-12-21 11:25 +04:00
 ---
 
 # Node traffic switch
@@ -121,11 +121,18 @@ seconds) would refuse a sixth restart in a burst, so the service unit sets
 
 ## Routing
 
-A service is a name, a route and one active target (`host:port`). A route is a set of hosts
-(empty: any host) and a path prefix (default `/`), matched against whole path segments (`/api`
-matches `/api` and `/api/x`, not `/apix`). A service that names the request's host beats one that
-takes any host; among equals the longest prefix wins. Two services may not share a host and a
-prefix (`route-conflict`). The path is passed through unchanged.
+A service is a name, an optional deployment owner (`{projectId, deploymentId, environment}`), a
+route and one active target (`host:port`). DevKit names every managed switch service by its full
+deployment identity and route (`<project-id>-<deployment-id>-<environment>-<route-id>`,
+`packages/sdk/release/src/traffic-switch/service-name.ts`), so two projects on the same node that
+both declare `deploymentId: "primary"`, `environment: "production"` and the same `route.id` never
+collide. A route is a set of hosts (empty: any host) and a path prefix (default `/`), matched
+against whole path segments (`/api` matches `/api` and `/api/x`, not `/apix`). A service that names
+the request's host beats one that takes any host; among equals the longest prefix wins. Two
+services may not share a host and a prefix (`route-conflict`, naming the existing service's owner
+when present), and a deploy whose `owner` differs from an existing service's `owner` (or an
+unowned foreign service with disjoint target and hosts) is refused with `owner-conflict` (409). The
+path is passed through unchanged.
 
 Every deploy states the whole route: a deploy without `hosts` makes the service take any host.
 
@@ -256,12 +263,13 @@ machine itself runs.
 
 | Operation | Body | Returns when |
 |---|---|---|
-| `GET /v1/status` | — | at once: `traffic-switch-status/v1` |
+| `GET /v1/status` | — (optional query: `includeOwner=1`) | at once: `traffic-switch-status/v1` (`owner` is omitted unless `includeOwner=1` is requested, preserving strict compatibility with older readers) |
 | `GET /v1/requests` | — (query: `epoch`, `afterSeq`, `service`, `host`, `method`, `statusClass`, `pathPrefix`, `since`, `limit`) | at once: `traffic-switch-requests/v1` from the in-process ring buffer (4 096 entries) |
 | `GET /v1/metrics` | — (query: `windowMinutes`, 1–60, default 15) | at once: `traffic-switch-metrics/v1` sliding 1-minute buckets, status counts, RPS, error rate and latency quantiles (`p50`/`p75`/`p95`) |
-| `PUT /v1/state` | `services [{name, target, hosts, pathPrefix, health, maxConnections}]`, `drainTimeoutMs` | the targets it stopped routing finished or were ended |
+| `PUT /v1/state` | `services [{name, target, hosts, pathPrefix, health, maxConnections, owner}]`, `drainTimeoutMs` | the targets it stopped routing finished or were ended |
 | `POST /v1/handover` | `{}` | the successor serves and systemd knows it as the main process |
-| `POST /v1/services/{name}/deploy` | `target`, `hosts`, `pathPrefix`, `health {path, timeoutMs, intervalMs, requestTimeoutMs}`, `drainTimeoutMs`, `maxConnections` | the previous target finished what it held, or its drain deadline passed |
+| `POST /v1/services/{name}/deploy` | `target`, `hosts`, `pathPrefix`, `health {path, timeoutMs, intervalMs, requestTimeoutMs}`, `drainTimeoutMs`, `maxConnections`, `owner` | the previous target finished what it held, or its drain deadline passed |
+| `POST /v1/services/{name}/rename` | `to`, optional `owner` | at once: renames the service in place under the router lock without interrupting in-flight HTTP traffic or WebSockets |
 | `POST /v1/services/{name}/pause` | `drainTimeoutMs`, `waitTimeoutMs`, `maxQueued`, `maxPauseMs` | the requests admitted before the pause finished or were ended |
 | `POST /v1/services/{name}/resume` | optional `health` | the target answered healthy (when asked) and the held requests went on |
 | `POST /v1/services/{name}/remove` | `drainTimeoutMs` | the target finished what it held or its drain deadline passed |
@@ -304,9 +312,10 @@ gives the switch its whole desired state, and the one change a switch on an unre
 
 **Refusals** are `traffic-switch-error/v1`: `{schema, code, message, action}` with codes
 `invalid-request` (400), `service-not-found` (404), `unknown-operation` (404), `deploy-in-progress`
-(409), `deploy-cancelled` (409), `route-conflict` (409), `service-not-paused` (409),
-`switch-state-unreadable` (409), `switch-handing-over` (409), `handover-busy` (409),
-`candidate-unhealthy` (422), `state-not-persisted` (500), `handover-failed` (500), `internal` (500).
+(409), `deploy-cancelled` (409), `route-conflict` (409), `owner-conflict` (409),
+`service-not-paused` (409), `switch-state-unreadable` (409), `switch-handing-over` (409),
+`handover-busy` (409), `candidate-unhealthy` (422), `state-not-persisted` (500),
+`handover-failed` (500), `internal` (500).
 
 **Status** names the process (`version`, `pid`, `startedAt`, the address it serves as `listen`,
 and `stateUnreadable` with the file, where it was moved and why, while it serves no routes) and
@@ -319,7 +328,10 @@ itself; `rejected`, requests a pause refused; `targetErrors`, 5xx from targets) 
 
 The routing survives a restart and a handover in `--state`: `{"schema": "traffic-switch-state/v1",
 "services": [...]}` with each service's route, target, health check, connection ceiling, last
-switch and a pause in force. Every change rewrites the file whole: a temporary file in the same
+switch and a pause in force. Optional service ownership metadata is persisted atomically in a
+companion file beside it (`state.json.owners`, schema `traffic-switch-owners/v1`, removed when no
+service carries an owner), so `state.json` stays strictly `traffic-switch-state/v1` and remains
+readable if a node rolls back to an earlier switch binary. Every change rewrites the file whole: a temporary file in the same
 directory, `fsync`, `rename`, `fsync` of the directory. A process killed between the two leaves
 its temporary file (`.state-*.json`), which nothing reads; the next process to start on the
 directory removes it before it writes (`state-write-abandoned`). Every write of the state and of
@@ -881,7 +893,27 @@ then final on the deployment's own port. What of that path is in the package so 
   `operator.snapshot()`, so it runs `nginx -T` up to twice without warmup and up to three times
   when CPU warmup runs an extra snapshot) also
   includes verified project-owned routes from `catalog.json` when an effective-nginx reader is
-  supplied, skipping any route already in `routes.json`.
+  supplied, skipping any route already in `routes.json`. `host-apps-snapshot/v4` rows also
+  carry declared catalog `routes` (each with live side-effect-free `switchBinding`: `bound`,
+  `missing`, `target-mismatch`, `host-conflict`, `switch-absent`, or `not-measured`) and target
+  `healthProbe` (`kind`, `path`, `url`), stripped automatically in `v3`/`v2` projections
+  (`host-apps/row-traffic.ts`, `traffic-switch/declared-route-binding.ts`). The same declared
+  routes, `healthProbe` and `switchBinding` fields are projected additively into `node-routes-read`
+  (`node/route/routes-read.ts`), `node-snapshot` `apps-section/v1` (`node/snapshot/providers-core.ts`)
+  and `NodeAppSummary` (`node/read/apps-logs-facade.ts`).
+- **Migration, sibling invariant, reconciliation and ingress parity.** Legacy unscoped keys
+  (`<deployment-id>-<environment>-<route-id>`) are migrated atomically in place via
+  `POST /v1/services/{name}/rename` only when target, hosts and path prefix unambiguously match the
+  owning deployment (`traffic-switch/service-migration.ts`: `migrateOwnedLegacySwitchServices` at
+  activation start, `migrateNodeLegacySwitchServices` during node install and reconcile). Before
+  switching traffic, deployments verify zero cross-project service or host collisions
+  (`assertNoSwitchServiceCollision`), and after switching they verify every sibling deployment's
+  active switch routes remain intact (`assertSiblingSwitchRoutesPreserved`). `apps reconcile` runs
+  `reconcileNodeTrafficSwitch` (`host-apps/reconcile-switch.ts`) to migrate owned legacy keys,
+  health-check and restore missing routes of proven-running catalog targets, and audit node-wide
+  `catalog <-> devkit-switch <-> nginx` parity (`traffic-switch/node-parity.ts`:
+  `nginx-switch-host-unrouted`, `switch-service-nginx-bypass`, `switch-service-orphaned`,
+  `switch-service-legacy-name`), which also surfaces in `apps doctor` and `inspectTrafficSwitchNode`.
 
 ## Not covered
 

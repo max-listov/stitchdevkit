@@ -88,7 +88,9 @@ type Handover func() (wire.HandoverResult, error)
 // Handler is the control contract over the router.
 func Handler(router *traffic.Router, identity Identity, handover Handover) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, r *http.Request) {
+		rawIncludeOwner := r.URL.Query().Get("includeOwner")
+		includeOwner := rawIncludeOwner == "1" || rawIncludeOwner == "true"
 		reply(w, http.StatusOK, wire.Snapshot{
 			Schema:          wire.StatusSchema,
 			Version:         identity.Version,
@@ -96,7 +98,7 @@ func Handler(router *traffic.Router, identity Identity, handover Handover) http.
 			StartedAt:       identity.StartedAt.UTC().Format(time.RFC3339Nano),
 			Listen:          identity.Listen,
 			StateUnreadable: router.Unreadable(),
-			Services:        router.Status(),
+			Services:        router.StatusWithOptions(includeOwner),
 		})
 	})
 	mux.HandleFunc("GET /v1/requests", func(w http.ResponseWriter, r *http.Request) {
@@ -153,11 +155,17 @@ func Handler(router *traffic.Router, identity Identity, handover Handover) http.
 			finish(w, func() (any, error) { return router.Remove(r.PathValue("name"), body) })
 		}
 	})
+	mux.HandleFunc("POST /v1/services/{name}/rename", func(w http.ResponseWriter, r *http.Request) {
+		var body wire.RenameRequest
+		if decode(w, r, &body) {
+			finish(w, func() (any, error) { return router.Rename(r.PathValue("name"), body) })
+		}
+	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		refuse(w, &traffic.Refusal{
 			Code: "unknown-operation", Status: http.StatusNotFound,
 			Message: fmt.Sprintf("%s %s is not an operation of protocol v1", r.Method, r.URL.Path),
-			Action:  "use GET /v1/status, GET /v1/requests, GET /v1/metrics, PUT /v1/state, POST /v1/handover or POST /v1/services/{name}/{deploy|pause|resume|remove}",
+			Action:  "use GET /v1/status, GET /v1/requests, GET /v1/metrics, PUT /v1/state, POST /v1/handover or POST /v1/services/{name}/{deploy|pause|resume|remove|rename}",
 		})
 	})
 	return mux

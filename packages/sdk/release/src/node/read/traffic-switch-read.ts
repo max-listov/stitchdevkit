@@ -1,6 +1,9 @@
 import path from 'node:path';
 import { installedRouteSurface } from '../../engine/stages/activation-route-surface.ts';
-import { DEFAULT_HOST_APPS_CATALOG_FILE } from '../../host-apps/catalog.ts';
+import {
+  DEFAULT_HOST_APPS_CATALOG_FILE,
+  readHostAppsCatalog,
+} from '../../host-apps/catalog.ts';
 import { inspectTrafficSwitchNode } from '../../traffic-switch/node-inspect.ts';
 import type { TrafficSwitchNodeLayout } from '../../traffic-switch/node-layout.ts';
 import {
@@ -54,5 +57,8 @@ export async function readNodeTrafficSwitch(
         effectiveNginx,
       }),
     effectiveNginx,
+    catalog: () =>
+      // tolerates: absent or unreadable catalog is already surfaced through expectedServices.
+      readHostAppsCatalog(path.join(stateRoot, 'catalog.json')).catch(() => null),
   });
 }

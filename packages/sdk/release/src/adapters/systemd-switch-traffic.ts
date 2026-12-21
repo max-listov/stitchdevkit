@@ -1,8 +1,18 @@
 import type { TrafficSwitchClient } from '../traffic-switch/client.ts';
 import type {
   TrafficSwitchDeployRequest,
+  TrafficSwitchServiceOwner,
   TrafficSwitchStatus,
 } from '../traffic-switch/contract.ts';
+import {
+  assertNoSwitchServiceCollision,
+  assertSiblingSwitchRoutesPreserved,
+  backfillOwnedSwitchServiceOwners,
+  captureSiblingSwitchSnapshot,
+  migrateOwnedLegacySwitchServices,
+  type SiblingSwitchServiceSnapshot,
+} from '../traffic-switch/service-migration.ts';
+import { sameSwitchOwner } from '../traffic-switch/service-name.ts';
 import type { OnCandidateUnhealthy } from './systemd-switch-diagnostics.ts';
 
 /** Which release a handoff finds behind the switch. */
@@ -10,8 +20,12 @@ type SwitchTrafficGeneration = 'previous' | 'candidate' | 'final' | 'unknown';
 
 /** One role the node's traffic switch serves on its canonical port. */
 export interface SwitchCanonicalService {
-  /** The switch's name of the role: `<deployment-id>-<environment>-<route-id>`, unique on the node. */
+  /** The switch's name of the role: `<project-id>-<deployment-id>-<environment>-<route-id>`, unique on the node. */
   name: string;
+  /** Legacy unscoped service name (`<deployment-id>-<environment>-<route-id>`) for atomic one-time migration. */
+  legacyName?: string;
+  /** Owning deployment triplet persisted and enforced by `devkit-switch`. */
+  owner?: TrafficSwitchServiceOwner;
   /** The release process that listens behind it. */
   process: string;
   /** The loopback address the process listens on. */
@@ -51,6 +65,8 @@ export interface SwitchTrafficMove {
 }
 
 interface SwitchTrafficCapabilities<Context extends SwitchTrafficContext> {
+  /** Migrate owned legacy service keys, verify zero collisions, and record sibling switch state. */
+  prepare(): Promise<void>;
   switchTrafficToCandidate(context: Context): Promise<void>;
   switchTrafficToFinal(context: Context): Promise<void>;
   observeTraffic(context: Context): Promise<SwitchTrafficGeneration>;
@@ -78,6 +94,7 @@ function deployRequest(
     ...(service.drainTimeoutMs !== undefined
       ? { drainTimeoutMs: service.drainTimeoutMs }
       : {}),
+    ...(service.owner !== undefined ? { owner: service.owner } : {}),
   };
 }
 
@@ -102,6 +119,8 @@ function serviceStatus(status: TrafficSwitchStatus, name: string) {
 export function switchTrafficCapabilities<Context extends SwitchTrafficContext>(input: {
   client: TrafficSwitchClient;
   services: readonly SwitchTrafficService[];
+  /** Additional service names owned by this same deployment (e.g. co-deployed pause roles). */
+  excludeSiblingNames?: ReadonlySet<string>;
   /** The release the process listening on the service's canonical port runs, or null when none does. */
   canonicalReleaseSha(
     context: Context,
@@ -115,9 +134,31 @@ export function switchTrafficCapabilities<Context extends SwitchTrafficContext>(
   const moves: SwitchTrafficMove[] = [];
   /** What each service pointed at before the first move: `null` is a service that did not exist. */
   let before: Map<string, string | null> | null = null;
+  let siblingSnapshot: readonly SiblingSwitchServiceSnapshot[] = [];
+  const ownNames = new Set([
+    ...input.services.map((service) => service.name),
+    ...(input.excludeSiblingNames ?? []),
+  ]);
+  const ownOwner = input.services[0]?.owner;
   const remember = async () => {
     if (before) return;
+    await migrateOwnedLegacySwitchServices({
+      client: input.client,
+      services: input.services,
+    });
     const status = await input.client.status();
+    if (status.stateUnreadable)
+      throw new Error(
+        `traffic-switch-state-unreadable: the switch answers 503 until its state is replaced: ${status.stateUnreadable.detail}`,
+      );
+    for (const service of input.services) {
+      assertNoSwitchServiceCollision({ status, service });
+    }
+    siblingSnapshot = captureSiblingSwitchSnapshot({
+      status,
+      ownServiceNames: ownNames,
+      ...(ownOwner ? { ownOwner } : {}),
+    });
     before = new Map(
       input.services.map((service) => [
         service.name,
@@ -165,14 +206,25 @@ export function switchTrafficCapabilities<Context extends SwitchTrafficContext>(
   };
   return {
     moves,
+    async prepare() {
+      await remember();
+    },
     async switchTrafficToCandidate() {
       await remember();
       for (const service of input.services)
         await move('candidate', service, address(service, service.standbyPort));
+      assertSiblingSwitchRoutesPreserved({
+        before: siblingSnapshot,
+        after: await input.client.status(),
+      });
     },
     async switchTrafficToFinal() {
       for (const service of input.services)
         await move('final', service, address(service, service.canonicalPort));
+      assertSiblingSwitchRoutesPreserved({
+        before: siblingSnapshot,
+        after: await input.client.status(),
+      });
     },
     async observeTraffic(context) {
       const status = await input.client.status();
@@ -252,6 +304,12 @@ function settledOnCanonical(
   service: SwitchCanonicalService,
 ): boolean {
   if (found?.state !== 'running') return false;
+  if (
+    service.owner !== undefined &&
+    (found.owner === undefined || !sameSwitchOwner(found.owner, service.owner))
+  ) {
+    return false;
+  }
   const hosts = [...(service.hosts ?? [])].sort();
   return (
     found.target.address === address(service, service.canonicalPort) &&
@@ -271,11 +329,31 @@ export async function settleSwitchServicesOnCanonical(input: {
   services: readonly SwitchCanonicalService[];
   onCandidateUnhealthy?: OnCandidateUnhealthy;
 }): Promise<{ listen: string; moves: SwitchTrafficMove[] }> {
-  const status = await input.client.status();
+  await migrateOwnedLegacySwitchServices({
+    client: input.client,
+    services: input.services,
+  });
+  let status = await input.client.status();
   if (status.stateUnreadable)
     throw new Error(
       `traffic-switch-state-unreadable: the switch answers 503 until its state is replaced: ${status.stateUnreadable.detail}`,
     );
+  for (const service of input.services) {
+    assertNoSwitchServiceCollision({ status, service });
+  }
+  const backfilled = await backfillOwnedSwitchServiceOwners({
+    client: input.client,
+    services: input.services,
+    status,
+  });
+  if (backfilled.length > 0) status = await input.client.status();
+  const ownNames = new Set(input.services.map((service) => service.name));
+  const ownOwner = input.services[0]?.owner;
+  const siblingSnapshot = captureSiblingSwitchSnapshot({
+    status,
+    ownServiceNames: ownNames,
+    ...(ownOwner ? { ownOwner } : {}),
+  });
   const moves: SwitchTrafficMove[] = [];
   for (const service of input.services) {
     if (settledOnCanonical(serviceStatus(status, service.name), service)) continue;
@@ -298,6 +376,12 @@ export async function settleSwitchServicesOnCanonical(input: {
       drain: result.drain
         ? { completed: result.drain.completed, forced: result.drain.forced }
         : null,
+    });
+  }
+  if (moves.length > 0) {
+    assertSiblingSwitchRoutesPreserved({
+      before: siblingSnapshot,
+      after: await input.client.status(),
     });
   }
   return { listen: status.listen, moves };

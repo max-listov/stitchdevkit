@@ -30,8 +30,8 @@ import { switchInMemory } from './fixtures/traffic-switch-in-memory.ts';
 
 const tempRoot = temporaryRoots();
 const STANDBY_PORTS = { API_PORT: '4921', WEB_PORT: '3921' };
-const API_SERVICE = 'primary-production-api';
-const WEB_SERVICE = 'primary-production-web';
+const API_SERVICE = 'zero-downtime-systemd-primary-production-api';
+const WEB_SERVICE = 'zero-downtime-systemd-primary-production-web';
 const ROUTES: ReadonlyArray<{ id: string; targetId: 'api' | 'web' }> = [
   { id: 'api', targetId: 'api' },
   { id: 'web', targetId: 'web' },
@@ -333,6 +333,7 @@ describe('mixed overlap + single-instance pause resume order', () => {
     expect(result.servingGeneration).toBe('target');
     expect(apiStatesDuringWebCanonicalDeploy).toEqual(['running']);
     expect(routing.calls).toEqual([
+      `rename ${API_SERVICE} ${API_SERVICE}`,
       `deploy ${WEB_SERVICE} 127.0.0.1:3921 health=/ready`,
       `pause ${API_SERVICE} maxPauseMs=15000`,
       `resume ${API_SERVICE} health=/ready`,
@@ -365,6 +366,7 @@ describe('mixed overlap + single-instance pause resume order', () => {
     expect(routing.state(API_SERVICE)).toBe('running');
     expect(apiStatesOnWebCanonical).toEqual(['running']);
     expect(routing.calls).toEqual([
+      `rename ${API_SERVICE} ${API_SERVICE}`,
       `deploy ${WEB_SERVICE} 127.0.0.1:3921 health=/ready`,
       `pause ${API_SERVICE} maxPauseMs=15000`,
       `resume ${API_SERVICE} health=/ready`,

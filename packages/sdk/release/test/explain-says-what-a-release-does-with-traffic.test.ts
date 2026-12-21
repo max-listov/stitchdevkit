@@ -88,7 +88,10 @@ async function explained(input: {
       ? {}
       : {
           observe: answering(
-            input.held ?? ['primary-production-api', 'primary-production-web'],
+            input.held ?? [
+              'zero-downtime-systemd-primary-production-api',
+              'zero-downtime-systemd-primary-production-web',
+            ],
           ),
         }),
     installed: input.installed ?? THROUGH_SWITCH,
@@ -108,8 +111,18 @@ async function explained(input: {
 }
 
 const routes = (throughSwitch: boolean | null) => [
-  { route: 'api', process: 'api', service: 'primary-production-api', throughSwitch },
-  { route: 'web', process: 'web', service: 'primary-production-web', throughSwitch },
+  {
+    route: 'api',
+    process: 'api',
+    service: 'zero-downtime-systemd-primary-production-api',
+    throughSwitch,
+  },
+  {
+    route: 'web',
+    process: 'web',
+    service: 'zero-downtime-systemd-primary-production-web',
+    throughSwitch,
+  },
 ];
 
 test('routes nginx sends through the switch move through it; a role nothing routes is the refusal a release that changes it meets', async () => {
@@ -140,7 +153,10 @@ test('routes nginx still sends to the processes are put behind the switch by a r
   expect(
     await explained({
       strategy: 'disruptive',
-      held: ['primary-production-api', 'primary-production-web'],
+      held: [
+        'zero-downtime-systemd-primary-production-api',
+        'zero-downtime-systemd-primary-production-web',
+      ],
       installed: STRAIGHT,
     }),
   ).toMatchObject({ release: 'puts-routes-behind-switch', routes: routes(false) });
@@ -184,7 +200,10 @@ test('routes nginx still sends to the processes are put behind the switch by a r
       project: declared,
       runtime,
       node: await nodeAnswer(
-        ['primary-production-api', 'primary-production-web'],
+        [
+          'zero-downtime-systemd-primary-production-api',
+          'zero-downtime-systemd-primary-production-web',
+        ],
         STRAIGHT,
       ),
     }),

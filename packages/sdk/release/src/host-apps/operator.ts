@@ -14,7 +14,7 @@ import {
   readHostAppsCatalog,
   withHostAppsCatalogLock,
 } from './catalog.ts';
-import type { HostAppsEvent } from './contract-events.ts';
+import type { HostAppsEvent, HostAppsReconcileTrafficSwitch } from './contract-events.ts';
 import type { HostAppsDriver } from './driver-contract.ts';
 import { createHostAppsEventJournal } from './event-journal.ts';
 import {
@@ -40,6 +40,7 @@ import {
 } from './read-options.ts';
 import { createHostAppsReadiness } from './readiness.ts';
 import { createHostAppsReconciler } from './reconcile.ts';
+import { reconcileNodeTrafficSwitch } from './reconcile-switch.ts';
 import { createHostAppsReleaseController } from './release-control.ts';
 import { createHostAppsRestarter } from './restart.ts';
 import { createHostAppsCpuSampler, matchingRows } from './row-projection.ts';
@@ -72,6 +73,10 @@ export function createHostAppsOperator(input: {
    * of their traffic unless one is given.
    */
   trafficRoutes?: () => Promise<NodeSwitchRoutes>;
+  /** Optional traffic-switch reconciler; wired automatically for the node's own catalog. */
+  reconcileTrafficSwitch?: Parameters<
+    typeof createHostAppsReconciler
+  >[0]['reconcileTrafficSwitch'];
 }) {
   const catalogFile = path.resolve(input.catalogFile ?? DEFAULT_HOST_APPS_CATALOG_FILE);
   const eventsFile = path.resolve(
@@ -113,6 +118,37 @@ export function createHostAppsOperator(input: {
     driver,
     now,
   });
+  const defaultReconcileTrafficSwitch =
+    catalogFile === path.resolve(DEFAULT_HOST_APPS_CATALOG_FILE)
+      ? async (reconcileInput: {
+          readonly catalog: Parameters<typeof reconcileNodeTrafficSwitch>[0]['catalog'];
+          readonly targets: Parameters<typeof reconcileNodeTrafficSwitch>[0]['targets'];
+        }): Promise<HostAppsReconcileTrafficSwitch> => {
+          let surface: Awaited<ReturnType<typeof installedRouteSurface>> | null = null;
+          try {
+            surface = await installedRouteSurface();
+          } catch {
+            // tolerates: unreadable route surface still allows policy + switch inspection.
+            surface = null;
+          }
+          return reconcileNodeTrafficSwitch({
+            stateRoot: path.dirname(catalogFile),
+            catalog: reconcileInput.catalog,
+            targets: reconcileInput.targets,
+            includeRoot: surface?.ownership.includeRoot ?? null,
+            ...(surface?.ownership.domainPolicies
+              ? { domainPolicies: surface.ownership.domainPolicies }
+              : {}),
+            ...(surface
+              ? {
+                  effectiveNginx: memoizedEffectiveNginx(() =>
+                    surface.driver.effectiveConfig(),
+                  ),
+                }
+              : {}),
+          });
+        }
+      : undefined;
   const reconcile = createHostAppsReconciler({
     catalogFile,
     receiptFile: reconcileReceiptFile,
@@ -120,6 +156,11 @@ export function createHostAppsOperator(input: {
     now,
     syncFailureEventBindings,
     waitForReadiness,
+    ...(input.reconcileTrafficSwitch
+      ? { reconcileTrafficSwitch: input.reconcileTrafficSwitch }
+      : defaultReconcileTrafficSwitch
+        ? { reconcileTrafficSwitch: defaultReconcileTrafficSwitch }
+        : {}),
   });
   const snapshot = createHostAppsSnapshotReader({
     catalogFile,

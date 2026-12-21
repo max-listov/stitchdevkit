@@ -1,11 +1,17 @@
 import path from 'node:path';
+import { trafficSwitchClient } from '../../traffic-switch/client.ts';
 import {
   applyTrafficSwitchNode,
   formatTrafficSwitchOutcome,
   type TrafficSwitchAsset,
 } from '../../traffic-switch/node-install.ts';
-import { trafficSwitchNodeLayout } from '../../traffic-switch/node-layout.ts';
+import {
+  type TrafficSwitchNodeLayout,
+  trafficSwitchNodeLayout,
+} from '../../traffic-switch/node-layout.ts';
 import { TrafficSwitchInstallRefusal } from '../../traffic-switch/node-systemctl.ts';
+import { migrateNodeLegacySwitchServices } from '../../traffic-switch/service-migration.ts';
+import { hostAppsPlatformPaths } from '../paths.ts';
 
 /** The asset name the release gives the switch, which carries the version it was built as. */
 const ASSET_NAME = /^devkit-switch-(.+)-linux-(?:amd64|arm64)$/;
@@ -42,16 +48,50 @@ export async function applyNodeTrafficSwitch(input: {
   targetRoot: string | undefined;
   asset: TrafficSwitchAsset | null;
   apply?: typeof applyTrafficSwitchNode;
+  migrate?: (layout: TrafficSwitchNodeLayout) => Promise<{
+    readonly migrated: readonly { readonly from: string; readonly to: string }[];
+  }>;
   say?: (line: string) => void;
 }): Promise<void> {
   const say = input.say ?? ((line: string) => console.error(line));
   if (input.platform !== 'linux' || (input.targetRoot ?? '/') !== '/') return;
   try {
+    const layout = trafficSwitchNodeLayout();
     const outcome = await (input.apply ?? applyTrafficSwitchNode)({
-      layout: trafficSwitchNodeLayout(),
+      layout,
       asset: input.asset,
     });
     say(formatTrafficSwitchOutcome(outcome));
+    const runMigration =
+      input.migrate ??
+      (input.apply === undefined
+        ? (nodeLayout: TrafficSwitchNodeLayout) =>
+            migrateNodeLegacySwitchServices({
+              client: trafficSwitchClient({ socketPath: nodeLayout.controlSocket }),
+              stateRoot: hostAppsPlatformPaths({}).stateRoot,
+            })
+        : undefined);
+    if (
+      runMigration !== undefined &&
+      (outcome.action === 'installed' ||
+        outcome.action === 'updated' ||
+        outcome.action === 'unchanged' ||
+        outcome.action === 'kept-without-asset')
+    ) {
+      try {
+        const migrated = await runMigration(layout);
+        if (migrated.migrated.length > 0) {
+          say(
+            `traffic-switch: migrated ${migrated.migrated.length} legacy service(s): ${migrated.migrated.map((entry) => `${entry.from} -> ${entry.to}`).join(', ')}`,
+          );
+        }
+      } catch (migrationError) {
+        // tolerates: absent catalog or unreachable switch after install; apps reconcile and doctor report any leftover drift.
+        say(
+          `traffic-switch: legacy migration skipped (${migrationError instanceof Error ? migrationError.message : String(migrationError)})`,
+        );
+      }
+    }
   } catch (error) {
     if (!(error instanceof TrafficSwitchInstallRefusal)) throw error;
     say(`traffic-switch: refused ${error.message}`);

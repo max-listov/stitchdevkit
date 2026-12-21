@@ -440,7 +440,7 @@ test('the services a node owes its switch are the routes it installed there, at 
     await readExpectedSwitchServices({ stateRoot, listen: '127.0.0.1:39256' }),
   ).toEqual([
     {
-      name: 'primary-production-web',
+      name: 'shop-primary-production-web',
       route: 'web',
       target: '127.0.0.1:3000',
       identity,

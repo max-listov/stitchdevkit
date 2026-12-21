@@ -1,3 +1,6 @@
+import { canonicalJson } from '../../../src/index.ts';
+import { readDeploymentReservations } from '../deployment/reservation-registry.ts';
+import { standbyReservationOf } from '../deployment/standby-reservation.ts';
 import type { NodeRouteDomainPolicy } from '../node/route/domain-policy.ts';
 import { trafficSwitchClient } from './client.ts';
 import type { TrafficSwitchStatus } from './contract.ts';
@@ -17,7 +20,15 @@ import {
  */
 export type NodeSwitchRoutes =
   | { status: 'undeclared' }
-  | { status: 'observed'; listen: string; views: SwitchRouteView[] }
+  | {
+      status: 'observed';
+      listen: string;
+      views: SwitchRouteView[];
+      /** Full live status snapshot from the same switch read, reused for declared route bindings. */
+      switchStatus?: TrafficSwitchStatus;
+      /** Standby target `<host>:<port>` per `<canonicalIdentity>\0<port>`, when reservations were read. */
+      standbyByIdentityPort?: ReadonlyMap<string, string>;
+    }
   | {
       status: 'unavailable';
       reason: 'policy-unreadable' | 'switch-not-answering' | 'routes-unreadable';
@@ -61,10 +72,30 @@ export async function readNodeSwitchRoutes(input: {
       ...(input.domainPolicies ? { domainPolicies: input.domainPolicies } : {}),
       ...(input.effectiveNginx ? { effectiveNginx: input.effectiveNginx } : {}),
     });
+    const standbyByIdentityPort = new Map<string, string>();
+    // tolerates: absent reservations leaves standby lookup empty without failing route reads.
+    const reservations = await readDeploymentReservations(input.stateRoot)
+      .then((res) => res.reservations)
+      .catch(() => []);
+    for (const entry of reservations) {
+      const standbyPort = standbyReservationOf(
+        reservations,
+        entry.identity,
+        entry.variable,
+      )?.port;
+      if (standbyPort !== undefined) {
+        standbyByIdentityPort.set(
+          `${canonicalJson(entry.identity)}\u0000${entry.port}`,
+          String(standbyPort),
+        );
+      }
+    }
     return {
       status: 'observed',
       listen: status.listen,
       views: switchRouteViews(status, expected),
+      switchStatus: status,
+      standbyByIdentityPort,
     };
   } catch (error) {
     return { status: 'unavailable', reason: 'routes-unreadable', detail: message(error) };

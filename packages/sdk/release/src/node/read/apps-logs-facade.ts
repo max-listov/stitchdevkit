@@ -97,8 +97,24 @@ export const NodeAppSummarySchema = z.strictObject({
       domain: z.string().min(1),
       target: z.string().min(1),
       status: z.string().min(1),
+      routeId: z.string().min(1).nullable().optional(),
+      pathPrefix: z.string().min(1).nullable().optional(),
+      upstream: z.string().min(1).nullable().optional(),
+      switchStatus: z.string().min(1).nullable().optional(),
+      switchService: z.string().min(1).nullable().optional(),
+      switchActiveTarget: z.string().min(1).nullable().optional(),
+      switchHosts: z.array(z.string().min(1)).optional(),
+      switchDetail: z.string().nullable().optional(),
     }),
   ),
+  healthProbe: z
+    .strictObject({
+      kind: z.string().min(1),
+      path: z.string().min(1).nullable(),
+      url: z.string().min(1).nullable(),
+    })
+    .nullable()
+    .optional(),
 });
 export type NodeAppSummary = z.infer<typeof NodeAppSummarySchema>;
 
@@ -328,7 +344,33 @@ function projectSnapshotAppItem(
       domain: route.domain,
       target: route.target,
       status: openEnumText(route.status),
+      ...(route.routeId !== undefined ? { routeId: route.routeId } : {}),
+      ...(route.pathPrefix !== undefined ? { pathPrefix: route.pathPrefix } : {}),
+      ...(route.upstream !== undefined ? { upstream: route.upstream } : {}),
+      ...(route.switchStatus !== undefined
+        ? {
+            switchStatus:
+              route.switchStatus === null ? null : openEnumText(route.switchStatus),
+          }
+        : {}),
+      ...(route.switchService !== undefined
+        ? { switchService: route.switchService }
+        : {}),
+      ...(route.switchActiveTarget !== undefined
+        ? { switchActiveTarget: route.switchActiveTarget }
+        : {}),
+      ...(route.switchHosts !== undefined ? { switchHosts: [...route.switchHosts] } : {}),
+      ...(route.switchDetail !== undefined ? { switchDetail: route.switchDetail } : {}),
     })),
+    ...(item.probe.kind !== undefined && item.probe.kind !== null
+      ? {
+          healthProbe: {
+            kind: openEnumText(item.probe.kind),
+            path: item.probe.path ?? null,
+            url: item.probe.url ?? null,
+          },
+        }
+      : {}),
   };
 }
 

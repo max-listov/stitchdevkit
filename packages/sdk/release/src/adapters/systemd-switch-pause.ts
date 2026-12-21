@@ -11,6 +11,13 @@ import { type ReleaseProcessSnapshot, sameInstance } from '../process/process-bi
 import { processStopWaves } from '../process/process-stop-order.ts';
 import type { TrafficSwitchClient } from '../traffic-switch/client.ts';
 import {
+  assertNoSwitchServiceCollision,
+  assertSiblingSwitchRoutesPreserved,
+  backfillOwnedSwitchServiceOwners,
+  captureSiblingSwitchSnapshot,
+  migrateOwnedLegacySwitchServices,
+} from '../traffic-switch/service-migration.ts';
+import {
   systemdStopProcesses,
   writeSystemdUnitsAndBindings,
 } from './systemd-activation.ts';
@@ -250,6 +257,31 @@ export async function executeSystemdSwitchPause(input: {
   let targetReadyAt: string | null = null;
 
   try {
+    await migrateOwnedLegacySwitchServices({
+      client,
+      services: roles.map((role) => role.service),
+    });
+    const statusBeforePause = await client.status();
+    if (!statusBeforePause.stateUnreadable) {
+      for (const role of roles) {
+        assertNoSwitchServiceCollision({
+          status: statusBeforePause,
+          service: role.service,
+        });
+      }
+      await backfillOwnedSwitchServiceOwners({
+        client,
+        services: roles.map((role) => role.service),
+        status: statusBeforePause,
+      });
+    }
+    const siblingSnapshot = statusBeforePause.stateUnreadable
+      ? []
+      : captureSiblingSwitchSnapshot({
+          status: statusBeforePause,
+          ownServiceNames: new Set(roles.map((role) => role.service.name)),
+          ...(roles[0]?.service.owner ? { ownOwner: roles[0].service.owner } : {}),
+        });
     /* Units are written and reloaded while the previous processes still serve, before the pause. */
     await writeSystemdUnitsAndBindings(runtime, process, activation, {
       mutated: writtenMutated,
@@ -303,6 +335,12 @@ export async function executeSystemdSwitchPause(input: {
       currentSwitched = true;
     }
     await session.resumeAll();
+    if (siblingSnapshot.length > 0) {
+      assertSiblingSwitchRoutesPreserved({
+        before: siblingSnapshot,
+        after: await client.status(),
+      });
+    }
     if (input.answersThroughSwitch) {
       const status = await client.status();
       for (const role of roles) {

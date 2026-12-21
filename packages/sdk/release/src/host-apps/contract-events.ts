@@ -165,6 +165,43 @@ export const HostAppsRestartResultSchema = z.discriminatedUnion('status', [
 
 export type HostAppsRestartResult = z.infer<typeof HostAppsRestartResultSchema>;
 
+export const HostAppsReconcileTrafficSwitchSchema = z.discriminatedUnion('status', [
+  z.strictObject({ status: z.literal('undeclared') }),
+  z.strictObject({
+    status: z.literal('unavailable'),
+    reason: z.string().min(1),
+    detail: z.string().min(1),
+  }),
+  z.strictObject({
+    status: z.enum(['ok', 'degraded']),
+    listen: z.string().min(1),
+    migrated: z.array(
+      z.strictObject({
+        from: z.string().min(1),
+        to: z.string().min(1),
+      }),
+    ),
+    restored: z.array(
+      z.strictObject({
+        service: z.string().min(1),
+        route: z.string().min(1),
+        target: z.string().min(1),
+      }),
+    ),
+    findings: z.array(
+      z.strictObject({
+        code: z.string().min(1),
+        service: z.string().min(1).nullable(),
+        host: z.string().min(1).nullable(),
+        detail: z.string().min(1),
+      }),
+    ),
+  }),
+]);
+export type HostAppsReconcileTrafficSwitch = z.infer<
+  typeof HostAppsReconcileTrafficSwitchSchema
+>;
+
 export const HostAppsReconcileReceiptSchema = z.strictObject({
   schema: z.literal('host-apps-reconcile-receipt/v1'),
   at: UtcInstantSchema,
@@ -208,6 +245,8 @@ export const HostAppsReconcileReceiptSchema = z.strictObject({
       cause: z.string().max(FAILURE_TEXT_MAX_LENGTH).optional(),
     }),
   ),
+  /** Reconciled `catalog.json <-> devkit-switch <-> nginx` state when inspected on this node. */
+  trafficSwitch: HostAppsReconcileTrafficSwitchSchema.optional(),
 });
 
 export type HostAppsReconcileReceipt = z.infer<typeof HostAppsReconcileReceiptSchema>;

@@ -279,7 +279,9 @@ async function setupHandoff(options: {
 
 describe('candidate-unhealthy diagnostics wired across all five handoff call sites', () => {
   test('overlap standby captures redacted journal tail before cleanupCandidate stops standby', async () => {
-    const base = switchInMemory({ 'primary-production-web': '127.0.0.1:3000' }).client;
+    const base = switchInMemory({
+      'zero-downtime-systemd-primary-production-web': '127.0.0.1:3000',
+    }).client;
     const standbyUnit = standbySystemdUnit('web.service');
     const namespace = managedLogNamespace('web.service');
     let driverRef: RecordingSwitchedDriver | null = null;
@@ -349,8 +351,8 @@ describe('candidate-unhealthy diagnostics wired across all five handoff call sit
   test('mixed overlap+pause, pause-only executeSystemdSwitchPause, routeUpstreams, and prepareDisruptivePause all enrich refusals', async () => {
     /* 1. Mixed overlap+pause: resume of single-instance api fails before final switch. */
     const mixedBase = switchInMemory({
-      'primary-production-api': '127.0.0.1:4000',
-      'primary-production-web': '127.0.0.1:3000',
+      'zero-downtime-systemd-primary-production-api': '127.0.0.1:4000',
+      'zero-downtime-systemd-primary-production-web': '127.0.0.1:3000',
     }).client;
     let mixedResumeCount = 0;
     let mixedDriver: RecordingSwitchedDriver | null = null;
@@ -403,7 +405,7 @@ describe('candidate-unhealthy diagnostics wired across all five handoff call sit
 
     /* 2. Pause-only executeSystemdSwitchPause (use leaf role `web`, since `web` dependsOn `api`). */
     const pauseBase = switchInMemory({
-      'primary-production-web': '127.0.0.1:3000',
+      'zero-downtime-systemd-primary-production-web': '127.0.0.1:3000',
     }).client;
     let pauseResumeCount = 0;
     let pauseDriver: RecordingSwitchedDriver | null = null;
@@ -465,7 +467,7 @@ describe('candidate-unhealthy diagnostics wired across all five handoff call sit
 
     /* 4. Disruptive prepareDisruptivePause -> resume failure. */
     const disruptiveBase = switchInMemory({
-      'primary-production-api': '127.0.0.1:4000',
+      'zero-downtime-systemd-primary-production-api': '127.0.0.1:4000',
     }).client;
     const disruptiveEnv = await setupHandoff({
       routes: [{ id: 'api', targetId: 'api' }],

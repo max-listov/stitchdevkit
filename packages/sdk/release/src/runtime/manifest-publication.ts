@@ -45,6 +45,8 @@ export async function publishActiveRuntimeManifest(input: {
   issuedPorts: Readonly<Record<string, string>> | undefined;
   activatedAt?: string;
   nodeStateRoot?: string | undefined;
+  /** `'retained'` during rollback: verifies the retained release's own sealed manifest and artifacts. */
+  mode?: 'candidate' | 'retained';
 }): Promise<ActiveRuntimeManifestSet | null> {
   const metadata = await readReleaseMetadata(input.layout);
   return withRuntimeManifestRegistryLock(input.layout.runtimeRoot, async () => {

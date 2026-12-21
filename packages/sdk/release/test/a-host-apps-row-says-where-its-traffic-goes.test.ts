@@ -196,7 +196,7 @@ test("the node's switch routes are read from its declaration, its control socket
       path.join(stateRoot, 'catalog.json'),
       JSON.stringify({ schema: 'host-apps-catalog/v1', revision: 0, deployments: [] }),
     );
-    expect(await readNodeSwitchRoutes({ stateRoot, layout })).toEqual({
+    expect(await readNodeSwitchRoutes({ stateRoot, layout })).toMatchObject({
       status: 'observed',
       listen: LISTEN,
       views: [],

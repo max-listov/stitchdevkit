@@ -14,6 +14,20 @@ export {
   CompatibleNodeMemoryPauseSnapshotSchema,
 } from './contract/compatible-cli-contracts.ts';
 export {
+  type CompatibleHostAppDeclaredRouteRead,
+  CompatibleHostAppDeclaredRouteReadSchema,
+  type CompatibleHostAppHealthProbeRead,
+  CompatibleHostAppHealthProbeReadSchema,
+  type CompatibleHostAppRowRead,
+  CompatibleHostAppRowReadSchema,
+  type CompatibleHostAppSnapshotErrorRead,
+  CompatibleHostAppSnapshotErrorReadSchema,
+  type CompatibleHostAppSwitchBindingRead,
+  CompatibleHostAppSwitchBindingReadSchema,
+  type CompatibleHostAppsSnapshotRead,
+  CompatibleHostAppsSnapshotReadSchema,
+} from './contract/compatible-host-apps-read-contract.ts';
+export {
   isUnknownEnumValue,
   type NodeAppCondition,
   NodeAppConditionSchema,

@@ -68,13 +68,17 @@ export async function admitActivation(
     await verifyRuntimeGenerationLauncher(generation);
   }
   await retainedProductRelease(options);
+  let admittedManifest: Awaited<
+    ReturnType<typeof assertProductionRuntimeManifestForActivation>
+  > = null;
   if (!internal.automaticRecovery) {
-    await assertProductionRuntimeManifestForActivation({
+    admittedManifest = await assertProductionRuntimeManifestForActivation({
       layout,
       project: options.project,
       ...readReleasePassportFacts(layout.releaseRoot),
       issuedPorts: options.nodeIssuedPorts,
       previousSha: metadata.previousSha,
+      mode: options.command === 'rollback' ? 'retained' : 'candidate',
     });
   } else {
     const retainedManifest = await readProductionRuntimeManifestSource(layout);
@@ -97,7 +101,12 @@ export async function admitActivation(
     }
   }
   const sameRelease = activeSha === options.sha;
-  const targetBindingStrategy = options.project.processActivation.targetBindingStrategy;
+  const targetBindingStrategy =
+    options.command === 'rollback' &&
+    (metadata.processActivation?.targetBindingStrategy === 'disruptive' ||
+      admittedManifest?.routes.length === 0)
+      ? 'disruptive'
+      : options.project.processActivation.targetBindingStrategy;
   const allNames = processNames(options);
   const selectedProcesses = selectedProcessesForActivation(options, metadata, allNames);
   const selected = new Set(selectedProcesses);

@@ -9,6 +9,11 @@ import { managedLogNamespace } from '../supervisor/systemd-boot-binding.ts';
 import { standbyBindingName } from '../supervisor/systemd-standby-names.ts';
 import type { TrafficSwitchClient } from '../traffic-switch/client.ts';
 import {
+  assertNoSwitchServiceCollision,
+  backfillOwnedSwitchServiceOwners,
+  migrateOwnedLegacySwitchServices,
+} from '../traffic-switch/service-migration.ts';
+import {
   observeSystemdStandbyUnits,
   type SystemdTargetBindingHandoffContext,
   systemdHandoffLifecycle,
@@ -84,6 +89,9 @@ export async function runOverlapSwitchHandoff(input: {
   const traffic = switchTrafficCapabilities<SystemdTargetBindingHandoffContext>({
     client,
     services: overlapRoles.map((role) => role.service),
+    ...(pauseRoles.length > 0
+      ? { excludeSiblingNames: new Set(pauseRoles.map((role) => role.service.name)) }
+      : {}),
     canonicalReleaseSha,
     onCandidateUnhealthy,
     ...(answersThroughSwitch ? { answersThroughSwitch } : {}),
@@ -135,6 +143,27 @@ export async function runOverlapSwitchHandoff(input: {
     return true;
   };
   try {
+    if (pauseRoles.length > 0) {
+      await migrateOwnedLegacySwitchServices({
+        client,
+        services: pauseRoles.map((role) => role.service),
+      });
+      const pauseStatus = await client.status();
+      if (!pauseStatus.stateUnreadable) {
+        for (const role of pauseRoles) {
+          assertNoSwitchServiceCollision({
+            status: pauseStatus,
+            service: role.service,
+          });
+        }
+        await backfillOwnedSwitchServiceOwners({
+          client,
+          services: pauseRoles.map((role) => role.service),
+          status: pauseStatus,
+        });
+      }
+    }
+    await traffic.prepare();
     return await systemdHandoffLifecycle({
       async startCandidate(context) {
         const { driver } = runtime;

@@ -91,7 +91,11 @@ func check(args []string) int {
 	store := state.Store{Path: *path}
 	file, found, err := store.Load()
 	if err == nil && found {
-		err = traffic.NewRouter(&traffic.Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}).Restore(file)
+		var owners map[string]wire.ServiceOwner
+		owners, err = store.LoadOwners()
+		if err == nil {
+			err = traffic.NewRouter(&traffic.Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}).RestoreWithOwners(file, owners)
+		}
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "state-unreadable-by-this-binary: %v\n", err)

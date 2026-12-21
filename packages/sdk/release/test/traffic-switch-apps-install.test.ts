@@ -91,3 +91,37 @@ test('the switch is applied only to the running Linux system, and a refusal is s
     'traffic-switch: refused traffic-switch-asset-missing: declared without an asset. update from a signed release',
   ]);
 });
+
+test('legacy migration outcome and unreachable refusal are reported without throwing', async () => {
+  const lines: string[] = [];
+  const apply = async (): Promise<TrafficSwitchApplyOutcome> => ({
+    action: 'installed',
+    version: '1.2.3',
+  });
+  await applyNodeTrafficSwitch({
+    platform: 'linux',
+    targetRoot: '/',
+    asset: null,
+    apply,
+    migrate: async () => ({
+      migrated: [{ from: 'primary-production-api', to: 'shop-primary-production-api' }],
+    }),
+    say: (line) => lines.push(line),
+  });
+  await applyNodeTrafficSwitch({
+    platform: 'linux',
+    targetRoot: '/',
+    asset: null,
+    apply,
+    migrate: async () => {
+      throw new Error('traffic-switch-unreachable');
+    },
+    say: (line) => lines.push(line),
+  });
+  expect(lines).toEqual([
+    'traffic-switch: installed 1.2.3',
+    'traffic-switch: migrated 1 legacy service(s): primary-production-api -> shop-primary-production-api',
+    'traffic-switch: installed 1.2.3',
+    'traffic-switch: legacy migration skipped (traffic-switch-unreachable)',
+  ]);
+});

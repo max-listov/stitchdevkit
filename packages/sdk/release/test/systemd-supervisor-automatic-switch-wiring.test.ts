@@ -188,7 +188,7 @@ describe('systemd supervisor automatic traffic-switch wiring (no public TargetBi
             status: 'answering',
             listen: '127.0.0.1:8080',
             version: 'test',
-            services: ['primary-production-api'],
+            services: ['plain-routed-app-primary-production-api'],
           }),
           installed: async () => [
             { identity, routeId: 'api', upstream: 'http://127.0.0.1:8080' },
@@ -202,7 +202,7 @@ describe('systemd supervisor automatic traffic-switch wiring (no public TargetBi
         {
           route: 'api',
           process: 'api',
-          service: 'primary-production-api',
+          service: 'plain-routed-app-primary-production-api',
           throughSwitch: true,
         },
       ],

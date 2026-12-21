@@ -185,7 +185,10 @@ describe('single-instance role declaration, explain, and doctor pause findings',
         status: 'answering',
         listen: '127.0.0.1:8080',
         version: 'test',
-        services: ['primary-production-api', 'primary-production-web'],
+        services: [
+          'zero-downtime-systemd-primary-production-api',
+          'zero-downtime-systemd-primary-production-web',
+        ],
       }),
       installed: async () => [
         { identity: IDENTITY, routeId: 'api', upstream: 'http://127.0.0.1:8080' },
@@ -247,12 +250,14 @@ describe('single-instance role declaration, explain, and doctor pause findings',
   });
 
   test('doctor switchServiceFindings still reports switch-service-paused for a stuck paused service', async () => {
-    const routing = switchInMemory({ 'primary-production-api': '127.0.0.1:4000' });
-    routing.pause('primary-production-api');
+    const routing = switchInMemory({
+      'zero-downtime-systemd-primary-production-api': '127.0.0.1:4000',
+    });
+    routing.pause('zero-downtime-systemd-primary-production-api');
     const status = await routing.client.status();
     const findings = switchServiceFindings(status, [
       {
-        name: 'primary-production-api',
+        name: 'zero-downtime-systemd-primary-production-api',
         route: 'api',
         target: '127.0.0.1:4000',
       },

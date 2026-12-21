@@ -129,8 +129,8 @@ describe('project-owned vhost wiring across handoff, CLI, readNodeTrafficSwitch,
     const stateRoot = path.join(runtimeRoot, 'state');
     const driver = new StandbyDriver();
     const routing = switchInMemory({
-      'primary-production-web': '127.0.0.1:3000',
-      'primary-production-api': '127.0.0.1:4000',
+      'zero-downtime-systemd-primary-production-web': '127.0.0.1:3000',
+      'zero-downtime-systemd-primary-production-api': '127.0.0.1:4000',
     });
     let currentUpstream = 'http://127.0.0.1:8080';
     const profileFile = path.join(runtimeRoot, 'apps-profile.json');
@@ -329,7 +329,7 @@ describe('project-owned vhost wiring across handoff, CLI, readNodeTrafficSwitch,
       status: 'answering',
       listen: LISTEN,
       version: '0.317.0',
-      services: ['primary-stage-web'],
+      services: ['storefront-primary-stage-web'],
     });
 
     /* Default read returns exact v1 4-key payload; v2 adds routeWriters and hasNodeRouteGrants from catalog.json. */
@@ -375,7 +375,7 @@ describe('project-owned vhost wiring across handoff, CLI, readNodeTrafficSwitch,
     await writeFile(layout.serviceUnitFile, '[Service]\n');
     await mkdir(path.dirname(layout.controlSocket), { recursive: true });
     const status = await switchInMemory({
-      'primary-stage-web': '127.0.0.1:3295',
+      'storefront-primary-stage-web': '127.0.0.1:3295',
     }).client.status();
     const server = Bun.serve({
       unix: layout.controlSocket,
@@ -396,7 +396,9 @@ describe('project-owned vhost wiring across handoff, CLI, readNodeTrafficSwitch,
       expect(nginxCalls).toBe(1);
       expect(report.routes).toMatchObject({
         status: 'observed',
-        items: [{ service: 'primary-stage-web', route: 'web', slot: 'canonical' }],
+        items: [
+          { service: 'storefront-primary-stage-web', route: 'web', slot: 'canonical' },
+        ],
       });
 
       const nodeRoutes = await readNodeSwitchRoutes({
@@ -407,7 +409,9 @@ describe('project-owned vhost wiring across handoff, CLI, readNodeTrafficSwitch,
       });
       expect(nodeRoutes).toMatchObject({
         status: 'observed',
-        views: [{ service: 'primary-stage-web', route: 'web', slot: 'canonical' }],
+        views: [
+          { service: 'storefront-primary-stage-web', route: 'web', slot: 'canonical' },
+        ],
       });
     } finally {
       server.stop(true);

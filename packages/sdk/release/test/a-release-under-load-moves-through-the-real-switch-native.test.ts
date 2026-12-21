@@ -362,8 +362,8 @@ nativeTest(
           .map((one) => [one.name, one.target.address])
           .sort(([left], [right]) => String(left).localeCompare(String(right))),
       ).toEqual([
-        ['primary-production-api', `127.0.0.1:${api}`],
-        ['primary-production-web', `127.0.0.1:${web}`],
+        ['zero-downtime-systemd-primary-production-api', `127.0.0.1:${api}`],
+        ['zero-downtime-systemd-primary-production-web', `127.0.0.1:${web}`],
       ]);
       expect(
         result.timeline?.trafficSwitches.map(({ generation, services }) => [

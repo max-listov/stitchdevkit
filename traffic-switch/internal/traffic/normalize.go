@@ -24,7 +24,10 @@ const (
 	maxMaxConnections           = 65535
 )
 
-var serviceName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,62}$`)
+var (
+	serviceName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,62}$`)
+	ownerPart   = regexp.MustCompile(`^[a-z0-9-]+$`)
+)
 
 // Health is a normalized health check.
 type Health struct {
@@ -53,6 +56,7 @@ type Deploy struct {
 	Drain  time.Duration
 	// MaxConns bounds the connections to the target at once.
 	MaxConns int
+	Owner    *wire.ServiceOwner
 }
 
 // PauseOptions is a normalized pause request.
@@ -68,6 +72,27 @@ func checkName(name string) error {
 		return invalid("service name %q must match %s", name, serviceName.String())
 	}
 	return nil
+}
+
+// NormalizeOwner validates optional deployment ownership metadata.
+func NormalizeOwner(owner *wire.ServiceOwner) (*wire.ServiceOwner, error) {
+	if owner == nil {
+		return nil, nil
+	}
+	if !ownerPart.MatchString(owner.ProjectID) {
+		return nil, invalid("owner.projectId %q must match %s", owner.ProjectID, ownerPart.String())
+	}
+	if !ownerPart.MatchString(owner.DeploymentID) {
+		return nil, invalid("owner.deploymentId %q must match %s", owner.DeploymentID, ownerPart.String())
+	}
+	if !ownerPart.MatchString(owner.Environment) {
+		return nil, invalid("owner.environment %q must match %s", owner.Environment, ownerPart.String())
+	}
+	return &wire.ServiceOwner{
+		ProjectID:    owner.ProjectID,
+		DeploymentID: owner.DeploymentID,
+		Environment:  owner.Environment,
+	}, nil
 }
 
 func millis(field string, value int64, fallback time.Duration) (time.Duration, error) {
@@ -174,7 +199,11 @@ func NormalizeDeploy(name string, req wire.DeployRequest) (Deploy, error) {
 	if err != nil {
 		return Deploy{}, err
 	}
-	return Deploy{Target: target, Hosts: hosts, Prefix: prefix, Health: health, Drain: drain, MaxConns: conns}, nil
+	owner, err := NormalizeOwner(req.Owner)
+	if err != nil {
+		return Deploy{}, err
+	}
+	return Deploy{Target: target, Hosts: hosts, Prefix: prefix, Health: health, Drain: drain, MaxConns: conns, Owner: owner}, nil
 }
 
 func normalizeMaxConnections(n int) (int, error) {

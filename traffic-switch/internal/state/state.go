@@ -100,7 +100,8 @@ func (s Store) ProblemPath() string { return s.Path + ".unreadable" }
 // next start judges it again. It returns the problem as recorded, and an error when the record
 // could not be written, in which case the problem lives only as long as this process.
 func (s Store) Distrust(problem wire.StateProblem, now time.Time) (wire.StateProblem, error) {
-	aside := fmt.Sprintf("%s.unreadable-%s", s.Path, now.UTC().Format("20060102T150405.000000000Z"))
+	ts := now.UTC().Format("20060102T150405.000000000Z")
+	aside := fmt.Sprintf("%s.unreadable-%s", s.Path, ts)
 	problem.PreservedAs = &aside
 	if err := s.writeAtomic(s.ProblemPath(), problem); err != nil {
 		problem.PreservedAs = nil
@@ -110,6 +111,7 @@ func (s Store) Distrust(problem wire.StateProblem, now time.Time) (wire.StatePro
 		problem.PreservedAs = nil
 		return problem, s.writeAtomic(s.ProblemPath(), problem)
 	}
+	s.distrustOwners(ts)
 	return problem, syncDir(filepath.Dir(s.Path))
 }
 

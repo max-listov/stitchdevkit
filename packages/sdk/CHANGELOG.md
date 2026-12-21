@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.323.0 — 2026-12-21
+
+Isolates multi-project traffic-switch services with ownership and reconcile, exports read-only routes and tolerant host-app schemas, and fixes rollbacks.
+
+### Added
+
+- Add node-wide `devkit-switch` reconciliation and `catalog <-> devkit-switch <-> nginx` ingress parity checks to `devkit apps reconcile` and node switch inspection ([traffic-switch.md](../../docs/architecture/traffic-switch.md), [host-apps-operator.md](../../docs/architecture/host-apps-operator.md)).
+  - Restores missing switch services from active catalog rows, migrates owned legacy unscoped names in place without dropping traffic, backfills missing service owners, and flags stale targets, foreign route conflicts, and nginx vhosts bypassing `devkit-switch`.
+- Export declared catalog routes, boot readiness probes, and live `devkit-switch` binding status on `HostAppRow` and `node-snapshot-read` (`apps` section) ([node-contract.md](../../docs/architecture/node-contract.md), [host-apps-operator.md](../../docs/architecture/host-apps-operator.md)).
+  - Populates additive `routes` (`routeId`, `pathPrefix`, `upstream`, `switchBinding`) and `healthProbe` (`kind`, `path`, `url`) fields from active runtime manifests and live switch state without breaking existing strict snapshot readers.
+- Export browser-safe tolerant host-app row and snapshot read schemas (`CompatibleHostAppsSnapshotReadSchema`, `CompatibleHostAppRowReadSchema`, and nested route/probe/switch-binding schemas) from `stitchdevkit/release/read-only` and `stitchdevkit/release/contracts` ([node-contract.md](../../docs/architecture/node-contract.md)).
+  - Lets read-only consumers parse mixed-version `host-apps-snapshot` payloads directly without maintaining local schema copies or dropping forward-compatible fields.
+
+### Changed
+
+- Scope `devkit-switch` service names by project identity (`<projectId>-<deploymentId>-<environment>-<routeId>`) and enforce deployment `owner` metadata across deploy, replace, and atomic in-place `POST /v1/services/{name}/rename` ([traffic-switch.md](../../docs/architecture/traffic-switch.md)).
+  - Prevents multi-project nodes sharing `deploymentId`, `environment`, and `route.id` from overwriting one another's routes, refuses foreign ownership collisions with `409 owner-conflict`, keeps `GET /v1/status` backwards compatible unless `includeOwner=1` is requested, and transparently migrates owned legacy unscoped entries on deploy or reconcile.
+
+### Fixed
+
+- Allow `devkit rollback` to activate and publish retained releases whose sealed `runtime-manifest.json` differs from the current checkout's `devkit.config.ts` routes or boot probe ([production-runtime-manifest.md](../../docs/architecture/production-runtime-manifest.md)).
+  - Validates retained manifest integrity against `releaseSha`, deployment identity, `active.json`, `.release.json` `supervisorDefinitionSha256`, revision-bound systemd unit digests, and sealed boot probes while keeping forward `candidate` admission strict against drift and rejecting tampered retained artifacts.
+- Backfill missing `owner` metadata in `devkit-switch` for `singleInstance` `pause` services across pause, overlap co-deploy, disruptive handoff, settle, and reconcile paths ([traffic-switch.md](../../docs/architecture/traffic-switch.md)).
+  - Uses atomic in-place `POST /v1/services/{name}/rename` (`from === to`) so live traffic and `lastSwitchAt` stay uninterrupted while foreign deploys are blocked with `409 owner-conflict`.
+
 ## 0.322.0 — 2026-12-20
 
 Closes project declaration v1 reading, adds stopped dev-stand Next cache retention, fixes resident shutdown and Postgres drops, and canonicalizes types.
