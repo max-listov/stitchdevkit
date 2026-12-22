@@ -21,7 +21,7 @@ import { rollbackProject } from '../src/transports/rollback.ts';
 import { parseDeployRequest } from '../src/transports/schemas.ts';
 import { collectServingGarbage } from '../src/transports/serving-gc.ts';
 import { executeDeployTransport } from '../src/transports/transports.ts';
-import { verifyServingRelease } from '../src/transports/verify.ts';
+import { executeVerifyServingRelease } from '../src/transports/verify.ts';
 import {
   createLoopbackDeployFixture,
   loopbackReleasePlan,
@@ -306,7 +306,7 @@ describe('operator rollback command', () => {
       await rm(current);
       await symlink(path.join('releases', fixture.sha), current);
 
-      const verification = await verifyServingRelease({
+      const { verification } = await executeVerifyServingRelease({
         config: fixture.config,
         executables: fixture.executables,
       });
@@ -353,10 +353,12 @@ describe('operator rollback command', () => {
 
     /* The named command finishes it, and the same repeat is then a plain refusal. */
     expect(
-      await verifyServingRelease({
-        config: fixture.config,
-        executables: fixture.executables,
-      }),
+      (
+        await executeVerifyServingRelease({
+          config: fixture.config,
+          executables: fixture.executables,
+        })
+      ).verification,
     ).toMatchObject({ status: 'verified', sha: fixture.sha });
     await expect(
       rollbackProject(fixture.config, fixture.sha, fixture.executables),

@@ -1,15 +1,24 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
+import { nodeObservationStateRootForContext } from '../host-apps/paths.ts';
+import { registerNodeReleaseObservationSource } from '../node/observation/release-exporter.ts';
 import { sourceNotCaptured } from '../release/content-contract.ts';
+import { appendLifecycleEventFromAttempt } from '../release/lifecycle-events.ts';
 import { readReleasePassportFacts } from '../release/passport-read.ts';
 import type { ReleaseNodeContext } from '../runner/runner-node-context.ts';
 import { restoreRuntimeManifestRollbackIdentity } from '../runtime/manifest.ts';
 import { publishActiveRuntimeManifest } from '../runtime/manifest-publication.ts';
 import { readPublishedRuntimeManifestSha } from '../runtime/manifest-registry.ts';
-import { describeAttemptFailure, failureKind, writeReleaseAttempt } from './attempt.ts';
+import {
+  describeAttemptFailure,
+  failureKind,
+  writeReleaseAttempt,
+  writeReleaseInvocationPointer,
+} from './attempt.ts';
 import { runHostRequirements } from './candidate.ts';
-import type { ReleaseLogWindow } from './evidence-schema.ts';
+import { errorRecordText } from './error-record.ts';
+import type { ReleaseLogWindow, ReleaseMetadata } from './evidence-schema.ts';
 import { createReleaseLayout, getActiveReleaseSha } from './layout.ts';
 import { readReleaseMetadata } from './metadata.ts';
 import {
@@ -21,6 +30,7 @@ import { withResolvedNodeRuntimeLauncher } from './node-runtime-launcher.ts';
 import { withResolvedNodeSocketGrants } from './node-sockets.ts';
 import { withResolvedNodeTrafficSwitchAddress } from './node-traffic-switch.ts';
 import { type ReleaseOptions, ReleaseOptionsSchema } from './options-schema.ts';
+import { type ReleaseAttempt, ReleaseAttemptSchema } from './outcome-schema.ts';
 import { resolveReleasePlannedStages } from './planned-stages.ts';
 import { readReleasePrivateEnvironment } from './release-binding.ts';
 import { ReleaseInvocationIdSchema } from './schema-core.ts';
@@ -185,95 +195,163 @@ export async function verifyCurrentRelease(
   const startedAt = new Date().toISOString();
   const attemptId = randomUUID();
   const writeOutcome = async (failure: unknown | null): Promise<void> => {
-    await writeReleaseAttempt(
-      {
-        latest: layout.attemptReportPath,
-        archive: path.join(layout.attemptsRoot, `${sha}-${attemptId}.json`),
+    let metadata: ReleaseMetadata | null = null;
+    try {
+      metadata = await readReleaseMetadata(layout);
+    } catch {
+      // tolerates: missing or unreadable metadata must not mask the verification outcome itself.
+    }
+    const finishedAt = new Date().toISOString();
+    const durationMs = Math.max(0, Date.parse(finishedAt) - Date.parse(startedAt));
+    const observation = resolveReleaseObservationIdentity(project);
+    const attemptPath = path.join(layout.attemptsRoot, `${sha}-${attemptId}.json`);
+    const attempt = ReleaseAttemptSchema.parse({
+      ...(project.productRelease && metadata?.productRelease
+        ? { productRelease: metadata.productRelease }
+        : {}),
+      schemaVersion: 2,
+      attemptId,
+      invocationId: correlatedInvocationId,
+      releaseContent:
+        metadata?.releaseContent ??
+        (project.productRelease
+          ? sourceNotCaptured()
+          : { status: 'unavailable', reason: 'release-unit-not-declared' }),
+      prepareOperations: [],
+      prepareCommands: { count: 0, totalDurationMs: 0, totalWaitMs: 0 },
+      observation,
+      availability: {
+        status: 'not-measured',
+        targetBindingStrategy: project.processActivation.targetBindingStrategy,
+        interruptionMs: null,
       },
-      {
-        schemaVersion: 2,
-        attemptId,
-        invocationId: correlatedInvocationId,
-        releaseContent:
-          (await readReleaseMetadata(layout)).releaseContent ?? sourceNotCaptured(),
-        prepareOperations: [],
-        prepareCommands: { count: 0, totalDurationMs: 0, totalWaitMs: 0 },
-        observation: resolveReleaseObservationIdentity(project),
-        availability: {
-          status: 'not-measured',
-          targetBindingStrategy: project.processActivation.targetBindingStrategy,
-          interruptionMs: null,
-        },
+      command: 'verify',
+      sha,
+      previousSha: metadata ? metadata.previousSha : sha,
+      currentSha: await getActiveReleaseSha(layout),
+      status: failure === null ? 'verified' : 'failed',
+      stage: 'verify',
+      startedAt,
+      finishedAt,
+      failureCount: failure === null ? 0 : 1,
+      failureKind: failure === null ? null : failureKind(failure),
+      failureDetail: failure === null ? null : describeAttemptFailure(failure),
+      transitionAt: finishedAt,
+      transitionOrdinal: 0,
+      recovery: 'not-needed',
+      recoverySteps: [],
+      recoveryReasons: [],
+      releaseIntent: { status: 'not-provided' },
+      candidateDigest: null,
+      servingDigest: null,
+      publication: null,
+      candidateReused: false,
+      candidateSealReused: null,
+      database: {
+        mode: 'executed',
+        strategy: 'legacy',
+        ordering: project.database?.ordering ?? 'build-before-migrate',
+        stageEntered: false,
+        pendingDetected: false,
+        pendingFingerprint: null,
+        migrationsApplied: false,
+        restorePoint: null,
+        safety: null,
+        maintenance: null,
+        transition: null,
+        seedExecuted: false,
+        mutationPossible: false,
+      },
+      contentProgress: null,
+      content: null,
+      plan: plan ?? null,
+      gateEvidence: null,
+      processActivation: metadata?.processActivation ?? null,
+      plannedStages: resolveReleasePlannedStages({
         command: 'verify',
-        sha,
-        previousSha: sha,
-        currentSha: await getActiveReleaseSha(layout),
-        status: failure === null ? 'verified' : 'failed',
-        stage: 'verify',
-        startedAt,
-        finishedAt: new Date().toISOString(),
-        failureCount: failure === null ? 0 : 1,
-        failureKind: failure === null ? null : failureKind(failure),
-        failureDetail: failure === null ? null : describeAttemptFailure(failure),
-        transitionAt: new Date().toISOString(),
-        transitionOrdinal: 0,
-        recovery: 'not-needed',
-        recoverySteps: [],
-        recoveryReasons: [],
-        releaseIntent: { status: 'not-provided' },
-        candidateDigest: null,
-        servingDigest: null,
-        publication: null,
-        candidateReused: false,
-        candidateSealReused: null,
-        database: {
-          mode: 'executed',
-          strategy: 'legacy',
-          ordering: project.database?.ordering ?? 'build-before-migrate',
-          stageEntered: false,
-          pendingDetected: false,
-          pendingFingerprint: null,
-          migrationsApplied: false,
-          restorePoint: null,
-          safety: null,
-          maintenance: null,
-          transition: null,
-          seedExecuted: false,
-          mutationPossible: false,
-        },
-        contentProgress: null,
-        content: null,
-        plan: plan ?? null,
-        gateEvidence: null,
-        processActivation: null,
-        plannedStages: resolveReleasePlannedStages({
-          command: 'verify',
-          hasActiveRelease: true,
-          mutationBeforeBuild: false,
-          contentSelected: false,
-        }),
-        stages: [],
-        cleanup: null,
-        freshVerification: null,
-        snapshotBase: null,
-        snapshotParent: null,
-        workspace: null,
-        coldPrepare: null,
-        prepareCache: null,
-        slowestCommands: [],
-        gateCaches: [],
-        buildCaches: [],
-        buildInputFingerprints: {},
-        /* Standalone verification carries no operator invocation to index. */
-        abandonment: null,
-        lifecycleNotification: { delivery: 'not-configured', detail: null },
-        invocationIndexFailure: null,
-        observationFailure: null,
-        logArtifacts: [],
-        probeAttempts: {},
-        probeAttemptEvidence: {},
-      },
+        hasActiveRelease: true,
+        mutationBeforeBuild: false,
+        contentSelected: false,
+      }),
+      stages: [{ id: 'verify', startedAt, finishedAt, durationMs }],
+      cleanup: null,
+      freshVerification:
+        failure === null ? { sha, startedAt, finishedAt, durationMs } : null,
+      snapshotBase: null,
+      snapshotParent: null,
+      workspace: null,
+      coldPrepare: null,
+      prepareCache: null,
+      slowestCommands: [],
+      gateCaches: [],
+      buildCaches: [],
+      buildInputFingerprints: {},
+      abandonment: null,
+      lifecycleNotification: { delivery: 'not-configured', detail: null },
+      invocationIndexFailure: null,
+      observationFailure: null,
+      logArtifacts: [],
+      probeAttempts: {},
+      probeAttemptEvidence: {},
+    });
+    await writeReleaseAttempt(
+      { latest: layout.attemptReportPath, archive: attemptPath },
+      attempt,
     );
+    if (correlatedInvocationId === null) return;
+    let invocationIndexFailure: ReleaseAttempt['invocationIndexFailure'] = null;
+    try {
+      await writeReleaseInvocationPointer(
+        path.join(layout.invocationsRoot, `${correlatedInvocationId}.json`),
+        attempt,
+      );
+    } catch (error) {
+      const detail = errorRecordText(error);
+      invocationIndexFailure = { detail, observedAt: new Date().toISOString() };
+      console.error(`Invocation index update failed: ${detail}`);
+    }
+    let observationFailure: ReleaseAttempt['observationFailure'] = null;
+    try {
+      if (observation && nodeContext.nodeStateRoot && nodeContext.nodeProfileFile) {
+        const registration = await registerNodeReleaseObservationSource({
+          identity: observation,
+          runtimeRoot: layout.runtimeRoot,
+          stateRoot: nodeObservationStateRootForContext({
+            stateRoot: nodeContext.nodeStateRoot,
+            profileFile: nodeContext.nodeProfileFile,
+          }),
+        });
+        if (registration === 'conflict') {
+          observationFailure = {
+            detail: 'node-release-observation-source-conflict',
+            observedAt: new Date().toISOString(),
+          };
+        }
+      }
+    } catch (error) {
+      observationFailure = {
+        detail: errorRecordText(error),
+        observedAt: new Date().toISOString(),
+      };
+    }
+    try {
+      await appendLifecycleEventFromAttempt({
+        runtimeRoot: layout.runtimeRoot,
+        attempt,
+        attemptPath,
+      });
+    } catch (error) {
+      observationFailure ??= {
+        detail: errorRecordText(error),
+        observedAt: new Date().toISOString(),
+      };
+    }
+    if (invocationIndexFailure !== null || observationFailure !== null) {
+      await writeReleaseAttempt(
+        { latest: layout.attemptReportPath, archive: attemptPath },
+        { ...attempt, invocationIndexFailure, observationFailure },
+      );
+    }
   };
   try {
     await verifyCurrentReleaseEvidence(

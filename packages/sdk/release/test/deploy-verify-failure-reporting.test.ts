@@ -11,7 +11,7 @@ import { verifyRelease } from '../src/engine/stages/verify.ts';
 import type { ReleaseProcessSnapshot } from '../src/process/process-binding.ts';
 import { failedReleaseResult, formatReleaseResult } from '../src/release/result.ts';
 import type { ReleaseCommandResult } from '../src/release/result-schema.ts';
-import { verifyServingRelease } from '../src/transports/verify.ts';
+import { executeVerifyServingRelease } from '../src/transports/verify.ts';
 import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import {
   ATTEMPT_ID,
@@ -43,10 +43,12 @@ describe('deploy verify and deploy failure reason reporting', () => {
       }),
     });
     expect(
-      await verifyServingRelease({
-        config: emptyStderr.config,
-        executables: emptyStderr.executables,
-      }),
+      (
+        await executeVerifyServingRelease({
+          config: emptyStderr.config,
+          executables: emptyStderr.executables,
+        })
+      ).verification,
     ).toEqual({
       schema: 'release-serving-verification/v1',
       status: 'failed',
@@ -68,10 +70,12 @@ describe('deploy verify and deploy failure reason reporting', () => {
       }),
     });
     expect(
-      await verifyServingRelease({
-        config: noisyStderr.config,
-        executables: noisyStderr.executables,
-      }),
+      (
+        await executeVerifyServingRelease({
+          config: noisyStderr.config,
+          executables: noisyStderr.executables,
+        })
+      ).verification,
     ).toMatchObject({
       status: 'failed',
       attemptId: ATTEMPT_ID,
@@ -91,10 +95,12 @@ describe('deploy verify and deploy failure reason reporting', () => {
       }),
     });
     expect(
-      await verifyServingRelease({
-        config: staleFailed.config,
-        executables: staleFailed.executables,
-      }),
+      (
+        await executeVerifyServingRelease({
+          config: staleFailed.config,
+          executables: staleFailed.executables,
+        })
+      ).verification,
     ).toEqual({
       schema: 'release-serving-verification/v1',
       status: 'failed',
@@ -113,10 +119,12 @@ describe('deploy verify and deploy failure reason reporting', () => {
       }),
     });
     expect(
-      await verifyServingRelease({
-        config: staleVerified.config,
-        executables: staleVerified.executables,
-      }),
+      (
+        await executeVerifyServingRelease({
+          config: staleVerified.config,
+          executables: staleVerified.executables,
+        })
+      ).verification,
     ).toEqual({
       schema: 'release-serving-verification/v1',
       status: 'failed',
@@ -131,10 +139,12 @@ describe('deploy verify and deploy failure reason reporting', () => {
       attemptTemplate: null,
     });
     expect(
-      await verifyServingRelease({
-        config: missingAttempt.config,
-        executables: missingAttempt.executables,
-      }),
+      (
+        await executeVerifyServingRelease({
+          config: missingAttempt.config,
+          executables: missingAttempt.executables,
+        })
+      ).verification,
     ).toEqual({
       schema: 'release-serving-verification/v1',
       status: 'failed',

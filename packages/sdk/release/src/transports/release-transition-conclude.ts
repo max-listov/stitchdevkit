@@ -61,7 +61,7 @@ export async function concludeReleaseTransition(input: {
   let transition: ReleaseTransition | null = null;
   let gathering: string | null = null;
   try {
-    if (result.command === 'rollback')
+    if (!config.project.runtimeRoot && resolveReleaseObservationIdentity(config.project))
       config = await bindRemoteDeploymentRuntime(config, input.executables?.ssh ?? 'ssh');
     const [servingAfter, versions, summary] = await Promise.all([
       result.rollback

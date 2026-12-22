@@ -145,6 +145,7 @@ export async function runRelease(
         nodeProfileFile: options.nodeProfileFile,
       },
       options.sha,
+      options.invocationId,
     );
   }
   const run = () => withReleaseDiskClaimLifecycle(() => runReleaseOwned(...args));

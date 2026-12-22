@@ -3,7 +3,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { GitShaSchema } from '../../../src/index.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
-import { ReleaseAttemptSchema } from '../engine/outcome-schema.ts';
+import { type ReleaseAttempt, ReleaseAttemptSchema } from '../engine/outcome-schema.ts';
 import { childFailureText } from './child-failure-text.ts';
 import { readReleaseEvidence } from './outcome-read.ts';
 import { runServingRunner } from './serving-runner.ts';
@@ -31,13 +31,26 @@ type ServingReleaseVerification = z.infer<typeof ServingReleaseVerificationSchem
  * way a cancel does, runs `verify` under the production lock every release
  * takes, and reads the attempt it wrote.
  */
-export async function verifyServingRelease(input: {
+interface ServingReleaseVerificationExecution {
+  readonly verification: ServingReleaseVerification;
+  readonly invocationId: string;
+  readonly startedAt: string;
+  readonly finishedAt: string;
+  readonly attempt: ReleaseAttempt | null;
+}
+
+/**
+ * Execute `verify` on the serving release and return both the public verification summary and the
+ * correlated attempt / invocation metadata needed to conclude the release transition.
+ */
+export async function executeVerifyServingRelease(input: {
   config: ReleaseDeployConfig;
   executables?: { ssh?: string; scp?: string };
-}): Promise<ServingReleaseVerification> {
+}): Promise<ServingReleaseVerificationExecution> {
   const { config } = input;
   const ssh = input.executables?.ssh ?? 'ssh';
   const invocationId = randomUUID();
+  const startedAt = new Date().toISOString();
   const run = await runServingRunner({
     config,
     command: `verify --invocation-id ${invocationId}`,
@@ -45,6 +58,7 @@ export async function verifyServingRelease(input: {
     purpose: 'verification',
     ...(input.executables ? { executables: input.executables } : {}),
   });
+  const finishedAt = new Date().toISOString();
   const sha = run.sha;
   const stderrDetail =
     run.exitCode === 0 ? null : childFailureText(run.stderr, '') || null;
@@ -73,7 +87,7 @@ export async function verifyServingRelease(input: {
       : null;
   const verified = run.exitCode === 0 && ours?.status === 'verified';
   const failedAttempt = ours?.status === 'failed' ? ours : null;
-  return ServingReleaseVerificationSchema.parse({
+  const verification = ServingReleaseVerificationSchema.parse({
     schema: 'release-serving-verification/v1',
     status: verified ? 'verified' : 'failed',
     sha,
@@ -87,4 +101,11 @@ export async function verifyServingRelease(input: {
           ? `remote verify exited with code ${run.exitCode}`
           : 'the node wrote no verification attempt')),
   });
+  return {
+    verification,
+    invocationId,
+    startedAt,
+    finishedAt,
+    attempt: ours,
+  };
 }

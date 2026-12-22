@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.324.2 — 2026-12-22
+
+Concludes release transitions, calls terminal deploy observers, and records verified lifecycle events after successful deploy verify.
+
+### Fixed
+
+- Conclude release transitions, invoke `deployObserver.terminal`, and record node observation lifecycle events after a successful `devkit deploy verify` ([release-engine.md](../../docs/architecture/release-engine.md)).
+  - Preserves `previousSha`, `processActivation`, `productRelease`, and stage timing from release metadata, writes the invocation pointer and `release.lifecycle/v1` event when an invocation ID is present, resolves node-assigned `runtimeRoot` before delivering `release-transition/v4` to `stateDirectory` and `deployObserver.terminal`, and keeps failed `deploy verify` runs silent with exit code 1.
+
 ## 0.324.1 — 2026-12-22
 
 Updates StitchKit to 0.148.2, rebuilds or guards stale packages in preview add, retries HTTP readiness on startup, and fixes changelog scans.
