@@ -2,7 +2,9 @@ import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../../test/fixtures/temp-root.ts';
 import { defineReleaseDeployConfig } from '../../src/contract/deploy-config.ts';
+import type { ReleaseObservationIdentity } from '../../src/contract/observation.ts';
 import { ReleaseAttemptSchema } from '../../src/engine/outcome-schema.ts';
+import type { ProcessActivationEvidence } from '../../src/process/process-activation.ts';
 import { nodeHoldingDeployment } from './node-holding-deployment.ts';
 import { VERIFY_HOST_IDENTITY, verifyHostProject } from './verify-host-project.ts';
 
@@ -18,6 +20,9 @@ export function buildAttemptTemplate(overrides: {
   failureDetail: string | null;
   invocationId?: string | null;
   attemptId?: string;
+  previousSha?: string | null;
+  processActivation?: ProcessActivationEvidence | null;
+  observation?: ReleaseObservationIdentity | null;
 }) {
   const now = new Date().toISOString();
   const placeholderId = '99999999-9999-4999-8999-999999999999';
@@ -31,7 +36,7 @@ export function buildAttemptTemplate(overrides: {
     releaseContent: { status: 'unavailable', reason: 'source-not-captured' },
     prepareOperations: [],
     prepareCommands: { count: 0, totalDurationMs: 0, totalWaitMs: 0 },
-    observation: null,
+    observation: overrides.observation ?? null,
     availability: {
       status: 'not-measured',
       targetBindingStrategy: 'disruptive',
@@ -39,7 +44,7 @@ export function buildAttemptTemplate(overrides: {
     },
     command: 'verify',
     sha: SHA,
-    previousSha: SHA,
+    previousSha: overrides.previousSha === undefined ? SHA : overrides.previousSha,
     currentSha: SHA,
     status: overrides.status,
     stage: 'verify',
@@ -78,9 +83,9 @@ export function buildAttemptTemplate(overrides: {
     content: null,
     plan: null,
     gateEvidence: null,
-    processActivation: null,
-    plannedStages: null,
-    stages: [],
+    processActivation: overrides.processActivation ?? null,
+    plannedStages: ['verify'],
+    stages: [{ id: 'verify', startedAt: now, finishedAt: now, durationMs: 0 }],
     cleanup: null,
     freshVerification: null,
     snapshotBase: null,
@@ -164,6 +169,9 @@ if [[ "$cmd" == *"release-runner.js verify"* ]]; then
     printf '%s\\n' ${JSON.stringify(scenario.verifyStderr)} >&2
   fi
   exit ${scenario.verifyExitCode}
+fi
+if [[ "$cmd" == *"'release-transition'"* ]]; then
+  exec bash -c "$cmd"
 fi
 if [[ "$cmd" == "'apps' "* ]]; then
   exec ${JSON.stringify(node.ssh)} "$@"

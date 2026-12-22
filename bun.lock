@@ -24,7 +24,7 @@
     },
     "packages/sdk": {
       "name": "stitchdevkit",
-      "version": "0.324.1",
+      "version": "0.324.2",
       "bin": {
         "devkit": "./release/src/devkit-cli.ts",
       },
