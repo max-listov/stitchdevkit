@@ -4,7 +4,7 @@ description: Iterating on StitchDevKit changes directly on fleet nodes and consu
 type: architecture
 status: active
 created: 2026-12-01 20:35 +08:00
-updated: 2026-12-18 12:49 +04:00
+updated: 2026-12-21 22:10 +04:00
 ---
 
 # Fast reversible dev delivery
@@ -132,7 +132,13 @@ checkout to `previewPackage`. For a package whose owner publishes a local dev ar
 ### Layout, pinning, and single-copy guarantee
 
 1. **Archive:** For a package directory, `add` runs `bun pm pack` (so the package's `prepack`
-   builds it); for `stitchdevkit`, it spawns `bun --no-env-file <source>/src/package-cli.ts
+   builds it). When the package declares `scripts.build` without `scripts.prepack` (and `prepare`
+   is not already a direct `build` call), `add` runs `bun run build` before `bun pm pack` and
+   checks that declared built entry files under `dist`/`build`/`lib`/`out` exist. When neither
+   `prepack` nor `build` is declared, `add` refuses with `package-preview-build-missing` or
+   `package-preview-stale-build` if declared built output under `dist`/`build`/`lib`/`out` is
+   missing or older than `src/` (packages whose sources are the shipped payload pass untouched).
+   For `stitchdevkit`, `add` spawns `bun --no-env-file <source>/src/package-cli.ts
    --review-tree --no-cache` with `DEVKIT_LIBRARY_BUILD_CACHE` cleared so compiled binaries and
    older installed CLIs pack the target tree directly. For a `.tgz`, `add` checks its SHA-256
    against `--sha256` and reads `package/package.json` before writing anything

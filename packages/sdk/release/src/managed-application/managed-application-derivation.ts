@@ -1,11 +1,7 @@
 import { createSystemdSupervisor } from '../adapters/systemd.ts';
 import type { SystemdSupervisorDriver } from '../adapters/systemd-host-driver.ts';
 import type { ReleaseProbe } from '../contract/adapters.ts';
-import {
-  addressBootProbe,
-  type DeclaredBootProbe,
-  isRoleHttpBootProbe,
-} from '../contract/boot-probe.ts';
+import type { DeclaredBootProbe } from '../contract/boot-probe.ts';
 import type { ReleaseCommand } from '../contract/command-schema.ts';
 import { DEFAULT_MANAGED_LOG_LIFECYCLE } from '../contract/managed-log-lifecycle.ts';
 import type { ReleaseProjectInput } from '../contract/project.ts';
@@ -16,7 +12,10 @@ import {
   type ResolvedApplicationRole,
   resolveApplicationRoles,
 } from './application-role.ts';
-import { managedApplicationStateReleaseProbe } from './managed-application-readiness.ts';
+import {
+  managedApplicationHttpReadinessProbe,
+  managedApplicationStateReleaseProbe,
+} from './managed-application-readiness.ts';
 import {
   DEFAULT_SYSTEMD_FALLBACK_BOOT_PROBE,
   DEFAULT_SYSTEMD_PROCESS_BOOT_PROBE,
@@ -101,17 +100,6 @@ export function derivedProbes(
  * omission: activation's own process evidence covers it, and inventing a probe
  * would be inventing a verdict.
  */
-function readDottedField(payload: unknown, fieldPath: string): unknown {
-  let current: unknown = payload;
-  for (const segment of fieldPath.split('.')) {
-    if (typeof current !== 'object' || current === null || !(segment in current)) {
-      return undefined;
-    }
-    current = Reflect.get(current, segment);
-  }
-  return current;
-}
-
 function readinessFromDeclaration(
   probe: DeclaredBootProbe,
   role: Pick<ResolvedApplicationRole, 'processName' | 'portEnvironmentName'>,
@@ -120,56 +108,7 @@ function readinessFromDeclaration(
     return managedApplicationStateReleaseProbe({ timeoutMs: probe.timeoutMs });
   }
   if (probe.kind !== 'http') return null;
-  const timeoutMs = probe.timeoutMs;
-  const expectedJson = isRoleHttpBootProbe(probe) ? probe.json : undefined;
-  return {
-    async verify(context): Promise<undefined> {
-      /* A role's path is addressed on the port the node issued the process this release bound. */
-      const variable = role.portEnvironmentName;
-      const addressed = addressBootProbe(probe, {
-        process: role.processName,
-        variable,
-        port:
-          variable === null
-            ? undefined
-            : context.processBindings[role.processName]?.releaseEnvironment?.[variable],
-      });
-      if (addressed.kind !== 'http') return undefined;
-      const url = addressed.url;
-      const response = await fetch(url, {
-        ...(addressed.headers !== undefined ? { headers: addressed.headers } : {}),
-        signal: AbortSignal.timeout(timeoutMs),
-      }).catch((error: unknown) => {
-        throw new Error(
-          `managed application readiness: ${url} did not answer within ${timeoutMs}ms: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      });
-      if (!response.ok) {
-        throw new Error(
-          `managed application readiness: ${url} answered ${response.status}`,
-        );
-      }
-      if (expectedJson !== undefined) {
-        let payload: unknown;
-        try {
-          payload = await response.json();
-        } catch (error: unknown) {
-          throw new Error(
-            `managed application readiness: ${url} returned non-JSON body: ${error instanceof Error ? error.message : String(error)}`,
-          );
-        }
-        for (const [fieldPath, expected] of Object.entries(expectedJson)) {
-          const actual = readDottedField(payload, fieldPath);
-          if (actual !== expected) {
-            throw new Error(
-              `managed application readiness: ${url} expected ${fieldPath}=${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`,
-            );
-          }
-        }
-      }
-      return undefined;
-    },
-  };
+  return managedApplicationHttpReadinessProbe({ probe, role });
 }
 
 export function readinessProbeId(

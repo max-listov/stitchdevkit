@@ -5,7 +5,7 @@ export const SYNTHETIC_COMPONENTS_ONLY =
   /^(?:Publish (?:selected components:[^\n]*|\d+ selected components\.(?:\n\n(?:- [^\n]+(?:\n|$))+)?)|Verify check-only release \(no deployable components selected\)\.)$/;
 const COMPONENT_HEADING = /^### +(\S+)[^\n]*$/;
 const CHANGELOG_CATEGORY_HEADING =
-  /^### +(?:⚠️?\s*Breaking changes|Security|Highlights|Added|Changed|Deprecated|Removed|Fixed)\s*$/iu;
+  /^### +(?:(?:⚠\uFE0F?\s*)?Breaking changes|Security|Highlights|Added|Changed|Deprecated|Removed|Fixed)\s*$/iu;
 
 interface ScannedLine {
   text: string;

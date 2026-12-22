@@ -27,6 +27,7 @@ import {
 } from './consumer-update/schemas.ts';
 import { isMissing, lstatOrNull, readdirOrEmpty } from './fs-presence.ts';
 import { DEVKIT_PACKAGE_NAME } from './package-identity.ts';
+import { packPackageTreeWithBuildGuard } from './package-preview-build.ts';
 import {
   canonicalPreviewArchiveRel,
   PACKAGE_PREVIEW_DIR_REL,
@@ -202,7 +203,11 @@ export async function packageTreeSource(
   };
 }
 
-/** Pack the tree at `packageRoot` into the empty `scratch` (`bun pm pack` by default) and name the one archive. */
+/**
+ * Pack the tree at `packageRoot` into the empty `scratch` (`bun pm pack` by default, preceded by
+ * `bun run build` when the package declares `scripts.build` without `prepack`, and guarded against
+ * stale/missing built outputs) and name the one archive.
+ */
 export async function packPackageTree(
   packageRoot: string,
   scratch: string,
@@ -211,11 +216,19 @@ export async function packPackageTree(
   await (
     pack ??
     ((cwd, destination) =>
-      runPreviewCommand(
-        ['bun', 'pm', 'pack', '--destination', destination, '--quiet'],
-        cwd,
-        'bun pm pack',
-      ).then(() => undefined))
+      packPackageTreeWithBuildGuard({
+        packageRoot: cwd,
+        runBuild: (dir) =>
+          runPreviewCommand(['bun', 'run', 'build'], dir, 'bun run build').then(
+            () => undefined,
+          ),
+        runPack: (dir) =>
+          runPreviewCommand(
+            ['bun', 'pm', 'pack', '--destination', destination, '--quiet'],
+            dir,
+            'bun pm pack',
+          ).then(() => undefined),
+      }))
   )(packageRoot, scratch);
   const packed = (await readdirOrEmpty(scratch)).filter((entry) =>
     entry.endsWith('.tgz'),

@@ -10,6 +10,10 @@ import {
   type SupersededDeploymentState,
   type SupersededVersion,
 } from '../src/product/product-changelog.ts';
+import {
+  splitCategoryParts,
+  splitComponentParts,
+} from '../src/product/product-changelog-scan.ts';
 import { RELEASE_PROGRESS_TEXT_MAX } from '../src/progress/progress-contract.ts';
 import {
   splitLeadingChangelogSummary,
@@ -899,5 +903,62 @@ describe('returning proven-unserved version notes to Unreleased', () => {
     expect(
       splitLeadingChangelogSummary(mergedInvalidNotes).hasExtraLeadingParagraph,
     ).toBe(true);
+  });
+
+  test('treats Breaking changes with or without warning emoji as a category heading rather than an unknown component', () => {
+    for (const heading of [
+      '### Breaking changes',
+      '### ⚠ Breaking changes',
+      '### ⚠️ Breaking changes',
+    ]) {
+      const body = `Summary line for release.\n\n### Highlights\n\n- Main change.\n\n${heading}\n\n- Old endpoint removed.\n`;
+      const componentSplit = splitComponentParts(body);
+      expect(componentSplit.parts).toEqual([]);
+      expect(componentSplit.preamble).toBe(body);
+
+      const categorySplit = splitCategoryParts(body);
+      expect(categorySplit.parts.map((part) => part.headingLine)).toEqual([
+        '### Highlights',
+        heading,
+      ]);
+
+      const changelog = `# Changelog\n\n## Unreleased\n\n${body}\n${earlier}`;
+      const cut = nextVersionNotes(changelog, '2026.12.21.1', {
+        ...changedDelivery,
+        components: ['api', 'app'],
+      });
+      expect(cut).not.toBeNull();
+      expect(cut).not.toContain('## Unreleased');
+      expect(cut).toContain(`## 2026.12.21.1 — 2026-12-21\n\n${body}`);
+    }
+
+    /* Negative control: an unselected component heading still stays under Unreleased. */
+    const withForeignComponent = [
+      '# Changelog',
+      '',
+      '## Unreleased',
+      '',
+      'Summary line for release.',
+      '',
+      '### Breaking changes',
+      '',
+      '- Old endpoint removed.',
+      '',
+      '### worker',
+      '',
+      '- Queue batching updated.',
+      '',
+      earlier,
+    ].join('\n');
+    const cut = nextVersionNotes(withForeignComponent, '2026.12.21.1', {
+      ...changedDelivery,
+      components: ['api', 'app'],
+    });
+    expect(cut).not.toBeNull();
+    expect(cut).toContain('## Unreleased\n\n### worker\n\n- Queue batching updated.');
+    const released = productReleaseNotes(cut ?? '', '2026.12.21.1');
+    expect(released).toContain('### Breaking changes');
+    expect(released).toContain('- Old endpoint removed.');
+    expect(released).not.toContain('### worker');
   });
 });

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.324.1 — 2026-12-22
+
+Updates StitchKit to 0.148.2, rebuilds or guards stale packages in preview add, retries HTTP readiness on startup, and fixes changelog scans.
+
+### Changed
+
+- Upgrade the bundled `stitchkit` dependency to `0.148.2` (and `stitchkit-tui` dev dependency to `0.5.22`).
+
+### Fixed
+
+- Stop `devkit preview add` from packing stale `dist` artifacts when a package tree has edits newer than its build output ([dev-delivery.md](../../docs/architecture/dev-delivery.md)).
+  - Runs `bun run build` before `bun pm pack` when `scripts.build` is declared without `scripts.prepack` (or a direct-build `prepare`), verifies declared built entry files under `dist`/`build`/`lib`/`out`, refuses stale or missing built outputs without a build script (`package-preview-stale-build`, `package-preview-build-missing`), and leaves source-only packages unchanged.
+- Poll managed application HTTP readiness probes until `timeoutMs` instead of failing immediately on a cold-start `ECONNREFUSED`.
+  - Retries connection errors and `5xx` responses across the role's declared timeout window, checks role process liveness to fail fast if the supervised unit exits, fails immediately on `4xx` or JSON mismatches, and reports the actual elapsed wait time.
+- Treat `### Breaking changes` without a warning emoji as a Keep a Changelog category heading in `product-changelog-scan`.
+  - Makes the optional warning emoji and variation selector (`⚠\uFE0F?`) an atomic optional group so `### Breaking changes` is carried into the cut release instead of being classified as an unknown component under `## Unreleased`.
+
 ## 0.324.0 — 2026-12-21
 
 Blocks build-workspace and owner-home-path leaks, adds post-build hooks and private-names scanning, and flags CJS path globals in ESM.
