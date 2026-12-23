@@ -105,6 +105,9 @@ await Bun.build({
 });
 ```
 
+A build that runs other builds inside needs the plugin in each `Bun.build` whose program imports DevKit, with
+that program's own entrypoint. In the outer one alone it does not help, and the refusal reads the same.
+
 `overrides` for StitchKit are not needed. An export the project's version lacks fails the build by name.
 
 ### A site of files

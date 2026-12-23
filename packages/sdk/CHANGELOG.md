@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.329.1 — 2026-12-23
+
+Says that every nested build needs the plugin that keeps one StitchKit in a bundle.
+
+### Changed
+
+- Say in the README that `programStitchkitProvider` belongs in each `Bun.build` whose program imports DevKit: in the outer build alone it changes nothing ([README.md](./README.md#bundling-a-program-that-imports-devkit)).
+
 ## 0.329.0 — 2026-12-23
 
 Drops three lint rules that refused correct code, reads internal package names and long changelogs, and moves to StitchKit 0.150.0.
