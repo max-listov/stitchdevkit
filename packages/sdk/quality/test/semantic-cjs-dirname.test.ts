@@ -276,7 +276,7 @@ describe('no-cjs-dirname-filename semantic rule', () => {
         {
           schemaVersion: 1,
           identity: { repositoryId: 'example/verdict-app' },
-          rules: { scan: { roots: ['src'] } },
+          rules: { noBiomeProfile: 'a fixture', scan: { roots: ['src'] } },
         },
         null,
         2,

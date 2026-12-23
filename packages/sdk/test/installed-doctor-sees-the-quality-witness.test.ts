@@ -84,7 +84,7 @@ async function installedGateConsumer() {
     `${JSON.stringify({
       schemaVersion: 1,
       identity: { repositoryId: 'owner/fixture' },
-      rules: { scan: { roots: ['src'] } },
+      rules: { noBiomeProfile: 'a fixture', scan: { roots: ['src'] } },
     })}\n`,
   );
   await requireProcess(
@@ -150,6 +150,22 @@ test('the installed doctor sees the Quality witness of the installed gate, and r
   );
   expect(witnessed.doctor.state).toBe('verified');
   expect(witnessed.doctor.ready).toBe(true);
+  expect(witnessed.doctor.checks.find(({ id }) => id === 'code-rules')).toMatchObject({
+    status: 'passed',
+    detail: expect.stringContaining('declined by rules.noBiomeProfile — a fixture'),
+  });
+
+  /* The same tree without a word about its code rules: the doctor names that by itself. */
+  const passportFile = path.join(root, '.passport.json');
+  const declining = await readFile(passportFile, 'utf8');
+  await writeFile(passportFile, declining.replace('"noBiomeProfile":"a fixture",', ''));
+  const silent = await gateWith(['echo a gate with no quality in it']);
+  expect(silent.doctor.checks.find(({ id }) => id === 'code-rules')).toMatchObject({
+    status: 'failed',
+    blocking: false,
+    detail: expect.stringContaining('devkit quality connect'),
+  });
+  await writeFile(passportFile, declining);
 
   const unwitnessed = await gateWith(['echo a gate with no quality in it']);
   expect(unwitnessed.gates).toBe('executed');

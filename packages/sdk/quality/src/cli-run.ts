@@ -2,6 +2,7 @@ import { parseArguments } from './cli-arguments.ts';
 import { runBacklog } from './cli-backlog.ts';
 import { runCheck } from './cli-check.ts';
 import { runClientSourceNames } from './cli-client-source-names.ts';
+import { runConnect } from './cli-connect.ts';
 import { type CliCommand, CliExit, type ProcessEnvironment } from './cli-context.ts';
 import { runDeclaredRequirements } from './cli-declared-requirements.ts';
 import { runDocBlocks } from './cli-doc-blocks.ts';
@@ -34,6 +35,7 @@ import { runTestCommand } from './test-runner.ts';
 const OPERATIONS: Record<string, CliCommand> = {
   scan: runScan,
   check: runCheck,
+  connect: runConnect,
   imports: runImports,
   policy: runPolicy,
   'policy-profile': runPolicyProfile,

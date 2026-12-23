@@ -56,6 +56,7 @@ let library: Promise<NotifyLibrary> | null = null;
  */
 function notifyLibrary(): Promise<NotifyLibrary> {
   library ??= (async () => {
+    // load-on-demand: bun:ffi exists only in Bun, and this module is loaded under Node too.
     const { dlopen, FFIType, ptr, read } = await loadOnDemand(() => import('bun:ffi'));
     /* glibc's soname; a C library of another name (musl) fails here, and the failure names it. */
     const { symbols } = dlopen('libc.so.6', {

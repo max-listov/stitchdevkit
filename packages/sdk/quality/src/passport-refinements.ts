@@ -35,6 +35,8 @@ interface RefinablePassport {
   };
   rules?: {
     referenceFields?: DeclaredReferenceFields;
+    biomeProfile?: unknown;
+    noBiomeProfile?: string;
   };
   domain?: z.infer<typeof DeclaredDomainSchema>;
   presentation?: {
@@ -118,6 +120,15 @@ export function refinePassport(
       });
     }
   }
+  if (
+    declaration.rules?.noBiomeProfile !== undefined &&
+    declaration.rules.biomeProfile !== undefined
+  )
+    context.addIssue({
+      code: 'custom',
+      path: ['rules', 'noBiomeProfile'],
+      message: 'declines the profile rules.biomeProfile declares; keep one of the two',
+    });
   const defaults = [
     {
       path: ['layout', 'documentationRoots'],

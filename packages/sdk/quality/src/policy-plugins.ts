@@ -112,6 +112,17 @@ export function isParametrised(template: string): boolean {
   return /%%(?:boundary|block):/u.test(template);
 }
 
+/**
+ * The rules written into a project, by file name. Named here because the directory they are in is read
+ * from a project's configuration where the templates themselves may be out of reach (a compiled node
+ * program); a test holds the list to the templates.
+ */
+export const PARAMETRISED_RULES: ReadonlySet<string> = new Set([
+  'no-native-inline-style.grit',
+  'no-raw-ui-primitives.grit',
+  'stitchkit-consumer-contract.grit',
+]);
+
 /** The shipped rules of one kind that the declaration has not deferred. */
 function adoptedOfKind(input: {
   declaration: PolicyDeclaration;

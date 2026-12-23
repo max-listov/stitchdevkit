@@ -279,10 +279,23 @@ export function createProjectReader(
     return named;
   }
 
+  async function productNameOf(roots: readonly string[]): Promise<string | null> {
+    for (const dir of roots) {
+      const name = (await declarationOf(dir))?.productName ?? null;
+      if (name !== null) return name;
+    }
+    return null;
+  }
+
   return {
     async describe(directory) {
       const { faces, ...found } = await locate(directory);
-      return { ...found, presentation: (await faceOf(faces))?.face ?? null };
+      const productName = found.project === null ? null : await productNameOf(faces);
+      return {
+        ...found,
+        ...(productName === null ? {} : { productName }),
+        presentation: (await faceOf(faces))?.face ?? null,
+      };
     },
     async picture(directory, sha256) {
       const found = await faceOf((await locate(directory)).faces);

@@ -20,7 +20,7 @@ const QUALITY = `bun ${QUALITY_CLI} check`;
 const PASSPORT = `${JSON.stringify({
   schemaVersion: 1,
   identity: { repositoryId: 'owner/fixture' },
-  rules: { scan: { roots: ['src'] } },
+  rules: { noBiomeProfile: 'a fixture', scan: { roots: ['src'] } },
 })}\n`;
 /** A rules-bearing passport that declares nothing to scan, which `check` refuses with exit 1. */
 const UNSCANNED_PASSPORT = `${JSON.stringify({

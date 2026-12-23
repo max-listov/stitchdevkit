@@ -169,7 +169,7 @@ describe('the private half declares its source pair', () => {
         {
           ...minimalClientPassport,
           layout: { backlogRoots: [] },
-          rules: { scan: { roots: ['src'] } },
+          rules: { noBiomeProfile: 'a fixture', scan: { roots: ['src'] } },
         },
         null,
         2,

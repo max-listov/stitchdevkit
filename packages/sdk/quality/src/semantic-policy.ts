@@ -13,6 +13,7 @@ import {
   TypeDeclarations,
   type TypeModule,
 } from './semantic-empty-default-types.ts';
+import { unexplainedLoads } from './semantic-load-on-demand.ts';
 import { nameAliases } from './semantic-name-aliases.ts';
 import { runtimeNamespaces } from './semantic-namespaces.ts';
 import {
@@ -25,7 +26,12 @@ import {
   isStrictSignalSubject,
   TOLERATES_MARKER,
 } from './semantic-strict-signals.ts';
-import { TEST_FILE, TEST_SUPPORT_FILE } from './semantic-test-weakening.ts';
+import {
+  TEST_DIRECTORY,
+  TEST_FILE,
+  TEST_SUPPORT_FILE,
+} from './semantic-test-weakening.ts';
+import { uncheckedJsonTypes } from './semantic-unchecked-json.ts';
 import { legacyZodCalls } from './semantic-zod.ts';
 
 const SKIP_DIRECTORIES = new Set(['node_modules', 'dist', 'build', '.next', 'generated']);
@@ -168,6 +174,11 @@ function inspectParameters(
  */
 function holdsDomainDefaults(relative: string): boolean {
   return !TEST_FILE.test(relative) && !TEST_SUPPORT_FILE.test(relative);
+}
+
+/** Code a product runs: a test loads late and trusts its own JSON on purpose. */
+function isProductSource(relative: string): boolean {
+  return holdsDomainDefaults(relative) && !TEST_DIRECTORY.test(relative);
 }
 
 function inspectNode(
@@ -364,6 +375,12 @@ export function findSemanticFindings(
           profile: options.strictSignals,
         }),
       );
+    }
+    if (isProductSource(root === undefined ? file : relative(root, file))) {
+      for (const hit of unexplainedLoads(parsed.program, source, parsed.comments))
+        findings.push({ rule: 'load-on-demand-reason', severity: 'error', file, ...hit });
+      for (const hit of uncheckedJsonTypes(parsed.program, source, parsed.comments))
+        findings.push({ rule: 'unchecked-json-type', severity: 'error', file, ...hit });
     }
     for (const { node, detail } of legacyZodCalls(parsed.program)) {
       findings.push({

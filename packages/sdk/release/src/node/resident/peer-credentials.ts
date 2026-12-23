@@ -33,6 +33,7 @@ async function loadLinuxGetsockopt(): Promise<GetsockoptSymbol | null> {
   if (loadingGetsockopt !== null) return loadingGetsockopt;
   loadingGetsockopt = (async () => {
     try {
+      // load-on-demand: bun:ffi exists only in Bun, and this module is loaded under Node too.
       const ffi = await loadOnDemand(() => import('bun:ffi'));
       const lib = ffi.dlopen('libc.so.6', {
         getsockopt: {

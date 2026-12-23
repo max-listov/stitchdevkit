@@ -38,6 +38,8 @@ DevKit contains no alias or source-rewrite compatibility path.
 
 ## Biome configuration
 
+`devkit quality connect` writes everything this section describes; read it to know what was written.
+
 Both shared presets accept any Biome 2.6 patch (peer `~2.6.2`) and are checked on the latest one.
 They and the materialized `restricted-imports.json` do not declare `$schema`: the project's Biome
 reads them through `extends`, and the schema URL of a particular release would print a version mismatch
@@ -432,14 +434,15 @@ by hand: `rm .devkit/quality.json` and `bun pm pkg delete 'scripts.quality:updat
 
 | Step | What it judges | Where the composition comes from |
 |---|---|---|
-| `policy` | Biome connects the preset and every rule of the package, nothing is changed or excluded from the product | `rules.biomeProfile`, `rules.deferred`, `rules.boundaries` |
-| `biome` | the project's Biome over its tree (run from the project's installation) | the project's Biome configuration |
+| `policy` | Biome connects the preset and every rule of the package, nothing is changed or excluded from the product; a repository that declares no profile is refused, one that declines it with a reason is passed over | `rules.biomeProfile` or `rules.noBiomeProfile`, `rules.deferred`, `rules.boundaries` |
+| `biome` | the project's Biome over its tree (run from the project's installation) | the project's `biome.json`; owed with a declared profile |
 | `semantic scan` | blocking findings of the semantic rules | `rules.scan.roots` (mandatory; without them the refusal names the line to add) |
 | `import boundary` | every bare import is declared | the dependencies of the project's packages |
 | `evidence` | every `<docs>/evidence/<task>/` carries `evidence.json` (`version: 3`) with a matching backlog task and no legacy `<docs>/proof-of-work/` exists | `layout.documentationRoots` and `layout.backlogRoots` (defaults to `docs` and `docs/backlog`) |
 | `backlog` | the backlog contract | only if `layout.backlogRoots` is declared |
 
-Every step prints a line with its outcome; the first refusal names the step. The same findings are returned
+Every step prints a line with its outcome; the first refusal names the step, and every step passed over is
+named with the reason (`skipped: backlog — layout.backlogRoots is not declared`). The same findings are returned
 by `evaluateQuality({ root })` (`stitchdevkit/quality`): the same scan and the same verdict without the CLI,
 by `rules.scan.roots`.
 
@@ -470,9 +473,16 @@ case and moved them after the preset by hand), and `policy --write` removes them
 (jsonc-parser). Measured on a project with a hundred and one repeats: the output of `biome check` before and
 after is byte for byte the same.
 
-A project that declared neither `rules.deferred` nor `rules.boundaries` has no policy, and there is nothing
-to check. This is not the same as a declaration that could not be read: a repository that has not migrated
-and an unknown `schemaVersion` refuse, rather than being taken for a project without a policy.
+A project that declares no profile is refused by `check`: no lint rule reads its code, and a green answer
+without a word about it once passed for a checked repository in sixteen projects. Two ways out, both
+named in the refusal. `devkit quality connect` connects the profile: it declares it in the passport, adds the
+preset, every rule and `restricted-imports.json` to `biome.json`, and writes the parametrised rules; run
+again after an upgrade, it adds the rules the new version brought. `rules.noBiomeProfile: "<reason>"`
+declines it, and then `check` prints the reason beside the step it passed over. The doctor has a line of
+its own for the same fact (`code-rules`).
+
+The directory of the materialized rules is the one `restricted-imports.json` is extended from. A plugin of the
+project's own may be listed from any directory: `quality plugins` writes and cleans only its own.
 
 The boundary of responsibility for freshness disappeared together with the report: there is no file to update
 in the same pass, no `materialization-required` and no `release:materialize`. The scan is executed on the

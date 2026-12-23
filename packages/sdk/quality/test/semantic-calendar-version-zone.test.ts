@@ -199,7 +199,7 @@ describe('non-utc-release-version-zone semantic rule', () => {
         {
           schemaVersion: 1,
           identity: { repositoryId: 'owner/fixture' },
-          rules: { scan: { roots: ['src'] } },
+          rules: { noBiomeProfile: 'a fixture', scan: { roots: ['src'] } },
         },
         null,
         2,

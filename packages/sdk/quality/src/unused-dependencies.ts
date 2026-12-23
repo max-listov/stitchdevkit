@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { z } from 'zod';
 import {
   readdirOrEmpty,
   readdirOrNull,
@@ -86,6 +87,8 @@ const IMPLICIT_TYPES: ReadonlySet<string> = new Set([
   'react-dom',
 ]);
 
+const ScriptsSchema = z.object({ scripts: z.record(z.string(), z.string()).default({}) });
+
 interface UnusedDependency {
   dependency: string;
   kind: 'dependency' | 'devDependency';
@@ -147,12 +150,14 @@ function literal(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** A specifier or any subpath of it, quoted — `react`, `react/jsx-runtime`. */
+/** A specifier or any subpath of it, quoted — `react`, `react/jsx-runtime` — or its installed path. */
 function importPatterns(dependency: string): RegExp[] {
   const escaped = literal(dependency);
   return [
     new RegExp(`["'\`]${escaped}(?:/[^"'\`]*)?["'\`]`),
     new RegExp(`\\bfrom\\s+["'\`]${escaped}(?:/[^"'\`]*)?["'\`]`),
+    /* Files of a package read by path: `node_modules/<package>/…` names it as an import does. */
+    new RegExp(`node_modules/${escaped}(?=$|[/"'\`\\s])`, 'm'),
   ];
 }
 
@@ -303,7 +308,7 @@ export async function findUnusedDependencies(input: {
   const packagesRoot = input.packagesRoot ?? path.join(workspaceRoot, 'packages');
 
   const rootManifest = await readFile(path.join(workspaceRoot, 'package.json'), 'utf8');
-  const rootScripts: Record<string, string> = JSON.parse(rootManifest).scripts ?? {};
+  const rootScripts = ScriptsSchema.parse(JSON.parse(rootManifest)).scripts;
 
   const rootConfigFiles = (await readdirOrEmpty(workspaceRoot))
     .filter((entry) => /\.(config\.[cm]?[jt]s|json|jsonc|cjs|mjs|js|ts)$/.test(entry))

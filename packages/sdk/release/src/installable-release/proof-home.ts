@@ -37,6 +37,8 @@ export interface InstallerRun {
 
 const RUN_TIMEOUT_MS = 15 * 60_000;
 const ANSWER_TIMEOUT_MS = 30_000;
+/** Between two looks at the installed command: a look is one or three `stat` calls. */
+const COMMAND_WATCH_MS = 2;
 const OUTPUT_BYTES = 8 * 1024 * 1024;
 const VERSION = /\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?/;
 
@@ -94,7 +96,10 @@ export class ProofHome {
     return this;
   }
 
-  /** Run the installer the way an application does; `stopAfter` ends its whole process group. */
+  /**
+   * Run the installer the way an application does. `stopAfter` ends its whole process group at a
+   * time, `stopWhenCommandGone` at the moment the installed command is no longer there.
+   */
   async install(
     release: ProofRelease,
     options: {
@@ -103,11 +108,13 @@ export class ProofHome {
         readonly milliseconds: number;
         readonly signal: 'SIGTERM' | 'SIGKILL';
       };
+      readonly stopWhenCommandGone?: boolean;
     } = {},
   ): Promise<InstallerRun> {
     const started = performance.now();
     const { stopAfter } = options;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let ended = false;
     const outcome = await runFiniteCommand({
       argv: [
         '/bin/bash',
@@ -128,16 +135,26 @@ export class ProofHome {
       output: { capture: { maxBytes: OUTPUT_BYTES } },
       timeoutMs: RUN_TIMEOUT_MS,
       onLeaderStarted: (leader) => {
-        if (stopAfter === undefined) return;
-        timer = setTimeout(() => {
+        const stop = (signal: 'SIGTERM' | 'SIGKILL') => {
           try {
-            process.kill(-leader.pid, stopAfter.signal);
+            process.kill(-leader.pid, signal);
           } catch {
             // tolerates: the installer ended before its time came; its own exit code says how.
           }
-        }, stopAfter.milliseconds);
+        };
+        const watch = async () => {
+          if (ended) return;
+          if ((await this.command()) === null) stop('SIGTERM');
+          else timer = setTimeout(watch, COMMAND_WATCH_MS);
+        };
+        if (stopAfter !== undefined)
+          timer = setTimeout(() => stop(stopAfter.signal), stopAfter.milliseconds);
+        else if (options.stopWhenCommandGone) timer = setTimeout(watch, 0);
       },
-    }).finally(() => clearTimeout(timer));
+    }).finally(() => {
+      ended = true;
+      clearTimeout(timer);
+    });
     const report = ProductInstallReportSchema.safeParse(
       parseJsonOrNull(lastLine(outcome, 'stdout')),
     );

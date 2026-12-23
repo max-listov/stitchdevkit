@@ -95,7 +95,7 @@ the first such release, build the tree once more under a lower version.
 | `foreign-signature` | exit 3 |
 | `another-version` | a refusal when `--version` is not the version of the folder |
 | `two-signatures` | installed when the second signature is the one that matches |
-| `interruption` | stopped half way, the command still works; after a killed run the next one is done |
+| `interruption` | stopped half way, the moment the command is gone from the disk included, the command still works; after a killed run the next one is done |
 | `two-at-once` | one installs, the other exits 2 |
 | `family-installer` | `stitchkit/products/install` installs, updates and reads the product |
 

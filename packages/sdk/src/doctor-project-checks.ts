@@ -1,6 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import { UNDECLARED_POLICY } from '../quality/src/cli-check-policy.ts';
+import { readPassport } from '../quality/src/passport.ts';
 import { validatePassportDependencyPins } from '../quality/src/passport-dependencies.ts';
 import { validatePassportDependencyTarballs } from '../quality/src/passport-dependency-tarballs.ts';
 import {
@@ -232,6 +234,39 @@ export async function qualityGateCheck(
   };
 }
 
+/**
+ * Whether the lint rules of the suite read this repository's code: by the profile it declares, or by
+ * the reason it gives for having none. A passport that cannot be read is `quality-passport`'s word.
+ */
+async function codeRulesCheck(root: string): Promise<DoctorCheck | null> {
+  // tolerates: an unreadable passport is refused by name in the check beside this one.
+  const passport = await readPassport(root).catch(() => null);
+  const { scan, biomeProfile, noBiomeProfile } = passport?.rules ?? {};
+  /* A repository of documents declares no source to scan, and there is no code to ask about. */
+  if (scan === undefined && biomeProfile === undefined && noBiomeProfile === undefined)
+    return null;
+  if (biomeProfile !== undefined)
+    return {
+      id: 'code-rules',
+      status: 'passed',
+      blocking: false,
+      detail: `code rules: the ${biomeProfile} profile is declared`,
+    };
+  return noBiomeProfile === undefined
+    ? {
+        id: 'code-rules',
+        status: 'failed',
+        blocking: false,
+        detail: `code rules: ${UNDECLARED_POLICY}`,
+      }
+    : {
+        id: 'code-rules',
+        status: 'passed',
+        blocking: false,
+        detail: `code rules: declined by rules.noBiomeProfile — ${noBiomeProfile}`,
+      };
+}
+
 /** Node-only host programs that must not be shadowed by stale copies in `node_modules/.bin`. */
 const NODE_PROGRAMS = [
   'apps',
@@ -362,6 +397,8 @@ export async function projectChecks(
     );
   }
   if (passport.check) checks.push(passport.check);
+  const policy = await codeRulesCheck(root);
+  if (policy) checks.push(policy);
   checks.push(await shadowedNodeCommandsCheck(root));
   const stitchkit = await stitchkitInstallationsCheck(root);
   if (stitchkit) checks.push(stitchkit);

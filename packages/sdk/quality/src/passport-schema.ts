@@ -19,6 +19,7 @@ import {
   BiomeProfileSchema,
   DeferredRulesSchema,
   DependenciesPolicySchema,
+  DocumentBlocksDeclarationSchema,
   I18nDeclarationSchema,
   OutboxRecipientKeySchema,
   ProseScriptsSchema,
@@ -224,6 +225,8 @@ export const PassportRulesSchema = z.strictObject({
   scan: QualityScanSchema.optional(),
   /** Workspace packages explicitly permitted to declare their own `"version"` field. */
   workspaceVersions: WorkspaceVersionsDeclarationSchema.optional(),
+  /** The module with the schemas of the document blocks this repository defines. */
+  documentBlocks: DocumentBlocksDeclarationSchema.optional(),
   /** Opt-in: the scripts documents and comments are written in. */
   proseScripts: ProseScriptsSchema.optional(),
   /** Retired with the exceptions it listed; read only to be refused with the way out. */
@@ -235,6 +238,8 @@ export const PassportRulesSchema = z.strictObject({
   /** Message catalogs whose locales must hold the same keys. */
   i18n: I18nDeclarationSchema.optional(),
   biomeProfile: BiomeProfileSchema.optional(),
+  /** Why this repository takes no lint profile; without it and without a profile `check` refuses. */
+  noBiomeProfile: z.string().min(1).regex(/\S/).optional(),
   boundaries: RepositoryBoundariesSchema.optional(),
   /**
    * When the research header began being owed here.

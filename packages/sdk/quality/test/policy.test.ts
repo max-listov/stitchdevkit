@@ -203,12 +203,14 @@ describe('ML quality Biome plugins', () => {
     expect(result.output).not.toContain('Use the canonical type directly');
   });
 
-  test('rejects TypeScript assertions', async () => {
+  test('rejects assertions of a type and lets `as const` pass', async () => {
     const result = await lintPlugin(
       `
       const one = value as Model;
-      const two = value as const;
-      const three = <Model>value;
+      const two = <Model>value;
+      const three = { kind: 'read' } as const;
+      const four = ['a', 'b'] as const;
+      const five = 'read' as const as string;
     `,
       'ts',
     );
@@ -225,6 +227,10 @@ describe('ML quality Biome plugins', () => {
       const asserted = [
         'quality:check',
         'release:check',
+      ] as Checks;
+
+      const narrowed = [
+        'quality:check',
       ] as const;
 
       const model = value as

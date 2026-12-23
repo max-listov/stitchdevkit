@@ -131,7 +131,7 @@ async function lane(
       JSON.stringify({
         schemaVersion: 1,
         identity: { repositoryId: 'owner/cli-smoke-consumer' },
-        rules: { scan: { roots: ['src'] } },
+        rules: { noBiomeProfile: 'a fixture', scan: { roots: ['src'] } },
       }),
     );
     await writeFile(

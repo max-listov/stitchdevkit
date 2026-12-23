@@ -49,7 +49,11 @@ async function fixture() {
           project: 'virtual',
           productName: 'Virtual',
         },
-        rules: { scan: { roots: ['web/src'] }, virtualModules: [entry] },
+        rules: {
+          noBiomeProfile: 'a fixture',
+          scan: { roots: ['web/src'] },
+          virtualModules: [entry],
+        },
       }),
     );
   await declare();

@@ -92,6 +92,12 @@ export const RequiredParticipantRoleSchema = z.strictObject({
  */
 export const DeferredRulesSchema = z.record(z.string().min(1), z.string().min(1));
 
+/** The document blocks a repository defines itself, beside the ones this package does. */
+export const DocumentBlocksDeclarationSchema = z.strictObject({
+  /** A module that exports `documentBlockSchemas`: `base-*` names to Zod schemas. */
+  schemas: RepositoryRelativePathSchema,
+});
+
 /** The directories the semantic scan reads, relative to the repository root. */
 export const QualityScanSchema = z.strictObject({
   roots: z.array(RepositoryRelativePathSchema).min(1),

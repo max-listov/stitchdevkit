@@ -2,6 +2,19 @@
 
 This register records every breaking change between published minor versions of `stitchdevkit`.
 
+## 0.327.1 → 0.328.0
+
+Refuses a check that no lint rule took part in, and asks a reason for a late load and for a type over unchecked JSON.
+
+| Area | Now | What to do when upgrading |
+|---|---|---|
+| `devkit quality check` without `rules.biomeProfile` | Refused at the step `policy`; it used to pass without a word. | Run `devkit quality connect` (or `connect core` to start smaller), or write `rules.noBiomeProfile: "<reason>"`. |
+| `loadOnDemand(() => import(…))` in product code and scripts | Refused without a reason (`load-on-demand-reason`). | Use an ordinary import, or write `// load-on-demand: <reason>` on the call or once above the function or table. |
+| A declared type over `JSON.parse(…)` or `await response.json()` in product code and scripts | Refused (`unchecked-json-type`). | Declare `unknown` and parse with a schema, or write `// unchecked-json: <reason>`. |
+| `as const` | Allowed by `no-type-assertions`; `useAsConstAssertion` asks for it in place of `const read: 'read' = 'read'`. | Run `biome check --write`; a helper that only returns its literal can go. |
+
+A repository that cannot fix the findings of a new rule now defers it by name with the reason in `rules.deferred`.
+
 ## 0.326.0 → 0.327.0
 
 Stops asking public repositories for English.

@@ -619,7 +619,7 @@ describe('devkit quality doc-blocks CLI and quality check integration', () => {
       JSON.stringify({
         schemaVersion: 1,
         identity: { repositoryId: 'owner/doc-blocks-fixture' },
-        rules: { scan: { roots: ['src'] } },
+        rules: { noBiomeProfile: 'a fixture', scan: { roots: ['src'] } },
       }),
     );
     requireProcessSync(['git', 'init', '-q', '-b', 'main'], root);
@@ -641,5 +641,67 @@ describe('devkit quality doc-blocks CLI and quality check integration', () => {
     expect(green.code).toBe(0);
     expect(green.out).toContain('→ document blocks');
     expect(green.out).toContain('✅ doc-blocks: 1 file(s) verified');
+  });
+
+  test('a repository reads its own blocks by the schemas its passport names', async () => {
+    const root = await tempRoot('devkit-own-blocks-');
+    await mkdir(path.join(root, 'docs'), { recursive: true });
+    await mkdir(path.join(root, 'src'), { recursive: true });
+    const declare = (schemas: string) =>
+      writeFile(
+        path.join(root, '.passport.json'),
+        JSON.stringify({
+          schemaVersion: 1,
+          identity: { repositoryId: 'owner/own-blocks' },
+          rules: { documentBlocks: { schemas } },
+        }),
+      );
+    const document = (lang: string, body: object) =>
+      writeFile(
+        path.join(root, 'docs/story.md'),
+        `# Story\n\n\`\`\`${lang}\n${JSON.stringify(body)}\n\`\`\`\n`,
+      );
+    const zod = JSON.stringify(Bun.resolveSync('zod', import.meta.dir));
+    await writeFile(
+      path.join(root, 'src/blocks.ts'),
+      `import { z } from ${zod};\nexport const documentBlockSchemas = { 'base-screenplay': z.object({ title: z.string() }) };\n`,
+    );
+    await document('base-screenplay', { title: 'Diner' });
+    expect((await runCli(root, ['doc-blocks'])).err).toContain('unknown block');
+
+    await declare('src/blocks.ts');
+    expect(await runCli(root, ['doc-blocks'])).toMatchObject({ code: 0, err: '' });
+    expect((await runCli(root, ['doc-blocks', '--schemas'])).out).toContain(
+      'base-screenplay',
+    );
+    await document('base-screenplay', { title: 'Diner', scenes: 3 });
+    expect((await runCli(root, ['doc-blocks'])).err).toContain(
+      'docs/story.md:3 base-screenplay — does not match the block schema: scenes',
+    );
+    await document('base-unheard-of', {});
+    expect((await runCli(root, ['doc-blocks'])).err).toContain('unknown block');
+
+    /* A declaration that cannot be followed is refused and never read as no declaration. */
+    const refusals: ReadonlyArray<readonly [string, string, string]> = [
+      ['absent.ts', '', 'cannot be loaded'],
+      ['src/empty.ts', 'export const other = 1;\n', 'must export documentBlockSchemas'],
+      [
+        'src/theirs.ts',
+        "export const documentBlockSchemas = { 'base-callout': { safeParse() {} } };\n",
+        'is a block this package defines',
+      ],
+      [
+        'src/shape.ts',
+        "export const documentBlockSchemas = { 'base-own': { title: 'string' } };\n",
+        'is not a Zod schema',
+      ],
+    ];
+    for (const [file, content, reason] of refusals) {
+      if (content !== '') await writeFile(path.join(root, file), content);
+      await declare(file);
+      const refused = await runCli(root, ['doc-blocks']);
+      expect(refused.code).toBe(2);
+      expect(refused.err).toContain(reason);
+    }
   });
 });

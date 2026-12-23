@@ -148,6 +148,7 @@ async function resolveRunProgressActor(
   );
   if (inheritedActor !== null) return inheritedActor;
   try {
+    // load-on-demand: a run whose actor came with its environment resolves none.
     const { resolveActorAsync } = await loadOnDemand(
       () => import('../release/src/actor/resolve.ts'),
     );

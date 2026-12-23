@@ -30,6 +30,7 @@ async function formatThrownError(
   error: unknown,
   stderr: (text: string) => void,
 ): Promise<number> {
+  // load-on-demand: only a failed command words an error.
   const { formatCliError, suggestNextCommand } = await loadOnDemand(
     () => import('./errors.ts'),
   );
@@ -81,6 +82,7 @@ function looksLikeReleaseHelpRequest(command: string, rest: readonly string[]): 
   return false;
 }
 
+// load-on-demand: only a request for help reads the usage texts.
 async function maybePrintReleaseHelp(
   command: string,
   rest: readonly string[],
@@ -102,6 +104,7 @@ async function maybePrintReleaseHelp(
   return true;
 }
 
+// load-on-demand: one call runs one command, and each command loads its own code.
 async function dispatchRepositoryToolSubcommand(input: {
   readonly command: string;
   readonly rest: readonly string[];
@@ -232,6 +235,7 @@ async function dispatchRepositoryToolSubcommand(input: {
  * Attempt to dispatch a top-level delegated `devkit <subcommand>`.
  * Returns `null` when the command belongs to `runTerminalCli` in `devkit-cli.ts`.
  */
+// load-on-demand: one call runs one command, and each command loads its own code.
 export async function dispatchDelegatedDevkitSubcommand(
   input: DelegatedDispatchInput,
 ): Promise<number | null> {

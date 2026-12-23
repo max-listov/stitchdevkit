@@ -34,6 +34,7 @@ async function loadKernelFlock(): Promise<KernelFlock> {
         ? 'libSystem.B.dylib'
         : null;
   if (!library) throw new Error('kernel-file-lock-unsupported-platform');
+  // load-on-demand: bun:ffi exists only in Bun, and this module is loaded under Node too.
   const { dlopen, FFIType, read } = await loadOnDemand(() => import('bun:ffi'));
   const libc = dlopen(library, {
     flock: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },

@@ -183,6 +183,7 @@ async function readFromCodexStateSqlite(
   if (dbPath === null) return null;
   let sqliteModule: typeof import('bun:sqlite');
   try {
+    // load-on-demand: bun:sqlite is absent outside Bun, and then the lookup falls back to the journals.
     sqliteModule = await loadOnDemand(() => import('bun:sqlite'));
   } catch {
     // tolerates: environments without bun:sqlite degrade Codex SQLite lookup fail-open to JSONL fallbacks

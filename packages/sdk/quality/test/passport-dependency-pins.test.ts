@@ -310,6 +310,7 @@ describe('evaluateQuality and devkit-doctor integration', () => {
         schemaVersion: 1,
         identity: { repositoryId: 'example/app' },
         rules: {
+          noBiomeProfile: 'a fixture',
           scan: { roots: ['src'] },
           dependencies: {
             pin: {
@@ -338,6 +339,7 @@ describe('evaluateQuality and devkit-doctor integration', () => {
         schemaVersion: 1,
         identity: { repositoryId: 'example/app' },
         rules: {
+          noBiomeProfile: 'a fixture',
           scan: { roots: ['src'] },
           dependencies: {
             pin: {
@@ -438,6 +440,7 @@ describe('evaluateQuality and devkit-doctor integration', () => {
         schemaVersion: 1,
         identity: { repositoryId: 'example/app' },
         rules: {
+          noBiomeProfile: 'a fixture',
           scan: { roots: ['src'] },
           dependencies: {
             pin: {
@@ -461,6 +464,7 @@ describe('evaluateQuality and devkit-doctor integration', () => {
         schemaVersion: 1,
         identity: { repositoryId: 'example/app' },
         rules: {
+          noBiomeProfile: 'a fixture',
           scan: { roots: ['src'] },
           dependencies: {
             pin: {

@@ -68,6 +68,7 @@ const READ_COMMANDS: ReadonlySet<string> = new Set([
   'failures',
 ]);
 
+// load-on-demand: one call runs one command, and each command loads its own code.
 async function loadAppsCommandsForSubcommand(input: {
   readonly subcommand: string | undefined;
   readonly context: AppsCommandContext;
@@ -178,6 +179,7 @@ async function loadAppsCommandsForSubcommand(input: {
   ];
 }
 
+// load-on-demand: a caller that brings its own operator reads neither the host nor its consoles.
 export async function runHostAppsCli(input: {
   args: string[];
   observationRecovery?: { catalogFile: string; stateRoot: string };

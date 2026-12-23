@@ -272,6 +272,43 @@ describe('the face of a project', () => {
     expect(await faceOf(folder)).toBe('lucide:b-site');
   });
 
+  test('the product is called what its checkouts declare, in the order of the face, and never by its key', async () => {
+    const folder = path.join(await tempRoot('project-reader-name-'), 'atlas');
+    const source = await checkout(path.join(folder, 'atlas'), {
+      identity: {
+        repositoryId: 'acme/atlas',
+        project: 'atlas',
+        productName: 'Atlas One',
+      },
+    });
+    const half = (identity: object) => ({
+      identity: { repositoryId: 'acme/atlas-dev', project: 'atlas', ...identity },
+      source: { repositoryId: 'acme/atlas' },
+    });
+    const work = await checkout(path.join(folder, 'atlas-dev'), half({}));
+    const nameOf = async (directory: string) => {
+      const answer = await describeProject(directory);
+      expect(ProjectDescriptionSchema.parse(answer)).toEqual(answer);
+      return answer.productName;
+    };
+    for (const directory of [source, work, folder])
+      expect(await nameOf(directory)).toBe('Atlas One');
+
+    /* Its own word first; a name the passport refuses is not declared. */
+    await passport(work, half({ productName: 'Atlas Workshop' }));
+    expect(await nameOf(work)).toBe('Atlas Workshop');
+    expect(await nameOf(source)).toBe('Atlas One');
+    await passport(work, half({ productName: '  ' }));
+    expect(await nameOf(work)).toBe('Atlas One');
+
+    /* Nobody declares one: the field is absent, not filled from the key or the folder. */
+    await passport(source, {
+      identity: { repositoryId: 'acme/atlas', project: 'atlas' },
+    });
+    expect(await describeProject(source)).not.toHaveProperty('productName');
+    expect(await describeProject(path.dirname(folder))).not.toHaveProperty('productName');
+  });
+
   test('a name alone gives way to a checkout that shows something, and stands when none does', async () => {
     const { source, work } = await pair(icon('wrench'));
     await passport(source, {

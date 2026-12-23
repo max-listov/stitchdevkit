@@ -56,6 +56,7 @@ async function createMinimalProject(
       project: 'sample-app',
     },
     rules: {
+      noBiomeProfile: 'a fixture',
       scan: { roots: ['src'] },
     },
     ...passportOverrides,

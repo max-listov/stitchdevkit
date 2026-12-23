@@ -1,6 +1,8 @@
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, relative, resolve, sep } from 'node:path';
 import { gitQuery } from './git-query.ts';
+import { readJsoncFile } from './jsonc.ts';
+import { PASSPORT_FILE } from './passport-schema.ts';
 import { readModule, type WorkspaceModule } from './semantic-module-reading.ts';
 
 const MODULE_FILE = /\.[cm]?[jt]sx?$/;
@@ -11,6 +13,11 @@ const TEMPLATE_FILE = /\.(?:vue|svelte|astro|mdx)$/;
 const TEMPLATE_IMPORT =
   /\b(?:import|export)\s[^'"`;]*?\bfrom\s*['"]([^'"]+)['"]|\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
 const RELATIVE_SPECIFIER = /^\.\.?(?:\/|$)/;
+/** The packages whose bundler (Metro) reads `store.ios.ts` where the source says `./store`. */
+const PLATFORM_PACKAGES = ['react-native', 'expo'];
+const PLATFORM_FILES = ['ios', 'android', 'native', 'web'].flatMap((platform) =>
+  ['ts', 'tsx', 'mts', 'cts', 'js', 'jsx'].map((ext) => `.${platform}.${ext}`),
+);
 
 /** A package of the workspace: its directory, its name, what it depends on and what it publishes. */
 export interface RepositoryPackage {
@@ -106,15 +113,21 @@ export class WorkspaceModules {
   readonly packages: RepositoryPackage[] = [];
   /** Repo-relative POSIX path declared in root `package.json#stitchdevkit.releaseModule`, if any. */
   releaseModule: string | null = null;
+  /** The module the passport names for the document blocks of this repository, if any. */
+  readonly documentBlocksModule: string | null;
   private readonly files: Set<string>;
   private readonly modules = new Map<string, WorkspaceModule | null>();
   private readonly resolved = new Map<string, string | null>();
+  private platforms: boolean | undefined;
 
   private constructor(
     readonly root: string,
     files: readonly string[],
   ) {
     this.files = new Set(files);
+    const rules = record(record(readJsoncFile(resolve(root, PASSPORT_FILE))).rules);
+    const blocks = record(rules.documentBlocks).schemas;
+    this.documentBlocksModule = typeof blocks === 'string' ? blocks : null;
     for (const file of this.files)
       if (basename(file) === 'package.json') this.readPackage(file);
   }
@@ -162,6 +175,30 @@ export class WorkspaceModules {
       : this.packageFile(from, specifier);
     this.resolved.set(key, found);
     return found;
+  }
+
+  /**
+   * Every file a specifier stands for: the one it resolves to and, in a workspace with a React Native
+   * package, the platform files beside it, which the bundler takes instead of it on their platform. A
+   * module may have platform files alone.
+   */
+  resolveAll(from: string, specifier: string): string[] {
+    const file = this.resolve(from, specifier);
+    this.platforms ??= this.packages.some(({ dependencies }) =>
+      PLATFORM_PACKAGES.some((name) => dependencies.has(name)),
+    );
+    if (!this.platforms) return file === null ? [] : [file];
+    const base =
+      file ??
+      (RELATIVE_SPECIFIER.test(specifier) ? resolve(dirname(from), specifier) : null);
+    if (base === null) return [];
+    const stem = base.replace(MODULE_FILE, '');
+    return [
+      ...(file === null ? [] : [file]),
+      ...PLATFORM_FILES.map((suffix) => stem + suffix).filter((name) =>
+        this.files.has(name),
+      ),
+    ];
   }
 
   /** The package whose directory holds `file` most closely. */

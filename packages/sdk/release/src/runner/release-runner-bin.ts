@@ -219,6 +219,7 @@ export async function runDevkitRelease(input: {
   const profileReader = releaseProfileImportRefusal(await readFile(declaration, 'utf8'));
   if (profileReader) throw profileReader;
   const extractedEnv = extractEnvironmentFlag(input.args);
+  // load-on-demand: the path of the declaration is known only now.
   const rawModule: ReleaseProjectDeclaration = await loadOnDemand(
     () => import(declaration),
   );

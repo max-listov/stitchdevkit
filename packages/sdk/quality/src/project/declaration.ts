@@ -20,6 +20,9 @@ const ProjectDeclarationSchema = z.object({
       project: PassportRepositoryIdentitySchema.shape.project
         .refine((value) => value?.trim() !== '')
         .catch(undefined),
+      productName: PassportRepositoryIdentitySchema.shape.productName
+        .refine((value) => value?.trim() !== '')
+        .catch(undefined),
       role: z.string().min(1).max(64).nullable().catch(null),
     })
     .nullable()
@@ -32,6 +35,7 @@ const ProjectDeclarationSchema = z.object({
 export interface ProjectDeclaration {
   readonly repository: string | null;
   readonly project: string | null;
+  readonly productName: string | null;
   readonly role: string | null;
   /** The repository this one is the private working half of. */
   readonly source: string | null;
@@ -53,6 +57,7 @@ export function parseProjectDeclaration(text: string): ProjectDeclaration | null
   return {
     repository: identity?.repositoryId ?? null,
     project: identity?.project ?? null,
+    productName: identity?.productName ?? null,
     role: identity?.role ?? null,
     source: source?.repositoryId ?? null,
     presentation,

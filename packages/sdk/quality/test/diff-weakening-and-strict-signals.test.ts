@@ -74,7 +74,7 @@ async function runCli(argv: string[], cwd: string) {
 describe('diff-based test and filter weakening detector', () => {
   test('positive controls: highlights added skip/todo/only/if/runIf/todoIf/each/x*/f*, Object.freeze allowlists, test-guard SELF_EXEMPTIONS, removed privacy regexes and JSONC rules.deferred growth', async () => {
     const root = await createRepo({
-      '.passport.json': `{\n  // JSONC comment supported by passport reader\n  "schemaVersion": 1,\n  "identity": { "repositoryId": "example/collector" },\n  "rules": { "scan": { "roots": ["src"] } }\n}\n`,
+      '.passport.json': `{\n  // JSONC comment supported by passport reader\n  "schemaVersion": 1,\n  "identity": { "repositoryId": "example/collector" },\n  "rules": { "noBiomeProfile": "a fixture", "scan": { "roots": ["src"] } }\n}\n`,
       'src/index.ts': 'export const ok = true;\n',
       'src/privacy-audit.ts': [
         'const SELF_EXEMPTIONS = Object.freeze(["known-fixture"]);',
@@ -214,7 +214,10 @@ describe('diff-based test and filter weakening detector', () => {
 
   test('subdirectory checkout, file renames, net-added capping and rules.deferred suppression work cleanly', async () => {
     const monorepo = await createRepo({
-      'packages/sub/.passport.json': passportJson({ scan: { roots: ['src'] } }),
+      'packages/sub/.passport.json': passportJson({
+        noBiomeProfile: 'a fixture',
+        scan: { roots: ['src'] },
+      }),
       'packages/sub/src/index.ts': 'export const ok = true;\n',
       'packages/sub/test/old.test.ts': [
         "import { expect, test } from 'bun:test';",
@@ -304,7 +307,10 @@ describe('diff-based test and filter weakening detector', () => {
 
   test('negative controls: untouched skips, removed skips, strings/comments, stronger privacy rules, non-Git and unborn HEAD produce zero findings', async () => {
     const root = await createRepo({
-      '.passport.json': passportJson({ scan: { roots: ['src'] } }),
+      '.passport.json': passportJson({
+        noBiomeProfile: 'a fixture',
+        scan: { roots: ['src'] },
+      }),
       'src/privacy-audit.ts': [
         'const EXEMPTIONS = new Set(["a", "b"]);',
         'const PATTERNS = [/token=[a-z]+/i];',
@@ -371,6 +377,7 @@ describe('optional strictSignals profile in .passport.json', () => {
         schemaVersion: 1,
         identity: { repositoryId: 'example/collector' },
         rules: {
+          noBiomeProfile: 'a fixture',
           scan: { roots: ['src'] },
           strictSignals: {
             externalReaders: ['src/external'],
@@ -399,6 +406,7 @@ describe('optional strictSignals profile in .passport.json', () => {
 
     const cataloged = parsePassportForCatalog({
       text: passportJson({
+        noBiomeProfile: 'a fixture',
         scan: { roots: ['src'] },
         strictSignals: { collectors: ['src/collectors'] },
       }),
@@ -409,7 +417,10 @@ describe('optional strictSignals profile in .passport.json', () => {
 
   test('projects WITHOUT rules.strictSignals incur zero findings on z.strictObject and collector fallbacks', async () => {
     const root = await createRepo({
-      '.passport.json': passportJson({ scan: { roots: ['src'] } }),
+      '.passport.json': passportJson({
+        noBiomeProfile: 'a fixture',
+        scan: { roots: ['src'] },
+      }),
       'src/external/upstream.ts': [
         "import { z } from 'zod';",
         'export const UpstreamSchema = z.strictObject({ id: z.string() });',
@@ -439,6 +450,7 @@ describe('optional strictSignals profile in .passport.json', () => {
   test('positive and negative controls when rules.strictSignals is opted in: handles regex/template/JSX comments, leading blank lines, multiline JSDoc, wrapped declarations, TS casts, .then rejection, void 0 and prefix boundaries', async () => {
     const root = await createRepo({
       '.passport.json': passportJson({
+        noBiomeProfile: 'a fixture',
         scan: { roots: ['src'] },
         strictSignals: {
           externalReaders: ['src/external'],
@@ -615,6 +627,7 @@ describe('optional strictSignals profile in .passport.json', () => {
   test('an external reader that takes Zod from zod/mini is judged like one that takes it from zod', async () => {
     const root = await createRepo({
       '.passport.json': passportJson({
+        noBiomeProfile: 'a fixture',
         scan: { roots: ['src'] },
         strictSignals: { externalReaders: ['src/external'] },
       }),

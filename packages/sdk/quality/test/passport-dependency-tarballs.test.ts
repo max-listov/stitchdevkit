@@ -268,6 +268,7 @@ describe('validatePassportDependencyTarballs filesystem checks', () => {
         schemaVersion: 1,
         identity: { repositoryId: 'example/app' },
         rules: {
+          noBiomeProfile: 'a fixture',
           scan: { roots: ['src'] },
           dependencies: {
             tarballs: {

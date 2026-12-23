@@ -14,6 +14,7 @@ const reader = createProjectReader();
  * - A directory that is in no checkout but holds checkouts belongs to the project all of them do.
  * - The face is the one the directory's own checkout declares, else the project's source, else the
  *   first other checkout by name. A checkout in no project shows its own.
+ * - `productName` is the name the first of those checkouts to declare one gives the product.
  *
  * `directory` is an absolute path; one that is not there, or belongs to nothing, is answered with
  * `null` and never with a guess from a name. A resident program may ask on every pass: a call that

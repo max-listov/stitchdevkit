@@ -103,6 +103,18 @@ export const SEMANTIC_RULES = [
     summary: 'CJS __dirname/__filename reference(s) in ESM source',
     hint: "Avoid CJS __dirname/__filename in ESM modules (bun build bakes absolute build paths); use import.meta.dir / import.meta.url or static import ... with { type: 'text' }, or document // cjs-dirname: <reason>.",
   },
+  {
+    id: 'load-on-demand-reason',
+    severity: 'error',
+    summary: 'loadOnDemand call(s) without a reason',
+    hint: 'Import the module at the top of the file; load it late only with // load-on-demand: <reason>, on the call or once above the function or table that holds it.',
+  },
+  {
+    id: 'unchecked-json-type',
+    severity: 'error',
+    summary: 'declared type(s) over unchecked JSON',
+    hint: 'JSON.parse and response.json() return any: declare the value unknown and read it through a schema, or document // unchecked-json: <reason>.',
+  },
 ] satisfies readonly SemanticRule[];
 
 export type SemanticRuleId = (typeof SEMANTIC_RULES)[number]['id'];

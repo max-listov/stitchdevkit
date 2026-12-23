@@ -53,6 +53,11 @@ export type ProjectCheckout = z.infer<typeof ProjectCheckoutSchema>;
 export const ProjectDescriptionSchema = z.object({
   /** The product key the repositories themselves declare. */
   project: z.string().min(1).max(200).nullable(),
+  /**
+   * How the product writes its own name: `identity.productName` of the first checkout to declare one,
+   * in the order the face is chosen in. Absent when none does; it is never made from the key.
+   */
+  productName: z.string().min(1).max(200).optional(),
   /** The repository the directory is a checkout of; `null` for a folder that holds checkouts. */
   repository: RepositoryIdSchema.nullable(),
   /** The project's checkouts in one directory, by name; empty without a project. */

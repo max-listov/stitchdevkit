@@ -13,7 +13,7 @@ const tempRoot = temporaryRoots();
 const PASSPORT = `${JSON.stringify({
   schemaVersion: 1,
   identity: { repositoryId: 'owner/default-gate-fixture' },
-  rules: { scan: { roots: ['src'] } },
+  rules: { noBiomeProfile: 'a fixture', scan: { roots: ['src'] } },
 })}\n`;
 
 async function consumer(): Promise<string> {

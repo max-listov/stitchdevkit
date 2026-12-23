@@ -32,7 +32,7 @@ const jsonLine = (value: unknown): string => `${JSON.stringify(value)}\n`;
 const FULL_PASSPORT = jsonLine({
   schemaVersion: 1,
   identity: { repositoryId: 'owner/default-gate-fixture' },
-  rules: { scan: { roots: ['src'] } },
+  rules: { noBiomeProfile: 'a fixture', scan: { roots: ['src'] } },
 });
 const MINIMAL_PASSPORT = jsonLine({
   schemaVersion: 1,

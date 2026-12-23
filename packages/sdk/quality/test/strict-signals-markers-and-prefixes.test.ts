@@ -19,7 +19,7 @@ async function repo(
     '.passport.json': `${JSON.stringify({
       schemaVersion: 1,
       identity: { repositoryId: 'example/collector' },
-      rules: { scan: { roots }, strictSignals },
+      rules: { noBiomeProfile: 'a fixture', scan: { roots }, strictSignals },
     })}\n`,
     ...files,
   })) {

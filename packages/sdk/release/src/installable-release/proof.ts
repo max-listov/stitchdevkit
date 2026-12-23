@@ -38,7 +38,12 @@ class Broken extends Error {}
 const { done, refused, unverified } = PRODUCT_INSTALLER_EXIT;
 /** Two installers started together meet in most rounds; one with a lock is caught within these. */
 const SIMULTANEOUS_ROUNDS = 5;
-const INTERRUPTION_POINTS = [0.5, 0.25, 0.75, 0.1];
+/**
+ * When an update is stopped: the moment its command is gone from the disk, if it ever is, and at
+ * these parts of the shortest installation seen. A time alone misses a gap of a fraction of a second
+ * on a loaded machine, and an installer that removes the old command first passed for a safe one.
+ */
+const INTERRUPTION_POINTS = ['command-gone', 0.5, 0.25, 0.75] as const;
 
 export interface ProveProductInstallerOptions {
   readonly product: ProductDescription;
@@ -303,13 +308,16 @@ class Proof {
     let home = await this.homeWith(older);
     let interrupted = 0;
     for (const point of INTERRUPTION_POINTS) {
-      const run = await home.install(newer, {
-        stopAfter: { milliseconds: this.#shortest * point, signal: 'SIGTERM' },
-      });
+      const run = await home.install(
+        newer,
+        point === 'command-gone'
+          ? { stopWhenCommandGone: true }
+          : { stopAfter: { milliseconds: this.#shortest * point, signal: 'SIGTERM' } },
+      );
       const observed = await home.version();
       if (observed !== older.version && observed !== newer.version)
         throw new Broken(
-          `stopped at ${Math.round(point * 100)}% of an installation, it left a command that answers ${observed ?? 'nothing'}`,
+          `stopped ${point === 'command-gone' ? 'while its command was gone from the disk' : `at ${Math.round(point * 100)}% of an installation`}, it left a command that answers ${observed ?? 'nothing'}`,
         );
       if (run.exitCode !== done) interrupted += 1;
       if (observed === newer.version) home = await this.homeWith(older);

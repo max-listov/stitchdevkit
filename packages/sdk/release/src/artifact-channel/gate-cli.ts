@@ -141,6 +141,7 @@ export async function runArtifactGateCli(
     }
 
     const resolvedModule = path.resolve(parsed.cwd, parsed.modulePath);
+    // load-on-demand: the module is named on the command line.
     const loaded: unknown = await loadOnDemand(
       () => import(pathToFileURL(resolvedModule).href),
     );

@@ -37,7 +37,9 @@ function passportText(rules: object): string {
   )}\n`;
 }
 
-async function fixture(rules: object = { scan: { roots: ['src'] } }): Promise<string> {
+async function fixture(
+  rules: object = { noBiomeProfile: 'a fixture', scan: { roots: ['src'] } },
+): Promise<string> {
   const root = await tempRoot('devkit-quality-verdict-');
   await mkdir(path.join(root, 'src'), { recursive: true });
   await writeFile(path.join(root, 'src/index.ts'), CLEAN);

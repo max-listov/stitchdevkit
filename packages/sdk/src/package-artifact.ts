@@ -103,8 +103,8 @@ export async function buildPackageArtifact(input: {
   );
   const archive = packageArchiveName(metadata.name, metadata.version);
   await mkdir(input.outputRoot, { recursive: true });
-  // The author-side parser/compiler is needed only while packing. Importing the
-  // operational SDK must not initialize a native parser inside a compiled node.
+  // load-on-demand: only packing needs the parser and the compiler, and importing the operational
+  // SDK must not initialize a native parser inside a compiled node.
   const { prepareLibraryPackage } = await loadOnDemand(
     () => import('./package-library.ts'),
   );

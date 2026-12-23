@@ -45,6 +45,7 @@ function filePath(cwd: string, options: Options, name: string): string {
 
 /** The product describes itself in one place, the entry its package exports. */
 async function readProduct(file: string): Promise<ProductDescription> {
+  // load-on-demand: the entry of the product is named on the command line.
   const module: unknown = await loadOnDemand(() => import(pathToFileURL(file).href));
   const described = z.object({ product: ProductDescriptionSchema }).safeParse(module);
   if (!described.success)

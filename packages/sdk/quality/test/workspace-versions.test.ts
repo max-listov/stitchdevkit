@@ -233,7 +233,7 @@ describe('workspace package version enforcement', () => {
       [PASSPORT_FILE]: JSON.stringify({
         schemaVersion: 1,
         identity: { repositoryId: 'owner/example-app' },
-        rules: { scan: { roots: ['packages/app/src'] } },
+        rules: { noBiomeProfile: 'a fixture', scan: { roots: ['packages/app/src'] } },
       }),
     });
     await mkdir(path.join(root, 'node_modules/.bin'), { recursive: true });

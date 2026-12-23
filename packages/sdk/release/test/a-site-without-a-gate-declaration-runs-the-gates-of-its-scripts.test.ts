@@ -24,7 +24,7 @@ const SCRIPTS = {
 const PASSPORT = {
   schemaVersion: 1,
   identity: { repositoryId: 'owner/landing' },
-  rules: { scan: { roots: ['src'] } },
+  rules: { noBiomeProfile: 'a fixture', scan: { roots: ['src'] } },
 };
 
 function site(gate: Parameters<typeof defineStaticSiteRelease>[0]['site']['gate']) {

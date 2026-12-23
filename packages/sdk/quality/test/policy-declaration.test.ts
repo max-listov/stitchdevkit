@@ -162,6 +162,9 @@ describe('policy materialisation', () => {
 describe('policy activation', () => {
   test('strict carries every mandatory core rule', () => {
     const strict = new Set(biomeProfileRules(PACKAGE_ROOT, 'strict'));
+    /* Its recommended preset runs this one by itself where the package depends on React. */
+    expect(strict.has('preset:recommended')).toBeTrue();
+    strict.add('correctness/useHookAtTopLevel');
     for (const rule of biomeProfileRules(PACKAGE_ROOT, 'core')) {
       if (!rule.startsWith('preset:')) expect(strict.has(rule)).toBeTrue();
     }

@@ -34,6 +34,26 @@ Structured Markdown documents carry machine-readable fenced JSON blocks under th
 - `checkDocumentBlocks(markdown, extraSchemas?)` walks CommonMark fenced code blocks (3+ backticks or tildes), skips nested fences inside longer outer example fences (4+ backticks/tildes), reports unclosed `base-*` fences and returns `{ line, lang, message }[]`.
 - `exportDocumentBlockJsonSchemas(extraSchemas?)` emits plain JSON Schema objects generated from the Zod contracts.
 
+## Blocks of a repository's own
+
+A repository that draws a block of its own names the module with its schemas in `.passport.json`:
+
+```json
+{ "rules": { "documentBlocks": { "schemas": "src/document-blocks.ts" } } }
+```
+
+```ts
+export const documentBlockSchemas = {
+  'base-storyboard': z.strictObject({ scenes: z.array(SceneSchema) }),
+};
+```
+
+`doc-blocks` and the `document blocks` step of `check` then read these blocks as strictly as the built-in ones:
+a field the schema does not have is refused, and a `base-*` block nobody declared stays unknown. A name
+this package defines cannot be redefined. The module is run, so it belongs to the repository: a path that
+leaves it is refused, and so is a module that does not load or exports something else. The schemas are
+the project's own Zod objects; the version of Zod need not be this package's.
+
 ## CLI and quality gate
 
 - `devkit quality doc-blocks [paths...] [--documentation-roots <a,b>] [--schemas] [--json]` checks explicit Markdown files, directories or the repository's declared documentation roots.

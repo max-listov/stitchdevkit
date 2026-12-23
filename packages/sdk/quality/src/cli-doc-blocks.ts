@@ -1,9 +1,11 @@
 import { type CliCommand, describeFailure, listOption, refuse } from './cli-context.ts';
 import { exportDocumentBlockJsonSchemas } from './document-blocks/check.ts';
+import { declaredDocumentBlocks } from './document-blocks-declared.ts';
 import {
   formatDocumentBlockFinding,
   inspectDocumentBlocks,
 } from './document-blocks-files.ts';
+import { readPassport } from './passport.ts';
 
 const DOC_BLOCKS_USAGE =
   'Usage: devkit-quality doc-blocks [paths...] [--documentation-roots <a,b>] [--schemas] [--json]';
@@ -37,7 +39,15 @@ export const runDocBlocks: CliCommand = async (context) => {
         2,
       );
     }
-    context.out(JSON.stringify(exportDocumentBlockJsonSchemas(), null, 2));
+    try {
+      const declared = await declaredDocumentBlocks(
+        context.cwd,
+        await readPassport(context.cwd),
+      );
+      context.out(JSON.stringify(exportDocumentBlockJsonSchemas(declared), null, 2));
+    } catch (error) {
+      return refuse(context, describeFailure(error), 2);
+    }
     return 0;
   }
 

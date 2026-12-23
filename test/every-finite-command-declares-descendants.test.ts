@@ -29,7 +29,7 @@ const NATIVE_RUNNER_FILES: readonly string[] = [
   'packages/sdk/src/command.ts',
   'packages/sdk/quality/src/git-query.ts',
   'packages/sdk/quality/src/biome-profile-report.ts',
-  'packages/sdk/quality/src/cli-check.ts',
+  'packages/sdk/quality/src/cli-check-policy.ts',
   'packages/sdk/quality/src/test-runner.ts',
   'packages/sdk/quality/src/typescript-coverage.ts',
 ];

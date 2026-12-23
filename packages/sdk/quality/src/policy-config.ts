@@ -20,6 +20,7 @@ import {
 } from './policy-declaration.ts';
 import {
   materialisePolicy,
+  PARAMETRISED_RULES,
   packagePluginNames,
   packagePluginPath,
   templateNames,
@@ -235,22 +236,21 @@ function restrictedImportsScopes(config: Record<string, unknown>): string[][] {
 const MATERIALISED_POLICY_DIRECTORY = '.devkit/plugins';
 
 /**
- * The directory a project keeps its materialised rules in, read from its own configuration: the
- * first listed rule that is not read from the installed package, else the directory the
- * restricted-imports file is extended from.
+ * The directory a project keeps its materialised rules in, read from its own configuration: where
+ * the restricted-imports file is extended from, else where a rule this package writes is listed. A
+ * plugin of any other name is the project's own, and its directory is not one to write or clean.
  */
 function materialisedDirectory(config: {
   plugins: readonly string[];
   extended: readonly string[];
 }): string {
-  const own = config.plugins.find(
-    (entry) => entry.endsWith('.grit') && !entry.includes('/node_modules/'),
-  );
-  if (own) return dirname(own).replace(/^\.\//, '');
-  const restricted = config.extended.find((entry) =>
-    entry.endsWith(RESTRICTED_IMPORTS_FILE),
-  );
-  if (restricted) return dirname(restricted).replace(/^\.\//, '');
+  const written =
+    config.extended.find((entry) => entry.endsWith(RESTRICTED_IMPORTS_FILE)) ??
+    config.plugins.find(
+      (entry) =>
+        PARAMETRISED_RULES.has(basename(entry)) && !entry.includes('/node_modules/'),
+    );
+  if (written) return dirname(written).replace(/^\.\//, '');
   return MATERIALISED_POLICY_DIRECTORY;
 }
 
@@ -273,6 +273,82 @@ export function materialisedPolicyDirectory(configPath: string): string {
     plugins: pluginEntries(Reflect.get(config, 'plugins')).map((entry) => entry.path),
     extended: stringList(Reflect.get(config, 'extends')),
   });
+}
+
+/**
+ * The `extends` and `plugins` a configuration needs to carry this declaration, each null when it
+ * carries them already. What the project wrote stays: its order, its other presets and plugins, and
+ * the files it limits a rule to.
+ */
+export function connectedConfiguration(input: {
+  configPath: string;
+  packageRoot: string;
+  declaration: PolicyDeclaration;
+}): { extends: unknown[] | null; plugins: unknown[] | null; added: string[] } {
+  const { configPath, packageRoot, declaration } = input;
+  const config = objectValue(readJsoncFile(configPath)) ?? {};
+  const added: string[] = [];
+  const ownExtends = stringList(config.extends);
+  const preset = biomeProfilePreset(declaration.biomeProfile);
+  const other = biomeProfilePreset(
+    declaration.biomeProfile === 'strict' ? 'core' : 'strict',
+  );
+  const problems = inspectPolicyConfiguration(input);
+  let extended = [...ownExtends];
+  if (
+    problems.some(({ kind }) =>
+      ['missing-preset', 'wrong-profile', 'unreadable'].includes(kind),
+    )
+  ) {
+    extended = [
+      preset,
+      ...extended.filter((entry) => entry !== other && entry !== preset),
+    ];
+    added.push(preset);
+  }
+  if (!extended.some((entry) => entry.endsWith(RESTRICTED_IMPORTS_FILE))) {
+    extended.push(
+      `./${materialisedPolicyDirectory(configPath)}/${RESTRICTED_IMPORTS_FILE}`,
+    );
+    added.push(RESTRICTED_IMPORTS_FILE);
+  }
+
+  const directory = materialisedPolicyDirectory(configPath);
+  const fromPackage = new Set(packagePluginNames({ declaration, packageRoot }));
+  const deferred = new Set(deferredRules(declaration));
+  const own: unknown[] = Array.isArray(config.plugins) ? config.plugins : [];
+  const missing = new Map(
+    adoptedRules(declaration, templateNames(packageRoot)).map((name) => [
+      name,
+      fromPackage.has(name) ? packagePluginPath(name) : `./${directory}/${name}`,
+    ]),
+  );
+  let moved = false;
+  const plugins = own.flatMap((entry): unknown[] => {
+    const [read] = pluginEntries([entry]);
+    if (read === undefined) return [entry];
+    const name = basename(read.path);
+    if (deferred.has(name)) {
+      moved = true;
+      return [];
+    }
+    const expected = missing.get(name);
+    if (expected === undefined) return [entry];
+    missing.delete(name);
+    if (!fromPackage.has(name) || read.path === expected) return [entry];
+    moved = true;
+    added.push(name);
+    return [
+      typeof entry === 'string' ? expected : { ...objectValue(entry), path: expected },
+    ];
+  });
+  plugins.push(...missing.values());
+  added.push(...missing.keys());
+  return {
+    extends: JSON.stringify(extended) === JSON.stringify(ownExtends) ? null : extended,
+    plugins: missing.size > 0 || moved ? plugins : null,
+    added,
+  };
 }
 
 export function inspectPolicyConfiguration(input: {

@@ -98,7 +98,7 @@ async function setupQualityFixture(
     `${JSON.stringify({
       schemaVersion: 1,
       identity: { repositoryId: 'owner/fixture' },
-      rules: { scan: { roots: [...scanRoots] } },
+      rules: { noBiomeProfile: 'a fixture', scan: { roots: [...scanRoots] } },
     })}\n`,
   );
 }
@@ -656,7 +656,7 @@ describe('QualityWitness attribution, soundness and candidateGateProof under ste
       `${JSON.stringify({
         schemaVersion: 1,
         identity: { repositoryId: 'owner/changed' },
-        rules: { scan: { roots: ['src', 'packages/b'] } },
+        rules: { noBiomeProfile: 'a fixture', scan: { roots: ['src', 'packages/b'] } },
       })}\n`,
     );
     const passportMismatch = await planStepReuse({

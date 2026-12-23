@@ -231,6 +231,29 @@ describe('a dependency used as a command or only by the root', () => {
     ]);
   });
 
+  test('a package read by its installed path is used, and a neighbour of a longer name is not', async () => {
+    const root = await workspace({
+      packages: {
+        app: {
+          manifest: {
+            devDependencies: {
+              '@acme/icons': '1.0.0',
+              '@acme/icons-extra': '1.0.0',
+              glyphs: '1.0.0',
+            },
+          },
+          files: {
+            'scripts/build.ts':
+              "const ICONS = join(ROOT, 'node_modules/@acme/icons/es');\nconst DIR = `./node_modules/glyphs`;\n",
+          },
+        },
+      },
+    });
+    expect(only(await findUnusedDependencies({ workspaceRoot: root }))).toEqual([
+      '@acme/icons-extra',
+    ]);
+  });
+
   test('a command named only as part of a longer word is not a use', async () => {
     const root = await workspace({
       packages: {

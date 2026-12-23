@@ -136,6 +136,62 @@ describe('unused-export', () => {
     ]);
   });
 
+  test('an import of a module uses the same name of its platform files where React Native is, and no other name', async () => {
+    const files = {
+      'packages/app/src/main.ts': [
+        "import { open } from './store';",
+        "import { scan } from './camera.ts';",
+        "import { only } from './haptics';",
+        "export * from './text.ts';",
+        "import { deep } from './barrel';",
+        'console.log(open, scan, only, deep);',
+      ].join('\n'),
+      'packages/app/src/store.ts': 'export const open = 1;\n',
+      'packages/app/src/store.ios.ts': 'export const open = 2;\nexport const dead = 3;\n',
+      'packages/app/src/camera.ts': 'export const scan = 1;\n',
+      'packages/app/src/camera.android.tsx': 'export const scan = 2;\n',
+      'packages/app/src/camera.web.ts': 'export const scan = 3;\n',
+      /* No file without a platform: the bundler takes one of these. */
+      'packages/app/src/haptics.native.ts': 'export const only = 1;\n',
+      'packages/app/src/barrel.ts': 'export const deep = 1;\n',
+      'packages/app/src/barrel.ios.ts': "export { deep } from './deep.ts';\n",
+      'packages/app/src/deep.ts': 'export const deep = 1;\nexport const left = 2;\n',
+      'packages/app/src/text.ts': 'export const text = 1;\n',
+    };
+    const mobile = await workspace({
+      ...files,
+      'packages/other/package.json': JSON.stringify({
+        name: '@w/other',
+        dependencies: { 'react-native': '1.0.0' },
+      }),
+    });
+    expect(await findings(mobile, 'unused-export')).toEqual([
+      'packages/app/src/deep.ts:2',
+      'packages/app/src/store.ios.ts:2',
+      'packages/app/src/text.ts:1',
+    ]);
+    /* Without React Native nothing reads those files in place of others. */
+    expect(await findings(await workspace(files), 'unused-export')).toContain(
+      'packages/app/src/store.ios.ts:1',
+    );
+  });
+
+  test('a module a tool configuration or the passport names by its path is used', async () => {
+    const root = await workspace({
+      '.passport.json': JSON.stringify({
+        rules: { documentBlocks: { schemas: 'packages/app/src/blocks.ts' } },
+      }),
+      'packages/app/src/blocks.ts': 'export const documentBlockSchemas = {};\n',
+      'packages/app/next.config.ts':
+        "export default { turbopack: { resolveAlias: { '@development-seo': './src/seo.off.ts' } } };\n",
+      'packages/app/src/seo.off.ts': 'export const seo = null;\n',
+      'packages/app/src/seo.on.ts': 'export const seo = 1;\n',
+    });
+    expect(await findings(root, 'unused-export')).toEqual([
+      'packages/app/src/seo.on.ts:1',
+    ]);
+  });
+
   test('a name a framework reads from a route is used, and so is what the route re-exports', async () => {
     const root = await workspace({
       /* Expo Router loads every module under app/ and reads ErrorBoundary and unstable_settings. */

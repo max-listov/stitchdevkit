@@ -97,6 +97,7 @@ export async function runVerifyCli(
   // The emitted verifier admits tool dependency pins before loading its command graph.
   if (!fileURLToPath(import.meta.url).endsWith('.ts')) {
     const consumerRoot = path.resolve(parsed.consumerRoot ?? process.cwd());
+    // load-on-demand: a consumer without previews reads none.
     const previews =
       (await lstatOrNull(path.join(consumerRoot, PACKAGE_PREVIEW_DIR_REL))) !== null
         ? await (
@@ -115,9 +116,11 @@ export async function runVerifyCli(
 
   if (parsed.mode === 'gate') {
     /* The declared gate, run once with its attestation, and what the consumer's state is afterwards. */
+    // load-on-demand: the dependency pins are checked before the command graph is loaded.
     const { inspectSelf } = await loadOnDemand(
       () => import('./accountability/inspect.ts'),
     );
+    // load-on-demand: the dependency pins are checked before the command graph is loaded.
     const { reusedGateBeforePlace, verifySelf } = await loadOnDemand(
       () => import('./accountability/verify.ts'),
     );
@@ -148,6 +151,7 @@ export async function runVerifyCli(
   }
 
   if (parsed.mode === 'signed-release') {
+    // load-on-demand: only `signed-release` reads signatures.
     const { resolveSignedReleasePublicKeyPem, verifySignedNpmConsumerRelease } =
       await loadOnDemand(() => import('./signed-npm-release.ts'));
     const publicKeyPem = await resolveSignedReleasePublicKeyPem({
@@ -170,6 +174,7 @@ export async function runVerifyCli(
     return 0;
   }
 
+  // load-on-demand: the dependency pins are checked before the command graph is loaded.
   const { verifyInstalledConsumerRelease } = await loadOnDemand(
     () => import('./consumer-verify.ts'),
   );

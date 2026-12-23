@@ -1,13 +1,13 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { NativeCommandError, runNativeCommand } from 'stitchkit/process';
 import { recordQualityWitness } from '../../src/accountability/gate-witness.ts';
 import { devkitVersion } from '../../src/devkit-version.ts';
 import { openRunProgress } from '../../src/run-progress.ts';
 import { checkChangelogs } from './changelog-check.ts';
 import { checkArgumentRefusal } from './check-arguments.ts';
 import { runBacklog } from './cli-backlog.ts';
+import { policyStanding, runBiome, UNDECLARED_POLICY } from './cli-check-policy.ts';
 import {
   type CliCommand,
   type CliContext,
@@ -60,54 +60,6 @@ async function asStep(
   }
 }
 
-/** The Biome the project installed, which is the one its configuration and plugins were written for. */
-function projectBiome(root: string): string | null {
-  const installed = path.join(root, 'node_modules/.bin/biome');
-  return existsSync(installed) ? installed : null;
-}
-
-/** Ten minutes: the check lints the whole tree. */
-const BIOME_CHECK_TIMEOUT_MS = 600_000;
-/** One diagnostic per violation; 64 MiB covers a tree that opens tens of thousands. */
-const BIOME_CHECK_MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
-
-async function runBiome(context: CliContext): Promise<number> {
-  const biome = projectBiome(context.cwd);
-  if (biome === null) {
-    context.err(
-      'Biome is not installed in this project (node_modules/.bin/biome): install @biomejs/biome, which the shared policy runs on',
-    );
-    return 1;
-  }
-  /* Biome speaks its own diagnostics; the check relays them and takes only the verdict from the exit code. */
-  const result = await runNativeCommand({
-    executable: biome,
-    args: ['check', '--error-on-warnings'],
-    cwd: context.cwd,
-    envPolicy: 'ambient',
-    descendants: 'terminate-after-leader',
-    timeoutMs: BIOME_CHECK_TIMEOUT_MS,
-    capture: true,
-    maxOutputBytes: BIOME_CHECK_MAX_OUTPUT_BYTES,
-  }).catch((error: unknown) => {
-    if (error instanceof NativeCommandError) return error;
-    throw error;
-  });
-  if (result instanceof NativeCommandError) {
-    context.err(`Biome did not complete: ${result.message}`);
-    return 1;
-  }
-  const code = result.exitCode ?? 1;
-  if (code !== 0) {
-    const text = new TextDecoder();
-    for (const line of `${text.decode(result.stdout)}${text.decode(result.stderr)}`
-      .trimEnd()
-      .split('\n'))
-      context.err(line);
-  }
-  return code;
-}
-
 /**
  * A passing check inside the gate run of this very directory leaves its witness there, which is how
  * `verifySelf` learns that Quality ran, where and by which passport. Outside a run nothing is written.
@@ -133,7 +85,7 @@ async function witnessGateRun(context: CliContext): Promise<number> {
  * `check`: everything this suite judges about a tree, in one command, on the spot.
  *
  * What runs is declared by the repository's passport and not by a script that was copied into it:
- * the shared policy when it declares one, Biome, the semantic scan of the roots it declares, that
+ * the shared policy and Biome, which it takes or declines with a reason, the semantic scan of the roots it declares, that
  * every TypeScript file under them is typechecked by a `tsconfig.json`, the import boundary over
  * those roots, the evidence contract over the documentation roots, the backlog when it declares
  * backlog roots, and every tracked `CHANGELOG.md` by the release engine's own reader. Nothing is written — a stored verdict goes stale with every edit and changes in
@@ -157,13 +109,31 @@ export const runCheck: CliCommand = async (context) => {
     );
   }
   const steps: Step[] = [];
-  if (policyFromDeclaration(declared) !== null)
+  const skipped: string[] = [];
+  let standing: ReturnType<typeof policyStanding>;
+  try {
+    standing = policyStanding(declared);
+  } catch (error) {
+    return refuse(context, describeFailure(error), 1);
+  }
+  if (standing.status === 'declared')
     steps.push({
       name: 'policy',
       run: (inner) => asStep(runPolicy, inner, { paths: [] }),
     });
-  if (existsSync(path.join(context.cwd, 'biome.json')))
+  else if (standing.status === 'declined')
+    skipped.push(`policy — rules.noBiomeProfile: ${standing.reason}`);
+  else
+    steps.push({
+      name: 'policy',
+      run: async (inner) => {
+        inner.err(UNDECLARED_POLICY);
+        return 1;
+      },
+    });
+  if (standing.status === 'declared' || existsSync(path.join(context.cwd, 'biome.json')))
     steps.push({ name: 'biome', run: runBiome });
+  else skipped.push('biome — there is no biome.json');
   steps.push({
     name: 'semantic scan',
     run: async (inner) => {
@@ -263,9 +233,16 @@ export const runCheck: CliCommand = async (context) => {
         }
       },
     });
-  }
+  } else
+    skipped.push(
+      effectivePolicy === 'own-private'
+        ? 'owner leaks — identity.policy is own-private'
+        : 'owner leaks — rules.deferred names owner-home-path',
+    );
   const proseScripts = declared.rules?.proseScripts;
-  if (proseScripts !== undefined)
+  if (proseScripts === undefined)
+    skipped.push('prose scripts — rules.proseScripts is not declared');
+  else
     steps.push({
       name: 'prose scripts',
       run: async (inner) => {
@@ -285,7 +262,10 @@ export const runCheck: CliCommand = async (context) => {
       name: 'workspace versions',
       run: (inner) => asStep(runWorkspaceVersions, inner, { paths: [] }),
     });
-  if (declared.layout?.backlogRoots !== undefined)
+  else skipped.push('workspace versions — the repository has no workspace packages');
+  if (declared.layout?.backlogRoots === undefined)
+    skipped.push('backlog — layout.backlogRoots is not declared');
+  else
     steps.push({
       name: 'backlog',
       run: (inner) => asStep(runBacklog, inner, { paths: [] }),
@@ -358,6 +338,7 @@ export const runCheck: CliCommand = async (context) => {
   if (pairedReminder !== null) {
     context.out(`ℹ️  ${pairedReminder}`);
   }
+  for (const line of skipped) context.out(`   skipped: ${line}`);
   if (failed.length === 0) {
     context.out(`✅ quality: ${steps.map((step) => step.name).join(', ')}`);
     return witnessGateRun(context);

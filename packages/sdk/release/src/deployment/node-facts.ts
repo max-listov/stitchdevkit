@@ -171,6 +171,7 @@ async function readThisNodeStateRoot(root: {
 }): Promise<string | null> {
   const { profileFile } = hostAppsPlatformPaths(root);
   if (!(await Bun.file(profileFile).exists())) return null;
+  // load-on-demand: a machine without a profile file never parses one.
   const { readHostAppsProfile } = await loadOnDemand(
     () => import('../host-apps/profile.ts'),
   );

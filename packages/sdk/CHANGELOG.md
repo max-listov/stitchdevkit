@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.328.0 — 2026-12-23
+
+Refuses a check that no lint rule took part in, connects the lint rules by one command, and lets honest narrowing pass.
+
+### ⚠️ Breaking changes
+
+**Who must act:** Repositories that run `devkit quality check` without `rules.biomeProfile` in `.passport.json`, call `loadOnDemand` without a reason, or put a declared type over `JSON.parse` or `response.json()`.
+
+- `devkit quality check` refuses a repository that declares no profile; run `devkit quality connect`, or give the reason in `rules.noBiomeProfile` ([quality/README.md](./quality/README.md#connecting-a-profile)).
+- `loadOnDemand(() => import(…))` in product code and scripts needs `// load-on-demand: <reason>`, on the call or once above the function or table that holds it ([quality/README.md](./quality/README.md#loading-a-module-late)).
+- `const x: T = JSON.parse(…)` and `const x: T = await response.json()` are refused in product code and scripts; declare the value `unknown` and read it through a schema ([quality/README.md](./quality/README.md#assertions-and-as-const)).
+
+### Added
+
+- Add `devkit quality connect [core|strict]`: it declares the profile and brings `biome.json` to it, keeping what the project wrote, and adds the rules of a new version when run again.
+- Name every step `devkit quality check` passed over, with the reason.
+- Add `productName` to the answer of `describeProject()`: the name a checkout of the project declares in `identity.productName`, absent when none does ([passport.md](../../docs/architecture/passport.md#from-a-directory-to-its-project-and-face)).
+- Add `rules.documentBlocks.schemas` to `.passport.json`: the module with the schemas of a repository's own `base-*` document blocks ([document-data-blocks.md](../../docs/architecture/document-data-blocks.md)).
+- Add a `code-rules` line to `devkit doctor`: the declared profile, the reason for having none, or that nothing was said.
+
+### Changed
+
+- Keep the exact type of a literal under `biome check --write`: `'read'` and `1` become `as const` (`useAsConstAssertion`), and the fix of `noInferrableTypes`, which turned `const accepted: true = true` into a `boolean` field, asks for `--unsafe`.
+- Look for React hooks only where the nearest `package.json` depends on React (strict profile): a method named `usePolicy` in server code is no hook.
+- Let `as const` pass `no-type-assertions`: it narrows a literal and promises nothing the compiler does not check.
+
+### Fixed
+
+- Catch an installer that removes the old command before it puts the new one: `devkit installable prove` stops an update the moment the command is gone, where it used to stop at fixed times and could miss the gap ([installable-release.md](../../docs/architecture/installable-release.md)).
+- Count an import of `./store` as a use of `store.ios.ts`, `.android`, `.native` and `.web` beside it in a workspace with React Native or Expo, and a module a tool's `*.config.*` names by its path as used (`unused-export`).
+- Count a package read by its path (`node_modules/<package>/…`) as used in `devkit quality unused-deps`.
+- Leave a project's own lint rules alone in `devkit quality plugins`: when one was listed first, its directory was taken for the one the package writes, and other rules in it were deleted.
+
 ## 0.327.1 — 2026-12-23
 
 Gives StitchDevKit.app on macOS the project's own icon and stops killing its service on installation.

@@ -21,7 +21,7 @@ function git(root: string, ...args: string[]): string {
 const PASSPORT = `${JSON.stringify({
   schemaVersion: 1,
   identity: { repositoryId: 'example/weakening' },
-  rules: { scan: { roots: ['src'] } },
+  rules: { noBiomeProfile: 'a fixture', scan: { roots: ['src'] } },
 })}\n`;
 
 async function committedRepo(files: Record<string, string>): Promise<string> {

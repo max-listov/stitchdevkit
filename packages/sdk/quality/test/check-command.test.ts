@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { requireProcessSync } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
@@ -44,7 +44,7 @@ async function project(source: string): Promise<string> {
     JSON.stringify({
       schemaVersion: 1,
       identity: { repositoryId: 'owner/fixture' },
-      rules: { scan: { roots: ['src'] } },
+      rules: { noBiomeProfile: 'a fixture', scan: { roots: ['src'] } },
     }),
   );
   requireProcessSync(['git', 'init', '-q', '-b', 'main'], root);
@@ -145,6 +145,48 @@ describe('check is the whole judgement of a tree, from the passport', () => {
     expect(passed.out).toContain(
       '✅ typescript coverage: 2 file(s) typechecked by 1 tsconfig.json',
     );
+  });
+
+  test('a project that says nothing of its code rules is refused with the command that connects them', async () => {
+    const root = await project(CLEAN);
+    const declare = (rules: object) =>
+      writeFile(
+        path.join(root, '.passport.json'),
+        JSON.stringify({
+          schemaVersion: 1,
+          identity: { repositoryId: 'owner/fixture' },
+          rules: { scan: { roots: ['src'] }, ...rules },
+        }),
+      );
+    await declare({});
+    const silent = await check(root);
+    expect(silent.code).toBe(1);
+    expect(silent.err).toContain('declares no rules.biomeProfile');
+    expect(silent.err).toContain('devkit quality connect');
+    expect(silent.err).toContain('❌ quality: policy failed');
+
+    await rm(path.join(root, 'biome.json'));
+    await declare({ noBiomeProfile: 'generated code only' });
+    const declined = await check(root);
+    expect(declined.code).toBe(0);
+    expect(declined.out).toContain(
+      'skipped: policy — rules.noBiomeProfile: generated code only',
+    );
+    expect(declined.out).toContain('skipped: biome — there is no biome.json');
+    expect(declined.out).toContain(
+      'skipped: backlog — layout.backlogRoots is not declared',
+    );
+
+    /* A declared profile with nothing to run it is a refusal, not a step passed over. */
+    await declare({ biomeProfile: 'strict' });
+    const empty = await check(root);
+    expect(empty.code).toBe(1);
+    expect(empty.err).toContain('biome.json could not be read');
+
+    await declare({ biomeProfile: 'strict', noBiomeProfile: 'both at once' });
+    const both = await check(root);
+    expect(both.code).toBe(1);
+    expect(both.err).toContain('declines the profile rules.biomeProfile declares');
   });
 
   test('a project without Biome installed is told, not passed', async () => {

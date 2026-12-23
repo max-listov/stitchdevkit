@@ -94,7 +94,7 @@ describe('package portability', () => {
       JSON.stringify({
         schemaVersion: 1,
         identity: { repositoryId: 'owner/fixture' },
-        rules: { scan: { roots: ['checkout'] } },
+        rules: { noBiomeProfile: 'a fixture', scan: { roots: ['checkout'] } },
       }),
     );
     const report = await run(

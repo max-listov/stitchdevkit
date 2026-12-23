@@ -361,7 +361,7 @@ describe('a release candidate is proven by its own gate', () => {
     const rulesPassport = `${JSON.stringify({
       schemaVersion: 1,
       identity: { repositoryId: 'owner/rules-app' },
-      rules: { scan: { roots: ['src'] } },
+      rules: { noBiomeProfile: 'a fixture', scan: { roots: ['src'] } },
     })}\n`;
 
     const { root } = await repository();

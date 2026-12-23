@@ -125,6 +125,7 @@ async function resolveProjectManifestFromDir(
     // tolerates: stitchdevkit may be installed inside a release subdirectory rather than at baseDir.
   }
   try {
+    // load-on-demand: only a command that belongs to a project looks for its declaration.
     const { findReleaseProject } = await loadOnDemand(
       () => import('../runner/release-runner-bin.ts'),
     );
@@ -161,6 +162,7 @@ async function resolveDelegatedManifestPath(input: {
   if (!ProjectReleaseCommands.has(input.subcommand) && input.subcommand !== 'env') {
     return null;
   }
+  // load-on-demand: only a command that belongs to a project looks for its declaration.
   const { findReleaseProject } = await loadOnDemand(
     () => import('../runner/release-runner-bin.ts'),
   );
@@ -200,6 +202,7 @@ export async function tryDelegateCompiledToProjectDevkit(input: {
   let realProjectPkg: string;
   let realBin: string;
   try {
+    // load-on-demand: only a delegated call reads the manifest of the project.
     const { z } = await loadOnDemand(() => import('zod'));
     const delegatedPackageManifestSchema = z.looseObject({
       name: z.string(),
@@ -226,6 +229,7 @@ export async function tryDelegateCompiledToProjectDevkit(input: {
   }
   const bunExecutable = Bun.which('bun');
   if (!bunExecutable) return { delegated: false };
+  // load-on-demand: only a delegated call starts a process.
   const [
     { ambientEnvironmentWithoutInspector, signalExitStatus },
     { runTerminalCommand, TerminalCommandSignal },
@@ -293,6 +297,7 @@ export async function tryDelegatePackageBinToMachineDevkit(input: {
     }
   }
   if (!targetBin) return { delegated: false };
+  // load-on-demand: only a delegated call starts a process.
   const [
     { ambientEnvironmentWithoutInspector, signalExitStatus },
     { runTerminalCommand, TerminalCommandSignal },

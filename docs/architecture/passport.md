@@ -138,6 +138,12 @@ rejects an unknown top-level key, so the declaration does not drop the repositor
 A declaration of one's own with two keys of one group on the same spelling is rejected by
 `PassportSchema` with the path `rules.vocabulary`.
 
+### `rules.biomeProfile` and `rules.noBiomeProfile` — the lint rules of the code
+
+A repository that declares what to scan says one of the two. `biomeProfile` is `"strict"` or `"core"`, and
+`devkit quality connect` writes it together with the Biome configuration it needs. `noBiomeProfile` is the
+reason a repository takes neither. With both, the passport is refused; with none, `devkit quality check` is.
+
 ### `rules.proseScripts` — the script documents and comments are in
 
 Optional. `["Latin"]` makes `devkit quality check` refuse documents and comments written in another script; any Unicode script
@@ -215,6 +221,7 @@ A program that knows only a directory (a terminal session, a process, a run) ask
 | field | what it holds |
 | --- | --- |
 | `project` | the product key, or `null` |
+| `productName` | the name the product goes by, as `identity.productName` declares it: the directory's own checkout, then the project's `source`, then the first other checkout that declares one. Absent when none does; the key is not a name |
 | `repository` | the repository the directory is a checkout of: its declared `repositoryId`, else its `origin` as `owner/name` |
 | `checkouts` | the project's checkouts in one directory, by name: `dir`, `repository`, `role`, `current` |
 | `presentation` | `icon`, `shortName` and `asset` (`sha256`, `bytes`, `mediaType`), or `null` |

@@ -44,6 +44,7 @@ export async function runDevkitCli(input: {
     ...(input.location ? { location: input.location } : {}),
   });
   if (delegatedCode !== null) return delegatedCode;
+  // load-on-demand: a command delegated to the project never loads the terminal of the node.
   const { runDevkitNodeTerminalCli } = await loadOnDemand(
     () => import('./cli/node-terminal-cli.ts'),
   );

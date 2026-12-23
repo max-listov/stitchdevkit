@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { z } from 'zod';
 
 /**
  * What a consumer receives, declared once.
@@ -23,6 +24,8 @@ export const SHIPPING_PATHS: readonly string[] = [
 
 const PACKAGE_DIRECTORY = 'packages/sdk';
 
+const PackedManifestSchema = z.object({ files: z.array(z.string()) });
+
 /**
  * The files the package declares for its tarball, as repository paths, plus the package README
  * that npm always packs. The
@@ -30,8 +33,10 @@ const PACKAGE_DIRECTORY = 'packages/sdk';
  * instead of keeping a second list that drifts from it.
  */
 export function packedRepositoryPaths(repositoryRoot: string): string[] {
-  const manifest: { files: string[] } = JSON.parse(
-    readFileSync(path.join(repositoryRoot, PACKAGE_DIRECTORY, 'package.json'), 'utf8'),
+  const manifest = PackedManifestSchema.parse(
+    JSON.parse(
+      readFileSync(path.join(repositoryRoot, PACKAGE_DIRECTORY, 'package.json'), 'utf8'),
+    ),
   );
   return [
     ...manifest.files.map((entry) => `${PACKAGE_DIRECTORY}/${entry}`),

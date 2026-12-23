@@ -82,6 +82,7 @@ async function createQualityProjectFixture(projectName: string): Promise<string>
         policy: 'own-private',
       },
       rules: {
+        noBiomeProfile: 'a fixture',
         scan: { roots: ['src'] },
       },
     }),
@@ -1146,6 +1147,7 @@ describe('node run progress observation (run-progress/v1)', () => {
           policy: 'public-source',
         },
         rules: {
+          noBiomeProfile: 'a fixture',
           scan: { roots: ['src'] },
         },
       }),

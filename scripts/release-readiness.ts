@@ -3,6 +3,7 @@ import path from 'node:path';
 import { commandText, runFiniteCommand } from 'stitchdevkit';
 import { validateChangelogSummary } from 'stitchdevkit/release/artifacts';
 import { validatePublicChangelogFile } from 'stitchdevkit/release/library';
+import { z } from 'zod';
 import { cyrillicListLines, splitListLines } from './changelog-lint.ts';
 import { type LockfileVersionDrift, lockfileVersionDrift } from './lockfile-versions.ts';
 import { SHIPPING_PATHS } from './shipping-paths.ts';
@@ -106,9 +107,12 @@ export async function git(
   };
 }
 
+const VersionedManifestSchema = z.object({ version: z.string() });
+
 export async function inspectReleaseReadiness(root: string): Promise<ReleaseReadiness> {
-  const version: string = (await Bun.file(path.join(root, 'package.json')).json())
-    .version;
+  const { version } = VersionedManifestSchema.parse(
+    await Bun.file(path.join(root, 'package.json')).json(),
+  );
   const tag = `v${version}`;
   /*
    * A version that names nothing is half a bump. The entry is asked for while

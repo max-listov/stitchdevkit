@@ -8,6 +8,7 @@ import {
   checkDocumentBlocks,
   type DocumentBlockFinding,
 } from './document-blocks/check.ts';
+import { declaredDocumentBlocks } from './document-blocks-declared.ts';
 import { readPassport } from './passport.ts';
 import { declaredLayout } from './passport-content.ts';
 import { resolveDocumentationRoots } from './repository-layout.ts';
@@ -96,7 +97,8 @@ export function formatDocumentBlockFinding(finding: DocumentBlockFileFinding): s
 
 /**
  * Scan Markdown documents under explicit file/directory targets or a repository's documentation roots
- * and validate every `base-*` (and optional `extraSchemas`) fenced block.
+ * and validate every `base-*` fenced block, by the built-in schemas and by `extraSchemas`, which are
+ * the ones the repository's passport declares unless given.
  */
 export async function inspectDocumentBlocks(input: {
   readonly root: string;
@@ -105,6 +107,8 @@ export async function inspectDocumentBlocks(input: {
   readonly extraSchemas?: Readonly<Record<string, z.ZodType>>;
 }): Promise<DocumentBlocksInspectionReport> {
   const root = path.resolve(input.root);
+  const extraSchemas =
+    input.extraSchemas ?? (await declaredDocumentBlocks(root, await readPassport(root)));
   const files: string[] = [];
 
   if (input.targets !== undefined && input.targets.length > 0) {
@@ -154,7 +158,7 @@ export async function inspectDocumentBlocks(input: {
       continue;
     }
     const content = await readBoundedRegularFile(file, MAX_DOCUMENT_FILE_BYTES);
-    const fileFindings = checkDocumentBlocks(content, input.extraSchemas);
+    const fileFindings = checkDocumentBlocks(content, extraSchemas);
     if (fileFindings.length === 0) continue;
     const displayPath = toPosixRelative(root, file);
     for (const finding of fileFindings) {

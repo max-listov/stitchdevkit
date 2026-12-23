@@ -40,6 +40,7 @@ async function loadPasswdLookup(): Promise<OsAccountLookup> {
       ? PASSWD_LAYOUT[process.platform]
       : null;
   if (!layout) throw new Error(`os-account-unsupported-platform: ${process.platform}`);
+  // load-on-demand: bun:ffi exists only in Bun, and this module is loaded under Node too.
   const { dlopen, FFIType, CString, ptr, read } = await loadOnDemand(
     () => import('bun:ffi'),
   );

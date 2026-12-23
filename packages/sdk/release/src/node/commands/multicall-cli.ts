@@ -31,6 +31,7 @@ type NodeCommandRunner = (args: string[], output?: NodeCommandOutput) => Promise
  * needs is its own; the other commands are paid by nobody now.
  */
 
+// load-on-demand: each command loads its own module; importing all of them cost every start 0.35 s of CPU.
 const RUNNERS: Readonly<Record<NodeMulticallCommand, NodeCommandRunner>> = {
   devkit: async (args) =>
     (await loadOnDemand(() => import('../../devkit-cli.ts'))).runDevkitCli({ args }),
@@ -218,6 +219,7 @@ if (import.meta.main) {
   const FORCE_EXIT_COMMANDS = new Set(['devkit', 'node-surface-update']);
   let completed = false;
   try {
+    // load-on-demand: one call runs one command, and each command loads its own code.
     await runNodeCommandMain(invokedAs, async () => {
       if (invokedAs === INTERNAL_NODE_MULTICALL_COMMAND) {
         await (

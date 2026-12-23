@@ -750,7 +750,7 @@ priority: normal
           project: 'app',
           policy: 'public-source',
         },
-        rules: { scan: { roots: ['src'] } },
+        rules: { noBiomeProfile: 'a fixture', scan: { roots: ['src'] } },
       }),
     );
     const plainBacklog = await inspectBacklogContract({ root });
@@ -767,7 +767,7 @@ priority: normal
           project: 'app',
           policy: 'own-private',
         },
-        rules: { scan: { roots: ['src'] } },
+        rules: { noBiomeProfile: 'a fixture', scan: { roots: ['src'] } },
         pairedRepos: [
           {
             repositoryId: 'example/app',
@@ -848,7 +848,7 @@ priority: normal
         layout: {
           backlogRoots: { values: ['docs/backlog'], reason: 'explicit in test' },
         },
-        rules: { scan: { roots: ['src'] } },
+        rules: { noBiomeProfile: 'a fixture', scan: { roots: ['src'] } },
         pairedRepos: [
           {
             repositoryId: 'example/app',

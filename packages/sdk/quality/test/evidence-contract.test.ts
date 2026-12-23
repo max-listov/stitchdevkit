@@ -227,7 +227,7 @@ describe('devkit-quality evidence', () => {
       '.passport.json': JSON.stringify({
         schemaVersion: 1,
         identity: { repositoryId: 'example/project' },
-        rules: { scan: { roots: ['src'] } },
+        rules: { noBiomeProfile: 'a fixture', scan: { roots: ['src'] } },
       }),
       'docs/backlog/done/2026-12-01-good.md': '# Good\n',
       'docs/evidence/2026-12-01-good/evidence.json': JSON.stringify({ version: 3 }),
@@ -305,7 +305,7 @@ describe('devkit-quality evidence', () => {
             reason: 'one backlog per subproject',
           },
         },
-        rules: { scan: { roots: ['src'] } },
+        rules: { noBiomeProfile: 'a fixture', scan: { roots: ['src'] } },
       }),
       'projects/alpha/docs/backlog/done/2026-12-01-shared.md': '# Alpha task\n',
       'projects/alpha/docs/evidence/2026-12-01-shared/evidence.json': JSON.stringify({
@@ -333,7 +333,7 @@ describe('devkit-quality evidence', () => {
       '.passport.json': JSON.stringify({
         schemaVersion: 1,
         identity: { repositoryId: 'example/consumer' },
-        rules: { scan: { roots: ['src'] } },
+        rules: { noBiomeProfile: 'a fixture', scan: { roots: ['src'] } },
       }),
       'src/index.ts': 'export const answer = 42;\n',
       'docs/backlog/done/2026-12-01-demo.md': '# Demo\n',

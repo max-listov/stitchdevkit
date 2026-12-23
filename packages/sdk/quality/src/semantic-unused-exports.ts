@@ -12,6 +12,8 @@ const TEST_FILE =
   /(?:^|\/)(?:__tests__|__mocks__)\/|\.(?:test|spec|bench|typecheck)\.[cm]?[jt]sx?$/;
 /** A tool reads these by name: `vite.config.ts`, a story. */
 const CONVENTION_FILE = /\.(?:config|stories|story)\.[cm]?[jt]sx?$/;
+const TOOL_CONFIG = /\.config\.[cm]?[jt]s$/;
+const QUOTED_PATH = /['"](\.\.?\/[^'"\n]+)['"]/g;
 /** Route and app files a framework loads by their name, and reads names from. */
 const FRAMEWORK_BASENAMES = new Set([
   'page',
@@ -66,7 +68,8 @@ function loadedByName(workspace: WorkspaceModules, file: string): boolean {
     FRAMEWORK_BASENAMES.has(stem) ||
     FRAMEWORK_DIRECTORY.test(path) ||
     RELEASE_DECLARATION_MODULES.has(path) ||
-    (workspace.releaseModule !== null && workspace.releaseModule === path)
+    workspace.releaseModule === path ||
+    workspace.documentBlocksModule === path
   )
     return true;
   const owner = workspace.owner(file);
@@ -91,13 +94,15 @@ function usedExports(workspace: WorkspaceModules): {
   const used = new Map<string, Set<string>>();
   const unplaced = new Set<string>();
   const pending: Array<[string, string]> = [];
-  const mark = (file: string | null, name: string) => {
-    if (file === null) return;
+  const mark = (file: string, name: string) => {
     const names = used.get(file) ?? new Set<string>();
     if (names.has(name)) return;
     names.add(name);
     used.set(file, names);
     pending.push([file, name]);
+  };
+  const markAll = (from: string, specifier: string, name: string) => {
+    for (const file of workspace.resolveAll(from, specifier)) mark(file, name);
   };
   for (const item of workspace.packages)
     for (const entry of item.entries ?? []) mark(entry, '*');
@@ -105,13 +110,17 @@ function usedExports(workspace: WorkspaceModules): {
     /* What a framework reads from a route it reads through the route's re-exports too. */
     if (loadedByName(workspace, file)) mark(file, '*');
     for (const specifier of workspace.templateImports(file))
-      mark(workspace.resolve(file, specifier), '*');
+      markAll(file, specifier, '*');
     const module = workspace.module(file);
     if (!module) continue;
+    /* A bundler's alias names the module it puts in place of another by its path. */
+    if (TOOL_CONFIG.test(file))
+      for (const [, named = ''] of module.source.matchAll(QUOTED_PATH))
+        markAll(file, named, '*');
     for (const name of module.unplacedNames) unplaced.add(name);
     for (const use of module.uses) {
-      const target = workspace.resolve(file, use.from);
-      for (const name of use.names === '*' ? ['*'] : use.names) mark(target, name);
+      for (const name of use.names === '*' ? ['*'] : use.names)
+        markAll(file, use.from, name);
     }
   }
   /* A re-export is not a use: it passes the use it receives on to the module it names. */
@@ -120,14 +129,12 @@ function usedExports(workspace: WorkspaceModules): {
     const module = workspace.module(file);
     if (!module) continue;
     const forward = (entry: ModuleExport | undefined) => {
-      if (entry?.kind === 'forward')
-        mark(workspace.resolve(file, entry.from), entry.imported);
+      if (entry?.kind === 'forward') markAll(file, entry.from, entry.imported);
     };
     const entry = name === '*' ? undefined : module.exports.get(name);
     if (name === '*') for (const each of module.exports.values()) forward(each);
     else forward(entry);
-    if (entry === undefined)
-      for (const from of module.stars) mark(workspace.resolve(file, from), name);
+    if (entry === undefined) for (const from of module.stars) markAll(file, from, name);
   }
   return { used, unplaced };
 }
@@ -171,7 +178,9 @@ function namedByUsedTypes(
  * output): what it publishes cannot be read from source. Tests (including `*.typecheck.*`
  * compile-time type checks), declaration files, default exports,
  * tool configuration, stories and a framework's route files are not judged, and every name a
- * route or a configuration exports counts as used, so what it re-exports is used too.
+ * route or a configuration exports counts as used, so what it re-exports is used too, and so is a
+ * module a configuration names by its path. Where a package depends on React Native, an import of
+ * `./store` uses the same name of `store.ios.ts` and the other platform files beside it.
  */
 export function findUnusedExports(
   workspace: WorkspaceModules,

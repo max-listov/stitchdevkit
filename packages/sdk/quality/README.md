@@ -74,6 +74,29 @@ migration, extend `stitchdevkit/quality/biome`, change the passport profile to `
 delete local copies of core rules such as `useImportsFirst`; `devkit-quality policy`
 refuses a declared profile that the resolved config does not run.
 
+### Connecting a profile
+
+```bash
+devkit quality connect          # the declared profile, or strict when none is declared
+devkit quality connect core
+```
+
+`connect` writes `rules.biomeProfile` into `.passport.json`, adds the preset, every rule of the package
+and `restricted-imports.json` to `biome.json` (created when there is none), writes the rules that depend
+on the project's boundaries and answers as `policy` does. The project's own `files`, `overrides`, presets
+and plugins stay as they are. Run again after an update, it adds the rules the new version brought, and
+with nothing to add it writes nothing.
+
+`check` refuses a repository that declares no profile, because without one no lint rule reads the
+code and a green answer would say otherwise. A repository that wants none says why:
+
+```json
+{ "rules": { "noBiomeProfile": "generated code only; the generator is checked in its own repository" } }
+```
+
+`check` also names every step it passed over and the reason, and `devkit doctor` has a line of its own
+for the profile (`code-rules`).
+
 The optional Tailwind preset enables only Tailwind parsing. Consumers choose exported
 plugins explicitly and keep technology-specific paths and narrow overrides in their
 own config. The `devkit-quality` CLI judges the tree on the spot and stores no report: `check`
@@ -449,7 +472,7 @@ An empty handler (`catch {}`, `.catch(() => {})`) is explained either inside its
 - a module's own use of a name does not keep its `export`;
 - a type that a used export names in its own types — directly, or through another declaration of the module — is used: a module that infers the type of that export writes the name into its `.d.ts`, and without the `export` its declaration emit fails with TS4058.
 
-Imports in `.vue`, `.svelte`, `.astro` and `.mdx` files count, and so do the imports of a declaration file (`.d.ts`), and so does `import { a } from …` written into a string a test runs as another program. Tests (including `*.typecheck.*` compile-time type checks), declaration files, default exports, tool configuration (`*.config.*`), stories and a framework's route files (`page`, `layout`, `not-found`, `global-not-found`, `route`, `middleware`, files under `pages/` and `routes/`, and every module under `app/` or `src/app/` of a package that depends on `expo-router`) are not judged. A framework reads names from those files (`viewport`, `generateMetadata`, `ErrorBoundary`, `unstable_settings`), so every name they export counts as used, and a name they re-export from another module is used there too. An export kept on purpose says why above it, `// unused-export: <reason>`, and one that excuses nothing is itself refused.
+Imports in `.vue`, `.svelte`, `.astro` and `.mdx` files count, and so do the imports of a declaration file (`.d.ts`), and so does `import { a } from …` written into a string a test runs as another program. Tests (including `*.typecheck.*` compile-time type checks), declaration files, default exports, tool configuration (`*.config.*`), stories and a framework's route files (`page`, `layout`, `not-found`, `global-not-found`, `route`, `middleware`, files under `pages/` and `routes/`, and every module under `app/` or `src/app/` of a package that depends on `expo-router`) are not judged. A framework reads names from those files (`viewport`, `generateMetadata`, `ErrorBoundary`, `unstable_settings`), so every name they export counts as used, and a name they re-export from another module is used there too. In a workspace where a package depends on `react-native` or `expo`, an import of `./store` also uses the same name of `store.ios`, `store.android`, `store.native` and `store.web` beside it, which Metro takes in its place; a name nobody imports is still refused there. A module a tool's configuration (`*.config.*`) names by a relative path, as a bundler's alias does, is used. An export kept on purpose says why above it, `// unused-export: <reason>`, and one that excuses nothing is itself refused.
 
 ## Copied contract types
 
@@ -589,14 +612,51 @@ rest of the application imports the values that module exports. A read anywhere 
 including `src/environment.ts`, `src/cli/env.ts` and an `env.ts` outside `src/`.
 `quality/test/the-application-env-module-reads-process-env.test.ts` holds both sides.
 
-## Why `useAsConstAssertion` is off
+## Assertions and `as const`
 
-The suite ships a policy plugin that refuses `as` outright, and Biome's
-`useAsConstAssertion` rewrites an annotated literal (`const read: 'read' = 'read'`) into exactly
-the `as const` the plugin then refuses. With both on, `lint:fix` cannot converge: it writes the
-violation and reports it in the same run, and the only way out is to hand-revert its own fix after
-every pass. The narrow type is still expressed — by the annotation the rule wanted to remove — so
-what is turned off is the rewrite, not the intent.
+`no-type-assertions` refuses `as T` and `<T>value`: they tell the compiler a type nobody proved.
+`as const` tells it nothing of the kind. It only keeps a literal as narrow as it is written, and
+`const x: 'write' = 'read' as const` still does not compile, so the rule lets it pass.
+
+A literal keeps its type by `as const`, and `useAsConstAssertion` rewrites `const read: 'read' = 'read'` into
+that. `noInferrableTypes` still names an annotation that only repeats the value, but no longer removes it
+under `--write`: Biome calls that fix safe, and it is not one for a literal. `const accepted: true = true`
+became `const accepted = true`, and a field made of it turned from `true` into `boolean`. Write
+`true as const` there; `--write --unsafe` removes the harmless ones (`let count: number = 1`).
+
+`useHookAtTopLevel` is left to Biome's own judgement of a package: it runs where the nearest
+`package.json` depends on React, and a method called `usePolicy` in server code is not a hook. The `core`
+profile has no such judgement and keeps the rule on everywhere.
+
+An annotation over unchecked JSON is an assertion without the word. `JSON.parse(text)` and
+`await response.json()` return `any`, so `const config: Config = JSON.parse(text)` promises a shape
+nobody looked at. The semantic rule `unchecked-json-type` refuses it in product code, through a member
+(`JSON.parse(text).scripts`), a default (`?? {}`) and a condition as well:
+
+```ts
+const value: unknown = JSON.parse(text);
+const config = ConfigSchema.parse(value);
+```
+
+A value somebody did check carries `// unchecked-json: <reason>`; a reason that explains nothing is
+refused too. The rule reads variable and class field declarations by their syntax. It does not follow a
+value that is returned, assigned later or passed to a function.
+
+## Loading a module late
+
+`no-unapproved-dynamic-import` keeps `import()` inside `dynamic()`, React `lazy()` or a
+`loadOnDemand()` helper. The helper does nothing by itself, so `load-on-demand-reason` asks what loading
+late gains, beside the call:
+
+```ts
+// load-on-demand: the native bindings cost 40 ms and one command of nine needs them.
+const native = await loadOnDemand(() => import('./native.ts'));
+```
+
+One reason above a function or a table explains every load inside it, so a list of commands that each
+load their own code says it once. Without a gain worth a sentence the answer is an ordinary import.
+Scripts are asked like the product: a script pays for a late load at every start too. Tests are not:
+they load a module late on purpose, to replace what it reads.
 
 ### A declared bundler virtual module
 

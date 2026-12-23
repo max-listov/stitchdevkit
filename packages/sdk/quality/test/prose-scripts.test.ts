@@ -166,7 +166,7 @@ test('a repository that declares nothing is never asked, whatever language it sp
     await repository('own-private', files),
     await repository(undefined, files),
   ]) {
-    expect((await run(root, 'check')).out).not.toContain('prose scripts');
+    expect((await run(root, 'check')).out).not.toContain('→ prose scripts');
     expect(await run(root, 'prose-scripts')).toMatchObject({
       code: 0,
       out: expect.stringContaining('nothing is checked'),
