@@ -75,10 +75,14 @@ describe('a run that declared no plan', () => {
 });
 
 describe('a run that holds a place', () => {
-  const inPlace = async (progressRoot: string, granted: () => Promise<number>) => {
+  const inPlace = async (
+    progressRoot: string,
+    granted: () => Promise<number>,
+    who: { label?: string; actor?: Actor } = {},
+  ) => {
     const admissionId = randomUUID();
     const outcome = await withNodeRunPlace({
-      label: 'suite',
+      label: who.label ?? 'suite',
       kind: 'test',
       report: () => {},
       failed: (exitCode) => exitCode !== 0,
@@ -99,7 +103,7 @@ describe('a run that holds a place', () => {
           progressRoot,
           progressVisibility: 'private',
           project: 'probe',
-          actor: ACTOR,
+          actor: who.actor ?? ACTOR,
           release: async () => {},
         }),
       },
@@ -112,9 +116,13 @@ describe('a run that holds a place', () => {
     const progressRoot = path.join(await tempRoot('run-failure-'), 'run-progress');
     const failed = await inPlace(progressRoot, async () => 1);
     expect(failed.outcome).toEqual({ status: 'done', value: 1 });
-    const broken = await inPlace(progressRoot, async () => {
-      throw new Error('spawn ENOENT');
-    });
+    const broken = await inPlace(
+      progressRoot,
+      async () => {
+        throw new Error('spawn ENOENT');
+      },
+      { label: 'build' },
+    );
     await inPlace(progressRoot, async () => {
       throw new TerminalCommandSignal('SIGTERM');
     });
@@ -129,6 +137,36 @@ describe('a run that holds a place', () => {
     expect((await readdir(progressRoot)).filter((name) => !name.startsWith('.'))).toEqual(
       [],
     );
+  });
+
+  test('replaces the failure it repeats, and nobody else forgets it', async () => {
+    const progressRoot = path.join(await tempRoot('run-failure-'), 'run-progress');
+    const told = async () =>
+      (await read(progressRoot)).unplannedFailures.map(({ id }) => id);
+    const other: Actor = { ...ACTOR, address: 'dev:session/02' };
+    const first = await inPlace(progressRoot, async () => 1);
+    await inPlace(progressRoot, async () => 0, { actor: other });
+    await inPlace(progressRoot, async () => 0, { label: 'build' });
+    await inPlace(progressRoot, async () => 130);
+    expect(await told()).toEqual([first.admissionId]);
+
+    /* The same session on another model is the same author. */
+    const second = await inPlace(progressRoot, async () => 1, {
+      actor: { ...ACTOR, model: 'Model Beta' },
+    });
+    expect(await told()).toEqual([second.admissionId]);
+
+    /* A run that was already going when the other failed is not a repeat of it. */
+    const beside = await inPlace(progressRoot, async () => {
+      const failed = await inPlace(progressRoot, async () => 1);
+      expect(await told()).toEqual([failed.admissionId]);
+      return 0;
+    });
+    expect(beside.outcome).toEqual({ status: 'done', value: 0 });
+    expect(await told()).toHaveLength(1);
+
+    await inPlace(progressRoot, async () => 0);
+    expect(await told()).toEqual([]);
   });
 
   test('and declared a plan is told by its plan alone', async () => {

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.326.0 — 2026-12-23
+
+Gives every stage of a publication its state and times, and forgets the failure of a run without a plan once a repeat of it passes.
+
+### Added
+
+- Add `stages` to each publication of `readNodePublications()`: every planned stage with its state, start, end and duration, named as the steps of a run are ([release-observation.md](../../docs/architecture/release-observation.md#publications-in-flight)).
+  - A stage the run went past without a record is `unrecorded` and never `passed`.
+
+### Fixed
+
+- Leave a failure out of `unplannedFailures` of `readNodeRunProgress()` once the same author repeats the run and it passes ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md)).
+  - The repeat is the run of the same project, label and author that began after the failure ended; when it fails again, only the last failure is told.
+
 ## 0.325.0 — 2026-12-23
 
 Adds one reader from a directory to its project and face, and releases DevKit by the contract applications install products by.

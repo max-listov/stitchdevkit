@@ -11,6 +11,7 @@ import {
   type NodePublicationPublisher,
   type NodePublicationSnapshot,
   NodePublicationSnapshotSchema,
+  type NodePublicationStage,
 } from './node-publications-contract.ts';
 import {
   type PublicationTransitionRead,
@@ -136,6 +137,39 @@ function completedStages({ last }: RecordedRun): number {
   const { state, stage, plannedStages } = last.payload;
   const index = plannedStages.indexOf(stage);
   return state === 'verified' || isStageEnd(last) ? index + 1 : Math.max(0, index);
+}
+
+/**
+ * Every planned stage as the transitions tell it. A stage without an end of its own ended when the
+ * next recorded one began: that is how a publisher that writes no end shows it.
+ */
+function plannedStages(run: RecordedRun): NodePublicationStage[] {
+  const { last, transitions } = run;
+  const lastStage = last.payload.plannedStages.indexOf(last.payload.stage);
+  return last.payload.plannedStages.map((name, index) => {
+    const own = transitions.filter((entry) => entry.payload.stage === name);
+    const stage = { name, number: index + 1, finishedAt: null, durationMs: null };
+    const [first] = own;
+    const latest = own.at(-1);
+    if (!first || !latest) {
+      const status = index < lastStage ? 'unrecorded' : 'pending';
+      return { ...stage, status, startedAt: null };
+    }
+    const startedAt = transitionStart(first);
+    const { state, durationMs } = latest.payload;
+    const next = transitions[transitions.lastIndexOf(latest) + 1];
+    const ended = state !== 'running' || durationMs !== null ? latest.occurredAt : null;
+    const finishedAt = ended ?? (next ? transitionStart(next) : null);
+    if (finishedAt === null) return { ...stage, status: 'running', startedAt };
+    return {
+      ...stage,
+      status: state === 'failed' ? 'failed' : 'passed',
+      startedAt,
+      finishedAt,
+      durationMs:
+        durationMs ?? Math.max(0, Date.parse(finishedAt) - Date.parse(startedAt)),
+    };
+  });
 }
 
 /** What each stage of a verified run took. */
@@ -275,6 +309,7 @@ async function readShownPublications(
         stageStartedAt: stageStart(run),
         plannedStages: last.payload.plannedStages,
         completedStages: completedStages(run),
+        stages: plannedStages(run),
         /* A run whose first record is a later stage began before the part that was read. */
         startedAt: first.payload.transitionOrdinal <= 1 ? transitionStart(first) : null,
         updatedAt: last.occurredAt,

@@ -235,11 +235,16 @@ if (snapshot.status === 'ok')
 |---|---|
 | `state` | `running`, `verified`, `failed`, or `aborted`: the publisher is gone and never said how the run ended |
 | `stage`, `completedStages`, `plannedStages` | the stage the run is in or stopped at, how many are behind, the declared plan |
+| `stages` | every planned stage: `name`, `number`, `status`, `startedAt`, `finishedAt`, `durationMs` |
 | `startedAt` | `null` when the first record on file is not of the first stage |
 | `finishedAt` | `null` for `running`, and for `aborted`: nobody recorded when it died |
 | `expectedFinishAt` | now plus what the stages ahead took in the last verified publication of the package; `null` without one |
 | `mirrors` | the same release (project, package, version and commit) as an observer of another registry reports it |
 | `publisher` | what is known of the conducting process, below |
+
+The `status` of a stage is `pending`, `running`, `passed`, `failed` or `unrecorded`: the run went past it and the journal holds
+nothing of it, because it was passed over or its record was lost. A stage whose end nobody wrote ended when the next recorded one
+began. The stage an `aborted` run died in stays `running`, as the step of an aborted run does.
 
 The conductor names its process to `publication-observe` in `DEVKIT_PUBLICATION_PUBLISHER`, and the transition keeps it as
 `payload.publisher`. An environment variable, because the installed command may be older than the conductor and would refuse

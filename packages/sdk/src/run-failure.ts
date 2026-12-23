@@ -145,6 +145,51 @@ export async function readUnplannedFailures(
   return failures.sort((left, right) => left.finishedAt.localeCompare(right.finishedAt));
 }
 
+/** Who a run belongs to, without what changes between two attempts of one session. */
+function authorKey(actor: Actor | null): readonly (string | null)[] {
+  switch (actor?.kind) {
+    case 'agent':
+      return ['agent', actor.address ?? actor.title ?? actor.harness];
+    case 'human':
+      return ['human', actor.name];
+    case 'ci':
+      return ['ci', actor.provider, actor.workflow];
+    default:
+      return [];
+  }
+}
+
+function attemptKey(run: Pick<NodeRunFailure, 'project' | 'label' | 'actor'>): string {
+  return JSON.stringify([run.project, run.label, authorKey(run.actor)]);
+}
+
+/**
+ * Forget the failures this run repeats: the same work of the same author that had ended before it
+ * began. A failure of a run beside it is not one it repeats, whichever ends first.
+ */
+async function forgetRepeatedFailures(
+  run: UnplannedRun,
+  report: (line: string) => void,
+): Promise<void> {
+  try {
+    if (refusesRealNodeRoot() && (await isHostRunProgressRoot(run.root))) return;
+    for (const file of await failureFiles(path.join(run.root, FAILURES_DIRECTORY))) {
+      // tolerates: a record that cannot be read is the reader's to refuse; this run only forgets its own.
+      const failure = await readFailure(file).catch(() => null);
+      if (
+        failure &&
+        attemptKey(failure) === attemptKey(run) &&
+        Date.parse(failure.finishedAt) <= run.startedAt.getTime()
+      )
+        await orNullWhenAbsent(() => unlink(file));
+    }
+  } catch (error) {
+    report(
+      `→ earlier failures of the run were not forgotten: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
 /** What a shell reports for a command its operator ended with Ctrl-C. */
 const INTERRUPTED_EXIT = 130;
 
@@ -155,7 +200,8 @@ export function isFailedExit(exitCode: number): boolean {
 
 /**
  * Do the work of a run and tell its failure: an answer the caller calls a failure, or an error.
- * A run stopped from outside, by a signal or from the terminal, did not fail and is not told.
+ * A run that ended by itself, well or not, replaces the failures it repeats. One stopped from
+ * outside, by a signal or from the terminal, neither failed nor passed and changes nothing.
  */
 export async function tellingFailure<T>(
   run: UnplannedRun | null,
@@ -170,11 +216,16 @@ export async function tellingFailure<T>(
   if (run === null) return await work();
   try {
     const value = await work();
-    if (options.failed?.(value)) await recordUnplannedFailure(run, options.report);
+    if (options.failed && value !== INTERRUPTED_EXIT && !options.stopped?.()) {
+      await forgetRepeatedFailures(run, options.report);
+      if (options.failed(value)) await recordUnplannedFailure(run, options.report);
+    }
     return value;
   } catch (error) {
-    if (!(error instanceof TerminalCommandSignal) && !options.stopped?.())
+    if (!(error instanceof TerminalCommandSignal) && !options.stopped?.()) {
+      await forgetRepeatedFailures(run, options.report);
       await recordUnplannedFailure(run, options.report);
+    }
     throw error;
   }
 }

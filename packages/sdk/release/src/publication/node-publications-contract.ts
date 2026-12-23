@@ -37,6 +37,31 @@ export const NodePublicationMirrorSchema = z.strictObject({
 });
 export type NodePublicationMirror = z.infer<typeof NodePublicationMirrorSchema>;
 
+/**
+ * How a planned stage went. `unrecorded`: the run went past it and the journal holds nothing of it,
+ * because it was passed over or its record was lost, so nobody can call it passed.
+ */
+export const NodePublicationStageStatusSchema = z.enum([
+  'pending',
+  'running',
+  'passed',
+  'failed',
+  'unrecorded',
+]);
+export type NodePublicationStageStatus = z.infer<typeof NodePublicationStageStatusSchema>;
+
+/** A planned stage with its times, named as the steps of a run are (`RunProgressStep`). */
+export const NodePublicationStageSchema = z.strictObject({
+  name: z.string().min(1),
+  /** 1-based position in the plan. */
+  number: z.int().min(1),
+  status: NodePublicationStageStatusSchema,
+  startedAt: UtcInstantSchema.nullable(),
+  finishedAt: UtcInstantSchema.nullable(),
+  durationMs: z.int().min(0).nullable(),
+});
+export type NodePublicationStage = z.infer<typeof NodePublicationStageSchema>;
+
 export const NodePublicationSchema = z.strictObject({
   invocationId: z.uuid(),
   projectId: z.string().min(1),
@@ -57,6 +82,8 @@ export const NodePublicationSchema = z.strictObject({
   stageStartedAt: UtcInstantSchema.nullable(),
   plannedStages: z.array(z.string().min(1)).min(1),
   completedStages: z.int().min(0),
+  /** Every planned stage in order, with its state and times. */
+  stages: z.array(NodePublicationStageSchema).min(1),
   /** `null` when the beginning of the run is not in the part of the journal that was read. */
   startedAt: UtcInstantSchema.nullable(),
   updatedAt: UtcInstantSchema,

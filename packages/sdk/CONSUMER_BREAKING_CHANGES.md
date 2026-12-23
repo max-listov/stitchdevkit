@@ -2,6 +2,14 @@
 
 This register records every breaking change between published minor versions of `stitchdevkit`.
 
+## 0.325.0 → 0.326.0
+
+Gives every stage of a publication its state and times.
+
+| Area | Now | What to do when upgrading |
+|---|---|---|
+| `readNodePublications()` (`NodePublicationSchema`) | Each publication has a required `stages` list. | Draw the stages from it; add `stages` to publications built by hand in tests. |
+
 ## 0.324.1 → 0.325.0
 
 Adds `stitchdevkit/project` and `stitchdevkit/project/browser`, and makes a successful `devkit deploy verify` conclude the release transition it proves.

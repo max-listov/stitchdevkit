@@ -134,6 +134,43 @@ describe('a publication in flight', () => {
     });
   });
 
+  test('names every planned stage with its times, and one it left no record of is not passed', async () => {
+    const root = await tempRoot('node-publications-');
+    const run = declared({ plannedStages: ['gate', 'lint', 'ci', 'npm', 'verify'] });
+    await record(root, run, 'gate', '10:00:00');
+    await record(root, run, 'gate', '10:01:00', ended(59_900));
+    /* A publisher that writes no end: the next stage says it. */
+    await record(root, run, 'ci', '10:02:00');
+    await record(root, run, 'npm', '10:05:00');
+    const [publication] = await read(root, '10:06:00');
+    const stage = (
+      number: number,
+      name: string,
+      status: NodePublication['stages'][number]['status'],
+      times: readonly [string, string | null, number | null] | null,
+    ) => ({
+      name,
+      number,
+      status,
+      startedAt: times ? at(times[0]) : null,
+      finishedAt: times?.[1] ? at(times[1]) : null,
+      durationMs: times?.[2] ?? null,
+    });
+    expect(publication?.stages).toEqual([
+      stage(1, 'gate', 'passed', ['10:00:00', '10:01:00', 59_900]),
+      stage(2, 'lint', 'unrecorded', null),
+      stage(3, 'ci', 'passed', ['10:02:00', '10:05:00', 180_000]),
+      stage(4, 'npm', 'running', ['10:05:00', null, null]),
+      stage(5, 'verify', 'pending', null),
+    ]);
+    await record(root, run, 'npm', '10:07:00', { state: 'failed', durationMs: 120_000 });
+    const [failed] = await read(root, '10:08:00');
+    expect(failed?.stages.slice(3)).toEqual([
+      stage(4, 'npm', 'failed', ['10:05:00', '10:07:00', 120_000]),
+      stage(5, 'verify', 'pending', null),
+    ]);
+  });
+
   test('is running while its publisher lives, however long it is silent, and aborted once it is gone', async () => {
     const root = await tempRoot('node-publications-');
     const run = declared({ publisher: PUBLISHER });

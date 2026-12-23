@@ -710,6 +710,9 @@ A run that declared no plan (`devkit run -- <command>`) has no progress record. 
 declared. It is kept for the same 15 minutes.
 
 - A failure is an exit code other than 0, or an error of the command. A run stopped by a signal or by Ctrl-C (exit 130) did not fail.
+- A repeat replaces the failure: a run of the same project, label and author that began after the failure ended and came to its
+  own end. After one that passed nothing is told, after one that failed only the last failure is. A repeat stopped half way
+  changes nothing. The author is the session, person or workflow; the model and the number of a CI run are not part of it.
 - A run that declared a plan is told by the plan alone, and a run inside another one by the outer run.
 - The record is `run-progress/.failures/<id>.json` (`run-failure/v1`). An older DevKit on the node reads the progress folder
   strictly and passes over names that begin with a dot.

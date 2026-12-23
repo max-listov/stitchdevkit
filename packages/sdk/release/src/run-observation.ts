@@ -68,6 +68,10 @@ export {
   NodePublicationSchema,
   type NodePublicationSnapshot,
   NodePublicationSnapshotSchema,
+  type NodePublicationStage,
+  NodePublicationStageSchema,
+  type NodePublicationStageStatus,
+  NodePublicationStageStatusSchema,
   type NodePublicationState,
   NodePublicationStateSchema,
 } from './publication/node-publications-contract.ts';
