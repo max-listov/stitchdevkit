@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.327.0 — 2026-12-23
+
+Stops asking public repositories for English: a repository that wants its documents and comments in one script now says so itself.
+
+### ⚠️ Breaking changes
+
+**Who must act:** Repositories that list exceptions in `rules.englishText` of `.passport.json`, or that call `devkit quality english-text`.
+
+- `rules.englishText` is removed from the passport; delete the key ([quality/README.md](./quality/README.md#the-script-a-repository-writes-in)).
+- `devkit quality english-text` is replaced by `devkit quality prose-scripts`, which checks nothing until the passport declares `rules.proseScripts`.
+
+### Added
+
+- Add `rules.proseScripts` to `.passport.json`: the Unicode scripts a repository writes its documents and comments in, such as `["Latin"]` or `["Han", "Latin"]` ([passport.md](../../docs/architecture/passport.md)).
+  - Strings, labels, dictionaries and test samples are data and are never judged, so there is no list of exceptions.
+
+### Changed
+
+- Leave the language of a `public-source` repository to its author: `devkit quality check` no longer refuses letters of other scripts unless the repository asks for it.
+
 ## 0.326.0 — 2026-12-23
 
 Gives every stage of a publication its state and times, and forgets the failure of a run without a plan once a repeat of it passes.

@@ -138,15 +138,11 @@ rejects an unknown top-level key, so the declaration does not drop the repositor
 A declaration of one's own with two keys of one group on the same spelling is rejected by
 `PassportSchema` with the path `rules.vocabulary`.
 
-### `rules.englishText` — where another language is on purpose
+### `rules.proseScripts` — the script documents and comments are in
 
-A repository with `identity.policy: "public-source"` is written in English, and `devkit quality check` refuses any other
-script in it. `allow` names the files or directories where another language is the subject (a dictionary, translations),
-each with its `reason`:
-
-```json
-{ "rules": { "englishText": { "allow": [{ "path": "src/locales", "reason": "translations of the interface" }] } } }
-```
+Optional. `["Latin"]` makes `devkit quality check` refuse documents and comments written in another script; any Unicode script
+name works, and several can be given. Without the key the language of the repository is nobody's business but its own
+([quality/README.md](../../packages/sdk/quality/README.md#the-script-a-repository-writes-in)).
 
 ### `rules.requiredFields` — the fields a task must carry from a threshold
 

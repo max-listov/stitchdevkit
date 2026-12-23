@@ -16,7 +16,6 @@ import {
   refuse,
 } from './cli-context.ts';
 import { runDocBlocks } from './cli-doc-blocks.ts';
-import { englishTextPlaces, sayEnglishText } from './cli-english-text.ts';
 import { runEvidence } from './cli-evidence.ts';
 import { runImports } from './cli-imports.ts';
 import {
@@ -24,15 +23,16 @@ import {
   resolvePrivateNamesOption,
 } from './cli-owner-leaks.ts';
 import { runPolicy } from './cli-policy.ts';
+import { sayProseScripts } from './cli-prose-scripts.ts';
 import { printFindings } from './cli-scan.ts';
 import { runWorkspaceVersions } from './cli-workspace-versions.ts';
-import { ENGLISH_TEXT_RULE, inspectEnglishText } from './english-text.ts';
 import { inspectOwnerLeaks } from './owner-leaks.ts';
 import { readPassport } from './passport.ts';
 import { formatPairedReposReminder } from './passport-content.ts';
 import { declaredRepositoryPolicy } from './passport-policy.ts';
 import { PASSPORT_FILE } from './passport-schema.ts';
 import { policyFromDeclaration } from './policy-declaration.ts';
+import { inspectProseScripts } from './prose-scripts.ts';
 import { inspectTypeScriptCoverage } from './typescript-coverage.ts';
 import { evaluateQuality } from './verdict.ts';
 import { shouldCheckWorkspaceVersions } from './workspace-versions.ts';
@@ -264,20 +264,15 @@ export const runCheck: CliCommand = async (context) => {
       },
     });
   }
-  if (
-    effectivePolicy === 'public-source' &&
-    policyDeclaration?.deferred[ENGLISH_TEXT_RULE] === undefined
-  )
+  const proseScripts = declared.rules?.proseScripts;
+  if (proseScripts !== undefined)
     steps.push({
-      name: 'english text',
+      name: 'prose scripts',
       run: async (inner) => {
         try {
-          return sayEnglishText(
+          return sayProseScripts(
             inner,
-            await inspectEnglishText({
-              root: inner.cwd,
-              allow: englishTextPlaces(declared),
-            }),
+            await inspectProseScripts({ root: inner.cwd, scripts: proseScripts }),
           );
         } catch (error) {
           inner.err(describeFailure(error));

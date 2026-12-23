@@ -35,7 +35,7 @@ bun run gates             # full managed gate: format preflight, snapshot, check
 
 ## Coding conventions
 
-- **English only:** source code, comments, scripts, tests and documentation are written in English (`test/code-speaks-no-human-language-but-english.test.ts`).
+- **English here:** comments and documentation of this repository are written in English, which it declares for itself (`rules.proseScripts` of `.passport.json`, `test/prose-is-in-the-declared-script.test.ts`). Dictionaries and test samples may hold any language.
 - **Explicit relative extensions:** import sibling modules by their exact filename on disk (`./module.ts`). `emitLibrary` rewrites relative specifiers to `.js` in both emitted JavaScript and `.d.ts` declarations.
 - **No private data:** never commit consumer names, private hostnames, personal home paths, personal emails or session addresses. Use synthetic fixtures (`app-alpha`, `project-a`, `host-a`, `example-user`).
 - **One source of truth:** only files declared in `packages/sdk/package.json` `exports` or `bin` may gather re-exports (`test/a-name-has-one-module-to-import-it-from.test.ts`).

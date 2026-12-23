@@ -136,22 +136,27 @@ export const WorkspaceVersionsDeclarationSchema = z.strictObject({
     ),
 });
 
-/** Where a public repository keeps text in another language on purpose, and why. */
-export const EnglishTextDeclarationSchema = z.strictObject({
-  allow: z
-    .array(
-      z.strictObject({
-        /** A file, or a directory with everything in it. */
-        path: RepositoryRelativePathSchema,
-        reason: z.string().min(1).regex(/\S/),
-      }),
-    )
-    .min(1)
-    .refine(
-      (entries) => new Set(entries.map((entry) => entry.path)).size === entries.length,
-      'each path may appear at most once in rules.englishText.allow',
-    ),
-});
+function isUnicodeScript(name: string): boolean {
+  try {
+    return new RegExp(`\\p{Script=${name}}`, 'u').source !== '';
+  } catch {
+    // tolerates: the engine refuses a name that is no script, which is the answer asked for.
+    return false;
+  }
+}
+
+/** The scripts a repository writes its documents and comments in; absent, nobody asks. */
+export const ProseScriptsSchema = z
+  .array(
+    z
+      .string()
+      .regex(/^[A-Z][A-Za-z_]+$/)
+      .refine(
+        isUnicodeScript,
+        'must be the Unicode name of a script, such as Latin or Han',
+      ),
+  )
+  .min(1);
 
 /**
  * Optional opt-in strict-signal boundaries for repositories that read untrusted external data

@@ -5,7 +5,6 @@ import { runClientSourceNames } from './cli-client-source-names.ts';
 import { type CliCommand, CliExit, type ProcessEnvironment } from './cli-context.ts';
 import { runDeclaredRequirements } from './cli-declared-requirements.ts';
 import { runDocBlocks } from './cli-doc-blocks.ts';
-import { runEnglishText } from './cli-english-text.ts';
 import { runEpochs } from './cli-epochs.ts';
 import { runEvidence } from './cli-evidence.ts';
 import { runGateStatus } from './cli-gate-status.ts';
@@ -19,6 +18,7 @@ import {
 } from './cli-plan-checks.ts';
 import { runPlugins } from './cli-plugins.ts';
 import { runPolicy, runPolicyProfile } from './cli-policy.ts';
+import { runProseScripts } from './cli-prose-scripts.ts';
 import { runReplyTo } from './cli-reply-to.ts';
 import { runRuleLinks } from './cli-rule-links.ts';
 import { runScan } from './cli-scan.ts';
@@ -55,14 +55,14 @@ const OPERATIONS: Record<string, CliCommand> = {
   'gate-status': runGateStatus,
   'client-source-names': runClientSourceNames,
   'owner-leaks': runOwnerLeaks,
-  'english-text': runEnglishText,
+  'prose-scripts': runProseScripts,
 };
 const PATH_OPERATIONS = ['scan'];
 const JSON_OPERATIONS = new Set([
   'gate-status',
   'client-source-names',
   'owner-leaks',
-  'english-text',
+  'prose-scripts',
   'doc-blocks',
 ]);
 

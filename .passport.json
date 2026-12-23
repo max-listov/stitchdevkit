@@ -11,6 +11,7 @@
     "asset": "docs/brand/avatar.webp"
   },
   "rules": {
+    "proseScripts": ["Latin"],
     "biomeProfile": "strict",
     "boundaries": {
       "uiPrimitives": [],
@@ -22,14 +23,6 @@
       ],
       "mcpAppsAdapter": [],
       "apiPathPrefix": null
-    },
-    "englishText": {
-      "allow": [
-        {
-          "path": "packages/sdk/quality/src/locales",
-          "reason": "The ready vocabularies of task and journal markup: English, Chinese and Russian words a repository declares by name"
-        }
-      ]
     },
     "workspaceVersions": {
       "allow": [

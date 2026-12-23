@@ -1,5 +1,4 @@
 import type { z } from 'zod';
-import { ENGLISH_TEXT_RULE } from './english-text.ts';
 import { readPassport } from './passport.ts';
 import type {
   BiomeProfileSchema,
@@ -80,7 +79,7 @@ export async function readPolicyDeclaration(root: string): Promise<PolicyDeclara
   return policy;
 }
 
-const BUILTIN_DEFERRABLE_RULES = new Set(['owner-home-path', ENGLISH_TEXT_RULE]);
+const BUILTIN_DEFERRABLE_RULES = new Set(['owner-home-path']);
 
 /**
  * A deferral must name a rule this suite ships: an unknown name is a typo that would defer

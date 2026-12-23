@@ -2,6 +2,15 @@
 
 This register records every breaking change between published minor versions of `stitchdevkit`.
 
+## 0.326.0 → 0.327.0
+
+Stops asking public repositories for English.
+
+| Area | Now | What to do when upgrading |
+|---|---|---|
+| `rules.englishText` of `.passport.json` | Removed; `devkit quality check` refuses a passport that has it. | Delete the key. |
+| `devkit quality english-text` | Replaced by `devkit quality prose-scripts`, which is silent until `rules.proseScripts` is declared. | Remove the call, or rename it and declare `"proseScripts": ["Latin"]` to keep documents and comments in Latin letters. |
+
 ## 0.325.0 → 0.326.0
 
 Gives every stage of a publication its state and times.

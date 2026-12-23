@@ -511,7 +511,7 @@
     "packages/sdk/quality/test/project-reader.test.ts": 1687,
     "packages/sdk/release/test/a-job-that-outlives-the-session.test.ts": 1686,
     "packages/sdk/release/test/a-release-that-activated-keeps-its-runner.test.ts": 1686,
-    "test/code-speaks-no-human-language-but-english.test.ts": 1677,
+    "test/prose-is-in-the-declared-script.test.ts": 1677,
     "packages/sdk/release/test/a-maintenance-outage-ends-where-the-window-gives-production-back.test.ts": 1677,
     "packages/sdk/quality/test/typescript-coverage.test.ts": 1673,
     "packages/sdk/test/concurrent-origin-materialization.test.ts": 1672,

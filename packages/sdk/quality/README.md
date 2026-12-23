@@ -490,22 +490,22 @@ devkit-quality owner-leaks --root ../my-app --private-names tools/private-names.
 
 Projects that previously maintained local `owner-home-path` and `private-reference` counters (such as a local `scripts/code-shape-counters.ts` duplicate) can remove them once `devkit-quality check` runs on this release and point their companion `-dev` wrapper at `devkit-quality owner-leaks --private-names <file>` (or `DEVKIT_PRIVATE_NAMES=<file> devkit-quality check`).
 
-## A public repository is written in English
+## The script a repository writes in
 
-`devkit-quality check` refuses a letter of any script but Latin in a repository whose `.passport.json` declares `identity.policy: "public-source"`. It reads every text file Git lists, tracked or not yet, and the names of the files, and prints `file:line` with the letter as `U+0422`. What Git ignores is no source, and a file with a NUL byte is binary; both are passed over. Letters no script owns, digits and symbols are no language. A repository of any other policy, or without one, is not asked.
-
-Text another language is the subject of, such as a dictionary or a catalog of translations, lives in one place that the passport names with a reason. A place that holds no such text any more is refused, so the allowance goes with it:
+DevKit has no opinion on the language of a project. A repository that wants its documents and comments kept in one script says so in `.passport.json`, and `devkit-quality check` then holds it to that:
 
 ```json
-{ "rules": { "englishText": { "allow": [{ "path": "src/locales", "reason": "translations of the interface" }] } } }
+{ "rules": { "proseScripts": ["Latin"] } }
 ```
 
-A repository that publishes text in another language as a whole says so in `rules.deferred["english-text"]`.
+The names are those of Unicode scripts: `Latin`, `Han`, `Cyrillic`, `Hangul` and so on, one or several. Without the key nothing is checked, whatever `identity.policy` is. A script is not a language: `Latin` cannot tell English from French.
+
+Only what a person reads is judged: a document (`.md`, `.mdx`, `.txt`, `.rst`) and a comment of a source. A line is refused when it has more words of other scripts than of the declared ones, so a sentence about a foreign word passes. A string, a label, a dictionary, a test sample, a document in a `test` or `fixtures` folder and code quoted in a document are data and may hold any letters, so there is no list of exceptions. It reads the text files Git lists, tracked or not yet.
 
 ```bash
-devkit-quality english-text                    # the whole repository
-devkit-quality english-text --staged           # what is staged, for a commit hook
-devkit-quality english-text --json docs/a.md   # these files
+devkit-quality prose-scripts                    # the whole repository
+devkit-quality prose-scripts --staged           # what is staged, for a commit hook
+devkit-quality prose-scripts --json docs/a.md   # these files
 ```
 
 ## Strict owner file reading

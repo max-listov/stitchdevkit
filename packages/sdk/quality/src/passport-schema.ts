@@ -19,9 +19,9 @@ import {
   BiomeProfileSchema,
   DeferredRulesSchema,
   DependenciesPolicySchema,
-  EnglishTextDeclarationSchema,
   I18nDeclarationSchema,
   OutboxRecipientKeySchema,
+  ProseScriptsSchema,
   QualityScanSchema,
   RepositoryBoundariesSchema,
   RequiredFieldSchema,
@@ -224,7 +224,10 @@ export const PassportRulesSchema = z.strictObject({
   scan: QualityScanSchema.optional(),
   /** Workspace packages explicitly permitted to declare their own `"version"` field. */
   workspaceVersions: WorkspaceVersionsDeclarationSchema.optional(),
-  englishText: EnglishTextDeclarationSchema.optional(),
+  /** Opt-in: the scripts documents and comments are written in. */
+  proseScripts: ProseScriptsSchema.optional(),
+  /** Retired with the exceptions it listed; read only to be refused with the way out. */
+  englishText: z.unknown().optional(),
   /** Declarative dependency pins with mandatory reasons, enforced by quality checks and `devkit-deps upgrade`. */
   dependencies: DependenciesPolicySchema.optional(),
   /** Optional opt-in strict-signal boundaries for external readers and collectors. */
@@ -379,6 +382,13 @@ export const PassportSchema = PassportShape.superRefine((declaration, context) =
       message: `${field} is declared in rules.referenceFields, which already places it beside the references; remove the entry`,
     });
   });
+  if (declaration.rules?.englishText !== undefined)
+    context.addIssue({
+      code: 'custom',
+      path: ['rules', 'englishText'],
+      message:
+        'is retired: delete the key; a repository that wants its documents and comments in one script declares rules.proseScripts, such as ["Latin"]',
+    });
   if (declaration.rules?.fieldOrder === undefined) return;
   context.addIssue({
     code: 'custom',
@@ -407,7 +417,11 @@ export type Passport = z.infer<typeof PassportSchema>;
  * Anywhere else an unknown key is still refused: those sections are the document's shape.
  */
 export const PassportCatalogSchema = PassportShape.safeExtend({
-  rules: PassportRulesSchema.omit({ fieldOrder: true, headerFields: true })
+  rules: PassportRulesSchema.omit({
+    fieldOrder: true,
+    headerFields: true,
+    englishText: true,
+  })
     .safeExtend({
       headerFields: z
         .array(z.looseObject({ field: z.string(), reason: z.string() }))
