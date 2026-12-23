@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.327.1 — 2026-12-23
+
+Gives StitchDevKit.app on macOS the project's own icon and stops killing its service on installation.
+
+### Fixed
+
+- Show the green toolbox of the project as the icon of `StitchDevKit.app` in the macOS settings, in place of a drawn `>_` ([node-update.md](../../docs/architecture/node-update.md#the-signed-bundle)).
+  - The next `devkit update` on a Mac replaces the app under the same identifier and signature, so the permissions given to it stay.
+- Leave a later `StitchDevKit.app` in place when a project on an earlier DevKit starts a process; releases before this one also keep the new app.
+- Start the `runtime-owner` job of a Mac once per installation: the installer killed the process launchd had just started and started a second one.
+
 ## 0.327.0 — 2026-12-23
 
 Stops asking public repositories for English: a repository that wants its documents and comments in one script now says so itself.

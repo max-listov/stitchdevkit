@@ -5,7 +5,8 @@ export const DEVKIT_BUNDLE_IDENTIFIER = 'com.stitchdevkit.agent';
 export const DEVKIT_BUNDLE_DISPLAY_NAME = 'StitchDevKit';
 export const DEVKIT_BUNDLE_EXECUTABLE = 'stitchdevkit-launcher';
 export const DEVKIT_BUNDLE_ICON_NAME = 'AppIcon';
-export const DEVKIT_BUNDLE_VERSION = '1.0.0';
+/** Raised with every change of the bundle's contents: a DevKit never replaces a later bundle with its own. */
+export const DEVKIT_BUNDLE_VERSION = '1.1.0';
 export const DEVKIT_LOCAL_NETWORK_USAGE =
   'StitchDevKit runs local runtime observation, release orchestration, and developer service updates on this Mac.';
 

@@ -4,6 +4,7 @@ import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { readNodeRunProgress } from 'stitchdevkit/release/run-observation';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { until } from '../../../../test/fixtures/until.ts';
 import type { Actor } from '../../src/actor.ts';
 import { openRunProgress } from '../../src/run-progress.ts';
 import { TerminalCommandSignal } from '../../src/terminal-command.ts';
@@ -158,6 +159,9 @@ describe('a run that holds a place', () => {
 
     /* A run that was already going when the other failed is not a repeat of it. */
     const beside = await inPlace(progressRoot, async () => {
+      /* Records hold milliseconds: the failure must end in a later one than this run began in. */
+      const begun = Date.now();
+      await until(() => Date.now() > begun, 1_000, 'the next millisecond');
       const failed = await inPlace(progressRoot, async () => 1);
       expect(await told()).toEqual([failed.admissionId]);
       return 0;

@@ -10,7 +10,6 @@ import {
   swapDirectoriesDarwin,
 } from 'stitchkit/service-host/macos';
 import {
-  canonicalDigest,
   commandText,
   lstatOrNull,
   mkdirExactMode,
@@ -21,21 +20,24 @@ import {
 } from '../../../../src/index.ts';
 import { loadAdjustedTimeoutMs } from '../../node/update/load-budget.ts';
 import {
+  type BundleInfoRecord,
+  buildBundleInfoRecord,
+  bundleSpecDigest,
+  installedBundleServes,
+} from './bundle-info.ts';
+import {
   discoverSigningIdentity,
   MacosBundleError,
   resolveExplicitSigningIdentity,
   signBundle,
   verifySignedBundle,
 } from './codesign.ts';
-import { appIconDigest, writeAppIconIcns } from './icon.ts';
-import { compileLauncherBinary, launcherSourceDigest } from './launcher.ts';
+import { writeAppIconIcns } from './icon.ts';
+import { compileLauncherBinary } from './launcher.ts';
 import {
-  DEVKIT_BUNDLE_DISPLAY_NAME,
   DEVKIT_BUNDLE_EXECUTABLE,
   DEVKIT_BUNDLE_ICON_NAME,
   DEVKIT_BUNDLE_IDENTIFIER,
-  DEVKIT_BUNDLE_VERSION,
-  DEVKIT_LOCAL_NETWORK_USAGE,
   devkitBundlePaths,
 } from './paths.ts';
 
@@ -48,22 +50,6 @@ const TOOL_OUTPUT_MAX_BYTES = 512 * 1024;
 
 function toolTimeoutMs(): number {
   return loadAdjustedTimeoutMs(TOOL_TIMEOUT_MS, { maxMs: TOOL_TIMEOUT_MAX_MS });
-}
-
-interface BundleInfoRecord {
-  CFBundleDevelopmentRegion: string;
-  CFBundleDisplayName: string;
-  CFBundleExecutable: string;
-  CFBundleIconFile: string;
-  CFBundleIdentifier: string;
-  CFBundleInfoDictionaryVersion: string;
-  CFBundleName: string;
-  CFBundlePackageType: string;
-  CFBundleShortVersionString: string;
-  CFBundleVersion: string;
-  LSBackgroundOnly: true;
-  NSLocalNetworkUsageDescription: string;
-  DevkitBundleDigest: string;
 }
 
 export interface EnsureSignedBundleResult {
@@ -88,40 +74,6 @@ export interface EnsureSignedBundleInput {
   allowNonLaunchd?: boolean;
   run?: typeof runFiniteCommand;
   swapDirectories?: AtomicDirectorySwap;
-}
-
-/** Stable digest of launcher source, icon bytes, and Info.plist metadata. */
-function bundleSpecDigest(): string {
-  return canonicalDigest({
-    launcher: launcherSourceDigest(),
-    icon: appIconDigest(),
-    bundleIdentifier: DEVKIT_BUNDLE_IDENTIFIER,
-    displayName: DEVKIT_BUNDLE_DISPLAY_NAME,
-    executable: DEVKIT_BUNDLE_EXECUTABLE,
-    iconName: DEVKIT_BUNDLE_ICON_NAME,
-    version: DEVKIT_BUNDLE_VERSION,
-    backgroundOnly: true,
-    localNetworkUsage: DEVKIT_LOCAL_NETWORK_USAGE,
-  });
-}
-
-/** Builds the Info.plist dictionary embedded into `StitchDevKit.app`. */
-function buildBundleInfoRecord(digest = bundleSpecDigest()): BundleInfoRecord {
-  return {
-    CFBundleDevelopmentRegion: 'en',
-    CFBundleDisplayName: DEVKIT_BUNDLE_DISPLAY_NAME,
-    CFBundleExecutable: DEVKIT_BUNDLE_EXECUTABLE,
-    CFBundleIconFile: DEVKIT_BUNDLE_ICON_NAME,
-    CFBundleIdentifier: DEVKIT_BUNDLE_IDENTIFIER,
-    CFBundleInfoDictionaryVersion: '6.0',
-    CFBundleName: DEVKIT_BUNDLE_DISPLAY_NAME,
-    CFBundlePackageType: 'APPL',
-    CFBundleShortVersionString: DEVKIT_BUNDLE_VERSION,
-    CFBundleVersion: DEVKIT_BUNDLE_VERSION,
-    LSBackgroundOnly: true,
-    NSLocalNetworkUsageDescription: DEVKIT_LOCAL_NETWORK_USAGE,
-    DevkitBundleDigest: digest,
-  };
 }
 
 /** Writes temporary `Info.json`, converts it via `plutil`, and always removes `Info.json`. */
@@ -157,14 +109,6 @@ async function writeBundleInfoPlist(input: {
   }
 }
 
-/** Extracts `DevkitBundleDigest` from an XML Info.plist, or returns null when absent. */
-function readBundleDigestFromPlist(plistXml: string): string | null {
-  const match = /<key>DevkitBundleDigest<\/key>\s*<string>([0-9a-f]{64})<\/string>/u.exec(
-    plistXml,
-  );
-  return match?.[1] ?? null;
-}
-
 function createBundleMacosRunner(run: typeof runFiniteCommand): MacosCommandRunner {
   return {
     async runCommand(executable, args, options) {
@@ -189,7 +133,7 @@ function createBundleMacosRunner(run: typeof runFiniteCommand): MacosCommandRunn
  * Ensures `~/Applications/StitchDevKit.app` exists, carries the current launcher/icon/plist
  * spec, and passes strict Developer ID verification.
  *
- * Idempotent by default: when the installed bundle already matches the current spec digest
+ * Idempotent by default: when the installed bundle is this spec or a later bundle version
  * and passes `verifySignedBundle`, returns `state: 'current'` without rebuilding or changing
  * `CDHash`. When `force` is set or the bundle is missing/stale/invalid, delegates staging
  * outside LaunchServices-watched `~/Applications`, pre/post-swap verification, Darwin N-API
@@ -224,7 +168,7 @@ export async function ensureSignedBundle(
       existingPlist !== null &&
       hasExecutable &&
       hasIcon &&
-      readBundleDigestFromPlist(existingPlist) === expectedDigest
+      installedBundleServes(existingPlist, expectedDigest)
     ) {
       const checked = await verifySignedBundle({
         bundlePath: paths.bundlePath,

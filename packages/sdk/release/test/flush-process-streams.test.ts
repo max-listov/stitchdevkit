@@ -201,8 +201,9 @@ describe('flushNodeProcessStreams on piped Bun streams', () => {
       driver,
       [
         `import { flushNodeProcessStreams } from ${JSON.stringify(flushStreamsModule)};`,
-        "process.stdout.write('c'.repeat(1_000_000) + 'DONE\\n');",
-        "await new Promise((resolve) => process.stdout.once('drain', resolve));",
+        /* A reader fast enough takes the whole write at once; then there is no drain to wait for. */
+        "const taken = process.stdout.write('c'.repeat(1_000_000) + 'DONE\\n');",
+        "if (!taken) await new Promise((resolve) => process.stdout.once('drain', resolve));",
         'const started = performance.now();',
         'await flushNodeProcessStreams(5_000);',
         'const elapsedMs = Math.round(performance.now() - started);',

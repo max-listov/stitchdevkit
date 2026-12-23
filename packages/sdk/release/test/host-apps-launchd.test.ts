@@ -163,7 +163,6 @@ describe('runtime owner launchd activation', () => {
     expect(fixture.calls).toEqual([
       'print gui/501/com.stitchdevkit.runtime-owner',
       'bootstrap gui/501 /Users/example-user/Library/LaunchAgents/com.stitchdevkit.runtime-owner.plist',
-      'kickstart -k gui/501/com.stitchdevkit.runtime-owner',
       'print gui/501/com.stitchdevkit.runtime-owner',
     ]);
   });

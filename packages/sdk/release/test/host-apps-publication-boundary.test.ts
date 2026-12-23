@@ -106,7 +106,6 @@ async function fixture(platform: NodeJS.Platform) {
       run: async (command) => {
         if (command.args.some((v) => v.includes(NODE_UPDATE_LAUNCHD_LABEL)))
           return updater.controller.run(command);
-        if (command.args[0] === 'kickstart') await observe('resident');
         if (command.args[0] === 'bootout') loaded = false;
       },
       capture: async (command) => {
@@ -147,9 +146,7 @@ for (const platform of platforms) {
     const node = await fixture(platform);
     const receipt = await installHostApps(node.input);
     expect(node.activations).toEqual(
-      platform === 'linux'
-        ? ['resident']
-        : ['scheduler', 'resident-bootstrap', 'resident'],
+      platform === 'linux' ? ['resident'] : ['scheduler', 'resident-bootstrap'],
     );
     expect(node.proofs()).toBe(1);
     expect(receipt.residentReadActivation?.status).toBe('active');

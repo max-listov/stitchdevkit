@@ -66,8 +66,11 @@ const CLIENTS = 4;
 const WORST_MS = 250;
 /** What the switch aims at for the slowest request; reported, not asserted. */
 const TARGET_MS = 100;
-/** How long the control holds the switch: past the bound, as a switch that delays requests would. */
-const HOLD_MS = 300;
+/**
+ * How long the control holds the switch: past the bound by more than the node itself stalls in the
+ * same window, because that stall is taken off the charge (70 ms was seen on a loaded node).
+ */
+const HOLD_MS = 600;
 /**
  * The first and last updates are watched for this long while middle iterations pass
  * `observeMs: 0`: a hundred five-second windows would be the whole test, and rollback stability

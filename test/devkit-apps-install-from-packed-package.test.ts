@@ -3,6 +3,7 @@ import { chmod, mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/pr
 import path from 'node:path';
 import { isMissing } from 'stitchdevkit/fs';
 import { z } from 'zod';
+import { appIconDigest } from '../packages/sdk/release/src/host-apps/macos-bundle/icon.ts';
 import { runUnprivileged } from './fixtures/as-unprivileged.ts';
 import {
   type PackageRegistry,
@@ -136,6 +137,30 @@ beforeAll(async () => {
 afterAll(() => registry?.close());
 
 describe('packed apps-install entrypoint: argv, uid boundary and fail-closed authority', () => {
+  test('the packed installer carries the application icon where no file of the package exists', async () => {
+    const installed = path.join(consumer, 'node_modules/stitchdevkit');
+    const bundleSource = path.join(installed, 'release/src/host-apps/macos-bundle');
+    expect(await readdir(bundleSource)).not.toContain('app-icon');
+    const alone = await temp('devkit-app-icon-');
+    const entry = path.join(alone, 'entry.js');
+    const program = path.join(alone, 'program.js');
+    await writeFile(
+      entry,
+      `import { appIconDigest } from ${JSON.stringify(path.join(bundleSource, 'icon.js'))};\nconsole.log(appIconDigest());\n`,
+    );
+    const built = await runProcess(
+      [realBun, 'build', entry, '--target=bun', '--outfile', program],
+      consumer,
+      { environment, timeoutMs: COMMAND_TIMEOUT_MS },
+    );
+    expect(built.exitCode, built.stderr).toBe(0);
+    const ran = await runProcess([realBun, program], alone, {
+      environment,
+      timeoutMs: COMMAND_TIMEOUT_MS,
+    });
+    expect(ran.stdout.trim(), ran.stderr).toBe(appIconDigest());
+  });
+
   test('both packed entrypoints parse --help and reject unknown or malformed flags without touching disk', async () => {
     const isolatedTarget = path.join(root, 'argv-target');
     await mkdir(isolatedTarget, { recursive: true });

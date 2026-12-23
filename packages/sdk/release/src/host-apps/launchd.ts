@@ -91,7 +91,7 @@ export async function activateRuntimeOwnerLaunchAgent(input: {
       `runtime-owner-launchd-bootstrap-failed: attempts=${bootstrapAttempts} exit=${bootstrap.exitCode} ` +
         `${bootstrap.stderr.trim() || bootstrap.stdout.trim() || 'no diagnostic'}`,
     );
-  await controller.run(launchctlRun(['kickstart', '-k', service]));
+  /* `RunAtLoad` starts the job; a `kickstart -k` here would kill that process and start another. */
 
   let last: LaunchdJobInspection | null = null;
   const expectedProgram = input.bundleExecutable ?? input.executable;

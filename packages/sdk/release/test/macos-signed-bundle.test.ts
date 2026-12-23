@@ -252,7 +252,7 @@ describe('thin C launcher for StitchDevKit.app', () => {
 });
 
 describe('macOS AppIcon.icns generator', () => {
-  test('writes a deterministic Apple ICNS container with valid PNG entries', async () => {
+  test('ships the project artwork as an Apple ICNS container with valid PNG entries', async () => {
     const dir = await tempRoot('devkit-icon-');
     const iconPath = path.join(dir, 'AppIcon.icns');
     const digest = await writeAppIconIcns(iconPath);
@@ -286,6 +286,10 @@ describe('macOS AppIcon.icns generator', () => {
       { type: 'ic08', width: 256, height: 256 },
       { type: 'ic09', width: 512, height: 512 },
     ]);
+    /* Drawn from the brand avatar. A new icon changes this digest and raises DEVKIT_BUNDLE_VERSION. */
+    expect(digest).toBe(
+      'f9c570fc6cae26e40467610b695c1be5fe94e4c54ae42df7549403ec07dae873',
+    );
   });
 });
 
@@ -661,6 +665,47 @@ describe('ensureSignedBundle idempotence, atomic swap, rollback and Info.json cl
     expect(signCount).toBe(1);
     expect(lsregisterCount).toBe(1);
     expect(swapCount).toBe(0);
+
+    // 3b. A bundle shared by projects on different DevKit versions: a later one stays, others are replaced.
+    const ensureAgain = () =>
+      ensureSignedBundle({
+        homeDirectory: home,
+        platform: 'darwin',
+        signingIdentity: SAMPLE_IDENTITY,
+        compiler: 'cc',
+        run: runMock,
+        swapDirectories: swapMock,
+      });
+    const installedPlist = await readFile(paths.infoPlistPath, 'utf8');
+    const rewritePlist = (key: string, value: string) =>
+      writeFile(
+        paths.infoPlistPath,
+        installedPlist.replace(
+          new RegExp(`(<key>${key}</key>\\s*<string>)[^<]*`),
+          `$1${value}`,
+        ),
+      );
+    /* What every DevKit that installs bundle 1.0.0 compares with, so it leaves this bundle in place. */
+    expect(info.DevkitBundleDigest).toBe(
+      '41f11c849a21cf18d1303dba721fc772bb5c5aeecac8c30474b7824d4a29467e',
+    );
+    await rewritePlist('CFBundleVersion', '99.0.0');
+    expect((await ensureAgain()).state).toBe('current');
+    expect(signCount).toBe(1);
+    const replaced: ReadonlyArray<readonly [key: string, value: string]> = [
+      ['CFBundleVersion', '1.0.0'],
+      ['CFBundleVersion', 'unreadable'],
+      ['DevkitBundleSpecDigest', '0'.repeat(64)],
+    ];
+    for (const [key, value] of replaced) {
+      await rewritePlist(key, value);
+      expect((await ensureAgain()).state).toBe('installed');
+      expect(await readFile(paths.infoPlistPath, 'utf8')).toBe(installedPlist);
+    }
+    expect(signCount).toBe(4);
+    signCount = 1;
+    lsregisterCount = 1;
+    swapCount = 0;
 
     // 4. Ad-hoc identity still fails closed even when bundle is already installed.
     await expect(

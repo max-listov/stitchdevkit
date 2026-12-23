@@ -151,6 +151,19 @@ swapped with the previous one in one operation. What happens to it next:
 | Verification or registration refused | The previous bundle is put back in place, staging is removed, the reason for the refusal goes to the operator |
 | Both verification and restoring the previous bundle failed | The refusal `bundle-rollback-failed` names the first reason and the staging directory that holds the bundle that worked; the next completed installation removes it |
 
+Projects on one Mac keep their own DevKit versions and share this one bundle: the installer and
+`devkit process` / `devkit dev` of each of them ensure it. Its `CFBundleVersion`
+(`DEVKIT_BUNDLE_VERSION`) decides between them. A verified bundle of a later version stays, an earlier
+one is replaced, and one of the same version is replaced when its contents differ
+(`DevkitBundleSpecDigest`). Every change of the launcher, the icon or `Info.plist` raises the version.
+DevKit releases that install bundle `1.0.0` know no version and compare `DevkitBundleDigest`, so
+later bundles repeat the digest of `1.0.0` under that key and those releases leave them in place.
+
+The icon is the project avatar on Apple's white tile, kept as pictures in `macos-bundle/app-icon/`.
+Packing makes `AppIcon.icns` of them and puts its bytes into the packed module
+(`src/package-app-icon.ts`), because the bundle is also built from a compiled binary, where no file
+of the package exists.
+
 The signing identity is given by the certificate name (`Developer ID Application: … (<TeamID>)`) or a
 SHA-1 fingerprint. The name is compared with the signature's `Authority`. The fingerprint is compared
 with the certificate the bundle is signed with: it is extracted from the signature

@@ -2,6 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { isMissing } from './fs-presence.ts';
+import { embedAppIcon } from './package-app-icon.ts';
 import { declaredPackageImports } from './package-declared-imports.ts';
 import { DEVKIT_PACKAGE_NAME } from './package-identity.ts';
 import { emitLibrary, libraryEmitKey } from './package-library-emit.ts';
@@ -41,6 +42,7 @@ async function completeLibraryPackage(input: {
     cacheRoot: input.cacheRoot,
     ...(input.emitKey ? { emitKey: input.emitKey } : {}),
   });
+  await embedAppIcon(staged);
   const [terminal, helper, updater] = await Promise.all([
     buildTerminalCore(packageRoot, staged),
     buildApplicationRuntimeHelper(packageRoot, staged),
