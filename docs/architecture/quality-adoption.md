@@ -4,7 +4,7 @@ description: How a consumer connects the Biome preset, GritQL plugins, semantic 
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-12 09:51 +04:00
+updated: 2026-12-22 18:47 +04:00
 ---
 
 # Quality adoption
@@ -57,7 +57,7 @@ The consumer extends the base preset and registers only the plugins it needs:
 
 ```json
 {
-  "$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
   "extends": [
     "stitchdevkit/quality/biome",
     "./.devkit/plugins/restricted-imports.json"
@@ -487,6 +487,7 @@ Public subpaths:
 - `stitchdevkit/quality/plugins/*` — individual GritQL rules;
 - `stitchdevkit/quality` — the typed report API;
 - `stitchdevkit/quality/passport` — the `.passport.json` reader, presentation assets, schemas and types;
+- `stitchdevkit/project` — from a directory to its project, checkouts and declared face; `stitchdevkit/project/browser` — the schemas of that answer;
 - `stitchdevkit/quality/policy` — reading repository content by declaration, import boundaries, virtual module contracts, requirements trace and raw artifact registries;
 - `stitchdevkit/quality/backlog` — the backlog check, stamps, participant identity, relations, plan numbers and research contracts;
 - `stitchdevkit/quality/backlog/browser` — browser-safe backlog, reference, vocabulary, participant, relation, passport and waiting-on contracts;

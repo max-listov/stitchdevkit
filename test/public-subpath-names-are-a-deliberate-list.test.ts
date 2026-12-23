@@ -51,7 +51,7 @@ describe('the names of every subpath are a deliberate list', () => {
   test('every module subpath has a list of names, and every list has a subpath', async () => {
     const subpaths = await moduleSubpaths();
     expect(subpaths.size).toBeGreaterThan(15);
-    expect(subpaths.size).toBeLessThan(35);
+    expect(subpaths.size).toBeLessThan(40);
     expect([...subpaths.keys()].sort()).toEqual(Object.keys(SUBPATH_NAMES).sort());
   });
 

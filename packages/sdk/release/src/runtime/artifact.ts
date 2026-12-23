@@ -219,10 +219,7 @@ export async function bundleRuntimeProgram(input: RuntimeProgramInput): Promise<
   const useCache =
     Bun.env.DEVKIT_TEST_SCRATCH_OWNED === '1' && (input.plugins?.length ?? 0) === 0;
   const portableBase =
-    useCache &&
-    input.minify === true &&
-    input.files === undefined &&
-    input.metafile !== true
+    useCache && input.minify === true && input.files === undefined
       ? await portableScopeBaseFor(input.entrypoint)
       : null;
   const cacheKey = useCache

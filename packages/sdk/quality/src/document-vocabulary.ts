@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { en } from './locales/en.ts';
 import { ru } from './locales/ru.ts';
+import { zh } from './locales/zh.ts';
 
 /**
  * The words a task and a journal are marked up with, as data a repository declares.
@@ -96,10 +97,10 @@ export type VocabularyWords = {
 };
 
 /** The vocabularies this package ships, by the name a passport declares them with. */
-const ReadyVocabularyNameSchema = z.enum(['en', 'ru']);
+const ReadyVocabularyNameSchema = z.enum(['en', 'zh', 'ru']);
 const READY: Readonly<
   Record<z.infer<typeof ReadyVocabularyNameSchema>, VocabularyWords>
-> = { en, ru };
+> = { en, zh, ru };
 
 /** The names of the ready vocabularies, in the order a refusal offers them. */
 export const READY_VOCABULARY_NAMES: readonly string[] =

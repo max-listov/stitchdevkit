@@ -19,6 +19,7 @@ import type { ReleaseIntentDeclaration } from '../release/intent-evidence.ts';
 import { PublicationPlannedStagesSchema } from './observation-contract.ts';
 import { assertPublicationProjectMatchesRepository } from './project-id-guard.ts';
 import { publicationFailureDetail } from './projection.ts';
+import { publisherEnvironment } from './publisher-process.ts';
 
 /**
  * Run a publication stage by stage and write every transition to the ledger.
@@ -212,7 +213,7 @@ const spawnPublicationObserve: PublicationJournalSpawn = async (argv) => {
   try {
     const result = await runFiniteCommand({
       argv: [command, ...args],
-      environment: ambientEnvironmentWithoutInspector(),
+      environment: ambientEnvironmentWithoutInspector(await publisherEnvironment()),
       descendants: 'terminate-after-leader',
       output: { capture: { maxBytes: PUBLICATION_JOURNAL_MAX_OUTPUT_BYTES } },
       timeoutMs: PUBLICATION_JOURNAL_TIMEOUT_MS,

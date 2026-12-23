@@ -101,7 +101,7 @@ describe('epoch open', () => {
     const file = path.join(project.root, 'docs/epochs', NEW_JOURNAL);
     await writeFile(
       file,
-      `${(await readFile(file, 'utf8')).replace('status: active', 'status: closed')}\n## ${writtenLabel(documentVocabulary('ru'), 'epochSummary')}\n\nDone.\n`,
+      `${(await readFile(file, 'utf8')).replace('status: active', 'status: closed')}\n## ${writtenLabel(documentVocabulary('en'), 'epochSummary')}\n\nDone.\n`,
     );
     const again = await runEpoch({
       project,

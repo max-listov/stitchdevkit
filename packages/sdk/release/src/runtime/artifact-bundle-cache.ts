@@ -16,7 +16,7 @@ import {
 } from './artifact-bundle-cache-scope.ts';
 
 const RUNTIME_BUNDLE_CACHE_BATCH_SIZE = 32;
-const RUNTIME_BUNDLE_CACHE_MAX_ENTRIES = 32;
+const RUNTIME_BUNDLE_CACHE_MAX_ENTRIES = 256;
 
 const BundleOutputKindSchema = z.enum([
   'entry-point',
@@ -205,6 +205,24 @@ async function verifyCachedBundleInputs(
   return true;
 }
 
+function reconstructPortableMetafile(
+  inputs: readonly BundleCacheInput[],
+  portableBase: PortableScopeBase,
+): RuntimeProgramBuildResult['metafile'] | null {
+  const currentCwd = process.cwd();
+  const mappedInputs: Record<string, unknown> = {};
+  for (const item of inputs) {
+    const resolved =
+      item.scope === 'relative'
+        ? resolvePortableInput(portableBase, item.path)
+        : item.path;
+    if (resolved === null) return null;
+    const key = path.relative(currentCwd, resolved);
+    mappedInputs[key === '' ? resolved : key] = {};
+  }
+  return { inputs: mappedInputs, outputs: {} };
+}
+
 function remapCachedMetafile(
   metafile: z.infer<typeof BundleCacheMetadataSchema>['metafile'],
   buildCwd: string,
@@ -267,14 +285,18 @@ export async function readCachedRuntimeBundle(input: {
         output.kind === 'entry-point' && output.path.replace(/^\.\//, '') === input.entry,
     );
     if (!executable) return null;
+    const resolvedMetafile = input.wantMetafile
+      ? input.portableBase !== null
+        ? reconstructPortableMetafile(meta.inputs, input.portableBase)
+        : remapCachedMetafile(meta.metafile, meta.buildCwd)
+      : undefined;
+    if (input.wantMetafile && resolvedMetafile === null) return null;
     return {
       entry: input.entry,
       native: input.native,
       result: {
         outputs: verified,
-        ...(input.wantMetafile
-          ? { metafile: remapCachedMetafile(meta.metafile, meta.buildCwd) }
-          : {}),
+        ...(resolvedMetafile ? { metafile: resolvedMetafile } : {}),
       },
       executable,
     };

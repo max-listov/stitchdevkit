@@ -21,6 +21,11 @@ import {
   DevStandNextCacheReceiptSchema,
 } from '../node/dev-stands/next-cache-schema.ts';
 import { standPausesCliCommand } from '../node/memory/stand-pauses-cli.ts';
+import {
+  DevkitBriefStatusSchema,
+  readDevkitBriefStatus,
+  renderDevkitBriefStatus,
+} from '../node/update/brief-status.ts';
 import { nodeUpdateCancellation } from '../node/update/cancellation.ts';
 import {
   configureNodeUpdateSource,
@@ -175,6 +180,20 @@ function renderDevStandNextCacheReceipt(receipt: DevStandNextCacheReceipt): stri
 }
 
 /** Run the node-controller terminal CLI commands (status, update, source, hold, resume, consumer-update, help). */
+const StatusInputSchema = z.strictObject({
+  brief: z
+    .boolean()
+    .default(false)
+    .describe(
+      'One line for a program that installs products: version, services, held updates',
+    ),
+});
+/** The full status, or the brief one `--brief` asks for. */
+export const DevkitStatusOutputSchema = z.union([
+  NodeUpdateStatusSchema,
+  DevkitBriefStatusSchema,
+]);
+
 export async function runDevkitNodeTerminalCli(input: {
   args: string[];
   env?: Readonly<Record<string, string | undefined>>;
@@ -208,13 +227,21 @@ export async function runDevkitNodeTerminalCli(input: {
     defineCliCommand({
       name: 'status',
       description:
-        'Show the installed version, source, freshness, services and the last result without fetching a release.',
-      input: z.strictObject({}),
-      output: NodeUpdateStatusSchema,
-      handler: () => readNodeUpdateStatus({ ...input.location, signal }),
-      exitCode: (result) => (result.selfVerification === 'failed' ? 1 : 0),
-      present: ({ result, options }) =>
-        options.json ? `${JSON.stringify(result)}\n` : renderNodeUpdateStatus(result),
+        'Show the installed version, source, freshness, services and the last result without fetching a release. --brief answers an installer in one line and always exits 0.',
+      input: StatusInputSchema,
+      output: DevkitStatusOutputSchema,
+      handler: ({ input: options }) =>
+        options.brief
+          ? readDevkitBriefStatus(input.location)
+          : readNodeUpdateStatus({ ...input.location, signal }),
+      exitCode: (result) =>
+        'selfVerification' in result && result.selfVerification === 'failed' ? 1 : 0,
+      present: ({ result, options }) => {
+        if (options.json) return `${JSON.stringify(result)}\n`;
+        return 'selfVerification' in result
+          ? renderNodeUpdateStatus(result)
+          : renderDevkitBriefStatus(result);
+      },
     }),
     defineCliCommand({
       name: 'update',

@@ -216,7 +216,9 @@ const isSourceOfOurs = (relative: string) =>
     relative,
   ) && !relative.includes('/node_modules/');
 
-const scanOurSources = () => scanRepository(isSourceOfOurs, inspectSource);
+let scannedSources: ReturnType<typeof scanRepository> | undefined;
+const scanOurSources = () =>
+  (scannedSources ??= scanRepository(isSourceOfOurs, inspectSource));
 
 /** A throwaway project whose only source file is `source`, read with the repository's own rules. */
 async function scanProbe(source: string, file = 'src/probe.ts'): Promise<Finding[]> {

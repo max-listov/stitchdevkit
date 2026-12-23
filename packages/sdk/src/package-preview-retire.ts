@@ -35,6 +35,7 @@ import {
   installPreviewedConsumer,
   readPackagePreviewReceipt,
   setDeclaredSpec,
+  skippedDeclarationsOf,
 } from './package-preview.ts';
 import {
   canonicalPreviewArchiveRel,
@@ -103,6 +104,14 @@ async function resolveRetireSpecs(input: {
   return { specs, catalogMoves };
 }
 
+interface RetiredPreview {
+  readonly status: 'dry-run' | 'retired';
+  readonly manifests: string[];
+  readonly pinned: string;
+  /** Manifests that declare the package and that nothing installs: left as they are. */
+  readonly skipped: string[];
+}
+
 async function assertRegularOrAbsentBeforeRemove(
   root: string,
   file: string,
@@ -148,11 +157,12 @@ async function retireLegacyPackageForm(input: {
   confirm: boolean;
   corruptReceiptPath?: string;
   install?: (root: string, files: readonly string[]) => Promise<void>;
-}): Promise<{ status: 'dry-run' | 'retired'; manifests: string[]; pinned: string }> {
+}): Promise<RetiredPreview> {
   const { root, name, version, corruptReceiptPath } = input;
   const slug = packagePreviewSlug(name);
   const allManifests = await consumerManifests(root);
   const declarations = await declarationsOf(root, name);
+  const skipped = await skippedDeclarationsOf(root, name);
   const allowCanonicalPreview =
     name === DEVKIT_PACKAGE_NAME || corruptReceiptPath !== undefined;
   const isLegacyOrUnreceipted = (spec: string) =>
@@ -228,7 +238,7 @@ async function retireLegacyPackageForm(input: {
   ];
   const manifests = files.map((file) => relativePosix(root, file)).sort();
   const pinned = version ?? 'the specs it replaced';
-  if (!input.confirm) return { status: 'dry-run', manifests, pinned };
+  if (!input.confirm) return { status: 'dry-run', manifests, pinned, skipped };
 
   const targetRoots =
     files.length > 0 ? (await resolveConsumerInstallRoots(root, files)).roots : [];
@@ -307,7 +317,7 @@ async function retireLegacyPackageForm(input: {
         : `no removable ${name} preview or legacy artifact was found`;
     throw new Error(`package-preview-retire-incomplete: ${detail}`);
   }
-  return { status: 'retired', manifests, pinned };
+  return { status: 'retired', manifests, pinned, skipped };
 }
 
 /**
@@ -322,7 +332,7 @@ export async function retirePackagePreview(input: {
   confirm: boolean;
   /** Installs the consumer after the manifests change; `bun install` per boundary by default. */
   install?: (root: string, files: readonly string[]) => Promise<void>;
-}): Promise<{ status: 'dry-run' | 'retired'; manifests: string[]; pinned: string }> {
+}): Promise<RetiredPreview> {
   const root = path.resolve(input.consumerRoot);
   const version =
     input.version === undefined ? null : SemanticVersionSchema.parse(input.version);
@@ -386,6 +396,7 @@ export async function retirePackagePreview(input: {
       `package-preview-retire-downgrade: ${input.name} ${version} is below ${receipt.npmVersion}, the npm version before the preview`,
     );
   }
+  const skipped = await skippedDeclarationsOf(root, input.name);
   const pointing = (await declarationsOf(root, input.name)).filter(
     (one) => archiveFromSpec(one.file, one.spec) === archive,
   );
@@ -421,7 +432,7 @@ export async function retirePackagePreview(input: {
   ];
   const manifests = files.map((file) => relativePosix(root, file)).sort();
   const pinned = version ?? 'the specs it replaced';
-  if (!input.confirm) return { status: 'dry-run', manifests, pinned };
+  if (!input.confirm) return { status: 'dry-run', manifests, pinned, skipped };
 
   const targetRoots =
     files.length > 0 ? (await resolveConsumerInstallRoots(root, files)).roots : [];
@@ -456,5 +467,5 @@ export async function retirePackagePreview(input: {
     await rm(receiptPath, { force: true });
   }
   await cleanupLegacyFormsForPackage(root, input.name);
-  return { status: 'retired', manifests, pinned };
+  return { status: 'retired', manifests, pinned, skipped };
 }

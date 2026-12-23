@@ -39,9 +39,9 @@ import {
   parseDeployRequest,
 } from '../transports/schemas.ts';
 import { collectServingGarbage } from '../transports/serving-gc.ts';
-import { verifyServingRelease } from '../transports/verify.ts';
 import { runPlanCli, runPrewarmCli } from './deploy-plan-cli.ts';
 import { executeDeployRelease } from './deploy-release.ts';
+import { runDeployVerify } from './deploy-verify.ts';
 import { ReleaseUsageError } from './release-usage-error.ts';
 import { parseDatabaseMaintenanceRecoveryArguments } from './runner-database-maintenance-recovery.ts';
 import { parseDeploymentReservationRecoveryArguments } from './runner-deployment-reservation-recovery.ts';
@@ -187,18 +187,11 @@ export async function runDeployCli(
   if (args[0] === 'verify') {
     if (args.length !== 1)
       throw new ReleaseUsageError('deploy verify takes no arguments', deployUsage());
-    const verification = await verifyServingRelease({ config });
-    console.log(JSON.stringify(verification));
-    if (verification.status !== 'verified') {
-      const detail = (verification.failureDetail ?? 'unknown failure')
-        .replace(/\s+/g, ' ')
-        .trim();
-      console.error(
-        `✗ deploy verify failed (${verification.sha.slice(0, 7)}): ${detail}`,
-      );
-      process.exitCode = 1;
-    }
-    return null;
+    return await runDeployVerify({
+      config,
+      observer,
+      suppressOutput: options?.suppressOutput,
+    });
   }
   /*
    * Collecting, not releasing: the node reclaims what it holds beyond its

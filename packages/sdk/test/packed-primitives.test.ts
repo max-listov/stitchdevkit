@@ -267,12 +267,13 @@ console.log('packed Quality product exclusion refused');`,
 
 test('two neutral packs of the same review tree carry identical bytes', async () => {
   const root = await tempRoot('sdk-pack-determinism-');
-  // In a prepared gate run, Wave 1 already ran an independent cold compile and pack of the
-  // same review tree; compare that archive against a second cold compilation in this worker.
-  const firstMode = Bun.env[PREPARED_SDK_ENVIRONMENT] ? 'prepared' : 'fresh';
+  // A gate run compares its prepared archive with a second pack of the same compiled library. That
+  // two cold compilations agree is proved once in a gate, where the public release is assembled
+  // twice (`test/public-publication-pipeline.test.ts`). Outside a gate both are compiled here.
+  const prepared = Boolean(Bun.env[PREPARED_SDK_ENVIRONMENT]);
   const [first, second] = await Promise.all([
-    packDevkitArtifact(path.join(root, 'first'), firstMode),
-    packDevkitArtifact(path.join(root, 'second'), 'fresh'),
+    packDevkitArtifact(path.join(root, 'first'), prepared ? 'prepared' : 'fresh'),
+    packDevkitArtifact(path.join(root, 'second'), prepared ? 'repacked' : 'fresh'),
   ]);
   expect(await fileSha256(first.archivePath)).toBe(await fileSha256(second.archivePath));
 }, 120_000);

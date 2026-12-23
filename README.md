@@ -15,7 +15,7 @@
   <img src="https://img.shields.io/badge/Node-%E2%89%A524-339933?labelColor=18181b&logo=nodedotjs&logoColor=6cc24a" alt="Node >= 24" />
   <img src="https://img.shields.io/badge/TypeScript-strict-3178c6?labelColor=18181b&logo=typescript&logoColor=3178c6" alt="TypeScript strict" />
   <a href="./llms.txt"><img src="https://img.shields.io/badge/AI--Ready-llms.txt-0f766e?labelColor=18181b" alt="AI-Ready llms.txt" /></a>
-  <img src="https://img.shields.io/badge/Entrypoints-41-0f766e?labelColor=18181b" alt="41 package entrypoints" />
+  <img src="https://img.shields.io/badge/Entrypoints-45-0f766e?labelColor=18181b" alt="45 package entrypoints" />
 </p>
 
 <p align="center">
@@ -37,7 +37,7 @@ Adopt StitchDevKit in this repository: read https://raw.githubusercontent.com/ma
 ```
 
 > [!TIP]
-> **LLM-native by design:** [`llms.txt`](./llms.txt) maps all 41 entrypoints, 1 CLI and 53 architecture specs · [`AGENTS.md`](./AGENTS.md) & [`CLAUDE.md`](./CLAUDE.md) encode every invariant · `devkit doctor --json` returns machine-readable diagnostics.
+> **LLM-native by design:** [`llms.txt`](./llms.txt) maps all 45 entrypoints, 1 CLI and 54 architecture specs · [`AGENTS.md`](./AGENTS.md) & [`CLAUDE.md`](./CLAUDE.md) encode every invariant · `devkit doctor --json` returns machine-readable diagnostics.
 
 ---
 
@@ -162,7 +162,7 @@ MCowBQYDK2VwAyEAOVrFh/nmG6zF3h77cA9CNVjP3Y96frJxSjaG4L5qd4w=
 -----END PUBLIC KEY-----
 ```
 
-- **Rotation policy:** Dual-signed overlap across at least one minor release before retiring a `keyId`; public key pins are published in `README.md` and signed `manifest.json`.
+- **Rotation policy:** Dual-signed overlap across at least one minor release before retiring a `keyId`; public key pins are published in `README.md` and in `stitchdevkit/product`.
 - **Offline root key ring (`stitch-release-keys/v1`):** Releases can also ship a paired `release-keys.json` + `release-keys.json.sig` signed by an offline Ed25519 root key. Pass `--root-pubkey <file>` to [`contrib/install.sh`](./contrib/install.sh) or `--root-public-key <file>` to `devkit source --github-releases` to verify key expiry, revocation, repository binding and (on `devkit update` apply) an anti-rollback floor; see [`docs/architecture/publication.md`](docs/architecture/publication.md) for the full contract.
 
 ---
@@ -243,20 +243,23 @@ Compiled `.js` + strict `.d.ts` (`Bundler` & `NodeNext`, `skipLibCheck: false`).
 | `stitchdevkit/release-transition` | **Browser-safe** | Zod-only release transitions, incident cards & transition journal |
 | `stitchdevkit/release/artifacts/browser` | **Browser-safe** | Release content contracts & changelog parser (zero `node:` / `oxc-parser`) |
 | `stitchdevkit/release/contracts` | **Browser-safe** | Release, node-observation, publication, receipt & source-evidence contracts + pure sync verifiers |
+| `stitchdevkit/product` | **Browser-safe** | StitchDevKit described for an installer of products: repository, command & release keys |
+| `stitchdevkit/project` | Node / Bun | From a directory to its project, checkouts & declared face; the picture's bytes by digest |
+| `stitchdevkit/project/browser` | **Browser-safe** | Schemas of that answer: project, checkouts, face & picture |
 | `stitchdevkit/quality/backlog/browser` | **Browser-safe** | Backlog, participant, relation, research, passport & waiting-on contracts |
 | `stitchdevkit/quality/document-blocks` | **Browser-safe** | Document data block schemas (`base-*`, records), strict validator & JSON Schema exporter |
 | `stitchdevkit/quality/requirements` | **Browser-safe** | Release requirements, conformance corpus & task-result proof contracts |
-| `stitchdevkit/release/run-observation` | Node / Bun | Live node queue, named runs, progress, memory pauses & workload runner |
+| `stitchdevkit/release/run-observation` | Node / Bun | Live node queue, named runs, progress, publications in flight, memory pauses & workload runner |
 | `stitchdevkit/release/read-only` | Node / Bun | Lightweight read-only node observation contracts, client & local delivery |
 | `stitchdevkit/release/node-control` | Node / Bun | Revision publication, route fragments/logging, node jobs & runtime plans |
 | `stitchdevkit/release/artifacts` | Node / Bun | Changelog, release content, task-result builds, consumer updates & maintenance |
 
 <details>
-<summary>All 41 subpaths and 1 CLI binary</summary>
+<summary>All 45 subpaths and 1 CLI binary</summary>
 
-**Remaining subpaths:** `stitchdevkit/canonical-json-web`, `stitchdevkit/program-stitchkit`, `stitchdevkit/darwin-native-packaging`, `stitchdevkit/vendored-archives`, `stitchdevkit/batch-land`, `stitchdevkit/release/adapters`, `stitchdevkit/release/epochs`, `stitchdevkit/release/read-only/wire-client`, `stitchdevkit/release/probes/mcp`, `stitchdevkit/release/library`, `stitchdevkit/release/npm`, `stitchdevkit/release/publication`, `stitchdevkit/release/desktop-dev`, `stitchdevkit/release/dev-stand`, `stitchdevkit/quality/biome`, `stitchdevkit/quality/biome-core`, `stitchdevkit/quality/biome-tailwind`, `stitchdevkit/quality/plugins/*`, `stitchdevkit/quality/passport`, `stitchdevkit/quality/backlog`, `stitchdevkit/quality/policy`.
+**Remaining subpaths:** `stitchdevkit/canonical-json-web`, `stitchdevkit/program-stitchkit`, `stitchdevkit/darwin-native-packaging`, `stitchdevkit/vendored-archives`, `stitchdevkit/batch-land`, `stitchdevkit/release/adapters`, `stitchdevkit/release/epochs`, `stitchdevkit/release/read-only/wire-client`, `stitchdevkit/release/probes/mcp`, `stitchdevkit/release/library`, `stitchdevkit/release/npm`, `stitchdevkit/release/installable`, `stitchdevkit/release/publication`, `stitchdevkit/release/desktop-dev`, `stitchdevkit/release/dev-stand`, `stitchdevkit/quality/biome`, `stitchdevkit/quality/biome-core`, `stitchdevkit/quality/biome-tailwind`, `stitchdevkit/quality/plugins/*`, `stitchdevkit/quality/passport`, `stitchdevkit/quality/backlog`, `stitchdevkit/quality/policy`.
 
-**CLI binary:** `devkit` (subcommands: `setup`, `deploy`, `releases`, `rollback`, `env`, `bind`, `explain`, `check`, `launch-diff`, `release`, `dev`, `process`, `run`, `doctor`, `verify`, `quality`, `vendored`, `artifact-gate`, `land`, `deps`, `prisma`, `status`, `update`, `node-policy`, `apps`, `apps-install`, `source`, `hold`, `resume`, `stand-pauses`).
+**CLI binary:** `devkit` (subcommands: `setup`, `deploy`, `releases`, `rollback`, `env`, `bind`, `explain`, `check`, `launch-diff`, `release`, `dev`, `process`, `run`, `doctor`, `verify`, `quality`, `installable`, `vendored`, `artifact-gate`, `land`, `deps`, `prisma`, `status`, `update`, `node-policy`, `apps`, `apps-install`, `source`, `hold`, `resume`, `stand-pauses`).
 
 </details>
 
@@ -315,7 +318,7 @@ Signed host tarball install: [`contrib/install.sh`](./contrib/install.sh) · [`d
 | **Operating & hacking** | [Vision](./docs/VISION.md) · [Boundaries](docs/architecture/package-boundaries.md) · [Release Engine](docs/architecture/release-engine.md) · [Control Plane](docs/architecture/node-control-plane.md) · [`CONTRIBUTING.md`](./CONTRIBUTING.md) · [`CLAUDE.md`](./CLAUDE.md) |
 
 <details>
-<summary>Full architecture &amp; decision reference (53 architecture docs + ADR)</summary>
+<summary>Full architecture &amp; decision reference (54 architecture docs + ADR)</summary>
 
 #### Quality, passports & repository contracts
 - [`passport.md`](docs/architecture/passport.md) — Current shape of `.passport.json`, naming history and schema/reader boundary
@@ -365,6 +368,7 @@ Signed host tarball install: [`contrib/install.sh`](./contrib/install.sh) · [`d
 - [`prisma-generation.md`](docs/architecture/prisma-generation.md) — Watch-safe `devkit prisma generate`, gitignored input/output fingerprinting, `devStandFromApp` job wiring and `devkit doctor` hygiene checks
 - [`static-site-release.md`](docs/architecture/static-site-release.md) — Releasing prebuilt static sites with directory routes and node probes
 - [`site-verification.md`](docs/architecture/site-verification.md) — Checking dynamic HTTP sitemaps and server-rendered pages, resuming a crawl and comparing builds
+- [`installable-release.md`](docs/architecture/installable-release.md) — Sealing a release applications install (`stitch-release/1`) and proving its `install.sh` in clean home folders
 - [`desktop-release.md`](docs/architecture/desktop-release.md) — Signing nested macOS binaries, notarization, Gatekeeper verification and update packages
 - [`artifact-channel.md`](docs/architecture/artifact-channel.md) — CLI and local MCP artifact distribution channels: publication lag gate, isolated publication and delivery probe
 - [`task-result-publication.md`](docs/architecture/task-result-publication.md) — Immutable implementation identity, build evidence and publication journal resolver

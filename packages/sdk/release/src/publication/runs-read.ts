@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { ReleaseTimingBreakdown } from '../../../src/release-observability.ts';
 import { readSelectedObservationRecords } from '../node/observation/observation-journal.ts';
+import type { ObservationJournalLayout } from '../node/observation/observation-journal-layout.ts';
 import {
   PUBLICATION_RUNS_PAGE_SCHEMA,
   type PublicationRun,
@@ -344,6 +345,26 @@ async function foldPublicationTail(input: {
     recordsRead: committedRecordsRead,
     complete: committedComplete,
   };
+}
+
+/** The runs whose records are named, folded from those records alone. */
+export async function foldPublicationRecords(
+  layout: ObservationJournalLayout,
+  names: readonly string[],
+): Promise<readonly PublicationRun[]> {
+  const page = await readSelectedObservationRecords(layout, names, names.length, null);
+  if (page.status !== 'ok')
+    throw new Error(`Publication journal record is unreadable: ${page.cursor}`);
+  const runs = new Map<string, PublicationRun>();
+  for (const record of page.records) {
+    const update = foldPublicationRecord({
+      record,
+      runs,
+      summarizeTiming: summarizePublicationTiming,
+    });
+    if (update) runs.set(update.key, update.nextRun);
+  }
+  return [...runs.values()];
 }
 
 /**

@@ -70,6 +70,8 @@ describe('DevKit release workflows', () => {
     const smokeIndex = steps.indexOf('bun run release:smoke');
     expect(steps.filter((run) => run === 'bun run release:smoke')).toHaveLength(1);
     expect(checkLintIndex).toBeLessThan(smokeIndex);
+    /* A release whose installer breaks the contract never gets its evidence. */
+    expect(steps.indexOf('bun run installer:prove')).toBeGreaterThan(smokeIndex);
     /* The switch is checked and cross-built through the repository's own pinned toolchain. */
     const switchSteps = steps.filter((run) => run.includes('traffic-switch'));
     expect(switchSteps).toHaveLength(1);

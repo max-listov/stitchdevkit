@@ -1,6 +1,6 @@
 {
   "name": "stitchdevkit-workspace",
-  "version": "0.324.1",
+  "version": "0.325.0",
   "private": true,
   "type": "module",
   "packageManager": "bun@1.4.5",
@@ -8,7 +8,7 @@
     "packages/*"
   ],
   "scripts": {
-    "check": "devkit run --label stitchdevkit-check --kind quality --memory-mb 4096 -- sh -c 'rm -rf .tsbuildinfo && bun run --workspaces --sequential check && tsc -p tsconfig.json --noEmit'",
+    "check": "devkit run --label stitchdevkit-check --kind quality --memory-mb 6144 -- sh -c 'rm -rf .tsbuildinfo && bun run --workspaces --sequential check && tsc -p tsconfig.json --noEmit'",
     "test": "devkit run --label stitchdevkit-test --kind test -- bun scripts/coverage-floor.ts",
     "test:workspaces": "devkit run --label stitchdevkit-test-workspaces --kind test --shards auto -- bun test --isolate packages/sdk test",
     "lint": "biome check --error-on-warnings .",
@@ -41,6 +41,7 @@
     "publication:notices": "bun scripts/dependency-inventory.ts --write",
     "publication:notices:check": "bun scripts/dependency-inventory.ts --check",
     "publication:stage-npm": "bun scripts/publication-guard.ts --stage-npm",
+    "installer:prove": "bun scripts/installer-proof.ts",
     "publication:assemble": "bun scripts/publication-guard.ts --assemble",
     "publication:guard": "bun scripts/publication-guard.ts --verify dist/npm-package",
     "publication:guard-release": "bun scripts/publication-guard.ts --verify dist/public-release/release",
@@ -59,7 +60,7 @@
     "test:native": "devkit run --label stitchdevkit-native --kind test -- bun scripts/native-conformance.ts"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.11",
+    "@biomejs/biome": "2.6.12",
     "@sparticuz/chromium": "^158.0.1",
     "@stitchwire/client": "0.37.1",
     "@types/bun": "1.4.5",
@@ -69,14 +70,14 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "stitchdevkit": "workspace:*",
-    "stitchkit": "0.148.2",
+    "stitchkit": "0.149.0",
     "typescript": "7.0.2"
   },
   "dependencies": {
     "zod": "^4.6.7"
   },
   "overrides": {
-    "stitchkit": "0.148.2"
+    "stitchkit": "0.149.0"
   },
   "releaseUnits": [
     {

@@ -6,7 +6,10 @@ import {
   TEST_WORKERS_ENVIRONMENT,
   testWorkers,
 } from '../scripts/coverage-test-run.ts';
-import { GATE_SELECTION_FILE_ENVIRONMENT } from '../scripts/gate-selection.ts';
+import {
+  GATE_SELECTION_FILE_ENVIRONMENT,
+  type GateSelection,
+} from '../scripts/gate-selection.ts';
 import {
   GATE_STAGES,
   type GateStage,
@@ -14,7 +17,7 @@ import {
   gateStagesFor,
   gateWaves,
 } from '../scripts/gate-stages.ts';
-import { runGateStages } from '../scripts/gates.ts';
+import { gateBudgetMode, runGateStages } from '../scripts/gates.ts';
 import { until } from './fixtures/until.ts';
 
 const held: HeldNodeRun = {
@@ -90,6 +93,73 @@ test('a selective run, a smaller budget and explicit worker counts retain the se
   expect(() => gateLanes([{ ...first, afterPrevious: true }])).toThrow(
     'Missing predecessor',
   );
+  const selectiveScope = (input: {
+    suite: string[];
+    total: number;
+    native: string[];
+    nativeTotal: number;
+    lane: string[];
+    laneTotal: number;
+  }): GateSelection => ({
+    mode: 'selective',
+    reason: 'selective-test',
+    base: 'a'.repeat(40),
+    source: { kind: 'release-tag', tag: 'v0.1.0' },
+    changed: ['packages/sdk/release/src/engine/release.ts'],
+    ...input,
+  });
+  expect(
+    gateStagesFor(
+      gateBudgetMode(
+        selectiveScope({
+          suite: ['a', 'b'],
+          total: 10,
+          native: ['n1', 'n2', 'n3', 'n4'],
+          nativeTotal: 9,
+          lane: [],
+          laneTotal: 6,
+        }),
+      ),
+      held,
+      {},
+    ),
+  ).toEqual(stages);
+  expect(
+    gateStagesFor(
+      gateBudgetMode(
+        selectiveScope({
+          suite: ['a', 'b'],
+          total: 10,
+          native: ['n1', 'n2', 'n3'],
+          nativeTotal: 9,
+          lane: ['l1', 'l2'],
+          laneTotal: 6,
+        }),
+      ),
+      held,
+      {},
+    ),
+  ).toEqual(GATE_STAGES);
+  const isolated = isolatedTestEnvironment({
+    STITCHMUX_SESSION: 'session-a',
+    STITCHMUX_ADDRESS: 'host:addr',
+    CODEX_THREAD_ID: 'thread-1',
+    ANTIGRAVITY_CONVERSATION_ID: 'conv-1',
+    CLAUDECODE: '1',
+    PATH: '/usr/bin',
+  });
+  expect(isolated.STITCHMUX_SESSION).toBeUndefined();
+  expect(isolated.STITCHMUX_ADDRESS).toBeUndefined();
+  expect(isolated.CODEX_THREAD_ID).toBeUndefined();
+  expect(isolated.ANTIGRAVITY_CONVERSATION_ID).toBeUndefined();
+  expect(isolated.CLAUDECODE).toBeUndefined();
+  expect(isolated.PATH).toBe('/usr/bin');
+  const run = isolatedTestEnvironment({}, '/scratch');
+  expect([run.BUN_JSC_useFTLJIT, run.BUN_JSC_numberOfGCMarkers]).toEqual(['false', '1']);
+  // A value the operator exports is kept, and outside a run nothing is set.
+  const chosen = isolatedTestEnvironment({ BUN_JSC_useFTLJIT: 'true' }, '/scratch');
+  expect(chosen.BUN_JSC_useFTLJIT).toBe('true');
+  expect(isolated.BUN_JSC_useFTLJIT).toBeUndefined();
 });
 
 test('the native workers are reused in order while the suite runs, then verification waits for both', async () => {

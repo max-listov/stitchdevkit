@@ -1,11 +1,21 @@
 import { afterEach, expect, spyOn, test } from 'bun:test';
-import { readdir, readFile, readlink, rename, stat, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  readdir,
+  readFile,
+  readlink,
+  rename,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import path from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { linuxTest } from '../../../../test/fixtures/native-required.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
 import { loadOnDemand } from '../../src/load-on-demand.ts';
 import { readState, writeState } from '../src/node/observation/release-state.ts';
+import { createReleaseJournalWatch } from '../src/node/release/journal-watch.ts';
 import { startNodeReleaseWakeup } from '../src/node/release/wakeup.ts';
 import {
   readReleaseWakeupAck,
@@ -486,3 +496,24 @@ test('default diagnostics count repeated schema failures and recover only after 
     logger.mockRestore();
   }
 });
+
+test('a directory created while the watch is being armed is seen, whichever moment it appears at', async () => {
+  const missed: number[] = [];
+  for (let turn = 0; turn < 24; turn += 1) {
+    const root = await tempRoot('journal-watch-');
+    const entries = path.join(root, 'state/runtime/observation/entries');
+    let changes = 0;
+    const watcher = createReleaseJournalWatch(() => {
+      changes += 1;
+    });
+    cleanups.push(async () => watcher.close());
+    const armed = watcher.update([{ path: entries, directory: true }]);
+    for (let step = 0; step < turn; step += 1) await setImmediate();
+    await mkdir(entries, { recursive: true });
+    await armed;
+    await writeFile(path.join(entries, 'first.json'), '{}');
+    // Either the directory was armed and the file is seen, or its creation was.
+    await until(() => changes > 0, 2_000).catch(() => missed.push(turn));
+  }
+  expect(missed).toEqual([]);
+}, 120_000);

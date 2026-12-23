@@ -21,7 +21,7 @@ import { rollbackProject } from '../src/transports/rollback.ts';
 import { parseDeployRequest } from '../src/transports/schemas.ts';
 import { collectServingGarbage } from '../src/transports/serving-gc.ts';
 import { executeDeployTransport } from '../src/transports/transports.ts';
-import { verifyServingRelease } from '../src/transports/verify.ts';
+import { executeVerifyServingRelease } from '../src/transports/verify.ts';
 import {
   createLoopbackDeployFixture,
   loopbackReleasePlan,
@@ -181,6 +181,19 @@ async function assertMissingRunnerRefused(
 }
 
 describe('operator rollback command', () => {
+  /*
+   * One file-scoped host deployed twice (SHA A -> SHA B) backs the refusal, serving-GC,
+   * deploy-verify and older-runner cases in sequence; each case restores the state it mutates
+   * before the final rollback to SHA A runs.
+   */
+  let sharedHost: Promise<{ fixture: LoopbackFixture; secondSha: string }> | undefined;
+  const releasedTwiceHost = () =>
+    (sharedHost ??= (async () => {
+      const fixture = await createLoopbackDeployFixture({ lifetime: 'file' });
+      const secondSha = await releaseTwice(fixture);
+      return { fixture, secondSha };
+    })());
+
   test('re-activates a retained release from its persisted runner, without a rebuild', async () => {
     const fixture = await createLoopbackDeployFixture({ measuredAvailability: true });
     await releaseTwice(fixture);
@@ -216,32 +229,6 @@ describe('operator rollback command', () => {
      */
   }, 120_000);
 
-  test('a release whose runner an older DevKit built is rolled back by the runner of this invocation', async () => {
-    const fixture = await createLoopbackDeployFixture();
-    await releaseTwice(fixture);
-    const olderRunnerStarted = await retainAnOlderRunner(
-      fixture.runtimeRoot,
-      fixture.sha,
-    );
-
-    const result = await rollbackProject(
-      fixture.config,
-      fixture.sha,
-      fixture.executables,
-    );
-
-    expect(result.status).toBe('succeeded');
-    expect(result.sha).toBe(fixture.sha);
-    expect(
-      requireProcessSync(
-        ['readlink', '-f', path.join(fixture.runtimeRoot, 'current')],
-        process.cwd(),
-      ),
-    ).toContain(fixture.sha);
-    /* The runner frozen at the target's release is not asked to read what a later DevKit wrote. */
-    expect(await Bun.file(olderRunnerStarted).exists()).toBeFalse();
-  }, 120_000);
-
   test('refuses identity mismatch, missing runner and already-active rollback, then collects serving garbage', async () => {
     /*
      * Staged runners are named by this process, and another file in the same worker may keep one on
@@ -252,8 +239,7 @@ describe('operator rollback command', () => {
         name.startsWith(`stitchdevkit-release-control-${process.pid}-`),
       );
     const stagedBefore = new Set(await stagedHere());
-    const fixture = await createLoopbackDeployFixture();
-    const secondSha = await releaseTwice(fixture);
+    const { fixture, secondSha } = await releasedTwiceHost();
 
     await assertIdentityMismatchRefused(fixture, secondSha);
     await assertMissingRunnerRefused(fixture, secondSha);
@@ -281,8 +267,7 @@ describe('operator rollback command', () => {
   }, 180_000);
 
   test('deploy verify proves an unrecorded serving release and finishes an interrupted rollback', async () => {
-    const fixture = await createLoopbackDeployFixture();
-    await releaseTwice(fixture);
+    const { fixture } = await releasedTwiceHost();
     const current = path.join(fixture.runtimeRoot, 'current');
     const currentTarget = await readlink(current);
     const attemptPath = path.join(
@@ -306,7 +291,7 @@ describe('operator rollback command', () => {
       await rm(current);
       await symlink(path.join('releases', fixture.sha), current);
 
-      const verification = await verifyServingRelease({
+      const { verification } = await executeVerifyServingRelease({
         config: fixture.config,
         executables: fixture.executables,
       });
@@ -329,39 +314,73 @@ describe('operator rollback command', () => {
      * the target serves, and the attempt that switched it is a rollback still running,
      * because the process that would have closed it died with the connection.
      */
-    await rm(current);
-    await symlink(path.join('releases', fixture.sha), current);
-    const attempt = JSON.parse(await readFile(attemptPath, 'utf8'));
-    await writeFile(
-      attemptPath,
-      JSON.stringify({
-        ...attempt,
-        command: 'rollback',
-        sha: fixture.sha,
-        status: 'running',
-        finishedAt: null,
-      }),
-    );
+    try {
+      await rm(current);
+      await symlink(path.join('releases', fixture.sha), current);
+      const attempt = JSON.parse(await readFile(attemptPath, 'utf8'));
+      await writeFile(
+        attemptPath,
+        JSON.stringify({
+          ...attempt,
+          command: 'rollback',
+          sha: fixture.sha,
+          status: 'running',
+          finishedAt: null,
+        }),
+      );
 
-    await expect(
-      rollbackProject(fixture.config, fixture.sha, fixture.executables),
-    ).rejects.toThrow(
-      new RegExp(
-        `rollback-unfinished: ${fixture.sha} serves, but the rollback that made it current \\(attempt ${attempt.attemptId}\\) is running.*deploy verify`,
-      ),
-    );
+      await expect(
+        rollbackProject(fixture.config, fixture.sha, fixture.executables),
+      ).rejects.toThrow(
+        new RegExp(
+          `rollback-unfinished: ${fixture.sha} serves, but the rollback that made it current \\(attempt ${attempt.attemptId}\\) is running.*deploy verify`,
+        ),
+      );
 
-    /* The named command finishes it, and the same repeat is then a plain refusal. */
-    expect(
-      await verifyServingRelease({
-        config: fixture.config,
-        executables: fixture.executables,
-      }),
-    ).toMatchObject({ status: 'verified', sha: fixture.sha });
-    await expect(
-      rollbackProject(fixture.config, fixture.sha, fixture.executables),
-    ).rejects.toThrow(`Rollback target is already active: ${fixture.sha}`);
+      /* The named command finishes it, and the same repeat is then a plain refusal. */
+      expect(
+        (
+          await executeVerifyServingRelease({
+            config: fixture.config,
+            executables: fixture.executables,
+          })
+        ).verification,
+      ).toMatchObject({ status: 'verified', sha: fixture.sha });
+      await expect(
+        rollbackProject(fixture.config, fixture.sha, fixture.executables),
+      ).rejects.toThrow(`Rollback target is already active: ${fixture.sha}`);
+    } finally {
+      await rm(current, { force: true });
+      await symlink(currentTarget, current);
+      await restoreSavedFile(attemptPath, savedAttempt);
+      await restoreSavedFile(verificationPath, savedVerification);
+    }
   }, 180_000);
+
+  test('a release whose runner an older DevKit built is rolled back by the runner of this invocation', async () => {
+    const { fixture } = await releasedTwiceHost();
+    const olderRunnerStarted = await retainAnOlderRunner(
+      fixture.runtimeRoot,
+      fixture.sha,
+    );
+
+    const result = await rollbackProject(
+      fixture.config,
+      fixture.sha,
+      fixture.executables,
+    );
+
+    expect(result.status).toBe('succeeded');
+    expect(result.sha).toBe(fixture.sha);
+    expect(
+      requireProcessSync(
+        ['readlink', '-f', path.join(fixture.runtimeRoot, 'current')],
+        process.cwd(),
+      ),
+    ).toContain(fixture.sha);
+    /* The runner frozen at the target's release is not asked to read what a later DevKit wrote. */
+    expect(await Bun.file(olderRunnerStarted).exists()).toBeFalse();
+  }, 120_000);
 
   test('the deploy surface accepts --rollback and refuses plan intent beside it', () => {
     expect(parseDeployRequest(['--rollback', 'a'.repeat(40)])).toMatchObject({

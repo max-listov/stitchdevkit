@@ -44,7 +44,7 @@ export class RunProgressReadError extends Error {
   }
 }
 
-function runProgressModes(visibility: RunProgressVisibility): {
+export function runProgressModes(visibility: RunProgressVisibility): {
   directory: number;
   file: number;
 } {

@@ -3,58 +3,19 @@ import { mkdir, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { inspectBacklogContract } from '../src/backlog-contract.ts';
 import { documentVocabulary, type VocabularyWords } from '../src/document-vocabulary.ts';
+import { ru } from '../src/locales/ru.ts';
 import { parseTaskBody } from '../src/task-body.ts';
 import { backlogProject } from './fixtures/backlog-project.ts';
-import { kk, tg, written, zh } from './fixtures/language-vocabularies.ts';
+import { LANGUAGES, type Language, written } from './fixtures/language-vocabularies.ts';
 
 /*
- * A project writes its tasks wholly in its own language and DevKit reads them as it reads a
- * Russian backlog: the passport declares the words, `stamp` dates and signs the task, the
+ * A project writes its tasks wholly in the words its passport declares, ready or its own, and
+ * DevKit reads them all alike: the passport declares the words, `stamp` dates and signs the task, the
  * backlog gate judges its body, and a false tick is refused by the label of that language.
  */
 
 const SINCE = '2026-11-01 00:00 +08:00';
 
-interface Language {
-  readonly name: string;
-  readonly words: VocabularyWords;
-  readonly colon: string;
-  readonly file: string;
-  readonly title: string;
-  /** Prose of the task in the language, carrying the letters its alphabet adds. */
-  readonly prose: string;
-  readonly letters: readonly string[];
-}
-
-const LANGUAGES: readonly Language[] = [
-  {
-    name: 'zh',
-    words: zh,
-    colon: '：',
-    file: '2026-11-24-修复登录.md',
-    title: '修复登录页面',
-    prose: '用户无法登录，需要修复会话。',
-    letters: ['修', '复'],
-  },
-  {
-    name: 'kk',
-    words: kk,
-    colon: ':',
-    file: '2026-11-24-кіру-түймесі.md',
-    title: 'Кіру түймесін жаңарту',
-    prose: 'Ұсыныс: түймені жаңарту, гауһар белгішесін ауыстыру, қате ұзақ өңделеді.',
-    letters: ['ә', 'ғ', 'қ', 'ң', 'ө', 'ұ', 'ү', 'һ', 'і'],
-  },
-  {
-    name: 'tg',
-    words: tg,
-    colon: ':',
-    file: '2026-11-24-вазифаи-воридшавӣ.md',
-    title: 'Ислоҳи саҳифаи воридшавӣ',
-    prose: 'Рӯйхати хатогиҳо: корбар ворид шуда наметавонад, ғайр аз ин ҳама дуруст аст.',
-    letters: ['ӣ', 'ӯ', 'ҳ', 'ҷ', 'қ', 'ғ'],
-  },
-];
 function taskIn(language: Language, stage: string): string {
   const { words, colon } = language;
   const label = (key: keyof VocabularyWords) => `${written(words, key)}${colon}`;
@@ -120,8 +81,10 @@ describe('a backlog written wholly in its own language', () => {
   for (const language of LANGUAGES) {
     test(`${language.name}: stamp --created, --participant and --completed and the backlog gate read the task`, async () => {
       const text = taskIn(language, 'in-progress');
-      for (const letter of language.letters) expect(text).toContain(letter);
-      const project = await backlogProject({ ...RULES, vocabulary: language.words });
+      const project = await backlogProject({
+        ...RULES,
+        vocabulary: language.declaration,
+      });
       const open = `docs/backlog/in-progress/${language.file}`;
       await project.put(open, text);
       await project.put('docs/backlog/planned/2026-11-24-next.md', nextTask(language));
@@ -143,7 +106,7 @@ describe('a backlog written wholly in its own language', () => {
 
       const parsed = parseTaskBody(
         await project.read(open),
-        documentVocabulary(language.words),
+        documentVocabulary(language.declaration),
       ).items;
       expect(parsed.map((item) => [item.section, item.state])).toEqual([
         ['plan', 'done'],
@@ -178,11 +141,11 @@ describe('a backlog written wholly in its own language', () => {
     });
 
     test(`${language.name}: a false tick is refused by the label of the language`, async () => {
-      const { words, colon } = language;
+      const { words, colon, declaration } = language;
       const done = written(words, 'done');
       const verified = written(words, 'verified');
       const placeholder = words.placeholders[0] ?? '';
-      const project = await backlogProject({ ...RULES, vocabulary: words });
+      const project = await backlogProject({ ...RULES, vocabulary: declaration });
       const file = `docs/backlog/in-progress/${language.file}`;
       await project.put(
         file,
@@ -228,8 +191,10 @@ describe('a backlog written wholly in its own language', () => {
         `${done}:`,
       ]);
       expect(refused[2]?.hint).toContain(`\`${verified}:\``);
+      const others = LANGUAGES.filter((other) => other.name !== language.name);
       for (const finding of refused)
-        expect(finding.hint).not.toMatch(/Сделано|Проверено/);
+        for (const other of others)
+          expect(finding.hint).not.toContain(`${written(other.words, 'done')}:`);
 
       const stamped = await project.invoke(['stamp', file]);
       expect(stamped.code).toBe(1);
@@ -255,11 +220,11 @@ describe('the ready vocabularies', () => {
   Done: \`src/parser.ts\`.
 `;
   const russian = english
-    .replaceAll('## Plan', '## План')
-    .replaceAll('## Acceptance', '## Приёмка')
-    .replaceAll('Done:', 'Сделано:')
-    .replaceAll('Verified:', 'Проверено:')
-    .replaceAll('Moved:', 'Перенесено:');
+    .replaceAll('## Plan', `## ${written(ru, 'plan')}`)
+    .replaceAll('## Acceptance', `## ${written(ru, 'acceptance')}`)
+    .replaceAll('Done:', `${written(ru, 'done')}:`)
+    .replaceAll('Verified:', `${written(ru, 'verified')}:`)
+    .replaceAll('Moved:', `${written(ru, 'moved')}:`);
 
   async function verdict(vocabulary: 'en' | 'ru', body: string) {
     const project = await backlogProject({ ...RULES, vocabulary });

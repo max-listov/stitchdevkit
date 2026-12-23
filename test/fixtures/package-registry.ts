@@ -14,6 +14,9 @@ import { requireProcess } from './run-process.ts';
 /** Where the public npm registry is, for a registry that passes on what it does not serve. */
 const PUBLIC_NPM_REGISTRY = 'https://registry.npmjs.org';
 
+/** The registry of a gate run that installs unpublished packages from their tree (`gate-tree-packages.ts`). */
+export const TREE_NPM_REGISTRY_ENVIRONMENT = 'DEVKIT_TEST_NPM_REGISTRY';
+
 export interface PackedArchive {
   archivePath: string;
   name: string;
@@ -62,6 +65,8 @@ const ArchiveManifestSchema = z
     version: z.string(),
     dependencies: z.record(z.string(), z.string()).optional(),
     peerDependencies: z.record(z.string(), z.string()).optional(),
+    peerDependenciesMeta: z.record(z.string(), z.unknown()).optional(),
+    optionalDependencies: z.record(z.string(), z.string()).optional(),
     bin: z.record(z.string(), z.string()).optional(),
   })
   .loose();
@@ -142,6 +147,13 @@ async function servedArchives(
         ...(manifest.peerDependencies
           ? { peerDependencies: manifest.peerDependencies }
           : {}),
+        /* Without it every optional peer is installed: a consumer of 0.2 GiB became one of 1.3 GiB. */
+        ...(manifest.peerDependenciesMeta
+          ? { peerDependenciesMeta: manifest.peerDependenciesMeta }
+          : {}),
+        ...(manifest.optionalDependencies
+          ? { optionalDependencies: manifest.optionalDependencies }
+          : {}),
         ...(manifest.bin ? { bin: manifest.bin } : {}),
         dist: {
           integrity: integrityOf(bytes),
@@ -182,6 +194,20 @@ function servedStandIns(
       padding: 'x'.repeat(standIn.documentPadding ?? 0),
     });
   }
+}
+
+/** The upstream document of a package with the versions laid over it, theirs replaced. */
+async function withOverlay(
+  passed: Response,
+  overlay: ServedPackage,
+  base: string,
+): Promise<Uint8Array> {
+  const document = z
+    .looseObject({ versions: z.record(z.string(), z.unknown()) })
+    .parse(await passed.json());
+  for (const [version, served] of overlay.versions)
+    document.versions[version] = served.document(base);
+  return new TextEncoder().encode(JSON.stringify(document));
 }
 
 /** Response headers that describe the upstream transfer rather than the body passed on. */
@@ -240,13 +266,20 @@ function answerServed(
 export async function startPackageRegistry(input: {
   archives?: readonly PackedArchive[];
   packages?: readonly StandInPackage[];
+  /** Versions laid over the upstream's own of the same package; its other versions stay. */
+  overlays?: readonly PackedArchive[];
   upstream?: string | null;
   authorization?: string;
 }): Promise<PackageRegistry> {
+  const overlays = new Map<string, ServedPackage>();
+  await servedArchives(input.overlays ?? [], overlays);
   const served = new Map<string, ServedPackage>();
   await servedArchives(input.archives ?? [], served);
   servedStandIns(input.packages ?? [], served);
-  const upstream = input.upstream === undefined ? PUBLIC_NPM_REGISTRY : input.upstream;
+  const upstream =
+    input.upstream === undefined
+      ? (Bun.env[TREE_NPM_REGISTRY_ENVIRONMENT] ?? PUBLIC_NPM_REGISTRY)
+      : input.upstream;
   const requests: RegistryRequest[] = [];
   let upstreamFailure: string | null = null;
   type CachedUpstreamResponse = {
@@ -270,12 +303,19 @@ export async function startPackageRegistry(input: {
       requests.push({ path: url.pathname, authorization });
       if (input.authorization !== undefined && authorization !== input.authorization)
         return new Response('unauthorized', { status: 401 });
+      const tarball = /^\/tarballs\/([^/]+)\//u.exec(url.pathname)?.[1];
+      if (tarball !== undefined && overlays.has(decodeURIComponent(tarball)))
+        return (
+          answerServed(overlays, url.pathname, `http://127.0.0.1:${server.port}`) ??
+          new Response('not found', { status: 404 })
+        );
       const answer = answerServed(
         served,
         url.pathname,
         `http://127.0.0.1:${server.port}`,
       );
       if (answer !== null) return answer;
+      const overlay = overlays.get(decodeURIComponent(url.pathname.slice(1)));
       if (upstream === null) return new Response('not found', { status: 404 });
       if (upstreamFailure !== null) return unreachable();
       const accept = request.headers.get('accept');
@@ -292,7 +332,10 @@ export async function startPackageRegistry(input: {
           const entry: CachedUpstreamResponse = {
             status: passed.status,
             headers: [...headers.entries()],
-            body: new Uint8Array(await passed.arrayBuffer()),
+            body:
+              overlay !== undefined && passed.ok
+                ? await withOverlay(passed, overlay, `http://127.0.0.1:${server.port}`)
+                : new Uint8Array(await passed.arrayBuffer()),
           };
           if (cacheKey !== null && passed.status !== 200) upstreamCache.delete(cacheKey);
           return entry;

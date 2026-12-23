@@ -9,7 +9,7 @@ import {
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import { until } from '../../../test/fixtures/until.ts';
 import { processAlive } from '../src/os-errno.ts';
-import { acquireRunScratch } from '../src/run-scratch.ts';
+import { acquireRunScratch, nextWatchDelay } from '../src/run-scratch.ts';
 import { killRootedInSync, processesRootedIn } from '../src/run-scratch-processes.ts';
 import {
   describeSweptRunScratch,
@@ -446,8 +446,18 @@ describe('a run past its ceiling is stopped while it is still running', () => {
     expect(writes).toBeLessThan(200);
     expect(String(stopped)).toContain('run-scratch-ceiling-exceeded');
     /* The gap between this and a filesystem quota is stated, not hidden. */
-    expect(String(stopped)).toContain('Measured every 5ms');
+    expect(String(stopped)).toMatch(/Measured \d+ms after the walk before/u);
     await scratch.release();
+  });
+
+  test('a tree that is slow to walk is walked less often, and at every interval near its ceiling', () => {
+    const delay = (walkMs: number, written: number) =>
+      nextWatchDelay({ intervalMs: 2_000, walkMs, written, ceilingBytes: 1_000 });
+    expect(delay(5, 100)).toBe(2_000);
+    expect(delay(550, 100)).toBe(5_500);
+    expect(delay(5_000, 100)).toBe(10_000);
+    expect(delay(550, 750)).toBe(5_500);
+    expect(delay(550, 751)).toBe(2_000);
   });
 
   test('a run inside its ceiling is never interrupted, however long it runs', async () => {

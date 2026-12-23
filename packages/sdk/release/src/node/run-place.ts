@@ -1,6 +1,7 @@
 import { BUN_INSPECTOR_STRIPPED_ENVIRONMENT } from '../../../src/command.ts';
 import { type CommandEnvironment, declaredEnvironment } from '../../../src/index.ts';
 import { NODE_RUN_ENVIRONMENT } from '../../../src/node-run-environment.ts';
+import { tellingFailure } from '../../../src/run-failure.ts';
 import {
   formatRunProgressActorEnvironment,
   formatRunProgressEnvironment,
@@ -260,6 +261,8 @@ export async function withNodeRunPlace<T>(input: {
             ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
             /* Its lines go where this run says its others go: standard output unless told. */
             report: input.report ?? ((line: string) => console.log(line)),
+            ...(input.kind === undefined ? {} : { kind: input.kind }),
+            ...(input.failed === undefined ? {} : { failed: input.failed }),
             ...(input.deps?.namedRunDirectory
               ? { directory: input.deps.namedRunDirectory }
               : {}),
@@ -323,31 +326,48 @@ export async function withNodeRunPlace<T>(input: {
           ? { [NODE_RUN_QUEUE_ENVIRONMENT]: JSON.stringify(taken.queueHeld) }
           : {}),
       };
-      const value = await stopRunScopeAfter(
-        scope,
-        async () => {
-          try {
-            return await input.granted({
-              held: taken.held,
-              wrapper: taken.wrapper,
-              scope,
-              memoryMb: taken.memoryMb,
-              environment: runPlaceEnvironment(
-                taken.held,
-                {
-                  ...runMarkerEnvironment,
-                  ...progressEnvironment,
-                  ...progressActorEnvironment,
-                },
-                input.deps?.ambientEnvironment,
-              ),
-              signal: interrupted.signal,
-            });
-          } finally {
-            teardownPhase = true;
-          }
+      const startedAt = new Date();
+      const work = async () => {
+        try {
+          return await input.granted({
+            held: taken.held,
+            wrapper: taken.wrapper,
+            scope,
+            memoryMb: taken.memoryMb,
+            environment: runPlaceEnvironment(
+              taken.held,
+              {
+                ...runMarkerEnvironment,
+                ...progressEnvironment,
+                ...progressActorEnvironment,
+              },
+              input.deps?.ambientEnvironment,
+            ),
+            signal: interrupted.signal,
+          });
+        } finally {
+          teardownPhase = true;
+        }
+      };
+      const value = await tellingFailure(
+        taken.admissionId && taken.progressRoot && !outerProgress?.parentId
+          ? {
+              root: taken.progressRoot,
+              visibility: taken.progressVisibility ?? 'group',
+              id: taken.admissionId,
+              label: input.label,
+              kind: input.kind ?? null,
+              project: taken.project ?? outerProgress?.project ?? null,
+              actor: taken.actor ?? null,
+              startedAt,
+            }
+          : null,
+        {
+          failed: input.failed,
+          stopped: () => interrupted.signal.aborted,
+          report,
         },
-        input.deps?.stop,
+        () => stopRunScopeAfter(scope, work, input.deps?.stop),
       );
       /* A place a test scripted has no scope systemd started: its journal is read only when asked. */
       const scopeMemory =

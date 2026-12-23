@@ -317,6 +317,9 @@ export const CORE_SUBPATHS: PublicList = {
   './runtime': null,
   './node': null,
   './release': null,
+  './product': null,
+  './project': null,
+  './project/browser': null,
   './quality': null,
 };
 

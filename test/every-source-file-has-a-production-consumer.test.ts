@@ -100,6 +100,11 @@ const graph = await productionGraph();
 const inPackages = (file: string) => file.startsWith('packages/');
 const inPackageSource = (file: string) =>
   PACKAGE_SOURCE_DIRECTORIES.some((directory) => file.startsWith(`${directory}/`));
+let cachedReached: ReturnType<typeof reachedFiles> | undefined;
+const reachedInGraph = () => (cachedReached ??= reachedFiles(graph));
+let cachedUnused: ReturnType<typeof unusedExports> | undefined;
+const unusedInGraph = () =>
+  (cachedUnused ??= unusedExports(graph, inPackageSource, new Set(graph.roots)));
 
 /** A tree of the shape the guard reads, built from text: path -> source. */
 function fixtureGraph(sources: Record<string, string>, roots: string[]): ProductionGraph {
@@ -114,7 +119,7 @@ describe('every source file has a production consumer', () => {
   test('a file of the packages is reached from something that runs, along real edges', () => {
     expect(graph.files.size).toBeGreaterThan(1000);
     expect(graph.roots.size).toBeGreaterThan(50);
-    const reached = reachedFiles(graph);
+    const reached = reachedInGraph();
     const orphans = [...graph.files.keys()].filter(
       (file) =>
         inPackages(file) &&
@@ -125,7 +130,7 @@ describe('every source file has a production consumer', () => {
   });
 
   test('a file listed as reached by other means is still a source file nothing reaches', () => {
-    const reached = reachedFiles(graph);
+    const reached = reachedInGraph();
     for (const file of Object.keys(REACHED_BY_OTHER_MEANS)) {
       expect(graph.files.has(file)).toBe(true);
       expect(reached.has(file)).toBe(false);
@@ -133,7 +138,7 @@ describe('every source file has a production consumer', () => {
   });
 
   test('an exported name is taken by production code or used by its own module', () => {
-    const unused = unusedExports(graph, inPackageSource, new Set(graph.roots));
+    const unused = unusedInGraph();
     expect(
       unused.filter(
         (entry) => HELD_BY_TESTS[`${entry.file}#${entry.name}`] === undefined,
@@ -142,11 +147,7 @@ describe('every source file has a production consumer', () => {
   });
 
   test('a name listed as held by tests is still an export that nothing in production takes', () => {
-    const unused = new Set(
-      unusedExports(graph, inPackageSource, new Set(graph.roots)).map(
-        (entry) => `${entry.file}#${entry.name}`,
-      ),
-    );
+    const unused = new Set(unusedInGraph().map((entry) => `${entry.file}#${entry.name}`));
     expect(Object.keys(HELD_BY_TESTS).filter((key) => !unused.has(key))).toEqual([]);
   });
 

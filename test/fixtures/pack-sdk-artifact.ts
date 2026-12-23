@@ -145,11 +145,14 @@ export async function assertPreparedSdkCurrent(descriptorFile: string): Promise<
   await qualifyArchive(descriptor.packageRoot, descriptor.archivePath);
 }
 
-/** Exact prepared run inputs or an independent pack for a different author graph. */
+/**
+ * Exact prepared run inputs or an independent pack for a different author graph. `repacked` packs
+ * the tree again from the library the run compiled; `fresh` compiles it again as well.
+ */
 export async function packSdkArtifact(
   packageRoot: string,
   outputRoot: string,
-  mode: 'prepared' | 'fresh' = 'prepared',
+  mode: 'prepared' | 'repacked' | 'fresh' = 'prepared',
 ) {
   const descriptorFile =
     mode === 'prepared' ? Bun.env[PREPARED_SDK_ENVIRONMENT] : undefined;

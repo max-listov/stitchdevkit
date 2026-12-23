@@ -3,6 +3,8 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { withCompilerSlot } from '../../src/compiler-admission.ts';
+import { compilerThreadArguments } from '../../src/compiler-threads.ts';
 import { writeFileExactMode } from '../../src/exact-mode-file.ts';
 import type { ReleaseObservationIdentity } from '../src/contract/observation.ts';
 import {
@@ -209,45 +211,78 @@ describe('the node profile a running node is given once', () => {
  */
 describe('the repository half carries no machine field', () => {
   const PROJECT = path.resolve(import.meta.dir, '../src/contract/project.ts');
-  async function compile(body: string): Promise<{ exitCode: number; output: string }> {
-    const dir = await tempRoot('repository-half-types-');
-    const file = path.join(dir, 'probe.ts');
-    await writeFile(
-      file,
-      `import type { RepositoryReleaseProject } from ${JSON.stringify(PROJECT)};\nexport const read = (project: RepositoryReleaseProject) => ${body};\n`,
-    );
-    const result = await runProcess(
-      [
-        'bunx',
-        'tsc',
-        '--noEmit',
-        '--ignoreConfig',
-        '--strict',
-        '--skipLibCheck',
-        '--target',
-        'esnext',
-        '--module',
-        'preserve',
-        '--moduleResolution',
-        'bundler',
-        '--allowImportingTsExtensions',
-        '--types',
-        'bun',
-        file,
-      ],
-      path.resolve(import.meta.dir, '..'),
-    );
-    return { exitCode: result.exitCode, output: `${result.stdout}${result.stderr}` };
-  }
+  const FORBIDDEN_FIELDS: readonly string[] = [
+    'sshHost',
+    'repositoryRoot',
+    'runtimeRoot',
+    'environmentFile',
+  ];
 
   test('reading sshHost, repositoryRoot, runtimeRoot or environmentFile through it does not compile', async () => {
-    const positive = await compile('project.id');
-    expect(positive.output).toBe('');
-    expect(positive.exitCode).toBe(0);
-    for (const field of ['sshHost', 'repositoryRoot', 'runtimeRoot', 'environmentFile']) {
-      const negative = await compile(`project.${field}`);
-      expect(negative.exitCode).not.toBe(0);
-      expect(negative.output).toContain(`Property '${field}' does not exist`);
+    const dir = await tempRoot('repository-half-types-');
+    const allowedFile = path.join(dir, 'allowed.ts');
+    const forbiddenFile = path.join(dir, 'forbidden.ts');
+    await Promise.all([
+      writeFile(
+        allowedFile,
+        `import type { RepositoryReleaseProject } from ${JSON.stringify(PROJECT)};\nexport const readId = (project: RepositoryReleaseProject) => project.id;\n`,
+      ),
+      writeFile(
+        forbiddenFile,
+        [
+          `import type { RepositoryReleaseProject } from ${JSON.stringify(PROJECT)};`,
+          ...FORBIDDEN_FIELDS.map(
+            (field) =>
+              `export const read_${field} = (project: RepositoryReleaseProject) => project.${field};`,
+          ),
+          '',
+        ].join('\n'),
+      ),
+    ]);
+    const tscBin = path.resolve(
+      path.dirname(Bun.resolveSync('typescript/package.json', import.meta.dir)),
+      'bin/tsc',
+    );
+    const result = await withCompilerSlot(() =>
+      runProcess(
+        [
+          process.execPath,
+          tscBin,
+          '--noEmit',
+          '--ignoreConfig',
+          '--strict',
+          '--skipLibCheck',
+          '--pretty',
+          'false',
+          '--target',
+          'esnext',
+          '--module',
+          'preserve',
+          '--moduleResolution',
+          'bundler',
+          '--allowImportingTsExtensions',
+          '--types',
+          'bun',
+          ...compilerThreadArguments(),
+          allowedFile,
+          forbiddenFile,
+        ],
+        path.resolve(import.meta.dir, '..'),
+      ),
+    );
+    const output = `${result.stdout}${result.stderr}`;
+    const diagnostics = output.split('\n').filter((line) => /: error TS\d+:/u.test(line));
+    expect(result.exitCode, output).not.toBe(0);
+    expect(
+      diagnostics.some((line) => line.includes('/allowed.ts(')),
+      output,
+    ).toBe(false);
+    expect(diagnostics, output).toHaveLength(FORBIDDEN_FIELDS.length);
+    for (const field of FORBIDDEN_FIELDS) {
+      expect(
+        diagnostics.some((line) => line.includes(`Property '${field}' does not exist`)),
+        output,
+      ).toBe(true);
     }
   }, 120_000);
 });

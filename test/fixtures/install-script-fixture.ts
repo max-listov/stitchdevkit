@@ -103,7 +103,7 @@ export async function buildSignedReleaseFixture(
 export async function createPosixOnlyBinDir(root: string): Promise<string> {
   const binDir = path.join(root, 'posix-only-bin');
   await mkdir(binDir, { recursive: true });
-  const tools = ['uname', 'awk', 'sed', 'head', 'grep', 'rm', 'rmdir', 'cat'];
+  const tools = ['uname', 'awk', 'sed', 'head', 'grep', 'mkdir', 'rm', 'rmdir', 'cat'];
   for (const tool of tools) {
     const resolved = Bun.which(tool);
     if (!resolved) throw new Error(`Missing required POSIX tool on host: ${tool}`);

@@ -1,14 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { chmod, copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import {
-  commandText,
-  requireExitZero,
-  runFiniteCommand,
-  Sha256HexSchema,
-} from 'stitchdevkit';
+import { commandText, requireExitZero, runFiniteCommand } from 'stitchdevkit';
+import type { InstallableReleaseDeclaration } from 'stitchdevkit/release/installable';
+import { BUN_PRODUCT_ID, ProductReleaseManifestSchema } from 'stitchkit/products';
 import { z } from 'zod';
-import { DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM } from '../packages/sdk/release/src/node/update/source-github-releases.ts';
 import {
   TRAFFIC_SWITCH_ARCHITECTURES,
   type TrafficSwitchArchitecture,
@@ -18,6 +14,11 @@ import { ambientEnvironmentWithoutInspector } from '../packages/sdk/src/command.
 import { libraryBuildCacheRoot } from '../packages/sdk/src/package-library-emit-cache.ts';
 import { libraryTreeDigests } from '../packages/sdk/src/package-library-files.ts';
 import { buildOnceUnderHold, publishByRename } from '../packages/sdk/src/process-hold.ts';
+import {
+  product,
+  RELEASE_KEY_ID,
+  RELEASE_PUBLIC_KEY_PEM,
+} from '../packages/sdk/src/product-entry.ts';
 import { THIRD_PARTY_NOTICES_FILE } from './dependency-inventory.ts';
 import { GO_TOOLCHAIN, goHostPlatform } from './go-toolchain.ts';
 import {
@@ -35,20 +36,14 @@ import {
 } from './publication-release-verification.ts';
 import { buildTrafficSwitchBinary, TRAFFIC_SWITCH_SOURCE } from './traffic-switch.ts';
 
-/** Stable identifier of the pinned Ed25519 public release signing key. */
-export const PUBLIC_RELEASE_KEY_ID = 'stitchdevkit-release-2026-ed25519';
-
-/** Public key rotation policy published in every signed `manifest.json`. */
+/** Public key rotation policy, as README.md states it. */
 export const PUBLIC_RELEASE_KEY_ROTATION_POLICY =
-  'Dual-signed overlap across at least one minor release before retiring a keyId; public key pins are published in README.md and signed manifest.json.';
+  'Dual-signed overlap across at least one minor release before retiring a keyId; public key pins are published in README.md and in stitchdevkit/product.';
 
-/** The release platform each switch binary runs on. */
-const TRAFFIC_SWITCH_PLATFORM: Record<
-  TrafficSwitchArchitecture,
-  'linux-x64' | 'linux-arm64'
-> = {
-  amd64: 'linux-x64',
-  arm64: 'linux-arm64',
+/** The machine each switch binary runs on, in the words of a release manifest. */
+const TRAFFIC_SWITCH_CPU: Record<TrafficSwitchArchitecture, 'x64' | 'arm64'> = {
+  amd64: 'x64',
+  arm64: 'arm64',
 };
 
 /** The node's traffic switch binaries a release of `version` ships, by asset name. */
@@ -56,48 +51,71 @@ export function trafficSwitchReleaseArtifacts(version: string): Array<{
   name: string;
   kind: 'node-binary';
   arch: TrafficSwitchArchitecture;
-  platforms: ['linux-x64' | 'linux-arm64'];
+  platform: 'linux';
+  cpu: 'x64' | 'arm64';
 }> {
   return TRAFFIC_SWITCH_ARCHITECTURES.map((arch) => ({
     name: trafficSwitchAssetName(version, arch),
     kind: 'node-binary',
     arch,
-    platforms: [TRAFFIC_SWITCH_PLATFORM[arch]],
+    platform: 'linux',
+    cpu: TRAFFIC_SWITCH_CPU[arch],
   }));
 }
-
-/** Public release platform matrix supported by `install.sh` and `manifest.json`. */
-export const PUBLIC_RELEASE_PLATFORMS: readonly [
-  'darwin-arm64',
-  'darwin-x64',
-  'linux-arm64',
-  'linux-x64',
-] = ['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64'];
 
 export const PUBLIC_RELEASE_MANIFEST_FILE = 'manifest.json';
 export const PUBLIC_RELEASE_INSTALLER_FILE = 'install.sh';
 
-const PublicReleasePlatformSchema = z.enum(PUBLIC_RELEASE_PLATFORMS);
+/** A DevKit release by the family contract, `stitch-release/1`. */
+export const PublicReleaseManifestSchema = ProductReleaseManifestSchema.refine(
+  (manifest) => manifest.tool === product.id,
+  { message: `the release is not of ${product.id}` },
+);
 
-const PublicReleaseManifestArtifactSchema = z.strictObject({
-  name: z.string().min(1),
-  kind: z.enum(['package-archive', 'installer', 'notices', 'node-binary']),
-  sha256: Sha256HexSchema,
-  bytes: z.number().int().nonnegative(),
-  platforms: z.array(PublicReleasePlatformSchema).min(1),
-});
+const PackageManagerSchema = z
+  .object({ packageManager: z.templateLiteral(['bun@', z.string()]) })
+  .transform(({ packageManager }) => packageManager.slice('bun@'.length));
 
-export const PublicReleaseManifestSchema = z.strictObject({
-  schema: z.literal('stitch-release-manifest/v1'),
-  tool: z.literal('stitchdevkit'),
-  version: z.string().min(1),
-  tag: z.string().regex(/^v[0-9]+\.[0-9]+\.[0-9]+/),
-  keyId: z.string().min(1),
-  publicKeyPem: z.string().includes('BEGIN PUBLIC KEY'),
-  keyRotationPolicy: z.string().min(1),
-  platforms: z.array(PublicReleasePlatformSchema).min(1),
-  artifacts: z.array(PublicReleaseManifestArtifactSchema).min(1),
-});
+/** What DevKit says about its release; its files are hashed where they lie. */
+export function publicReleaseDeclaration(input: {
+  version: string;
+  tarballName: string;
+  builtAt: string;
+  /** The lowest Bun the package runs on, the one it is built and tested with. */
+  bunVersion: string;
+}): InstallableReleaseDeclaration {
+  return {
+    version: input.version,
+    builtAt: input.builtAt,
+    requires: [{ tool: BUN_PRODUCT_ID, version: input.bunVersion }],
+    assets: [
+      { name: input.tarballName, kind: 'package', platform: 'any', arch: 'any' },
+      { name: THIRD_PARTY_NOTICES_FILE, kind: 'notices', platform: 'any', arch: 'any' },
+      ...trafficSwitchReleaseArtifacts(input.version).map(
+        ({ name, kind, platform, cpu }) => ({
+          name,
+          kind,
+          platform,
+          arch: cpu,
+        }),
+      ),
+    ],
+  };
+}
+
+/** The moment of the commit a release is built from: two builds of one commit are one release. */
+async function releaseBuiltAt(repositoryRoot: string): Promise<string> {
+  const answered = await runFiniteCommand({
+    argv: ['git', 'log', '-1', '--format=%cI'],
+    cwd: repositoryRoot,
+    environment: ambientEnvironmentWithoutInspector(),
+    descendants: 'terminate-after-leader',
+    output: { capture: { maxBytes: 4096 } },
+    timeoutMs: 30_000,
+  });
+  requireExitZero(answered, 'git log for the build time of the release');
+  return commandText(answered, 'stdout', { trim: true });
+}
 
 /** Canonical `<owner>/<repo>` slug derived from the package publication repository URL. */
 export const PUBLIC_RELEASE_REPOSITORY = githubRepositoryFromUrl(
@@ -234,7 +252,7 @@ export async function assemblePublicRelease(input: {
   const outputRoot = path.resolve(input.outputRoot);
   const loadedRing = await prepareReleaseSigningAuthority({
     repository: input.repository ?? PUBLIC_RELEASE_REPOSITORY,
-    defaultPublicKeyPem: DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM,
+    defaultPublicKeyPem: RELEASE_PUBLIC_KEY_PEM,
     privateKeyPem: input.privateKeyPem,
     pinnedPublicKeyPem: input.publicKeyPem,
     keyRingPath: input.keyRingPath,
@@ -317,16 +335,17 @@ export async function assemblePublicRelease(input: {
     manifestFile: PUBLIC_RELEASE_MANIFEST_FILE,
     installerFile: PUBLIC_RELEASE_INSTALLER_FILE,
     noticesFile: THIRD_PARTY_NOTICES_FILE,
-    keyId: input.keyId ?? PUBLIC_RELEASE_KEY_ID,
-    defaultPublicKeyPem: DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM,
+    keyId: input.keyId ?? RELEASE_KEY_ID,
+    defaultPublicKeyPem: RELEASE_PUBLIC_KEY_PEM,
     pinnedPublicKeyPem: input.publicKeyPem,
-    keyRotationPolicy: PUBLIC_RELEASE_KEY_ROTATION_POLICY,
-    platforms: PUBLIC_RELEASE_PLATFORMS,
-    extraArtifacts: trafficSwitch.map(({ name, kind, platforms }) => ({
-      name,
-      kind,
-      platforms,
-    })),
+    declaration: publicReleaseDeclaration({
+      version: staged.version,
+      tarballName,
+      builtAt: await releaseBuiltAt(repositoryRoot),
+      bunVersion: PackageManagerSchema.parse(
+        JSON.parse(await readFile(path.join(repositoryRoot, 'package.json'), 'utf8')),
+      ),
+    }),
     repository: input.repository ?? staged.repository,
     privateKeyPem: input.privateKeyPem,
     loadedRing,
@@ -371,11 +390,12 @@ export async function verifyPublicReleaseDirectory(input: {
     ),
   );
   for (const expected of trafficSwitchReleaseArtifacts(manifest.version)) {
-    const listed = manifest.artifacts.find((artifact) => artifact.name === expected.name);
+    const listed = manifest.assets.find((asset) => asset.name === expected.name);
     if (
       listed === undefined ||
       listed.kind !== expected.kind ||
-      listed.platforms.join(',') !== expected.platforms.join(',')
+      listed.platform !== expected.platform ||
+      listed.arch !== expected.cpu
     )
       throw new Error(`publication-guard-missing-traffic-switch: ${expected.name}`);
   }

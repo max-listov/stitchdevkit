@@ -11,6 +11,24 @@ import { writeRunScratchOwner } from './fixtures/run-scratch-owner.ts';
 
 const temp = temporaryRoots();
 
+/**
+ * What a sweep said, without the lines about processes it could not inspect. A process of the same
+ * account elsewhere on the host that will not show its descriptors (the gates run many in parallel)
+ * adds an honest `could not be inspected` line, which is not about the tree a test sweeps.
+ */
+function aboutTheTree(answer: unknown) {
+  const read = z
+    .looseObject({ complaints: z.array(z.looseObject({ message: z.string() })) })
+    .parse(answer);
+  return {
+    ...read,
+    complaints: read.complaints.filter(
+      (complaint) =>
+        !complaint.message.includes('without checking for processes inside it'),
+    ),
+  };
+}
+
 for (const scenario of ['root-before', 'root-during'])
   test(`a scratch root removed by its owner is already gone, not an unreadable zero (${scenario})`, async () => {
     const run = await runProcess(
@@ -23,7 +41,7 @@ for (const scenario of ['root-before', 'root-during'])
     );
     expect(run.exitCode).toBe(0);
     expect(run.stderr).toBe('');
-    expect(JSON.parse(run.stdout)).toMatchObject({
+    expect(aboutTheTree(JSON.parse(run.stdout))).toMatchObject({
       swept: [],
       complaints: [],
       changed: true,
@@ -41,7 +59,9 @@ test('a tree another process is removing halfway is left to it, not reported or 
   );
   expect(run.exitCode).toBe(0);
   expect(run.stderr).toBe('');
-  const observed = JSON.parse(run.stdout);
+  const observed = z
+    .looseObject({ changed: z.boolean(), swept: z.array(z.unknown()) })
+    .parse(aboutTheTree(JSON.parse(run.stdout)));
   expect(observed.changed).toBe(true);
   expect(observed.swept).toEqual([]);
   expect(observed.complaints).toEqual([]);
@@ -98,19 +118,7 @@ try {
     rootExists: (await stat(directory)).isDirectory() }));
 } finally { await chmod(hidden, 0o700); }
 `);
-  /*
-   * Only what the sweep says about measuring is this test's subject. A process of the same
-   * account elsewhere on the host that will not show its descriptors (the gates run many in
-   * parallel) adds an honest `could not be inspected` line, which is not about this tree.
-   */
-  const answer = z
-    .looseObject({ complaints: z.array(z.looseObject({ message: z.string() })) })
-    .parse(observed);
-  const measuring = answer.complaints.filter(
-    (complaint) =>
-      !complaint.message.includes('without checking for processes inside it'),
-  );
-  expect({ ...answer, complaints: measuring }).toMatchObject({
+  expect(aboutTheTree(observed)).toMatchObject({
     swept: null,
     refusal: 'EACCES',
     rootExists: true,

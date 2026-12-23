@@ -148,8 +148,10 @@ checkout to `previewPackage`. For a package whose owner publishes a local dev ar
 2. **Manifests:** Every manifest declaring the package is updated with the canonical `fileSpec`
    relative path (`file:./vendor/...` at root, `file:../../vendor/...` in nested directories),
    preserving formatting. For `stitchdevkit`, discovery covers root, declared workspaces,
-   `scripts/release(s)`, and standalone non-payload manifests (skipping nested manifests shipped
-   inside a publishable package's `files` payload).
+   `scripts/release(s)`, and standalone folders with a `bun.lock` of their own (skipping nested
+   manifests shipped inside a publishable package's `files` payload, and folders Git ignores). A
+   `package.json` that is neither a workspace member nor has a lockfile beside it, such as a template,
+   is not installed by anything: `add` and `retire` leave it as it is and print it as skipped.
 3. **Overrides:** `add` sets `overrides.<name>` to the archive in every install root that resolves
    the package (resolved by workspace membership via `resolveConsumerInstallRoots`, plus any root
    whose `bun.lock` holds a transitive copy). Unrelated `overrides` or `resolutions` entries for

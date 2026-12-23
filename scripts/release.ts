@@ -21,6 +21,7 @@ import type {
 import { z } from 'zod';
 import { ambientEnvironmentWithoutInspector } from '../packages/sdk/src/command.ts';
 import { RELEASE_VERSION_PATTERN } from '../packages/sdk/src/release-version.ts';
+import { treePackages } from './gate-tree-packages.ts';
 import { DEVKIT_LIBRARY } from './release/devkit.ts';
 import {
   type NodeHoldStatus,
@@ -70,6 +71,9 @@ export async function releasePreflightRefusal(input: {
   if (claimed !== input.version) {
     return `release-version-mismatch: asked for ${input.version}, the tree claims ${claimed}`;
   }
+  const [fromTree] = await treePackages(input.root);
+  if (fromTree)
+    return `release-package-not-published: ${fromTree.name} ${fromTree.version} comes from ${fromTree.archivePath}; publish it, pin the published version and remove it from overrides`;
   try {
     await (input.publisher ?? requireReleasePublisherProfile)();
   } catch (error) {

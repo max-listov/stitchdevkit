@@ -320,6 +320,7 @@ describe('a family package preview', () => {
       status: 'retired',
       manifests: ['package.json'],
       pinned: 'the specs it replaced',
+      skipped: [],
     });
     const afterRetire = JSON.parse(await readFile(manifestPath, 'utf8'));
     expect(afterRetire.peerDependencies.stitchdevkit).toBe(peerRange);

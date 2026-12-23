@@ -80,10 +80,13 @@ test('queued correction observes a concurrent registry writer and refuses its st
     async () => {
       recovery = f.recover();
       const registry = await readDeploymentReservations(f.stateRoot);
+      // Replaced whole, as every writer of the registry does: the queued request reads it before
+      // it takes the lock, and a file truncated in place would be a corrupt one to it.
       await writeFile(
-        f.file,
+        `${f.file}.next`,
         JSON.stringify({ ...registry, revision: registry.revision + 1 }),
       );
+      await rename(`${f.file}.next`, f.file);
     },
   );
   if (!recovery) throw new Error('queued request missing');

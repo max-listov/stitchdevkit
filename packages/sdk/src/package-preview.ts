@@ -37,7 +37,11 @@ import {
   packagePreviewSlug,
   receiptFile,
 } from './package-preview-contract.ts';
-import { consumerManifests, strayCopiesOf } from './package-preview-pins.ts';
+import {
+  consumerManifests,
+  previewManifests,
+  strayCopiesOf,
+} from './package-preview-pins.ts';
 
 /**
  * A preview of any family package (including `stitchdevkit` itself): the archive of its working
@@ -76,7 +80,20 @@ function allDeclaredSpecs(
   return found;
 }
 
-/** Every manifest that declares `name`, with the section and the spec it declares. */
+/** The manifests that declare `name` and that nothing installs, relative to the root. */
+export async function skippedDeclarationsOf(
+  root: string,
+  name: string,
+): Promise<string[]> {
+  const { skipped } = await previewManifests(root);
+  const found: string[] = [];
+  for (const file of skipped)
+    if (allDeclaredSpecs((await readManifest(root, file)).parsed, name).length > 0)
+      found.push(relativePosix(root, file));
+  return found;
+}
+
+/** Every manifest something installs that declares `name`, with the section and the spec it declares. */
 export async function declarationsOf(root: string, name: string) {
   const found: { file: string; section: DependencySection; spec: string }[] = [];
   for (const file of await consumerManifests(root)) {

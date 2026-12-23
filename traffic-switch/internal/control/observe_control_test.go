@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"trafficswitch/internal/control"
+	"trafficswitch/internal/observe"
 	"trafficswitch/internal/traffic"
 	"trafficswitch/internal/wire"
 )
@@ -90,7 +91,7 @@ func TestControlRequestsAndMetricsAndWebSocket101(t *testing.T) {
 	defer ctlServer.Close()
 
 	// 1. Regular 201 + 500 requests carrying query secrets and Authorization headers
-	for _, target := range []string{"/orders?token=secret-query-val", "/boom?apiKey=secret2"} {
+	for index, target := range []string{"/orders?token=secret-query-val", "/boom?apiKey=secret2"} {
 		req, _ := http.NewRequest("POST", dataServer.URL+target, nil)
 		req.Host = "demo.example.com"
 		req.Header.Set("Authorization", "Bearer super-secret-jwt")
@@ -101,6 +102,7 @@ func TestControlRequestsAndMetricsAndWebSocket101(t *testing.T) {
 			t.Fatalf("data request failed: %v", err)
 		}
 		res.Body.Close()
+		waitRecorded(t, router, uint64(index+1))
 	}
 
 	// 2. WebSocket upgrade: verify 101 is observed while socket is still open
@@ -116,6 +118,7 @@ func TestControlRequestsAndMetricsAndWebSocket101(t *testing.T) {
 	}
 
 	// Read /v1/requests BEFORE closing wsConn
+	waitRecorded(t, router, 3)
 	res, err := http.Get(ctlServer.URL + "/v1/requests?limit=20")
 	if err != nil {
 		t.Fatalf("GET /v1/requests failed: %v", err)
@@ -181,6 +184,7 @@ func TestControlRequestsAndMetricsAndWebSocket101(t *testing.T) {
 		t.Fatalf("early hints request failed: %v", err)
 	}
 	earlyRes.Body.Close()
+	waitRecorded(t, router, 4)
 	earlyCheck, err := http.Get(ctlServer.URL + "/v1/requests?pathPrefix=/early&limit=5")
 	if err != nil {
 		t.Fatalf("GET /v1/requests /early failed: %v", err)
@@ -259,6 +263,19 @@ func TestControlRequestsAndMetricsAndWebSocket101(t *testing.T) {
 		if badRes.StatusCode != http.StatusBadRequest {
 			t.Fatalf("expected 400 for %s, got %d", bad, badRes.StatusCode)
 		}
+	}
+}
+
+// waitRecorded waits until the observer holds the request numbered seq. A request is recorded once
+// its response is written, so a client may read the answer before the record is there.
+func waitRecorded(t *testing.T, router *traffic.Router, seq uint64) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for router.Requests(observe.RequestQuery{Limit: 1}).LatestSeq < seq {
+		if time.Now().After(deadline) {
+			t.Fatalf("request %d was not recorded in 5 s", seq)
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 

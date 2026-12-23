@@ -21,9 +21,8 @@ import {
   stagedProject,
 } from './epochs-node-fixture.ts';
 
-/* Non-Latin samples are built from code points, so this file itself speaks English. */
-/** The fixture journals speak the ready Russian vocabulary; the template takes its labels from it. */
-const RUSSIAN = documentVocabulary('ru');
+/** The template takes its labels from the vocabulary the fixture journals are written in. */
+const ENGLISH = documentVocabulary('en');
 
 /** Anonymised journals of four epochs: three closed and one active with one slice. */
 const JOURNAL_FIXTURES = path.join(import.meta.dir, '../../test/fixtures/epoch-journals');
@@ -45,7 +44,7 @@ scope: {{scope}}
 
 Previous epoch: {{previousEpochId}}
 
-## ${writtenLabel(RUSSIAN, 'epochReleases')}
+## ${writtenLabel(ENGLISH, 'epochReleases')}
 
 | SHA | activated | summary |
 |---|---|---|
@@ -63,8 +62,7 @@ const tempRoot = temporaryRoots();
 
 /**
  * A project checkout whose `docs/epochs` holds the named fixture journals and, optionally, the
- * template, with a passport that declares the vocabulary its journals are written in: `ru` for the
- * fixture journals and the test template, `en` for the shipped templates.
+ * template, with a passport that declares the vocabulary its journals are written in.
  */
 export async function createEpochProject(options: {
   journals: readonly string[];
@@ -77,7 +75,7 @@ export async function createEpochProject(options: {
     JSON.stringify({
       schemaVersion: 1,
       identity: { repositoryId: 'example/epochs' },
-      rules: { vocabulary: options.vocabulary ?? 'ru' },
+      rules: { vocabulary: options.vocabulary ?? 'en' },
     }),
   );
   const directory = path.join(root, 'docs', 'epochs');

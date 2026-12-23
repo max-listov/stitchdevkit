@@ -210,6 +210,19 @@ export function coveragePhases(
   ];
 }
 
+/**
+ * The engine of a test run is set for processes that live a second: the tests start thousands of
+ * `bun` programs, and the optimizing compiler and the parallel collector of each cost more than
+ * they return. Measured with eight workers, runs of each kind taken in turn: 273 release and
+ * quality tests took 230 s of CPU against 250 s and 38.5 s of wall against 41.7 s, and 782 tests
+ * that read the source tree took the same time either way. Neither setting changes what a program
+ * does, and a program a test starts with an environment of its own keeps the defaults.
+ */
+const SHORT_LIVED_ENGINE: Readonly<Record<string, string>> = {
+  BUN_JSC_useFTLJIT: 'false',
+  BUN_JSC_numberOfGCMarkers: '1',
+};
+
 /** Transpiler, package cache, temporary roots and supervisors belong to the one run. */
 export function isolatedTestEnvironment(
   base: Record<string, string | undefined>,
@@ -218,7 +231,9 @@ export function isolatedTestEnvironment(
   return {
     // The run's default: with eight workers sharing the CPU budget a compiler that fans out
     // across it does twice the work. A value the operator exports for the whole command is kept.
-    ...(scratchRoot ? { [COMPILER_THREADS_ENVIRONMENT]: 'one' } : {}),
+    ...(scratchRoot
+      ? { [COMPILER_THREADS_ENVIRONMENT]: 'one', ...SHORT_LIVED_ENGINE }
+      : {}),
     ...base,
     BUN_RUNTIME_TRANSPILER_CACHE_PATH: scratchRoot
       ? path.join(scratchRoot, 'transpiler-cache')
@@ -297,6 +312,15 @@ export function isolatedTestEnvironment(
      */
     [COMPILER_PROFILE_CWD_ENVIRONMENT]: undefined,
     [COMPILER_PLACE_CACHE_DIR_ENVIRONMENT]: undefined,
+    /*
+     * Ambient agent/session identifiers belong to the operator running the gates, not to isolated
+     * fixture tests; stripping them avoids host session-store lookups inside tests.
+     */
+    STITCHMUX_SESSION: undefined,
+    STITCHMUX_ADDRESS: undefined,
+    CODEX_THREAD_ID: undefined,
+    ANTIGRAVITY_CONVERSATION_ID: undefined,
+    CLAUDECODE: undefined,
   };
 }
 

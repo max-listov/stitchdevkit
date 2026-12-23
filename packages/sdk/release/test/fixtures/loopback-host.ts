@@ -53,6 +53,15 @@ const tempRoot = temporaryRoots({
   },
 });
 
+const fileTempRoot = temporaryRoots({
+  lifetime: 'file',
+  outsideRunner: 'caller-owns',
+  beforeRemoval: async (root) => {
+    await stagingOfThisProcessGone();
+    await stagingOfTheHostGone(root);
+  },
+});
+
 /**
  * A direct deploy stages its artifact in the host's real `/tmp` — the launcher runs only from
  * there — as `stitchdevkit-release-<pid>-<ms>` of the process that deployed, and the detached launcher
@@ -234,6 +243,8 @@ interface LoopbackDeployFixtureInput {
   sourceGate?: boolean;
   supervisedProcesses?: boolean;
   publicProbes?: boolean;
+  /** Keep the fixture root for the whole test file so sequential cases can share one host. */
+  lifetime?: 'test' | 'file';
 }
 
 const runtime: ReleaseRuntimeAdapter = {
@@ -763,7 +774,10 @@ function loopbackTemplate(
 export async function createLoopbackDeployFixture(
   input: LoopbackDeployFixtureInput = {},
 ): Promise<LoopbackDeployFixture> {
-  const root = await tempRoot('devkit-deploy-loopback-');
+  const { lifetime = 'test', ...templateInput } = input;
+  const root = await (lifetime === 'file' ? fileTempRoot : tempRoot)(
+    'devkit-deploy-loopback-',
+  );
   const projectRoot = path.join(root, 'project');
   const upstreamRoot = path.join(root, 'upstream.git');
   const binRoot = path.join(root, 'bin');
@@ -784,13 +798,17 @@ export async function createLoopbackDeployFixture(
   ]);
 
   /* Source-gate fixtures embed `paths.runtimeRoot` in the gate command itself for exact digest binding. */
-  const canUseTemplate = !(input.sourceGate && !input.failGate && !input.refuseGateWhen);
+  const canUseTemplate = !(
+    templateInput.sourceGate &&
+    !templateInput.failGate &&
+    !templateInput.refuseGateWhen
+  );
   let sha: string;
   let ssh: string;
   let bash: string;
   let scp: string;
   if (canUseTemplate) {
-    const template = await loopbackTemplate(releaseSource, input);
+    const template = await loopbackTemplate(releaseSource, templateInput);
     const [, , , , sshFile, bashFile, scpFile] = await Promise.all([
       cp(path.join(template.dir, 'project'), projectRoot, { recursive: true }),
       cp(path.join(template.dir, 'upstream.git'), upstreamRoot, { recursive: true }),

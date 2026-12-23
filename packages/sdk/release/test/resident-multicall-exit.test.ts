@@ -14,6 +14,12 @@ import { callResidentNodeRead } from '../src/node/resident/node-read-client.ts';
 
 const tempRoot = temporaryRoots({ lifetime: 'file' });
 
+/**
+ * How long a start may take before it is a hang. The compiled binary serves in half a second on a
+ * free host and in five on one with sixty of them starting, so the bound is far above both.
+ */
+const START_TIMEOUT_MS = 60_000;
+
 let root: string;
 let executable: string;
 let sockets: string[];
@@ -70,7 +76,7 @@ async function lifecycle(stop: (child: Bun.Subprocess) => Promise<void>) {
     },
     stdout: 'pipe',
     stderr: 'pipe',
-    timeout: 10_000,
+    timeout: 2 * START_TIMEOUT_MS,
   });
   let output = '';
   const stdout = (async () => {
@@ -80,7 +86,7 @@ async function lifecycle(stop: (child: Bun.Subprocess) => Promise<void>) {
   try {
     await until(
       () => output.includes('"event":"serving"') || child.exitCode !== null,
-      5_000,
+      START_TIMEOUT_MS,
       'the resident reported serving, or ended',
     );
     expect(output).toContain('"event":"serving"');
@@ -131,7 +137,7 @@ for (const index of [0, 1, 2]) {
     expect(restarted.output).toContain('SIGTERM');
     expect(restarted.output).toContain('"event":"stopped"');
     expect(restarted.output).toContain('"exitCode":0');
-  }, 25_000);
+  }, 180_000);
 }
 
 test('compiled multicall preserves clean SIGINT exit', async () => {
@@ -142,4 +148,4 @@ test('compiled multicall preserves clean SIGINT exit', async () => {
   expect(result.output).toContain('SIGINT');
   expect(result.output).toContain('"event":"stopped"');
   expect(result.output).toContain('"exitCode":0');
-}, 12_000);
+}, 90_000);

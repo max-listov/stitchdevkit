@@ -795,6 +795,7 @@ export const RELEASE_SUBPATHS: PublicList = {
   './artifacts': null,
   './artifacts/browser': null,
   './contracts': null,
+  './installable': null,
   './library': null,
   './npm': null,
   './publication': null,

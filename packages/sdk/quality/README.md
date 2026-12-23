@@ -209,7 +209,7 @@ counted.
 
 The readers speak canonical keys (`plan`, `acceptance`, `done`, `verified`, `otherwise`, `rollout`,
 `moved`, `rejected`, journal `slice`, `audit`, `epochSummary`, `epochReleases`) and take the words from
-the vocabulary `.passport.json` declares as `rules.vocabulary`: a ready one (`"en"`, `"ru"`, shipped as
+the vocabulary `.passport.json` declares as `rules.vocabulary`: a ready one (`"en"`, `"zh"`, `"ru"`, shipped as
 data in `quality/src/locales/`) or an object of labels for a language of its own.
 `stitchdevkit/quality/backlog/browser` resolves a declaration (`documentVocabulary`), and
 `parseTaskBody(text, vocabulary)` and `parseEpochJournal(text, file, vocabulary)` read in it. Labels and
@@ -489,6 +489,24 @@ devkit-quality owner-leaks --root ../my-app --private-names tools/private-names.
 ```
 
 Projects that previously maintained local `owner-home-path` and `private-reference` counters (such as a local `scripts/code-shape-counters.ts` duplicate) can remove them once `devkit-quality check` runs on this release and point their companion `-dev` wrapper at `devkit-quality owner-leaks --private-names <file>` (or `DEVKIT_PRIVATE_NAMES=<file> devkit-quality check`).
+
+## A public repository is written in English
+
+`devkit-quality check` refuses a letter of any script but Latin in a repository whose `.passport.json` declares `identity.policy: "public-source"`. It reads every text file Git lists, tracked or not yet, and the names of the files, and prints `file:line` with the letter as `U+0422`. What Git ignores is no source, and a file with a NUL byte is binary; both are passed over. Letters no script owns, digits and symbols are no language. A repository of any other policy, or without one, is not asked.
+
+Text another language is the subject of, such as a dictionary or a catalog of translations, lives in one place that the passport names with a reason. A place that holds no such text any more is refused, so the allowance goes with it:
+
+```json
+{ "rules": { "englishText": { "allow": [{ "path": "src/locales", "reason": "translations of the interface" }] } } }
+```
+
+A repository that publishes text in another language as a whole says so in `rules.deferred["english-text"]`.
+
+```bash
+devkit-quality english-text                    # the whole repository
+devkit-quality english-text --staged           # what is staged, for a commit hook
+devkit-quality english-text --json docs/a.md   # these files
+```
 
 ## Strict owner file reading
 

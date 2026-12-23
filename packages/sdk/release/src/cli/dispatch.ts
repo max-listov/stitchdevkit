@@ -124,6 +124,19 @@ async function dispatchRepositoryToolSubcommand(input: {
     return await runSiteCli(rest, { ...dispatch, cwd });
   }
 
+  if (command === 'installable') {
+    if (Bun.main.includes('$bunfs')) {
+      throw new CodedError(
+        'installable-project-install-required',
+        'devkit installable runs from a project with stitchdevkit installed; run bun install in the project first',
+      );
+    }
+    const { runInstallableReleaseCli } = await loadOnDemand(
+      () => import('../installable-release/cli.ts'),
+    );
+    return await runInstallableReleaseCli(rest, { ...dispatch, cwd });
+  }
+
   if (command === 'verify') {
     const { runVerifyCli } = await loadOnDemand(
       () => import('../../../src/consumer-verify-cli.ts'),

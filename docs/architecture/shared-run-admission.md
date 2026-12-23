@@ -704,6 +704,16 @@ owner whose process is proven gone as `status: 'aborted'` — or `status: 'unava
 (`policy-unreadable`, `store-unreadable`, `record-invalid`, `process-unavailable`) and `detail`
 whenever a policy, directory, progress file or process probe cannot be read.
 
+A run that declared no plan (`devkit run -- <command>`) has no progress record. When it fails, its failure is told beside
+`runs`, in `unplannedFailures`: `id` (its admission, or its named run on a node without places), `label`, `kind`, `project`,
+`cwd`, `status: 'failed'`, `startedAt`, `finishedAt`, `durationMs` and `actor`. There are no steps in it because none were
+declared. It is kept for the same 15 minutes.
+
+- A failure is an exit code other than 0, or an error of the command. A run stopped by a signal or by Ctrl-C (exit 130) did not fail.
+- A run that declared a plan is told by the plan alone, and a run inside another one by the outer run.
+- The record is `run-progress/.failures/<id>.json` (`run-failure/v1`). An older DevKit on the node reads the progress folder
+  strictly and passes over names that begin with a dot.
+
 ## Installed contract for public consumers
 
 The contract requires a node surface of version 0.191.0 or newer. A public consumer does not import

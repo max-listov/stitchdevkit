@@ -16,6 +16,7 @@ import {
   refuse,
 } from './cli-context.ts';
 import { runDocBlocks } from './cli-doc-blocks.ts';
+import { englishTextPlaces, sayEnglishText } from './cli-english-text.ts';
 import { runEvidence } from './cli-evidence.ts';
 import { runImports } from './cli-imports.ts';
 import {
@@ -25,6 +26,7 @@ import {
 import { runPolicy } from './cli-policy.ts';
 import { printFindings } from './cli-scan.ts';
 import { runWorkspaceVersions } from './cli-workspace-versions.ts';
+import { ENGLISH_TEXT_RULE, inspectEnglishText } from './english-text.ts';
 import { inspectOwnerLeaks } from './owner-leaks.ts';
 import { readPassport } from './passport.ts';
 import { formatPairedReposReminder } from './passport-content.ts';
@@ -262,6 +264,27 @@ export const runCheck: CliCommand = async (context) => {
       },
     });
   }
+  if (
+    effectivePolicy === 'public-source' &&
+    policyDeclaration?.deferred[ENGLISH_TEXT_RULE] === undefined
+  )
+    steps.push({
+      name: 'english text',
+      run: async (inner) => {
+        try {
+          return sayEnglishText(
+            inner,
+            await inspectEnglishText({
+              root: inner.cwd,
+              allow: englishTextPlaces(declared),
+            }),
+          );
+        } catch (error) {
+          inner.err(describeFailure(error));
+          return 1;
+        }
+      },
+    });
   if (await shouldCheckWorkspaceVersions(context.cwd, declared))
     steps.push({
       name: 'workspace versions',

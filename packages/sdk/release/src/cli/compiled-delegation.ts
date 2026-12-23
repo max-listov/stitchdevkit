@@ -37,6 +37,7 @@ const ProjectWorkspaceCommands: ReadonlySet<string> = new Set([
   'quality',
   'verify',
   'land',
+  'installable',
 ]);
 
 function extractWorkspaceCandidatePaths(

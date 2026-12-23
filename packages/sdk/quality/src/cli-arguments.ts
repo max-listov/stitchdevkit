@@ -38,6 +38,7 @@ const SWITCHES = [
   '--due',
   '--json',
   '--schemas',
+  '--staged',
 ];
 
 type ParsedArguments =

@@ -14,12 +14,14 @@ import { ConsumerUpdateIssuerConfigureResultSchema } from '../consumer-update/au
 import { DependencyStorePruneSchema } from '../consumer-update/dependency-store.ts';
 import { GateDeclarationResultSchema } from '../consumer-update/gate-declaration.ts';
 import { ConsumerUpdateRunResultSchema } from '../consumer-update/run-contract.ts';
+import { InstallableReleaseOutputSchema } from '../installable-release/contract.ts';
 import { LaunchDiffReportSchema } from '../launch-diff/contract.ts';
 import {
   DevStandNextCachePlanSchema,
   DevStandNextCacheReceiptSchema,
 } from '../node/dev-stands/next-cache-schema.ts';
 import { DevkitNodePolicyActionOutputSchema } from '../node/policy/cli.ts';
+import { DevkitBriefStatusSchema } from '../node/update/brief-status.ts';
 import { NodeUpdateSourceResultSchema } from '../node/update/configuration.ts';
 import { NodeUpdateResultSchema } from '../node/update/contract.ts';
 import { NodeSurfaceHoldSchema } from '../node/update/hold.ts';
@@ -159,6 +161,7 @@ export const DevkitCliOutputSchemas = {
   doctor: DevkitDoctorOutputSchema,
   verify: DevkitVerifyOutputSchema,
   site: SiteOutputSchema,
+  installable: InstallableReleaseOutputSchema,
   quality: DevkitQualityOutputSchema,
   update: NodeUpdateResultSchema,
   vendored: DevkitVendoredOutputSchema,
@@ -177,7 +180,7 @@ export const DevkitCliOutputSchemas = {
   rollback: DevkitRollbackOutputSchema,
   env: DevkitEnvOutputSchema,
   setup: DevkitSetupOutputSchema,
-  status: NodeUpdateStatusSchema,
+  status: z.union([NodeUpdateStatusSchema, DevkitBriefStatusSchema]),
   bind: DevkitBindOutputSchema,
   explain: DevkitExplainOutputSchema,
   check: DevkitCheckOutputSchema,
@@ -206,6 +209,7 @@ export const DEVKIT_SUBCOMMANDS: readonly DevkitSubcommandName[] = Object.freeze
   'doctor',
   'verify',
   'site',
+  'installable',
   'quality',
   'update',
   'vendored',

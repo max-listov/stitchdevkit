@@ -23,7 +23,7 @@ import { ACTIVE_JOURNAL, runEpoch, stageFixtureEpoch } from './epochs-project-fi
 
 /* Non-Latin samples are built from code points, so this file itself speaks English. */
 /** The fixture journals speak the ready Russian vocabulary; the slice label comes from it. */
-const SLICE = writtenLabel(documentVocabulary('ru'), 'slice');
+const SLICE = writtenLabel(documentVocabulary('en'), 'slice');
 
 async function stage(options: { baseline?: Partial<EpochOpenRequest> | null } = {}) {
   const staged = await stageFixtureEpoch(options);

@@ -4,7 +4,7 @@ description: One self-contained package, separate public APIs and explicit insta
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-04 21:10 +08:00
+updated: 2026-12-22 18:47 +04:00
 ---
 
 # Package boundaries
@@ -21,10 +21,12 @@ updated: 2026-12-04 21:10 +08:00
 | A node operator | `stitchdevkit/release/node-control` (revision publication, routes, route logging, node jobs, runtime plans and runtime owner contracts) |
 | A consumer's release publication engine | `stitchdevkit/release/publication` (`conductPublication`, `commandPublicationJournal`, `conductedStagesFrom`, `ConductedPublication`, `ConductedStage`) |
 | A library publishing itself | `stitchdevkit/release/library` (`LibraryReleaseDeclaration`, `libraryReleaseStages`, `runLibraryStage`, `runLibraryRelease`, `libraryDeclarationRefusal`) |
+| A product an application installs | `stitchdevkit/release/installable` (`sealInstallableRelease`, `verifyInstallableRelease`, `proveProductInstaller`), `devkit installable` |
 | npm Trusted Publishing & provenance verification | `stitchdevkit/release/npm` (`publishTrustedNpmPackages`, `verifyTrustedNpmPackages`, `waitForNpmVisibility`, `inspectRegistryPackage`, `assertNpmProvenanceStatement`) |
 | Running a finite workload | `stitchdevkit/release/run-observation` (`runNodeWorkload`, queue and progress snapshots); the process-slot level (`admitRun`, `releaseRun`, `envelopedRunCommand`) is in `stitchdevkit/release` |
 | Log epochs | `stitchdevkit/release/epochs`, `stitchdevkit/primitives` (`parseEpochJournal`) |
 | Verifying the delivery | `stitchdevkit`: `verifyInstalledRelease` (the signed record and the archive), `devkit restore` |
+| Whose a directory is, and what its project looks like | `stitchdevkit/project` (`describeProject`, `readProjectPicture`), `stitchdevkit/project/browser` (the schemas of the answer) |
 | Backlog and declarations | `stitchdevkit/quality/backlog`, `stitchdevkit/quality/backlog/browser`, `stitchdevkit/quality/passport` |
 | Shared-checkout batch landing | `stitchdevkit/batch-land` (`prepareBatchLandManifest`, `orderBatchWritePaths`, `resolveAffectedWorkspaces`, `acquireBatchLandLock`, `landPreparedBatch`) and `devkit-land` CLI |
 | Repository DEV stand declaration (`devkit.dev.ts`) | `stitchdevkit/release/dev-stand` (`defineDevStand`, `DevStandDeclarationSchema`, `DevStandRunnerRefusal`, `resolveDevStandRoleUnit`, `renderDevStandPlan`, `parseDevStandOwnership`) |

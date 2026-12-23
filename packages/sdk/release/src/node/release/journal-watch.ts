@@ -39,7 +39,12 @@ export function createReleaseJournalWatch(changed: () => void) {
         child = parent;
       }
     }
-    for (const [directory, names] of wanted) {
+    // Ancestors first: a directory found missing is created under a parent already watched, so its
+    // creation is an event. Asked before the parent, it could appear between the two unseen.
+    const ancestorsFirst = [...wanted].sort(
+      ([left], [right]) => left.length - right.length,
+    );
+    for (const [directory, names] of ancestorsFirst) {
       const metadata = await stat(directory).catch((error: NodeJS.ErrnoException) => {
         if (isMissing(error) || error.code === 'ENOTDIR') return null;
         throw error;

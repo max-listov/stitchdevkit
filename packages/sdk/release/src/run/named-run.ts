@@ -2,17 +2,20 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { observeProcessInstance } from 'stitchkit/process';
+import type { Actor } from '../../../src/actor.ts';
 import {
   BUN_INSPECTOR_STRIPPED_ENVIRONMENT,
   type CommandEnvironment,
   declaredEnvironment,
 } from '../../../src/command.ts';
+import { tellingFailure } from '../../../src/run-failure.ts';
 import {
   formatRunProgressActorEnvironment,
   formatRunProgressEnvironment,
   parseRunProgressActorEnvironment,
   RUN_PROGRESS_ACTOR_ENVIRONMENT,
   RUN_PROGRESS_ENVIRONMENT,
+  type RunProgressKind,
   type RunProgressVisibility,
 } from '../../../src/run-progress-contract.ts';
 import { resolveStandaloneProgressContext } from '../../../src/run-progress-store.ts';
@@ -83,6 +86,9 @@ export async function withNamedRun<T>(
     directory?: string;
     report?: (line: string) => void;
     ambientEnvironment?: Readonly<Record<string, string | undefined>>;
+    kind?: RunProgressKind;
+    /** Whether the answer of the action is a failure, which its observers are then told. */
+    failed?: (value: T) => boolean;
   },
   action: (run: UnmanagedNodeRun) => Promise<T>,
 ): Promise<T> {
@@ -161,6 +167,7 @@ export async function withNamedRun<T>(
       progressTarget = null;
     }
   }
+  let progressActor: Actor | null = null;
   let progressActorValue: string | null = null;
   if (progressTarget !== null) {
     const inheritedActor = parseRunProgressActorEnvironment(
@@ -174,6 +181,7 @@ export async function withNamedRun<T>(
           : undefined,
       ));
     if (resolvedActor !== null && resolvedActor.kind !== 'unknown') {
+      progressActor = resolvedActor;
       progressActorValue = formatRunProgressActorEnvironment(resolvedActor);
     }
   }
@@ -185,8 +193,21 @@ export async function withNamedRun<T>(
         })
       : undefined;
   try {
-    return await currentRun.run(id, () =>
-      runAction(id, progressTarget, progressActorValue),
+    return await tellingFailure(
+      /* A run inside another one is a part of it, and the outer run is the one that is told. */
+      progressTarget === null || record.run.parentId !== null
+        ? null
+        : {
+            ...progressTarget,
+            id,
+            label: record.run.label,
+            kind: input.kind ?? null,
+            project: record.run.projectId,
+            actor: progressActor,
+            startedAt: new Date(record.run.startedAt),
+          },
+      { failed: input.failed, report },
+      () => currentRun.run(id, () => runAction(id, progressTarget, progressActorValue)),
     );
   } finally {
     await release().catch((error: unknown) => {

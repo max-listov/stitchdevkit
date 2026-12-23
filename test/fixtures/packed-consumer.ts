@@ -134,6 +134,18 @@ export async function consumerEnvironment(input: {
       `${JSON.stringify({ schema: 'devkit-owner/v1', timeZone: input.ownerTimeZone })}\n`,
     );
   }
+  const forwarded: Record<string, string> = {};
+  for (const key of [
+    'DEVKIT_TEST_SCRATCH_OWNED',
+    'BUN_RUNTIME_TRANSPILER_CACHE_PATH',
+    'BUN_INSTALL_CACHE_DIR',
+    'DEVKIT_COMPILER_SLOTS',
+    'DEVKIT_COMPILER_THREADS',
+    'NO_COLOR',
+  ]) {
+    const value = Bun.env[key];
+    if (value !== undefined && value !== '') forwarded[key] = value;
+  }
   return {
     PATH: Bun.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
     HOME: input.home,
@@ -141,6 +153,7 @@ export async function consumerEnvironment(input: {
     USER: user,
     LOGNAME: user,
     TMPDIR: Bun.env.TMPDIR ?? os.tmpdir(),
+    ...forwarded,
     ...input.extra,
   };
 }

@@ -8,6 +8,7 @@ import {
   runFiniteCommand,
 } from '../../../src/command.ts';
 import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { isFailedExit } from '../../../src/run-failure.ts';
 import { acquireRunScratch } from '../../../src/run-scratch.ts';
 import { runScratchRoot, takeRunScratchRoot } from '../../../src/run-scratch-root.ts';
 import { TerminalCommandSignal } from '../../../src/terminal-command.ts';
@@ -404,7 +405,7 @@ export async function runShardedBunTestInNodePlace(
     ...(input.wait ? { wait: input.wait } : {}),
     report: input.report,
     ...(input.deps ? { deps: input.deps } : {}),
-    failed: (exitCode: number) => exitCode !== 0,
+    failed: isFailedExit,
     inside: (held) =>
       runShards(
         runPlaceEnvironment(held, {}, input.deps?.ambientEnvironment),

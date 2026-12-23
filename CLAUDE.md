@@ -123,6 +123,13 @@ checkout's own index, and an install from the frozen lockfile. The stages run th
 may be edited and staged while they run; the run ends by saying whether the working tree is still
 the snapshot it proved. A tree that changed is gated again before it is released.
 
+A dependency that is not published yet is taken from its tree: put `"<name>": "file:<archive.tgz>"`
+into the root `overrides`, keep the ordinary pin in `packages/sdk/package.json`, and the archive must
+carry the pinned version. The gate then installs that archive everywhere, the consumers its tests make
+included (`scripts/gate-tree-packages.ts`): a registry of the run answers the pinned version with the
+archive and passes everything else on to npm. A green gate does not wait for the dependency's release;
+DevKit's own release does, and refuses with `release-package-not-published` before its first stage.
+
 A green run writes the checkout's freshness receipt under its mode, whole or selective, and
 `devkit-quality gate-status` answers from it whether the tree is still the one the last whole gate
 proved (`gate: fresh`, exit 0; `gate: STALE` with the changed files, exit 1): it asks for a whole

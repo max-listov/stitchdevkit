@@ -338,8 +338,16 @@ test('a green run ends by naming the budget that judged it, and the line is read
   ).toBeNull();
 });
 
-test('a run that owes more than a third of the test files is judged by the whole budget', () => {
-  const owing = (suite: number): GateSelection => ({
+test('a run that owes more than a third of the test files or lanes is judged by the whole budget', () => {
+  const owing = (
+    suite: number,
+    extra: {
+      native?: number;
+      nativeTotal?: number;
+      lane?: number;
+      laneTotal?: number;
+    } = {},
+  ): GateSelection => ({
     mode: 'selective',
     reason: 'files changed',
     base: 'v1.2.0',
@@ -347,11 +355,17 @@ test('a run that owes more than a third of the test files is judged by the whole
     changed: ['src/a.ts'],
     suite: Array.from({ length: suite }, (_, index) => `test/${index}.test.ts`),
     total: 9,
-    native: [],
-    lane: [],
+    native: Array.from({ length: extra.native ?? 0 }, (_, i) => `native/${i}.test.ts`),
+    ...(extra.nativeTotal === undefined ? {} : { nativeTotal: extra.nativeTotal }),
+    lane: Array.from({ length: extra.lane ?? 0 }, (_, i) => `lane/${i}.test.ts`),
+    ...(extra.laneTotal === undefined ? {} : { laneTotal: extra.laneTotal }),
   });
   expect(gateBudgetMode(owing(3))).toBe('selective');
   expect(gateBudgetMode(owing(4))).toBe('full');
+  expect(gateBudgetMode(owing(2, { native: 3, nativeTotal: 9 }))).toBe('selective');
+  expect(gateBudgetMode(owing(2, { native: 4, nativeTotal: 9 }))).toBe('full');
+  expect(gateBudgetMode(owing(2, { lane: 2, laneTotal: 6 }))).toBe('selective');
+  expect(gateBudgetMode(owing(2, { lane: 3, laneTotal: 6 }))).toBe('full');
   expect(gateBudgetMode({ mode: 'full', reason: 'a new minor version' })).toBe('full');
   /* The patch that could not be released: green in 330 s, most of the suite owed. */
   expect(gateBudgetRefusal(gateBudgetMode(owing(6)), 330)).toBeNull();

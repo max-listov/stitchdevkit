@@ -19,22 +19,21 @@ const SECOND = '2026-09-29-second-finding.md';
 
 const tempRoot = temporaryRoots();
 
-/* The journals are written in the ready Russian vocabulary; its labels come from the vocabulary. */
-const RU = documentVocabulary('ru');
-const SLICE = writtenLabel(RU, 'slice');
+/* The labels of the journals come from the vocabulary they are written in. */
+const EN = documentVocabulary('en');
+const SLICE = writtenLabel(EN, 'slice');
 const FIRST_SLICE = new RegExp(`^### ${SLICE} 1 [^\n]*$`, 'm');
 
 /** A repository with the fixture journals and the two tasks the active one names. */
 async function repository(options: { backlog?: boolean } = {}): Promise<string> {
   const root = await tempRoot('epoch-conformance-');
   await cp(FIXTURES, join(root, 'docs', 'epochs'), { recursive: true });
-  /* The fixture journals are written in Russian, and the repository says so. */
   await writeFile(
     join(root, '.passport.json'),
     JSON.stringify({
       schemaVersion: 1,
       identity: { repositoryId: 'example/epochs' },
-      rules: { vocabulary: 'ru' },
+      rules: { vocabulary: 'en' },
     }),
   );
   if (options.backlog ?? true) {
@@ -114,7 +113,7 @@ test('a path outside the backlog and another journal are not task references', a
 test('the parser rules reach the lane: an old slice heading, a second active journal', async () => {
   const root = await repository();
   await editActive(root, (text) =>
-    text.replace(FIRST_SLICE, `## ${writtenLabel(RU, 'audit')} 1 — 2026-09-29 06:10 UTC`),
+    text.replace(FIRST_SLICE, `## ${writtenLabel(EN, 'audit')} 1 — 2026-09-29 06:10 UTC`),
   );
   expect(await rules(root)).toEqual(['slice-heading-unreadable']);
 

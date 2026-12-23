@@ -81,24 +81,47 @@ export interface RunScratch {
  */
 const RUN_SCRATCH_WATCH_INTERVAL_MS = 2_000;
 
+/** Of the time a run lasts, the part the watchdog may spend walking: a tenth. */
+const WALK_SHARE = 10;
+/** Past this part of its ceiling a run is measured at every interval, whatever a walk costs. */
+const NEAR_CEILING = 0.75;
+/** And never less often than this, or a run that writes fast fills the disk unseen. */
+const MAX_WATCH_WINDOW_MS = 10_000;
+
+/**
+ * How long to wait after a walk that took `walkMs` and found `written` bytes. A tree of hundreds of
+ * thousands of entries takes half a second to walk, and a walk of it every two seconds is a
+ * quarter of a core for the whole run; far from the ceiling such a tree is measured less often.
+ */
+export function nextWatchDelay(input: {
+  intervalMs: number;
+  walkMs: number;
+  written: number;
+  ceilingBytes: number;
+}): number {
+  if (input.written > input.ceilingBytes * NEAR_CEILING) return input.intervalMs;
+  const paced = Math.min(input.walkMs * WALK_SHARE, MAX_WATCH_WINDOW_MS);
+  return Math.max(input.intervalMs, Math.round(paced));
+}
+
 /**
  * The verdict, with both numbers and — when there is one — the window.
  *
- * A run caught by the watchdog was over its ceiling for at most one interval
- * before anyone knew. Saying so is the difference between this and a filesystem
+ * A run caught by the watchdog was over its ceiling for at most the time since the walk before,
+ * which is the window named here. Saying so is the difference between this and a filesystem
  * quota, and it is stated rather than left for a reader to discover.
  */
 function ceilingExceeded(
   root: string,
   written: number,
   ceilingBytes: number,
-  intervalMs: number | null,
+  windowMs: number | null,
 ): string {
   const mib = (bytes: number) => Math.round(bytes / (1_024 * 1_024));
   return `run-scratch-ceiling-exceeded: ${mib(written)}MiB written into ${root} against a ${mib(ceilingBytes)}MiB ceiling; the run stops here so the machine does not${
-    intervalMs === null
+    windowMs === null
       ? ''
-      : `. Measured every ${intervalMs}ms, so up to one interval of writing happened before this`
+      : `. Measured ${windowMs}ms after the walk before, so up to that much writing happened before this`
   }`;
 }
 
@@ -410,38 +433,43 @@ export async function acquireRunScratch(input: {
       if (ceilingBytes === undefined) return () => {};
       const intervalMs = watch.intervalMs ?? RUN_SCRATCH_WATCH_INTERVAL_MS;
       let stopped = false;
-      let measuring = false;
-      const timer = setInterval(() => {
-        /* One walk at a time: a slow tree must not queue walks behind itself. */
-        if (stopped || measuring) return;
-        measuring = true;
-        const breach = (reason: string) => {
-          stopped = true;
-          clearInterval(timer);
-          return watch.onExceeded(reason);
-        };
+      let measuredAt = performance.now();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const breach = (reason: string) => {
+        stopped = true;
+        return watch.onExceeded(reason);
+      };
+      /* One walk at a time: the next is scheduled when this one has answered. */
+      const walk = () => {
+        const startedAt = performance.now();
+        const windowMs = Math.round(startedAt - measuredAt);
+        measuredAt = startedAt;
         /* A tree that cannot be measured is a ceiling that cannot be enforced, so it stops the run too. */
         measureDirectoryBytes(root, { mode: 'live' })
           .then(
-            (written) =>
-              stopped || written <= ceilingBytes
-                ? undefined
-                : breach(ceilingExceeded(root, written, ceilingBytes, intervalMs)),
+            (written) => {
+              if (stopped) return;
+              if (written > ceilingBytes)
+                return breach(ceilingExceeded(root, written, ceilingBytes, windowMs));
+              const walkMs = performance.now() - startedAt;
+              schedule(nextWatchDelay({ intervalMs, walkMs, written, ceilingBytes }));
+            },
             (cause: unknown) =>
               stopped ? undefined : breach(ceilingUnverifiable(root, cause)),
           )
           .catch((error: unknown) => {
             console.error('run-scratch watchdog could not stop its run', error);
-          })
-          .finally(() => {
-            measuring = false;
           });
-      }, intervalMs);
-      /* A watchdog that keeps the process alive is a watchdog that hangs the run. */
-      timer.unref?.();
+      };
+      const schedule = (delayMs: number) => {
+        timer = setTimeout(walk, delayMs);
+        /* A watchdog that keeps the process alive is a watchdog that hangs the run. */
+        timer.unref?.();
+      };
+      schedule(intervalMs);
       return () => {
         stopped = true;
-        clearInterval(timer);
+        clearTimeout(timer);
       };
     },
     disarm() {

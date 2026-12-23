@@ -214,6 +214,46 @@ diagnostics. Resuming after it would skip that record. A restored copy with the 
 record still accepts the opaque cursor. A genuinely empty journal read from `null` returns a
 complete empty page. Use strict reads for imports so a malformed transition stops the checkpoint.
 
+#### Publications in flight
+
+`readNodePublications()` from `stitchdevkit/release/run-observation` answers what a list of sessions asks: which
+publications this machine conducts now, and which ended within the last ten minutes. It opens the newest records of the
+journal alone (one day back, at most 2 000), so a new process answers in tens of milliseconds where folding a ledger of
+fourteen thousand records takes seconds. It never replaces `readPublicationRuns`, which reads the whole ledger.
+
+```ts
+import { readNodePublications } from 'stitchdevkit/release/run-observation';
+
+const snapshot = await readNodePublications();
+if (snapshot.status === 'ok')
+  for (const run of snapshot.publications)
+    if (run.actor?.kind === 'agent')
+      console.log(run.actor.address, run.stage, `${run.completedStages + 1}/${run.plannedStages.length}`);
+```
+
+| Field | Meaning |
+|---|---|
+| `state` | `running`, `verified`, `failed`, or `aborted`: the publisher is gone and never said how the run ended |
+| `stage`, `completedStages`, `plannedStages` | the stage the run is in or stopped at, how many are behind, the declared plan |
+| `startedAt` | `null` when the first record on file is not of the first stage |
+| `finishedAt` | `null` for `running`, and for `aborted`: nobody recorded when it died |
+| `expectedFinishAt` | now plus what the stages ahead took in the last verified publication of the package; `null` without one |
+| `mirrors` | the same release (project, package, version and commit) as an observer of another registry reports it |
+| `publisher` | what is known of the conducting process, below |
+
+The conductor names its process to `publication-observe` in `DEVKIT_PUBLICATION_PUBLISHER`, and the transition keeps it as
+`payload.publisher`. An environment variable, because the installed command may be older than the conductor and would refuse
+an option it does not know.
+
+| `publisher` | A run without a terminal transition is |
+|---|---|
+| `alive` | `running`, however long it is silent |
+| `gone` | `aborted`, for ten minutes after its last transition |
+| `unrecorded` (an older conductor, or a script that calls `publication-observe` itself), `unverifiable` | `running` until another run of the package begins, which makes it `aborted`, or until two hours of silence, after which it is not told |
+
+A run closed as `superseded` is not told. A machine that never published answers `ok` with an empty list; a journal that
+cannot be read answers `unavailable` with `journal-unreadable` or `record-invalid`.
+
 All node commands are one multicall binary compiled to bytecode (`node/commands/multicall-compile.ts`; on macOS with the embedded Darwin addon of its own architecture, otherwise the binary cannot read process identity), and each
 loads only its own module. Measured on 2026-09-29 on a dev node: an empty read cost 0.35 s of CPU, now
 0.02 s.

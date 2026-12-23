@@ -42,7 +42,8 @@ test('a vanished enumerated child does not hide stable files or an actual stale 
 });
 
 test('the root must exist and an inaccessible child remains a refusal', async () => {
-  const root = await tempRoot('consumer-directory-refusal-');
+  // Outside the run scratch: the run measures it, and a directory it cannot read stops the run.
+  const root = await tempRoot.under('/tmp', 'devkit-unreadable-');
   await expect(
     Array.fromAsync(walkConsumerFiles(path.join(root, 'missing'))),
   ).rejects.toMatchObject({ code: 'ENOENT' });

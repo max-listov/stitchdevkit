@@ -1,4 +1,3 @@
-import path from 'node:path';
 import type { z } from 'zod';
 import type { Actor } from '../../../src/actor.ts';
 import { canonicalDigest } from '../../../src/index.ts';
@@ -12,6 +11,10 @@ import {
   appendObservationEvent,
   readObservationEventById,
 } from '../node/observation/observation-journal.ts';
+import {
+  observationJournalTail,
+  roots,
+} from '../node/observation/observation-journal-layout.ts';
 import type { ProductPublication } from '../product/product-release-contract.ts';
 import {
   assertReleaseContentIdentity,
@@ -27,7 +30,12 @@ import {
   type ReleasePublicationEvent,
   StrictReleasePublicationEventSchema,
 } from './observation-contract.ts';
-import { readPublicationRuns } from './runs-read.ts';
+import {
+  type PublicationPublisher,
+  PublicationPublisherSchema,
+} from './publisher-contract.ts';
+import { foldPublicationRecords } from './runs-read.ts';
+import { readPublicationTransitions } from './transition-read.ts';
 
 /**
  * A release that publishes rather than deploys.
@@ -116,6 +124,7 @@ export interface PublicationRunDeclaration {
   releaseIntent?: ReleaseIntentDeclaration;
   actor?: Actor;
   attemptNumber?: ReleaseAttemptNumber;
+  publisher?: PublicationPublisher;
 }
 
 export function publicationEvent(input: {
@@ -175,39 +184,10 @@ export function publicationEvent(input: {
       ...(input.run.attemptNumber !== undefined
         ? { attemptNumber: input.run.attemptNumber }
         : {}),
+      ...(input.run.publisher ? { publisher: input.run.publisher } : {}),
       evidence: input.run.evidence ?? { ci: null, release: null },
     },
   });
-}
-
-interface TrackedOpenRun {
-  run: PublicationRun;
-  firstSequence: number;
-}
-
-interface RootPublicationIndex {
-  cursor: string | null;
-  openRunning: Map<string, TrackedOpenRun>;
-  firstSequenceByRun: Map<string, number>;
-}
-
-const rootIndexes = new Map<string, RootPublicationIndex>();
-
-function runTargetKey(
-  invocationId: string,
-  identity: { projectId: string; packageName: string; registry: string },
-): string {
-  return JSON.stringify([
-    invocationId,
-    identity.projectId,
-    identity.packageName,
-    identity.registry,
-  ]);
-}
-
-function cursorSequence(cursor: string): number {
-  const match = /^v1-(\d+)$/u.exec(cursor);
-  return match ? Number(match[1]) : Number.MAX_SAFE_INTEGER;
 }
 
 const SEMVER_CORE = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/u;
@@ -240,58 +220,38 @@ function samePublicationTarget(
   );
 }
 
-async function advanceRootPublicationIndex(
+/**
+ * The runs of the verified run's package that began before it and never ended.
+ *
+ * Every record is opened, because an abandoned run may be of any age, and only the records of the
+ * runs found are folded whole. Folding the whole ledger for this took six seconds on a machine with
+ * fourteen thousand records, of the ten one journal write is given, and grew with every release.
+ */
+async function openRunsBefore(
   root: string,
-): Promise<RootPublicationIndex | null> {
-  const resolved = path.resolve(root);
-  let index = rootIndexes.get(resolved);
-  if (index === undefined) {
-    index = { cursor: null, openRunning: new Map(), firstSequenceByRun: new Map() };
-    rootIndexes.set(resolved, index);
+  verified: ReleasePublicationEvent,
+): Promise<readonly PublicationRun[]> {
+  const layout = roots(root);
+  const tail = await observationJournalTail(layout, null);
+  if (tail.status !== 'ok') return [];
+  const cursors = new Map<string, string[]>();
+  const open = new Set<string>();
+  for (const outcome of await readPublicationTransitions(layout, tail.names)) {
+    if (outcome.status !== 'transition') continue;
+    const { invocationId, identity, payload, cursor } = outcome.transition;
+    if (!samePublicationTarget(identity, verified.observation)) continue;
+    cursors.set(invocationId, [...(cursors.get(invocationId) ?? []), cursor]);
+    if (payload.state === 'running') open.add(invocationId);
+    else open.delete(invocationId);
   }
-  for (let pass = 0; pass < 2; pass += 1) {
-    let reset = false;
-    for (;;) {
-      const page = await readPublicationRuns({
-        root: resolved,
-        cursor: index.cursor,
-        limit: 500,
-        strict: false,
-      });
-      if (page.status !== 'ok') {
-        index = { cursor: null, openRunning: new Map(), firstSequenceByRun: new Map() };
-        rootIndexes.set(resolved, index);
-        reset = true;
-        break;
-      }
-      for (const run of page.runs) {
-        const key = runTargetKey(run.invocationId, run.identity);
-        const earliestInPage = run.stages.reduce(
-          (min, stage) => Math.min(min, cursorSequence(stage.ownerCursor)),
-          Number.MAX_SAFE_INTEGER,
-        );
-        const existingFirst = index.firstSequenceByRun.get(key);
-        const firstSequence =
-          existingFirst === undefined
-            ? earliestInPage
-            : Math.min(existingFirst, earliestInPage);
-        index.firstSequenceByRun.set(key, firstSequence);
-        if (run.state === 'running') {
-          index.openRunning.set(key, { run, firstSequence });
-        } else {
-          index.openRunning.delete(key);
-        }
-      }
-      const previousCursor = index.cursor;
-      index.cursor = page.nextCursor;
-      if (page.complete || page.recordsRead === 0 || page.nextCursor === null) {
-        return index;
-      }
-      if (page.nextCursor === previousCursor) return index;
-    }
-    if (!reset) return index;
-  }
-  return null;
+  const began = [...cursors.keys()];
+  const earlier = began
+    .slice(0, began.indexOf(verified.invocationId))
+    .filter((invocationId) => open.has(invocationId));
+  const names = earlier.flatMap((invocationId) =>
+    (cursors.get(invocationId) ?? []).map((cursor) => `${cursor}.json`),
+  );
+  return names.length === 0 ? [] : await foldPublicationRecords(layout, names);
 }
 
 function supersededDetailFor(verified: ReleasePublicationEvent): string {
@@ -312,28 +272,14 @@ function supersededDetailFor(verified: ReleasePublicationEvent): string {
 async function supersedeStaleRunningPublications(input: {
   root: string;
   verified: ReleasePublicationEvent;
-  verifiedRecordCursor: string;
 }): Promise<void> {
-  const index = await advanceRootPublicationIndex(input.root);
-  if (index === null || index.openRunning.size === 0) return;
-  const verifiedKey = runTargetKey(
-    input.verified.invocationId,
-    input.verified.observation,
-  );
-  const verifiedFirstSequence =
-    index.firstSequenceByRun.get(verifiedKey) ??
-    cursorSequence(input.verifiedRecordCursor);
   const transitionKey = canonicalDigest({
     supersededByInvocationId: input.verified.invocationId,
     supersededByVersion: input.verified.payload.version,
     supersededBySha: input.verified.sha,
   });
   const detail = supersededDetailFor(input.verified);
-  const candidates = [...index.openRunning.values()];
-  for (const { run: stale, firstSequence } of candidates) {
-    if (!samePublicationTarget(stale.identity, input.verified.observation)) continue;
-    if (stale.invocationId === input.verified.invocationId) continue;
-    if (firstSequence >= verifiedFirstSequence) continue;
+  for (const stale of await openRunsBefore(input.root, input.verified)) {
     if (stale.startedAt > input.verified.occurredAt) continue;
     const versionOrder = compareSemverIfParsed(
       input.verified.payload.version,
@@ -375,9 +321,14 @@ async function supersedeStaleRunningPublications(input: {
       ...event,
       occurredAt: prior?.occurredAt ?? event.occurredAt,
     });
-    index.openRunning.delete(runTargetKey(stale.invocationId, stale.identity));
   }
-  await advanceRootPublicationIndex(input.root);
+}
+
+function recordedPublisher(
+  record: ObservationJournalRecord,
+): PublicationPublisher | undefined {
+  const parsed = PublicationPublisherSchema.safeParse(record.payload.publisher);
+  return parsed.success ? parsed.data : undefined;
 }
 
 /**
@@ -399,10 +350,13 @@ export async function appendPublicationEvent(input: {
 }): Promise<ObservationJournalRecord> {
   const event = publicationEvent({ run: input.run, transition: input.transition });
   const prior = await readObservationEventById(input.root, event.eventId);
-  // Retrying one transition observes its original occurrence. Freeze that timestamp
-  // at the producer; the journal still compares every other source field exactly.
+  // Retrying one transition observes its original occurrence, by the publisher that made it.
+  // Freeze both at the producer; the journal still compares every other source field exactly.
+  const { publisher, ...payload } = event.payload;
+  const recorded = prior ? recordedPublisher(prior) : publisher;
   const record = await appendObservationEvent(input.root, {
     ...event,
+    payload: { ...payload, ...(recorded ? { publisher: recorded } : {}) },
     occurredAt: prior?.occurredAt ?? event.occurredAt,
   });
   if (input.transition.state === 'verified') {
@@ -412,7 +366,6 @@ export async function appendPublicationEvent(input: {
         ...event,
         occurredAt: record.occurredAt,
       },
-      verifiedRecordCursor: record.cursor,
     });
   }
   return record;

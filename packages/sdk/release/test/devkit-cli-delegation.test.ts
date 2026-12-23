@@ -289,6 +289,20 @@ describe('devkit CLI machine and workspace delegation', () => {
     expect(landBareStderr).toContain('land-project-install-required');
     expect(landBareStderr).not.toContain('npm has a bug');
 
+    /* The compiled binary carries no publisher's tool and still starts and refuses it by name. */
+    const installableStandalone = await runFiniteCommand({
+      argv: [compiledDevkit, 'installable', '--help'],
+      cwd: bareRepo,
+      environment: env,
+      descendants: 'terminate-after-leader',
+      output: { capture: { maxBytes: 2 * 1024 * 1024 } },
+      timeoutMs: 30_000,
+    });
+    expect(installableStandalone.exitCode).toBe(1);
+    expect(commandText(installableStandalone, 'stderr', { trim: false })).toContain(
+      'installable-project-install-required',
+    );
+
     /* Passport validation inside compiled $bunfs reports the real DevKit version, not "of an unknown version". */
     await writeFile(
       path.join(bareRepo, '.passport.json'),

@@ -1,25 +1,21 @@
 import { describe, expect, test } from 'bun:test';
-import { generateKeyPairSync, sign } from 'node:crypto';
+import { createPublicKey, generateKeyPairSync } from 'node:crypto';
 import { chmod, mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { sealInstallableRelease } from 'stitchdevkit/release/installable';
 import {
   RELEASE_KEYS_FILE,
   RELEASE_KEYS_SIG_FILE,
   type ReleaseKeyRing,
   signReleaseKeyRing,
 } from '../packages/sdk/release/src/node/update/release-key-ring.ts';
-import { DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM } from '../packages/sdk/release/src/node/update/source-github-releases.ts';
-import { sha256Hex } from '../packages/sdk/src/canonical-json.ts';
+import { product, RELEASE_KEY_ID } from '../packages/sdk/src/product-entry.ts';
 import { THIRD_PARTY_NOTICES_FILE } from '../scripts/dependency-inventory.ts';
 import {
   assemblePublicRelease,
   PUBLIC_RELEASE_INSTALLER_FILE,
-  PUBLIC_RELEASE_KEY_ID,
-  PUBLIC_RELEASE_KEY_ROTATION_POLICY,
-  PUBLIC_RELEASE_MANIFEST_FILE,
-  PUBLIC_RELEASE_PLATFORMS,
   PUBLIC_RELEASE_REPOSITORY,
-  PublicReleaseManifestSchema,
+  publicReleaseDeclaration,
   runPublicationGuardCli,
   trafficSwitchReleaseArtifacts,
   verifyPublicReleaseDirectory,
@@ -110,93 +106,53 @@ async function writeMinimalReleaseDirectory(input: {
 }): Promise<void> {
   await mkdir(input.releaseDir, { recursive: true });
   const tarballName = 'stitchdevkit-0.297.0.tgz';
-  const tarballBytes = Buffer.from('synthetic-tarball-bytes\n', 'utf8');
-  const installerBytes = Buffer.from('#!/bin/sh\nexit 0\n', 'utf8');
-  const noticesBytes = Buffer.from('Third-party notices\n', 'utf8');
-
-  await writeFile(path.join(input.releaseDir, tarballName), tarballBytes);
+  await writeFile(path.join(input.releaseDir, tarballName), 'synthetic-tarball-bytes\n');
   const installerPath = path.join(input.releaseDir, PUBLIC_RELEASE_INSTALLER_FILE);
-  await writeFile(installerPath, installerBytes);
+  await writeFile(installerPath, '#!/bin/sh\nexit 0\n');
   await chmod(installerPath, 0o755);
-  await writeFile(path.join(input.releaseDir, THIRD_PARTY_NOTICES_FILE), noticesBytes);
-  /* The switch binaries a DevKit release carries, here as synthetic bytes. */
-  const switches = trafficSwitchReleaseArtifacts('0.297.0')
-    .filter((artifact) => artifact.arch !== input.withoutSwitch)
-    .map((artifact) => ({
-      ...artifact,
-      bytes: Buffer.from(`synthetic ${artifact.arch} switch\n`, 'utf8'),
-    }));
-  for (const artifact of switches)
-    await writeFile(path.join(input.releaseDir, artifact.name), artifact.bytes);
-
-  const manifest = PublicReleaseManifestSchema.parse({
-    schema: 'stitch-release-manifest/v1',
-    tool: 'stitchdevkit',
-    version: '0.297.0',
-    tag: 'v0.297.0',
-    keyId: PUBLIC_RELEASE_KEY_ID,
-    publicKeyPem: DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM.trim(),
-    keyRotationPolicy: PUBLIC_RELEASE_KEY_ROTATION_POLICY,
-    platforms: [...PUBLIC_RELEASE_PLATFORMS],
-    artifacts: [
-      {
-        name: tarballName,
-        kind: 'package-archive',
-        sha256: sha256Hex(tarballBytes),
-        bytes: tarballBytes.length,
-        platforms: [...PUBLIC_RELEASE_PLATFORMS],
-      },
-      {
-        name: PUBLIC_RELEASE_INSTALLER_FILE,
-        kind: 'installer',
-        sha256: sha256Hex(installerBytes),
-        bytes: installerBytes.length,
-        platforms: [...PUBLIC_RELEASE_PLATFORMS],
-      },
-      {
-        name: THIRD_PARTY_NOTICES_FILE,
-        kind: 'notices',
-        sha256: sha256Hex(noticesBytes),
-        bytes: noticesBytes.length,
-        platforms: [...PUBLIC_RELEASE_PLATFORMS],
-      },
-      ...switches.map((artifact) => ({
-        name: artifact.name,
-        kind: artifact.kind,
-        sha256: sha256Hex(artifact.bytes),
-        bytes: artifact.bytes.length,
-        platforms: artifact.platforms,
-      })),
-    ],
-  });
-  const manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
   await writeFile(
-    path.join(input.releaseDir, PUBLIC_RELEASE_MANIFEST_FILE),
-    manifestBytes,
+    path.join(input.releaseDir, THIRD_PARTY_NOTICES_FILE),
+    'Third-party notices\n',
   );
+  /* The switch binaries a DevKit release carries, here as synthetic bytes. */
+  const absent = trafficSwitchReleaseArtifacts('0.297.0')
+    .filter((artifact) => artifact.arch === input.withoutSwitch)
+    .map((artifact) => artifact.name);
+  for (const artifact of trafficSwitchReleaseArtifacts('0.297.0'))
+    if (!absent.includes(artifact.name))
+      await writeFile(
+        path.join(input.releaseDir, artifact.name),
+        `synthetic ${artifact.arch} switch\n`,
+      );
+  const declaration = publicReleaseDeclaration({
+    version: '0.297.0',
+    tarballName,
+    builtAt: '2026-01-01T00:00:00Z',
+    bunVersion: '1.4.5',
+  });
+  const { signingPrivateKeyPem } = input;
+  await sealInstallableRelease({
+    folder: input.releaseDir,
+    product:
+      signingPrivateKeyPem === undefined
+        ? product
+        : {
+            ...product,
+            publicKeys: {
+              [RELEASE_KEY_ID]: createPublicKey(signingPrivateKeyPem)
+                .export({ type: 'spki', format: 'pem' })
+                .toString(),
+            },
+          },
+    release: {
+      ...declaration,
+      assets: declaration.assets.filter((asset) => !absent.includes(asset.name)),
+    },
+    ...(signingPrivateKeyPem === undefined
+      ? {}
+      : { privateKeys: [signingPrivateKeyPem] }),
+  });
 
-  const checksumEntries: ReadonlyArray<readonly [string, Uint8Array]> = [
-    [tarballName, tarballBytes],
-    [PUBLIC_RELEASE_INSTALLER_FILE, installerBytes],
-    [PUBLIC_RELEASE_MANIFEST_FILE, manifestBytes],
-    [THIRD_PARTY_NOTICES_FILE, noticesBytes],
-    ...switches.map((artifact): readonly [string, Uint8Array] => [
-      artifact.name,
-      artifact.bytes,
-    ]),
-  ];
-  const checksumsText = `${[...checksumEntries]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([name, bytes]) => `${sha256Hex(bytes)}  ${name}`)
-    .join('\n')}\n`;
-  await writeFile(path.join(input.releaseDir, 'SHA256SUMS'), checksumsText);
-
-  if (input.signingPrivateKeyPem !== undefined) {
-    const sig = new Uint8Array(
-      sign(null, Buffer.from(checksumsText, 'utf8'), input.signingPrivateKeyPem),
-    );
-    await writeFile(path.join(input.releaseDir, 'SHA256SUMS.sig'), sig);
-  }
   if (input.ringText !== undefined) {
     await writeFile(
       path.join(input.releaseDir, RELEASE_KEYS_FILE),
@@ -760,7 +716,7 @@ describe('publication guard release key ring verification', () => {
           privateKeyPem: foreignPair.privateKeyPem,
         }),
       ).rejects.toThrow('publication-guard-signing-key-mismatch'),
-      // Negative control: CLI --assemble --sign with a foreign key refuses against DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM.
+      // Negative control: CLI --assemble --sign with a foreign key refuses against RELEASE_PUBLIC_KEY_PEM.
       runProcess(
         [
           'bun',
@@ -832,7 +788,7 @@ describe('publication guard release key ring verification', () => {
         ['bun', GUARD_SCRIPT, '--verify', okReleaseDir, '--pubkey', pinnedPubPath],
         REPOSITORY_ROOT,
       ),
-      // Negative control: CLI --verify without --pubkey refuses against DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM.
+      // Negative control: CLI --verify without --pubkey refuses against RELEASE_PUBLIC_KEY_PEM.
       runProcess(['bun', GUARD_SCRIPT, '--verify', okReleaseDir], REPOSITORY_ROOT),
       // Negative control: CLI --verify --pubkey with a different public key refuses.
       runProcess(

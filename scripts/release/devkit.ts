@@ -6,11 +6,9 @@ import type {
   WorkflowRunProof,
 } from 'stitchdevkit/release/library';
 import { inspectGateFreshness } from '../../packages/sdk/src/gate-freshness.ts';
+import { RELEASE_KEY_ID } from '../../packages/sdk/src/product-entry.ts';
 import { GATE_SELECTION_ENVIRONMENT, releaseComparison } from '../gate-selection.ts';
-import {
-  PUBLIC_RELEASE_KEY_ID,
-  PUBLIC_RELEASE_REPOSITORY,
-} from '../publication-guard.ts';
+import { PUBLIC_RELEASE_REPOSITORY } from '../publication-guard.ts';
 import { releaseDisciplineRefusal } from '../release-discipline.ts';
 import {
   assembleStage,
@@ -74,7 +72,7 @@ export const DEVKIT_ASSETS: NodeSignedAssets = {
   stage: 'assemble',
   signer: {
     kind: 'node-key',
-    keyId: PUBLIC_RELEASE_KEY_ID,
+    keyId: RELEASE_KEY_ID,
     privateKey: async () => (await requireReleasePublisherProfile()).signingKey,
   },
   build: async (context, { repository, signer }) => {

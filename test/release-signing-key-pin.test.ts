@@ -2,11 +2,12 @@ import { describe, expect, test } from 'bun:test';
 import { createPublicKey, generateKeyPairSync } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM } from '../packages/sdk/release/src/node/update/source-github-releases.ts';
 import {
-  PUBLIC_RELEASE_KEY_ID,
-  PUBLIC_RELEASE_KEY_ROTATION_POLICY,
-} from '../scripts/publication-guard.ts';
+  product,
+  RELEASE_KEY_ID,
+  RELEASE_PUBLIC_KEY_PEM,
+} from '../packages/sdk/src/product-entry.ts';
+import { PUBLIC_RELEASE_KEY_ROTATION_POLICY } from '../scripts/publication-guard.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
 const REPOSITORY_ROOT = path.resolve(import.meta.dir, '..');
@@ -15,7 +16,7 @@ const tempRoot = temporaryRoots();
 const PINNED_FILES = {
   readme: 'README.md',
   installScript: 'contrib/install.sh',
-  githubReleasesSource: 'packages/sdk/release/src/node/update/source-github-releases.ts',
+  product: 'packages/sdk/src/product-entry.ts',
   publicationDoc: 'docs/architecture/publication.md',
   publicationGuard: 'scripts/publication-guard.ts',
 };
@@ -67,14 +68,11 @@ function extractMarkdownSection(markdown: string, heading: string): string | nul
   return nextBoundary ? afterHeading.slice(0, nextBoundary.index) : afterHeading;
 }
 
-function extractSourceGithubReleasesPem(
-  source: string,
-  failures: string[],
-): string | null {
+function extractProductPem(source: string, failures: string[]): string | null {
   const declaration = extractSingleMatch(
     source,
-    /export const DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM\s*=\s*\[([\s\S]*?)\]\.join\('\\n'\);/,
-    `${PINNED_FILES.githubReleasesSource} DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM`,
+    /export const RELEASE_PUBLIC_KEY_PEM\s*=\s*\[([\s\S]*?)\]\.join\('\\n'\);/,
+    `${PINNED_FILES.product} RELEASE_PUBLIC_KEY_PEM`,
     failures,
   );
   if (declaration === null) return null;
@@ -83,7 +81,7 @@ function extractSourceGithubReleasesPem(
   const pem = extractSingleMatch(
     joined,
     PEM_BLOCK_PATTERN,
-    `${PINNED_FILES.githubReleasesSource} SPKI PEM`,
+    `${PINNED_FILES.product} SPKI PEM`,
     failures,
   );
   return pem !== null ? normalizePemBlock(pem) : null;
@@ -105,30 +103,27 @@ function assertEd25519SpkiPem(pem: string, label: string, failures: string[]): v
 
 export async function inspectReleaseSigningKeyPins(root: string): Promise<string[]> {
   const failures: string[] = [];
-  const [readme, installScript, githubReleasesSource, publicationDoc, publicationGuard] =
+  const [readme, installScript, productSource, publicationDoc, publicationGuard] =
     await Promise.all([
       readFile(path.join(root, PINNED_FILES.readme), 'utf8'),
       readFile(path.join(root, PINNED_FILES.installScript), 'utf8'),
-      readFile(path.join(root, PINNED_FILES.githubReleasesSource), 'utf8'),
+      readFile(path.join(root, PINNED_FILES.product), 'utf8'),
       readFile(path.join(root, PINNED_FILES.publicationDoc), 'utf8'),
       readFile(path.join(root, PINNED_FILES.publicationGuard), 'utf8'),
     ]);
 
-  const guardKeyId = extractSingleMatch(
-    publicationGuard,
-    /export const PUBLIC_RELEASE_KEY_ID\s*=\s*'([^']+)';/,
-    `${PINNED_FILES.publicationGuard} PUBLIC_RELEASE_KEY_ID`,
+  const productKeyId = extractSingleMatch(
+    productSource,
+    /export const RELEASE_KEY_ID\s*=\s*'([^']+)';/,
+    `${PINNED_FILES.product} RELEASE_KEY_ID`,
     failures,
   );
   if (
-    (
-      publicationGuard.match(
-        /defaultPublicKeyPem: DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM,/g,
-      ) ?? []
-    ).length !== 2
+    (publicationGuard.match(/defaultPublicKeyPem: RELEASE_PUBLIC_KEY_PEM,/g) ?? [])
+      .length !== 2
   ) {
     failures.push(
-      `${PINNED_FILES.publicationGuard}: assembly and verification must both default to DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM`,
+      `${PINNED_FILES.publicationGuard}: assembly and verification must both default to RELEASE_PUBLIC_KEY_PEM`,
     );
   }
   const guardRotationPolicy = extractSingleMatch(
@@ -138,9 +133,9 @@ export async function inspectReleaseSigningKeyPins(root: string): Promise<string
     failures,
   );
 
-  const sourcePem = extractSourceGithubReleasesPem(githubReleasesSource, failures);
+  const sourcePem = extractProductPem(productSource, failures);
   if (sourcePem !== null) {
-    assertEd25519SpkiPem(sourcePem, `${PINNED_FILES.githubReleasesSource} PEM`, failures);
+    assertEd25519SpkiPem(sourcePem, `${PINNED_FILES.product} PEM`, failures);
   }
 
   const installKeyId = extractSingleMatch(
@@ -213,16 +208,16 @@ export async function inspectReleaseSigningKeyPins(root: string): Promise<string
     }
   }
 
-  if (guardKeyId !== null) {
+  if (productKeyId !== null) {
     const keyIdChecks: ReadonlyArray<readonly [string, string | null]> = [
       [PINNED_FILES.readme, readmeKeyId],
       [PINNED_FILES.installScript, installKeyId],
       [PINNED_FILES.publicationDoc, publicationKeyId],
     ];
     for (const [label, value] of keyIdChecks) {
-      if (value !== null && value !== guardKeyId) {
+      if (value !== null && value !== productKeyId) {
         failures.push(
-          `${label}: keyId "${value}" disagrees with ${PINNED_FILES.publicationGuard} "${guardKeyId}"`,
+          `${label}: keyId "${value}" disagrees with ${PINNED_FILES.product} "${productKeyId}"`,
         );
       }
     }
@@ -236,9 +231,7 @@ export async function inspectReleaseSigningKeyPins(root: string): Promise<string
     ];
     for (const [label, value] of pemChecks) {
       if (value !== null && value !== sourcePem) {
-        failures.push(
-          `${label}: SPKI PEM disagrees with ${PINNED_FILES.githubReleasesSource}`,
-        );
+        failures.push(`${label}: SPKI PEM disagrees with ${PINNED_FILES.product}`);
       }
     }
   }
@@ -264,18 +257,31 @@ function generateAlternateEd25519Pem(): string {
 }
 
 describe('release signing key pin consistency', () => {
-  test('README.md, contrib/install.sh, source-github-releases.ts, publication.md and publication-guard.ts agree on keyId, SPKI PEM and rotation policy', async () => {
-    expect(createPublicKey(DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM).asymmetricKeyType).toBe(
-      'ed25519',
+  test('the product describes itself with that key, as data that imports nothing', async () => {
+    expect(product).toEqual({
+      id: 'stitchdevkit',
+      label: 'StitchDevKit',
+      repository: 'max-listov/stitchdevkit',
+      command: 'devkit',
+      publicKeys: { [RELEASE_KEY_ID]: RELEASE_PUBLIC_KEY_PEM },
+    });
+    const source = await readFile(
+      path.join(REPOSITORY_ROOT, PINNED_FILES.product),
+      'utf8',
     );
+    expect(source).not.toMatch(/^\s*(?:import|export .* from)\b|\bimport\(/mu);
+  });
+
+  test('README.md, contrib/install.sh, product-entry.ts, publication.md and publication-guard.ts agree on keyId, SPKI PEM and rotation policy', async () => {
+    expect(createPublicKey(RELEASE_PUBLIC_KEY_PEM).asymmetricKeyType).toBe('ed25519');
     expect(PUBLIC_RELEASE_KEY_ROTATION_POLICY).toContain('README.md');
-    expect(PUBLIC_RELEASE_KEY_ROTATION_POLICY).toContain('manifest.json');
+    expect(PUBLIC_RELEASE_KEY_ROTATION_POLICY).toContain('stitchdevkit/product');
     expect(await inspectReleaseSigningKeyPins(REPOSITORY_ROOT)).toEqual([]);
   });
 
-  test('refuses any mutated copy where README, install.sh, source-github-releases.ts, publication.md or publication-guard.ts disagree', async () => {
+  test('refuses any mutated copy where README, install.sh, product-entry.ts, publication.md or publication-guard.ts disagree', async () => {
     const root = await tempRoot('release-key-pin-');
-    const canonicalPem = normalizePemBlock(DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM);
+    const canonicalPem = normalizePemBlock(RELEASE_PUBLIC_KEY_PEM);
     const alternatePem = generateAlternateEd25519Pem();
     const alternateBase64 = alternatePem.split('\n')[1] ?? '';
     const canonicalBase64 = canonicalPem.split('\n')[1] ?? '';
@@ -296,7 +302,7 @@ describe('release signing key pin consistency', () => {
         name: 'readme-mutated-key-id',
         file: PINNED_FILES.readme,
         mutate: (source) =>
-          source.replace(PUBLIC_RELEASE_KEY_ID, 'stitchdevkit-release-2099-ed25519'),
+          source.replace(RELEASE_KEY_ID, 'stitchdevkit-release-2099-ed25519'),
         expectedPattern: /README\.md: keyId .* disagrees/,
       },
       {
@@ -326,7 +332,7 @@ describe('release signing key pin consistency', () => {
         name: 'install-mutated-key-id',
         file: PINNED_FILES.installScript,
         mutate: (source) =>
-          source.replace(PUBLIC_RELEASE_KEY_ID, 'stitchdevkit-release-2099-ed25519'),
+          source.replace(RELEASE_KEY_ID, 'stitchdevkit-release-2099-ed25519'),
         expectedPattern: /contrib\/install\.sh: keyId .* disagrees/,
       },
       {
@@ -337,15 +343,15 @@ describe('release signing key pin consistency', () => {
       },
       {
         name: 'source-mutated-pem',
-        file: PINNED_FILES.githubReleasesSource,
+        file: PINNED_FILES.product,
         mutate: (source) => source.replace(canonicalBase64, alternateBase64),
-        expectedPattern: /SPKI PEM disagrees with .*source-github-releases\.ts/,
+        expectedPattern: /SPKI PEM disagrees with .*product-entry\.ts/,
       },
       {
         name: 'publication-doc-mutated-key-id',
         file: PINNED_FILES.publicationDoc,
         mutate: (source) =>
-          source.replace(PUBLIC_RELEASE_KEY_ID, 'stitchdevkit-release-2099-ed25519'),
+          source.replace(RELEASE_KEY_ID, 'stitchdevkit-release-2099-ed25519'),
         expectedPattern: /docs\/architecture\/publication\.md: keyId .* disagrees/,
       },
       {
@@ -355,11 +361,11 @@ describe('release signing key pin consistency', () => {
         expectedPattern: /docs\/architecture\/publication\.md: SPKI PEM disagrees/,
       },
       {
-        name: 'publication-guard-mutated-key-id',
-        file: PINNED_FILES.publicationGuard,
+        name: 'product-mutated-key-id',
+        file: PINNED_FILES.product,
         mutate: (source) =>
-          source.replace(PUBLIC_RELEASE_KEY_ID, 'stitchdevkit-release-2099-ed25519'),
-        expectedPattern: /keyId .* disagrees with scripts\/publication-guard\.ts/,
+          source.replace(RELEASE_KEY_ID, 'stitchdevkit-release-2099-ed25519'),
+        expectedPattern: /keyId .* disagrees with packages\/sdk\/src\/product-entry\.ts/,
       },
     ];
 

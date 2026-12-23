@@ -208,6 +208,12 @@ devkit status
 devkit status --json
 ```
 
+`devkit status --brief --json` is for a program that installs products: one line and exit code 0 in every
+state, without the network. It holds `tool`, `version`, `daemonVersion`, `configured`, `daemonState`
+(`running`, `stopped`, `unconfigured`) and `update`, which is `null` or the version updates are held at with
+the reason (`node/update/brief-status.ts`, [installable-release.md](./installable-release.md)). What it cannot
+read it leaves out; `devkit status` names it.
+
 `devkit status` prints one headline saying what runs here (a signed release, a dev build of a
 version, updates paused), then one aligned field per question, in words rather than state names
 (`node/update/status-presentation.ts`):

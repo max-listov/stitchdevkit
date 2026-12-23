@@ -12,58 +12,58 @@ related:
   - docs/epochs/README.md
 ---
 
-# Эпоха `production/2026-09-24`
+# Epoch `production/2026-09-24`
 
-## Шапка
+## Header
 
-Текст обезличен.
+Text anonymised.
 
-## Раздел 1
+## Section 1
 
-Текст обезличен.
+Text anonymised.
 
-## Состояние на момент открытия
+## State at the opening
 
-Текст обезличен.
+Text anonymised.
 
-## Что перенесено из прошлой эпохи
+## Carried over from the previous epoch
 
-Текст обезличен.
+Text anonymised.
 
-## Релизы эпохи
+## Epoch releases
 
-| SHA | активирован | сводка |
+| SHA | activated | summary |
 |---|---|---|
-| `82a91716` | `2026-09-24T04:26:37Z` | Описание релиза обезличено |
-| `c099a06b` | `2026-09-27T09:21:54Z` | Описание релиза обезличено |
-| `bd32dbcb` | — | Описание релиза обезличено |
-| `ccb5c847` | `2026-09-28T13:16:02Z` | Описание релиза обезличено |
+| `82a91716` | `2026-09-24T04:26:37Z` | Release description anonymised |
+| `c099a06b` | `2026-09-27T09:21:54Z` | Release description anonymised |
+| `bd32dbcb` | — | Release description anonymised |
+| `ccb5c847` | `2026-09-28T13:16:02Z` | Release description anonymised |
 
-## Срезы
+## Slices
 
-Текст обезличен.
+Text anonymised.
 
-### Срез 1 — наблюдение 1, `2026-09-29T06:10:00Z`
+### Slice 1 — observation 1, `2026-09-29T06:10:00Z`
 
-Текст обезличен.
+Text anonymised.
 
-### Числа
+### Numbers
 
-Текст обезличен.
+Text anonymised.
 
-### Классификация
+### Classification
 
-Текст обезличен.
+Text anonymised.
 
-### Находки
+### Findings
 
-1. Первая находка. Задача: `2026-09-29-first-finding.md`.
-2. Вторая находка. Задача: `2026-09-29-second-finding.md`; передано владельцу: `example-owner/example-repo:2026-09-29-foreign-finding.md`.
+1. First finding. Task: `2026-09-29-first-finding.md`.
+2. Second finding. Task: `2026-09-29-second-finding.md`; handed to the owner: `example-owner/example-repo:2026-09-29-foreign-finding.md`.
 
-### Чем отличается от прошлого среза
+### What differs from the previous slice
 
-Текст обезличен.
+Text anonymised.
 
-### Вердикт
+### Verdict
 
-Текст обезличен.
+Text anonymised.

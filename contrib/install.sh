@@ -6,11 +6,15 @@ set -eu
 # (or an explicit --pubkey / DEVKIT_RELEASE_PUBKEY_FILE override) before downloading
 # or extracting the release archive.
 #
-# Exit codes:
-#   0  Success (installed, repaired/no-op, or uninstalled)
-#   1  Local filesystem / extraction / dependency / runtime error
-#   2  Usage error or unsupported platform
-#   3  Network, Ed25519 signature, or SHA-256 checksum verification failure
+# Exit codes (the release contract every product of the family installs by):
+#   0  Done: installed, updated, repaired, already there, or uninstalled
+#   1  Failed: local filesystem / extraction / dependency / runtime error
+#   2  Refused by a rule: usage, unsupported platform, an older version than the installed one,
+#      or another installation running at the same time
+#   3  Not verified: network, Ed25519 signature, SHA-256 checksum, or another version than asked for
+#
+# With --json the last line of stdout is the report. The last line of stderr is the reason of a
+# failure.
 
 DEFAULT_RELEASE_KEY_ID="stitchdevkit-release-2026-ed25519"
 DEFAULT_RELEASE_PUBLIC_KEY_PEM='-----BEGIN PUBLIC KEY-----
@@ -26,7 +30,7 @@ Usage:
 
 Options:
   --version <X.Y.Z|vX.Y.Z>  Release version/tag to install from GitHub Releases (default: latest)
-  --dir <release-dir>       Local directory containing SHA256SUMS, SHA256SUMS.sig and archive
+  --from <release-dir>      Take the release from a local directory instead of GitHub, verified the same way
   --prefix <dir>            Install root (default: ~/.local/share/stitchdevkit)
   --bin-dir <dir>           Shim directory for `devkit` (default: ~/.local/bin, or <prefix>/bin when --prefix is set alone)
   --pubkey <file>           Ed25519 SPKI public key PEM override (default: pinned key, or DEVKIT_RELEASE_PUBKEY_FILE)
@@ -93,8 +97,8 @@ while [ "$#" -gt 0 ]; do
       BIN_DIR="$2"
       shift 2
       ;;
-    --dir)
-      [ "$#" -ge 2 ] || { echo "error: --dir requires a value" >&2; exit 2; }
+    --from)
+      [ "$#" -ge 2 ] || { echo "error: --from requires a value" >&2; exit 2; }
       LOCAL_DIR="$2"
       shift 2
       ;;
@@ -188,8 +192,8 @@ while [ "$#" -gt 0 ]; do
       exit 0
       ;;
     *)
-      echo "error: unknown argument: $1" >&2
       usage >&2
+      echo "error: unknown argument: $1" >&2
       exit 2
       ;;
   esac
@@ -337,20 +341,148 @@ add_warning() {
   fi
 }
 
-emit_json_summary() {
-  _ejs_prev="$1"
-  _ejs_inst="$2"
-  _ejs_changed="$3"
-  _ejs_path="$4"
-  _ejs_configured="$5"
-  _ejs_warnings="$6"
-  printf '{"tool":"stitchdevkit","previousVersion":%s,"installedVersion":%s,"changed":%s,"path":"%s","configured":%s,"warnings":[%s]}\n' \
-    "$(json_string_or_null "$_ejs_prev")" \
-    "$(json_string_or_null "$_ejs_inst")" \
-    "$_ejs_changed" \
-    "$(json_escape "$_ejs_path")" \
-    "$_ejs_configured" \
-    "$_ejs_warnings"
+# The report. tool, action, fromVersion and toVersion are the contract; the rest is DevKit's own.
+emit_report() {
+  _er_action="$1"
+  _er_from="$2"
+  _er_to="$3"
+  _er_repaired="$4"
+  _er_path="$5"
+  _er_configured="$6"
+  _er_warnings="$7"
+  printf '{"tool":"stitchdevkit","action":"%s","fromVersion":%s,"toVersion":%s,"repaired":%s,"path":"%s","configured":%s,"warnings":[%s]}\n' \
+    "$_er_action" \
+    "$(json_string_or_null "$_er_from")" \
+    "$(json_string_or_null "$_er_to")" \
+    "$_er_repaired" \
+    "$(json_escape "$_er_path")" \
+    "$_er_configured" \
+    "$_er_warnings"
+}
+
+# SemVer 2.0.0 precedence: prints lt, eq or gt for $1 against $2, or nothing when either is no version.
+compare_versions() {
+  _CV_A="$1" _CV_B="$2" awk '
+    function parse(raw, out,   core, dash, n) {
+      sub(/\+.*$/, "", raw)
+      dash = index(raw, "-")
+      out["pre"] = dash ? substr(raw, dash + 1) : ""
+      core = dash ? substr(raw, 1, dash - 1) : raw
+      if (core !~ /^[0-9]+\.[0-9]+\.[0-9]+$/) return 0
+      if (dash && out["pre"] !~ /^[0-9A-Za-z.-]+$/) return 0
+      n = split(core, _numbers, ".")
+      for (_i = 1; _i <= n; _i++) out[_i] = _numbers[_i] + 0
+      return 1
+    }
+    function order(x, y) { return x < y ? "lt" : (x > y ? "gt" : "eq") }
+    BEGIN {
+      if (!parse(ENVIRON["_CV_A"], a) || !parse(ENVIRON["_CV_B"], b)) exit
+      for (i = 1; i <= 3; i++) if (a[i] != b[i]) { print order(a[i], b[i]); exit }
+      if (a["pre"] == b["pre"]) { print "eq"; exit }
+      if (a["pre"] == "") { print "gt"; exit }
+      if (b["pre"] == "") { print "lt"; exit }
+      na = split(a["pre"], pa, "."); nb = split(b["pre"], pb, ".")
+      for (i = 1; i <= na && i <= nb; i++) {
+        if (pa[i] == pb[i]) continue
+        an = pa[i] ~ /^[0-9]+$/; bn = pb[i] ~ /^[0-9]+$/
+        if (an && bn) { print order(pa[i] + 0, pb[i] + 0); exit }
+        if (an != bn) { print an ? "lt" : "gt"; exit }
+        print order(pa[i] "", pb[i] ""); exit
+      }
+      print order(na, nb)
+    }'
+}
+
+# When a process started, so a number the system gave to another process later is not taken for it.
+# Empty when the machine cannot say.
+process_start() {
+  if [ -r "/proc/$1/stat" ]; then
+    _ps_boot="$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || true)"
+    printf '%s:%s' "$_ps_boot" "$(awk '{ sub(/^.*\) /, ""); print $20; exit }' "/proc/$1/stat" 2>/dev/null || true)"
+  elif command -v ps >/dev/null 2>&1; then
+    TZ=UTC LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null || true
+  fi
+}
+
+# Whether the process that wrote the lock $1 still runs.
+install_lock_is_held() {
+  _ilh_pid=""
+  _ilh_start=""
+  {
+    IFS= read -r _ilh_pid || true
+    IFS= read -r _ilh_start || true
+  } 2>/dev/null < "$1" || true
+  [ -n "$_ilh_pid" ] && kill -0 "$_ilh_pid" 2>/dev/null \
+    && [ "$(process_start "$_ilh_pid")" = "$_ilh_start" ]
+}
+
+# Create $1 with the owner in it, or fail when it exists. The shell itself opens the file, so exactly
+# one of two runs succeeds. The mkdir command is no lock: the one of uutils (Ubuntu 26.04) looks first
+# and answers success to both when the folder appears between its look and its call.
+create_install_lock() {
+  ( set -C; printf '%s\n%s\n' "$$" "$2" > "$1" ) 2>/dev/null
+}
+
+# One installation at a time per prefix. The lock is a file beside the prefix, so a refused run
+# leaves the prefix itself untouched; the lock of a process that is gone is taken over.
+LOCK_FILE=""
+acquire_install_lock() {
+  _ail_parent="${PREFIX%/*}"
+  if [ "$_ail_parent" = "$PREFIX" ]; then _ail_parent="."; fi
+  _ail_lock="${_ail_parent}/.${PREFIX##*/}.install-lock"
+  _ail_tries=0
+  # Read before the lock is taken, so a lock stands without its owner for one write and no longer.
+  _ail_start="$(process_start "$$")"
+  mkdir -p "${_ail_parent:-/}"
+  while ! create_install_lock "$_ail_lock" "$_ail_start"; do
+    if [ ! -e "$_ail_lock" ] && [ ! -w "${_ail_parent:-/}" ]; then
+      echo "error: cannot create the install lock $_ail_lock" >&2
+      exit 1
+    fi
+    if install_lock_is_held "$_ail_lock"; then
+      echo "error: another installation of stitchdevkit into $PREFIX is running (pid $_ilh_pid)" >&2
+      exit 2
+    fi
+    _ail_tries=$((_ail_tries + 1))
+    if [ "$_ail_tries" -gt 30 ]; then
+      echo "error: the install lock $_ail_lock cannot be taken; if no installation runs, remove it and ${_ail_lock}.takeover" >&2
+      exit 2
+    fi
+    # Only one run removes a dead lock, and it looks once more: the one it judged may be gone already
+    # and a live one in its place. A lock without an owner may be one write from having it.
+    if [ -e "$_ail_lock" ] && create_install_lock "${_ail_lock}.takeover" "$_ail_start"; then
+      if [ ! -s "$_ail_lock" ]; then sleep 0.2 2>/dev/null || sleep 1; fi
+      if ! install_lock_is_held "$_ail_lock"; then rm -f "$_ail_lock"; fi
+      rm -f "${_ail_lock}.takeover"
+    else
+      sleep 0.1 2>/dev/null || sleep 1
+    fi
+  done
+  LOCK_FILE="$_ail_lock"
+}
+
+release_install_lock() {
+  if [ -n "$LOCK_FILE" ]; then
+    rm -f "$LOCK_FILE" 2>/dev/null || true
+    LOCK_FILE=""
+  fi
+}
+
+# A run that was killed between its two renames left the previous version under its backup name.
+recover_interrupted_install() {
+  for _rii_backup in "$PREFIX"/.package.backup.*; do
+    [ -d "$_rii_backup" ] && [ ! -L "$_rii_backup" ] || continue
+    if [ ! -e "$PREFIX/package" ] && [ ! -L "$PREFIX/package" ]; then
+      mv "$_rii_backup" "$PREFIX/package"
+    else
+      rm -rf "$_rii_backup"
+    fi
+  done
+  for _rii_left in "$PREFIX"/.package.staging.* "$PREFIX"/.stage.wrap.*; do
+    if [ -d "$_rii_left" ] && [ ! -L "$_rii_left" ]; then
+      rm -rf "$_rii_left"
+    fi
+  done
 }
 
 read_package_field() {
@@ -472,6 +604,12 @@ verify_owned_package_dir() {
   return 0
 }
 
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap release_install_lock EXIT
+acquire_install_lock
+recover_interrupted_install
+
 PREVIOUS_VERSION=""
 if [ -d "$PREFIX/package" ] && [ ! -L "$PREFIX/package" ] && [ -f "$PREFIX/package/package.json" ] && [ ! -L "$PREFIX/package/package.json" ]; then
   PREVIOUS_VERSION="$(read_package_field "$PREFIX/package/package.json" "version")"
@@ -540,7 +678,9 @@ if [ "$UNINSTALL" -eq 1 ]; then
     fi
   fi
   if [ "$JSON_OUTPUT" -eq 1 ]; then
-    emit_json_summary "$PREVIOUS_VERSION" "" "$CHANGED" "$PREFIX" "false" ""
+    _uninstall_action="noop"
+    if [ "$CHANGED" = "true" ]; then _uninstall_action="uninstalled"; fi
+    emit_report "$_uninstall_action" "$PREVIOUS_VERSION" "" "false" "$PREFIX" "false" ""
   else
     if [ "$CHANGED" = "true" ]; then
       echo "uninstalled stitchdevkit from $PREFIX"
@@ -561,10 +701,6 @@ if [ -n "$PUBKEY" ] && [ ! -f "$PUBKEY" ]; then
 fi
 if [ -n "$ROOT_PUBKEY" ] && [ ! -f "$ROOT_PUBKEY" ]; then
   echo "error: Ed25519 root public key file not found: $ROOT_PUBKEY" >&2
-  exit 2
-fi
-if [ -n "$LOCAL_DIR" ] && [ -n "$VERSION" ]; then
-  echo "error: pass either --dir or --version, not both" >&2
   exit 2
 fi
 if [ -n "$BASE_URL_OVERRIDE" ]; then
@@ -654,6 +790,10 @@ verify_key_ring_and_signature() {
     const rootPub = fs.readFileSync(rootPubPath, "utf8");
     const sumsBytes = fs.readFileSync(sumsPath);
     const sumsSig = fs.readFileSync(sumsSigPath);
+    if (sumsSig.length !== 64 && sumsSig.length !== 128) {
+      fail("SHA256SUMS.sig is " + sumsSig.length + " bytes; expected one Ed25519 signature (64) or two (128)");
+    }
+    const sumsSigs = [sumsSig.subarray(0, 64), sumsSig.subarray(64)].filter((one) => one.length === 64);
     let rootKey;
     try {
       rootKey = crypto.createPublicKey(rootPub);
@@ -705,7 +845,9 @@ verify_key_ring_and_signature() {
       let ok = false;
       try {
         const pub = crypto.createPublicKey(entry.publicKeyPem);
-        if (pub.asymmetricKeyType === "ed25519") ok = crypto.verify(null, sumsBytes, pub, sumsSig);
+        if (pub.asymmetricKeyType === "ed25519") {
+          ok = sumsSigs.some((one) => crypto.verify(null, sumsBytes, pub, one));
+        }
       } catch { ok = false; }
       if (!ok) continue;
       if (entry.status !== "active" || revoked.has(entry.keyId)) {
@@ -734,6 +876,28 @@ verify_key_ring_and_signature() {
   fi
   echo "error: Bun or Node is required to verify signed release-keys.json key rings" >&2
   return 3
+}
+
+# SHA256SUMS.sig holds one Ed25519 signature (64 bytes), or two in a row while the release key is
+# being changed. The release is authentic when either one verifies against the key given.
+verify_release_signature() {
+  _vrs_size="$(wc -c < "$2" | tr -d '[:space:]')"
+  case "$_vrs_size" in
+    64|128) ;;
+    *)
+      echo "error: SHA256SUMS.sig is $_vrs_size bytes; expected one Ed25519 signature (64) or two (128)" >&2
+      return 1
+      ;;
+  esac
+  _vrs_skip=0
+  while [ $((_vrs_skip * 64)) -lt "$_vrs_size" ]; do
+    dd if="$2" of="$WORKDIR/signature.one" bs=64 skip="$_vrs_skip" count=1 2>/dev/null || return 1
+    if verify_ed25519_signature "$1" "$WORKDIR/signature.one" "$3"; then
+      return 0
+    fi
+    _vrs_skip=$((_vrs_skip + 1))
+  done
+  return 1
 }
 
 verify_ed25519_signature() {
@@ -859,9 +1023,8 @@ cleanup() {
   if [ -n "$WORKDIR" ] && [ -e "$WORKDIR" ]; then
     rm -rf "$WORKDIR" 2>/dev/null || true
   fi
+  release_install_lock
 }
-trap 'exit 130' INT
-trap 'exit 143' TERM
 trap cleanup EXIT
 
 EXPLICIT_PUBKEY="$PUBKEY"
@@ -962,7 +1125,7 @@ if [ -n "$ROOT_PUBKEY" ]; then
     exit 3
   fi
 else
-  if ! verify_ed25519_signature "$WORKDIR/SHA256SUMS" "$WORKDIR/SHA256SUMS.sig" "$PUBKEY"; then
+  if ! verify_release_signature "$WORKDIR/SHA256SUMS" "$WORKDIR/SHA256SUMS.sig" "$PUBKEY"; then
     echo "error: Ed25519 signature verification failed for SHA256SUMS.sig (keyId: $DEFAULT_RELEASE_KEY_ID)" >&2
     exit 3
   fi
@@ -979,6 +1142,15 @@ case "$TARBALL_NAME" in
     exit 3
     ;;
 esac
+
+RELEASE_VERSION="${TARBALL_NAME#stitchdevkit-}"
+RELEASE_VERSION="${RELEASE_VERSION%.tgz}"
+# The signature covers the checksums and says nothing of the version asked for: an older signed set
+# served under a newer tag verifies too.
+if [ -n "$VERSION" ] && [ "$RELEASE_VERSION" != "${VERSION#v}" ]; then
+  echo "error: the signed release is $RELEASE_VERSION, not ${VERSION#v}" >&2
+  exit 3
+fi
 
 TARBALL_SHA256="$(read_sha256_expected "$WORKDIR/SHA256SUMS" "$TARBALL_NAME")"
 if [ -z "$TARBALL_SHA256" ]; then
@@ -1021,6 +1193,10 @@ EOF
 # Refuse before writing anything to PREFIX or BIN_DIR if an existing package entry is not owned by stitchdevkit.
 if [ -e "$PREFIX/package" ] || [ -L "$PREFIX/package" ]; then
   verify_owned_package_dir "install" "$PREFIX/package" || exit 1
+fi
+if [ -n "$PREVIOUS_VERSION" ] && [ "$(compare_versions "$RELEASE_VERSION" "$PREVIOUS_VERSION")" = "lt" ]; then
+  echo "error: stitchdevkit $PREVIOUS_VERSION is installed; refusing to replace it with the older $RELEASE_VERSION" >&2
+  exit 2
 fi
 
 # Fast-path idempotency check: skip download/extract/bun-install when the exact signed archive,
@@ -1088,10 +1264,24 @@ if [ "$FAST_MATCH" -eq 1 ]; then
   CHANGED="false"
 else
   if [ -n "$LOCAL_DIR" ]; then
-    if [ ! -f "$LOCAL_DIR/$TARBALL_NAME" ]; then
-      echo "error: archive $TARBALL_NAME listed in SHA256SUMS is missing from $LOCAL_DIR" >&2
-      exit 3
-    fi
+    # Every file the signature covers, not the archive alone: a set with one foreign file is not the
+    # release that was signed.
+    awk '{ print $2 }' "$WORKDIR/SHA256SUMS" > "$WORKDIR/names"
+    while IFS= read -r _listed; do
+      case "$_listed" in
+        ''|*/*|.*)
+          echo "error: unsafe file name in SHA256SUMS: $_listed" >&2
+          exit 3
+          ;;
+      esac
+      if [ ! -f "$LOCAL_DIR/$_listed" ]; then
+        echo "error: $_listed listed in SHA256SUMS is missing from $LOCAL_DIR" >&2
+        exit 3
+      fi
+      if ! verify_sha256_line "$LOCAL_DIR" "$WORKDIR/SHA256SUMS" "$_listed"; then
+        exit 3
+      fi
+    done < "$WORKDIR/names"
     cp "$LOCAL_DIR/$TARBALL_NAME" "$WORKDIR/$TARBALL_NAME"
   else
     curl_fetch "$BASE_URL/$TARBALL_NAME" "$WORKDIR/$TARBALL_NAME"
@@ -1118,6 +1308,10 @@ else
   STAGE_WRAP=""
 
   INSTALLED_VERSION="$(read_package_field "$STAGE_PKG/package.json" "version")"
+  if [ "$INSTALLED_VERSION" != "$RELEASE_VERSION" ]; then
+    echo "error: $TARBALL_NAME holds stitchdevkit $INSTALLED_VERSION" >&2
+    exit 3
+  fi
   DEVKIT_BIN_REL="$(read_package_field "$STAGE_PKG/package.json" "bin.devkit")"
   if [ -z "$DEVKIT_BIN_REL" ]; then
     DEVKIT_BIN_REL="release/src/devkit-cli.js"
@@ -1136,8 +1330,8 @@ else
   DEPS_INSTALLED=0
   if [ "$NEED_DEPS" -eq 1 ]; then
     if ! (cd "$STAGE_PKG" && bun install --production --no-save --ignore-scripts --prefer-offline) >"$WORKDIR/bun-install.log" 2>&1; then
-      echo "error: failed to install StitchDevKit runtime dependencies via bun install" >&2
       cat "$WORKDIR/bun-install.log" >&2
+      echo "error: failed to install StitchDevKit runtime dependencies via bun install" >&2
       exit 1
     fi
     DEPS_INSTALLED=1
@@ -1155,6 +1349,8 @@ else
     verify_owned_package_dir "install" "$PREFIX/package" || exit 1
     BACKUP_DIR="$PREFIX/.package.backup.$$"
     rm -rf "$BACKUP_DIR"
+    # Said before the rename: a signal between the two would drop the backup as a leftover.
+    SWAPPED=1
     mv "$PREFIX/package" "$BACKUP_DIR"
   fi
   SWAPPED=1
@@ -1244,14 +1440,26 @@ if [ -f "$PROFILE_CANDIDATE" ] && grep -q '"surfaceUpdateSource"' "$PROFILE_CAND
   CONFIGURED="true"
 fi
 
+ACTION="noop"
+REPAIRED="false"
+if [ -z "$PREVIOUS_VERSION" ]; then
+  ACTION="installed"
+elif [ "$PREVIOUS_VERSION" != "$INSTALLED_VERSION" ]; then
+  ACTION="updated"
+elif [ "$CHANGED" = "true" ]; then
+  # The same version was put back whole: nothing changed for whoever asked for it.
+  REPAIRED="true"
+fi
+
 if [ "$JSON_OUTPUT" -eq 1 ]; then
-  emit_json_summary \
+  emit_report \
+    "$ACTION" \
     "$PREVIOUS_VERSION" \
     "$INSTALLED_VERSION" \
-    "$CHANGED" \
+    "$REPAIRED" \
     "$SHIM_PATH" \
     "$CONFIGURED" \
     "$WARNINGS_JSON"
 else
-  echo "installed verified $TARBALL_NAME ($INSTALLED_VERSION) into $PREFIX/package (shim: $SHIM_PATH)"
+  echo "$ACTION: verified $TARBALL_NAME ($INSTALLED_VERSION) in $PREFIX/package (shim: $SHIM_PATH)"
 fi

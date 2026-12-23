@@ -2,6 +2,7 @@ import { ProcessInstanceSchema } from 'stitchkit/process';
 import { z } from 'zod';
 import { type Actor, ActorSchema, StrictActorSchema } from './actor.ts';
 import { canonicalDigest } from './canonical-json.ts';
+import { NodeRunFailureSchema } from './run-failure-contract.ts';
 import { RUN_PROGRESS_KINDS } from './run-progress-kinds.ts';
 import { Sha256HexSchema, UtcInstantSchema } from './wire-primitives.ts';
 
@@ -174,6 +175,8 @@ export const NodeRunProgressSnapshotSchema = z.discriminatedUnion('status', [
     status: z.literal('ok'),
     observedAt: UtcInstantSchema,
     runs: z.array(NodeRunProgressSchema),
+    /** Runs that declared no plan and failed within the retention window, oldest first. */
+    unplannedFailures: z.array(NodeRunFailureSchema),
   }),
   z.strictObject({
     status: z.literal('unavailable'),

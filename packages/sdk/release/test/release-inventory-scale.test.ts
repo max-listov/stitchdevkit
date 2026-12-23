@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, open, readFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import { requireProcess } from '../../../../test/fixtures/run-process.ts';
 import { runStageCommand, STAGE_COMMAND_CEILING_MS } from '../src/engine/command.ts';
 import { runPendingReleaseGc, scheduleReleaseGc } from '../src/engine/gc.ts';
 import { createReleaseLayout, pathExists } from '../src/engine/layout.ts';
@@ -62,34 +63,31 @@ describe('release inventory streams rather than collects', () => {
     });
     const largeTree = path.join(staleCandidate, '.build-cache', 'large-release');
     await mkdir(largeTree, { recursive: true });
-    const DIRECTORY_COUNT = 251;
-    const FILES_PER_DIRECTORY = 1_000;
-    const DIRECTORY_CONCURRENCY = 4;
-    const FILE_CONCURRENCY = 32;
-    let nextDirectory = 0;
-    await Promise.all(
-      Array.from({ length: DIRECTORY_CONCURRENCY }, async () => {
-        while (nextDirectory < DIRECTORY_COUNT) {
-          const directory = nextDirectory;
-          nextDirectory += 1;
-          const batch = path.join(largeTree, String(directory).padStart(3, '0'));
-          await mkdir(batch);
-          let nextEntry = 0;
-          await Promise.all(
-            Array.from({ length: FILE_CONCURRENCY }, async () => {
-              while (nextEntry < FILES_PER_DIRECTORY) {
-                const entry = nextEntry;
-                nextEntry += 1;
-                const handle = await open(
-                  path.join(batch, String(entry).padStart(4, '0')),
-                  'w',
-                );
-                await handle.close();
-              }
-            }),
-          );
-        }
-      }),
+    /*
+     * Seed 251 directories x 1,000 distinct empty files in an uncovered child process:
+     * Bun coverage instrumentation makes 502k async open/close calls dominate the test file
+     * without changing what the streaming inventory walk measures.
+     */
+    await requireProcess(
+      [
+        process.execPath,
+        '-e',
+        [
+          "const fs = require('node:fs');",
+          "const path = require('node:path');",
+          'const root = process.argv[1];',
+          'for (let d = 0; d < 251; d += 1) {',
+          "  const dir = path.join(root, String(d).padStart(3, '0'));",
+          '  fs.mkdirSync(dir);',
+          '  for (let f = 0; f < 1000; f += 1) {',
+          "    fs.closeSync(fs.openSync(path.join(dir, String(f).padStart(4, '0')), 'w'));",
+          '  }',
+          '}',
+        ].join(' '),
+        largeTree,
+      ],
+      fixture.root,
+      { timeoutMs: 60_000 },
     );
 
     await scheduleReleaseGc(fixture.options);

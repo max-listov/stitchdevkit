@@ -18,29 +18,8 @@ function unavailable(error: unknown): WireSocketState {
   return { socket: 'unavailable', socketReason: code };
 }
 
-/** A private socket is listening only when a bounded, payload-free connection succeeds. */
-export async function wireSocketState(socketPath: string): Promise<WireSocketState> {
-  try {
-    const socket = await lstatOrNull(socketPath);
-    if (socket === null) return { socket: 'absent' };
-    const directory = await lstatOrNull(path.dirname(socketPath));
-    if (
-      !socket.isSocket() ||
-      !directory?.isDirectory() ||
-      directory.isSymbolicLink() ||
-      directory.uid !== socket.uid ||
-      (directory.mode & 0o077) !== 0
-    )
-      return { socket: 'not-private' };
-    if ((socket.mode & 0o077) !== 0)
-      return {
-        socket: 'not-private',
-        narrowing: true,
-        socketReason: `mode ${(socket.mode & 0o777).toString(8)}`,
-      };
-  } catch (error) {
-    return unavailable(error);
-  }
+/** What one bounded, payload-free connection to a socket finds. */
+export function probeUnixSocket(socketPath: string): Promise<WireSocketState> {
   return new Promise((resolve) => {
     let settled = false;
     const connection = createConnection(socketPath);
@@ -66,6 +45,32 @@ export async function wireSocketState(socketPath: string): Promise<WireSocketSta
       ),
     );
   });
+}
+
+/** A private socket is listening only when the probe connects. */
+export async function wireSocketState(socketPath: string): Promise<WireSocketState> {
+  try {
+    const socket = await lstatOrNull(socketPath);
+    if (socket === null) return { socket: 'absent' };
+    const directory = await lstatOrNull(path.dirname(socketPath));
+    if (
+      !socket.isSocket() ||
+      !directory?.isDirectory() ||
+      directory.isSymbolicLink() ||
+      directory.uid !== socket.uid ||
+      (directory.mode & 0o077) !== 0
+    )
+      return { socket: 'not-private' };
+    if ((socket.mode & 0o077) !== 0)
+      return {
+        socket: 'not-private',
+        narrowing: true,
+        socketReason: `mode ${(socket.mode & 0o777).toString(8)}`,
+      };
+  } catch (error) {
+    return unavailable(error);
+  }
+  return probeUnixSocket(socketPath);
 }
 
 /** The service's socket did not become one a declaration may bind: absent too long, unsafe, stale or unreadable. */

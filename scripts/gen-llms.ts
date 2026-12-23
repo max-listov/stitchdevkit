@@ -45,7 +45,7 @@ const SUBPATH_DESCRIPTIONS: Readonly<Record<string, string>> = {
   './release/read-only/wire-client':
     'StitchWire-backed node observation delivery, descriptor, node surface and verification',
   './release/run-observation':
-    'Live node queue, named runs, run progress, memory pause state, workload runner and remote SSH devkit-run wrapper/refusal classifier',
+    'Live node queue, named runs, run progress, publications in flight, memory pause state, workload runner and remote SSH devkit-run wrapper/refusal classifier',
   './release/node-control':
     'Revision publication, route fragments and logging, node jobs, runtime plans and runtime owner contracts',
   './release/probes/mcp': 'Isolated MCP tool probe',
@@ -59,11 +59,19 @@ const SUBPATH_DESCRIPTIONS: Readonly<Record<string, string>> = {
     'Library publication primitive: a declaration of tags, packages, proofs and signer, its stage list, and runLibraryStage/runLibraryRelease that run the shared candidate, tag, push, GitHub Release, npm and verify stages',
   './release/npm':
     'Lightweight npm Trusted Publishing OIDC publish, 3-surface visibility barrier and SLSA v1 provenance verification',
+  './release/installable':
+    'A release an application can install by the stitch-release/1 contract: sealInstallableRelease (manifest.json, SHA256SUMS, one or two signatures), verifyInstallableRelease and proveProductInstaller, which runs install.sh in clean home folders',
   './release/publication': 'Publication conductor and structured stage journal',
   './release/dev-stand':
     'Repository DEV stand declaration for devkit.dev.ts: defineDevStand, its schemas and refusal, and the systemd unit renderer, without loading the rest of the release',
   './release/desktop-dev':
     'Desktop development stack supervisor: process-group lifecycle, Vite silence/page-walk self-healing, macOS app-bundle staging/swapping, launchd management and restart gates',
+  './product':
+    'StitchDevKit described as a product for an installer: id, label, repository, command and release public keys (data alone, zero imports)',
+  './project':
+    'From a directory to its project, repository, checkouts and declared face (describeProject), and the bytes of its picture by digest (readProjectPicture)',
+  './project/browser':
+    'Browser-safe schemas of the describeProject answer: project, checkouts, face and picture (zero node: imports)',
   './quality': 'Programmatic quality verdict (evaluateQuality)',
   './quality/biome': 'Strict Biome configuration preset',
   './quality/biome-core': 'Core Biome configuration preset',

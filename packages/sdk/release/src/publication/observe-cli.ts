@@ -17,6 +17,7 @@ import { ReleaseContentSchema } from '../release/content-contract.ts';
 import { ReleaseIntentDeclarationSchema } from '../release/intent-evidence.ts';
 import { appendPublicationEvent } from './observation.ts';
 import { publicationFailureDetail } from './projection.ts';
+import { publisherFromEnvironment } from './publisher-process.ts';
 
 /**
  * The entry point for a pipeline that releases by publishing.
@@ -52,6 +53,7 @@ export async function runPublicationObserve(input: {
   root?: string;
   write?: (value: string) => void;
   now?: Date;
+  environment?: Readonly<Record<string, string | undefined>>;
 }): Promise<number> {
   const options = parseFixedNodeReleaseArguments(input.args, {
     '--root': 'string',
@@ -127,6 +129,7 @@ export async function runPublicationObserve(input: {
     options['--attempt-number'] === undefined
       ? undefined
       : nodeOption(ReleaseAttemptNumberSchema, options, '--attempt-number');
+  const publisher = publisherFromEnvironment(input.environment ?? Bun.env);
   const record = await appendPublicationEvent({
     root,
     run: {
@@ -162,6 +165,7 @@ export async function runPublicationObserve(input: {
           }),
       ...(actor === undefined ? {} : { actor }),
       ...(attemptNumber === undefined ? {} : { attemptNumber }),
+      ...(publisher === undefined ? {} : { publisher }),
       evidence: {
         ci: options['--ci-url'] === undefined ? null : String(options['--ci-url']),
         release:

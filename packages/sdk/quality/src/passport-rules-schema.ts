@@ -136,6 +136,23 @@ export const WorkspaceVersionsDeclarationSchema = z.strictObject({
     ),
 });
 
+/** Where a public repository keeps text in another language on purpose, and why. */
+export const EnglishTextDeclarationSchema = z.strictObject({
+  allow: z
+    .array(
+      z.strictObject({
+        /** A file, or a directory with everything in it. */
+        path: RepositoryRelativePathSchema,
+        reason: z.string().min(1).regex(/\S/),
+      }),
+    )
+    .min(1)
+    .refine(
+      (entries) => new Set(entries.map((entry) => entry.path)).size === entries.length,
+      'each path may appear at most once in rules.englishText.allow',
+    ),
+});
+
 /**
  * Optional opt-in strict-signal boundaries for repositories that read untrusted external data
  * or run collectors. Repositories that omit this declaration incur zero findings from these rules.

@@ -1,8 +1,8 @@
 import { beforeAll } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { chmod, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileSha256 } from 'stitchdevkit';
+import { fileSha256, writeFileExactMode } from 'stitchdevkit';
 import type { z } from 'zod';
 import { preparedTreeDigest } from '../../../../test/fixtures/prepared-sdk.ts';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
@@ -107,9 +107,10 @@ async function maintenanceBinaryName(entrypoint: string): Promise<string> {
   const hash = createHash('sha256');
   hash.update(
     [
-      'maintenance-verification-cli',
+      'maintenance-verification-cli-bundle-v1',
       sdkKey,
       Bun.version,
+      process.execPath,
       process.platform,
       process.arch,
     ].join('\0'),
@@ -130,22 +131,28 @@ export function maintenanceNativeFixture() {
   let runnerSha256: string;
   beforeAll(async () => {
     const binaryRoot = await tempRoot('maintenance-native-');
-    binary = path.join(binaryRoot, 'runner');
+    binary = path.join(binaryRoot, 'runner.mjs');
     const entrypoint = maintenanceVerificationEntrypoint();
     await cachedCompilation({
       name: await maintenanceBinaryName(entrypoint),
       destination: binary,
-      compileInto: async (staged) => {
+      compileInto: async (staged, scratch) => {
+        const bundled = path.join(scratch, 'runner.mjs');
         await runStageCommand({
           command: process.execPath,
-          args: ['build', '--compile', entrypoint, '--outfile', staged],
+          args: ['build', '--target=bun', '--minify', entrypoint, '--outfile', bundled],
           cwd: path.join(import.meta.dir, '..'),
           descendants: 'terminate-after-leader',
           output: 'operator',
           timeoutMs: STAGE_COMMAND_CEILING_MS,
         });
+        const script = await readFile(bundled, 'utf8');
+        await writeFileExactMode(staged, `#!${process.execPath}\n${script}`, {
+          mode: 0o755,
+        });
       },
     });
+    await chmod(binary, 0o755);
     runnerSha256 = await fileSha256(binary);
   }, 180_000);
 

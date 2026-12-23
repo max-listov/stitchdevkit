@@ -40,3 +40,5 @@ jobs:
           bun run traffic-switch:check
           bun scripts/traffic-switch.ts build --version ci --out "$RUNNER_TEMP/traffic-switch" --arch amd64,arm64
       - run: bun run release:smoke
+      # install.sh of this tree, run in clean home folders against the contract applications install by.
+      - run: bun run installer:prove

@@ -55,8 +55,12 @@ const GateSelectionSchema = z.discriminatedUnion('mode', [
     total: z.number().int().positive(),
     /** Files of the native lane among them. */
     native: z.array(z.string()),
+    /** How many files the native lane holds: what `native` is a share of. */
+    nativeTotal: z.number().int().nonnegative().optional(),
     /** Source paths of the tests the installed lane replays among them. */
     lane: z.array(z.string()),
+    /** How many files the installed lane holds: what `lane` is a share of. */
+    laneTotal: z.number().int().nonnegative().optional(),
   }),
 ]);
 export type GateSelection = z.infer<typeof GateSelectionSchema>;
@@ -414,7 +418,9 @@ async function selectFrom(
     suite,
     total: tests.length,
     native: rules.nativeLane.filter((file) => selected.has(file)),
+    nativeTotal: rules.nativeLane.length,
     lane: rules.installedLane.filter((file) => selected.has(file)),
+    laneTotal: rules.installedLane.length,
   };
 }
 

@@ -148,7 +148,7 @@ test('a vocabulary the update declares, would declare under --align, or leaves t
     readers: ['task-bodies'],
     vocabulary: 'ru',
     editable: true,
-    ready: ['en', 'ru'],
+    ready: ['en', 'zh', 'ru'],
   };
   expect(passportNotice({ vocabulary: { ...owed, applied: true } })).toBe(
     '; .passport.json: rules.vocabulary "ru" declared, which the suite requires to read task bodies and which owns every label they carry',
@@ -174,7 +174,7 @@ test('a vocabulary the update declares, would declare under --align, or leaves t
   expect(undecided).toContain('to read task bodies and epoch journals');
   expect(undecided).toContain('belong to no single ready vocabulary');
   expect(undecided).toContain(
-    'declare "rules": { "vocabulary": "en" } or "rules": { "vocabulary": "ru" } in .passport.json',
+    'declare "rules": { "vocabulary": "en" } or "rules": { "vocabulary": "zh" } or "rules": { "vocabulary": "ru" } in .passport.json',
   );
   expect(undecided).toContain('`devkit quality backlog --write`');
   /* Both migrations of one passport are said together, the removed key first. */

@@ -9,6 +9,7 @@ import { parseJsonOrNull } from '../../../../src/json-text.ts';
 import { Sha256HexSchema, UtcInstantSchema } from '../../../../src/wire-primitives.ts';
 import { describeFailure } from '../../terminal/failure-text.ts';
 import { NodeUpdateRefusal } from './refusal.ts';
+import { isSignedByReleaseKey } from './release-signature.ts';
 
 export const RELEASE_KEYS_FILE = 'release-keys.json';
 export const RELEASE_KEYS_SIG_FILE = 'release-keys.json.sig';
@@ -309,12 +310,11 @@ export function selectVerifiedReleaseSigningKey(input: {
   for (const entry of input.verifiedRing.ring.keys) {
     let valid = false;
     try {
-      valid = verify(
-        null,
-        input.sumsBytes,
-        createPublicKey(entry.publicKeyPem),
-        input.signatureBytes,
-      );
+      valid = isSignedByReleaseKey({
+        signedBytes: input.sumsBytes,
+        signatureBytes: input.signatureBytes,
+        publicKey: createPublicKey(entry.publicKeyPem),
+      });
     } catch {
       // tolerates: non-matching candidate key in ring; another key may still verify the signature.
       valid = false;

@@ -11,102 +11,102 @@ related:
   - docs/epochs/README.md
 ---
 
-# Эпоха `production/2026-08-25`
+# Epoch `production/2026-08-25`
 
-## Шапка
+## Header
 
-Текст обезличен.
+Text anonymised.
 
-## Релизы эпохи
+## Epoch releases
 
-| SHA | активирован | сводка |
+| SHA | activated | summary |
 |---|---|---|
-| `56d2dad` | `2026-08-25T05:08Z` | Описание релиза обезличено |
-| `f299dde` | `2026-08-26T10:58Z` | Описание релиза обезличено |
-| `a4fbef8` | `2026-08-26T12:15Z` | Описание релиза обезличено |
-| `cf0467f` | `2026-08-26T14:06Z` | Описание релиза обезличено |
-| `3436151` | `2026-08-26T15:55Z` | Описание релиза обезличено |
+| `56d2dad` | `2026-08-25T05:08Z` | Release description anonymised |
+| `f299dde` | `2026-08-26T10:58Z` | Release description anonymised |
+| `a4fbef8` | `2026-08-26T12:15Z` | Release description anonymised |
+| `cf0467f` | `2026-08-26T14:06Z` | Release description anonymised |
+| `3436151` | `2026-08-26T15:55Z` | Release description anonymised |
 
-## Аудит 1 — 2026-08-25 06:20 UTC
+## Audit 1 — 2026-08-25 06:20 UTC
 
-Текст обезличен.
+Text anonymised.
 
-### Числа
+### Numbers
 
-Текст обезличен.
+Text anonymised.
 
-### Классификация
+### Classification
 
-Текст обезличен.
+Text anonymised.
 
-### Раздел 1
+### Section 1
 
-Текст обезличен.
+Text anonymised.
 
-### Вердикт
+### Verdict
 
-Текст обезличен.
+Text anonymised.
 
-## Аудит 2 — 2026-08-26 17:41 UTC
+## Audit 2 — 2026-08-26 17:41 UTC
 
-Текст обезличен.
+Text anonymised.
 
-### Числа
+### Numbers
 
-Текст обезличен.
+Text anonymised.
 
-### Классификация
+### Classification
 
-Текст обезличен.
+Text anonymised.
 
-### Раздел 2
+### Section 2
 
-Текст обезличен.
+Text anonymised.
 
-### Раздел 3
+### Section 3
 
-Текст обезличен.
+Text anonymised.
 
-### Раздел 4
+### Section 4
 
-Текст обезличен.
+Text anonymised.
 
-### Раздел 5
+### Section 5
 
-Текст обезличен.
+Text anonymised.
 
-### Раздел 6
+### Section 6
 
-Текст обезличен.
+Text anonymised.
 
-### Раздел 7
+### Section 7
 
-Текст обезличен.
+Text anonymised.
 
-### Вердикт
+### Verdict
 
-Текст обезличен.
+Text anonymised.
 
-## Финальная запись — 2026-08-27 01:40 UTC
+## Final record — 2026-08-27 01:40 UTC
 
-Текст обезличен.
+Text anonymised.
 
-### Итог за всю эпоху
+### Summary of the whole epoch
 
-Текст обезличен.
+Text anonymised.
 
-### Раздел 8
+### Section 8
 
-Текст обезличен.
+Text anonymised.
 
-### Раздел 9
+### Section 9
 
-Текст обезличен.
+Text anonymised.
 
-### Раздел 10
+### Section 10
 
-Текст обезличен.
+Text anonymised.
 
-### Раздел 11
+### Section 11
 
-Текст обезличен.
+Text anonymised.

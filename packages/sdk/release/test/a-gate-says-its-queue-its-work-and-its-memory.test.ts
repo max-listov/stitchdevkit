@@ -74,7 +74,10 @@ test('gates that declare no memory run one after the other, and each says it wai
   const summary = describeGateMeasurements(measured);
   expect(summary[0]).toContain('exclusive-unbudgeted ×2');
   expect(summary.join('\n')).toMatch(/light ran \d+\.\ds after \d+\.\ds queued/u);
-  expect(summary.join('\n')).toMatch(/heavy ran \d+\.\ds · peak \d+ MiB/u);
+  /* The first gate is queued too while a loaded host admits it, and the line says so. */
+  expect(summary.join('\n')).toMatch(
+    /heavy ran \d+\.\ds(?: after \d+\.\ds queued)? · peak \d+ MiB/u,
+  );
 }, 60_000);
 
 test('the same gates declaring their memory start together, and nothing queues them', async () => {

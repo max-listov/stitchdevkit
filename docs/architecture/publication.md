@@ -65,12 +65,11 @@ so an accidental `npm publish` from the source checkout fails immediately with `
     `manifest.json`, `THIRD_PARTY_NOTICES.txt`, `SHA256SUMS`, and optional Ed25519 `SHA256SUMS.sig`).
   - `rollback/` — operator-only rollback metadata (`rollback-note.json`), never uploaded to a
     public release.
-- `manifest.json` (`stitch-release-manifest/v1`) declares `tool`, `version`, `tag`, `keyId`,
-  `publicKeyPem`, `keyRotationPolicy`, supported `platforms` (`darwin-arm64`, `darwin-x64`,
-  `linux-arm64`, `linux-x64`), and every release artifact's `name`, `kind` (`package-archive`,
-  `installer`, `notices`, `node-binary`), `sha256`, `bytes`, and `platforms`. `manifest.json`,
-  `install.sh`, and the `devkit-switch` Linux binaries are listed in `SHA256SUMS` and covered by
-  `SHA256SUMS.sig`.
+- `manifest.json` follows the release contract applications install by (`stitch-release/1`,
+  [installable-release.md](./installable-release.md)): `tool`, `version`, `builtAt` (the time of the release
+  commit, so two builds of it are one release), `requires` (the Bun the package is built with) and every file
+  with its `kind` (`package`, `installer`, `notices`, `node-binary`), `platform`, `arch`, `sha256` and `bytes`.
+  All of them and `manifest.json` itself are listed in `SHA256SUMS` and covered by `SHA256SUMS.sig`.
 - `verifyPublicReleaseDirectory` refuses any rollback file, private key (`*.pem`, `*.key`),
   internal origin file, `.manifest.json` sidecar or unlisted file inside `release/`, validates
   `manifest.json` against its artifacts on disk, and re-hashes every asset against `SHA256SUMS`.
@@ -150,7 +149,7 @@ so an accidental `npm publish` from the source checkout fails immediately with `
   (exiting `2` with an explicit reason on unsupported platforms or `--base-url` userinfo bypasses).
   Key flags:
   - `--version <X.Y.Z|vX.Y.Z>` (default: latest release via HTTPS redirect, avoiding API limits),
-  - `--dir <release-dir>` (offline local release directory),
+  - `--from <release-dir>` (the release from a local directory, every listed file verified; with `--version` it must be that version),
   - `--pubkey <file>` (override pinned release signing key),
   - `--root-pubkey <file>` (verify signed `release-keys.json` + `release-keys.json.sig` offline root key ring),
   - `--no-install-bun` (never downloads or executes a Bun installer),
@@ -159,18 +158,21 @@ so an accidental `npm publish` from the source checkout fails immediately with `
     `bun install --production --no-save --ignore-scripts --prefer-offline` inside a same-filesystem
     staging directory `$PREFIX/.package.staging.<pid>` with output routed to a temporary log so
     `--json` stdout stays pure JSON),
-  - `--json` (prints one pure JSON summary line `{ tool, previousVersion, installedVersion, changed, path, configured, warnings }` on stdout),
+  - `--json` (prints one line on stdout: `tool`, `action` (`installed`, `updated`, `noop`, or `uninstalled` after `--uninstall`), `fromVersion`, `toVersion`, and DevKit's own `repaired`, `path`, `configured`, `warnings`),
   - `--uninstall` (non-interactive removal of the installed package, `.install-state` and managed `devkit` shim).
 - Before downloading or extracting any archive, `install.sh` fetches `SHA256SUMS` and
   `SHA256SUMS.sig` over HTTPS (`--proto '=https' --proto-redir '=https'`), verifies the Ed25519
   signature via Bun/Node `node:crypto` (falling back to OpenSSL 3+ only when Bun/Node are absent,
   never relying on stock macOS LibreSSL `-rawin`), checks `$PREFIX/.install-state` plus intact
   shim and `node_modules` for fast-path idempotency (honestly repairing missing dependencies or
-  stale shims with `changed: true`), verifies the archive SHA-256, and swaps
+  stale shims with `repaired: true`), verifies the archive SHA-256, and swaps
   `package/` + `~/.local/bin/devkit` atomically on the same filesystem with backup/rollback on
-  failure. Exit codes: `0` success or idempotent no-op, `1` local or dependency-install error,
-  `2` usage, `--base-url` validation or unsupported platform, `3` network, signature or checksum
-  verification failure.
+  failure. It never installs an older version over a newer one, and one installation runs at a time per
+  prefix (a lock directory beside it; the lock of a process that is gone is taken over). A run killed
+  between its two renames is repaired by the next one. Exit codes: `0` done or already there, `1` local or
+  dependency-install error, `2` refused by a rule (usage, unsupported platform, an older version, another
+  installation running), `3` network, signature, checksum or another version than asked for. The last line of
+  stderr is the reason. `bun run installer:prove` proves all of it ([installable-release.md](./installable-release.md)).
 - Read-only status probes: `devkit --version` prints the binary version immediately without
   starting any daemon, and `devkit status --json` distinguishes `installed-unconfigured` (binary
   installed without a host profile or update source) from `installed-configured` and

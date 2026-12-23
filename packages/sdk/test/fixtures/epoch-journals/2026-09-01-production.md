@@ -13,168 +13,168 @@ related:
   - docs/epochs/README.md
 ---
 
-# Эпоха `production/2026-09-01`
+# Epoch `production/2026-09-01`
 
-## Шапка
+## Header
 
-Текст обезличен.
+Text anonymised.
 
-## Раздел 1
+## Section 1
 
-Текст обезличен.
+Text anonymised.
 
-## Раздел 2
+## Section 2
 
-Текст обезличен.
+Text anonymised.
 
-## Состояние на момент открытия
+## State at the opening
 
-Текст обезличен.
+Text anonymised.
 
-## Что перенесено из прошлой эпохи
+## Carried over from the previous epoch
 
-Текст обезличен.
+Text anonymised.
 
-## Релизы эпохи
+## Epoch releases
 
-| SHA | активирован | сводка |
+| SHA | activated | summary |
 |---|---|---|
-| `24251d06` | `2026-09-01T16:14:33Z` | Описание релиза обезличено |
-| `529c4b53` | `2026-09-01T21:04:56Z` | Описание релиза обезличено |
-| `f19bff74` | `2026-09-02T16:13:28Z` | Описание релиза обезличено |
-| `2646380b` | `2026-09-04T21:28:31Z` | Описание релиза обезличено |
-| `e532f868` | `2026-09-04T22:09:53Z` | Описание релиза обезличено |
-| `f343b6ee` | `2026-09-05T14:13:02Z` | Описание релиза обезличено |
-| `560df609` | `2026-09-05T14:57:44Z` | Описание релиза обезличено |
-| `5923883b` | `2026-09-05T15:14:41Z` | Описание релиза обезличено |
-| `7a6fdcff` | `2026-09-06T06:29:03Z` | Описание релиза обезличено |
-| `db597557` | `2026-09-06T07:54:54Z` | Описание релиза обезличено |
-| `7e5bf444` | `2026-09-06T08:49:00Z` | Описание релиза обезличено |
-| `8ae0f56a` | `2026-09-08T12:20:07Z` | Описание релиза обезличено |
-| `a337cb98` | `2026-09-11T07:12:47Z` | Описание релиза обезличено |
-| `2c787152` | `2026-09-12T09:17:33Z` | Описание релиза обезличено |
-| `ead7f2d2` | `2026-09-12T09:34:08Z` | Описание релиза обезличено |
-| `eac8b9ff` | `2026-09-12T14:36:20Z` | Описание релиза обезличено |
-| `c49c94f2` | `2026-09-14T10:37:21Z` | Описание релиза обезличено |
-| `9d2d745e` | `2026-09-19T16:40:55Z` | Описание релиза обезличено |
-| `40ac9f97` | `2026-09-19T17:04:50Z` | Описание релиза обезличено |
-| `3eeda74f` | `2026-09-20T00:39:46Z` | Описание релиза обезличено |
-| `06bc3ed6` | `2026-09-23T11:39:31Z` | Описание релиза обезличено |
-| `dd91189c` | `2026-09-23T15:01:48Z` | Описание релиза обезличено |
-| `82a91716` | `2026-09-24T04:26:37Z` | Описание релиза обезличено |
+| `24251d06` | `2026-09-01T16:14:33Z` | Release description anonymised |
+| `529c4b53` | `2026-09-01T21:04:56Z` | Release description anonymised |
+| `f19bff74` | `2026-09-02T16:13:28Z` | Release description anonymised |
+| `2646380b` | `2026-09-04T21:28:31Z` | Release description anonymised |
+| `e532f868` | `2026-09-04T22:09:53Z` | Release description anonymised |
+| `f343b6ee` | `2026-09-05T14:13:02Z` | Release description anonymised |
+| `560df609` | `2026-09-05T14:57:44Z` | Release description anonymised |
+| `5923883b` | `2026-09-05T15:14:41Z` | Release description anonymised |
+| `7a6fdcff` | `2026-09-06T06:29:03Z` | Release description anonymised |
+| `db597557` | `2026-09-06T07:54:54Z` | Release description anonymised |
+| `7e5bf444` | `2026-09-06T08:49:00Z` | Release description anonymised |
+| `8ae0f56a` | `2026-09-08T12:20:07Z` | Release description anonymised |
+| `a337cb98` | `2026-09-11T07:12:47Z` | Release description anonymised |
+| `2c787152` | `2026-09-12T09:17:33Z` | Release description anonymised |
+| `ead7f2d2` | `2026-09-12T09:34:08Z` | Release description anonymised |
+| `eac8b9ff` | `2026-09-12T14:36:20Z` | Release description anonymised |
+| `c49c94f2` | `2026-09-14T10:37:21Z` | Release description anonymised |
+| `9d2d745e` | `2026-09-19T16:40:55Z` | Release description anonymised |
+| `40ac9f97` | `2026-09-19T17:04:50Z` | Release description anonymised |
+| `3eeda74f` | `2026-09-20T00:39:46Z` | Release description anonymised |
+| `06bc3ed6` | `2026-09-23T11:39:31Z` | Release description anonymised |
+| `dd91189c` | `2026-09-23T15:01:48Z` | Release description anonymised |
+| `82a91716` | `2026-09-24T04:26:37Z` | Release description anonymised |
 
-### `84` — заметка о релизе
+### `84` — release note
 
-Текст обезличен.
+Text anonymised.
 
-## Срезы
+## Slices
 
-Текст обезличен.
+Text anonymised.
 
-### Срез 1 — наблюдение 1, `2026-09-04T17:04:52Z`
+### Slice 1 — observation 1, `2026-09-04T17:04:52Z`
 
-Текст обезличен.
+Text anonymised.
 
-#### Здоровье системы
+#### System health
 
-Текст обезличен.
+Text anonymised.
 
-#### Раздел 4
+#### Section 4
 
-Текст обезличен.
+Text anonymised.
 
-#### Дефекты данных и задачи
+#### Data defects and tasks
 
-Текст обезличен.
+Text anonymised.
 
-#### Раздел 5
+#### Section 5
 
-Текст обезличен.
+Text anonymised.
 
 #### Historical
 
-Текст обезличен.
+Text anonymised.
 
 #### Expected noise
 
-Текст обезличен.
+Text anonymised.
 
-### Срез 2 — наблюдение 2, `2026-09-07T06:08:02Z`
+### Slice 2 — observation 2, `2026-09-07T06:08:02Z`
 
-Текст обезличен.
+Text anonymised.
 
-#### Раздел 6
+#### Section 6
 
-Текст обезличен.
+Text anonymised.
 
-#### Раздел 7
+#### Section 7
 
-Текст обезличен.
+Text anonymised.
 
-#### Раздел 8
+#### Section 8
 
-Текст обезличен.
+Text anonymised.
 
-#### Раздел 9
+#### Section 9
 
-Текст обезличен.
+Text anonymised.
 
-#### Раздел 10
+#### Section 10
 
-Текст обезличен.
+Text anonymised.
 
-### Между срезами
+### Between slices
 
-Текст обезличен.
+Text anonymised.
 
-### Раздел 11
+### Section 11
 
-Текст обезличен.
+Text anonymised.
 
-### Срез 3 — наблюдение 3, `2026-09-12T08:30:00Z`
+### Slice 3 — observation 3, `2026-09-12T08:30:00Z`
 
-Текст обезличен.
+Text anonymised.
 
-### Срез 4 — наблюдение 4, `2026-09-24T03:35:00Z`
+### Slice 4 — observation 4, `2026-09-24T03:35:00Z`
 
-Текст обезличен.
+Text anonymised.
 
-#### Раздел 12
+#### Section 12
 
-Текст обезличен.
+Text anonymised.
 
-#### Раздел 13
+#### Section 13
 
-Текст обезличен.
+Text anonymised.
 
-#### Раздел 14
+#### Section 14
 
-Текст обезличен.
+Text anonymised.
 
-#### Раздел 15
+#### Section 15
 
-Текст обезличен.
+Text anonymised.
 
-#### Раздел 16
+#### Section 16
 
-Текст обезличен.
+Text anonymised.
 
-### Срез 5 (финальный) — наблюдение 5, `2026-09-24T04:27:52Z`
+### Slice 5 (final) — observation 5, `2026-09-24T04:27:52Z`
 
-Текст обезличен.
+Text anonymised.
 
-#### Классификация
+#### Classification
 
-Текст обезличен.
+Text anonymised.
 
-#### Находки
+#### Findings
 
-Текст обезличен.
+Text anonymised.
 
-#### Вердикт
+#### Verdict
 
-Текст обезличен.
+Text anonymised.
 
-## Итог эпохи
+## Epoch summary
 
-Текст обезличен.
+Text anonymised.

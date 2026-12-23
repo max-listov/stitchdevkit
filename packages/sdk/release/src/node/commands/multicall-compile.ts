@@ -32,5 +32,11 @@ const result = await Bun.build({
   bytecode: true,
   format: 'esm',
   plugins,
+  /*
+   * `devkit installable` is a publisher's tool, run from the installation of the project it seals; the
+   * executable refuses it before this import. It is the one command that needs `stitchkit/products`, and
+   * a node must not fail to compile over a module none of its commands load.
+   */
+  external: ['*/installable-release/cli.ts', '*/installable-release/cli.js'],
 });
 if (!result.success) throw new AggregateError(result.logs, 'Executable build failed');

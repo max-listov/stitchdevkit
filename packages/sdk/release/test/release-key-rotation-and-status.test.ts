@@ -520,7 +520,7 @@ describe('offline release key rotation and node status reporting', () => {
         argv: [
           '/bin/sh',
           INSTALL_SH,
-          '--dir',
+          '--from',
           releaseDir,
           '--prefix',
           prefixDir,
@@ -543,7 +543,7 @@ describe('offline release key rotation and node status reporting', () => {
     // Valid rotated key B succeeds.
     const ok = await runInstall(['--root-pubkey', rootPubFile]);
     expect(ok.exitCode).toBe(0);
-    expect(JSON.parse(commandText(ok, 'stdout', { trim: true })).installedVersion).toBe(
+    expect(JSON.parse(commandText(ok, 'stdout', { trim: true })).toVersion).toBe(
       '0.297.0',
     );
 
@@ -628,7 +628,7 @@ describe('offline release key rotation and node status reporting', () => {
       argv: [
         '/bin/sh',
         INSTALL_SH,
-        '--dir',
+        '--from',
         releaseDir,
         '--prefix',
         prefixDir,

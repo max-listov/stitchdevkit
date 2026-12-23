@@ -1,5 +1,6 @@
 #!/usr/bin/env -S bun --no-env-file
 import { signalExitStatus } from '../../../src/command.ts';
+import { isFailedExit } from '../../../src/run-failure.ts';
 import { TerminalCommandSignal } from '../../../src/terminal-command.ts';
 import { withNamedRun } from '../run/named-run.ts';
 import { describeOutsideQueue, type OutsideQueueEntry } from '../run/outside-queue.ts';
@@ -126,6 +127,8 @@ export async function runNodePlaceCli(
           label,
           ...(projectId === undefined ? {} : { projectId }),
           report,
+          kind,
+          failed: isFailedExit,
           ...(namedRunDirectory === undefined ? {} : { directory: namedRunDirectory }),
         },
         ({ environment }) => {

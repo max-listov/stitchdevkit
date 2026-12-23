@@ -21,6 +21,7 @@ import {
   PublicationCoordinationEvidenceSchema,
   StrictPublicationCoordinationEvidenceSchema,
 } from './candidate-contract.ts';
+import { PublicationPublisherSchema } from './publisher-contract.ts';
 
 export const PUBLICATION_RUNS_PAGE_SCHEMA = 'publication-runs/v2';
 
@@ -100,6 +101,8 @@ const ReleasePublicationEventPayloadCommonShape = {
   releaseIntent: ReleaseIntentDeclarationSchema.optional(),
   /** 1-based attempt number for this publication target since its last verified run. */
   attemptNumber: ReleaseAttemptNumberSchema.optional(),
+  /** The process that conducts the run, when the conductor named itself. */
+  publisher: PublicationPublisherSchema.optional(),
 };
 
 function refinePublicationEventPayload(

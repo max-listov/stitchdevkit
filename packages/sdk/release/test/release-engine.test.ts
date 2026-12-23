@@ -2659,70 +2659,84 @@ describe('immutable release preparation', () => {
     expect(await getActiveReleaseSha(createReleaseLayout(next))).toBe(fixture.sha);
   });
 
-  test('runtime bundle cache reuses identical graphs and invalidates on byte mutation or module deletion', async () => {
-    const root = await tempRoot('runtime-bundle-cache-');
-    const cacheTmp = path.join(root, 'tmp');
-    await mkdir(cacheTmp, { recursive: true });
-    const entry = path.join(root, 'entry.ts');
-    const dep = path.join(root, 'dep.ts');
-    await writeFile(dep, 'export const marker = "v1-alpha";\n');
-    await writeFile(entry, 'import { marker } from "./dep.ts";\nconsole.log(marker);\n');
-    const artifactModule = Bun.resolveSync('../src/runtime/artifact.js', import.meta.dir);
-    const probeScript = [
-      "import { createHash } from 'node:crypto';",
-      "import { readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';",
-      "import os from 'node:os';",
-      "import path from 'node:path';",
-      `import { bundleRuntimeProgram } from ${JSON.stringify(artifactModule)};`,
-      `const entry = ${JSON.stringify(entry)};`,
-      `const dep = ${JSON.stringify(dep)};`,
-      'const digestOf = async (b) => createHash("sha256").update(new Uint8Array(await b.executable.arrayBuffer())).digest("hex");',
-      'const first = await bundleRuntimeProgram({ entrypoint: entry, entry: "runner.js", minify: true, metafile: true });',
-      'const firstText = new TextDecoder().decode(await first.executable.arrayBuffer());',
-      'const firstSha = await digestOf(first);',
-      'const cacheRoot = path.join(os.tmpdir(), "devkit-runtime-bundle-" + (process.getuid?.() ?? "shared"));',
-      'const keys = (await readdir(cacheRoot)).filter((name) => !name.startsWith("."));',
-      'if (keys.length !== 1) throw new Error("expected 1 cache key, got " + keys.length);',
-      'const metaPath = path.join(cacheRoot, keys[0], "meta.json");',
-      'const metaBefore = await stat(metaPath);',
-      'const metaDoc = JSON.parse(await readFile(metaPath, "utf8"));',
-      'const recordedDep = metaDoc.inputs.find((item) => item.path === path.resolve(dep));',
-      'if (!recordedDep) throw new Error("imported dependency missing from cache metadata");',
-      'const second = await bundleRuntimeProgram({ entrypoint: entry, entry: "runner.js", minify: true, metafile: true });',
-      'const secondSha = await digestOf(second);',
-      'const metaAfterHit = await stat(metaPath);',
-      'if (secondSha !== firstSha) throw new Error("cache hit digest differed");',
-      'if (metaAfterHit.ino !== metaBefore.ino) throw new Error("expected cache hit without rewriting metadata");',
-      'if (!Object.keys(second.result.metafile?.inputs ?? {}).some((k) => path.resolve(k) === path.resolve(dep))) throw new Error("cached metafile missing dependency");',
-      'await writeFile(dep, "export const marker = \\"v2-bravo\\";\\n");',
-      'const third = await bundleRuntimeProgram({ entrypoint: entry, entry: "runner.js", minify: true, metafile: true });',
-      'const thirdText = new TextDecoder().decode(await third.executable.arrayBuffer());',
-      'const thirdSha = await digestOf(third);',
-      'if (thirdSha === firstSha || !thirdText.includes("v2-bravo")) throw new Error("mutated dependency did not invalidate cache");',
-      'await rm(dep);',
-      'let deletedFailed = false;',
-      'try {',
-      '  await bundleRuntimeProgram({ entrypoint: entry, entry: "runner.js", minify: true, metafile: true });',
-      '} catch {',
-      '  deletedFailed = true;',
-      '}',
-      'if (!deletedFailed) throw new Error("deleted dependency served stale cache");',
-      'console.log(JSON.stringify({ firstHasV1: firstText.includes("v1-alpha"), thirdHasV2: thirdText.includes("v2-bravo"), deletedFailed }));',
-    ].join('\n');
-    const result = await runProcess([process.execPath, '-e', probeScript], root, {
-      environmentWith: {
-        DEVKIT_TEST_SCRATCH_OWNED: '1',
-        TMPDIR: cacheTmp,
-      },
-      timeoutMs: 60_000,
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    expect(JSON.parse(result.stdout.trim())).toEqual({
-      firstHasV1: true,
-      thirdHasV2: true,
-      deletedFailed: true,
-    });
-  });
+  test.each([
+    { form: 'portable', minify: true, recorded: { scope: 'relative' } },
+    { form: 'exact', minify: false, recorded: { scope: 'absolute' } },
+  ])(
+    'the $form runtime bundle cache reuses identical graphs and invalidates on byte mutation or module deletion',
+    async ({ minify, recorded }) => {
+      const root = await tempRoot('runtime-bundle-cache-');
+      const cacheTmp = path.join(root, 'tmp');
+      await mkdir(cacheTmp, { recursive: true });
+      const entry = path.join(root, 'entry.ts');
+      const dep = path.join(root, 'dep.ts');
+      await writeFile(dep, 'export const marker = "v1-alpha";\n');
+      await writeFile(
+        entry,
+        'import { marker } from "./dep.ts";\nconsole.log(marker);\n',
+      );
+      const artifactModule = Bun.resolveSync(
+        '../src/runtime/artifact.js',
+        import.meta.dir,
+      );
+      const probeScript = [
+        "import { createHash } from 'node:crypto';",
+        "import { readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';",
+        "import os from 'node:os';",
+        "import path from 'node:path';",
+        `import { bundleRuntimeProgram } from ${JSON.stringify(artifactModule)};`,
+        `const entry = ${JSON.stringify(entry)};`,
+        `const dep = ${JSON.stringify(dep)};`,
+        `const minify = ${JSON.stringify(minify)};`,
+        `const recorded = ${JSON.stringify({ ...recorded, path: minify ? 'dep.ts' : dep })};`,
+        'const digestOf = async (b) => createHash("sha256").update(new Uint8Array(await b.executable.arrayBuffer())).digest("hex");',
+        'const first = await bundleRuntimeProgram({ entrypoint: entry, entry: "runner.js", minify, metafile: true });',
+        'const firstText = new TextDecoder().decode(await first.executable.arrayBuffer());',
+        'const firstSha = await digestOf(first);',
+        'const cacheRoot = path.join(os.tmpdir(), "devkit-runtime-bundle-" + (process.getuid?.() ?? "shared"));',
+        'const keys = (await readdir(cacheRoot)).filter((name) => !name.startsWith("."));',
+        'if (keys.length !== 1) throw new Error("expected 1 cache key, got " + keys.length);',
+        'const metaPath = path.join(cacheRoot, keys[0], "meta.json");',
+        'const metaBefore = await stat(metaPath);',
+        'const metaDoc = JSON.parse(await readFile(metaPath, "utf8"));',
+        'const recordedDep = metaDoc.inputs.find((item) => item.scope === recorded.scope && item.path === recorded.path);',
+        'if (!recordedDep) throw new Error("imported dependency missing from cache metadata");',
+        'const second = await bundleRuntimeProgram({ entrypoint: entry, entry: "runner.js", minify, metafile: true });',
+        'const secondSha = await digestOf(second);',
+        'const metaAfterHit = await stat(metaPath);',
+        'if (secondSha !== firstSha) throw new Error("cache hit digest differed");',
+        'if (metaAfterHit.ino !== metaBefore.ino) throw new Error("expected cache hit without rewriting metadata");',
+        'if (!Object.keys(second.result.metafile?.inputs ?? {}).some((k) => path.resolve(k) === path.resolve(dep))) throw new Error("cached metafile missing dependency");',
+        'await writeFile(dep, "export const marker = \\"v2-bravo\\";\\n");',
+        'const third = await bundleRuntimeProgram({ entrypoint: entry, entry: "runner.js", minify, metafile: true });',
+        'const thirdText = new TextDecoder().decode(await third.executable.arrayBuffer());',
+        'const thirdSha = await digestOf(third);',
+        'if (thirdSha === firstSha || !thirdText.includes("v2-bravo")) throw new Error("mutated dependency did not invalidate cache");',
+        'await rm(dep);',
+        'let deletedFailed = false;',
+        'try {',
+        '  await bundleRuntimeProgram({ entrypoint: entry, entry: "runner.js", minify, metafile: true });',
+        '} catch {',
+        '  deletedFailed = true;',
+        '}',
+        'if (!deletedFailed) throw new Error("deleted dependency served stale cache");',
+        'console.log(JSON.stringify({ firstHasV1: firstText.includes("v1-alpha"), thirdHasV2: thirdText.includes("v2-bravo"), deletedFailed }));',
+      ].join('\n');
+      const result = await runProcess([process.execPath, '-e', probeScript], root, {
+        environmentWith: {
+          DEVKIT_TEST_SCRATCH_OWNED: '1',
+          TMPDIR: cacheTmp,
+        },
+        timeoutMs: 60_000,
+      });
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout.trim())).toEqual({
+        firstHasV1: true,
+        thirdHasV2: true,
+        deletedFailed: true,
+      });
+    },
+  );
 
   test('minified runtime bundle cache hits across distinct temp directories and invalidates on sibling byte mutation', async () => {
     const root = await tempRoot('runtime-bundle-cache-portable-');

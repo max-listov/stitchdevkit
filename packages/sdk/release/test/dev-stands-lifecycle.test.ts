@@ -627,7 +627,8 @@ describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idl
   }, 120_000);
 
   test('missing source files or unreadable directory yields unknown state and blocks auto-park', async () => {
-    const root = await tempRoot('dev-stands-unknown-');
+    // Outside the run scratch: the run measures it, and a directory it cannot read stops the run.
+    const root = await tempRoot.under('/tmp', 'devkit-unreadable-');
     const etcDir = path.join(root, 'etc');
     const stateRoot = path.join(root, 'state');
     const unitDir = path.join(root, 'systemd-units');

@@ -269,6 +269,7 @@ export const CORE_SUBPATH_NAMES: SubpathNames = {
     'readNodeTargetLogs',
     'readNodeTargetLogsFromClient',
   ],
+  './product': ['RELEASE_KEY_ID', 'RELEASE_PUBLIC_KEY_PEM', 'product'],
   './primitives': [
     'ActiveEpochHeader',
     'ActiveEpochJournal',

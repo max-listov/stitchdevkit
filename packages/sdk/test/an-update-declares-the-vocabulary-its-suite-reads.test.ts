@@ -146,14 +146,14 @@ describe('an update declares the vocabulary the suite it installs reads', () => 
     expect(aligned.vocabulary).toMatchObject({
       vocabulary: null,
       editable: false,
-      ready: ['en', 'ru'],
+      ready: ['en', 'zh', 'ru'],
       applied: false,
     });
     expect(aligned.contents.size).toBe(0);
     const notice = vocabularyDeclarationNotice(aligned.vocabulary ?? fail());
     expect(notice).toContain('belong to no single ready vocabulary');
     expect(notice).toContain(
-      'declare "rules": { "vocabulary": "en" } or "rules": { "vocabulary": "ru" } in .passport.json',
+      'declare "rules": { "vocabulary": "en" } or "rules": { "vocabulary": "zh" } or "rules": { "vocabulary": "ru" } in .passport.json',
     );
     expect(notice).toContain('run `devkit quality backlog --write`');
     /* No passport could have declared it to the suite being replaced: the update is not refused. */

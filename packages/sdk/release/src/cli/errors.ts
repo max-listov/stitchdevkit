@@ -93,7 +93,8 @@ export function suggestNextCommand(command: string, error: unknown): string {
   if (
     code === 'release-project-install-required' ||
     code === 'quality-project-install-required' ||
-    code === 'land-project-install-required'
+    code === 'land-project-install-required' ||
+    code === 'installable-project-install-required'
   ) {
     return 'bun install';
   }

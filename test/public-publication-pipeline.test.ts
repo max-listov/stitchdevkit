@@ -30,6 +30,7 @@ import {
 } from '../packages/sdk/release/src/node/update/release-key-ring.ts';
 import { withCompilerSlot } from '../packages/sdk/src/compiler-admission.ts';
 import { compilerThreadArguments } from '../packages/sdk/src/compiler-threads.ts';
+import { product } from '../packages/sdk/src/product-entry.ts';
 import {
   collectRuntimeDependencyNotices,
   formatThirdPartyNotices,
@@ -50,14 +51,13 @@ import {
 import {
   assemblePublicRelease,
   PUBLIC_RELEASE_INSTALLER_FILE,
-  PUBLIC_RELEASE_KEY_ID,
   PUBLIC_RELEASE_MANIFEST_FILE,
-  PUBLIC_RELEASE_PLATFORMS,
   PublicReleaseManifestSchema,
   trafficSwitchReleaseArtifacts,
   verifyPublicReleaseDirectory,
 } from '../scripts/publication-guard.ts';
 import { runReleaseKeyRingCli } from '../scripts/release-key-ring.ts';
+import { PREPARED_SDK_ENVIRONMENT } from './fixtures/prepared-sdk.ts';
 import { requireProcess, runProcess } from './fixtures/run-process.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
@@ -87,7 +87,12 @@ function firstPublicAssembly(): ReturnType<typeof assemblePublicRelease> {
       outputRoot: path.join(await fileRoots('pub-first-assembly-'), 'build-a'),
       privateKeyPem,
       publicKeyPem,
-      libraryCacheRoot: null,
+      /*
+       * Under a gate run, Wave 1 already ran an independent cold library compile into the run's
+       * cache; letting build-a read it (and populate the cached Go switch) still compares two
+       * genuinely independent builds against build-b (`libraryCacheRoot: null`).
+       */
+      ...(Bun.env[PREPARED_SDK_ENVIRONMENT] ? {} : { libraryCacheRoot: null }),
     }))();
   return firstAssembly;
 }
@@ -247,25 +252,38 @@ describe('public publication pipeline', () => {
         publicKeyPem,
         libraryCacheRoot: null,
       }),
-      // Negative control: npm publish from source refuses immediately with EPRIVATE before network.
+      /*
+       * Negative control: npm refuses a source manifest for being private, before the network. It asks
+       * for a credential first, so it is given one; without it the refusal is about the login and says
+       * nothing of `private`. It also asks the registry for the newest version, once here. The manifests alone: npm refuses the root's `overrides` before it looks.
+       */
       ...(npm
-        ? [REPOSITORY_ROOT, path.join(REPOSITORY_ROOT, 'packages/sdk')].map(
-            async (sourceDir) => {
-              const refused = await runProcess(
-                [
-                  npm,
-                  'publish',
-                  '--workspaces=false',
-                  '--registry',
-                  'http://127.0.0.1:1',
-                ],
-                sourceDir,
-                { timeoutMs: 30_000 },
-              );
-              expect(refused.exitCode).not.toBe(0);
-              expect(`${refused.stdout}\n${refused.stderr}`).toMatch(/EPRIVATE|private/i);
-            },
-          )
+        ? ['package.json', 'packages/sdk/package.json'].map(async (file, index) => {
+            const { overrides: _overrides, ...manifest } = JSON.parse(
+              await readFile(path.join(REPOSITORY_ROOT, file), 'utf8'),
+            );
+            const directory = path.join(root, `source-manifest-${index}`);
+            await mkdir(directory);
+            await writeFile(
+              path.join(directory, 'package.json'),
+              JSON.stringify(manifest),
+            );
+            const refused = await runProcess(
+              [
+                npm,
+                'publish',
+                '--workspaces=false',
+                '--fetch-retries=0',
+                '--registry',
+                'http://127.0.0.1:1',
+                '--//127.0.0.1:1/:_authToken=synthetic',
+              ],
+              directory,
+              { timeoutMs: 30_000 },
+            );
+            expect(refused.exitCode).not.toBe(0);
+            expect(refused.stderr).toContain('EPRIVATE');
+          })
         : []),
       // ShellCheck (-s sh) + syntax controls for contrib/install.sh.
       ...syntaxCommands.map(async (argv) => {
@@ -282,9 +300,13 @@ describe('public publication pipeline', () => {
     const parsedManifest = PublicReleaseManifestSchema.parse(
       JSON.parse(await readFile(buildA.manifestPath, 'utf8')),
     );
-    expect(parsedManifest.keyId).toBe(PUBLIC_RELEASE_KEY_ID);
-    expect(parsedManifest.platforms).toEqual([...PUBLIC_RELEASE_PLATFORMS]);
-    expect(parsedManifest.artifacts.map((artifact) => artifact.name)).toContain(
+    expect(parsedManifest).toMatchObject({
+      schema: 'stitch-release/1',
+      tool: product.id,
+      version: buildA.version,
+      requires: [{ tool: 'bun', version: Bun.version }],
+    });
+    expect(parsedManifest.assets.map((asset) => asset.name)).toContain(
       PUBLIC_RELEASE_INSTALLER_FILE,
     );
 
@@ -303,12 +325,12 @@ describe('public publication pipeline', () => {
     );
     /* The switch binaries are signed like the archive, and two builds made the same bytes. */
     expect(
-      parsedManifest.artifacts
-        .filter((artifact) => artifact.kind === 'node-binary')
-        .map((artifact) => [artifact.name, artifact.platforms]),
+      parsedManifest.assets
+        .filter((asset) => asset.kind === 'node-binary')
+        .map((asset) => [asset.name, asset.platform, asset.arch]),
     ).toEqual([
-      [`devkit-switch-${buildA.version}-linux-amd64`, ['linux-x64']],
-      [`devkit-switch-${buildA.version}-linux-arm64`, ['linux-arm64']],
+      [`devkit-switch-${buildA.version}-linux-amd64`, 'linux', 'x64'],
+      [`devkit-switch-${buildA.version}-linux-arm64`, 'linux', 'arm64'],
     ]);
     expect(
       await Bun.file(path.join(buildA.rollbackDir, 'rollback-note.json')).exists(),
@@ -353,7 +375,7 @@ describe('public publication pipeline', () => {
         [
           '/bin/sh',
           installScript,
-          '--dir',
+          '--from',
           buildB.releaseDir,
           '--pubkey',
           pubKeyPath,
@@ -383,9 +405,9 @@ describe('public publication pipeline', () => {
       const firstJson = JSON.parse(okInstall.stdout.trim());
       expect(firstJson).toMatchObject({
         tool: 'stitchdevkit',
-        previousVersion: null,
-        installedVersion: buildB.version,
-        changed: true,
+        fromVersion: null,
+        toVersion: buildB.version,
+        action: 'installed',
         path: path.join(binDir, 'devkit'),
         configured: false,
         warnings: [],
@@ -415,12 +437,12 @@ describe('public publication pipeline', () => {
         installationState: 'installed-unconfigured',
       });
 
-      // Idempotent repeat under bash takes the fast path, reports changed: false and preserves installed version.
+      // Idempotent repeat under bash takes the fast path, reports a noop and preserves installed version.
       const repeatInstall = await runProcess(
         [
           'bash',
           installScript,
-          '--dir',
+          '--from',
           buildB.releaseDir,
           '--pubkey',
           pubKeyPath,
@@ -438,12 +460,13 @@ describe('public publication pipeline', () => {
       const repeatJson = JSON.parse(repeatInstall.stdout.trim());
       expect(repeatJson).toMatchObject({
         tool: 'stitchdevkit',
-        previousVersion: buildB.version,
-        installedVersion: buildB.version,
-        changed: false,
+        fromVersion: buildB.version,
+        toVersion: buildB.version,
+        action: 'noop',
+        repaired: false,
       });
 
-      // Missing node_modules is honestly repaired (changed: true) rather than falsely skipped.
+      // Missing node_modules is honestly repaired (repaired: true) rather than falsely skipped.
       await rm(path.join(prefix, 'package/node_modules'), {
         recursive: true,
         force: true,
@@ -452,7 +475,7 @@ describe('public publication pipeline', () => {
         [
           '/bin/sh',
           installScript,
-          '--dir',
+          '--from',
           buildB.releaseDir,
           '--pubkey',
           pubKeyPath,
@@ -472,9 +495,10 @@ describe('public publication pipeline', () => {
       expect(repairInstall.exitCode, repairInstall.stderr).toBe(0);
       expect(JSON.parse(repairInstall.stdout.trim())).toMatchObject({
         tool: 'stitchdevkit',
-        previousVersion: buildB.version,
-        installedVersion: buildB.version,
-        changed: true,
+        fromVersion: buildB.version,
+        toVersion: buildB.version,
+        action: 'noop',
+        repaired: true,
       });
       expect(
         (await readdir(path.join(prefix, 'package/node_modules'))).length,
@@ -488,7 +512,7 @@ describe('public publication pipeline', () => {
         [
           '/bin/sh',
           installScript,
-          '--dir',
+          '--from',
           buildB.releaseDir,
           '--pubkey',
           pubKeyPath,
@@ -554,9 +578,9 @@ describe('public publication pipeline', () => {
       const uninstallJson = JSON.parse(uninstallRun.stdout.trim());
       expect(uninstallJson).toMatchObject({
         tool: 'stitchdevkit',
-        previousVersion: buildB.version,
-        installedVersion: null,
-        changed: true,
+        fromVersion: buildB.version,
+        toVersion: null,
+        action: 'uninstalled',
       });
     };
 
@@ -568,7 +592,7 @@ describe('public publication pipeline', () => {
           [
             '/bin/sh',
             installScript,
-            '--dir',
+            '--from',
             buildB.releaseDir,
             '--pubkey',
             pubKeyPath,
@@ -613,7 +637,7 @@ describe('public publication pipeline', () => {
           [
             '/bin/sh',
             installScript,
-            '--dir',
+            '--from',
             badSigDir,
             '--pubkey',
             pubKeyPath,
@@ -638,7 +662,7 @@ describe('public publication pipeline', () => {
           [
             '/bin/sh',
             installScript,
-            '--dir',
+            '--from',
             badArchiveDir,
             '--pubkey',
             pubKeyPath,

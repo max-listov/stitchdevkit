@@ -1,5 +1,6 @@
 import path from 'node:path';
 import type { probeProcessOwner } from 'stitchkit/process';
+import { readUnplannedFailures } from '../../../src/run-failure.ts';
 import {
   type NodeRunProgressSnapshot,
   NodeRunProgressSnapshotSchema,
@@ -73,10 +74,15 @@ export async function readNodeRunProgress(
       ...(input.retentionMs === undefined ? {} : { retentionMs: input.retentionMs }),
       ...(input.probeOwner === undefined ? {} : { probeOwner: input.probeOwner }),
     });
+    const unplannedFailures = await readUnplannedFailures(root, {
+      now,
+      ...(input.retentionMs === undefined ? {} : { retentionMs: input.retentionMs }),
+    });
     return NodeRunProgressSnapshotSchema.parse({
       status: 'ok',
       observedAt,
       runs,
+      unplannedFailures,
     });
   } catch (error) {
     if (error instanceof RunProgressReadError) {

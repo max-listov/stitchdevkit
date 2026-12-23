@@ -601,7 +601,7 @@ The core speaks in canonical keys; the words come from the vocabulary the passpo
 | `slice`, `audit`, `epochSummary`, `epochReleases` | epoch journal headings |
 | `placeholders`, `transferStopWords`, `absentModel` | placeholder words, stop words of a transfer condition, "model unknown" phrases |
 
-- **Ready vocabularies are data**, `packages/sdk/quality/src/locales/en.ts` and `ru.ts`, read by
+- **Ready vocabularies are data**, `packages/sdk/quality/src/locales/en.ts`, `zh.ts` and `ru.ts`, read by
   `stitchdevkit/quality/backlog/browser` (`documentVocabulary(declaration)`). A label is a string or a
   list of spellings; the first is what the writer writes and the refusal quotes. In `ru` the headings `Plan`, `Acceptance`, `Result`
   are spellings of the same section: that is how the earlier template of Russian backlogs wrote them.

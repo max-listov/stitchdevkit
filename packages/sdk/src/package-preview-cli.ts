@@ -58,6 +58,17 @@ function takeValue(args: string[], flag: string): string | undefined {
   return value;
 }
 
+function saySkipped(
+  skipped: readonly string[],
+  name: string,
+  stdout: (line: string) => void,
+): void {
+  for (const file of skipped)
+    stdout(
+      `· skipped ${file}: it declares ${name}, and nothing installs it (no workspace member, no bun.lock beside it)`,
+    );
+}
+
 /** Run `devkit preview`; exit 0 unless a preview the consumer holds is not intact. */
 export async function runPackagePreviewCli(
   argv: readonly string[],
@@ -91,6 +102,7 @@ export async function runPackagePreviewCli(
       confirm,
     });
     for (const warning of result.warnings) stdout(`⚠ ${warning}`);
+    saySkipped(result.skipped, result.receipt.name, stdout);
     const { receipt } = result;
     const origin =
       'commit' in receipt.source
@@ -111,6 +123,7 @@ export async function runPackagePreviewCli(
       ...(version === undefined ? {} : { version }),
       confirm,
     });
+    saySkipped(result.skipped, second, stdout);
     const where = result.manifests.length > 0 ? ` in ${result.manifests.join(', ')}` : '';
     stdout(
       result.status === 'dry-run'

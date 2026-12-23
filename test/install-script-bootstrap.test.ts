@@ -42,7 +42,7 @@ describe('contrib/install.sh --bootstrap-host-apps', () => {
       [
         '/bin/sh',
         INSTALL_SCRIPT,
-        '--dir',
+        '--from',
         release.releaseDir,
         '--pubkey',
         relPubKey,
@@ -69,19 +69,19 @@ describe('contrib/install.sh --bootstrap-host-apps', () => {
     const firstSummary = JSON.parse(first.stdout.trim());
     expect(firstSummary).toMatchObject({
       tool: 'stitchdevkit',
-      installedVersion: '0.99.5',
-      changed: true,
+      toVersion: '0.99.5',
+      action: 'installed',
       configured: true,
     });
 
-    // Ensure node_modules exists so the second run hits FAST_MATCH=1 (`changed: false`),
+    // Ensure node_modules exists so the second run hits FAST_MATCH=1 (`action: noop`),
     // and verify --bootstrap-host-apps STILL invokes devkit-apps-install on fast-path re-runs.
     await mkdir(path.join(prefix, 'package/node_modules'), { recursive: true });
     const second = await runProcess(
       [
         '/bin/sh',
         INSTALL_SCRIPT,
-        '--dir',
+        '--from',
         release.releaseDir,
         '--pubkey',
         relPubKey,
@@ -106,8 +106,9 @@ describe('contrib/install.sh --bootstrap-host-apps', () => {
     );
     expect(second.exitCode, second.stderr).toBe(0);
     expect(JSON.parse(second.stdout.trim())).toMatchObject({
-      installedVersion: '0.99.5',
-      changed: false,
+      toVersion: '0.99.5',
+      action: 'noop',
+      repaired: false,
       configured: true,
     });
 

@@ -3,6 +3,10 @@ import { readNamedRunSnapshot } from './run/named-run-observation.ts';
 
 export { type Actor, ActorSchema } from '../../src/actor.ts';
 export {
+  type NodeRunFailure,
+  NodeRunFailureSchema,
+} from '../../src/run-failure-contract.ts';
+export {
   type OpenRunProgressInput,
   openRunProgress,
   type RunProgressSession,
@@ -54,6 +58,19 @@ export {
   wrapRemoteDevkitRun,
 } from './node/remote-devkit-run.ts';
 export { COMMAND_NOT_STARTED_PREFIX, RUN_REFUSED_EXIT } from './node/script-run.ts';
+export { readNodePublications } from './publication/node-publications.ts';
+export {
+  type NodePublication,
+  type NodePublicationMirror,
+  NodePublicationMirrorSchema,
+  type NodePublicationPublisher,
+  NodePublicationPublisherSchema,
+  NodePublicationSchema,
+  type NodePublicationSnapshot,
+  NodePublicationSnapshotSchema,
+  type NodePublicationState,
+  NodePublicationStateSchema,
+} from './publication/node-publications-contract.ts';
 export {
   type NamedRunUnavailableReason,
   type NodeNamedRun,

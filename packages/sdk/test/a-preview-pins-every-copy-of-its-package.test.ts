@@ -2,12 +2,13 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { runProcess } from '../../../test/fixtures/run-process.ts';
+import { requireProcess, runProcess } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import { parseBunLockText } from '../src/bun-lockfile.ts';
 import { readdirOrEmpty } from '../src/fs-presence.ts';
 import { inspectPackagePreviews } from '../src/package-preview.ts';
 import { previewPackage } from '../src/package-preview-add.ts';
+import { runPackagePreviewCli } from '../src/package-preview-cli.ts';
 import { retirePackagePreview } from '../src/package-preview-retire.ts';
 
 /*
@@ -137,6 +138,69 @@ async function previewKit(root: string, build: string) {
 }
 
 describe('a package preview pins every copy of its package', () => {
+  test('and leaves alone a folder Git ignores and a template nothing installs, while a package with a lockfile is updated', async () => {
+    const root = await consumer();
+    await requireProcess(['git', 'init', '--quiet'], root);
+    await writeFile(
+      path.join(root, '.gitignore'),
+      'node_modules/\n.bun-cache/\nrehearsals/\n',
+    );
+    const kept = path.join(root, 'rehearsals/1.0.0');
+    const seen = path.join(root, 'tools/helper');
+    const manifest = `${JSON.stringify({ name: 'apart', private: true, dependencies: { [KIT]: '0.1.0' } }, null, 2)}\n`;
+    for (const directory of [kept, seen]) {
+      await mkdir(directory, { recursive: true });
+      await writeFile(path.join(directory, 'package.json'), manifest);
+    }
+    /* A template: it declares the kit and a package no registry has, and nothing installs it. */
+    const template = path.join(root, 'scripts/template');
+    const templateManifest = manifest.replace(
+      '"dependencies": {',
+      '"dependencies": {\n    "not-published-yet": "1.0.0",',
+    );
+    await mkdir(template, { recursive: true });
+    await writeFile(path.join(template, 'package.json'), templateManifest);
+    await writeFile(
+      path.join(seen, 'bunfig.toml'),
+      await readFile(path.join(root, 'bunfig.toml'), 'utf8'),
+    );
+
+    /* The lockfile is what says a standalone folder is installed. */
+    await requireProcess(['bun', 'install'], seen);
+
+    const { receipt, skipped } = await previewKit(root, 'ignored-folder');
+    expect(skipped).toEqual(['scripts/template/package.json']);
+    expect(await readdir(template)).toEqual(['package.json']);
+    expect(await readFile(path.join(template, 'package.json'), 'utf8')).toBe(
+      templateManifest,
+    );
+    expect(await readdir(kept)).toEqual(['package.json']);
+    expect(await readFile(path.join(kept, 'package.json'), 'utf8')).toBe(manifest);
+    expect(await readFile(path.join(seen, 'package.json'), 'utf8')).toContain(
+      path.basename(receipt.archive),
+    );
+    expect(await inspectPackagePreviews(root)).toEqual([{ status: 'intact', receipt }]);
+    let said = '';
+    expect(await runPackagePreviewCli([root], { stdout: (line) => (said += line) })).toBe(
+      0,
+    );
+    expect(said).not.toContain('rehearsals');
+
+    let retired = '';
+    expect(
+      await runPackagePreviewCli(
+        ['retire', KIT, '--version', '0.1.0', root, '--confirm'],
+        { stdout: (line) => (retired += line) },
+      ),
+    ).toBe(0);
+    expect(retired).toContain('skipped scripts/template/package.json');
+    expect(await readFile(path.join(template, 'package.json'), 'utf8')).toBe(
+      templateManifest,
+    );
+    expect(await readdir(kept)).toEqual(['package.json']);
+    expect(await readFile(path.join(kept, 'package.json'), 'utf8')).toBe(manifest);
+  });
+
   test('in both install roots, through a change of archive, and back to the registry', async () => {
     const root = await consumer();
     const release = path.join(root, 'scripts/release');

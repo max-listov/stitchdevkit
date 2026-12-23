@@ -2,6 +2,22 @@
 
 This register records every breaking change between published minor versions of `stitchdevkit`.
 
+## 0.324.1 → 0.325.0
+
+Adds `stitchdevkit/project` and `stitchdevkit/project/browser`, and makes a successful `devkit deploy verify` conclude the release transition it proves.
+
+| Area | Now | What to do when upgrading |
+|---|---|---|
+| Project of a directory (`stitchdevkit/project`, `stitchdevkit/project/browser`) | Adds `describeProject(directory)`, `readProjectPicture(directory, sha256)` and `repositoryKey(origin)`, with the Zod schemas of the answer on the browser-safe subpath. | Additive; replace a local copy of the passport, neighbour and picture rules with these functions. |
+| `devkit quality check` in a `public-source` repository | Refuses a letter of any script but Latin in text files and file names (`english text`). | Translate the text; name a dictionary or a catalog of translations with its reason in `rules.englishText.allow` of `.passport.json`. |
+| `devkit preview`, `devkit consumer-update`, `devkit doctor` | A standalone `package.json` in a folder Git ignores is no longer a part of the project. | Nothing, unless a package that has to be updated is ignored: stop ignoring it or declare it in `workspaces`. |
+| `install.sh` of a DevKit release | `--from <dir>` replaces `--dir`; the `--json` line has `action` (`installed`, `updated`, `noop`, `uninstalled`), `fromVersion`, `toVersion` and `repaired` instead of `previousVersion`, `installedVersion` and `changed`; an older version and a second installation at the same time are refused with exit 2. | Rename the flag and the fields in scripts that call it; to go back to an older version run `--uninstall` first. |
+| `manifest.json` of a DevKit release | `stitch-release/1` with `assets[]` (`platform`, `arch`) instead of `stitch-release-manifest/v1` with `artifacts[]` (`platforms`). | Read it with `ProductReleaseManifestSchema` of `stitchkit/products`; `devkit update` never read it. |
+| Installable products (`stitchdevkit/release/installable`, `stitchdevkit/product`, `devkit installable`, `devkit status --brief`) | Adds sealing, verifying and proving a release of the `stitch-release/1` contract, DevKit's own description and its brief status. | Additive; `stitchdevkit/release/installable` needs StitchKit 0.149.0 or newer. |
+| Publications in flight (`readNodePublications` in `stitchdevkit/release/run-observation`) | Adds a bounded reading of the running and just ended publications of the machine. | Additive; use it instead of folding the ledger with `readPublicationRuns` to draw what runs now. |
+| `readNodeRunProgress()` (`NodeRunProgressSnapshotSchema`) | An `ok` answer has a required `unplannedFailures` list. | Show it beside `runs`; add `unplannedFailures: []` to snapshots built by hand in tests. |
+| `devkit deploy verify` (`deployObserver.terminal`, `releaseTransition.stateDirectory`) | A `verified` run delivers the `verified` transition to `releaseTransition.stateDirectory` and calls `deployObserver.terminal`; a `failed` run delivers nothing and exits 1 as before. | An observer that posts to a channel now posts after `deploy verify` too; nothing to do when that is wanted. |
+
 ## 0.323.0 → 0.324.0
 
 Refuses relocated non-Next outputs that still embed `<runtimeRoot>/build-workspace`, adds optional `commands.postBuild` executed after `build-workspace` cleanup, adds the blocking `no-cjs-dirname-filename` semantic rule, and enables structural `owner-home-path` and external `--private-names` scanning in `devkit quality`.

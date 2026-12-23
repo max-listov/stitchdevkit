@@ -538,7 +538,13 @@ export async function createReleaseFixture(
         assertSafe: async () => [],
       },
       migrate: { executable: 'printf', args: ['migrate\n'] },
-      seed: { executable: 'bun', args: ['scripts/seed.ts'] },
+      seed: {
+        executable: 'sh',
+        args: [
+          '-c',
+          'if [ -z "$RUNTIME_DATA_ROOT" ]; then echo "RUNTIME_DATA_ROOT is required" >&2; exit 1; fi; mkdir -p "$RUNTIME_DATA_ROOT/runtime" "$RUNTIME_DATA_ROOT/data"; c=0; [ -f "$RUNTIME_DATA_ROOT/runtime/seed-count" ] && c=$(cat "$RUNTIME_DATA_ROOT/runtime/seed-count"); printf "%s" "$((c + 1))" > "$RUNTIME_DATA_ROOT/runtime/seed-count"; printf "yes" > "$RUNTIME_DATA_ROOT/data/seeded"',
+        ],
+      },
     },
     processes: [
       {

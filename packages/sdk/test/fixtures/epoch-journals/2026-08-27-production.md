@@ -11,55 +11,55 @@ related:
   - docs/epochs/README.md
 ---
 
-# Эпоха `production/2026-08-27`
+# Epoch `production/2026-08-27`
 
-## Шапка
+## Header
 
-Текст обезличен.
+Text anonymised.
 
-## Состояние на момент открытия
+## State at the opening
 
-Текст обезличен.
+Text anonymised.
 
-## Релизы эпохи
+## Epoch releases
 
-| SHA | активирован | сводка |
+| SHA | activated | summary |
 |---|---|---|
-| `b99faa2` | `2026-08-27T04:09Z` | Описание релиза обезличено |
-| `de8ef679` | `2026-08-29T10:05Z` | Описание релиза обезличено |
+| `b99faa2` | `2026-08-27T04:09Z` | Release description anonymised |
+| `de8ef679` | `2026-08-29T10:05Z` | Release description anonymised |
 
-### Раздел 1
+### Section 1
 
-Текст обезличен.
+Text anonymised.
 
-## Наследство прошлой эпохи
+## Left by the previous epoch
 
-Текст обезличен.
+Text anonymised.
 
-### Раздел 2
+### Section 2
 
-Текст обезличен.
+Text anonymised.
 
-## Аудит 1 (финальный) — 2026-09-01 14:12 UTC
+## Audit 1 (final) — 2026-09-01 14:12 UTC
 
-Текст обезличен.
+Text anonymised.
 
-### Числа
+### Numbers
 
-Текст обезличен.
+Text anonymised.
 
-### Классификация
+### Classification
 
-Текст обезличен.
+Text anonymised.
 
-### Раздел 3
+### Section 3
 
-Текст обезличен.
+Text anonymised.
 
-### Находки
+### Findings
 
-Текст обезличен.
+Text anonymised.
 
-## Итог эпохи
+## Epoch summary
 
-Текст обезличен.
+Text anonymised.

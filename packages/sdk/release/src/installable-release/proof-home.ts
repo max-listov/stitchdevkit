@@ -1,0 +1,226 @@
+import { mkdir, stat } from 'node:fs/promises';
+import path from 'node:path';
+import {
+  type ProductBriefStatus,
+  ProductBriefStatusSchema,
+  type ProductDescription,
+  type ProductInstallReport,
+  ProductInstallReportSchema,
+} from 'stitchkit/products';
+import type { ProductMachine } from 'stitchkit/products/install';
+import {
+  type CommandEnvironment,
+  type CommandOutcome,
+  commandText,
+  currentProcessEnvironment,
+  declaredEnvironment,
+  runFiniteCommand,
+} from '../../../src/command.ts';
+import { parseJsonOrNull } from '../../../src/json-text.ts';
+
+/** One release the proof installs, sealed with the key of the proof. */
+export interface ProofRelease {
+  readonly folder: string;
+  readonly version: string;
+  /** The installer, copied out of the folder: the one that runs is not the one a check damages. */
+  readonly installer: string;
+}
+
+/** How one run of `install.sh` ended. */
+export interface InstallerRun {
+  readonly exitCode: number | null;
+  readonly report: ProductInstallReport | null;
+  /** The last line of stderr, which the contract makes the reason of a failure. */
+  readonly reason: string;
+  readonly milliseconds: number;
+}
+
+const RUN_TIMEOUT_MS = 15 * 60_000;
+const ANSWER_TIMEOUT_MS = 30_000;
+const OUTPUT_BYTES = 8 * 1024 * 1024;
+const VERSION = /\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?/;
+
+/** What an installer needs of the machine; everything else of the environment stays out. */
+const PASSED = [
+  'USER',
+  'LOGNAME',
+  'SHELL',
+  'LANG',
+  'LC_ALL',
+  'SSL_CERT_FILE',
+  'SSL_CERT_DIR',
+  'http_proxy',
+  'https_proxy',
+  'no_proxy',
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'NO_PROXY',
+];
+
+function lastLine(outcome: CommandOutcome, channel: 'stdout' | 'stderr'): string {
+  const text = commandText(outcome, channel, { trim: true, invalid: 'replace' });
+  return text.slice(text.lastIndexOf('\n') + 1).trim();
+}
+
+/**
+ * A home folder with nothing in it. The session bus and the runtime folder of the account are not
+ * passed, so an installer that restarts a service of the user does not reach the one that runs here.
+ */
+export class ProofHome {
+  readonly #environment: CommandEnvironment;
+  readonly #temporary: string;
+
+  constructor(
+    readonly root: string,
+    private readonly product: ProductDescription,
+    /** The public key the releases of the proof are sealed with. */
+    private readonly publicKeyFile: string,
+    environment: Readonly<Record<string, string>>,
+  ) {
+    const ambient = currentProcessEnvironment();
+    this.#temporary = `${root}.tmp`;
+    this.#environment = declaredEnvironment({
+      ...Object.fromEntries(PASSED.map((name) => [name, ambient[name]])),
+      HOME: root,
+      TMPDIR: this.#temporary,
+      PATH: `${root}/.local/bin:${root}/.bun/bin:${ambient.PATH ?? '/usr/local/bin:/usr/bin:/bin'}`,
+      ...environment,
+    });
+  }
+
+  async create(): Promise<this> {
+    await mkdir(this.root, { recursive: true, mode: 0o700 });
+    await mkdir(this.#temporary, { recursive: true, mode: 0o700 });
+    return this;
+  }
+
+  /** Run the installer the way an application does; `stopAfter` ends its whole process group. */
+  async install(
+    release: ProofRelease,
+    options: {
+      readonly version?: string;
+      readonly stopAfter?: {
+        readonly milliseconds: number;
+        readonly signal: 'SIGTERM' | 'SIGKILL';
+      };
+    } = {},
+  ): Promise<InstallerRun> {
+    const started = performance.now();
+    const { stopAfter } = options;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const outcome = await runFiniteCommand({
+      argv: [
+        '/bin/bash',
+        release.installer,
+        '--version',
+        options.version ?? release.version,
+        '--pubkey',
+        this.publicKeyFile,
+        '--no-install-bun',
+        '--json',
+        '--from',
+        release.folder,
+      ],
+      cwd: this.root,
+      environment: this.#environment,
+      stdin: new Uint8Array(),
+      descendants: 'terminate-after-leader',
+      output: { capture: { maxBytes: OUTPUT_BYTES } },
+      timeoutMs: RUN_TIMEOUT_MS,
+      onLeaderStarted: (leader) => {
+        if (stopAfter === undefined) return;
+        timer = setTimeout(() => {
+          try {
+            process.kill(-leader.pid, stopAfter.signal);
+          } catch {
+            // tolerates: the installer ended before its time came; its own exit code says how.
+          }
+        }, stopAfter.milliseconds);
+      },
+    }).finally(() => clearTimeout(timer));
+    const report = ProductInstallReportSchema.safeParse(
+      parseJsonOrNull(lastLine(outcome, 'stdout')),
+    );
+    return {
+      exitCode: outcome.exitCode,
+      report: report.success ? report.data : null,
+      reason: lastLine(outcome, 'stderr'),
+      milliseconds: performance.now() - started,
+    };
+  }
+
+  /** The product's command inside this home, or `null`; a command of the machine itself is not it. */
+  async command(): Promise<string | null> {
+    const { command } = this.product;
+    const candidates = command.startsWith('~/')
+      ? [path.join(this.root, command.slice(2))]
+      : command.startsWith('/')
+        ? []
+        : ['.local/bin', '.bun/bin', 'bin'].map((bin) =>
+            path.join(this.root, bin, command),
+          );
+    for (const candidate of candidates) {
+      try {
+        if ((await stat(candidate)).isFile()) return candidate;
+      } catch {
+        // tolerates: not in this folder; the caller says what it means that it is in none.
+      }
+    }
+    return null;
+  }
+
+  async #ask(args: readonly string[]): Promise<CommandOutcome | null> {
+    const command = await this.command();
+    if (command === null) return null;
+    return await runFiniteCommand({
+      argv: [command, ...args],
+      cwd: this.root,
+      environment: this.#environment,
+      stdin: new Uint8Array(),
+      descendants: 'terminate-after-leader',
+      output: { capture: { maxBytes: OUTPUT_BYTES } },
+      timeoutMs: ANSWER_TIMEOUT_MS,
+    });
+  }
+
+  /** The version the installed command answers, or `null` when it is absent or does not answer. */
+  async version(): Promise<string | null> {
+    const outcome = await this.#ask(['--version']);
+    if (outcome?.exitCode !== 0) return null;
+    const text = commandText(outcome, 'stdout', { trim: true, invalid: 'replace' });
+    return VERSION.exec(text)?.[0] ?? null;
+  }
+
+  /** `status --brief --json`: the answer, or what is wrong with it. */
+  async briefStatus(): Promise<ProductBriefStatus | string> {
+    const outcome = await this.#ask(['status', '--brief', '--json']);
+    if (outcome === null) return 'the command is not installed';
+    if (outcome.exitCode !== 0) return `it exited ${outcome.exitCode ?? outcome.signal}`;
+    const text = commandText(outcome, 'stdout', { trim: true, invalid: 'replace' });
+    if (text.includes('\n')) return 'it printed more than one line';
+    const status = ProductBriefStatusSchema.safeParse(parseJsonOrNull(text));
+    return status.success
+      ? status.data
+      : `it does not follow the contract: ${status.error.issues[0]?.path.join('.')} ${status.error.issues[0]?.message}`;
+  }
+
+  /** This home as a machine of `stitchkit/products/install`. */
+  machine(): ProductMachine {
+    return {
+      id: path.basename(this.root),
+      run: async ({ script, signal, onOutput }) => {
+        const outcome = await runFiniteCommand({
+          argv: ['/bin/bash', '-s'],
+          cwd: this.root,
+          environment: this.#environment,
+          stdin: new TextEncoder().encode(script),
+          descendants: 'terminate-after-leader',
+          output: { stream: onOutput },
+          signal,
+        });
+        return { exitCode: outcome.exitCode };
+      },
+      shareFolder: async (folder) => folder,
+    };
+  }
+}

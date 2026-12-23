@@ -7,8 +7,10 @@ import { BUN_LOCKFILE_MAX_BYTES, parseBunLockText } from './bun-lockfile.ts';
 import { sdkDependencyOverrides } from './consumer-dependency-overrides.ts';
 import { resolveConsumerInstallRoots } from './consumer-install-roots.ts';
 import {
+  CANONICAL_RELEASE_BOUNDARY_MANIFESTS,
   discoverConsumerManifests,
   formatInstallError,
+  relativePosix,
 } from './consumer-manifest-discovery.ts';
 import {
   removeJsonProperty,
@@ -182,12 +184,44 @@ export async function unpinOverrideMatching(
 }
 
 /**
- * Every manifest of the consumer a preview considers: root, workspace members, `scripts/release(s)`,
- * and standalone non-payload boundaries so every package stays aligned with legacy detection.
+ * Whether something installs `file`: the root, a workspace member, the release runner's own folder
+ * (new ones have no lockfile yet), or a folder with a lockfile of its own. Any other `package.json`
+ * is a file that happens to be named so, such as a template another program copies elsewhere.
  */
-export async function consumerManifests(root: string): Promise<string[]> {
+async function isInstalled(root: string, file: string): Promise<boolean> {
+  const directory = path.dirname(file);
+  if (
+    directory === root ||
+    CANONICAL_RELEASE_BOUNDARY_MANIFESTS.has(relativePosix(root, file))
+  )
+    return true;
+  for (const lock of ['bun.lock', 'bun.lockb'])
+    if ((await lstatOrNull(path.join(directory, lock))) !== null) return true;
+  const { packageRoots } = await resolveConsumerInstallRoots(root, [file]);
+  return packageRoots.get(file) !== directory;
+}
+
+/**
+ * The `package.json` files of the consumer: those a preview considers (root, workspace members, the
+ * release runner and standalone folders with a lockfile), and those nothing installs, which it
+ * neither changes nor installs into and names instead.
+ */
+export async function previewManifests(
+  root: string,
+): Promise<{ installed: string[]; skipped: string[] }> {
   const discovered = await discoverConsumerManifests(root, { strict: false });
-  return discovered.manifests.map((entry) => entry.file);
+  const installed: string[] = [];
+  const skipped: string[] = [];
+  /* One that does not read stays in: its own reader names what is wrong with it. */
+  for (const { file, parsed } of discovered.manifests)
+    if (parsed === null || (await isInstalled(root, file))) installed.push(file);
+    else skipped.push(file);
+  return { installed, skipped };
+}
+
+/** The manifests of the consumer something installs. */
+export async function consumerManifests(root: string): Promise<string[]> {
+  return (await previewManifests(root)).installed;
 }
 
 /**

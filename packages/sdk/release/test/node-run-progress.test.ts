@@ -292,6 +292,7 @@ describe('node run progress observation (run-progress/v1)', () => {
       status: 'ok',
       observedAt: new Date(tick).toISOString(),
       runs: [],
+      unplannedFailures: [],
     });
   });
 

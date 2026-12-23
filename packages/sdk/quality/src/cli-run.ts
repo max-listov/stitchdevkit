@@ -5,6 +5,7 @@ import { runClientSourceNames } from './cli-client-source-names.ts';
 import { type CliCommand, CliExit, type ProcessEnvironment } from './cli-context.ts';
 import { runDeclaredRequirements } from './cli-declared-requirements.ts';
 import { runDocBlocks } from './cli-doc-blocks.ts';
+import { runEnglishText } from './cli-english-text.ts';
 import { runEpochs } from './cli-epochs.ts';
 import { runEvidence } from './cli-evidence.ts';
 import { runGateStatus } from './cli-gate-status.ts';
@@ -54,12 +55,14 @@ const OPERATIONS: Record<string, CliCommand> = {
   'gate-status': runGateStatus,
   'client-source-names': runClientSourceNames,
   'owner-leaks': runOwnerLeaks,
+  'english-text': runEnglishText,
 };
 const PATH_OPERATIONS = ['scan'];
 const JSON_OPERATIONS = new Set([
   'gate-status',
   'client-source-names',
   'owner-leaks',
+  'english-text',
   'doc-blocks',
 ]);
 

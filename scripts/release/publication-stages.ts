@@ -10,8 +10,8 @@ import {
   releaseOnGithub,
 } from 'stitchdevkit/release/library';
 import { z } from 'zod';
+import { RELEASE_KEY_ID } from '../../packages/sdk/src/product-entry.ts';
 import {
-  PUBLIC_RELEASE_KEY_ID,
   PUBLIC_RELEASE_REPOSITORY,
   trafficSwitchReleaseArtifacts,
   verifyPublicReleaseDirectory,
@@ -136,7 +136,7 @@ export async function releaseNotes(input: {
     linkBaseDir: 'packages/sdk',
     policy: { requireDate: true },
     signedAssets: async () => ({
-      keyId: PUBLIC_RELEASE_KEY_ID,
+      keyId: RELEASE_KEY_ID,
       assets: [
         {
           name: archive,
@@ -151,12 +151,12 @@ export async function releaseNotes(input: {
           trafficSwitchReleaseArtifacts(input.version).map(async (artifact) => ({
             name: artifact.name,
             sha256: await digest(artifact.name),
-            detail: `the node's traffic switch for ${artifact.platforms[0]}`,
+            detail: `the node's traffic switch for ${artifact.platform}-${artifact.cpu}`,
           })),
         )),
         {
           name: 'manifest.json',
-          detail: '`stitch-release-manifest/v1`',
+          detail: '`stitch-release/1`: every file with its platform, checksum and size',
         },
         {
           name: 'THIRD_PARTY_NOTICES.txt',

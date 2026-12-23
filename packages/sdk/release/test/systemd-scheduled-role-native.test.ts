@@ -267,12 +267,15 @@ nativeTest(
         exitCode: 'exited',
         exitStatus: '7',
       });
-      /* The node reads the failed run as a failure with systemd's verdict, and the next run due. */
+      /*
+       * The node reads the failed run as a failure with systemd's verdict, and the next run due. At
+       * the moment the timer elapses systemd names no next run, so a row read then is not it.
+       */
       const fallen = await untilRead(
         () => readRow(second, unit),
-        (row) => row.state === 'failed',
+        (row) => row.state === 'failed' && row.schedule.nextRunAt !== null,
         15_000,
-        'the row reads failed between runs',
+        'the row reads failed between runs, with the next one due',
       );
       expect(fallen.incident).toBe('scheduled-run-exit-code/exited/7');
       expect(fallen.schedule.lastRun?.exitStatus).toBe('7');

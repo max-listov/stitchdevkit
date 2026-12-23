@@ -127,6 +127,11 @@ interface NamedPlace {
  */
 const ABSOLUTE_ROOTS: readonly NamedPlace[] = [
   {
+    place: '/tmp/devkit-unreadable-',
+    because:
+      'the proof closes a directory to its own account, and the run stops when it cannot measure its scratch',
+  },
+  {
     place: '/tmp/devkit-gate-run-',
     because:
       'the whole gate runs its stages as an account without root, which must enter the project, its records and the run scratch under TMPDIR; the run scratch is root-owned 0700',

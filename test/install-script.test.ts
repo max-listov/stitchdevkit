@@ -48,9 +48,9 @@ describe('contrib/install.sh ownership and uninstall controls', () => {
     expect(noopUninstall.exitCode, noopUninstall.stderr).toBe(0);
     expect(JSON.parse(noopUninstall.stdout.trim())).toMatchObject({
       tool: 'stitchdevkit',
-      previousVersion: null,
-      installedVersion: null,
-      changed: false,
+      fromVersion: null,
+      toVersion: null,
+      action: 'noop',
     });
     expect(await readFile(foreignShimPath, 'utf8')).toBe(otherShimContent);
 
@@ -122,7 +122,7 @@ describe('contrib/install.sh ownership and uninstall controls', () => {
       [
         '/bin/sh',
         INSTALL_SCRIPT,
-        '--dir',
+        '--from',
         release.releaseDir,
         '--pubkey',
         release.pubKeyPath,
@@ -200,7 +200,7 @@ describe('contrib/install.sh ownership and uninstall controls', () => {
     );
   });
 
-  test('confirmed install uninstalls cleanly and repeat uninstall reports changed: false', async () => {
+  test('confirmed install uninstalls cleanly and repeat uninstall reports noop', async () => {
     const root = await tempRoot('install-uninstall-ok-');
     const release = await buildSignedReleaseFixture(root, 'clean');
     const prefix = path.join(root, 'prefix');
@@ -210,7 +210,7 @@ describe('contrib/install.sh ownership and uninstall controls', () => {
       [
         '/bin/sh',
         INSTALL_SCRIPT,
-        '--dir',
+        '--from',
         release.releaseDir,
         '--pubkey',
         release.pubKeyPath,
@@ -225,8 +225,8 @@ describe('contrib/install.sh ownership and uninstall controls', () => {
     );
     expect(first.exitCode, first.stderr).toBe(0);
     expect(JSON.parse(first.stdout.trim())).toMatchObject({
-      changed: true,
-      installedVersion: release.version,
+      action: 'installed',
+      toVersion: release.version,
     });
 
     const removed = await runProcess(
@@ -245,9 +245,9 @@ describe('contrib/install.sh ownership and uninstall controls', () => {
     expect(removed.exitCode, removed.stderr).toBe(0);
     expect(JSON.parse(removed.stdout.trim())).toMatchObject({
       tool: 'stitchdevkit',
-      previousVersion: release.version,
-      installedVersion: null,
-      changed: true,
+      fromVersion: release.version,
+      toVersion: null,
+      action: 'uninstalled',
     });
     expect(await Bun.file(path.join(prefix, 'package/package.json')).exists()).toBe(
       false,
@@ -271,9 +271,9 @@ describe('contrib/install.sh ownership and uninstall controls', () => {
     expect(repeat.exitCode, repeat.stderr).toBe(0);
     expect(JSON.parse(repeat.stdout.trim())).toMatchObject({
       tool: 'stitchdevkit',
-      previousVersion: null,
-      installedVersion: null,
-      changed: false,
+      fromVersion: null,
+      toVersion: null,
+      action: 'noop',
     });
 
     // Compatibility: deleting .install-state while keeping a valid matching shim still uninstalls cleanly.
@@ -281,7 +281,7 @@ describe('contrib/install.sh ownership and uninstall controls', () => {
       [
         '/bin/sh',
         INSTALL_SCRIPT,
-        '--dir',
+        '--from',
         release.releaseDir,
         '--pubkey',
         release.pubKeyPath,
@@ -312,9 +312,9 @@ describe('contrib/install.sh ownership and uninstall controls', () => {
     );
     expect(withoutState.exitCode, withoutState.stderr).toBe(0);
     expect(JSON.parse(withoutState.stdout.trim())).toMatchObject({
-      previousVersion: release.version,
-      installedVersion: null,
-      changed: true,
+      fromVersion: release.version,
+      toVersion: null,
+      action: 'uninstalled',
     });
     expect(await Bun.file(path.join(prefix, 'package/package.json')).exists()).toBe(
       false,

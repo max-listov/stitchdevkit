@@ -31,6 +31,7 @@ import { GATE_SELECTION_FILE_ENVIRONMENT, type GateSelection } from './gate-sele
 import { describeSnapshotAgreement } from './gate-snapshot.ts';
 import { prepareGateWorkspace, runOverlappingStage } from './gate-stage-execution.ts';
 import { type GateStage, gateLanes, gateStagesFor, gateWaves } from './gate-stages.ts';
+import { withTreePackages } from './gate-tree-packages.ts';
 import { withGateUmask } from './gate-umask.ts';
 import {
   formatWaveUsage,
@@ -150,18 +151,32 @@ export const GATE_BUDGET_SECONDS: Readonly<Record<GateBudgetMode, number>> = {
 
 /**
  * Which budget judges a run: the selective one for a run that owes at most a third of the test
- * files, the whole one for every other.
+ * files (and at most a third of the native and installed lanes when declared), the whole one for
+ * every other.
  *
  * A patch to a module most tests import selects most of the suite: 665 of 1017 files took 238 s
- * of suite alone where 315 took 177 s, so with its lanes it passes green and outlives 300 s. The
- * release transaction runs the gates with an empty environment, so nobody could ask for the whole
- * run instead, and such a patch could not be released at all. It still runs only what it owes; it
- * is judged as the long run it is.
+ * of suite alone where 315 took 177 s, so with its lanes it passes green and outlives 300 s.
+ * Likewise a patch to the release engine can select under a third of the suite while pulling half
+ * of the native lane (40 of 80 files). The release transaction runs the gates with an empty
+ * environment, so nobody could ask for the whole run instead, and such a patch could not be
+ * released at all. It still runs only what it owes; it is judged as the long run it is.
  */
 export function gateBudgetMode(scope: GateSelection): GateBudgetMode {
-  return scope.mode === 'selective' && scope.suite.length * 3 <= scope.total
-    ? 'selective'
-    : 'full';
+  if (scope.mode !== 'selective') return 'full';
+  if (scope.suite.length * 3 > scope.total) return 'full';
+  if (
+    scope.nativeTotal !== undefined &&
+    scope.nativeTotal > 0 &&
+    scope.native.length * 3 > scope.nativeTotal
+  )
+    return 'full';
+  if (
+    scope.laneTotal !== undefined &&
+    scope.laneTotal > 0 &&
+    scope.lane.length * 3 > scope.laneTotal
+  )
+    return 'full';
+  return 'selective';
 }
 
 /** The refusal of a green run that outlived its budget, or null inside it. */
@@ -342,7 +357,7 @@ async function runAllStages(
               XDG_CACHE_HOME: `${accountHome}/.cache`,
             })
           : null);
-      const stages = gateStagesFor(scope.mode, held, Bun.env);
+      const stages = gateStagesFor(gateBudgetMode(scope), held, Bun.env);
       const runProgress = await openRunProgress({
         kind: 'gate',
         label: 'stitchdevkit-gates',
@@ -370,45 +385,54 @@ async function runAllStages(
             report: (line) => console.log(line),
           },
           (places) =>
-            runGateStages(
-              stages,
-              (entry, overlapping) => {
-                const environment = ambientEnvironmentWith({
-                  ...BUN_INSPECTOR_STRIPPED_ENVIRONMENT,
-                  ...inherited,
-                  ...runProgress.childEnvironment(),
-                  ...(entry.workers
-                    ? { [TEST_WORKERS_ENVIRONMENT]: String(entry.workers) }
-                    : {}),
-                  ...places,
-                  [GATE_SCRATCH_ENVIRONMENT]: scratch.root,
-                  [GATE_SELECTION_FILE_ENVIRONMENT]: scopeFile,
-                  ...(!entry.requiresRoot && gateAccountGoCache
-                    ? { [GO_TOOLCHAIN_CACHE_ENVIRONMENT]: gateAccountGoCache }
-                    : {}),
-                  ...(entry.usesPreparedSdk
-                    ? { DEVKIT_TEST_PREPARED_SDK: descriptor }
-                    : {}),
-                });
-                const stage = !entry.requiresRoot
-                  ? { ...entry, argv: asGateAccount(entry.argv, runAs) }
-                  : entry;
-                return overlapping
-                  ? runOverlappingStage(stage, environment, snapshot.root)
-                  : runTerminalCommand({
-                      argv: stage.argv,
-                      cwd: snapshot.root,
-                      environment,
-                    });
-              },
-              () => runScopePeakBytes(),
+            withTreePackages(
               {
-                usage: runScopeUsage(),
-                onStep: {
-                  started: (name) => runProgress.startStep(name),
-                  finished: (name, outcome) => runProgress.finishStep(name, outcome),
-                },
+                root: snapshot.root,
+                scratchRoot: scratch.root,
+                report: (line) => console.log(line),
               },
+              (treePackages) =>
+                runGateStages(
+                  stages,
+                  (entry, overlapping) => {
+                    const environment = ambientEnvironmentWith({
+                      ...BUN_INSPECTOR_STRIPPED_ENVIRONMENT,
+                      ...inherited,
+                      ...runProgress.childEnvironment(),
+                      ...(entry.workers
+                        ? { [TEST_WORKERS_ENVIRONMENT]: String(entry.workers) }
+                        : {}),
+                      ...places,
+                      ...treePackages,
+                      [GATE_SCRATCH_ENVIRONMENT]: scratch.root,
+                      [GATE_SELECTION_FILE_ENVIRONMENT]: scopeFile,
+                      ...(!entry.requiresRoot && gateAccountGoCache
+                        ? { [GO_TOOLCHAIN_CACHE_ENVIRONMENT]: gateAccountGoCache }
+                        : {}),
+                      ...(entry.usesPreparedSdk
+                        ? { DEVKIT_TEST_PREPARED_SDK: descriptor }
+                        : {}),
+                    });
+                    const stage = !entry.requiresRoot
+                      ? { ...entry, argv: asGateAccount(entry.argv, runAs) }
+                      : entry;
+                    return overlapping
+                      ? runOverlappingStage(stage, environment, snapshot.root)
+                      : runTerminalCommand({
+                          argv: stage.argv,
+                          cwd: snapshot.root,
+                          environment,
+                        });
+                  },
+                  () => runScopePeakBytes(),
+                  {
+                    usage: runScopeUsage(),
+                    onStep: {
+                      started: (name) => runProgress.startStep(name),
+                      finished: (name, outcome) => runProgress.finishStep(name, outcome),
+                    },
+                  },
+                ),
             ),
         );
         const failedStage = rows.find((row) => row.exitCode !== 0)?.stage ?? null;

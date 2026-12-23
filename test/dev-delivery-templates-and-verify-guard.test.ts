@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { formatDevGenerationName } from '../packages/sdk/release/src/node/update/dev-build.ts';
 import { admitRun } from '../packages/sdk/release/src/run/admission.ts';
 import type {
   NodeQueueHolder,
@@ -9,15 +10,17 @@ import type {
   NodeQueueWaiter,
 } from '../packages/sdk/release/src/run/node-queue.ts';
 import { sha256Hex } from '../packages/sdk/src/canonical-json.ts';
+import { fileSha256 } from '../packages/sdk/src/file-sha256.ts';
 import {
   discoverNpmDevkitDeclarations,
   validateDeclaredPins,
 } from '../packages/sdk/src/installed-npm-declarations.ts';
 import type { NodeRunProgress } from '../packages/sdk/src/run-progress-contract.ts';
 import { assertNoActiveVerifyForConsumer } from '../scripts/dev-delivery/active-run-guard.ts';
-import { packWorkingTreeDevBuild } from '../scripts/dev-delivery/pack.ts';
+import { type PackedDevBuild, REPOSITORY_ROOT } from '../scripts/dev-delivery/pack.ts';
 import { deliverDevkitPreviewToConsumers } from '../scripts/dev-delivery.ts';
 import { linuxTest } from './fixtures/native-required.ts';
+import { packSdkArtifact } from './fixtures/pack-sdk-artifact.ts';
 import { runProcess, spawnUnderTest } from './fixtures/run-process.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
@@ -314,7 +317,21 @@ describe('dev:deliver leaves published scaffold templates untouched', () => {
     await writeFile(path.join(templateDir, 'package.json'), originalTemplatePkg);
     await writeFile(path.join(templateDir, 'bun.lock'), originalTemplateLock);
 
-    const build = await packWorkingTreeDevBuild({ runCheck: false });
+    const sdkRoot = path.join(REPOSITORY_ROOT, 'packages/sdk');
+    const packed = await packSdkArtifact(sdkRoot, path.join(root, 'packed-sdk'));
+    const sdkVersion = String(
+      JSON.parse(await readFile(path.join(sdkRoot, 'package.json'), 'utf8')).version,
+    );
+    const buildHash = await fileSha256(packed.archivePath);
+    const build: PackedDevBuild = {
+      version: sdkVersion,
+      buildHash,
+      generationName: formatDevGenerationName(sdkVersion, buildHash),
+      tarballName: path.basename(packed.archivePath),
+      tarballPath: packed.archivePath,
+      suiteRoot: path.dirname(packed.archivePath),
+      release: async () => {},
+    };
     try {
       const [delivered] = await deliverDevkitPreviewToConsumers({
         consumerRoots: [consumerRoot],

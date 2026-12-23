@@ -1,4 +1,4 @@
-import { createPublicKey, type KeyObject, sign, verify } from 'node:crypto';
+import { createPublicKey, type KeyObject, sign } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import {
   DEFAULT_GITHUB_RELEASE_ROOT_PUBLIC_KEY_PEM,
@@ -7,6 +7,7 @@ import {
   type VerifiedReleaseKeyRing,
   verifySignedReleaseKeyRing,
 } from '../packages/sdk/release/src/node/update/release-key-ring.ts';
+import { isSignedByReleaseKey } from '../packages/sdk/release/src/node/update/release-signature.ts';
 
 /**
  * Which key may sign a public release: the pinned public key, or a key of the signed release key
@@ -58,7 +59,11 @@ export function verifyPinnedReleaseSignature(
   const canonicalPem = exportEd25519SpkiPem(pinnedPublicKeyPem, 'public');
   let valid = false;
   try {
-    valid = verify(null, sumsBytes, createPublicKey(canonicalPem), signatureBytes);
+    valid = isSignedByReleaseKey({
+      signedBytes: sumsBytes,
+      signatureBytes,
+      publicKey: createPublicKey(canonicalPem),
+    });
   } catch (error) {
     throw new Error(
       `publication-guard-invalid-signature: ${error instanceof Error ? error.message : String(error)}`,

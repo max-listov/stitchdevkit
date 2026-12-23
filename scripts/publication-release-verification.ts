@@ -1,14 +1,19 @@
-import { sign } from 'node:crypto';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fileSha256 } from 'stitchdevkit';
+import {
+  type InstallableReleaseDeclaration,
+  sealInstallableRelease,
+} from 'stitchdevkit/release/installable';
+import { PRODUCT_RELEASE_FILES, type ProductReleaseManifest } from 'stitchkit/products';
 import {
   RELEASE_KEYS_FILE,
   RELEASE_KEYS_SIG_FILE,
   selectVerifiedReleaseSigningKey,
   type VerifiedReleaseKeyRing,
 } from '../packages/sdk/release/src/node/update/release-key-ring.ts';
-import { DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM } from '../packages/sdk/release/src/node/update/source-github-releases.ts';
 import { sha256Hex } from '../packages/sdk/src/canonical-json.ts';
+import { product, RELEASE_PUBLIC_KEY_PEM } from '../packages/sdk/src/product-entry.ts';
 import {
   assertValidNow,
   exportEd25519SpkiPem,
@@ -35,18 +40,12 @@ const ALLOWED_UNLISTED_ASSETS = new Set([
   RELEASE_KEYS_SIG_FILE,
 ]);
 
-interface PublicReleaseArtifactDigest {
-  readonly name: string;
-  readonly bytes: number;
-  readonly sha256: string;
-}
-
 interface ReleaseManifestLayout {
   readonly manifestFile: string;
   readonly installerFile: string;
   readonly noticesFile: string;
   readonly parseManifest: (raw: unknown) => {
-    artifacts: readonly PublicReleaseArtifactDigest[];
+    assets: ProductReleaseManifest['assets'];
   };
 }
 
@@ -88,14 +87,7 @@ export async function finalizeVerifiedPublicRelease(
       tarballName: string;
       keyId: string;
       defaultPublicKeyPem: string;
-      keyRotationPolicy: string;
-      platforms: readonly string[];
-      /** Files already in `releaseDir` that ship beside the archive, each for its own platforms. */
-      extraArtifacts?: ReadonlyArray<{
-        readonly name: string;
-        readonly kind: string;
-        readonly platforms: readonly string[];
-      }>;
+      declaration: InstallableReleaseDeclaration;
       privateKeyPem?: string;
       loadedRing: LoadedVerifiedReleaseKeyRing | null;
     },
@@ -108,86 +100,19 @@ export async function finalizeVerifiedPublicRelease(
   keyRingSignaturePath: string | null;
 }> {
   const publicKeyPem = resolveAuthorizedReleasePublicKey(input);
-  const [tarballBytes, installerBytes, noticesBytes] = await Promise.all([
-    readFile(path.join(input.releaseDir, input.tarballName)),
-    readFile(path.join(input.releaseDir, input.installerFile)),
-    readFile(path.join(input.releaseDir, input.noticesFile)),
-  ]);
-  const tarballSha256 = sha256Hex(tarballBytes);
-  const extraArtifacts = input.extraArtifacts ?? [];
-  const artifactEntries: ReadonlyArray<
-    readonly [string, string, Buffer, readonly string[]]
-  > = [
-    [input.tarballName, 'package-archive', tarballBytes, input.platforms],
-    [input.installerFile, 'installer', installerBytes, input.platforms],
-    [input.noticesFile, 'notices', noticesBytes, input.platforms],
-    ...(await Promise.all(
-      extraArtifacts.map(
-        async (
-          artifact,
-        ): Promise<readonly [string, string, Buffer, readonly string[]]> => [
-          artifact.name,
-          artifact.kind,
-          await readFile(path.join(input.releaseDir, artifact.name)),
-          artifact.platforms,
-        ],
-      ),
-    )),
-  ];
-  const artifactDigests = new Map<string, string>();
-  const manifest = input.parseManifest({
-    schema: 'stitch-release-manifest/v1',
-    tool: 'stitchdevkit',
-    version: input.version,
-    tag: `v${input.version}`,
-    keyId: input.keyId,
-    publicKeyPem,
-    keyRotationPolicy: input.keyRotationPolicy,
-    platforms: [...input.platforms],
-    artifacts: artifactEntries.map(([name, kind, bytes, platforms]) => {
-      const digest = name === input.tarballName ? tarballSha256 : sha256Hex(bytes);
-      artifactDigests.set(name, digest);
-      return {
-        name,
-        kind,
-        sha256: digest,
-        bytes: bytes.length,
-        platforms: [...platforms],
-      };
-    }),
+  const { signedWith } = await sealInstallableRelease({
+    folder: input.releaseDir,
+    product: { ...product, publicKeys: { [input.keyId]: publicKeyPem } },
+    release: input.declaration,
+    ...(input.privateKeyPem === undefined ? {} : { privateKeys: [input.privateKeyPem] }),
   });
-  const manifestText = `${JSON.stringify(manifest, null, 2)}\n`;
-  const manifestPath = path.join(input.releaseDir, input.manifestFile);
-  await writeFile(manifestPath, manifestText);
-  artifactDigests.set(input.manifestFile, sha256Hex(manifestText));
-
-  const checksumLines = [
-    input.tarballName,
-    input.installerFile,
-    input.manifestFile,
-    input.noticesFile,
-    ...extraArtifacts.map((artifact) => artifact.name),
-  ]
-    .sort()
-    .map((asset) => {
-      const digest = artifactDigests.get(asset);
-      if (digest === undefined)
-        throw new Error(`publication-guard-missing-digest: ${asset}`);
-      return `${digest}  ${asset}`;
-    });
-  const checksumsText = `${checksumLines.join('\n')}\n`;
-  const checksumsPath = path.join(input.releaseDir, 'SHA256SUMS');
-  await writeFile(checksumsPath, checksumsText);
-
-  let signaturePath: string | null = null;
-  if (input.privateKeyPem !== undefined) {
-    signaturePath = path.join(input.releaseDir, 'SHA256SUMS.sig');
-    const checksumsBytes = new Uint8Array(Buffer.from(checksumsText, 'utf8'));
-    await writeFile(
-      signaturePath,
-      new Uint8Array(sign(null, checksumsBytes, input.privateKeyPem)),
-    );
-  }
+  const tarballSha256 = await fileSha256(path.join(input.releaseDir, input.tarballName));
+  const manifestPath = path.join(input.releaseDir, PRODUCT_RELEASE_FILES.manifest);
+  const checksumsPath = path.join(input.releaseDir, PRODUCT_RELEASE_FILES.sums);
+  const signaturePath =
+    signedWith.length === 0
+      ? null
+      : path.join(input.releaseDir, PRODUCT_RELEASE_FILES.signature);
 
   let keyRingPath: string | null = null;
   let keyRingSignaturePath: string | null = null;
@@ -283,7 +208,7 @@ export async function verifyReleaseKeyRingAssets(
     verifyPinnedReleaseSignature(
       sumsBytes,
       signatureBytes,
-      input.pinnedPublicKeyPem ?? DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM,
+      input.pinnedPublicKeyPem ?? RELEASE_PUBLIC_KEY_PEM,
     );
   }
   return verifiedRing;
@@ -328,15 +253,15 @@ export async function verifyReleaseDirectoryAssets(
   const verifiedDigests = new Map<string, string>([
     [input.manifestFile, sha256Hex(manifestText)],
   ]);
-  for (const artifact of manifest.artifacts) {
+  for (const artifact of manifest.assets) {
     if (!files.includes(artifact.name)) {
       throw new Error(`publication-guard-manifest-missing-artifact: ${artifact.name}`);
     }
   }
   const artifactBuffers = await Promise.all(
-    manifest.artifacts.map((artifact) => readFile(path.join(releaseDir, artifact.name))),
+    manifest.assets.map((artifact) => readFile(path.join(releaseDir, artifact.name))),
   );
-  for (const [index, artifact] of manifest.artifacts.entries()) {
+  for (const [index, artifact] of manifest.assets.entries()) {
     const bytes = artifactBuffers[index];
     if (!bytes || bytes.length !== artifact.bytes) {
       throw new Error(`publication-guard-manifest-size-mismatch: ${artifact.name}`);

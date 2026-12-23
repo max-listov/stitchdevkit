@@ -15,7 +15,7 @@ StitchDevKit ships a single CLI binary — `devkit` — in `packages/sdk/package
 
 - **Project lifecycle:** `setup`, `deploy`, `releases`, `rollback`, `env`, `bind`, `explain`, `check`, `launch-diff`, `release`
 - **Local development & standalone processes:** `dev`, `process`, `run`
-- **Repository quality & dependencies:** `doctor`, `verify`, [`site`](./site-verification.md), `quality`, `vendored`, `artifact-gate`, `land`, `deps`, [`prisma`](./prisma-generation.md)
+- **Repository quality & dependencies:** `doctor`, `verify`, [`site`](./site-verification.md), [`installable`](./installable-release.md), `quality`, `vendored`, `artifact-gate`, `land`, `deps`, [`prisma`](./prisma-generation.md)
 - **Node & consumer management:** `status`, `update`, `source`, `hold`, `resume`, `stand-pauses`, `node-policy`, `apps`, `apps-install`, `local-check-cache-plan`, `local-check-cache-apply`, `dev-stand-next-cache-plan`, `dev-stand-next-cache-apply`, `consumer-update`, `gate-declaration`, `dependency-store`, `restore`, `hosted-archive`, `consumer-update-issuer`
 
 When a standalone compiled `devkit` binary runs a project command (`setup`, `deploy`, `releases`, `rollback`, `bind`, `explain`, `check`, `launch-diff`, `release`, `env`) inside a checkout that pins its own `stitchdevkit` installation, it delegates to that project's `bin.devkit` so release bundling and checks execute against the project's pinned version.

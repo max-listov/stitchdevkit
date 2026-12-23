@@ -24,7 +24,7 @@ describe('contrib/install.sh integrity, recovery, and owned prefix checks', () =
       [
         '/bin/sh',
         INSTALL_SCRIPT,
-        '--dir',
+        '--from',
         release.releaseDir,
         '--pubkey',
         release.pubKeyPath,
@@ -38,13 +38,13 @@ describe('contrib/install.sh integrity, recovery, and owned prefix checks', () =
       root,
     );
     expect(install1.exitCode, install1.stderr).toBe(0);
-    expect(JSON.parse(install1.stdout.trim())).toMatchObject({ changed: true });
+    expect(JSON.parse(install1.stdout.trim())).toMatchObject({ action: 'installed' });
 
     const ver1 = await runProcess([shimPath, '--version'], root);
     expect(ver1.exitCode, ver1.stderr).toBe(0);
     expect(ver1.stdout.trim()).toBe(`devkit ${release.version}`);
 
-    // Intact repeat install takes fast-path (changed: false) even when archive is absent from a sums-only dir.
+    // Intact repeat install takes fast-path (repaired: false) even when archive is absent from a sums-only dir.
     const sumsOnlyDir = path.join(root, 'sums-only');
     await mkdir(sumsOnlyDir, { recursive: true });
     await writeFile(
@@ -59,7 +59,7 @@ describe('contrib/install.sh integrity, recovery, and owned prefix checks', () =
       [
         '/bin/sh',
         INSTALL_SCRIPT,
-        '--dir',
+        '--from',
         sumsOnlyDir,
         '--pubkey',
         release.pubKeyPath,
@@ -74,9 +74,10 @@ describe('contrib/install.sh integrity, recovery, and owned prefix checks', () =
     );
     expect(fastHit.exitCode, fastHit.stderr).toBe(0);
     expect(JSON.parse(fastHit.stdout.trim())).toMatchObject({
-      previousVersion: release.version,
-      installedVersion: release.version,
-      changed: false,
+      fromVersion: release.version,
+      toVersion: release.version,
+      action: 'noop',
+      repaired: false,
     });
 
     // Deleting cli.js with intact shim and .install-state breaks fast-path -> explicit error if archive unavailable.
@@ -85,7 +86,7 @@ describe('contrib/install.sh integrity, recovery, and owned prefix checks', () =
       [
         '/bin/sh',
         INSTALL_SCRIPT,
-        '--dir',
+        '--from',
         sumsOnlyDir,
         '--pubkey',
         release.pubKeyPath,
@@ -101,12 +102,12 @@ describe('contrib/install.sh integrity, recovery, and owned prefix checks', () =
     expect(missingArchiveFail.exitCode).toBe(3);
     expect(missingArchiveFail.stderr).toContain('is missing from');
 
-    // With archive available, deleted cli.js triggers recovery (changed: true) and restores working CLI.
+    // With archive available, deleted cli.js triggers recovery (repaired: true) and restores working CLI.
     const recoverDeleted = await runProcess(
       [
         '/bin/sh',
         INSTALL_SCRIPT,
-        '--dir',
+        '--from',
         release.releaseDir,
         '--pubkey',
         release.pubKeyPath,
@@ -121,9 +122,10 @@ describe('contrib/install.sh integrity, recovery, and owned prefix checks', () =
     );
     expect(recoverDeleted.exitCode, recoverDeleted.stderr).toBe(0);
     expect(JSON.parse(recoverDeleted.stdout.trim())).toMatchObject({
-      previousVersion: release.version,
-      installedVersion: release.version,
-      changed: true,
+      fromVersion: release.version,
+      toVersion: release.version,
+      action: 'noop',
+      repaired: true,
     });
     const verRecovered = await runProcess([shimPath, '--version'], root);
     expect(verRecovered.exitCode, verRecovered.stderr).toBe(0);
@@ -135,7 +137,7 @@ describe('contrib/install.sh integrity, recovery, and owned prefix checks', () =
       [
         '/bin/sh',
         INSTALL_SCRIPT,
-        '--dir',
+        '--from',
         release.releaseDir,
         '--pubkey',
         release.pubKeyPath,
@@ -149,7 +151,10 @@ describe('contrib/install.sh integrity, recovery, and owned prefix checks', () =
       root,
     );
     expect(recoverEmpty.exitCode, recoverEmpty.stderr).toBe(0);
-    expect(JSON.parse(recoverEmpty.stdout.trim())).toMatchObject({ changed: true });
+    expect(JSON.parse(recoverEmpty.stdout.trim())).toMatchObject({
+      action: 'noop',
+      repaired: true,
+    });
 
     // Under NEED_DEPS=1 (normal Bun install with node_modules), non-empty corrupt JS is caught by `shim --version`.
     await mkdir(path.join(prefix, 'package/node_modules'), { recursive: true });
@@ -165,7 +170,7 @@ describe('contrib/install.sh integrity, recovery, and owned prefix checks', () =
       [
         '/bin/sh',
         INSTALL_SCRIPT,
-        '--dir',
+        '--from',
         sumsOnlyDir,
         '--pubkey',
         release.pubKeyPath,
@@ -178,7 +183,10 @@ describe('contrib/install.sh integrity, recovery, and owned prefix checks', () =
       root,
     );
     expect(depsFastHit.exitCode, depsFastHit.stderr).toBe(0);
-    expect(JSON.parse(depsFastHit.stdout.trim())).toMatchObject({ changed: false });
+    expect(JSON.parse(depsFastHit.stdout.trim())).toMatchObject({
+      action: 'noop',
+      repaired: false,
+    });
 
     // Negative control: syntax-corrupted non-empty cli.js fails `shim --version` and triggers recovery.
     await writeFile(cliPath, 'export const broken = ;\n');
@@ -186,7 +194,7 @@ describe('contrib/install.sh integrity, recovery, and owned prefix checks', () =
       [
         '/bin/sh',
         INSTALL_SCRIPT,
-        '--dir',
+        '--from',
         release.releaseDir,
         '--pubkey',
         release.pubKeyPath,
@@ -199,7 +207,10 @@ describe('contrib/install.sh integrity, recovery, and owned prefix checks', () =
       root,
     );
     expect(recoverCorrupt.exitCode, recoverCorrupt.stderr).toBe(0);
-    expect(JSON.parse(recoverCorrupt.stdout.trim())).toMatchObject({ changed: true });
+    expect(JSON.parse(recoverCorrupt.stdout.trim())).toMatchObject({
+      action: 'noop',
+      repaired: true,
+    });
     const verAfterCorrupt = await runProcess([shimPath, '--version'], root);
     expect(verAfterCorrupt.exitCode, verAfterCorrupt.stderr).toBe(0);
     expect(verAfterCorrupt.stdout.trim()).toBe(`devkit ${release.version}`);
@@ -221,7 +232,7 @@ describe('contrib/install.sh integrity, recovery, and owned prefix checks', () =
       [
         '/bin/sh',
         INSTALL_SCRIPT,
-        '--dir',
+        '--from',
         goodRelease.releaseDir,
         '--pubkey',
         goodRelease.pubKeyPath,
@@ -240,7 +251,7 @@ describe('contrib/install.sh integrity, recovery, and owned prefix checks', () =
       [
         '/bin/sh',
         INSTALL_SCRIPT,
-        '--dir',
+        '--from',
         brokenRelease.releaseDir,
         '--pubkey',
         brokenRelease.pubKeyPath,
@@ -279,7 +290,7 @@ describe('contrib/install.sh integrity, recovery, and owned prefix checks', () =
       [
         '/bin/sh',
         INSTALL_SCRIPT,
-        '--dir',
+        '--from',
         release1.releaseDir,
         '--pubkey',
         release1.pubKeyPath,
@@ -338,7 +349,7 @@ describe('contrib/install.sh integrity, recovery, and owned prefix checks', () =
       [
         '/bin/sh',
         INSTALL_SCRIPT,
-        '--dir',
+        '--from',
         release1.releaseDir,
         '--pubkey',
         release1.pubKeyPath,
@@ -370,7 +381,7 @@ describe('contrib/install.sh integrity, recovery, and owned prefix checks', () =
       [
         '/bin/sh',
         INSTALL_SCRIPT,
-        '--dir',
+        '--from',
         release1.releaseDir,
         '--pubkey',
         release1.pubKeyPath,
@@ -395,7 +406,7 @@ describe('contrib/install.sh integrity, recovery, and owned prefix checks', () =
       [
         '/bin/sh',
         INSTALL_SCRIPT,
-        '--dir',
+        '--from',
         release1.releaseDir,
         '--pubkey',
         release1.pubKeyPath,
@@ -410,9 +421,9 @@ describe('contrib/install.sh integrity, recovery, and owned prefix checks', () =
     );
     expect(freshInstall.exitCode, freshInstall.stderr).toBe(0);
     expect(JSON.parse(freshInstall.stdout.trim())).toMatchObject({
-      previousVersion: null,
-      installedVersion: '0.99.1',
-      changed: true,
+      fromVersion: null,
+      toVersion: '0.99.1',
+      action: 'installed',
     });
     const ver1 = await runProcess([path.join(ownedBin, 'devkit'), '--version'], root);
     expect(ver1.exitCode, ver1.stderr).toBe(0);
@@ -423,7 +434,7 @@ describe('contrib/install.sh integrity, recovery, and owned prefix checks', () =
       [
         '/bin/sh',
         INSTALL_SCRIPT,
-        '--dir',
+        '--from',
         release2.releaseDir,
         '--pubkey',
         release2.pubKeyPath,
@@ -438,9 +449,9 @@ describe('contrib/install.sh integrity, recovery, and owned prefix checks', () =
     );
     expect(updateInstall.exitCode, updateInstall.stderr).toBe(0);
     expect(JSON.parse(updateInstall.stdout.trim())).toMatchObject({
-      previousVersion: '0.99.1',
-      installedVersion: '0.99.2',
-      changed: true,
+      fromVersion: '0.99.1',
+      toVersion: '0.99.2',
+      action: 'updated',
     });
     const ver2 = await runProcess([path.join(ownedBin, 'devkit'), '--version'], root);
     expect(ver2.exitCode, ver2.stderr).toBe(0);

@@ -1,29 +1,19 @@
 import { lstat } from 'node:fs/promises';
-import { z } from 'zod';
 import { orNullWhenAbsent } from '../../../../src/fs-presence.ts';
-import { ReleasePublicationIdentitySchema } from '../../contract/observation.ts';
+import type { ReleasePublicationIdentity } from '../../contract/observation.ts';
+import { readPublicationTransitions } from '../../publication/transition-read.ts';
 import { settledDirectoryFingerprint } from '../../system/settled-directory.ts';
-import { readObservationJournal } from '../observation/observation-journal.ts';
 import {
-  cursorOf,
   observationJournalTail,
   roots,
-  sequenceOf,
 } from '../observation/observation-journal-layout.ts';
 
 /** How many of the newest publication transitions the snapshot folds. */
 const RECENT_PUBLICATION_TRANSITIONS = 200;
 
-const PublicationPayloadSchema = z.object({
-  stage: z.string().min(1),
-  state: z.enum(['running', 'verified', 'failed', 'superseded']),
-  version: z.string().min(1),
-  plannedStages: z.array(z.string().min(1)),
-});
-
 interface RecentPublication {
   readonly invocationId: string;
-  readonly identity: z.infer<typeof ReleasePublicationIdentitySchema>;
+  readonly identity: ReleasePublicationIdentity;
   readonly sha: string;
   readonly version: string;
   readonly stage: string;
@@ -100,30 +90,26 @@ async function foldRecentPublications(
   publicationRoot: string,
   window: number,
 ): Promise<readonly RecentPublication[]> {
-  const tail = await observationJournalTail(roots(publicationRoot), null);
-  if (tail.status !== 'ok' || tail.headCursor === null) return [];
-  const from = Math.max(tail.discarded, sequenceOf(tail.headCursor) - window);
-  const page = await readObservationJournal({
-    runtimeRoot: publicationRoot,
-    afterCursor: from > 0 ? cursorOf(from) : null,
-    limit: window,
-  });
-  if (page.status !== 'ok') return [];
+  const layout = roots(publicationRoot);
+  const tail = await observationJournalTail(layout, null);
+  if (tail.status !== 'ok') return [];
   const latest = new Map<string, RecentPublication>();
-  for (const record of page.records) {
-    const identity = ReleasePublicationIdentitySchema.safeParse(record.observation);
-    const payload = PublicationPayloadSchema.safeParse(record.payload);
-    if (!identity.success || !payload.success) continue;
-    const { stage, state, version, plannedStages } = payload.data;
-    latest.delete(record.invocationId);
-    latest.set(record.invocationId, {
-      invocationId: record.invocationId,
-      identity: identity.data,
-      sha: record.sha,
+  for (const outcome of await readPublicationTransitions(
+    layout,
+    tail.names.slice(-window),
+  )) {
+    if (outcome.status !== 'transition') continue;
+    const { invocationId, identity, sha, occurredAt, payload } = outcome.transition;
+    const { stage, state, version, plannedStages } = payload;
+    latest.delete(invocationId);
+    latest.set(invocationId, {
+      invocationId,
+      identity,
+      sha,
       version,
       stage,
       state: state === 'verified' && stage !== plannedStages.at(-1) ? 'running' : state,
-      updatedAt: record.occurredAt,
+      updatedAt: occurredAt,
     });
   }
   return [...latest.values()].reverse();

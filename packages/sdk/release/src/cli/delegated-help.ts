@@ -82,6 +82,11 @@ const DELEGATED_HELP_ENTRIES: ReadonlyArray<{
       'Verify a dynamic site on a local stand or compare two reports (verify|compare).',
   },
   {
+    name: 'installable',
+    description:
+      'Seal a release an application installs, verify it, or prove its install.sh (seal|verify|prove).',
+  },
+  {
     name: 'quality',
     description:
       'Run semantic quality checks, passport validation, backlog checks, and gate status.',

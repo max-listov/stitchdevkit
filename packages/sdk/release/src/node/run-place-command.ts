@@ -1,4 +1,5 @@
 import { type CommandEnvironment, runTerminalCommand } from '../../../src/index.ts';
+import { isFailedExit } from '../../../src/run-failure.ts';
 import type { RunProgressKind } from '../../../src/run-progress-contract.ts';
 import {
   environmentRecord,
@@ -87,7 +88,7 @@ export async function runInNodePlace(input: {
     ...(input.wait ? { wait: input.wait } : {}),
     report,
     ...(input.deps ? { deps: input.deps } : {}),
-    failed: (exitCode: number) => exitCode !== 0,
+    failed: isFailedExit,
     inside: (held) =>
       withPlaces(
         runPlaceEnvironment(held, {}, input.deps?.ambientEnvironment),

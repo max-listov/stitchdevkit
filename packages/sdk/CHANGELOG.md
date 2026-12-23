@@ -1,5 +1,53 @@
 # Changelog
 
+## 0.325.0 — 2026-12-23
+
+Adds one reader from a directory to its project and face, and releases DevKit by the contract applications install products by.
+
+### ⚠️ Breaking changes
+
+**Who must act:** Scripts that call DevKit's `install.sh` with `--dir` or read its `--json` line, and readers of a release's `manifest.json`.
+
+- `install.sh` takes a local release with `--from` instead of `--dir`, and its `--json` line reports `action`, `fromVersion` and `toVersion` ([publication.md](../../docs/architecture/publication.md)).
+  - It refuses an older version than the installed one and a second installation at the same time with exit code 2.
+- `manifest.json` of a DevKit release follows `stitch-release/1` instead of `stitch-release-manifest/v1`; installed nodes do not read it.
+
+### Added
+
+- Add `stitchdevkit/project` with `describeProject(directory)` and `readProjectPicture(directory, sha256)`: the project, repository, checkouts and declared face of any directory ([passport.md](../../docs/architecture/passport.md#from-a-directory-to-its-project-and-face)).
+  - Resolves a checkout by its own `identity.project` or by the neighbouring working half that names it as `source`, answers `null` when declarations disagree, shows the face a checkout declares even when it names no project, and on a repeated call with unchanged files reads no content and starts no `git` process.
+- Add `stitchdevkit/project/browser` with the Zod schemas of that answer (`ProjectDescriptionSchema`, `ProjectCheckoutSchema`, `ProjectFaceSchema`, `ProjectPictureSchema`) and no `node:` import.
+- Add `stitchdevkit/release/installable` and `devkit installable seal|verify|prove` for a product that releases by `stitch-release/1` ([installable-release.md](../../docs/architecture/installable-release.md)).
+  - `seal` writes `manifest.json`, `SHA256SUMS` and one or two signatures; `prove` runs `install.sh` in clean home folders and fails on an installer that skips the signature, installs an older version or lets two run at once.
+  - A key the product keeps as a spare is left out of the signing with `--sign-with <key id>` (`signWith`); a missing key nobody left out is still refused.
+- Add `stitchdevkit/product`: DevKit described for an installer (id, repository, command, public keys), data alone.
+- Add `devkit status --brief --json`: one line for an installer, exit code 0 in every state ([node-update.md](../../docs/architecture/node-update.md)).
+- Add `readNodePublications()` to `stitchdevkit/release/run-observation`: the publications a machine conducts now or ended within ten minutes, with who started each, its stage, plan and expected end ([release-observation.md](../../docs/architecture/release-observation.md#publications-in-flight)).
+  - Reads the end of the journal alone, joins a release reported by two registries into one, and tells a run whose publisher died from one that is still going: the conductor now records its process with every transition.
+- Add `unplannedFailures` to the answer of `readNodeRunProgress()`: failed runs that declared no plan, such as `devkit run -- <command>` ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md)).
+- Accept a `SHA256SUMS.sig` of two signatures in `devkit update` and `install.sh`, so a release can be signed with the old and the new key while the key changes.
+- Refuse text in another language in a repository that declares `public-source`: a step of `devkit quality check` and `devkit quality english-text [--staged]` for a commit hook ([quality/README.md](./quality/README.md)).
+  - A dictionary or a catalog of translations is named with its reason in `rules.englishText.allow` of `.passport.json`.
+- Add the ready Chinese vocabulary of task and journal markup, `"vocabulary": "zh"` ([passport.md](../../docs/architecture/passport.md)).
+
+### Changed
+
+- Upgrade the bundled `stitchkit` dependency to `0.149.0`, the first release with `stitchkit/products` (and `stitchkit-tui` dev dependency to `0.6.0`).
+- Resolve dependencies from the local Bun cache first during `devkit consumer-update` (`bun install --prefer-offline`); a version the cached manifest does not list is still fetched from the registry.
+
+### Fixed
+
+- Record the end of a publication in under a second on a machine with a long history ([release-observation.md](../../docs/architecture/release-observation.md)).
+  - Writing `verified` folded the whole ledger to close abandoned runs of the package: six seconds with fourteen thousand records, of the ten a journal write is given before it is reported as not recorded.
+- Leave the packages in folders Git ignores alone in `devkit preview`, `devkit consumer-update` and the other commands that look for a project's `package.json` files ([consumer-adoption.md](../../docs/architecture/consumer-adoption.md)).
+  - A copy of an older release kept in an ignored folder was pinned and installed into, and then kept `devkit preview` red.
+- Leave a `package.json` that nothing installs alone in `devkit preview add` and `retire`, and name it as skipped ([dev-delivery.md](../../docs/architecture/dev-delivery.md)).
+  - A template outside `workspaces` and without a `bun.lock` was installed into, and one dependency no registry has failed the whole command.
+- Conclude release transitions, invoke `deployObserver.terminal`, and record node observation lifecycle events after a successful `devkit deploy verify` ([release-engine.md](../../docs/architecture/release-engine.md)).
+  - Preserves `previousSha`, `processActivation`, `productRelease`, and stage timing from release metadata, writes the invocation pointer and `release.lifecycle/v1` event when an invocation ID is present, resolves node-assigned `runtimeRoot` before delivering `release-transition/v4` to `stateDirectory` and `deployObserver.terminal`, and keeps failed `deploy verify` runs silent with exit code 1.
+- Wake the resident release observer for the first record of a journal whose directory appears while its watch is being armed ([node-control-plane.md](../../docs/architecture/node-control-plane.md)).
+  - Watches a directory's ancestors before asking whether the directory exists, so its creation is always an event; the record could stay undelivered until the next change on the node.
+
 ## 0.324.1 — 2026-12-22
 
 Updates StitchKit to 0.148.2, rebuilds or guards stale packages in preview add, retries HTTP readiness on startup, and fixes changelog scans.

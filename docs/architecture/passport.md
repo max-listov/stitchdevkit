@@ -4,7 +4,7 @@ description: The current form of `.passport.json` — what it holds, why the doc
 type: architecture
 status: active
 created: 2026-09-15
-updated: 2026-12-12 13:52 +04:00
+updated: 2026-12-22 19:51 +04:00
 ---
 
 # Repository passport
@@ -120,7 +120,7 @@ has been updated to a DevKit version that knows the field.
 
 ### `rules.vocabulary` — the language tasks and journals are marked up in
 
-The value is the name of a ready vocabulary (`"en"`, `"ru"`) or an object of labels of the
+The value is the name of a ready vocabulary (`"en"`, `"zh"`, `"ru"`) or an object of labels of the
 repository's own language by canonical keys (`plan`, `acceptance`, `done`, `verified`, `moved`,
 `rejected`, `slice` and the rest — the full list is in `backlog-contract.md`, "Markup vocabulary"),
 plus `placeholders`:
@@ -137,6 +137,16 @@ lives under `rules`: the `PassportCatalogSchema` of an older release reads `rule
 rejects an unknown top-level key, so the declaration does not drop the repository from the catalog.
 A declaration of one's own with two keys of one group on the same spelling is rejected by
 `PassportSchema` with the path `rules.vocabulary`.
+
+### `rules.englishText` — where another language is on purpose
+
+A repository with `identity.policy: "public-source"` is written in English, and `devkit quality check` refuses any other
+script in it. `allow` names the files or directories where another language is the subject (a dictionary, translations),
+each with its `reason`:
+
+```json
+{ "rules": { "englishText": { "allow": [{ "path": "src/locales", "reason": "translations of the interface" }] } } }
+```
 
 ### `rules.requiredFields` — the fields a task must carry from a threshold
 
@@ -200,6 +210,44 @@ narrow reader (`presentationFromPassport`) and shows the face in `apps list --js
 "The face of a deployment"); a sparse site release carries the image in its own tree. An old passport
 without the section is parsed without adding the
 field.
+
+### From a directory to its project and face
+
+A program that knows only a directory (a terminal session, a process, a run) asks
+`describeProject(directory)` from `stitchdevkit/project`:
+
+| field | what it holds |
+| --- | --- |
+| `project` | the product key, or `null` |
+| `repository` | the repository the directory is a checkout of: its declared `repositoryId`, else its `origin` as `owner/name` |
+| `checkouts` | the project's checkouts in one directory, by name: `dir`, `repository`, `role`, `current` |
+| `presentation` | `icon`, `shortName` and `asset` (`sha256`, `bytes`, `mediaType`), or `null` |
+
+**Whose a directory is.** The nearest directory upwards that holds `.git` is the checkout, and only the
+passport at its root counts. The checkout belongs to its own `identity.project`. Without one, it
+belongs to the project of a neighbour in the same parent directory whose `source.repositoryId` names
+this repository: a public source says nothing about its private half, so the half speaks for the
+pair. Neighbours that name different projects name none. A directory in no checkout that holds
+checkouts belongs to the project every one of them belongs to. Nothing is inferred from the name of a
+directory or a repository.
+
+**Which face is shown.** The one of the directory's own checkout, then of the project's `source`, then of
+the first other checkout by name. A checkout that belongs to no project shows its own, with `project`
+`null` and no `checkouts`. A checkout that declares only a `shortName` gives way to one that
+shows an icon or a picture. A refused picture leaves the icon and the name standing with `asset: null`.
+The bytes are read separately: `readProjectPicture(directory, sha256)` answers `null` once the
+project shows another picture.
+
+**What a call costs.** A resident program may ask for every session on every pass. What was read is
+remembered by the file's device, inode, size and change times, so a call that finds nothing changed asks
+only `stat`: it reads no content and starts no `git`. A rewritten passport, a replaced picture, a new
+neighbour and a changed `origin` are seen by the next call. An answer `git` did not give in time is not
+remembered.
+
+The reader is lenient where the repository's own gate is strict: a field it refuses counts as not
+declared, and the rest of the passport stands. It covers checkouts only; a release tree has no `.git`,
+and its face comes from the node (`presentationFromPassport`, above). The schemas of the answer are in
+`stitchdevkit/project/browser`, without Node, for a client that receives the answer over a wire.
 
 ### Who reads `identity.repositoryId`
 

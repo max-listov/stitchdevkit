@@ -239,7 +239,11 @@ export async function applyLockedConsumerUpdate(
         temporary: installTemporary,
         environment: ambientEnvironmentWithoutInspector({ BUN_TMPDIR: installTemporary }),
       });
-      await installDependencies([bunExecutable, 'install'], root, installTemporary);
+      await installDependencies(
+        [bunExecutable, 'install', '--prefer-offline'],
+        root,
+        installTemporary,
+      );
       await installDependencies(
         [bunExecutable, 'install', '--frozen-lockfile', '--prefer-offline'],
         root,

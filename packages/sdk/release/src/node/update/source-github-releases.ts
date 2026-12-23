@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { readBoundedRegularFile } from '../../../../src/bounded-file.ts';
 import { sha256Hex } from '../../../../src/canonical-json.ts';
 import { DEVKIT_PACKAGE_NAME, packageArchiveName } from '../../../../src/index.ts';
+import { RELEASE_PUBLIC_KEY_PEM } from '../../../../src/product-entry.ts';
 import { ReleaseVersionSchema } from '../../../../src/release-version.ts';
 import {
   hostTrafficSwitchArchitecture,
@@ -32,17 +33,6 @@ import {
 } from './source-github-releases-signature.ts';
 import { nodeUpdateHttpBase } from './source-http.ts';
 import { NODE_UPDATE_METADATA_MAX_BYTES } from './source-metadata.ts';
-
-/**
- * Default Ed25519 public key for signed GitHub Releases (`SHA256SUMS` + `SHA256SUMS.sig`).
- * Kept in lockstep with `contrib/install.sh`.
- */
-export const DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM = [
-  '-----BEGIN PUBLIC KEY-----',
-  'MCowBQYDK2VwAyEAOVrFh/nmG6zF3h77cA9CNVjP3Y96frJxSjaG4L5qd4w=',
-  '-----END PUBLIC KEY-----',
-  '',
-].join('\n');
 
 export const DEFAULT_GITHUB_RELEASES_API_BASE = 'https://api.github.com';
 const PUBLIC_KEY_MAX_BYTES = 64 * 1024;
@@ -107,7 +97,7 @@ async function resolveGithubReleaseRootPublicKeyPem(
 async function resolveGithubReleasePublicKeyPem(publicKeyFile?: string): Promise<string> {
   const pem = publicKeyFile
     ? await readBoundedRegularFile(publicKeyFile, PUBLIC_KEY_MAX_BYTES)
-    : DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM;
+    : RELEASE_PUBLIC_KEY_PEM;
   assertEd25519PublicKeyPem(pem);
   return pem;
 }

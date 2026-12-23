@@ -99,8 +99,10 @@ export async function createConsumer(
       'quality:plugins': 'devkit quality plugins .devkit/plugins',
       gate: `bun run quality:check && ${parallelTypecheck}`,
       'release:check': 'bun run release:prepare && bun scripts/release/runner.ts check',
-      'release:prepare': 'cd scripts/release && bun install --frozen-lockfile',
-      'install:boundaries': 'bun install --frozen-lockfile && bun run release:prepare',
+      'release:prepare':
+        'cd scripts/release && bun install --frozen-lockfile --prefer-offline',
+      'install:boundaries':
+        'bun install --frozen-lockfile --prefer-offline && bun run release:prepare',
       deploy: 'bun run release:prepare && bun scripts/release/deploy.ts',
     },
     devDependencies: {

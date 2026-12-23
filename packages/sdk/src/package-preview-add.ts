@@ -39,6 +39,7 @@ import {
   readPackagePreviewReceipt,
   runPreviewCommand,
   setDeclaredSpec,
+  skippedDeclarationsOf,
 } from './package-preview.ts';
 import {
   canonicalPreviewArchiveRel,
@@ -261,6 +262,8 @@ export async function previewPackage(input: {
   status: 'dry-run' | 'previewed';
   receipt: PackagePreviewReceipt;
   warnings: string[];
+  /** Manifests that declare the package and that nothing installs: left as they are. */
+  skipped: string[];
 }> {
   const root = path.resolve(input.consumerRoot);
   return withRunScratch({ prefix: 'devkit-package-preview' }, async (scratch) => {
@@ -273,9 +276,10 @@ export async function previewPackage(input: {
     });
     const { name } = archived;
     const declarations = await declarationsOf(root, name);
+    const skipped = await skippedDeclarationsOf(root, name);
     if (declarations.length === 0)
       throw new Error(
-        `package-preview-undeclared: no manifest of ${root} declares ${name}`,
+        `package-preview-undeclared: no manifest of ${root} declares ${name}${skipped.length === 0 ? '' : ` except ${skipped.join(', ')}, which is no workspace member and has no bun.lock`}`,
       );
     const slug = packagePreviewSlug(name);
     const pinned = await rootsResolving(
@@ -326,7 +330,7 @@ export async function previewPackage(input: {
       source: archived.source,
       installedAt: new Date().toISOString(),
     });
-    if (!input.confirm) return { status: 'dry-run', receipt, warnings };
+    if (!input.confirm) return { status: 'dry-run', receipt, warnings, skipped };
 
     const directory = path.join(root, VENDOR_DIR_REL, slug);
     const previewsDir = path.join(root, PACKAGE_PREVIEW_DIR_REL);
@@ -485,6 +489,6 @@ export async function previewPackage(input: {
       }
     }
     await cleanupLegacyFormsForPackage(root, name);
-    return { status: 'previewed', receipt, warnings };
+    return { status: 'previewed', receipt, warnings, skipped };
   });
 }

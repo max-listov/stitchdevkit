@@ -8,6 +8,22 @@ import type { SubpathNames } from './fixtures/public-names.ts';
  */
 
 export const QUALITY_SUBPATH_NAMES: SubpathNames = {
+  './project': [
+    'ProjectPictureContent',
+    'describeProject',
+    'readProjectPicture',
+    'repositoryKey',
+  ],
+  './project/browser': [
+    'ProjectCheckout',
+    'ProjectCheckoutSchema',
+    'ProjectDescription',
+    'ProjectDescriptionSchema',
+    'ProjectFace',
+    'ProjectFaceSchema',
+    'ProjectPicture',
+    'ProjectPictureSchema',
+  ],
   './quality/backlog': [
     'BacklogContractInput',
     'BacklogContractInputSchema',

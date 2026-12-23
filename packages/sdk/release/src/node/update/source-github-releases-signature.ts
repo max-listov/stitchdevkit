@@ -1,5 +1,6 @@
-import { createPublicKey, type KeyObject, verify } from 'node:crypto';
+import { createPublicKey, type KeyObject } from 'node:crypto';
 import { NodeUpdateRefusal } from './refusal.ts';
+import { isSignedByReleaseKey } from './release-signature.ts';
 
 /**
  * What a signed GitHub Release proves about its assets: `SHA256SUMS` is signed by an Ed25519 key,
@@ -63,12 +64,11 @@ export function verifyGithubReleaseChecksums(input: {
 }): Map<string, string> {
   let valid = false;
   try {
-    valid = verify(
-      null,
-      input.sumsBytes,
-      createPublicKey(input.publicKeyPem),
-      input.signatureBytes,
-    );
+    valid = isSignedByReleaseKey({
+      signedBytes: input.sumsBytes,
+      signatureBytes: input.signatureBytes,
+      publicKey: createPublicKey(input.publicKeyPem),
+    });
   } catch (error) {
     throw new NodeUpdateRefusal('source-verification', {
       qualifier: 'invalid-signature',

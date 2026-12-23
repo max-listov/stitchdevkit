@@ -82,14 +82,25 @@ export function walk(
   visit: (node: AstNode, ancestors: readonly AstNode[]) => void,
   ancestors: readonly AstNode[] = [],
 ): void {
-  visit(node, ancestors);
-  const inside = [...ancestors, node];
-  for (const [key, value] of Object.entries(node)) {
-    if (key === 'type' || key === 'start' || key === 'end') continue;
-    if (Array.isArray(value)) {
-      for (const item of value) if (isNode(item)) walk(item, visit, inside);
-    } else if (isNode(value)) walk(value, visit, inside);
-  }
+  const trail: AstNode[] = [...ancestors];
+  const visitNode = (current: AstNode): void => {
+    visit(current, trail);
+    trail.push(current);
+    for (const key in current) {
+      if (key === 'type' || key === 'start' || key === 'end') continue;
+      const value = current[key];
+      if (Array.isArray(value)) {
+        for (let index = 0; index < value.length; index += 1) {
+          const item = value[index];
+          if (isNode(item)) visitNode(item);
+        }
+      } else if (isNode(value)) {
+        visitNode(value);
+      }
+    }
+    trail.pop();
+  };
+  visitNode(node);
 }
 
 interface ParseResult {

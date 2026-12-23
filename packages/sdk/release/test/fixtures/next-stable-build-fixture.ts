@@ -244,6 +244,8 @@ function nextConfigSource(bundler: 'webpack' | 'turbopack', countsFile: string):
     return `module.exports = {
   images: { unoptimized: true },
   productionBrowserSourceMaps: false,
+  // Fixture verifies next start (not standalone NFT packaging); skip tracing node_modules.
+  outputFileTracingExcludes: { '*': ['**/*'] },
   experimental: {
     cpus: 1,
     serverMinification: false,
