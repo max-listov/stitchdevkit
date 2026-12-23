@@ -21,7 +21,7 @@ the installation imported by their entrypoint. Operational release runners expli
 DevKit's installation, even when application dependencies are available beside their entry.
 The public `buildReleaseArtifact` and pre-deploy check select that ownership automatically.
 Application programs use their entrypoint's installation. A bundle importing two physical
-native loaders is refused. SDK dependencies are installed normally. Self-contained operational programs package
+native loaders is refused ([Bundling a program that imports DevKit](#bundling-a-program-that-imports-devkit)). SDK dependencies are installed normally. Self-contained operational programs package
 their own runtime inputs and native companions. Optional host tools remain the consumer's responsibility.
 
 The updater declared by package bin metadata is standalone Bun JavaScript. It runs
@@ -83,6 +83,29 @@ Public CLI and API entrypoints:
   attestation still holds for the working tree; `verifySelf` executes the declared gate and binds it.
   `candidateGateProof` says whether the attestation proves a commit; naming a product release
   requires it, and the node's own gates still run.
+
+### Bundling a program that imports DevKit
+
+DevKit installs the StitchKit it was proven on, and a project installs its own. Side by side they are
+fine; in one bundle they are two native loaders, and StitchKit refuses to package it:
+
+```text
+Native packaging of stitchkit <yours> (…) met the Darwin loader of stitchkit <DevKit's> (…/stitchdevkit/node_modules/stitchkit)
+```
+
+Put `programStitchkitProvider` first in the `plugins` of the build. Every StitchKit import of the bundle,
+DevKit's included, then comes from the project's installation, whatever version each of them has:
+
+```ts
+import { programStitchkitProvider } from 'stitchdevkit/program-stitchkit';
+
+await Bun.build({
+  entrypoints: [entrypoint],
+  plugins: [programStitchkitProvider(entrypoint), native.plugin],
+});
+```
+
+`overrides` for StitchKit are not needed. An export the project's version lacks fails the build by name.
 
 ### A site of files
 

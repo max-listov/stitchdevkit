@@ -348,6 +348,70 @@ describe('import boundary guard', () => {
   });
 });
 
+describe('an internal name of a package', () => {
+  test('a name the nearest manifest declares in `imports` passes, and any other names that manifest', async () => {
+    const root = await workspaceFixture();
+    await writeFile(
+      join(root, 'package.json'),
+      JSON.stringify({
+        name: 'fixture-root',
+        workspaces: ['packages/*'],
+        imports: { '#root-only': './root.js' },
+      }),
+    );
+    await writeFile(
+      join(root, 'packages/backend/package.json'),
+      JSON.stringify({
+        name: '@fixture/backend',
+        dependencies: { zod: '4.0.0' },
+        imports: {
+          '#native': './native.cjs',
+          '#parts/*': './src/parts/*.ts',
+          '#parts/closed/*': null,
+          '#schema': { node: 'zod', default: './src/schema.ts' },
+          '#sibling': '@fixture/shared',
+          '#phantom': { bun: 'left-pad', default: './src/pad.ts' },
+        },
+      }),
+    );
+    await writeFile(
+      join(root, 'packages/backend/src/internal.ts'),
+      `import native from '#native';
+import { part } from '#parts/deep/one';
+import { schema } from '#schema';
+import { sibling } from '#sibling';
+import { pad } from '#phantom';
+import { missing } from '#missing';
+import { above } from '#root-only';
+import { closed } from '#parts/closed/one';
+export { above, closed, missing, native, pad, part, schema, sibling };
+`,
+    );
+    const violations = await findImportBoundaryViolations([join(root, 'packages')]);
+    expect(
+      violations.map(({ line, packageName, specifier }) => [
+        line,
+        packageName,
+        specifier,
+      ]),
+    ).toEqual([
+      [5, 'left-pad', '#phantom'],
+      [6, '#missing', '#missing'],
+      [7, '#root-only', '#root-only'],
+      [8, '#parts/closed/one', '#parts/closed/one'],
+    ]);
+    const cli = join(import.meta.dir, '../src/semantic-cli.ts');
+    const named = await runProcess(
+      [process.execPath, cli, 'imports', join(root, 'packages')],
+      root,
+    );
+    expect(named.exitCode).toBe(1);
+    expect(named.stderr).toContain(
+      "#missing is not declared in packages/backend/package.json (import '#missing')",
+    );
+  });
+});
+
 describe('the import boundary refuses what it cannot read', () => {
   test('a file that cannot be parsed is refused by name, never skipped', async () => {
     const root = await workspaceFixture();

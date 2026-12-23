@@ -4,6 +4,9 @@ import type { ChangelogIssue, ChangelogSection } from './changelog-contract.ts';
 import { ChangelogSectionSchema } from './changelog-contract.ts';
 import { extractChangelogSummary } from './changelog-summary.ts';
 
+/** The largest changelog a reader takes from the disk: a project of many years keeps its history. */
+export const CHANGELOG_MAX_BYTES = 64 * 1024 * 1024;
+
 type Section = { value: ChangelogSection; lines: string[] };
 type Fence = { marker: string; openingLine: number; metadata: string[] | null };
 

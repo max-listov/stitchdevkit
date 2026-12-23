@@ -628,6 +628,14 @@ became `const accepted = true`, and a field made of it turned from `true` into `
 `package.json` depends on React, and a method called `usePolicy` in server code is not a hook. The `core`
 profile has no such judgement and keeps the rule on everywhere.
 
+Three recommended rules of Biome are off in the strict profile, because what they refuse is often right:
+
+- `useDomNodeTextContent`: `innerText` is the text a reader sees, with its line breaks; `textContent` also
+  holds hidden text and has no lines.
+- `noNoninteractiveTabindex`: a scrollable region needs `tabIndex={0}`, or the keyboard cannot scroll it.
+- `noTemplateCurlyInString`: `'${SHELL:-/bin/bash} -l'` is a shell command. `forgotten-backticks` below
+  looks for the mistake itself.
+
 An annotation over unchecked JSON is an assertion without the word. `JSON.parse(text)` and
 `await response.json()` return `any`, so `const config: Config = JSON.parse(text)` promises a shape
 nobody looked at. The semantic rule `unchecked-json-type` refuses it in product code, through a member
@@ -641,6 +649,17 @@ const config = ConfigSchema.parse(value);
 A value somebody did check carries `// unchecked-json: <reason>`; a reason that explains nothing is
 refused too. The rule reads variable and class field declarations by their syntax. It does not follow a
 value that is returned, assigned later or passed to a function.
+
+## Forgotten backticks
+
+`'Hello, ${name}'` in ordinary quotes shows the reader the placeholder. The semantic rule
+`forgotten-backticks` refuses it in product code and scripts where `name` is a value the line can read: an
+import, a variable, a parameter. A name unknown at that place belongs to another language, such as a shell
+command or a piece of another program's source, and passes.
+
+A placeholder that is looked for passes too: the first argument of `replace`, `includes`, `split` and
+their like, a side of `===`, a key of an object. Any other one meant as text carries
+`// not-a-template: <reason>`; a reason that explains nothing is refused.
 
 ## Loading a module late
 

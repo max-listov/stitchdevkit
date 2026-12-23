@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.329.0 — 2026-12-23
+
+Drops three lint rules that refused correct code, reads internal package names and long changelogs, and moves to StitchKit 0.150.0.
+
+### ⚠️ Breaking changes
+
+**Who must act:** Repositories on the strict profile that hold `'${name}'` in ordinary quotes where `name` is a value of the file, or that carry `biome-ignore` comments for the three rules below.
+
+- `devkit quality check` refuses a placeholder of a visible name in an ordinary string (`forgotten-backticks`); write it in backticks, or say whose placeholder it is with `// not-a-template: <reason>` ([quality/README.md](./quality/README.md#forgotten-backticks)).
+
+### Changed
+
+- Turn off `noTemplateCurlyInString`, `useDomNodeTextContent` and `noNoninteractiveTabindex` in the strict profile: a shell command, a reading of the visible text and a scrollable region reached by the keyboard are correct code ([quality/README.md](./quality/README.md#assertions-and-as-const)).
+- Upgrade the bundled `stitchkit` dependency to `0.150.0` (and the `stitchkit-tui` dev dependency to `0.6.1`).
+- Show in the README how a project on another StitchKit bundles a program that imports DevKit, without `overrides` ([README.md](./README.md#bundling-a-program-that-imports-devkit)).
+
+### Fixed
+
+- Accept an import of `#name` that the `imports` field of the nearest `package.json` declares, and ask that a package it leads to is declared too ([quality-adoption.md](../../docs/architecture/quality-adoption.md)).
+- Read a changelog of up to 64 MiB in `devkit quality check`; one over 1 MiB stopped the check.
+- Say why a bounded file is refused: its size and the limit, that it is empty, or how many hard links it has.
+
 ## 0.328.0 — 2026-12-23
 
 Refuses a check that no lint rule took part in, connects the lint rules by one command, and lets honest narrowing pass.

@@ -1,6 +1,9 @@
 import path from 'node:path';
 import { ChangelogReadError } from '../../release/src/changelog/changelog-error.ts';
-import { readChangelogSections } from '../../release/src/release/changelog.ts';
+import {
+  CHANGELOG_MAX_BYTES,
+  readChangelogSections,
+} from '../../release/src/release/changelog.ts';
 import { readBoundedRegularFileOrNull } from '../../src/bounded-file.ts';
 import { workspaceManifestFiles } from '../../src/consumer-install-roots.ts';
 import { changelogSummaryLane } from './cli-lanes.ts';
@@ -40,7 +43,7 @@ export async function checkChangelogs(
   let files = 0;
   for (const directory of directories) {
     const changelog = path.join(directory, 'CHANGELOG.md');
-    const markdown = await readBoundedRegularFileOrNull(changelog);
+    const markdown = await readBoundedRegularFileOrNull(changelog, CHANGELOG_MAX_BYTES);
     if (markdown === null) continue;
     files += 1;
     const file = path.relative(root, changelog).replaceAll('\\', '/');

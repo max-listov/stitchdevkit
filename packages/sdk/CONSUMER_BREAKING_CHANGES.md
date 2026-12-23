@@ -2,6 +2,15 @@
 
 This register records every breaking change between published minor versions of `stitchdevkit`.
 
+## 0.328.0 → 0.329.0
+
+Replaces a lint rule that refused shell commands with one that looks for forgotten backticks.
+
+| Area | Now | What to do when upgrading |
+|---|---|---|
+| `'${name}'` in ordinary quotes in product code and scripts | Refused where `name` is an import, a variable or a parameter the line can read (`forgotten-backticks`). | Write the string in backticks, or add `// not-a-template: <reason>`. |
+| `noTemplateCurlyInString`, `useDomNodeTextContent`, `noNoninteractiveTabindex` | Off in the strict profile. | Delete their `biome-ignore` comments and their lines in `biome.json`. |
+
 ## 0.327.1 → 0.328.0
 
 Refuses a check that no lint rule took part in, and asks a reason for a late load and for a type over unchecked JSON.

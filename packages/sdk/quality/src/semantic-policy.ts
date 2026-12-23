@@ -13,6 +13,7 @@ import {
   TypeDeclarations,
   type TypeModule,
 } from './semantic-empty-default-types.ts';
+import { forgottenBackticks } from './semantic-forgotten-backticks.ts';
 import { unexplainedLoads } from './semantic-load-on-demand.ts';
 import { nameAliases } from './semantic-name-aliases.ts';
 import { runtimeNamespaces } from './semantic-namespaces.ts';
@@ -381,6 +382,8 @@ export function findSemanticFindings(
         findings.push({ rule: 'load-on-demand-reason', severity: 'error', file, ...hit });
       for (const hit of uncheckedJsonTypes(parsed.program, source, parsed.comments))
         findings.push({ rule: 'unchecked-json-type', severity: 'error', file, ...hit });
+      for (const hit of forgottenBackticks(parsed.program, source, parsed.comments))
+        findings.push({ rule: 'forgotten-backticks', severity: 'error', file, ...hit });
     }
     for (const { node, detail } of legacyZodCalls(parsed.program)) {
       findings.push({

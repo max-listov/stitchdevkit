@@ -99,3 +99,31 @@ export function View({ start }: { start: string | null }) {
     'packages/web/src/view.tsx',
   ]);
 });
+
+test('visible text, a scrollable region reached by the keyboard and a shell command are correct code', async () => {
+  const root = await project({
+    'package.json': '{"name":"web","dependencies":{"react":"19.0.0"}}\n',
+    'src/table.tsx': `export const thirdLine = (card: HTMLElement) => card.innerText.split('\\n')[2];
+export function Table() {
+  return (
+    <div role='region' aria-label='Prices' tabIndex={0}>
+      <table />
+    </div>
+  );
+}
+`,
+    'src/shell.ts': "export const shell = '${SHELL:-/bin/bash} -l';\n",
+    'src/image.tsx': "export const Photo = () => <img src='/a.png' />;\n",
+  });
+  const read = await biome(
+    root,
+    'lint',
+    '--error-on-warnings',
+    'src/table.tsx',
+    'src/shell.ts',
+  );
+  expect(read.stderr + read.stdout).not.toContain('lint/');
+  expect(read.exitCode).toBe(0);
+  /* The other accessibility rules still judge. */
+  expect((await biome(root, 'lint', 'src/image.tsx')).stderr).toContain('useAltText');
+});

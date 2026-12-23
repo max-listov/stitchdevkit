@@ -140,7 +140,6 @@ export const ARTIFACT_STREAM_SCRIPT = [
   'set -o pipefail',
   'attributes=()',
   'case "$(tar --version 2>/dev/null)" in *bsdtar*) attributes=(--no-xattrs --no-mac-metadata --no-acls --no-fflags) ;; esac',
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: a bash array expansion, not a template
   'COPYFILE_DISABLE=1 tar "${attributes[@]}" -cf - -C "$1" --null -T "$2" | "${@:3}"',
 ].join('; ');
 

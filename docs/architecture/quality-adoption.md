@@ -378,7 +378,9 @@ manifest chain of its boundary — the file's own `package.json` or any ancestor
 up to and including the workspace root (a hoisted root dependency is installable by construction).
 Declarations in `dependencies`, `devDependencies`, `peerDependencies`,
 `optionalDependencies` satisfy it; the names of the repository's workspace packages always satisfy it.
-Not counted as packages: relative imports, `node:*`/`bun:*` and builtin modules. A subpath
+Not counted as packages: relative imports, `node:*`/`bun:*` and builtin modules. A `#name` is an
+internal name of the package: the `imports` field of the nearest `package.json` declares it, exactly or by
+a `*` pattern, and no manifest above it counts. When it leads to a package, that package is declared too. A subpath
 (`pkg/sub`) reduces to the package name. Caught are a static import, `export … from`,
 `import type`, a dynamic `import('pkg')` and `require('pkg')` with a string literal;
 a computed specifier is skipped. The list of files is the same git path as for the

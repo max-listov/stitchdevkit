@@ -115,6 +115,12 @@ export const SEMANTIC_RULES = [
     summary: 'declared type(s) over unchecked JSON',
     hint: 'JSON.parse and response.json() return any: declare the value unknown and read it through a schema, or document // unchecked-json: <reason>.',
   },
+  {
+    id: 'forgotten-backticks',
+    severity: 'error',
+    summary: 'placeholder(s) of a visible name in an ordinary string',
+    hint: 'Write the string in backticks; a placeholder meant as text needs // not-a-template: <reason>.',
+  },
 ] satisfies readonly SemanticRule[];
 
 export type SemanticRuleId = (typeof SEMANTIC_RULES)[number]['id'];

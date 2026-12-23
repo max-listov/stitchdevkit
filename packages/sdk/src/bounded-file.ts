@@ -102,7 +102,7 @@ export async function readBoundedRegularBytes(
     const metadata = fstatSync(descriptor);
     if (!metadata.isFile())
       throw new BoundedFileReadError(
-        `Bounded origin file is invalid: ${file}`,
+        `Bounded origin file is invalid: ${file} is not a regular file`,
         'not-regular-file',
       );
     let verifiedCompanion = false;
@@ -115,15 +115,18 @@ export async function readBoundedRegularBytes(
         ));
       if (!verifiedCompanion)
         throw new BoundedFileReadError(
-          `Bounded origin file is invalid: ${file}`,
+          `Bounded origin file is invalid: ${file} has ${metadata.nlink} hard links`,
           'hard-linked',
         );
     }
     if (metadata.size < 1)
-      throw new BoundedFileReadError(`Bounded origin file is invalid: ${file}`, 'empty');
+      throw new BoundedFileReadError(
+        `Bounded origin file is invalid: ${file} is empty`,
+        'empty',
+      );
     if (metadata.size > maxBytes)
       throw new BoundedFileReadError(
-        `Bounded origin file is invalid: ${file}`,
+        `Bounded origin file is invalid: ${file} is ${metadata.size} bytes, over the limit of ${maxBytes}`,
         'too-large',
       );
     const bytes = Buffer.alloc(metadata.size + 1);

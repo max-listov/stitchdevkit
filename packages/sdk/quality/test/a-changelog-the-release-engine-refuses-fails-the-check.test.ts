@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { readBoundedRegularFileOrNull } from '../../src/bounded-file.ts';
 import { checkChangelogs } from '../src/changelog-check.ts';
 
 /*
@@ -55,4 +56,22 @@ test('changelogs the engine reads pass, and a duplicated version is named by fil
     files: 0,
     findings: [],
   });
+});
+
+test('a changelog of many years is read whole, and a file over a limit is refused with both numbers', async () => {
+  const history = Array.from(
+    { length: 12_000 },
+    (_, index) => `## 1.${12_000 - index}.0\n\n- ${'What changed. '.repeat(7)}\n`,
+  ).join('\n');
+  const root = await repository({
+    'package.json': WORKSPACE,
+    'CHANGELOG.md': `# Changelog\n\n${history}`,
+  });
+  const file = path.join(root, 'CHANGELOG.md');
+  const { size } = Bun.file(file);
+  expect(size).toBeGreaterThan(1_048_576);
+  expect(await checkChangelogs(root)).toEqual({ files: 1, findings: [] });
+  await expect(readBoundedRegularFileOrNull(file)).rejects.toThrow(
+    `${file} is ${size} bytes, over the limit of 1048576`,
+  );
 });

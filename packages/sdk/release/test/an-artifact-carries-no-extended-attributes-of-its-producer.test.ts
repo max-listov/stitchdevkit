@@ -27,7 +27,6 @@ const producerTest = testRequiring(
 const WARNING = 'Ignoring unknown extended header keyword';
 /** The negative control: the stream without the attribute flags, as bsdtar was given it before. */
 const WITHOUT_ATTRIBUTE_FLAGS =
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: a bash expansion of the positional parameters, not a template
   'set -o pipefail; COPYFILE_DISABLE=1 tar -cf - -C "$1" --null -T "$2" | "${@:3}"';
 
 async function world() {

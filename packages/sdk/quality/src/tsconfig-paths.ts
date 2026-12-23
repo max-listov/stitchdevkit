@@ -195,9 +195,10 @@ function readEffectiveConfig(
 
 /**
  * TypeScript picks the longest matching prefix, and an exact pattern beats any
- * wildcard. A pattern carries at most one `*`.
+ * wildcard. A pattern carries at most one `*`. Node reads the `imports` of a
+ * `package.json` by the same rule.
  */
-function matchPattern(
+export function matchPattern(
   patterns: Array<{ pattern: string; targets: string[] }>,
   specifier: string,
 ): { targets: string[]; capture: string; wildcard: boolean } | null {

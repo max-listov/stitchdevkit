@@ -77,10 +77,12 @@
         "noImgElement": "off",
         "noJsxPropsBind": "off",
         "noNamespaceImport": "error",
-        "noReExportAll": "error"
+        "noReExportAll": "error",
+        "useDomNodeTextContent": "off"
       },
       "a11y": {
         "noLabelWithoutControl": "off",
+        "noNoninteractiveTabindex": "off",
         "noStaticElementInteractions": "off",
         "noSvgWithoutTitle": "off",
         "useButtonType": "off",
@@ -121,6 +123,7 @@
         "noRedeclare": "error",
         "noShadowRestrictedNames": "error",
         "noSparseArray": "error",
+        "noTemplateCurlyInString": "off",
         "noThenProperty": "off",
         "noUnsafeDeclarationMerging": "error",
         "noUnsafeNegation": "error",

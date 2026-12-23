@@ -310,7 +310,6 @@ describe('a release target is entered only through one ssh builder', () => {
       ],
       ["runStageCommand({ command: 'cat', args: [config.project.sshHost, 'file'] });", 1],
       [
-        // biome-ignore lint/suspicious/noTemplateCurlyInString: the source of a fixture file, whose template literal is the shape under test
         "runStageCommand({ command: 'scp', args: ['a', `${config.project.sshHost}:/tmp/`] });",
         2,
       ],
@@ -328,7 +327,6 @@ describe('a release target is entered only through one ssh builder', () => {
       ["runStageCommand({ command: client, args: ['host'] });", 1],
       ["Bun.spawn([client, 'host']);", 1],
       [
-        // biome-ignore lint/suspicious/noTemplateCurlyInString: the source of a fixture file, whose template literal is the shape under test
         "runStageCommand({ command: 'bash', args: ['-c', `ssh ${config.project.sshHost} true`] });",
         1,
       ],
@@ -400,9 +398,7 @@ describe('a release target is entered only through one ssh builder', () => {
         'runFiniteCommand({ argv: [remote.command, ...remote.args] });',
         "runStageCommand({ command: 'bash', args: ['-c', 'script', 'name', remote.command, ...remote.args] });",
         'declare const previousSha: string; declare const sha: string;',
-        // biome-ignore lint/suspicious/noTemplateCurlyInString: the source of a fixture file, whose template literal is the shape under test
         "runStageCommand({ command: 'git', args: ['diff', `${previousSha}..${sha}`, '--'] });",
-        // biome-ignore lint/suspicious/noTemplateCurlyInString: the source of a fixture file, whose template literal is the shape under test
         "const sources = [{ kind: 'ssh', detail: `${remote.command} over ssh` }, String('ssh')];",
       ].join('\n'),
       inspect,

@@ -1,7 +1,10 @@
 import { expect, test } from 'bun:test';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import type { createNativePackaging } from 'stitchkit/files/packaging';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
+import { loadOnDemand } from '../src/load-on-demand.ts';
+import { devkitPackageRoot } from '../src/package-root.ts';
 import { programStitchkitProvider } from '../src/program-stitchkit.ts';
 
 const tempRoot = temporaryRoots();
@@ -80,4 +83,65 @@ test('a program with no StitchKit of its own is built exactly as without the plu
   expect(await bundled(entrypoint, [programStitchkitProvider(entrypoint)])).toBe(
     await bundled(entrypoint, []),
   );
+});
+
+/** The StitchKit this package is proven on, installed beside a program under a later version. */
+async function installLaterStitchkit(application: string): Promise<void> {
+  const own = path.dirname(Bun.resolveSync('stitchkit/package.json', devkitPackageRoot));
+  const installed = path.join(application, 'node_modules/stitchkit');
+  await cp(own, installed, { recursive: true, dereference: true });
+  const manifest = path.join(installed, 'package.json');
+  await writeFile(
+    manifest,
+    (await readFile(manifest, 'utf8')).replace(
+      /"version": "[^"]+"/,
+      '"version": "0.999.0"',
+    ),
+  );
+  for (const dependency of ['zod', 'ky'])
+    await symlink(
+      path.dirname(Bun.resolveSync(`${dependency}/package.json`, devkitPackageRoot)),
+      path.join(application, 'node_modules', dependency),
+      'dir',
+    );
+}
+
+test('a compiled program on a later StitchKit takes this package’s readers with one native loader', async () => {
+  const root = await tempRoot('bundle-later-stitchkit-');
+  await installLaterStitchkit(root);
+  const entrypoint = path.join(root, 'main.ts');
+  const reader = (name: string) => JSON.stringify(path.join(devkitPackageRoot, name));
+  await writeFile(
+    entrypoint,
+    `import * as files from 'stitchkit/files';
+import * as project from ${reader('quality/src/project-entry.ts')};
+import * as runs from ${reader('release/src/run-observation.ts')};
+console.log(Object.keys(files).length, Object.keys(project).length, Object.keys(runs).length);
+`,
+  );
+  const packaging: { createNativePackaging: typeof createNativePackaging } =
+    await loadOnDemand(() => import(Bun.resolveSync('stitchkit/files/packaging', root)));
+  const build = (plugins: Bun.BunPlugin[]) => {
+    const native = packaging.createNativePackaging({
+      platform: 'darwin',
+      architecture: 'arm64',
+      delivery: 'embedded',
+    });
+    if (native.state !== 'ready') throw new Error(native.code);
+    return Bun.build({
+      entrypoints: [entrypoint],
+      target: 'bun',
+      plugins: [...plugins, native.plugin],
+    });
+  };
+  const refusal = await build([]).then(
+    () => '',
+    (error: unknown) =>
+      error instanceof AggregateError
+        ? error.errors.map(String).join('\n')
+        : String(error),
+  );
+  expect(refusal).toContain('Native packaging of stitchkit 0.999.0');
+  expect(refusal).toContain('met the Darwin loader of stitchkit');
+  expect((await build([programStitchkitProvider(entrypoint)])).success).toBe(true);
 });

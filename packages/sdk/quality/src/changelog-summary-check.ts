@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { assertProductReleaseTreeReady } from '../../release/src/product/product-release-preflight.ts';
+import { CHANGELOG_MAX_BYTES } from '../../release/src/release/changelog.ts';
 import type { ReleaseUnit } from '../../release/src/release/unit-contract.ts';
 import { readBoundedRegularFileOrNull } from '../../src/bounded-file.ts';
 import { CodedError } from '../../src/coded-error.ts';
@@ -67,7 +68,10 @@ async function sectionLine(
   message: string,
 ): Promise<number> {
   const section = message.split(':')[1]?.trim().split(' ')[1];
-  const markdown = await readBoundedRegularFileOrNull(path.join(root, unit.changelog));
+  const markdown = await readBoundedRegularFileOrNull(
+    path.join(root, unit.changelog),
+    CHANGELOG_MAX_BYTES,
+  );
   if (section === undefined || markdown === null) return 1;
   const index = markdown
     .split('\n')
