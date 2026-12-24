@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { ambientEnvironmentWithoutInspector } from '../../../src/command.ts';
 import { writeFileExactMode } from '../../../src/exact-mode-file.ts';
 import type { CommandEnvironment } from '../../../src/index.ts';
+import { isFailedExit } from '../../../src/run-failure.ts';
 import { openRunProgress } from '../../../src/run-progress.ts';
 import type { RunProgressKind } from '../../../src/run-progress-contract.ts';
 import { withRunScratch } from '../../../src/run-scratch.ts';
@@ -226,6 +227,8 @@ export async function runStepPlanInNodePlace(input: {
         label: input.label,
         ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
         report: input.report,
+        kind: input.kind,
+        failed: isFailedExit,
         ...(input.namedRunDirectory === undefined
           ? {}
           : { directory: input.namedRunDirectory }),
@@ -261,6 +264,7 @@ export async function runStepPlanInNodePlace(input: {
     ...(input.wait ? { wait: input.wait } : {}),
     report: input.report,
     ...(input.deps ? { deps: input.deps } : {}),
+    failed: isFailedExit,
     inside: (held) =>
       executeStepsWithProgress({
         plan: input.plan,

@@ -32,6 +32,7 @@ export interface RunArguments {
 export function formatRunUsage(command: 'devkit-run' | 'devkit run'): string {
   return (
     `Usage: ${command} --label <name> --kind <quality|gate|verify|release|build|test|acceptance> [--project <id>] [--task <reference>] [--memory-mb <mib>] [--attempts <2-5>] [--shards <N|auto>] [--shard-memory-mb <mib>] [--compiler-memory-mb <mib>] [--wait <seconds> | --no-wait | --observe-only] (--plan <file.json|-> | -- <command> [arguments…])\n` +
+    `       ${command} history [--label <name>] — how long the last runs and their steps took\n` +
     'Note: omit --project inside a repository with .passport.json — DevKit reads identity.project automatically.'
   );
 }

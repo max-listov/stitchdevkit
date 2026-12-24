@@ -1,0 +1,264 @@
+import { appendFile, chmod, readdir, stat, unlink } from 'node:fs/promises';
+import path from 'node:path';
+import { writeFileAtomic } from 'stitchkit/files';
+import { z } from 'zod';
+import { readBoundedRegularBytes } from './bounded-file.ts';
+import { canonicalDigest } from './canonical-json.ts';
+import { mkdirExactMode } from './exact-mode-directory.ts';
+import { orNullWhenAbsent } from './fs-presence.ts';
+import { parseJsonOrNull } from './json-text.ts';
+import {
+  RunProgressKindSchema,
+  RunProgressStepStatusSchema,
+  type RunProgressVisibility,
+} from './run-progress-contract.ts';
+import { runProgressModes } from './run-progress-files.ts';
+import { UtcInstantSchema } from './wire-primitives.ts';
+
+/*
+ * How long the runs of a label took, kept past the run.
+ *
+ * `run-progress/<id>.json` answers for a quarter of an hour and `history/<digest>.json` holds the last
+ * success of one plan, so a run that took four times longer than the others could be seen and no longer
+ * asked which step it was. Each finished run is one line in the file of its label and project. The
+ * folder stands inside `history/`, whose readers take only `*.json`: a DevKit installed earlier on the
+ * same node refuses a name it does not know in the progress folder itself.
+ */
+const TIMES_DIRECTORY = path.join('history', 'runs');
+const KEPT_MS = 90 * 24 * 60 * 60 * 1_000;
+const KEPT_RUNS = 2_000;
+const KEPT_BYTES = 4 * 1_024 * 1_024;
+/** A file is rewritten once it is a half over a bound, not at every run past it. */
+const SLACK = 1.5;
+const MAX_FILE_BYTES = 64 * 1_024 * 1_024;
+
+export const RunTimeStepSchema = z.object({
+  name: z.string().min(1).max(200),
+  wave: z.int().min(1),
+  status: RunProgressStepStatusSchema,
+  durationMs: z.int().min(0).nullable(),
+});
+export type RunTimeStep = z.infer<typeof RunTimeStepSchema>;
+
+/** One finished run. `steps` is empty for a command that declared no plan. */
+export const RunTimeSchema = z.object({
+  schema: z.literal('run-time/v1'),
+  id: z.uuid(),
+  label: z.string().min(1).max(200),
+  project: z.string().min(1).max(200).nullable(),
+  kind: RunProgressKindSchema.nullable(),
+  status: z.enum(['passed', 'failed']),
+  startedAt: UtcInstantSchema,
+  finishedAt: UtcInstantSchema,
+  durationMs: z.int().min(0),
+  failedStep: z.string().min(1).max(200).nullable(),
+  steps: z.array(RunTimeStepSchema),
+});
+export type RunTime = z.infer<typeof RunTimeSchema>;
+
+interface RunTimesKey {
+  readonly label: string;
+  readonly project: string | null;
+}
+
+export interface RunTimesRead {
+  /** Oldest first, in the order they ended. */
+  readonly runs: readonly RunTime[];
+  /** Lines that hold no record this version reads. */
+  readonly unreadable: number;
+}
+
+function timesFile(root: string, { label, project }: RunTimesKey): string {
+  return path.join(root, TIMES_DIRECTORY, `${canonicalDigest({ label, project })}.jsonl`);
+}
+
+async function readTimesFile(file: string): Promise<RunTimesRead & { bytes: number }> {
+  const bytes = await orNullWhenAbsent(() =>
+    readBoundedRegularBytes(file, MAX_FILE_BYTES, { sharedInode: true }),
+  );
+  if (bytes === null) return { runs: [], unreadable: 0, bytes: 0 };
+  const runs: RunTime[] = [];
+  let unreadable = 0;
+  for (const line of new TextDecoder().decode(bytes).split('\n')) {
+    if (line === '') continue;
+    const read = RunTimeSchema.safeParse(parseJsonOrNull(line));
+    if (read.success) runs.push(read.data);
+    else unreadable += 1;
+  }
+  runs.sort((left, right) => left.finishedAt.localeCompare(right.finishedAt));
+  return { runs, unreadable, bytes: bytes.byteLength };
+}
+
+/** The runs of one label of one project; `project: null` is the runs that belong to none. */
+export async function readRunTimes(
+  root: string,
+  key: RunTimesKey,
+): Promise<RunTimesRead> {
+  const { runs, unreadable } = await readTimesFile(timesFile(root, key));
+  return { runs, unreadable };
+}
+
+/** Every label that has runs, each with its own; a label of two projects is two entries. */
+export async function readAllRunTimes(root: string): Promise<RunTimesRead[]> {
+  const directory = path.join(root, TIMES_DIRECTORY);
+  const names = (await orNullWhenAbsent(() => readdir(directory))) ?? [];
+  const read = await Promise.all(
+    names
+      .filter((name) => name.endsWith('.jsonl'))
+      .sort()
+      .map((name) => readTimesFile(path.join(directory, name))),
+  );
+  return read
+    .filter(({ runs, unreadable }) => runs.length > 0 || unreadable > 0)
+    .map(({ runs, unreadable }) => ({ runs, unreadable }));
+}
+
+/** The newest runs that fit every bound, as the lines of a file. */
+function keptLines(runs: readonly RunTime[], nowMs: number): string {
+  const lines: string[] = [];
+  let bytes = 0;
+  for (const run of runs.toReversed()) {
+    const line = `${JSON.stringify(run)}\n`;
+    bytes += Buffer.byteLength(line);
+    const old = nowMs - Date.parse(run.finishedAt) > KEPT_MS;
+    if (old || lines.length === KEPT_RUNS || bytes > KEPT_BYTES) break;
+    lines.push(line);
+  }
+  return lines.reverse().join('');
+}
+
+/** Labels nobody has run for as long as a run is kept; a label may be made for one run. */
+async function sweepLabels(directory: string, nowMs: number): Promise<void> {
+  for (const name of await readdir(directory)) {
+    const file = path.join(directory, name);
+    const stats = await orNullWhenAbsent(() => stat(file));
+    if (stats?.isFile() && nowMs - stats.mtimeMs > KEPT_MS)
+      await orNullWhenAbsent(() => unlink(file));
+  }
+}
+
+/**
+ * Keep the time of a finished run, and answer with the runs of its label, this one last.
+ *
+ * One `append` writes the whole line, so two runs that end together both stand in the file. Only the
+ * rewrite that drops old lines can lose one that ends at the same moment, and it comes once in a
+ * thousand runs. The file is written by every account of the node's group.
+ */
+export async function keepRunTime(
+  root: string,
+  run: RunTime,
+  visibility: RunProgressVisibility,
+): Promise<RunTimesRead> {
+  const record = RunTimeSchema.parse(run);
+  const nowMs = Date.parse(record.finishedAt);
+  const modes = runProgressModes(visibility);
+  const mode = visibility === 'group' ? 0o660 : modes.file;
+  const file = timesFile(root, record);
+  const directory = path.dirname(file);
+  const fresh = (await orNullWhenAbsent(() => stat(file))) === null;
+  if (fresh) {
+    await mkdirExactMode(directory, { mode: modes.directory, recursive: true });
+    await sweepLabels(directory, nowMs);
+  }
+  await appendFile(file, `${JSON.stringify(record)}\n`, { mode });
+  if (fresh) await chmod(file, mode);
+  const { runs, unreadable, bytes } = await readTimesFile(file);
+  const oldest = runs[0];
+  if (
+    bytes > KEPT_BYTES * SLACK ||
+    runs.length > KEPT_RUNS * SLACK ||
+    (oldest && nowMs - Date.parse(oldest.finishedAt) > KEPT_MS * SLACK)
+  )
+    await writeFileAtomic(file, keptLines(runs, nowMs), { mode, durability: 'none' });
+  return { runs, unreadable };
+}
+
+/** How many of the last passed runs say what is usual. */
+const USUAL_RUNS = 20;
+/** With fewer there is no usual time, only the runs themselves. */
+const USUAL_LEAST = 3;
+/** Slower than usual is half as long again, and by an amount a person would notice. */
+const SLOWER_BY = 1.5;
+const SLOWER_LEAST_MS = 1_000;
+
+export const UsualRunTimeSchema = z.strictObject({
+  durationMs: z.int().min(0),
+  /** The passed runs the medians are of. */
+  runs: z.int().min(USUAL_LEAST),
+  steps: z.array(z.strictObject({ name: z.string(), durationMs: z.int().min(0) })),
+});
+export type UsualRunTime = z.infer<typeof UsualRunTimeSchema>;
+
+function median(values: readonly number[]): number {
+  const sorted = [...values].sort((left, right) => left - right);
+  const middle = sorted.length >> 1;
+  const upper = sorted[middle] ?? 0;
+  return sorted.length % 2 === 1
+    ? upper
+    : Math.round(((sorted[middle - 1] ?? upper) + upper) / 2);
+}
+
+/** The median of the last passed runs, whole and by step; `null` while there are too few. */
+export function usualRunTime(runs: readonly RunTime[]): UsualRunTime | null {
+  const passed = runs.filter(({ status }) => status === 'passed').slice(-USUAL_RUNS);
+  if (passed.length < USUAL_LEAST) return null;
+  const steps = new Map<string, number[]>();
+  for (const run of passed)
+    for (const { name, status, durationMs } of run.steps)
+      if (status === 'passed' && durationMs !== null)
+        steps.set(name, [...(steps.get(name) ?? []), durationMs]);
+  return {
+    durationMs: median(passed.map(({ durationMs }) => durationMs)),
+    runs: passed.length,
+    steps: [...steps]
+      .filter(([, durations]) => durations.length >= USUAL_LEAST)
+      .map(([name, durations]) => ({ name, durationMs: median(durations) })),
+  };
+}
+
+const isSlower = (durationMs: number, usualMs: number): boolean =>
+  durationMs > usualMs * SLOWER_BY && durationMs - usualMs >= SLOWER_LEAST_MS;
+
+/** The steps of a run that took longer than they usually do, the largest excess first. */
+export function slowerSteps(
+  run: RunTime,
+  usual: UsualRunTime,
+): { name: string; durationMs: number; usualMs: number }[] {
+  const usually = new Map(usual.steps.map(({ name, durationMs }) => [name, durationMs]));
+  return run.steps
+    .flatMap(({ name, durationMs }) => {
+      const usualMs = usually.get(name);
+      return durationMs !== null && usualMs !== undefined && isSlower(durationMs, usualMs)
+        ? [{ name, durationMs, usualMs }]
+        : [];
+    })
+    .sort(
+      (left, right) =>
+        right.durationMs - right.usualMs - (left.durationMs - left.usualMs),
+    );
+}
+
+export function formatRunSeconds(durationMs: number): string {
+  if (durationMs < 60_000) return `${(durationMs / 1_000).toFixed(1)} s`;
+  const seconds = Math.round(durationMs / 1_000);
+  return `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+}
+
+/** The one line a run ends with: how long it took, how long it usually takes, and what was slower. */
+export function describeRunTime(runs: readonly RunTime[], id: string): string | null {
+  const at = runs.findIndex((run) => run.id === id);
+  const run = runs[at];
+  if (run === undefined) return null;
+  const took = `run time: ${formatRunSeconds(run.durationMs)}${run.status === 'failed' ? ', failed' : ''}`;
+  const usual = usualRunTime(runs.slice(0, at));
+  if (usual === null) return took;
+  const line = `${took}, usually ${formatRunSeconds(usual.durationMs)} (median of ${usual.runs} runs)`;
+  if (!isSlower(run.durationMs, usual.durationMs)) return line;
+  const steps = slowerSteps(run, usual)
+    .slice(0, 2)
+    .map(
+      ({ name, durationMs, usualMs }) =>
+        `${name} ${formatRunSeconds(durationMs)}, usually ${formatRunSeconds(usualMs)}`,
+    );
+  return `${line}; slower than usual${steps.length === 0 ? '' : `: ${steps.join('; ')}`}`;
+}

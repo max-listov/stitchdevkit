@@ -101,33 +101,37 @@ export function planCapacityRetention(input: {
   );
   const selected = new Set<string>();
   let plannedReclaimBytes = 0;
-  if (!ambiguous) {
-    for (const artifact of ordered) {
-      if (
-        artifact.owner !== 'owned' ||
-        artifact.pins.length > 0 ||
-        artifact.lifecycle !== 'eligible'
-      ) {
-        continue;
-      }
-      const classNeed = classReclaim.get(artifact.class) ?? 0;
-      if (classNeed <= 0 && plannedReclaimBytes >= requiredReclaimBytes) continue;
-      selected.add(artifact.artifactId);
-      plannedReclaimBytes += artifact.bytes;
-      classReclaim.set(artifact.class, Math.max(0, classNeed - artifact.bytes));
+  /*
+   * An artifact nobody can judge is never selected, and it says nothing about the others: each of them
+   * is owned, unpinned and outside the window by its own evidence. One unreadable receipt used to stop
+   * the selection, and a node at 96 % of its disk kept eight generations of a project that holds two.
+   */
+  for (const artifact of ordered) {
+    if (
+      artifact.owner !== 'owned' ||
+      artifact.pins.length > 0 ||
+      artifact.lifecycle !== 'eligible'
+    ) {
+      continue;
     }
+    const classNeed = classReclaim.get(artifact.class) ?? 0;
+    if (classNeed <= 0 && plannedReclaimBytes >= requiredReclaimBytes) continue;
+    selected.add(artifact.artifactId);
+    plannedReclaimBytes += artifact.bytes;
+    classReclaim.set(artifact.class, Math.max(0, classNeed - artifact.bytes));
   }
   const deficitBytes = Math.max(0, requiredReclaimBytes - plannedReclaimBytes);
   const pinnedBytes = artifacts
     .filter((artifact) => artifact.pins.length > 0)
     .reduce((total, artifact) => total + artifact.bytes, 0);
-  const status: CapacityRetentionPlan['status'] = ambiguous
-    ? 'ambiguous-owner'
-    : deficitBytes === 0
-      ? 'ready'
-      : pinnedBytes > 0
-        ? 'blocked-pins'
-        : 'insufficient-headroom';
+  const status: CapacityRetentionPlan['status'] =
+    ambiguous && selected.size === 0
+      ? 'ambiguous-owner'
+      : deficitBytes === 0
+        ? 'ready'
+        : pinnedBytes > 0
+          ? 'blocked-pins'
+          : 'insufficient-headroom';
   const items = artifacts.map((artifact) => {
     const action = selected.has(artifact.artifactId) ? 'delete' : 'retain';
     const reason =
@@ -234,10 +238,9 @@ function retentionResult(input: {
  * holders on the machine were blocked the same way. The operator learned it
  * from `df`.
  *
- * `ambiguous-owner` keeps its full stop, and it is a different thing: there the
- * planner skipped selection entirely because it cannot tell what is ours, so
- * there is nothing decided to carry out and the status has to survive to say so.
- * The other two statuses now mean what they read like — this is what was
+ * `ambiguous-owner` is a different thing: there an artifact could not be judged and
+ * nothing beside it was left to select, so there is nothing decided to carry out and
+ * the status has to survive to say so. The other two statuses now mean what they read like — this is what was
  * reclaimed, this is what is still missing, and these are the pins holding it.
  */
 export async function executeCapacityRetention(input: {

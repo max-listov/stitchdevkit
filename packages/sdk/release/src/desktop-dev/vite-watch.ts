@@ -172,18 +172,23 @@ function silenceCeiling(
  * `fairShare` is the part of a core one process can count on: `1` on a free machine, a tenth when ten
  * processes queue for each core. A share is judged against it, because on such a machine a small one is
  * the sign of a process that is kept waiting and not of one that hangs, and a restart only throws
- * away the work it has managed. A share that could not be read says nothing against the process, so it
- * is spared too; one that stands still is not.
+ * away the work it has managed. Below even that share, `asksForCore` tells the two apart: a process that
+ * waits for a core stands in the run queue, and one that hangs sleeps. Its share may even read zero: `ps`
+ * of Linux counts whole seconds. A share that could not be read
+ * says nothing against the process, so it is spared too; one that sleeps through the silence is not.
  */
 export function workingThroughSilence(
   silentMs: number,
   share: number | null,
   limits: ViteWatchLimits,
   fairShare = 1,
+  asksForCore = false,
 ): boolean {
   return (
     silentMs < silenceCeiling(share, limits, fairShare) &&
-    (share === null || share >= limits.busyShare * fairShare)
+    (share === null ||
+      share >= limits.busyShare * fairShare ||
+      (fairShare < 1 && asksForCore))
   );
 }
 
@@ -292,6 +297,8 @@ export interface ViteWatchPorts {
   cpuShare(): number | null | Promise<number | null>;
   /** The part of a core one process can count on now, above 0 and at most 1; a free machine without it. */
   fairShare?(): number;
+  /** Whether a process of the tree was running or ready to run when `cpuShare` was last read. */
+  asksForCore?(): boolean;
   walk(): Promise<PageWalk>;
   gate(): string | null | Promise<string | null>;
   releaseGate(): void | Promise<void>;
@@ -361,6 +368,8 @@ export async function watchVite(
   let lastPageLine: string | null = null;
   let lastGateLine: string | null = null;
   let workingSaid = false;
+  /* Probes since the tree was last seen ready to run: one look in fifteen seconds may meet it asleep. */
+  let probesSinceReady = Number.POSITIVE_INFINITY;
   let answersUnderSeal: number | null = null;
   const bounds = resolvedViteWatchLimits(limits);
   let cpuFailures = 0;
@@ -442,9 +451,16 @@ export async function watchVite(
         );
       }
       const fairShare = ports.fairShare?.() ?? 1;
+      probesSinceReady = ports.asksForCore?.() === true ? 0 : probesSinceReady + 1;
       if (
         verdict.kind === 'restart' &&
-        workingThroughSilence(verdict.silentMs, share, limits, fairShare)
+        workingThroughSilence(
+          verdict.silentMs,
+          share,
+          limits,
+          fairShare,
+          probesSinceReady < limits.minUnansweredProbes,
+        )
       ) {
         if (!workingSaid) {
           const got =
@@ -474,6 +490,7 @@ export async function watchVite(
         ) {
           state = afterRestart(state, ports.now());
           workingSaid = false;
+          probesSinceReady = Number.POSITIVE_INFINITY;
           lastWalkAt = null;
           continue;
         }

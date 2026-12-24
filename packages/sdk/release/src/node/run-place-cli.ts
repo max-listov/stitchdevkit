@@ -13,6 +13,7 @@ import { RunWorkloadError } from '../run/workload/errors.ts';
 import { KernelFileLockTimeoutError } from '../system/kernel-file-lock.ts';
 import { runShardedBunTest, runShardedBunTestInNodePlace } from './bun-test-shards.ts';
 import { heldNodeRun } from './held-run.ts';
+import { runHistoryCli } from './run-history-cli.ts';
 import { NodeRunInterruptedError } from './run-place.ts';
 import {
   formatRunUsage,
@@ -59,6 +60,11 @@ export async function runNodePlaceCli(
     console.log(formatRunUsage('devkit-run'));
     return 0;
   }
+  if (args[0] === 'history')
+    return await runHistoryCli(args.slice(1), {
+      write: (line) => console.log(line),
+      writeError: (line) => console.error(line),
+    });
   let parsed: RunArguments;
   try {
     parsed = parseRunArguments(args);
@@ -159,7 +165,7 @@ export async function runNodePlaceCli(
         },
       );
     if (parsed.shards !== undefined) {
-      let outside: OutsideQueueObservation | undefined;
+      let watch: OutsideQueueWatch | null = null;
       try {
         const outcome = await runShardedBunTestInNodePlace({
           ...identity,
@@ -178,12 +184,8 @@ export async function runNodePlaceCli(
           },
           report,
           wrapExecution: async (action) => {
-            const watch = heldNodeRun() === null ? await watchOutsideQueue() : null;
-            try {
-              return await action();
-            } finally {
-              outside = await watch?.stop();
-            }
+            watch = heldNodeRun() === null ? await watchOutsideQueue() : null;
+            return await action();
           },
         });
         if (outcome.status === 'refused') {
@@ -192,19 +194,19 @@ export async function runNodePlaceCli(
         }
         return outcome.exitCode;
       } finally {
-        reportOutsideQueue(outside, report);
+        reportOutsideQueue(await stopWatch(watch), report);
       }
     }
-    /* Measured from the moment the command starts, not while it waits for its place. */
-    let outside: OutsideQueueObservation | undefined;
+    /*
+     * Measured from the moment the command starts, not while it waits for its place, and ended after
+     * the place went back: the last measurement takes seconds that are neither the command's time nor
+     * a reason for the next run to wait.
+     */
+    let watch: OutsideQueueWatch | null = null;
     const execute: typeof runNodeRunCommand = async (...command) => {
-      const watch = await watchOutsideQueue();
+      watch = await watchOutsideQueue();
       commandStarted = true;
-      try {
-        return await runNodeRunCommand(...command);
-      } finally {
-        outside = await watch?.stop();
-      }
+      return await runNodeRunCommand(...command);
     };
     /*
      * A retry inside one place holds it between the attempts: measured, a place held 52 minutes for
@@ -227,7 +229,8 @@ export async function runNodePlaceCli(
           deps: { execute },
         });
       } finally {
-        reportOutsideQueue(outside, report);
+        reportOutsideQueue(await stopWatch(watch), report);
+        watch = null;
       }
       if (outcome.status === 'refused') {
         console.error(formatNotStartedLine(outcome.message));
@@ -264,6 +267,13 @@ export async function runNodePlaceCli(
     }
     throw error;
   }
+}
+
+/** Takes the watch as an argument: a closure assigns it, and its reader sees only the declaration. */
+async function stopWatch(
+  watch: OutsideQueueWatch | null,
+): Promise<OutsideQueueObservation | undefined> {
+  return watch === null ? undefined : await watch.stop();
 }
 
 /**

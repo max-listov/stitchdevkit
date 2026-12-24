@@ -2,7 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
-import { mkdirExactMode, readTextOrNull } from '../../../src/index.ts';
+import {
+  isGitSha,
+  mkdirExactMode,
+  orNullWhenAbsent,
+  parseJsonOrNull,
+  readTextOrNull,
+} from '../../../src/index.ts';
 import { publishMaintenanceEvidenceReference } from '../node/release/maintenance-evidence.ts';
 import type { CapacityRetentionPlan } from '../release/capacity-retention-contract.ts';
 import type { CleanupReport } from './cleanup-schema.ts';
@@ -12,6 +18,10 @@ import { type ReleaseGcIntent, ReleaseGcIntentSchema } from './gc-status.ts';
 import { createReleaseLayout, pathExists } from './layout.ts';
 import type { ReleaseOptions } from './options-schema.ts';
 import { releaseRetentionInventoryFailureCode } from './release-retention-inventory.ts';
+import {
+  allowedGenerations,
+  readNodeGenerationCeiling,
+} from './stages/cleanup/generations.ts';
 import { cleanupReleases } from './stages/cleanup.ts';
 
 async function writeIntent(target: string, intent: ReleaseGcIntent): Promise<void> {
@@ -62,8 +72,61 @@ async function readExistingGcIntent(file: string) {
   }
 }
 
+/** The newest finished cleanup of this deployment that left something behind, in its own words. */
+async function lastCleanupObstacle(gcIntentsRoot: string): Promise<string | null> {
+  const names = (await orNullWhenAbsent(() => readdir(gcIntentsRoot))) ?? [];
+  const finished: ReleaseGcIntent[] = [];
+  for (const name of names) {
+    const intent = ReleaseGcIntentSchema.safeParse(
+      parseJsonOrNull((await readTextOrNull(path.join(gcIntentsRoot, name))) ?? ''),
+    );
+    if (intent.success && intent.data.finishedAt !== null) finished.push(intent.data);
+  }
+  const last = finished
+    .sort((left, right) => (left.finishedAt ?? '').localeCompare(right.finishedAt ?? ''))
+    .at(-1);
+  if (last === undefined) return null;
+  const refused = (last.report?.candidates ?? [])
+    .filter(({ outcome }) => outcome === 'refused')
+    .map(({ sha, reason }) => `${sha.slice(0, 12)}: ${reason}`);
+  const why = [...(last.failure === null ? [] : [last.failure]), ...refused];
+  return why.length === 0
+    ? null
+    : `the last one (${last.finishedAt}) met ${why.join('; ')}`;
+}
+
+/**
+ * What a release says when more generations stand on the node than it is to hold.
+ *
+ * The cleanup runs after the release has answered, in a unit of its own, so its verdict reaches a journal
+ * and not the person who deploys. One generation above the bound is the one this very release
+ * replaced; more is a cleanup that has not been doing its work.
+ */
+async function describeRetentionBacklog(options: ReleaseOptions): Promise<string | null> {
+  const layout = createReleaseLayout(options);
+  const allowed = allowedGenerations(
+    options.project,
+    await readNodeGenerationCeiling(options),
+  );
+  const standing = (
+    (await orNullWhenAbsent(() => readdir(layout.releasesRoot))) ?? []
+  ).filter(isGitSha).length;
+  if (standing <= allowed + 1) return null;
+  const obstacle = await lastCleanupObstacle(layout.gcIntentsRoot);
+  return `! retention exceeded: ${standing} releases stand on this node where ${allowed} are to be kept; the cleanup scheduled now is to remove the rest${obstacle === null ? '' : `, and ${obstacle}`}`;
+}
+
 export async function scheduleReleaseGc(options: ReleaseOptions, abandonedSha?: string) {
   const layout = createReleaseLayout(options);
+  try {
+    const backlog = await describeRetentionBacklog(options);
+    if (backlog !== null) console.log(backlog);
+  } catch (error) {
+    /* It only describes: the cleanup meets the same obstacle and answers for it. */
+    console.log(
+      `! the releases that stand on this node were not counted: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
   const existing = await readExistingGcIntent(layout.gcIntentPath);
   if (existing && existing.status !== 'completed' && existing.status !== 'abandoned') {
     if (abandonedSha && existing.abandonedSha !== abandonedSha) {
@@ -286,7 +349,7 @@ export async function runPendingReleaseGc(options: ReleaseOptions): Promise<void
           freshPassOutcomes.set(freshKey, { kind: 'deferred', report });
         }
         console.log(
-          '→ release GC deferred: ownership of this node is unregistered, so nothing on the disk could be judged ours; register the deployment and run it again',
+          '→ release GC deferred: nothing was left to remove beside what the line above names as not judged; once that is settled, `release gc --schedule` or the next release runs it again',
         );
         await writeIntent(
           intent.path,

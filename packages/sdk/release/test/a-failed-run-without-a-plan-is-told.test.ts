@@ -134,9 +134,9 @@ describe('a run that holds a place', () => {
         [broken.admissionId, ACTOR],
       ].sort(),
     );
-    /* A DevKit that does not know the record passes over it: the folder it reads has no new name. */
+    /* A DevKit that does not know the records passes over them: the folder it reads has no new name. */
     expect((await readdir(progressRoot)).filter((name) => !name.startsWith('.'))).toEqual(
-      [],
+      ['history'],
     );
   });
 

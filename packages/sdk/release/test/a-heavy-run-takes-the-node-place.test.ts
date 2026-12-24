@@ -503,6 +503,7 @@ describe('one command as one admitted run', () => {
     expect(node.lines).toEqual([
       '→ this node declares no run envelope: resource limits are not applied',
       expect.stringMatching(/^→ compiler places: \d \(/u),
+      expect.stringMatching(/^→ run time: \d+\.\d s$/u),
     ]);
     expect(node.stopped).toEqual([]);
   });

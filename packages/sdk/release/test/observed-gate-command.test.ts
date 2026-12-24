@@ -121,7 +121,11 @@ process.exit(23);`;
     await until(async () => (await readRunAdmissions(stateRoot)).admissions.length === 0);
     expect(await runs(root)).toEqual([gate]);
     child.stdin.end();
-    expect(await result).toEqual({ exitCode: 23, stdout: '', stderr: '' });
+    expect(await result).toEqual({
+      exitCode: 23,
+      stdout: '',
+      stderr: expect.stringMatching(/^→ run time: \d+\.\d s, failed\n$/u),
+    });
     expect(await runs(root)).toEqual([]);
   } finally {
     await stopProcessGroup(child);

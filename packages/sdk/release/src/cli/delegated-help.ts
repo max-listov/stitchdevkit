@@ -65,7 +65,7 @@ const DELEGATED_HELP_ENTRIES: ReadonlyArray<{
   {
     name: 'run',
     description:
-      'Run a one-shot heavy command (test/build/gate) in the shared node admission queue — not a background daemon (--label <name> [--project <id>] -- <command> ...).',
+      'Run a one-shot heavy command (test/build/gate) in the shared node admission queue — not a background daemon (--label <name> [--project <id>] -- <command> ...), or show how long its runs take (history [--label <name>]).',
   },
   {
     name: 'doctor',

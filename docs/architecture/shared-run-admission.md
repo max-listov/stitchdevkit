@@ -4,7 +4,7 @@ description: One node slot, workload lifetime and enforcement envelope for all c
 type: architecture
 status: active
 created: 2026-10-01 22:54 +07:00
-updated: 2026-12-18 19:32 +04:00
+updated: 2026-12-24 23:29 +04:00
 ---
 
 # Shared admission of resource-bounded runs
@@ -595,6 +595,41 @@ caller's boundary proves the environment claim (`STITCHKIT_WORK_ORIGIN` verified
 `checkWorkMembership`, or session multiplexer variables inside `<launcher>-session-<id>.scope`);
 unproven variables are never recorded. Active, orphaned, and returning stand pauses plus recent
 pause history are read through `readNodeMemoryPauses()` from `stitchdevkit/release/run-observation`.
+
+### How long the runs of a label take
+
+A finished run keeps its time past its progress record, so a run that took four times longer than the
+others can still be asked which step it was:
+
+```bash
+devkit run history --label deliver            # its last runs, their longest steps, the usual time
+devkit run history                            # every label of this directory's project
+devkit run history --label deliver --json     # `run-history/v1`, newest run first
+```
+
+`--project <id>` names another project, `--all-projects` looks at all of them, and `--limit` takes more
+than ten runs. A program reads the same through `readNodeRunHistory()` from
+`stitchdevkit/release/run-observation`.
+
+A run with a plan (`--plan`, a gate, a quality check) keeps every step with its time and outcome; a
+command without one keeps its whole time. A failed run is kept with the step it failed at. One that its
+operator stopped, or that was killed, is not finished and is not kept. The time is the work's own: the
+wait in the line and the closing of the scope are not in it.
+
+At its end a run says one line on standard error:
+
+```text
+→ run time: 3 min 59 s, usually 1 min 0 s (median of 20 runs); slower than usual: send 3 min 7 s, usually 10.0 s
+```
+
+The usual time is the median of the last twenty passed runs of the label in the project, by step as well,
+and is said from three of them on. A run or a step is slower than usual when it took half as long again
+and at least a second more. Give runs that do the same work one label, and runs that do not different ones.
+
+The times stand in `<stateRoot>/run-progress/history/runs/`, one file for each label and project
+(`run-time/v1`, a line a run), for 90 days and at most two thousand runs. An earlier DevKit on the same
+node passes over the folder and adds nothing to it. A time that cannot be written is said and changes
+nothing in the run.
 
 ### Stand pause attribution, expected return, and history
 

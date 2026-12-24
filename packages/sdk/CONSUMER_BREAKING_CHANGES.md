@@ -2,6 +2,14 @@
 
 This register records every breaking change between published minor versions of `stitchdevkit`.
 
+## 0.331.0 → 0.332.0
+
+Says the time of a run at its end.
+
+| Area | Now | What to do when upgrading |
+|---|---|---|
+| Standard error of `devkit run` and of gates that hold a run place | One more line at the end, `→ run time: …`. | Nothing, unless a script compares the whole standard error; standard output is the command's own as before. |
+
 ## 0.330.0 → 0.331.0
 
 Reads tasks as cards through one function; three answers of existing commands grow or move.

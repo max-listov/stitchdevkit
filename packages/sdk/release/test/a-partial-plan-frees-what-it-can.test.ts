@@ -195,12 +195,20 @@ describe('a plan that cannot free everything frees what it can', () => {
     expect(result.deficitHolders).toEqual([]);
   });
 
-  /**
-   * Ambiguous ownership keeps its full stop, and it is a different thing: the
-   * planner skips selection entirely because it cannot tell what is ours, so
-   * there is nothing decided to carry out and the status has to survive to
-   * say so.
-   */
+  /** One artifact nobody can judge is kept, and it is no reason to keep the ones that were judged. */
+  test('an ambiguous artifact stays and the judged ones go', () => {
+    const plan = planOver([
+      artifact({ id: 'foreign', owner: 'ambiguous', bytes: 1_000 }),
+      artifact({ id: 'ours', bytes: 1_000 }),
+    ]);
+    expect(plan.items.map(({ artifactId, action }) => [artifactId, action])).toEqual([
+      ['foreign', 'retain'],
+      ['ours', 'delete'],
+    ]);
+    expect(plan.status).not.toBe('ambiguous-owner');
+  });
+
+  /** With nothing beside it to select, nothing is decided, and the status has to survive to say so. */
   test('ambiguous ownership still refuses before any mutation', async () => {
     let mutations = 0;
     const result = await executeCapacityRetention({

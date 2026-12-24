@@ -1,3 +1,4 @@
+import path from 'node:path';
 import {
   attachMaintenanceEvidenceReference,
   maintenanceEvidenceDigest,
@@ -27,6 +28,36 @@ const INVENTORY_CLASS_ORDER: CleanupInventoryClassEvidence['class'][] = [
   'dependency-store',
 ];
 
+/** Something on the disk this pass could not judge, so it stays: where it is, and why. */
+export interface UnjudgedArtifact {
+  path: string;
+  reason: string;
+}
+
+/** What could not be judged: the refused release roots, and names no root of ours should hold. */
+export function unjudgedArtifacts(run: CleanupRun): UnjudgedArtifact[] {
+  const refused = run.candidates
+    .filter(({ outcome }) => outcome === 'refused')
+    .map(({ sha, reason }) => ({
+      path: path.join(run.layout.releasesRoot, sha),
+      reason,
+    }));
+  const strangers = run.retentionArtifacts.flatMap(({ artifactId, owner }) => {
+    const target = run.retentionTargets.get(artifactId)?.target;
+    return owner === 'ambiguous' && target !== undefined
+      ? [{ path: target, reason: 'this engine writes no such name here' }]
+      : [];
+  });
+  return [...refused, ...strangers];
+}
+
+function describeUnjudged(unjudged: readonly UnjudgedArtifact[]): string {
+  return (
+    '! not judged, so kept; remove each by hand once nothing needs it: ' +
+    unjudged.map((entry) => `${entry.path} (${entry.reason})`).join('; ')
+  );
+}
+
 /** What the removal stages produced, next to what the run accumulated. */
 interface CleanupOutcome {
   capacityPlan: CapacityRetentionPlan;
@@ -38,6 +69,7 @@ interface CleanupOutcome {
   temporaryLinkRemoved: boolean;
   prepareCachePrune: PrepareCachePrune;
   runtimeStatePrune: RuntimeStatePrune;
+  unjudged: readonly UnjudgedArtifact[];
 }
 
 /**
@@ -232,5 +264,6 @@ export function announceCleanup(
     console.log(describeNodeCeiling(retentionVerdict, outcome.takenByNodeCeiling));
   if (retentionVerdict.status === 'exceeded')
     console.log(describeRetentionExcess(retentionVerdict));
+  if (outcome.unjudged.length > 0) console.log(describeUnjudged(outcome.unjudged));
   console.log('✓ release cleanup complete');
 }

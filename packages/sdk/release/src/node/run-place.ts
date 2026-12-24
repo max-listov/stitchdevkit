@@ -327,7 +327,9 @@ export async function withNodeRunPlace<T>(input: {
           : {}),
       };
       const startedAt = new Date();
+      let measured: { startedAt: Date; finishedAt: Date } | null = null;
       const work = async () => {
+        const began = new Date();
         try {
           return await input.granted({
             held: taken.held,
@@ -346,6 +348,8 @@ export async function withNodeRunPlace<T>(input: {
             signal: interrupted.signal,
           });
         } finally {
+          /* The scope is stopped after this, for seconds that are no part of the command. */
+          measured = { startedAt: began, finishedAt: new Date() };
           teardownPhase = true;
         }
       };
@@ -365,6 +369,7 @@ export async function withNodeRunPlace<T>(input: {
         {
           failed: input.failed,
           stopped: () => interrupted.signal.aborted,
+          measured: () => measured,
           report,
         },
         () => stopRunScopeAfter(scope, work, input.deps?.stop),

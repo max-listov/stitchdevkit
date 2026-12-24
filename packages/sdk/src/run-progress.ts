@@ -35,6 +35,7 @@ import {
   refusesRealNodeRoot,
   resolveStandaloneProgressContext,
 } from './run-progress-store.ts';
+import { keepRunTime, type RunTime } from './run-times.ts';
 
 export interface RunProgressSession {
   readonly id: string | null;
@@ -186,6 +187,32 @@ async function resolveProgressContext(
     };
   }
   return resolveStandaloneProgressContext(environment);
+}
+
+/** The time of a finished run, from its own record. */
+function runTimeOf(
+  state: NodeRunProgress,
+  status: 'passed' | 'failed',
+  project: string | null,
+): RunTime {
+  return {
+    schema: 'run-time/v1',
+    id: state.id,
+    label: state.label,
+    project,
+    kind: state.kind,
+    status,
+    startedAt: state.startedAt,
+    finishedAt: state.finishedAt ?? state.updatedAt,
+    durationMs: state.durationMs ?? 0,
+    failedStep: state.failedStep,
+    steps: state.steps.map(({ name, wave, status: outcome, durationMs }) => ({
+      name,
+      wave,
+      status: outcome,
+      durationMs,
+    })),
+  };
 }
 
 /**
@@ -453,6 +480,15 @@ export async function openRunProgress(
             `→ run progress history write failed: ${error instanceof Error ? error.message : String(error)}`,
           );
         }
+      }
+      try {
+        /* A plan that is the whole of a named run stands with the other runs of that name. */
+        const owner = claimsOuterId ? (context.project ?? project) : project;
+        await keepRunTime(root, runTimeOf(state, outcome, owner), visibility);
+      } catch (error) {
+        report(
+          `→ the time of the run was not kept: ${error instanceof Error ? error.message : String(error)}`,
+        );
       }
       await maintenance;
     },

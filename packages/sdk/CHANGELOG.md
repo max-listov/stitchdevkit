@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.332.0 — 2026-12-24
+
+Keeps how long every run and its steps took, says when one was slower than usual, and removes old releases beside one it cannot judge.
+
+### Added
+
+- Show the last runs of a label with `devkit run history --label <name>`: their time, outcome, longest steps and the usual time ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md#how-long-the-runs-of-a-label-take)).
+  - Without `--label` it lists every label of the project; `--json` gives the runs with all their steps.
+  - Runs are kept for 90 days, at most two thousand for a label. Runs that ended before this version are not in it.
+- End every `devkit run` and gate with one line: how long it took, how long it usually takes, and which steps were slower.
+- Read the same history in a program with `readNodeRunHistory` of `stitchdevkit/release/run-observation`.
+
+### Fixed
+
+- Remove old releases beside one the cleanup cannot judge. One release with a receipt of an earlier DevKit stopped the whole cleanup, and a node kept eight generations where two were declared ([release-engine.md](../../docs/architecture/release-engine.md)).
+  - A receipt is asked only whose it is. What still cannot be judged is named with its path and the reason.
+  - A deploy says when more releases stand on the node than are to be kept, and what the last cleanup met.
+  - The cleanup of a deployment runs the DevKit of the project: update it there, then run `release gc --schedule` or the next release.
+- Update a project that holds `bun` as a dependency: `devkit consumer-update` set `node_modules` aside and then started the Bun in it.
+  - The first update from 0.331.0 or earlier still runs the earlier code there: start it with another Bun first on `PATH`.
+  - A program that could not be started is named with the step of the update (`consumer-update-step-not-started`).
+- Spare a silent Vite that gets almost no processor on a loaded machine while it stands in the run queue. `startViteSupervisor` restarted it below a share that the load decided ([desktop-dev-supervisor.md](../../docs/architecture/desktop-dev-supervisor.md#dev-server-supervision-and-stale-module-detection)).
+- Give the run place back as soon as the command of `devkit run` ends. It was held about three seconds longer while heavy work outside the queue was measured.
+
 ## 0.331.0 — 2026-12-24
 
 Reads the tasks of a backlog as cards through one function, takes StitchKit 0.151.0, and names what an upgrade leaves behind.

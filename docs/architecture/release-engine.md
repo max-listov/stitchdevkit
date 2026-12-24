@@ -4,7 +4,7 @@ description: One-command exact-SHA state machine, immutable outputs and recovery
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-20 18:00 +04:00
+updated: 2026-12-25 01:13 +04:00
 ---
 
 # Release engine
@@ -570,8 +570,9 @@ Projects can opt into `retention/v1`, which raises the default generation floor 
 rollback generation and adds per-class byte budgets, filesystem high/low watermarks and minimum
 free-space targets. The planner canonicalizes exact artifact identities, bytes, digests, ownership,
 lifecycle and hard pins into an opaque `rgp1_*` receipt before mutation. Execution revalidates the
-complete inventory and each selected item; drift returns `stale-plan` and ambiguous ownership
-returns `ambiguous-owner`, both without mutating anything. An unreachable headroom target is not
+complete inventory and each selected item; drift returns `stale-plan` without mutating anything. An
+artifact that cannot be judged is never selected, and the ones beside it are judged by their own
+evidence; `ambiguous-owner` is returned when nothing beside it was left to select. An unreachable headroom target is not
 one of those: the selected items are carried out and the shortfall is reported as `blocked-pins` or
 `insufficient-headroom` alongside what was reclaimed, the bytes still missing and the pins holding
 them. Existing declarations without the versioned policy retain their historical
@@ -594,12 +595,26 @@ after a rollback the excess is never the release that is serving.
 A file that is there and cannot be read, or is not JSON, stops the pass (`node-release-retention-unreadable`, with
 the file's path): a retention that guessed the ceiling would keep what the node said not to.
 
-`ambiguous-owner` means a name in a scanned root whose shape the inventory does not recognise —
+`ambiguous-owner` means something in a scanned root the inventory cannot judge — a name whose shape it
+does not recognise, or a release whose metadata is damaged or whose receipt names another release —
 not the deployment ownership registry, which the walk never consults. The name misleads and is left
 alone because it is already written into plans on production nodes. The engine's own bookkeeping in
 those roots is declared by name (`ownBookkeeping`) rather than inferred: an unknown dotfile from a
 stranger is exactly what `ambiguous` exists to surface, so hiding dotfiles as a class would defeat
-it, and one unrecognised name is enough to make a whole plan ambiguous and reclaim nothing.
+it. The pass says each one with its path and the reason (`! not judged, so kept; …`), and it stays until
+somebody removes it by hand.
+
+One such artifact used to stop the whole plan. Measured on a production node at 96 % of its disk: a
+release of three weeks before had a receipt with a field a later engine no longer knows, and seven
+cleanups in a row kept eight generations of a project that holds two. So a receipt is asked only whose
+it is, and what cannot be judged stops nothing but itself. The serving release is the exception: the
+window and the pins are counted from it, and while it cannot be judged every release is kept.
+
+The cleanup runs in a unit of its own after the release has answered, so its verdict is in a journal. A
+release therefore says itself, when it schedules the cleanup, that more generations stand on the node
+than are to be kept (`! retention exceeded: 8 releases stand on this node where 2 are to be kept; …`) and
+what the last cleanup met. One generation above the bound is the one this release has just replaced and
+is not said.
 
 A run that returns `ambiguous-owner` decided nothing, so its intent is `deferred` rather than
 `completed`: the plan is dropped so the next run plans against an inventory it can finally read, and
@@ -873,9 +888,8 @@ From the operator's machine the cleanup is started by `bun run deploy gc`: the r
 checkout is sent to the node and performs `gc --schedule` for the serving release without the production
 lock — the cleanup itself yields to a release, and would take its own lock for a competitor.
 
-`ambiguous-owner` keeps the full stop, and that is a different case: there the planner skips the
-selection altogether, because it cannot tell what is ours — there is nothing to execute, and the status
-must survive to the report to say so.
+`ambiguous-owner` is a different case: something could not be judged and nothing beside it was left to
+select, so there is nothing to execute, and the status must survive to the report to say so.
 
 The very combination that gave the false reading is now unsayable: the result schema refuses
 a record with status `completed` if a deficit remains or if the deletion list is non-empty while nothing

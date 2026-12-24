@@ -1,10 +1,12 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { runStageCommand, STAGE_COMMAND_CEILING_MS } from '../src/engine/command.ts';
 import { runPendingReleaseGc, scheduleReleaseGc } from '../src/engine/gc.ts';
 import { createReleaseLayout, pathExists } from '../src/engine/layout.ts';
 import { PREPARE_CACHE_VERDICT_FILE } from '../src/engine/prepare-cache-verdict.ts';
+import { openCleanupRun } from '../src/engine/stages/cleanup/run.ts';
+import { scanReleaseRoots } from '../src/engine/stages/cleanup/scan-releases.ts';
 import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { readReleaseGcStatus } from './fixtures/release-gc-status.ts';
 import { createReleaseFixture } from './project-fixture.ts';
@@ -30,14 +32,27 @@ async function abandonedRelease(fixture: {
   return candidate;
 }
 
+/** What is printed while `work` runs, line by line. */
+async function linesOf(work: () => Promise<unknown>): Promise<string[]> {
+  const lines: string[] = [];
+  const log = spyOn(console, 'log').mockImplementation((...parts) => {
+    lines.push(parts.join(' '));
+  });
+  try {
+    await work();
+  } finally {
+    log.mockRestore();
+  }
+  return lines;
+}
+
 describe('maintenance that could not judge what is ours', () => {
   /*
    * The regression, in the place it was introduced. 0.55.0 began writing a
    * verdict beside the prepare cache entries, and that root is inventoried
    * against the shape of a cache key — 64 hex characters. A name the walk does
-   * not recognise makes the artifact `ambiguous`, one ambiguous artifact makes
-   * the whole plan `ambiguous-owner`, and an ambiguous plan skips selection
-   * altogether. So every node with a prepare cache stopped reclaiming anything
+   * not recognise makes the artifact `ambiguous`, and one ambiguous artifact
+   * then stopped the whole plan. So every node with a prepare cache stopped reclaiming anything
    * the day it upgraded, and the plan still reported itself as a plan.
    */
   test('does not mistake its own bookkeeping for a stranger', async () => {
@@ -69,50 +84,108 @@ describe('maintenance that could not judge what is ours', () => {
   }, 120_000);
 
   /*
-   * And the defect the regression exposed. `ambiguous-owner` stops the planner
-   * before selection, so nothing is decided and nothing is carried out — but
-   * the run finished without error, and finishing without error was written
-   * down as `completed`, the terminal success state. The intent was never
-   * selected again, while the condition it waited on is resolvable from
-   * outside. Measured on a production node: a root eligible, unpinned, past the
-   * declared generation count, retained anyway, with nothing left to replan
-   * until the next release.
+   * One name nobody can judge used to stop the whole selection. Measured on a production node at 96 %
+   * of its disk: four generations no pin held stood beside one whose receipt an earlier engine had
+   * written, seven cleanups in a row removed none of them, and the line blamed a registration that
+   * was in order.
    */
-  test('waits for the ownership it could not read instead of claiming it finished', async () => {
+  test('removes what it can judge beside what it cannot, and names that with its place', async () => {
     const fixture = await createReleaseFixture();
     const layout = createReleaseLayout(fixture.options);
     const candidate = await abandonedRelease(fixture);
-    /* A name the walk cannot judge, which is what `ambiguous` is for. */
+    const stranger = path.join(layout.releasesRoot, 'left-here-by-somebody-else');
+    await mkdir(stranger, { recursive: true });
+
+    await scheduleReleaseGc(fixture.options);
+    const said = await linesOf(() => runPendingReleaseGc(fixture.options));
+
+    expect(await pathExists(candidate)).toBeFalse();
+    expect(await pathExists(stranger)).toBeTrue();
+    expect((await readReleaseGcStatus(fixture.options)).latest[0]).toMatchObject({
+      status: 'completed',
+    });
+    expect(said).toContain(
+      `! not judged, so kept; remove each by hand once nothing needs it: ${stranger} (directory name is not an exact release SHA)`,
+    );
+  }, 120_000);
+
+  /*
+   * With nothing else to remove the run decided nothing, and it says so: finishing without error was
+   * once written down as `completed`, and the request was then never looked at again.
+   */
+  test('waits when what it could not judge is all there is', async () => {
+    const fixture = await createReleaseFixture();
+    const layout = createReleaseLayout(fixture.options);
     const stranger = path.join(layout.releasesRoot, 'left-here-by-somebody-else');
     await mkdir(stranger, { recursive: true });
 
     await scheduleReleaseGc(fixture.options);
     await runPendingReleaseGc(fixture.options);
-
     const deferred = await readReleaseGcStatus(fixture.options);
-    expect(deferred.counts.deferred).toBe(1);
-    expect(deferred.counts.completed).toBe(0);
-    expect(deferred.latest[0]).toMatchObject({
-      status: 'deferred',
-      outcome: 'ambiguous-owner',
-    });
-    /* Nothing was decided, so nothing was removed. */
-    expect(await pathExists(candidate)).toBeTrue();
+    expect(deferred.counts).toMatchObject({ deferred: 1, completed: 0 });
+    expect(deferred.latest[0]).toMatchObject({ outcome: 'ambiguous-owner' });
 
-    /*
-     * The condition is resolved out of band, exactly as an operator resolves
-     * it — and the same intent is replanned without waiting for a release.
-     */
+    /* What arrives while it waits is judged by the same request, without waiting for a release. */
+    const candidate = await abandonedRelease(fixture);
     await rm(stranger, { recursive: true });
     await runPendingReleaseGc(fixture.options);
-
-    const finished = await readReleaseGcStatus(fixture.options);
-    expect(finished.counts.deferred).toBe(0);
-    expect(finished.latest[0]).toMatchObject({
+    expect((await readReleaseGcStatus(fixture.options)).latest[0]).toMatchObject({
       status: 'completed',
       outcome: 'completed',
     });
     expect(await pathExists(candidate)).toBeFalse();
+  }, 120_000);
+
+  /*
+   * The schema of a receipt follows the engine. A release is judged by whose receipt it is, so one an
+   * earlier engine wrote is still a release this one may remove.
+   */
+  test('a receipt of an earlier engine does not make its release corrupt, one of another release does', async () => {
+    const fixture = await createReleaseFixture();
+    const receiptOf = async (sha: string, receipt: string) => {
+      const layout = createReleaseLayout({ ...fixture.options, sha });
+      await mkdir(layout.releaseRoot, { recursive: true });
+      await writeFile(
+        layout.metadataPath,
+        JSON.stringify({ sha, preparedAt: '2026-01-01T00:00:00.000Z' }),
+      );
+      await mkdir(path.dirname(layout.lifecycleReceiptPath), { recursive: true });
+      await writeFile(layout.lifecycleReceiptPath, receipt);
+    };
+    const [earlier, foreign, torn] = ['5', '6', '7'].map((digit) => digit.repeat(40));
+    if (!earlier || !foreign || !torn) throw new Error('three releases');
+    await receiptOf(earlier, JSON.stringify({ sha: earlier, retired: { field: 1 } }));
+    await receiptOf(foreign, JSON.stringify({ sha: earlier }));
+    await receiptOf(torn, '{');
+    const run = openCleanupRun({
+      options: fixture.options,
+      nodeGenerationCeiling: null,
+      persistence: undefined,
+      abandonedSha: undefined,
+      deferredDeletes: [],
+    });
+    await scanReleaseRoots(run);
+    expect(run.releases.map(({ sha }) => sha)).toEqual([earlier]);
+    expect(run.candidates.map(({ sha }) => sha).sort()).toEqual([foreign, torn]);
+  }, 120_000);
+
+  test('a release says that more generations stand than are to be kept, and what stopped the last cleanup', async () => {
+    const fixture = await createReleaseFixture();
+    const layout = createReleaseLayout(fixture.options);
+    const stand = async (digits: string) => {
+      for (const digit of digits)
+        await mkdir(path.join(layout.releasesRoot, digit.repeat(40)), {
+          recursive: true,
+        });
+    };
+    const kept = fixture.project.retainedReleases;
+    await stand('abcdef0123456789'.slice(0, kept + 1));
+    expect(await linesOf(() => scheduleReleaseGc(fixture.options))).toEqual([]);
+    await stand('abcdef0123456789'.slice(0, kept + 2));
+    const [line] = await linesOf(() => scheduleReleaseGc(fixture.options));
+    expect(line).toStartWith(
+      `! retention exceeded: ${kept + 2} releases stand on this node where ${kept} are to be kept`,
+    );
   }, 120_000);
 
   /*
@@ -147,7 +220,6 @@ describe('maintenance that could not judge what is ours', () => {
   test('does not displace a request that is already waiting', async () => {
     const fixture = await createReleaseFixture();
     const layout = createReleaseLayout(fixture.options);
-    const candidate = await abandonedRelease(fixture);
     const stranger = path.join(layout.releasesRoot, 'left-here-by-somebody-else');
     await mkdir(stranger, { recursive: true });
 
@@ -163,6 +235,7 @@ describe('maintenance that could not judge what is ours', () => {
       pending: 0,
     });
 
+    const candidate = await abandonedRelease(fixture);
     await rm(stranger, { recursive: true });
     await runPendingReleaseGc(fixture.options);
     expect(await pathExists(candidate)).toBeFalse();
@@ -176,7 +249,6 @@ describe('maintenance that could not judge what is ours', () => {
   test('spends no attempt while it is waiting', async () => {
     const fixture = await createReleaseFixture();
     const layout = createReleaseLayout(fixture.options);
-    const candidate = await abandonedRelease(fixture);
     const stranger = path.join(layout.releasesRoot, 'left-here-by-somebody-else');
     await mkdir(stranger, { recursive: true });
 
@@ -190,6 +262,7 @@ describe('maintenance that could not judge what is ours', () => {
       failed: 0,
     });
 
+    const candidate = await abandonedRelease(fixture);
     await rm(stranger, { recursive: true });
     await runPendingReleaseGc(fixture.options);
     expect(await pathExists(candidate)).toBeFalse();

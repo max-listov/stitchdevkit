@@ -32,7 +32,11 @@ import {
   windowReleasesRemoved,
 } from './cleanup/removal-accounting.ts';
 import { removeRetentionArtifact } from './cleanup/remove-release.ts';
-import { announceCleanup, buildCleanupReport } from './cleanup/report.ts';
+import {
+  announceCleanup,
+  buildCleanupReport,
+  unjudgedArtifacts,
+} from './cleanup/report.ts';
 import { currentRetentionArtifacts } from './cleanup/revalidate.ts';
 import { type DeferredDelete, measure, openCleanupRun } from './cleanup/run.ts';
 import { pruneRuntimeStateStage } from './cleanup/runtime-state.ts';
@@ -173,6 +177,8 @@ async function cleanupReleasesLocked(
   const proposedPlan = await measure(run, 'inventory', () => inventoryAndPlan(run));
   const capacityPlan = persistence?.resumePlan ?? proposedPlan;
   await persistence?.planned(capacityPlan);
+  /* Read before the removals add refusals of their own, which the report names apart. */
+  const unjudged = unjudgedArtifacts(run);
   recordRetainedReleases(run, capacityPlan);
   const capacityResult = await measure(run, 'release-removal', () =>
     executeCapacityRetention({
@@ -216,6 +222,7 @@ async function cleanupReleasesLocked(
     temporaryLinkRemoved,
     prepareCachePrune,
     runtimeStatePrune,
+    unjudged,
   };
   const report = buildCleanupReport(run, outcome);
   announceCleanup(report, outcome, describeRetentionShortfall(capacityResult));

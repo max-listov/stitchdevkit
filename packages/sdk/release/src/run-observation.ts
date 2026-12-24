@@ -46,6 +46,14 @@ export {
   summarizeRunProgress,
 } from '../../src/run-progress-contract.ts';
 export {
+  type RunTime,
+  RunTimeSchema,
+  type RunTimeStep,
+  RunTimeStepSchema,
+  type UsualRunTime,
+  UsualRunTimeSchema,
+} from '../../src/run-times.ts';
+export {
   type NodeMemoryPauseHistoryEntry,
   NodeMemoryPauseHistoryEntrySchema,
   type NodeMemoryPauseOutcome,
@@ -101,6 +109,11 @@ export {
   NodeQueueWaiterSchema,
   readNodeQueue,
 } from './run/node-queue.ts';
+export {
+  type NodeRunHistory,
+  NodeRunHistorySchema,
+  readNodeRunHistory,
+} from './run/run-history.ts';
 export {
   type NodeRunWorkloadOptions,
   type NodeRunWorkloadOutcome,

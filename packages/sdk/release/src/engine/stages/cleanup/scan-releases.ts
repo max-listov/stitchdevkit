@@ -1,11 +1,20 @@
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { z } from 'zod';
 import { isGitSha, mkdirExactMode } from '../../../../../src/index.ts';
+import { parseJsonOrNull } from '../../../../../src/json-text.ts';
+import { GitShaSchema } from '../../../../../src/wire-primitives.ts';
 import { createReleaseLayout, getActiveReleaseSha, pathExists } from '../../layout.ts';
 import { readReleaseIdentity } from '../../metadata.ts';
-import { ReleaseLifecycleReceiptSchema } from '../../outcome-schema.ts';
 import { readGitWorktreeInventory } from '../../worktree-inventory.ts';
 import type { CleanupRun, ReleaseRoot } from './run.ts';
+
+/**
+ * What this pass asks of a lifecycle receipt: whose it is. The rest of the document is of the engine that
+ * wrote it, and an engine that has since renamed a field would read its own old release as corrupt
+ * and never remove it.
+ */
+const ReceiptIdentitySchema = z.looseObject({ sha: GitShaSchema });
 
 /** A serving release whose metadata is gone cannot be judged, so every release is kept (see `retainMinimumGenerations`). */
 async function noteMissingActiveEvidence(run: CleanupRun): Promise<void> {
@@ -35,6 +44,8 @@ async function readReleaseRoot(
     classification: 'unknown' | 'ambiguous' | 'corrupt',
     reason: string,
   ): null => {
+    /* The window and the pins are counted from the serving release; without it nothing else is judged. */
+    if (name === run.activeSha) run.activeEvidenceMissing = true;
     run.candidates.push({
       sha: name,
       classification,
@@ -58,13 +69,13 @@ async function readReleaseRoot(
     if (metadata.sha !== name)
       return refuse('ambiguous', 'release metadata identity differs from directory name');
     if (await pathExists(candidateLayout.lifecycleReceiptPath)) {
-      const receipt = ReleaseLifecycleReceiptSchema.safeParse(
-        JSON.parse(await readFile(candidateLayout.lifecycleReceiptPath, 'utf8')),
+      const receipt = ReceiptIdentitySchema.safeParse(
+        parseJsonOrNull(await readFile(candidateLayout.lifecycleReceiptPath, 'utf8')),
       );
       if (!receipt.success || receipt.data.sha !== metadata.sha)
         return refuse(
           'corrupt',
-          'release lifecycle receipt is unreadable or identity-mismatched',
+          'release lifecycle receipt is not JSON or names another release',
         );
     }
     return { sha: metadata.sha, preparedAt: metadata.preparedAt, interrupted: false };

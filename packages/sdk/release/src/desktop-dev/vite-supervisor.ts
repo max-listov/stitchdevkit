@@ -26,7 +26,7 @@ import {
   descendantsOfAll,
   frozenTree,
   httpAnswers,
-  readProcessTreeCpu,
+  sampleProcessTree,
   signalProcessList,
 } from './vite-probe.ts';
 import {
@@ -210,6 +210,32 @@ async function stopGeneration(
   return run;
 }
 
+/** The part of a core one process can count on: the cores over the processes that want one. */
+function fairShare(): number {
+  return Math.min(1, availableParallelism() / Math.max(1, loadavg()[0] ?? 0));
+}
+
+/** The CPU share of the tree under the current leader, and whether that tree asked for a core then. */
+function treeMeter(leader: () => number | undefined, reads: ProcessReads) {
+  let asksForCore = false;
+  const meter = createTreeCpuShareMeter(
+    async () => {
+      asksForCore = false;
+      const rootPid = leader();
+      if (rootPid === undefined) return null;
+      const sample = await sampleProcessTree(rootPid, reads.env, reads.timeoutMs);
+      asksForCore = sample?.asksForCore ?? false;
+      return sample?.cpu ?? null;
+    },
+    () => performance.now(),
+  );
+  return {
+    share: () => meter.sample(),
+    reset: () => meter.reset(),
+    asksForCore: () => asksForCore,
+  };
+}
+
 export interface ViteSupervisorOptions {
   readonly command: readonly string[];
   readonly cwd: string;
@@ -326,15 +352,7 @@ export function startViteSupervisor(options: ViteSupervisorOptions): ViteSupervi
   };
 
   let current = launch();
-  const cpuMeter = createTreeCpuShareMeter(
-    () => {
-      const rootPid = current.child.pid;
-      return rootPid === undefined
-        ? Promise.resolve(null)
-        : readProcessTreeCpu(rootPid, options.env, reads.timeoutMs);
-    },
-    () => performance.now(),
-  );
+  const tree = treeMeter(() => current.child.pid, reads);
 
   record({
     type: 'service_started',
@@ -356,7 +374,7 @@ export function startViteSupervisor(options: ViteSupervisorOptions): ViteSupervi
         await stopGeneration(old, log, reads);
         if (abort.signal.aborted) return false;
         imports.clear();
-        cpuMeter.reset();
+        tree.reset();
         restarts += 1;
         current = launch();
         return true;
@@ -462,9 +480,9 @@ export function startViteSupervisor(options: ViteSupervisorOptions): ViteSupervi
       now: () => performance.now(),
       sleep: (ms) => sleepAbortable(ms, abort.signal),
       probe: (timeoutMs) => httpAnswers(options.url, timeoutMs, { signal: abort.signal }),
-      cpuShare: () => cpuMeter.sample(),
-      fairShare: () =>
-        Math.min(1, availableParallelism() / Math.max(1, loadavg()[0] ?? 0)),
+      cpuShare: tree.share,
+      asksForCore: tree.asksForCore,
+      fairShare,
       walk: () =>
         walkPage(options.url, options.cwd, walkPorts, imports).catch(
           (error: unknown): PageWalk => {

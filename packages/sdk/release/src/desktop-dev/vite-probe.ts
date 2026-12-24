@@ -196,25 +196,46 @@ export function createTreeCpuShareMeter(
   };
 }
 
+/** Whether a process of the tree runs or stands in the run queue (`R`), from the same `ps` output. */
+function treeAsksForCore(psOutput: string, tree: ReadonlyMap<number, number>): boolean {
+  return psOutput.split('\n').some((line) => {
+    const [pid, , , state] = line.trim().split(/\s+/u);
+    return state?.startsWith('R') === true && tree.has(Number(pid));
+  });
+}
+
+interface ProcessTreeSample {
+  /** Cumulative CPU ms by PID. */
+  readonly cpu: Map<number, number>;
+  readonly asksForCore: boolean;
+}
+
 /** Sample cumulative CPU ms for `rootPid` and every descendant via one `ps` call. */
 export async function readProcessTreeCpu(
   rootPid: number,
   env?: Readonly<Record<string, string | undefined>>,
   timeoutMs: number = VITE_WATCH_LIMITS.processTableTimeoutMs,
 ): Promise<Map<number, number> | null> {
+  return (await sampleProcessTree(rootPid, env, timeoutMs))?.cpu ?? null;
+}
+
+/** The same sample with whether the tree asks for a core. */
+export async function sampleProcessTree(
+  rootPid: number,
+  env?: Readonly<Record<string, string | undefined>>,
+  timeoutMs: number = VITE_WATCH_LIMITS.processTableTimeoutMs,
+): Promise<ProcessTreeSample | null> {
   const outcome = await runFiniteCommand({
-    argv: ['ps', '-axo', 'pid=,ppid=,time='],
+    argv: ['ps', '-axo', 'pid=,ppid=,time=,state='],
     environment: ambientEnvironmentWithoutInspector({}, env),
     descendants: 'terminate-after-leader',
     output: { capture: { maxBytes: PS_MAX_BYTES } },
     timeoutMs,
   });
   if (outcome.exitCode !== 0) return null;
-  const map = parseProcessTreeCpu(
-    commandText(outcome, 'stdout', { trim: false, invalid: 'replace' }),
-    rootPid,
-  );
-  return map.size > 0 ? map : null;
+  const output = commandText(outcome, 'stdout', { trim: false, invalid: 'replace' });
+  const cpu = parseProcessTreeCpu(output, rootPid);
+  return cpu.size > 0 ? { cpu, asksForCore: treeAsksForCore(output, cpu) } : null;
 }
 
 /** Find all descendant PIDs of `pids` from a single bounded `ps` snapshot. */

@@ -61,6 +61,7 @@ import {
   incompleteUpdateDetail,
 } from './run-contract.ts';
 import { type ConsumerUpdateRun, runResult } from './run-state.ts';
+import { atUpdateStep, withUpdateRuntime } from './update-runtime.ts';
 
 const INSTALL_OUTPUT_MAX_BYTES = 4 * 1024 * 1024;
 
@@ -152,30 +153,30 @@ async function applyNpmTransaction(
 
     for (const [index, installRoot] of installRoots.entries()) {
       const temporary = path.join(scratch.root, `bun-tmp-${index}`);
-      await warmWorkspaceTarballCache({
-        consumerRoot: plan.consumerRoot,
-        installRoot,
-        bunExecutable: options.bunExecutable,
-        temporary,
-        environment: bunInstallEnvironment(temporary, options.registry),
-        ...(options.signal ? { signal: options.signal } : {}),
-      });
-      await runBunInstall({
-        bunExecutable: options.bunExecutable,
-        installRoot,
-        temporary,
-        frozen: false,
-        ...(options.registry ? { registry: options.registry } : {}),
-        ...(options.signal ? { signal: options.signal } : {}),
-      });
-      await runBunInstall({
-        bunExecutable: options.bunExecutable,
-        installRoot,
-        temporary,
-        frozen: true,
-        ...(options.registry ? { registry: options.registry } : {}),
-        ...(options.signal ? { signal: options.signal } : {}),
-      });
+      const where = path.relative(plan.consumerRoot, installRoot) || '.';
+      await atUpdateStep(`archives of ${where} into the cache`, () =>
+        warmWorkspaceTarballCache({
+          consumerRoot: plan.consumerRoot,
+          installRoot,
+          bunExecutable: options.bunExecutable,
+          temporary,
+          environment: bunInstallEnvironment(temporary, options.registry),
+          ...(options.signal ? { signal: options.signal } : {}),
+        }),
+      );
+      for (const frozen of [false, true])
+        await atUpdateStep(
+          `bun install${frozen ? ' --frozen-lockfile' : ''} in ${where}`,
+          () =>
+            runBunInstall({
+              bunExecutable: options.bunExecutable,
+              installRoot,
+              temporary,
+              frozen,
+              ...(options.registry ? { registry: options.registry } : {}),
+              ...(options.signal ? { signal: options.signal } : {}),
+            }),
+        );
       /* The isolated linker keeps every version it ever installed; what this install no longer names goes. */
       await pruneDependencyStore({ root: installRoot });
     }
@@ -196,7 +197,9 @@ async function applyNpmTransaction(
       );
     }
     const loaded = await loadSelf(plan.consumerRoot);
-    await assertConsumerSdkDependencies(loaded, options.bunExecutable);
+    await atUpdateStep('check of the SDK dependencies', () =>
+      assertConsumerSdkDependencies(loaded, options.bunExecutable),
+    );
     const committedBackup = backup;
     backup = null;
     await commitAndRemoveNpmUpdateBackup(plan.consumerRoot, committedBackup.backupRoot);
@@ -325,9 +328,28 @@ export async function runPublicNpmConsumerUpdate(
     return runResult(run, 'dry-run', `${action} (${manifestsSummary}${retireDetail})`);
   }
 
-  const consumerRoot = await realpath(run.consumerRoot);
-  run.consumerRoot = consumerRoot;
-  const bunExecutable = input.bunExecutable ?? Bun.which('bun') ?? process.execPath;
+  run.consumerRoot = await realpath(run.consumerRoot);
+  return await withUpdateRuntime(
+    {
+      consumerRoot: run.consumerRoot,
+      ...(input.bunExecutable === undefined
+        ? {}
+        : { bunExecutable: input.bunExecutable }),
+    },
+    (bunExecutable) =>
+      applyPublicNpmUpdate({ run, githubSource, stateRoot, bunExecutable }),
+  );
+}
+
+/** The update itself, once it is known to be asked for: install, verify, migrate, follow through. */
+async function applyPublicNpmUpdate(context: {
+  run: ConsumerUpdateRun;
+  githubSource: GithubReleasesNodeUpdateSource;
+  stateRoot: string | undefined;
+  bunExecutable: string;
+}): Promise<ConsumerUpdateRunResult> {
+  const { run, githubSource, stateRoot, bunExecutable } = context;
+  const { input, request, consumerRoot } = run;
   const lockPath = path.join(consumerRoot, CONSUMER_UPDATE_LOCK_FILE);
   await mkdir(path.dirname(lockPath), { recursive: true });
 

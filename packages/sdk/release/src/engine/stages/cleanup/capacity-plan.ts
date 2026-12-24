@@ -81,7 +81,7 @@ function retainedRelease(
     classification: 'retained',
     reason:
       capacityPlan.status === 'ambiguous-owner'
-        ? 'capacity plan refused: ownership of some artifact is ambiguous'
+        ? 'nothing was left to remove beside what could not be judged'
         : 'inside configured retention window',
   };
 }

@@ -1,4 +1,3 @@
-import path from 'node:path';
 import type { probeProcessOwner } from 'stitchkit/process';
 import { readUnplannedFailures } from '../../../src/run-failure.ts';
 import {
@@ -10,8 +9,7 @@ import {
   RunProgressReadError,
   readRunProgressFiles,
 } from '../../../src/run-progress-files.ts';
-import { accountRunProgressRoot } from '../../../src/run-progress-store.ts';
-import { resolveNodeQueueState } from '../node/run-policy.ts';
+import { nodeRunProgressRoot } from './run-history.ts';
 
 /**
  * Read live and recently finished run progress records from the node's progress store.
@@ -42,29 +40,16 @@ export async function readNodeRunProgress(
 
   let root = input.progressRoot;
   if (root === undefined) {
-    let queueState: Awaited<ReturnType<typeof resolveNodeQueueState>>;
     try {
-      queueState = await resolveNodeQueueState(input.profileFile);
+      root = await nodeRunProgressRoot(input.profileFile);
     } catch (error) {
+      /* The account's own root answers with a typed reason; anything else is the node's policy. */
+      if (error instanceof RunProgressReadError)
+        return unavailable(error.reason, error.detail);
       return unavailable(
         'policy-unreadable',
         error instanceof Error ? error.message : String(error),
       );
-    }
-    if (queueState !== null) {
-      root = path.join(queueState.stateRoot, 'run-progress');
-    } else {
-      try {
-        root = await accountRunProgressRoot();
-      } catch (error) {
-        if (error instanceof RunProgressReadError) {
-          return unavailable(error.reason, error.detail);
-        }
-        return unavailable(
-          'store-unreadable',
-          error instanceof Error ? error.message : String(error),
-        );
-      }
     }
   }
 

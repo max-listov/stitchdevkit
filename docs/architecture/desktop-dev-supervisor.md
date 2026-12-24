@@ -98,7 +98,10 @@ in-app work without requiring live RPC to a potentially unresponsive runtime:
   average, at most 1): the tree works while `share >= busyShare * fairShare`. On such a machine the
   ceiling grows as many times as the tree gets less than a whole core, so one that spins on a full core
   still meets `maxSilenceLimitMs`. A tree whose processor time stands still is restarted at
-  `silenceLimitMs` under any load. A share that could not be read is no evidence, and the tree is
+  `silenceLimitMs` under any load. A tree that gets even less than that share is spared while one of its
+  processes stands in the run queue (state `R` of the same `ps`, seen in one of the last
+  `minUnansweredProbes` looks): it asks for a core and is not given one, while a tree that hangs sleeps.
+  A share that could not be read is no evidence, and the tree is
   spared up to the ceiling.
 - **Static module graph and stale-module verification.** `walkPage` parses served scripts and disk
   files with `oxc-parser` (`extractStaticImports`, `extractRuntimeExports`,

@@ -13,6 +13,7 @@ import {
 } from './run-progress-contract.ts';
 import { RunProgressReadError, runProgressModes } from './run-progress-files.ts';
 import { isHostRunProgressRoot, refusesRealNodeRoot } from './run-progress-store.ts';
+import { describeRunTime, keepRunTime, readRunTimes } from './run-times.ts';
 import { TerminalCommandSignal } from './terminal-command.ts';
 
 /*
@@ -190,6 +191,50 @@ async function forgetRepeatedFailures(
   }
 }
 
+/**
+ * Say how long the run took beside how long it usually takes. A run that declared a plan has kept its
+ * time with its steps; any other is kept here, whole.
+ */
+async function tellRunTime(
+  run: UnplannedRun,
+  failed: boolean,
+  report: (line: string) => void,
+  measured: { startedAt: Date; finishedAt: Date } | null,
+): Promise<void> {
+  const { startedAt, finishedAt } = measured ?? {
+    startedAt: run.startedAt,
+    finishedAt: new Date(),
+  };
+  try {
+    if (refusesRealNodeRoot() && (await isHostRunProgressRoot(run.root))) return;
+    let { runs } = await readRunTimes(run.root, run);
+    if (!runs.some(({ id }) => id === run.id))
+      ({ runs } = await keepRunTime(
+        run.root,
+        {
+          schema: 'run-time/v1',
+          id: run.id,
+          label: run.label,
+          project: run.project,
+          kind: run.kind,
+          status: failed ? 'failed' : 'passed',
+          startedAt: startedAt.toISOString(),
+          finishedAt: finishedAt.toISOString(),
+          durationMs: Math.max(0, finishedAt.getTime() - startedAt.getTime()),
+          failedStep: null,
+          steps: [],
+        },
+        run.visibility,
+      ));
+    const line = describeRunTime(runs, run.id);
+    if (line !== null) report(`→ ${line}`);
+  } catch (error) {
+    report(
+      `→ the time of the run was not kept: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
 /** What a shell reports for a command its operator ended with Ctrl-C. */
 const INTERRUPTED_EXIT = 130;
 
@@ -199,7 +244,7 @@ export function isFailedExit(exitCode: number): boolean {
 }
 
 /**
- * Do the work of a run and tell its failure: an answer the caller calls a failure, or an error.
+ * Do the work of a run, tell its failure and say how long it took: an answer the caller calls a failure, or an error.
  * A run that ended by itself, well or not, replaces the failures it repeats. One stopped from
  * outside, by a signal or from the terminal, neither failed nor passed and changes nothing.
  */
@@ -209,6 +254,8 @@ export async function tellingFailure<T>(
     failed: ((value: T) => boolean) | undefined;
     /** Whether the run was stopped by its operator before it ended. */
     stopped?: () => boolean;
+    /** When the work itself began and ended, where `work` also prepares it or cleans up after it. */
+    measured?: () => { startedAt: Date; finishedAt: Date } | null;
     report: (line: string) => void;
   },
   work: () => Promise<T>,
@@ -218,13 +265,16 @@ export async function tellingFailure<T>(
     const value = await work();
     if (options.failed && value !== INTERRUPTED_EXIT && !options.stopped?.()) {
       await forgetRepeatedFailures(run, options.report);
-      if (options.failed(value)) await recordUnplannedFailure(run, options.report);
+      const failed = options.failed(value);
+      if (failed) await recordUnplannedFailure(run, options.report);
+      await tellRunTime(run, failed, options.report, options.measured?.() ?? null);
     }
     return value;
   } catch (error) {
     if (!(error instanceof TerminalCommandSignal) && !options.stopped?.()) {
       await forgetRepeatedFailures(run, options.report);
       await recordUnplannedFailure(run, options.report);
+      await tellRunTime(run, true, options.report, options.measured?.() ?? null);
     }
     throw error;
   }

@@ -46,6 +46,7 @@ interface SimulationScenario {
   readonly gate?: (now: number) => string | null;
   readonly cpu?: (generation: number, sinceStartMs: number) => number | null;
   readonly fairShare?: number;
+  readonly asksForCore?: (sinceStartMs: number) => boolean;
   readonly horizonMs: number;
 }
 
@@ -79,6 +80,7 @@ function simulate(scenario: SimulationScenario) {
     ...(scenario.fairShare === undefined
       ? {}
       : { fairShare: () => scenario.fairShare ?? 1 }),
+    asksForCore: () => scenario.asksForCore?.(now - generationStartedAt) ?? false,
     async walk() {
       now += scenario.walkDurationMs ?? 1_500;
       return walkFn(generation, now - generationStartedAt);
@@ -218,6 +220,24 @@ describe('a Vite that waits for a core is told from one that hangs', () => {
       });
       expect(restarts.map(({ at }) => at)).toEqual([120_000]);
     }
+  });
+
+  test('below that share it is spared while it stands in the run queue, and not while it sleeps', async () => {
+    const thin = { cpu: () => 0.004, fairShare: LOADED, horizonMs: 1_200_000 };
+    /* Seen ready at every other look: a warming Vite also waits for its files. */
+    const ready = (since: number) => Math.floor(since / 30_000) % 2 === 0;
+    expect((await restartsOf({ ...thin, asksForCore: ready })).restarts).toEqual([]);
+    expect((await restartsOf(thin)).restarts[0]?.at).toBe(120_000);
+    /* `ps` of Linux counts whole seconds, so what little it got may read as nothing. */
+    const unread = { ...thin, cpu: () => 0, asksForCore: ready };
+    expect((await restartsOf(unread)).restarts).toEqual([]);
+    /* On a free machine a process that asks for a core gets it, so its share speaks for itself. */
+    const free = await restartsOf({
+      cpu: () => 0.004,
+      asksForCore: () => true,
+      horizonMs: 200_000,
+    });
+    expect(free.restarts.map(({ at }) => at)).toEqual([120_000]);
   });
 
   test('one that spins on a whole core meets the usual ceiling under load too', async () => {
