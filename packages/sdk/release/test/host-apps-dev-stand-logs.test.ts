@@ -833,6 +833,7 @@ describe('devkit dev logs --since --match --json', () => {
     const baseDriver: DevStandHostDriver = {
       platform: 'linux',
       homeDir: root,
+      retirePreviousBundle: async () => {},
       signedLaunchdLauncher: async () => {
         throw new Error('a Linux host starts no LaunchAgent');
       },

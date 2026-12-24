@@ -85,7 +85,7 @@ describe('stand pause doctor signals', () => {
     };
     const doctorOptions = {
       gitVersion: async () => 'git version 2.43.0',
-      measureOutsideQueue: async () => [],
+      resolveOutsideQueue: async () => ({ status: 'no-queue' as const }),
       inspectTrafficSwitch: undeclaredTrafficSwitch,
       inspectNodeRuntimes: emptyNodeRuntimes,
     };

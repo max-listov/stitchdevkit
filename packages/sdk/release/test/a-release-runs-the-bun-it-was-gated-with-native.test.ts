@@ -152,7 +152,7 @@ nativeTest(
     const catalogFile = path.join(host.config.nodeStateRoot, 'catalog.json');
     const doctorOptions: NonNullable<Parameters<typeof hostAppsDoctor>[1]> = {
       gitVersion: async () => 'git version 2.43.0',
-      measureOutsideQueue: async () => [],
+      resolveOutsideQueue: async () => ({ status: 'no-queue' as const }),
       readMemoryPauses: async () => ({
         status: 'unmanaged',
         observedAt: '2026-12-09T00:00:00.000Z',

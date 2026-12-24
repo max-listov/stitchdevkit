@@ -9,7 +9,11 @@ import {
 } from '../node/resident/node-read-client.ts';
 import type { ResidentNodeReadResponse } from '../node/resident/node-read-contract.ts';
 import type { ResidentNodeReadRequest } from '../node/resident/node-read-request.ts';
-import { ResidentNodeReadUnavailableError } from '../node/resident/socket-frame.ts';
+import {
+  RESIDENT_SOCKET_READ_TIMEOUT_MS,
+  ResidentNodeReadUnavailableError,
+} from '../node/resident/socket-frame.ts';
+import { loadAdjustedTimeoutMs } from '../node/update/load-budget.ts';
 
 export type AppsResidentCall = (
   request: ResidentNodeReadRequest,
@@ -52,7 +56,11 @@ export function withResidentReadAuthority(
       try {
         const response = await call(
           residentNodeReadRequest({ operation: 'host-apps-snapshot' }),
-          options,
+          {
+            ...options,
+            timeoutMs:
+              options.timeoutMs ?? loadAdjustedTimeoutMs(RESIDENT_SOCKET_READ_TIMEOUT_MS),
+          },
         );
         if (response.status === 'unavailable' && response.reason === 'response-oversized')
           throw new AppError('RESIDENT_READ_UNAVAILABLE', {

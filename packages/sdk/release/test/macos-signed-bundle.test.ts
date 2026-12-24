@@ -16,6 +16,7 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
 import { sha256Hex } from '../../src/canonical-json.ts';
 import type { runFiniteCommand } from '../../src/index.ts';
+import { appIconIcns } from '../../src/package-app-icon.ts';
 import { waitForResidentReader } from '../src/host-apps/install/resident-reader.ts';
 import { parseHostAppsInstallOptions } from '../src/host-apps/install-cli-options.ts';
 import { ensureSignedBundle } from '../src/host-apps/macos-bundle/bundle.ts';
@@ -64,7 +65,7 @@ function codesignDisplay(
   } = {},
 ): string {
   return [
-    'Executable=/Users/example-user/Applications/StitchDevKit.app/Contents/MacOS/stitchdevkit-launcher',
+    'Executable=/Users/example-user/.local/libexec/StitchDevKit Service.app/Contents/MacOS/stitchdevkit-launcher',
     `Identifier=${overrides.identifier ?? DEVKIT_BUNDLE_IDENTIFIER}`,
     'Format=app bundle with Mach-O thin (arm64)',
     `CDHash=${overrides.cdHash ?? '1234567890abcdef1234567890abcdef12345678'}`,
@@ -286,10 +287,15 @@ describe('macOS AppIcon.icns generator', () => {
       { type: 'ic08', width: 256, height: 256 },
       { type: 'ic09', width: 512, height: 512 },
     ]);
-    /* Drawn from the brand avatar. A new icon changes this digest and raises DEVKIT_BUNDLE_VERSION. */
-    expect(digest).toBe(
-      'f9c570fc6cae26e40467610b695c1be5fe94e4c54ae42df7549403ec07dae873',
-    );
+    /* The approved pictures. A new icon changes its digest and raises DEVKIT_BUNDLE_VERSION. */
+    const pictures = path.join(import.meta.dir, '../src/host-apps/macos-bundle/app-icon');
+    const digestOf = (build: string) =>
+      sha256Hex(appIconIcns(path.join(pictures, build)));
+    expect(digest).toBe(digestOf('tree'));
+    expect([digestOf('release'), digestOf('tree')]).toEqual([
+      '7654e429f814192c57dff3f66a24f8f60e63d124c1975496a845822ac7b20b40',
+      'f6dc49555ed1f4917efd19d86876775d50e32eda08db24ccb9d432d7965b822b',
+    ]);
   });
 });
 
@@ -315,7 +321,7 @@ describe('codesign fail-closed identity and verification', () => {
     let calls = 0;
     await expect(
       signBundle({
-        bundlePath: '/Users/example-user/Applications/StitchDevKit.app',
+        bundlePath: '/Users/example-user/.local/libexec/StitchDevKit Service.app',
         identity: '-',
         identifier: DEVKIT_BUNDLE_IDENTIFIER,
         run: async () => {
@@ -328,7 +334,7 @@ describe('codesign fail-closed identity and verification', () => {
 
     const signArgv: string[][] = [];
     await signBundle({
-      bundlePath: '/Users/example-user/Applications/StitchDevKit.app',
+      bundlePath: '/Users/example-user/.local/libexec/StitchDevKit Service.app',
       identity: SAMPLE_IDENTITY,
       identifier: DEVKIT_BUNDLE_IDENTIFIER,
       run: async (command) => {
@@ -347,7 +353,7 @@ describe('codesign fail-closed identity and verification', () => {
         DEVKIT_BUNDLE_IDENTIFIER,
         '--sign',
         SAMPLE_IDENTITY,
-        '/Users/example-user/Applications/StitchDevKit.app',
+        '/Users/example-user/.local/libexec/StitchDevKit Service.app',
       ],
     ]);
   });
@@ -399,7 +405,7 @@ describe('codesign fail-closed identity and verification', () => {
       expectedIdentity?: string,
     ) =>
       verifySignedBundle({
-        bundlePath: '/Users/example-user/Applications/StitchDevKit.app',
+        bundlePath: '/Users/example-user/.local/libexec/StitchDevKit Service.app',
         expectedIdentifier: DEVKIT_BUNDLE_IDENTIFIER,
         ...(expectedIdentity ? { expectedIdentity } : {}),
         run: async (command) =>
@@ -490,7 +496,7 @@ describe('codesign fail-closed identity and verification', () => {
       extract: (prefix: string) => Promise<number>,
     ) =>
       verifySignedBundle({
-        bundlePath: '/Users/example-user/Applications/StitchDevKit.app',
+        bundlePath: '/Users/example-user/.local/libexec/StitchDevKit Service.app',
         expectedIdentifier: DEVKIT_BUNDLE_IDENTIFIER,
         expectedIdentity,
         run: async (command) => {
@@ -667,9 +673,10 @@ describe('ensureSignedBundle idempotence, atomic swap, rollback and Info.json cl
     expect(swapCount).toBe(0);
 
     // 3b. A bundle shared by projects on different DevKit versions: a later one stays, others are replaced.
-    const ensureAgain = () =>
+    const ensureAgain = (choosesBuild = false) =>
       ensureSignedBundle({
         homeDirectory: home,
+        choosesBuild,
         platform: 'darwin',
         signingIdentity: SAMPLE_IDENTITY,
         compiler: 'cc',
@@ -703,6 +710,19 @@ describe('ensureSignedBundle idempotence, atomic swap, rollback and Info.json cl
       expect(await readFile(paths.infoPlistPath, 'utf8')).toBe(installedPlist);
     }
     expect(signCount).toBe(4);
+    /* A release of the same version stands: a project built from a tree leaves it, the node's own installation does not. */
+    expect(info.DevkitBundleBuild).toBe('tree');
+    const release = installedPlist
+      .replace(/(<key>DevkitBundleBuild<\/key>\s*<string>)[^<]*/, '$1release')
+      .replace(
+        /(<key>DevkitBundleSpecDigest<\/key>\s*<string>)[^<]*/,
+        `$1${'0'.repeat(64)}`,
+      );
+    await writeFile(paths.infoPlistPath, release);
+    expect((await ensureAgain()).state).toBe('current');
+    expect((await ensureAgain(true)).state).toBe('installed');
+    expect(await readFile(paths.infoPlistPath, 'utf8')).toBe(installedPlist);
+    expect(signCount).toBe(5);
     signCount = 1;
     lsregisterCount = 1;
     swapCount = 0;
@@ -917,8 +937,8 @@ describe('ensureSignedBundle idempotence, atomic swap, rollback and Info.json cl
 
     // 4. Rotating to a new Developer ID via env re-signs without --force and cleans legacy ~/Applications stagings after lsregister -u.
     const legacyStaging = path.join(
-      path.dirname(paths.bundlePath),
-      `.${path.basename(paths.bundlePath)}.legacy.install.noindex`,
+      home,
+      'Applications/.StitchDevKit.app.legacy.install.noindex',
     );
     await mkdir(legacyStaging, { recursive: true });
     lsregisterLog.length = 0;
@@ -1033,7 +1053,7 @@ describe('Darwin wrapped-launcher self-checks and CLI options', () => {
     const libraryRoot =
       '/Users/example-user/Library/Application Support/StitchDevKit/apps/bin';
     const launcher =
-      '/Users/example-user/Applications/StitchDevKit.app/Contents/MacOS/stitchdevkit-launcher';
+      '/Users/example-user/.local/libexec/StitchDevKit Service.app/Contents/MacOS/stitchdevkit-launcher';
     const previousBinary = `${libraryRoot}/0.285.0/stitchdevkit-node`;
     const table = darwinProcessTable({
       list: async () =>

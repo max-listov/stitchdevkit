@@ -25,7 +25,7 @@ import {
 
 const LAUNCHER = {
   executable:
-    '/Users/fixture-user/Applications/StitchDevKit.app/Contents/MacOS/stitchdevkit-launcher',
+    '/Users/fixture-user/.local/libexec/StitchDevKit Service.app/Contents/MacOS/stitchdevkit-launcher',
   bundleIdentifier: 'com.stitchdevkit.agent',
 };
 const COMMAND: [string, ...string[]] = ['/opt/homebrew/bin/bun', 'run', 'src/server.ts'];

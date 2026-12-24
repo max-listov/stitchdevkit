@@ -7,7 +7,7 @@ import { NODE_OBSERVATION_SOCKET } from '../node/observation/policy.ts';
 import { RESIDENT_RUN_ROOT } from '../node/resident/socket-paths.ts';
 import { NODE_UPDATE_LAUNCHD_LABEL } from '../node/update/scheduler-policy.ts';
 import { RUNTIME_OWNER_SOCKET } from '../runtime/owner/owner-policy.ts';
-import { devkitBundlePaths } from './macos-bundle/paths.ts';
+import { devkitBundlePaths, previousDevkitBundlePaths } from './macos-bundle/paths.ts';
 
 /*
  * Where a node keeps its files, and nothing else.
@@ -88,6 +88,7 @@ export function hostAppsPlatformPaths(input: {
       ),
       bundlePath: bundle.bundlePath,
       bundleExecutable: bundle.executablePath,
+      previousBundleExecutable: previousDevkitBundlePaths(rootedHome).executablePath,
       residentReadSocket: path.join(applicationRoot, 'run/resident-read.sock'),
       nodeObservationSocket: path.join(applicationRoot, 'run/node-observation.sock'),
       runtimeOwnerSocket: path.join(applicationRoot, 'run/runtime-owner.sock'),
@@ -148,6 +149,7 @@ export function hostAppsPlatformPaths(input: {
     ),
     bundlePath: null,
     bundleExecutable: null,
+    previousBundleExecutable: null,
     residentReadSocket: underNodeRoot(targetRoot, LINUX_RESIDENT_READ_SOCKET),
     nodeObservationSocket: underNodeRoot(targetRoot, NODE_OBSERVATION_SOCKET),
     runtimeOwnerSocket: underNodeRoot(targetRoot, RUNTIME_OWNER_SOCKET),

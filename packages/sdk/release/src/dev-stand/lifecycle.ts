@@ -41,6 +41,7 @@ import {
 import { type ApplyDevStandResult, applyDevStand } from './reconcile.ts';
 import { devStandUnitFiles } from './render.ts';
 import { devStandInstalledUnit } from './role-units.ts';
+import { runsEarlierUnitDefinition } from './running-definition.ts';
 import {
   type DevStandHostOptions,
   readDevStandHostOptions,
@@ -296,6 +297,18 @@ export async function upDevStand(input: DevStandUpInput): Promise<UpDevStandResu
       entry.action === 'updated' && selectedSet.has(entry.roleId) ? [entry.unit] : [],
     ),
   );
+  /* One rewritten while another role was started still runs its old definition; launchd's are asked per role. */
+  if (driver.platform !== 'darwin') {
+    const live = await driver.showUnits(targetUnits);
+    for (const unit of targetUnits)
+      if (
+        await runsEarlierUnitDefinition(
+          path.join(driver.systemdUnitDir, unit),
+          live.get(unit),
+        )
+      )
+        restartUnits.add(unit);
+  }
   const started =
     driver.platform === 'darwin'
       ? await startLaunchdDevStandRoles({

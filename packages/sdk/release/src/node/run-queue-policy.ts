@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { isMissing } from '../../../src/fs-presence.ts';
+import { isMissing, lstatOrNull } from '../../../src/fs-presence.ts';
 import { parseJsonOrNull } from '../../../src/index.ts';
 import {
   NODE_ROOT_ENVIRONMENT,
@@ -52,6 +52,22 @@ export async function accountRunQueueStateRoot(
     'state',
     'stitchdevkit',
   );
+}
+
+/**
+ * The account's state directory when the active `run-queue-policy.json` lies there, and `null` when it
+ * lies beside the node profile (`profileDirectory`) or nowhere. Only the place is read, so a file that
+ * does not parse is still found and can be judged.
+ */
+export async function accountRunQueuePolicyDirectory(
+  profileDirectory: string,
+  environment: Readonly<Record<string, string | undefined>> = Bun.env,
+): Promise<string | null> {
+  const present = async (directory: string) =>
+    (await lstatOrNull(path.join(directory, NODE_RUN_QUEUE_POLICY_FILE))) !== null;
+  if (await present(profileDirectory)) return null;
+  const account = await accountRunQueueStateRoot(environment);
+  return account !== null && (await present(account)) ? account : null;
 }
 
 async function readQueuePolicyAt(file: string): Promise<NodeRunQueuePolicyFile | null> {

@@ -81,13 +81,15 @@ async function restoreResidentReader(
       return;
     }
     const restoredPlist = await readTextOrNull(unit);
-    const usesBundle =
-      input.paths.bundleExecutable !== null &&
-      Boolean(restoredPlist?.includes(xml(input.paths.bundleExecutable)));
+    /* The restored plist may start the bundle at the place it stood before this install moved it. */
+    const bundleExecutable = [
+      input.paths.bundleExecutable,
+      input.paths.previousBundleExecutable,
+    ].find((place) => place !== null && restoredPlist?.includes(xml(place)));
     await activateRuntimeOwnerLaunchAgent({
       plist: unit,
       executable: path.join(previousReaderRoot, 'node-read-service'),
-      ...(usesBundle ? { bundleExecutable: input.paths.bundleExecutable } : {}),
+      ...(bundleExecutable ? { bundleExecutable } : {}),
       generation: path.basename(previousReaderRoot),
       uid,
       ...(input.launchd ? { controller: input.launchd } : {}),

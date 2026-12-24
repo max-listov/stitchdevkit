@@ -8,6 +8,7 @@ import {
   packageArchiveName,
   runFiniteCommand,
 } from '../../../../src/index.ts';
+import { BUNDLE_MOVE_LINE } from '../../host-apps/macos-bundle/paths.ts';
 import type { TrafficSwitchAsset } from '../../traffic-switch/node-install.ts';
 import {
   NodeUpdateCancellationSchema,
@@ -163,9 +164,12 @@ export function nodeSurfaceApply(runtime: string): NodeSurfaceApply {
       if (installed.exitCode !== 0) {
         throw readNodeUpdateInstallFailure(installed.stdout, installed.stderr);
       }
-      const trafficSwitch = commandText(installed, 'stderr', { trim: true })
+      const said = commandText(installed, 'stderr', { trim: true })
         .split('\n')
-        .map((line) => line.trim())
+        .map((line) => line.trim());
+      /* Which development jobs moved, and which stay and why: nobody else reads the installer. */
+      for (const line of said) if (line.startsWith(BUNDLE_MOVE_LINE)) console.error(line);
+      const trafficSwitch = said
         .filter((line) => line.startsWith('traffic-switch: '))
         .at(-1)
         ?.slice('traffic-switch: '.length);

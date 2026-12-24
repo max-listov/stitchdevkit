@@ -97,6 +97,7 @@ test('heavy work outside the queue is named with its processes; runs and their b
   expect(found).toEqual([
     {
       cgroup: session,
+      build: null,
       cpuPercent: 400,
       memoryBytes: 512 * 1024 ** 2,
       processes: [
@@ -105,7 +106,15 @@ test('heavy work outside the queue is named with its processes; runs and their b
       ],
     },
   ]);
-  expect(describeOutsideQueue(found)).toEqual([
+  const [entry] = found;
+  if (!entry) throw new Error('the session was not named');
+  expect(
+    describeOutsideQueue([
+      { project: 'example', directory: '/srv/example', ...entry },
+      { project: null, directory: null, ...entry },
+    ]),
+  ).toEqual([
+    `example: ${session}: 400% CPU, 512 MiB — 20 350% bun test --rerun-each 30 x.test.ts; 21 50% claude`,
     `${session}: 400% CPU, 512 MiB — 20 350% bun test --rerun-each 30 x.test.ts; 21 50% claude`,
   ]);
 });

@@ -414,21 +414,39 @@ its own because every installed DevKit reads the envelope with a strict schema:
 { "schema": "node-outside-queue/v1", "cpuPercent": 200, "windowSeconds": 5 }
 ```
 
-`measureOutsideQueue` reads `cpu.stat` of every populated cgroup twice, a window apart: an agent
+On Linux `measureOutsideQueue` reads `cpu.stat` of every populated cgroup twice, a window apart: an agent
 session, a service and a login each have their own. A cgroup outside the queue at or above
 `cpuPercent` over the window (or `memoryMb`, when declared) is named with its CPU, memory and busiest
 processes (PID, CPU, command line). Run scopes (`devkit-run-*.scope` in the placement slice) and the
 build slices DevKit opens for runs (`devkitbuild*.slice`) are the queue and are left out, and so is a
 cgroup the node names in `exemptCgroups` (path prefixes): its DEV stands, which run admission already
-pauses for memory, are residents of the node rather than work started beside the queue. Three places
-say it:
+pauses for memory, are residents of the node rather than work started beside the queue.
+
+A node whose queue has no cgroups (`run-queue-policy.json`, macOS) keeps `outside-queue.json` beside that
+file and is measured by its process table (`measureBuildsOutsideQueue`), read once a second over the
+window, so a compiler that starts and ends inside it is counted. Only builds and test runs are named
+there: Swift, Xcode, Clang, Cargo, Gradle, Go, Next, Vite, TypeScript and the bundlers, `bun build` and
+`bun test`. With no cgroup to tell them apart, a browser or a video call would stand in the report for
+ever. One entry is one build: the command that started it (`build.pid`, `build.command`, the script above
+the compiler) with the CPU of everything under it. What a holder of a run place started is the queue.
+Watchers and language servers (`--watch`, `--lsp`) are residents and pass.
+A build is judged by the CPU it asked for: while the load average is above the number of cores,
+`cpuPercent` goes down by the same factor, because each process gets only its share. A Swift build of one
+module keeps one or two cores busy, so `100` is a useful threshold there.
+A Gradle or Kotlin daemon belongs to no build's process tree, because an earlier build started it: its work
+is the queue's while every Gradle client that asks holds a run place, and is named otherwise.
+
+Every entry names its `project` (the passport of the directory the work runs in) and that `directory`, or
+`null`. `node-policy write --file outside-queue.json` judges the file and installs it beside the active
+queue policy. Three places say what was found:
 
 - `bun run status`: the line `outside the queue`, red while something is named;
-- `apps doctor --json`: `outsideQueue` (`measured` with its entries, `not-declared`, or `unreadable`
+- `apps doctor --json`: `outsideQueue` (`measured` with its entries, `not-declared` with what is `missing`, or `unreadable`
   with the reason); the doctor is `degraded` while an entry is named;
 - `devkit-run`: it measures window after window while its command runs and, at the end, prints
   `→ outside the queue while this ran, heavy work held no run place:` with each cgroup at its
-  busiest. A run inside another run's place leaves it to the outer one.
+  busiest. A run inside another run's place leaves it to the outer one. When no window could be read it
+  prints why instead; the run itself is not failed by it.
 
 Refused: in this repository a whole `bun test` (no file, directory or filter named) on a node with a
 run policy starts only inside a run place; outside one the test preload exits 75 with

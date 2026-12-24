@@ -41,6 +41,9 @@ export interface LaunchdAgentInspection {
   readonly lastExitCodeRaw: string | null;
   readonly lastTerminatingSignal?: string | null;
   readonly plistPath: string | null;
+  /** What launchd starts, as it loaded it; the plist may say otherwise by now. */
+  readonly program?: string | null;
+  readonly arguments?: readonly string[];
   readonly memoryCurrentBytes: number | null;
   readonly startedAt: string | null;
   readonly cpuUsageNSec: number | null;
@@ -198,6 +201,8 @@ export async function inspectLaunchdAgent(input: {
     lastExitCodeRaw: parsed.lastExitCodeRaw,
     lastTerminatingSignal: parsed.lastTerminatingSignal,
     plistPath: parsed.path,
+    program: parsed.program,
+    arguments: parsed.arguments,
     memoryCurrentBytes: metrics.memoryCurrentBytes,
     startedAt: metrics.startedAt,
     cpuUsageNSec: metrics.cpuUsageNSec,

@@ -133,7 +133,8 @@ keeps them above the sum of the budgets from `node/update/operation-budget.ts`.
 On macOS it is the
 user LaunchAgent `~/Library/LaunchAgents/com.stitchdevkit.surface-update.plist`,
 loaded into `gui/<uid>`. Both user LaunchAgents on macOS (`surface-update` and
-`runtime-owner`) start the wrapper `~/Applications/StitchDevKit.app/Contents/MacOS/stitchdevkit-launcher`
+`runtime-owner`) start the wrapper
+`~/.local/libexec/StitchDevKit Service.app/Contents/MacOS/stitchdevkit-launcher`
 (signed with `Developer ID Application` without ad-hoc, with `LSBackgroundOnly: true`,
 `NSLocalNetworkUsageDescription`, a `getppid() != 1` guard and preservation of the multi-call `argv[0]`),
 which calls `apps/launchers/node-update` (`update --json`) at minutes 0, 15, 30 and 45 of every
@@ -142,8 +143,12 @@ updater process is needed.
 
 ### The signed bundle
 
-The bundle is built beside the installed one, in `.StitchDevKit.app.<uuid>.install.noindex`, verified and
-swapped with the previous one in one operation. What happens to it next:
+The bundle has no window, so it stands at `~/.local/libexec/StitchDevKit Service.app`, outside the folders
+whose apps macOS lists. `hostAppsPlatformPaths({ platform: 'darwin' })` from `stitchdevkit/release` gives
+the path as `bundlePath` and its launcher as `bundleExecutable`; nothing else should spell it.
+
+It is built in `~/Library/Caches/com.stitchdevkit.agent/install.noindex`, verified and swapped with the
+installed one in one operation. What happens to it next:
 
 | Outcome | What remains |
 |---|---|
@@ -159,7 +164,32 @@ one is replaced, and one of the same version is replaced when its contents diffe
 DevKit releases that install bundle `1.0.0` know no version and compare `DevkitBundleDigest`, so
 later bundles repeat the digest of `1.0.0` under that key and those releases leave them in place.
 
-The icon is the project avatar on Apple's white tile, kept as pictures in `macos-bundle/app-icon/`.
+#### Moving out of `~/Applications`
+
+DevKit 0.329 and earlier kept the bundle at `~/Applications/StitchDevKit.app`. An installation (`devkit
+apps-install`, also the one an update runs) puts it at its present place and moves the node's two
+LaunchAgents with it. When the node is proven, the jobs of `devkit process` and `devkit dev` follow in one
+operation (`moveLaunchdJobs`):
+
+- every plist is planned before one is written; only the launcher's path in it changes;
+- a running job is loaded again and has to run, a stopped or disabled one stays so;
+- when one does not come back, every job already moved is put back to its previous plist and started, and
+  the installation says which job it was. The node itself stays installed.
+
+Three kinds of jobs wait, each named with its reason: one of a project whose own DevKit is older than
+0.330.0 and would refuse the new place, a one-shot job, which would run a second time, and a scheduled job
+whose run is under way. Starting the job or its stand again with a current DevKit moves it.
+
+`~/Applications/StitchDevKit.app` is removed, with its Launch Services record, when no plist names it and
+launchd holds no job registered with it. The installation asks, and so does each start of a job. The job
+that runs an update cannot load itself again, so after an update by schedule the app goes at the first
+start or installation after the next login. A project that still runs an older DevKit installs the app
+again when it starts a job.
+
+The icon has two approved pictures, kept in `macos-bundle/app-icon/`: `release/`, and `tree/`, which says
+DEV. A package packed from a working tree carries the second, a released one the first, and `Info.plist`
+names which (`DevkitBundleBuild`). Both are the same bundle version. The installation of the node decides
+which stands; a project whose DevKit is of the other kind leaves it alone.
 Packing makes `AppIcon.icns` of them and puts its bytes into the packed module
 (`src/package-app-icon.ts`), because the bundle is also built from a compiled binary, where no file
 of the package exists.

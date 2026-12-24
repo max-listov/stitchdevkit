@@ -29,7 +29,7 @@ in the shared node inventory (`apps list`, `apps status`, `apps top`, and read-o
 ### The signed launcher on macOS
 
 By default a LaunchAgent of `devkit process` and of `devkit dev` starts its command through the signed
-StitchDevKit launcher (`~/Applications/StitchDevKit.app/Contents/MacOS/stitchdevkit-launcher`),
+StitchDevKit launcher (`~/.local/libexec/StitchDevKit Service.app/Contents/MacOS/stitchdevkit-launcher`),
 with `AssociatedBundleIdentifiers` naming the bundle (`com.stitchdevkit.agent`). macOS gives a
 background job, its Login Items row and the permissions its processes ask for (local network,
 files) to the program launchd starts. Started directly, every project's job would be filed under the
@@ -43,6 +43,9 @@ interpreter's signer and share its row and grants.
   place: the launcher goes before the command, the association is added, every other key and the
   ownership marker stay (`signOwnedLaunchdPlist`). `devkit process run`/`start` re-render it,
   `restart` moves it and loads the job again, and `devkit dev` reads it as drift and rewrites it.
+  A plist that starts the launcher at its previous place, `~/Applications/StitchDevKit.app`, is moved the
+  same way; an installation moves all of them at once
+  ([node-update.md](./node-update.md#moving-out-of-applications)).
 - **Refusal.** A plist that names the bundle without starting the launcher, or starts the launcher
   under another identifier, is refused with the reason instead of rewritten (`launchdJobLaunch`).
 

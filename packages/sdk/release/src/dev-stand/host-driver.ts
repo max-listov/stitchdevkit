@@ -14,6 +14,8 @@ import {
   scalarProperty,
 } from '../foreign-text/systemctl.ts';
 import { ensureSignedBundle } from '../host-apps/macos-bundle/bundle.ts';
+import { retirePreviousBundle } from '../host-apps/macos-bundle/move.ts';
+import { previousDevkitBundlePaths } from '../host-apps/macos-bundle/paths.ts';
 import type { ReleaseMemorySystemdProbe } from '../node/policy/release-memory-contract.ts';
 import {
   type NodeMemoryPauseSnapshot,
@@ -107,6 +109,8 @@ export interface DevStandHostDriver {
    * stale, so the job is filed under the app rather than under the interpreter it runs.
    */
   signedLaunchdLauncher: () => Promise<ManagedLaunchdLauncher>;
+  /** Removes the bundle from its previous place once the last job that started it there is gone (macOS). */
+  retirePreviousBundle: () => Promise<void>;
   readLaunchdProcessMetrics: (pid: number) => Promise<LaunchdProcessMetrics>;
   followLogFiles: (logPaths: readonly string[], lines: number) => Promise<number>;
   showUnits: (
@@ -311,7 +315,21 @@ export function createDefaultDevStandHostDriver(
       overrides.signedLaunchdLauncher ??
       (async () => {
         const bundle = await ensureSignedBundle({ homeDirectory: homeDir, platform });
-        return { executable: bundle.executablePath, bundleIdentifier: bundle.identifier };
+        return {
+          executable: bundle.executablePath,
+          bundleIdentifier: bundle.identifier,
+          previousExecutable: previousDevkitBundlePaths(homeDir).executablePath,
+        };
+      }),
+    retirePreviousBundle:
+      overrides.retirePreviousBundle ??
+      (async () => {
+        const uid = process.getuid?.();
+        if (platform !== 'darwin' || uid === undefined) return;
+        // tolerates: the job this call started runs either way; the next start or installation tries again.
+        await retirePreviousBundle({ homeDirectory: homeDir, uid }).catch(
+          () => undefined,
+        );
       }),
     launchdAgentsDir,
     launchdLogRoot,

@@ -3,8 +3,12 @@ import { signalExitStatus } from '../../../src/command.ts';
 import { isFailedExit } from '../../../src/run-failure.ts';
 import { TerminalCommandSignal } from '../../../src/terminal-command.ts';
 import { withNamedRun } from '../run/named-run.ts';
-import { describeOutsideQueue, type OutsideQueueEntry } from '../run/outside-queue.ts';
-import { type OutsideQueueWatch, watchOutsideQueue } from '../run/outside-queue-watch.ts';
+import { describeOutsideQueue } from '../run/outside-queue.ts';
+import {
+  type OutsideQueueObservation,
+  type OutsideQueueWatch,
+  watchOutsideQueue,
+} from '../run/outside-queue-watch.ts';
 import { RunWorkloadError } from '../run/workload/errors.ts';
 import { KernelFileLockTimeoutError } from '../system/kernel-file-lock.ts';
 import { runShardedBunTest, runShardedBunTestInNodePlace } from './bun-test-shards.ts';
@@ -85,7 +89,7 @@ export async function runNodePlaceCli(
         return USAGE_EXIT;
       }
       let watchPromise: Promise<OutsideQueueWatch | null> | undefined;
-      let outside: OutsideQueueEntry[] | undefined;
+      let outside: OutsideQueueObservation | undefined;
       try {
         const outcome = await runStepPlanInNodePlace({
           plan,
@@ -155,7 +159,7 @@ export async function runNodePlaceCli(
         },
       );
     if (parsed.shards !== undefined) {
-      let outside: OutsideQueueEntry[] | undefined;
+      let outside: OutsideQueueObservation | undefined;
       try {
         const outcome = await runShardedBunTestInNodePlace({
           ...identity,
@@ -192,7 +196,7 @@ export async function runNodePlaceCli(
       }
     }
     /* Measured from the moment the command starts, not while it waits for its place. */
-    let outside: OutsideQueueEntry[] | undefined;
+    let outside: OutsideQueueObservation | undefined;
     const execute: typeof runNodeRunCommand = async (...command) => {
       const watch = await watchOutsideQueue();
       commandStarted = true;
@@ -267,10 +271,14 @@ export async function runNodePlaceCli(
  * cause, and a pass that ran beside it reads it as a measurement taken on a busy node.
  */
 function reportOutsideQueue(
-  found: readonly OutsideQueueEntry[] | undefined,
+  outside: OutsideQueueObservation | undefined,
   report: (line: string) => void,
 ): void {
-  if (!found || found.length === 0) return;
+  if (!outside) return;
+  const { found, unmeasured } = outside;
+  if (unmeasured !== null)
+    report(`→ heavy work outside the queue was not measured: ${unmeasured}`);
+  if (found.length === 0) return;
   report('→ outside the queue while this ran, heavy work held no run place:');
   for (const line of describeOutsideQueue(found)) report(`  ${line}`);
 }

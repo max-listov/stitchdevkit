@@ -1023,7 +1023,7 @@ describe('unified devkit apps CLI control and operator-stopped release policy', 
         },
         {
           gitVersion: async () => 'git version 2.43.0',
-          measureOutsideQueue: async () => [],
+          resolveOutsideQueue: async () => ({ status: 'no-queue' as const }),
           inspectTrafficSwitch: undeclaredTrafficSwitch,
           inspectNodeRuntimes: emptyNodeRuntimes,
           readMemoryPauses: async () => ({
@@ -1392,7 +1392,7 @@ describe('unified devkit apps CLI control and operator-stopped release policy', 
     // Doctor stays ok while operator-stopped
     const docOk = await hostAppsDoctor(operator, {
       gitVersion: async () => 'git version 2.43.0',
-      measureOutsideQueue: async () => [],
+      resolveOutsideQueue: async () => ({ status: 'no-queue' as const }),
       inspectTrafficSwitch: undeclaredTrafficSwitch,
       inspectNodeRuntimes: emptyNodeRuntimes,
       readMemoryPauses: async () => ({
@@ -1408,7 +1408,7 @@ describe('unified devkit apps CLI control and operator-stopped release policy', 
     expect(snapMissing.rows[0]?.state).toBe('missing');
     const docMissing = await hostAppsDoctor(operator, {
       gitVersion: async () => 'git version 2.43.0',
-      measureOutsideQueue: async () => [],
+      resolveOutsideQueue: async () => ({ status: 'no-queue' as const }),
       inspectTrafficSwitch: undeclaredTrafficSwitch,
       inspectNodeRuntimes: emptyNodeRuntimes,
       readMemoryPauses: async () => ({
@@ -1829,7 +1829,7 @@ describe('unified devkit apps CLI control and operator-stopped release policy', 
     expect(startedUnits).toEqual([]);
     const doctor = await hostAppsDoctor(operator, {
       gitVersion: async () => 'git version 2.43.0',
-      measureOutsideQueue: async () => [],
+      resolveOutsideQueue: async () => ({ status: 'no-queue' as const }),
       inspectTrafficSwitch: undeclaredTrafficSwitch,
       inspectNodeRuntimes: emptyNodeRuntimes,
       readMemoryPauses: async () => ({

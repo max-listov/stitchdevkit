@@ -108,13 +108,12 @@ export async function buildPackageArtifact(input: {
   const { prepareLibraryPackage } = await loadOnDemand(
     () => import('./package-library.ts'),
   );
-  const prepared = await prepareLibraryPackage(
-    input.packageRoot,
-    metadata.name,
-    input.libraryCacheRoot === undefined
+  const prepared = await prepareLibraryPackage(input.packageRoot, metadata.name, {
+    icon: input.provenance === 'review-tree' ? 'tree' : 'release',
+    ...(input.libraryCacheRoot === undefined
       ? {}
-      : { libraryCacheRoot: input.libraryCacheRoot },
-  );
+      : { libraryCacheRoot: input.libraryCacheRoot }),
+  });
   let packedArchive: string;
   try {
     const packedResult = await runFiniteCommand({

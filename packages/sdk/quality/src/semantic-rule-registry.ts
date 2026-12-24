@@ -121,6 +121,12 @@ export const SEMANTIC_RULES = [
     summary: 'placeholder(s) of a visible name in an ordinary string',
     hint: 'Write the string in backticks; a placeholder meant as text needs // not-a-template: <reason>.',
   },
+  {
+    id: 'service-app-in-applications',
+    severity: 'error',
+    summary: 'app(s) of a background service in an Applications folder',
+    hint: 'A service has no window but is listed as an app there: keep it in ~/.local/libexec, or document // service-app-place: <reason>.',
+  },
 ] satisfies readonly SemanticRule[];
 
 export type SemanticRuleId = (typeof SEMANTIC_RULES)[number]['id'];

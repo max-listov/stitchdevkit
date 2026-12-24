@@ -166,7 +166,7 @@ describe('the resident a self-verification asks', () => {
   test('passes on Darwin when launchd runs the signed bundle launcher whose child serves the socket', async () => {
     const reader = await answeringReader();
     const launcherPath =
-      '/Users/example-user/Applications/StitchDevKit.app/Contents/MacOS/stitchdevkit-launcher';
+      '/Users/example-user/.local/libexec/StitchDevKit Service.app/Contents/MacOS/stitchdevkit-launcher';
     const launcherPid = process.pid + 500;
     try {
       await proveInstalledResident({

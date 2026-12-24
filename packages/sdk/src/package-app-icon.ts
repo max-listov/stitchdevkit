@@ -2,6 +2,12 @@ import { readFileSync } from 'node:fs';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
+/**
+ * Which picture a package carries: the approved icon of a release, or the one marked DEV of a build
+ * from a working tree. A person sees on the icon which of the two runs on the Mac.
+ */
+export type AppIconBuild = 'release' | 'tree';
+
 const BUNDLE_SOURCE = 'release/src/host-apps/macos-bundle';
 
 /** The PNG-bearing chunks of an Apple ICNS container; each is `<pixels>.png` of the artwork. */
@@ -37,16 +43,16 @@ export function appIconIcns(pictures: string): Buffer {
  * is also built from a compiled binary and from a consumer's own bundle, where no file of the
  * package exists, and a module is there in all of them.
  */
-export async function embedAppIcon(staged: string): Promise<void> {
+export async function embedAppIcon(staged: string, build: AppIconBuild): Promise<void> {
   const directory = path.join(staged, BUNDLE_SOURCE);
   const pictures = path.join(directory, 'app-icon');
   const module = path.join(directory, 'app-icon-bytes.js');
   if (!(await readFile(module, 'utf8')).includes('appIconBytes'))
     throw new Error(`app-icon-module-unknown: ${module} does not export appIconBytes`);
-  const encoded = appIconIcns(pictures).toString('base64');
+  const encoded = appIconIcns(path.join(pictures, build)).toString('base64');
   await writeFile(
     module,
-    `export function appIconBytes() {\n  return Buffer.from('${encoded}', 'base64');\n}\n`,
+    `export const APP_ICON_BUILD = '${build}';\nexport function appIconBytes() {\n  return Buffer.from('${encoded}', 'base64');\n}\n`,
   );
   await rm(pictures, { recursive: true });
 }

@@ -207,7 +207,7 @@ async function createDarwinStandHost(options?: {
         job.onPrint?.(job, job.printCount);
         return outcome(0, formatLaunchctlPrint(service, job));
       }
-      if (action === 'enable') return outcome(0);
+      if (action === 'enable' || action === 'disable') return outcome(0);
       if (action === 'bootstrap') {
         const targetDomain = args[1] ?? '';
         const plistPath = args[2] ?? '';
@@ -1364,4 +1364,103 @@ describe('devkit dev native macOS launchd backend', () => {
       'dev-stand-readiness-failed',
     );
   });
+});
+
+test('a role whose plist was rewritten with another one is loaded from it at its own turn', async () => {
+  const host = await createDarwinStandHost();
+  const stand = (mode: string) =>
+    defineDevStand({
+      id: 'two-roles',
+      roles: ['hub', 'frontend'].map((id) => ({
+        id,
+        command: { executable: 'bun', args: ['run', id] },
+        environment: { MODE: mode },
+        memoryPause: { mode: 'pausable' as const, reason: id },
+      })),
+    });
+  const base = { repoRoot: host.repoRoot, driver: host.driver };
+  await upDevStand({ ...base, declaration: stand('before') });
+  const declaration = stand('after');
+  const earlier = async () =>
+    (await statusDevStand({ ...base, declaration })).roles.map((role) => [
+      role.roleId,
+      role.unitFileState,
+      role.runsEarlierDefinition,
+    ]);
+  const loads = async (run: () => Promise<unknown>) => {
+    const from = host.launchctlCalls.length;
+    await run();
+    return host.launchctlCalls
+      .slice(from)
+      .filter(([command]) => command === 'bootstrap' || command === 'kickstart')
+      .map(([command, , plist]) => [command, path.basename(plist ?? '')]);
+  };
+  const plist = (role: string) =>
+    devStandLaunchdPlistFilename(`two-roles-${role}-dev.service`);
+
+  /* Restarting one role writes the plists of both. */
+  expect(
+    await loads(() => restartDevStand({ ...base, declaration, roles: ['hub'] })),
+  ).toEqual([['bootstrap', plist('hub')]]);
+  expect(await earlier()).toEqual([
+    ['hub', 'in-sync', false],
+    ['frontend', 'in-sync', true],
+  ]);
+  expect(
+    await loads(() => restartDevStand({ ...base, declaration, roles: ['frontend'] })),
+  ).toEqual([['bootstrap', plist('frontend')]]);
+  expect(await earlier()).toEqual([
+    ['hub', 'in-sync', false],
+    ['frontend', 'in-sync', false],
+  ]);
+  /* Control: a role that runs what its plist holds is restarted in place. */
+  expect(
+    (
+      await loads(() => restartDevStand({ ...base, declaration, roles: ['frontend'] }))
+    ).map(([command]) => command),
+  ).toEqual(['kickstart']);
+
+  /* `apply` alone starts nothing; `up` then loads what is not in effect, once. */
+  const third = stand('third');
+  await applyDevStand({ ...base, declaration: third });
+  expect(await loads(() => upDevStand({ ...base, declaration: third }))).toHaveLength(2);
+  expect(await loads(() => upDevStand({ ...base, declaration: third }))).toEqual([]);
+});
+
+test('a rewritten plist leaves a role that was turned off at login turned off', async () => {
+  const host = await createDarwinStandHost();
+  const stand = (mode: string, boot: 'auto' | 'manual' = 'auto') =>
+    defineDevStand({
+      id: 'off-at-login',
+      roles: [
+        {
+          id: 'window',
+          command: { executable: 'bun', args: ['run', 'window'] },
+          environment: { MODE: mode },
+          boot,
+          memoryPause: { mode: 'pausable', reason: 'window' },
+        },
+      ],
+    });
+  const base = { repoRoot: host.repoRoot, driver: host.driver };
+  const bootCalls = async (run: () => Promise<unknown>) => {
+    const from = host.launchctlCalls.length;
+    await run();
+    return host.launchctlCalls
+      .slice(from)
+      .map(([command]) => command)
+      .filter((command) => command === 'enable' || command === 'disable');
+  };
+  await upDevStand({ ...base, declaration: stand('one') });
+  await downDevStand({ ...base, declaration: stand('one'), persist: true });
+  const rewrite = (declaration: ReturnType<typeof stand>) =>
+    bootCalls(() => applyDevStand({ ...base, declaration }));
+  expect(await rewrite(stand('two'))).toEqual([]);
+  /* Controls: what the declaration itself says about login is followed, both ways. */
+  expect(await rewrite(stand('two', 'manual'))).toEqual(['disable']);
+  expect(await rewrite(stand('two'))).toEqual(['enable']);
+  /* Starting the role by hand turns it on at login again, as on Linux. */
+  expect(
+    await bootCalls(() => upDevStand({ ...base, declaration: stand('two') })),
+  ).toEqual(['enable']);
 });

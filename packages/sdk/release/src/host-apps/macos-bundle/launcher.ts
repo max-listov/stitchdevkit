@@ -13,7 +13,7 @@ const LAUNCHER_COMPILE_TIMEOUT_MAX_MS = 240_000;
 const LAUNCHER_COMPILE_MAX_BYTES = 1024 * 1024;
 
 /**
- * Thin C launcher compiled into `StitchDevKit.app/Contents/MacOS/stitchdevkit-launcher`.
+ * Thin C launcher compiled into `StitchDevKit Service.app/Contents/MacOS/stitchdevkit-launcher`.
  *
  * Uses `posix_spawnp` without `POSIX_SPAWN_SETEXEC` and without disclaiming responsibility,
  * so the child inherits the signed bundle's macOS responsibility chain while preserving

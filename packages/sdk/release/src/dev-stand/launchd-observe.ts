@@ -6,6 +6,7 @@ import {
   type HostAppsLogEntry,
 } from '../host-apps/log-query.ts';
 import type { NodeMemoryPauseSnapshot } from '../run/node-memory-pauses.ts';
+import { runsEarlierLaunchdDefinition } from '../supervisor/launchd-loaded-definition.ts';
 import { searchLaunchdLog } from '../supervisor/launchd-log-maintenance.ts';
 import {
   inspectLaunchdAgent,
@@ -286,6 +287,12 @@ export async function statusLaunchdDevStand(input: {
       unitFileState,
       installedSha256,
       desiredSha256: entry.contentSha256,
+      runsEarlierDefinition: await runsEarlierLaunchdDefinition({
+        stateRoot: driver.stateRoot,
+        label: entry.label,
+        plistPath: entry.plistPath,
+        loaded: inspected.inspection,
+      }),
       pausedByRun: input.pauseHolds.get(entry.unit) ?? null,
       timer,
     });

@@ -7,6 +7,7 @@ import {
   COMPILER_SLOT_WAIT_LIMIT_MS,
   watchCompilerPlaces,
 } from './compiler-admission.ts';
+import type { AppIconBuild } from './package-app-icon.ts';
 import { packageManifestVersionlessDigest } from './package-library-emit-cache.ts';
 import {
   copyLibraryTree,
@@ -73,6 +74,7 @@ const RUNNING_PACKER: PreparedKeyContext = {
 export async function libraryPreparedKey(input: {
   emitKey: string;
   staged: string;
+  icon: AppIconBuild;
   context?: PreparedKeyContext;
 }): Promise<string> {
   const context = input.context ?? RUNNING_PACKER;
@@ -83,6 +85,7 @@ export async function libraryPreparedKey(input: {
     hash.update('\0');
   };
   part('emit', input.emitKey);
+  part('icon', input.icon);
   const manifestPath = path.join(input.staged, 'package.json');
   const manifestBytes = await readFile(manifestPath);
   part(

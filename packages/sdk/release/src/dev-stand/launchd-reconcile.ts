@@ -4,12 +4,14 @@ import { writeFileAtomic } from 'stitchkit/files';
 import { sha256Hex } from '../../../src/canonical-json.ts';
 import { orNullWhenAbsent } from '../../../src/fs-presence.ts';
 import { existingLaunchdOwner } from '../supervisor/launchd-application.ts';
+import { recordPendingLaunchdDefinition } from '../supervisor/launchd-loaded-definition.ts';
 import {
   requireLaunchctlZero,
   sameLaunchdPlistPath,
   stopLaunchdAgent,
 } from '../supervisor/launchd-managed-agent.ts';
 import { inspectLaunchdAgent } from '../supervisor/launchd-managed-inspect.ts';
+import { parseLaunchdDevStandOwnership } from '../supervisor/launchd-managed-ownership.ts';
 import { requireConsistentLaunchdJob } from '../supervisor/launchd-signed-launcher.ts';
 import {
   type DevStandDeclaration,
@@ -192,6 +194,7 @@ export async function applyLaunchdDevStand(input: {
         mode: LAUNCHD_PLIST_MODE,
         durability: 'directory',
       });
+      await recordPendingLaunchdDefinition(driver.stateRoot, entry.label);
       action = 'updated';
     } else {
       action = 'unchanged';
@@ -205,7 +208,12 @@ export async function applyLaunchdDevStand(input: {
       } catch (error) {
         rethrowLaunchdRefusal(error);
       }
-    } else if (roleBoot === 'auto' && action === 'updated') {
+    } else if (
+      roleBoot === 'auto' &&
+      existingBytes !== null &&
+      parseLaunchdDevStandOwnership(existingBytes)?.boot === 'manual'
+    ) {
+      /* Only a role that was manual is turned on: one `down --persist` left off stays off. */
       const service = `${domain}/${entry.label}`;
       try {
         const enabled = await driver.runLaunchctl(['enable', service]);

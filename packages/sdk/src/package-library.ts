@@ -2,7 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { isMissing } from './fs-presence.ts';
-import { embedAppIcon } from './package-app-icon.ts';
+import { type AppIconBuild, embedAppIcon } from './package-app-icon.ts';
 import { declaredPackageImports } from './package-declared-imports.ts';
 import { DEVKIT_PACKAGE_NAME } from './package-identity.ts';
 import { emitLibrary, libraryEmitKey } from './package-library-emit.ts';
@@ -35,6 +35,7 @@ async function completeLibraryPackage(input: {
   scratch: string;
   metadata: z.infer<typeof AuthorPackageSchema>;
   cacheRoot: string | null;
+  icon: AppIconBuild;
   emitKey?: { key: string; before: Map<string, string> };
 }): Promise<string[]> {
   const { packageRoot, staged, metadata } = input;
@@ -42,7 +43,7 @@ async function completeLibraryPackage(input: {
     cacheRoot: input.cacheRoot,
     ...(input.emitKey ? { emitKey: input.emitKey } : {}),
   });
-  await embedAppIcon(staged);
+  await embedAppIcon(staged, input.icon);
   const [terminal, helper, updater] = await Promise.all([
     buildTerminalCore(packageRoot, staged),
     buildApplicationRuntimeHelper(packageRoot, staged),
@@ -119,11 +120,14 @@ async function alignRestoredManifestVersion(
  * (`package-library-prepared-cache.ts`). Absent means what the environment names, null means
  * prepare and compile for real. Every release passes null, and so does a check of the pack's
  * determinism, so it compares two preparations and never one with its copy.
+ *
+ * `icon` is the picture of the macOS bundle (`AppIconBuild`): a release's unless the caller packs a
+ * working tree.
  */
 export async function prepareLibraryPackage(
   packageRoot: string,
   name: string,
-  options: { libraryCacheRoot?: string | null } = {},
+  options: { libraryCacheRoot?: string | null; icon?: AppIconBuild } = {},
 ) {
   if (name !== DEVKIT_PACKAGE_NAME) return { root: packageRoot, release: async () => {} };
   const metadata = AuthorPackageSchema.parse(
@@ -133,6 +137,7 @@ export async function prepareLibraryPackage(
     options.libraryCacheRoot !== undefined
       ? options.libraryCacheRoot
       : libraryBuildCacheRoot();
+  const icon = options.icon ?? 'release';
   const owner = await acquireRunScratch({ prefix: 'library' });
   const staged = path.join(owner.root, 'package');
   try {
@@ -144,6 +149,7 @@ export async function prepareLibraryPackage(
         scratch: owner.root,
         metadata,
         cacheRoot,
+        icon,
         ...(emitKey ? { emitKey } : {}),
       });
     if (cacheRoot === null) await complete();
@@ -154,6 +160,7 @@ export async function prepareLibraryPackage(
         key: await libraryPreparedKey({
           emitKey: emitKey.key,
           staged,
+          icon,
         }),
         staged,
         prepare: () => complete(emitKey),

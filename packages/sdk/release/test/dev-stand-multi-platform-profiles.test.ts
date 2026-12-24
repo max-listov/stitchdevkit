@@ -106,6 +106,7 @@ function createFakeDriver(input: {
       cpuUsageNSec: null,
       startedAt: '2026-12-19T18:00:00.000Z',
     }),
+    retirePreviousBundle: async () => {},
     signedLaunchdLauncher: async () => fixtureLaunchdLauncher(homeDir),
     showUnits: async (units) =>
       new Map(

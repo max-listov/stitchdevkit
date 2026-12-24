@@ -3,7 +3,7 @@ import { writeFileAtomic } from 'stitchkit/files';
 import { mkdirExactMode } from '../../../../src/index.ts';
 import type { LaunchdController } from '../../host-apps/launchd.ts';
 import type { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
-import { renderNodeUpdateLaunchAgent, renderNodeUpdateLauncher } from './launch-agent.ts';
+import { nodeUpdateLaunchAgentForms, renderNodeUpdateLauncher } from './launch-agent.ts';
 import {
   activateNodeUpdateLaunchAgent,
   readNodeUpdateLaunchAgent,
@@ -36,44 +36,21 @@ export async function prepareNodeUpdateLaunchAgent(input: SchedulerInstallInput)
     throw new NodeUpdateRefusal('scheduler-path-unavailable');
   // The bin root is rooted for projected installations too, just like the profile.
   const homeDirectory = path.resolve(input.paths.binRoot, '../..');
-  const expected = renderNodeUpdateLaunchAgent({
+  /* Earlier node plists are ours to migrate; any other file at this path is not. */
+  const forms = nodeUpdateLaunchAgentForms({
     binRoot: input.paths.binRoot,
     homeDirectory,
-    launcher: {
-      path: launcher,
-      log,
-      ...(bundleExecutable ? { bundleExecutable } : {}),
-    },
+    launcher,
+    log,
+    bundleExecutable,
+    previousBundleExecutable: input.paths.previousBundleExecutable,
   });
-  /* Earlier node plists (unattributed bundle, shell-only launcher or direct 0.226 binary) are ours to migrate. */
-  const previousBundle = bundleExecutable
-    ? renderNodeUpdateLaunchAgent({
-        binRoot: input.paths.binRoot,
-        homeDirectory,
-        launcher: {
-          path: launcher,
-          log,
-          bundleExecutable,
-          associatedBundleIdentifiers: null,
-        },
-      })
-    : null;
-  const previousShell = renderNodeUpdateLaunchAgent({
-    binRoot: input.paths.binRoot,
-    homeDirectory,
-    launcher: { path: launcher, log },
-  });
-  const previousDirect = renderNodeUpdateLaunchAgent({
-    binRoot: input.paths.binRoot,
-    homeDirectory,
-  });
+  const expected = forms.current;
   const existing = await readNodeUpdateLaunchAgentFile(plist);
   if (
     existing !== null &&
     existing !== expected &&
-    existing !== previousBundle &&
-    existing !== previousShell &&
-    existing !== previousDirect
+    ![...forms.moved, ...forms.unassociated, ...forms.unwrapped].includes(existing)
   )
     throw new NodeUpdateRefusal('scheduler-file-conflict');
   const plistChanged = existing !== null && existing !== expected;
@@ -83,6 +60,7 @@ export async function prepareNodeUpdateLaunchAgent(input: SchedulerInstallInput)
     binRoot: input.paths.binRoot,
     launcher,
     ...(bundleExecutable ? { bundleExecutable } : {}),
+    previousBundleExecutable: input.paths.previousBundleExecutable,
     ...(input.controller ? { controller: input.controller } : {}),
   };
   const assertLoadedOwner = async () => {
@@ -119,6 +97,7 @@ export async function prepareNodeUpdateLaunchAgent(input: SchedulerInstallInput)
           binRoot: input.paths.binRoot,
           launcher,
           ...(bundleExecutable ? { bundleExecutable } : {}),
+          previousBundleExecutable: input.paths.previousBundleExecutable,
           ...(plistChanged ? { reloadIfLoaded: true } : {}),
           onRollback: input.onRollback,
           ...(input.afterRestore ? { afterRestore: input.afterRestore } : {}),

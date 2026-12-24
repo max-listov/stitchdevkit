@@ -193,14 +193,16 @@ test('the name of a preparation is its inputs, wherever the tree is, and ignores
     path.join(changedDependencies, 'package.json'),
     JSON.stringify({ version: '1.0.0', dependencies: { zod: '4.6.7' } }),
   );
-  const key = (staged: string, emitKey = 'emit') =>
-    libraryPreparedKey({ emitKey, staged });
+  const key = (staged: string, emitKey = 'emit', icon: 'release' | 'tree' = 'release') =>
+    libraryPreparedKey({ emitKey, staged, icon });
   const base = await key(here);
   expect(await key(elsewhere)).toBe(base);
   expect(await key(relabelled)).toBe(base);
   expect(await key(changedDescription)).not.toBe(base);
   expect(await key(changedDependencies)).not.toBe(base);
   expect(await key(here, 'another compilation')).not.toBe(base);
+  /* A release never takes a preparation that carries the icon of a working tree. */
+  expect(await key(here, 'emit', 'tree')).not.toBe(base);
 });
 
 test('the packer that prepares, the Bun that bundles and the platform are each in the name', async () => {
@@ -211,7 +213,7 @@ test('the packer that prepares, the Bun that bundles and the platform are each i
   await writeFile(path.join(packer, 'pack.ts'), 'export const pack = 1;\n');
   const running = { packer, bun: '1.0.0', platform: 'linux-x64' };
   const key = (context: typeof running) =>
-    libraryPreparedKey({ emitKey: 'emit', staged, context });
+    libraryPreparedKey({ emitKey: 'emit', staged, icon: 'release', context });
   const base = await key(running);
   expect(await key({ ...running })).toBe(base);
   expect(await key({ ...running, bun: '1.0.1' })).not.toBe(base);

@@ -101,10 +101,13 @@ export function formatStatusText(result: DevStandStatusResult): string[] {
       role.pausedByRun !== null
         ? ` PAUSED(pid=${role.pausedByRun.pid}${role.pausedByRun.label ? ` ${role.pausedByRun.label}` : ''})`
         : '';
+    const earlier = role.runsEarlierDefinition
+      ? ' EARLIER-DEFINITION(restart to apply the file)'
+      : '';
     lines.push(
       role.timer === null
-        ? `  ${role.roleId} (${role.unit}): ${role.activeState}/${role.subState} file=${role.unitFileState}${pid}${restarts}${since}${mem}${pause}`
-        : `  ${role.roleId} (${role.timer.unit}): ${timerVerdict(role.timer)} file=${role.timer.unitFileState}; run ${role.activeState}/${role.subState} file=${role.unitFileState}${pid}${restarts}${since}${mem}${pause}`,
+        ? `  ${role.roleId} (${role.unit}): ${role.activeState}/${role.subState} file=${role.unitFileState}${earlier}${pid}${restarts}${since}${mem}${pause}`
+        : `  ${role.roleId} (${role.timer.unit}): ${timerVerdict(role.timer)} file=${role.timer.unitFileState}; run ${role.activeState}/${role.subState} file=${role.unitFileState}${earlier}${pid}${restarts}${since}${mem}${pause}`,
     );
   }
   for (const stale of result.staleUnits) {

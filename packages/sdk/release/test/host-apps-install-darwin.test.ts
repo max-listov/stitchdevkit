@@ -83,12 +83,12 @@ describe('host apps macOS installation', () => {
       ),
       bundleExecutable: path.join(
         rootedHome,
-        'Applications/StitchDevKit.app/Contents/MacOS/stitchdevkit-launcher',
+        '.local/libexec/StitchDevKit Service.app/Contents/MacOS/stitchdevkit-launcher',
       ),
     });
     const bundleExecutable = path.join(
       rootedHome,
-      'Applications/StitchDevKit.app/Contents/MacOS/stitchdevkit-launcher',
+      '.local/libexec/StitchDevKit Service.app/Contents/MacOS/stitchdevkit-launcher',
     );
     const receipt = await installHostApps({
       packageRoot: path.resolve(import.meta.dir, '../..'),
@@ -99,7 +99,7 @@ describe('host apps macOS installation', () => {
       activateLaunchd: true,
       ensureBundle: signedBundleStandIn({
         state: 'installed',
-        bundlePath: path.join(rootedHome, 'Applications/StitchDevKit.app'),
+        bundlePath: path.join(rootedHome, '.local/libexec/StitchDevKit Service.app'),
         executablePath: bundleExecutable,
       }),
       // A Linux-hosted layout/controller fixture does not prove native Darwin executables.
@@ -370,18 +370,33 @@ describe('host apps macOS installation', () => {
     ).toBe(false);
 
     let installed = false;
-    expect(
-      await runHostAppsInstallCli({
-        args: [],
+    const moved: string[] = [];
+    const run = async (...args: string[]) => {
+      moved.length = 0;
+      return runHostAppsInstallCli({
+        args,
         uid: 501,
         platform: 'darwin',
+        homeDirectory: '/Users/example-user',
         install: async () => {
           installed = true;
           return receipt;
         },
+        moveJobs: async ({ homeDirectory }) => {
+          moved.push(homeDirectory);
+          return { moved: [], kept: [], previousBundle: { state: 'absent' } };
+        },
         write: () => undefined,
-      }),
-    ).toBe(0);
+      });
+    };
+    /* The development jobs follow the bundle, also when an update names this machine's root. */
+    for (const args of [[], ['--target-root', '/']]) {
+      expect(await run(...args)).toBe(0);
+      expect(moved).toEqual(['/Users/example-user']);
+    }
+    /* Control: another root is a layout, and no launchd keeps its jobs. */
+    expect(await run('--target-root', '/tmp/staged-root')).toBe(0);
+    expect(moved).toEqual([]);
     expect(installed).toBe(true);
   });
 });

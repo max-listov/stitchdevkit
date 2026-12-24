@@ -1,12 +1,35 @@
 # Changelog
 
-## 0.329.1 — 2026-12-23
+## 0.330.0 — 2026-12-24
 
-Says that every nested build needs the plugin that keeps one StitchKit in a bundle.
+Takes StitchDevKit out of the list of apps on a Mac, and names the builds that run there outside the queue.
+
+### ⚠️ Breaking changes
+
+**Who must act:** Programs that spell the path of `StitchDevKit.app`, strict parsers of `apps doctor --json`, and products that keep the app of a service in an Applications folder.
+
+- The signed bundle moved from `~/Applications/StitchDevKit.app` to `~/.local/libexec/StitchDevKit Service.app`. An installation moves every development job with it, or puts them all back; read the path from `hostAppsPlatformPaths` ([node-update.md](../../docs/architecture/node-update.md#moving-out-of-applications)).
+- An entry of `outsideQueue` in `apps doctor --json` has `project`, `directory` and `build`, its `cgroup` is `null` on a node without cgroups, and `not-declared` says what is `missing` ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md#heavy-work-outside-the-queue-is-seen-and-refused)).
+- `devkit quality check` refuses a `<Name> Service.app` in `/Applications` or `~/Applications` (`service-app-in-applications`); keep it in `~/.local/libexec`, or say why the place is named with `// service-app-place: <reason>` ([quality/README.md](./quality/README.md#the-app-of-a-background-service)).
+
+### Added
+
+- Name builds and test runs outside the queue on macOS, with their project, PID and command, once `outside-queue.json` lies beside `run-queue-policy.json` ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md#heavy-work-outside-the-queue-is-seen-and-refused)).
+- Judge and install `outside-queue.json` with `devkit node-policy`.
 
 ### Changed
 
+- Give the service app the approved icon, and a build from a working tree the one marked DEV ([node-update.md](../../docs/architecture/node-update.md#the-signed-bundle)).
 - Say in the README that `programStitchkitProvider` belongs in each `Bun.build` whose program imports DevKit: in the outer build alone it changes nothing ([README.md](./README.md#bundling-a-program-that-imports-devkit)).
+
+### Fixed
+
+- Start a stand's role from its unit or plist as it is now: a role whose file was rewritten while another role was restarted kept its earlier definition, and `devkit dev status` said `in-sync`. `up` and `restart` load the new one, and `status` marks a role that runs an earlier one ([dev-stands.md](../../docs/architecture/dev-stands.md#a-file-that-is-in-place-and-not-in-effect)).
+- Leave a role that `devkit dev down --persist` turned off at login turned off when its plist is rewritten.
+- Load the plist again in `devkit process restart` after `devkit process update --no-restart` on macOS.
+- Keep a run alive when the work outside the queue cannot be measured; `devkit run` says why it was not.
+- Wait longer for the resident reader while the machine is overloaded: `apps doctor` gives it 30 seconds, other reads scale their 2 seconds with the load.
+- Show and write the queue's files with `devkit node-policy` where the active queue policy lies, also in the account's state directory on macOS.
 
 ## 0.329.0 — 2026-12-23
 

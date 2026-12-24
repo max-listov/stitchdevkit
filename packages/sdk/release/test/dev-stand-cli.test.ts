@@ -55,7 +55,7 @@ describe('devkit-dev CLI discovery, help, and explain --json', () => {
       platform: 'darwin',
       signedLaunchdLauncher: async () => ({
         executable:
-          '/Users/fixture-user/Applications/StitchDevKit.app/Contents/MacOS/stitchdevkit-launcher',
+          '/Users/fixture-user/.local/libexec/StitchDevKit Service.app/Contents/MacOS/stitchdevkit-launcher',
         bundleIdentifier: 'com.stitchdevkit.agent',
       }),
       previewIdentity: () => ({ user: 'devuser', group: 'devgroup' }),

@@ -100,7 +100,7 @@ test('units left without a declaration are a finding, and the doctor is degraded
   };
   const options: NonNullable<Parameters<typeof hostAppsDoctor>[1]> = {
     gitVersion: async () => 'git version 2.43.0',
-    measureOutsideQueue: async () => [],
+    resolveOutsideQueue: async () => ({ status: 'no-queue' as const }),
     inspectNodeRuntimes: emptyNodeRuntimes,
     readMemoryPauses: async () => ({
       status: 'unmanaged',

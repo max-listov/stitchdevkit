@@ -61,10 +61,12 @@ export class LaunchdPlistRefusal extends Error {
  * `AssociatedBundleIdentifiers` naming the bundle, the job and its children are the app's.
  */
 export interface ManagedLaunchdLauncher {
-  /** The launcher inside the signed bundle (`…/StitchDevKit.app/Contents/MacOS/stitchdevkit-launcher`). */
+  /** The launcher inside the signed bundle (`…/StitchDevKit Service.app/Contents/MacOS/stitchdevkit-launcher`). */
   readonly executable: string;
   /** The bundle's `CFBundleIdentifier`, written as the job's `AssociatedBundleIdentifiers`. */
   readonly bundleIdentifier: string;
+  /** Where the same launcher stood before it moved: a job that starts it there is ours to move. */
+  readonly previousExecutable?: string;
   /** The command is the verified application's main executable and needs no wrapper. */
   readonly ownsCommand?: true;
 }

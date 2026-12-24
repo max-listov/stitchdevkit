@@ -14,11 +14,15 @@ export const OUTSIDE_QUEUE_POLICY_FILE = 'outside-queue.json';
  * node reads the envelope with a strict schema, and a key an older reader does not know would make
  * its runs refuse the whole policy.
  */
-const OutsideQueuePolicySchema = z.strictObject({
+export const OutsideQueuePolicySchema = z.strictObject({
   schema: z.literal('node-outside-queue/v1'),
-  /** CPU one cgroup outside the queue uses over the window before it is named; 100 is one core. */
+  /**
+   * CPU one cgroup outside the queue uses over the window before it is named; 100 is one core. On a
+   * node whose queue has no cgroups (macOS) it is the CPU of one build with everything it started, and
+   * it goes down with the share each process gets while there is more work than cores.
+   */
   cpuPercent: z.number().int().min(1),
-  /** Memory one cgroup outside the queue holds before it is named, when the node declares it. */
+  /** Memory one cgroup or build outside the queue holds before it is named, when declared. */
   memoryMb: z.number().int().min(1).optional(),
   windowSeconds: z.number().int().min(1).max(60),
   /**
@@ -45,9 +49,16 @@ export async function readOutsideQueuePolicy(
   return parsed.data;
 }
 
-export const OutsideQueueEntrySchema = z.strictObject({
-  /** The cgroup, relative to the hierarchy root: an agent session, a service, a user session. */
-  cgroup: z.string().min(1),
+const OutsideQueueFindingSchema = z.strictObject({
+  /**
+   * The cgroup, relative to the hierarchy root: an agent session, a service, a user session.
+   * `null` on a node whose queue has no cgroups, where the work is named by `build`.
+   */
+  cgroup: z.string().min(1).nullable(),
+  /** The command that started the build, on a node whose queue has no cgroups; otherwise `null`. */
+  build: z
+    .strictObject({ pid: z.number().int().positive(), command: z.string() })
+    .nullable(),
   cpuPercent: z.number().int().nonnegative(),
   memoryBytes: z.number().int().nonnegative().nullable(),
   /** Its busiest processes over the window, busiest first. */
@@ -59,12 +70,22 @@ export const OutsideQueueEntrySchema = z.strictObject({
     }),
   ),
 });
+/** Heavy work outside the queue as it was measured, before anyone asked whose it is. */
+export type OutsideQueueFinding = z.infer<typeof OutsideQueueFindingSchema>;
+
+export const OutsideQueueEntrySchema = z.strictObject({
+  /** The project whose directory the work runs in, or `null` when no passport names one. */
+  project: z.string().min(1).nullable(),
+  /** The directory it runs in, or `null` when the process ended or may not be asked. */
+  directory: z.string().min(1).nullable(),
+  ...OutsideQueueFindingSchema.shape,
+});
 export type OutsideQueueEntry = z.infer<typeof OutsideQueueEntrySchema>;
 
 /** Processes one finding names. */
-const NAMED_PROCESSES = 3;
+export const NAMED_PROCESSES = 3;
 /** A command line is named, not reproduced. */
-const COMMAND_CHARACTERS = 160;
+export const COMMAND_CHARACTERS = 160;
 /** `/proc/<pid>/stat` counts CPU in clock ticks; Linux exposes 100 per second to user space. */
 const CLOCK_TICKS_PER_SECOND = 100;
 /** Deep enough for user sessions (`user.slice/user-0.slice/session-1.scope`) and service trees. */
@@ -90,7 +111,7 @@ export async function measureOutsideQueue(input: {
   wait?: (milliseconds: number) => Promise<void>;
   /** Reads one cgroup file; the kernel's cgroupfs unless a test stands in for it. */
   readCgroupFile?: (file: string) => Promise<string>;
-}): Promise<OutsideQueueEntry[]> {
+}): Promise<OutsideQueueFinding[]> {
   const cgroupRoot = input.cgroupRoot ?? '/sys/fs/cgroup';
   const procRoot = input.procRoot ?? '/proc';
   const read = input.readCgroupFile ?? ((file: string) => readFile(file, 'utf8'));
@@ -108,7 +129,7 @@ export async function measureOutsideQueue(input: {
   const windowMs = input.policy.windowSeconds * 1000;
   await (input.wait ?? Bun.sleep)(windowMs);
   const after = await sample(cgroupRoot, procRoot, outside, read);
-  const found: OutsideQueueEntry[] = [];
+  const found: (OutsideQueueFinding & { cgroup: string })[] = [];
   for (const cgroup of outside) {
     const first = before.get(cgroup);
     const last = after.get(cgroup);
@@ -137,7 +158,13 @@ export async function measureOutsideQueue(input: {
       })
       .sort((left, right) => right.cpuPercent - left.cpuPercent || left.pid - right.pid)
       .slice(0, NAMED_PROCESSES);
-    found.push({ cgroup, cpuPercent, memoryBytes: last.memoryBytes, processes });
+    found.push({
+      cgroup,
+      build: null,
+      cpuPercent,
+      memoryBytes: last.memoryBytes,
+      processes,
+    });
   }
   return found.sort(
     (left, right) =>
@@ -155,7 +182,11 @@ export function describeOutsideQueue(entries: readonly OutsideQueueEntry[]): str
     const processes = entry.processes
       .map((process) => `${process.pid} ${process.cpuPercent}% ${process.command}`)
       .join('; ');
-    return `${entry.cgroup}: ${entry.cpuPercent}% CPU${memory}${processes ? ` — ${processes}` : ''}`;
+    const owner = entry.project ?? entry.directory;
+    const work = entry.build
+      ? `${entry.build.pid} ${entry.build.command}`
+      : (entry.cgroup ?? 'unnamed work');
+    return `${owner === null ? '' : `${owner}: `}${work}: ${entry.cpuPercent}% CPU${memory}${processes ? ` — ${processes}` : ''}`;
   });
 }
 

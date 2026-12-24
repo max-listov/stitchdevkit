@@ -232,7 +232,7 @@ test('a crash-looping row is not healthy in the apps listing or the doctor', asy
       },
       {
         gitVersion: async () => 'git version 2.43.0',
-        measureOutsideQueue: async () => [],
+        resolveOutsideQueue: async () => ({ status: 'no-queue' as const }),
         inspectTrafficSwitch: undeclaredTrafficSwitch,
         inspectNodeRuntimes: emptyNodeRuntimes,
         readMemoryPauses: async () => ({

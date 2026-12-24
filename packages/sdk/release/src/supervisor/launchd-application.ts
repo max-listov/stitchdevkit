@@ -35,7 +35,8 @@ export async function launchdCommandOwner(
   fallback: ManagedLaunchdLauncher,
   run = readSigningTool,
 ): Promise<ManagedLaunchdLauncher> {
-  if (executable === fallback.executable) return fallback;
+  if (executable === fallback.executable || executable === fallback.previousExecutable)
+    return fallback;
   const bundle = applicationBundleOf(executable);
   if (bundle === null) return fallback;
   const contents = path.join(bundle, 'Contents');

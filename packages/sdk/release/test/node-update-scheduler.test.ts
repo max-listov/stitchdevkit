@@ -73,7 +73,7 @@ async function fixture() {
 test('calendar plist parses as native XML, preserves spaced paths and supplies headless dependencies', async () => {
   const homeDirectory = '/Users/Example & User';
   const binRoot = `${homeDirectory}/.local/bin`;
-  const bundleExecutable = `${homeDirectory}/Applications/StitchDevKit.app/Contents/MacOS/stitchdevkit-launcher`;
+  const bundleExecutable = `${homeDirectory}/.local/libexec/StitchDevKit Service.app/Contents/MacOS/stitchdevkit-launcher`;
   const launcher = `${homeDirectory}/Library/Application Support/StitchDevKit/apps/launchers/node-update`;
   const log = `${homeDirectory}/Library/Application Support/StitchDevKit/apps/logs/node-update.log`;
   const xml = renderNodeUpdateLaunchAgent({

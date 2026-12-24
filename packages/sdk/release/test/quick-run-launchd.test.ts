@@ -427,7 +427,7 @@ describe('quick-run native macOS launchd backend', () => {
     );
     const launcher = path.join(
       host.homeDir,
-      'Applications/StitchDevKit.app/Contents/MacOS/stitchdevkit-launcher',
+      '.local/libexec/StitchDevKit Service.app/Contents/MacOS/stitchdevkit-launcher',
     );
     const program = (xml: string) => {
       const value = parsePlistDict(xml).get('ProgramArguments');
@@ -485,6 +485,28 @@ describe('quick-run native macOS launchd backend', () => {
       'kickstart',
     );
     expect(await readFile(created.unitPath, 'utf8')).toBe(signedXml);
+  });
+
+  test('a restart after an update that did not restart runs the updated definition', async () => {
+    const host = await createDarwinHost();
+    const file = path.join(host.projectDir, 'later.ts');
+    await writeFile(file, 'console.log("later");\n');
+    await chmod(file, 0o644);
+    await host.runCliJson('run --name later-app --json ./later.ts'.split(' '));
+    const loads = async () => {
+      const from = host.launchctlCalls.length;
+      await restartQuickRun({ name: 'later-app', driver: host.driver });
+      return host.launchctlCalls
+        .slice(from)
+        .map(([command]) => command)
+        .filter((command) => command === 'bootstrap' || command === 'kickstart');
+    };
+    await host.runCliJson(
+      'update later-app --env MODE=after --no-restart --json'.split(' '),
+    );
+    expect(await loads()).toEqual(['bootstrap']);
+    /* Control: the job now runs what its plist holds, so it is restarted in place. */
+    expect(await loads()).toEqual(['kickstart']);
   });
 
   test('supports start alias, KeepAlive policies, idempotent re-runs, updates, and user/<uid> fallback', async () => {

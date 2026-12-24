@@ -47,6 +47,7 @@ async function markedCache(root: string) {
   const key = await libraryPreparedKey({
     emitKey: (await libraryEmitKey(packageRoot, staged)).key,
     staged,
+    icon: 'release',
   });
   const cacheRoot = path.join(root, 'cache');
   const kept = path.join(cacheRoot, `${LIBRARY_PREPARED_PREFIX}${key}`);

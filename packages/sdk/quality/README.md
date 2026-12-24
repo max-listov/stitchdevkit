@@ -661,6 +661,15 @@ A placeholder that is looked for passes too: the first argument of `replace`, `i
 their like, a side of `===`, a key of an object. Any other one meant as text carries
 `// not-a-template: <reason>`; a reason that explains nothing is refused.
 
+## The app of a background service
+
+macOS lists every `.app` in `/Applications` and `~/Applications` as an app, also one with no window:
+`LSBackgroundOnly` and `LSUIElement` do not take it out of Spotlight. A product that keeps its service
+there is shown twice. The semantic rule `service-app-in-applications` refuses the path of a
+`<Name> Service.app` in such a folder, written as one string or joined from parts, in product code and
+scripts. Its place is `~/.local/libexec`. Code that names the earlier place on purpose, to move a service
+out of it, carries `// service-app-place: <reason>`; a reason that explains nothing is refused.
+
 ## Loading a module late
 
 `no-unapproved-dynamic-import` keeps `import()` inside `dynamic()`, React `lazy()` or a

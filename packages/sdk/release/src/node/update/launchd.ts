@@ -63,7 +63,7 @@ type NodeUpdateLaunchStatus =
   | 'inactive'
   | 'conflict'
   | 'unlaunchable'
-  /** Loaded with the command a 0.226 node registered, which names a binary an update replaces. */
+  /** Loaded with a command an earlier node registered: another binary, or the bundle's previous place. */
   | 'previous';
 
 interface NodeUpdateLaunchObservation {
@@ -93,6 +93,8 @@ export async function inspectNodeUpdateLaunchAgent(input: {
   launcher: string;
   /** Signed macOS bundle launcher wrapping `launcher`, when present. */
   bundleExecutable?: string | null;
+  /** Where the bundle launcher stood before it moved; a job loaded from there is `previous`. */
+  previousBundleExecutable?: string | null;
   controller?: Pick<LaunchdController, 'capture'>;
 }): Promise<NodeUpdateLaunchObservation> {
   const observed = await (input.controller?.capture ?? runStageCommand)(
@@ -129,6 +131,9 @@ export async function inspectNodeUpdateLaunchAgent(input: {
     ...(input.bundleExecutable
       ? [previousShellNodeUpdateLaunchArguments(input.launcher)]
       : []),
+    ...(input.previousBundleExecutable
+      ? [nodeUpdateLaunchArguments(input.launcher, input.previousBundleExecutable)]
+      : []),
   ];
   const known = matches(current)
     ? 'current'
@@ -151,6 +156,7 @@ export async function readNodeUpdateLaunchAgent(input: {
   binRoot: string;
   launcher: string;
   bundleExecutable?: string | null;
+  previousBundleExecutable?: string | null;
   controller?: Pick<LaunchdController, 'capture'>;
 }): Promise<NodeUpdateLaunchStatus> {
   return (await inspectNodeUpdateLaunchAgent(input)).status;
@@ -205,6 +211,7 @@ export async function activateNodeUpdateLaunchAgent(input: {
   binRoot: string;
   launcher: string;
   bundleExecutable?: string | null;
+  previousBundleExecutable?: string | null;
   controller?: LaunchdController;
   onRollback: (action: () => Promise<void>) => void;
   /** Runs after saved files are restored on disk so a previous plist can be re-bootstrapped cleanly. */

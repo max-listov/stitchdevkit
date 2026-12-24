@@ -87,9 +87,9 @@ export type HostAppsInstallInput = {
   launchd?: LaunchdController;
   /** Exercise launchd activation against a host-shaped root. */
   activateLaunchd?: boolean;
-  /** Developer ID Application signing identity for `StitchDevKit.app` on macOS. */
+  /** Developer ID Application signing identity for `StitchDevKit Service.app` on macOS. */
   signingIdentity?: string;
-  /** Force rebuilding and re-signing `StitchDevKit.app` even when its digest and signature are current. */
+  /** Force rebuilding and re-signing `StitchDevKit Service.app` even when its digest and signature are current. */
   forceBundle?: boolean;
   /** Test seam for ensuring the signed macOS bundle without running host codesign tools. */
   ensureBundle?: (input: EnsureSignedBundleInput) => Promise<EnsureSignedBundleResult>;
@@ -122,7 +122,7 @@ export interface ResidentReadActivation {
   status: 'not-applicable' | 'projected' | 'reconciled' | 'active';
   manager: 'systemd' | 'launchd' | null;
   executable: string | null;
-  /** Signed macOS bundle launcher wrapping `executable`, when launched through `StitchDevKit.app`. */
+  /** Signed macOS bundle launcher wrapping `executable`, when launched through `StitchDevKit Service.app`. */
   bundleExecutable?: string | null;
   generation: string | null;
   pid: number | null;

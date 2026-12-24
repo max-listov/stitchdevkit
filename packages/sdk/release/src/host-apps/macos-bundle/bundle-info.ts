@@ -1,5 +1,7 @@
 import { canonicalDigest } from '../../../../src/index.ts';
+import type { AppIconBuild } from '../../../../src/package-app-icon.ts';
 import { SemanticVersionSchema } from '../../../../src/semantic-version.ts';
+import { APP_ICON_BUILD } from './app-icon-bytes.ts';
 import { appIconDigest } from './icon.ts';
 import { launcherSourceDigest } from './launcher.ts';
 import {
@@ -35,6 +37,8 @@ export interface BundleInfoRecord {
   NSLocalNetworkUsageDescription: string;
   DevkitBundleDigest: string;
   DevkitBundleSpecDigest: string;
+  /** `release`, or `tree` for a build from a working tree, whose icon says DEV. */
+  DevkitBundleBuild: AppIconBuild;
 }
 
 /** Stable digest of launcher source, icon bytes, and Info.plist metadata. */
@@ -52,7 +56,7 @@ export function bundleSpecDigest(): string {
   });
 }
 
-/** Builds the Info.plist dictionary embedded into `StitchDevKit.app`. */
+/** Builds the Info.plist dictionary embedded into the service bundle. */
 export function buildBundleInfoRecord(digest = bundleSpecDigest()): BundleInfoRecord {
   return {
     CFBundleDevelopmentRegion: 'en',
@@ -69,6 +73,7 @@ export function buildBundleInfoRecord(digest = bundleSpecDigest()): BundleInfoRe
     NSLocalNetworkUsageDescription: DEVKIT_LOCAL_NETWORK_USAGE,
     DevkitBundleDigest: FIRST_BUNDLE_DIGEST,
     DevkitBundleSpecDigest: digest,
+    DevkitBundleBuild: APP_ICON_BUILD,
   };
 }
 
@@ -85,13 +90,23 @@ function plistString(plistXml: string, key: string): string | null {
  * Whether the installed bundle is the one this DevKit installs or a later one. Projects on one Mac
  * run different DevKit versions and share the bundle, so an earlier version leaves a later bundle
  * where it is; the same version with other contents is replaced.
+ *
+ * A release and a working tree build the same version with different icons. Which of them stands is
+ * the node's choice, made by its installation (`chooses`); a project that only needs the bundle leaves
+ * the other one alone, or two projects would replace it in turns.
  */
-export function installedBundleServes(plistXml: string, digest: string): boolean {
+export function installedBundleServes(
+  plistXml: string,
+  digest: string,
+  chooses = false,
+): boolean {
   const version = SemanticVersionSchema.safeParse(
     plistString(plistXml, 'CFBundleVersion'),
   );
   if (!version.success) return false;
   const order = Bun.semver.order(version.data, DEVKIT_BUNDLE_VERSION);
   if (order !== 0) return order > 0;
-  return plistString(plistXml, 'DevkitBundleSpecDigest') === digest;
+  if (plistString(plistXml, 'DevkitBundleSpecDigest') === digest) return true;
+  const build = plistString(plistXml, 'DevkitBundleBuild');
+  return !chooses && build !== null && build !== APP_ICON_BUILD;
 }

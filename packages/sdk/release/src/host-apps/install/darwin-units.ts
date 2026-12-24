@@ -155,6 +155,7 @@ export async function prepareDarwinServices(input: {
     await (installer.ensureBundle ?? ensureSignedBundle)({
       homeDirectory: rootedHome,
       platform: 'darwin',
+      choosesBuild: true,
       ...(installer.signingIdentity !== undefined
         ? { signingIdentity: installer.signingIdentity }
         : {}),

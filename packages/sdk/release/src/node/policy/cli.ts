@@ -2,6 +2,8 @@
 
 import path from 'node:path';
 import { z } from 'zod';
+import { lstatOrNull } from '../../../../src/fs-presence.ts';
+import { NODE_ROOT_ENVIRONMENT } from '../../../../src/node-target-root.ts';
 import { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
 import { runNodeCommandMain } from '../commands/answer.ts';
 import {
@@ -9,6 +11,8 @@ import {
   nodeOption,
   parseFixedNodeReleaseArguments,
 } from '../release/cli-arguments.ts';
+import { NODE_RUN_ENVELOPE_FILE } from '../run-policy.ts';
+import { accountRunQueuePolicyDirectory } from '../run-queue-policy.ts';
 import { hostLayoutReceiptPath } from './layout.ts';
 import {
   NODE_POLICY_HISTORY_DIRECTORY,
@@ -54,6 +58,8 @@ export interface NodePolicyDefaults {
   to: string;
   layout: string;
   historyDir: string;
+  /** Where the queue's own files are, when the active queue policy is not in `to`. */
+  queueDir?: string | null;
 }
 
 export type ParsedNodePolicyCommand =
@@ -104,6 +110,9 @@ export function parseNodePolicyArguments(
       json: options['--json'] === true,
       request: {
         configDir: path.resolve(explicitTo ?? defaults.to),
+        ...(explicitTo === undefined && defaults.queueDir
+          ? { queueDir: defaults.queueDir }
+          : {}),
         layout: path.resolve(explicitLayout ?? defaults.layout),
         historyDir: resolveHistoryDir(undefined, explicitTo, defaults),
       },
@@ -156,6 +165,9 @@ export function parseNodePolicyArguments(
         mode: subcommand,
         source,
         to: path.resolve(explicitTo ?? defaults.to),
+        ...(explicitTo === undefined && defaults.queueDir
+          ? { queueDir: defaults.queueDir }
+          : {}),
         layout: path.resolve(explicitLayout ?? defaults.layout),
         historyDir: resolveHistoryDir(explicitHistory, explicitTo, defaults),
       },
@@ -237,8 +249,19 @@ export async function runNodePolicyCli(input: {
   const paths = hostAppsPlatformPaths(
     input.targetRoot === undefined ? {} : { targetRoot: input.targetRoot },
   );
+  const to = path.dirname(paths.profileFile);
   const defaults: NodePolicyDefaults = {
-    to: path.dirname(paths.profileFile),
+    to,
+    /* An envelope is the node's queue, and its files lie beside it. */
+    queueDir:
+      (await lstatOrNull(path.join(to, NODE_RUN_ENVELOPE_FILE))) === null
+        ? await accountRunQueuePolicyDirectory(
+            to,
+            input.targetRoot === undefined
+              ? Bun.env
+              : { [NODE_ROOT_ENVIRONMENT]: input.targetRoot },
+          )
+        : null,
     layout: hostLayoutReceiptPath(input.targetRoot),
     historyDir: path.join(paths.stateRoot, NODE_POLICY_HISTORY_DIRECTORY),
   };

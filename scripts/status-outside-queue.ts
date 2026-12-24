@@ -1,10 +1,5 @@
-import { readNodeRunPolicy } from '../packages/sdk/release/src/node/run-policy.ts';
-import {
-  describeOutsideQueue,
-  measureOutsideQueue,
-  type OutsideQueueEntry,
-  readOutsideQueuePolicy,
-} from '../packages/sdk/release/src/run/outside-queue.ts';
+import { describeOutsideQueue } from '../packages/sdk/release/src/run/outside-queue.ts';
+import { resolveNodeOutsideQueue } from '../packages/sdk/release/src/run/outside-queue-node.ts';
 import type { Line } from './status-line.ts';
 
 /**
@@ -13,34 +8,27 @@ import type { Line } from './status-line.ts';
  * Red, not a note: a run in the queue meets it only as its own timeouts, and the person reading the
  * failure then looks for the cause in the code.
  */
-export async function outsideQueueLine(
-  input: { measure?: typeof measureOutsideQueue } = {},
-): Promise<Line> {
+export async function outsideQueueLine(): Promise<Line> {
   const subject = 'outside the queue';
-  const node = await readNodeRunPolicy();
-  if (node === null)
+  const node = await resolveNodeOutsideQueue();
+  if (node.status === 'no-queue')
     return {
       subject,
       state: 'ok',
       detail: 'this node declares no run policy, so it keeps no queue',
     };
-  const slice = node.policy.placement?.slice;
-  const policy = await readOutsideQueuePolicy(node.policyDirectory);
-  if (!slice || policy === null)
+  if (node.status === 'not-declared')
     return {
       subject,
       state: 'unknown',
-      detail: `this node declares no ${slice ? 'outside-queue.json' : 'run placement slice'}, so heavy work outside its queue is not measured`,
+      detail: `this node declares no ${node.missing}, so heavy work outside its queue is not measured`,
     };
-  const found: OutsideQueueEntry[] = await (input.measure ?? measureOutsideQueue)({
-    policy,
-    slice,
-  });
+  const found = await node.measure();
   return found.length === 0
     ? {
         subject,
         state: 'ok',
-        detail: `nothing above ${policy.cpuPercent}% CPU over ${policy.windowSeconds} s outside a run place`,
+        detail: `nothing above ${node.policy.cpuPercent}% CPU over ${node.policy.windowSeconds} s outside a run place`,
       }
     : { subject, state: 'bad', detail: describeOutsideQueue(found).join(' | ') };
 }

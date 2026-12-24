@@ -16,6 +16,10 @@ import {
   launchdCommandOwner,
 } from '../supervisor/launchd-application.ts';
 import {
+  recordPendingLaunchdDefinition,
+  runsEarlierLaunchdDefinition,
+} from '../supervisor/launchd-loaded-definition.ts';
+import {
   removeLaunchdProcessLogs,
   rotateLaunchdLogFile,
 } from '../supervisor/launchd-log-rotation.ts';
@@ -255,6 +259,7 @@ export async function startQuickRunLaunchd(input: {
       mode: 0o600,
       durability: 'directory',
     });
+    await recordPendingLaunchdDefinition(driver.stateRoot, rendered.label);
     action = 'updated';
   } else {
     action = 'unchanged';
@@ -267,10 +272,17 @@ export async function startQuickRunLaunchd(input: {
   } else if (
     action !== 'unchanged' ||
     !before.loaded ||
+    (await runsEarlierLaunchdDefinition({
+      stateRoot: driver.stateRoot,
+      label: rendered.label,
+      plistPath,
+      loaded: before,
+    })) ||
     (before.state !== 'running' && !isLaunchdStartingState(before.state))
   ) {
     try {
       await loadAndStartLaunchdAgent({
+        stateRoot: driver.stateRoot,
         domain,
         label: rendered.label,
         plistPath,
@@ -337,6 +349,7 @@ export async function startQuickRunLaunchd(input: {
     });
   }
 
+  await driver.retirePreviousBundle();
   const owned = await loadOwnedQuickRunUnit({ name, driver });
   const processEntry = await inspectQuickRunLaunchdEntry({
     driver,
@@ -366,10 +379,20 @@ export async function restartQuickRunLaunchd(
     quickRunLaunchdLogPath(driver.launchdLogRoot, owned.ownership.name),
   );
   let settledInspection: LaunchdAgentInspection;
-  if (await signQuickRunLaunchd(driver, owned)) {
+  const rewritten = await signQuickRunLaunchd(driver, owned);
+  if (
+    rewritten ||
+    (await runsEarlierLaunchdDefinition({
+      stateRoot: driver.stateRoot,
+      label: owned.unit,
+      plistPath: owned.path,
+      loaded: await inspectQuickRunLaunchdRaw({ driver, domain, label: owned.unit }),
+    }))
+  ) {
     /* launchd reads a plist only when the job is loaded: a kickstart would run the old command. */
     try {
       await loadAndStartLaunchdAgent({
+        stateRoot: driver.stateRoot,
         domain,
         label: owned.unit,
         plistPath: owned.path,
@@ -390,6 +413,7 @@ export async function restartQuickRunLaunchd(
   } else {
     try {
       const restarted = await restartLaunchdAgent({
+        stateRoot: driver.stateRoot,
         domain,
         label: owned.unit,
         plistPath: owned.path,
@@ -430,6 +454,7 @@ export async function restartQuickRunLaunchd(
       label: owned.unit,
     });
   }
+  await driver.retirePreviousBundle();
   const processEntry = await inspectQuickRunLaunchdEntry({
     driver,
     domain,

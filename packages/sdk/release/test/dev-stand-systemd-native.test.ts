@@ -278,6 +278,77 @@ nativeTest(
 );
 
 nativeTest(
+  'a role whose unit was rewritten with another one runs the new definition at its own `up`',
+  async () => {
+    const stand = await probeStand();
+    const parentsBefore = await activeParents(stand.declaration.slice);
+    await adoptProbeUnits(standUnits(stand));
+    const changed: DevStandDeclaration = {
+      ...stand.declaration,
+      roles: stand.declaration.roles.map((role) => ({
+        ...role,
+        environment: { PROBE_MODE: 'after' },
+      })),
+    };
+    const up = (declaration: DevStandDeclaration, roles: string[]) =>
+      upDevStand({
+        declaration,
+        repoRoot: stand.repo,
+        driver: stand.driver,
+        roles,
+        user: PROBE_ACCOUNT.user,
+        group: PROBE_ACCOUNT.group,
+        bunPath: stand.bunPath,
+      });
+    const earlier = async () =>
+      (
+        await statusDevStand({
+          declaration: changed,
+          repoRoot: stand.repo,
+          driver: stand.driver,
+          roles: ['api', 'web'],
+          user: PROBE_ACCOUNT.user,
+          group: PROBE_ACCOUNT.group,
+          bunPath: stand.bunPath,
+        })
+      ).roles.map((role) => [role.unitFileState, role.runsEarlierDefinition]);
+    const modeOf = async (role: string) => {
+      const pid = (await unitProperty(stand.unitOf(role), 'MainPID')).trim();
+      const variables = (await readFile(`/proc/${pid}/environ`, 'utf8')).split('\0');
+      return variables.find((one) => one.startsWith('PROBE_MODE=')) ?? null;
+    };
+    try {
+      await up(stand.declaration, ['api', 'web']);
+      /* systemd says a start to the second: the change must fall into a later one. */
+      const startedIn = Math.floor(Date.now() / 1000);
+      await until(async () => Math.floor(Date.now() / 1000) > startedIn);
+      await up(changed, ['api']);
+      expect([await modeOf('api'), await modeOf('web')]).toEqual([
+        'PROBE_MODE=after',
+        null,
+      ]);
+      expect(await earlier()).toEqual([
+        ['in-sync', false],
+        ['in-sync', true],
+      ]);
+      await up(changed, ['web']);
+      expect(await modeOf('web')).toBe('PROBE_MODE=after');
+      expect(await earlier()).toEqual([
+        ['in-sync', false],
+        ['in-sync', false],
+      ]);
+      /* Control: what runs its own definition is left running. */
+      const pid = await unitProperty(stand.unitOf('web'), 'MainPID');
+      await up(changed, ['web']);
+      expect(await unitProperty(stand.unitOf('web'), 'MainPID')).toBe(pid);
+    } finally {
+      await removeProbeStand(stand, parentsBefore);
+    }
+  },
+  90_000,
+);
+
+nativeTest(
   'a unit that systemd gave up on is started again by every start this package makes',
   async () => {
     const flakyRoles = ['flaky-0', 'flaky-1', 'flaky-2', 'flaky-3', 'flaky-4'];

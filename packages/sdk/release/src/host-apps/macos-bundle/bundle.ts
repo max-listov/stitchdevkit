@@ -39,6 +39,7 @@ import {
   DEVKIT_BUNDLE_ICON_NAME,
   DEVKIT_BUNDLE_IDENTIFIER,
   devkitBundlePaths,
+  previousDevkitBundlePaths,
 } from './paths.ts';
 
 const PLUTIL_PATH = '/usr/bin/plutil';
@@ -68,6 +69,8 @@ export interface EnsureSignedBundleInput {
   homeDirectory: string;
   signingIdentity?: string;
   force?: boolean;
+  /** The node's own installation: its build, a release or a working tree, is the one that stands. */
+  choosesBuild?: boolean;
   platform?: NodeJS.Platform;
   env?: Readonly<Record<string, string | undefined>>;
   compiler?: string;
@@ -109,7 +112,9 @@ async function writeBundleInfoPlist(input: {
   }
 }
 
-function createBundleMacosRunner(run: typeof runFiniteCommand): MacosCommandRunner {
+export function createBundleMacosRunner(
+  run: typeof runFiniteCommand = runFiniteCommand,
+): MacosCommandRunner {
   return {
     async runCommand(executable, args, options) {
       const result = await run({
@@ -130,7 +135,7 @@ function createBundleMacosRunner(run: typeof runFiniteCommand): MacosCommandRunn
 }
 
 /**
- * Ensures `~/Applications/StitchDevKit.app` exists, carries the current launcher/icon/plist
+ * Ensures `~/.local/libexec/StitchDevKit Service.app` exists, carries the current launcher/icon/plist
  * spec, and passes strict Developer ID verification.
  *
  * Idempotent by default: when the installed bundle is this spec or a later bundle version
@@ -168,7 +173,7 @@ export async function ensureSignedBundle(
       existingPlist !== null &&
       hasExecutable &&
       hasIcon &&
-      installedBundleServes(existingPlist, expectedDigest)
+      installedBundleServes(existingPlist, expectedDigest, input.choosesBuild)
     ) {
       const checked = await verifySignedBundle({
         bundlePath: paths.bundlePath,
@@ -197,9 +202,9 @@ export async function ensureSignedBundle(
       run,
     }));
 
-  const applicationsDir = path.dirname(paths.bundlePath);
+  const applicationsDir = path.join(input.homeDirectory, 'Applications');
   const cachesDir = path.join(input.homeDirectory, 'Library', 'Caches');
-  await mkdirExactMode(applicationsDir, { mode: 0o755, recursive: true });
+  await mkdirExactMode(path.dirname(paths.bundlePath), { mode: 0o755, recursive: true });
   await mkdirExactMode(cachesDir, { mode: 0o700, recursive: true });
 
   try {
@@ -207,7 +212,8 @@ export async function ensureSignedBundle(
       bundlePath: paths.bundlePath,
       bundleIdentifier: DEVKIT_BUNDLE_IDENTIFIER,
       staging: {
-        watchedDirs: [applicationsDir, '/Applications'],
+        /* Its own folder too: the staged copy is built in the caches, never beside the bundle. */
+        watchedDirs: [path.dirname(paths.bundlePath), applicationsDir, '/Applications'],
         cachesDir,
       },
       adapter: {
@@ -290,7 +296,7 @@ export async function ensureSignedBundle(
 
     await removeLegacyApplicationsStagings(
       applicationsDir,
-      path.basename(paths.bundlePath),
+      path.basename(previousDevkitBundlePaths(input.homeDirectory).bundlePath),
       macosRunner,
     );
 

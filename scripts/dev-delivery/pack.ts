@@ -60,7 +60,7 @@ export async function packWorkingTreeDevBuild(input: {
     const prepared = await prepareLibraryPackage(
       path.join(repositoryRoot, 'packages/sdk'),
       DEVKIT_PACKAGE_NAME,
-      { libraryCacheRoot: null },
+      { libraryCacheRoot: null, icon: 'tree' },
     );
     let tarballName: string;
     let version: string;

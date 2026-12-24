@@ -153,3 +153,45 @@ export function renderNodeUpdateLaunchAgent(input: {
     '',
   ].join('\n');
 }
+
+/**
+ * The plists of this job DevKit writes or once wrote, by how each starts the update: `current`;
+ * `moved`, through the bundle while it stood in `~/Applications`; `unassociated`, through the bundle
+ * without naming it; `unwrapped`, with no bundle at all (a shell launcher, or the 0.226 binary).
+ */
+export function nodeUpdateLaunchAgentForms(input: {
+  binRoot: string;
+  homeDirectory: string;
+  launcher: string;
+  log: string;
+  bundleExecutable: string | null;
+  previousBundleExecutable: string | null;
+}): Record<'current', string> &
+  Record<'moved' | 'unassociated' | 'unwrapped', readonly string[]> {
+  const { binRoot, homeDirectory, launcher, log } = input;
+  const render = (
+    bundleExecutable: string | null,
+    associatedBundleIdentifiers?: null,
+  ): string =>
+    renderNodeUpdateLaunchAgent({
+      binRoot,
+      homeDirectory,
+      launcher: {
+        path: launcher,
+        log,
+        ...(bundleExecutable ? { bundleExecutable } : {}),
+        ...(associatedBundleIdentifiers === null ? { associatedBundleIdentifiers } : {}),
+      },
+    });
+  const places = [input.bundleExecutable, input.previousBundleExecutable].filter(
+    (place) => place !== null,
+  );
+  return {
+    current: render(input.bundleExecutable),
+    moved: input.previousBundleExecutable ? [render(input.previousBundleExecutable)] : [],
+    unassociated: places.map((place) => render(place, null)),
+    unwrapped: input.bundleExecutable
+      ? [render(null), renderNodeUpdateLaunchAgent({ binRoot, homeDirectory })]
+      : [renderNodeUpdateLaunchAgent({ binRoot, homeDirectory })],
+  };
+}

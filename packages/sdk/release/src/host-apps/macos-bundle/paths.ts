@@ -1,14 +1,19 @@
 import path from 'node:path';
 
-const DEVKIT_BUNDLE_NAME = 'StitchDevKit.app';
+const DEVKIT_BUNDLE_NAME = 'StitchDevKit Service.app';
+/** The name the bundle had while it stood in `~/Applications`, where every person saw it as an app. */
+const PREVIOUS_DEVKIT_BUNDLE_NAME = 'StitchDevKit.app';
 export const DEVKIT_BUNDLE_IDENTIFIER = 'com.stitchdevkit.agent';
 export const DEVKIT_BUNDLE_DISPLAY_NAME = 'StitchDevKit';
 export const DEVKIT_BUNDLE_EXECUTABLE = 'stitchdevkit-launcher';
 export const DEVKIT_BUNDLE_ICON_NAME = 'AppIcon';
 /** Raised with every change of the bundle's contents: a DevKit never replaces a later bundle with its own. */
-export const DEVKIT_BUNDLE_VERSION = '1.1.0';
+export const DEVKIT_BUNDLE_VERSION = '1.2.0';
 export const DEVKIT_LOCAL_NETWORK_USAGE =
   'StitchDevKit runs local runtime observation, release orchestration, and developer service updates on this Mac.';
+
+/** Starts each line about the move, so an update can pass on what its installer said. */
+export const BUNDLE_MOVE_LINE = 'service-bundle: ';
 
 interface DevkitBundlePaths {
   bundlePath: string;
@@ -21,8 +26,8 @@ interface DevkitBundlePaths {
 }
 
 /**
- * Stable bundle locations inside `~/Applications/StitchDevKit.app` for one home root.
- * Keeping the bundle path outside versioned release directories lets macOS retain
+ * Stable bundle locations inside `~/.local/libexec/StitchDevKit Service.app` for one home root.
+ * The bundle has no window, so it stays out of `~/Applications` and of the list of apps. Keeping the bundle path outside versioned release directories lets macOS retain
  * Privacy & Security attribution across version upgrades without re-signing.
  *
  * Kept free of command-runner and framework imports so lightweight read-only paths
@@ -30,7 +35,17 @@ interface DevkitBundlePaths {
  * package barrel or its private StitchKit runtime into consumer bundles.
  */
 export function devkitBundlePaths(homeDirectory: string): DevkitBundlePaths {
-  const bundlePath = path.join(homeDirectory, 'Applications', DEVKIT_BUNDLE_NAME);
+  return bundlePathsAt(path.join(homeDirectory, '.local', 'libexec', DEVKIT_BUNDLE_NAME));
+}
+
+/** Where DevKit 0.329 and earlier installed the same bundle, read to move it, never written. */
+export function previousDevkitBundlePaths(homeDirectory: string): DevkitBundlePaths {
+  return bundlePathsAt(
+    path.join(homeDirectory, 'Applications', PREVIOUS_DEVKIT_BUNDLE_NAME),
+  );
+}
+
+function bundlePathsAt(bundlePath: string): DevkitBundlePaths {
   const contentsPath = path.join(bundlePath, 'Contents');
   const macOsPath = path.join(contentsPath, 'MacOS');
   const resourcesPath = path.join(contentsPath, 'Resources');
@@ -48,6 +63,7 @@ export function devkitBundlePaths(homeDirectory: string): DevkitBundlePaths {
 /** Recognizes a program path pointing to the signed StitchDevKit bundle launcher. */
 export function isDevkitBundleLauncher(program: string | null): boolean {
   if (program === null) return false;
-  const suffix = `/${DEVKIT_BUNDLE_NAME}/Contents/MacOS/${DEVKIT_BUNDLE_EXECUTABLE}`;
-  return program.endsWith(suffix);
+  return [DEVKIT_BUNDLE_NAME, PREVIOUS_DEVKIT_BUNDLE_NAME].some((name) =>
+    program.endsWith(`/${name}/Contents/MacOS/${DEVKIT_BUNDLE_EXECUTABLE}`),
+  );
 }

@@ -6,7 +6,7 @@ import {
 /** The signed StitchDevKit launcher of a fixture home, as a test driver hands it out. */
 export function fixtureLaunchdLauncher(homeDir: string) {
   return {
-    executable: `${homeDir}/Applications/StitchDevKit.app/Contents/MacOS/stitchdevkit-launcher`,
+    executable: `${homeDir}/.local/libexec/StitchDevKit Service.app/Contents/MacOS/stitchdevkit-launcher`,
     bundleIdentifier: 'com.stitchdevkit.agent',
   };
 }

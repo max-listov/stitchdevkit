@@ -133,7 +133,10 @@ export const PROCESS_TABLE_READ_BUDGET_MS =
   2 * PS_LISTING_TIMEOUT_MS + RESIDENT_PID_READ_MS;
 
 /** One `ps` listing of every process with the given columns, read whole. */
-async function listDarwinColumns(columns: string, signal?: AbortSignal): Promise<string> {
+export async function listProcessColumns(
+  columns: string,
+  signal?: AbortSignal,
+): Promise<string> {
   const listed = await runFiniteCommand({
     argv: ['/bin/ps', '-axww', '-o', columns],
     environment: { declared: { PATH: '/usr/bin:/bin' } },
@@ -148,14 +151,14 @@ async function listDarwinColumns(columns: string, signal?: AbortSignal): Promise
 
 /** One `pid ppid comm` line per process: the executable as the kernel names it. */
 const listDarwinProcesses = (signal?: AbortSignal) =>
-  listDarwinColumns('pid=,ppid=,comm=', signal);
+  listProcessColumns('pid=,ppid=,comm=', signal);
 
 /**
  * One `pid args` line per process. `comm` and `args` are two listings because each may hold
  * spaces, and two such columns on one line cannot be told apart.
  */
 const listDarwinArguments = (signal?: AbortSignal) =>
-  listDarwinColumns('pid=,args=', signal);
+  listProcessColumns('pid=,args=', signal);
 
 /** The command lines of a `pid args` listing, by pid. */
 function darwinCommandLines(listing: string): Map<number, string> {

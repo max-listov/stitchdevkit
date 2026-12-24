@@ -2,6 +2,18 @@
 
 This register records every breaking change between published minor versions of `stitchdevkit`.
 
+## 0.329.0 → 0.330.0
+
+Takes the signed bundle out of the list of apps on a Mac, and says whose work runs outside the queue.
+
+| Area | Now | What to do when upgrading |
+|---|---|---|
+| `~/Applications/StitchDevKit.app` | Installed at `~/.local/libexec/StitchDevKit Service.app`; the earlier one is removed when no job starts it. | Read `bundlePath` and `bundleExecutable` from `hostAppsPlatformPaths` instead of writing the path. |
+| Projects on one Mac with an older DevKit of their own | Their jobs stay at the previous place, and starting one installs the previous app again. | Update DevKit in the project, then run `devkit dev restart` or `devkit apps-install`. |
+| `outsideQueue.entries` of `host-apps-doctor/v1` | Each entry adds `project`, `directory` and `build`; `cgroup` may be `null`. The status `not-declared` carries `missing`. | Accept the fields in a strict parser; name an entry by `build` where `cgroup` is `null`. |
+| `devkit dev status --json` | Each role adds `runsEarlierDefinition`; `up` restarts such a role. | Accept the field in a strict parser. |
+| A `<Name> Service.app` in an Applications folder in product code and scripts | Refused (`service-app-in-applications`). | Move the app to `~/.local/libexec`, or write `// service-app-place: <reason>`. |
+
 ## 0.328.0 → 0.329.0
 
 Replaces a lint rule that refused shell commands with one that looks for forgotten backticks.

@@ -13,12 +13,14 @@ import {
  * the permissions its children ask for under the interpreter. Such a plist is moved to the
  * launcher in place: the launcher goes before the command and `AssociatedBundleIdentifiers` names
  * the bundle, every other byte stays, and the ownership marker is stamped again over the new body.
+ * One written while the launcher stood at its previous place has that path replaced the same way.
  */
 
 /** How a LaunchAgent starts its command, judged against the signed launcher. */
 export type LaunchdJobLaunch =
   | { readonly launch: 'signed' }
   | { readonly launch: 'direct'; readonly program: string }
+  | { readonly launch: 'previous'; readonly program: string }
   | { readonly launch: 'mismatched'; readonly reason: string };
 
 type PlistEntry = NonNullable<ReturnType<ReturnType<typeof parsePlistDict>['get']>>;
@@ -56,7 +58,8 @@ function strings(value: PlistEntry | undefined): string[] | null {
 
 /**
  * Whether the plist body `xml` starts its command through `launcher` under the launcher's bundle
- * (`signed`), runs it with no launcher and no association (`direct`), or is anything between:
+ * (`signed`), does so with the launcher at its previous place (`previous`), runs it with no launcher
+ * and no association (`direct`), or is anything between:
  * an association with no signed program before it, or the launcher under another identifier.
  */
 export function launchdJobLaunch(
@@ -87,6 +90,12 @@ export function launchdJobLaunch(
     associated[0] === launcher.bundleIdentifier
   )
     return { launch: 'signed' };
+  if (
+    first === launcher.previousExecutable &&
+    associated.length === 1 &&
+    associated[0] === launcher.bundleIdentifier
+  )
+    return { launch: 'previous', program: first };
   if (launcher.ownsCommand && !startsLauncher)
     return { launch: 'mismatched', reason: 'The application does not own this command' };
   if ((!startsLauncher || launcher.ownsCommand) && associated.length === 0)
@@ -102,7 +111,7 @@ export function launchdJobLaunch(
   };
 }
 
-/** Only coherent signed jobs and earlier direct jobs may be reconciled or migrated. */
+/** Only coherent signed jobs, at either place, and earlier direct jobs may be reconciled or migrated. */
 export function requireConsistentLaunchdJob(
   xml: string,
   launcher: ManagedLaunchdLauncher,
@@ -137,10 +146,22 @@ function signedBody(body: string, launcher: ManagedLaunchdLauncher): string {
   );
 }
 
+/** Name the launcher where it stands now in a plist body that starts it at its previous place. */
+function relocatedBody(body: string, launcher: ManagedLaunchdLauncher, from: string) {
+  const line = (executable: string) =>
+    `    <key>ProgramArguments</key>\n    <array>\n      <string>${xmlText(executable)}</string>\n`;
+  if (body.split(line(from)).length !== 2)
+    throw new LaunchdPlistRefusal(
+      'launchd-plist-invalid',
+      'the plist is not laid out as StitchDevKit renders it, so its launcher cannot be replaced in place',
+    );
+  return body.replace(line(from), () => line(launcher.executable));
+}
+
 /**
  * An owned plist moved to the signed launcher, or `signed` when it already is. The command, its
  * arguments, environment, logs and schedule are kept byte for byte; a plist whose launch is
- * neither signed nor direct is refused with the reason, never rewritten.
+ * neither signed, at either place, nor direct is refused with the reason, never rewritten.
  */
 export function signOwnedLaunchdPlist(
   contents: string,
@@ -157,7 +178,10 @@ export function signOwnedLaunchdPlist(
     );
   const launch = requireConsistentLaunchdJob(owned.body, launcher);
   if (launch.launch === 'signed') return { status: 'signed' };
-  const body = signedBody(owned.body, launcher);
+  const relocated = launch.launch === 'previous';
+  const body = relocated
+    ? relocatedBody(owned.body, launcher, launch.program)
+    : signedBody(owned.body, launcher);
   const before = parsePlistDict(owned.body);
   const after = parsePlistDict(body);
   const kept = [...before.keys()].filter((key) => key !== 'ProgramArguments');
@@ -165,7 +189,8 @@ export function signOwnedLaunchdPlist(
     launchdJobLaunch(body, launcher).launch !== 'signed' ||
     JSON.stringify(
       strings(after.get('ProgramArguments'))?.slice(launcher.ownsCommand ? 0 : 1),
-    ) !== JSON.stringify(strings(before.get('ProgramArguments'))) ||
+    ) !==
+      JSON.stringify(strings(before.get('ProgramArguments'))?.slice(relocated ? 1 : 0)) ||
     kept.some((key) => !samePlistValue(before.get(key), after.get(key)))
   )
     throw new LaunchdPlistRefusal(

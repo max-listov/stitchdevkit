@@ -5,7 +5,9 @@ import { z } from 'zod';
 import { orNullWhenAbsent } from '../../../../src/fs-presence.ts';
 import { DEV_STAND_HOST_DEFAULTS_FILE } from '../../dev-stand/host-defaults-contract.ts';
 import { readBoundedRegularFileNoFollow } from '../../dev-stand/ownership.ts';
+import { OUTSIDE_QUEUE_POLICY_FILE } from '../../run/outside-queue.ts';
 import { DEV_STAND_PARKING_FILE } from '../dev-stands/parking-policy.ts';
+import { NODE_RUN_QUEUE_POLICY_FILE } from '../run-queue-policy.ts';
 import {
   DEPLOYMENT_BINDINGS_DIRECTORY,
   DeploymentBindingSchema,
@@ -38,12 +40,16 @@ export interface NodePolicyRequest {
   mode: 'check' | 'write';
   source: NodePolicySource;
   to: string;
+  /** Where the queue's own files are, when the active queue policy is not in `to`. */
+  queueDir?: string | null;
   layout: string;
   historyDir: string | null;
 }
 
 export interface NodePolicyShowRequest {
   configDir: string;
+  /** Where the queue's own files are, when the active queue policy is not in `configDir`. */
+  queueDir?: string | null;
   layout: string;
   historyDir: string | null;
 }
@@ -83,6 +89,20 @@ interface NodePolicyShowResult {
 
 function isPolicyFileName(name: string): name is PolicyFile {
   return POLICY_FILES.some((entry) => entry === name);
+}
+
+/** The files a queue without an envelope reads from one directory, wherever its policy lies. */
+const QUEUE_FILES: ReadonlySet<PolicyEntryName> = new Set([
+  NODE_RUN_QUEUE_POLICY_FILE,
+  OUTSIDE_QUEUE_POLICY_FILE,
+]);
+
+function activeDirectory(
+  name: PolicyEntryName,
+  directory: string,
+  queueDir: string | null | undefined,
+): string {
+  return queueDir && QUEUE_FILES.has(name) ? queueDir : directory;
 }
 
 export function readOptionalPolicyText(file: string): Promise<string | null> {
@@ -248,7 +268,10 @@ export async function showNodePolicy(
   const files: NodePolicyShowEntry[] = [];
   const lines: string[] = [`config directory: ${request.configDir}`];
   for (const name of await policyEntries(request.configDir)) {
-    const filePath = path.join(request.configDir, name);
+    const filePath = path.join(
+      activeDirectory(name, request.configDir, request.queueDir),
+      name,
+    );
     const read = await readPolicyCandidateText(name, filePath);
     if (read.status === 'absent') {
       files.push({
@@ -343,7 +366,12 @@ export async function runNodePolicy(
     const readDir =
       request.source.kind === 'in-place' ? request.to : request.source.directory;
     for (const name of await policyEntries(readDir)) {
-      const sourcePath = path.join(readDir, name);
+      const sourcePath = path.join(
+        request.source.kind === 'in-place'
+          ? activeDirectory(name, readDir, request.queueDir)
+          : readDir,
+        name,
+      );
       const read = await readPolicyCandidateText(name, sourcePath);
       if (read.status === 'absent') continue;
       if (read.status === 'refused') {
@@ -381,7 +409,8 @@ export async function runNodePolicy(
   }
 
   for (const entry of judged) {
-    const target = path.join(request.to, entry.name);
+    const directory = activeDirectory(entry.name, request.to, request.queueDir);
+    const target = path.join(directory, entry.name);
     if (request.source.kind === 'in-place') {
       lines.push(`${target}: active`);
     } else {
@@ -394,7 +423,7 @@ export async function runNodePolicy(
       } else {
         const written = await installNodePolicyFile(
           entry,
-          request.to,
+          directory,
           request.historyDir,
           now,
           entry.sourcePath,

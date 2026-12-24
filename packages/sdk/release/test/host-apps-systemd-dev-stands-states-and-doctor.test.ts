@@ -365,7 +365,7 @@ describe('managed systemd DEV-stand states, scoping and doctor contracts', () =>
 
     const doctorOpts: NonNullable<Parameters<typeof hostAppsDoctor>[1]> = {
       gitVersion: async () => 'git version 2.47.0',
-      measureOutsideQueue: async () => [],
+      resolveOutsideQueue: async () => ({ status: 'no-queue' as const }),
       inspectTrafficSwitch: undeclaredTrafficSwitch,
       inspectNodeRuntimes: emptyNodeRuntimes,
       readMemoryPauses: async () => ({

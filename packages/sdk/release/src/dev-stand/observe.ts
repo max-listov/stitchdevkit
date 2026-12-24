@@ -38,6 +38,7 @@ import {
 } from './profile-selection.ts';
 import { type RenderedDevStandPlan, renderDevStandPlan } from './render.ts';
 import { devStandRoleUnits } from './role-units.ts';
+import { runsEarlierUnitDefinition } from './running-definition.ts';
 import {
   readDevStandHostOptions,
   resolveDevStandRoleExecutables,
@@ -83,6 +84,8 @@ interface DevStandRoleStatus {
   unitFileState: DevStandUnitFileState;
   installedSha256: string | null;
   desiredSha256: string;
+  /** The unit file changed after the role was started: what runs is the definition before it. */
+  runsEarlierDefinition: boolean;
   pausedByRun: DevStandPauseHold | null;
   /** Present for a scheduled role: its timer, read as the service is. */
   timer: DevStandTimerStatus | null;
@@ -384,6 +387,10 @@ export async function statusDevStand(input: {
       unitFileState,
       installedSha256,
       desiredSha256: unitPlan.contentSha256,
+      runsEarlierDefinition: await runsEarlierUnitDefinition(
+        path.join(driver.systemdUnitDir, unitPlan.unit),
+        live,
+      ),
       pausedByRun: pauseHolds.get(unitPlan.unit) ?? null,
       timer,
     });

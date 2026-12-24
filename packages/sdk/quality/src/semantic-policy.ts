@@ -22,6 +22,7 @@ import {
   type SemanticRule,
   type SemanticRuleId,
 } from './semantic-rule-registry.ts';
+import { serviceAppsInApplications } from './semantic-service-app-place.ts';
 import {
   findStrictSignalFindings,
   isStrictSignalSubject,
@@ -384,6 +385,17 @@ export function findSemanticFindings(
         findings.push({ rule: 'unchecked-json-type', severity: 'error', file, ...hit });
       for (const hit of forgottenBackticks(parsed.program, source, parsed.comments))
         findings.push({ rule: 'forgotten-backticks', severity: 'error', file, ...hit });
+      for (const hit of serviceAppsInApplications(
+        parsed.program,
+        source,
+        parsed.comments,
+      ))
+        findings.push({
+          rule: 'service-app-in-applications',
+          severity: 'error',
+          file,
+          ...hit,
+        });
     }
     for (const { node, detail } of legacyZodCalls(parsed.program)) {
       findings.push({

@@ -95,6 +95,7 @@ export async function runLaunchdJob(input: {
       domain,
       label: paths.label,
       plistPath: paths.plistPath,
+      stateRoot: driver.stateRoot,
       runLaunchctl: driver.runLaunchctl,
       ...(driver.sleep !== undefined ? { sleep: driver.sleep } : {}),
       startNow: false,

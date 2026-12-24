@@ -1,5 +1,6 @@
 #!/usr/bin/env -S bun --no-env-file
 import { readFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import type { z } from 'zod';
 import { devkitPackageRoot } from '../../../src/package-root.ts';
 import { ConsumerUpdateIssuerProfileSchema } from '../consumer-update/issuer-contract.ts';
@@ -31,6 +32,8 @@ import {
   formatHostAppsInstallUsage,
   parseHostAppsInstallOptions,
 } from './install-cli-options.ts';
+import { describeBundleMove, moveToServiceBundle } from './macos-bundle/move.ts';
+import { BUNDLE_MOVE_LINE } from './macos-bundle/paths.ts';
 import { RouteExposureAddressesSchema } from './profile.ts';
 
 export async function runHostAppsInstallCli(input: {
@@ -41,6 +44,7 @@ export async function runHostAppsInstallCli(input: {
   packageRoot?: string;
   install?: typeof installHostApps;
   applyTrafficSwitch?: typeof applyNodeTrafficSwitch;
+  moveJobs?: typeof moveToServiceBundle;
   write?: (value: string) => void;
 }): Promise<number> {
   const platform = input.platform ?? process.platform;
@@ -150,6 +154,13 @@ export async function runHostAppsInstallCli(input: {
       targetRoot: parsed.targetRoot,
       asset: trafficSwitch,
     });
+    /* An update names the machine's own root (`--target-root /`); any other root has no launchd. */
+    if (platform === 'darwin' && (parsed.targetRoot ?? '/') === '/' && effectiveUid)
+      await moveJobsToInstalledBundle({
+        homeDirectory: parsed.homeDirectory ?? input.homeDirectory ?? homedir(),
+        uid: effectiveUid,
+        move: input.moveJobs ?? moveToServiceBundle,
+      });
     (input.write ?? console.log)(JSON.stringify(receipt));
     return 0;
   } catch (error) {
@@ -157,6 +168,27 @@ export async function runHostAppsInstallCli(input: {
     throw error;
   } finally {
     cancellation?.dispose();
+  }
+}
+
+/**
+ * After the node itself is installed and proven: the development jobs follow the bundle to its place.
+ * A job that does not come back leaves every job as it was and the bundle at the previous place, so
+ * the installation stands and says what to do.
+ */
+async function moveJobsToInstalledBundle(input: {
+  homeDirectory: string;
+  uid: number;
+  move: typeof moveToServiceBundle;
+}): Promise<void> {
+  try {
+    const moved = await input.move(input);
+    for (const line of describeBundleMove(moved))
+      console.error(`${BUNDLE_MOVE_LINE}${line}`);
+  } catch (error) {
+    console.error(
+      `${BUNDLE_MOVE_LINE}the development jobs were not moved to the service bundle; run \`devkit apps-install\` again after the cause is fixed: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
 }
 

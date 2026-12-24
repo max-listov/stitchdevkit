@@ -128,9 +128,9 @@ const InstallOptionsSchema = z
     exposureAddresses: absolutePath(
       'exposure addresses declaration must be an absolute path',
     ).optional(),
-    /** Developer ID Application signing identity for `StitchDevKit.app` on macOS. */
+    /** Developer ID Application signing identity for `StitchDevKit Service.app` on macOS. */
     signingIdentity: z.string().optional(),
-    /** Force rebuilding and re-signing `StitchDevKit.app` even when current. */
+    /** Force rebuilding and re-signing `StitchDevKit Service.app` even when current. */
     forceBundle: z.literal(true).optional(),
     /** Dedicated `<version>-dev.<shortHash>` generation slot for tree dev delivery. */
     devBuildHash: Sha256HexSchema.optional(),

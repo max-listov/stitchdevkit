@@ -4,6 +4,10 @@ import {
   describeDevStandHostDefaults,
 } from '../../dev-stand/host-defaults-contract.ts';
 import {
+  OUTSIDE_QUEUE_POLICY_FILE,
+  OutsideQueuePolicySchema,
+} from '../../run/outside-queue.ts';
+import {
   DEV_STAND_PARKING_FILE,
   DevStandParkingPolicySchema,
   describeDevStandParkingPolicy,
@@ -38,6 +42,7 @@ import {
 export type PolicyFile =
   | typeof NODE_RUN_ENVELOPE_FILE
   | typeof NODE_RUN_QUEUE_POLICY_FILE
+  | typeof OUTSIDE_QUEUE_POLICY_FILE
   | typeof RELEASE_MEMORY_FILE
   | typeof NODE_RUN_PRIORITIES_FILE
   | typeof DEV_STAND_HOST_DEFAULTS_FILE
@@ -47,6 +52,7 @@ export type PolicyFile =
 export const POLICY_FILES: readonly PolicyFile[] = [
   NODE_RUN_ENVELOPE_FILE,
   NODE_RUN_QUEUE_POLICY_FILE,
+  OUTSIDE_QUEUE_POLICY_FILE,
   RELEASE_MEMORY_FILE,
   NODE_RUN_PRIORITIES_FILE,
   DEV_STAND_HOST_DEFAULTS_FILE,
@@ -57,6 +63,7 @@ export const POLICY_FILES: readonly PolicyFile[] = [
 export const SCHEMA_TO_POLICY_FILE: Readonly<Record<string, PolicyFile>> = {
   'node-run-envelope/v2': NODE_RUN_ENVELOPE_FILE,
   'node-run-queue/v1': NODE_RUN_QUEUE_POLICY_FILE,
+  'node-outside-queue/v1': OUTSIDE_QUEUE_POLICY_FILE,
   'release-memory/v1': RELEASE_MEMORY_FILE,
   'node-run-priorities/v1': NODE_RUN_PRIORITIES_FILE,
   'dev-stand-host-defaults/v1': DEV_STAND_HOST_DEFAULTS_FILE,
@@ -101,6 +108,20 @@ export async function judgeNodePolicyText(
     return {
       verdict: 'sound',
       said: `serializes runs via file lock: ${concurrentRuns} concurrent run(s)${stateRoot ? ` in ${stateRoot}` : ''}`,
+    };
+  }
+  if (name === OUTSIDE_QUEUE_POLICY_FILE) {
+    const parsed = parseNodePolicyDocument(
+      text,
+      OutsideQueuePolicySchema,
+      'outside-queue-policy-unreadable',
+      'node-outside-queue/v1',
+    );
+    if (!parsed.ok) return parsed.refused;
+    const { cpuPercent, memoryMb, windowSeconds } = parsed.data;
+    return {
+      verdict: 'sound',
+      said: `names work outside the queue from ${cpuPercent}% CPU over ${windowSeconds} s${memoryMb === undefined ? '' : ` or ${memoryMb} MiB`}`,
     };
   }
   if (name === NODE_RUN_PRIORITIES_FILE) {

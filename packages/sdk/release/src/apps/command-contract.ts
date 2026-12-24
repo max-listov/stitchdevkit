@@ -19,16 +19,12 @@ import {
   unitIsolationOf,
 } from '../host-apps/unit-isolation.ts';
 import { readNodeTrafficSwitch } from '../node/read/traffic-switch-read.ts';
-import { readNodeRunPolicy } from '../node/run-policy.ts';
 import {
   readNodeMemoryPauses,
   unresolvedLeftDownStands,
 } from '../run/node-memory-pauses.ts';
-import {
-  measureOutsideQueue,
-  OutsideQueueEntrySchema,
-  readOutsideQueuePolicy,
-} from '../run/outside-queue.ts';
+import { OutsideQueueEntrySchema } from '../run/outside-queue.ts';
+import { resolveNodeOutsideQueue } from '../run/outside-queue-node.ts';
 import {
   inspectNodeRuntimes,
   type NodeRuntimesReport,
@@ -114,7 +110,10 @@ export const HostAppsDoctorSchema = z.strictObject({
    * declares; `not-declared` where it declares no queue or no `outside-queue.json`.
    */
   outsideQueue: z.discriminatedUnion('status', [
-    z.strictObject({ status: z.literal('not-declared') }),
+    z.strictObject({
+      status: z.literal('not-declared'),
+      missing: z.enum(['run queue', 'outside-queue.json', 'run placement slice']),
+    }),
     z.strictObject({ status: z.literal('unreadable'), reason: z.string().min(1) }),
     z.strictObject({
       status: z.literal('measured'),
@@ -166,16 +165,24 @@ export const HostAppsDoctorSchema = z.strictObject({
   nodeRuntimes: NodeRuntimesReportSchema,
 });
 
+/** The doctor is asked when the node is overloaded, which is when the resident answers slowly. */
+const DOCTOR_SNAPSHOT_TIMEOUT_MS = 30_000;
+
 /** The node's queue and what it calls heavy outside it, measured once. */
 async function outsideQueueOfNode(
-  measure: typeof measureOutsideQueue,
+  resolve: typeof resolveNodeOutsideQueue,
 ): Promise<z.infer<typeof HostAppsDoctorSchema>['outsideQueue']> {
-  let node: Awaited<ReturnType<typeof readNodeRunPolicy>>;
-  let policy: Awaited<ReturnType<typeof readOutsideQueuePolicy>> = null;
   try {
-    node = await readNodeRunPolicy();
-    if (node?.policy.placement)
-      policy = await readOutsideQueuePolicy(node.policyDirectory);
+    const node = await resolve();
+    if (node.status === 'no-queue')
+      return { status: 'not-declared', missing: 'run queue' };
+    if (node.status !== 'declared') return node;
+    return {
+      status: 'measured',
+      windowSeconds: node.policy.windowSeconds,
+      cpuPercent: node.policy.cpuPercent,
+      entries: await node.measure(),
+    };
   } catch (error) {
     /* A policy the doctor cannot read is a finding of its own, not a doctor that stops answering. */
     return {
@@ -183,15 +190,8 @@ async function outsideQueueOfNode(
       reason: error instanceof Error ? error.message : String(error),
     };
   }
-  const slice = node?.policy.placement?.slice;
-  if (!slice || policy === null) return { status: 'not-declared' };
-  return {
-    status: 'measured',
-    windowSeconds: policy.windowSeconds,
-    cpuPercent: policy.cpuPercent,
-    entries: await measure({ policy, slice }),
-  };
 }
+
 function uniqueSortedStands(
   entries: ReadonlyArray<{ stands: readonly string[] }>,
 ): string[] {
@@ -243,19 +243,19 @@ export async function hostAppsDoctor(
     Partial<Pick<ReturnType<typeof createHostAppsOperator>, 'nodeRuntimes'>>,
   options?: {
     gitVersion?: () => Promise<string | null>;
-    measureOutsideQueue?: typeof measureOutsideQueue;
+    resolveOutsideQueue?: typeof resolveNodeOutsideQueue;
     readMemoryPauses?: typeof readNodeMemoryPauses;
     inspectTrafficSwitch?: () => Promise<TrafficSwitchNodeReport>;
     inspectNodeRuntimes?: () => Promise<NodeRuntimesReport>;
     readUnitSecurity?: ReadUnitSecurity;
   },
 ): Promise<z.infer<typeof HostAppsDoctorSchema>> {
-  const snapshot = await operator.snapshot();
+  const snapshot = await operator.snapshot({ timeoutMs: DOCTOR_SNAPSHOT_TIMEOUT_MS });
   const eventEvidence = await operator.eventEvidence();
   const intents = new Set(await operator.pendingRestartIntents());
   const written = await outputsWrittenAfterActivation(snapshot);
   const outsideQueue = await outsideQueueOfNode(
-    options?.measureOutsideQueue ?? measureOutsideQueue,
+    options?.resolveOutsideQueue ?? resolveNodeOutsideQueue,
   );
   const standPauses = await standPausesOfNode(
     options?.readMemoryPauses ?? readNodeMemoryPauses,

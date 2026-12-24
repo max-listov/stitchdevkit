@@ -153,6 +153,22 @@ When no declaration exists in the directory ancestry, `devkit-dev` refuses clean
   monotonic `startedAtMs`/`activeAtMs` offsets relative to the earliest start, and `criticalChain`
   (tracing back from the last role to become active through its slowest active dependency).
 
+### A file that is in place and not in effect
+
+`up` and `restart` write the units (Linux) or plists (macOS) of the whole profile and start only the roles
+they were given. The other roles go on with the definition they were started from, while their files
+already say what they should. `devkit dev status` compares both: `file=in-sync` is about the file, and
+`EARLIER-DEFINITION` (`runsEarlierDefinition` in `--json`) says the role runs an earlier one. The next
+`up` or `restart` that names the role starts it from its file; a role that runs its own definition is left
+running by `up`.
+
+- **systemd:** the unit file changed after the main process started. DevKit writes a unit only when its
+  contents change.
+- **launchd:** it reads a plist only when it loads the job, and `kickstart` runs what was loaded. DevKit
+  records each plist it rewrites without loading the job (`<stateRoot>/launchd-pending-definitions/`), and
+  compares the command `launchctl print` shows with the plist's. The record ends when the job is loaded
+  again, and at the next boot.
+
 ## Subprocess loader, ranked `bun` lookup, and ownership fence
 
 - **Bounded subprocess evaluation (`dev-stand/subprocess-loader.ts`):** whether invoked from the

@@ -16,6 +16,7 @@ import {
   LAUNCHCTL,
   waitUntilLaunchdReleased,
 } from './launchctl-stage.ts';
+import { forgetPendingLaunchdDefinition } from './launchd-loaded-definition.ts';
 
 /** Exit code `launchctl print` returns when the domain holds no job for the label. */
 export const LAUNCHCTL_NO_SUCH_SERVICE = 113;
@@ -207,6 +208,8 @@ export async function loadAndStartLaunchdAgent(input: {
   readonly startNow?: boolean;
   /** Disable future automatic login/boot start after loading (used for `boot: 'manual'` / `--no-boot`). */
   readonly disableAtBoot?: boolean;
+  /** Where DevKit keeps that the plist was rewritten without loading the job; loading it ends that. */
+  readonly stateRoot?: string;
 }): Promise<LoadLaunchdAgentResult> {
   const runLaunchctl = input.runLaunchctl ?? runLaunchctlCommand;
   const service = `${input.domain}/${input.label}`;
@@ -278,6 +281,8 @@ export async function loadAndStartLaunchdAgent(input: {
     bootstrap,
     `launchctl bootstrap ${input.domain} ${input.plistPath}`,
   );
+  if (input.stateRoot !== undefined)
+    await forgetPendingLaunchdDefinition(input.stateRoot, input.label);
 
   let kickstarted = false;
   if (input.startNow) {
@@ -326,6 +331,7 @@ export async function restartLaunchdAgent(input: {
   readonly runLaunchctl?: LaunchctlRunner;
   readonly sleep?: (ms: number) => Promise<void>;
   readonly disableAtBoot?: boolean;
+  readonly stateRoot?: string;
 }): Promise<RestartLaunchdAgentResult> {
   const runLaunchctl = input.runLaunchctl ?? runLaunchctlCommand;
   const service = `${input.domain}/${input.label}`;

@@ -1,5 +1,6 @@
 import { isLaunchdStartingState } from 'stitchkit/service-host';
 import { processStopWaves } from '../process/process-stop-order.ts';
+import { runsEarlierLaunchdDefinition } from '../supervisor/launchd-loaded-definition.ts';
 import { rotateLaunchdLogFile } from '../supervisor/launchd-log-rotation.ts';
 import {
   loadAndStartLaunchdAgent,
@@ -67,7 +68,16 @@ async function bringLaunchdRole(input: {
   readonly completedJobs: string[];
   readonly restartedUnits: string[];
 }): Promise<void> {
-  const { domain, role, paths, driver, mode, drifted } = input;
+  const { domain, role, paths, driver, mode } = input;
+  /* A plist rewritten when another role was started is in place and not in effect: this role loads it. */
+  const drifted =
+    input.drifted ||
+    (await runsEarlierLaunchdDefinition({
+      stateRoot: driver.stateRoot,
+      label: paths.label,
+      plistPath: paths.plistPath,
+      loaded: await inspectAgentChecked(domain, paths, driver),
+    }));
   const shouldReload = mode === 'restart' || drifted;
 
   if (paths.kind === 'job') {
@@ -92,6 +102,7 @@ async function bringLaunchdRole(input: {
     }
     try {
       await loadAndStartLaunchdAgent({
+        stateRoot: driver.stateRoot,
         domain,
         label: paths.label,
         plistPath: paths.plistPath,
@@ -116,6 +127,7 @@ async function bringLaunchdRole(input: {
   if (mode === 'restart' && !drifted) {
     try {
       const restarted = await restartLaunchdAgent({
+        stateRoot: driver.stateRoot,
         domain,
         label: paths.label,
         plistPath: paths.plistPath,
@@ -166,6 +178,7 @@ async function bringLaunchdRole(input: {
      * so KeepAlive never respawns them automatically on login.
      */
     await loadAndStartLaunchdAgent({
+      stateRoot: driver.stateRoot,
       domain,
       label: paths.label,
       plistPath: paths.plistPath,
@@ -269,6 +282,7 @@ async function executeLaunchdStartGraph(input: {
   for (const outcome of settled) {
     if (outcome.status === 'rejected') throw outcome.reason;
   }
+  await driver.retirePreviousBundle();
 
   return {
     startedWaves: launchdStartLevels(declaration, selected).map((wave) =>

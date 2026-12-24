@@ -4,7 +4,7 @@ import { nodeTargetRoot } from '../../../../src/node-target-root.ts';
 import { runStageCommand, type StageCapture } from '../../engine/command.ts';
 import type { LaunchdController } from '../../host-apps/launchd.ts';
 import { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
-import { renderNodeUpdateLaunchAgent } from './launch-agent.ts';
+import { nodeUpdateLaunchAgentForms } from './launch-agent.ts';
 import {
   inspectNodeUpdateLaunchAgent,
   readNodeUpdateLaunchAgentFile,
@@ -60,47 +60,30 @@ export async function readNodeUpdateScheduler(
       const bundleExecutable = paths.bundleExecutable;
       if (!launcher || !log) throw new NodeUpdateRefusal('scheduler-path-unavailable');
       const homeDirectory = path.resolve(paths.binRoot, '../..');
-      const expected = renderNodeUpdateLaunchAgent({
+      const forms = nodeUpdateLaunchAgentForms({
         binRoot: paths.binRoot,
         homeDirectory,
-        launcher: {
-          path: launcher,
-          log,
-          ...(bundleExecutable ? { bundleExecutable } : {}),
-        },
+        launcher,
+        log,
+        bundleExecutable,
+        previousBundleExecutable: paths.previousBundleExecutable,
       });
-      const previousBundle = bundleExecutable
-        ? renderNodeUpdateLaunchAgent({
-            binRoot: paths.binRoot,
-            homeDirectory,
-            launcher: {
-              path: launcher,
-              log,
-              bundleExecutable,
-              associatedBundleIdentifiers: null,
-            },
-          })
-        : null;
-      const previousShell = renderNodeUpdateLaunchAgent({
-        binRoot: paths.binRoot,
-        homeDirectory,
-        launcher: { path: launcher, log },
-      });
-      const previousDirect = renderNodeUpdateLaunchAgent({
-        binRoot: paths.binRoot,
-        homeDirectory,
-      });
-      if (installed === previousBundle)
+      if (forms.moved.includes(installed ?? ''))
+        return result(
+          'conflict',
+          'The LaunchAgent on disk starts the signed StitchDevKit bundle at its previous place in ~/Applications. Run `devkit-apps-install` from a terminal to move it.',
+        );
+      if (forms.unassociated.includes(installed ?? ''))
         return result(
           'conflict',
           'The LaunchAgent on disk lacks AssociatedBundleIdentifiers for the signed StitchDevKit bundle. Run `devkit-apps-install` from a terminal to replace it.',
         );
-      if (installed === previousDirect || installed === previousShell)
+      if (forms.unwrapped.includes(installed ?? ''))
         return result(
           'conflict',
           'The LaunchAgent on disk is the form an earlier node wrote: it is not wrapped by the signed StitchDevKit bundle. Run `devkit-apps-install` from a terminal to replace it.',
         );
-      if (installed !== expected)
+      if (installed !== forms.current)
         return result(
           'conflict',
           'The LaunchAgent does not match the installed updater contract.',
@@ -127,6 +110,7 @@ export async function readNodeUpdateScheduler(
         binRoot: paths.binRoot,
         launcher: paths.updateLauncher ?? '',
         ...(paths.bundleExecutable ? { bundleExecutable: paths.bundleExecutable } : {}),
+        previousBundleExecutable: paths.previousBundleExecutable,
         controller,
       });
       /* What launchd itself says, so the person acting on it does not have to run `launchctl print`. */

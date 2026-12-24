@@ -301,7 +301,7 @@ describe('runtime owner launchd activation', () => {
 
   test('proves wrapped bundle launcher activation by matching launcher program and target argument', async () => {
     const bundleExecutable =
-      '/Users/example-user/Applications/StitchDevKit.app/Contents/MacOS/stitchdevkit-launcher';
+      '/Users/example-user/.local/libexec/StitchDevKit Service.app/Contents/MacOS/stitchdevkit-launcher';
     const targetExecutable = '/Users/example-user/StitchDevKit/0.286.0/node-read-service';
     let loaded = false;
     const manager: LaunchdController = {
