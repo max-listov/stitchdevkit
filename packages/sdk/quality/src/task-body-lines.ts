@@ -1,4 +1,4 @@
-import { splitFrontmatter } from '../../src/frontmatter.ts';
+import { type FrontmatterSplit, splitFrontmatter } from '../../src/frontmatter.ts';
 
 /**
  * The lines of a task body a reader of its markup looks at.
@@ -9,10 +9,23 @@ import { splitFrontmatter } from '../../src/frontmatter.ts';
  * macron U+0304) is the same label as the one its vocabulary declares.
  */
 
+/** The lines after the frontmatter, and how many lines stand before them. */
+export interface BodyLines {
+  readonly lines: string[];
+  readonly offset: number;
+}
+
 /** Lines of the body, with the frontmatter removed but the numbering kept. */
-export function bodyLines(text: string): { lines: string[]; offset: number } {
-  const lines = text.split('\n').map((line) => line.replace(/\r$/, '').normalize('NFC'));
-  const split = splitFrontmatter(text);
-  if (split.status !== 'present') return { lines, offset: 0 };
-  return { lines: lines.slice(split.end + 1), offset: split.end + 1 };
+export function bodyLines(
+  text: string,
+  split: FrontmatterSplit = splitFrontmatter(text),
+): BodyLines {
+  const offset = split.status === 'present' ? split.end + 1 : 0;
+  const written = split.status === 'present' ? split.lines.slice(offset) : [text];
+  /* One pass over the text: a line break composes with nothing, so the lines are the same. */
+  const lines = written.join('\n').normalize('NFC').split('\n');
+  return {
+    lines: lines.map((line) => (line.endsWith('\r') ? line.slice(0, -1) : line)),
+    offset,
+  };
 }

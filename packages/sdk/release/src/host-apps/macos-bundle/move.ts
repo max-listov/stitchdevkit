@@ -6,6 +6,7 @@ import {
 } from 'stitchkit/service-host/macos';
 import { lstatOrNull } from '../../../../src/index.ts';
 import {
+  jobsOnReplacedLauncher,
   type LaunchdJobMove,
   launchdJobsStarting,
   moveLaunchdJobs,
@@ -15,6 +16,7 @@ import {
   resolveLaunchdUserDomain,
   runLaunchctlCommand,
 } from '../../supervisor/launchd-managed-agent.ts';
+import type { ReadProgramFiles } from '../../supervisor/launchd-replaced-launcher.ts';
 import { createBundleMacosRunner } from './bundle.ts';
 import {
   DEVKIT_BUNDLE_IDENTIFIER,
@@ -28,12 +30,21 @@ export type PreviousBundle =
   /** Jobs still start it there; it goes with the last of them. */
   | { state: 'in-use'; by: string[] };
 
+/** What an installation did with the development jobs once its bundle stood. */
+export interface ServiceBundleMove extends LaunchdJobMove {
+  previousBundle: PreviousBundle;
+  /** Running jobs whose launcher this or an earlier installation replaced; a restart mends each. */
+  onReplaced: string[];
+}
+
 interface MoveInput {
   homeDirectory: string;
   uid: number;
   runLaunchctl?: LaunchctlRunner;
   runner?: MacosCommandRunner;
   sleep?: (milliseconds: number) => Promise<void>;
+  /** Reads a process's program files (`lsof`); a test stands in for it. */
+  readProgramFiles?: ReadProgramFiles;
 }
 
 /**
@@ -67,35 +78,47 @@ export async function retirePreviousBundle(input: MoveInput): Promise<PreviousBu
 
 /**
  * Moves every development job of this account to the bundle at its present place and removes the
- * bundle from the previous one. The bundle must already stand at the present place.
+ * bundle from the previous one, then names the jobs that still run from the file an installation
+ * replaced. The bundle must already stand at the present place.
  */
-export async function moveToServiceBundle(
-  input: MoveInput,
-): Promise<LaunchdJobMove & { previousBundle: PreviousBundle }> {
+export async function moveToServiceBundle(input: MoveInput): Promise<ServiceBundleMove> {
   const runLaunchctl = input.runLaunchctl ?? runLaunchctlCommand;
-  const jobs = await moveLaunchdJobs({
+  const context = {
     agentsDir: path.join(input.homeDirectory, 'Library/LaunchAgents'),
     domain: await resolveLaunchdUserDomain(input.uid, runLaunchctl),
+    runLaunchctl,
+    ...(input.sleep ? { sleep: input.sleep } : {}),
+  };
+  const { executablePath } = devkitBundlePaths(input.homeDirectory);
+  const jobs = await moveLaunchdJobs({
+    ...context,
     launcher: {
-      executable: devkitBundlePaths(input.homeDirectory).executablePath,
+      executable: executablePath,
       previousExecutable: previousDevkitBundlePaths(input.homeDirectory).executablePath,
       bundleIdentifier: DEVKIT_BUNDLE_IDENTIFIER,
     },
-    runLaunchctl,
-    ...(input.sleep ? { sleep: input.sleep } : {}),
   });
-  return { ...jobs, previousBundle: await retirePreviousBundle(input) };
+  const previousBundle = await retirePreviousBundle(input);
+  const onReplaced = await jobsOnReplacedLauncher({
+    ...context,
+    launcher: executablePath,
+    ...(input.readProgramFiles ? { readProgramFiles: input.readProgramFiles } : {}),
+  });
+  return { ...jobs, previousBundle, onReplaced };
 }
 
 /** What a person reads after an installation that had something to move; empty when it had not. */
-export function describeBundleMove(
-  move: Awaited<ReturnType<typeof moveToServiceBundle>>,
-): string[] {
-  const { moved, kept, previousBundle } = move;
+export function describeBundleMove(move: ServiceBundleMove): string[] {
+  const { moved, kept, previousBundle, onReplaced } = move;
   return [
     ...(moved.length > 0
       ? [
           `moved ${moved.length} development job(s) to the service bundle: ${moved.join(', ')}`,
+        ]
+      : []),
+    ...(onReplaced.length > 0
+      ? [
+          `${onReplaced.length} running job(s) keep the bundle that was replaced on disk, and macOS finds no responsible program for them; restart each when it suits its project: ${onReplaced.join(', ')}`,
         ]
       : []),
     ...kept.map((job) => `left ${job.label} at the previous place: ${job.reason}`),

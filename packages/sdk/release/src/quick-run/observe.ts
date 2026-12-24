@@ -10,6 +10,7 @@ import {
 } from '../dev-stand/host-driver.ts';
 import { readBoundedRegularFileNoFollow } from '../dev-stand/ownership.ts';
 import type { DevStandBootPolicy } from '../dev-stand/platform-schemas.ts';
+import { runsEarlierLaunchdDefinition } from '../supervisor/launchd-loaded-definition.ts';
 import {
   LaunchdAgentRefusal,
   resolveLaunchdUserDomain,
@@ -68,6 +69,8 @@ export interface QuickRunStatusEntry {
   mainPid: number | null;
   memoryCurrentBytes: number | null;
   logPath?: string;
+  /** macOS: the plist or the signed launcher changed after the process started; a restart applies it. */
+  runsEarlierDefinition?: true;
 }
 
 /** Canonical log file path for a macOS quick-run LaunchAgent. */
@@ -184,6 +187,7 @@ export function buildQuickRunStatusEntry(input: {
   snapshot: DevStandSystemdUnitSnapshot | undefined;
   enabledState: string;
   logPath?: string;
+  runsEarlierDefinition?: boolean;
 }): QuickRunStatusEntry {
   const { ownership, snapshot } = input;
   return {
@@ -214,6 +218,7 @@ export function buildQuickRunStatusEntry(input: {
     mainPid: snapshot?.mainPid ?? null,
     memoryCurrentBytes: snapshot?.memoryCurrentBytes ?? null,
     ...(input.logPath !== undefined ? { logPath: input.logPath } : {}),
+    ...(input.runsEarlierDefinition ? { runsEarlierDefinition: true as const } : {}),
   };
 }
 
@@ -270,6 +275,12 @@ export async function inspectQuickRunLaunchdEntry(input: {
       disabledMap,
     ),
     ...(input.owned.logPath !== undefined ? { logPath: input.owned.logPath } : {}),
+    runsEarlierDefinition: await runsEarlierLaunchdDefinition({
+      stateRoot: input.driver.stateRoot,
+      label: input.owned.unit,
+      plistPath: input.owned.path,
+      loaded: inspection,
+    }),
   });
 }
 

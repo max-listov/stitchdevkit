@@ -384,7 +384,12 @@ describe('host apps macOS installation', () => {
         },
         moveJobs: async ({ homeDirectory }) => {
           moved.push(homeDirectory);
-          return { moved: [], kept: [], previousBundle: { state: 'absent' } };
+          return {
+            moved: [],
+            kept: [],
+            previousBundle: { state: 'absent' },
+            onReplaced: [],
+          };
         },
         write: () => undefined,
       });

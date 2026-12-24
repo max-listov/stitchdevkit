@@ -194,6 +194,16 @@ describe('formatUpgradeReport', () => {
       },
     ],
     remainingUnpinnedStable: [],
+    secondCopies: [
+      {
+        installRoot: '.',
+        packageName: 'kit',
+        version: '0.2.1',
+        under: 'tool',
+        otherVersion: '0.2.0',
+        asks: '0.2.0',
+      },
+    ],
   };
 
   test('formats clean upgrade, dry-run and remaining unpinned stable reports', () => {
@@ -222,6 +232,9 @@ describe('formatUpgradeReport', () => {
     );
     expect(clean).toContain(
       'skip package.json [peerDependencies] react@^18.0.0: peerDependencies are the range this package promises its consumers',
+    );
+    expect(clean).toContain(
+      'second copy kit: the project has 0.2.1, and tool brings 0.2.0, which asks for 0.2.0; one copy needs a release of tool that takes 0.2.1',
     );
     expect(clean).toContain(
       'config not read /home/example-user/.npmrc (EACCES): passed over, as bun install passes it over',

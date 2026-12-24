@@ -92,6 +92,14 @@ in-app work without requiring live RPC to a potentially unresponsive runtime:
   clamping exited workers cleanly so a busy dev server (`share >= busyShare`) is spared up to
   `maxSilenceLimitMs`. The measured `cpuShare` travels on `ViteRestartVerdict`, in the restart log
   line and in `DEV_VITE_SILENT.metrics`.
+- **Waiting for a core is not a hang.** With 105 processes queueing for 16 cores, one process can count
+  on 15 % of a core, and a warming Vite that got 5 % was killed every two minutes as idle. The share is
+  therefore judged against what the machine can give (`fairShare`: cores over the one-minute load
+  average, at most 1): the tree works while `share >= busyShare * fairShare`. On such a machine the
+  ceiling grows as many times as the tree gets less than a whole core, so one that spins on a full core
+  still meets `maxSilenceLimitMs`. A tree whose processor time stands still is restarted at
+  `silenceLimitMs` under any load. A share that could not be read is no evidence, and the tree is
+  spared up to the ceiling.
 - **Static module graph and stale-module verification.** `walkPage` parses served scripts and disk
   files with `oxc-parser` (`extractStaticImports`, `extractRuntimeExports`,
   `detectStaleModuleExports`). Each `ModuleImportCache` entry stores the verified `diskStamp`

@@ -143,6 +143,13 @@ export function formatUpgradeReport(result: UpgradeDependenciesResult): string {
       `  exempt ${exempted.row.packageName}${scope} (${exempted.row.current} -> ${exempted.row.latest}): ${exempted.reason}`,
     );
   }
+  for (const copy of result.secondCopies ?? []) {
+    const scope = copy.installRoot === '.' ? '' : ` in ${copy.installRoot}`;
+    const asks = copy.asks === null ? '' : `, which asks for ${copy.asks}`;
+    lines.push(
+      `  second copy ${copy.packageName}${scope}: the project has ${copy.version}, and ${copy.under} brings ${copy.otherVersion}${asks}; one copy needs a release of ${copy.under} that takes ${copy.version}`,
+    );
+  }
   if (result.remainingUnpinnedStable.length > 0) {
     lines.push(
       `Remaining unpinned stable updates (${result.remainingUnpinnedStable.length}):`,

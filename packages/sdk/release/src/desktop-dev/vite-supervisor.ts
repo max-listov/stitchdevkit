@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { rmSync, statSync } from 'node:fs';
-import { loadavg } from 'node:os';
+import { availableParallelism, loadavg } from 'node:os';
 import path from 'node:path';
 import { sleepAbortable } from '../../../src/abortable-sleep.ts';
 import {
@@ -233,7 +233,7 @@ export interface ViteSupervisor {
 
 /**
  * Supervise a Vite dev server child process: monitor silence (from first unanswered probe, gated
- * by cumulative process-tree CPU share) and static module graph health (`outdated`,
+ * by cumulative process-tree CPU share against what the loaded machine can give) and static module graph health (`outdated`,
  * `stale-resolution`, `stale-module`), restarting only the Vite generation through the restart gate
  * while clearing module caches and CPU high-water maps on every replacement.
  */
@@ -463,6 +463,8 @@ export function startViteSupervisor(options: ViteSupervisorOptions): ViteSupervi
       sleep: (ms) => sleepAbortable(ms, abort.signal),
       probe: (timeoutMs) => httpAnswers(options.url, timeoutMs, { signal: abort.signal }),
       cpuShare: () => cpuMeter.sample(),
+      fairShare: () =>
+        Math.min(1, availableParallelism() / Math.max(1, loadavg()[0] ?? 0)),
       walk: () =>
         walkPage(options.url, options.cwd, walkPorts, imports).catch(
           (error: unknown): PageWalk => {

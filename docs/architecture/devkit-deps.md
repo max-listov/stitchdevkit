@@ -24,7 +24,8 @@ devkit-deps upgrade [--dry-run] [--json] [--cwd <dir>] [--github-api-base <url>]
   the report without writing manifests, tarballs, or running `bun install` / `bun outdated`.
 - `--json` emits the structured `UpgradeDependenciesResult` object (`status`, `root`, `dryRun`,
   `hasWorkspaces`, `installRoots`, `manifestsScanned`, `manifestsUpdated`, `changes`, `tarballs`,
-  `pinned`, `skipped`, `held`, `configNotRead`, `outdatedExempted`, `remainingUnpinnedStable`).
+  `pinned`, `skipped`, `held`, `configNotRead`, `outdatedExempted`, `remainingUnpinnedStable`,
+  `secondCopies`).
 - `--cwd <dir>` selects the project root (default `.`).
 - `--github-api-base <url>` overrides the GitHub Releases API origin (default
   `https://api.github.com`; loopback `http:` is allowed for tests).
@@ -230,7 +231,11 @@ as one transactional sequence across every install root:
    (and removes newly created files that did not exist before), throwing `DepsUpgradeRolledBack`
    (`deps-upgrade-rolled-back`, noting that `node_modules` may require `bun install` to settle) or
    `DepsUpgradeRestoreFailed` (`deps-upgrade-restore-failed`) if any file could not be restored.
-6. **Final status:** `evaluateOutdatedRows` exempts `peerDependencies`, held dependencies, declared
+6. **Second copies:** reads the lockfile each root now has and names every direct dependency that
+   another direct dependency brings in a different version (`secondCopies`, `deps/locked-versions.ts`),
+   with the range it asks for. It does not change the exit code: one copy needs a release of the package
+   that asks. In a dry run the field is `null`, because no lockfile was written.
+7. **Final status:** `evaluateOutdatedRows` exempts `peerDependencies`, held dependencies, declared
    pins, release-age-held versions (`*` when `latest <= current`), non-stable `latest`, and
    deprecated `latest`; any remaining unpinned stable update returns `status: 'outdated-remaining'`
    and exits `1`.

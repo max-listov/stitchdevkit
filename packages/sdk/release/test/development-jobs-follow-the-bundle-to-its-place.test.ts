@@ -113,9 +113,14 @@ async function account() {
     if (command === 'disable') disabled.add(label);
     if (command === 'bootout') jobs.delete(label);
     if (command === 'bootstrap') await load(file, false);
-    if (command === 'kickstart' && job) await load(job.plist, true);
+    if (command === 'kickstart') {
+      const started = jobs.get(args.at(-1)?.split('/').at(-1) ?? '');
+      if (started) await load(started.plist, true);
+    }
     return said(0);
   };
+  /** The program file each process was started from: a job keeps its own when the bundle is replaced. */
+  const files = new Map<number, string>();
   const removed: string[] = [];
   const runner: MacosCommandRunner = {
     async runCommand(executable, args) {
@@ -188,9 +193,11 @@ async function account() {
     calls,
     removed,
     write,
+    files,
     move: () =>
       moveToServiceBundle({
         homeDirectory: home,
+        readProgramFiles: async (pid) => files.get(pid) ?? '',
         uid: UID,
         runLaunchctl,
         runner,
@@ -220,6 +227,7 @@ describe('the development jobs of an account whose bundle moved', () => {
       moved: [web.label, api.label, manual.label, stopped.label],
       kept: [],
       previousBundle: { state: 'removed' },
+      onReplaced: [],
     });
     expect(states()).toEqual(before);
     expect([...mac.disabled]).toEqual([manual.label]);
@@ -241,6 +249,7 @@ describe('the development jobs of an account whose bundle moved', () => {
       moved: [],
       kept: [],
       previousBundle: { state: 'absent' },
+      onReplaced: [],
     });
     expect(mac.calls.slice(calls).some((call) => /^boot|^kick/.test(call))).toBe(false);
   });
@@ -283,6 +292,32 @@ describe('the development jobs of an account whose bundle moved', () => {
     job.pid = null;
     mac.broken.set(failing.label, 'spawn scheduled');
     expect((await mac.move()).moved).toEqual([failing.label]);
+  });
+
+  test('that run from a bundle that was replaced are named, and none is restarted', async () => {
+    const mac = await account();
+    const old = await mac.write('old');
+    const fresh = await mac.write('fresh');
+    const unknown = await mac.write('unknown');
+    await mac.move();
+    await mkdir(mac.current.macOsPath, { recursive: true });
+    await writeFile(mac.current.executablePath, 'launcher');
+    const { ino } = await stat(mac.current.executablePath);
+    const pidOf = ({ label }: { label: string }) => mac.jobs.get(label)?.pid ?? 0;
+    /* The replaced file is another inode, though lsof still names a program for the process. */
+    mac.files.set(
+      pidOf(old),
+      `p1\nftxt\ni${ino + 1}\nn/deleted/launcher\nftxt\ni7\nn/usr/lib/dyld\n`,
+    );
+    mac.files.set(pidOf(fresh), `ftxt\ni${ino}\nn/launcher\n`);
+    const pids = () => [old, fresh, unknown].map(pidOf);
+    const before = pids();
+    const move = await mac.move();
+    expect(move.onReplaced).toEqual([old.label]);
+    expect(describeBundleMove(move)).toEqual([
+      expect.stringContaining(`restart each when it suits its project: ${old.label}`),
+    ]);
+    expect(pids()).toEqual(before);
   });
 
   test('wait where they are for a project on an older DevKit and for a one-shot job', async () => {

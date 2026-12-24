@@ -27,6 +27,10 @@ import {
   type ManagedLaunchdLauncher,
   QUICK_RUN_LAUNCHD_LABEL_PREFIX,
 } from './launchd-managed-plist.ts';
+import {
+  type ReadProgramFiles,
+  runsFromReplacedLauncher,
+} from './launchd-replaced-launcher.ts';
 import { signOwnedLaunchdPlist } from './launchd-signed-launcher.ts';
 
 /** The first DevKit that starts jobs through the bundle at its present place. */
@@ -226,6 +230,30 @@ export async function moveLaunchdJobs(input: {
     }
   }
   return { moved: planned.map((job) => job.label), kept };
+}
+
+/**
+ * The running development jobs whose launcher was replaced on disk under them
+ * (`runsFromReplacedLauncher`). They are named and not restarted: what a job is in the middle of, and
+ * how long it takes to come back, is known to its project and not to an installation, which an update
+ * may start at any quarter of an hour.
+ */
+export async function jobsOnReplacedLauncher(input: {
+  agentsDir: string;
+  domain: string;
+  launcher: string;
+  runLaunchctl: LaunchctlRunner;
+  readProgramFiles?: ReadProgramFiles;
+}): Promise<string[]> {
+  const { agentsDir, domain, launcher, runLaunchctl } = input;
+  const found: string[] = [];
+  for (const { label } of await managedPlists(agentsDir)) {
+    const loaded = await inspectLaunchdAgent({ domain, label, runLaunchctl });
+    if (loaded.program !== launcher || loaded.pid === null) continue;
+    if (await runsFromReplacedLauncher(loaded.pid, launcher, input.readProgramFiles))
+      found.push(label);
+  }
+  return found;
 }
 
 function quickRunOwner(xml: string) {

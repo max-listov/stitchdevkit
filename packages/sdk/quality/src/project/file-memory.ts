@@ -30,6 +30,12 @@ export function isDirectory(file: string): boolean {
   return statOf(file)?.isDirectory() === true;
 }
 
+export interface FileMemory<T> {
+  (file: string, read: () => Promise<T | null>): Promise<T | null>;
+  /** For an owner that knows which files are gone and bounds the memory by that. */
+  forget(file: string): void;
+}
+
 /**
  * Remembers what was read from a file (or a directory's listing) for as long as the file stays the
  * one that was read: device, inode, size, and change times to the nanosecond. The answer is `null`
@@ -37,12 +43,9 @@ export function isDirectory(file: string): boolean {
  * one failed moment does not become the answer for the life of a daemon; a reader that has settled
  * the question returns `null` itself. Calls that ask together share one read.
  */
-export function createFileMemory<T>(): (
-  file: string,
-  read: () => Promise<T | null>,
-) => Promise<T | null> {
+export function createFileMemory<T>(maxEntries = MAX_ENTRIES): FileMemory<T> {
   const kept = new Map<string, { stamp: string; value: Promise<T | null> }>();
-  return (file, read) => {
+  const recall = (file: string, read: () => Promise<T | null>): Promise<T | null> => {
     const stat = statOf(file);
     if (stat === null) {
       kept.delete(file);
@@ -59,10 +62,11 @@ export function createFileMemory<T>(): (
       return null;
     });
     if (Date.now() - Number(ctimeNs / 1_000_000n) > SETTLED_AFTER_MS) {
-      const oldest = kept.size >= MAX_ENTRIES ? kept.keys().next().value : undefined;
+      const oldest = kept.size >= maxEntries ? kept.keys().next().value : undefined;
       if (oldest !== undefined) kept.delete(oldest);
       kept.set(file, { stamp, value });
     }
     return value;
   };
+  return Object.assign(recall, { forget: (file: string) => void kept.delete(file) });
 }

@@ -5,8 +5,7 @@ import type { ModuleFailure, PageWalk } from './vite-graph.ts';
  *
  * Restarts Vite alone for two conditions that outlive reloads:
  * - silence measured strictly from `firstUnansweredAt = askedAt` (never counting `walkPage` time),
- *   deferred while the process tree's cumulative CPU share stays at or above `busyShare` up to
- *   `maxSilenceLimitMs`;
+ *   deferred while the process tree works (`workingThroughSilence`), up to `silenceCeiling`;
  * - broken module graph (`outdated`, `stale-resolution`, `stale-module`), keyed by
  *   `${failure.kind}:${failure.path}` so an unhealed failure never loops restarts while a new
  *   failure kind on the same path still triggers recovery.
@@ -153,14 +152,38 @@ export function judgeProbe(
   return { state: next, verdict: { kind: 'waiting', silentMs } };
 }
 
-/** Whether a silent Vite is actively burning CPU and should be spared until `maxSilenceLimitMs`. */
+/**
+ * How long a silent Vite that works is spared. On a machine with a core to spare it is
+ * `maxSilenceLimitMs`; where processes queue for one, the same work takes as many times longer as the
+ * tree gets less than a whole core.
+ */
+function silenceCeiling(
+  share: number | null,
+  limits: ViteWatchLimits,
+  fairShare: number,
+): number {
+  if (fairShare >= 1) return limits.maxSilenceLimitMs;
+  return limits.maxSilenceLimitMs / Math.max(Math.min(share ?? 0, 1), fairShare);
+}
+
+/**
+ * Whether a silent Vite works and should be spared until `silenceCeiling`.
+ *
+ * `fairShare` is the part of a core one process can count on: `1` on a free machine, a tenth when ten
+ * processes queue for each core. A share is judged against it, because on such a machine a small one is
+ * the sign of a process that is kept waiting and not of one that hangs, and a restart only throws
+ * away the work it has managed. A share that could not be read says nothing against the process, so it
+ * is spared too; one that stands still is not.
+ */
 export function workingThroughSilence(
   silentMs: number,
   share: number | null,
   limits: ViteWatchLimits,
+  fairShare = 1,
 ): boolean {
   return (
-    share !== null && share >= limits.busyShare && silentMs < limits.maxSilenceLimitMs
+    silentMs < silenceCeiling(share, limits, fairShare) &&
+    (share === null || share >= limits.busyShare * fairShare)
   );
 }
 
@@ -267,6 +290,8 @@ export interface ViteWatchPorts {
   sleep(ms: number): Promise<void>;
   probe(timeoutMs: number): Promise<boolean>;
   cpuShare(): number | null | Promise<number | null>;
+  /** The part of a core one process can count on now, above 0 and at most 1; a free machine without it. */
+  fairShare?(): number;
   walk(): Promise<PageWalk>;
   gate(): string | null | Promise<string | null>;
   releaseGate(): void | Promise<void>;
@@ -416,14 +441,23 @@ export async function watchVite(
             `restart after ${silenceLimit(state, limits) / 1_000} s`,
         );
       }
+      const fairShare = ports.fairShare?.() ?? 1;
       if (
         verdict.kind === 'restart' &&
-        workingThroughSilence(verdict.silentMs, share, limits)
+        workingThroughSilence(verdict.silentMs, share, limits, fairShare)
       ) {
         if (!workingSaid) {
+          const got =
+            share === null
+              ? 'its share of a core is not known'
+              : `working, ${(share * 100).toFixed(1)} % of a core since the last question`;
+          const machine =
+            fairShare < 1
+              ? ` on a machine that has ${(fairShare * 100).toFixed(1)} % of a core per process`
+              : '';
           ports.log(
-            `silent for ${Math.round(verdict.silentMs / 1_000)} s but working (${Math.round((share ?? 0) * 100)} % of a core ` +
-              `since the last question): no restart while busy, ceiling ${limits.maxSilenceLimitMs / 1_000} s`,
+            `silent for ${Math.round(verdict.silentMs / 1_000)} s and ${got}${machine}: no restart yet, ` +
+              `ceiling ${Math.round(silenceCeiling(share, limits, fairShare) / 1_000)} s`,
           );
         }
         workingSaid = true;

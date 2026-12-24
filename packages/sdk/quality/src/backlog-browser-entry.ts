@@ -92,12 +92,24 @@ export {
   type TaskBodyStep,
   taskBodySectionOf,
 } from './task-body.ts';
+export { readTaskCard } from './task-card.ts';
+export {
+  type TaskCard,
+  type TaskCardError,
+  TaskCardErrorSchema,
+  type TaskCardParticipant,
+  TaskCardParticipantSchema,
+  TaskCardSchema,
+  type TaskProgress,
+  TaskProgressSchema,
+} from './task-card-schema.ts';
 export {
   TASK_CATEGORIES,
   TASK_CATEGORY_REPLACEMENTS,
   type TaskCategory,
   TaskCategorySchema,
 } from './task-category.ts';
+export { type TaskExecutor, taskExecutor } from './task-executor.ts';
 export {
   type TaskFootprint,
   TaskFootprintPathSchema,
@@ -151,3 +163,10 @@ export {
   TASK_WAITING_ON_CONFORMANCE,
   type TaskWaitingOnConformanceCase,
 } from './task-waiting-on-conformance.ts';
+export {
+  type TaskWait,
+  TaskWaitSchema,
+  type TaskWaitSubject,
+  type TaskWaitWorld,
+  taskWaits,
+} from './task-waits.ts';

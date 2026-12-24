@@ -7,7 +7,12 @@ import { orNullWhenAbsent } from '../../../src/fs-presence.ts';
 import { parseJsonOrNull, readTextOrNull } from '../../../src/index.ts';
 import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import { parsePlistDict } from '../desktop/plist.ts';
+import { isDevkitBundleLauncher } from '../host-apps/macos-bundle/paths.ts';
 import type { LaunchdAgentInspection } from './launchd-managed-inspect.ts';
+import {
+  type ReadProgramFiles,
+  runsFromReplacedLauncher,
+} from './launchd-replaced-launcher.ts';
 
 /*
  * launchd reads a plist when it loads the job and never again: `kickstart` and its own restarts run
@@ -76,15 +81,24 @@ function startsAnotherCommand(xml: string, loaded: LaunchdAgentInspection): bool
   );
 }
 
-/** Whether a loaded job runs an earlier definition than the plist it was loaded from holds now. */
+/**
+ * Whether a loaded job runs an earlier definition than the plist it was loaded from holds now, or was
+ * started by a launcher that has been replaced on disk since. Starting it again mends both.
+ */
 export async function runsEarlierLaunchdDefinition(input: {
   stateRoot: string;
   label: string;
   plistPath: string;
   loaded: LaunchdAgentInspection;
+  /** Reads a process's program files; only macOS has launchd to ask about. */
+  readProgramFiles?: ReadProgramFiles;
 }): Promise<boolean> {
   if (!input.loaded.loaded) return false;
   if (await isPending(input.stateRoot, input.label)) return true;
   const xml = await orNullWhenAbsent(() => readTextOrNull(input.plistPath));
-  return xml !== null && startsAnotherCommand(xml, input.loaded);
+  if (xml !== null && startsAnotherCommand(xml, input.loaded)) return true;
+  const { program, pid } = input.loaded;
+  if (!program || pid === null || !isDevkitBundleLauncher(program)) return false;
+  if (!input.readProgramFiles && process.platform !== 'darwin') return false;
+  return runsFromReplacedLauncher(pid, program, input.readProgramFiles);
 }

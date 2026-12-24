@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.331.0 — 2026-12-24
+
+Reads the tasks of a backlog as cards through one function, takes StitchKit 0.151.0, and names what an upgrade leaves behind.
+
+### Added
+
+- Read a task as a card: `readTaskCard` of `stitchdevkit/quality/backlog/browser` turns its text and path into every field, its progress and what could not be read ([task-cards.md](../../docs/architecture/task-cards.md)).
+  - A damaged header gives a card with the damage and its line, and the fields around it stay readable.
+- Add `createTaskCardReader` of `stitchdevkit/quality/backlog`: the cards of a repository by its folder, with a choice of stages. A second pass over unchanged tasks opens none of them.
+- Name who does a task with `taskExecutor`, and what still holds it with `taskWaits`: a wait holds, is released or is unknown.
+- Name in `devkit deps upgrade` each direct dependency that another direct dependency brings a second time in a different version ([devkit-deps.md](../../docs/architecture/devkit-deps.md#atomic-multi-root-apply-bun-outdated-verification-and-rollback)).
+  - The line says which package asks for the other version; `--json` has it as `secondCopies`. The exit code stays as it was.
+
+### Fixed
+
+- Name each running job of `devkit process` and `devkit dev` whose bundle an installation replaced: macOS finds no responsible program for it until it is restarted ([node-update.md](../../docs/architecture/node-update.md#the-signed-bundle)).
+- Show such a job as `EARLIER-DEFINITION` in `devkit dev status` and `devkit process status`; `up` and `restart` start it from the bundle in place.
+- Leave a silent Vite alone while it waits for a processor on a loaded machine: `startViteSupervisor` judges its share against what the machine can give, and an unread share is no longer a reason to restart ([desktop-dev-supervisor.md](../../docs/architecture/desktop-dev-supervisor.md#dev-server-supervision-and-stale-module-detection)).
+- Take StitchKit 0.151.0, so a project on 0.151.0 holds one copy of it.
+- Count a task toward `maxInProgressPerAddress` only by its newest `implemented` or `led` row: a newer row without an address no longer leaves the task with the session before it.
+
 ## 0.330.0 — 2026-12-24
 
 Takes StitchDevKit out of the list of apps on a Mac, and names the builds that run there outside the queue.

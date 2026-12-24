@@ -8,7 +8,7 @@
  */
 const FENCE = /^---[ \t]*\r?$/;
 
-type FrontmatterSplit =
+export type FrontmatterSplit =
   /** The document does not start with a fence. */
   | { status: 'absent' }
   /** The fence opens and nothing closes it. */
@@ -30,7 +30,9 @@ export function splitFrontmatter(text: string): FrontmatterSplit {
   if (!FENCE.test(lines[0] ?? '')) return { status: 'absent' };
   const end = lines.findIndex((line, index) => index > 0 && FENCE.test(line));
   if (end === -1) return { status: 'unclosed' };
-  const header = lines.slice(1, end).map((line) => line.replace(/\r$/, ''));
+  const header = lines
+    .slice(1, end)
+    .map((line) => (line.endsWith('\r') ? line.slice(0, -1) : line));
   return {
     status: 'present',
     lines,

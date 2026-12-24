@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdir, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, stat, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import type { DevStandSystemdUnitSnapshot } from '../src/dev-stand/host-driver.ts';
@@ -83,6 +83,36 @@ test('a loaded launchd job is told from the plist that was rewritten under it', 
     }),
   );
   expect(await earlier(loaded)).toBe(false);
+
+  /* The signed launcher was replaced under the job: its file is another one now, at the same path. */
+  const launcher = path.join(
+    root,
+    'StitchDevKit Service.app/Contents/MacOS/stitchdevkit-launcher',
+  );
+  await mkdir(path.dirname(launcher), { recursive: true });
+  await writeFile(launcher, 'launcher');
+  await writeFile(
+    plistPath,
+    (await readFile(plistPath, 'utf8')).replace(command[0], launcher),
+  );
+  const { ino } = await stat(launcher);
+  const fromFile = (inode: number | null) =>
+    runsEarlierLaunchdDefinition({
+      stateRoot: root,
+      label: 'com.example.job',
+      plistPath,
+      loaded: {
+        ...loaded,
+        program: launcher,
+        arguments: [launcher, ...command.slice(1)],
+      },
+      readProgramFiles: async () => (inode === null ? '' : `p10\nftxt\ni${inode}\n`),
+    });
+  expect([await fromFile(ino), await fromFile(ino + 1), await fromFile(null)]).toEqual([
+    false,
+    true,
+    false,
+  ]);
 });
 
 test('a systemd unit whose process started before its file changed runs the earlier definition', async () => {

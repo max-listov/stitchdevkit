@@ -65,6 +65,9 @@ export function renderQuickRunHelpText(program = 'devkit process'): string {
 
 /** One human-readable status line for an ad-hoc managed process. */
 export function formatQuickRunStatusLine(entry: QuickRunStatusEntry): string {
+  const earlier = entry.runsEarlierDefinition
+    ? ' EARLIER-DEFINITION(restart to apply)'
+    : '';
   const pid = entry.mainPid !== null ? ` pid=${entry.mainPid}` : '';
   const mem =
     entry.memoryCurrentBytes !== null
@@ -78,7 +81,7 @@ export function formatQuickRunStatusLine(entry: QuickRunStatusEntry): string {
   const env = entry.environment !== 'local' ? ` env=${entry.environment}` : '';
   const readiness =
     entry.readinessUrl !== undefined ? ` readiness=${entry.readinessUrl}` : '';
-  return `${entry.name} (${entry.unit}): ${entry.activeState}/${entry.subState} boot=${entry.enabledState}${pid}${mem}${port}${log} limit=${entry.memoryMb}MiB/${entry.cpuPercent}% stop=${entry.stopTimeoutMs}ms${processType}${project}${env}${readiness} cwd=${entry.cwd}`;
+  return `${entry.name} (${entry.unit}): ${entry.activeState}/${entry.subState} boot=${entry.enabledState}${earlier}${pid}${mem}${port}${log} limit=${entry.memoryMb}MiB/${entry.cpuPercent}% stop=${entry.stopTimeoutMs}ms${processType}${project}${env}${readiness} cwd=${entry.cwd}`;
 }
 
 export function formatQuickRunStartText(result: StartQuickRunResult): string[] {

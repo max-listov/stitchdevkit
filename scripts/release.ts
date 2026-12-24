@@ -29,6 +29,7 @@ import {
   readNodeHold,
 } from './release/node-hold.ts';
 import { requireReleasePublisherProfile } from './release/publisher.ts';
+import { stitchKitNotice } from './release/stitchkit-latest.ts';
 
 const PackageSchema = z.object({ version: z.string() });
 
@@ -245,6 +246,8 @@ if (import.meta.main) {
     process.exit(2);
   }
   const { version } = parsed;
+  const stitchKit = await stitchKitNotice();
+  if (stitchKit !== null) console.log(`→ release: ${stitchKit}`);
   const outcome = await runRelease({
     version,
     ...(parsed.messageFile === undefined ? {} : { messageFile: parsed.messageFile }),

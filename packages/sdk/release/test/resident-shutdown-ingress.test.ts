@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { type IncomingMessage, request } from 'node:http';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { until } from '../../../../test/fixtures/until.ts';
 import { NodeObservationAuditRecordSchema } from '../src/node/observation/audit.ts';
 import { NODE_OBSERVATION_DESCRIPTOR } from '../src/node/observation/descriptor.ts';
 import {
@@ -96,19 +97,26 @@ test('shutdown cancels a backpressured SSE reader and waits for its cleanup', as
   );
   response.pause();
   expect(response.statusCode).toBe(200);
-  // sleeps: a quiet window: a paused response must stop pulling from the stream.
-  await Bun.sleep(80);
-  const paused = pulled;
-  expect(paused).toBeGreaterThan(1);
-  // sleeps: a quiet window: the pull count must stay put while the response is paused.
-  await Bun.sleep(40);
-  expect(pulled).toBe(paused);
+  /* The socket buffers fill first, sooner or later by the machine; then nothing is pulled at all. */
+  let seen = pulled;
+  let since = performance.now();
+  await until(
+    () => {
+      if (pulled !== seen) {
+        seen = pulled;
+        since = performance.now();
+      }
+      return seen > 1 && performance.now() - since >= 100;
+    },
+    5_000,
+    'a paused response stops pulling from the stream',
+  );
   const started = performance.now();
   await owner.close();
   expect(performance.now() - started).toBeLessThan(1_000);
   expect(cancelled).toBe(true);
   expect(owner.server.listening).toBe(false);
-}, 5_000);
+}, 10_000);
 
 test('shutdown drains a cancelled unary handler before claiming completion', async () => {
   let entered: () => void = () => {};

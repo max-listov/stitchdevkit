@@ -576,7 +576,7 @@ the absence of findings on an old backlog does not by itself prove the rule work
 
 ## The task body — two scales, evidence under the tick
 
-A consumer reads a document's header with the same code as the check: `stitchdevkit/quality/backlog/browser` exports `frontmatterHeader` and `splitFrontmatter`.
+A program that shows tasks reads them as cards ([task-cards.md](task-cards.md)). A consumer reads a document's header with the same code as the check: `stitchdevkit/quality/backlog/browser` exports `frontmatterHeader` and `splitFrontmatter`.
 
 The header is checked by the schema, the body by `stitchdevkit/quality/backlog/browser`: `parseTaskBody(text, vocabulary)`
 returns the items of the plan and the acceptance with their state — open, done, moved (`moved`), rejected

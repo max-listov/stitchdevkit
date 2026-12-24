@@ -168,6 +168,8 @@ running by `up`.
   records each plist it rewrites without loading the job (`<stateRoot>/launchd-pending-definitions/`), and
   compares the command `launchctl print` shows with the plist's. The record ends when the job is loaded
   again, and at the next boot.
+  A role whose signed launcher was replaced on disk counts too
+  ([node-update.md](./node-update.md#the-signed-bundle)).
 
 ## Subprocess loader, ranked `bun` lookup, and ownership fence
 

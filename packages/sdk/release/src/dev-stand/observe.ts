@@ -84,7 +84,10 @@ interface DevStandRoleStatus {
   unitFileState: DevStandUnitFileState;
   installedSha256: string | null;
   desiredSha256: string;
-  /** The unit file changed after the role was started: what runs is the definition before it. */
+  /**
+   * The unit file changed after the role was started, so what runs is the definition before it; on
+   * macOS also when the signed launcher was replaced under the role. Starting it again mends both.
+   */
   runsEarlierDefinition: boolean;
   pausedByRun: DevStandPauseHold | null;
   /** Present for a scheduled role: its timer, read as the service is. */

@@ -1,11 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { z } from 'zod';
-import { frontmatterHeader } from '../../src/frontmatter.ts';
 import { backlogFileLocation } from './backlog-file-location.ts';
 import { markdownDirectory } from './backlog-files.ts';
 import { BACKLOG_STAGES, type BacklogStage } from './backlog-reference.ts';
-import { readTaskRelations } from './task-relations.ts';
+import { readTaskCard } from './task-card.ts';
 
 /** What a project's own plan checks read of a task, from the directory and the header. */
 export interface PlanTask {
@@ -23,8 +21,6 @@ export interface PlanTask {
 export const isOpenTask = (task: Pick<PlanTask, 'stage'>): boolean =>
   task.stage !== 'done' && task.stage !== 'icebox';
 
-const HeaderSchema = z.record(z.string(), z.unknown());
-
 function namesOf(value: unknown): string[] {
   const list = typeof value === 'string' ? value.split(',') : value;
   if (!Array.isArray(list)) return [];
@@ -41,26 +37,16 @@ export function planTaskOf(
   stage: BacklogStage,
   text: string,
 ): PlanTask | null {
-  const header = frontmatterHeader(text);
-  if (header === null) return null;
-  let parsed: unknown;
-  try {
-    parsed = Bun.YAML.parse(header);
-  } catch {
-    // tolerates: a header that is not valid YAML; `devkit-quality backlog` names the damage.
+  const card = readTaskCard({ file, text, vocabulary: null });
+  if (card.errors.some((error) => error.field === null) || card.relationIssues.length > 0)
     return null;
-  }
-  const read = HeaderSchema.safeParse(parsed);
-  if (!read.success) return null;
-  const fields = read.data;
-  const relations = readTaskRelations(header);
-  if (relations.issues.length > 0) return null;
+  const fields = card.header;
   return {
     file,
     stage,
     fields,
     dependsOn: namesOf(fields['depends-on']),
-    parents: relations.entries
+    parents: card.relations
       .filter((entry) => entry.relation === 'part-of')
       .map((entry) => entry.ref),
   };

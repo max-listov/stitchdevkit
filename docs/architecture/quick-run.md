@@ -165,7 +165,10 @@ is passed verbatim to the process:
   preserved directly in `devkit.dev.ts` on `export`. Refused fail-closed on non-macOS hosts
   (`quick-run-args-invalid`). Upgrade the host-installed `devkit` surface to `0.319.0` or later
   before setting `--process-type` on a macOS host, because earlier strict readers reject the new
-  ownership key.
+  ownership key. Set `Interactive` for a service a person is waiting on, such as the dev server behind
+  an open window: without the key macOS runs the job below the apps a person opened, and on a loaded
+  Mac it may get no processor for minutes. It is not the default, because every background job would
+  then compete with those apps as an equal, and only the project knows which of its jobs has a window.
 - `--no-boot` / `--boot <auto|manual>`: controls whether the service starts automatically at boot
   or login (`auto` by default). With `--no-boot`, Linux starts the unit without `systemctl enable`
   (disabling it if previously enabled) and macOS renders `RunAtLoad=false`, starts the job once via

@@ -1,7 +1,8 @@
-import { isNode, LineCounter, parseDocument } from 'yaml';
+import { isNode } from 'yaml';
 import { z } from 'zod';
 import { SemanticVersionSchema } from '../../src/semantic-version.ts';
 import { parseBacklogReference, splitReferenceValue } from './backlog-reference.ts';
+import { parseTaskHeader, type TaskHeader } from './task-header.ts';
 import {
   TaskResultIdentitySchema,
   TaskResultTaskIdentitySchema,
@@ -98,14 +99,11 @@ const DependencySchema = z.union([z.string(), z.array(z.string())]);
  * quoting, comments, block/flow collections and duplicate keys for every caller.
  */
 export function readReleaseRequirements(frontmatter: string): ReleaseRequirementsResult {
-  const lineCounter = new LineCounter();
-  const document = parseDocument(frontmatter, {
-    version: '1.2',
-    lineCounter,
-    prettyErrors: false,
-    uniqueKeys: true,
-    stringKeys: true,
-  });
+  return releaseRequirementsOf(parseTaskHeader(frontmatter));
+}
+
+export function releaseRequirementsOf(header: TaskHeader): ReleaseRequirementsResult {
+  const { document, lines: lineCounter } = header;
   const syntaxIssues: ReleaseRequirementsIssue[] = [
     ...document.errors,
     ...document.warnings,
@@ -159,8 +157,8 @@ export function readReleaseRequirements(frontmatter: string): ReleaseRequirement
     };
   }
   if (raw === null) return { status: 'absent' };
-  const header = HeaderSchema.safeParse(raw);
-  if (!header.success) {
+  const fields = HeaderSchema.safeParse(raw);
+  if (!fields.success) {
     return {
       status: 'invalid',
       issues: [
@@ -173,7 +171,7 @@ export function readReleaseRequirements(frontmatter: string): ReleaseRequirement
     };
   }
   if (!document.has('release-requirements')) return { status: 'absent' };
-  const list = z.array(z.unknown()).min(1).safeParse(header.data['release-requirements']);
+  const list = z.array(z.unknown()).min(1).safeParse(fields.data['release-requirements']);
   if (!list.success) {
     return {
       status: 'invalid',
@@ -190,7 +188,7 @@ export function readReleaseRequirements(frontmatter: string): ReleaseRequirement
   const issues: ReleaseRequirementsIssue[] = [];
   const edges = new Set<string>();
   for (const field of ['depends-on', 'blocked-by']) {
-    const value = header.data[field];
+    const value = fields.data[field];
     if (value === undefined) continue;
     const parsed = DependencySchema.safeParse(value);
     if (!parsed.success) {

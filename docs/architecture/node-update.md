@@ -164,6 +164,14 @@ one is replaced, and one of the same version is replaced when its contents diffe
 DevKit releases that install bundle `1.0.0` know no version and compare `DevkitBundleDigest`, so
 later bundles repeat the digest of `1.0.0` under that key and those releases leave them in place.
 
+A replaced bundle is a new file at the same path. A job started before keeps the deleted one open, and
+macOS then finds no program responsible for it, which is where permissions are looked up. The installation
+names every running development job of that kind, and `status` shows it as `EARLIER-DEFINITION`, until it is
+started again. It does not restart them: an update may come at any quarter of an hour, and only the project
+knows whether its job is in the middle of a recording or needs two minutes to build. The file is compared
+by its inode (`runsFromReplacedLauncher`). The bundle changes only with `DEVKIT_BUNDLE_VERSION`, or when a
+release replaces a build from a working tree.
+
 #### Moving out of `~/Applications`
 
 DevKit 0.329 and earlier kept the bundle at `~/Applications/StitchDevKit.app`. An installation (`devkit

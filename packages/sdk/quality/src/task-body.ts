@@ -28,7 +28,7 @@ import {
   type TaskOutcomeKey,
   type TaskSectionKey,
 } from './document-vocabulary.ts';
-import { bodyLines } from './task-body-lines.ts';
+import { type BodyLines, bodyLines } from './task-body-lines.ts';
 
 /**
  * Where a list sits. Anything that is none of the known sections is `other`.
@@ -210,7 +210,12 @@ interface OpenItem {
  * a section; a deeper one only titles what is under it and leaves the section it is in.
  */
 export function parseTaskBody(text: string, vocabulary: DocumentVocabulary): TaskBody {
-  const { lines, offset } = bodyLines(text);
+  return taskBodyOf(bodyLines(text), vocabulary);
+}
+
+/** The same, from the lines of a body somebody has already taken out of the document. */
+export function taskBodyOf(body: BodyLines, vocabulary: DocumentVocabulary): TaskBody {
+  const { lines, offset } = body;
   const prose = proseMask(lines);
   const {
     unboxed: UNBOXED,

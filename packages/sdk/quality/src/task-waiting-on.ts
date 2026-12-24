@@ -1,5 +1,6 @@
-import { isAlias, isMap, isNode, isSeq, LineCounter, parseDocument } from 'yaml';
+import { isAlias, isMap, isNode, isSeq } from 'yaml';
 import { z } from 'zod';
+import { parseTaskHeader, type TaskHeader } from './task-header.ts';
 
 export const TaskWaitingOnWhoSchema = z.enum(['owner', 'session', 'event', 'task']);
 export type TaskWaitingOnWho = z.infer<typeof TaskWaitingOnWhoSchema>;
@@ -72,14 +73,11 @@ export type TaskWaitingOnResult = z.infer<typeof TaskWaitingOnResultSchema>;
  * remaining invalid as a whole. No filesystem, Bun runtime or coercion is used.
  */
 export function readTaskWaitingOn(frontmatter: string): TaskWaitingOnResult {
-  const counter = new LineCounter();
-  const document = parseDocument(frontmatter, {
-    version: '1.2',
-    lineCounter: counter,
-    prettyErrors: false,
-    uniqueKeys: true,
-    stringKeys: true,
-  });
+  return taskWaitingOnOf(parseTaskHeader(frontmatter));
+}
+
+export function taskWaitingOnOf(header: TaskHeader): TaskWaitingOnResult {
+  const { text: frontmatter, document, lines: counter } = header;
   const accepted: TaskWaitingOnAccepted[] = [];
   const rejected: TaskWaitingOnRejected[] = [];
   const errors: TaskWaitingOnIssue[] = [];

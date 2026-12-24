@@ -1,10 +1,9 @@
 import path from 'node:path';
-import { fieldOf, frontmatterOf } from './backlog-contract-corpus.ts';
-import { participantsOf } from './backlog-contract-journal.ts';
 import type { BacklogFinding } from './backlog-contract-schema.ts';
 import { backlogFileLocation } from './backlog-file-location.ts';
 import { parseBacklogReference } from './backlog-reference.ts';
-import { isRouteKey } from './participant-identity.ts';
+import { readTaskCard } from './task-card.ts';
+import { taskExecutor } from './task-executor.ts';
 import type { RelationDocument } from './task-relation-graph.ts';
 
 /**
@@ -16,24 +15,6 @@ import type { RelationDocument } from './task-relation-graph.ts';
  * plus one active umbrella/release task whose `part-of` or `pipeline` children run under
  * other executors is not refused.
  */
-
-/**
- * Resolves the active AI executor address for an `in-progress/` task from the latest
- * `implemented` or `led` row. Returns `null` if the latest active row belongs to a human
- * (no `address`) or if no `implemented`/`led` row is present, preventing misattribution
- * to an author, handover sender or superseded AI worker.
- */
-function activeExecutorAddress(text: string): string | null {
-  const entries = participantsOf(frontmatterOf(text));
-  for (let index = entries.length - 1; index >= 0; index -= 1) {
-    const entry = entries[index];
-    if (entry === undefined) continue;
-    if (entry.role !== 'implemented' && entry.role !== 'led') continue;
-    if (entry.name !== '' && entry.address === '') return null;
-    if (entry.address !== '') return entry.address;
-  }
-  return null;
-}
 
 function localRelationTargetBasename(
   ref: string,
@@ -53,27 +34,11 @@ function localRelationTargetBasename(
   return null;
 }
 
-/**
- * The session an address belongs to: the address without its subagent marker segments.
- *
- * A marker (`<machine>:<session>/<worker>`, `<machine>:app/<uuid>/<worker>`) records provenance
- * under the parent session and is not a session of its own (`isRouteKey`). So a marker alone
- * does not make a second executor: one session signing `…/w1`, `…/w2` is still one session.
- * An address that is not a route key is its own parent.
- */
-function parentSessionAddress(address: string): string {
-  if (!isRouteKey(address)) return address;
-  const colon = address.indexOf(':');
-  const segments = address.slice(colon + 1).split('/');
-  const kept = segments[0] === 'app' ? segments.slice(0, 2) : segments.slice(0, 1);
-  return `${address.slice(0, colon + 1)}${kept.join('/')}`;
-}
-
 interface ActiveTask {
   address: string;
   parent: string;
   pipeline: string | null;
-  order: string | null;
+  order: number | null;
 }
 
 /**
@@ -100,7 +65,7 @@ function delegatedByParent(input: {
     if (
       other.address === task.parent &&
       other.pipeline === task.pipeline &&
-      other.order === '0'
+      other.order === 0
     )
       return true;
   }
@@ -134,13 +99,14 @@ export function inspectInProgressWip(input: {
   for (const [file, text] of input.taskTexts) {
     const location = backlogFileLocation(file, input.backlogRoots);
     if (location.kind !== 'task' || location.stage !== 'in-progress') continue;
-    const address = activeExecutorAddress(text);
-    if (address === null) continue;
+    const card = readTaskCard({ file, text, vocabulary: null });
+    const executor = taskExecutor(card.participants);
+    if (executor === null) continue;
     active.set(file, {
-      address,
-      parent: parentSessionAddress(address),
-      pipeline: fieldOf(text, 'pipeline'),
-      order: fieldOf(text, 'order'),
+      address: executor.address,
+      parent: executor.session,
+      pipeline: card.pipeline,
+      order: card.order,
     });
     const base = path.basename(file);
     const files = byBasename.get(base);
@@ -176,7 +142,7 @@ export function inspectInProgressWip(input: {
       if (executor.get(umbrella) !== executor.get(child))
         coordinatorUmbrellas.add(umbrella);
   for (const [file, info] of active) {
-    if (info.pipeline === null || info.order !== '0') continue;
+    if (info.pipeline === null || info.order !== 0) continue;
     for (const [otherFile, other] of active) {
       if (
         otherFile !== file &&

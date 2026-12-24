@@ -20,7 +20,7 @@ import {
 import { orNullWhenAbsent } from '../fs-presence.ts';
 import type { Environment } from './config-values.ts';
 import { projectInstallRoots } from './install-boundaries.ts';
-import { readLockedVersions } from './locked-versions.ts';
+import { readLockedVersions, type SecondCopy } from './locked-versions.ts';
 import {
   type ExemptedOutdatedRow,
   evaluateOutdatedRows,
@@ -115,6 +115,13 @@ export interface UpgradeDependenciesResult {
   readonly configNotRead: UnreadConfigFile[];
   readonly outdatedExempted: ExemptedOutdatedRow[];
   readonly remainingUnpinnedStable: OutdatedPackageRow[];
+  /** Second copies the written lockfiles hold; `null` in a dry run, which writes no lockfile. */
+  readonly secondCopies: InstallRootSecondCopy[] | null;
+}
+
+export interface InstallRootSecondCopy extends SecondCopy {
+  /** Relative to the project root, `.` for the root itself. */
+  readonly installRoot: string;
 }
 
 function resolveBunExecutable(): string {
@@ -368,6 +375,7 @@ export async function upgradeDependencies(
       manifestsUpdated: [],
       outdatedExempted: [],
       remainingUnpinnedStable: [],
+      secondCopies: null,
     };
 
   /* Verify every downloaded tarball archive against its signed SHA-256 before writing anything. */
@@ -399,6 +407,7 @@ export async function upgradeDependencies(
   const metadataCache = new Map<string, RegistryPackageMetadata>();
   const outdatedExempted: ExemptedOutdatedRow[] = [];
   const remainingUnpinnedStable: OutdatedPackageRow[] = [];
+  const secondCopies: InstallRootSecondCopy[] = [];
   let manifestsUpdated: string[];
   try {
     for (const write of tarballPlan.writes) {
@@ -421,6 +430,10 @@ export async function upgradeDependencies(
       });
       outdatedExempted.push(...evaluated.exempted);
       remainingUnpinnedStable.push(...evaluated.remainingUnpinnedStable);
+      const locked = await readLockedVersions(installRoot.installRoot);
+      const relativeRoot = path.relative(root, installRoot.installRoot) || '.';
+      for (const copy of locked.secondCopies())
+        secondCopies.push({ installRoot: relativeRoot, ...copy });
     }
     for (const write of tarballPlan.writes) {
       for (const replaced of write.replacedPaths) {
@@ -438,5 +451,6 @@ export async function upgradeDependencies(
     manifestsUpdated,
     outdatedExempted,
     remainingUnpinnedStable,
+    secondCopies,
   };
 }

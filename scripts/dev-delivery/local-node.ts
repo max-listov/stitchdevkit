@@ -357,7 +357,8 @@ export async function restoreLocalDevBuild(input: {
   if (!input.confirm) {
     return {
       status: 'dry-run',
-      restoredVersion: record?.previousReleaseVersion ?? null,
+      /* The latest signed release, which only the update asks for; not the one that was here before. */
+      restoredVersion: null,
       removedDevGenerations: [],
       releasedHold: false,
     };

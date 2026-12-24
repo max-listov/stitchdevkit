@@ -37,7 +37,7 @@ Adopt StitchDevKit in this repository: read https://raw.githubusercontent.com/ma
 ```
 
 > [!TIP]
-> **LLM-native by design:** [`llms.txt`](./llms.txt) maps all 45 entrypoints, 1 CLI and 54 architecture specs · [`AGENTS.md`](./AGENTS.md) & [`CLAUDE.md`](./CLAUDE.md) encode every invariant · `devkit doctor --json` returns machine-readable diagnostics.
+> **LLM-native by design:** [`llms.txt`](./llms.txt) maps all 45 entrypoints, 1 CLI and 55 architecture specs · [`AGENTS.md`](./AGENTS.md) & [`CLAUDE.md`](./CLAUDE.md) encode every invariant · `devkit doctor --json` returns machine-readable diagnostics.
 
 ---
 
@@ -318,12 +318,13 @@ Signed host tarball install: [`contrib/install.sh`](./contrib/install.sh) · [`d
 | **Operating & hacking** | [Vision](./docs/VISION.md) · [Boundaries](docs/architecture/package-boundaries.md) · [Release Engine](docs/architecture/release-engine.md) · [Control Plane](docs/architecture/node-control-plane.md) · [`CONTRIBUTING.md`](./CONTRIBUTING.md) · [`CLAUDE.md`](./CLAUDE.md) |
 
 <details>
-<summary>Full architecture &amp; decision reference (54 architecture docs + ADR)</summary>
+<summary>Full architecture &amp; decision reference (55 architecture docs + ADR)</summary>
 
 #### Quality, passports & repository contracts
 - [`passport.md`](docs/architecture/passport.md) — Current shape of `.passport.json`, naming history and schema/reader boundary
 - [`quality-adoption.md`](docs/architecture/quality-adoption.md) — Biome, GritQL plugins, semantic policy and quality evidence
 - [`backlog-contract.md`](docs/architecture/backlog-contract.md) — Task-link grammar, checker with repair mode and conformance corpus
+- [`task-cards.md`](docs/architecture/task-cards.md) — A task as a card, who does it and what still holds it, read by one function
 - [`document-data-blocks.md`](docs/architecture/document-data-blocks.md) — Browser-safe schemas, strict parser, Markdown checker, JSON Schema export and CLI gate for `base-*` and hyphenated records blocks
 - [`repository-content-evidence.md`](docs/architecture/repository-content-evidence.md) — Versioned quality declarations and bounded read-only checkout receipts
 - [`epochs.md`](docs/architecture/epochs.md) — Observation epochs as Markdown journals in the repository

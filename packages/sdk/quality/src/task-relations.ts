@@ -1,14 +1,8 @@
-import {
-  isAlias,
-  isMap,
-  isNode,
-  isScalar,
-  isSeq,
-  LineCounter,
-  parseDocument,
-} from 'yaml';
+import { isAlias, isMap, isNode, isScalar, isSeq } from 'yaml';
 import { z } from 'zod';
 import { parseBacklogReference, splitReferenceValue } from './backlog-reference.ts';
+import { parseTaskHeader, type TaskHeader } from './task-header.ts';
+import type { PlainHeader } from './task-header-plain.ts';
 
 export const TaskRelationKindSchema = z.enum(['related', 'part-of']);
 export const TaskRelationTargetKindSchema = z.enum(['task', 'document']);
@@ -38,14 +32,11 @@ export type TaskRelationsResult = z.infer<typeof TaskRelationsResultSchema>;
 
 /** YAML frontmatter only; positions are one-based within that input. */
 export function readTaskRelations(frontmatter: string): TaskRelationsResult {
-  const lineCounter = new LineCounter();
-  const document = parseDocument(frontmatter, {
-    version: '1.2',
-    lineCounter,
-    uniqueKeys: true,
-    stringKeys: true,
-    prettyErrors: false,
-  });
+  return taskRelationsOf(parseTaskHeader(frontmatter));
+}
+
+export function taskRelationsOf(header: TaskHeader): TaskRelationsResult {
+  const { document, lines: lineCounter } = header;
   const entries: TaskRelation[] = [];
   const issues: TaskRelationIssue[] = [];
   // Unrelated fields have their own validators. Presence is a YAML key, not
@@ -105,15 +96,48 @@ export function readTaskRelations(frontmatter: string): TaskRelationsResult {
     });
     return { entries, issues };
   }
+  return relationsIn(raw, {
+    at,
+    quoted: (path) => {
+      const { node } = nodeAt(path);
+      return (
+        isScalar(node) && (node.type === 'QUOTE_DOUBLE' || node.type === 'QUOTE_SINGLE')
+      );
+    },
+  });
+}
+
+/** Relations of a header that was read without YAML; a `related` with no value is left to YAML. */
+export function plainTaskRelations(header: PlainHeader): TaskRelationsResult {
+  if (!Object.hasOwn(header.values, 'related')) return { entries: [], issues: [] };
+  const placeAt = (path: (string | number)[]) => header.places.get(path.join('.'));
+  return relationsIn(header.values.related, {
+    at: (path) => {
+      const place = placeAt(path);
+      return { line: place?.line ?? 1, column: place?.column ?? 1 };
+    },
+    quoted: (path) => placeAt(path)?.quoted ?? false,
+  });
+}
+
+/** Judges the value of `related`; `source` says where each part of it is written. */
+function relationsIn(
+  raw: unknown,
+  source: {
+    at: (path: (string | number)[]) => { line: number; column: number };
+    quoted: (path: (string | number)[]) => boolean;
+  },
+): TaskRelationsResult {
+  const { at } = source;
+  const entries: TaskRelation[] = [];
+  const issues: TaskRelationIssue[] = [];
   const list = z.array(z.unknown()).safeParse(raw);
   const values = list.success ? list.data : [raw];
   for (const [index, value] of values.entries()) {
     const position = at(list.success ? ['related', index] : ['related']);
     if (typeof value === 'string') {
       const parsed = parseBacklogReference(value);
-      const { node } = nodeAt(list.success ? ['related', index] : ['related']);
-      const quoted =
-        isScalar(node) && (node.type === 'QUOTE_DOUBLE' || node.type === 'QUOTE_SINGLE');
+      const quoted = source.quoted(list.success ? ['related', index] : ['related']);
       if (quoted && !parsed.ok && parsed.refusal.reason === 'not-a-reference') {
         issues.push({
           reason: 'prose-in-reference-field',

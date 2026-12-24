@@ -481,7 +481,7 @@ describe('dev delivery SSH single implementation', () => {
       expect(restoreDryRun).toEqual({
         host: 'fixture-host',
         status: 'dry-run',
-        restoredVersion: '0.297.0',
+        restoredVersion: null,
       });
       expect(await readNodeDevBuild(fixture.paths.stateRoot)).not.toBeNull();
       expect(await isDevGenerationActive(fixture.paths.libraryRoot)).toBe(true);

@@ -45,6 +45,7 @@ interface SimulationScenario {
   readonly walkDurationMs?: number;
   readonly gate?: (now: number) => string | null;
   readonly cpu?: (generation: number, sinceStartMs: number) => number | null;
+  readonly fairShare?: number;
   readonly horizonMs: number;
 }
 
@@ -75,6 +76,9 @@ function simulate(scenario: SimulationScenario) {
       return reply.answered && reply.tookMs <= timeoutMs;
     },
     cpuShare: () => cpuFn(generation, now - generationStartedAt),
+    ...(scenario.fairShare === undefined
+      ? {}
+      : { fairShare: () => scenario.fairShare ?? 1 }),
     async walk() {
       now += scenario.walkDurationMs ?? 1_500;
       return walkFn(generation, now - generationStartedAt);
@@ -180,6 +184,57 @@ describe('silence counted strictly from firstUnansweredAt and cpuShare propagate
       );
       expect(ceilingVerdict.cpuShare).toBe(0.65);
     }
+  });
+});
+
+describe('a Vite that waits for a core is told from one that hangs', () => {
+  const NEVER = { answered: false, tookMs: Number.POSITIVE_INFINITY };
+  /* 16 cores and a load average of 105, as on the machine where a warming Vite was killed. */
+  const LOADED = 16 / 105;
+  const restartsOf = async (scenario: Omit<SimulationScenario, 'answer'>) => {
+    const sim = simulate({ ...scenario, answer: () => NEVER });
+    await sim.run();
+    return sim;
+  };
+
+  test('a few per cent of a core on a loaded machine is work, and it is left to finish', async () => {
+    const sim = await restartsOf({
+      cpu: () => 0.05,
+      fairShare: LOADED,
+      horizonMs: 3_600_000,
+    });
+    expect(sim.restarts).toEqual([]);
+    expect(sim.logs).toContain(
+      'silent for 120 s and working, 5.0 % of a core since the last question on a machine that has 15.2 % of a core per process: no restart yet, ceiling 3937 s',
+    );
+  });
+
+  test('one that gets no processor time is restarted at the usual limit, loaded machine or not', async () => {
+    for (const fairShare of [1, LOADED]) {
+      const { restarts } = await restartsOf({
+        cpu: () => 0,
+        fairShare,
+        horizonMs: 200_000,
+      });
+      expect(restarts.map(({ at }) => at)).toEqual([120_000]);
+    }
+  });
+
+  test('one that spins on a whole core meets the usual ceiling under load too', async () => {
+    const { restarts } = await restartsOf({
+      cpu: () => 1,
+      fairShare: LOADED,
+      horizonMs: 700_000,
+    });
+    expect(restarts.map(({ at }) => at)).toEqual([600_000]);
+  });
+
+  test('an unknown share alone restarts nothing before the ceiling', async () => {
+    const { restarts, logs } = await restartsOf({ cpu: () => null, horizonMs: 700_000 });
+    expect(restarts.map(({ at }) => at)).toEqual([600_000]);
+    expect(logs.some((line) => line.includes('its share of a core is not known'))).toBe(
+      true,
+    );
   });
 });
 

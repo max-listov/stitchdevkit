@@ -109,6 +109,23 @@ export {
   StageScopeDeclarationSchema,
 } from './stage-scope.ts';
 export { inspectDocumentBody } from './task-body-document.ts';
+export { readTaskCard } from './task-card.ts';
+export {
+  createTaskCardReader,
+  type TaskCardReader,
+  type TaskCards,
+} from './task-card-reader.ts';
+export {
+  type TaskCard,
+  type TaskCardError,
+  TaskCardErrorSchema,
+  type TaskCardParticipant,
+  TaskCardParticipantSchema,
+  TaskCardSchema,
+  type TaskProgress,
+  TaskProgressSchema,
+} from './task-card-schema.ts';
+export { type TaskExecutor, taskExecutor } from './task-executor.ts';
 export {
   type TaskFootprint,
   TaskFootprintPathSchema,
@@ -137,3 +154,10 @@ export {
   TaskRelationTargetKindSchema,
   TypedTaskRelationSchema,
 } from './task-relations.ts';
+export {
+  type TaskWait,
+  TaskWaitSchema,
+  type TaskWaitSubject,
+  type TaskWaitWorld,
+  taskWaits,
+} from './task-waits.ts';

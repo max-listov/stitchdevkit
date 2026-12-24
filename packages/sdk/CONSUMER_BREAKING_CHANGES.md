@@ -2,6 +2,16 @@
 
 This register records every breaking change between published minor versions of `stitchdevkit`.
 
+## 0.330.0 → 0.331.0
+
+Reads tasks as cards through one function; three answers of existing commands grow or move.
+
+| Area | Now | What to do when upgrading |
+|---|---|---|
+| `devkit process status --json` | Each process adds `runsEarlierDefinition`. | Accept the field in a strict parser. |
+| `devkit deps upgrade --json` | Adds `secondCopies`; it is `null` in a dry run. | Accept the field in a strict parser. |
+| `maxInProgressPerAddress` | A task whose newest `implemented` or `led` row has no address counts toward nobody. | Nothing; write `address` in the row to have the task counted. |
+
 ## 0.329.0 → 0.330.0
 
 Takes the signed bundle out of the list of apps on a Mac, and says whose work runs outside the queue.
