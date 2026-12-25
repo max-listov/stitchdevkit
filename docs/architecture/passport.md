@@ -4,7 +4,7 @@ description: The current form of `.passport.json` — what it holds, why the doc
 type: architecture
 status: active
 created: 2026-09-15
-updated: 2026-12-22 19:51 +04:00
+updated: 2026-12-25 07:55 +04:00
 ---
 
 # Repository passport
@@ -251,6 +251,40 @@ The reader is lenient where the repository's own gate is strict: a field it refu
 declared, and the rest of the passport stands. It covers checkouts only; a release tree has no `.git`,
 and its face comes from the node (`presentationFromPassport`, above). The schemas of the answer are in
 `stitchdevkit/project/browser`, without Node, for a client that receives the answer over a wire.
+
+### From a machine to all its projects
+
+A program that shows everything a person works on asks `describeMachineProjects()` from
+`stitchdevkit/project`. One that cannot import the library runs `devkit projects --json`
+(`machine-projects/v1`), and `devkit projects` prints the same for a person.
+
+```ts
+const machine = await describeMachineProjects({ near: directoriesOfSessions });
+if (machine.status === 'found') for (const { project, dir, checkouts } of machine.projects) …
+```
+
+| field | what it holds |
+| --- | --- |
+| `folder`, `source` | the folder of the repositories, and whether the machine names it (`declared`) or it was `derived` |
+| `projects` | each project once, as `describeProject` describes it, and `dir`, the checkout that stands for it: the project's source, else its first by name. Repositories no project claims follow, with `project: null` |
+| `unread` | folders that could not be read, or hold more than 500 folders and so no repositories |
+
+**The machine names the folder once**, for every tool on it: one line with an absolute path in
+`/etc/stitch/projects`, beside its zone mark. `devkit projects folder <directory>` writes it. Without it the
+folder is the one most of the repositories in `near` lie in, the current directory by default, so two
+programs that work in different places may answer differently: name it on a machine more than one of them
+reads.
+
+**What is a project there.** A folder with a `.git` directory, up to three levels down: the repositories, the
+folders of projects that hold their checkouts, and a folder of such folders above. A folder without Git that has
+`docs/backlog` is listed as it is. A second worktree, whose `.git` is a file, gives no second project,
+and links are not followed. Checkouts of one project in two folders are one entry.
+
+**The home folder** is never derived, nor anything above it. On macOS it is refused by name too
+(`folder-is-home`): a look into its Documents or Downloads asks the person for access.
+
+An answer that cannot be given is `status: 'unknown'` with a `reason` and a `detail`, and never an empty
+list. A resident program may ask on every pass: a call that finds nothing changed asks only `stat`.
 
 ### Who reads `identity.repositoryId`
 

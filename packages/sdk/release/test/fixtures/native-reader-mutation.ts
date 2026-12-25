@@ -80,8 +80,8 @@ try {
   mutations = 0;
   reads = 0;
   await expect(readLauncherPhase(root)).rejects.toMatchObject({ code: 'FILE_CHANGED' });
-  expect(mutations).toBe(3);
-  expect(reads).toBe(3);
+  expect(mutations).toBe(9);
+  expect(reads).toBe(9);
   mode = 'hardlink-before-stat';
   mutations = 0;
   reads = 0;
@@ -95,8 +95,8 @@ try {
   mutations = 0;
   reads = 0;
   await expect(readLauncherPhase(root)).rejects.toMatchObject({ code: 'FILE_CHANGED' });
-  expect(mutations).toBe(3);
-  expect(reads).toBe(3);
+  expect(mutations).toBe(9);
+  expect(reads).toBe(9);
   mode = 'stable';
   reads = 0;
   await native.writeFile(file, 'invalid-json');

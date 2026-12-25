@@ -109,9 +109,21 @@ export async function writeRunProgressFile(
   );
 }
 
+/** Put the actor of a run back beside its record when it is not there. */
+export async function restoreRunProgressActor(
+  root: string,
+  id: string,
+  actor: Actor,
+  visibility: RunProgressVisibility,
+): Promise<void> {
+  if ((await lstatOrNull(runProgressActorFilePath(root, id))) === null)
+    await writeRunProgressActorFile(root, id, actor, visibility);
+}
+
 /**
  * Persist structured actor metadata for a run in `<root>/.actors/<id>.json` (`run-progress-actor/v1`).
- * Skips writing for `{ kind: 'unknown' }` so bare-shell runs pay zero sidecar I/O.
+ * `{ kind: 'unknown' }` is written too: nobody could say who started the run, which is not the same as a
+ * run whose file is not there.
  */
 export async function writeRunProgressActorFile(
   root: string,
@@ -119,7 +131,6 @@ export async function writeRunProgressActorFile(
   actor: Actor,
   visibility: RunProgressVisibility,
 ): Promise<void> {
-  if (actor.kind === 'unknown') return;
   const validated = StrictRunProgressActorFileSchema.parse({
     schema: RUN_PROGRESS_ACTOR_SCHEMA,
     id,
@@ -282,6 +293,30 @@ async function readSingleProgressFile(
       cause,
     );
   }
+}
+
+/**
+ * The record of the plan a run followed, `null` when it declared none. The plan of a run started inside
+ * another one has an id of its own and names the place, or the named run, it was followed in.
+ */
+export async function findRunProgress(
+  root: string,
+  run: { id: string; parentId: string | null },
+): Promise<NodeRunProgress | null> {
+  const own = await readSingleProgressFile(runProgressFilePath(root, run.id), run.id);
+  if (own !== null) return own.progress;
+  if (run.parentId === null) return null;
+  for (const name of (await orNullWhenAbsent(() => readdir(root))) ?? []) {
+    const id = name.slice(0, -'.json'.length);
+    if (!UUID_SCHEMA.safeParse(id).success) continue;
+    const progress = (await readSingleProgressFile(path.join(root, name), id))?.progress;
+    if (
+      progress?.parentId === run.parentId &&
+      (progress.admissionId === run.id || progress.namedRunId === run.id)
+    )
+      return progress;
+  }
+  return null;
 }
 
 async function readSingleProgressActorFile(
@@ -515,12 +550,17 @@ export async function sweepExpiredRunProgress(
       if (!actorName.endsWith('.json')) continue;
       const actorId = actorName.slice(0, -'.json'.length);
       if (!UUID_SCHEMA.safeParse(actorId).success) continue;
+      const sidecar = path.join(actorsDir, actorName);
+      // tolerates: an unreadable sidecar is not swept.
+      const written = await lstatOrNull(sidecar).catch(() => null);
+      /* The record beside it is replaced at every step, so one look that misses it proves nothing. */
+      if (written === null || nowMs - written.mtimeMs <= retentionMs) continue;
       // tolerates: unreadable owner lstat skips sweeping that sidecar so live runs are never stripped.
       const ownerMetadata = await lstatOrNull(runProgressFilePath(root, actorId)).catch(
         () => ({ exists: true }),
       );
       if (ownerMetadata === null) {
-        await orNullWhenAbsent(() => unlink(path.join(actorsDir, actorName)));
+        await orNullWhenAbsent(() => unlink(sidecar));
       }
     }
   }

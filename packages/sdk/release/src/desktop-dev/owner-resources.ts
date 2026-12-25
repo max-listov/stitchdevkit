@@ -4,6 +4,7 @@ import { writeFileExactMode } from '../../../src/exact-mode-file.ts';
 import type { LockfileWatcher } from './lockfile-watch.ts';
 import type { LogFifoHandle } from './log-fifo.ts';
 import { createLogFramer, type DevLogWriter, type LogFramer } from './log-writer.ts';
+import { endProcessGroup } from './process-group.ts';
 
 export type OwnerSignalHandler = readonly [NodeJS.Signals, () => void];
 
@@ -13,6 +14,7 @@ interface OwnerInitCleanup {
   readonly signalHandlers: readonly OwnerSignalHandler[];
   readonly signalsInstalled: boolean;
   readonly childPid: number | undefined;
+  readonly env: Readonly<Record<string, string | undefined>> | undefined;
   readonly groupFile: string;
   readonly groupFileWritten: boolean;
   readonly fifoSink: LogFifoHandle | null;
@@ -117,14 +119,14 @@ export async function rollbackOwnerInit(state: OwnerInitCleanup): Promise<void> 
     }
   }
   if (state.signalsInstalled) removeOwnerSignalHandlers(state.signalHandlers);
-  if (state.childPid !== undefined) {
-    try {
-      process.kill(-state.childPid, 'SIGTERM');
-    } catch {
-      // tolerates: best-effort detached group termination during init rollback.
-    }
-  }
-  if (state.groupFileWritten) {
+  const ended =
+    state.childPid === undefined ||
+    // tolerates: a process table that cannot be read; the group keeps its record for the next owner.
+    (await endProcessGroup(state.childPid, state.env ? { env: state.env } : {}).catch(
+      () => false,
+    ));
+  /* A group that did not end keeps its record: the next owner retires it by that. */
+  if (state.groupFileWritten && ended) {
     // tolerates: best-effort group file removal during init rollback.
     await unlink(state.groupFile).catch(() => undefined);
   }

@@ -4,7 +4,7 @@ description: History-free source snapshots, runtime license notices, dist-only n
 type: architecture
 status: active
 created: 2026-11-28 08:50 +08:00
-updated: 2026-12-09 19:54 +04:00
+updated: 2026-12-25 07:38 +04:00
 ---
 
 # Public publication pipeline and safeguards
@@ -173,6 +173,11 @@ so an accidental `npm publish` from the source checkout fails immediately with `
   dependency-install error, `2` refused by a rule (usage, unsupported platform, an older version, another
   installation running), `3` network, signature, checksum or another version than asked for. The last line of
   stderr is the reason. `bun run installer:prove` proves all of it ([installable-release.md](./installable-release.md)).
+- The installed `devkit` starts the Bun that `install.sh` ran with, by its path. When that one is gone it takes the Bun on
+  `PATH`, then `~/.bun/bin/bun`, and says where it looked when there is none. So it works in a terminal without Bun on
+  `PATH`, and puts the folder of its Bun last on the `PATH` of what it starts. `install.sh` also finds a Bun in
+  `~/.bun/bin` that is not on `PATH`, and names the command's own folder in `warnings` when `PATH` does not have it; it
+  changes no shell file.
 - Read-only status probes: `devkit --version` prints the binary version immediately without
   starting any daemon, and `devkit status --json` distinguishes `installed-unconfigured` (binary
   installed without a host profile or update source) from `installed-configured` and

@@ -6,6 +6,11 @@ import {
 } from '../../../src/run-progress-contract.ts';
 import { NodeNamedRunSchema } from '../run/named-run-contract.ts';
 import { RunTaskSchema } from '../run/run-origin.ts';
+import {
+  type CountedProgress,
+  PROGRESS_FLAGS,
+  parseCountedProgress,
+} from './counted-progress.ts';
 import type { NodeRunWait } from './run-line.ts';
 
 export type ShardCountSpec = 'auto' | number;
@@ -25,13 +30,15 @@ export interface RunArguments {
   observeOnly?: true;
   wait?: NodeRunWait;
   planPath?: string;
+  /** How the command says how far it is, when its own lines are its steps. */
+  progress?: CountedProgress;
   argv?: [string, ...string[]];
 }
 
 /** Format usage text for `devkit-run` or `devkit run` from one shared source of truth. */
 export function formatRunUsage(command: 'devkit-run' | 'devkit run'): string {
   return (
-    `Usage: ${command} --label <name> --kind <quality|gate|verify|release|build|test|acceptance> [--project <id>] [--task <reference>] [--memory-mb <mib>] [--attempts <2-5>] [--shards <N|auto>] [--shard-memory-mb <mib>] [--compiler-memory-mb <mib>] [--wait <seconds> | --no-wait | --observe-only] (--plan <file.json|-> | -- <command> [arguments…])\n` +
+    `Usage: ${command} --label <name> --kind <quality|gate|verify|release|build|test|acceptance> [--project <id>] [--task <reference>] [--memory-mb <mib>] [--attempts <2-5>] [--shards <N|auto>] [--shard-memory-mb <mib>] [--compiler-memory-mb <mib>] [--wait <seconds> | --no-wait | --observe-only] (--plan <file.json|-> | [--progress-match <regexp> (--progress-total <n> [--progress-name <name>] | --progress-steps <a,b,…>)] -- <command> [arguments…])\n` +
     `       ${command} history [--label <name>] — how long the last runs and their steps took\n` +
     'Note: omit --project inside a repository with .passport.json — DevKit reads identity.project automatically.'
   );
@@ -152,6 +159,7 @@ export function parseRunArguments(args: readonly string[]): RunArguments {
   let planPath: string | undefined;
   let observeOnly = false;
   let wait: NodeRunWait | undefined;
+  const progressFlags = new Map<string, string>();
   for (let index = 0; index < own.length; index++) {
     const name = own[index];
     if (name === '--observe-only') {
@@ -164,6 +172,11 @@ export function parseRunArguments(args: readonly string[]): RunArguments {
       continue;
     }
     const value = own[++index];
+    if (name !== undefined && PROGRESS_FLAGS.has(name)) {
+      if (value === undefined) throw new Error(`${USAGE}\n${name} needs a value`);
+      progressFlags.set(name, value);
+      continue;
+    }
     if (name === '--label' && value && RunLabelSchema.safeParse(value).success)
       label = value;
     else if (name === '--project' && value && RunProjectSchema.safeParse(value).success)
@@ -239,6 +252,16 @@ export function parseRunArguments(args: readonly string[]): RunArguments {
     );
   if (planPath !== undefined && separator !== -1)
     throw new Error(`${USAGE}\n--plan and "-- <command>" are mutually exclusive`);
+  let progress: CountedProgress | null;
+  try {
+    progress = parseCountedProgress(progressFlags);
+  } catch (error) {
+    throw new Error(
+      `${USAGE}\n${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (progress !== null && (planPath !== undefined || shards !== undefined))
+    throw new Error(`${USAGE}\n--progress-match counts the lines of one command`);
   const base: RunArguments = {
     label,
     ...(projectId ? { projectId } : {}),
@@ -257,6 +280,7 @@ export function parseRunArguments(args: readonly string[]): RunArguments {
   return {
     ...base,
     ...(attempts ? { attempts } : {}),
+    ...(progress ? { progress } : {}),
     ...(shards !== undefined ? { shards } : {}),
     ...(shardMemoryMb !== undefined ? { shardMemoryMb } : {}),
     ...(compilerMemoryMb !== undefined ? { compilerMemoryMb } : {}),

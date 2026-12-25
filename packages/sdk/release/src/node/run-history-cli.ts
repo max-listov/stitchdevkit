@@ -72,9 +72,21 @@ const minuteOf = (instant: string): string =>
   `${instant.slice(0, 16).replace('T', ' ')}Z`;
 
 const outcomeOf = ({ status, failedStep }: RunTime): string =>
-  status === 'passed'
-    ? 'passed'
-    : `failed${failedStep === null ? '' : ` at ${failedStep}`}`;
+  status === 'failed' && failedStep !== null ? `failed at ${failedStep}` : status;
+
+/** Who started a run, by the shortest name that tells one from another. */
+function starterOf({ actor }: RunTime): string {
+  switch (actor?.kind) {
+    case 'agent':
+      return actor.address ?? actor.title ?? actor.harness;
+    case 'human':
+      return actor.name;
+    case 'ci':
+      return actor.workflow ?? actor.provider;
+    default:
+      return actor?.kind ?? '-';
+  }
+}
 
 /** The longest steps of a run, the ones that are slower than usual with their usual time. */
 function stepsOf(run: RunTime, usual: UsualRunTime | null): string {
@@ -108,11 +120,12 @@ function describeLabel(history: NodeRunHistory): string[] {
       ? 'usual time: fewer than three passed runs to say'
       : `usual time: ${formatRunSeconds(usual.durationMs)}, the median of the last ${usual.runs} passed runs`,
     ...rows([
-      ['ended', 'time', 'outcome', 'longest steps'],
+      ['ended', 'time', 'outcome', 'by', 'longest steps'],
       ...runs.map((run) => [
         minuteOf(run.finishedAt),
         formatRunSeconds(run.durationMs),
         outcomeOf(run),
+        starterOf(run),
         stepsOf(run, usual),
       ]),
     ]),
@@ -132,7 +145,7 @@ function describeLabels(histories: readonly NodeRunHistory[]): string[] {
               project ?? '-',
               String(totalRuns),
               usualOf(usual),
-              `${formatRunSeconds(last.durationMs)}${last.status === 'failed' ? ' failed' : ''}`,
+              `${formatRunSeconds(last.durationMs)}${last.status === 'passed' ? '' : ` ${last.status}`}`,
               minuteOf(last.finishedAt),
             ],
           ],

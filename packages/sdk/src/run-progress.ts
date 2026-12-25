@@ -35,6 +35,7 @@ import {
   refusesRealNodeRoot,
   resolveStandaloneProgressContext,
 } from './run-progress-store.ts';
+import { type RunRecorder, recordRun, runTimeSteps } from './run-record.ts';
 import { keepRunTime, type RunTime } from './run-times.ts';
 
 export interface RunProgressSession {
@@ -157,8 +158,8 @@ async function resolveRunProgressActor(
       input.environment !== undefined ? { env: input.environment } : undefined,
     );
   } catch {
-    // tolerates: malformed actor override env or transient resolver error never blocks progress observation.
-    return null;
+    // tolerates: a malformed actor override never blocks progress observation; it is said as not known.
+    return { kind: 'unknown' };
   }
 }
 
@@ -189,30 +190,74 @@ async function resolveProgressContext(
   return resolveStandaloneProgressContext(environment);
 }
 
-/** The time of a finished run, from its own record. */
+/**
+ * The time of a plan that is the whole of a run, from its own record. The process that holds the place
+ * of the run, or its name, keeps it once more with what only it knows.
+ */
 function runTimeOf(
   state: NodeRunProgress,
   status: 'passed' | 'failed',
   project: string | null,
+  actor: Actor | null,
 ): RunTime {
   return {
     schema: 'run-time/v1',
     id: state.id,
+    parentId: state.parentId,
+    releaseId: null,
     label: state.label,
     project,
     kind: state.kind,
     status,
+    actor,
+    task: null,
+    queuedAt: null,
     startedAt: state.startedAt,
     finishedAt: state.finishedAt ?? state.updatedAt,
     durationMs: state.durationMs ?? 0,
     failedStep: state.failedStep,
-    steps: state.steps.map(({ name, wave, status: outcome, durationMs }) => ({
-      name,
-      wave,
-      status: outcome,
-      durationMs,
-    })),
+    steps: runTimeSteps(state.steps),
+    usage: null,
+    revision: null,
   };
+}
+
+/** Keep the last success of a plan, by which the next run of it estimates what is left. */
+async function keepLastSuccess(
+  store: { root: string; visibility: RunProgressVisibility },
+  state: NodeRunProgress,
+  report: (line: string) => void,
+): Promise<void> {
+  const { project, planDigest, kind, finishedAt, durationMs, steps } = state;
+  if (
+    project === null ||
+    finishedAt === null ||
+    !steps.every((step) => step.status === 'passed' && step.durationMs !== null)
+  )
+    return;
+  try {
+    await writeRunProgressHistory(
+      store.root,
+      {
+        schema: RUN_PROGRESS_HISTORY_SCHEMA,
+        project,
+        planDigest,
+        kind,
+        completedAt: finishedAt,
+        totalDurationMs: durationMs ?? 0,
+        steps: steps.map((step) => ({
+          name: step.name,
+          wave: step.wave,
+          durationMs: step.durationMs ?? 0,
+        })),
+      },
+      store.visibility,
+    );
+  } catch (error) {
+    report(
+      `→ run progress history write failed: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
 }
 
 /**
@@ -320,7 +365,7 @@ export async function openRunProgress(
     return NOOP_SESSION;
   }
 
-  if (actor !== null && actor.kind !== 'unknown') {
+  if (actor !== null) {
     try {
       await writeRunProgressActorFile(root, id, actor, visibility);
     } catch (error) {
@@ -329,6 +374,36 @@ export async function openRunProgress(
       );
     }
   }
+
+  /* A plan that is the whole of a named run is recorded by the run; any other is a run of its own. */
+  const recorder: RunRecorder | null = claimsOuterId
+    ? null
+    : await recordRun(
+        {
+          root,
+          visibility,
+          id,
+          parentId,
+          label,
+          kind: input.kind,
+          project,
+          actor,
+          task: null,
+          queuedAt: null,
+          environment,
+          cwd,
+          scopeUnit: null,
+        },
+        {
+          planned: async () => ({
+            steps: runTimeSteps(state.steps),
+            failedStep: state.failedStep,
+          }),
+          report,
+          own: true,
+          now,
+        },
+      );
 
   // tolerates: sweeping expired sibling progress files is maintenance and never blocks the active run.
   const maintenance = sweepExpiredRunProgress(root, {
@@ -377,9 +452,7 @@ export async function openRunProgress(
     visibility,
   });
   const childActorEnvValue =
-    actor !== null && actor.kind !== 'unknown'
-      ? formatRunProgressActorEnvironment(actor)
-      : null;
+    actor === null ? null : formatRunProgressActorEnvironment(actor);
 
   return {
     id,
@@ -452,39 +525,21 @@ export async function openRunProgress(
         state.failedStep = null;
       }
       await flush();
-      if (
-        outcome === 'passed' &&
-        project !== null &&
-        state.steps.every((step) => step.status === 'passed' && step.durationMs !== null)
-      ) {
-        try {
-          await writeRunProgressHistory(
-            root,
-            {
-              schema: RUN_PROGRESS_HISTORY_SCHEMA,
-              project,
-              planDigest,
-              kind: input.kind,
-              completedAt: instant,
-              totalDurationMs: state.durationMs,
-              steps: state.steps.map((step) => ({
-                name: step.name,
-                wave: step.wave,
-                durationMs: step.durationMs ?? 0,
-              })),
-            },
-            visibility,
-          );
-        } catch (error) {
-          report(
-            `→ run progress history write failed: ${error instanceof Error ? error.message : String(error)}`,
-          );
-        }
-      }
+      if (outcome === 'passed')
+        await keepLastSuccess({ root, visibility }, state, report);
       try {
         /* A plan that is the whole of a named run stands with the other runs of that name. */
-        const owner = claimsOuterId ? (context.project ?? project) : project;
-        await keepRunTime(root, runTimeOf(state, outcome, owner), visibility);
+        if (recorder === null)
+          await keepRunTime(
+            root,
+            runTimeOf(state, outcome, context.project ?? project, actor),
+            visibility,
+          );
+        else
+          await recorder.end(outcome, {
+            startedAt: startedDate,
+            finishedAt: finishedDate,
+          });
       } catch (error) {
         report(
           `→ the time of the run was not kept: ${error instanceof Error ? error.message : String(error)}`,

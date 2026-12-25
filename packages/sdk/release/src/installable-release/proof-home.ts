@@ -1,4 +1,4 @@
-import { mkdir, stat } from 'node:fs/promises';
+import { mkdir, readdir, stat, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import {
   type ProductBriefStatus,
@@ -41,6 +41,9 @@ const ANSWER_TIMEOUT_MS = 30_000;
 const COMMAND_WATCH_MS = 2;
 const OUTPUT_BYTES = 8 * 1024 * 1024;
 const VERSION = /\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?/;
+
+/** What a clean machine does not have, and this one may keep among the programs of the system. */
+const RUNTIMES = new Set(['bun', 'bunx', 'node', 'nodejs', 'npm', 'npx']);
 
 /** What an installer needs of the machine; everything else of the environment stays out. */
 const PASSED = [
@@ -186,13 +189,46 @@ export class ProofHome {
     return null;
   }
 
-  async #ask(args: readonly string[]): Promise<CommandOutcome | null> {
+  /**
+   * How the installed command answers its version in the terminal of a machine that has nothing but the
+   * system: `HOME`, and the programs of the system without Bun or Node among them.
+   */
+  async bareVersion(): Promise<{ version: string | null; said: string }> {
+    const outcome = await this.#ask(
+      ['--version'],
+      declaredEnvironment({ HOME: this.root, PATH: await this.#systemPrograms() }),
+    );
+    if (outcome === null) return { version: null, said: 'it is not installed' };
+    const text = commandText(outcome, 'stdout', { trim: true, invalid: 'replace' });
+    return {
+      version: outcome.exitCode === 0 ? (VERSION.exec(text)?.[0] ?? null) : null,
+      said: `exit ${outcome.exitCode ?? outcome.signal}: ${lastLine(outcome, 'stderr') || text}`,
+    };
+  }
+
+  /** `/usr/bin:/bin`, as links to all but the runtimes a machine may have put there. */
+  async #systemPrograms(): Promise<string> {
+    const programs = `${this.root}.system`;
+    await mkdir(programs, { recursive: true });
+    for (const folder of ['/usr/bin', '/bin'])
+      for (const name of await readdir(folder)) {
+        if (RUNTIMES.has(name)) continue;
+        // tolerates: /bin and /usr/bin hold one name twice; the first is the one a PATH would find.
+        await symlink(path.join(folder, name), path.join(programs, name)).catch(() => {});
+      }
+    return programs;
+  }
+
+  async #ask(
+    args: readonly string[],
+    environment: CommandEnvironment = this.#environment,
+  ): Promise<CommandOutcome | null> {
     const command = await this.command();
     if (command === null) return null;
     return await runFiniteCommand({
       argv: [command, ...args],
       cwd: this.root,
-      environment: this.#environment,
+      environment,
       stdin: new Uint8Array(),
       descendants: 'terminate-after-leader',
       output: { capture: { maxBytes: OUTPUT_BYTES } },

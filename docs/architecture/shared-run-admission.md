@@ -4,7 +4,7 @@ description: One node slot, workload lifetime and enforcement envelope for all c
 type: architecture
 status: active
 created: 2026-10-01 22:54 +07:00
-updated: 2026-12-24 23:29 +04:00
+updated: 2026-12-25 07:38 +04:00
 ---
 
 # Shared admission of resource-bounded runs
@@ -596,6 +596,37 @@ caller's boundary proves the environment claim (`STITCHKIT_WORK_ORIGIN` verified
 unproven variables are never recorded. Active, orphaned, and returning stand pauses plus recent
 pause history are read through `readNodeMemoryPauses()` from `stitchdevkit/release/run-observation`.
 
+### Steps of one long program
+
+A render, an upload or a copy is one process, so it has no plan of commands to show. Its own lines can say how
+far it is:
+
+```bash
+devkit run --label film --kind build --progress-match '^\[film\] ([0-9]+)/' --progress-total 378 --progress-name frame -- blender …
+devkit run --label import --kind build --progress-match '^done ' --progress-steps read,convert,send -- ./import.sh
+```
+
+| Option | What it says |
+|---|---|
+| `--progress-match <regexp>` | which line counts. Its first group is the number done; without a group each such line is one more |
+| `--progress-total <n>` | how much there is to do. More than 20 units are shown as 20 steps, `frame 1–18` and on |
+| `--progress-name <name>` | what the units are called, `step` by default |
+| `--progress-steps <a,b,…>` | the steps by name, in place of a total |
+
+The run then publishes the same record as a run with `--plan`: the current step, the percent and, after one
+success, what is left. A line redrawn with a carriage return counts each time, colours are not a part of
+it, and the number never goes back. Both output channels are read, and every byte is passed on.
+
+- A program that exits 0 before it reached the total has failed: the run is red with
+  `run-progress-incomplete` and exits 1. Any other exit code is the program's own.
+- A program that finds a part already done has to say so: print the count at the start as well, or a repeated
+  run that has nothing left to do fails.
+- `completedSteps` of the record counts the steps that ended, the failed one among them; how many units were
+  done is in the line of the run.
+- The program writes to a pipe and not to a terminal, so many print without colour or in larger
+  portions, and it has no keyboard. When it prints late, turn its buffering off (`python -u`, `stdbuf -oL`).
+- `--plan` and `--shards` have steps of their own and are refused together with it.
+
 ### How long the runs of a label take
 
 A finished run keeps its time past its progress record, so a run that took four times longer than the
@@ -609,12 +640,39 @@ devkit run history --label deliver --json     # `run-history/v1`, newest run fir
 
 `--project <id>` names another project, `--all-projects` looks at all of them, and `--limit` takes more
 than ten runs. A program reads the same through `readNodeRunHistory()` from
-`stitchdevkit/release/run-observation`.
+`stitchdevkit/release/run-observation`; `since` and `until` give it the runs of a period, a run that only
+partly ran in it included.
 
 A run with a plan (`--plan`, a gate, a quality check) keeps every step with its time and outcome; a
-command without one keeps its whole time. A failed run is kept with the step it failed at. One that its
-operator stopped, or that was killed, is not finished and is not kept. The time is the work's own: the
-wait in the line and the closing of the scope are not in it.
+command without one keeps its whole time. A failed run is kept with the step it failed at. The time is the
+work's own: the wait in the line and the closing of the scope are not in it.
+
+A run that its operator stopped, or that was killed, is kept as `aborted`, with the step it was cut at
+(`running`) and the ones that never started (`pending`). It moves no usual time. A run is written down
+when it starts and every five seconds after, so the end of a killed one is known to about five seconds; it
+is told by the first reader that finds its process gone. A run that ended while it waited for its place
+never started and is not kept.
+
+Beside its time a run says who and what it was, and what it took:
+
+| Field | What it says |
+|---|---|
+| `actor`, `task` | who started it, and the task named with `--task`. `{ kind: 'unknown' }`: nothing in the environment said who |
+| `queuedAt` | when it asked for its place; until `startedAt` it waited |
+| `steps[].startedAt`, `steps[].finishedAt` | which steps of a wave ran beside each other |
+| `parentId` | the run it was started inside; what it spent is a part of what that one spent |
+| `releaseId` | the publication it was a stage of, the `invocationId` of `readNodePublications()` |
+| `usage.cpuMs` | CPU time of the run and everything it started |
+| `usage.peakMemoryBytes` | the most anonymous memory of its scope, sampled every second |
+| `revision.commit`, `revision.tree` | the commit it ran on, and a digest of the files as they were, committed or not |
+
+Two runs with one `revision.tree` ran on the same code, also when it was committed between them. `null` is
+what was not measured or not named, never a zero: a run without a scope of its own, every run on macOS
+among them, has no memory, and its CPU time counts the processes that ended and were waited for. A run
+that an earlier DevKit kept has `null` in every field it did not write.
+
+`runLibraryRelease` hands each stage command the environment that names its publication, as the second
+argument of `run`; pass it to the command, and the gates of the release carry its `releaseId`.
 
 At its end a run says one line on standard error:
 
@@ -627,8 +685,9 @@ and is said from three of them on. A run or a step is slower than usual when it 
 and at least a second more. Give runs that do the same work one label, and runs that do not different ones.
 
 The times stand in `<stateRoot>/run-progress/history/runs/`, one file for each label and project
-(`run-time/v1`, a line a run), for 90 days and at most two thousand runs. An earlier DevKit on the same
-node passes over the folder and adds nothing to it. A time that cannot be written is said and changes
+(`run-time/v1`), for 90 days and at most two thousand runs; the last line of an `id` is the run. The runs that
+have not ended are in `open/` beside them. DevKit 0.332.0 on the same node counts an aborted run as a line
+it cannot read, and a run with a plan twice. A time that cannot be written is said and changes
 nothing in the run.
 
 ### Stand pause attribution, expected return, and history

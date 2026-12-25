@@ -1,7 +1,7 @@
 import { BUN_INSPECTOR_STRIPPED_ENVIRONMENT } from '../../../src/command.ts';
 import { type CommandEnvironment, declaredEnvironment } from '../../../src/index.ts';
 import { NODE_RUN_ENVIRONMENT } from '../../../src/node-run-environment.ts';
-import { tellingFailure } from '../../../src/run-failure.ts';
+import { isFailedExit, tellingFailure } from '../../../src/run-failure.ts';
 import {
   formatRunProgressActorEnvironment,
   formatRunProgressEnvironment,
@@ -96,6 +96,10 @@ export class NodeRunInterruptedError extends Error {
     this.name = 'NodeRunInterruptedError';
   }
 }
+
+/** The answer of a run whose caller does not judge it: an exit code speaks for itself. */
+const isFailedAnswer = (value: unknown): boolean =>
+  typeof value === 'number' && isFailedExit(value);
 
 /** Where an interruption of the run comes from; a listener is told once, and taken off when the run ends. */
 export interface NodeRunInterrupts {
@@ -233,6 +237,7 @@ export async function withNodeRunPlace<T>(input: {
     /* Before the line: a run that would be refused for the disk does not wait an hour to learn it. */
     const full = await diskRefusalAfterReclaim(disk, input.reclaim, report);
     if (full) return { status: 'refused', message: full };
+    const queuedAt = new Date();
     const taken = await (input.deps?.take ?? takeNodeRunPlace)({
       label: input.label,
       ...(input.runtimeMaxSeconds === undefined
@@ -262,7 +267,8 @@ export async function withNodeRunPlace<T>(input: {
             /* Its lines go where this run says its others go: standard output unless told. */
             report: input.report ?? ((line: string) => console.log(line)),
             ...(input.kind === undefined ? {} : { kind: input.kind }),
-            ...(input.failed === undefined ? {} : { failed: input.failed }),
+            ...(input.task === undefined ? {} : { task: input.task }),
+            failed: input.failed ?? isFailedAnswer,
             ...(input.deps?.namedRunDirectory
               ? { directory: input.deps.namedRunDirectory }
               : {}),
@@ -309,9 +315,7 @@ export async function withNodeRunPlace<T>(input: {
             }
           : {};
       const progressActorEnvironment: Record<string, string> =
-        taken.actor !== undefined &&
-        taken.actor !== null &&
-        taken.actor.kind !== 'unknown'
+        taken.actor !== undefined && taken.actor !== null
           ? {
               [RUN_PROGRESS_ACTOR_ENVIRONMENT]: formatRunProgressActorEnvironment(
                 taken.actor,
@@ -354,20 +358,26 @@ export async function withNodeRunPlace<T>(input: {
         }
       };
       const value = await tellingFailure(
-        taken.admissionId && taken.progressRoot && !outerProgress?.parentId
+        taken.admissionId && taken.progressRoot
           ? {
               root: taken.progressRoot,
               visibility: taken.progressVisibility ?? 'group',
               id: taken.admissionId,
+              parentId: outerProgress?.parentId ?? null,
               label: input.label,
               kind: input.kind ?? null,
               project: taken.project ?? outerProgress?.project ?? null,
               actor: taken.actor ?? null,
+              task: input.task ?? null,
+              queuedAt,
+              environment: input.deps?.ambientEnvironment ?? Bun.env,
+              cwd: process.cwd(),
+              scopeUnit: scope?.unit ?? null,
               startedAt,
             }
           : null,
         {
-          failed: input.failed,
+          failed: input.failed ?? isFailedAnswer,
           stopped: () => interrupted.signal.aborted,
           measured: () => measured,
           report,

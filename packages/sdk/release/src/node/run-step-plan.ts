@@ -228,6 +228,7 @@ export async function runStepPlanInNodePlace(input: {
         ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
         report: input.report,
         kind: input.kind,
+        ...(input.task === undefined ? {} : { task: input.task }),
         failed: isFailedExit,
         ...(input.namedRunDirectory === undefined
           ? {}

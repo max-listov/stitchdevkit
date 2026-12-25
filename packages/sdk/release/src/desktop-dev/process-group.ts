@@ -163,6 +163,39 @@ export async function groupGone(
   return members.length === 0;
 }
 
+/** How long a group that is given up at once has to leave by itself. */
+const GROUP_END_GRACE_MS = 2_000;
+const GROUP_END_POLL_MS = 25;
+
+/**
+ * End a group this process started itself, and answer whether it is gone. One `SIGTERM` is not enough: a
+ * child that is still between its fork and its program may take it with a handler that is not its own and
+ * live on, a group nobody has a record of.
+ */
+export async function endProcessGroup(
+  pgid: number,
+  options: {
+    readonly env?: Readonly<Record<string, string | undefined>>;
+    readonly graceMs?: number;
+  } = {},
+): Promise<boolean> {
+  const graceMs = options.graceMs ?? GROUP_END_GRACE_MS;
+  for (const signal of ['SIGTERM', 'SIGKILL'] as const) {
+    try {
+      process.kill(-pgid, signal);
+    } catch {
+      // tolerates: a group that is gone, or not there yet; the look below says which.
+    }
+    const deadline = Date.now() + graceMs;
+    for (;;) {
+      if (await groupGone(pgid, options)) return true;
+      if (Date.now() >= deadline) break;
+      await sleepAbortable(GROUP_END_POLL_MS);
+    }
+  }
+  return false;
+}
+
 export interface ProcessGroupPorts {
   readonly ownerExists?: (pid: number) => boolean;
   readonly commandOf?: (pid: number) => Promise<string>;

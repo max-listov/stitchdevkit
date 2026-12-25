@@ -65,7 +65,7 @@ const DELEGATED_HELP_ENTRIES: ReadonlyArray<{
   {
     name: 'run',
     description:
-      'Run a one-shot heavy command (test/build/gate) in the shared node admission queue — not a background daemon (--label <name> [--project <id>] -- <command> ...), or show how long its runs take (history [--label <name>]).',
+      'Run a one-shot heavy command (test/build/gate) in the shared node admission queue — not a background daemon (--label <name> [--project <id>] -- <command> ...), with steps counted from its own lines (--progress-match <regexp> --progress-total <n>), or show how long its runs take (history [--label <name>]).',
   },
   {
     name: 'doctor',
@@ -90,6 +90,11 @@ const DELEGATED_HELP_ENTRIES: ReadonlyArray<{
     name: 'quality',
     description:
       'Run semantic quality checks, passport validation, backlog checks, and gate status.',
+  },
+  {
+    name: 'projects',
+    description:
+      'List every project of this machine with its checkouts [--json], or name the folder its repositories are in (folder <directory>).',
   },
   {
     name: 'preview',

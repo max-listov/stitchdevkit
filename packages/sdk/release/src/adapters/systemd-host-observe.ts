@@ -105,7 +105,8 @@ function parseProcessArguments(bytes: Uint8Array): string[] {
  *
  * systemd reports a `Type=simple` unit started, with its `MainPID`, as soon as it forked, and the
  * child runs systemd's executor first, whose `argv[0]` is the program's name in parentheses
- * (`(bun)`), before it executes the program. Measured on systemd 259, reading `MainPID` right after
+ * (`(bun)`), before it executes the program. For its first moments the executor still has a name of its
+ * own in `argv[0]`, so it is known by its file as well. Measured on systemd 259, reading `MainPID` right after
  * `systemd-run` 40 times: 22 reads found the executor (`exe` the executor, `argv[0]` `(bun)`), 8 an
  * `exec` under way (`exe` already the program, `cmdline` still empty), 10 the program. The reads
  * are separate files, so an image that changes between them pairs one program's executable with
@@ -126,7 +127,13 @@ export async function observeMainProcessRuntime(
     ]);
     const after = await realpath(`/proc/${pid}/exe`);
     const first = argv[0];
-    if (before !== after || first === undefined || /^\(.*\)$/.test(first)) return null;
+    if (
+      before !== after ||
+      first === undefined ||
+      /^\(.*\)$/.test(first) ||
+      path.basename(after) === 'systemd-executor'
+    )
+      return null;
     return { environment, cwd, argv, executable: executableOnDisk(after) };
   } catch {
     // tolerates: a main process whose /proc entries cannot be read (gone, or not ours); it is reported with no runtime observation (null).

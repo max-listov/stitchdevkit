@@ -259,7 +259,7 @@ Compiled `.js` + strict `.d.ts` (`Bundler` & `NodeNext`, `skipLibCheck: false`).
 
 **Remaining subpaths:** `stitchdevkit/canonical-json-web`, `stitchdevkit/program-stitchkit`, `stitchdevkit/darwin-native-packaging`, `stitchdevkit/vendored-archives`, `stitchdevkit/batch-land`, `stitchdevkit/release/adapters`, `stitchdevkit/release/epochs`, `stitchdevkit/release/read-only/wire-client`, `stitchdevkit/release/probes/mcp`, `stitchdevkit/release/library`, `stitchdevkit/release/npm`, `stitchdevkit/release/installable`, `stitchdevkit/release/publication`, `stitchdevkit/release/desktop-dev`, `stitchdevkit/release/dev-stand`, `stitchdevkit/quality/biome`, `stitchdevkit/quality/biome-core`, `stitchdevkit/quality/biome-tailwind`, `stitchdevkit/quality/plugins/*`, `stitchdevkit/quality/passport`, `stitchdevkit/quality/backlog`, `stitchdevkit/quality/policy`.
 
-**CLI binary:** `devkit` (subcommands: `setup`, `deploy`, `releases`, `rollback`, `env`, `bind`, `explain`, `check`, `launch-diff`, `release`, `dev`, `process`, `run`, `doctor`, `verify`, `quality`, `installable`, `vendored`, `artifact-gate`, `land`, `deps`, `prisma`, `status`, `update`, `node-policy`, `apps`, `apps-install`, `source`, `hold`, `resume`, `stand-pauses`).
+**CLI binary:** `devkit` (subcommands: `setup`, `deploy`, `releases`, `rollback`, `env`, `bind`, `explain`, `check`, `launch-diff`, `release`, `dev`, `process`, `run`, `doctor`, `verify`, `quality`, `installable`, `projects`, `vendored`, `artifact-gate`, `land`, `deps`, `prisma`, `status`, `update`, `node-policy`, `apps`, `apps-install`, `source`, `hold`, `resume`, `stand-pauses`).
 
 </details>
 

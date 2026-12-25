@@ -199,7 +199,10 @@ export async function runRelease(input: {
   nodeHold?: () => Promise<NodeHoldStatus | null>;
   git?: ReleaseGit;
   journal?: PublicationConductorJournal;
-  run: (command: readonly string[]) => Promise<number>;
+  run: (
+    command: readonly string[],
+    environment: Readonly<Record<string, string>>,
+  ) => Promise<number>;
   report?: (line: string) => void;
 }): Promise<ConductedOutcome | { refusal: string }> {
   const refusal = await releasePreflightRefusal({
@@ -256,13 +259,13 @@ if (import.meta.main) {
       : { workItemsFile: parsed.workItemsFile }),
     ...(parsed.actor === undefined ? {} : { actor: parsed.actor }),
     root: process.cwd(),
-    run: async (command) => {
+    run: async (command, environment) => {
       console.log(`\n━━ ${command.join(' ')}`);
       const [executable, ...args] = command;
       if (!executable) throw new Error('A release stage names an executable');
       return await runTerminalCommand({
         argv: [executable, ...args],
-        environment: ambientEnvironmentWithoutInspector(),
+        environment: ambientEnvironmentWithoutInspector(environment),
         /* Room for the gates to stop their scope and return the stands they paused. */
         stop: { target: 'leader', signal: 'SIGTERM', graceMs: 60_000 },
       });

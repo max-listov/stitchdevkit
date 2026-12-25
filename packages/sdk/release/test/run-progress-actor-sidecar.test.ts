@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, stat, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ProcessInstanceSchema } from 'stitchkit/process';
 import { z } from 'zod';
@@ -114,7 +114,7 @@ async function createProgressNodeFixture(): Promise<{
 }
 
 describe('run-progress actor dot-sidecar and mixed-generation compatibility', () => {
-  test('persists actor in .actors/<id>.json for running and finished runs, keeps <id>.json legacy-strict, and skips unknown actor', async () => {
+  test('persists actor in .actors/<id>.json for running and finished runs, keeps <id>.json legacy-strict, and says an unknown actor', async () => {
     const { profileFile, progressRoot } = await createProgressNodeFixture();
     const expectedActor: Actor = {
       kind: 'agent',
@@ -190,7 +190,7 @@ describe('run-progress actor dot-sidecar and mixed-generation compatibility', ()
     expect(finishedRun?.status).toBe('passed');
     expect(finishedRun?.actor).toEqual(expectedActor);
 
-    // Unknown actor writes NO sidecar file (zero sidecar I/O on bare-shell runs).
+    // An unknown actor is an answer and is written: a run without a file has lost its name.
     const unknownSession = await openRunProgress({
       kind: 'test',
       label: 'unknown-actor-run',
@@ -207,10 +207,10 @@ describe('run-progress actor dot-sidecar and mixed-generation compatibility', ()
         await Bun.file(
           path.join(progressRoot, '.actors', `${unknownSession.id}.json`),
         ).exists(),
-      ).toBe(false);
-      expect(
-        unknownSession.childEnvironment()[RUN_PROGRESS_ACTOR_ENVIRONMENT],
-      ).toBeUndefined();
+      ).toBe(true);
+      expect(unknownSession.childEnvironment()[RUN_PROGRESS_ACTOR_ENVIRONMENT]).toBe(
+        '{"kind":"unknown"}',
+      );
       await unknownSession.finish('passed');
     }
 
@@ -291,6 +291,11 @@ describe('run-progress actor dot-sidecar and mixed-generation compatibility', ()
     );
 
     // Advance past retention and sweep: expired `<id>.json`, their `.actors/<id>.json`, AND the orphan are removed.
+    const writtenAt = new Date(clockMs);
+    await utimes(orphanFile, writtenAt, writtenAt);
+    await sweepExpiredRunProgress(progressRoot, { now, retentionMs: 60_000 });
+    /* A record missed in one look is not a run that is gone: its name stays until it is old. */
+    expect(await Bun.file(orphanFile).exists()).toBe(true);
     clockMs += 120_000;
     await sweepExpiredRunProgress(progressRoot, { now, retentionMs: 60_000 });
     expect(

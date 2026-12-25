@@ -61,6 +61,8 @@ const SEEN: Record<InstallerDefect, ProductInstallerCheck['id'][]> = {
   'not-atomic': ['interruption'],
   'ignores-version': ['another-version'],
   'one-signature-only': ['two-signatures'],
+  /* The command of a clean machine: it starts where the runtime is on PATH, and nowhere else. */
+  'runtime-by-name': ['bare-terminal'],
 };
 
 describe('the proof of an installer', () => {
@@ -106,7 +108,7 @@ describe('the proof of an installer', () => {
     expect(proved.exitCode, proved.stderr).toBe(1);
     const proof = ProductInstallerProofSchema.parse(JSON.parse(proved.stdout));
     expect(proof.ok).toBe(false);
-    expect(proof.checks).toHaveLength(12);
+    expect(proof.checks).toHaveLength(13);
     for (const check of proof.checks)
       expect(check).toMatchObject({
         outcome: 'not-run',
@@ -133,7 +135,7 @@ describe('the proof of an installer', () => {
     /* What had no chance to run is named, not left out. */
     const silent = proofs.find(({ defect }) => defect === 'no-report')?.proof;
     expect(silent?.checks.filter(({ outcome }) => outcome === 'not-run')).toHaveLength(
-      11,
+      12,
     );
   });
 });

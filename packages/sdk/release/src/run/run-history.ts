@@ -1,11 +1,10 @@
 import path from 'node:path';
 import { z } from 'zod';
 import { accountRunProgressRoot } from '../../../src/run-progress-store.ts';
+import { readRuns } from '../../../src/run-record.ts';
 import {
   RunTimeSchema,
   type RunTimesRead,
-  readAllRunTimes,
-  readRunTimes,
   UsualRunTimeSchema,
   usualRunTime,
 } from '../../../src/run-times.ts';
@@ -25,7 +24,7 @@ export const NodeRunHistorySchema = z.strictObject({
   project: z.string().min(1).nullable(),
   /** Newest first. */
   runs: z.array(RunTimeSchema),
-  /** Every kept run of the label, of which `runs` may be the newest part. */
+  /** Every kept run of the label, of which `runs` may be the asked part. */
   totalRuns: z.int().min(0),
   /** The median of the last twenty passed runs; `null` with fewer than three. */
   usual: UsualRunTimeSchema.nullable(),
@@ -34,14 +33,25 @@ export const NodeRunHistorySchema = z.strictObject({
 });
 export type NodeRunHistory = z.infer<typeof NodeRunHistorySchema>;
 
-function historyOf(read: RunTimesRead, limit: number | undefined): NodeRunHistory | null {
+function historyOf(
+  read: RunTimesRead,
+  asked: { limit?: number; since?: Date; until?: Date },
+): NodeRunHistory | null {
   const newest = read.runs.at(-1);
   if (newest === undefined) return null;
+  const since = asked.since?.getTime() ?? Number.NEGATIVE_INFINITY;
+  const until = asked.until?.getTime() ?? Number.POSITIVE_INFINITY;
+  /* A run belongs to every period it ran in, however little of it. */
+  const runs = read.runs.filter(
+    ({ startedAt, finishedAt }) =>
+      Date.parse(finishedAt) >= since && Date.parse(startedAt) < until,
+  );
+  if (runs.length === 0) return null;
   const { label, project } = newest;
   return {
     label,
     project,
-    runs: read.runs.toReversed().slice(0, limit),
+    runs: runs.reverse().slice(0, asked.limit),
     totalRuns: read.runs.length,
     usual: usualRunTime(read.runs),
     unreadable: read.unreadable,
@@ -52,8 +62,10 @@ function historyOf(read: RunTimesRead, limit: number | undefined): NodeRunHistor
  * The finished runs this node remembers, one entry for each label and project, the last run first.
  *
  * Runs of `devkit run`, gates and checks are kept for 90 days, at most two thousand for a label, with the time
- * and outcome of every step they declared. A label nobody ran is an empty list; a store that cannot be
- * read is thrown and is not an empty history.
+ * and outcome of every step they declared, who started them, how long they waited and what they spent. A
+ * run that was stopped or killed is among them as `aborted`; one that still runs is not. With `since` and
+ * `until` an entry holds the runs of that period and an entry without one is left out. A label nobody
+ * ran is an empty list; a store that cannot be read is thrown and is not an empty history.
  */
 export async function readNodeRunHistory(
   input: {
@@ -62,18 +74,22 @@ export async function readNodeRunHistory(
     project?: string | null;
     /** The newest runs of each entry; `usual` is of all of them. */
     limit?: number;
+    /** The runs that ended at this instant or after it. */
+    since?: Date;
+    /** The runs that started before this instant. */
+    until?: Date;
     profileFile?: string;
     progressRoot?: string;
   } = {},
 ): Promise<NodeRunHistory[]> {
-  const { label, project, limit } = input;
+  const { label, project, since } = input;
   const root = input.progressRoot ?? (await nodeRunProgressRoot(input.profileFile));
-  const read =
-    label !== undefined && project !== undefined
-      ? [await readRunTimes(root, { label, project })]
-      : await readAllRunTimes(root);
+  const read = await readRuns(root, {
+    ...(label !== undefined && project !== undefined ? { key: { label, project } } : {}),
+    ...(since === undefined ? {} : { since }),
+  });
   return read
-    .flatMap((entry) => historyOf(entry, limit) ?? [])
+    .flatMap((entry) => historyOf(entry, input) ?? [])
     .filter(
       (entry) =>
         (label === undefined || entry.label === label) &&

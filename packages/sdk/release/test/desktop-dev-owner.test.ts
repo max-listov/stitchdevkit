@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { spawnUnderTest } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
 import {
@@ -13,6 +14,7 @@ import {
   readDevFacts,
   startDesktopDevOwner,
 } from '../src/desktop-dev/index.ts';
+import { endProcessGroup } from '../src/desktop-dev/process-group.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -162,6 +164,21 @@ describe('owner.ts and app-process.ts', () => {
     expect(await ownerRetry.done).toBe(0);
   });
 
+  test('a group that takes SIGTERM and stays is ended all the same', async () => {
+    const root = await tempRoot('desktop-dev-group-end-');
+    const ready = path.join(root, 'ready');
+    const child = spawnUnderTest(
+      ['bash', '-c', `trap '' TERM; echo > ${JSON.stringify(ready)}; sleep 600 & wait`],
+      { cwd: root },
+    );
+    await until(() => Bun.file(ready).exists());
+    expect(await endProcessGroup(child.pid, { graceMs: 200 })).toBe(true);
+    expect(await groupGone(child.pid)).toBe(true);
+    await child.exited;
+    /* One that is not there is gone already. */
+    expect(await endProcessGroup(child.pid, { graceMs: 200 })).toBe(true);
+  });
+
   test('startDesktopDevOwner rolls back child, group file, and signal listeners on init failure, handles spawn ENOENT, and preserves natural exit code racing with lockfile restart', async () => {
     // 1. Init failure after spawn/group-file/signal-handlers rolls back every acquired resource.
     const rootRollback = await tempRoot('desktop-dev-owner-rollback-');
@@ -191,7 +208,8 @@ describe('owner.ts and app-process.ts', () => {
     if (await Bun.file(pidFile).exists()) {
       const spawnedPid = Number((await readFile(pidFile, 'utf8')).trim());
       if (Number.isInteger(spawnedPid) && spawnedPid > 0) {
-        await until(() => groupGone(spawnedPid), 5_000);
+        /* The rollback waits for it: when the start has failed, the group is gone. */
+        expect(await groupGone(spawnedPid)).toBe(true);
       }
     }
 

@@ -2,6 +2,7 @@ import { appendFile, chmod, readdir, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
+import { ActorSchema } from './actor.ts';
 import { readBoundedRegularBytes } from './bounded-file.ts';
 import { canonicalDigest } from './canonical-json.ts';
 import { mkdirExactMode } from './exact-mode-directory.ts';
@@ -13,7 +14,9 @@ import {
   type RunProgressVisibility,
 } from './run-progress-contract.ts';
 import { runProgressModes } from './run-progress-files.ts';
+import { RunUsageSchema } from './run-usage.ts';
 import { UtcInstantSchema } from './wire-primitives.ts';
+import { WorktreeRevisionSchema } from './worktree-revision.ts';
 
 /*
  * How long the runs of a label took, kept past the run.
@@ -35,24 +38,44 @@ const MAX_FILE_BYTES = 64 * 1_024 * 1_024;
 export const RunTimeStepSchema = z.object({
   name: z.string().min(1).max(200),
   wave: z.int().min(1),
+  /** `running` is the step an aborted run was cut at, `pending` one that never started. */
   status: RunProgressStepStatusSchema,
+  startedAt: UtcInstantSchema.nullable().default(null),
+  finishedAt: UtcInstantSchema.nullable().default(null),
   durationMs: z.int().min(0).nullable(),
 });
 export type RunTimeStep = z.infer<typeof RunTimeStepSchema>;
 
-/** One finished run. `steps` is empty for a command that declared no plan. */
+/**
+ * One finished run. `steps` is empty for a command that declared no plan. `null` is what was not
+ * measured or not named, and is every field of a run an earlier DevKit kept without it.
+ */
 export const RunTimeSchema = z.object({
   schema: z.literal('run-time/v1'),
   id: z.uuid(),
+  /** The run this one was started inside; what it spent is a part of what that one spent. */
+  parentId: z.uuid().nullable().default(null),
+  /** The publication it was a stage of: the `invocationId` of `readNodePublications`. */
+  releaseId: z.uuid().nullable().default(null),
   label: z.string().min(1).max(200),
   project: z.string().min(1).max(200).nullable(),
   kind: RunProgressKindSchema.nullable(),
-  status: z.enum(['passed', 'failed']),
+  /** `aborted`: stopped from outside before it ended, by its operator, a signal or a kill. */
+  status: z.enum(['passed', 'failed', 'aborted']),
+  /** Who started it. `{ kind: 'unknown' }`: it was asked, and nothing in the environment said. */
+  actor: ActorSchema.nullable().default(null),
+  /** The task it was for, as the caller named it (`--task`). */
+  task: z.string().min(1).max(200).nullable().default(null),
+  /** When it asked for its place: until `startedAt` it waited. `null` for a run that takes none. */
+  queuedAt: UtcInstantSchema.nullable().default(null),
   startedAt: UtcInstantSchema,
   finishedAt: UtcInstantSchema,
   durationMs: z.int().min(0),
   failedStep: z.string().min(1).max(200).nullable(),
   steps: z.array(RunTimeStepSchema),
+  usage: RunUsageSchema.nullable().default(null),
+  /** The code it ran on, as it was when the run started. */
+  revision: WorktreeRevisionSchema.nullable().default(null),
 });
 export type RunTime = z.infer<typeof RunTimeSchema>;
 
@@ -77,15 +100,18 @@ async function readTimesFile(file: string): Promise<RunTimesRead & { bytes: numb
     readBoundedRegularBytes(file, MAX_FILE_BYTES, { sharedInode: true }),
   );
   if (bytes === null) return { runs: [], unreadable: 0, bytes: 0 };
-  const runs: RunTime[] = [];
+  /* A run is kept by its plan and then by its place, which knows more of it: the last line is the run. */
+  const kept = new Map<string, RunTime>();
   let unreadable = 0;
   for (const line of new TextDecoder().decode(bytes).split('\n')) {
     if (line === '') continue;
     const read = RunTimeSchema.safeParse(parseJsonOrNull(line));
-    if (read.success) runs.push(read.data);
+    if (read.success) kept.set(read.data.id, read.data);
     else unreadable += 1;
   }
-  runs.sort((left, right) => left.finishedAt.localeCompare(right.finishedAt));
+  const runs = [...kept.values()].sort((left, right) =>
+    left.finishedAt.localeCompare(right.finishedAt),
+  );
   return { runs, unreadable, bytes: bytes.byteLength };
 }
 
@@ -98,15 +124,27 @@ export async function readRunTimes(
   return { runs, unreadable };
 }
 
-/** Every label that has runs, each with its own; a label of two projects is two entries. */
-export async function readAllRunTimes(root: string): Promise<RunTimesRead[]> {
+/**
+ * Every label that has runs, each with its own; a label of two projects is two entries. With `since`
+ * the labels nobody has run after it are not read at all.
+ */
+export async function readAllRunTimes(
+  root: string,
+  since?: Date,
+): Promise<RunTimesRead[]> {
   const directory = path.join(root, TIMES_DIRECTORY);
   const names = (await orNullWhenAbsent(() => readdir(directory))) ?? [];
   const read = await Promise.all(
     names
       .filter((name) => name.endsWith('.jsonl'))
       .sort()
-      .map((name) => readTimesFile(path.join(directory, name))),
+      .map(async (name) => {
+        const file = path.join(directory, name);
+        const stats = since && (await orNullWhenAbsent(() => stat(file)));
+        return since && (!stats || stats.mtimeMs < since.getTime())
+          ? { runs: [], unreadable: 0 }
+          : await readTimesFile(file);
+      }),
   );
   return read
     .filter(({ runs, unreadable }) => runs.length > 0 || unreadable > 0)
@@ -249,7 +287,7 @@ export function describeRunTime(runs: readonly RunTime[], id: string): string | 
   const at = runs.findIndex((run) => run.id === id);
   const run = runs[at];
   if (run === undefined) return null;
-  const took = `run time: ${formatRunSeconds(run.durationMs)}${run.status === 'failed' ? ', failed' : ''}`;
+  const took = `run time: ${formatRunSeconds(run.durationMs)}${run.status === 'passed' ? '' : `, ${run.status}`}`;
   const usual = usualRunTime(runs.slice(0, at));
   if (usual === null) return took;
   const line = `${took}, usually ${formatRunSeconds(usual.durationMs)} (median of ${usual.runs} runs)`;

@@ -35,6 +35,8 @@ import { resolveRunActor } from './run-origin.ts';
 
 export const NAMED_RUN_ENVIRONMENT = 'DEVKIT_NAMED_RUN';
 const currentRun = new AsyncLocalStorage<string>();
+/** It was asked who started the run, and the answer could not be read. */
+const NOBODY_NAMED: Actor = { kind: 'unknown' };
 
 export interface UnmanagedNodeRun {
   /** Ambient command environment with the parent ID for nested DevKit invocations. */
@@ -87,6 +89,8 @@ export async function withNamedRun<T>(
     report?: (line: string) => void;
     ambientEnvironment?: Readonly<Record<string, string | undefined>>;
     kind?: RunProgressKind;
+    /** The task the run is for, as the caller names it. */
+    task?: string;
     /** Whether the answer of the action is a failure, which its observers are then told. */
     failed?: (value: T) => boolean;
   },
@@ -173,17 +177,15 @@ export async function withNamedRun<T>(
     const inheritedActor = parseRunProgressActorEnvironment(
       ambient[RUN_PROGRESS_ACTOR_ENVIRONMENT],
     );
-    const resolvedActor =
+    progressActor =
       inheritedActor ??
       (await resolveRunActor(
         input.ambientEnvironment !== undefined
           ? { env: input.ambientEnvironment }
           : undefined,
-      ));
-    if (resolvedActor !== null && resolvedActor.kind !== 'unknown') {
-      progressActor = resolvedActor;
-      progressActorValue = formatRunProgressActorEnvironment(resolvedActor);
-    }
+      )) ??
+      NOBODY_NAMED;
+    progressActorValue = formatRunProgressActorEnvironment(progressActor);
   }
   const maintenance =
     record.run.parentId === null
@@ -194,16 +196,21 @@ export async function withNamedRun<T>(
       : undefined;
   try {
     return await tellingFailure(
-      /* A run inside another one is a part of it, and the outer run is the one that is told. */
-      progressTarget === null || record.run.parentId !== null
+      progressTarget === null
         ? null
         : {
             ...progressTarget,
             id,
+            parentId: record.run.parentId,
             label: record.run.label,
             kind: input.kind ?? null,
             project: record.run.projectId,
             actor: progressActor,
+            task: input.task ?? null,
+            queuedAt: null,
+            environment: ambient,
+            cwd: process.cwd(),
+            scopeUnit: null,
             startedAt: new Date(record.run.startedAt),
           },
       { failed: input.failed, report },

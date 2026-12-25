@@ -433,6 +433,14 @@ async function runChecks(proof: Proof, older: ProofRelease, newer: ProofRelease)
       await expectDone(main, await main.install(older), older, 'installed', null),
   );
   if (!installed) return;
+  await proof.check('bare-terminal', async () => {
+    const { version, said } = await main.bareVersion();
+    if (version !== older.version)
+      throw new Broken(
+        `with only HOME and the programs of the system the command does not start: ${said}`,
+      );
+    return `with only HOME and the programs of the system the command answers ${version}`;
+  });
   await proof.check('brief-status', async () => {
     const status = await main.briefStatus();
     if (typeof status === 'string') throw new Broken(`status --brief --json: ${status}`);

@@ -223,6 +223,15 @@ if [ "$BOOTSTRAP_HAS_OPTION" -eq 1 ] && [ "$BOOTSTRAP_HOST_APPS" -ne 1 ]; then
   echo "error: host-apps bootstrap options require --bootstrap-host-apps" >&2
   exit 2
 fi
+# Bun's own installer puts it here, and a terminal that was open before does not have it on PATH.
+if ! command -v bun >/dev/null 2>&1; then
+  _bun_home="${BUN_INSTALL:-${HOME:-}/.bun}/bin"
+  if [ -x "$_bun_home/bun" ]; then
+    PATH="${PATH:-/usr/bin:/bin}:$_bun_home"
+    export PATH
+  fi
+fi
+
 if [ "$BOOTSTRAP_HOST_APPS" -eq 1 ]; then
   if [ "$UNINSTALL" -eq 1 ]; then
     echo "error: --bootstrap-host-apps cannot be combined with --uninstall" >&2
@@ -332,7 +341,10 @@ json_string_or_null() {
 }
 
 WARNINGS_JSON=""
+WARNINGS_TEXT=""
 add_warning() {
+  WARNINGS_TEXT="${WARNINGS_TEXT:+$WARNINGS_TEXT
+}warning: $1"
   _aw_escaped="$(json_escape "$1")"
   if [ -z "$WARNINGS_JSON" ]; then
     WARNINGS_JSON="\"${_aw_escaped}\""
@@ -560,10 +572,13 @@ shim_targets_prefix() {
   _STP_QUOTED_PREFIX="$_stp_quoted_prefix" awk '
     BEGIN {
       qp = ENVIRON["_STP_QUOTED_PREFIX"]
-      line_prefix = "exec bun " substr(qp, 1, length(qp) - 1)
+      entry_prefix = substr(qp, 1, length(qp) - 1)
     }
     $0 == "# stitchdevkit-install-shim" { has_marker = 1 }
-    substr($0, 1, length(line_prefix)) == line_prefix {
+    # `exec bun` is the shim of 0.332.0 and earlier.
+    substr($0, 1, 9) == "exec bun " || substr($0, 1, 12) == "exec \"$bun\" " {
+      line_prefix = (substr($0, 1, 9) == "exec bun " ? "exec bun " : "exec \"$bun\" ") entry_prefix
+      if (substr($0, 1, length(line_prefix)) != line_prefix) next
       rest = substr($0, length(line_prefix) + 1)
       if (length(rest) > 6 && substr(rest, length(rest) - 5) == "\047 \"$@\"") {
         has_exec = 1
@@ -1159,8 +1174,16 @@ if [ -z "$TARBALL_SHA256" ]; then
 fi
 
 HAS_BUN=0
+BUN_PATH=""
 if command -v bun >/dev/null 2>&1; then
   HAS_BUN=1
+  BUN_PATH="$(command -v bun)"
+  case "$BUN_PATH" in
+    # The Bun of a project goes with its dependencies, and a relative path means another file elsewhere.
+    */node_modules/*) BUN_PATH="" ;;
+    /*) ;;
+    *) BUN_PATH="" ;;
+  esac
 else
   if [ "$NO_INSTALL_BUN" -eq 1 ]; then
     add_warning "bun is not on PATH (--no-install-bun set); install Bun separately to execute devkit"
@@ -1174,9 +1197,29 @@ if [ "$HAS_BUN" -eq 1 ] && [ "$NO_INSTALL_DEPS" -eq 0 ]; then
   NEED_DEPS=1
 fi
 
+case ":${PATH:-}:" in
+  *":$BIN_DIR:"*) ;;
+  *) add_warning "$BIN_DIR is not on PATH; add it there to start devkit by its name, or call $BIN_DIR/devkit" ;;
+esac
+
 SHIM_PATH="$BIN_DIR/devkit"
 STATE_FILE="$PREFIX/.install-state"
 
+# The Bun an installed shim starts, or nothing for the shim of 0.332.0 and earlier.
+read_shim_bun() {
+  sed -n "s/^bun='\([^']*\)'$/\1/p" "$1" | head -n 1
+}
+
+# An installer started with another Bun first on PATH does not replace one that works.
+if shim_targets_prefix "$SHIM_PATH" "$PREFIX"; then
+  _shim_bun="$(read_shim_bun "$SHIM_PATH")"
+  if [ -n "$_shim_bun" ] && [ -x "$_shim_bun" ]; then
+    BUN_PATH="$_shim_bun"
+  fi
+fi
+
+# The shim names the Bun by its path: a terminal of a clean machine has no Bun on PATH. The commands
+# devkit starts look for `bun` there too, so the folder is added last when PATH holds none.
 render_shim_file() {
   _rsf_target="$1"
   _rsf_rel="$2"
@@ -1185,7 +1228,16 @@ render_shim_file() {
 #!/bin/sh
 # stitchdevkit-install-shim
 set -eu
-exec bun ${_rsf_entry} "\$@"
+bun=$(shell_single_quote "$BUN_PATH")
+if [ ! -x "\$bun" ]; then
+  bun="\$(command -v bun || printf '%s' "\${BUN_INSTALL:-\${HOME:-}/.bun}/bin/bun")"
+fi
+if [ ! -x "\$bun" ]; then
+  echo "devkit: Bun is not installed; it was looked for on PATH and at \$bun" >&2
+  exit 127
+fi
+command -v bun >/dev/null 2>&1 || export PATH="\${PATH:-/usr/bin:/bin}:\${bun%/*}"
+exec "\$bun" ${_rsf_entry} "\$@"
 EOF
   chmod 755 "$_rsf_target"
 }
@@ -1462,4 +1514,7 @@ if [ "$JSON_OUTPUT" -eq 1 ]; then
     "$WARNINGS_JSON"
 else
   echo "$ACTION: verified $TARBALL_NAME ($INSTALLED_VERSION) in $PREFIX/package (shim: $SHIM_PATH)"
+  if [ -n "$WARNINGS_TEXT" ]; then
+    printf '%s\n' "$WARNINGS_TEXT" >&2
+  fi
 fi

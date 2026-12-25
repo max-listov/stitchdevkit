@@ -7,13 +7,16 @@ import { readBoundedRegularBytes } from './bounded-file.ts';
 import { mkdirExactMode } from './exact-mode-directory.ts';
 import { lstatOrNull, orNullWhenAbsent } from './fs-presence.ts';
 import { type NodeRunFailure, NodeRunFailureSchema } from './run-failure-contract.ts';
+import { RUN_PROGRESS_RETENTION_MS } from './run-progress-contract.ts';
 import {
-  RUN_PROGRESS_RETENTION_MS,
-  type RunProgressVisibility,
-} from './run-progress-contract.ts';
-import { RunProgressReadError, runProgressModes } from './run-progress-files.ts';
+  findRunProgress,
+  RunProgressReadError,
+  restoreRunProgressActor,
+  runProgressModes,
+} from './run-progress-files.ts';
 import { isHostRunProgressRoot, refusesRealNodeRoot } from './run-progress-store.ts';
-import { describeRunTime, keepRunTime, readRunTimes } from './run-times.ts';
+import { recordRun, runTimeSteps, type StartedRun } from './run-record.ts';
+import { describeRunTime, type RunTime } from './run-times.ts';
 import { TerminalCommandSignal } from './terminal-command.ts';
 
 /*
@@ -31,14 +34,8 @@ const RunFailureFileSchema = z.strictObject({
   failure: NodeRunFailureSchema,
 });
 
-export interface UnplannedRun {
-  readonly root: string;
-  readonly visibility: RunProgressVisibility;
-  readonly id: string;
-  readonly label: string;
-  readonly kind: NodeRunFailure['kind'];
-  readonly project: string | null;
-  readonly actor: Actor | null;
+/** A run as its place or its name knows it, whether or not it declared a plan. */
+export interface UnplannedRun extends StartedRun {
   readonly startedAt: Date;
 }
 
@@ -191,50 +188,6 @@ async function forgetRepeatedFailures(
   }
 }
 
-/**
- * Say how long the run took beside how long it usually takes. A run that declared a plan has kept its
- * time with its steps; any other is kept here, whole.
- */
-async function tellRunTime(
-  run: UnplannedRun,
-  failed: boolean,
-  report: (line: string) => void,
-  measured: { startedAt: Date; finishedAt: Date } | null,
-): Promise<void> {
-  const { startedAt, finishedAt } = measured ?? {
-    startedAt: run.startedAt,
-    finishedAt: new Date(),
-  };
-  try {
-    if (refusesRealNodeRoot() && (await isHostRunProgressRoot(run.root))) return;
-    let { runs } = await readRunTimes(run.root, run);
-    if (!runs.some(({ id }) => id === run.id))
-      ({ runs } = await keepRunTime(
-        run.root,
-        {
-          schema: 'run-time/v1',
-          id: run.id,
-          label: run.label,
-          project: run.project,
-          kind: run.kind,
-          status: failed ? 'failed' : 'passed',
-          startedAt: startedAt.toISOString(),
-          finishedAt: finishedAt.toISOString(),
-          durationMs: Math.max(0, finishedAt.getTime() - startedAt.getTime()),
-          failedStep: null,
-          steps: [],
-        },
-        run.visibility,
-      ));
-    const line = describeRunTime(runs, run.id);
-    if (line !== null) report(`→ ${line}`);
-  } catch (error) {
-    report(
-      `→ the time of the run was not kept: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
-}
-
 /** What a shell reports for a command its operator ended with Ctrl-C. */
 const INTERRUPTED_EXIT = 130;
 
@@ -243,10 +196,31 @@ export function isFailedExit(exitCode: number): boolean {
   return exitCode !== 0 && exitCode !== INTERRUPTED_EXIT;
 }
 
+/** The plan the run followed, from the progress record its executor left. */
+async function plannedRun(run: UnplannedRun) {
+  // tolerates: a progress record that cannot be read is its reader's to refuse; the run is kept without steps.
+  const progress = await findRunProgress(run.root, run).catch(() => null);
+  if (progress === null) return null;
+  const { id, label, project, kind, steps, failedStep } = progress;
+  /* The place knows who started the run; its plan had the name from it and must not lose it. */
+  if (run.actor !== null)
+    // tolerates: the name is written again at the next look, a few seconds later.
+    await restoreRunProgressActor(run.root, id, run.actor, run.visibility).catch(
+      () => {},
+    );
+  return {
+    steps: runTimeSteps(steps),
+    failedStep,
+    ...(id === run.id ? {} : { as: { id, label, project, kind } }),
+  };
+}
+
 /**
- * Do the work of a run, tell its failure and say how long it took: an answer the caller calls a failure, or an error.
- * A run that ended by itself, well or not, replaces the failures it repeats. One stopped from
- * outside, by a signal or from the terminal, neither failed nor passed and changes nothing.
+ * Do the work of a run, keep what it took, tell its failure and say how long it was: an answer the
+ * caller calls a failure, or an error. A run that ended by itself, well or not, replaces the failures it
+ * repeats. One stopped from outside, by a signal or from the terminal, neither failed nor passed: it is
+ * kept as aborted and nothing is said. A run inside another one is a part of it: it is kept, and the
+ * outer one is told.
  */
 export async function tellingFailure<T>(
   run: UnplannedRun | null,
@@ -261,21 +235,28 @@ export async function tellingFailure<T>(
   work: () => Promise<T>,
 ): Promise<T> {
   if (run === null) return await work();
+  const { report } = options;
+  const recorder = await recordRun(run, { planned: () => plannedRun(run), report });
+  const ended = async (status: RunTime['status']): Promise<void> => {
+    const kept = await recorder.end(status, options.measured?.() ?? null);
+    if (status === 'aborted' || run.parentId !== null) return;
+    await forgetRepeatedFailures(run, report);
+    if (status === 'failed') await recordUnplannedFailure(run, report);
+    const line = kept === null ? null : describeRunTime(kept.runs, run.id);
+    if (line !== null) report(`→ ${line}`);
+  };
   try {
     const value = await work();
-    if (options.failed && value !== INTERRUPTED_EXIT && !options.stopped?.()) {
-      await forgetRepeatedFailures(run, options.report);
-      const failed = options.failed(value);
-      if (failed) await recordUnplannedFailure(run, options.report);
-      await tellRunTime(run, failed, options.report, options.measured?.() ?? null);
-    }
+    if (value === INTERRUPTED_EXIT || options.stopped?.()) await ended('aborted');
+    else if (options.failed) await ended(options.failed(value) ? 'failed' : 'passed');
+    else await recorder.discard();
     return value;
   } catch (error) {
-    if (!(error instanceof TerminalCommandSignal) && !options.stopped?.()) {
-      await forgetRepeatedFailures(run, options.report);
-      await recordUnplannedFailure(run, options.report);
-      await tellRunTime(run, true, options.report, options.measured?.() ?? null);
-    }
+    await ended(
+      error instanceof TerminalCommandSignal || options.stopped?.()
+        ? 'aborted'
+        : 'failed',
+    );
     throw error;
   }
 }

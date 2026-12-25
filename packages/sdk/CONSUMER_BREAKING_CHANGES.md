@@ -2,6 +2,16 @@
 
 This register records every breaking change between published minor versions of `stitchdevkit`.
 
+## 0.332.0 → 0.333.0
+
+Keeps stopped runs in the history, and asks an installer for a command that starts without a prepared terminal.
+
+| Area | Now | What to do when upgrading |
+|---|---|---|
+| `RunTime.status` of `readNodeRunHistory` | `aborted` beside `passed` and `failed`. | Handle the third value; an aborted run moves no usual time. |
+| `run` of `runLibraryRelease` | Called with a second argument, the environment that ties the runs of the stage to the release. | Nothing, or lay it over the environment of the stage command to have `releaseId` on its runs. |
+| `devkit installable prove` | A 13th check, `bare-terminal`. | Let the installed command name its runtime by a path. A command that calls `bun` or `node` by name fails it. |
+
 ## 0.331.0 → 0.332.0
 
 Says the time of a run at its end.

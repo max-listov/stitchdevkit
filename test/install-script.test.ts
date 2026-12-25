@@ -1,5 +1,13 @@
 import { describe, expect, test } from 'bun:test';
-import { chmod, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import path from 'node:path';
 import {
   buildSignedReleaseFixture,
@@ -10,6 +18,68 @@ import { runProcess } from './fixtures/run-process.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
 const tempRoot = temporaryRoots();
+
+describe('the installed devkit in the terminal of a clean machine', () => {
+  test('starts with the Bun of the installer, and finds another one when that is gone', async () => {
+    const root = await tempRoot('install-clean-machine-');
+    const release = await buildSignedReleaseFixture(root, 'clean', {
+      cliBody:
+        "console.log(process.argv.includes('--version') ? 'devkit 0.99.1' : Bun.which('bun'));",
+    });
+    const home = path.join(root, 'home');
+    const bunHome = path.join(home, '.bun/bin');
+    await mkdir(bunHome, { recursive: true });
+    await symlink(process.execPath, path.join(bunHome, 'bun'));
+    /* No Bun on PATH, as in a terminal that was open before Bun was installed. */
+    const system = path.join(root, 'system');
+    await mkdir(system);
+    for (const folder of ['/usr/bin', '/bin'])
+      for (const name of await readdir(folder))
+        if (!/^(?:bun|bunx|node|nodejs)$/u.test(name))
+          // tolerates: one name stands in both folders.
+          await symlink(path.join(folder, name), path.join(system, name)).catch(() => {});
+    const environment = { HOME: home, PATH: system };
+    const install = () =>
+      runProcess(
+        [
+          '/bin/sh',
+          INSTALL_SCRIPT,
+          ...['--from', release.releaseDir, '--pubkey', release.pubKeyPath, '--json'],
+        ],
+        root,
+        { environment },
+      );
+    const installed = await install();
+    expect(installed.exitCode, installed.stderr).toBe(0);
+    const report = JSON.parse(installed.stdout.trim());
+    expect(report).toMatchObject({ action: 'installed' });
+    expect(report.warnings).toEqual([
+      expect.stringContaining(`${home}/.local/bin is not on PATH`),
+    ]);
+    const devkit = path.join(home, '.local/bin/devkit');
+    const ask = (over: Record<string, string> = {}, ...args: string[]) =>
+      runProcess([devkit, ...args], root, { environment: { ...environment, ...over } });
+    expect((await ask({}, '--version')).stdout.trim()).toBe('devkit 0.99.1');
+    /* What devkit starts by name finds the same Bun. */
+    expect((await ask()).stdout.trim()).toBe(path.join(bunHome, 'bun'));
+    expect(JSON.parse((await install()).stdout.trim())).toMatchObject({
+      action: 'noop',
+      repaired: false,
+    });
+    await rm(path.join(bunHome, 'bun'));
+    const missing = await ask({}, '--version');
+    expect(missing.exitCode).toBe(127);
+    expect(missing.stderr.trim()).toBe(
+      `devkit: Bun is not installed; it was looked for on PATH and at ${bunHome}/bun`,
+    );
+    const elsewhere = path.join(root, 'elsewhere');
+    await mkdir(elsewhere);
+    await symlink(process.execPath, path.join(elsewhere, 'bun'));
+    expect(
+      (await ask({ PATH: `${elsewhere}:${system}` }, '--version')).stdout.trim(),
+    ).toBe('devkit 0.99.1');
+  });
+});
 
 describe('contrib/install.sh ownership and uninstall controls', () => {
   test('uninstall refuses foreign, ambiguous, and symlink targets without mutating any bytes', async () => {

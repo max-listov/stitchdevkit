@@ -18,6 +18,7 @@ export const InstallerDefectSchema = z.enum([
   'not-atomic',
   'ignores-version',
   'one-signature-only',
+  'runtime-by-name',
 ]);
 export type InstallerDefect = z.infer<typeof InstallerDefectSchema>;
 
@@ -97,6 +98,7 @@ export async function writeDemoRelease(
   await mkdir(folder, { recursive: true });
   const tool = `#!/bin/bash
 VERSION=${version}
+${defects.includes('runtime-by-name') ? 'bun --version >/dev/null || exit 127' : ':'}
 case "$1" in
   --version) echo "$VERSION";;
   status) printf '{"tool":"demo-tool","version":"%s","configured":false,"daemonState":"not-applicable","update":null}\\n' "$VERSION";;

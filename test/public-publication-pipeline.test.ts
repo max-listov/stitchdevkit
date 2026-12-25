@@ -410,7 +410,8 @@ describe('public publication pipeline', () => {
         action: 'installed',
         path: path.join(binDir, 'devkit'),
         configured: false,
-        warnings: [],
+        /* The folder of the command is one this test made, and no PATH has it. */
+        warnings: [expect.stringContaining(`${binDir} is not on PATH`)],
       });
 
       // Self-contained shim runs devkit --version and devkit status --json with isolated HOME and node root.

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import type { Actor } from '../../../src/actor.ts';
 import type { ReleaseAttemptNumber } from '../../../src/release-observability.ts';
+import { releaseRunEnvironment } from '../../../src/run-record.ts';
 import { resolveActorAsync } from '../actor/resolve.ts';
 import type { NpmRegistryFetch } from '../npm/contracts.ts';
 import type { verifyTrustedNpmPackages } from '../npm/verify.ts';
@@ -266,7 +267,11 @@ export async function runLibraryRelease(
     publicationRoot?: string;
     git?: ReleaseGit;
     journal?: PublicationConductorJournal;
-    run: (command: readonly [string, ...string[]]) => Promise<number>;
+    /** `environment` is for the command beside its own: it ties the runs of the stage to this release. */
+    run: (
+      command: readonly [string, ...string[]],
+      environment: Readonly<Record<string, string>>,
+    ) => Promise<number>;
     report?: (line: string) => void;
   },
 ): Promise<ConductedOutcome | { refusal: string }> {
@@ -373,7 +378,10 @@ export async function runLibraryRelease(
       name: stage.name,
       run: async () => {
         if (postPush) await requireHeadAtReleaseTags(git, tagNames, sha);
-        const exitCode = await input.run(stage.command);
+        const exitCode = await input.run(
+          stage.command,
+          releaseRunEnvironment(publicationId),
+        );
         if (exitCode === 0) {
           if (publishesRelease && publicReleaseUrl !== null) {
             publication.releaseUrl = publicReleaseUrl;

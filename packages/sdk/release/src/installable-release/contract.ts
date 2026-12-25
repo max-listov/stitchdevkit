@@ -3,6 +3,7 @@ import { z } from 'zod';
 /** What the proof looks at, in the order it runs. */
 const CheckIdSchema = z.enum([
   'first-install',
+  'bare-terminal',
   'brief-status',
   'update',
   'repeat',

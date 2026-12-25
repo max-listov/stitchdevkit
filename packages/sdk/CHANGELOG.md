@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.333.0 — 2026-12-25
+
+Says who started every run and what it spent, lists every project of a machine through one function, and starts on a clean Mac.
+
+### ⚠️ Breaking changes
+
+**Who must act:** Programs that read `readNodeRunHistory` of 0.332.0, and products that prove their installer with `devkit installable prove`.
+
+- `RunTime.status` has a third value, `aborted`: handle it where the runs of `readNodeRunHistory` are read.
+- `runLibraryRelease` calls `run` with a second argument, the environment of the stage: lay it over the environment of the command to have `releaseId` on its runs.
+- `devkit installable prove` has one more check, `bare-terminal`: the installed command must start with nothing but `HOME` and the programs of the system ([installable-release.md](../../docs/architecture/installable-release.md#prove-the-installer)).
+
+### Added
+
+- Read who started a run and what it took with `readNodeRunHistory`: the agent, the task, the wait for a place, CPU time, memory and the start of every step ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md#how-long-the-runs-of-a-label-take)).
+  - `parentId` and `releaseId` tie a release, its gate and the builds inside it together.
+  - `revision.tree` is the same for the same code, so a run repeated without an edit is seen.
+  - What was not measured is `null` and never zero. macOS gives CPU time and no memory.
+- Keep a run that was stopped or killed as `aborted`, with what it spent and the step it was cut at.
+- Read the runs of a period with `since` and `until`.
+- Show in `devkit run history --label <name>` who started each run.
+- Show the steps of one long program, a render or an upload, by its own lines: `devkit run --progress-match <regexp> --progress-total <n> -- <command>` ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md#steps-of-one-long-program)).
+  - `--progress-steps a,b,c` names the steps in place of a total.
+  - A program that exits 0 before it reached the total has failed, and the run exits 1.
+- List every project of a machine with `describeMachineProjects()` of `stitchdevkit/project`, or `devkit projects [--json]`: each once, its working half among its checkouts ([passport.md](../../docs/architecture/passport.md#from-a-machine-to-all-its-projects)).
+  - `devkit projects folder <directory>` names the folder of the repositories once for every tool of the machine. Without a name it is derived.
+
+### Fixed
+
+- Start `devkit` in a terminal without Bun on `PATH`: the installed command names the Bun of the installer by its path ([publication.md](../../docs/architecture/publication.md)).
+  - A machine installed with 0.332.0 or earlier gets it with the next `install.sh`.
+- Keep the name of the session on every run with steps. The file that holds it could be swept away while the run went on; now it stays, and `devkit run` writes it again when it is gone.
+  - `actor: { kind: 'unknown' }` says that nobody could be named; a run without `actor` has lost it.
+- Follow a release on a loaded machine: a reader that met its state file replaced three times in a row stopped with `launcher file was replaced during read`.
+- Read a service that has just started as its own program: for a moment systemd's executor was taken for it on a loaded machine.
+- End the processes of a desktop dev stack whose start failed: they were asked once and forgotten, and on a loaded machine one could live on without a record.
+- Find a Bun in `~/.bun/bin` during the installation when `PATH` does not have the folder.
+- Say in the `warnings` of the installer when the folder of the command is not on `PATH`.
+
 ## 0.332.0 — 2026-12-24
 
 Keeps how long every run and its steps took, says when one was slower than usual, and removes old releases beside one it cannot judge.

@@ -418,6 +418,7 @@ export async function startDesktopDevOwner(
       signalHandlers,
       signalsInstalled,
       childPid: child?.pid,
+      env: resolvedOptions.env,
       groupFile: stack.groupFile,
       groupFileWritten,
       fifoSink,

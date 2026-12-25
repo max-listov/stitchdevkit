@@ -4,7 +4,7 @@ description: Seal a folder of built files into a stitch-release/1 release, verif
 type: architecture
 status: active
 created: 2026-12-22 22:45 +04:00
-updated: 2026-12-22 23:57 +04:00
+updated: 2026-12-25 07:38 +04:00
 ---
 
 # A release an application can install
@@ -88,6 +88,7 @@ the first such release, build the tree once more under a lower version.
 | Check | What has to happen |
 |---|---|
 | `first-install` | exit 0, the report says `installed`, the command answers its version |
+| `bare-terminal` | the command answers its version with nothing but `HOME` and the programs of the system, Bun and Node not among them: that is the terminal of a clean machine |
 | `brief-status` | `status --brief --json` prints one line of the contract and exits 0 |
 | `update`, `repeat` | `updated`, then `noop` |
 | `downgrade` | exit 2, the newer version stays |

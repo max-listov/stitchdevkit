@@ -66,3 +66,41 @@ export const ProjectDescriptionSchema = z.object({
   presentation: ProjectFaceSchema.nullable(),
 });
 export type ProjectDescription = z.infer<typeof ProjectDescriptionSchema>;
+
+/** One project of a machine, or a repository no project claims (`project` is `null`). */
+export const MachineProjectSchema = ProjectDescriptionSchema.extend({
+  /** The checkout that stands for it: the project's source, else its first one by name. */
+  dir: z.string().min(1),
+});
+export type MachineProject = z.infer<typeof MachineProjectSchema>;
+
+/** The folder a machine keeps its repositories in, and every project there. */
+export const MachineProjectsSchema = z.discriminatedUnion('status', [
+  z.object({
+    status: z.literal('found'),
+    /** The folder, with links resolved. */
+    folder: z.string().min(1),
+    /** `declared`: the machine names it itself. `derived`: most of the checkouts asked about lie there. */
+    source: z.enum(['declared', 'derived']),
+    /** Each once, by project key; the repositories of no project after them, by directory. */
+    projects: z.array(MachineProjectSchema),
+    /** Folders below it that could not be read, or hold too much to be a folder of repositories. */
+    unread: z.array(z.string().min(1)),
+  }),
+  z.object({
+    status: z.literal('unknown'),
+    /**
+     * `not-declared`: the machine does not say and nothing leads to a folder. The rest are about the
+     * folder it names: the declaration is no path, nothing readable is there, or it is a home folder.
+     */
+    reason: z.enum([
+      'not-declared',
+      'declaration-invalid',
+      'folder-unreadable',
+      'folder-is-home',
+    ]),
+    /** For a person: what was read and what to do. */
+    detail: z.string().min(1),
+  }),
+]);
+export type MachineProjects = z.infer<typeof MachineProjectsSchema>;

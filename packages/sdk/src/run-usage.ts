@@ -1,0 +1,152 @@
+import { readdir, readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { z } from 'zod';
+import { loadOnDemand } from './load-on-demand.ts';
+
+/*
+ * What a run spent. The kernel gives a process the CPU time of the children it waited for, on Linux and
+ * on macOS alike, so a run is measured without a look at its processes one by one. A run in a scope of
+ * its own is also read from its cgroup, which counts a process nobody waited for and says the memory;
+ * the scope is gone with its last process, so it is sampled while it lives.
+ */
+const SAMPLE_MS = 1_000;
+/** The command enters its scope a moment after it is started. */
+const FIRST_SAMPLE_MS = 100;
+
+export const RunUsageSchema = z.object({
+  /** CPU time of the run and of everything it started; `null` where the system did not say. */
+  cpuMs: z.int().min(0).nullable(),
+  /**
+   * The most anonymous memory a sample of the scope saw, a sample a second; page cache is not in it.
+   * `null` for a run without a scope of its own, which is every run on macOS.
+   */
+  peakMemoryBytes: z.int().min(0).nullable(),
+});
+export type RunUsage = z.infer<typeof RunUsageSchema>;
+
+/** `struct rusage` begins with the user and the system time, each a `timeval` of 16 bytes. */
+const RUSAGE_BYTES = 256;
+const RUSAGE_CHILDREN = -1;
+const LIBC = new Map<NodeJS.Platform, string>([
+  ['linux', 'libc.so.6'],
+  ['darwin', 'libSystem.B.dylib'],
+]);
+
+let childrenCpu: Promise<() => number | null> | undefined;
+
+async function loadChildrenCpu(): Promise<() => number | null> {
+  const library = LIBC.get(process.platform);
+  if (typeof Bun === 'undefined' || library === undefined) return () => null;
+  // load-on-demand: bun:ffi exists only in Bun, and this module is loaded under Node too.
+  const { dlopen, FFIType } = await loadOnDemand(() => import('bun:ffi'));
+  const libc = dlopen(library, {
+    getrusage: { args: [FFIType.i32, FFIType.ptr], returns: FFIType.i32 },
+  });
+  return () => {
+    const usage = new Uint8Array(RUSAGE_BYTES);
+    if (libc.symbols.getrusage(RUSAGE_CHILDREN, usage) !== 0) return null;
+    const view = new DataView(usage.buffer);
+    const timeMs = (at: number) =>
+      Number(view.getBigInt64(at, true)) * 1_000 + view.getInt32(at + 8, true) / 1_000;
+    return timeMs(0) + timeMs(16);
+  };
+}
+
+/** CPU time of the children this process has waited for, with its own when it does the work itself. */
+async function cpuReader(own: boolean): Promise<() => number | null> {
+  childrenCpu ??= loadChildrenCpu();
+  // tolerates: a C library this process cannot open; the time is said as not measured, never as zero.
+  const children = await childrenCpu.catch(() => () => null);
+  return () => {
+    const waited = children();
+    if (waited === null || !own) return waited;
+    const { user, system } = process.cpuUsage();
+    return waited + (user + system) / 1_000;
+  };
+}
+
+// tolerates: a file of /proc or cgroupfs whose process or scope has ended; the sample is not taken.
+const textOrNull = (file: string): Promise<string | null> =>
+  readFile(file, 'utf8').catch(() => null);
+
+/** The cgroup of the scope `unit`, found by a child of this process that stands in it. */
+async function scopeDirectory(unit: string): Promise<string | null> {
+  // tolerates: no /proc to read; the scope is said as not measured.
+  const threads = await readdir('/proc/self/task').catch(() => []);
+  for (const thread of threads) {
+    const children = await textOrNull(`/proc/self/task/${thread}/children`);
+    for (const pid of children?.trim().split(' ') ?? []) {
+      const cgroup = pid === '' ? null : await textOrNull(`/proc/${pid}/cgroup`);
+      const line = cgroup?.split('\n').find((entry) => entry.startsWith('0::'));
+      if (line?.endsWith(`/${unit}`)) return path.join('/sys/fs/cgroup', line.slice(3));
+    }
+  }
+  return null;
+}
+
+function statOf(text: string | null, key: string): number | null {
+  const found = text === null ? null : new RegExp(`^${key} (\\d+)$`, 'mu').exec(text);
+  return found?.[1] === undefined ? null : Number(found[1]);
+}
+
+const larger = (left: number | null, right: number | null): number | null =>
+  left === null || right === null ? (left ?? right) : Math.max(left, right);
+
+export interface RunMeter {
+  /** What the run spent so far; `null` when nothing of it could be measured. */
+  read(): RunUsage | null;
+  stop(): void;
+}
+
+/**
+ * Measure everything this process starts from now on, and the scope `unit` when the run has one.
+ * `own`: this process is the run, not the one that watches over it.
+ */
+export async function startRunMeter(input: {
+  unit: string | null;
+  own: boolean;
+}): Promise<RunMeter> {
+  const { unit } = input;
+  const cpu = await cpuReader(input.own);
+  const before = cpu();
+  let scopeCpuMs: number | null = null;
+  let peakMemoryBytes: number | null = null;
+  let directory: string | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
+  const sample = async (scope: string): Promise<void> => {
+    directory ??= await scopeDirectory(scope);
+    if (directory !== null) {
+      const usec = statOf(
+        await textOrNull(path.join(directory, 'cpu.stat')),
+        'usage_usec',
+      );
+      const anon = statOf(await textOrNull(path.join(directory, 'memory.stat')), 'anon');
+      scopeCpuMs = larger(scopeCpuMs, usec === null ? null : usec / 1_000);
+      peakMemoryBytes = larger(peakMemoryBytes, anon);
+    }
+    if (!stopped) again(scope, SAMPLE_MS);
+  };
+  const again = (scope: string, afterMs: number): void => {
+    timer = setTimeout(() => void sample(scope), afterMs);
+    timer.unref();
+  };
+  if (unit !== null) again(unit, FIRST_SAMPLE_MS);
+  return {
+    read: () => {
+      const now = cpu();
+      /* Both count too little and never too much: a child nobody waited for, a last part of a second. */
+      const cpuMs = larger(
+        before === null || now === null ? null : now - before,
+        scopeCpuMs,
+      );
+      return cpuMs === null && peakMemoryBytes === null
+        ? null
+        : { cpuMs: cpuMs === null ? null : Math.round(cpuMs), peakMemoryBytes };
+    },
+    stop: () => {
+      stopped = true;
+      clearTimeout(timer);
+    },
+  };
+}

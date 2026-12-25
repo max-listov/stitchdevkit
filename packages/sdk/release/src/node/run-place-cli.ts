@@ -12,6 +12,7 @@ import {
 import { RunWorkloadError } from '../run/workload/errors.ts';
 import { KernelFileLockTimeoutError } from '../system/kernel-file-lock.ts';
 import { runShardedBunTest, runShardedBunTestInNodePlace } from './bun-test-shards.ts';
+import { countingCommand } from './counted-progress.ts';
 import { heldNodeRun } from './held-run.ts';
 import { runHistoryCli } from './run-history-cli.ts';
 import { NodeRunInterruptedError } from './run-place.ts';
@@ -82,6 +83,9 @@ export async function runNodePlaceCli(
   };
   // The command owns stdout. Runner diagnostics go to stderr in either mode.
   const report = (line: string) => console.error(line);
+  const runCommand = parsed.progress
+    ? countingCommand(parsed.progress, { label, kind, report })
+    : runNodeRunCommand;
   let commandStarted = false;
   try {
     if (parsed.planPath !== undefined) {
@@ -138,6 +142,7 @@ export async function runNodePlaceCli(
           ...(projectId === undefined ? {} : { projectId }),
           report,
           kind,
+          ...(task === undefined ? {} : { task }),
           failed: isFailedExit,
           ...(namedRunDirectory === undefined ? {} : { directory: namedRunDirectory }),
         },
@@ -161,7 +166,7 @@ export async function runNodePlaceCli(
             });
           }
           commandStarted = true;
-          return runNodeRunCommand(argv, environment);
+          return runCommand(argv, environment);
         },
       );
     if (parsed.shards !== undefined) {
@@ -206,7 +211,7 @@ export async function runNodePlaceCli(
     const execute: typeof runNodeRunCommand = async (...command) => {
       watch = await watchOutsideQueue();
       commandStarted = true;
-      return await runNodeRunCommand(...command);
+      return await runCommand(...command);
     };
     /*
      * A retry inside one place holds it between the attempts: measured, a place held 52 minutes for

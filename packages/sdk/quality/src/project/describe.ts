@@ -2,7 +2,7 @@ import { createProjectReader, type ProjectPictureContent } from './reader.ts';
 import type { ProjectDescription } from './schema.ts';
 
 /** One memory for the process: every caller of a program asks about the same checkouts. */
-const reader = createProjectReader();
+export const projectReader = createProjectReader();
 
 /**
  * Whose a directory is: its project, its repository, the project's checkouts beside it and the face
@@ -21,7 +21,7 @@ const reader = createProjectReader();
  * finds the files unchanged reads no content and starts no process.
  */
 export function describeProject(directory: string): Promise<ProjectDescription> {
-  return reader.describe(directory);
+  return projectReader.describe(directory);
 }
 
 /**
@@ -32,5 +32,5 @@ export function readProjectPicture(
   directory: string,
   sha256: string,
 ): Promise<ProjectPictureContent | null> {
-  return reader.picture(directory, sha256);
+  return projectReader.picture(directory, sha256);
 }

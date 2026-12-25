@@ -31,10 +31,24 @@ function run(
   const durationMs = (seconds.build + seconds.send) * 1_000;
   const startedMs = BASE + index * 3_600_000;
   const step = (name: string, wave: number, took: number) =>
-    ({ name, wave, status: 'passed', durationMs: took * 1_000 }) as const;
+    ({
+      name,
+      wave,
+      status: 'passed',
+      startedAt: null,
+      finishedAt: null,
+      durationMs: took * 1_000,
+    }) as const;
   return {
     schema: 'run-time/v1',
     id: crypto.randomUUID(),
+    parentId: null,
+    releaseId: null,
+    actor: null,
+    task: null,
+    queuedAt: null,
+    usage: null,
+    revision: null,
     label: 'deliver',
     project: 'example',
     kind: 'release',
@@ -219,9 +233,9 @@ test('the command shows the last runs of a label, or every label', async () => {
   expect((await ask('--label', 'deliver', '--limit', '2')).out).toEqual([
     'deliver · example: 4 run(s)',
     'usual time: 51.5 s, the median of the last 4 passed runs',
-    'ended              time        outcome  longest steps',
-    '2026-12-01 13:03Z  3 min 40 s  passed   send 3 min 0 s (usually 11.5 s), build 40.0 s',
-    '2026-12-01 12:00Z  51.0 s      passed   build 40.0 s, send 11.0 s',
+    'ended              time        outcome  by  longest steps',
+    '2026-12-01 13:03Z  3 min 40 s  passed   -   send 3 min 0 s (usually 11.5 s), build 40.0 s',
+    '2026-12-01 12:00Z  51.0 s      passed   -   build 40.0 s, send 11.0 s',
   ]);
   expect((await ask()).out).toEqual([
     'label    project  runs  usual   last        ended',

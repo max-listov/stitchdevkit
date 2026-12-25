@@ -11,6 +11,9 @@ import {
   LauncherPhaseSchema,
 } from './launcher-evidence.ts';
 
+/** Eight reopens, the last after 128 ms: a quarter of a second in all. */
+const LAST_REOPEN = 8;
+
 export async function readLauncherJson(file: string, maximum = 16_384): Promise<unknown> {
   const boundary = await createManagedFileBoundary({
     root: path.dirname(file),
@@ -36,7 +39,8 @@ export async function readLauncherJson(file: string, maximum = 16_384): Promise<
     return source;
   };
   // Atomic publication can unlink the opened inode during a stable read.
-  // Reopen at most twice; never decode a rejected snapshot or retry unsafe paths.
+  // Reopen a bounded number of times, later each time: on a loaded machine three opens in a row fell
+  // on three replacements. Never decode a rejected snapshot or retry unsafe paths.
   const source = await (async () => {
     for (let attempt = 0; ; attempt++) {
       try {
@@ -45,9 +49,10 @@ export async function readLauncherJson(file: string, maximum = 16_384): Promise<
         if (
           !(error instanceof ManagedFileError) ||
           error.code !== 'FILE_CHANGED' ||
-          attempt === 2
+          attempt === LAST_REOPEN
         )
           throw error;
+        await Bun.sleep(2 ** attempt);
       }
     }
   })();

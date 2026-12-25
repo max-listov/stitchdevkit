@@ -168,6 +168,17 @@ async function dispatchRepositoryToolSubcommand(input: {
     });
   }
 
+  if (command === 'projects') {
+    const { runMachineProjectsCli } = await loadOnDemand(
+      () => import('../../../quality/src/project/machine-cli.ts'),
+    );
+    return await runMachineProjectsCli(rest, {
+      cwd,
+      out: writeLine(dispatch.stdout),
+      err: writeLine(dispatch.stderr),
+    });
+  }
+
   if (command === 'preview') {
     const { runPackagePreviewCli } = await loadOnDemand(
       () => import('../../../src/package-preview-cli.ts'),

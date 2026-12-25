@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { BacklogClassificationSchema } from '../../../quality/src/backlog-classification.ts';
+import { MachineProjectsOutputSchema } from '../../../quality/src/project/machine-cli.ts';
 import {
   BatchLandManifestSchema,
   BatchLandReportSchema,
@@ -166,6 +167,7 @@ export const DevkitCliOutputSchemas = {
   update: NodeUpdateResultSchema,
   vendored: DevkitVendoredOutputSchema,
   preview: DevkitPreviewOutputSchema,
+  projects: MachineProjectsOutputSchema,
   run: DevkitRunOutputSchema,
   'apps-install': DevkitAppsInstallOutputSchema,
   apps: DevkitAppsOutputSchema,
@@ -214,6 +216,7 @@ export const DEVKIT_SUBCOMMANDS: readonly DevkitSubcommandName[] = Object.freeze
   'update',
   'vendored',
   'preview',
+  'projects',
   'run',
   'apps-install',
   'apps',
