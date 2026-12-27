@@ -14,7 +14,7 @@ import {
   type Node,
   type ObjectLiteralExpression,
   type SourceFile,
-} from 'typescript/unstable/ast';
+} from 'typescript/ast';
 import {
   type Finding,
   repositoryRoot,

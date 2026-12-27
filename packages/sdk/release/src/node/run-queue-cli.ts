@@ -105,6 +105,13 @@ const markOf = ({ outOfTurn, raised, shortPlace }: NodeQueueHolder): string =>
 const usually = (usualMs: number | null): string =>
   usualMs === null ? '' : `, usually ${formatRunSeconds(usualMs)}`;
 
+const holderUsually = (holder: NodeQueueHolder, observedAt: string): string => {
+  if (holder.usualMs === null) return '';
+  const elapsedMs = Date.parse(observedAt) - Date.parse(holder.admittedAt);
+  const pastUsual = Number.isFinite(elapsedMs) && elapsedMs >= holder.usualMs;
+  return `, usually ${formatRunSeconds(holder.usualMs)}${pastUsual ? ' (past usual)' : ''}`;
+};
+
 const holderNeedsOf = (holder: NodeQueueHolder): string =>
   holder.needs && holder.needs.length > 0 ? `, holds ${holder.needs.join(', ')}` : '';
 
@@ -134,7 +141,7 @@ export function renderNodeQueue(queue: NodeQueueSnapshot): string[] {
     `run places: ${queue.holders.filter(({ shortPlace }) => !shortPlace).length} of ${queue.concurrentRuns} held`,
     ...queue.holders.map(
       (holder) =>
-        `  runs   ${named(holder)}, since ${holder.admittedAt}${usually(holder.usualMs)}${holderNeedsOf(holder)}${markOf(holder)}`,
+        `  runs   ${named(holder)}, since ${holder.admittedAt}${holderUsually(holder, queue.observedAt)}${holderNeedsOf(holder)}${markOf(holder)}`,
     ),
     ...queue.waiters.map(
       (waiter) =>

@@ -166,7 +166,7 @@ test('prepared DevKit terminal CLI uses its owned declarations and grammar witho
     source.replace('return { target: input.target };', 'return { target: 123 };'),
   );
   const rejected = await run(typecheck, consumer);
-  expect(rejected.exitCode).toBe(1);
+  expect([1, 2]).toContain(rejected.exitCode);
   expect(rejected.stdout + rejected.stderr).toContain('verify.ts');
   expect(rejected.stdout + rejected.stderr).toContain('number');
   expect(rejected.stdout + rejected.stderr).toContain('string');

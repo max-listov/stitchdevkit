@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.334.1 — 2026-12-27
+
+Older releases failed to start when a project had a database check, upgrades could break Prisma pairs or overwrite formatting, and deploy checks repeated work. Releases now start cleanly, upgrades preserve formatting and lockstep pairs, and verified source checks carry over into deploy.
+
+### Fixed
+
+- Allow historical generations without `DEVKIT_RELEASE_GATE_HANDOFF_DIR` to activate cleanly during upgrades and rollbacks of projects declaring `reads: ['database']` gates.
+- Keep `prisma` and `@prisma/client` on the same major line during `devkit deps upgrade` and add an upgrade hint when Prisma 8 rejects removed v7 commands.
+- Preserve compact manifest formatting in `devkit deps upgrade`, recognize declared vendored archives and local paths, synchronize Biome's `$schema` version atomically with `@biomejs/biome`, and run `bun install` automatically in `devkit vendored --update` (with `--no-install` opt-out).
+- Record clean-tree source-gate proofs from `devkit release gate` so subsequent deploys reuse them without re-running source gates, and exclude `STITCHKIT_STEPS` and Bun invocation variables from source-gate environment digests.
+- Pass the `devkit` command into shared run admission from release runner invocations, omit stale ETAs and mark `(past usual)` when a queue holder exceeds its median duration, and label workspace cleanup as `build-workspace-cleanup` in build timing summaries.
+- Report SSH transport failures (exit 255) in node queries as connectivity or authentication errors instead of suggesting `devkit update`, and omit that hint on structured node refusals.
+- Verify built-in suite task requirements in `devkit quality declared-requirements` for canonical passports with no extra `rules.requiredFields`, removing the spurious warning after `devkit quality backlog --write`.
+
+### Changed
+
+- Update bundled and workspace dependencies to latest releases and adapt to Bun 1.5 and TypeScript 7.1.
+  - Bump `@stitchwire/client` (`0.39.0`), `oxc-parser` (`0.164.0`), `@modelcontextprotocol/client` (`2.6.0`), `stitchkit-tui` (`0.6.3`), `typescript` (`7.1.2`), `@types/bun` (`1.5.0`), `next` (`16.5.3`), and `playwright` (`1.66.1`).
+  - Support Bun 1.5 `aot-source` and `declaration` bundle output kinds and TypeScript 7.1 stable `typescript/ast` and `typescript/async` entrypoints.
+
 ## 0.334.0 — 2026-12-27
 
 Shows every development process on macOS under the name of its job, not as one more Bun or Node.

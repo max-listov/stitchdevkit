@@ -8,6 +8,7 @@ const judge = (exitCode: number | null, diagnostics: string) =>
 
 test('a pass is the control alone, refused by the compiler', () => {
   expect(judge(1, CONTROL)).toEqual([]);
+  expect(judge(2, CONTROL)).toEqual([]);
 });
 
 test('any other diagnostic is an export that does not compile, with the control still firing', () => {

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { DependencyPin } from '../../quality/src/passport-rules-schema.ts';
 import { readBoundedRegularFile, readBoundedRegularFileOrNull } from '../bounded-file.ts';
 import { workspaceManifestFiles } from '../consumer-install-roots.ts';
+import { updateManifestDependencySpec } from '../consumer-update/manifest-edit.ts';
 import { parseJsonOrNull } from '../json-text.ts';
 import { compareSemanticVersions } from '../semantic-version.ts';
 import { parseRangeForm, rangeFloor } from './range-form.ts';
@@ -197,11 +198,14 @@ export async function discoverProjectManifests(
   return { manifests, hasWorkspaces };
 }
 
-/** Return the skipped protocol prefix (e.g. `workspace:`, `file:`) when `spec` is not an npm registry version. */
+/** Return the skipped protocol prefix (e.g. `workspace:`, `file:`, `local path`) when `spec` is not an npm registry version. */
 export function skippedSpecProtocol(spec: string): string | null {
   const trimmed = spec.trim();
   for (const prefix of SKIPPED_SPEC_PREFIXES) {
     if (trimmed.startsWith(prefix)) return prefix;
+  }
+  if (trimmed.startsWith('./') || trimmed.startsWith('../') || trimmed.startsWith('/')) {
+    return 'local path';
   }
   return null;
 }
@@ -244,7 +248,7 @@ export function readUpgradeableSection(
   return parsed.data;
 }
 
-/** Rewrite only targeted dependency specs inside `doc`, preserving indentation and trailing newline. */
+/** Rewrite only targeted dependency specs inside `doc`, preserving surrounding formatting, indentation and trailing newline. */
 export function renderUpdatedManifest(
   doc: ManifestDocument,
   updates: ReadonlyArray<{
@@ -253,7 +257,8 @@ export function renderUpdatedManifest(
     readonly to: string;
   }>,
 ): string {
-  const nextRoot: Record<string, unknown> = { ...doc.data };
+  let text = doc.rawText;
+  const expected: Record<string, unknown> = { ...doc.data };
   const sectionCopies = new Map<UpgradeableDependencySection, Record<string, string>>();
   for (const update of updates) {
     let copy = sectionCopies.get(update.section);
@@ -261,12 +266,21 @@ export function renderUpdatedManifest(
       const existing = readUpgradeableSection(doc, update.section);
       copy = existing === null ? {} : { ...existing };
       sectionCopies.set(update.section, copy);
-      nextRoot[update.section] = copy;
+      expected[update.section] = copy;
     }
     copy[update.packageName] = update.to;
+    text = updateManifestDependencySpec({
+      text,
+      section: update.section,
+      name: update.packageName,
+      spec: update.to,
+      expected,
+    });
   }
-  const serialized = JSON.stringify(nextRoot, null, doc.indent);
-  return doc.trailingNewline ? `${serialized}\n` : serialized;
+  if (!doc.trailingNewline && text.endsWith('\n')) {
+    return text.replace(/\r?\n$/u, '');
+  }
+  return text;
 }
 
 /** A plan that would write a version below the current one, refused before anything is written. */

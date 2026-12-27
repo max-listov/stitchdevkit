@@ -6,6 +6,10 @@ import {
   transferWorkspaceOutputs,
   withStableBuildWorkspace,
 } from '../src/engine/stable-build-workspace.ts';
+import {
+  collectStageOperations,
+  type StageOperationSpan,
+} from '../src/engine/stage-operations.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -92,19 +96,27 @@ describe('a build workspace hands its outputs to the release', () => {
     };
 
     let nlinkDuringBuild = 0;
-    await withStableBuildWorkspace(
-      {
-        options: { project: { lockWaitSeconds: 10 } },
-        layout: { runtimeRoot: root, releaseRoot },
-        plan: planWithCache,
-      },
-      async (builtRoot) => {
-        nlinkDuringBuild = (await lstat(path.join(releaseRoot, '.passport.json'))).nlink;
-        await mkdir(path.join(builtRoot, '.next/cache'), { recursive: true });
-        await writeFile(path.join(builtRoot, '.next/cache/warm'), 'cached');
-      },
+    const spans: StageOperationSpan[] = [];
+    await collectStageOperations(spans, () =>
+      withStableBuildWorkspace(
+        {
+          options: { project: { lockWaitSeconds: 10 } },
+          layout: { runtimeRoot: root, releaseRoot },
+          plan: planWithCache,
+        },
+        async (builtRoot) => {
+          nlinkDuringBuild = (await lstat(path.join(releaseRoot, '.passport.json')))
+            .nlink;
+          await mkdir(path.join(builtRoot, '.next/cache'), { recursive: true });
+          await writeFile(path.join(builtRoot, '.next/cache/warm'), 'cached');
+        },
+      ),
     );
 
+    expect(spans.map((span) => span.id)).toEqual([
+      'build-workspace-sync',
+      'build-workspace-cleanup',
+    ]);
     expect(nlinkDuringBuild).toBe(2);
     expect((await lstat(path.join(releaseRoot, '.passport.json'))).nlink).toBe(1);
     expect((await lstat(path.join(releaseRoot, 'assets/logo.png'))).nlink).toBe(1);

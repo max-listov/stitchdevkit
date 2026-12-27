@@ -10,14 +10,14 @@ import { runEveryReleaseGate } from '../plan/gate-execution.ts';
 import { executeDirectSourceGateRun } from '../transports/direct-gate-evidence.ts';
 
 /** The ids of the gates the project declares `execution: 'source'`. */
-function sourceGateIds(project: RepositoryReleaseProject): string[] {
+export function sourceGateIds(project: RepositoryReleaseProject): string[] {
   return Object.entries(project.componentCommands?.gates ?? {})
     .filter(([, gate]) => gate.execution === 'source')
     .map(([id]) => id);
 }
 
 /** A plan naming every source gate, in their dependency order, and nothing else. */
-function everySourceGatePlan(
+export function everySourceGatePlan(
   project: RepositoryReleaseProject,
   gates: readonly string[],
 ): ComponentReleasePlan {

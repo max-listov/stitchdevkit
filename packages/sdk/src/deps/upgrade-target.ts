@@ -21,11 +21,21 @@ import type { RegistryPackageMetadata } from './stable-registry.ts';
  */
 
 type UpgradeDecision =
-  | { readonly kind: 'upgrade'; readonly version: string }
+  | {
+      readonly kind: 'upgrade';
+      readonly version: string;
+      /** Highest newer stable version excluded by `maxMajor`, when a major cap held it back. */
+      readonly cappedLatest?: string;
+    }
   /** The current version is the `latest` release: nothing to do and nothing to report. */
   | { readonly kind: 'up-to-date' }
   /** Nothing above the current version qualifies although it is not the `latest` release. */
-  | { readonly kind: 'stay'; readonly reason: string }
+  | {
+      readonly kind: 'stay';
+      readonly reason: string;
+      /** Highest newer stable version excluded by `maxMajor`, when a major cap held it back. */
+      readonly cappedLatest?: string;
+    }
   /** The metadata held only `latest`, and `latest` is not above the current version. */
   | { readonly kind: 'needs-full-metadata' };
 
@@ -45,6 +55,10 @@ function isValidVersion(version: string): boolean {
 
 function coreOf(version: string): string {
   return version.split('+')[0]?.split('-')[0] ?? version;
+}
+
+function majorOf(version: string): number {
+  return Number(coreOf(version).split('.')[0]);
 }
 
 function isPrerelease(version: string): boolean {
@@ -123,8 +137,10 @@ export function chooseUpgradeTarget(input: {
   readonly current: string;
   readonly metadata: RegistryPackageMetadata;
   readonly quarantine?: FreshVersionQuarantine;
+  /** Optional upper bound on the major version (e.g. keeping a CLI on its paired client's major). */
+  readonly maxMajor?: number;
 }): UpgradeDecision {
-  const { current, metadata } = input;
+  const { current, metadata, maxMajor } = input;
   const latest = taggedLatest(metadata);
   const ceiling =
     latest !== null && compareSemanticVersions(current, latest) <= 0 ? latest : null;
@@ -132,6 +148,7 @@ export function chooseUpgradeTarget(input: {
   /** Every candidate, too fresh or not: the stability check reads the gaps between them. */
   const window: string[] = [];
   let freshest: { version: string; publishedAt: string } | null = null;
+  let cappedLatest: string | null = null;
   for (const version of Object.keys(metadata.versions ?? {})) {
     if (!isValidVersion(version) || isDeprecated(metadata, version)) continue;
     if (
@@ -141,6 +158,12 @@ export function chooseUpgradeTarget(input: {
       continue;
     if (compareSemanticVersions(version, current) <= 0) continue;
     if (ceiling !== null && compareSemanticVersions(version, ceiling) > 0) continue;
+    if (maxMajor !== undefined && majorOf(version) > maxMajor) {
+      if (cappedLatest === null || compareSemanticVersions(version, cappedLatest) > 0) {
+        cappedLatest = version;
+      }
+      continue;
+    }
     window.push(version);
     const publishedAt = input.quarantine?.held(version) ?? null;
     if (publishedAt !== null) {
@@ -157,12 +180,25 @@ export function chooseUpgradeTarget(input: {
     eligible.sort(newestFirst),
     window.sort(newestFirst),
   );
-  if (settled !== null) return settled;
+  if (settled !== null) {
+    if (settled.kind === 'upgrade' && cappedLatest !== null) {
+      return { ...settled, cappedLatest };
+    }
+    return settled;
+  }
   if (freshest !== null && input.quarantine !== undefined)
     return {
       kind: 'stay',
       reason: `no version above ${current} is old enough for ${input.quarantine.rule}: ${freshest.version} was published ${freshest.publishedAt}`,
     };
+  if (cappedLatest !== null) {
+    if (metadata.complete === false) return { kind: 'needs-full-metadata' };
+    return {
+      kind: 'stay',
+      reason: `no stable, non-deprecated version above ${current} within major ${maxMajor} (latest is ${cappedLatest})`,
+      cappedLatest,
+    };
+  }
   if (latest !== null && ceiling !== null && isUsableRelease(metadata, latest))
     return { kind: 'up-to-date' };
   if (metadata.complete === false) return { kind: 'needs-full-metadata' };

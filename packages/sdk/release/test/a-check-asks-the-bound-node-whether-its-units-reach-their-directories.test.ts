@@ -2,8 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import path from 'node:path';
+import { z } from 'zod';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { writeFileExactMode } from '../../src/exact-mode-file.ts';
 import { createSystemdSupervisor } from '../src/adapters/systemd.ts';
 import { resolveReleaseObservationIdentity } from '../src/contract/observation.ts';
 import { SystemdManagedPolicySchema } from '../src/contract/systemd-policy.ts';
@@ -17,7 +19,7 @@ import {
   type AskNodeDirectories,
   checkNodeDirectories,
 } from '../src/release/check-node-directories.ts';
-import { NodeUnanswered } from '../src/transports/node-ask.ts';
+import { askDeploymentNode, NodeUnanswered } from '../src/transports/node-ask.ts';
 import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
@@ -328,4 +330,63 @@ describe('devkit check asks the bound node whether its units reach their directo
       'node-directory-profile-unavailable',
     );
   }, 120_000);
+
+  test('askDeploymentNode blames SSH transport on exit 255, preserves structured refusals, and suggests devkit update only on unknown remote commands', async () => {
+    const dir = await tempRoot('devkit-node-ask-ssh-');
+    const makeFakeSsh = async (name: string, script: string) => {
+      const file = path.join(dir, name);
+      await writeFileExactMode(file, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+      return file;
+    };
+    const ssh255 = await makeFakeSsh(
+      'ssh-255',
+      'echo "Permission denied (publickey)." >&2\nexit 255',
+    );
+    const sshRefusal = await makeFakeSsh(
+      'ssh-refusal',
+      'printf \'{"error":"node-profile-missing","details":{"message":"no profile"}}\\n\'\nexit 1',
+    );
+    const sshOldDevkit = await makeFakeSsh(
+      'ssh-old',
+      'echo "unknown command deployment-facts" >&2\nexit 2',
+    );
+    const ask = (ssh: string) =>
+      askDeploymentNode({
+        argv: ['apps', 'deployment-facts', 'app', 'primary', 'production', '--json'],
+        node: { mode: 'ssh', sshHost: 'prod-node' },
+        cwd: dir,
+        ssh,
+        schema: z.object({ ok: z.boolean() }),
+        maxBytes: 64 * 1024,
+      });
+
+    let err255: unknown = null;
+    try {
+      await ask(ssh255);
+    } catch (error) {
+      err255 = error;
+    }
+    expect(err255).toBeInstanceOf(NodeUnanswered);
+    expect(String(err255)).toContain('SSH failed before DevKit ran');
+    expect(String(err255)).not.toContain('devkit update');
+
+    let errRefusal: unknown = null;
+    try {
+      await ask(sshRefusal);
+    } catch (error) {
+      errRefusal = error;
+    }
+    expect(errRefusal).toBeInstanceOf(NodeUnanswered);
+    expect(String(errRefusal)).toContain('no profile');
+    expect(String(errRefusal)).not.toContain('devkit update');
+
+    let errOld: unknown = null;
+    try {
+      await ask(sshOldDevkit);
+    } catch (error) {
+      errOld = error;
+    }
+    expect(errOld).toBeInstanceOf(NodeUnanswered);
+    expect(String(errOld)).toContain('devkit update');
+  });
 });

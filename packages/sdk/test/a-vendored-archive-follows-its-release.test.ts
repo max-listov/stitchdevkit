@@ -22,6 +22,7 @@ import {
   updateVendoredArchives,
   VENDORED_ARCHIVES_FILE,
 } from '../src/vendored-archives.ts';
+import { runVendoredCli } from '../src/vendored-archives-cli.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -471,5 +472,56 @@ describe('a vendored archive follows its release', () => {
     );
     expect(exitCode).toBe(1);
     expect(`${stdout}${stderr}`).toContain('.devkit/vendored-archives.json is not there');
+  });
+
+  test('devkit vendored --update runs bun install for affected roots by default, and --no-install defers it', async () => {
+    const newBytes = 'updated kit 6.6.0';
+    const filesFor = () => ({
+      'vendor/kit-6.5.0.tgz': 'old kit',
+      'package.json': JSON.stringify({
+        name: 'fixture-vendored-install',
+        private: true,
+        dependencies: { kit: 'file:./vendor/kit-6.5.0.tgz' },
+      }),
+    });
+    const releaseCatalog = () =>
+      releases({
+        'owner/kit': {
+          tag: 'v6.6.0',
+          files: {
+            'kit-6.6.0.tgz': newBytes,
+            'kit-6.6.0.tgz.manifest.json': JSON.stringify({ sha256: sha256(newBytes) }),
+          },
+        },
+      }).source;
+
+    const autoRoot = await project([kit], filesFor());
+    const installedIn: string[] = [];
+    const lines: string[] = [];
+    const autoExit = await runVendoredCli([autoRoot, '--update'], {
+      stdout: (line) => lines.push(line),
+      source: releaseCatalog(),
+      runInstall: async (dir) => {
+        installedIn.push(dir);
+      },
+    });
+    expect(autoExit).toBe(0);
+    expect(installedIn).toEqual([path.resolve(autoRoot)]);
+    expect(lines).toContain('✓ bun install');
+    expect(lines).not.toContain('then: bun install');
+
+    const skipRoot = await project([kit], filesFor());
+    const skipInstalled: string[] = [];
+    const skipLines: string[] = [];
+    const skipExit = await runVendoredCli([skipRoot, '--update', '--no-install'], {
+      stdout: (line) => skipLines.push(line),
+      source: releaseCatalog(),
+      runInstall: async (dir) => {
+        skipInstalled.push(dir);
+      },
+    });
+    expect(skipExit).toBe(0);
+    expect(skipInstalled).toEqual([]);
+    expect(skipLines).toContain('then: bun install');
   });
 });

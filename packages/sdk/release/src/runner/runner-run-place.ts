@@ -194,6 +194,7 @@ export async function withRunnerNodeRunPlace(input: {
       label: sanitizeRunLabel(`${input.projectId}-${input.command}`),
       projectId: input.projectId,
       kind: RUNNER_COMMAND_KIND[input.command],
+      argv: ['devkit', input.command, ...input.args.slice(1)],
       runtimeMaxSeconds: RUNNER_RUNTIME_MAX_SECONDS,
       report,
       inside: async () => {

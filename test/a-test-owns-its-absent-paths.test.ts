@@ -5,7 +5,7 @@ import {
   isTemplateHead,
   type Node,
   type SourceFile,
-} from 'typescript/unstable/ast';
+} from 'typescript/ast';
 import { type Finding, scanFixture, scanRepository } from './fixtures/syntax-scan.ts';
 import { absentPath, temporaryRoots } from './fixtures/temp-root.ts';
 

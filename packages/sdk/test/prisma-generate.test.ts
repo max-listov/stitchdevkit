@@ -4,6 +4,7 @@ import path from 'node:path';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import { DevkitCliOutputSchemas } from '../release/src/cli/schemas.ts';
 import { runDevkitCli } from '../release/src/devkit-cli.ts';
+import { writeFileExactMode } from '../src/exact-mode-file.ts';
 import { generatePrismaClient } from '../src/prisma/generate.ts';
 import {
   parsePrismaGenerators,
@@ -447,6 +448,25 @@ describe('devkit prisma generate', () => {
     );
     await expect(resolvePrismaWorkspace({ cwd: escapeRoot })).rejects.toThrow(
       /escapes repository root/,
+    );
+
+    const v8Root = await tempRoot('prisma-v8-hint-');
+    const v8Counter = path.join(v8Root, 'runs.count');
+    const v8Pkg = await seedPrismaPackage({
+      root: v8Root,
+      pkgRel: '.',
+      counterFile: v8Counter,
+      schemaContent:
+        'generator client { provider = "prisma-client" output = "./src/generated" }\n',
+    });
+    const fakePrismaBin = path.join(v8Pkg, 'node_modules/.bin/prisma');
+    await writeFileExactMode(
+      fakePrismaBin,
+      '#!/bin/sh\necho "[CLI.V7_COMMAND] The generate command was removed in Prisma 8." >&2\nexit 1\n',
+      { mode: 0o755 },
+    );
+    await expect(generatePrismaClient({ cwd: v8Root })).rejects.toThrow(
+      /devkit prisma generate targets Prisma 7 or earlier.*prisma contract emit/,
     );
   });
 });

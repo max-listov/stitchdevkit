@@ -119,8 +119,18 @@ function generationProject(
   context: ReleaseProcessContext,
   generation: RuntimeGeneration,
 ): ReleaseProject {
+  /*
+   * `componentCommands` belongs to the candidate declaration, not to a sealed `RuntimeGeneration`:
+   * a serving process started before `DEVKIT_RELEASE_GATE_HANDOFF_DIR` existed (or before the
+   * project declared a `reads: ['database']` gate) never received it. Leaving `componentCommands`
+   * off the reconstructed generation lets historical observation and rollback succeed, while
+   * candidate bindings (`expectedEnvironment` + `assertExactBindingSnapshot`) still enforce the
+   * variable on new activations and `assertReleaseProcessBindingEnvironment` still validates its
+   * path whenever present.
+   */
+  const { componentCommands: _candidateCommands, ...project } = context.project;
   return {
-    ...context.project,
+    ...project,
     processes: [generation.process],
     environmentNames: {
       required: context.project.environmentNames?.required ?? [],

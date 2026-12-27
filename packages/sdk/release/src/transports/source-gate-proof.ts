@@ -85,6 +85,11 @@ const GATE_STATE_PLACEHOLDER = '/devkit-gate-state';
 const INVOCATION_ENVIRONMENT = new Set([
   'npm_lifecycle_event',
   'npm_lifecycle_script',
+  'npm_command',
+  'npm_execpath',
+  'npm_node_execpath',
+  'npm_package_json',
+  'STITCHKIT_STEPS',
   '_',
   'OLDPWD',
   'SHLVL',

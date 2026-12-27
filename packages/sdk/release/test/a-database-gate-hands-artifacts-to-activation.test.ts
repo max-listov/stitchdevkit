@@ -37,8 +37,11 @@ import {
 import { createRevisionBoundSystemdUnit } from '../src/supervisor/systemd-boot-binding.ts';
 import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import {
+  makeDependsOnBindings,
   makeDependsOnProject,
   OrderedSystemdDriver,
+  PREVIOUS_SHA,
+  seedDependsOnReleaseTree,
   TARGET_SHA,
 } from './fixtures/systemd-depends-on-fixture.ts';
 import { createReleaseFixture } from './project-fixture.ts';
@@ -433,5 +436,199 @@ describe('a database gate hands revision-bound artifacts to candidate activation
     /* Confirm canonical env names used above stay aligned. */
     expect(RELEASE_ROOT_ENV).toBe('DEVKIT_RELEASE_ROOT');
     expect(RELEASE_STATE_ROOT_ENV).toBe('DEVKIT_RELEASE_STATE_ROOT');
+  });
+
+  test('activating a database-gate release over a pre-handoff generation succeeds, enforces handoff on the candidate, and rolls back cleanly', async () => {
+    const runtimeRoot = await roots('gate-handoff-upgrade-');
+    const driver = new OrderedSystemdDriver();
+    const baseProject = makeDependsOnProject(runtimeRoot, driver, { withBoot: true });
+    const withDatabaseGates = boundReleaseProject({
+      ...baseProject,
+      componentCommands: {
+        gates: {
+          'database-state': {
+            executable: 'bun',
+            args: ['-e', 'process.exit(0)'],
+            phase: 'validate',
+            dependsOn: [],
+            reads: ['database'],
+          },
+        },
+        builds: {},
+      },
+    });
+    const previousRoot = await seedDependsOnReleaseTree(
+      runtimeRoot,
+      PREVIOUS_SHA,
+      baseProject,
+    );
+    const targetRoot = await seedDependsOnReleaseTree(
+      runtimeRoot,
+      TARGET_SHA,
+      withDatabaseGates,
+    );
+    const stateRoot = path.join(runtimeRoot, 'state');
+    const previousContext = {
+      project: baseProject,
+      sha: PREVIOUS_SHA,
+      releaseRoot: previousRoot,
+      currentLink: path.join(runtimeRoot, 'current'),
+      stateRoot,
+    };
+    const previousBindings = makeDependsOnBindings(PREVIOUS_SHA, previousRoot);
+    for (const process of baseProject.processes) {
+      const env = getReleaseProcessBindingEnvironment(baseProject, process.name, {
+        sha: PREVIOUS_SHA,
+        releaseRoot: previousRoot,
+        stateRoot,
+      });
+      expect(env[RELEASE_GATE_HANDOFF_DIR_ENV]).toBeUndefined();
+      const baseBinding = previousBindings[process.name];
+      if (!baseBinding) throw new Error(`missing binding ${process.name}`);
+      previousBindings[process.name] = {
+        ...baseBinding,
+        releaseEnvironment: env,
+      };
+      driver.seed(`${process.name}.service`, {
+        state: 'active',
+        pid: 4100 + baseProject.processes.indexOf(process),
+        restartCount: 0,
+        startedAt: 1000,
+        env,
+        cwd: previousRoot,
+        executable: '/usr/bin/env',
+        argv: ['/usr/bin/env', path.join(previousRoot, process.executable)],
+        unitBytes: null,
+      });
+    }
+
+    const targetContext = {
+      project: withDatabaseGates,
+      sha: TARGET_SHA,
+      releaseRoot: targetRoot,
+      currentLink: path.join(runtimeRoot, 'current'),
+      stateRoot,
+    };
+    const targetBindings = makeDependsOnBindings(TARGET_SHA, targetRoot);
+    for (const process of withDatabaseGates.processes) {
+      const env = getReleaseProcessBindingEnvironment(withDatabaseGates, process.name, {
+        sha: TARGET_SHA,
+        releaseRoot: targetRoot,
+        stateRoot,
+      });
+      expect(env[RELEASE_GATE_HANDOFF_DIR_ENV]).toBe(
+        candidateGateHandoffDirectoryFor(runtimeRoot, TARGET_SHA),
+      );
+      const baseTarget = targetBindings[process.name];
+      if (!baseTarget) throw new Error(`missing target binding ${process.name}`);
+      targetBindings[process.name] = {
+        ...baseTarget,
+        releaseEnvironment: env,
+      };
+    }
+
+    const before = await withDatabaseGates.processSupervisor.inspect(targetContext);
+    expect(before.api?.definitionCanonical).toBe(true);
+    expect(
+      before.api?.releaseEnvironment?.[RELEASE_GATE_HANDOFF_DIR_ENV],
+    ).toBeUndefined();
+
+    const upgraded = await withDatabaseGates.processSupervisor.activate(targetContext, {
+      sameRelease: false,
+      previouslyVerified: false,
+      targetBindingStrategy: 'disruptive',
+      selectedProcesses: ['api', 'worker', 'web'],
+      actions: { api: 'reconcile', worker: 'reconcile', web: 'reconcile' },
+      before,
+      bindings: targetBindings,
+      privateEnvironment: {},
+      switchCurrent: async () => {},
+      restoreCurrent: async () => {},
+    });
+    expect(upgraded.after.api?.releaseSha).toBe(TARGET_SHA);
+    expect(upgraded.after.api?.releaseEnvironment?.[RELEASE_GATE_HANDOFF_DIR_ENV]).toBe(
+      candidateGateHandoffDirectoryFor(runtimeRoot, TARGET_SHA),
+    );
+
+    /* Rolling back to the pre-handoff generation succeeds without demanding the handoff var. */
+    const rolledBack = await withDatabaseGates.processSupervisor.activate(
+      { ...previousContext, project: withDatabaseGates },
+      {
+        sameRelease: false,
+        previouslyVerified: true,
+        targetBindingStrategy: 'disruptive',
+        selectedProcesses: ['api', 'worker', 'web'],
+        actions: { api: 'reconcile', worker: 'reconcile', web: 'reconcile' },
+        before: upgraded.after,
+        bindings: previousBindings,
+        privateEnvironment: {},
+        switchCurrent: async () => {},
+        restoreCurrent: async () => {},
+      },
+    );
+    expect(rolledBack.after.api?.releaseSha).toBe(PREVIOUS_SHA);
+    expect(
+      rolledBack.after.api?.releaseEnvironment?.[RELEASE_GATE_HANDOFF_DIR_ENV],
+    ).toBeUndefined();
+
+    /* Negative control 1: candidate losing DEVKIT_RELEASE_GATE_HANDOFF_DIR after start is refused. */
+    const dropHandoffDriver = new OrderedSystemdDriver();
+    const originalWriteBinding = dropHandoffDriver.writeBinding.bind(dropHandoffDriver);
+    dropHandoffDriver.writeBinding = async (context, processName, environment) => {
+      const stripped = { ...environment };
+      if (processName === 'api') delete stripped[RELEASE_GATE_HANDOFF_DIR_ENV];
+      await originalWriteBinding(context, processName, stripped);
+    };
+    const dropProject = boundReleaseProject({
+      ...makeDependsOnProject(runtimeRoot, dropHandoffDriver, { withBoot: true }),
+      componentCommands: withDatabaseGates.componentCommands,
+    });
+    for (const process of baseProject.processes) {
+      const env = previousBindings[process.name]?.releaseEnvironment;
+      if (!env) throw new Error(`missing previous env ${process.name}`);
+      dropHandoffDriver.seed(`${process.name}.service`, {
+        state: 'active',
+        pid: 4200 + baseProject.processes.indexOf(process),
+        restartCount: 0,
+        startedAt: 1000,
+        env,
+        cwd: previousRoot,
+        executable: '/usr/bin/env',
+        argv: ['/usr/bin/env', path.join(previousRoot, process.executable)],
+        unitBytes: null,
+      });
+    }
+    const dropContext = { ...targetContext, project: dropProject };
+    const dropBefore = await dropProject.processSupervisor.inspect(dropContext);
+    let dropFailure: unknown = null;
+    try {
+      await dropProject.processSupervisor.activate(dropContext, {
+        sameRelease: false,
+        previouslyVerified: false,
+        targetBindingStrategy: 'disruptive',
+        selectedProcesses: ['api', 'worker', 'web'],
+        actions: { api: 'reconcile', worker: 'reconcile', web: 'reconcile' },
+        before: dropBefore,
+        bindings: targetBindings,
+        privateEnvironment: {},
+        switchCurrent: async () => {},
+        restoreCurrent: async () => {},
+      });
+    } catch (error) {
+      dropFailure = error;
+    }
+    expect(dropFailure).toBeInstanceOf(Error);
+    const dropCause = dropFailure instanceof Error ? dropFailure.cause : null;
+    expect(String(dropCause)).toContain(`missing ${RELEASE_GATE_HANDOFF_DIR_ENV}`);
+    const dropAfter = await dropProject.processSupervisor.inspect(dropContext);
+    expect(dropAfter.api?.releaseSha).toBe(PREVIOUS_SHA);
+
+    /* Negative control 2: a tampered handoff path on a running process is still refused. */
+    const apiUnit = driver.units.get('api.service');
+    if (!apiUnit) throw new Error('expected seeded api.service');
+    apiUnit.env[RELEASE_GATE_HANDOFF_DIR_ENV] = '/tmp/tampered-handoff';
+    await expect(
+      withDatabaseGates.processSupervisor.inspect(targetContext),
+    ).rejects.toThrow('Release gate handoff directory must be the revision-bound');
   });
 });

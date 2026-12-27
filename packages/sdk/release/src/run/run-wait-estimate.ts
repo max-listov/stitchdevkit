@@ -1,6 +1,3 @@
-/** A holder that has worked longer than it usually does is given this part of its usual time again. */
-const OVERDUE_PART = 0.1;
-
 interface HeldPlace {
   readonly usualMs: number | null;
   readonly elapsedMs: number;
@@ -12,13 +9,17 @@ interface Awaited {
   readonly short: boolean;
 }
 
-/** When each of the places is free, from what works in them; a run nobody knows the time of never ends. */
+/**
+ * When each of the places is free, from what works in them. A run of unknown length, or one that
+ * has already outlived its usual time, has no honest finish estimate and is treated as unknown
+ * instead of freezing a fabricated countdown forever.
+ */
 function freeAt(held: readonly HeldPlace[], places: number): number[] {
   const ends = held
     .map(({ usualMs, elapsedMs }) =>
-      usualMs === null
+      usualMs === null || elapsedMs >= usualMs
         ? Number.POSITIVE_INFINITY
-        : Math.max(usualMs - elapsedMs, usualMs * OVERDUE_PART),
+        : usualMs - elapsedMs,
     )
     .sort((left, right) => left - right)
     /* Above the number of places the first to end gives its place to nobody. */

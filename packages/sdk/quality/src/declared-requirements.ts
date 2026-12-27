@@ -6,6 +6,38 @@ import {
 } from './declared-requirements-shapes.ts';
 import { readPassport } from './passport.ts';
 import type { Passport } from './passport-schema.ts';
+import {
+  SUITE_TASK_REQUIREMENTS,
+  type SuiteTaskRequirement,
+} from './task-header-fields.ts';
+
+const OPEN_STAGES = ['inbox', 'planned', 'in-progress', 'icebox'] as const;
+
+/**
+ * Pick a stage where a presence requirement is exercised on its own. A requirement by `updated`
+ * cannot show its silent day-before on a stage where a sibling rule for the same field demands
+ * presence by `created` (e.g. `created` in `SUITE_TASK_REQUIREMENTS`).
+ */
+function stageForField(
+  requirement: Pick<SuiteTaskRequirement, 'field' | 'basis' | 'stages'>,
+  allFields: readonly Pick<SuiteTaskRequirement, 'field' | 'basis' | 'stages'>[],
+): string {
+  const allowed = requirement.stages ?? OPEN_STAGES;
+  if (requirement.basis !== 'updated') return allowed[0] ?? 'inbox';
+  const siblingByCreated = allFields.filter(
+    (other) =>
+      other !== requirement &&
+      other.field === requirement.field &&
+      (other.basis ?? 'created') === 'created',
+  );
+  const isolated = allowed.find(
+    (stage) =>
+      !siblingByCreated.some(
+        (other) => other.stages === undefined || other.stages.includes(stage),
+      ),
+  );
+  return isolated ?? allowed[0] ?? 'inbox';
+}
 
 /**
  * Whether the requirements a repository declares actually stop a task.
@@ -144,7 +176,18 @@ export async function inspectDeclaredRequirements(
   root: string,
 ): Promise<DeclaredRequirementReport> {
   const declaration = await readPassport(root);
-  const fields = declaration?.rules?.requiredFields ?? [];
+  const declaredFields = declaration?.rules?.requiredFields ?? [];
+  const declaredRoles = declaration?.rules?.requiredParticipantRoles ?? [];
+  /*
+   * A canonical passport adds only what goes beyond the suite — `backlog --write` removes copies
+   * of `SUITE_TASK_REQUIREMENTS`. When a repository declares a passport with no extra rules, the
+   * suite's own task requirements are what bind its backlog, so examine them instead of reporting
+   * that nothing is required.
+   */
+  const fields =
+    declaration !== null && declaredFields.length === 0 && declaredRoles.length === 0
+      ? SUITE_TASK_REQUIREMENTS
+      : declaredFields;
   const portable = portableDeclaration(declaration);
   const examined = declaration === null ? null : portable;
   /*
@@ -211,12 +254,14 @@ export async function inspectDeclaredRequirements(
     }
     const before = dayBefore(requirement.since);
     const byUpdate = requirement.basis === 'updated';
+    const stage = stageForField(requirement, fields);
     const boundary = await namedFields({
       declarationText,
       created: byUpdate ? before : day,
       updated: day,
       omit: requirement.field,
       fields,
+      stage,
     });
     const earlier = await namedFields({
       declarationText,
@@ -224,6 +269,7 @@ export async function inspectDeclaredRequirements(
       updated: before,
       omit: requirement.field,
       fields,
+      stage,
     });
     const outcome = requirementFailure({
       field: requirement.field,
@@ -241,7 +287,7 @@ export async function inspectDeclaredRequirements(
       unexamined: outcome?.unexamined ?? false,
     });
   }
-  for (const requirement of declaration?.rules?.requiredParticipantRoles ?? []) {
+  for (const requirement of declaredRoles) {
     const stage = requirement.stages?.[0] ?? 'inbox';
     const day = requirement.since.slice(0, 10);
     const token = requirement.roles.join('|');
@@ -318,12 +364,15 @@ export function describeDeclaredRequirements(report: DeclaredRequirementReport):
     ].join('\n');
   }
   if (failures.length === 0) {
-    return `✅ backlog declaration: ${report.outcomes
-      .map(
-        (outcome) =>
-          `${outcome.field} bites from ${outcome.since} and not the day before`,
-      )
-      .join(', ')}`;
+    const phrases = [
+      ...new Set(
+        report.outcomes.map(
+          (outcome) =>
+            `${outcome.field} bites from ${outcome.since} and not the day before`,
+        ),
+      ),
+    ];
+    return `✅ backlog declaration: ${phrases.join(', ')}`;
   }
   return [
     `❌ backlog declaration: ${failures.length} of ${report.outcomes.length} declared requirement(s) do not hold`,

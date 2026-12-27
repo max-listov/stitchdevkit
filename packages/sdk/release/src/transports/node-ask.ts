@@ -150,9 +150,15 @@ export async function askDeploymentNode<T>(input: {
       refusal === null && response.exitCode === 2
         ? parseAppsUnknownOption(response.stderr)
         : null;
+    const hint =
+      input.node.mode === 'ssh' && refusal === null && response.exitCode === 255
+        ? ` SSH failed before DevKit ran; check SSH connectivity and authentication to ${input.node.sshHost}.`
+        : refusal === null
+          ? ' A node whose DevKit predates the command answers it after `devkit update` there.'
+          : '';
     throw new NodeUnanswered(
       refusal?.code ?? null,
-      `${input.node.mode === 'ssh' ? input.node.sshHost : 'this node'} did not answer ${argv.join(' ')} (exit ${response.exitCode}): ${refusal?.message ?? childFailureText(response.stderr, response.stdout.trim() || 'no output')}. A node whose DevKit predates the command answers it after \`devkit update\` there.`,
+      `${input.node.mode === 'ssh' ? input.node.sshHost : 'this node'} did not answer ${argv.join(' ')} (exit ${response.exitCode}): ${refusal?.message ?? childFailureText(response.stderr, response.stdout.trim() || 'no output')}.${hint}`,
       unknownOption,
     );
   }

@@ -15,7 +15,7 @@ import {
   type NodeArray,
   type SourceFile,
   SyntaxKind,
-} from 'typescript/unstable/ast';
+} from 'typescript/ast';
 import { moduleSpecifiers } from '../packages/sdk/src/module-specifiers.ts';
 import { repositoryRoot, scanFixture, scanRepository } from './fixtures/syntax-scan.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';

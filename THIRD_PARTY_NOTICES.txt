@@ -6,7 +6,7 @@ Generated deterministically by scripts/dependency-inventory.ts.
 Total runtime packages: 22
 
 ================================================================================
-@modelcontextprotocol/client@2.5.0
+@modelcontextprotocol/client@2.6.0
 License: Apache-2.0
 --------------------------------------------------------------------------------
 The MCP project is undergoing a licensing transition from the MIT License to the Apache License, Version 2.0 ("Apache-2.0"). All new code and specification contributions to the project are licensed under Apache-2.0. Documentation contributions (excluding specifications) are licensed under CC-BY-4.0.
@@ -227,7 +227,7 @@ CC-BY-4.0. See https://creativecommons.org/licenses/by/4.0/legalcode for
 the full license text.
 
 ================================================================================
-@modelcontextprotocol/core@2.5.0
+@modelcontextprotocol/core@2.6.0
 License: Apache-2.0
 --------------------------------------------------------------------------------
 The MCP project is undergoing a licensing transition from the MIT License to the Apache License, Version 2.0 ("Apache-2.0"). All new code and specification contributions to the project are licensed under Apache-2.0. Documentation contributions (excluding specifications) are licensed under CC-BY-4.0.
@@ -654,13 +654,13 @@ Apache License
    limitations under the License.
 
 ================================================================================
-@oxc-parser/binding-linux-x64-gnu@0.163.0
+@oxc-parser/binding-linux-x64-gnu@0.164.0
 License: MIT
 --------------------------------------------------------------------------------
 Declared license: MIT
 
 ================================================================================
-@oxc-project/types@0.163.0
+@oxc-project/types@0.164.0
 License: MIT
 --------------------------------------------------------------------------------
 MIT License
@@ -687,7 +687,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-@stitchwire/client@0.37.1
+@stitchwire/client@0.39.0
 License: MIT
 --------------------------------------------------------------------------------
 MIT License
@@ -878,7 +878,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-oxc-parser@0.163.0
+oxc-parser@0.164.0
 License: MIT
 --------------------------------------------------------------------------------
 MIT License

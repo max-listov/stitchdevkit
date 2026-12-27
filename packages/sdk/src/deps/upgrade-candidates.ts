@@ -1,8 +1,12 @@
+import path from 'node:path';
 import type {
   DependencyPin,
   SignedTarballDependency,
 } from '../../quality/src/passport-rules-schema.ts';
 import { DEVKIT_PACKAGE_NAME } from '../package-identity.ts';
+import { compareSemanticVersions, SemanticVersionSchema } from '../semantic-version.ts';
+import { VENDORED_ARCHIVES_FILE, type VendoredArchive } from '../vendored-archives.ts';
+import { versionOf } from '../vendored-release-assets.ts';
 import type { LockedVersions } from './locked-versions.ts';
 import {
   parseRangeForm,
@@ -70,6 +74,50 @@ export interface PlannedRoot {
   readonly skipped: SkippedDependencyReport[];
   readonly held: HeldDependencyReport[];
   readonly tarballRefs: UnparsedTarballRef[];
+  /** Outdated-check exemptions for packages upgraded within a major cap while a newer major exists. */
+  readonly cappedOutdatedReasons: Map<string, string>;
+}
+
+/**
+ * Packages whose major version must not jump ahead of a paired runtime package declared in the
+ * same install root (for example `prisma` CLI 8 removed `prisma generate` while `@prisma/client`
+ * remains on 7.x).
+ */
+const LOCKSTEP_MAJOR_PAIRS: ReadonlyArray<{
+  readonly follower: string;
+  readonly anchor: string;
+}> = [{ follower: 'prisma', anchor: '@prisma/client' }];
+
+interface MajorCap {
+  readonly maxMajor: number;
+  readonly anchor: string;
+  readonly anchorVersion: string;
+}
+
+function majorOfVersion(version: string): number {
+  return Number((version.split('+')[0]?.split('-')[0] ?? version).split('.')[0]);
+}
+
+function matchingVendoredArchive(input: {
+  readonly projectRoot: string | undefined;
+  readonly manifestAbsPath: string;
+  readonly spec: string;
+  readonly archives: readonly VendoredArchive[] | undefined;
+}): VendoredArchive | null {
+  if (input.projectRoot === undefined || input.archives === undefined) return null;
+  const rawPath = input.spec.trim().replace(/^file:/u, '');
+  const resolved = path.resolve(path.dirname(input.manifestAbsPath), rawPath);
+  const basename = path.basename(resolved);
+  for (const archive of input.archives) {
+    const archiveDir = path.resolve(input.projectRoot, archive.directory);
+    if (
+      path.dirname(resolved) === archiveDir &&
+      versionOf(archive.asset, basename) !== null
+    ) {
+      return archive;
+    }
+  }
+  return null;
 }
 
 /** The version a dependency is at: the locked one when the range admits it, else the range floor. */
@@ -83,6 +131,8 @@ function classify(
   root: InstallRootInput,
   pins: Readonly<Record<string, DependencyPin>> | undefined,
   tarballSources: Readonly<Record<string, SignedTarballDependency>> | undefined,
+  vendoredArchives: readonly VendoredArchive[] | undefined,
+  projectRoot: string | undefined,
   plan: PlannedRoot,
 ): Candidate[] {
   const candidates: Candidate[] = [];
@@ -109,10 +159,22 @@ function classify(
             });
             continue;
           }
+          const vendored =
+            protocol === 'file:' || protocol === 'local path'
+              ? matchingVendoredArchive({
+                  projectRoot,
+                  manifestAbsPath: doc.absolutePath,
+                  spec: currentSpec,
+                  archives: vendoredArchives,
+                })
+              : null;
           plan.skipped.push({
             ...where,
             spec: currentSpec,
-            reason: `skipped ${protocol} spec`,
+            reason:
+              vendored !== null
+                ? `vendored archive (${vendored.name}) managed by ${VENDORED_ARCHIVES_FILE}; run \`devkit vendored --update\``
+                : `skipped ${protocol} spec`,
           });
           continue;
         }
@@ -230,6 +292,7 @@ async function chooseFor(
   read: ReturnType<typeof metadataReader>,
   policy: ReleaseAgePolicy | null,
   now: number,
+  maxMajor?: number,
 ) {
   const packageName = candidate.spec.registryName;
   if (releaseAgeApplies(policy, packageName)) {
@@ -238,18 +301,25 @@ async function chooseFor(
       current: candidate.current,
       metadata,
       quarantine: quarantineOf(policy, packageName, metadata, now),
+      ...(maxMajor === undefined ? {} : { maxMajor }),
     });
   }
   const decision = chooseUpgradeTarget({
     current: candidate.current,
     metadata: await read(candidate, 'first'),
+    ...(maxMajor === undefined ? {} : { maxMajor }),
   });
   return decision.kind === 'needs-full-metadata'
     ? chooseUpgradeTarget({
         current: candidate.current,
         metadata: await read(candidate, 'full'),
+        ...(maxMajor === undefined ? {} : { maxMajor }),
       })
     : decision;
+}
+
+function majorCapReason(cap: MajorCap, cappedLatest: string): string {
+  return `kept on major ${cap.maxMajor} to match ${cap.anchor} (${cap.anchorVersion}); latest ${cappedLatest} is a newer major`;
 }
 
 async function decide(
@@ -258,6 +328,7 @@ async function decide(
   plan: PlannedRoot,
   policy: ReleaseAgePolicy | null,
   now: number,
+  cap?: MajorCap,
 ) {
   const where = {
     relativeManifestPath: candidate.doc.relativePath,
@@ -279,7 +350,7 @@ async function decide(
   }
   let decision: Awaited<ReturnType<typeof chooseFor>>;
   try {
-    decision = await chooseFor(candidate, read, policy, now);
+    decision = await chooseFor(candidate, read, policy, now, cap?.maxMajor);
   } catch (error) {
     if (!(error instanceof RegistryPackageMissing)) throw error;
     held(
@@ -289,12 +360,26 @@ async function decide(
   }
   if (decision.kind === 'up-to-date') return;
   if (decision.kind !== 'upgrade') {
+    if (
+      decision.kind === 'stay' &&
+      cap !== undefined &&
+      decision.cappedLatest !== undefined
+    ) {
+      held(majorCapReason(cap, decision.cappedLatest));
+      return;
+    }
     held(
       decision.kind === 'stay'
         ? decision.reason
         : 'the registry answered only its latest version, twice',
     );
     return;
+  }
+  if (cap !== undefined && decision.cappedLatest !== undefined) {
+    plan.cappedOutdatedReasons.set(
+      candidate.packageName,
+      majorCapReason(cap, decision.cappedLatest),
+    );
   }
   const range =
     candidate.packageName === DEVKIT_PACKAGE_NAME
@@ -316,11 +401,66 @@ async function decide(
   });
 }
 
+/** Resolve the highest version an anchor package ends up at inside `root` after anchor planning. */
+function resolvedAnchorVersion(
+  root: InstallRootInput,
+  plan: PlannedRoot,
+  anchor: string,
+): string | null {
+  const versions: string[] = [];
+  for (const change of plan.changes) {
+    if (change.packageName !== anchor) continue;
+    if (
+      change.target !== undefined &&
+      SemanticVersionSchema.safeParse(change.target).success
+    ) {
+      versions.push(change.target);
+      continue;
+    }
+    const form = parseRangeForm(parseRegistrySpec(anchor, change.to).range);
+    if (form !== null) versions.push(rangeFloor(form));
+  }
+  for (const doc of root.manifests) {
+    for (const section of UPGRADEABLE_SECTIONS) {
+      const spec = readUpgradeableSection(doc, section)?.[anchor];
+      if (spec === undefined) continue;
+      const locked = root.locked.versionOf(doc.packageName, anchor);
+      const parsed = parseRegistrySpec(anchor, spec);
+      const form = parseRangeForm(parsed.range);
+      if (form !== null) {
+        versions.push(currentVersion(locked, parsed.range, form));
+      } else if (locked !== null && SemanticVersionSchema.safeParse(locked).success) {
+        versions.push(locked);
+      }
+    }
+  }
+  if (versions.length === 0) return null;
+  return versions.sort((left, right) => compareSemanticVersions(right, left))[0] ?? null;
+}
+
+function majorCapFor(
+  packageName: string,
+  root: InstallRootInput,
+  plan: PlannedRoot,
+): MajorCap | undefined {
+  const pair = LOCKSTEP_MAJOR_PAIRS.find((entry) => entry.follower === packageName);
+  if (pair === undefined) return undefined;
+  const anchorVersion = resolvedAnchorVersion(root, plan, pair.anchor);
+  if (anchorVersion === null) return undefined;
+  return {
+    maxMajor: majorOfVersion(anchorVersion),
+    anchor: pair.anchor,
+    anchorVersion,
+  };
+}
+
 /** Plan every registry dependency of one install root and collect declared `file:` tarball refs. */
 export async function planInstallRoot(input: {
   readonly root: InstallRootInput;
   readonly pins: Readonly<Record<string, DependencyPin>> | undefined;
   readonly tarballSources?: Readonly<Record<string, SignedTarballDependency>>;
+  readonly vendoredArchives?: readonly VendoredArchive[];
+  readonly projectRoot?: string;
   readonly fetchRegistryMetadata: RegistryMetadataFetcher;
   readonly concurrency: number;
   /** The time a quarantine of fresh versions is judged at. */
@@ -332,25 +472,50 @@ export async function planInstallRoot(input: {
     skipped: [],
     held: [],
     tarballRefs: [],
+    cappedOutdatedReasons: new Map(),
   };
-  const candidates = classify(input.root, input.pins, input.tarballSources, plan);
+  const candidates = classify(
+    input.root,
+    input.pins,
+    input.tarballSources,
+    input.vendoredArchives,
+    input.projectRoot,
+    plan,
+  );
   const read = metadataReader(input.fetchRegistryMetadata);
-  let cursor = 0;
-  const worker = async (): Promise<void> => {
-    for (
-      let candidate = candidates[cursor++];
-      candidate !== undefined;
-      candidate = candidates[cursor++]
-    )
-      await decide(
-        candidate,
-        read,
-        plan,
-        input.root.registryConfig.releaseAge,
-        input.now,
-      );
+  const followerNames = new Set(LOCKSTEP_MAJOR_PAIRS.map((pair) => pair.follower));
+  const primary = candidates.filter(
+    (candidate) => !followerNames.has(candidate.packageName),
+  );
+  const followers = candidates.filter((candidate) =>
+    followerNames.has(candidate.packageName),
+  );
+  const runBatch = async (
+    batch: readonly Candidate[],
+    capFor?: (candidate: Candidate) => MajorCap | undefined,
+  ): Promise<void> => {
+    let cursor = 0;
+    const worker = async (): Promise<void> => {
+      for (
+        let candidate = batch[cursor++];
+        candidate !== undefined;
+        candidate = batch[cursor++]
+      )
+        await decide(
+          candidate,
+          read,
+          plan,
+          input.root.registryConfig.releaseAge,
+          input.now,
+          capFor?.(candidate),
+        );
+    };
+    const workers = Math.max(1, Math.min(input.concurrency, batch.length));
+    await Promise.all(Array.from({ length: workers }, worker));
   };
-  const workers = Math.max(1, Math.min(input.concurrency, candidates.length));
-  await Promise.all(Array.from({ length: workers }, worker));
+  await runBatch(primary);
+  await runBatch(followers, (candidate) =>
+    majorCapFor(candidate.packageName, input.root, plan),
+  );
   return plan;
 }

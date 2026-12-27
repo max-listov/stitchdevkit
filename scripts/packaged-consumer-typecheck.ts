@@ -18,9 +18,9 @@ import { settleTogether } from '../packages/sdk/src/settle-together.ts';
  * Bump it deliberately.
  */
 export const PACKAGED_CONSUMER_TYPESCRIPT: Readonly<Record<string, string>> = {
-  typescript: '7.0.2',
-  '@types/bun': '1.4.5',
-  '@types/node': '26.5.1',
+  typescript: '7.1.2',
+  '@types/bun': '1.5.0',
+  '@types/node': '26.6.5',
 };
 
 /** One `tsc` run over the packaged consumer: it prints diagnostics only. */
@@ -59,7 +59,10 @@ export function judgePublicTypecheck(input: {
   const failures: string[] = [];
   if (unexpected.length !== 0)
     failures.push(`${input.label}: ${unexpected.join('\n')}\n${input.stderr}`);
-  if (input.exitCode !== 1 || errors.length === unexpected.length)
+  if (
+    (input.exitCode !== 1 && input.exitCode !== 2) ||
+    errors.length === unexpected.length
+  )
     failures.push(
       `${input.label}: strict negative control failed (${input.exitCode}): ${input.diagnostics}`,
     );

@@ -389,9 +389,8 @@ export async function withStableBuildWorkspace<T>(
       try {
         return await action(input.plan.workspaceRoot);
       } finally {
-        await replaceWorkspacePreservingUnmanagedCaches(
-          input.layout.runtimeRoot,
-          input.plan,
+        await measureStageOperation('build-workspace-cleanup', () =>
+          replaceWorkspacePreservingUnmanagedCaches(input.layout.runtimeRoot, input.plan),
         );
       }
     },

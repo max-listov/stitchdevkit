@@ -14,6 +14,7 @@ import { RUN_PROGRESS_ENVIRONMENT } from '../../src/run-progress-contract.ts';
 import { type RunTime, RunTimeSchema } from '../../src/run-times.ts';
 import { shortRunByItsMemory } from '../src/node/known-run.ts';
 import { admissionWaitsOut } from '../src/node/run-line.ts';
+import { renderNodeQueue } from '../src/node/run-queue-cli.ts';
 import { admitRun, type RunAdmissionOutcome } from '../src/run/admission.ts';
 import { changeRunRaises, enterRunQueue } from '../src/run/admission-queue.ts';
 import { NodeQueueSnapshotSchema } from '../src/run/node-queue.ts';
@@ -272,8 +273,72 @@ test('a wait is said from what the runs before it usually take, and only where t
       [waits(1), waits(2), waits(10), waits(10)],
     ),
   ).toEqual([1, 2, 5, 15]);
-  /* A run that takes longer than it does usually is given a tenth of that again. */
-  expect(estimate([held(30, 45), held(60, 0)], [waits(10)])).toEqual([3]);
+  /* A run that has already outlived its usual time has no honest finish estimate; only another known place sets an ETA. */
+  expect(estimate([held(30, 45), held(60, 0)], [waits(10)])).toEqual([60]);
+  expect(estimate([held(30, 45), held(20, 25)], [waits(10)])).toEqual([null]);
+  expect(
+    estimateRunWaits({
+      concurrentRuns: 1,
+      shortPlaces: 0,
+      holders: [held(4, 5)],
+      waiters: [waits(1)],
+    }),
+  ).toEqual([null]);
+  const overdueLines = renderNodeQueue(
+    NodeQueueSnapshotSchema.parse({
+      status: 'ok',
+      observedAt: new Date(BEGAN + 300_000).toISOString(),
+      concurrentRuns: 1,
+      shortPlaces: 1,
+      holders: [
+        {
+          id: '00000000-0000-4000-8000-000000000000',
+          label: 'long-gate',
+          pid: 1234,
+          project: 'app-alpha',
+          admittedAt: new Date(BEGAN).toISOString(),
+          memoryMb: 512,
+          scope: null,
+          launchedBy: null,
+          kind: 'gate',
+          initiator: null,
+          actor: null,
+          task: null,
+          outOfTurn: null,
+          raised: null,
+          shortPlace: false,
+          usualMs: 280_000,
+        },
+      ],
+      waiters: [
+        {
+          waitId: '00000000-0000-4000-8000-000000000001',
+          position: 1,
+          label: 'app-deploy',
+          pid: 5678,
+          project: 'app-alpha',
+          priority: 0,
+          waitingSince: new Date(BEGAN + 250_000).toISOString(),
+          waitSeconds: 7200,
+          scope: null,
+          launchedBy: null,
+          kind: 'release',
+          initiator: null,
+          actor: null,
+          task: null,
+          raised: null,
+          short: false,
+          usualMs: 45_000,
+          expectedWaitMs: null,
+          whyLong: null,
+          earlierDevkit: false,
+        },
+      ],
+      raises: [],
+    }),
+  );
+  expect(overdueLines.join('\n')).toContain('usually 4 min 40 s (past usual)');
+  expect(overdueLines.join('\n')).not.toContain('starts in about');
   /* Nobody waits for a place whose run nobody knows the length of. */
   expect(estimate([held(null, 5), held(10, 0)], [waits(null), waits(5)])).toEqual([
     10,

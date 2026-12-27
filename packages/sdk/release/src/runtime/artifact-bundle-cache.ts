@@ -86,6 +86,8 @@ const BundleOutputKindSchema = z.enum([
   'asset',
   'sourcemap',
   'bytecode',
+  'aot-source',
+  'declaration',
 ]);
 
 const BundleCacheInputSchema = z.strictObject({

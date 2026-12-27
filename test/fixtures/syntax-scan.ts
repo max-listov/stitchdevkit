@@ -1,8 +1,8 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { mapConcurrently } from 'stitchkit/primitives';
-import type { SourceFile } from 'typescript/unstable/ast';
-import { API } from 'typescript/unstable/async';
+import type { SourceFile } from 'typescript/ast';
+import { API } from 'typescript/async';
 
 /*
  * The one way a guard test reads this repository's sources as syntax trees. A guard states
@@ -32,27 +32,30 @@ async function scanProject(
   inspect: Inspect,
   scanned: Set<string>,
 ): Promise<Finding[]> {
-  const snapshot = await api.updateSnapshot({ openProject: configFile });
-  const project = snapshot
-    .getProjects()
-    .find((entry) => entry.configFileName === configFile);
-  if (!project) throw new Error(`typescript did not open ${configFile}`);
-  const targets: Array<{ absolute: string; relative: string }> = [];
-  for (const absolute of await project.program.getSourceFileNames()) {
-    const relative = path.relative(root, absolute);
-    if (relative.startsWith('..') || scanned.has(relative) || !scope(relative)) continue;
-    scanned.add(relative);
-    targets.push({ absolute, relative });
+  const snapshot = await api.createSnapshot({ openProjects: [configFile] });
+  try {
+    const project = snapshot.getConfiguredProject(configFile);
+    if (!project) throw new Error(`typescript did not open ${configFile}`);
+    const targets: Array<{ absolute: string; relative: string }> = [];
+    for (const absolute of await project.program.getSourceFileNames()) {
+      const relative = path.relative(root, absolute);
+      if (relative.startsWith('..') || scanned.has(relative) || !scope(relative))
+        continue;
+      scanned.add(relative);
+      targets.push({ absolute, relative });
+    }
+    const perFile = await mapConcurrently(targets, {
+      limit: SOURCE_FILE_FETCH_CONCURRENCY,
+      run: async ({ absolute, relative }) => {
+        const sourceFile = await project.program.getSourceFile(absolute);
+        if (!sourceFile) return [];
+        return inspect(relative, sourceFile);
+      },
+    });
+    return perFile.flat();
+  } finally {
+    await snapshot.dispose();
   }
-  const perFile = await mapConcurrently(targets, {
-    limit: SOURCE_FILE_FETCH_CONCURRENCY,
-    run: async ({ absolute, relative }) => {
-      const sourceFile = await project.program.getSourceFile(absolute);
-      if (!sourceFile) return [];
-      return inspect(relative, sourceFile);
-    },
-  });
-  return perFile.flat();
 }
 
 /** Every file of this repository `scope` accepts, inspected once, with the set of files read. */

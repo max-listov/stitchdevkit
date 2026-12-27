@@ -206,12 +206,69 @@ describe('a declared requirement is load-bearing', () => {
     expect(describeDeclaredRequirements(report)).toContain('declares no contract');
   });
 
-  test('a declaration requiring nothing is told so rather than called green', async () => {
+  test('a canonical declaration with no extra rules proves the suite requirements', async () => {
     const report = await inspectDeclaredRequirements(
       await repository({ backlogRoots: ['docs/backlog'] }),
     );
-    expect(report.loadBearing).toBe(false);
-    expect(describeDeclaredRequirements(report)).toContain('declares no required field');
+    expect(report.loadBearing).toBe(true);
+    expect(report.outcomes.length).toBeGreaterThanOrEqual(5);
+    expect(report.outcomes.every((outcome) => outcome.failure === null)).toBe(true);
+    const summary = describeDeclaredRequirements(report);
+    expect(summary).toStartWith('✅ backlog declaration:');
+    expect(summary).toContain('participants bites from');
+    expect(summary).toContain('category bites from');
+    expect(summary).toContain('priority bites from');
+    expect(summary.split('created bites from').length - 1).toBe(1);
+    expect(
+      describeDeclaredRequirements({
+        declaration: report.declaration,
+        outcomes: [],
+        loadBearing: false,
+      }),
+    ).toContain('declares no required field');
+  });
+
+  test('backlog --write removing suite copies leaves declared-requirements green without warnings', async () => {
+    const root = await repository({
+      requiredFields: [{ field: 'participants', since: '2026-09-01 23:02 +00:00' }],
+    });
+    await writeFile(
+      path.join(root, 'docs/backlog/inbox/2026-12-27-sample.md'),
+      [
+        '---',
+        'title: Sample task',
+        'description: Keeps the backlog non-empty so backlog --write exercises the passport.',
+        'status: inbox',
+        'created: 2026-12-27 10:00 +00:00',
+        'updated: 2026-12-27 10:00 +00:00',
+        'participants:',
+        '  - role: authored',
+        '    who: fixture runner',
+        '    at: 2026-12-27 10:00 +00:00',
+        'category: improvement',
+        'priority: normal',
+        '---',
+        '',
+        'body',
+        '',
+      ].join('\n'),
+    );
+    const cli = path.resolve(import.meta.dir, '../src/semantic-cli.ts');
+    const written = await runProcess(
+      ['bun', cli, 'backlog', '--write', root],
+      process.cwd(),
+    );
+    expect(written.exitCode).toBe(0);
+    expect(written.stdout).toContain('removed rules.requiredFields participants');
+    const passport = await Bun.file(path.join(root, '.passport.json')).json();
+    expect(passport.rules).toBeUndefined();
+    const checked = await runProcess(
+      ['bun', cli, 'declared-requirements', root],
+      process.cwd(),
+    );
+    expect(checked.exitCode).toBe(0);
+    expect(checked.stdout).toStartWith('✅ backlog declaration:');
+    expect(checked.stdout).not.toContain('⚠️');
   });
 
   /*

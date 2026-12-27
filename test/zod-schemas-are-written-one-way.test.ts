@@ -5,7 +5,7 @@ import {
   isRegularExpressionLiteral,
   type Node,
   type SourceFile,
-} from 'typescript/unstable/ast';
+} from 'typescript/ast';
 import { type Finding, scanFixture, scanRepository } from './fixtures/syntax-scan.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 

@@ -48,6 +48,7 @@ function fixture(
   updated: string,
   omit: string | null,
   fields: readonly { field: string }[],
+  stage: string,
 ): string {
   /*
    * What the suite requires of every task is always there: a passport cannot declare it again, and
@@ -56,13 +57,14 @@ function fixture(
    */
   const header = new Map<string, string[]>([
     ...statement('one declared field withheld'),
-    ['status', ['status: inbox']],
+    ['status', [`status: ${stage}`]],
     ['created', [`created: ${created}`]],
     ['updated', [`updated: ${updated}`]],
     ['participants', satisfied('participants')],
     ['category', ['category: improvement']],
     ['priority', ['priority: normal']],
   ]);
+  if (stage === 'done') header.set('completed', [`completed: ${updated}`]);
   for (const { field } of fields)
     if (!header.has(field)) header.set(field, satisfied(field));
   if (omit !== null) header.delete(omit);
@@ -76,14 +78,16 @@ export async function namedFields(input: {
   updated: string;
   omit: string | null;
   fields: readonly { field: string }[];
+  stage?: string;
 }): Promise<{ named: string[]; tasks: number }> {
+  const stage = input.stage ?? 'inbox';
   const root = await mkdtemp(path.join(tmpdir(), 'declared-requirements-'));
   try {
     await writeFile(path.join(root, PASSPORT_FILE), input.declarationText);
-    await mkdir(path.join(root, 'docs/backlog/inbox'), { recursive: true });
+    await mkdir(path.join(root, `docs/backlog/${stage}`), { recursive: true });
     await writeFile(
-      path.join(root, `docs/backlog/inbox/${input.created}-fixture.md`),
-      fixture(input.created, input.updated, input.omit, input.fields),
+      path.join(root, `docs/backlog/${stage}/${input.created}-fixture.md`),
+      fixture(input.created, input.updated, input.omit, input.fields, stage),
     );
     const report = await inspectBacklogContract({ root });
     return {

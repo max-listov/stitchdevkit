@@ -19,6 +19,8 @@ import {
 } from '../command.ts';
 import { orNullWhenAbsent } from '../fs-presence.ts';
 import { programNameOf } from '../process-names.ts';
+import { readVendoredArchives } from '../vendored-archives.ts';
+import { planBiomeSchemaSync, writeBiomeSchemaUpdates } from './biome-schema-sync.ts';
 import type { Environment } from './config-values.ts';
 import { projectInstallRoots } from './install-boundaries.ts';
 import { readLockedVersions, type SecondCopy } from './locked-versions.ts';
@@ -276,9 +278,10 @@ async function installAndVerify(input: {
         )
         .map((entry) => [entry.packageName, entry.reason]),
     ),
-    heldReasons: new Map(
-      input.plan.held.map((entry) => [entry.packageName, entry.reason]),
-    ),
+    heldReasons: new Map([
+      ...input.plan.held.map((entry) => [entry.packageName, entry.reason] as const),
+      ...input.plan.cappedOutdatedReasons.entries(),
+    ]),
   });
 }
 
@@ -303,6 +306,8 @@ export async function upgradeDependencies(
   const dependenciesPolicy = await loadValidatedPassportDependencies(root);
   const pins = dependenciesPolicy?.pin;
   const tarballSources = dependenciesPolicy?.tarballs;
+  // tolerates: malformed or absent .devkit/vendored-archives.json never blocks npm dependency upgrades.
+  const vendoredArchives = (await readVendoredArchives(root).catch(() => null))?.archives;
   const bearerToken =
     environment.GH_TOKEN?.trim() || environment.GITHUB_TOKEN?.trim() || undefined;
   const realProjectRoot = (await orNullWhenAbsent(() => realpath(root))) ?? root;
@@ -317,6 +322,8 @@ export async function upgradeDependencies(
         root: installRoot,
         pins,
         ...(tarballSources !== undefined ? { tarballSources } : {}),
+        ...(vendoredArchives !== undefined ? { vendoredArchives } : {}),
+        projectRoot: root,
         fetchRegistryMetadata,
         concurrency,
         now: (options.now ?? Date.now)(),
@@ -389,6 +396,12 @@ export async function upgradeDependencies(
     ...(options.signal !== undefined ? { signal: options.signal } : {}),
   });
 
+  const biomeSchemaUpdates = await planBiomeSchemaSync({
+    projectRoot: root,
+    installRoots: roots.map((installRoot) => installRoot.installRoot),
+    changes,
+  });
+
   /* All or nothing: a failure after the first write puts every manifest, lockfile and tarball back. */
   const beforeByPath = new Map<string, FileBefore>();
   const snapshotBefore = async (file: string): Promise<void> => {
@@ -396,6 +409,8 @@ export async function upgradeDependencies(
     beforeByPath.set(file, await fileBefore(file));
   };
   for (const doc of manifests) await snapshotBefore(doc.absolutePath);
+  for (const schemaUpdate of biomeSchemaUpdates)
+    await snapshotBefore(schemaUpdate.absolutePath);
   for (const installRoot of roots)
     for (const lockfile of LOCKFILES)
       await snapshotBefore(path.join(installRoot.installRoot, lockfile));
@@ -418,6 +433,7 @@ export async function upgradeDependencies(
       await writeFileAtomic(write.targetPath, bytes, { mode: 0o644 });
     }
     manifestsUpdated = await writeManifests(manifests, changes);
+    await writeBiomeSchemaUpdates(biomeSchemaUpdates);
     for (const [index, installRoot] of roots.entries()) {
       const plan = plans[index];
       if (plan === undefined) continue;

@@ -7,6 +7,7 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { canonicalDigest } from '../../src/canonical-json.ts';
 import { defineReleaseProject, repositoryHalf } from '../src/contract/project.ts';
 import { runLocalReleaseCheck } from '../src/runner/local-check.ts';
+import { runRepositoryGate } from '../src/runner/runner-gate.ts';
 import {
   carrySourceGateProof,
   describeSourceGateProofLookup,
@@ -137,7 +138,13 @@ describe('a recorded green run stands for a release only when its whole key matc
       gates: ['service-gate'],
       fromScratch: true,
       runId: 'release-check-1',
-      ambient: { ...ambient, npm_lifecycle_event: 'release:check', DEVKIT_NODE_RUN: '1' },
+      ambient: {
+        ...ambient,
+        npm_lifecycle_event: 'release:check',
+        npm_command: 'run-script',
+        STITCHKIT_STEPS: '/tmp/steps.ndjson',
+        DEVKIT_NODE_RUN: '1',
+      },
     });
     const found = await findSourceGateProof({
       ...b,
@@ -425,6 +432,58 @@ describe('`release:check` proves the source gates where a release counts them', 
     expect(await readFile(runs, 'utf8')).toBe('ran\nran\n');
     expect(release.lines.find((line) => line.startsWith('→ source gates:'))).toStartWith(
       '→ source gates: counted the green run release-check-',
+    );
+  }, 300_000);
+
+  test('`devkit release gate` on a clean tree records its source-gate run and deploy counts it; a dirty tree records nothing', async () => {
+    const fixture = await createLoopbackDeployFixture({ sourceGate: true });
+    const runs = path.join(fixture.runtimeRoot, 'operator-source-gate-runs');
+    const proofs = path.join(fixture.operatorStateRoot, 'source-gate-proofs');
+    const gate = () =>
+      released(() =>
+        runRepositoryGate({
+          project: repositoryHalf(fixture.config.project),
+          projectRoot: fixture.projectRoot,
+          args: ['gate', '--local'],
+          capabilities: {
+            operatorStateRoot: fixture.operatorStateRoot,
+          },
+        }),
+      );
+
+    await writeFile(path.join(fixture.projectRoot, 'untracked.txt'), 'dirty\n');
+    const dirty = await gate();
+    expect(dirty.lines).toContain(
+      '→ source gates: run in the working tree; nothing is recorded for a release, because the tree is dirty (tracked=0 untracked=1)',
+    );
+    expect(
+      await Array.fromAsync(new Bun.Glob('*.json').scan({ cwd: proofs })).catch(() => []),
+    ).toEqual([]);
+    await rm(path.join(fixture.projectRoot, 'untracked.txt'));
+
+    const clean = await gate();
+    expect(clean.lines).toContain(
+      '→ source gates: run on the release bench, so a release of this tree counts them',
+    );
+    expect(await readFile(runs, 'utf8')).toBe('ran\nran\n');
+
+    const release = await released(() =>
+      executeDeployTransport({
+        config: fixture.config,
+        sha: fixture.sha,
+        invocationId: randomUUID(),
+        activeSha: null,
+        plan: loopbackReleasePlan,
+        mode: 'direct',
+        startedAt: new Date(),
+        orchestration: [],
+        executables: fixture.executables,
+      }),
+    );
+    expect(release.value.status).toBe('succeeded');
+    expect(await readFile(runs, 'utf8')).toBe('ran\nran\n');
+    expect(release.lines.find((line) => line.startsWith('→ source gates:'))).toStartWith(
+      '→ source gates: counted the green run release-gate-',
     );
   }, 300_000);
 });

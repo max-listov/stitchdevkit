@@ -468,4 +468,169 @@ describe('devkit deps CLI end-to-end', () => {
       registry.close();
     }
   }, 60_000);
+
+  test('keeps prisma on @prisma/client major, recognizes vendored/local paths, syncs biome $schema with rollback, and preserves compact package.json arrays', async () => {
+    const catalog: Record<string, RegistryPackageMetadata> = {
+      prisma: {
+        'dist-tags': { latest: '8.0.1' },
+        versions: vers('7.9.0', '7.10.1', '8.0.1'),
+      },
+      '@prisma/client': {
+        'dist-tags': { latest: '7.10.1' },
+        versions: vers('7.9.0', '7.10.1'),
+      },
+      '@biomejs/biome': pkgMeta('2.6.12', vers('2.6.11')),
+      'plain-lib': pkgMeta('1.2.0', vers('1.0.0')),
+    };
+
+    const compactManifest = [
+      '{',
+      '  "name": "fixture-prisma-app",',
+      '  "private": true,',
+      '  "keywords": ["alpha", "beta"],',
+      '  "release": {',
+      '    "audience": ["operators", "developers"]',
+      '  },',
+      '  "dependencies": {',
+      '    "@prisma/client": "7.9.0",',
+      '    "plain-lib": "^1.0.0",',
+      '    "vendored-file": "file:./vendor/kit/kit-0.4.0.tgz",',
+      '    "vendored-bare": "./vendor/kit/kit-0.4.0.tgz",',
+      '    "unlisted-local": "./vendor/other/local-1.0.0.tgz"',
+      '  },',
+      '  "devDependencies": {',
+      '    "@biomejs/biome": "2.6.11",',
+      '    "prisma": "7.9.0"',
+      '  }',
+      '}',
+      '',
+    ].join('\n');
+
+    const root = await writeTree({
+      'package.json': compactManifest,
+      'biome.json': `${JSON.stringify(
+        {
+          $schema: 'https://biomejs.dev/schemas/2.6.11/schema.json',
+          extends: ['./node_modules/stitchdevkit/quality/configs/biome.json'],
+        },
+        null,
+        2,
+      )}\n`,
+      '.devkit/vendored-archives.json': JSON.stringify({
+        schema: 'vendored-archives/v1',
+        archives: [
+          {
+            name: 'example kit',
+            directory: 'vendor/kit',
+            asset: 'kit-{version}.tgz',
+            source: {
+              kind: 'github-release',
+              repository: 'owner/example-kit',
+              checksum: { kind: 'sha256sums', file: 'SHA256SUMS' },
+            },
+          },
+        ],
+      }),
+    });
+
+    const outdatedTable = [
+      '│ Package        │ Current │ Update │ Latest │',
+      '│ prisma (dev)   │ 7.10.1  │ 7.10.1 │ 8.0.1  │',
+    ].join('\n');
+    const cmds: string[][] = [];
+    const upgraded = await upgradeDependencies({
+      cwd: root,
+      fetchRegistryMetadata: makeRegistryFetcher(catalog),
+      runCommand: makeStubRunner(outdatedTable, cmds),
+    });
+
+    expect(upgraded.status).toBe('ok');
+    expect(upgraded.remainingUnpinnedStable).toEqual([]);
+    expect(
+      upgraded.outdatedExempted.some((entry) => entry.row.packageName === 'prisma'),
+    ).toBe(true);
+
+    /* prisma moved from 7.9.0 to 7.10.1, NOT 8.0.1. */
+    const nextPkg = await readJson(root, 'package.json');
+    expect(nextPkg.dependencies['@prisma/client']).toBe('7.10.1');
+    expect(nextPkg.devDependencies.prisma).toBe('7.10.1');
+    expect(nextPkg.devDependencies['@biomejs/biome']).toBe('2.6.12');
+    expect(nextPkg.dependencies['plain-lib']).toBe('^1.2.0');
+
+    /* Compact single-line arrays survived untouched. */
+    const nextRaw = await readFile(path.join(root, 'package.json'), 'utf8');
+    expect(nextRaw).toContain('"keywords": ["alpha", "beta"],');
+    expect(nextRaw).toContain('"audience": ["operators", "developers"]');
+
+    /* biome.json $schema synced to 2.6.12. */
+    const nextBiome = await readJson(root, 'biome.json');
+    expect(nextBiome.$schema).toBe('https://biomejs.dev/schemas/2.6.12/schema.json');
+
+    /* Both file: and bare ./ vendored archive specs name devkit vendored --update, never compound-range. */
+    expect(
+      upgraded.skipped.find((entry) => entry.packageName === 'vendored-file')?.reason,
+    ).toContain('devkit vendored --update');
+    expect(
+      upgraded.skipped.find((entry) => entry.packageName === 'vendored-bare')?.reason,
+    ).toContain('devkit vendored --update');
+    expect(
+      upgraded.skipped.find((entry) => entry.packageName === 'unlisted-local')?.reason,
+    ).toBe('skipped local path spec');
+
+    /* Second pass when prisma is already 7.10.1 holds it cleanly on major 7. */
+    const heldRun = await upgradeDependencies({
+      cwd: root,
+      fetchRegistryMetadata: makeRegistryFetcher(catalog),
+      runCommand: makeStubRunner(outdatedTable, cmds),
+    });
+    expect(heldRun.status).toBe('ok');
+    expect(
+      heldRun.held.find((entry) => entry.packageName === 'prisma')?.reason,
+    ).toContain('kept on major 7 to match @prisma/client (7.10.1)');
+
+    /* Negative control 1: prisma WITHOUT @prisma/client upgrades freely to 8.0.1. */
+    const standaloneRoot = await writeTree({
+      'package.json': pkg('fixture-prisma-8', {
+        devDependencies: { prisma: '7.10.1' },
+      }),
+    });
+    const standalone = await upgradeDependencies({
+      cwd: standaloneRoot,
+      fetchRegistryMetadata: makeRegistryFetcher(catalog),
+      runCommand: makeStubRunner('', []),
+    });
+    expect(standalone.status).toBe('ok');
+    expect((await readJson(standaloneRoot, 'package.json')).devDependencies.prisma).toBe(
+      '8.0.1',
+    );
+
+    /* Negative control 2: failed bun install rolls back biome.json $schema alongside package.json. */
+    const rollbackRoot = await writeTree({
+      'package.json': pkg('fixture-biome-rollback', {
+        devDependencies: { '@biomejs/biome': '2.6.11' },
+      }),
+      'biome.json': `${JSON.stringify(
+        { $schema: 'https://biomejs.dev/schemas/2.6.11/schema.json' },
+        null,
+        2,
+      )}\n`,
+    });
+    const failingRunner: DepsCommandRunner = async () => ({
+      exitCode: 1,
+      signal: null,
+      descendantsStopped: false,
+      stdout: new Uint8Array(),
+      stderr: new TextEncoder().encode('simulated install failure'),
+    });
+    await expect(
+      upgradeDependencies({
+        cwd: rollbackRoot,
+        fetchRegistryMetadata: makeRegistryFetcher(catalog),
+        runCommand: failingRunner,
+      }),
+    ).rejects.toThrow(/deps-upgrade-rolled-back:.*biome\.json/);
+    expect((await readJson(rollbackRoot, 'biome.json')).$schema).toBe(
+      'https://biomejs.dev/schemas/2.6.11/schema.json',
+    );
+  });
 });

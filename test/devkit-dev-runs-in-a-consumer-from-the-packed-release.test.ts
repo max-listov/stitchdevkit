@@ -335,7 +335,7 @@ describe('devkit dev from the packed release in a consumer', () => {
         'former-import.ts TS2305',
         'wrong-field.ts TS2322',
       ]);
-      expect(checked.exitCode, resolution).toBe(1);
+      expect([1, 2], resolution).toContain(checked.exitCode);
     }
   }, 300_000);
 });

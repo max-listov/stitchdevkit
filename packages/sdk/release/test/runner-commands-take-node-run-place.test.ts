@@ -22,6 +22,7 @@ describe('release runner check and gate commands take the shared node run place'
     let ranInline = 0;
     let capturedLabel = '';
     let capturedProject: string | undefined;
+    let capturedPlaceArgv: readonly string[] | undefined;
     let capturedArgv: readonly string[] = [];
     let capturedEnv: CommandEnvironment | undefined;
 
@@ -41,6 +42,7 @@ describe('release runner check and gate commands take the shared node run place'
         withPlace: async (input) => {
           capturedLabel = input.label;
           capturedProject = input.projectId;
+          capturedPlaceArgv = input.argv;
           const value = await input.granted({
             held: {
               unit: 'devkit-run-0123456789ab.scope',
@@ -68,6 +70,7 @@ describe('release runner check and gate commands take the shared node run place'
     expect(ranInline).toBe(0);
     expect(capturedLabel).toBe('sample-app-release-check');
     expect(capturedProject).toBe('sample-app');
+    expect(capturedPlaceArgv).toEqual(['devkit', 'release-check']);
     expect(capturedArgv).toEqual([
       'systemd-run',
       '--scope',
@@ -437,6 +440,7 @@ describe('release runner check and gate commands take the shared node run place'
     let startedChild = false;
     let capturedLabel = '';
     let capturedKind: string | undefined;
+    let capturedPlaceArgv: readonly string[] | undefined;
     let capturedArgv: readonly string[] = [];
     let capturedEnv: CommandEnvironment | undefined;
 
@@ -466,6 +470,7 @@ describe('release runner check and gate commands take the shared node run place'
         withPlace: async (input) => {
           capturedLabel = input.label;
           capturedKind = input.kind;
+          capturedPlaceArgv = input.argv;
           enteredQueue = true;
           await slotHeld;
           const value = await input.granted({
@@ -506,6 +511,7 @@ describe('release runner check and gate commands take the shared node run place'
     expect(startedChild).toBe(true);
     expect(capturedLabel).toBe('sample-app-deploy');
     expect(capturedKind).toBe('release');
+    expect(capturedPlaceArgv).toEqual(['devkit', 'deploy', '--component', 'backend']);
     expect(capturedArgv).toEqual([
       'systemd-run',
       '--scope',

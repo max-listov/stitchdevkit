@@ -25,6 +25,8 @@ export interface RunnerContext {
     write?: (line: string) => void;
     /** The root the node's policy and apps profile live under; `/` (or `DEVKIT_NODE_ROOT`) by default. */
     targetRoot?: string;
+    /** Local operator state root for source-gate proofs and caches; `operatorStateRoot()` by default. */
+    operatorStateRoot?: string;
   };
 }
 

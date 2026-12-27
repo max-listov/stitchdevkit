@@ -421,7 +421,13 @@ export async function generatePrismaClient(
       const stdout = commandText(outcome, 'stdout', { trim: true });
       const detail =
         stderr || stdout || `exit ${outcome.exitCode ?? outcome.signal ?? 'unknown'}`;
-      throw new CodedError('prisma-generate-failed', `prisma generate failed: ${detail}`);
+      const prisma8Hint = detail.includes('CLI.V7_COMMAND')
+        ? ' (devkit prisma generate targets Prisma 7 or earlier with @prisma/client; Prisma 8 removed `prisma generate` in favor of `prisma contract emit` with @prisma/orm-postgres — keep `prisma` on the same major as `@prisma/client`)'
+        : '';
+      throw new CodedError(
+        'prisma-generate-failed',
+        `prisma generate failed: ${detail}${prisma8Hint}`,
+      );
     }
 
     let totalWritten = 0;
