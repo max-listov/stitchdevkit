@@ -18,6 +18,37 @@ const TAR_TIMEOUT_MS = 60_000;
 const TAR_MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 /** Upper bound on architectures in a universal Mach-O fat header; distinguishes from Java `.class` (`0xcafebabe`). */
 const MAX_FAT_ARCHES = 32;
+/** Default ceiling for waiting on Apple CloudKit ticket propagation for standalone Mach-O binaries. */
+const DEFAULT_CLOUDKIT_MAX_WAIT_MS = 360_000;
+const DEFAULT_CLOUDKIT_INITIAL_DELAY_MS = 15_000;
+const DEFAULT_CLOUDKIT_MAX_DELAY_MS = 30_000;
+/**
+ * `codesign --check-notarization -R=notarized` exits 3 with this diagnostic while Apple's CloudKit
+ * CDN is still propagating a freshly accepted ticket for an unstapled standalone Mach-O binary.
+ */
+const CLOUDKIT_TICKET_PENDING = /test-requirement:\s*code failed to satisfy/i;
+/** Containers that carry stapled tickets locally and never wait on CloudKit propagation. */
+const STAPLED_CONTAINER = /\.(?:app|dmg|pkg)$/i;
+
+export interface NotarizationCheckOptions {
+  /** Progress line callback for visible Apple CloudKit propagation waits. */
+  readonly say?: (line: string) => void;
+  /** Maximum time in ms to retry standalone Mach-O CloudKit propagation (defaults to 360,000 ms). Set `0` to disable retries. */
+  readonly maxWaitMs?: number;
+  /** Initial retry delay in ms (defaults to 15,000 ms). */
+  readonly initialDelayMs?: number;
+  /** Maximum retry delay in ms (defaults to 30,000 ms). */
+  readonly maxDelayMs?: number;
+  /** Clock function for retry budgeting; defaults to `Date.now`. */
+  readonly now?: () => number;
+  /** Sleep function between retries; defaults to `setTimeout`. */
+  readonly sleep?: (ms: number) => Promise<void>;
+}
+
+const defaultSleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
 
 const MACHO_MAGICS = new Set([
   0xfeedface, // MH_MAGIC
@@ -74,24 +105,79 @@ async function verifyNotarizedFile(
   file: string,
   label: string,
   runner: MacosCommandRunner,
+  options: NotarizationCheckOptions = {},
 ): Promise<void> {
-  const { exitCode, stderr } = await runner.runCommand(CODESIGN_PATH, [
-    '--verify',
-    '--strict',
-    '--check-notarization',
-    '-R=notarized',
-    file,
-  ]);
-  if (exitCode !== 0)
+  const maxWaitMs = Math.max(0, options.maxWaitMs ?? DEFAULT_CLOUDKIT_MAX_WAIT_MS);
+  const initialDelayMs = Math.max(
+    1,
+    options.initialDelayMs ?? DEFAULT_CLOUDKIT_INITIAL_DELAY_MS,
+  );
+  const maxDelayMs = Math.max(
+    initialDelayMs,
+    options.maxDelayMs ?? DEFAULT_CLOUDKIT_MAX_DELAY_MS,
+  );
+  const now = options.now ?? Date.now;
+  const sleep = options.sleep ?? defaultSleep;
+  const canRetryCloudKit = !STAPLED_CONTAINER.test(file) && maxWaitMs > 0;
+  const startedAt = now();
+  let delayMs = initialDelayMs;
+  let attempt = 0;
+
+  while (true) {
+    attempt += 1;
+    const { exitCode, stderr } = await runner.runCommand(CODESIGN_PATH, [
+      '--verify',
+      '--strict',
+      '--check-notarization',
+      '-R=notarized',
+      file,
+    ]);
+    if (exitCode === 0) {
+      if (attempt > 1) {
+        const elapsedSec = Math.round(Math.max(0, now() - startedAt) / 1_000);
+        options.say?.(
+          `· notarization: Apple CloudKit ticket confirmed for ${label} on attempt ${attempt} (${elapsedSec}s)`,
+        );
+      }
+      return;
+    }
+
+    const elapsedMs = Math.max(0, now() - startedAt);
+    const remainingMs = maxWaitMs - elapsedMs;
+    if (
+      canRetryCloudKit &&
+      exitCode === 3 &&
+      CLOUDKIT_TICKET_PENDING.test(stderr) &&
+      remainingMs > 0
+    ) {
+      const waitMs = Math.min(delayMs, remainingMs);
+      const elapsedSec = Math.round(elapsedMs / 1_000);
+      const budgetSec = Math.round(maxWaitMs / 1_000);
+      const waitSec = Math.max(1, Math.round(waitMs / 1_000));
+      options.say?.(
+        `· notarization: waiting for Apple CloudKit ticket for ${label} (attempt ${attempt}, ${elapsedSec}s/${budgetSec}s; retrying in ${waitSec}s)`,
+      );
+      await sleep(waitMs);
+      delayMs = Math.min(maxDelayMs, Math.round(delayMs * 1.5));
+      continue;
+    }
+
+    const detail = stderr.trim();
+    const suffix =
+      attempt > 1
+        ? ` after ${attempt} attempts over ${Math.round(elapsedMs / 1_000)}s`
+        : '';
     throw new InstallableReleaseError(
       'installable-release-not-notarized',
-      `Apple has not notarized ${label}: ${stderr.trim()}`,
+      `Apple has not notarized ${label}${suffix}: ${detail}`,
     );
+  }
 }
 
 async function verifyNotarizedArchive(
   archive: string,
   runner: MacosCommandRunner,
+  options: NotarizationCheckOptions = {},
 ): Promise<void> {
   const name = path.basename(archive);
   const listed = await runFiniteCommand({
@@ -141,6 +227,7 @@ async function verifyNotarizedArchive(
           target,
           `${name} (${path.relative(scratch.root, target)})`,
           runner,
+          options,
         ),
       ),
     );
@@ -190,17 +277,20 @@ export async function notarizeRelease(options: NotarizeReleaseOptions): Promise<
 /**
  * Refuse a Mac program, application, or `.tar.gz`/`.tgz` archive holding Mac binaries that Apple has
  * not notarized. Every Mach-O binary and `.app` bundle inside an archive is verified, and an archive
- * with none is refused. It asks `codesign`, so it runs on a Mac.
+ * with none is refused. For standalone Mach-O binaries (which cannot be stapled), retries bounded
+ * Apple CloudKit ticket propagation (`exit 3` with `test-requirement: code failed to satisfy`) up to
+ * 6 minutes with visible backoff logs before failing closed. It asks `codesign`, so it runs on a Mac.
  */
 export async function requireNotarized(
   files: readonly string[],
   runner: MacosCommandRunner = createDefaultMacosCommandRunner(),
+  options: NotarizationCheckOptions = {},
 ): Promise<void> {
   await Promise.all(
     files.map((file) =>
       TAR_ARCHIVE.test(file)
-        ? verifyNotarizedArchive(file, runner)
-        : verifyNotarizedFile(file, path.basename(file), runner),
+        ? verifyNotarizedArchive(file, runner, options)
+        : verifyNotarizedFile(file, path.basename(file), runner, options),
     ),
   );
 }

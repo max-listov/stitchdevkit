@@ -15,6 +15,7 @@ export {
 export { type ReleaseLicensesOptions, releaseLicenses } from './licenses.ts';
 export type { RustLicenses, RustProgram } from './licenses-rust.ts';
 export {
+  type NotarizationCheckOptions,
   type NotarizeReleaseOptions,
   notarizeRelease,
   requireNotarized,

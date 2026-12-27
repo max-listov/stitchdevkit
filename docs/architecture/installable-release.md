@@ -4,7 +4,7 @@ description: Seal a folder of built files into a stitch-release/1 release, verif
 type: architecture
 status: active
 created: 2026-12-22 22:45 +04:00
-updated: 2026-12-27 05:18 +04:00
+updated: 2026-12-28 02:37 +04:00
 ---
 
 # A release an application can install
@@ -267,6 +267,8 @@ devkit installable notarize --product src/release.ts --path "dist/Demo Tool.app"
 
 `--folder` takes the programs of every Mac that `installer` names, all at the same time. An app that a program carries, and what an
 archive holds, is checked with `--path` before it is packed. A build script calls `notarizeRelease` for the same.
+
+Standalone Mach-O binaries cannot carry a stapled ticket, so `codesign --verify --strict --check-notarization -R=notarized` verifies them online through `syspolicyd` and Apple CloudKit, where freshly accepted tickets may take several minutes to propagate. `requireNotarized` (and `publishInstallableRelease` / `devkit installable publish`) retries `exit 3` `test-requirement: code failed to satisfy` on standalone Mach-O targets with bounded backoff (15–30 s up to 6 minutes, printing progress lines) while failing immediately on `.app`/`.dmg`/`.pkg` containers and non-CloudKit signature errors.
 
 The account at Apple is one of these, and without it the command refuses: a build for one's own machines does not call it.
 

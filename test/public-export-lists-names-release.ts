@@ -1070,6 +1070,7 @@ export const RELEASE_SUBPATH_NAMES: SubpathNames = {
     'InstallableReleaseDeclarationSchema',
     'InstallableReleaseError',
     'InstallableReleaseErrorCode',
+    'NotarizationCheckOptions',
     'NotarizeReleaseOptions',
     'PRODUCT_INSTALLER_CHECKS',
     'ProductInstallerCheck',

@@ -401,6 +401,112 @@ describe('a sealed release is published from its checkout', () => {
       ['demo-tool', 'demo-tool', 'demo-tool-guard', 'demo-tool-guard'],
     );
   });
+
+  test('requireNotarized retries Apple CloudKit ticket propagation for standalone Mach-O binaries and fails fast on bundles or signature errors', async () => {
+    const work = await roots('installable-notarize-cloudkit-');
+    const macho64 = Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0x00, 0x00, 0x01]);
+    const tree = path.join(work, 'tree');
+    await mkdir(path.join(tree, 'bin'), { recursive: true });
+    await writeFile(path.join(tree, 'bin/demo-tool'), macho64);
+    const archive = path.join(work, 'demo-tool-1.0.0-darwin-arm64.tar.gz');
+    await packArchive(archive, tree, ['bin']);
+    const pendingStderr =
+      'demo-tool: test-requirement: code failed to satisfy specified code requirement(s)\n';
+
+    // Positive: standalone Mach-O inside .tar.gz retries with backoff (15s -> 22.5s -> 30s) until CloudKit ticket propagates.
+    let clockMs = 0;
+    const sleeps: number[] = [];
+    const logs: string[] = [];
+    let calls = 0;
+    const propagating = macTools(() => {
+      calls += 1;
+      return calls <= 3 ? { exitCode: 3, stderr: pendingStderr } : { exitCode: 0 };
+    });
+    await requireNotarized([archive], propagating.runner, {
+      say: (line) => logs.push(line),
+      now: () => clockMs,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        clockMs += ms;
+      },
+    });
+    expect(calls).toBe(4);
+    expect(sleeps).toEqual([15_000, 22_500, 30_000]);
+    expect(logs.some((line) => line.includes('waiting for Apple CloudKit ticket'))).toBe(
+      true,
+    );
+    expect(logs.some((line) => line.includes('Apple CloudKit ticket confirmed'))).toBe(
+      true,
+    );
+
+    // Red control 1: bounded budget expires cleanly and names attempt count and elapsed time.
+    let budgetClockMs = 0;
+    const budgetSleeps: number[] = [];
+    let budgetCalls = 0;
+    const neverPropagates = macTools(() => {
+      budgetCalls += 1;
+      return { exitCode: 3, stderr: pendingStderr };
+    });
+    await expect(
+      requireNotarized([archive], neverPropagates.runner, {
+        maxWaitMs: 60_000,
+        initialDelayMs: 15_000,
+        maxDelayMs: 30_000,
+        now: () => budgetClockMs,
+        sleep: async (ms) => {
+          budgetSleeps.push(ms);
+          budgetClockMs += ms;
+        },
+      }),
+    ).rejects.toMatchObject({
+      code: 'installable-release-not-notarized',
+      message: expect.stringMatching(/after 4 attempts over 60s/),
+    });
+    expect(budgetCalls).toBe(4);
+    expect(budgetSleeps).toEqual([15_000, 22_500, 22_500]);
+
+    // Red control 2: non-CloudKit codesign errors (e.g. unsigned binary) fail fast with zero retries.
+    const unsignedSleeps: number[] = [];
+    let unsignedCalls = 0;
+    const unsigned = macTools(() => {
+      unsignedCalls += 1;
+      return { exitCode: 1, stderr: 'code object is not signed at all\n' };
+    });
+    await expect(
+      requireNotarized([path.join(tree, 'bin/demo-tool')], unsigned.runner, {
+        sleep: async (ms) => {
+          unsignedSleeps.push(ms);
+        },
+      }),
+    ).rejects.toMatchObject({
+      code: 'installable-release-not-notarized',
+      message: expect.stringContaining('code object is not signed at all'),
+    });
+    expect(unsignedCalls).toBe(1);
+    expect(unsignedSleeps).toEqual([]);
+
+    // Red control 3: stapled .app bundle fails fast without CloudKit waiting.
+    const appPath = path.join(work, 'Demo.app');
+    await mkdir(appPath, { recursive: true });
+    const appSleeps: number[] = [];
+    let appCalls = 0;
+    const appRefused = macTools(() => {
+      appCalls += 1;
+      return { exitCode: 3, stderr: pendingStderr };
+    });
+    await expect(
+      requireNotarized([appPath], appRefused.runner, {
+        sleep: async (ms) => {
+          appSleeps.push(ms);
+        },
+      }),
+    ).rejects.toMatchObject({
+      code: 'installable-release-not-notarized',
+      message: expect.stringContaining('Demo.app'),
+    });
+    expect(appCalls).toBe(1);
+    expect(appSleeps).toEqual([]);
+  });
 });
 
 describe('the secrets of a publisher follow from the id of the product', () => {

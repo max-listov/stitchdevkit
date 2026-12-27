@@ -15,7 +15,7 @@ import {
   type ProductInstallerDeclaration,
   readInstallerDeclaration,
 } from './installer.ts';
-import { requireNotarized } from './notarize.ts';
+import { type NotarizationCheckOptions, requireNotarized } from './notarize.ts';
 import { verifyInstallableRelease } from './verify.ts';
 
 export interface PublishInstallableReleaseOptions {
@@ -32,6 +32,8 @@ export interface PublishInstallableReleaseOptions {
   readonly say: (line: string) => void;
   readonly platform: NodeJS.Platform;
   readonly runner?: MacosCommandRunner;
+  /** Optional retry/clock overrides for standalone Mach-O CloudKit notarization checks. */
+  readonly notarizationCheck?: NotarizationCheckOptions;
 }
 
 export interface PublishedInstallableRelease {
@@ -106,6 +108,7 @@ export async function publishInstallableRelease(
     await requireNotarized(
       macPrograms.map(({ name }) => path.join(folder, name)),
       options.runner,
+      { say, ...options.notarizationCheck },
     );
   else if (macPrograms.length > 0)
     say('· notarization: only a Mac can ask Apple, so it was not checked here');
