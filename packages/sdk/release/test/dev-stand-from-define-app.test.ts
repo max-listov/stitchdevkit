@@ -10,8 +10,11 @@ import {
   createDefaultDevStandHostDriver,
   type DevStandHostDriver,
 } from '../src/dev-stand/host-driver.ts';
+import { standNodePlaces } from '../src/dev-stand/node-places.ts';
 import { renderDevStandPlan } from '../src/dev-stand/render.ts';
+import { hostAppsPlatformPaths } from '../src/host-apps/paths.ts';
 import { discoverNodeDevStands } from '../src/node/dev-stands/policy-store.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 
 const tempRoot = temporaryRoots();
 const APP_INDEX = path.resolve(import.meta.dir, '../src/app/index.ts');
@@ -97,7 +100,7 @@ function makeFakeDriver(input: {
   });
 }
 
-describe('devkit-dev directly from devkit.config.ts (defineApp)', () => {
+describe('devkit dev directly from devkit.config.ts (defineApp)', () => {
   test('derives roles, dev commands, dependencies, memoryMb, development ports and readiness without devkit.dev.ts', async () => {
     const repo = await createAppRepo(
       [
@@ -229,6 +232,94 @@ describe('devkit-dev directly from devkit.config.ts (defineApp)', () => {
     });
     expect(removeCode).toBe(0);
     expect((await readDeploymentReservations(stateRoot)).reservations).toEqual([]);
+  }, 60_000);
+
+  test('a busy port is passed over, and the page is opened by the name the passport gives it', async () => {
+    const repo = await createAppRepo(
+      [
+        `import { bunApi, defineApp, nextApp } from ${JSON.stringify(APP_INDEX)};`,
+        'export default defineApp({',
+        "  id: 'shop',",
+        "  roles: { api: bunApi({ dir: 'apps/api' }), web: nextApp({ dir: 'apps/web' }) },",
+        '});',
+        '',
+      ].join('\n'),
+    );
+    await writeFile(
+      path.join(repo, '.passport.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        identity: { project: 'shop', repositoryId: 'example/shop' },
+        domain: {
+          sites: [
+            { domain: 'shop.example.invalid', environment: 'development', target: 'web' },
+          ],
+        },
+      }),
+    );
+    const policyDir = await tempRoot('dev-stand-app-busy-policy-');
+    using taken = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch: () => new Response('someone else'),
+    });
+    const busy = Number(taken.port);
+    await writeNodeSettings(policyDir, { 'app-ports': { from: busy, to: busy + 20 } });
+    const { declaration, page } = await loadDevStandDeclaration({
+      cwd: repo,
+      bunPath: await realpath(process.execPath),
+      policyDir,
+      stateRoot: await tempRoot('dev-stand-app-busy-state-'),
+      persistReservations: true,
+      skipDevkitCheck: true,
+    });
+    const [api, web] = ['api', 'web'].map(
+      (id) => declaration.roles.find((role) => role.id === id)?.environment,
+    );
+    expect([api?.PORT, web?.PORT]).not.toContain(String(busy));
+    const addresses = {
+      API_URL: `http://127.0.0.1:${api?.PORT}`,
+      API_PUBLIC_URL: `http://127.0.0.1:${api?.PORT}`,
+      WEB_URL: `http://127.0.0.1:${web?.PORT}`,
+      WEB_PUBLIC_URL: 'https://shop.example.invalid',
+    };
+    expect(api).toMatchObject({ ...addresses, PUBLIC_URL: addresses.API_PUBLIC_URL });
+    expect(web).toMatchObject({ ...addresses, PUBLIC_URL: addresses.WEB_PUBLIC_URL });
+    expect(page).toEqual({
+      roleId: 'web',
+      address: addresses.WEB_PUBLIC_URL,
+      local: addresses.WEB_URL,
+    });
+  }, 60_000);
+
+  test('on macOS the ports of a stand are kept by the node of the account, not in the folders of a Linux machine', async () => {
+    const repo = await createAppRepo(
+      [
+        `import { bunApi, defineApp } from ${JSON.stringify(APP_INDEX)};`,
+        'export default defineApp({',
+        "  id: 'mac-ports',",
+        "  roles: { api: bunApi({ dir: 'apps/api', dev: { command: 'bun server.ts' } }) },",
+        '});',
+        '',
+      ].join('\n'),
+    );
+    const homeDir = await tempRoot('dev-stand-mac-home-');
+    const { issuedPorts } = await loadDevStandDeclaration({
+      cwd: repo,
+      bunPath: await realpath(process.execPath),
+      platform: 'darwin',
+      homeDir,
+      persistReservations: true,
+      skipDevkitCheck: true,
+    });
+    const mac = hostAppsPlatformPaths({ platform: 'darwin', homeDirectory: homeDir });
+    const kept = await readDeploymentReservations(mac.stateRoot);
+    expect(kept.reservations.map(({ port }) => port)).toEqual([issuedPorts?.api ?? 0]);
+    expect(mac.stateRoot).toContain(homeDir);
+    expect(standNodePlaces({ platform: 'darwin', homeDir })).toEqual({
+      policyDir: path.dirname(mac.profileFile),
+      stateRoot: mac.stateRoot,
+    });
   }, 60_000);
 
   test('refuses shell operators in dev.command and honors explicit devkit.dev.ts precedence', async () => {
@@ -420,7 +511,16 @@ describe('devkit-dev directly from devkit.config.ts (defineApp)', () => {
     const webRole = loaded.declaration.roles.find((role) => role.id === 'web');
     const workerRole = loaded.declaration.roles.find((role) => role.id === 'worker');
 
+    const web = `http://127.0.0.1:${loaded.issuedPorts?.web}`;
+    const addresses = {
+      API_URL: 'http://127.0.0.1:4123',
+      API_PUBLIC_URL: 'https://dev.api.example.com',
+      WEB_URL: web,
+      WEB_PUBLIC_URL: web,
+    };
     expect(apiRole?.environment).toEqual({
+      ...addresses,
+      PUBLIC_URL: addresses.API_PUBLIC_URL,
       APP_FLAG: 'true',
       SHARED: 'dev-api',
       ROLE_ONLY: 'yes',
@@ -431,6 +531,8 @@ describe('devkit-dev directly from devkit.config.ts (defineApp)', () => {
     expect(apiRole?.readiness?.url).toBe('http://127.0.0.1:4123/healthz');
 
     expect(webRole?.environment).toEqual({
+      ...addresses,
+      PUBLIC_URL: web,
       APP_FLAG: 'true',
       SHARED: 'app-plain',
       INTERNAL_API_URL: 'http://127.0.0.1:4123',
@@ -440,6 +542,7 @@ describe('devkit-dev directly from devkit.config.ts (defineApp)', () => {
     expect(webRole?.readiness?.url).toBe(`http://127.0.0.1:${loaded.issuedPorts?.web}/`);
 
     expect(workerRole?.environment).toEqual({
+      ...addresses,
       APP_FLAG: 'true',
       SHARED: 'app-plain',
       QUEUE_MODE: 'dev-override',
@@ -475,7 +578,11 @@ describe('devkit-dev directly from devkit.config.ts (defineApp)', () => {
     expect(overridden.issuedPorts).toEqual({ api: 4999, web: 3999 });
     expect(
       overridden.declaration.roles.find((role) => role.id === 'api')?.environment,
-    ).toEqual({ API_PORT: '4999' });
+    ).toMatchObject({
+      API_PORT: '4999',
+      API_URL: 'http://127.0.0.1:4999',
+      WEB_URL: 'http://127.0.0.1:3999',
+    });
 
     /* Negative control 1: two roles colliding on the same fixed DEV port are refused. */
     await writeFile(
@@ -674,7 +781,7 @@ describe('devkit-dev directly from devkit.config.ts (defineApp)', () => {
     await Promise.all(
       [etcDir, stateRoot, unitDir].map((dir) => mkdir(dir, { recursive: true })),
     );
-    const profileFile = path.join(etcDir, 'apps-profile.json');
+    const profileFile = path.join(etcDir, 'profile.json');
     await writeFile(
       profileFile,
       `${JSON.stringify({
@@ -707,6 +814,7 @@ describe('devkit-dev directly from devkit.config.ts (defineApp)', () => {
     const plan = renderDevStandPlan({
       declaration: loaded.declaration,
       repoRoot: repo,
+      namesPlace: '/var/lib/stitchdevkit/apps',
       user: 'devuser',
       group: 'devgroup',
       resolvedExecutables: { api: bunPath },

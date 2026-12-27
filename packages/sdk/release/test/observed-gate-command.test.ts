@@ -8,7 +8,8 @@ import {
 } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until, untilModulePath } from '../../../../test/fixtures/until.ts';
-import { admitRun, readRunAdmissions } from '../src/run/admission.ts';
+import { admitRun } from '../src/run/admission.ts';
+import { readRunAdmissions } from '../src/run/admission-registry.ts';
 import { readNamedRunSnapshot } from '../src/run/named-run-observation.ts';
 
 const roots = temporaryRoots();
@@ -32,9 +33,9 @@ function startGate(root: string, argv: readonly string[]) {
       process.execPath,
       '-e',
       `import { runNodePlaceCli } from ${JSON.stringify(import.meta.resolve('../src/node/run-place-cli.ts'))};
-process.exit(await runNodePlaceCli(${JSON.stringify(args)}, async () => {
+process.exit(await runNodePlaceCli(${JSON.stringify(args)}, { run: async () => {
   throw new Error('An observer must not ask for admission');
-}, ${JSON.stringify(path.join(root, 'runs'))}));`,
+}, namedRunDirectory: ${JSON.stringify(path.join(root, 'runs'))} }));`,
     ],
     { cwd: root, env: environment, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' },
   );
@@ -184,10 +185,10 @@ test('an admitted run stopped by SIGTERM returns 143 like an observed one', asyn
       '-e',
       `import { runNodePlaceCli } from ${JSON.stringify(import.meta.resolve('../src/node/run-place-cli.ts'))};
 import { runInNodePlace } from ${JSON.stringify(import.meta.resolve('../src/node/run-place-command.ts'))};
-process.exit(await runNodePlaceCli(${JSON.stringify(args)}, (input) => runInNodePlace({
+process.exit(await runNodePlaceCli(${JSON.stringify(args)}, { run: (input) => runInNodePlace({
   ...input,
   deps: { held: () => null, take: async () => ({ status: 'unmanaged' }), namedRunDirectory: ${JSON.stringify(path.join(root, 'runs'))} },
-})));`,
+}) }));`,
     ],
     { cwd: root, env: environment, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' },
   );

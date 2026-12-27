@@ -1,15 +1,11 @@
 import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import {
-  commandText,
-  GitShaSchema,
-  runFiniteCommand,
-  Sha256HexSchema,
-  withRunScratch,
-} from 'stitchdevkit';
 import { z } from 'zod';
+import { commandText, runFiniteCommand } from '../packages/sdk/src/command.ts';
 import { prepareLibraryPackage } from '../packages/sdk/src/package-library.ts';
+import { withRunScratch } from '../packages/sdk/src/run-scratch.ts';
+import { GitShaSchema, Sha256HexSchema } from '../packages/sdk/src/wire-primitives.ts';
 import {
   inspectPublicationPaths,
   inspectPublicationTree,

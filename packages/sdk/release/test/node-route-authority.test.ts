@@ -254,6 +254,29 @@ test('a foreign edit after removal is preserved rather than overwritten by resto
   expect(state.files.get(state.file)).toBe('a concurrent writer');
 });
 
+test('the only site of a node leaves it, although the last file nginx prints is then another one', async () => {
+  const state = await installed();
+  const neighbour =
+    '# configuration file /etc/nginx/snippets/guard.conf:\nif ($scanner) { return 444; }\n';
+  /* As the node reads it: the sections of nginx -T in order, without the end of the text. */
+  state.driver.effectiveConfig = async () => {
+    const own = state.files.get(state.file);
+    return {
+      status: 'ok',
+      text: `${neighbour}\n${own === undefined ? '' : `# configuration file ${state.file}:\n${own}\n`}`.trim(),
+    };
+  };
+  await retireInstalledRoutes({
+    identity,
+    stateRoot: state.root,
+    includeRoot: state.includeRoot,
+    domainPolicies: [policy],
+    driver: state.driver,
+  });
+  expect(state.files.has(state.file)).toBe(false);
+  expect(state.calls.at(-1)).toBe('reload');
+});
+
 test('a foreign nginx change during retirement refuses reload and restores only owned bytes', async () => {
   const state = await installed();
   let foreign = 'server { listen 8080; }';

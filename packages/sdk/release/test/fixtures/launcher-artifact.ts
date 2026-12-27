@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { appendFile, chmod, copyFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { runProcess } from '../../../../../test/fixtures/run-process.ts';
-import { writeArtifactChecksums } from '../../src/artifact/bundle.ts';
+import { writeArtifactChecksums } from '../../src/artifact/checksums.ts';
 import { RUNTIME_OUTPUTS, runtimeArtifactFiles } from '../../src/runtime/artifact.ts';
 
 /** Compile outside covered workers; the guardian must not import the fixture runner. */

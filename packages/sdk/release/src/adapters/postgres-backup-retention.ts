@@ -1,7 +1,7 @@
 import { rm } from 'node:fs/promises';
 import { CodedError } from '../../../src/coded-error.ts';
 import { readDirentsOrEmpty } from '../../../src/fs-presence.ts';
-import { GitShaSchema } from '../../../src/index.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import type {
   DatabaseBackupRetention,
   DatabaseBackupRetentionReport,

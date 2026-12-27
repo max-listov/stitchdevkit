@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { canonicalJson } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import { auditedAppsControl } from '../apps-control/journal.ts';
 import {
   type ActiveRuntimeManifestInventoryReadResult,

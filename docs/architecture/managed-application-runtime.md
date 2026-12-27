@@ -4,7 +4,7 @@ description: Canonical release passport, component gates and bounded application
 type: architecture
 status: active
 created: 2026-08-23
-updated: 2026-12-18 02:34 +04:00
+updated: 2026-12-26 13:58 +04:00
 ---
 
 # Managed application runtime
@@ -60,10 +60,10 @@ no port: the node issues each listening role its port in `portEnvironmentName` (
 it across releases and refuses a conflict by name, and the role's readiness is its `healthPath` on that
 issued port (a declared `port` is refused with `role-port-issued-by-node`, which says what to delete: the
 port a running role is served on is kept, adopted on the first release from its passport site's `port`
-or the node's route); `devkit-release` loads a canonical
-`releaseDeployConfig` and delegates to a verified npm dual install, and `devkit-doctor` recognizes the
+or the node's route); `devkit release` loads a canonical
+`releaseDeployConfig` and delegates to a verified npm dual install, and `devkit doctor` recognizes the
 layout where `scripts/release/package.json` and `release:prepare` accompany
-`release:check: "bun run release:prepare && devkit-release check"` without a `scripts/release/runner.ts`. Database migration semantics remain
+`release:check: "bun run release:prepare && devkit release check"` without a `scripts/release/runner.ts`. Database migration semantics remain
 consumer-owned, so a database-enabled project must explicitly declare its migration inputs (for Prisma,
 `createPrismaMigrationAdapter` from `stitchdevkit/release/adapters`). Advanced projects may continue to use
 the lower-level project, graph and adapter contracts directly; the golden builder is not a compatibility
@@ -73,14 +73,14 @@ A declaration holds only what the repository knows. `defineManagedApplicationRel
 `defineStaticSiteRelease` and `defineReleaseProject` accept no `sshHost`, `repositoryRoot`,
 `runtimeRoot` or `environmentFile`, and `productRelease` has no `registryFile`: these are facts of a
 machine (`RepositoryReleaseProject` is the declared half, `ReleaseProject` the half bound to a node, and
-`ReachableReleaseProject` the one the release machine reaches by an SSH alias). `devkit-release explain`,
+`ReachableReleaseProject` the one the release machine reaches by an SSH alias). `devkit release explain`,
 `check`, `gate --local` and `adopt` run from the repository half and read no fact of a machine; the
 compiler holds them to it, because their parameters are the repository type. `explain` names the fields
 the node answers under `nodeFacts`, and `explain --node` prints what the bound node answered.
 
 Every other command is bound from its own side. On the release machine (`deploy`, `bundle`, `epoch`,
 `gate`, a site's `first-host`) the binding `deployments/<id>/<env>.json` (`deployment-binding/v1`, written
-by `devkit-release bind <env> --node <ssh alias>`, where `<env>` is the environment the declaration
+by `devkit release bind <env> --node <ssh alias>`, where `<env>` is the environment the declaration
 releases) names the node; the node is asked through its installed `apps deployment-facts <id>
 <deployment> <env> --environmentLink <link> --json` over the release's own SSH policy, or here under
 `--local`, and answers `deployment-facts-read/v1`; `explain --node` also asks it `apps
@@ -91,17 +91,14 @@ cannot be read), falling back to `v1` when an older node exits 2 reporting
 an unknown `--trafficSchema` option). A machine that is its own node is still bound by
 an alias named explicitly; nothing defaults to SSH to itself. On the node (an application's
 `first-host`, `release-run` and every engine command) the runner reads the node's
-`node-profile.json` (`appsRoot`, `envRoot`) through the same reader that answers `apps
-deployment-facts`, and hands a release command `--node-runtime-base <appsRoot>`. The root is the one
-the node's registry holds, else the one it issues under `appsRoot`; the bare repository is
+settings `apps-root` and `env-root` through the same reader that answers `apps
+deployment-facts`, and hands a release command `--node-runtime-base <apps-root>`. The root is the one
+the node's registry holds, else the one it issues under `apps-root`; the bare repository is
 `<root>/repo.git`, the product registry `<root>/state/runtime/product-release-registry.json`, and the
 environment file is the one the deployment's environment link already names, else
-`<envRoot>/<id>/<env>.env`. A command without a binding refuses with `deployment-binding-missing` and
-prints the `bind` command. The node installer (`devkit update`, `devkit-apps-install`) writes the
-profile once on a node that has none, from the layout it already uses (`appsRoot: /srv`, `envRoot:
-/etc`), and never over one the operator wrote; a node without a profile refuses with
-`node-profile-missing` and names the `node-policy write --file node-profile.json` that writes the same
-profile, because a node that is already current installs nothing.
+`<env-root>/<id>/<env>.env`. A command without a binding refuses with `deployment-binding-missing` and
+prints the `bind` command. A node that sets neither uses `/srv` and
+`/etc`; one whose value cannot be read refuses with `node-profile-invalid` and names the setting.
 
 The application's own gates — `<appId>-check`, `<appId>-test` and, when `scripts.lifecycle` is
 declared, `<appId>-lifecycle` — run in every component model (`managedApplicationGates`). When roles
@@ -131,7 +128,7 @@ the application) is refused, as is a universal gate taking an application gate's
 Build-time role command ownership is recorded in `project.managedApplicationComponents` without
 changing the sealed runtime passport schema; the project validation requires every application gate
 in `componentCommands` in either model. `defineReleaseDeployConfig` refuses a component gate or
-build that the graph never reaches, naming where to add it, because `devkit-release check` runs every
+build that the graph never reaches, naming where to add it, because `devkit release check` runs every
 declared gate while a release runs only what its plan selects. It also refuses two gate ids that run
 the same command (executable, arguments and directory) on the same side of the release, naming both,
 because the release would do that work twice.
@@ -221,6 +218,8 @@ step that must not fail the run catches its own error.
 
 ## The short declaration: `devkit.config.ts`
 
+The shortest path, a page, a small server or one SQLite file, is [small-apps.md](small-apps.md).
+
 A project that fits the presets declares itself in one file at the repository root, found before
 every other declaration path:
 
@@ -241,7 +240,7 @@ export default defineApp({
 ```
 
 `defineApp` validates and reads nothing; roles live under `roles`, so a mistyped field is refused
-rather than read as a role. Where it is loaded, `devkit-release` expands it into
+rather than read as a role. Where it is loaded, `devkit release` expands it into
 `defineManagedApplicationRelease`; there is no second model behind it. It derives the rest from the
 repository:
 
@@ -249,6 +248,10 @@ repository:
 - `build` is the script of each role's package.
 - A role's inputs are its directory, the workspace packages its package depends on (`workspace:`
   versions), `package.json` and `bun.lock`.
+- `staticSite()` is a role without a process: the node serves the files its build leaves. A declaration of
+  such roles alone expands into `defineStaticSiteRelease`.
+- `sqlite()` keeps one SQLite file in the state of the deployment, tells its path in `DATABASE_PATH`,
+  copies it before a migration and applies the migrations ([small-apps.md](small-apps.md#one-sqlite-file)).
 - `prisma()` adds the migrations under `<dir>/prisma`, `db:generate` before the builds and
   `db:deploy` before activation.
 - A script the release needs and the package lacks is refused by name (`app-script-missing`).
@@ -313,7 +316,8 @@ An HTTP role with `routes: [{ id: 'api' }, { id: 'events', pathPrefix: '/events/
 keeps both traffic keys on the same target. Each route accepts its own `logging` and
 `exposure`. An explicit route needs a passport site targeting that role. The release includes
 only routes placed in the selected environment.
-Set `tls: { owner: 'external', certificateFile, keyFile }` on the role when
+Set `tls: { owner: 'node-issued' }` on the role to have the node issue the certificate
+([small-apps.md](small-apps.md#the-address)), or `tls: { owner: 'external', certificateFile, keyFile }` when
 another service manages the certificate. Without `routes`, the role id names a single route
 at `/`. The role's `health` still defines its boot check and the default public sampling path
 when `readiness` names an existing release probe. Choose one readiness declaration for the
@@ -325,7 +329,7 @@ assumed). None of them names a port, a unit, a user or a path; a preset given `p
 name (`role-port-issued-by-node`), with the port a running role is served on kept by adoption. `runtime` and `budget` are the two
 facts the node does not answer yet: they are written once, in the lower level's shape, until the node
 profile carries them. A module whose default export is a `defineApp` declaration and that also
-exports a lower-level release is refused (`app-declaration-twice`). `devkit-doctor` reads the file
+exports a lower-level release is refused (`app-declaration-twice`). `devkit doctor` reads the file
 the same way; one that does not expand is a single blocking `release-engine` row with the reason.
 
 A role that holds an `exclusiveResource` (a bot's polling session, a lock only one process may
@@ -441,7 +445,7 @@ executable, an environment file, a writable directory or an absolute path in the
 either is not the file the release wrote, and the unit would fail at `CHDIR` or `EXEC` about a file
 that is on the disk. Rendering stays pure; every writer of a unit into the host's unit directory
 (`/etc/systemd/system`, `/run/systemd/system`) — a release role's install, a scheduled role's
-units, `devkit-dev` and the node's own units — reads the unit it is about to write and refuses it
+units, `devkit dev` and the node's own units — reads the unit it is about to write and refuses it
 with `unit-path-hidden-by-isolation`, naming the unit, the directive, the path and what hides it
 (`supervisor/unit-hidden-paths.ts`). A unit whose directives hide nothing (a DEV stand's) passes.
 
@@ -841,7 +845,8 @@ contract. It always reports the complete six-check set: environment file, truste
 runtime root, state root, required executables and supervisor binding. Every check is typed as
 `ready`, `missing` or `conflicting` and includes exact remediation when it is not ready. Conflict
 wins the aggregate result, then missing; the command never creates directories, secrets, origins or
-units and accepts no caller-selected path or command.
+units and accepts no caller-selected path or command. `--prepare` makes the runtime and state
+directories, the bare repository, and the system accounts the units run as when the node has none.
 
 This separates host provisioning from release bootstrap. A first immutable release may create
 DevKit-owned release state, but it cannot guess an environment file, trusted origin or supervisor

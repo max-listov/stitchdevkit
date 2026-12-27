@@ -3,7 +3,7 @@ import { absolutePath } from '../absolute-path.ts';
 import { type BatchLandWarning, BatchRelativePathSchema } from './contract.ts';
 import { comparePaths } from './paths.ts';
 
-/** Repository-relative declaration listing dev stands whose restart paths `devkit-land` reads. */
+/** Repository-relative declaration listing dev stands whose restart paths `devkit land` reads. */
 export const DEV_STAND_DECLARATION_FILE = '.devkit/dev-stand.json';
 
 /** Auto-discovered checkout-root desktop dev stack module when `.devkit/dev-stand.json` is absent. */

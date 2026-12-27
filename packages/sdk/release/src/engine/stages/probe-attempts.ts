@@ -1,5 +1,6 @@
 import type { ReleaseProbe, ReleaseProbeContext } from '../../contract/adapters.ts';
 import { ReleaseProbeFailure } from '../../release/probe-failure.ts';
+import { operatorLine } from '../command-output.ts';
 import type { ProbeAttemptEvidence } from '../evidence-schema.ts';
 
 /** Where the attempts of one probe are written down as they happen. */
@@ -73,7 +74,7 @@ export async function attemptReleaseProbe(
         delay !== undefined &&
         performance.now() - startedAt + delay <= retry.budgetMs;
       if (!retryable) throw error;
-      console.log(
+      operatorLine(
         `→ ${probe.id}: transient failure, retry ${attempt + 1}/${retry.maxAttempts}`,
       );
       await Bun.sleep(delay);

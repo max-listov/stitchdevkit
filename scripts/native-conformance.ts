@@ -1,13 +1,11 @@
 import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import {
-  declaredEnvironment,
-  presenceOf,
-  runTerminalCommand,
-  withRunScratch,
-} from 'stitchdevkit';
 import type { HeldNodeRun } from 'stitchdevkit/release';
+import { declaredEnvironment } from '../packages/sdk/src/command.ts';
+import { presenceOf } from '../packages/sdk/src/fs-presence.ts';
+import { withRunScratch } from '../packages/sdk/src/run-scratch.ts';
+import { runTerminalCommand } from '../packages/sdk/src/terminal-command.ts';
 import { nativeLaneEnvironment } from '../test/fixtures/linux-cgroup.ts';
 import {
   isolatedTestEnvironment,
@@ -94,6 +92,7 @@ export const NATIVE_LANE_FILES: readonly string[] = [
   'packages/sdk/release/test/unit-isolation-profile-native.test.ts',
   'packages/sdk/release/test/a-process-is-read-after-its-exec-native.test.ts',
   'packages/sdk/release/test/systemd-reads-the-private-file-as-the-application-native.test.ts',
+  'packages/sdk/release/test/database-gate-handoff-confinement-native.test.ts',
   'packages/sdk/release/test/managed-release-access-native.test.ts',
   'packages/sdk/release/test/managed-release-preset-native.test.ts',
   'packages/sdk/release/test/dev-stand-systemd-native.test.ts',
@@ -137,6 +136,7 @@ export const NATIVE_LANE_FILES: readonly string[] = [
   'test/run-process-policy.test.ts',
   'test/gate-scope.test.ts',
   'packages/sdk/release/test/a-run-short-of-memory-pauses-stands.test.ts',
+  'packages/sdk/release/test/a-short-run-is-counted-at-what-it-needs.test.ts',
   'packages/sdk/release/test/run-scope-stop.test.ts',
   'packages/sdk/release/test/a-log-match-searches-the-whole-window-native.test.ts',
   'packages/sdk/release/test/an-installed-node-binary-guards-a-workload-as-root.test.ts',

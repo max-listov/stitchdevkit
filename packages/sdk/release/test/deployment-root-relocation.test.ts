@@ -26,10 +26,8 @@ import {
   compactObservationJournal,
 } from '../src/node/observation/observation-journal.ts';
 import { roots } from '../src/node/observation/observation-journal-layout.ts';
-import {
-  createNodeReleaseObservationExporter,
-  registerNodeReleaseObservationSource,
-} from '../src/node/observation/release-exporter.ts';
+import { registerNodeReleaseObservationSource } from '../src/node/observation/register-source.ts';
+import { createNodeReleaseObservationExporter } from '../src/node/observation/release-exporter.ts';
 import { identityKey } from '../src/node/observation/release-identity.ts';
 import { readState } from '../src/node/observation/release-state.ts';
 import { ReleaseLifecycleEventSchema } from '../src/release/lifecycle-events-contract.ts';

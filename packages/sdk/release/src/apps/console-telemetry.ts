@@ -1,5 +1,3 @@
-import { statfs } from 'node:fs/promises';
-import { cpus, loadavg, totalmem } from 'node:os';
 import type { HostAppRow } from '../host-apps/contract.ts';
 import { DEV_STAND_ZERO_RELEASE_SHA } from '../host-apps/dev-stand-discovery.ts';
 import type { HostAppsReadOptions } from '../host-apps/read-options.ts';
@@ -9,17 +7,7 @@ import {
   NODE_SNAPSHOT_READ,
   type NodeSnapshotWriter,
 } from '../node/snapshot/contract.ts';
-import { measureAvailableMemory } from '../system/cgroup-memory.ts';
 import type { AppsResidentCall } from './resident-authority.ts';
-
-export interface AppsHostMetrics {
-  readonly memoryUsedBytes: number | null;
-  readonly memoryTotalBytes: number | null;
-  readonly load1: number | null;
-  readonly cpuCount: number | null;
-  readonly diskUsedBytes: number | null;
-  readonly diskTotalBytes: number | null;
-}
 
 export interface AppsRowNodeFact {
   readonly source: string;
@@ -323,87 +311,4 @@ export async function readAppsNodeActivity(
     // tolerates: older or absent resident reader; primary host-apps inventory still renders honestly without enrichment.
     return undefined;
   }
-}
-
-/**
- * Measure live host memory, load average and root disk capacity without fabricating zeros
- * when a host metric cannot be read.
- */
-export async function readAppsHostMetrics(
-  deps: {
-    readonly measureAvailable?: () => Promise<number>;
-    readonly totalMemory?: () => number;
-    readonly readLoad?: () => readonly number[];
-    readonly readCpuCount?: () => number;
-    readonly readStatfs?: (target: string) => Promise<{
-      readonly bsize: bigint;
-      readonly blocks: bigint;
-      readonly bavail: bigint;
-    }>;
-  } = {},
-): Promise<AppsHostMetrics> {
-  const totalRaw = (deps.totalMemory ?? totalmem)();
-  const memoryTotalBytes =
-    Number.isFinite(totalRaw) && totalRaw > 0 ? Math.floor(totalRaw) : null;
-  let memoryUsedBytes: number | null = null;
-  if (memoryTotalBytes !== null) {
-    try {
-      const available = await (deps.measureAvailable ?? measureAvailableMemory)();
-      if (Number.isFinite(available) && available >= 0) {
-        memoryUsedBytes = Math.max(
-          0,
-          Math.min(memoryTotalBytes, memoryTotalBytes - available),
-        );
-      }
-    } catch {
-      // tolerates: unavailable kernel memory measurement leaves memoryUsedBytes null rather than fabricating zero.
-      memoryUsedBytes = null;
-    }
-  }
-
-  let load1: number | null = null;
-  try {
-    const first = (deps.readLoad ?? loadavg)()[0];
-    if (typeof first === 'number' && Number.isFinite(first) && first >= 0) load1 = first;
-  } catch {
-    // tolerates: unavailable host load average leaves load1 null rather than fabricating zero.
-    load1 = null;
-  }
-
-  let cpuCount: number | null = null;
-  try {
-    const count = (deps.readCpuCount ?? (() => cpus().length))();
-    if (Number.isSafeInteger(count) && count > 0) cpuCount = count;
-  } catch {
-    // tolerates: unavailable CPU count leaves cpuCount null rather than fabricating zero.
-    cpuCount = null;
-  }
-
-  let diskTotalBytes: number | null = null;
-  let diskUsedBytes: number | null = null;
-  try {
-    const capacity = await (
-      deps.readStatfs ?? ((target) => statfs(target, { bigint: true }))
-    )('/');
-    const total = capacity.blocks * capacity.bsize;
-    const avail = capacity.bavail * capacity.bsize;
-    if (total > 0n && total <= BigInt(Number.MAX_SAFE_INTEGER)) {
-      const used = total > avail ? total - avail : 0n;
-      diskTotalBytes = Number(total);
-      diskUsedBytes = Number(used);
-    }
-  } catch {
-    // tolerates: unavailable root filesystem stat leaves disk usage null rather than fabricating zero.
-    diskTotalBytes = null;
-    diskUsedBytes = null;
-  }
-
-  return {
-    memoryUsedBytes,
-    memoryTotalBytes,
-    load1,
-    cpuCount,
-    diskUsedBytes,
-    diskTotalBytes,
-  };
 }

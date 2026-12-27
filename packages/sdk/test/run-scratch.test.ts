@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdir, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { isProcessRunning } from 'stitchkit/process';
 import {
   collectProcess,
   spawnUnderTest,
@@ -8,7 +9,6 @@ import {
 } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import { until } from '../../../test/fixtures/until.ts';
-import { processAlive } from '../src/os-errno.ts';
 import { acquireRunScratch, nextWatchDelay } from '../src/run-scratch.ts';
 import { killRootedInSync, processesRootedIn } from '../src/run-scratch-processes.ts';
 import {
@@ -110,13 +110,10 @@ describe('a run removes its scratch on any outcome', () => {
   });
 
   test('a process that is there is reported as there', () => {
-    expect(processAlive(process.pid)).toBeTrue();
-    expect(processAlive(2 ** 22 - 1)).toBeFalse();
-    /* EPERM means somebody else owns it, which is not permission to delete it. */
-    const forbidden = () => {
-      throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' });
-    };
-    expect(processAlive(1, forbidden)).toBeTrue();
+    expect(isProcessRunning(process.pid)).toBeTrue();
+    expect(isProcessRunning(2 ** 22 - 1)).toBeFalse();
+    /* Of another account when the tests are not root's, which is not permission to delete it. */
+    expect(isProcessRunning(1)).toBeTrue();
   });
 
   test('releasing is idempotent and answers for the directory being gone', async () => {
@@ -204,7 +201,7 @@ describe('runs killed mid-flight leave nothing behind', () => {
         `import { acquireRunScratch } from ${JSON.stringify(path.resolve(import.meta.dir, '../src/run-scratch.ts'))};`,
         `const scratch = await acquireRunScratch({ prefix: 'lane', base: ${JSON.stringify(root)} });`,
         'console.log(scratch.root);',
-        'await new Promise(() => {});',
+        'setInterval(() => {}, 1_000);',
       ].join('\n'),
     );
 
@@ -256,7 +253,7 @@ describe('runs killed mid-flight leave nothing behind', () => {
         `import { acquireRunScratch } from ${JSON.stringify(path.resolve(import.meta.dir, '../src/run-scratch.ts'))};`,
         `const scratch = await acquireRunScratch({ prefix: 'signal', base: ${JSON.stringify(root)} });`,
         'console.log(scratch.root);',
-        'await new Promise(() => {});',
+        'setInterval(() => {}, 1_000);',
       ].join('\n'),
     );
 
@@ -566,7 +563,7 @@ describe('a run gives back what it started, not only where it worked', () => {
 
     await scratch.release();
 
-    expect(processAlive(child.pid)).toBe(false);
+    expect(isProcessRunning(child.pid)).toBe(false);
     expect(await rootedPids(scratch.root)).toEqual([]);
   });
 
@@ -586,7 +583,7 @@ describe('a run gives back what it started, not only where it worked', () => {
 
     expect(await rootedPids(scratch.root)).not.toContain(child.pid);
     await scratch.release();
-    expect(processAlive(child.pid)).toBe(true);
+    expect(isProcessRunning(child.pid)).toBe(true);
 
     await stopProcessGroup(child);
     await rm(elsewhere, { recursive: true, force: true });

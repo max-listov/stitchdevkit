@@ -13,7 +13,7 @@ import {
   commandText,
   requireExitZero,
   runFiniteCommand,
-} from '../packages/sdk/src/index.ts';
+} from '../packages/sdk/src/command.ts';
 import type { PackedDevBuild } from '../scripts/dev-delivery/pack.ts';
 import {
   buildSshRemoteRunner,
@@ -28,6 +28,7 @@ export async function packFixtureDevTarball(
   workRoot: string,
   version: string,
   label: string,
+  dependencies: Readonly<Record<string, string>> = {},
 ): Promise<PackedDevBuild> {
   const pkgSrc = path.join(workRoot, `fixture-pkg-${label}`);
   const suiteRoot = path.join(workRoot, `fixture-suite-${label}`);
@@ -39,6 +40,7 @@ export async function packFixtureDevTarball(
       name: 'stitchdevkit',
       version,
       entrypoints: { 'apps-install': './install-cli.js' },
+      dependencies,
     }),
   );
   await writeFile(

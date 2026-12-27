@@ -1,15 +1,16 @@
 import { describe, expect, test } from 'bun:test';
-import { writeFile } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { readNodeQueue } from 'stitchdevkit/release/run-observation';
 import { observeProcessInstance, type ProcessInstance } from 'stitchkit/process';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { NODE_RUN_ENVELOPE_FILE } from '../src/node/run-policy.ts';
+import { renderNodeQueue } from '../src/node/run-queue-cli.ts';
 import { admitRun } from '../src/run/admission.ts';
 import { enterRunQueue } from '../src/run/admission-queue.ts';
 import { runAdmissionsFile } from '../src/run/admission-registry.ts';
 import { readRunPlaceRecord } from '../src/run/run-place-record.ts';
 import { baseProfile, stagedProfile } from './fixtures/node-profile-file.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 import { probeWhere } from './fixtures/process-owner-probe.ts';
 
 /*
@@ -30,16 +31,10 @@ async function identity(pid: number): Promise<ProcessInstance> {
 async function node(): Promise<{ profileFile: string; stateRoot: string }> {
   const stateRoot = await tempRoot('node-queue-state-');
   const profileFile = await stagedProfile({ ...baseProfile, stateRoot });
-  await writeFile(
-    path.join(path.dirname(profileFile), NODE_RUN_ENVELOPE_FILE),
-    JSON.stringify({
-      schema: 'node-run-envelope/v2',
-      policy: {
-        budget: { memoryMb: 512, cpuPercent: 50, scratchMb: 64 },
-        concurrentRuns: 1,
-      },
-    }),
-  );
+  await writeNodeSettings(path.dirname(profileFile), {
+    'run-budget': { memoryMb: 512, cpuPercent: 50, scratchMb: 64 },
+    places: 1,
+  });
   return { profileFile, stateRoot };
 }
 
@@ -92,6 +87,7 @@ describe('the node queue is read as one answer', () => {
       status: 'ok',
       observedAt: '2026-11-28T00:02:00.000Z',
       concurrentRuns: 1,
+      shortPlaces: 1,
       holders: [
         {
           id: held.admissionId,
@@ -106,10 +102,15 @@ describe('the node queue is read as one answer', () => {
           task: null,
           initiator: null,
           actor: null,
+          raised: null,
+          shortPlace: false,
+          usualMs: null,
+          outOfTurn: null,
         },
       ],
       waiters: [
         {
+          waitId: expect.any(String),
           position: 1,
           label: 'app-alpha-gate',
           pid: 8_002,
@@ -123,8 +124,15 @@ describe('the node queue is read as one answer', () => {
           task: null,
           initiator: null,
           actor: null,
+          raised: null,
+          short: false,
+          whyLong: null,
+          usualMs: null,
+          expectedWaitMs: null,
+          earlierDevkit: false,
         },
         {
+          waitId: expect.any(String),
           position: 2,
           label: 'devkit-gates',
           pid: 8_001,
@@ -138,14 +146,28 @@ describe('the node queue is read as one answer', () => {
           task: null,
           initiator: null,
           actor: null,
+          raised: null,
+          short: false,
+          whyLong: null,
+          usualMs: null,
+          expectedWaitMs: null,
+          earlierDevkit: false,
         },
       ],
+      raises: [],
     });
     alive.delete(8_002);
     const after = await readNodeQueue({ profileFile, ...probe });
     expect(
       after.status === 'ok' && after.waiters.map((w) => [w.position, w.label]),
     ).toEqual([[1, 'devkit-gates']]);
+    expect(renderNodeQueue(after).join('\n')).not.toContain('earlier DevKit');
+    /* An earlier DevKit writes no record of what is known of a run. */
+    const waitId = after.status === 'ok' ? after.waiters[0]?.waitId : undefined;
+    await rm(path.join(stateRoot, 'run-places', `expected-${waitId}.json`));
+    expect(
+      renderNodeQueue(await readNodeQueue({ profileFile, ...probe })).at(-1),
+    ).toEndWith('waits up to 7200 s, by the rules of an earlier DevKit');
     await held.release();
     /* The record goes with the place it describes. */
     expect(await readRunPlaceRecord(stateRoot, held.admissionId)).toBeNull();
@@ -192,6 +214,10 @@ describe('the node queue is read as one answer', () => {
         task: null,
         initiator: null,
         actor: null,
+        raised: null,
+        shortPlace: false,
+        usualMs: null,
+        outOfTurn: null,
       },
     ]);
     await older.release();

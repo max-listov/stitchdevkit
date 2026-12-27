@@ -3,6 +3,7 @@ import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
 import { sha256Hex } from '../../../src/canonical-json.ts';
+import { runHomeFolder } from '../../../src/devkit-folders.ts';
 import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import { isMissing, lstatOrNull } from '../../../src/fs-presence.ts';
 import { parseJsonOrNull } from '../../../src/json-text.ts';
@@ -23,16 +24,6 @@ const errorDetail = (error: unknown): string =>
 function isPathInside(candidate: string, root: string): boolean {
   const relative = path.relative(root, candidate);
   return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
-}
-
-/** The account's cache directory: `XDG_CACHE_HOME`, else `~/.cache`, or `null` when neither is absolute. */
-export function resolveCacheBaseDirectory(
-  environment: Readonly<Record<string, string | undefined>>,
-): string | null {
-  const xdg = environment.XDG_CACHE_HOME?.trim();
-  if (xdg && path.isAbsolute(xdg)) return xdg;
-  const home = environment.HOME?.trim();
-  return home && path.isAbsolute(home) ? path.join(home, '.cache') : null;
 }
 
 async function isInsideAnyGitRoot(candidate: string, start: string): Promise<boolean> {
@@ -59,7 +50,7 @@ export async function resolveBunTestTimingsCachePath(input: {
   environment?: Readonly<Record<string, string | undefined>>;
   report?: (line: string) => void;
 }): Promise<string | null> {
-  const base = resolveCacheBaseDirectory(input.environment ?? Bun.env);
+  const base = runHomeFolder('cache', input.environment ?? Bun.env);
   if (base === null) {
     input.report?.(
       '→ bun-test timings cache disabled: neither XDG_CACHE_HOME nor HOME is an absolute path',

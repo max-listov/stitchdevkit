@@ -49,10 +49,10 @@ export function refuseNodeFactsInDeclaration(
     .map((keys) => keys.join('.'));
   if (found.length === 0) return;
   const readers = found.some((name) => name.endsWith('deploymentReaders'))
-    ? ' The web server that reads the files a deployment serves is named once in that profile ("webServer": { "user": "www-data" } on Debian), and the node gives it to each deployment whose files it serves.'
+    ? ' The web server that reads the files a deployment serves is named once in those settings (`web-server`), and the node gives it to each deployment whose files it serves.'
     : '';
   throw new ReleaseRefusal(
     'node-fact-in-declaration',
-    `${found.join(', ')} ${found.length === 1 ? 'is a fact' : 'are facts'} of the node the deployment runs on, which that node answers itself; delete ${found.length === 1 ? 'it' : 'them'} from the declaration. Bind the deployment to its node once on the release machine (devkit bind <environment> --node <ssh alias>); the node places its roots and environment file by its own profile (devkit node-policy write --file node-profile.json there), and a deployment it already runs keeps the ones it runs with.${readers}`,
+    `${found.join(', ')} ${found.length === 1 ? 'is a fact' : 'are facts'} of the node the deployment runs on, which that node answers itself; delete ${found.length === 1 ? 'it' : 'them'} from the declaration. Bind the deployment to its node once on the release machine (devkit bind <environment> --node <ssh alias>); the node places its roots and environment file by its own settings (devkit settings apps-root, env-root there), and a deployment it already runs keeps the ones it runs with.${readers}`,
   );
 }

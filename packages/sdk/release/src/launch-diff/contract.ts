@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-/** Schema identifier for machine-readable `devkit-release launch-diff --json` reports. */
+/** Schema identifier for machine-readable `devkit release launch-diff --json` reports. */
 export const LAUNCH_DIFF_REPORT_SCHEMA = 'launch-diff-report/v1';
 
 /**

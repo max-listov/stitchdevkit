@@ -2,7 +2,9 @@ import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
-import { canonicalJson, mkdirExactMode, readTextOrNull } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { readTextOrNull } from '../../../src/fs-presence.ts';
 import {
   runStageCommand,
   STAGE_OUTPUT_MAX_BYTES,

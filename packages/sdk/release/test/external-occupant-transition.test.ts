@@ -31,11 +31,11 @@ test('the apps command parses a request, returns a typed receipt and a meaningfu
     action: { kind: 'transfer', identity, variable: 'PORT' },
   };
   await writeFile(file, JSON.stringify(request));
-  const run = async () => {
+  const run = async (...more: string[]) => {
     let output = '';
     let error = '';
     const exitCode = await runHostAppsCli({
-      args: ['occupant-transition', '--request', file, '--json'],
+      args: ['occupant-transition', '--request', file, '--json', ...more],
       portStateRoot: async () => f.stateRoot,
       isTTY: false,
       write: (text) => {
@@ -66,6 +66,84 @@ test('the apps command parses a request, returns a typed receipt and a meaningfu
     result: { status: 'refused', reason: 'request-conflict' },
   });
   expect(await readFile(deploymentReservationFile(f.stateRoot))).toEqual(before);
+  const permanent = await permanentOccupant(f.stateRoot);
+  await writeFile(
+    file,
+    JSON.stringify({
+      requestId: randomUUID(),
+      expected: permanent,
+      action: { kind: 'retire' },
+    }),
+  );
+  expect(await run()).toMatchObject({
+    exitCode: 1,
+    result: {
+      reason: 'permanent-occupant',
+      detail: expect.stringContaining('--permanent'),
+    },
+  });
+  expect(await run('--permanent')).toMatchObject({
+    exitCode: 0,
+    result: { status: 'completed', changed: true },
+  });
+});
+
+/** The record of a database that is gone: nothing listens on its port. */
+async function permanentOccupant(stateRoot: string) {
+  const free = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } });
+  free.stop(true);
+  const declared = await declareExternalOccupant({
+    stateRoot,
+    occupant: {
+      name: 'database',
+      port: free.port,
+      permanence: 'permanent',
+      reason: 'the database of the machine',
+      declaredAt: '2026-10-07T00:00:00.000Z',
+    },
+  });
+  if (declared.status !== 'declared') throw new Error('fixture occupant refused');
+  return declared.occupant;
+}
+
+test('a permanent record goes only when asked for by name and nothing listens on its port', async () => {
+  const f = await fixture();
+  const expected = await permanentOccupant(f.stateRoot);
+  const retire = ExternalOccupantTransitionRequestSchema.parse({
+    requestId: randomUUID(),
+    expected,
+    action: { kind: 'retire' },
+  });
+  const transition = async (
+    permanent: boolean,
+    probe: 'free' | 'occupied',
+    request = retire,
+  ) =>
+    await transitionExternalOccupant({
+      stateRoot: f.stateRoot,
+      request,
+      permanent,
+      probe: async () => probe,
+    });
+  const before = await readFile(deploymentReservationFile(f.stateRoot), 'utf8');
+  expect(await transition(false, 'free')).toMatchObject({ reason: 'permanent-occupant' });
+  expect(await transition(true, 'occupied')).toMatchObject({
+    reason: 'port-still-listening',
+  });
+  expect(
+    await transition(true, 'free', {
+      ...retire,
+      action: { kind: 'transfer', identity, variable: 'PORT' },
+    }),
+  ).toMatchObject({ reason: 'permanent-occupant' });
+  expect(await readFile(deploymentReservationFile(f.stateRoot), 'utf8')).toBe(before);
+  expect(await transition(true, 'free')).toMatchObject({
+    status: 'completed',
+    changed: true,
+  });
+  const registry = await readDeploymentReservations(f.stateRoot);
+  expect(registry.occupants.some((one) => one.port === expected.port)).toBe(false);
+  expect(registry.quarantined.map((one) => one.port)).toEqual([expected.port]);
 });
 async function fixture() {
   const stateRoot = await tempRoot('external-occupant-');
@@ -104,10 +182,14 @@ test('retirement requires measured listener absence and quarantines only the exa
       ...f,
       request,
       probe: async () => {
-        throw new Error('unreadable');
+        throw new Error('no table of sockets');
       },
     }),
-  ).toMatchObject({ status: 'refused', reason: 'port-still-listening' });
+  ).toMatchObject({
+    status: 'refused',
+    reason: 'port-not-measured',
+    detail: expect.stringContaining('no table of sockets'),
+  });
   expect(
     await transitionExternalOccupant({ ...f, request, probe: async () => 'free' }),
   ).toMatchObject({ status: 'completed', changed: true });

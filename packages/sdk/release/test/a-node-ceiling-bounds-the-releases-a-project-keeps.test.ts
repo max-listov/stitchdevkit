@@ -13,7 +13,8 @@ import { runRelease } from '../src/engine/release.ts';
 import { readNodeGenerationCeiling } from '../src/engine/stages/cleanup/generations.ts';
 import { cleanupReleases } from '../src/engine/stages/cleanup.ts';
 import { HostAppsProfileSchema } from '../src/host-apps/profile.ts';
-import { NODE_RELEASE_RETENTION_FILE } from '../src/release/capacity-retention-contract.ts';
+import { NODE_SETTINGS_FILE } from '../src/node/settings/places.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 import { manifestReleaseFixture } from './runtime-manifest-fixture.ts';
 
@@ -27,23 +28,15 @@ const PROFILE = {
   stateRoot: '/var/lib/fixture',
 };
 
-/** A node profile and, when the node states a ceiling, the file beside it that holds it. */
+/** A node profile and, when the node states a ceiling, the setting that holds it. */
 async function profileFile(ceiling: unknown = undefined): Promise<string> {
   const directory = await root('node-ceiling-');
   const file = path.join(directory, 'profile.json');
   await writeFile(file, JSON.stringify(PROFILE));
   if (ceiling !== undefined)
-    await writeFile(
-      path.join(directory, 'release-retention.json'),
-      JSON.stringify(ceiling),
-    );
+    await writeNodeSettings(directory, { 'kept-releases': ceiling });
   return file;
 }
-
-const ceilingOf = (maxGenerations: unknown) => ({
-  schema: 'release-retention/v1',
-  maxGenerations,
-});
 
 /** One more commit on the publisher's main, and the sha it has. */
 async function publishNext(publisherRoot: string, name: string): Promise<string> {
@@ -122,7 +115,7 @@ async function consoleOf(pass: () => Promise<unknown>): Promise<string[]> {
 describe('a node ceiling bounds the releases a project keeps', () => {
   test('a full release reaches verified with a ceiling of one already active', async () => {
     const fixture = await createReleaseFixture({ retainedReleases: 4 });
-    const nodeProfileFile = await profileFile(ceilingOf(1));
+    const nodeProfileFile = await profileFile(1);
     const first = ReleaseOptionsSchema.parse({ ...fixture.options, nodeProfileFile });
     await runRelease(first);
     await writeFile(path.join(fixture.publisherRoot, 'next.txt'), 'next generation\n');
@@ -158,7 +151,7 @@ describe('a node ceiling bounds the releases a project keeps', () => {
     const options = ReleaseOptionsSchema.parse({
       ...first,
       sha: serving,
-      nodeProfileFile: await profileFile(ceilingOf(2)),
+      nodeProfileFile: await profileFile(2),
     });
 
     const report = await cleanupReleases(options);
@@ -215,7 +208,7 @@ describe('a node ceiling bounds the releases a project keeps', () => {
       ReleaseOptionsSchema.parse({
         ...first,
         sha: serving,
-        nodeProfileFile: await profileFile(ceilingOf(1)),
+        nodeProfileFile: await profileFile(1),
       }),
     );
 
@@ -232,7 +225,7 @@ describe('a node ceiling bounds the releases a project keeps', () => {
         ReleaseOptionsSchema.parse({
           ...first,
           sha: serving,
-          nodeProfileFile: await profileFile(ceilingOf(1)),
+          nodeProfileFile: await profileFile(1),
         }),
       );
     });
@@ -269,7 +262,7 @@ describe('a node ceiling bounds the releases a project keeps', () => {
         ReleaseOptionsSchema.parse({
           ...first,
           sha: serving,
-          nodeProfileFile: await profileFile(ceilingOf(1)),
+          nodeProfileFile: await profileFile(1),
         }),
       );
     });
@@ -285,36 +278,32 @@ describe('a node ceiling bounds the releases a project keeps', () => {
 
   test('a ceiling above what a project declares changes nothing, and a profile without one reads as none', async () => {
     expect(
-      await readNodeGenerationCeiling({
-        nodeProfileFile: await profileFile(ceilingOf(9)),
+      readNodeGenerationCeiling({
+        nodeProfileFile: await profileFile(9),
       }),
     ).toBe(9);
     expect(
-      await readNodeGenerationCeiling({ nodeProfileFile: await profileFile() }),
+      readNodeGenerationCeiling({ nodeProfileFile: await profileFile() }),
     ).toBeNull();
-    expect(await readNodeGenerationCeiling({})).toBeNull();
+    expect(readNodeGenerationCeiling({})).toBeNull();
   });
 
-  test('a ceiling of zero, one that is not a whole number, or a file of another shape stops the pass by name', async () => {
-    for (const bad of [
-      ceilingOf(0),
-      ceilingOf(1.5),
-      ceilingOf(11),
-      ceilingOf('2'),
-      { maxGenerations: 2 },
-    ])
-      await expect(
-        readNodeGenerationCeiling({ nodeProfileFile: await profileFile(bad) }),
-      ).rejects.toThrow('node-release-retention-unreadable');
+  test('a ceiling of zero, one that is not a whole number stops the pass by name', async () => {
+    for (const bad of [0, 1.5, 11, '2']) {
+      const nodeProfileFile = await profileFile(bad);
+      expect(() => readNodeGenerationCeiling({ nodeProfileFile })).toThrow(
+        'node-settings-unreadable',
+      );
+    }
   });
 
   test('a file that is not JSON stops the pass by name, with its path', async () => {
     const nodeProfileFile = await profileFile();
-    const file = path.join(path.dirname(nodeProfileFile), NODE_RELEASE_RETENTION_FILE);
-    for (const text of ['{ "schema": "release-retention/v1", "maxGenerations": ', '']) {
+    const file = path.join(path.dirname(nodeProfileFile), NODE_SETTINGS_FILE);
+    for (const text of ['{ "kept-releases": ', '']) {
       await writeFile(file, text);
-      await expect(readNodeGenerationCeiling({ nodeProfileFile })).rejects.toThrow(
-        `node-release-retention-unreadable: ${file}:`,
+      expect(() => readNodeGenerationCeiling({ nodeProfileFile })).toThrow(
+        `node-settings-unreadable: ${file}:`,
       );
     }
   });

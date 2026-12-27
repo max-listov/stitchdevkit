@@ -2,8 +2,10 @@ import { z } from 'zod';
 import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import { sha256Base64UrlPure } from '../../../src/sha256-pure.ts';
 import { GitShaSchema } from '../../../src/wire-primitives.ts';
-import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
-import { ReleaseInvocationIdSchema } from '../engine/schema-core.ts';
+import {
+  ReleaseInvocationIdSchema,
+  ReleaseObservationIdentitySchema,
+} from '../contract/observation.ts';
 import {
   NodeReleaseLiveLogCursorSchema,
   ReleaseLiveLogReferenceSchema,

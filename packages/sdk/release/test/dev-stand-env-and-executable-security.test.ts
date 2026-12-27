@@ -1,5 +1,13 @@
 import { describe, expect, test } from 'bun:test';
-import { chmod, mkdir, symlink, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  mkdir,
+  readdir,
+  readFile,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import path from 'node:path';
 import { absentPath } from '../../../../test/fixtures/temp-root.ts';
 import { defineDevStand } from '../src/dev-stand/contract.ts';
@@ -12,6 +20,60 @@ import {
 } from './fixtures/dev-stand-launcher-host.ts';
 
 describe('envFile and executable safety guards', () => {
+  test('loads what the declaration gives a role after the files of the project, from one file only root reads', async () => {
+    const host = await createMockHost();
+    const applied = async (environment: Record<string, string>) => {
+      const result = await applyDevStand({
+        declaration: defineDevStand({
+          id: 'own-env',
+          envFile: '.env',
+          roles: [
+            {
+              id: 'api',
+              command: { executable: 'bun' },
+              environment,
+              memoryPause: { mode: 'pausable', reason: 'dev' },
+            },
+          ],
+        }),
+        repoRoot: host.repoRoot,
+        driver: host.driver,
+        user: 'devuser',
+      });
+      const [unit] = result.units;
+      if (unit === undefined) throw new Error('no unit was applied');
+      const lines = (await readFile(unit.path, 'utf8')).split('\n');
+      return {
+        action: unit.action,
+        files: lines.flatMap((line) =>
+          line.startsWith('EnvironmentFile=') ? [line.slice(16)] : [],
+        ),
+        unit: lines.join('\n'),
+      };
+    };
+
+    const first = await applied({ PORT: '4310', NOTE: 'say "100%" \\ $HOME' });
+    expect(first.files).toHaveLength(2);
+    expect(first.files[0]).toBe(`-${path.join(host.repoRoot, '.env')}`);
+    const own = first.files[1] ?? '';
+    expect(await readFile(own, 'utf8')).toBe(
+      'NOTE="say \\"100%\\" \\\\ $HOME"\nPORT="4310"\n',
+    );
+    expect((await stat(own)).mode & 0o777).toBe(0o600);
+    expect(first.unit).not.toContain('4310');
+
+    expect((await applied({ PORT: '4310', NOTE: 'say "100%" \\ $HOME' })).action).toBe(
+      'unchanged',
+    );
+    const second = await applied({ PORT: '4311' });
+    expect(second.action).toBe('updated');
+    expect(second.files[1]).not.toBe(own);
+    const kept = (await readdir(path.dirname(own))).filter((name) =>
+      name.endsWith('.environment'),
+    );
+    expect(kept).toEqual([path.basename(second.files[1] ?? '')]);
+  });
+
   test('guards envFile against symlinks, parent escape, and unreadable root-only 0600 secrets', async () => {
     const declaration = makeSampleDeclaration();
 

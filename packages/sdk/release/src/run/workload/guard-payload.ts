@@ -1,9 +1,9 @@
-import { ambientEnvironmentWithoutInspector } from '../../../../src/command.ts';
 import {
+  ambientEnvironmentWithoutInspector,
   type CommandOutcome,
   type CommandSpec,
   runFiniteCommand,
-} from '../../../../src/index.ts';
+} from '../../../../src/command.ts';
 import { runManagedFrozenInstall } from '../../build/managed-install.ts';
 import { writeOperatorDescriptor } from '../../engine/command-output.ts';
 import type { RunWorkloadManifest } from './contract.ts';

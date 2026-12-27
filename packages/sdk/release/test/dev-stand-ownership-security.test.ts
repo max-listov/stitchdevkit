@@ -7,7 +7,7 @@ import { createDefaultDevStandHostDriver } from '../src/dev-stand/host-driver.ts
 import { applyDevStand } from '../src/dev-stand/reconcile.ts';
 import { removeDevStand } from '../src/dev-stand/remove.ts';
 import { renderDevStandPlan } from '../src/dev-stand/render.ts';
-import { RELEASE_MEMORY_FILE } from '../src/node/policy/release-memory-contract.ts';
+import { readNodeSettings } from '../src/node/settings/node-settings.ts';
 import {
   createMockHost,
   defaultSnapshot,
@@ -48,6 +48,7 @@ describe('ownership fence, vendor shadowing, slice preservation, and remove pref
     const otherPlan = renderDevStandPlan({
       declaration,
       repoRoot: '/srv/other-checkout',
+      namesPlace: '/var/lib/stitchdevkit/apps',
       user: 'devuser',
       group: 'devgroup',
       resolvedExecutables: {
@@ -197,6 +198,7 @@ describe('ownership fence, vendor shadowing, slice preservation, and remove pref
     const stalePlan = renderDevStandPlan({
       declaration: staleDecl,
       repoRoot: canonicalRepo,
+      namesPlace: '/var/lib/stitchdevkit/apps',
       user: 'devuser',
       group: 'devgroup',
       resolvedExecutables: { 'old-worker': trackingHost.bunPath },
@@ -246,6 +248,38 @@ describe('ownership fence, vendor shadowing, slice preservation, and remove pref
         ),
     });
 
+    /* One role by name: what an installed role depends on stays, and so does the role not named. */
+    await expectRefusalCode(
+      () =>
+        removeDevStand({
+          declaration,
+          repoRoot: host.repoRoot,
+          roles: ['api'],
+          driver: removeDriver,
+        }),
+      'dev-stand-dependency-refused',
+    );
+    expect(removeEvents).toEqual([]);
+    const webAlone = await removeDevStand({
+      declaration,
+      repoRoot: host.repoRoot,
+      roles: ['web'],
+      driver: removeDriver,
+    });
+    expect(webAlone.removedUnits).toEqual(['demo-app-web-dev.service']);
+    expect(
+      await readTextOrNull(path.join(host.unitDir, 'demo-app-api-dev.service')),
+    ).not.toBeNull();
+    expect(
+      Object.keys(readNodeSettings(host.policyDir, (all) => all['pause-stands']) ?? {}),
+    ).toEqual(['demo-app-api-dev.service']);
+    await applyDevStand({
+      declaration,
+      repoRoot: host.repoRoot,
+      driver: trackingHost.driver,
+      user: 'devuser',
+    });
+
     const removed = await removeDevStand({
       declaration,
       repoRoot: host.repoRoot,
@@ -268,10 +302,10 @@ describe('ownership fence, vendor shadowing, slice preservation, and remove pref
     expect(removeEvents.some((line) => line.startsWith('disable --'))).toBe(true);
     expect(removeEvents.some((line) => line === 'daemon-reload')).toBe(true);
     expect(removeEvents.some((line) => line.startsWith('reset-failed --'))).toBe(true);
-    expect(removed.memoryPolicy.status).toBe('removed');
+    expect(removed.memoryPolicy.status).toBe('updated');
     expect(
-      await readTextOrNull(path.join(host.policyDir, RELEASE_MEMORY_FILE)),
-    ).toBeNull();
+      readNodeSettings(host.policyDir, (settings) => settings['pause-stands']),
+    ).toEqual({});
 
     // Remove preflight: foreign role 2 must protect owned role 1 from being stopped or deleted!
     const partialHost = await createMockHost();

@@ -1,12 +1,13 @@
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
-import { GitShaSchema, mkdirExactMode, UtcInstantSchema } from '../../../src/index.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { GitShaSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
+import { ReleaseInvocationIdSchema } from '../contract/observation.ts';
 import { withEvidenceRecordWrite } from '../node/release/evidence-write-lock.ts';
 import { attemptLogFileName } from '../release/log-artifact-contract.ts';
 import { failureDescriptions } from '../terminal/failure-text.ts';
 import { type ReleaseAttempt, ReleaseAttemptSchema } from './outcome-schema.ts';
-import { ReleaseInvocationIdSchema } from './schema-core.ts';
 
 export const ReleaseInvocationPointerSchema = z
   .object({

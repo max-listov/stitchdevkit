@@ -15,7 +15,7 @@ import {
 import { PASSPORT_FILE } from './passport-schema.ts';
 
 const EVIDENCE_USAGE =
-  'Usage: devkit-quality evidence [paths...] [--documentation-roots <a,b>] [--backlog-roots <a,b>]';
+  'Usage: devkit quality evidence [paths...] [--documentation-roots <a,b>] [--backlog-roots <a,b>]';
 
 const ALLOWED_OPTIONS = new Set(['--help', '--documentation-roots', '--backlog-roots']);
 

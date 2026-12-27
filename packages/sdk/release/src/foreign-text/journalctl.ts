@@ -47,6 +47,30 @@ export function isJournalctlEmptyNamespaceExit(result: {
   return sawNoFiles;
 }
 
+/**
+ * Whether a `journalctl` that ended with 1 only says that no entry matched: a `--grep` without a hit,
+ * or, before systemd 254, a cursor with no entry of the unit after it (measured on systemd 252;
+ * systemd 259 ends that one with 0).
+ *
+ * It ends with the same code when it could not read the journal, and tells the two apart by stderr:
+ * a journal it was not allowed to open, a wrong argument or a missing file is named there, and a
+ * search without a hit prints nothing but the cursor `--show-cursor` asks for.
+ */
+export function isJournalctlNoMatchExit(result: {
+  readonly exitCode: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+}): boolean {
+  if (result.exitCode !== 1 || result.stderr.trim() !== '') return false;
+  return result.stdout
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .every(
+      (line) =>
+        line === '' || line === JOURNAL_NO_ENTRIES_LINE || journalCursorOf(line) !== null,
+    );
+}
+
 /*
  * What systemd writes to a unit's journal when the unit ends. The unit's result comes first,
  * `<unit>: Deactivated successfully.` or `<unit>: Failed with result '<result>'.`, and then,

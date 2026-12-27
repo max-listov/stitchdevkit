@@ -13,30 +13,37 @@ const PS_STATE_MAX_BYTES = 16 * 1024;
 
 export interface ProcessGoneOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
+  /** The longest one look at the process table may take. */
+  readonly timeoutMs?: number;
   readonly killZero?: (pid: number) => void;
   readonly queryState?: (pid: number) => Promise<string | null>;
 }
 
+/** The state of `pid` in the process table, `null` when it has no row; a table that did not answer throws. */
 async function queryProcessState(
   pid: number,
-  env?: Readonly<Record<string, string | undefined>>,
+  env: Readonly<Record<string, string | undefined>> | undefined,
+  timeoutMs: number,
 ): Promise<string | null> {
   const outcome = await runFiniteCommand({
     argv: ['ps', '-o', 'stat=', '-p', String(pid)],
     environment: ambientEnvironmentWithoutInspector({}, env),
     descendants: 'terminate-after-leader',
     output: { capture: { maxBytes: PS_STATE_MAX_BYTES } },
-    timeoutMs: PS_STATE_TIMEOUT_MS,
+    timeoutMs,
   });
-  if (outcome.exitCode !== 0) return null;
   const state = commandText(outcome, 'stdout', { trim: true, invalid: 'replace' });
+  if (outcome.exitCode === 1 && state === '') return null;
+  if (outcome.exitCode !== 0)
+    throw new Error(`ps exited ${outcome.exitCode ?? outcome.signal}`);
   return state === '' ? null : state;
 }
 
 /**
  * Whether `pid` is gone: `ESRCH`, or a same-UID process that vanished or became a zombie (`Z*`)
  * in the process table. Never returns `true` on `EPERM` so a live foreign-UID process is never
- * misclassified as exited.
+ * misclassified as exited, nor for a process that takes signal 0 while its row cannot be read: on
+ * a loaded machine `ps` runs out of time, and a stop that waits here must go on to its SIGKILL.
  */
 export async function processGone(
   pid: number,
@@ -52,9 +59,19 @@ export async function processGone(
     if (code === 'EPERM') return false;
     throw error;
   }
-  const state = options.queryState
-    ? await options.queryState(pid)
-    : await queryProcessState(pid, options.env);
+  let state: string | null;
+  try {
+    state = options.queryState
+      ? await options.queryState(pid)
+      : await queryProcessState(
+          pid,
+          options.env,
+          options.timeoutMs ?? PS_STATE_TIMEOUT_MS,
+        );
+  } catch {
+    // tolerates: an unreadable process table; the process took signal 0, so it is not known to be gone.
+    return false;
+  }
   return state === null || state === '' || state.startsWith('Z');
 }
 

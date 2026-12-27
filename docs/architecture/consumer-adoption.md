@@ -23,7 +23,7 @@ machine origin profile (`/etc/stitchdevkit/origin-profile.json`). When migrating
 keeps the repository in `origin-suite` mode.
 
 A project declares its release in one canonical root file, `devkit.config.ts` (`export default
-defineApp({ ... })` from `stitchdevkit/app`), and runs `devkit-release` without a handwritten
+defineApp({ ... })` from `stitchdevkit/app`), and runs `devkit release` without a handwritten
 `scripts/release/runner.ts`. `resolveReleaseProjectModule` checks an explicit `package.json`
 `stitchdevkit.releaseModule` first, then the conventional paths `devkit.config.ts`,
 `scripts/release/project-config.ts`, `scripts/release/declaration.ts`,
@@ -33,21 +33,21 @@ Monorepos that keep a separate release tooling boundary beside their declaration
 `scripts/release/package.json` and `scripts/release/bun.lock`) use the **dual-install** layout
 (`prepared-declaration` in `consumer-layout.ts`): both the root `package.json` and the release
 boundary pin the exact same `stitchdevkit` npm version, `release:check` runs
-`bun run release:prepare && devkit-release check`, and no `runner.ts` competes with the generated
+`bun run release:prepare && devkit release check`, and no `runner.ts` competes with the generated
 runner. `verifyInstalledNpmRelease` verifies every boundary's exact pin, lockfile SRI integrity, and
-installed `node_modules/stitchdevkit` path (`installedPaths`). When `devkit-release` runs from the
+installed `node_modules/stitchdevkit` path (`installedPaths`). When `devkit release` runs from the
 root installation and the declaration resolves `stitchdevkit` from its own verified sibling
 installation inside the repository root (`installedPaths.includes(declared)` with identical version
 and a verified bin strictly inside that package), `tryDelegateDualInstalledDevkitRelease` re-execs
-that installation's `devkit-release` transparently (guarded against loops by
+that installation's `devkit release` transparently (guarded against loops by
 `DEVKIT_RELEASE_DELEGATED=1`), failing closed into `release-runner-devkit-mismatch` on any version
 skew, orphan `node_modules`, or symlink escape.
 
 In this mode:
 
-- `devkit-verify [consumer-root]` validates the exact semver pins across declaring manifests, `bun.lock`
+- `devkit verify [consumer-root]` validates the exact semver pins across declaring manifests, `bun.lock`
   resolution and SRI integrity, and installed `node_modules/stitchdevkit/package.json` versions;
-- `devkit-verify --signed-release [consumer-root] [--release-key <public-key.pem>]` authenticates the
+- `devkit verify --signed-release [consumer-root] [--release-key <public-key.pem>]` authenticates the
   consumer's installed npm version and every lockfile boundary (`bun.lock`, `scripts/release/bun.lock`,
   …) against the Ed25519-signed GitHub Release (`SHA256SUMS`, `SHA256SUMS.sig`, and
   `stitchdevkit-<version>.tgz` SHA-256 → SHA-512 SRI integrity) using an external public key from
@@ -55,22 +55,22 @@ In this mode:
   using `GH_TOKEN`/`GITHUB_TOKEN` only on the initial API origin for hosted GitHub Actions rate-limit
   headroom). This replaces `.devkit/dependencies.json`, `devkit hosted-archive` and custom shell
   verification scripts in hosted CI workflows;
-- `devkit-verify --gate [consumer-root]` runs the gate declared in `.devkit/gate.json` and records a
+- `devkit verify --gate [consumer-root]` runs the gate declared in `.devkit/gate.json` and records a
   local schema-3 attestation;
-- `devkit-doctor [consumer-root] [--json]` checks `installed-release`, `sdk-dependencies` (package-manager
+- `devkit doctor [consumer-root] [--json]` checks `installed-release`, `sdk-dependencies` (package-manager
   supply contract, dependency overrides, peer sharing, and pinned tool dependencies), lockfiles, gate
   declaration, release layout (`declaration`, `prepared-declaration` dual-install, or legacy
   `canonical`), and operational declarations without requiring `.devkit/dependencies.json`. When
   legacy release files (`scripts/release(s)/project-config.ts`, `declaration.ts`, `prepare-config.ts`,
-  `runner.ts`, `deploy.ts`, `bundle.ts`, `package.json`) remain on disk, `devkit-doctor` emits a
+  `runner.ts`, `deploy.ts`, `bundle.ts`, `package.json`) remain on disk, `devkit doctor` emits a
   non-blocking advisory warning (`declaration-layout-migration`, `status: 'warning'`,
   `blocking: false`) with a tailored starter `devkit.config.ts` (`defineApp` from `stitchdevkit/app`)
   and exact migration commands. When the discovered release module (`devkit.config.ts`,
   `scripts/release(s)/declaration.ts`, or `stitchdevkit.releaseModule`) loads cleanly and declares a
   `stitchdevkit/release/library` `LibraryReleaseDeclaration` (object or factory) with no app project
-  export, `devkit-doctor` records a passing `release-engine` check instead of failing app-only
+  export, `devkit doctor` records a passing `release-engine` check instead of failing app-only
   observation/manifest/host-apps checks, while broken or invalid modules still fail closed. Both
-  `devkit-doctor --help` and `devkit-verify --help` print usage and exit `0`;
+  `devkit doctor --help` and `devkit verify --help` print usage and exit `0`;
 - `devkit consumer-update [consumer-root] [--version X.Y.Z] [--check]` on a host configured with
   `surfaceUpdateSource.kind === 'github-releases'` and no local `origin-profile.json` reads the
   Ed25519-verified GitHub Release of `--version` (its tag `v<version>`) or the latest one, and
@@ -101,7 +101,7 @@ devkit consumer-update /path/to/consumer
 ```
 
 The issuer is the Wire node named in the machine's origin profile (`issuerNode`), otherwise the
-machine's own node; `--issuer <name>` is needed only to choose another one. `devkit-update`
+machine's own node; `--issuer <name>` is needed only to choose another one. `devkit update`
 without `--dry-run` hands the application to this command itself when the command is installed on the
 machine, and answers with its JSON and exit code; without `devkit` on PATH it names the command to run.
 `--align` brings manifests that diverge from the suite pins into line with them (without it the
@@ -110,7 +110,7 @@ dependency newer than the pin is not a divergence, and a project Zod outside the
 `devkit-sdk-peer-conflict`); the preview and apply verdict names these divergences and says that
 `--align` writes them. On a clone without `.devkit/archives/` the archive is restored by
 `devkit restore /path/to/consumer`. For a hosted GitHub Actions machine, npm consumers run
-`devkit-verify --signed-release .` with `STITCHDEVKIT_RELEASE_PUBLIC_KEY` (see the package README,
+`devkit verify --signed-release .` with `STITCHDEVKIT_RELEASE_PUBLIC_KEY` (see the package README,
 "Hosted checks"); legacy `origin-suite` consumers with `.devkit/dependencies.json` use
 `devkit hosted-archive /path/to/consumer` to mirror the archive into the `stitchdevkit-archive`
 release of their own private repository. A clone
@@ -124,13 +124,14 @@ what that suite asks of it in the same transaction:
 | The passport | With `--align` | Without `--align` |
 | --- | --- | --- |
 | holds a key the suite refuses and whose whole migration is deleting it (`rules.fieldOrder`) | the key is removed | reported; the apply refuses before it writes |
+| repeats what the suite says in `rules.headerFields` or `rules.requiredFields` | the entries are removed | reported; the apply refuses before it writes |
 | owes `rules.vocabulary` and every label belongs to one ready vocabulary | the line is declared | reported; the apply refuses before it writes |
 | owes `rules.vocabulary` and the labels belong to several ready vocabularies or to none | nothing is written; the update goes on | the same |
 
 A passport owes the vocabulary when its rules read task bodies (`taskBodySince`, `taskEvidenceSince`,
 `implementedRoleSince`) and the backlog holds tasks, or the repository keeps journals in `docs/epochs`.
 No passport could declare it before the update, because a suite without the key refuses it. The
-labels of the tasks and the journals together decide it, by the reading `devkit-quality backlog
+labels of the tasks and the journals together decide it, by the reading `devkit quality backlog
 --write` makes. An undecided corpus is named with the ready vocabularies and that command, to run once
 the suite is in. The preview, the verdict (`passportNotice`) and the update's report say each case.
 
@@ -151,7 +152,7 @@ DevKit packages of one consumer. After an applied result, the independent consum
 pin and its ordinary gates remain the consumer's obligation; the update invalidates the previous
 verification evidence and does not mean permission for its production release.
 
-The outcome of `devkit consumer-update` is one of six statuses; `devkit-update` answers with the same exit code 3 when pins remain:
+The outcome of `devkit consumer-update` is one of six statuses; `devkit update` answers with the same exit code 3 when pins remain:
 
 | Status | Code | What it means |
 |---|---|---|
@@ -178,7 +179,7 @@ removed file it names the key and the line to edit. The project makes the edit; 
 byte.
 
 The `quality-gate` check does not parse the gate. It reads the witness left by a
-`devkit-verify` run, and so does not depend on the shape of the gate: a script, `bun --filter`,
+`devkit verify` run, and so does not depend on the shape of the gate: a script, `bun --filter`,
 a task runner with a strict environment (`turbo`), a nested `bash -c`, `;`, `||`, `env`, `--cwd` — all
 of these reach one file the same way. There is no parsing of shell or Bun scripts.
 
@@ -188,7 +189,7 @@ How it works:
    (`<attestationPath>.lock.run`: nonce, realpath root, time). After the last command and the
    digest check it reads the witnesses (`<attestationPath>.lock.witness`) and erases both files.
    Both files are part of `gateLockFiles`: they enter neither the digest nor `git status`.
-2. A successful `devkit-quality check` looks for the run record **by the directory it stands
+2. A successful `devkit quality check` looks for the run record **by the directory it stands
    in**: that directory's `.devkit/gate.json` names `attestationPath`, and the run record lies beside
    it. The environment is not used: a task runner with a strict env does not strip it. If there is no
    record, or it names a different root, Quality writes nothing. Otherwise it appends a witness: the
@@ -203,10 +204,10 @@ How it works:
    nothing. `passed` — there is a witness, or the repository's `.passport.json` is accepted as a
    minimal identity/presentation passport (no local `rules`, `layout`, or `source`, valid against
    `PassportSchema`, and not `own-private` or `client-source`) and a current-schema gate attestation
-   exists from `devkit-verify`. `failed` — there is no witness for any other repository (Quality
+   exists from `devkit verify`. `failed` — there is no witness for any other repository (Quality
    failed, stood only in a workspace package, did not run) or the gate has no attestation of the
    current schema. Attestation schema 2 is read neither as evidence nor as a witness: the gate must
-   be run again (`devkit-verify`); there is no compatible reading of two schemas. Which tree a run
+   be run again (`devkit verify`); there is no compatible reading of two schemas. Which tree a run
    belongs to is told by the dependency state (`verified`/`stale`), not by this check. `gateReuseRefusal`
    enforces the same DevKit version match for both witnessed and unwitnessed attestations (using
    `quality.version` when witnessed, or the consistent `devkitVersion` / `stepResults[].devkitVersion`
@@ -221,7 +222,7 @@ forges the witness itself is outside the threat model — just like a shim on PA
 If the witness could not be written, Quality reports that with a line on stderr and keeps its own
 exit code.
 
-`devkit-verify --gate` executes the declared commands in the consumer root through
+`devkit verify --gate` executes the declared commands in the consumer root through
 a non-login Bash (`--noprofile --norc -c`). The caller's environment, including the order of
 `PATH` and its explicitly set `BASH_ENV`, is preserved; login/interactive profiles
 do not choose another tool instead of it. The runtime probe in verification and in both
@@ -356,7 +357,7 @@ go first; the updater itself does not delete a record), `consumer-update WARNING
 the record's path, and a launch for which a record cannot be written stays. The record is diagnostics
 for a person: no code reads it, and the next update plans by the actual tree, because the plan
 is derived only from the receipt, the package files and the target suite and shares no state with the
-launch. The operator checks the tree with `devkit-verify`. The ceiling of live leases alone
+launch. The operator checks the tree with `devkit verify`. The ceiling of live leases alone
 (`LEASE_INVENTORY_MAX`, `PENDING_LEASES_MAX`) stops being the date of a permanent refusal.
 All budgets of the protocol are named once, in `budgets.ts`.
 
@@ -453,7 +454,7 @@ of the source file; a direct `bun file.js` does not check this contract. The tar
 self-bootstrap is chosen from the bin declaration of the verified package. The packed gate reads
 files and permissions from the tgz, and the release smoke runs every declared CLI through the shell PATH.
 
-The packed `devkit-update` is a separate standalone executable
+The packed `devkit update` is a separate standalone executable
 `lib/entrypoints/update.js`: the bundler includes the runtime dependencies of this entry graph,
 Zod among them. All emitted JS/native resources are inside `lib/`,
 are part of the retained runtime digest together with the metadata; the own executable graph is
@@ -624,7 +625,7 @@ copy of `.devkit/archives/`. The canonical consumer command resolves the signed 
 plan, without the GitHub API, Actions or git transport:
 
 ```bash
-devkit-update /path/to/consumer \
+devkit update /path/to/consumer \
   --origin /srv/stitchdevkit-origin \
   --trust-key /etc/stitchdevkit/origin-public.pem \
   --tag vX.Y.Z \
@@ -640,7 +641,7 @@ second place to read one.
 A machine declares its signed origin once, in the fixed
 `/etc/stitchdevkit/origin-profile.json` (`consumer-origin-profile/v1`: `originRoot` and
 `publicKeyPath`; on macOS `~/Library/Application Support/StitchDevKit/origin-profile.json`).
-While the profile is installed, `devkit-update` without arguments resolves the **signed stable**,
+While the profile is installed, `devkit update` without arguments resolves the **signed stable**,
 not the mirror.
 
 The profile is machine state, not consumer state: it names the origin and the trusted key and, when the
@@ -746,13 +747,13 @@ commands are in [epochs.md](./epochs.md). Connecting:
 1. Update the nodes to `NodeSurface` minor 4 (`devkit update`): the `node-epoch` command exists only there.
 2. `epoch init` puts the templates (`docs/epochs/*`, `docs/operations/*`, `scripts/epoch-probe.ts`).
 3. The `epoch` command of the project's release runner (`bun scripts/release/runner.ts epoch`, or
-   `devkit-release epoch` for a project that keeps only its declaration) reads the release
+   `devkit release epoch` for a project that keeps only its declaration) reads the release
    declaration; logs outside
    node-owned logging are declared as exact files in the `epochs.extraLogs` field of this declaration,
    the subject probe in `epochs.probe`. For a project whose journal is already kept, `epoch open --adopt`
    writes the reference point from the header of the active journal without creating a new one.
 4. In `package.json` — the `epoch:status|context|open|check|due` scripts; the subject probe is optional.
-5. The first epoch is `epoch open --subject <name>`; the journal format is checked by `devkit-quality epochs .`.
+5. The first epoch is `epoch open --subject <name>`; the journal format is checked by `devkit quality epochs .`.
 6. The optional alarm is `docs/operations/epoch-alarm/` (decided by `epochs . --due`, code 10 means it is time).
 
 ## Installation from scratch
@@ -793,7 +794,7 @@ controller: `devkit consumer-update <root>` without a receipt declares the owner
 calls `createConsumerUpdateLaunch({ ..., install: declaration })`; that writes it into the launch's
 target record, the worker builds the plan from it under the same admission, and an update of an accepted
 receipt topology takes ownership from the installed receipt. A first installation is verified by
-the gates `devkit-verify --gate` runs (`resolveConsumerGateDeclaration`): the repository's
+the gates `devkit verify --gate` runs (`resolveConsumerGateDeclaration`): the repository's
 `.devkit/gate.json` when it has one, else the default gate of its `package.json` scripts `check` and
 `test`, and the install records the file as absent rather than writing one. With neither, the
 controller answers `adoption-required` (`missing-gate-declaration`, like an update without them)
@@ -810,7 +811,7 @@ version, with texts one can grep for, is in
 
 ```bash
 # 1. Check the first-adoption declaration in advance, without mutation.
-devkit-update /path/to/consumer \
+devkit update /path/to/consumer \
   --install /path/to/install-declaration.json --dry-run \
   --origin /srv/stitchdevkit-origin \
   --trust-key /etc/stitchdevkit/origin-public.pem \
@@ -818,10 +819,10 @@ devkit-update /path/to/consumer \
   --digest <expected-suite-digest>
 
 # 2. Materialize the policy from your own declaration: the rules and the configuration.
-bun devkit-quality plugins .devkit/plugins
+bun devkit quality plugins .devkit/plugins
 
 # 3. Check that the policy is really active. A refusal names both the problem and the line.
-bun devkit-quality policy biome.json
+bun devkit quality policy biome.json
 
 # 4. Build and run your gates. Anything left over from the previous version will say so through types.
 ```
@@ -840,7 +841,7 @@ three suite assets, installs every declared boundary and writes only an **unveri
 A failed install restores the package/lock/artifact bytes and the previous `node_modules`; errors of
 the restoration itself keep the staging and return a failure. Arbitrary side effects of
 package lifecycle scripts outside these boundaries cannot be undone by the transaction. Gates and
-`devkit-verify` are needed separately: an install is not proof that the application was checked.
+`devkit verify` are needed separately: an install is not proof that the application was checked.
 
 ### First connection to systemd
 
@@ -886,8 +887,8 @@ stands **policy materialization**: the rules arrive in the suite but are execute
 project tree, and an upgrade moves only the former. While this line was missing from the list,
 a consumer who followed it literally got two green commands on top of the previous version's rules —
 a new version and the old behaviour, and no command said so.
-The commands are taken from the consumer's own scripts (`devkit-quality plugins` and
-`devkit-quality update`), not invented: the script names belong to it. A project
+The commands are taken from the consumer's own scripts (`devkit quality plugins` and
+`devkit quality update`), not invented: the script names belong to it. A project
 that has no such script gets a refusal from `quality update` with the exact command —
 see [quality-adoption](./quality-adoption.md).
 
@@ -920,16 +921,16 @@ keeps verifiable bytes.
   `runner.ts` beside the declaration) via TypeScript syntax and token inspection. When the file is
   strictly the standard `runReleaseProjectCommand({ declaration, projectRoot, args })` boilerplate
   wrapper and the declaration does not export `releaseDeployConfig`, `consumer-update` deletes the
-  boilerplate `runner.ts` and rewrites matching root `package.json` scripts to `devkit-release`.
+  boilerplate `runner.ts` and rewrites matching root `package.json` scripts to `devkit release`.
   Custom runner files are preserved with a warning.
-- `.devkit/plugins/*.grit` re-rendering via `devkit-quality plugins`.
+- `.devkit/plugins/*.grit` re-rendering via `devkit quality plugins`.
 
 `classifyReleaseEngineLayout` recognizes three adopted release layouts:
 
 | Layout | `release:check` command | Boundary files |
 |---|---|---|
-| `declaration` (canonical) | `devkit-release check` | `devkit.config.ts` (or conventional release module), no `runner.ts`, no separate release `package.json` |
-| `prepared-declaration` (dual-install) | `bun run release:prepare && devkit-release check` | declaration + `release:prepare` + separate release `package.json` pinned to the exact same npm version, no `runner.ts` |
+| `declaration` (canonical) | `devkit release check` | `devkit.config.ts` (or conventional release module), no `runner.ts`, no separate release `package.json` |
+| `prepared-declaration` (dual-install) | `bun run release:prepare && devkit release check` | declaration + `release:prepare` + separate release `package.json` pinned to the exact same npm version, no `runner.ts` |
 | `canonical` (legacy runner) | `bun run release:prepare && bun scripts/release/runner.ts check` | declaration + `release:prepare` + `scripts/release/runner.ts` |
 
 `gate`, `deploy` and `release:prepare` stay consumer-owned. There is no update script in the project:
@@ -962,7 +963,7 @@ consumer receipt, not listed anew in every project.
 "consumes the immutable StitchDevKit `vX.Y.Z` suite" turns every upgrade into a docs edit. The current
 version lives in `.devkit/dependencies.json`; refer there.
 
-The low-level `consumer:update` requires an explicit suite path; `devkit-update` gets
+The low-level `consumer:update` requires an explicit suite path; `devkit update` gets
 it from the just-verified fetch result for a raw dry-run. Preview, native apply and the
 trusted owning SDK use one planner/transaction engine: the owner holds the
 consumer-wide lock and builds the full plan from the suite manifest and the consumer-owned

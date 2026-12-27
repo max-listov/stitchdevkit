@@ -1,14 +1,14 @@
 import { lstat, mkdtemp, realpath, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { sha256Hex } from '../../../src/canonical-json.ts';
-import { BUN_INSPECTOR_STRIPPED_ENVIRONMENT } from '../../../src/command.ts';
 import {
   ambientEnvironmentWith,
+  BUN_INSPECTOR_STRIPPED_ENVIRONMENT,
   type CommandOutput,
-  fileSha256,
-  mkdirExactMode,
   runFiniteCommand,
-} from '../../../src/index.ts';
+} from '../../../src/command.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { fileSha256 } from '../../../src/file-sha256.ts';
 import {
   boundedEngineCommandPath,
   runStageCommand,

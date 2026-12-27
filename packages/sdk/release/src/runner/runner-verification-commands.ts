@@ -1,10 +1,10 @@
 import { readFile } from 'node:fs/promises';
+import { ReleaseInvocationIdSchema } from '../contract/observation.ts';
 import {
   verifyCurrentRelease,
   verifyCurrentReleaseEvidence,
 } from '../engine/current-verification.ts';
 import { ReleaseOptionsSchema } from '../engine/options-schema.ts';
-import { ReleaseInvocationIdSchema } from '../engine/schema-core.ts';
 import { ComponentReleasePlanSchema } from '../plan/component-plan-contract.ts';
 import type { RunnerCommand } from './runner-command.ts';
 import {

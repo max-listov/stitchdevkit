@@ -345,7 +345,7 @@ describe('upgradeDependencies deterministic registry behavior', () => {
   });
 });
 
-describe('devkit-deps CLI end-to-end', () => {
+describe('devkit deps CLI end-to-end', () => {
   test('deps-cli.ts is executable (0755) and --help/-h exits 0 side-effect-free', async () => {
     expect((await stat(DEPS_CLI)).mode & 0o777).toBe(0o755);
     const cwd = await tempRoot('devkit-deps-help-');

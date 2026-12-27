@@ -4,7 +4,7 @@ description: How a consumer connects the Biome preset, GritQL plugins, semantic 
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-22 18:47 +04:00
+updated: 2026-12-26 12:11 +04:00
 ---
 
 # Quality adoption
@@ -72,7 +72,7 @@ The consumer extends the base preset and registers only the plugins it needs:
 ```
 
 `restricted-imports.json` is materialized beside the plugins by the same
-`devkit-quality plugins` and is the second half of one policy.
+`devkit quality plugins` and is the second half of one policy.
 A ban on a raw dependency cannot be expressed by a plugin: a GritQL snippet matches the
 exact form **and the exact arity**: `export { $a, $b } from $source`
 sees a re-export of exactly two names — so
@@ -86,11 +86,11 @@ The repository's own ban is declared in `rules.boundaries.restrictedImports`
 (`group`, `message`, `except`), not as an `override` with `noRestrictedImports` in `biome.json`: Biome
 replaces a rule's options at the last matching override, and such an override would erase the bans on
 raw packages in its files. The declared ban is materialized into every override together with
-the others; `devkit-quality policy` refuses with `restricted-imports-overridden` if
+the others; `devkit quality policy` refuses with `restricted-imports-overridden` if
 the own configuration still sets `noRestrictedImports`.
 
 A configuration without this extension is a policy that forbids nothing, and
-`devkit-quality policy` refuses by name.
+`devkit quality policy` refuses by name.
 
 A Tailwind consumer adds a second extension:
 
@@ -139,8 +139,8 @@ parameters, not by reading it during lint:
 ```
 
 ```bash
-devkit-quality plugins .devkit/plugins   # materialize the rules for the declaration
-devkit-quality policy biome.json        # prove that the policy is enabled and untouched
+devkit quality plugins .devkit/plugins   # materialize the rules for the declaration
+devkit quality policy biome.json        # prove that the policy is enabled and untouched
 ```
 
 `biome.json` extends the preset and lists **all** rules: the parameterized ones materialized in
@@ -250,6 +250,19 @@ an import from `next/og` or `@vercel/og` in this same module, not a consumer pat
 exception a local secret, and the next project would rediscover the same false diagnostic.
 An ordinary React module at the same path is checked as always.
 
+**The terminal UI boundary (`@opentui/*`).** A terminal interface rendered with OpenTUI has no
+browser DOM and no CSS or Tailwind pipeline: layout passes through `style` objects on elements such
+as `<box>`, and interactive elements such as `<input>`, `<select>` and `<textarea>` are terminal
+primitives rather than raw HTML controls. Both `no-native-inline-style` and `no-raw-ui-primitives`
+exempt a module that imports `@opentui` or `@opentui/*` (including `import type` and multiline
+imports), while an ordinary web module at the same path stays checked by both rules.
+
+A module may choose the terminal without importing it: by `jsxImportSource` in `tsconfig.json` or by a
+`/** @jsxImportSource @opentui/react */` comment on its first line. A Biome plugin sees neither. So
+`no-native-inline-style` judges the elements of HTML and the drawn ones of SVG by name, and a `<box>` is not
+one of them in any file. What is left is `<input>`, `<select>` and `<textarea>` in a module that imports nothing
+of `@opentui`: such a module adds a type import, or its folder is declared in `boundaries.uiPrimitives`.
+
 ### Wrappers for mixed literals
 
 The rule lets a mixed object (`{ minHeight, maxHeight: 120 }`) through: some of the values
@@ -281,8 +294,9 @@ removes the match even where all values are static:
 The wrapper stopped being mandatory for passing through a foreign runtime: the rule no longer looks
 there. It remained an author's tool, not a way to silence the diagnostic.
 
-Import-bound runtimes like Satori/React Email are recognized by the import, and project-owned UI
-primitive roots by `boundaries.uiPrimitives`. A generic rule contains no particular directory names.
+Import-bound runtimes like Satori, React Email and OpenTUI are recognized by the import, and
+project-owned UI primitive roots by `boundaries.uiPrimitives`. A generic rule contains no particular
+directory names.
 
 The consumer-owned `biome.json` keeps source includes, technology domains and narrow
 path-based overrides. Shared rules are not copied. Public package barrels and real
@@ -325,7 +339,7 @@ checked is the exit code, not the number of lines in the output.
 The CLI is run on explicit source roots:
 
 ```bash
-devkit-quality packages/backend/src packages/frontend
+devkit quality packages/backend/src packages/frontend
 ```
 
 A parser failure and blocking findings return non-zero. Review findings are printed
@@ -373,7 +387,7 @@ skip list above applies.
 
 ### Import boundary — phantom dependencies
 
-`devkit-quality imports <roots...>` checks that every bare import of a file is declared in the
+`devkit quality imports <roots...>` checks that every bare import of a file is declared in the
 manifest chain of its boundary — the file's own `package.json` or any ancestor upwards
 up to and including the workspace root (a hoisted root dependency is installable by construction).
 Declarations in `dependencies`, `devDependencies`, `peerDependencies`,
@@ -418,7 +432,7 @@ The public consumer gate combines both layers in one command:
 ```json
 {
   "scripts": {
-    "lint": "biome check --error-on-warnings . && devkit-quality packages/backend/src packages/frontend"
+    "lint": "biome check --error-on-warnings . && devkit quality packages/backend/src packages/frontend"
   }
 }
 ```
@@ -426,18 +440,19 @@ The public consumer gate combines both layers in one command:
 ## Checking in place, without a report
 
 Quality is checked where it is asked for, and stores nothing. The committed report
-(`.devkit/quality.json`) and the command that wrote it (`devkit-quality update`) are removed: the report
+(`.devkit/quality.json`) and the command that wrote it (`devkit quality update`) are removed: the report
 was a derived file that went stale with every edit, changed in half of the project's commits and
 required a separate materialization before a release. The report and its script are removed
 by hand: `rm .devkit/quality.json` and `bun pm pkg delete 'scripts.quality:update'`.
 
-`devkit-quality check` is the whole check in one command. The composition is declared by
+`devkit quality check` is the whole check in one command. The composition is declared by
 `.passport.json`, not by a script:
 
 | Step | What it judges | Where the composition comes from |
 |---|---|---|
 | `policy` | Biome connects the preset and every rule of the package, nothing is changed or excluded from the product; a repository that declares no profile is refused, one that declines it with a reason is passed over | `rules.biomeProfile` or `rules.noBiomeProfile`, `rules.deferred`, `rules.boundaries` |
 | `biome` | the project's Biome over its tree (run from the project's installation) | the project's `biome.json`; owed with a declared profile |
+| `declared source` | every folder with TypeScript is under a scan root, or is left out with a reason | `rules.scan.roots`, `rules.scan.outside` |
 | `semantic scan` | blocking findings of the semantic rules | `rules.scan.roots` (mandatory; without them the refusal names the line to add) |
 | `import boundary` | every bare import is declared | the dependencies of the project's packages |
 | `evidence` | every `<docs>/evidence/<task>/` carries `evidence.json` (`version: 3`) with a matching backlog task and no legacy `<docs>/proof-of-work/` exists | `layout.documentationRoots` and `layout.backlogRoots` (defaults to `docs` and `docs/backlog`) |
@@ -447,6 +462,37 @@ Every step prints a line with its outcome; the first refusal names the step, and
 named with the reason (`skipped: backlog — layout.backlogRoots is not declared`). The same findings are returned
 by `evaluateQuality({ root })` (`stitchdevkit/quality`): the same scan and the same verdict without the CLI,
 by `rules.scan.roots`.
+
+### Every folder with source is declared
+
+The semantic scan and the TypeScript coverage read `rules.scan.roots` and nothing else. So a folder nobody added was
+green in every check while the editor showed it red. The `declared source` step compares the TypeScript Git sees
+(tracked, or new and not ignored) with the declaration and names each folder it does not reach:
+
+```text
+tools: 10 TypeScript file(s) outside rules.scan.roots, so no check reads them (tools/a.ts, …); add the folder to
+rules.scan.roots of .passport.json, or to rules.scan.outside with the reason
+```
+
+A folder left out on purpose is declared with its reason:
+
+```json
+"scan": {
+  "roots": ["src", "tests"],
+  "outside": [{ "path": "docs/measurements", "reason": "recorded experiments, kept as they ran" }]
+}
+```
+
+- One line stands for one undeclared part of the tree, by the deepest folder that holds all its files: `docs/measurements`
+  when nothing else in `docs` is TypeScript.
+- Single files in the repository root, or in a folder that holds a scan root, are named and not refused. They are mostly
+  the configs of tools (`devkit.dev.ts`, `prisma.config.ts`). Such a file can be a scan root itself.
+- `.d.ts` files and the folders `node_modules`, `dist`, `build`, `.next` and `generated` are not source here.
+- An `outside` entry that leaves out no TypeScript is refused, so an old exception does not hide a new folder.
+- A new `outside` entry in the diff is a `filter-weakening-in-diff` warning for review, like a new `rules.deferred` one.
+- DevKit before 0.334.0 reads `rules` strictly and rejects a passport with `outside`: update DevKit first.
+- The step judges TypeScript only. A folder of plain JavaScript is not reported.
+- A gate that reuses the Quality step runs it again when TypeScript appears in a folder nobody declared.
 
 ### The rules arrive in the package and are executed from there
 
@@ -467,10 +513,10 @@ the passport refuses `policy` and names the command.
 Materialised policy in .devkit/plugins is not what stitchdevkit/quality X.Y.Z produces
 from .passport.json: no-native-inline-style.grit. The linter is running rules from another
 suite, so this check would grade a policy nobody installed.
-Run: devkit-quality plugins .devkit/plugins
+Run: devkit quality plugins .devkit/plugins
 ```
 
-`devkit-quality policy` finds values that repeat the Biome preset (the project repeated them just in
+`devkit quality policy` finds values that repeat the Biome preset (the project repeated them just in
 case and moved them after the preset by hand), and `policy --write` removes them, keeping the comments
 (jsonc-parser). Measured on a project with a hundred and one repeats: the output of `biome check` before and
 after is byte for byte the same.
@@ -504,16 +550,16 @@ Public subpaths:
 - `stitchdevkit/quality/backlog` — the backlog check, stamps, participant identity, relations, plan numbers and research contracts;
 - `stitchdevkit/quality/backlog/browser` — browser-safe backlog, reference, vocabulary, participant, relation, passport and waiting-on contracts;
 - `stitchdevkit/quality/requirements` — release requirements, conformance corpus and task-result proof contracts;
-- `devkit-quality` — the semantic CLI.
+- `devkit quality` — the semantic CLI.
 
 The declaration schema is published by one module: a consumer parses `.passport.json` with
 the canon, not with its own copy.
 
-## Evidence folder structure check (`devkit-quality evidence`)
+## Evidence folder structure check (`devkit quality evidence`)
 
-`devkit-quality evidence [paths...]` verifies structural integrity of task evidence across all
+`devkit quality evidence [paths...]` verifies structural integrity of task evidence across all
 declared documentation roots (`layout.documentationRoots`, defaulting to `docs`) and runs
-automatically as a step of `devkit-quality check`:
+automatically as a step of `devkit quality check`:
 
 - every `<docs>/evidence/<task>/` subfolder must contain a regular `evidence.json` file that parses
   as a JSON object with numeric `"version": 3`;

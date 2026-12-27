@@ -4,6 +4,7 @@ import { CanonicalRelativePosixPathSchema, RelativePathSchema } from './paths.ts
 import { EnvironmentNameSchema } from './primitives.ts';
 import { RuntimeOsIdentitySchema } from './runtime-os-identity.ts';
 import { SingleInstanceSchema } from './single-instance.ts';
+import { StatePathSchema } from './state-path.ts';
 import { StopTimeoutMsSchema } from './stop-timeout.ts';
 import { WireServiceRequestSchema } from './wire-service-contract.ts';
 
@@ -41,7 +42,7 @@ export const ReleaseProcessSchema = z.strictObject({
   previousBuildAssets: z.array(RelativePathSchema).optional(),
   stateRootEnv: z.array(z.string().min(1)),
   /** Explicit existing state paths; immutable code adoption must not relocate mutable data. */
-  statePathsEnv: z.record(EnvironmentNameSchema, AbsolutePathSchema).default({}),
+  statePathsEnv: z.record(EnvironmentNameSchema, StatePathSchema).default({}),
   /**
    * The names this process reads its listening port from.
    *

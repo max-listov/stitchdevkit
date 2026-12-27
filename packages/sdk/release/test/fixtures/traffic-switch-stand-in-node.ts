@@ -7,11 +7,11 @@ import {
   renderTrafficSwitchControlSocketUnit,
   renderTrafficSwitchServiceUnit,
   renderTrafficSwitchSocketUnit,
-  TRAFFIC_SWITCH_POLICY_SCHEMA,
   TrafficSwitchNodePolicySchema,
   trafficSwitchNodeLayout,
 } from '../../src/traffic-switch/node-layout.ts';
 import { TrafficSwitchInstallRefusal } from '../../src/traffic-switch/node-systemctl.ts';
+import { writeNodeSettings } from './node-settings.ts';
 
 /**
  * A node of the switch's installer without systemd: the declaration, the units it renders and the
@@ -27,15 +27,14 @@ export async function installedStandInNode(
   const root = await roots('traffic-switch-stand-in-');
   const layout = trafficSwitchNodeLayout({ targetRoot: root, unit: 'devkit-switch' });
   const policy = TrafficSwitchNodePolicySchema.parse({
-    schema: TRAFFIC_SWITCH_POLICY_SCHEMA,
     listen: '127.0.0.1:39255',
   });
   const files: Array<[string, string]> = [
-    [layout.policyFile, JSON.stringify(policy)],
     [layout.socketUnitFile, renderTrafficSwitchSocketUnit(layout, policy)],
     [layout.controlSocketUnitFile, renderTrafficSwitchControlSocketUnit(layout, policy)],
     [layout.serviceUnitFile, renderTrafficSwitchServiceUnit(layout, policy)],
   ];
+  await writeNodeSettings(layout.settingsDirectory, { 'traffic-switch': policy });
   for (const [file, text] of files) {
     await mkdir(path.dirname(file), { recursive: true });
     await writeFile(file, text);
@@ -59,10 +58,9 @@ export async function standInNodeWithChangedUnits(
 ) {
   const node = await installedStandInNode(roots, installed);
   const before = await readFile(node.layout.socketUnitFile);
-  await writeFile(
-    node.layout.policyFile,
-    JSON.stringify({ schema: TRAFFIC_SWITCH_POLICY_SCHEMA, listen: '127.0.0.1:39257' }),
-  );
+  await writeNodeSettings(node.layout.settingsDirectory, {
+    'traffic-switch': { listen: '127.0.0.1:39257' },
+  });
   await mkdir(path.dirname(node.layout.controlSocket), { recursive: true });
   const status: TrafficSwitchStatus = {
     schema: 'traffic-switch-status/v1',

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { isProcessRunning } from 'stitchkit/process';
 import {
   AVAILABLE_RUN_MANAGER,
   MISSING_RUN_MANAGER,
@@ -13,7 +14,6 @@ import {
 } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
-import { processAlive } from '../../src/os-errno.ts';
 import {
   resolveRunEnvelope,
   runEnvelopeCommand,
@@ -173,7 +173,7 @@ describe('stopping a scope stops everything inside it', () => {
         );
         const writer = Number((await readFile(pidFile, 'utf8')).trim());
         expect(Number.isInteger(writer)).toBe(true);
-        expect(processAlive(writer)).toBe(true);
+        expect(isProcessRunning(writer)).toBe(true);
 
         expect(await stopRunEnvelopeScope({ unit, manager })).toMatchObject({
           status: 'stopped',
@@ -181,11 +181,11 @@ describe('stopping a scope stops everything inside it', () => {
 
         /* The writer was never our child: it dies because its cgroup died. */
         await until(
-          () => !processAlive(writer),
+          () => !isProcessRunning(writer),
           10_000,
           'the writer died with its cgroup',
         );
-        expect(processAlive(writer)).toBe(false);
+        expect(isProcessRunning(writer)).toBe(false);
 
         /* And the growth the ceiling exists to bound has actually stopped. */
         const after = (await stat(written)).size;

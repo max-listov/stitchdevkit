@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { withRunScratch } from '../../../../src/index.ts';
+import { withRunScratch } from '../../../../src/run-scratch.ts';
 import { inspectNodeConsumerUpdateController } from '../../consumer-update/controller-install.ts';
 import type { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
 import { describeFailure } from '../../terminal/failure-text.ts';

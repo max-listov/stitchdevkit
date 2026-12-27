@@ -106,6 +106,8 @@ describe('a unit journal read with the journal’s own cursor', () => {
       '--output',
       'json',
       '--no-pager',
+      '--since',
+      '@0',
       '--lines',
       '+1',
     ]);

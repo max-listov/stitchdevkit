@@ -21,7 +21,7 @@ import { runProcess } from './fixtures/run-process.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
 /*
- * `devkit-deps upgrade` as a project meets it: the project's own `node_modules/.bin/devkit-deps`
+ * `devkit deps upgrade` as a project meets it: the project's own `node_modules/.bin/devkit-deps`
  * from the packed release, in a workspace monorepo with a release engine installed apart in
  * `scripts/release`, against a loopback registry whose versions are chosen here, so every answer
  * is known before the run. The registry passes the release's own dependencies to the public one.
@@ -250,7 +250,7 @@ afterAll(() => {
   releaseServer?.stop(true);
 });
 
-/** `devkit-deps upgrade --json` in the consumer, as its own bin runs it. */
+/** `devkit deps upgrade --json` in the consumer, as its own bin runs it. */
 async function upgrade() {
   return runProcess(
     [
@@ -276,12 +276,12 @@ async function upgrade() {
   );
 }
 
-describe('devkit-deps upgrades a packed consumer to the versions its registry publishes', () => {
+describe('devkit deps upgrades a packed consumer to the versions its registry publishes', () => {
   test('nothing moves below its version, every range keeps its form, signed tarballs upgrade, and every install root is upgraded', async () => {
     const result = await upgrade();
     if (result.exitCode !== 0)
       throw new Error(
-        `devkit-deps exited ${result.exitCode}\n${result.stderr}\n${result.stdout}`,
+        `devkit deps exited ${result.exitCode}\n${result.stderr}\n${result.stdout}`,
       );
     const report = ReportSchema.parse(parseJsonOutput(['devkit-deps'], result.stdout));
     expect(report).toMatchObject({

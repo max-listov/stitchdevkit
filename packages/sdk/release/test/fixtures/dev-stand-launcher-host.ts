@@ -17,6 +17,9 @@ import {
 
 const tempRoot = temporaryRoots();
 
+/** The ports the stands of these tests are asked for their readiness on. */
+const STAND_PORTS = [3000, 3001];
+
 export const SHARED_NON_SHELL_EXECUTABLE = Bun.which('true') ?? '/usr/bin/true';
 
 export function okOutcome(stdout = '', stderr = ''): CommandOutcome {
@@ -225,11 +228,20 @@ export async function createMockHost(
     showUnits: async (units) => {
       const result = new Map<string, DevStandSystemdUnitSnapshot>();
       for (const unit of units) {
-        result.set(unit, snapshots.get(unit) ?? defaultSnapshot(unit));
+        const snapshot = snapshots.get(unit) ?? defaultSnapshot(unit);
+        result.set(
+          unit,
+          snapshot.activeState === 'active'
+            ? { controlGroup: `/dev-stands.slice/${unit}`, ...snapshot }
+            : snapshot,
+        );
       }
       return result;
     },
     probeHttp: async () => ({ ok: true, status: 200 }),
+    /* What answers on a port of a stand here is the stand itself. */
+    probePort: async () => 'free',
+    listeningPorts: async () => STAND_PORTS,
     readMemoryPauses: async () => ({
       status: 'ok',
       observedAt: '2026-12-07T08:00:00.000Z',

@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import { AbsolutePathSchema, absolutePath } from '../../../src/absolute-path.ts';
-import { GitShaSchema, Sha256HexSchema, UtcInstantSchema } from '../../../src/index.ts';
+import {
+  GitShaSchema,
+  Sha256HexSchema,
+  UtcInstantSchema,
+} from '../../../src/wire-primitives.ts';
 import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
 import { DeploymentRepositoryKeySchema } from '../contract/runtime-manifest.ts';
 import { ObservationCutoverHistorySchema } from '../node/observation/cutover/observation-cutover-history-contract.ts';

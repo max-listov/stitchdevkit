@@ -78,6 +78,7 @@ export {
   type NodeContractReadOutcome,
   readNodeEvents,
   readNodeSnapshot,
+  readReleaseHistoryPage,
   readRouteLogs,
   readTargetLog,
 } from './node/read/node-contract-client.ts';
@@ -121,6 +122,11 @@ export {
   type NodeRouteLogsCursor,
   NodeRouteLogsCursorSchema,
 } from './node/route-logs/cursor.ts';
+export {
+  NGINX_COMBINED_FORMAT,
+  type NginxLogLine,
+  nginxLineReader,
+} from './node/route-logs/nginx-log-format.ts';
 export {
   type NodeSnapshot,
   type NodeSnapshotReadInput,

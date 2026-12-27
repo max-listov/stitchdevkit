@@ -1,53 +1,9 @@
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { isMissing, orNullWhenAbsent } from '../../../src/fs-presence.ts';
+import { isMissing } from '../../../src/fs-presence.ts';
+import type { OutsideQueuePolicy } from '../node/settings/contract.ts';
 import { sliceCgroupPath } from './envelope.ts';
-
-/** The file beside `run-envelope.json` that says what counts as heavy outside the queue. */
-export const OUTSIDE_QUEUE_POLICY_FILE = 'outside-queue.json';
-
-/**
- * What a node calls heavy work outside its run queue.
- *
- * A file of its own beside `run-envelope.json`, not a field in it: every DevKit installed on the
- * node reads the envelope with a strict schema, and a key an older reader does not know would make
- * its runs refuse the whole policy.
- */
-export const OutsideQueuePolicySchema = z.strictObject({
-  schema: z.literal('node-outside-queue/v1'),
-  /**
-   * CPU one cgroup outside the queue uses over the window before it is named; 100 is one core. On a
-   * node whose queue has no cgroups (macOS) it is the CPU of one build with everything it started, and
-   * it goes down with the share each process gets while there is more work than cores.
-   */
-  cpuPercent: z.number().int().min(1),
-  /** Memory one cgroup or build outside the queue holds before it is named, when declared. */
-  memoryMb: z.number().int().min(1).optional(),
-  windowSeconds: z.number().int().min(1).max(60),
-  /**
-   * Cgroups the node runs on purpose and counts apart, as path prefixes: its own DEV stands, which
-   * run admission pauses for memory, are residents rather than work started beside the queue.
-   */
-  exemptCgroups: z.array(z.string().min(1)).optional(),
-});
-export type OutsideQueuePolicy = z.infer<typeof OutsideQueuePolicySchema>;
-
-export async function readOutsideQueuePolicy(
-  policyDirectory: string,
-): Promise<OutsideQueuePolicy | null> {
-  const file = path.join(policyDirectory, OUTSIDE_QUEUE_POLICY_FILE);
-  const raw = await orNullWhenAbsent(() => readFile(file, 'utf8'));
-  if (raw === null) return null;
-  const parsed = OutsideQueuePolicySchema.safeParse(JSON.parse(raw));
-  if (!parsed.success)
-    throw new Error(
-      `outside-queue-policy-unreadable: ${file} is not a node-outside-queue/v1 document: ${parsed.error.issues
-        .map((issue) => `${issue.path.join('.') || '(root)'} ${issue.message}`)
-        .join('; ')}`,
-    );
-  return parsed.data;
-}
 
 const OutsideQueueFindingSchema = z.strictObject({
   /**

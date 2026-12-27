@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { canonicalJson, GitShaSchema } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import type { ReleaseProject } from '../contract/project.ts';
 import { runHostRequirements } from '../engine/candidate.ts';
 import { resolveCurrentVerificationOptions } from '../engine/current-verification.ts';

@@ -24,7 +24,7 @@ const record = [
 ].join('\n');
 const quotedLine = 8;
 const task = (body: string) =>
-  `---\nstatus: inbox\nupdated: 2026-11-09\ncategory: bug\npriority: normal\n---\n\n${body}\n`;
+  `---\ntitle: Example\ndescription: It is broken\nstatus: inbox\ncreated: 2026-11-01\nupdated: 2026-11-01\ncategory: bug\npriority: normal\n---\n\n${body}\n`;
 
 async function project(input: {
   record: string;

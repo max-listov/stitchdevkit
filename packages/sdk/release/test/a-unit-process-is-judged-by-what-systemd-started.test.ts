@@ -1,7 +1,12 @@
 import { expect, test } from 'bun:test';
 import { copyFile, mkdir, realpath, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { needs, testRequiring } from '../../../../test/fixtures/native-required.ts';
+import { runUnprivileged } from '../../../../test/fixtures/as-unprivileged.ts';
+import {
+  linuxTest,
+  needs,
+  testRequiring,
+} from '../../../../test/fixtures/native-required.ts';
 import {
   spawnUnderTest,
   stopProcessGroup,
@@ -10,14 +15,11 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
 import type { SystemdSupervisorDriver } from '../src/adapters/systemd-host-driver.ts';
 import { observeMainProcessRuntime } from '../src/adapters/systemd-host-observe.ts';
-import { observeAll } from '../src/adapters/systemd-observation.ts';
+import { observeAll, observeUntilReadable } from '../src/adapters/systemd-observation.ts';
 import { MANAGED_APPLICATION_RUNTIME_IDENTITY_RELATIVE_PATH } from '../src/contract/environment.ts';
 import { bunApiRole } from '../src/managed-application/role-presets.ts';
 import { createRuntimeGeneration } from '../src/runtime/generation.ts';
-import {
-  decodeExecStartArgv,
-  encodeArgv,
-} from '../src/supervisor/systemd-unit-values.ts';
+import { decodeExecStart, encodeArgv } from '../src/supervisor/systemd-unit-values.ts';
 import { boundManagedApplicationRelease } from './fixtures/bound-release-project.ts';
 
 const tempRoot = temporaryRoots();
@@ -138,8 +140,40 @@ async function linkedRelease() {
       executable: result.snapshots[proc.name]?.executable,
     };
   };
+  /** What a release says when the process was never read within its budget. */
+  const unreadRefusal = async (denied: boolean): Promise<string | null> => {
+    const base = driver({ executable: linked, argv: launch });
+    const bindings = managed.project.processSupervisor.runtimeBindings;
+    const binding =
+      bindings?.kind === 'systemd' ? bindings.processes[proc.name] : undefined;
+    if (!binding?.boot?.probe) throw new Error('expected the declared boot probe');
+    const { boot } = binding;
+    const failed = await observeUntilReadable(
+      context,
+      {
+        [proc.name]: {
+          ...binding,
+          boot: { ...boot, probe: { ...binding.boot.probe, timeoutMs: 100 } },
+        },
+      },
+      {
+        ...base,
+        observe: async (unit) => ({
+          ...(await base.observe(unit)),
+          runtime: null,
+          ...(denied ? { runtimeDenied: true } : {}),
+        }),
+      },
+      [proc.name],
+    ).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    return failed instanceof Error ? failed.message : null;
+  };
   return {
     observe,
+    unreadRefusal,
     launch,
     linked,
     resolved: await realpath(installed),
@@ -184,7 +218,7 @@ test('a unit whose declared interpreter is a link reads as the unit this release
 test('a process that wrote its title over its arguments is judged by the line systemd executed', async () => {
   const release = await linkedRelease();
   const unit = `[Service]\nExecStart=${release.launch.map(encodeArgv).join(' ')}\n`;
-  const definitionArgv = decodeExecStartArgv(unit) ?? [];
+  const definitionArgv = decodeExecStart(unit)?.argv ?? [];
   expect(definitionArgv).toEqual(release.launch);
   const titled = { executable: release.resolved, argv: ['next-server (v16.5.1)'] };
 
@@ -239,11 +273,40 @@ testRequiring(needs.node())(
 
 test('an ExecStart line reads back as the words this encoder wrote, and only as those', () => {
   const words = ['/usr/bin/node', 'a "quoted" word', 'back\\slash', '$HOME', '100%', ''];
-  expect(decodeExecStartArgv(`ExecStart=${words.map(encodeArgv).join(' ')}`)).toEqual(
+  expect(decodeExecStart(`ExecStart=${words.map(encodeArgv).join(' ')}`)?.argv).toEqual(
     words,
   );
-  expect(decodeExecStartArgv('[Service]\nUser=svc\n')).toBeNull();
-  expect(decodeExecStartArgv('ExecStart="/a"\nExecStart="/b"')).toBeNull();
-  expect(decodeExecStartArgv('ExecStart=/usr/bin/node server.js')).toBeNull();
-  expect(decodeExecStartArgv('ExecStart="/usr/bin/node" "$HOME"')).toBeNull();
+  expect(decodeExecStart('[Service]\nUser=svc\n')).toBeNull();
+  expect(decodeExecStart('ExecStart="/a"\nExecStart="/b"')).toBeNull();
+  expect(decodeExecStart('ExecStart=/usr/bin/node server.js')).toBeNull();
+  expect(decodeExecStart('ExecStart="/usr/bin/node" "$HOME"')).toBeNull();
 });
+
+test('a process nobody read is refused with the state of its unit, and with the right that is missing', async () => {
+  const { unreadRefusal } = await linkedRelease();
+  expect(await unreadRefusal(false)).toEndWith(
+    '(linked.service is active/running with PID 9999)',
+  );
+  expect(await unreadRefusal(true)).toContain(
+    'this release may not read /proc/9999: it needs root with CAP_SYS_PTRACE',
+  );
+});
+
+linuxTest(
+  'an account without root is told that it may not read a process of root',
+  async () => {
+    const observer = path.resolve(
+      import.meta.dir,
+      '../src/adapters/systemd-host-observe.ts',
+    );
+    const observed = await runUnprivileged(`
+    import { observeSystemdUnit } from ${JSON.stringify(observer)};
+    const answer = async (pid) => (await observeSystemdUnit({
+      systemdRoot: '/nonexistent',
+      capture: async () => ({ exitCode: 0, stderr: '', stdout: 'MainPID=' + pid + '\\nActiveState=active\\nSubState=running\\n' }),
+    }, 'probe.service')).runtimeDenied ?? null;
+    console.log(JSON.stringify({ root: await answer(1), own: await answer(process.pid) }));
+  `);
+    expect(observed).toEqual({ root: true, own: null });
+  },
+);

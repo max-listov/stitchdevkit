@@ -1,6 +1,7 @@
 import { realpathSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
+import { isProcessRunning } from 'stitchkit/process';
 import { z } from 'zod';
 import { sleepAbortable } from '../../../src/abortable-sleep.ts';
 import {
@@ -10,7 +11,7 @@ import {
 } from '../../../src/command.ts';
 import { orNullWhenAbsentSync, readTextOrNull } from '../../../src/fs-presence.ts';
 import { parseJsonOrNull } from '../../../src/json-text.ts';
-import { errnoCodeOf, processAlive } from '../../../src/os-errno.ts';
+import { errnoCodeOf } from '../../../src/os-errno.ts';
 import type { OwnerCommandMatcher } from './contract.ts';
 import { DesktopDevError } from './errors.ts';
 import { processGone } from './leader.ts';
@@ -259,7 +260,7 @@ export async function retireDesktopDevGroup(
   if (text === null) return;
   const stored = parseGroupRecord(text);
   const ports = options.ports ?? {};
-  const ownerExists = ports.ownerExists ?? processAlive;
+  const ownerExists = ports.ownerExists ?? isProcessRunning;
   const commandOf = ports.commandOf ?? ((pid) => queryCommandOf(pid, options.env));
   const groupMembers =
     ports.groupMembers ?? ((pgid) => listNonZombieGroupMembers(pgid, options.env));

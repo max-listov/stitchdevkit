@@ -8,6 +8,7 @@ import {
 } from '../packages/sdk/src/package-preview.ts';
 import { previewPackage } from '../packages/sdk/src/package-preview-add.ts';
 import type { PackagePreviewReceipt } from '../packages/sdk/src/package-preview-contract.ts';
+import type { PreviewedRules } from '../packages/sdk/src/package-preview-rules.ts';
 import {
   type ActiveVerifyGuardOptions,
   assertNoActiveVerifyForConsumer,
@@ -146,6 +147,7 @@ export async function deliverDevkitPreviewToConsumers(input: {
     status: 'dry-run' | 'previewed';
     receipt: PackagePreviewReceipt;
     warnings: string[];
+    rules: PreviewedRules | null;
   }>
 > {
   const roots = input.consumerRoots.map((dir) => path.resolve(dir));
@@ -169,6 +171,7 @@ export async function deliverDevkitPreviewToConsumers(input: {
     status: 'dry-run' | 'previewed';
     receipt: PackagePreviewReceipt;
     warnings: string[];
+    rules: PreviewedRules | null;
   }> = [];
   for (const consumerRoot of roots) {
     const applied = await previewPackage({
@@ -230,15 +233,15 @@ async function main(argv: readonly string[]): Promise<void> {
         );
       }
       if (parsed.preview) {
-        results.push(
-          ...(await deliverDevkitPreviewToConsumers({
-            consumerRoots: parsed.consumers,
-            build,
-            source: await packageTreeSource(REPOSITORY_ROOT),
-            confirm: parsed.confirm,
-            ...(activeVerifyGuard ? { activeVerifyGuard } : {}),
-          })),
-        );
+        const previewed = await deliverDevkitPreviewToConsumers({
+          consumerRoots: parsed.consumers,
+          build,
+          source: await packageTreeSource(REPOSITORY_ROOT),
+          confirm: parsed.confirm,
+          ...(activeVerifyGuard ? { activeVerifyGuard } : {}),
+        });
+        results.push(...previewed);
+        if (previewed.some((one) => one.rules?.status === 'failed')) process.exitCode = 1;
       }
       console.log(
         JSON.stringify(

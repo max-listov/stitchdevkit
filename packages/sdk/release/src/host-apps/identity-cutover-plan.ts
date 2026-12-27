@@ -1,7 +1,9 @@
 import { realpath } from 'node:fs/promises';
 import path from 'node:path';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
-import { canonicalDigest, canonicalJson, parseJsonOrNull } from '../../../src/index.ts';
+import { parseJsonOrNull } from '../../../src/json-text.ts';
 import {
   ActiveRuntimeManifestEntrySchema,
   type ActiveRuntimeManifestSet,

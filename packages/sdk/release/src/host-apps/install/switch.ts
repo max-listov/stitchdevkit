@@ -1,6 +1,6 @@
 import { unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { DEVKIT_REPOSITORY } from '../../../../src/index.ts';
+import { DEVKIT_REPOSITORY } from '../../../../src/devkit-repository.ts';
 import {
   consumerUpdateAuthorityDeclarationFileIn,
   consumerUpdateAuthorityDescriptorFileIn,
@@ -10,6 +10,8 @@ import { NODE_COMMANDS } from '../../node/commands/commands.ts';
 import { nodeObservationDeclarationFileIn } from '../../node/observation/declaration.ts';
 import { nodeObservationDescriptorFileIn } from '../../node/observation/descriptor.ts';
 import type { residentInstallTransaction } from '../../node/resident/install-transaction.ts';
+import { takeOlderProfile } from '../../node/settings/older-profile.ts';
+import { olderProfileFile } from '../../node/settings/places.ts';
 import { readNodeSurfaceHold } from '../../node/update/hold.ts';
 import { NodeUpdateRefusal } from '../../node/update/refusal.ts';
 import { runtimeOwnerDeclarationFileIn } from '../../runtime/owner/owner-declaration.ts';
@@ -64,6 +66,7 @@ function trackedPaths(input: {
     path.join(targetRoot, 'etc/systemd/system', directory, name);
   return [
     paths.profileFile,
+    olderProfileFile(path.dirname(paths.profileFile)),
     path.join(libraryRoot, 'current'),
     paths.executable,
     ...Object.values(paths.nodeReleaseExecutables),
@@ -139,6 +142,7 @@ export async function switchSurface(input: {
 }): Promise<void> {
   const { paths, libraryRoot, versionRoot } = input;
   await writeInstalledJson(paths.profileFile, input.profile);
+  await takeOlderProfile(path.dirname(paths.profileFile));
   await atomicSymlink(paths.profileFile, path.join(versionRoot, 'profile.json'));
   await atomicSymlink(versionRoot, path.join(libraryRoot, 'current'));
   await atomicSymlink(input.executable, paths.executable);

@@ -1,5 +1,6 @@
 import path from 'node:path';
-import { canonicalJson, isMissing } from '../../../../../src/index.ts';
+import { canonicalJson } from '../../../../../src/canonical-serialization.ts';
+import { isMissing } from '../../../../../src/fs-presence.ts';
 import {
   type ReleaseObservationIdentity,
   resolveReleaseObservationIdentity,
@@ -20,6 +21,7 @@ import {
   readHostAppsCatalog,
   unregisterHostAppsDeployment,
 } from '../../../host-apps/catalog.ts';
+import { operatorLine } from '../../command-output.ts';
 import type { ReleaseOptions } from '../../options-schema.ts';
 
 /**
@@ -92,7 +94,7 @@ export async function sweepExpiredDeployments(
       });
       if (retired.stoppedAt !== null) {
         holding.push(preview);
-        console.log(
+        operatorLine(
           `! expired preview not retired: ${name} stopped at ${retired.stoppedAt}: ${retired.detail ?? 'no detail'}; its root and database stay until a later cleanup completes it`,
         );
         continue;
@@ -104,7 +106,7 @@ export async function sweepExpiredDeployments(
         ...(drop ? { release: drop } : {}),
         ...clock,
       });
-      console.log(
+      operatorLine(
         `✓ expired preview retired: ${name} (${retired.completed.join(' → ')})`,
       );
     }
@@ -134,15 +136,15 @@ export async function sweepExpiredDeployments(
     const orphaned = expiry.reclaimed.filter(
       (entry) => entry.identity.projectId !== projectId,
     ).length;
-    console.log(
+    operatorLine(
       `✓ expired preview reservations reclaimed: ${expiry.reclaimed.length - orphaned} of this project${orphaned > 0 ? `, ${orphaned} of other projects that never registered` : ''}`,
     );
   }
   if (debt.collected.length > 0) {
-    console.log(`✓ deployment databases collected: ${debt.collected.length}`);
+    operatorLine(`✓ deployment databases collected: ${debt.collected.length}`);
   }
   for (const owed of debt.owed) {
-    console.log(
+    operatorLine(
       `! deployment database owed: ${owed.identity.deploymentId}/${owed.identity.environment} (${owed.reason}): ${owed.detail}`,
     );
   }

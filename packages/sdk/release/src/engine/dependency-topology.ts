@@ -1,8 +1,9 @@
 import { lstat, readdir, readlink } from 'node:fs/promises';
 import path from 'node:path';
+import { mapConcurrently } from 'stitchkit/primitives';
 
 /** Entries examined at once; the walk is metadata only, so the disk queue sets the pace. */
-const TOPOLOGY_CONCURRENCY = 64;
+const ENTRIES_AT_ONCE = 64;
 
 interface DependencyTopology {
   files: string[];
@@ -54,13 +55,10 @@ export async function dependencyTopology(
       mode: metadata.mode & 0o7777,
       children,
     });
-    for (let start = 0; start < children.length; start += TOPOLOGY_CONCURRENCY) {
-      await Promise.all(
-        children
-          .slice(start, start + TOPOLOGY_CONCURRENCY)
-          .map((child) => visit(path.join(relative, child))),
-      );
-    }
+    await mapConcurrently(children, {
+      limit: ENTRIES_AT_ONCE,
+      run: (child) => visit(path.join(relative, child)),
+    });
   };
   await visit(relativeRoot);
   return topology;

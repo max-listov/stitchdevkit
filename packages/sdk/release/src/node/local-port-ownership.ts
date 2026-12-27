@@ -1,11 +1,13 @@
 import { readdir, readFile } from 'node:fs/promises';
+import { readTextOrNull } from '../../../src/fs-presence.ts';
 import {
   listProcessDescriptors,
   readDescriptorTarget,
   readProcess,
-  readTextOrNull,
-} from '../../../src/index.ts';
+} from '../../../src/process-descriptors.ts';
+import { tcpPortIsTaken } from '../../../src/tcp-address-probe.ts';
 import { listProcessIds, procStatProcessGroup } from '../system/proc-fs.ts';
+import { type DarwinPortCommand, darwinGroupListensOn } from './local-port-darwin.ts';
 
 /*
  * A port that answers and a port our process holds are two different facts.
@@ -13,25 +15,37 @@ import { listProcessIds, procStatProcessGroup } from '../system/proc-fs.ts';
  * servers orphaned by an interrupted run kept listening on the reservation range,
  * and the next run read a command named `never-ready` as `started`. Everything
  * here answers the second question instead — who holds the listening socket —
- * by reading the kernel's own tables rather than by talking to the port.
+ * without talking to the port: from the kernel's own tables, `/proc/net`, on Linux. macOS gives its
+ * table to nobody but its own programs, so there the port is asked for (`tcpPortIsTaken`) and `lsof`
+ * says whether it is ours.
  */
 
+/** Where the tables of this system are read; a test names a fixture. */
+interface PortTables {
+  platform?: NodeJS.Platform;
+  /** Where Linux mounts its network tables. */
+  tableRoot?: string;
+  /** How the programs of macOS are run. */
+  darwinCommand?: DarwinPortCommand;
+  /** How macOS is asked whether a port is taken. */
+  darwinPortIsTaken?: (port: number) => Promise<boolean>;
+}
+
 const LISTEN_STATE = '0A';
+/** A closed connection the kernel remembers for a minute; a listener may stand on its port. */
+const TIME_WAIT_STATE = '06';
 const SOCKET_LINK = /^socket:\[(\d+)\]$/;
 
-function listeningInodes(table: string, port: number): string[] {
+/** The sockets of a table that stand on this port of the machine. */
+function socketsOn(table: string, port: number): { state: string; inode: string }[] {
   const wanted = port.toString(16).toUpperCase().padStart(4, '0');
-  const inodes: string[] = [];
-  for (const line of table.split('\n').slice(1)) {
+  return table.split('\n').flatMap((line, row) => {
     const fields = line.trim().split(/\s+/);
-    const local = fields[1];
-    const inode = fields[9];
-    if (!local || !inode || fields[3] !== LISTEN_STATE) continue;
+    const [local, state, inode] = [fields[1], fields[3], fields[9]];
+    if (row === 0 || !local || !state || !inode) return [];
     /* A listener on any address answers 127.0.0.1, so only the port narrows it. */
-    if (local.slice(local.lastIndexOf(':') + 1) !== wanted) continue;
-    inodes.push(inode);
-  }
-  return inodes;
+    return local.slice(local.lastIndexOf(':') + 1) === wanted ? [{ state, inode }] : [];
+  });
 }
 
 /**
@@ -47,32 +61,54 @@ export async function readListeningPortInodes(
   /** Where the kernel's network tables are mounted; a test points it at a fixture. */
   tableRoot = '/proc/net',
 ): Promise<string[]> {
+  const found = (await readPortSockets(port, tableRoot)).filter(
+    ({ state }) => state === LISTEN_STATE,
+  );
+  return [...new Set(found.map(({ inode }) => inode))];
+}
+
+async function readPortSockets(port: number, tableRoot: string) {
   const [v4, v6] = await Promise.all([
     readFile(`${tableRoot}/tcp`, 'utf8'),
     readTextOrNull(`${tableRoot}/tcp6`),
   ]);
-  const found = new Set<string>();
-  for (const table of [v4, v6]) {
-    if (table === null) continue;
-    for (const inode of listeningInodes(table, port)) found.add(inode);
-  }
-  return [...found];
+  return [v4, v6].flatMap((table) => (table === null ? [] : socketsOn(table, port)));
 }
 
 /**
- * The probe a reservation needs: whether anyone at all is listening. It reads the
- * kernel table instead of binding, because a bind that succeeds has to be undone
- * and the port is free again for whoever races us to it. A table that cannot be read
+ * Whether a port may be given to a program that is to listen on it.
+ *
+ * A listener is not the only one who holds a port: the kernel gives an outgoing connection a port of
+ * the same range, and nothing can listen on it until that connection ends. Such a port was issued as
+ * free, and the program given it died with `EADDRINUSE`. macOS answers for both, because there the
+ * port is asked for itself.
+ */
+export async function probePortToIssue(
+  port: number,
+  tables: PortTables = {},
+): Promise<'free' | 'occupied'> {
+  if ((tables.platform ?? process.platform) === 'darwin')
+    return probeLocalPort(port, tables);
+  const sockets = await readPortSockets(port, tables.tableRoot ?? '/proc/net');
+  return sockets.some(({ state }) => state !== TIME_WAIT_STATE) ? 'occupied' : 'free';
+}
+
+/**
+ * Whether anyone at all is listening, on Linux and on
+ * macOS alike. Linux answers from the kernel table and touches nothing; on macOS the port is bound and
+ * let go in one moment, and is as free for whoever comes next as it was. A table that cannot be read
  * rejects: callers treat a probe that did not answer as a port they may not hand out,
  * never as a free one.
  */
 export async function probeLocalPort(
   port: number,
-  tableRoot?: string,
+  tables: PortTables = {},
 ): Promise<'free' | 'occupied'> {
-  return (await readListeningPortInodes(port, tableRoot)).length === 0
-    ? 'free'
-    : 'occupied';
+  const listening =
+    (tables.platform ?? process.platform) === 'darwin'
+      ? await (tables.darwinPortIsTaken ?? tcpPortIsTaken)(port)
+      : (await readListeningPortInodes(port, tables.tableRoot)).length > 0;
+  return listening ? 'occupied' : 'free';
 }
 
 async function processGroupOf(pid: string): Promise<number | null> {
@@ -121,11 +157,21 @@ type ListenerOwnership = 'ours' | 'foreign' | 'absent' | 'unreadable';
  * owns nothing: there the question cannot be asked, and a reader must be told
  * that rather than shown a guess.
  */
-export async function classifyListenerOwnership(input: {
-  port: number;
-  processGroupId: number;
-  tableRoot?: string;
-}): Promise<ListenerOwnership> {
+export async function classifyListenerOwnership(
+  input: { port: number; processGroupId: number } & PortTables,
+): Promise<ListenerOwnership> {
+  try {
+    if ((input.platform ?? process.platform) === 'darwin') {
+      if (!(await (input.darwinPortIsTaken ?? tcpPortIsTaken)(input.port)))
+        return 'absent';
+      return (await darwinGroupListensOn(input, input.darwinCommand))
+        ? 'ours'
+        : 'foreign';
+    }
+  } catch (cause) {
+    console.error('listener-ownership-unreadable: the system did not answer', cause);
+    return 'unreadable';
+  }
   let inodes: Set<string>;
   let entries: string[];
   try {

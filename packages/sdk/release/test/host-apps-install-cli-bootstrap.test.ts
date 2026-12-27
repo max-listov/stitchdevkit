@@ -13,7 +13,7 @@ import { readHostAppsProfile } from '../src/host-apps/profile.ts';
 
 const tempRoot = temporaryRoots();
 
-describe('devkit-apps-install help, systemd profile bootstrap and inline GitHub Releases source', () => {
+describe('devkit apps-install help, systemd profile bootstrap and inline GitHub Releases source', () => {
   test('--help and -h print usage and exit 0 without requiring root or emitting terminal failure JSON', async () => {
     for (const flag of ['--help', '-h']) {
       let stdout = '';
@@ -30,14 +30,14 @@ describe('devkit-apps-install help, systemd profile bootstrap and inline GitHub 
       });
       expect(exitCode).toBe(0);
       expect(stdout).toBe(formatHostAppsInstallUsage());
-      expect(stdout).toContain('Usage: devkit-apps-install');
+      expect(stdout).toContain('Usage: devkit apps-install');
       expect(stdout).toContain('--github-releases');
       expect(stdout).toContain('--update-public-key');
       expect(stdout).not.toContain('node-surface-install-terminal/v1');
     }
   });
 
-  test('writes inline --github-releases into apps-profile.json while preserving launchd scopes', async () => {
+  test('writes inline --github-releases into profile.json while preserving launchd scopes', async () => {
     const targetRoot = await tempRoot.shortRoot('bs-');
     const keyRoot = await tempRoot.shortRoot('bk-');
     const edKey = generateKeyPairSync('ed25519');
@@ -46,7 +46,7 @@ describe('devkit-apps-install help, systemd profile bootstrap and inline GitHub 
       pubKeyPath,
       String(edKey.publicKey.export({ type: 'spki', format: 'pem' })),
     );
-    const profileFile = path.join(targetRoot, 'etc/stitchdevkit/apps-profile.json');
+    const profileFile = path.join(targetRoot, 'etc/stitchdevkit/profile.json');
     await mkdir(path.dirname(profileFile), { recursive: true });
     await writeFile(
       profileFile,
@@ -168,7 +168,7 @@ describe('devkit-apps-install help, systemd profile bootstrap and inline GitHub 
     const invalidCases: Array<{ args: string[]; pattern: string }> = [
       {
         args: ['--observed-legacy-scope', '/root/.legacy'],
-        pattern: 'Usage: devkit-apps-install',
+        pattern: 'Usage: devkit apps-install',
       },
       { args: ['--adapters', 'systemd,legacy'], pattern: 'unknown option: --adapters' },
       { args: ['--github-releases', '../..'], pattern: 'github repository segments' },
@@ -222,7 +222,7 @@ describe('devkit-apps-install help, systemd profile bootstrap and inline GitHub 
         ],
         pattern: '--update-public-key cannot be read',
       },
-      { args: ['--unknown-flag', 'x'], pattern: 'Usage: devkit-apps-install' },
+      { args: ['--unknown-flag', 'x'], pattern: 'Usage: devkit apps-install' },
     ];
 
     for (const testCase of invalidCases) {

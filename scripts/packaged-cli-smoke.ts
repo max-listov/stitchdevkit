@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { DEVKIT_PACKAGE_NAME, WorkspacePackageSchema } from 'stitchdevkit';
+import { DEVKIT_PACKAGE_NAME } from '../packages/sdk/src/package-identity.ts';
+import { WorkspacePackageSchema } from '../packages/sdk/src/packed-package.ts';
 import { runPackagedCommand } from './packaged-command.ts';
 
 type Probe = { args: string[]; exitCode: number; evidence: string };
@@ -32,19 +33,19 @@ const subcommandProbes: readonly SubcommandProbe[] = [
     command: 'devkit',
     args: ['quality', 'backlog', '--help'],
     exitCode: 0,
-    evidence: 'Usage: devkit-quality backlog',
+    evidence: 'Usage: devkit quality backlog',
   },
   {
     command: 'devkit',
     args: ['quality', 'client-source-names', '--help'],
     exitCode: 0,
-    evidence: 'Usage: devkit-quality client-source-names',
+    evidence: 'Usage: devkit quality client-source-names',
   },
   {
     command: 'devkit',
     args: ['quality', 'owner-leaks', '--help'],
     exitCode: 0,
-    evidence: 'Usage: devkit-quality owner-leaks',
+    evidence: 'Usage: devkit quality owner-leaks',
   },
   {
     command: 'devkit',
@@ -56,13 +57,13 @@ const subcommandProbes: readonly SubcommandProbe[] = [
     command: 'devkit',
     args: ['run', '--invalid-smoke-option'],
     exitCode: 64,
-    evidence: 'Usage: devkit-run',
+    evidence: 'Usage: devkit run',
   },
   {
     command: 'devkit',
     args: ['apps-install', '--invalid-smoke-option'],
     exitCode: 1,
-    evidence: 'Usage: devkit-apps-install',
+    evidence: 'Usage: devkit apps-install',
   },
   {
     command: 'devkit',
@@ -80,7 +81,7 @@ const subcommandProbes: readonly SubcommandProbe[] = [
     command: 'devkit',
     args: ['land', '--help'],
     exitCode: 0,
-    evidence: 'Usage: devkit-land',
+    evidence: 'Usage: devkit land',
   },
   {
     command: 'devkit',
@@ -92,7 +93,7 @@ const subcommandProbes: readonly SubcommandProbe[] = [
     command: 'devkit',
     args: ['dev', '--help'],
     exitCode: 0,
-    evidence: 'Usage: devkit-dev',
+    evidence: 'Usage: devkit dev',
   },
   {
     command: 'devkit',
@@ -108,9 +109,9 @@ const subcommandProbes: readonly SubcommandProbe[] = [
   },
   {
     command: 'devkit',
-    args: ['node-policy', '--help'],
+    args: ['settings', '--help'],
     exitCode: 0,
-    evidence: 'usage: devkit node-policy',
+    evidence: 'Usage: devkit settings',
   },
 ];
 

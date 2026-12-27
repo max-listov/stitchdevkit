@@ -8,8 +8,8 @@ import { buildNpmUpdatePlan } from '../release/src/consumer-update/npm-update-pl
 import { openConsumerUpdateRun } from '../release/src/consumer-update/run-state.ts';
 import type { GithubReleasesNodeUpdateSource } from '../release/src/node/update/source-github-releases.ts';
 import { assertNoConsumerDevDeliveryForRelease } from '../src/consumer-dev-delivery.ts';
+import { verifyInstalledConsumerRelease } from '../src/consumer-verify.ts';
 import { doctorConsumer } from '../src/doctor.ts';
-import { verifyInstalledConsumerRelease } from '../src/index.ts';
 import { writeInstalledSdkBoundary } from './fixtures/installed-sdk-boundary.ts';
 
 /*

@@ -14,11 +14,12 @@ import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
 import { sha256Hex } from '../../src/canonical-json.ts';
-import { mkdirExactMode, writeFileExactMode } from '../../src/index.ts';
+import { mkdirExactMode } from '../../src/exact-mode-directory.ts';
+import { writeFileExactMode } from '../../src/exact-mode-file.ts';
 import { createSystemdHostDriver } from '../src/adapters/systemd-host-driver.ts';
 import { SystemdScheduleBindingSchema } from '../src/contract/systemd-schedule.ts';
 import { parseSystemdSecurity } from '../src/foreign-text/systemd-analyze-security.ts';
-import { revisionBoundSystemdUnitArtifactPath } from '../src/supervisor/systemd-boot-binding.ts';
+import { writeReleaseUnit } from '../src/runtime/manifest-build.ts';
 import { createScheduledSystemdUnits } from '../src/supervisor/systemd-schedule-units.ts';
 import { renderServiceConfinement } from '../src/supervisor/systemd-service-confinement.ts';
 import { UnitPathHiddenByIsolationRefusal } from '../src/supervisor/unit-hidden-paths.ts';
@@ -362,9 +363,7 @@ nativeTest(
         name: 'sweep',
         binding,
       });
-      const artifact = revisionBoundSystemdUnitArtifactPath(releaseRoot, service.unit);
-      await mkdirExactMode(path.dirname(artifact), { mode: 0o755, recursive: true });
-      await writeFileExactMode(artifact, service.contents, { mode: 0o644 });
+      await writeReleaseUnit(releaseRoot, service);
       return {
         service,
         context: {

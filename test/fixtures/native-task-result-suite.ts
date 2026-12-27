@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { createSuiteManifest, fileSha256 } from 'stitchdevkit';
+import { fileSha256 } from '../../packages/sdk/src/file-sha256.ts';
+import { createSuiteManifest } from '../../packages/sdk/src/suite.ts';
 import { requireProcess } from './run-process.ts';
 import { writeSupplyPackage } from './supply-package.ts';
 

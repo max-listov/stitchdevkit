@@ -2,13 +2,13 @@ import { describe, expect, test } from 'bun:test';
 import { readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
+import { fileSha256 } from '../src/file-sha256.ts';
+import { DEVKIT_PACKAGE_NAME } from '../src/package-identity.ts';
 import {
   createSuiteManifest,
-  DEVKIT_PACKAGE_NAME,
-  fileSha256,
   type SuitePackage,
   verifyDevKitSuite,
-} from '../src/index.ts';
+} from '../src/suite.ts';
 
 const tempRoot = temporaryRoots();
 

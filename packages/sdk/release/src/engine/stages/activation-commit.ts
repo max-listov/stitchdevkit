@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import { canonicalJson } from '../../../../src/index.ts';
+import { canonicalJson } from '../../../../src/canonical-serialization.ts';
 import type { ReleaseRouteUpstreams } from '../../contract/adapters.ts';
 import { resolveReleaseObservationIdentity } from '../../contract/observation.ts';
 import type { DeploymentRouteCheckpoint } from '../../node/route/schema.ts';
@@ -16,6 +16,7 @@ import {
   createActivationSetIdentity,
   sameInstance,
 } from '../../process/process-binding.ts';
+import { operatorLine } from '../command-output.ts';
 import type { ReleaseLogOffsetsSchema } from '../evidence-schema.ts';
 import type { ReleaseLayout } from '../layout.ts';
 import { readReleaseMetadata, writeReleaseMetadata } from '../metadata.ts';
@@ -259,7 +260,7 @@ export async function commitProcessActivation(input: {
     await measureStageOperation('activation-evidence', () =>
       persist(evidence, true, routeCheckpoints),
     );
-    console.log(`✓ active release: ${options.sha}`);
+    operatorLine(`✓ active release: ${options.sha}`);
     return evidence;
   } catch (error) {
     let cause = error;

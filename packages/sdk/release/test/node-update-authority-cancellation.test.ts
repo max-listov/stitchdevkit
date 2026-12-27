@@ -6,6 +6,7 @@ import {
   replicateReleaseOrigin,
   writeConsumerOriginProfile,
 } from 'stitchdevkit';
+import { isProcessRunning } from 'stitchkit/process';
 import { collectProcess, spawnUnderTest } from '../../../../test/fixtures/run-process.ts';
 import { untilRead } from '../../../../test/fixtures/until.ts';
 import { revokeReleaseOrigin } from '../../src/release-origin-publish.ts';
@@ -23,6 +24,14 @@ import {
   verified,
 } from './fixtures/node-update-node.ts';
 import { createUpdateNode, offerUpdateRelease } from './fixtures/node-update-origin.ts';
+
+/**
+ * What a removed scratch says about a process of its account that refuses to be inspected. Every
+ * scratch of the account meets it, whoever started it: the `ssh-agent` of another test file, which is
+ * never dumpable, was named by ten of them in one gate run.
+ */
+const UNINSPECTABLE_NEIGHBOUR =
+  /^! \S+ is removed without checking for processes inside it: \d+ process\(es\) could not be inspected: (?:(?:; )?process \d+ refused to show what it holds \(EACCES\))+\n/gmu;
 
 async function verificationChildPid(file: string): Promise<number | null> {
   const raw = await untilRead(
@@ -69,14 +78,15 @@ test('native devkit check SIGINT has one cancelled terminal DTO and reaps the ve
   const { stdout, stderr, exitCode } = await output;
   expect(pid).not.toBeNull();
   expect(exitCode).toBe(130);
-  expect(stderr).toBe('');
+  expect(stderr).not.toContain(`process ${pid} `);
+  expect(stderr.replace(UNINSPECTABLE_NEIGHBOUR, '')).toBe('');
   expect(NodeUpdateResultSchema.parse(JSON.parse(stdout))).toMatchObject({
     status: 'cancelled',
     mode: 'check',
     stage: 'self-verification',
   });
   if (pid === null) throw new Error('Verification child did not start');
-  expect(() => process.kill(pid, 0)).toThrow();
+  expect(isProcessRunning(pid)).toBe(false);
   expect(await readlink(path.join(node.libraryRoot, 'current'))).toBe(previous);
   expect(await Bun.file(path.join(node.stateRoot, 'node-update.json')).exists()).toBe(
     false,
@@ -112,7 +122,7 @@ test('check retains the revoked canonical binding revision floor even without a 
     originRoot: node.originRoot,
     publicKeyPath: node.publicKeyPath,
   });
-  const profileFile = path.join(node.targetRoot, 'etc/stitchdevkit/apps-profile.json');
+  const profileFile = path.join(node.targetRoot, 'etc/stitchdevkit/profile.json');
   const profile = HostAppsProfileSchema.parse(
     JSON.parse(await readFile(profileFile, 'utf8')),
   );
@@ -148,7 +158,7 @@ test('check prefers the newer delivered signed authority while preserving the ol
     publicKeyPath: node.publicKeyPath,
   });
   await writeFile(
-    path.join(node.targetRoot, 'etc/stitchdevkit/apps-profile.json'),
+    path.join(node.targetRoot, 'etc/stitchdevkit/profile.json'),
     JSON.stringify(
       HostAppsProfileSchema.parse({
         schema: 'host-apps-profile/v1',
@@ -232,7 +242,7 @@ test('check cancellation during the actual verification child exits 130 and reap
   });
   expect(nodeUpdateExitCode(result)).toBe(130);
   if (childPid === null) throw new Error('Verification child did not start');
-  expect(() => process.kill(childPid, 0)).toThrow();
+  expect(isProcessRunning(childPid)).toBe(false);
   expect(await readlink(path.join(node.libraryRoot, 'current'))).toBe(previous);
   expect(await Bun.file(path.join(node.stateRoot, 'node-update.json')).exists()).toBe(
     false,

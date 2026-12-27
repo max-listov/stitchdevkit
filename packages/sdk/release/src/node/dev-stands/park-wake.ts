@@ -14,6 +14,7 @@ import {
 } from './activity.ts';
 import { verifyRegularFileInsideRoot } from './anchored-walk.ts';
 import {
+  activePinOf,
   type DevStandParkOutcome,
   DevStandParkOutcomeSchema,
   type DevStandParkRecord,
@@ -109,10 +110,11 @@ export async function parkDevStand(input: {
       const storedState = await readDevStandsState(stateRoot);
       const existing = storedState.stands[stand.id];
       const nowDate = now();
-      if (existing?.pin && Date.parse(existing.pin.until) > nowDate.getTime()) {
+      const pin = activePinOf(existing, nowDate.getTime());
+      if (pin !== null) {
         throw new DevStandError(
           'stand-pinned',
-          `dev stand "${stand.id}" is pinned until ${existing.pin.until} (${existing.pin.reason})`,
+          `dev stand "${stand.id}" is pinned until ${pin.until} (${pin.reason})`,
         );
       }
       const runsBefore = await inspectNodeActiveRuns({

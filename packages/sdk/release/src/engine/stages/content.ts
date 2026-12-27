@@ -1,12 +1,12 @@
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
+import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
 import {
   GitShaSchema,
-  mkdirExactMode,
   Sha256HexSchema,
   UtcInstantSchema,
-} from '../../../../src/index.ts';
+} from '../../../../src/wire-primitives.ts';
 import type { PrivateRuntimeEnvironment } from '../../contract/environment.ts';
 import {
   type ContentMutationEvidence,

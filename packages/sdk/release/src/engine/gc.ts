@@ -2,17 +2,15 @@ import { randomUUID } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
-import {
-  isGitSha,
-  mkdirExactMode,
-  orNullWhenAbsent,
-  parseJsonOrNull,
-  readTextOrNull,
-} from '../../../src/index.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { orNullWhenAbsent, readTextOrNull } from '../../../src/fs-presence.ts';
+import { parseJsonOrNull } from '../../../src/json-text.ts';
+import { isGitSha } from '../../../src/wire-primitives.ts';
 import { publishMaintenanceEvidenceReference } from '../node/release/maintenance-evidence.ts';
 import type { CapacityRetentionPlan } from '../release/capacity-retention-contract.ts';
 import type { CleanupReport } from './cleanup-schema.ts';
 import { CleanupReportSchema } from './cleanup-schema.ts';
+import { operatorLine } from './command-output.ts';
 import { ReleaseGcRemovalError, ReleaseGcYieldError } from './gc-control.ts';
 import { type ReleaseGcIntent, ReleaseGcIntentSchema } from './gc-status.ts';
 import { createReleaseLayout, pathExists } from './layout.ts';
@@ -120,10 +118,10 @@ export async function scheduleReleaseGc(options: ReleaseOptions, abandonedSha?: 
   const layout = createReleaseLayout(options);
   try {
     const backlog = await describeRetentionBacklog(options);
-    if (backlog !== null) console.log(backlog);
+    if (backlog !== null) operatorLine(backlog);
   } catch (error) {
     /* It only describes: the cleanup meets the same obstacle and answers for it. */
-    console.log(
+    operatorLine(
       `! the releases that stand on this node were not counted: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
@@ -135,7 +133,7 @@ export async function scheduleReleaseGc(options: ReleaseOptions, abandonedSha?: 
         ReleaseGcIntentSchema.parse({ ...existing, abandonedSha }),
       );
     }
-    console.log(
+    operatorLine(
       `→ release GC already requested for ${existing.sha.slice(0, 12)} (${existing.status}); running it rather than replacing it`,
     );
     return CleanupReportSchema.parse({
@@ -238,7 +236,7 @@ function intentResumesPlan(intent: ReleaseGcIntent): boolean {
 export async function runPendingReleaseGc(options: ReleaseOptions): Promise<void> {
   const layout = createReleaseLayout(options);
   if (!(await pathExists(layout.gcIntentsRoot))) {
-    console.log('→ release GC: no pending intent');
+    operatorLine('→ release GC: no pending intent');
     return;
   }
   const intentFiles = (await readdir(layout.gcIntentsRoot))
@@ -255,7 +253,7 @@ export async function runPendingReleaseGc(options: ReleaseOptions): Promise<void
     }
   }
   if (pending.length === 0) {
-    console.log('→ release GC: no pending intent');
+    operatorLine('→ release GC: no pending intent');
     return;
   }
   /* Resume interrupted durable plans before starting fresh passes over the same tree. */
@@ -348,7 +346,7 @@ export async function runPendingReleaseGc(options: ReleaseOptions): Promise<void
         if (freshKey !== null && cachedFresh === undefined) {
           freshPassOutcomes.set(freshKey, { kind: 'deferred', report });
         }
-        console.log(
+        operatorLine(
           '→ release GC deferred: nothing was left to remove beside what the line above names as not judged; once that is settled, `release gc --schedule` or the next release runs it again',
         );
         await writeIntent(
@@ -402,7 +400,7 @@ export async function runPendingReleaseGc(options: ReleaseOptions): Promise<void
             plan: null,
           }),
         );
-        console.log('→ release GC yielded to a waiting release; intent remains pending');
+        operatorLine('→ release GC yielded to a waiting release; intent remains pending');
         break;
       }
       if (freshKey !== null && cachedFresh === undefined) {

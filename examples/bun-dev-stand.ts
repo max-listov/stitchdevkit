@@ -1,5 +1,5 @@
 /**
- * Example: typed repository-level DEV stand declaration for `devkit-dev`.
+ * Example: typed repository-level DEV stand declaration for `devkit dev`.
  *
  * Replaces hand-written supervisor configs and raw systemd `.service`
  * files with one versioned TypeScript declaration in the repository.
@@ -8,6 +8,7 @@
  */
 import { defineDevStand, renderDevStandPlan } from 'stitchdevkit/release/dev-stand';
 
+// unused-export: a project exports its declaration from a file like this one
 export const devStand = defineDevStand({
   id: 'example-shop',
   slice: 'dev-stands.slice',

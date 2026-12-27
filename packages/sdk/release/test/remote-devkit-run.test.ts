@@ -3,7 +3,7 @@ import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { lstatOrNull } from '../../src/index.ts';
+import { lstatOrNull } from '../../src/fs-presence.ts';
 import { buildRemoteDevkitRunCommand } from '../src/node/remote-devkit-run.ts';
 import { parseRunArguments } from '../src/node/run-place-args.ts';
 import {
@@ -26,16 +26,12 @@ async function createExecutable(filePath: string, body: string): Promise<void> {
  * line to stderr, and executes everything after `--` directly so stdout/stderr isolation can be
  * verified end-to-end.
  */
-function stubDevkitScript(argvLog: string, mode: 'devkit' | 'devkit-run'): string {
-  const shiftRun =
-    mode === 'devkit'
-      ? `if [ "$1" != "run" ]; then echo "expected run subcommand" >&2; exit 99; fi\n`
-      : '';
+function stubDevkitScript(argvLog: string): string {
   return [
     '#!/bin/sh',
     'set -eu',
     `printf '%s\\0' "$@" > ${JSON.stringify(argvLog)}`,
-    shiftRun,
+    'if [ "$1" != "run" ]; then echo "expected run subcommand" >&2; exit 99; fi',
     'printf "runner-diag: admitted\\n" >&2',
     'while [ "$#" -gt 0 ]; do',
     '  if [ "$1" = "--" ]; then',
@@ -61,10 +57,7 @@ describe('remote devkit run wrapper', () => {
     const homeDir = path.join(root, 'home with spaces');
     const argvLog = path.join(root, 'argv.bin');
     await mkdir(homeDir, { recursive: true });
-    await createExecutable(
-      path.join(pathDir, 'devkit'),
-      stubDevkitScript(argvLog, 'devkit'),
-    );
+    await createExecutable(path.join(pathDir, 'devkit'), stubDevkitScript(argvLog));
 
     const innerCommand =
       'printf "%s\\n" "json-stdout" && printf "%s\\n" "inner-err-to-out" >&2';
@@ -103,25 +96,18 @@ describe('remote devkit run wrapper', () => {
     });
   });
 
-  test('prefers $HOME/.local/bin/devkit over PATH/devkit-run, handles spaces in HOME, and falls back to systemBinDirs and devkit-run', async () => {
+  test('finds $HOME/.local/bin/devkit under a HOME with spaces, and a system directory before it', async () => {
     const root = await tempRoot('devkit-remote-run-precedence-');
-    const pathDir = path.join(root, 'path-bin');
     const systemDir = path.join(root, 'sys-bin');
     const homeDir = path.join(root, 'home with spaces');
     const homeDevkitLog = path.join(root, 'home-devkit.bin');
-    const pathDevkitRunLog = path.join(root, 'path-devkit-run.bin');
     const sysDevkitLog = path.join(root, 'sys-devkit.bin');
 
     await createExecutable(
-      path.join(pathDir, 'devkit-run'),
-      stubDevkitScript(pathDevkitRunLog, 'devkit-run'),
-    );
-    await createExecutable(
       path.join(homeDir, '.local/bin/devkit'),
-      stubDevkitScript(homeDevkitLog, 'devkit'),
+      stubDevkitScript(homeDevkitLog),
     );
 
-    // 1. $HOME/.local/bin/devkit beats PATH/devkit-run.
     const cmdHome = buildRemoteDevkitRunCommand(
       {
         command: 'printf "from-home"',
@@ -132,50 +118,26 @@ describe('remote devkit run wrapper', () => {
       { systemBinDirs: [systemDir] },
     );
     const homeRes = await runProcess(['/bin/sh', '-eu', '-c', cmdHome], root, {
-      environment: { PATH: `${pathDir}:/usr/bin:/bin`, HOME: homeDir },
+      environment: { PATH: '/usr/bin:/bin', HOME: homeDir },
       timeoutMs: 30_000,
     });
     expect(homeRes.exitCode).toBe(0);
     expect(homeRes.stdout).toBe('from-home');
-    expect(await lstatOrNull(pathDevkitRunLog)).toBeNull();
     const homeArgv = await readArgvLog(homeDevkitLog);
     expect(homeArgv[0]).toBe('run');
     expect(parseRunArguments(homeArgv.slice(1)).wait).toEqual({ seconds: 0 });
 
-    // 2. systemBinDirs/devkit beats $HOME/.local/bin/devkit.
+    // systemBinDirs/devkit beats $HOME/.local/bin/devkit.
     await createExecutable(
       path.join(systemDir, 'devkit'),
-      stubDevkitScript(sysDevkitLog, 'devkit'),
+      stubDevkitScript(sysDevkitLog),
     );
     const sysRes = await runProcess(['/bin/sh', '-eu', '-c', cmdHome], root, {
-      environment: { PATH: `${pathDir}:/usr/bin:/bin`, HOME: homeDir },
+      environment: { PATH: '/usr/bin:/bin', HOME: homeDir },
       timeoutMs: 30_000,
     });
     expect(sysRes.exitCode).toBe(0);
     expect(await lstatOrNull(sysDevkitLog)).not.toBeNull();
-
-    // 3. Falls back to PATH/devkit-run without prepending `run` when no devkit binary exists.
-    const cmdRunFallback = buildRemoteDevkitRunCommand(
-      {
-        command: 'printf "from-devkit-run"',
-        label: 'fallback-run',
-        kind: 'quality',
-        observeOnly: true,
-      },
-      { systemBinDirs: [] },
-    );
-    const runRes = await runProcess(['/bin/sh', '-eu', '-c', cmdRunFallback], root, {
-      environment: {
-        PATH: `${pathDir}:/usr/bin:/bin`,
-        HOME: path.join(root, 'empty-home'),
-      },
-      timeoutMs: 30_000,
-    });
-    expect(runRes.exitCode).toBe(0);
-    expect(runRes.stdout).toBe('from-devkit-run');
-    const runArgv = await readArgvLog(pathDevkitRunLog);
-    expect(runArgv[0]).toBe('--label');
-    expect(parseRunArguments(runArgv).observeOnly).toBe(true);
   });
 
   test('skips shell functions, directories and non-executable files named devkit and handles leading-dash commands, quotes, $VAR, newlines, cd && and outer $@', async () => {
@@ -191,10 +153,7 @@ describe('remote devkit run wrapper', () => {
     await mkdir(nonExecDir, { recursive: true });
     await writeFile(path.join(nonExecDir, 'devkit'), '#!/bin/sh\nexit 97\n');
     await chmod(path.join(nonExecDir, 'devkit'), 0o644);
-    await createExecutable(
-      path.join(realSysDir, 'devkit'),
-      stubDevkitScript(argvLog, 'devkit'),
-    );
+    await createExecutable(path.join(realSysDir, 'devkit'), stubDevkitScript(argvLog));
 
     // 1. Shell function shadowing `devkit` in `command -v` is ignored and falls through to realSysDir.
     const specialCmd = "printf '%s\\n' 'single' \"double\" '$LITERAL'\nprintf 'line2'";

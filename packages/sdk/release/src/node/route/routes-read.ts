@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { z } from 'zod';
-import { canonicalJson } from '../../../../src/index.ts';
+import { canonicalJson } from '../../../../src/canonical-serialization.ts';
 import { DeclaredNodeRouteSchema } from '../../contract/declared-node-route.ts';
 import { NotApplicableDeploymentSchema } from '../../contract/placement-applicability.ts';
 import { runtimeRouteDestination } from '../../contract/static-site.ts';

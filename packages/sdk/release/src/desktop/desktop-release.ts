@@ -1,7 +1,11 @@
 import { mkdir, readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
-import { ignoreMissing, lstatOrNull, orNullWhenAbsent } from '../../../src/index.ts';
+import {
+  ignoreMissing,
+  lstatOrNull,
+  orNullWhenAbsent,
+} from '../../../src/fs-presence.ts';
 import { withRunScratch } from '../../../src/run-scratch.ts';
 import { forgetUnpackedBundles } from './desktop-launch-services.ts';
 import {

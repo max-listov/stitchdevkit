@@ -1,13 +1,16 @@
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import { processTreeResidentBytes } from '../release/src/system/process-tree-memory.ts';
+import { LIBC_LIBRARY } from './libc.ts';
 import { loadOnDemand } from './load-on-demand.ts';
 
 /*
  * What a run spent. The kernel gives a process the CPU time of the children it waited for, on Linux and
  * on macOS alike, so a run is measured without a look at its processes one by one. A run in a scope of
  * its own is also read from its cgroup, which counts a process nobody waited for and says the memory;
- * the scope is gone with its last process, so it is sampled while it lives.
+ * the scope is gone with its last process, so it is sampled while it lives. Without a scope the memory
+ * is that of the processes below this one, and a page two of them share is counted in both.
  */
 const SAMPLE_MS = 1_000;
 /** The command enters its scope a moment after it is started. */
@@ -17,8 +20,9 @@ export const RunUsageSchema = z.object({
   /** CPU time of the run and of everything it started; `null` where the system did not say. */
   cpuMs: z.int().min(0).nullable(),
   /**
-   * The most anonymous memory a sample of the scope saw, a sample a second; page cache is not in it.
-   * `null` for a run without a scope of its own, which is every run on macOS.
+   * The most memory a sample saw, a sample a second: the anonymous memory of the scope, and the
+   * resident memory of the processes for a run without one, which is every run on macOS. `null` for a
+   * run that ended before the first sample.
    */
   peakMemoryBytes: z.int().min(0).nullable(),
 });
@@ -27,15 +31,11 @@ export type RunUsage = z.infer<typeof RunUsageSchema>;
 /** `struct rusage` begins with the user and the system time, each a `timeval` of 16 bytes. */
 const RUSAGE_BYTES = 256;
 const RUSAGE_CHILDREN = -1;
-const LIBC = new Map<NodeJS.Platform, string>([
-  ['linux', 'libc.so.6'],
-  ['darwin', 'libSystem.B.dylib'],
-]);
 
 let childrenCpu: Promise<() => number | null> | undefined;
 
 async function loadChildrenCpu(): Promise<() => number | null> {
-  const library = LIBC.get(process.platform);
+  const library = LIBC_LIBRARY[process.platform];
   if (typeof Bun === 'undefined' || library === undefined) return () => null;
   // load-on-demand: bun:ffi exists only in Bun, and this module is loaded under Node too.
   const { dlopen, FFIType } = await loadOnDemand(() => import('bun:ffi'));
@@ -114,7 +114,14 @@ export async function startRunMeter(input: {
   let directory: string | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
-  const sample = async (scope: string): Promise<void> => {
+  const sampleTree = async (): Promise<void> => {
+    // tolerates: a process table that could not be read once; the next sample reads it again.
+    const read = await processTreeResidentBytes(new Set([process.pid]), {
+      below: !input.own,
+    }).catch(() => null);
+    peakMemoryBytes = larger(peakMemoryBytes, read?.get(process.pid) ?? null);
+  };
+  const sampleScope = async (scope: string): Promise<void> => {
     directory ??= await scopeDirectory(scope);
     if (directory !== null) {
       const usec = statOf(
@@ -125,13 +132,17 @@ export async function startRunMeter(input: {
       scopeCpuMs = larger(scopeCpuMs, usec === null ? null : usec / 1_000);
       peakMemoryBytes = larger(peakMemoryBytes, anon);
     }
-    if (!stopped) again(scope, SAMPLE_MS);
   };
-  const again = (scope: string, afterMs: number): void => {
-    timer = setTimeout(() => void sample(scope), afterMs);
+  const again = (afterMs: number): void => {
+    timer = setTimeout(() => {
+      const sampled = unit === null ? sampleTree() : sampleScope(unit);
+      void sampled.then(() => {
+        if (!stopped) again(SAMPLE_MS);
+      });
+    }, afterMs);
     timer.unref();
   };
-  if (unit !== null) again(unit, FIRST_SAMPLE_MS);
+  again(FIRST_SAMPLE_MS);
   return {
     read: () => {
       const now = cpu();

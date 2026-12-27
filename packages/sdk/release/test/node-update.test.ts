@@ -45,7 +45,7 @@ describe('one node update owner', () => {
   });
   test('missing source is named without guessing the delivery host from the binding', async () => {
     const node = await configured();
-    const profileFile = path.join(node.targetRoot, 'etc/stitchdevkit/apps-profile.json');
+    const profileFile = path.join(node.targetRoot, 'etc/stitchdevkit/profile.json');
     const profile = HostAppsProfileSchema.parse(
       JSON.parse(await readFile(profileFile, 'utf8')),
     );
@@ -73,7 +73,7 @@ describe('one node update owner', () => {
     const profile = HostAppsProfileSchema.parse(
       JSON.parse(
         await readFile(
-          path.join(node.targetRoot, 'etc/stitchdevkit/apps-profile.json'),
+          path.join(node.targetRoot, 'etc/stitchdevkit/profile.json'),
           'utf8',
         ),
       ),
@@ -175,10 +175,7 @@ describe('one node update owner', () => {
     'an unprivileged apply refuses before delivery and cannot acquire installation authority from an adapter or projected root',
     async () => {
       const node = await configured();
-      const profileFile = path.join(
-        node.targetRoot,
-        'etc/stitchdevkit/apps-profile.json',
-      );
+      const profileFile = path.join(node.targetRoot, 'etc/stitchdevkit/profile.json');
       const before = await readFile(profileFile);
       const previous = await readlink(path.join(node.libraryRoot, 'current'));
       let installs = 0;
@@ -236,7 +233,7 @@ describe('one node update owner', () => {
 describe('devkit facade', () => {
   test('documented SSH flags configure the declared source and reject incomplete or conflicting input without writes', async () => {
     const node = await configured();
-    const profile = path.join(node.targetRoot, 'etc/stitchdevkit/apps-profile.json');
+    const profile = path.join(node.targetRoot, 'etc/stitchdevkit/profile.json');
     const before = await readFile(profile, 'utf8');
     for (const args of [
       ['source', '--ssh-host', 'approved-source'],

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileSha256 } from 'stitchdevkit';
+import { fileSha256 } from '../packages/sdk/src/file-sha256.ts';
 import {
   type PackageRegistry,
   type PackedArchive,

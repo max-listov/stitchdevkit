@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { z } from 'zod';
-import { GitShaSchema } from '../../../src/index.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { type ReleaseAttempt, ReleaseAttemptSchema } from '../engine/outcome-schema.ts';
 import { childFailureText } from './child-failure-text.ts';

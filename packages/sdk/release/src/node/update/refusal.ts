@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CodedError } from '../../../../src/index.ts';
+import { CodedError } from '../../../../src/coded-error.ts';
 
 /**
  * Every reason a node update stops that this package names itself. The code is the only

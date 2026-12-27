@@ -1,9 +1,5 @@
 import path from 'node:path';
-import { readTextOrNull } from '../../../../../src/index.ts';
-import {
-  NODE_RELEASE_RETENTION_FILE,
-  NodeReleaseRetentionSchema,
-} from '../../../release/capacity-retention-contract.ts';
+import { readNodeSettings } from '../../../node/settings/node-settings.ts';
 import type { ReleaseOptions } from '../../options-schema.ts';
 
 /** The retention a project declares, as far as the generation count goes. */
@@ -32,38 +28,20 @@ export function allowedGenerations(
 }
 
 /**
- * The ceiling this node puts on every project's retained generations, or null when the node states none
- * or the run names no node profile. The node states it in `release-retention.json` beside its profile; a
- * file that is there and cannot be read stops the pass, because a retention that guessed the ceiling
- * would keep what the node said not to.
+ * The ceiling this node puts on every project's retained generations (the setting `kept-releases`),
+ * or null when the node sets none or the run names no node. A value that cannot be read stops the
+ * pass, because a retention that guessed the ceiling would keep what the node said not to.
  */
-export async function readNodeGenerationCeiling(
+export function readNodeGenerationCeiling(
   options: Pick<ReleaseOptions, 'nodeProfileFile'>,
-): Promise<number | null> {
+): number | null {
   if (!options.nodeProfileFile) return null;
-  const file = path.join(
-    path.dirname(options.nodeProfileFile),
-    NODE_RELEASE_RETENTION_FILE,
+  return (
+    readNodeSettings(
+      path.dirname(options.nodeProfileFile),
+      (settings) => settings['kept-releases'],
+    ) ?? null
   );
-  const text = await readTextOrNull(file);
-  if (text === null) return null;
-  let document: unknown;
-  try {
-    document = JSON.parse(text);
-  } catch (error) {
-    throw new Error(
-      `node-release-retention-unreadable: ${file}: not JSON (${error instanceof Error ? error.message : String(error)})`,
-      { cause: error },
-    );
-  }
-  const parsed = NodeReleaseRetentionSchema.safeParse(document);
-  if (!parsed.success)
-    throw new Error(
-      `node-release-retention-unreadable: ${file}: ${parsed.error.issues
-        .map((issue) => `${issue.path.join('.') || '<root>'} ${issue.message}`)
-        .join('; ')}`,
-    );
-  return parsed.data.maxGenerations;
 }
 
 /**

@@ -273,7 +273,7 @@ export async function inspectStaticSiteProducer(
 /**
  * The gates the release runs are the repository's gates, in their order: its gate declaration, or,
  * without one, the default gate of its `package.json` scripts — read by the one rule an update and
- * `devkit-verify --gate` read them by (`resolveConsumerGateDeclaration`). The declaration imports
+ * `devkit verify --gate` read them by (`resolveConsumerGateDeclaration`). The declaration imports
  * the file or the scripts, so they agree by construction while it does; a declaration that names
  * its gates any other way, or a file changed under a stale runner, is named here.
  */

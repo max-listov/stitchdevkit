@@ -27,7 +27,7 @@ import {
 /** `policy [biome.json] [--write]`: is the declared policy active in the configuration the linter reads, rule by rule; `--write` deletes the values that repeat the preset. */
 export const runPolicy: CliCommand = async (context) => {
   if (context.options.get('--report') || context.paths.length > 1) {
-    return refuse(context, 'Usage: devkit-quality policy [biome.json]', 2);
+    return refuse(context, 'Usage: devkit quality policy [biome.json]', 2);
   }
   const configPath = context.paths[0] ?? 'biome.json';
   const configFile = resolvePath(context, configPath);
@@ -76,7 +76,7 @@ export const runPolicy: CliCommand = async (context) => {
     : repeated.map((entry) => entry.join('.'));
   if (stillRepeated.length > 0) {
     context.err(
-      `  ${configPath} repeats ${stillRepeated.length} value(s) the preset already sets (${stillRepeated.slice(0, 3).join(', ')}${stillRepeated.length > 3 ? ', …' : ''}): run devkit-quality policy --write`,
+      `  ${configPath} repeats ${stillRepeated.length} value(s) the preset already sets (${stillRepeated.slice(0, 3).join(', ')}${stillRepeated.length > 3 ? ', …' : ''}): run devkit quality policy --write`,
     );
   }
   for (const problem of problems) context.err(`  ${describePolicyProblem(problem)}`);
@@ -105,7 +105,7 @@ export const runPolicyProfile: CliCommand = async (context) => {
   if (context.options.get('--report')) {
     return refuse(
       context,
-      'Usage: devkit-quality policy-profile [paths...] [--write]',
+      'Usage: devkit quality policy-profile [paths...] [--write]',
       2,
     );
   }

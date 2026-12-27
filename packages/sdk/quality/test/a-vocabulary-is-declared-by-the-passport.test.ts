@@ -27,7 +27,7 @@ const labelsOf = (words: VocabularyWords) => ({
 
 describe('a passport that declares no vocabulary', () => {
   const ticked = (labels: { plan: string; done: string }) =>
-    `---\ntitle: Task\ndescription: d\nstatus: in-progress\ncreated: 2026-11-24 10:00 +08:00\nupdated: 2026-11-24 10:00 +08:00\ncategory: bug\npriority: normal\n---\n\n## ${labels.plan}\n\n- [x] Built.\n  ${labels.done}: \`src/a.ts\`.\n`;
+    `---\ntitle: Task\ndescription: It is broken\nstatus: in-progress\ncreated: 2026-11-24 10:00 +08:00\nupdated: 2026-11-24 10:00 +08:00\nparticipants:\n  - role: authored\n    harness: Harness\n    model: Model\n    at: 2026-11-24 10:00 +08:00\ncategory: bug\npriority: normal\n---\n\n## ${labels.plan}\n\n- [x] Built.\n  ${labels.done}: \`src/a.ts\`.\n`;
 
   test('is refused with the exact declaration when one ready vocabulary owns every label, and --write adds it', async () => {
     const project = await backlogProject({ ...RULES, vocabulary: undefined });

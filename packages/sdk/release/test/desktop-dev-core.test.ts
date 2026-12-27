@@ -13,32 +13,35 @@ import {
 import net from 'node:net';
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
+import { isProcessRunning } from 'stitchkit/process';
 import { absentPath, temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
+import { errnoCodeOf } from '../../src/os-errno.ts';
 import {
-  buildDesktopDevStackEnv,
-  checkLockfileChanged,
-  createDevEventJournal,
-  createLogFramer,
-  DEFAULT_DEV_APP_LOG_LEVEL,
-  DEFAULT_NATIVE_LOG_ENV_VAR,
-  DesktopDevError,
   type DesktopDevStackInput,
-  DevLogWriter,
   defineDesktopDevStack,
-  errnoCodeOf,
+} from '../src/desktop-dev/contract.ts';
+import { DesktopDevError, isDesktopDevError } from '../src/desktop-dev/errors.ts';
+import { createDevEventJournal, readDevFacts } from '../src/desktop-dev/events.ts';
+import {
+  checkLockfileChanged,
+  readLockfileState,
+  watchLockfiles,
+} from '../src/desktop-dev/lockfile-watch.ts';
+import { openLogFifo } from '../src/desktop-dev/log-fifo.ts';
+import { createLogFramer, DevLogWriter } from '../src/desktop-dev/log-writer.ts';
+import { readDevOverlayUrl } from '../src/desktop-dev/readiness.ts';
+import {
   findSocketListener,
   inspectSingleInstance,
-  isDesktopDevError,
-  openLogFifo,
   parseSocketListenerFromLsof,
-  processAlive,
-  readDevFacts,
-  readDevOverlayUrl,
-  readLockfileState,
   singleInstanceSocketPath,
-  watchLockfiles,
-} from '../src/desktop-dev/index.ts';
+} from '../src/desktop-dev/single-instance.ts';
+import {
+  buildDesktopDevStackEnv,
+  DEFAULT_DEV_APP_LOG_LEVEL,
+  DEFAULT_NATIVE_LOG_ENV_VAR,
+} from '../src/desktop-dev/stack-env.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -112,7 +115,7 @@ describe('contract and errors', () => {
     expect(errnoCodeOf('not-an-error')).toBeUndefined();
 
     for (const invalidPid of [0, -1, Number.NaN, 1.5, Number.POSITIVE_INFINITY]) {
-      expect(processAlive(invalidPid)).toBe(false);
+      expect(isProcessRunning(invalidPid)).toBe(false);
     }
   });
 

@@ -1,4 +1,4 @@
-import { parseJsonOrNull } from '../../../../src/index.ts';
+import { parseJsonOrNull } from '../../../../src/json-text.ts';
 import { parseSystemdRealtimeTimestamp } from '../../foreign-text/systemctl.ts';
 import {
   NODE_UPDATE_CALENDAR_MINUTES,

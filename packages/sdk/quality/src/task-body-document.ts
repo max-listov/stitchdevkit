@@ -20,6 +20,7 @@ import {
   undeclaredVocabularyHint,
   vocabulariesOfCorpus,
 } from './document-vocabulary-declaration.ts';
+import { readPassportForCatalog } from './passport.ts';
 import { PASSPORT_FILE } from './passport-schema.ts';
 import { resolveBacklogRoots, resolveDocumentationRoots } from './repository-layout.ts';
 import { parseTaskBody } from './task-body.ts';
@@ -116,7 +117,10 @@ async function inspectScopedDocumentBody(input: {
   prospective?: boolean;
 }): Promise<BacklogFinding[]> {
   const { directory, file } = input;
-  const settings = await resolveBacklogContractSettings({ root: directory });
+  const settings = await resolveBacklogContractSettings(
+    { root: directory },
+    readPassportForCatalog,
+  );
   const { roots } = await resolveBacklogRoots(directory, settings.backlogRoots, {
     prospectiveFile: input.prospective ? file : undefined,
   });

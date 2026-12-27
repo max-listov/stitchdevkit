@@ -4,9 +4,9 @@ import path from 'node:path';
 import {
   appendPublicationEvent,
   type PublicationRunDeclaration,
-  PublicationRunsPageSchema,
-  readPublicationRuns,
-} from '../../src/index.ts';
+} from '../../src/publication/observation.ts';
+import { PublicationRunsPageSchema } from '../../src/publication/observation-contract.ts';
+import { readPublicationRuns } from '../../src/publication/runs-read.ts';
 
 const occurredAt = '2026-10-10T10:00:00.000Z';
 

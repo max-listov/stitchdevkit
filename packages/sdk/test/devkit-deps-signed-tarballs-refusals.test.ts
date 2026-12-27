@@ -60,7 +60,7 @@ async function expectTarballRefusal(
   }
 }
 
-describe('devkit-deps signed tarball fail-closed refusals and rollback', () => {
+describe('devkit deps signed tarball fail-closed refusals and rollback', () => {
   test('fails closed without touching disk on bad signature, missing signature, missing SHA256SUMS entry, tampered archive byte, traversal and downgrade', async () => {
     const trustedKey = makeEd25519KeyPair();
     const attackerKey = makeEd25519KeyPair();

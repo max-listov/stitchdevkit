@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { GitShaSchema, Sha256HexSchema, UtcInstantSchema } from '../../../src/index.ts';
+import {
+  GitShaSchema,
+  Sha256HexSchema,
+  UtcInstantSchema,
+} from '../../../src/wire-primitives.ts';
 import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
 import { NodeReleaseRunSchema } from '../node/release/runs.ts';
 import {

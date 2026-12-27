@@ -9,8 +9,8 @@ export async function onlineNonPausableStands(
 ): Promise<string[]> {
   if (memory === null) return [];
   const pausableSystemd = new Set(memory.pauseSystemd.map((entry) => entry.unit));
-  const candidateSet = new Set((memory.keepSystemd ?? []).map((entry) => entry.unit));
-  if (memory.systemdSlice !== undefined) {
+  const candidateSet = new Set(memory.keepSystemd.map((entry) => entry.unit));
+  if (memory.systemdSlice !== null) {
     const sliceUnits = await systemd.sliceServices(memory.systemdSlice);
     if (sliceUnits === null)
       throw new StandStateUnreadableError({

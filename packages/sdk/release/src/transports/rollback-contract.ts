@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { ActorSchema } from '../../../src/actor.ts';
-import { GitShaSchema, UtcInstantSchema } from '../../../src/index.ts';
-import { ReleaseInvocationIdSchema } from '../engine/schema-core.ts';
+import { GitShaSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
+import { ReleaseInvocationIdSchema } from '../contract/observation.ts';
 
 export const RollbackRequestSchema = z.strictObject({
   sha: GitShaSchema,

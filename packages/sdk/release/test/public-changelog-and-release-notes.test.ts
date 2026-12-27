@@ -10,14 +10,14 @@ import {
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { moduleSpecifiers } from '../../src/module-specifiers.ts';
 import { githubReleaseStage } from '../src/library/forge-stages.ts';
+import { runLibraryStage } from '../src/library/release.ts';
 import {
   assertChangelogRelativeLinksExist,
   buildLibraryReleaseNotes,
   defaultLinkBaseDir,
   GITHUB_RELEASE_MAX_BODY_BYTES,
-  runLibraryStage,
   validatePublicChangelogFile,
-} from '../src/library/index.ts';
+} from '../src/library/release-notes.ts';
 import {
   extractChangelogRelativeLinks,
   PUBLIC_CHANGELOG_SECTION_HEADINGS,
@@ -894,7 +894,7 @@ describe('relative links extraction, rewriting and filesystem / commit-tree vali
           },
           { name: 'SHA256SUMS' },
         ],
-        verifyCommand: 'devkit-verify --signed-release --release-key key.pem',
+        verifyCommand: 'devkit verify --signed-release --release-key key.pem',
       },
       footerLines: ['Published via trusted OIDC provenance.'],
     });
@@ -906,7 +906,7 @@ describe('relative links extraction, rewriting and filesystem / commit-tree vali
     );
     expect(notes).toContain('### Install\n\n```bash\nbun create subpackage@0.2.0\n```');
     expect(notes).toContain('### Signed Assets (`keyId: example-release-2026`)');
-    expect(notes).toContain('devkit-verify --signed-release --release-key key.pem');
+    expect(notes).toContain('devkit verify --signed-release --release-key key.pem');
     expect(notes).toContain('Published via trusted OIDC provenance.');
     expect(notes).toContain(
       '**Full Changelog:** https://github.com/example/web-framework/compare/create-subpackage@0.1.0...create-subpackage@0.2.0',

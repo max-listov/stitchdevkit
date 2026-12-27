@@ -28,7 +28,7 @@ import {
 } from './fixtures/real-systemd-release.ts';
 
 /*
- * Native conformance proof for `devkit-release launch-diff` against the host's real systemd:
+ * Native conformance proof for `devkit release launch-diff` against the host's real systemd:
  * installs a real `devkit-probe-*` unit, verifies exit 0 (`unchanged`) with zero mutations and
  * zero secret leakage from `EnvironmentFile`, mutates declared fields to prove exact field diffs
  * with exit 2 (`changed`), restores the declaration to prove exit 0 (`unchanged`) again, and

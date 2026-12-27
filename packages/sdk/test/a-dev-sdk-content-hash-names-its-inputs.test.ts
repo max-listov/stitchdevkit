@@ -3,12 +3,10 @@ import { mkdir, rename, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { runUnprivileged } from '../../../test/fixtures/as-unprivileged.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
-import {
-  computeSdkContentHash,
-  defaultDevSdkDir,
-  inspectDevSdkStatus,
-  publishDevSdk,
-} from '../src/dev-sdk/index.ts';
+import { computeSdkContentHash } from '../src/dev-sdk/content-hash.ts';
+import { defaultDevSdkDir } from '../src/dev-sdk/contract.ts';
+import { inspectDevSdkStatus } from '../src/dev-sdk/status.ts';
+import { publishDevSdk } from '../src/dev-sdk/store.ts';
 
 const tempRoot = temporaryRoots();
 const CONTENT_HASH_MODULE = path.join(import.meta.dir, '../src/dev-sdk/content-hash.ts');

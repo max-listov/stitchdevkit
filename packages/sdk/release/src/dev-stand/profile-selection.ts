@@ -1,4 +1,8 @@
-import { type DevStandDeclaration, DevStandRunnerRefusal } from './contract.ts';
+import {
+  type DevStandDeclaration,
+  type DevStandRole,
+  DevStandRunnerRefusal,
+} from './contract.ts';
 import {
   DevStandProfileSlugSchema,
   devStandRoleSupportsPlatform,
@@ -27,6 +31,63 @@ export function filterDevStandForPlatform(
   }
   if (osRoles.length === declaration.roles.length) return declaration;
   return { ...declaration, roles: osRoles };
+}
+
+/** The named roles and every role of this OS they depend on, in the order of the declaration. */
+export function withDependencies(
+  osDeclaration: DevStandDeclaration,
+  roleIds: readonly string[],
+): string[] {
+  const byId = new Map(osDeclaration.roles.map((role) => [role.id, role]));
+  const closure = new Set<string>();
+  const queue = [...roleIds];
+  while (queue.length > 0) {
+    const current = queue.shift();
+    const role = current === undefined ? undefined : byId.get(current);
+    if (role === undefined || closure.has(role.id)) continue;
+    closure.add(role.id);
+    queue.push(...dependencyRoleIds(role));
+  }
+  return osDeclaration.roles.filter(({ id }) => closure.has(id)).map(({ id }) => id);
+}
+
+/**
+ * The roles `remove` takes away: all of them, the named ones, or the ones that carry the profile.
+ * What a profile shares with others by dependency stays, because it is not of that profile alone.
+ */
+export function selectDevStandRolesToRemove(input: {
+  readonly osDeclaration: DevStandDeclaration;
+  readonly profile?: string;
+  readonly roles?: readonly string[];
+}): Set<string> {
+  const { osDeclaration, profile } = input;
+  const inScope = new Set(selectDevStandRoleIdsForProfile(input));
+  const named = (input.roles ?? []).length > 0;
+  return new Set(
+    osDeclaration.roles
+      .filter(({ id }) => inScope.has(id))
+      .filter(
+        (role) => named || profile === undefined || role.profiles?.includes(profile),
+      )
+      .map(({ id }) => id),
+  );
+}
+
+/** A role that stays and is installed keeps what it depends on: without it, it could not start. */
+export async function refuseRemovingWhatOthersNeed(input: {
+  readonly osDeclaration: DevStandDeclaration;
+  readonly removed: ReadonlySet<string>;
+  readonly installed: (role: DevStandRole) => Promise<boolean>;
+}): Promise<void> {
+  for (const role of input.osDeclaration.roles) {
+    if (input.removed.has(role.id)) continue;
+    const needed = dependencyRoleIds(role).filter((id) => input.removed.has(id));
+    if (needed.length === 0 || !(await input.installed(role))) continue;
+    throw new DevStandRunnerRefusal(
+      'dev-stand-dependency-refused',
+      `role "${role.id}" of stand "${input.osDeclaration.id}" is installed and depends on ${needed.map((id) => `"${id}"`).join(', ')}; remove it as well`,
+    );
+  }
 }
 
 /**
@@ -66,23 +127,10 @@ export function selectDevStandRoleIdsForProfile(input: {
         `unknown profile "${profile}" in stand "${osDeclaration.id}" (available on this platform: ${available})`,
       );
     }
-    const closure = new Set<string>();
-    const queue = directMatches.map((role) => role.id);
-    while (queue.length > 0) {
-      const current = queue.shift();
-      if (current === undefined || closure.has(current)) continue;
-      closure.add(current);
-      const role = byId.get(current);
-      if (role === undefined) continue;
-      for (const depId of dependencyRoleIds(role)) {
-        if (byId.has(depId) && !closure.has(depId)) {
-          queue.push(depId);
-        }
-      }
-    }
-    scopeIds = osDeclaration.roles
-      .filter((role) => closure.has(role.id))
-      .map((role) => role.id);
+    scopeIds = withDependencies(
+      osDeclaration,
+      directMatches.map((role) => role.id),
+    );
   }
 
   if (roles === undefined || roles.length === 0) {

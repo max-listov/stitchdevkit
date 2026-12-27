@@ -257,7 +257,7 @@ describe('validatePassportDependencyTarballs filesystem checks', () => {
     ]);
   });
 
-  test('evaluateQuality and devkit-doctor enforce rules.dependencies.tarballs', async () => {
+  test('evaluateQuality and devkit doctor enforce rules.dependencies.tarballs', async () => {
     const root = await writeTree({
       'package.json': JSON.stringify({
         name: 'example-app',
@@ -314,7 +314,7 @@ describe('validatePassportDependencyTarballs filesystem checks', () => {
     expect(minimal.minimalIdentityPassport).toBe(true);
     expect(minimal.check?.status).toBe('passed');
 
-    /* Removing the file: declaration breaks both evaluateQuality and devkit-doctor. */
+    /* Removing the file: declaration breaks both evaluateQuality and devkit doctor. */
     await writeFile(
       path.join(root, 'package.json'),
       JSON.stringify({ name: 'example-app', dependencies: {} }),

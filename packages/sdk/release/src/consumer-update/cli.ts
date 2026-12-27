@@ -5,13 +5,11 @@ import {
   BARE_INSTALL_OPTION_MESSAGE,
   hasBareInstallOption,
 } from '../../../src/consumer-update/cli-contract.ts';
-import {
-  ACTION_REQUIRED_EXIT,
-  ConsumerUpdateRunRequestSchema,
-  formatMechanicalMigrations,
-  publishHostedArchive,
-  restoreDevkitArchive,
-} from '../../../src/index.ts';
+import { formatMechanicalMigrations } from '../../../src/consumer-update/mechanical-migrations.ts';
+import { ConsumerUpdateRunRequestSchema } from '../../../src/consumer-update/owner-contract.ts';
+import { ACTION_REQUIRED_EXIT } from '../../../src/consumer-update/worker-outcome.ts';
+import { restoreDevkitArchive } from '../../../src/devkit-restore.ts';
+import { publishHostedArchive } from '../../../src/hosted-archive.ts';
 import { sanitizeTerminalText } from '../terminal/terminal-presentation.ts';
 import {
   ConsumerUpdateIssuerConfigureInputSchema,

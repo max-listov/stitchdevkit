@@ -11,6 +11,7 @@ import {
 import { prepareDeploymentCandidate } from '../src/deployment/candidate.ts';
 import { deployProject, prewarmProject } from '../src/runner/auto-deploy.ts';
 import { type DeployRequest, DeployRequestSchema } from '../src/transports/schemas.ts';
+import { recordSourceGateProof } from '../src/transports/source-gate-proof.ts';
 import { assertTargetRuntime } from '../src/transports/target-runtime.ts';
 import { attestGate, declareGate } from './fixtures/attested-gate.ts';
 import { configureCalendarCandidateFixture } from './fixtures/calendar-candidate.ts';
@@ -238,6 +239,26 @@ test('a version is not named for a commit whose runtime the node does not run', 
   );
   await git(host.projectRoot, 'commit', '--quiet', '-am', 'Declare the Bun of the node');
   await attestGate(host.projectRoot);
-  const named = await prepareDeploymentCandidate(config, request);
+  const { operatorStateRoot } = host;
+  await recordSourceGateProof({
+    stateRoot: operatorStateRoot,
+    project: config.project,
+    repositoryRoot: host.projectRoot,
+    sha: await git(host.projectRoot, 'rev-parse', 'HEAD'),
+    gates: ['service-gate'],
+    fromScratch: true,
+    runId: 'release-check-1',
+  });
+  const named = await prepareDeploymentCandidate(
+    { ...config, operatorStateRoot },
+    request,
+  );
   expect(named.status).toBe('bumped');
+  /* The green run of the source stands for the commit that differs from it by the version alone. */
+  const tree = await git(host.projectRoot, 'rev-parse', `${named.sha}^{tree}`);
+  expect(
+    await Bun.file(
+      path.join(operatorStateRoot, 'source-gate-proofs', `${tree}.json`),
+    ).json(),
+  ).toMatchObject({ tree, runId: 'release-check-1', beforeVersion: named.version });
 }, 300_000);

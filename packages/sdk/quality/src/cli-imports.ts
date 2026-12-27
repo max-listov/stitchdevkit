@@ -6,7 +6,7 @@ import { readPassport } from './passport.ts';
 /** `imports <directory>...`: every bare import is declared by the manifest that owns the file. */
 export const runImports: CliCommand = async (context) => {
   if (context.options.get('--report') || context.paths.length === 0) {
-    return refuse(context, 'Usage: devkit-quality imports <directory> [...]', 2);
+    return refuse(context, 'Usage: devkit quality imports <directory> [...]', 2);
   }
   const declaration = await readPassport(context.cwd);
   const violations = await findImportBoundaryViolations(

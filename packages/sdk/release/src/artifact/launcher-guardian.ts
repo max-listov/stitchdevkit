@@ -3,21 +3,20 @@ import { copyFile, open, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ManagedFileError } from 'stitchkit/files';
 import { NativeCommandError } from 'stitchkit/process';
-import { ambientEnvironmentWithoutInspector } from '../../../src/command.ts';
 import {
-  GitShaSchema,
-  mkdirExactMode,
+  ambientEnvironmentWithoutInspector,
   runFiniteCommand,
   signalExitStatus,
-} from '../../../src/index.ts';
+} from '../../../src/command.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { loadOnDemand } from '../../../src/load-on-demand.ts';
 import { syncDirectory } from '../../../src/sync-directory.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
+import { ReleaseInvocationIdSchema } from '../contract/observation.ts';
 import { parseCorrelatedReleaseInvocationPointer } from '../engine/attempt.ts';
 import { ReleaseAttemptSchema } from '../engine/outcome-schema.ts';
-import { ReleaseInvocationIdSchema } from '../engine/schema-core.ts';
 import { hostAppsPlatformPaths } from '../host-apps/paths.ts';
-import { nodeReleaseObservationStateRoot } from '../node/observation/release-exporter.ts';
-import { retainRuntimeProgram, runtimeArtifactFiles } from '../runtime/artifact.ts';
-import { writeArtifactChecksums } from './bundle.ts';
+import { writeArtifactChecksums } from './checksums.ts';
 import {
   LauncherContextSchema,
   type LauncherEvidence,
@@ -32,8 +31,6 @@ import {
   readLauncherPhase,
   writeLauncherEvidence,
 } from './launcher-evidence-storage.ts';
-import { launchdJobArguments, submitLaunchdRelease } from './launcher-launchd.ts';
-import { recordPreAdmissionFailure } from './launcher-pre-admission.ts';
 import {
   LauncherProgressCursorSchema,
   readLauncherProgress,
@@ -60,6 +57,10 @@ export async function acceptLauncher(
   await mkdirExactMode(path.dirname(root), { mode: 0o750, recursive: true });
   // Exclusive admission refuses a second launch with the same invocation ID.
   await mkdirExactMode(root, { mode: 0o750, recursive: false });
+  // load-on-demand: only `accept` retains runtime artifacts; `observe` and `run` never load the bundler/packaging closure.
+  const { retainRuntimeProgram, runtimeArtifactFiles } = await loadOnDemand(
+    () => import('../runtime/artifact.ts'),
+  );
   await retainRuntimeProgram({
     source: artifactRoot,
     root,
@@ -217,6 +218,10 @@ async function fileRefusal(
     const context = LauncherContextSchema.parse(
       await readLauncherJson(path.join(root, 'context.json')),
     );
+    // load-on-demand: only non-zero exits and `reject` file pre-admission failures; green `run`, `accept` and `observe` never load engine layout or journal writers.
+    const { recordPreAdmissionFailure } = await loadOnDemand(
+      () => import('./launcher-pre-admission.ts'),
+    );
     await recordPreAdmissionFailure({
       runtimeRoot: context.runtimeRoot,
       launcher: evidence,
@@ -364,11 +369,12 @@ async function main(): Promise<void> {
   const exactSha = GitShaSchema.parse(sha);
   const root = import.meta.dir;
   /* Only a node lists sources for its observers; a workstation run registers nothing. */
-  const observationStateRoot = (await Bun.file(
-    hostAppsPlatformPaths({}).profileFile,
-  ).exists())
-    ? nodeReleaseObservationStateRoot()
-    : null;
+  const resolveObservationStateRoot = async (): Promise<string | null> => {
+    const paths = hostAppsPlatformPaths({});
+    return (await Bun.file(paths.profileFile).exists())
+      ? paths.observationStateRoot
+      : null;
+  };
   if (command === 'accept')
     console.log(await acceptLauncher(root, invocationId, exactSha));
   else if (command === 'observe') {
@@ -387,10 +393,14 @@ async function main(): Promise<void> {
     );
   } else if (command === 'run')
     process.exitCode = await runGuardedLauncher(root, invocationId, exactSha, argv, {
-      observationStateRoot,
+      observationStateRoot: await resolveObservationStateRoot(),
     });
   else if (command === 'launchd') {
     /* `launchd <id> <sha> <home> <bun> <argv…>`: the macOS owner of a detached release. */
+    // load-on-demand: macOS launchd dispatch only; Linux releases and every `accept`/`observe`/`run` call skip launchd plist machinery.
+    const { launchdJobArguments, submitLaunchdRelease } = await loadOnDemand(
+      () => import('./launcher-launchd.ts'),
+    );
     const { home, bun, job } = launchdJobArguments(argv);
     await submitLaunchdRelease({ root, invocationId, home, bun, argv: job });
   } else if (command === 'reject') {
@@ -404,7 +414,7 @@ async function main(): Promise<void> {
       updatedAt: new Date().toISOString(),
     };
     await writeLauncherEvidence(root, terminal);
-    await fileRefusal(root, terminal, observationStateRoot);
+    await fileRefusal(root, terminal, await resolveObservationStateRoot());
   } else throw new Error('unsupported-launcher-operation');
 }
 

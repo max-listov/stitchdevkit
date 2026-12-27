@@ -12,8 +12,8 @@ import {
   getReleaseProcessBindingEnvironment,
 } from '../src/contract/environment.ts';
 import { defineReleaseProject, repositoryHalf } from '../src/contract/project.ts';
-import { RepositoryProductReleaseDeclarationSchema } from '../src/index.ts';
 import { renderUnitWireServices } from '../src/node/service/systemd-wire-services.ts';
+import { RepositoryProductReleaseDeclarationSchema } from '../src/product/product-release-contract.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 const tempRoot = temporaryRoots();

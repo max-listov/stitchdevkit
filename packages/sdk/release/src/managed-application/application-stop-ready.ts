@@ -3,16 +3,17 @@ import { open } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { AbsolutePathSchema } from '../../../src/absolute-path.ts';
-import { sha256Hex } from '../../../src/canonical-json.ts';
-import { canonicalDigest, canonicalJson, GitShaSchema } from '../../../src/index.ts';
+import { canonicalDigest, sha256Hex } from '../../../src/canonical-json.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import {
   passportDigest,
   passportMatchesItsSeal,
 } from '../contract/managed-application-runtime.ts';
+import { ReleaseInvocationIdSchema } from '../contract/observation.ts';
 import { ProductionRuntimeManifestSchema } from '../contract/runtime-manifest.ts';
 import { type ReleaseAttempt, ReleaseAttemptSchema } from '../engine/outcome-schema.ts';
 import { RUNTIME_MANIFEST_RELATIVE_PATH } from '../engine/owned-release-paths.ts';
-import { ReleaseInvocationIdSchema } from '../engine/schema-core.ts';
 import {
   appendObservationEvent,
   readObservationEventById,

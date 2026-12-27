@@ -1,22 +1,28 @@
 #!/usr/bin/env bun
 import { z } from 'zod';
 import { AbsolutePathSchema } from '../../../../src/absolute-path.ts';
-import { UtcInstantSchema } from '../../../../src/index.ts';
+import { UtcInstantSchema } from '../../../../src/wire-primitives.ts';
 import { runNodeCommandMain } from '../commands/answer.ts';
 import {
   NodeCliUsageError,
   nodeOption,
   parseFixedNodeReleaseArguments,
 } from '../release/cli-arguments.ts';
+import { reclaimThisNodeDisk } from '../run-disk-guard.ts';
 import { DevStandIdSchema } from './contract.ts';
 import { parkDevStand, sweepIdleDevStands, wakeDevStand } from './park-wake.ts';
-import { extendDevStand, pinDevStand, unpinDevStand } from './policy-store.ts';
+import {
+  discoverNodeDevStands,
+  extendDevStand,
+  pinDevStand,
+  unpinDevStand,
+} from './policy-store.ts';
 import { readNodeDevStands } from './read.ts';
 
 const USAGE_TEXT = [
   'usage: node-dev-stand <status|park|wake|pin|unpin|extend|sweep> [id] [options]',
   'subcommands:',
-  '  status [--json] [--profile <path>]',
+  '  status [--sizes] [--json] [--profile <path>]',
   '  park <id> [--json] [--profile <path>]',
   '  wake <id> [--json] [--profile <path>]',
   '  pin <id> --until <iso> --reason <text> [--by <caller>] [--json] [--profile <path>]',
@@ -54,7 +60,7 @@ function formatStatusHuman(
   return result.stands
     .map((stand) => {
       const bytes =
-        stand.reclaimableBytes === null ? 'n/a' : `${stand.reclaimableBytes} B`;
+        stand.reclaimableBytes === null ? 'not measured' : `${stand.reclaimableBytes} B`;
       const pinNote = stand.pin ? ` pin-until=${stand.pin.until}` : '';
       return `${stand.id} [${stand.state}] project=${stand.projectId} reclaimable=${bytes}${pinNote}`;
     })
@@ -82,10 +88,11 @@ export async function runNodeDevStandCli(
   if (subcommand === 'status') {
     const options = parseFixedNodeReleaseArguments(
       argv.slice(1),
-      { '--json': 'flag', '--profile': 'string' },
+      { '--json': 'flag', '--sizes': 'flag', '--profile': 'string' },
       'status',
     );
     const result = await readNodeDevStands({
+      measureSizes: options['--sizes'] === true,
       ...optionalProfile(options),
       ...unitDirOption,
     });
@@ -102,12 +109,25 @@ export async function runNodeDevStandCli(
       ...optionalProfile(options),
       ...unitDirOption,
     });
+    const freed: string[] = [];
+    const disk = await reclaimThisNodeDisk({
+      directories: (
+        await discoverNodeDevStands(optionalProfile(options).profileFile, unitDirOption)
+      ).stands.map((stand) => stand.projectRoot),
+      report: (line) => freed.push(line),
+      ...optionalProfile(options),
+      ...unitDirOption,
+    });
+    for (const line of options['--json'] ? [] : freed) write(line);
     write(
       options['--json']
-        ? JSON.stringify(result)
+        ? JSON.stringify({ ...result, disk })
         : `node-dev-stand sweep: ${result.actions.map((entry) => `${entry.standId}=${entry.action}`).join(', ') || 'no stands'}`,
     );
-    return result.actions.some((entry) => entry.action === 'park-refused') ? 1 : 0;
+    return disk.problems.length > 0 ||
+      result.actions.some((entry) => entry.action === 'park-refused')
+      ? 1
+      : 0;
   }
   if (subcommand === 'park') {
     const standId = requireStandId('park', argv[1]);

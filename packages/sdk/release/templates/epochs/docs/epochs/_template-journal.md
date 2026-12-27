@@ -36,4 +36,4 @@ scope: "{{scope}}"
 ## Slices
 
 Slices are appended below in the format of `_template-slice.md`; the rules are in `README.md`.
-When closing the epoch, set `status: closed`, fill `closed by` above, append `## Epoch summary`, and record the closing participant in frontmatter with `devkit-quality stamp --participant '{"role":"edited","event":"close",...}'`.
+When closing the epoch, set `status: closed`, fill `closed by` above, append `## Epoch summary`, and record the closing participant in frontmatter with `devkit quality stamp --participant '{"role":"edited","event":"close",...}'`.

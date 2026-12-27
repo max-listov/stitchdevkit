@@ -1,7 +1,8 @@
 import { access } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { overranCommandBound, presenceOf } from '../../../src/index.ts';
+import { overranCommandBound } from '../../../src/command-error.ts';
+import { presenceOf } from '../../../src/fs-presence.ts';
 import { type CapturedCommand, runStageCommand } from '../engine/command.ts';
 import { describeFailure } from '../terminal/failure-text.ts';
 

@@ -2,8 +2,10 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import { writeNodeSettings } from '../packages/sdk/release/test/fixtures/node-settings.ts';
 import { withCompilerSlot } from '../packages/sdk/src/compiler-admission.ts';
 import { compilerThreadArguments } from '../packages/sdk/src/compiler-threads.ts';
+import { settleTogether } from '../packages/sdk/src/settle-together.ts';
 import { PACKAGED_CONSUMER_TYPESCRIPT } from '../scripts/packaged-consumer-typecheck.ts';
 import {
   type PackageRegistry,
@@ -23,7 +25,7 @@ import { runProcess } from './fixtures/run-process.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
 /*
- * `devkit-dev` as a project meets it: the node's compiled binary (`devkit-dev`, `devkit dev`) and
+ * `devkit dev` as a project meets it: the node's compiled binary (`devkit dev`, `devkit dev`) and
  * the project's own `node_modules/.bin/devkit-dev`, each run as a process in a project that
  * installed the packed release from a registry, with a `devkit.dev.ts` that imports
  * `stitchdevkit/release` the way a project's does. The declaration records which installation
@@ -36,7 +38,13 @@ const temp = temporaryRoots({ lifetime: 'file' });
 const ExplainSchema = z.object({
   plan: z.object({
     id: z.string(),
-    units: z.array(z.object({ unit: z.string(), contents: z.string() })),
+    units: z.array(
+      z.object({
+        unit: z.string(),
+        contents: z.string(),
+        environmentFile: z.object({ contents: z.string() }),
+      }),
+    ),
   }),
 });
 const COMMAND_TIMEOUT_MS = 60_000;
@@ -178,14 +186,9 @@ async function nodeRoot(directory: string): Promise<{
     nodeRoot: directory,
   });
   const user = environment.USER;
-  await writeFile(
-    path.join(directory, 'etc/stitchdevkit/dev-stand-defaults.json'),
-    `${JSON.stringify({
-      schema: 'dev-stand-host-defaults/v1',
-      user,
-      ...(process.getuid?.() === 0 ? { allowRoot: true } : {}),
-    })}\n`,
-  );
+  await writeNodeSettings(path.join(directory, 'etc/stitchdevkit'), {
+    'stand-defaults': { user, ...(process.getuid?.() === 0 ? { allowRoot: true } : {}) },
+  });
   return { directory, environment };
 }
 
@@ -221,7 +224,7 @@ async function expectProjectPlan(
 ) {
   expect(answer.plan.id).toBe('shop');
   expect(answer.plan.units).toHaveLength(1);
-  expect(answer.plan.units[0]?.contents).toContain('Environment="PORT=4310"');
+  expect(answer.plan.units[0]?.environmentFile.contents).toContain('PORT="4310"');
   expect(answer.plan.units[0]?.contents).toContain(
     `WorkingDirectory=${path.join(projectRoot, 'packages/api')}`,
   );
@@ -263,7 +266,7 @@ beforeAll(async () => {
 
 afterAll(() => registry?.close());
 
-describe('devkit-dev from the packed release in a consumer', () => {
+describe('devkit dev from the packed release in a consumer', () => {
   test('the node binary, `devkit dev` and the project bin each explain the stand the project declares', async () => {
     try {
       await expectInstalledGeneration(sameNode);
@@ -292,7 +295,7 @@ describe('devkit-dev from the packed release in a consumer', () => {
         shopConsumer,
       );
     } finally {
-      await Promise.all([
+      await settleTogether([
         rm(path.join(root, 'node-ahead'), { recursive: true, force: true }),
         rm(path.join(root, 'relabelled'), { recursive: true, force: true }),
       ]);
@@ -319,7 +322,7 @@ describe('devkit-dev from the packed release in a consumer', () => {
       },
     });
     const resolutions: readonly ('bundler' | 'NodeNext')[] = ['bundler', 'NodeNext'];
-    const checks = await Promise.all(
+    const checks = await settleTogether(
       resolutions.map(async (resolution) => ({
         resolution,
         checked: await consumerTypeErrors(typedConsumer, resolution),

@@ -226,7 +226,7 @@ describe('devkit check asks the bound node whether its units reach their directo
     const files = path.join(root, 'files');
     await mkdir(files);
     await chmod(files, 0o750);
-    const profileFile = path.join(root, 'apps-profile.json');
+    const profileFile = path.join(root, 'profile.json');
     await writeFile(
       profileFile,
       JSON.stringify({
@@ -274,7 +274,7 @@ describe('devkit check asks the bound node whether its units reach their directo
     await chmod(files, 0o700);
     await mkdir(nodePolicyDirectory(nodeRoot), { recursive: true });
     await writeFile(
-      path.join(nodePolicyDirectory(nodeRoot), 'apps-profile.json'),
+      path.join(nodePolicyDirectory(nodeRoot), 'profile.json'),
       JSON.stringify({
         schema: 'host-apps-profile/v1',
         mode: 'systemd',

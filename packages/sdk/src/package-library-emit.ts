@@ -13,7 +13,7 @@ import {
   libraryBuildCacheRoot,
   libraryEmitInputs,
 } from './package-library-emit-cache.ts';
-import { inLibraryBatches } from './package-library-files.ts';
+import { forEachLibraryFile } from './package-library-files.ts';
 
 const SOURCE_DIRECTORIES = ['src', 'release/src', 'quality/src'];
 
@@ -103,11 +103,18 @@ export async function emitLibrary(
     ? (options.emitKey ?? (await libraryEmitKey(packageRoot, staged)))
     : null;
   const compile = async () => {
+    /*
+     * Under single-threaded gate/test runs, cap tsgo's Go GC heap to 2200 MiB (measured: 2046 MiB
+     * RSS vs 2555 MiB uncapped) so one library emit fits inside a 3-compiler-place run envelope.
+     * Production releases never set DEVKIT_COMPILER_THREADS=one and stay uncapped.
+     */
     const emitted = await withCompilerSlot(() =>
       runFiniteCommand({
         argv: ['bun', compiler, '-p', config, ...threadArguments],
         cwd: packageRoot,
-        environment: ambientEnvironmentWithoutInspector(),
+        environment: ambientEnvironmentWithoutInspector(
+          threadArguments.includes('--singleThreaded') ? { GOMEMLIMIT: '2200MiB' } : {},
+        ),
         descendants: 'terminate-after-leader',
         output: { capture: { maxBytes: 4 * 1024 * 1024 } },
         timeoutMs: 120_000,
@@ -134,9 +141,9 @@ export async function emitLibrary(
     await visitLibraryFiles(path.join(staged, directory), async (file) => {
       if (file.endsWith('.ts') && !file.endsWith('.d.ts')) originals.push(file);
     });
-  await inLibraryBatches(originals, async (file) =>
+  await forEachLibraryFile(originals, async (file) =>
     chmod(file.replace(/\.ts$/, '.js'), (await stat(file)).mode & 0o777),
   );
   // The archive executes emitted JavaScript only; no compiler or worker falls back to author TS.
-  await inLibraryBatches(originals, (file) => unlink(file));
+  await forEachLibraryFile(originals, (file) => unlink(file));
 }

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { machineFolders } from '../../../src/devkit-folders.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
 import { isGitSha } from '../../../src/wire-primitives.ts';
 import type { ReleaseObservationIdentity } from '../contract/observation.ts';
@@ -22,7 +23,10 @@ import { type HostAppsCatalog, HostAppsCatalogSchema } from './contract.ts';
 import { clearOperatorStoppedForDeployment } from './operator-stopped.ts';
 import { hostAppsPlatformPaths } from './paths.ts';
 
-export const DEFAULT_HOST_APPS_CATALOG_FILE = '/var/lib/stitchdevkit/apps/catalog.json';
+export const DEFAULT_HOST_APPS_CATALOG_FILE = path.join(
+  machineFolders().data,
+  'apps/catalog.json',
+);
 
 /**
  * The catalog of the node this process is acting as, not of the machine.

@@ -5,6 +5,7 @@ import { withAnchoredFilePath } from '../../../src/anchored-path.ts';
 import { sha256Hex } from '../../../src/canonical-json.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
 import type { HostAppsFileCursor } from './log-cursors.ts';
+import { logFileOffsetAtInstant } from './log-file-instant.ts';
 import {
   extractLogLineTimestamp,
   filterLogEntries,
@@ -157,13 +158,16 @@ async function readLogFile(
       input.maxBytes !== undefined
         ? Math.min(defaultCap, Math.max(1, input.maxBytes))
         : defaultCap;
+    const fromHead = !resuming && input.from === 'head';
     const windowEnd = walkingOlder ? (activeCursor?.offset ?? 0) : stat.size;
     const position = walkingOlder
       ? Math.max(0, windowEnd - maximum)
       : activeCursor
         ? activeCursor.offset
-        : absentSentinel || input.from === 'head'
-          ? 0
+        : absentSentinel || fromHead
+          ? fromHead && input.sinceMs !== undefined
+            ? await logFileOffsetAtInstant(handle, stat.size, input.sinceMs)
+            : 0
           : Math.max(0, stat.size - maximum);
     const length = Math.min(Math.max(0, windowEnd - position), maximum);
     const allocated = Buffer.alloc(length);
@@ -171,7 +175,7 @@ async function readLogFile(
       length > 0 ? await handle.read(allocated, 0, length, position) : { bytesRead: 0 };
     input.options?.signal?.throwIfAborted();
     const buffer = allocated.subarray(0, read.bytesRead);
-    const trimLeadingPartial = position > 0 && (!resuming || walkingOlder);
+    const trimLeadingPartial = position > 0 && (walkingOlder || (!resuming && !fromHead));
     const firstNewline = trimLeadingPartial ? buffer.indexOf(10) : -1;
     const firstCompleteByte = trimLeadingPartial
       ? firstNewline === -1
@@ -209,8 +213,7 @@ async function readLogFile(
         })
       : indexedEntries;
 
-    const takeFromHead =
-      (resuming && !walkingOlder) || (!resuming && input.from === 'head');
+    const takeFromHead = fromHead || (resuming && !walkingOlder);
     const selected =
       input.lines === 0
         ? []

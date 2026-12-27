@@ -11,6 +11,7 @@ import {
 } from '../dev-stand/host-driver.ts';
 import { readBoundedRegularFileNoFollow } from '../dev-stand/ownership.ts';
 import type { DevStandBootPolicy } from '../dev-stand/platform-schemas.ts';
+import { removeJobNames } from '../process/run-process-names.ts';
 import {
   existingLaunchdOwner,
   launchdCommandOwner,
@@ -530,6 +531,7 @@ export async function deleteQuickRunLaunchd(
     mapLaunchdRefusal(error);
   }
   await orNullWhenAbsent(() => unlink(owned.path));
+  await removeJobNames([owned.unit], { home: driver.homeDir });
   await removeLaunchdProcessLogs(
     quickRunLaunchdLogPath(driver.launchdLogRoot, owned.ownership.name),
   );

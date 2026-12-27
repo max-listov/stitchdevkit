@@ -12,13 +12,15 @@ import {
   httpAvailabilityMeasurement,
 } from '../release/availability-http.ts';
 import { filterCanonicalPlacements } from '../release/passport-read.ts';
-import { appHealthSpec } from './app-schemas.ts';
-import type { AppDeclaration } from './define-app.ts';
+import { appHealthSpec, isHttpRole } from './app-schemas.ts';
+import type { LoweredApp } from './app-static-sites.ts';
 
-const DEFAULT_ROUTE_LOGGING: DeploymentRouteLoggingPolicy = {
+/** What a route that says nothing of logs asks: the node's own where it keeps them. */
+export const DEFAULT_ROUTE_LOGGING: DeploymentRouteLoggingPolicy = {
   owner: 'node-owned',
   ordinary: { errorLevel: 'warn' },
   security: 'node-owned',
+  optional: true,
 };
 
 const DEFAULT_AVAILABILITY_WINDOWS = {
@@ -98,7 +100,7 @@ function appendTargetRoutes(input: {
  * environment across both listening roles and served static parts.
  */
 export function deriveRoutesAndAvailability(input: {
-  app: AppDeclaration;
+  app: LoweredApp;
   environment: string;
   placements: readonly { domain: string; environment: string; target: string }[];
   routesNotApplicable: string | undefined;
@@ -120,7 +122,7 @@ export function deriveRoutesAndAvailability(input: {
   const routeIds = new Set<string>();
 
   for (const [roleId, role] of Object.entries(input.app.roles)) {
-    if (role.preset !== 'bunApi' && role.preset !== 'nextApp') continue;
+    if (!isHttpRole(role)) continue;
     hasHttpRole = true;
     const rolePlacements = envPlacements.filter(
       (placement) => placement.target === roleId,

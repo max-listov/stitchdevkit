@@ -4,7 +4,8 @@ import {
   ManagedFileError,
   writeFileAtomic,
 } from 'stitchkit/files';
-import { canonicalJson, mkdirExactMode } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import type { ReleaseObservationIdentity } from '../contract/observation.ts';
 import {
   type DeploymentDatabaseEntry,

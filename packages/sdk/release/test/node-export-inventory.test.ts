@@ -129,8 +129,8 @@ describe('a node says what it exports', () => {
     expect(nodeReadCommandNames()).not.toContain('node-service-withdraw');
     /* Declaring units rewrites what this node attributes to a product. */
     expect(nodeReadCommandNames()).not.toContain('node-unit-declare');
-    /* Writing node policy changes the machine's run-envelope, release-memory and run-priorities files. */
-    expect(nodeReadCommandNames()).not.toContain('node-policy');
+    /* Raising a run changes the order of the queue. */
+    expect(nodeReadCommandNames()).not.toContain('node-run-queue');
     expect(nodeReadCommandNames()).not.toContain('node-workload-run');
     /* A baseline and a log reset are root writes: never part of a remote reader's allowlist. */
     expect(nodeReadCommandNames()).not.toContain('node-epoch');
@@ -148,7 +148,7 @@ describe('a node says what it exports', () => {
       'node-dev-stand',
       'node-epoch',
       'node-log-rotate',
-      'node-policy',
+      'node-run-queue',
       'node-service-declare',
       'node-service-withdraw',
       'node-surface-update',

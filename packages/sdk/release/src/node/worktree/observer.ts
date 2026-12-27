@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { z } from 'zod';
 import { sleepAbortable } from '../../../../src/abortable-sleep.ts';
-import { UtcInstantSchema } from '../../../../src/index.ts';
+import { UtcInstantSchema } from '../../../../src/wire-primitives.ts';
 import {
   readWorktreeSummary,
   type WorktreeCommand,

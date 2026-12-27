@@ -1,13 +1,22 @@
 import path from 'node:path';
 import { sha256Hex } from '../../../src/canonical-json.ts';
+import { machineFolders } from '../../../src/devkit-folders.ts';
 import { systemdTimerOf } from '../contract/systemd-schedule.ts';
+import {
+  type NamedLauncher,
+  namedLauncher,
+  renderExecStart,
+} from '../supervisor/named-launcher.ts';
+import {
+  type ServiceEnvironmentFile,
+  serviceEnvironmentFile,
+} from '../supervisor/service-environment-file.ts';
 import {
   renderRestartDirectives,
   renderServiceStartDirectives,
 } from '../supervisor/systemd-unit-lifecycle.ts';
 import {
   assertSingleLine,
-  encodeArgv,
   encodeEnvironment,
   encodeScalar,
   encodeSystemdAbsolutePath,
@@ -40,7 +49,11 @@ export interface RenderedDevStandUnit {
   cwd: string;
   executable: string;
   args: readonly string[];
+  /** The link that gives the process the name of the unit; `null` for a program with a name of its own. */
+  named: NamedLauncher | null;
   envFiles: readonly string[];
+  /** What the declaration gives the role, in a file of its own; `null` when it gives nothing. */
+  environmentFile: ServiceEnvironmentFile | null;
   afterUnits: readonly string[];
   contents: string;
   bodyDigest: string;
@@ -71,6 +84,8 @@ export interface RenderDevStandPlanInput {
   declaration: DevStandDeclaration;
   /** Canonical absolute repository root path. */
   repoRoot: string;
+  /** The folder of the node below which a role keeps its link and its environment; the one of this machine by default. */
+  namesPlace?: string;
   /** Explicit target POSIX account name for `User=`. */
   user: string;
   /** Explicit target POSIX group name for `Group=`. */
@@ -151,10 +166,16 @@ function jobServiceDirectives(job: NonNullable<DevStandRole['job']>): string[] {
   return ['Type=oneshot', 'RemainAfterExit=yes', `TimeoutStartSec=${job.timeoutMs}ms`];
 }
 
+/** The folder of one role below the state of the node: two stands may show the same short name. */
+export function devStandNamePlace(stateRoot: string, unit: string): string {
+  return path.join(stateRoot, 'dev-stand-names', unit.replace(/\.service$/, ''));
+}
+
 function renderRoleUnit(input: {
   declaration: DevStandDeclaration;
   role: DevStandRole;
   repoRoot: string;
+  namesPlace: string;
   user: string;
   group: string;
   resolvedExecutable: string;
@@ -182,12 +203,12 @@ function renderRoleUnit(input: {
   ].sort();
 
   const argv = [resolvedExecutable, ...role.command.args];
+  const place = devStandNamePlace(input.namesPlace, unit);
+  const named = namedLauncher(place, role.processName ?? unit, resolvedExecutable);
   for (const token of argv) assertSingleLine(token, 'ExecStart argument');
 
   const pathEnv = buildRolePathEnvironment(resolvedExecutable, roleCwd, repoRoot);
-  const extraEnv = Object.entries(role.environment ?? {}).sort(([left], [right]) =>
-    left.localeCompare(right),
-  );
+  const environmentFile = serviceEnvironmentFile(place, role.environment ?? {});
 
   const linesWithoutDigest: string[] = [
     '[Unit]',
@@ -209,9 +230,13 @@ function renderRoleUnit(input: {
     ...envFiles.map(
       (file) => `EnvironmentFile=-${encodeSystemdAbsolutePath(file, 'EnvironmentFile')}`,
     ),
+    ...(environmentFile === null
+      ? []
+      : [
+          `EnvironmentFile=${encodeSystemdAbsolutePath(environmentFile.path, 'EnvironmentFile')}`,
+        ]),
     `Environment=${encodeEnvironment('PATH', pathEnv)}`,
-    ...extraEnv.map(([name, value]) => `Environment=${encodeEnvironment(name, value)}`),
-    `ExecStart=${argv.map(encodeArgv).join(' ')}`,
+    `ExecStart=${renderExecStart(argv, named)}`,
     ...(run === undefined && role.job === undefined
       ? renderRestartDirectives({
           condition: role.restart ?? 'on-failure',
@@ -267,7 +292,9 @@ function renderRoleUnit(input: {
     cwd: roleCwd,
     executable: resolvedExecutable,
     args: [...role.command.args],
+    named,
     envFiles,
+    environmentFile,
     afterUnits,
     contents,
     bodyDigest,
@@ -338,6 +365,7 @@ export function renderDevStandPlan(input: RenderDevStandPlanInput): RenderedDevS
       declaration: input.declaration,
       role,
       repoRoot,
+      namesPlace: input.namesPlace ?? path.join(machineFolders().data, 'apps'),
       user,
       group,
       resolvedExecutable,

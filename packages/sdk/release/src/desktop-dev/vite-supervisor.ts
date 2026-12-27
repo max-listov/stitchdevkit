@@ -187,16 +187,15 @@ async function stopGeneration(
       return;
     }
     const tree = await signalTreeOrLeader(leader, [], 'SIGTERM', reads, log);
-    const env = reads.env;
     const deadline = performance.now() + STOP_GRACE_MS;
     while (performance.now() < deadline) {
-      const statuses = await Promise.all(tree.map((pid) => processGone(pid, { env })));
+      const statuses = await Promise.all(tree.map((pid) => processGone(pid, reads)));
       if (statuses.every(Boolean)) break;
       await sleepAbortable(100);
     }
     const remaining: number[] = [];
     for (const pid of tree) {
-      if (!(await processGone(pid, { env }))) remaining.push(pid);
+      if (!(await processGone(pid, reads))) remaining.push(pid);
     }
     if (remaining.length > 0) {
       log(

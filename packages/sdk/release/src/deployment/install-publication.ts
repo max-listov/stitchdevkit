@@ -1,4 +1,6 @@
-import { canonicalDigest, canonicalJson, lstatOrNull } from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { lstatOrNull } from '../../../src/fs-presence.ts';
 import { computeArtifactIdentity } from '../artifact/hermetic-artifact.ts';
 import type { ReleaseProject } from '../contract/project.ts';
 import { assertPublishedOutputTrees } from '../engine/product-release.ts';

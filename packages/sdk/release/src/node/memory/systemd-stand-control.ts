@@ -16,7 +16,7 @@ import {
 import { systemdUnitAwaitsRestart } from '../../supervisor/systemd-unit-lifecycle.ts';
 import { StandStateUnreadableError } from './stand-state-unreadable.ts';
 
-/** Supervisor that owns a development stand named in `release-memory.json`. */
+/** Supervisor that owns a development stand named in `pause-stands`. */
 export type ReleaseMemoryStandKind = 'systemd';
 
 /** Subset of `systemctl show` properties needed to manage pausable systemd service stands. */

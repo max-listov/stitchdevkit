@@ -6,10 +6,8 @@ import { commit, git } from '../../../../test/fixtures/git.ts';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { writeFileExactMode } from '../../src/exact-mode-file.ts';
-import {
-  createBunRuntimeAdapter,
-  createSystemdSupervisor,
-} from '../src/adapters/index.ts';
+import { createBunRuntimeAdapter } from '../src/adapters/bun-runtime.ts';
+import { createSystemdSupervisor } from '../src/adapters/systemd.ts';
 import { defineReleaseDeployConfig } from '../src/contract/deploy-config.ts';
 import type { ReleaseObservationIdentity } from '../src/contract/observation.ts';
 import { defineReleaseProject } from '../src/contract/project.ts';
@@ -23,6 +21,7 @@ import {
 } from '../src/host-apps/paths.ts';
 import { projectLifecycleEventFromOperatorOutcome } from '../src/release/lifecycle-events.ts';
 import { runReleaseProjectCommand } from '../src/release/project-command.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 import { refusedOperatorOutcome } from './fixtures/operator-outcome.ts';
 
 const tempRoot = temporaryRoots();
@@ -34,14 +33,10 @@ const DEPLOYMENT: Pick<ReleaseObservationIdentity, 'deploymentId' | 'environment
 async function createNodeRoot(): Promise<string> {
   const root = await realpath(await tempRoot('release-run-node-'));
   await mkdir(nodePolicyDirectory(root), { recursive: true });
-  await writeFile(
-    path.join(nodePolicyDirectory(root), 'node-profile.json'),
-    `${JSON.stringify({
-      schema: 'node-profile/v1',
-      appsRoot: path.join(root, 'srv'),
-      envRoot: path.join(root, 'etc'),
-    })}\n`,
-  );
+  await writeNodeSettings(nodePolicyDirectory(root), {
+    'apps-root': path.join(root, 'srv'),
+    'env-root': path.join(root, 'etc'),
+  });
   return root;
 }
 
@@ -405,7 +400,7 @@ test('sibling runner commands (gc and observation-operator-record) honor capabil
     process.exitCode = previousExit ?? 0;
   }
 
-  /* Corrupt ambient apps-profile.json so any command reading DEVKIT_NODE_ROOT fails immediately. */
+  /* Corrupt ambient profile.json so any command reading DEVKIT_NODE_ROOT fails immediately. */
   await writeFile(ambientPaths.profileFile, '{broken-ambient-profile\n');
 
   const identity: ReleaseObservationIdentity = {

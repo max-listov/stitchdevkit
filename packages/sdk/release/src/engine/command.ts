@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import path from 'node:path';
-import { BUN_INSPECTOR_STRIPPED_ENVIRONMENT } from '../../../src/command.ts';
 import {
+  BUN_INSPECTOR_STRIPPED_ENVIRONMENT,
   type CommandDescendants,
   type CommandEnvironment,
   commandText,
   declaredEnvironment,
   runFiniteCommand,
-} from '../../../src/index.ts';
+} from '../../../src/command.ts';
 import type { BuildAdmissionTurn } from '../build/build-admission-order.ts';
 import {
   type GuardedBuildCommand,
@@ -22,7 +22,11 @@ import {
   progressText,
   type ReleaseProgressBody,
 } from '../progress/progress-stream.ts';
-import { operatorCommandDescriptor, writeOperatorDescriptor } from './command-output.ts';
+import {
+  operatorCommandDescriptor,
+  operatorLine,
+  writeOperatorDescriptor,
+} from './command-output.ts';
 import { activeStageLog } from './stage-log.ts';
 
 /**
@@ -306,10 +310,10 @@ async function runOperatorCommand(
       if (progress) progress.emit(event);
       else {
         const line = renderReleaseProgress(event);
-        if (line !== null) console.log(line);
+        if (line !== null) operatorLine(line);
       }
       if (notice.status === 'admitted') {
-        console.log(`→ ${visibleCommand}`);
+        operatorLine(`→ ${visibleCommand}`);
         progress?.record({
           kind: 'command.started',
           stage: null,

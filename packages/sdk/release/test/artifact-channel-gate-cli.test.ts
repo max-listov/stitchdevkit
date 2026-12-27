@@ -15,7 +15,7 @@ const temp = temporaryRoots();
 const repositoryRoot = path.resolve(import.meta.dir, '../../../..');
 const gateCliPath = path.resolve(import.meta.dir, '../src/artifact-channel/gate-cli.ts');
 
-describe('runArtifactPublicationGate and devkit-artifact-gate CLI', () => {
+describe('runArtifactPublicationGate and devkit artifact-gate CLI', () => {
   test('evaluates multi-channel list (CLI + local MCP) and fails closed on errors', async () => {
     const repo = await temp('artifact-channel-gate-');
     const headSha = await initGitRepo(repo);
@@ -127,7 +127,7 @@ describe('runArtifactPublicationGate and devkit-artifact-gate CLI', () => {
     );
   });
 
-  test('devkit-artifact-gate CLI filters --channel, rejects unknown channels and exits 0/1', async () => {
+  test('devkit artifact-gate CLI filters --channel, rejects unknown channels and exits 0/1', async () => {
     const repo = await temp('artifact-channel-cli-');
     const headSha = await initGitRepo(repo);
 

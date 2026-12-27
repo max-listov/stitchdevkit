@@ -1,6 +1,6 @@
 import { lstat } from 'node:fs/promises';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
-import { canonicalJson } from '../../../src/index.ts';
 import type { ReleaseObservationIdentity } from '../contract/observation.ts';
 import { readHostAppsCatalog } from '../host-apps/catalog.ts';
 import { identityKey } from '../node/observation/release-identity.ts';

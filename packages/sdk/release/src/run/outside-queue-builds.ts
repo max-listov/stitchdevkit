@@ -1,11 +1,11 @@
-import path from 'node:path';
+import { programNameOf } from '../../../src/process-names.ts';
+import type { OutsideQueuePolicy } from '../node/settings/contract.ts';
 import { sampleNodeLoad } from '../node/update/load-budget.ts';
 import { listProcessColumns } from '../node/update/process-table.ts';
 import {
   COMMAND_CHARACTERS,
   NAMED_PROCESSES,
   type OutsideQueueFinding,
-  type OutsideQueuePolicy,
 } from './outside-queue.ts';
 
 /** A compiler lives for seconds: the table is read this often, so that one is seen before it ends. */
@@ -89,7 +89,7 @@ function processRows(listing: string): Map<number, ProcessRow> {
 }
 
 function programName(word: string | undefined): string {
-  return path.basename(word ?? '').replace(/\.[cm]?[jt]s$/, '');
+  return programNameOf(word ?? '').replace(/\.[cm]?[jt]s$/, '');
 }
 
 /** Whether a command line is a build or a test run; its CPU decides whether it is a heavy one. */

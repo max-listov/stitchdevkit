@@ -1,4 +1,4 @@
-import { canonicalJson } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import type { ActiveRuntimeManifestInventoryReadResult } from '../read-only/active-runtime-manifest-inventory.ts';
 import type { HostAppRow, HostAppsSnapshot } from './contract.ts';
 import { deploymentKey, unsupportedRow } from './row-projection.ts';

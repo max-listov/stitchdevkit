@@ -8,8 +8,8 @@ import {
   type ServiceDescriptor,
   serviceCaller,
 } from '@stitchwire/client';
+import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
 import { isMissing, orNullWhenAbsentSync } from '../../../../src/fs-presence.ts';
-import { mkdirExactMode } from '../../../../src/index.ts';
 import type { NodeObservationAuditRecord } from '../observation/audit.ts';
 import type { ResidentNodeReadAuditRecord } from './node-read-contract.ts';
 import { endResponseSafely, reportPeerSocketError } from './peer-socket-error.ts';

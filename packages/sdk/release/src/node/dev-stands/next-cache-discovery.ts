@@ -216,9 +216,9 @@ export async function discoverNextCacheTargets(
 }
 
 /**
- * Measures allocated bytes and latest modification/access time (nanosecond precision) without
- * following symlinks. Files count both mtime and atime; directories count only mtime so walking
- * the tree under `relatime` never resets its own age.
+ * Measures allocated bytes and the latest write (nanosecond precision) without following symlinks.
+ * Reads do not count: a search, a copy or a backup over the tree reads every file, and under
+ * `relatime` that made the cache of a stand stopped days ago look used a moment ago.
  */
 export async function measureNextCacheTree(
   root: string,
@@ -230,7 +230,6 @@ export async function measureNextCacheTree(
     const stats = await lstat(next, { bigint: true });
     bytes += Number(stats.blocks) * 512;
     if (stats.mtimeNs > lastUsedNs) lastUsedNs = stats.mtimeNs;
-    if (stats.isFile() && stats.atimeNs > lastUsedNs) lastUsedNs = stats.atimeNs;
     if (stats.isDirectory()) {
       for (const name of await readdir(next)) pending.push(path.join(next, name));
     }

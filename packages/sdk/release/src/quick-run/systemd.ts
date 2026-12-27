@@ -14,6 +14,10 @@ import {
 } from '../dev-stand/ownership.ts';
 import type { DevStandBootPolicy } from '../dev-stand/platform-schemas.ts';
 import {
+  removeEarlierServiceEnvironmentFiles,
+  writeServiceEnvironmentFile,
+} from '../supervisor/service-environment-files.ts';
+import {
   refuseHostUnitHidingItsPaths,
   UnitPathHiddenByIsolationRefusal,
 } from '../supervisor/unit-hidden-paths.ts';
@@ -32,7 +36,7 @@ import {
 } from './observe.ts';
 import { parseQuickRunOwnership, verifyQuickRunOwnership } from './ownership.ts';
 import { waitForQuickRunReadiness } from './readiness.ts';
-import { renderQuickRunUnit } from './render.ts';
+import { quickRunEnvironmentPlace, renderQuickRunUnit } from './render.ts';
 
 /** Clear a failed start-limit counter and restart an owned systemd service. */
 export async function resetFailedAndRestartSystemdUnit(
@@ -79,6 +83,7 @@ export async function startQuickRunSystemd(input: {
 }): Promise<StartQuickRunResult> {
   const { driver, name } = input;
   const unit = quickRunUnitName(name);
+  const environmentPlace = quickRunEnvironmentPlace(driver.stateRoot, unit);
   const rendered = renderQuickRunUnit({
     name,
     ...(input.project !== undefined ? { project: input.project } : {}),
@@ -93,6 +98,7 @@ export async function startQuickRunSystemd(input: {
     group: input.identity.group,
     env: input.env,
     envFile: input.envFile,
+    environmentPlace,
     port: input.port,
     memoryMb: input.memoryMb,
     cpuPercent: input.cpuPercent,
@@ -179,6 +185,7 @@ export async function startQuickRunSystemd(input: {
   }
 
   await mkdir(driver.systemdUnitDir, { recursive: true });
+  await writeServiceEnvironmentFile(rendered.environmentFile);
   const existingSha =
     existingRead.status === 'present' ? sha256Hex(existingRead.bytes) : null;
   let action: 'created' | 'updated' | 'unchanged';
@@ -202,6 +209,7 @@ export async function startQuickRunSystemd(input: {
     await driver.runSystemctl(['daemon-reload']),
     'systemctl daemon-reload',
   );
+  await removeEarlierServiceEnvironmentFiles(environmentPlace, rendered.environmentFile);
 
   const isManualBoot = input.boot === 'manual';
   if (input.noRestart) {

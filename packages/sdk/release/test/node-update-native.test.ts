@@ -8,6 +8,7 @@ import {
   needs,
   testRequiring,
 } from '../../../../test/fixtures/native-required.ts';
+import { TREE_NPM_REGISTRY_ENVIRONMENT } from '../../../../test/fixtures/package-registry.ts';
 import {
   spawnUnderTest,
   stopProcessGroup,
@@ -101,6 +102,10 @@ nativeUpdateTest(
     })(path.resolve(import.meta.dir, '../src/node/commands/multicall-cli.ts'), facade);
     const homeDirectory = path.join(node.root, 'home');
     await mkdir(homeDirectory);
+    /* The update passes no registry on, so the node of a run with packages from a tree names it itself. */
+    const registry = Bun.env[TREE_NPM_REGISTRY_ENVIRONMENT];
+    if (registry !== undefined)
+      await writeFile(path.join(homeDirectory, '.npmrc'), `registry=${registry}/\n`);
     const env = {
       ...nodeUpdateChildEnvironment({
         targetRoot: node.targetRoot,
@@ -150,7 +155,7 @@ nativeUpdateTest(
       if (result.status !== 'updated')
         console.error(
           JSON.stringify(result),
-          await logFile.text(),
+          (await logFile.exists()) ? await logFile.text() : 'no resident started',
           await filedNodeUpdateFailures(paths.stateRoot),
         );
       expect(applied.exitCode).toBe(0);

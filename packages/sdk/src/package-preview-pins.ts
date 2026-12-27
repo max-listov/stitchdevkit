@@ -17,6 +17,10 @@ import {
   updateManifestDependencySpec,
 } from './consumer-update/manifest-edit.ts';
 import { archiveFromSpec } from './consumer-update/paths.ts';
+import {
+  type DependencySection,
+  INSTALL_DEPENDENCY_SECTIONS,
+} from './consumer-update/schemas.ts';
 import { escapeRegExp } from './dev-sdk/contract.ts';
 import { lstatOrNull } from './fs-presence.ts';
 import { isLegacyPackageSpec } from './legacy-consumer-forms.ts';
@@ -31,6 +35,20 @@ import { PREVIEW_SHORT_HASH_LENGTH } from './package-preview-contract.ts';
  */
 
 const JsonObjectSchema = z.record(z.string(), z.unknown());
+
+/** Every section of a manifest that declares `name`, with the spec it declares. */
+export function allDeclaredSpecs(
+  parsed: Record<string, unknown>,
+  name: string,
+): { section: DependencySection; spec: string }[] {
+  const found: { section: DependencySection; spec: string }[] = [];
+  for (const section of INSTALL_DEPENDENCY_SECTIONS) {
+    const group = JsonObjectSchema.safeParse(parsed[section]);
+    const spec = group.success ? group.data[name] : undefined;
+    if (typeof spec === 'string') found.push({ section, spec });
+  }
+  return found;
+}
 
 /** One copy of a package the lockfile of an install root resolves: its key and where it comes from. */
 interface LockedCopy {
@@ -287,8 +305,45 @@ export async function installRootsWithStrayCopies(
 /** Every copy of `name` an install root of the consumer resolves to something other than `archive`. */
 export async function strayCopiesOf(root: string, name: string, archive: string) {
   const { roots } = await installRootsFor(root);
+  const proved = await rootsToProve(root, name);
   const stray: string[] = [];
   for (const installRoot of roots)
-    stray.push(...(await strayCopies(root, installRoot, name, archive)));
+    if (proved.has(installRoot) || (await locksAnyCopy(installRoot, name)))
+      stray.push(...(await strayCopies(root, installRoot, name, archive)));
   return stray;
+}
+
+/**
+ * The install roots whose lockfile has to read: the consumer itself, its release runner, and every one a
+ * manifest that declares `name` installs into. The first two may hold a copy through another package.
+ */
+async function rootsToProve(root: string, name: string): Promise<Set<string>> {
+  const { packageRoots } = await installRootsFor(root);
+  const proved = new Set<string>();
+  for (const [file, installRoot] of packageRoots) {
+    const parsed = JsonObjectSchema.parse(JSON.parse(await readFile(file, 'utf8')));
+    if (
+      installRoot === root ||
+      CANONICAL_RELEASE_BOUNDARY_MANIFESTS.has(relativePosix(root, file)) ||
+      allDeclaredSpecs(parsed, name).length > 0
+    )
+      proved.add(installRoot);
+  }
+  return proved;
+}
+
+/**
+ * The lockfiles that do not read of the roots to prove: what an install would leave there could not be
+ * told. A lockfile of any other folder, such as one a test keeps as its input, is not asked about.
+ */
+export async function unreadableLocksOf(root: string, name: string): Promise<string[]> {
+  const found: string[] = [];
+  for (const installRoot of await rootsToProve(root, name)) {
+    const read = await lockedCopies(installRoot, name);
+    if ('unreadable' in read)
+      found.push(
+        `${relativePosix(root, path.join(installRoot, 'bun.lock'))} ${read.unreadable}`,
+      );
+  }
+  return found;
 }

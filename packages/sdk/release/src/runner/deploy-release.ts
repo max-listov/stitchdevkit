@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { assertNoConsumerDevDeliveryForRelease } from '../../../src/consumer-dev-delivery.ts';
-import { mkdirExactMode } from '../../../src/index.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import { resolveActorAsync } from '../actor/resolve.ts';
 import {
   assertSingleCommandDeployConfig,

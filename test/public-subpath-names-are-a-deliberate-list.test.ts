@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import path from 'node:path';
+import { loadOnDemand } from '../packages/sdk/src/load-on-demand.ts';
 import {
   exposedNames,
   inspectNames,
@@ -53,6 +55,29 @@ describe('the names of every subpath are a deliberate list', () => {
     expect(subpaths.size).toBeGreaterThan(15);
     expect(subpaths.size).toBeLessThan(40);
     expect([...subpaths.keys()].sort()).toEqual(Object.keys(SUBPATH_NAMES).sort());
+  });
+
+  /*
+   * Nothing inside the repository imports through a public list, so this is where the lists are
+   * loaded as a consumer loads them: a cycle among their modules or a name that is gone at run time
+   * shows here and not first in a project.
+   */
+  test('every subpath loads, and gives at run time only names of its list', async () => {
+    const problems: string[] = [];
+    let values = 0;
+    for (const [key, target] of await moduleSubpaths()) {
+      const listed = new Set<string>(SUBPATH_NAMES[key]);
+      const file = path.resolve(import.meta.dir, '..', target);
+      // load-on-demand: loading the entry the package's own export map names is what is tested.
+      const loaded: object = await loadOnDemand(() => import(file));
+      for (const name of Object.keys(loaded)) {
+        values++;
+        if (!listed.has(name))
+          problems.push(`${key} gives ${name}, which is not in its list`);
+      }
+    }
+    expect(problems).toEqual([]);
+    expect(values).toBeGreaterThan(300);
   });
 
   test('every subpath exposes exactly the names its list holds', async () => {

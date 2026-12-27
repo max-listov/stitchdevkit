@@ -1,8 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { canonicalJson } from '../../../../src/index.ts';
+import { canonicalJson } from '../../../../src/canonical-serialization.ts';
 import type { ComponentReleasePlan } from '../../plan/component-plan-contract.ts';
 import { runStageCommand, STAGE_COMMAND_CEILING_MS } from '../command.ts';
+import { operatorLine } from '../command-output.ts';
 import { RehearsalReceiptSchema } from '../evidence-schema.ts';
 import { pathExists, type ReleaseLayout } from '../layout.ts';
 import { readGitWorktreeInventory } from '../worktree-inventory.ts';
@@ -119,7 +120,7 @@ export async function discardCandidate(
     output: 'operator',
     timeoutMs: STAGE_COMMAND_CEILING_MS,
   });
-  console.log(
+  operatorLine(
     error instanceof CandidatePlanMismatch
       ? `→ re-preparing candidate sealed for a narrower plan: ${sha}`
       : error instanceof CandidateBoundaryDrift
@@ -163,5 +164,5 @@ export async function pruneStaleReleaseRegistration(
     output: 'operator',
     timeoutMs: STAGE_COMMAND_CEILING_MS,
   });
-  console.log('→ pruned a release registration whose directory was removed by hand');
+  operatorLine('→ pruned a release registration whose directory was removed by hand');
 }

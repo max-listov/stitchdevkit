@@ -168,7 +168,7 @@ describe('host apps installation', () => {
   test('publishes the runtime owner once with exact caller scopes and targets', async () => {
     /* The runtime owner socket lives under this root and must fit 103 bytes. */
     const targetRoot = await tempRoot.shortRoot('ro-');
-    const profileFile = path.join(targetRoot, 'etc/stitchdevkit/apps-profile.json');
+    const profileFile = path.join(targetRoot, 'etc/stitchdevkit/profile.json');
     const wireConfig = path.join(targetRoot, 'etc/wire/node.json');
     await mkdir(path.dirname(profileFile), { recursive: true });
     await mkdir(path.dirname(wireConfig), { recursive: true });

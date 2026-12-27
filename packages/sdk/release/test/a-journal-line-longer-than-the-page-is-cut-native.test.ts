@@ -9,7 +9,7 @@ import {
 import { requireProcess, runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { untilRead } from '../../../../test/fixtures/until.ts';
-import { runFiniteCommand } from '../../src/index.ts';
+import { runFiniteCommand } from '../../src/command.ts';
 import { readSystemdJournalLog } from '../src/runtime/logs/journal-logs.ts';
 import type { RuntimeTargetLogSlice } from '../src/runtime/owner/owner-outcomes.ts';
 

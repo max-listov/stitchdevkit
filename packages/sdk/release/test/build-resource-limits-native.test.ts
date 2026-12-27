@@ -6,7 +6,7 @@ import {
   needs,
   testRequiring,
 } from '../../../../test/fixtures/native-required.ts';
-import { until, untilRead } from '../../../../test/fixtures/until.ts';
+import { until, untilPid, untilRead } from '../../../../test/fixtures/until.ts';
 import { readLauncherProgress } from '../src/artifact/launcher-progress.ts';
 import { buildSliceName } from '../src/build/build-resource-host.ts';
 import { ReleaseCancellationError } from '../src/engine/control.ts';
@@ -19,6 +19,7 @@ import {
   buildLimitsFixture,
   kernelReadProgram,
 } from './fixtures/build-resource-limits.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 const nativeTest = testRequiring(missingFrom(needs.linux(), needs.root()));
@@ -250,10 +251,7 @@ for (const slots of [1, 2]) {
         for (const holder of holders)
           await until(() => Bun.file(holder.started).exists());
         const queuePolicy = { ...f.policy, waitSeconds: 1 };
-        await Bun.write(
-          path.join(f.root, 'build-resources.json'),
-          JSON.stringify(queuePolicy),
-        );
+        await writeNodeSettings(f.root, { 'build-resources': queuePolicy });
         const payload = path.join(f.root, 'must-not-run');
         await expect(
           f.run(`await Bun.write(${JSON.stringify(payload)}, 'bad');`, {
@@ -319,10 +317,9 @@ nativeTest(
         },
       )
       .catch((error: unknown) => error);
-    await until(() => Bun.file(started).exists());
+    const pid = await untilPid(started);
     cancelled = true;
     expect(String(await running)).toContain('cancel-narrowed');
-    const pid = Number(await Bun.file(started).text());
     await until(async () => {
       const record = await readFile(`/proc/${pid}/stat`, 'utf8').catch(() => null);
       return (

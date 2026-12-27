@@ -19,7 +19,6 @@ const NODE_ONLY_COMMANDS = [
   'deployment-register',
   'deployment-retire',
   'node-epoch',
-  'node-policy',
   'node-maintenance-receipt-read',
   'node-release-log-follow',
   'node-workload-run',

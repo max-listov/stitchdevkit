@@ -1,6 +1,7 @@
 import { lstat, readdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { runFolder } from '../packages/sdk/src/devkit-folders.ts';
 import { measureDirectoryBytes } from '../packages/sdk/src/directory-bytes.ts';
 import { isMissing } from '../packages/sdk/src/fs-presence.ts';
 import type { Line } from './status-line.ts';
@@ -31,10 +32,7 @@ export function footprintPlaces(
 ): FootprintPlaces {
   return {
     temporary: os.tmpdir(),
-    cache: path.join(
-      environment.XDG_CACHE_HOME ?? path.join(os.homedir(), '.cache'),
-      'stitchdevkit',
-    ),
+    cache: runFolder('cache', environment),
   };
 }
 

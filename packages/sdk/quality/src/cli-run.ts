@@ -1,3 +1,4 @@
+import type { StepOutputObserver } from '../../src/step-output.ts';
 import { parseArguments } from './cli-arguments.ts';
 import { runBacklog } from './cli-backlog.ts';
 import { runCheck } from './cli-check.ts';
@@ -6,6 +7,7 @@ import { runConnect } from './cli-connect.ts';
 import { type CliCommand, CliExit, type ProcessEnvironment } from './cli-context.ts';
 import { runDeclaredRequirements } from './cli-declared-requirements.ts';
 import { runDocBlocks } from './cli-doc-blocks.ts';
+import { runDocViews } from './cli-doc-views.ts';
 import { runEpochs } from './cli-epochs.ts';
 import { runEvidence } from './cli-evidence.ts';
 import { runGateStatus } from './cli-gate-status.ts';
@@ -26,13 +28,11 @@ import { runScan } from './cli-scan.ts';
 import { runStamp } from './cli-stamp.ts';
 import { runUnusedDeps } from './cli-unused-deps.ts';
 import { runWorkspaceVersions } from './cli-workspace-versions.ts';
+import { type QUALITY_COMMANDS, QUALITY_OPERATIONS } from './quality-operations.ts';
 import { runTestCommand } from './test-runner.ts';
 
-/**
- * The operations, in the order the usage line names them. `scan` acts on paths
- * and refuses none; every other operation states its own arguments.
- */
-const OPERATIONS: Record<string, CliCommand> = {
+/** `scan` acts on paths and refuses none; every other operation states its own arguments. */
+const OPERATIONS: Record<(typeof QUALITY_COMMANDS)[number], CliCommand> = {
   scan: runScan,
   check: runCheck,
   connect: runConnect,
@@ -45,6 +45,7 @@ const OPERATIONS: Record<string, CliCommand> = {
   'rule-links': runRuleLinks,
   backlog: runBacklog,
   'doc-blocks': runDocBlocks,
+  'doc-views': runDocViews,
   evidence: runEvidence,
   epochs: runEpochs,
   'declared-requirements': runDeclaredRequirements,
@@ -66,15 +67,19 @@ const JSON_OPERATIONS = new Set([
   'owner-leaks',
   'prose-scripts',
   'doc-blocks',
+  'doc-views',
 ]);
 
+const COMMAND_OF: ReadonlyMap<string, CliCommand> = new Map(Object.entries(OPERATIONS));
+
 /** `test` is not in the table: its arguments after `--` belong to `bun test`, so it leaves before the flag registry reads them. */
-const USAGE = `Usage: devkit-quality <${[...Object.keys(OPERATIONS), 'test'].join('|')}> [paths...] [--write] [--write-stages <a,b>] [--fields <a,b>] [--keys <a,b>] [--backlog-roots <a,b>] [--documentation-roots <a,b>] [--repository-key <owner/repo>] [--require <field:date>] [--epochs-dir <path>] [--due] [--now <iso>]`;
+const USAGE = `Usage: devkit quality <${[...QUALITY_OPERATIONS].join('|')}> [paths...] [--write] [--write-stages <a,b>] [--fields <a,b>] [--keys <a,b>] [--backlog-roots <a,b>] [--documentation-roots <a,b>] [--repository-key <owner/repo>] [--require <field:date>] [--epochs-dir <path>] [--due] [--now <iso>]`;
 
 interface CliEnvironment {
   cwd: string;
   packageRoot: string;
   environment?: ProcessEnvironment;
+  onStepOutput?: StepOutputObserver;
   out(line: string): void;
   err(line: string): void;
 }
@@ -86,7 +91,7 @@ export async function runSemanticCli(
 ): Promise<number> {
   const [operation, ...operationArgs] = argv;
   if (operation === 'test') return await runTestCommand(operationArgs);
-  const command = operation === undefined ? undefined : OPERATIONS[operation];
+  const command = operation === undefined ? undefined : COMMAND_OF.get(operation);
   if (operation === undefined || command === undefined) {
     environment.err(USAGE);
     return 2;
@@ -101,7 +106,7 @@ export async function runSemanticCli(
     return 2;
   }
   if (PATH_OPERATIONS.includes(operation) && parsed.paths.length === 0) {
-    environment.err(`Usage: devkit-quality ${operation} <file-or-directory> [...]`);
+    environment.err(`Usage: devkit quality ${operation} <file-or-directory> [...]`);
     return 2;
   }
   try {

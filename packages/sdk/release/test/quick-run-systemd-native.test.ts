@@ -1,5 +1,13 @@
 import { expect } from 'bun:test';
-import { chmod, lstat, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  lstat,
+  readdir,
+  readFile,
+  realpath,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import path from 'node:path';
 import {
   missingFrom,
@@ -13,7 +21,7 @@ import {
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { absentPath, temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
-import { writeFileExactMode } from '../../src/index.ts';
+import { writeFileExactMode } from '../../src/exact-mode-file.ts';
 import { runHostAppsCli } from '../src/apps/cli.ts';
 import { loadDevStandDeclaration } from '../src/dev-stand/discover.ts';
 import { createDefaultDevStandHostDriver } from '../src/dev-stand/host-driver.ts';
@@ -82,9 +90,12 @@ nativeTest(
     const dir = await roots.under('/run', 'devkit-probe-runtime-');
     await chmod(dir, 0o755);
     await writeFileExactMode(path.join(dir, 'bot.ts'), BOT_SOURCE, { mode: 0o644 });
-    await writeFileExactMode(path.join(dir, '.env'), 'ENV_FILE_FLAG=from-env-file\n', {
-      mode: 0o644,
-    });
+    /* The file also names what the command names: `--env` and `--port` win over it, as on macOS. */
+    await writeFileExactMode(
+      path.join(dir, '.env'),
+      'ENV_FILE_FLAG=from-env-file\nBOT_TAG=from-env-file\nPORT=1\n',
+      { mode: 0o644 },
+    );
 
     const tag = crypto.randomUUID().slice(0, 8);
     const probeName = `devkit-probe-qr-${tag}`;
@@ -95,7 +106,8 @@ nativeTest(
     const bunPath = await realpath(process.execPath);
 
     const policyDir = await roots('qr-policy-');
-    const stateRoot = await roots('qr-state-');
+    const stateRoot = await roots.under('/run', 'devkit-probe-runtime-');
+    await chmod(stateRoot, 0o755);
     const driver = createDefaultDevStandHostDriver({
       systemdUnitDir: '/etc/systemd/system',
       policyDir,
@@ -190,6 +202,13 @@ nativeTest(
         `${quickUnit} wrote startup JSON to journald`,
       );
       expect(capturedLogs).toContain(`"uid":${PROBE_ACCOUNT.uid}`);
+      const search = (match: string) =>
+        logsQuickRun({ name: probeName, lines: 50, match, driver });
+      expect(await search('no line says this')).toMatchObject({
+        exitCode: 0,
+        output: '',
+      });
+      expect((await search('quick-run-started')).output).toContain('quick-run-started');
       expect(capturedLogs).toContain('"tag":"quick-run-native"');
       expect(capturedLogs).toContain('"fromEnvFile":"from-env-file"');
       expect(capturedLogs).toContain(`"port":"${port}"`);
@@ -223,7 +242,7 @@ nativeTest(
       const operator = withSystemdDevStandsObservation(
         createHostAppsOperator({ catalogFile, driver: liveAppsDriver }),
         {
-          profileFile: path.join(policyDir, 'apps-profile.json'),
+          profileFile: path.join(policyDir, 'profile.json'),
           systemdUnitDir: '/etc/systemd/system',
           driver: liveAppsDriver,
         },
@@ -333,6 +352,7 @@ nativeTest(
 
       const deleted = await deleteQuickRun({ name: probeName, driver });
       expect(deleted.unit).toBe(quickUnit);
+      expect(await readdir(path.join(stateRoot, 'quick-run-environment'))).toEqual([]);
       expect(await Bun.file(`/etc/systemd/system/${quickUnit}`).exists()).toBe(false);
       expect(
         await Bun.file(
@@ -343,7 +363,7 @@ nativeTest(
         (await runProcess(['systemctl', 'is-enabled', '--', quickUnit], '/')).exitCode,
       ).not.toBe(0);
 
-      // Now bring up the exported devkit.dev.ts using `devkit-dev` loader + `upDevStand`
+      // Now bring up the exported devkit.dev.ts using `devkit dev` loader + `upDevStand`
       await symlink(
         path.join(WORKSPACE_ROOT, 'node_modules'),
         path.join(dir, 'node_modules'),

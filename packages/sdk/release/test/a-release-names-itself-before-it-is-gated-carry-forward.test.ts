@@ -89,7 +89,7 @@ describe('a release names itself before it is gated', () => {
     expect(await git(root, 'status', '--porcelain')).toBe('');
     expect(await readFile(path.join(root, 'CHANGELOG.md'), 'utf8')).toBe(changelog);
     expect(await git(origin, 'rev-parse', 'refs/heads/main')).toBe(named.sha);
-    /* Offline check cannot query the target deployment: carriable superseded notes return superseded instead of blocking devkit-verify on a post-failure fix commit. */
+    /* Offline check cannot query the target deployment: carriable superseded notes return superseded instead of blocking devkit verify on a post-failure fix commit. */
     expect(await assertProductReleaseTreeReady({ root, unit: calendarUnit })).toEqual({
       version: '2026.09.24.2',
       notes: 'superseded',

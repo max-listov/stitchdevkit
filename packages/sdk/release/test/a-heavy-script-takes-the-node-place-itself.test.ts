@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import type { HeldNodeRun } from '../src/node/held-run.ts';
-import { accountRunQueueStateRoot } from '../src/node/run-queue-policy.ts';
 import { admitScriptRun, SCRIPT_RUN_ENVIRONMENT } from '../src/node/script-run.ts';
+import { stageRunQueue } from './fixtures/node-settings.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -164,16 +164,8 @@ test.each(['no run policy', 'a queue-only run policy'])(
     );
     const nodeRoot = await tempRoot('script-run-node-');
     if (kind === 'a queue-only run policy') {
-      /* The account's queue policy under the staged root, and no run envelope: places without scopes. */
-      /* Where the node reads it: the passwd home, which is not `$HOME` under a gate account. */
-      const state = await accountRunQueueStateRoot({ DEVKIT_NODE_ROOT: nodeRoot });
-      if (state === null)
-        throw new Error('this account has no passwd entry for a queue policy');
-      await mkdir(state, { recursive: true });
-      await writeFile(
-        path.join(state, 'run-queue-policy.json'),
-        JSON.stringify({ schema: 'node-run-queue/v1', concurrentRuns: 2 }),
-      );
+      /* A queue without a budget: places without scopes. */
+      await stageRunQueue(nodeRoot, 2);
     }
     const ran = await runProcess(
       [process.execPath, probe, log, '--wait', '60', 'x'],

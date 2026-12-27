@@ -28,7 +28,7 @@ import {
 /** What a run is for, as it recorded itself; an older reader maps a newer kind to unknown. */
 export const RunKindContract = openEnum(RUN_PROGRESS_KINDS);
 
-/** A development stand declared pausable in `release-memory.json`, with the machine's stated reason. */
+/** A development stand declared pausable in `pause-stands`, with the machine's stated reason. */
 export const NodeMemoryPauseConfiguredStandContract = contractObject({
   name: contractNonEmptyString(256),
   reason: contractString(),

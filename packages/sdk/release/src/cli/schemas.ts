@@ -1,3 +1,4 @@
+import { SettingsCommandOutputSchema } from 'stitchkit/cli';
 import { z } from 'zod';
 import { BacklogClassificationSchema } from '../../../quality/src/backlog-classification.ts';
 import { MachineProjectsOutputSchema } from '../../../quality/src/project/machine-cli.ts';
@@ -9,6 +10,7 @@ import { RunQueueAuditSchema } from '../../../src/doctor-run-queue.ts';
 import { ConsumerDoctorResultSchema } from '../../../src/doctor-schema.ts';
 import { DevkitPreviewOutputSchema } from '../../../src/package-preview-cli.ts';
 import { DevkitPrismaGenerateOutputSchema } from '../../../src/prisma/generate.ts';
+import { DevkitSqliteOutputSchema } from '../../../src/sqlite-cli.ts';
 import { DevkitVendoredOutputSchema } from '../../../src/vendored-archives-cli.ts';
 import { DevkitArtifactGateOutputSchema } from '../artifact-channel/gate-cli.ts';
 import { ConsumerUpdateIssuerConfigureResultSchema } from '../consumer-update/authority-configure.ts';
@@ -21,7 +23,7 @@ import {
   DevStandNextCachePlanSchema,
   DevStandNextCacheReceiptSchema,
 } from '../node/dev-stands/next-cache-schema.ts';
-import { DevkitNodePolicyActionOutputSchema } from '../node/policy/cli.ts';
+import { NodeRunRaiseResultSchema } from '../node/run-queue-cli.ts';
 import { DevkitBriefStatusSchema } from '../node/update/brief-status.ts';
 import { NodeUpdateSourceResultSchema } from '../node/update/configuration.ts';
 import { NodeUpdateResultSchema } from '../node/update/contract.ts';
@@ -29,7 +31,13 @@ import { NodeSurfaceHoldSchema } from '../node/update/hold.ts';
 import { NodeUpdateStatusSchema } from '../node/update/status.ts';
 import { DevkitBindOutputSchema } from '../release/project-node-binding.ts';
 import { ReleaseCommandResultSchema } from '../release/result-schema.ts';
+import {
+  NodeReleaseHistoryPageSchema,
+  NodeReleaseSchema,
+  ReleaseTransferResultSchema,
+} from '../release-history/contract.ts';
 import { NodeMemoryPauseSnapshotSchema } from '../run/node-memory-pauses.ts';
+import { NodeQueueSnapshotSchema } from '../run/node-queue.ts';
 import {
   LocalCheckCachePlanSchema,
   LocalCheckCacheReceiptSchema,
@@ -111,28 +119,6 @@ export const DevkitExplainOutputSchema = z.looseObject({
   nodeFacts: z.looseObject({}),
 });
 
-export const DevkitNodePolicyShowOutputSchema = z.strictObject({
-  schema: z.literal('node-policy-show/v1'),
-  configDir: z.string().min(1),
-  layoutFile: z.string().min(1),
-  historyDir: z.string().min(1).nullable(),
-  files: z.array(
-    z.strictObject({
-      name: z.string().min(1),
-      path: z.string().min(1),
-      present: z.boolean(),
-      verdict: z.enum(['absent', 'sound', 'refused']),
-      said: z.string(),
-      document: z.unknown(),
-    }),
-  ),
-});
-
-export const DevkitNodePolicyOutputSchema = z.union([
-  DevkitNodePolicyShowOutputSchema,
-  DevkitNodePolicyActionOutputSchema,
-]);
-
 export const DevkitResumeOutputSchema = z.strictObject({
   schema: z.literal('node-update-resume/v1'),
   released: z.boolean(),
@@ -176,6 +162,7 @@ export const DevkitCliOutputSchemas = {
   land: DevkitLandOutputSchema,
   deps: DevkitDepsOutputSchema,
   prisma: DevkitPrismaGenerateOutputSchema,
+  sqlite: DevkitSqliteOutputSchema,
   dev: DevkitDevOutputSchema,
   process: DevkitProcessOutputSchema,
   releases: DevkitReleasesOutputSchema,
@@ -188,7 +175,13 @@ export const DevkitCliOutputSchemas = {
   check: DevkitCheckOutputSchema,
   deploy: ReleaseCommandResultSchema,
   'launch-diff': LaunchDiffReportSchema,
-  'node-policy': DevkitNodePolicyOutputSchema,
+  queue: z.union([NodeQueueSnapshotSchema, NodeRunRaiseResultSchema]),
+  'release-history': z.union([
+    NodeReleaseHistoryPageSchema,
+    z.array(NodeReleaseSchema),
+    ReleaseTransferResultSchema,
+  ]),
+  settings: SettingsCommandOutputSchema,
   source: NodeUpdateSourceResultSchema,
   hold: NodeSurfaceHoldSchema,
   resume: DevkitResumeOutputSchema,
@@ -225,6 +218,7 @@ export const DEVKIT_SUBCOMMANDS: readonly DevkitSubcommandName[] = Object.freeze
   'land',
   'deps',
   'prisma',
+  'sqlite',
   'dev',
   'process',
   'releases',
@@ -237,7 +231,9 @@ export const DEVKIT_SUBCOMMANDS: readonly DevkitSubcommandName[] = Object.freeze
   'check',
   'deploy',
   'launch-diff',
-  'node-policy',
+  'queue',
+  'release-history',
+  'settings',
   'source',
   'hold',
   'resume',

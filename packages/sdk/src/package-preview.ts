@@ -21,10 +21,7 @@ import {
   consumerPath,
   fileSpec,
 } from './consumer-update/paths.ts';
-import {
-  type DependencySection,
-  INSTALL_DEPENDENCY_SECTIONS,
-} from './consumer-update/schemas.ts';
+import type { DependencySection } from './consumer-update/schemas.ts';
 import { isMissing, lstatOrNull, readdirOrEmpty } from './fs-presence.ts';
 import { DEVKIT_PACKAGE_NAME } from './package-identity.ts';
 import { packPackageTreeWithBuildGuard } from './package-preview-build.ts';
@@ -38,6 +35,7 @@ import {
   receiptFile,
 } from './package-preview-contract.ts';
 import {
+  allDeclaredSpecs,
   consumerManifests,
   previewManifests,
   strayCopiesOf,
@@ -65,19 +63,6 @@ async function readManifest(root: string, file: string) {
   await assertConsumerPath(root, file, 'package manifest');
   const text = await readFile(file, 'utf8');
   return { text, parsed: JsonObjectSchema.parse(JSON.parse(text)) };
-}
-
-function allDeclaredSpecs(
-  parsed: Record<string, unknown>,
-  name: string,
-): { section: DependencySection; spec: string }[] {
-  const found: { section: DependencySection; spec: string }[] = [];
-  for (const section of INSTALL_DEPENDENCY_SECTIONS) {
-    const group = JsonObjectSchema.safeParse(parsed[section]);
-    const spec = group.success ? group.data[name] : undefined;
-    if (typeof spec === 'string') found.push({ section, spec });
-  }
-  return found;
 }
 
 /** The manifests that declare `name` and that nothing installs, relative to the root. */

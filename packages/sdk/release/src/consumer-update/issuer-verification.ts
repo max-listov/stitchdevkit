@@ -1,21 +1,23 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
+import { extractTargetUpdater } from '../../../src/consumer-update/bootstrap.ts';
+import { fetchSuite } from '../../../src/consumer-update/fetch.ts';
 import {
   type ConsumerUpdateAdmissionRequest,
   type ConsumerUpdateAdmissionResponse,
   type ConsumerUpdateOwnerProof,
   ConsumerUpdateOwnerStatusSchema,
-  canonicalDigest,
-  consumerUpdaterRuntimeDigest,
-  extractTargetUpdater,
-  fetchSuite,
+} from '../../../src/consumer-update/owner-contract.ts';
+import { verifyConsumerUpdateAuthority } from '../../../src/consumer-update/update-authority.ts';
+import { consumerUpdaterRuntimeDigest } from '../../../src/consumer-update/updater-runtime-digest.ts';
+import {
   readReleaseOriginPrivateKeySecure,
   releaseOriginKeyId,
   releaseOriginPublicKey,
-  verifyConsumerUpdateAuthority,
-  withRunScratch,
-} from '../../../src/index.ts';
+} from '../../../src/release-origin-identity.ts';
+import { withRunScratch } from '../../../src/run-scratch.ts';
 import { NodeUpdateProofSchema } from '../node/update/contract.ts';
 import type { ConsumerUpdateIssuerProfile } from './issuer-contract.ts';
 

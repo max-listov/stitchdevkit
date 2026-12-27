@@ -1,7 +1,7 @@
 import { ProcessInstanceSchema } from 'stitchkit/process';
 import { z } from 'zod';
 import { AbsolutePathSchema } from '../../../src/absolute-path.ts';
-import { UtcInstantSchema } from '../../../src/index.ts';
+import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import { RuntimeProjectSchema } from './runtime-attribution.ts';
 
 export const RuntimeIdSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/);

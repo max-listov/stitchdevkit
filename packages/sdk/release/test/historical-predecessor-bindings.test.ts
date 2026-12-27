@@ -3,7 +3,7 @@ import { readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { git } from '../../../../test/fixtures/git.ts';
 import { canonicalDigestPure } from '../../src/canonical-digest-pure.ts';
-import { canonicalDigest } from '../../src/index.ts';
+import { canonicalDigest } from '../../src/canonical-json.ts';
 import { createSystemdSupervisor } from '../src/adapters/systemd.ts';
 import type {
   SystemdSupervisorDriver,

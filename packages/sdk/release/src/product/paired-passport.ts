@@ -2,8 +2,8 @@ import type { Dirent } from 'node:fs';
 import { readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { readBoundedRegularBytes } from '../../../src/bounded-file.ts';
+import { commandText, runFiniteCommand } from '../../../src/command.ts';
 import { isolatedGitEnvironment } from '../../../src/git-environment.ts';
-import { commandText, runFiniteCommand } from '../../../src/index.ts';
 
 const PASSPORT_FILE = '.passport.json';
 const PASSPORT_LIMIT_BYTES = 1_048_576;

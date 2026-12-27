@@ -1,14 +1,14 @@
 import { readlink } from 'node:fs/promises';
 import { darwinToolOutput } from '../../../src/consumer-update/owner-darwin-process-state.ts';
 import { resolveNodeQueueState } from '../node/run-policy.ts';
+import type { OutsideQueuePolicy } from '../node/settings/contract.ts';
+import { readNodeSettings } from '../node/settings/node-settings.ts';
 import { passportProjectOf } from '../product/passport-project.ts';
 import { readResolvedNodeQueue } from './node-queue.ts';
 import {
   measureOutsideQueue,
   type OutsideQueueEntry,
   type OutsideQueueFinding,
-  type OutsideQueuePolicy,
-  readOutsideQueuePolicy,
 } from './outside-queue.ts';
 import { measureBuildsOutsideQueue } from './outside-queue-builds.ts';
 
@@ -18,7 +18,7 @@ export interface MeasureWindow {
 }
 
 /** What a node has to declare before heavy work outside its queue can be measured. */
-type OutsideQueueMissing = 'outside-queue.json' | 'run placement slice';
+type OutsideQueueMissing = 'outside-queue' | 'run-slice';
 
 /** Whether this node can tell heavy work outside its queue, and how. */
 export type NodeOutsideQueue =
@@ -32,7 +32,7 @@ export type NodeOutsideQueue =
 
 /**
  * The node's queue and what it calls heavy outside it. A queue with cgroups is measured by cgroup;
- * a queue without them (`run-queue-policy.json`, macOS) by its process table.
+ * a queue without them (macOS) by its process table.
  */
 export async function resolveNodeOutsideQueue(
   profileFile?: string,
@@ -41,9 +41,12 @@ export async function resolveNodeOutsideQueue(
   if (node === null) return { status: 'no-queue' };
   const slice = node.mode === 'envelope' ? node.policy.placement?.slice : undefined;
   if (node.mode === 'envelope' && slice === undefined)
-    return { status: 'not-declared', missing: 'run placement slice' };
-  const policy = await readOutsideQueuePolicy(node.policyDirectory);
-  if (policy === null) return { status: 'not-declared', missing: 'outside-queue.json' };
+    return { status: 'not-declared', missing: 'run-slice' };
+  const policy = readNodeSettings(
+    node.policyDirectory,
+    (settings) => settings['outside-queue'],
+  );
+  if (policy === undefined) return { status: 'not-declared', missing: 'outside-queue' };
   const holders = async () => {
     const queue = await readResolvedNodeQueue(node, new Date().toISOString(), {});
     if (queue.status !== 'ok')

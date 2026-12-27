@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { deploymentRootRegistryFile } from '../../packages/sdk/release/src/deployment/roots.ts';
+import { deploymentRootRegistryFile } from '../../packages/sdk/release/src/deployment/root-registry-file.ts';
 import { hostAppsPlatformPaths } from '../../packages/sdk/release/src/host-apps/paths.ts';
 
 /** Where nothing a real node deploys lives, and where every test root does. */

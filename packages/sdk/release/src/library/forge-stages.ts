@@ -1,7 +1,8 @@
 import { mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { fileSha256, withRunScratch } from '../../../src/index.ts';
+import { fileSha256 } from '../../../src/file-sha256.ts';
+import { withRunScratch } from '../../../src/run-scratch.ts';
 import {
   type TrustedNpmPackageSubject,
   type TrustedNpmSourceOverride,
@@ -216,6 +217,19 @@ export async function githubReleaseStage(
     );
   });
   context.say(`✓ github-release: ${tag} holds these ${local.size} assets as a draft`);
+}
+
+/** Refuse a GitHub Release whose files are not exactly the ones of `directory`: an upload can stop half way. */
+export async function requireGithubReleaseHolds(
+  context: ReleaseContext,
+  input: { repository: string; directory: string },
+): Promise<void> {
+  const published = await releaseOnGithub(context, input.repository);
+  const local = await digestsOf(path.join(context.root, input.directory));
+  if (published === null || !sameAssets(local, published))
+    throw new Error(
+      `release-assets-diverged: GitHub does not hold the ${local.size} files of ${input.directory} for ${context.tag}; run the release again`,
+    );
 }
 
 /** The commit a pushed tag names. */

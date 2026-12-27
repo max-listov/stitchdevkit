@@ -1,12 +1,8 @@
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import {
-  acquireRunScratch,
-  CommandBoundError,
-  commandText,
-  type RunScratch,
-  runFiniteCommand,
-} from '../../../src/index.ts';
+import { commandText, runFiniteCommand } from '../../../src/command.ts';
+import { CommandBoundError } from '../../../src/command-error.ts';
+import { acquireRunScratch, type RunScratch } from '../../../src/run-scratch.ts';
 import { boundedEngineCommandPath } from '../engine/command.ts';
 
 // The exact-attempt jobs endpoint measured 5.305 s / 90,136 bytes on a

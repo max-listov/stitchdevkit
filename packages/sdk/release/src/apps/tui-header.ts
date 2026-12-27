@@ -18,7 +18,7 @@ import {
 } from './console-model.ts';
 import type { AppsNodeActivity } from './console-telemetry.ts';
 import { formatRelativeAge } from './presenters.ts';
-import { formatHostMetricsStrip, paint, TUI_ANSI } from './tui-format.ts';
+import { paint, TUI_ANSI } from './tui-format.ts';
 
 function formatTotalMetric(
   rows: readonly HostAppRow[],
@@ -188,13 +188,7 @@ export function renderMetricsBar(model: AppsConsoleModel, width: number): string
   ].join(paint(' · ', TUI_ANSI.muted));
 
   const totals = `${paint('CPU', TUI_ANSI.muted)} ${formatTotalMetric(rows, 'cpuPercent')}  ${paint('MEM', TUI_ANSI.muted)} ${formatTotalMetric(rows, 'memoryCurrentBytes')}`;
-  const left = ` ${counts}   ${totals}`;
-  const remaining = width - terminalWidth(left) - 3;
-  const hostStrip =
-    remaining >= 12 ? formatHostMetricsStrip(model.hostMetrics, remaining) : '';
-  if (!hostStrip) return clipTerminalText(left, width);
-  const gap = Math.max(2, width - terminalWidth(left) - terminalWidth(hostStrip) - 1);
-  return clipTerminalText(`${left}${' '.repeat(gap)}${hostStrip} `, width);
+  return clipTerminalText(` ${counts}   ${totals}`, width);
 }
 
 /** Render the live operational activity strip (`▸ NOW`) when runs/deploys/pauses are active. */

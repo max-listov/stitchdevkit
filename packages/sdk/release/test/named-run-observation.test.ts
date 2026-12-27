@@ -16,7 +16,11 @@ import {
   observeNamedRunDirectory,
   readNamedRunSnapshot,
 } from '../src/run/named-run-observation.ts';
-import { type NamedRunRecord, registerNamedRun } from '../src/run/named-run-store.ts';
+import {
+  type NamedRunRecord,
+  namedRunLeaseHeld,
+  registerNamedRun,
+} from '../src/run/named-run-store.ts';
 import { NodeNamedRunSnapshotSchema } from '../src/run-observation.ts';
 
 const roots = temporaryRoots();
@@ -115,28 +119,30 @@ test('CLI writes the project while it runs and preserves its own exit code on fa
       '-c',
       'exit 23',
     ],
-    (input) =>
-      runInNodePlace({
-        ...input,
-        deps: {
-          held: () => null,
-          take: unmanaged,
-          namedRunDirectory: directory,
-          execute: async (argv, environment) => {
-            expect(await readRuns(directory)).toEqual([
-              expect.objectContaining({
-                label: 'check',
-                projectId: 'named-project',
-                parentId: null,
-                pid: process.pid,
-              }),
-            ]);
-            expect(argv).toEqual(['/bin/sh', '-c', 'exit 23']);
-            expect(environment).toHaveProperty('declared.DEVKIT_NAMED_RUN');
-            return 23;
+    {
+      run: (input) =>
+        runInNodePlace({
+          ...input,
+          deps: {
+            held: () => null,
+            take: unmanaged,
+            namedRunDirectory: directory,
+            execute: async (argv, environment) => {
+              expect(await readRuns(directory)).toEqual([
+                expect.objectContaining({
+                  label: 'check',
+                  projectId: 'named-project',
+                  parentId: null,
+                  pid: process.pid,
+                }),
+              ]);
+              expect(argv).toEqual(['/bin/sh', '-c', 'exit 23']);
+              expect(environment).toHaveProperty('declared.DEVKIT_NAMED_RUN');
+              return 23;
+            },
           },
-        },
-      }),
+        }),
+    },
   );
   expect(exit).toBe(23);
   expect(await readRuns(directory)).toEqual([]);
@@ -234,6 +240,18 @@ test('a returned callback releases its kernel lease even if its record cannot be
   expect(await readdir(directory)).toEqual([]);
 });
 
+/**
+ * The lease of a killed owner ends with its last descriptor. A process the owner was starting when it
+ * was killed holds a copy between `vfork` and `exec`: 8 kills of 549 left one, for 31 ms at most.
+ */
+function leaseEnds(directory: string, id: string): Promise<unknown> {
+  return until(
+    async () => !(await namedRunLeaseHeld(directory, id)),
+    10_000,
+    'the lease of the killed owner ends',
+  );
+}
+
 test('an abrupt owner exit removes the run from observation while its crash record remains', async () => {
   const directory = path.join(await roots('named-run-killed-'), 'runs');
   const fixture = `
@@ -266,6 +284,7 @@ test('an abrupt owner exit removes the run from observation while its crash reco
     record && (await readFile(path.join(directory, record, 'run.json'), 'utf8')),
   ).toContain('killed-owner');
   expect(await readRuns(directory)).toEqual([]);
+  if (record !== undefined) await leaseEnds(directory, record);
   await inRun(directory, 'new-root', async () => 0);
   expect(await readdir(directory)).toEqual([]);
 });
@@ -305,6 +324,7 @@ test('an owner killed between publishing its record and removing the staged copy
     path.join(directory, record, `.stitchkit-${'0'.repeat(24)}.tmp`),
     'staged',
   );
+  await leaseEnds(directory, record);
   await inRun(directory, 'next-root', async () => 0);
   expect(await readdir(directory)).toEqual([]);
 });

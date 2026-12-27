@@ -535,12 +535,12 @@ const root = (() => {
     }
   }
   const envNodeRoot = Bun.env.DEVKIT_NODE_ROOT;
-  if (envNodeRoot && existsSync(path.join(envNodeRoot, 'etc/stitchdevkit/node-profile.json'))) {
+  if (envNodeRoot && existsSync(path.join(envNodeRoot, 'etc/stitchdevkit/settings.json'))) {
     return path.dirname(envNodeRoot);
   }
   let cursor = import.meta.dir;
   while (true) {
-    if (existsSync(path.join(cursor, 'node/etc/stitchdevkit/node-profile.json'))) {
+    if (existsSync(path.join(cursor, 'node/etc/stitchdevkit/settings.json'))) {
       return cursor;
     }
     const parent = path.dirname(cursor);

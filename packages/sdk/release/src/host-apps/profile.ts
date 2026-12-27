@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { AppError } from 'stitchkit/contract';
 import { z } from 'zod';
 import { absolutePath } from '../../../src/absolute-path.ts';
 import { ConsumerUpdateIssuerProfileSchema } from '../consumer-update/issuer-contract.ts';
@@ -268,6 +269,38 @@ export function explainUnreadableHostAppsProfile(
   );
 }
 
+/** The profile is written by hand, so a mistake in it is answered with its place in the file. */
+function readProfileText(profileFile: string, text: string): HostAppsProfile {
+  let document: unknown;
+  try {
+    document = JSON.parse(text);
+  } catch (cause) {
+    throw unreadableProfile(profileFile, `it is not JSON (${String(cause)})`, cause);
+  }
+  const profile = HostAppsProfileSchema.safeParse(document);
+  if (profile.success) return profile.data;
+  throw unreadableProfile(
+    profileFile,
+    profile.error.issues
+      .map(({ path, message }) => `${path.join('.') || 'the document'}: ${message}`)
+      .join('; '),
+    profile.error,
+  );
+}
+
+function unreadableProfile(
+  profileFile: string,
+  detail: string,
+  cause: unknown,
+): AppError {
+  return new AppError('node-profile-unreadable', {
+    status: 409,
+    retryable: false,
+    message: `The profile of this node (${profileFile}) cannot be read: ${detail}. Correct it and repeat the command`,
+    cause,
+  });
+}
+
 const readHostAppsProfileMemo = fileParseMemo<HostAppsProfile>(16);
 
 export async function readHostAppsProfile(input: {
@@ -277,6 +310,6 @@ export async function readHostAppsProfile(input: {
 }): Promise<HostAppsProfile> {
   const profileFile = await resolveHostAppsProfileFile(input);
   return readHostAppsProfileMemo(profileFile, async () =>
-    HostAppsProfileSchema.parse(JSON.parse(await readFile(profileFile, 'utf8'))),
+    readProfileText(profileFile, await readFile(profileFile, 'utf8')),
   );
 }

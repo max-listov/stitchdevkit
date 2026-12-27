@@ -13,7 +13,7 @@ import {
 } from '../../../../test/fixtures/probe-units.ts';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { writeFileExactMode } from '../../src/index.ts';
+import { writeFileExactMode } from '../../src/exact-mode-file.ts';
 import { devkitPackageRoot } from '../../src/package-root.ts';
 import { readDeploymentReservations } from '../src/deployment/reservation-registry.ts';
 import { runDevkitDev } from '../src/dev-stand/bin.ts';
@@ -22,7 +22,7 @@ import { sliceCgroupPath } from '../src/run/envelope.ts';
 import { PROBE_ACCOUNT, unitProperty } from './fixtures/real-systemd-release.ts';
 
 /*
- * Real systemd native proof for D6: `devkit-dev` starts, verifies readiness, observes ports,
+ * Real systemd native proof for D6: `devkit dev` starts, verifies readiness, observes ports,
  * preserves reserved development ports across restarts, and removes a multi-role DEV stand
  * declared solely in `devkit.config.ts` (`defineApp`), with no `devkit.dev.ts`.
  */
@@ -51,6 +51,25 @@ function httpServerSource(input: { path: string; body: string }): string {
     '',
   ].join('\n');
 }
+
+/** A site whose first page is behind a redirect and is made from what the API answers. */
+const SITE_SOURCE = `
+const { PORT, PUBLIC_URL, API_URL, API_PUBLIC_URL, WEB_PUBLIC_URL, FILE_ONLY } = process.env;
+Bun.serve({
+  hostname: '127.0.0.1',
+  port: Number(PORT),
+  async fetch(request) {
+    if (new URL(request.url).pathname === '/')
+      return Response.redirect(PUBLIC_URL + '/home', 307);
+    if (await Bun.file('broken').exists()) {
+      console.error('the page is broken on purpose');
+      return new Response('broken', { status: 500 });
+    }
+    const api = await (await fetch(API_URL + '/health')).json();
+    return Response.json({ api, PUBLIC_URL, API_URL, API_PUBLIC_URL, WEB_PUBLIC_URL, FILE_ONLY });
+  },
+});
+`;
 
 async function activeParents(slice: string): Promise<string[]> {
   const active: string[] = [];
@@ -100,15 +119,26 @@ nativeTest(
       httpServerSource({ path: '/health', body: '{"ok":true}' }),
       { mode: 0o644 },
     );
+    await writeFileExactMode(path.join(repo, 'apps/web/server.js'), SITE_SOURCE, {
+      mode: 0o644,
+    });
+    /* What a start without a stand needs: the stand's own port and addresses win over it. */
     await writeFileExactMode(
-      path.join(repo, 'apps/web/server.js'),
-      httpServerSource({ path: '/', body: '{"page":"home"}' }),
+      path.join(repo, '.env'),
+      [
+        'PORT=1',
+        'API_URL=http://127.0.0.1:1',
+        'WEB_PUBLIC_URL=http://127.0.0.1:1',
+        'API_PUBLIC_URL=http://127.0.0.1:1',
+        'FILE_ONLY="kept 100% $HOME"',
+        '',
+      ].join('\n'),
       { mode: 0o644 },
     );
     await writeFileExactMode(
       path.join(repo, 'devkit.config.ts'),
       [
-        `import { bunApi, defineApp } from ${JSON.stringify(APP_INDEX)};`,
+        `import { bunApi, defineApp, nextApp } from ${JSON.stringify(APP_INDEX)};`,
         'export default defineApp({',
         `  id: ${JSON.stringify(id)},`,
         `  dev: { slice: ${JSON.stringify(slice)} },`,
@@ -118,10 +148,12 @@ nativeTest(
         "      health: { path: '/health', json: { ok: true } },",
         "      dev: { command: 'bun server.js', memoryMb: 256 },",
         '    }),',
-        '    web: bunApi({',
+        '    web: nextApp({',
         "      dir: 'apps/web',",
-        "      health: '/',",
-        "      dev: { command: 'bun server.js', memoryMb: 256, after: ['api'] },",
+        '      dev: {',
+        "        command: 'bun server.js', memoryMb: 256, after: ['api'],",
+        "        environment: { API_PUBLIC_URL: 'https://api.example.com' },",
+        '      },',
         '    }),',
         '  },',
         '});',
@@ -131,7 +163,8 @@ nativeTest(
     );
 
     const policyDir = await roots('dev-stand-app-native-policy-');
-    const stateRoot = await roots('dev-stand-app-native-state-');
+    const stateRoot = await roots.shortRoot('devkit-probe-state-');
+    await chmod(stateRoot, 0o755);
     const driver = createDefaultDevStandHostDriver({
       systemdUnitDir: '/etc/systemd/system',
       policyDir,
@@ -191,9 +224,18 @@ nativeTest(
       const apiResp = await fetch(`http://127.0.0.1:${apiReservation.port}/health`);
       expect(apiResp.status).toBe(200);
       expect(await apiResp.json()).toEqual({ ok: true });
-      const webResp = await fetch(`http://127.0.0.1:${webReservation.port}/`);
-      expect(webResp.status).toBe(200);
-      expect(await webResp.json()).toEqual({ page: 'home' });
+      /* A role knows its own address and those of the others, and `up` gives the one to open. */
+      const api = `http://127.0.0.1:${apiReservation.port}`;
+      const web = `http://127.0.0.1:${webReservation.port}`;
+      expect(JSON.parse(up.output).address).toBe(web);
+      expect(await (await fetch(web)).json()).toEqual({
+        api: { ok: true },
+        PUBLIC_URL: web,
+        API_URL: api,
+        API_PUBLIC_URL: 'https://api.example.com',
+        WEB_PUBLIC_URL: web,
+        FILE_ONLY: 'kept 100% $HOME',
+      });
 
       /* 4. Ready & ports observe live systemd units on those exact ports. */
       const ready = await runCli(['ready', '--json']);
@@ -231,6 +273,43 @@ nativeTest(
           ])
         ).code,
       ).toBe(0);
+      /* A stranger on the port of a stopped role answers its check, and the stand does not start. */
+      expect((await runCli(['down', 'web'])).code).toBe(0);
+      const stranger = Bun.serve({
+        hostname: '127.0.0.1',
+        port: webReservation.port,
+        fetch: () => new Response('someone else'),
+      });
+      try {
+        for (const command of ['up', 'restart'])
+          expect(
+            await runCli([
+              command,
+              'web',
+              '--user',
+              PROBE_ACCOUNT.user,
+              '--group',
+              PROBE_ACCOUNT.group,
+            ]).catch((error: unknown) => error),
+          ).toMatchObject({ code: 'dev-stand-port-taken' });
+      } finally {
+        await stranger.stop(true);
+      }
+
+      /* Every role is ready, and the page behind the redirect is an error: no address is given. */
+      await writeFileExactMode(path.join(repo, 'apps/web/broken'), '', { mode: 0o644 });
+      const failed = await runCli([
+        'restart',
+        'web',
+        '--user',
+        PROBE_ACCOUNT.user,
+        '--group',
+        PROBE_ACCOUNT.group,
+      ]).catch((error: unknown) => error);
+      expect(failed).toMatchObject({ code: 'dev-stand-page-failed' });
+      expect(String(failed)).toContain(`${web}/home answered 500`);
+      expect(String(failed)).toContain('the page is broken on purpose');
+
       const afterRestart = (await readDeploymentReservations(stateRoot)).reservations;
       expect(afterRestart.find((entry) => entry.variable === 'api:PORT')?.port).toBe(
         apiReservation.port,

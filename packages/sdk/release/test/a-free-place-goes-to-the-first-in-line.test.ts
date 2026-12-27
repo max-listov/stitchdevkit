@@ -1,15 +1,20 @@
 import { describe, expect, test } from 'bun:test';
-import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { observeProcessInstance, type ProcessInstance } from 'stitchkit/process';
+import { spawnUnderTest, streamText } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { until } from '../../../../test/fixtures/until.ts';
 import {
-  NODE_RUN_PRIORITIES_FILE,
-  readNodeRunPriorities,
-  runPriorityOf,
-} from '../src/node/run-priorities.ts';
+  NODE_RUN_ENVIRONMENT,
+  NODE_RUN_QUEUE_ENVIRONMENT,
+} from '../../src/node-run-environment.ts';
+import { NODE_ROOT_ENVIRONMENT } from '../../src/node-target-root.ts';
+import { RUN_PROGRESS_ENVIRONMENT } from '../../src/run-progress-contract.ts';
+import { readNodeRunPriority } from '../src/node/run-priorities.ts';
+import { runNodeSettingsCli } from '../src/node/settings/cli.ts';
 import { admitRun } from '../src/run/admission.ts';
 import { enterRunQueue, readRunWaiters } from '../src/run/admission-queue.ts';
+import { stageRunQueue, writeNodeSettings } from './fixtures/node-settings.ts';
 import { probeWhere } from './fixtures/process-owner-probe.ts';
 
 /*
@@ -19,6 +24,7 @@ import { probeWhere } from './fixtures/process-owner-probe.ts';
  */
 
 const tempRoot = temporaryRoots();
+const RUN_PLACE_CLI = path.resolve(import.meta.dir, '../src/node/run-place-cli.ts');
 
 async function identity(pid: number): Promise<ProcessInstance> {
   const own = await observeProcessInstance(process.pid);
@@ -113,36 +119,83 @@ describe('a free place goes to the first in line', () => {
 });
 
 describe('the node names the projects that go first', () => {
-  test('a project the file names has its priority, any other has 0, and a malformed file is refused by name', async () => {
+  test('a project the setting names has its priority, any other has 0, and an unreadable value is refused by name', async () => {
     const root = await tempRoot('devkit-run-priorities-');
-    const profileFile = path.join(root, 'node-profile.json');
-    expect(await readNodeRunPriorities(profileFile)).toBeNull();
-    await writeFile(
-      path.join(root, NODE_RUN_PRIORITIES_FILE),
-      JSON.stringify({
-        schema: 'node-run-priorities/v1',
-        projects: [
-          { project: 'app-alpha', priority: 10, reason: 'its release is today' },
-        ],
-      }),
+    expect(readNodeRunPriority('app-alpha', root)).toBe(0);
+    await writeNodeSettings(root, { priorities: { 'app-alpha': 10 } });
+    expect(readNodeRunPriority('app-alpha', root)).toBe(10);
+    expect(readNodeRunPriority('stitchdevkit', root)).toBe(0);
+    expect(readNodeRunPriority(null, root)).toBe(0);
+    await writeNodeSettings(root, { priorities: { 'app-alpha': 'first' } });
+    expect(() => readNodeRunPriority('app-alpha', root)).toThrow(
+      'node-settings-unreadable',
     );
-    const priorities = await readNodeRunPriorities(profileFile);
-    expect(runPriorityOf('app-alpha', priorities)).toBe(10);
-    expect(runPriorityOf('stitchdevkit', priorities)).toBe(0);
-    expect(runPriorityOf(null, priorities)).toBe(0);
+  });
 
-    await writeFile(
-      path.join(root, NODE_RUN_PRIORITIES_FILE),
-      JSON.stringify({
-        schema: 'node-run-priorities/v1',
-        projects: [
-          { project: 'app-alpha', priority: 10, reason: 'a' },
-          { project: 'app-alpha', priority: 5, reason: 'b' },
-        ],
+  test('what devkit settings writes is what a waiting run is ordered by', async () => {
+    const nodeRoot = await tempRoot('devkit-run-priorities-account-');
+    const account = await stageRunQueue(nodeRoot, 1);
+    const said: string[] = [];
+    expect(
+      await runNodeSettingsCli({
+        args: ['priorities', 'app-alpha', '90', '--why', 'its release is today'],
+        targetRoot: nodeRoot,
+        stdout: (text) => said.push(text),
+        stderr: (text) => said.push(text),
       }),
+    ).toBe(0);
+    expect(said.join('')).toContain('priorities app-alpha: not set → 90');
+
+    const held = await admitRun({
+      stateRoot: account,
+      concurrentRuns: 1,
+      label: 'holds',
+    });
+    if (held.status !== 'admitted') throw new Error(JSON.stringify(held));
+    const waiting = ['library', 'app-alpha'].map((project) =>
+      spawnUnderTest(
+        [
+          ...[process.execPath, '--no-env-file', RUN_PLACE_CLI],
+          ...['--label', `${project}-gate`, '--kind', 'gate', '--project', project],
+          ...['--wait', '60', '--'],
+          ...[process.execPath, '-e', ''],
+        ],
+        {
+          cwd: nodeRoot,
+          env: Object.fromEntries(
+            Object.entries({
+              ...Bun.env,
+              [NODE_ROOT_ENVIRONMENT]: nodeRoot,
+              [NODE_RUN_ENVIRONMENT]: undefined,
+              [NODE_RUN_QUEUE_ENVIRONMENT]: undefined,
+              [RUN_PROGRESS_ENVIRONMENT]: undefined,
+            }).filter((entry): entry is [string, string] => entry[1] !== undefined),
+          ),
+          stdout: 'pipe',
+          stderr: 'pipe',
+        },
+      ),
     );
-    await expect(readNodeRunPriorities(profileFile)).rejects.toThrow(
-      'run-priorities-unreadable',
-    );
+    try {
+      await until(async () => {
+        /* One that ended took no place in the line, and says why. */
+        for (const child of waiting)
+          if (child.exitCode !== null) throw new Error(await streamText(child.stderr));
+        return (await readRunWaiters(account)).length === 2;
+      }, 45_000);
+      expect(
+        (await readRunWaiters(account)).map(({ project, priority }) => [
+          project,
+          priority,
+        ]),
+      ).toEqual([
+        ['app-alpha', 90],
+        ['library', 0],
+      ]);
+    } finally {
+      await held.release();
+      for (const child of waiting) child.kill('SIGTERM');
+      await Promise.all(waiting.map((child) => child.exited));
+    }
   });
 });

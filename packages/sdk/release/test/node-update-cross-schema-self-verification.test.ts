@@ -13,11 +13,9 @@ import path from 'node:path';
 import { z } from 'zod';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { sha256Hex } from '../../src/canonical-json.ts';
-import {
-  DEVKIT_PACKAGE_NAME,
-  packageArchiveName,
-  runFiniteCommand,
-} from '../../src/index.ts';
+import { runFiniteCommand } from '../../src/command.ts';
+import { packageArchiveName } from '../../src/package-artifact.ts';
+import { DEVKIT_PACKAGE_NAME } from '../../src/package-identity.ts';
 import { hostAppsPlatformPaths } from '../src/host-apps/paths.ts';
 import { HostAppsProfileSchema } from '../src/host-apps/profile.ts';
 import { configureNodeUpdateSource } from '../src/node/update/configuration.ts';

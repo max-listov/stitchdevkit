@@ -1,13 +1,13 @@
 import { z } from 'zod';
+import type { ReleaseProbe } from '../../src/contract/adapters.ts';
+import { readProbeJson } from '../../src/probes/http-response.ts';
 import {
-  type ReleaseProbe,
   ReleaseProbeFailure,
   type ReleaseProbeFailureKind,
-  readProbeJson,
   semanticProbeFailure,
   transientReadinessFailure,
   transientTransportFailure,
-} from '../../src/index.ts';
+} from '../../src/release/probe-failure.ts';
 
 /*
  * A project's own probe, as a project writes it: one read per engine attempt through the public

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-/** Canonical schema identifier for `diffReleaseExplain` / `devkit-release explain --diff --json`. */
+/** Canonical schema identifier for `diffReleaseExplain` / `devkit release explain --diff --json`. */
 export const RELEASE_EXPLAIN_DIFF_SCHEMA = 'release-explain-diff/v1';
 
 export const ReleaseExplainDiffSectionSchema = z.enum([

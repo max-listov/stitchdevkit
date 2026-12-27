@@ -1,10 +1,12 @@
 import { readFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
+import { mapConcurrently } from 'stitchkit/primitives';
 import { z } from 'zod';
 import { sha256Hex } from '../../../../src/canonical-json.ts';
+import { canonicalJson } from '../../../../src/canonical-serialization.ts';
+import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
 import { isMissing } from '../../../../src/fs-presence.ts';
-import { canonicalJson, mkdirExactMode } from '../../../../src/index.ts';
 import { syncDirectory } from '../../../../src/sync-directory.ts';
 import { withKernelFileLock } from '../../system/kernel-file-lock.ts';
 import {
@@ -187,7 +189,7 @@ type SelectedObservationRecords =
   | Extract<ObservationJournalPage, { status: 'corrupt-record' }>;
 
 /* A window keeps descriptor checks overlapping without opening a whole page at once. */
-const OBSERVATION_RECORD_READ_WINDOW = 12;
+const RECORDS_READ_AT_ONCE = 12;
 
 async function readSelectedRecord(
   layout: ObservationJournalLayout,
@@ -234,18 +236,16 @@ export async function readSelectedObservationRecords(
   const sourceRecords: ObservationSourceRecord[] = [];
   const rawRecords: unknown[] = [];
   let rawLast: unknown;
-  for (let start = 0; start < selected.length; start += OBSERVATION_RECORD_READ_WINDOW) {
-    const batch = selected.slice(start, start + OBSERVATION_RECORD_READ_WINDOW);
-    const decoded = await Promise.all(
-      batch.map((name) => readSelectedRecord(layout, name)),
-    );
-    for (const read of decoded) {
-      if (read.status !== 'ok') return read;
-      records.push(read.record);
-      sourceRecords.push(read.sourceRecord);
-      rawRecords.push(read.raw);
-      rawLast = read.raw;
-    }
+  const decoded = await mapConcurrently(selected, {
+    limit: RECORDS_READ_AT_ONCE,
+    run: (name) => readSelectedRecord(layout, name),
+  });
+  for (const read of decoded) {
+    if (read.status !== 'ok') return read;
+    records.push(read.record);
+    sourceRecords.push(read.sourceRecord);
+    rawRecords.push(read.raw);
+    rawLast = read.raw;
   }
   return {
     status: 'ok',

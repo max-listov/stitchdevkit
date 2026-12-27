@@ -2,7 +2,8 @@ import { mkdir, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
-import { GitShaSchema, isMissing, UtcInstantSchema } from '../../../src/index.ts';
+import { isMissing } from '../../../src/fs-presence.ts';
+import { GitShaSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { releaseRuntimeRoot } from '../contract/project-schema.ts';
 import {
@@ -14,7 +15,8 @@ import type { DeployMode } from './schemas.ts';
 import { SNAPSHOT_REF_PREFIX } from './snapshot-tree.ts';
 
 export const PublicationEvidenceSchema = z.object({
-  status: z.enum(['published', 'deferred']),
+  /** `no-remote`: the repository names no origin, so its source is kept by the node alone. */
+  status: z.enum(['published', 'deferred', 'no-remote']),
   targetRef: z.string().min(1),
   publishDeferred: z.boolean(),
   failure: z.string().nullable(),
@@ -106,7 +108,7 @@ export async function publishDeploySource(input: {
   }
   return publishExactGitSha(input.config, input.sha, {
     snapshot: input.snapshot,
-    allowDeferred: input.mode === 'local',
+    mode: input.mode,
   });
 }
 
@@ -132,6 +134,19 @@ async function branchHolds(
     output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
   });
   return outcome.exitCode === 0;
+}
+
+/** Whether the repository names an origin at all; one that does not answer is still named. */
+async function hasOrigin(root: string): Promise<boolean> {
+  const remotes = await runStageCommand({
+    command: 'git',
+    args: ['remote'],
+    cwd: root,
+    descendants: 'terminate-after-leader',
+    timeoutMs: STAGE_QUERY_TIMEOUT_MS,
+    output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'require-zero' },
+  });
+  return remotes.stdout.split('\n').includes('origin');
 }
 
 async function pushAndVerify(input: {
@@ -160,6 +175,7 @@ async function pushAndVerify(input: {
 
 async function objectRoot(config: ReleaseDeployConfig, sha: string): Promise<string> {
   for (const root of [config.project.repositoryRoot, config.projectRoot]) {
+    if (!(await hasOrigin(root))) continue;
     const probe = await runStageCommand({
       command: 'git',
       args: ['cat-file', '-e', `${sha}^{commit}`],
@@ -201,18 +217,24 @@ export async function reconcileDeferredPublications(
 }
 
 /**
- * Publish the exact source identity. Only an explicit local release may defer
- * an unavailable origin; every network transport remains fail-closed.
+ * Publish the exact source identity. An origin that is named has to answer, and only an explicit local
+ * release may defer it. A repository that names none has nowhere to publish: its source travels to the
+ * node with the release and the node keeps it. A hosted run is the exception, it reads the source from
+ * origin.
  */
 export async function publishExactGitSha(
   config: ReleaseDeployConfig,
   sha: string,
-  options: { snapshot: boolean; allowDeferred: boolean },
+  options: { snapshot: boolean; mode: Exclude<DeployMode, 'dispatched'> },
 ): Promise<PublicationEvidence> {
-  if (options.allowDeferred) await reconcileDeferredPublications(config);
+  const local = options.mode === 'local';
+  const nowhere = options.mode !== 'actions' && !(await hasOrigin(config.projectRoot));
+  if (local && !nowhere) await reconcileDeferredPublications(config);
   const targetRef = options.snapshot
     ? `${SNAPSHOT_REF_PREFIX}/${sha}`
     : `refs/heads/${config.project.branch}`;
+  if (nowhere)
+    return { status: 'no-remote', targetRef, publishDeferred: false, failure: null };
   try {
     await pushAndVerify({ root: config.projectRoot, sha, targetRef });
     return {
@@ -222,7 +244,7 @@ export async function publishExactGitSha(
       failure: null,
     };
   } catch (error) {
-    if (!options.allowDeferred) throw error;
+    if (!local) throw error;
     const failure = error instanceof Error ? error.message : String(error);
     await writeIntent(config, {
       schemaVersion: 1,

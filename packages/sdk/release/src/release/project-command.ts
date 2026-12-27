@@ -1,3 +1,4 @@
+import { loadOnDemand } from '../../../src/load-on-demand.ts';
 import { releaseDeclarationOf } from '../app/app-module.ts';
 import { type AppTreeSnapshot, AppTreeSnapshotSchema } from '../app/app-tree.ts';
 import {
@@ -11,18 +12,11 @@ import type { GeneratedReleaseRunner } from '../contract/deploy-config.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
 import type { RepositoryReleaseProject } from '../contract/project.ts';
 import { isReleaseRefusal, ReleaseRefusal } from '../contract/release-refusal.ts';
-import { runLaunchDiffCommand } from '../launch-diff/command.ts';
+import { withDiagnosticCommandOutput } from '../engine/command-output.ts';
 import type { runDeployCli } from '../runner/deploy.ts';
 import { ReleaseUsageError } from '../runner/release-usage-error.ts';
 import type { runReleaseEngineCli } from '../runner/runner.ts';
 import type { withRunnerNodeRunPlace } from '../runner/runner-run-place.ts';
-import {
-  dispatchDeclarationCommand,
-  dispatchNodeCommand,
-  dispatchProjectCliCommand,
-  dispatchReleaseMachineCommand,
-  dispatchRepositoryCommand,
-} from './project-command-dispatch.ts';
 import {
   nodeConfig,
   releaseCommandHalf,
@@ -60,7 +54,7 @@ export async function runReleaseProjectCommand(input: {
   args: string[];
   runner?: string;
   artifactRoot?: string;
-  /** Set by `devkit-release`: the project keeps no runner file, and DevKit generates it. */
+  /** Set by `devkit release`: the project keeps no runner file, and DevKit generates it. */
   generatedRunner?: GeneratedReleaseRunner;
   /** Target deployment environment pinned inside a generated runner bundle. */
   environment?: string;
@@ -171,7 +165,10 @@ export async function runReleaseProjectCommand(input: {
         );
       }
     }
-    await dispatchByHalf({ ...input, declaration, args: commandArgs, usage, write });
+    const dispatch = () =>
+      dispatchByHalf({ ...input, declaration, args: commandArgs, usage, write });
+    /* With --json the document is all of standard output: what the work echoes goes beside it. */
+    await (asksForJson(commandArgs) ? withDiagnosticCommandOutput(dispatch) : dispatch());
   } catch (error) {
     /* A refusal with its action is one line plus Next command; a command line the runner cannot read, its usage. */
     if (isReleaseRefusal(error)) {
@@ -219,6 +216,12 @@ function refuseReleaseProfileOptions(args: readonly string[]): void {
   );
 }
 
+/** Whether the command itself is asked for JSON; after `--` the words belong to another program. */
+function asksForJson(args: readonly string[]): boolean {
+  const own = args.includes('--') ? args.slice(0, args.indexOf('--')) : args;
+  return own.includes('--json');
+}
+
 function declaredProject(
   declaration: ReleaseProjectDeclaration,
 ): RepositoryReleaseProject | null {
@@ -239,6 +242,10 @@ async function dispatchByHalf(
   const half = releaseCommandHalf(input.args, input.declaration, input.usage);
   const dispatch = { ...input, node: input.node ?? {} };
   if (half === 'declaration') {
+    // load-on-demand: declaration commands (`bind`, `desktop`) are loaded only when invoked so node runner calls skip them.
+    const { dispatchDeclarationCommand } = await loadOnDemand(
+      () => import('./project-command-dispatch.ts'),
+    );
     await dispatchDeclarationCommand({
       ...dispatch,
       project: declaredProject(input.declaration),
@@ -254,10 +261,18 @@ async function dispatchByHalf(
   };
   const config = releaseDeployConfigOf(input.declaration, input.projectRoot, options);
   if (half === 'repository') {
+    // load-on-demand: repository commands (`check`, `gate`, `explain`, `adopt`) are loaded only when invoked.
+    const { dispatchRepositoryCommand } = await loadOnDemand(
+      () => import('./project-command-dispatch.ts'),
+    );
     await dispatchRepositoryCommand({ ...dispatch, config });
     return;
   }
   if (half === 'launch-diff') {
+    // load-on-demand: `launch-diff` is an operator command and never runs inside a node release invocation.
+    const { runLaunchDiffCommand } = await loadOnDemand(
+      () => import('../launch-diff/command.ts'),
+    );
     process.exitCode = await runLaunchDiffCommand({
       config,
       args: input.args.slice(1),
@@ -267,10 +282,18 @@ async function dispatchByHalf(
     return;
   }
   if (half === 'project-cli') {
+    // load-on-demand: operator CLI commands (`releases`, `rollback`, `env`, `setup`) are loaded only when invoked.
+    const { dispatchProjectCliCommand } = await loadOnDemand(
+      () => import('./project-command-dispatch.ts'),
+    );
     await dispatchProjectCliCommand({ ...dispatch, config });
     return;
   }
   if (half === 'release-machine') {
+    // load-on-demand: release-machine commands (`deploy`, `bundle`, `epoch`, `explain --node`) are loaded only when invoked.
+    const { dispatchReleaseMachineCommand } = await loadOnDemand(
+      () => import('./project-command-dispatch.ts'),
+    );
     await dispatchReleaseMachineCommand({
       ...dispatch,
       ...(await releaseMachineConfig({
@@ -282,5 +305,9 @@ async function dispatchByHalf(
     return;
   }
   const bound = await nodeConfig({ config, args: input.args, context: dispatch.node });
+  // load-on-demand: node engine dispatch loads only when a node command executes.
+  const { dispatchNodeCommand } = await loadOnDemand(
+    () => import('./project-command-dispatch.ts'),
+  );
   await dispatchNodeCommand({ ...dispatch, config: bound.config, args: bound.args });
 }

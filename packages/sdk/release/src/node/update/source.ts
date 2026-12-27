@@ -1,4 +1,4 @@
-import { CommandBoundError } from '../../../../src/index.ts';
+import { CommandBoundError } from '../../../../src/command-error.ts';
 import { NODE_UPDATE_TRANSFER_TIMEOUT_MS, type NodeUpdateSource } from './contract.ts';
 import { NodeUpdateRefusal } from './refusal.ts';
 import { copyHttpNodeUpdateSource } from './source-http.ts';

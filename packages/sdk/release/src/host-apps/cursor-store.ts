@@ -3,7 +3,7 @@ import { lstat } from 'node:fs/promises';
 import path from 'node:path';
 import { createManagedFileBoundary } from 'stitchkit/files';
 import type { z } from 'zod';
-import { mkdirExactMode } from '../../../src/index.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import { pruneCursorFiles } from './cursor-files.ts';
 import type { HostAppsReadOptions } from './read-options.ts';
 

@@ -36,7 +36,7 @@ import {
   runCommandWithWitness,
 } from '../src/engine/command-satisfaction.ts';
 import { registerHostAppsDeployment } from '../src/host-apps/catalog.ts';
-import { registerNodeReleaseObservationSource } from '../src/node/observation/release-exporter.ts';
+import { registerNodeReleaseObservationSource } from '../src/node/observation/register-source.ts';
 import { ProductReleaseSchema } from '../src/product/product-release-contract.ts';
 import {
   initializeProductReleaseRegistry,
@@ -59,7 +59,7 @@ async function setupNodeFixture(prefix: string) {
   const stateRoot = path.join(root, 'node-state');
   const catalogFile = path.join(stateRoot, 'catalog.json');
   const observationStateRoot = path.join(stateRoot, 'node-release-observation');
-  const profileFile = path.join(root, 'apps-profile.json');
+  const profileFile = path.join(root, 'profile.json');
   const oldRoot = path.join(root, 'srv-old');
   const newRoot = path.join(root, 'srv-new');
   await mkdir(stateRoot, { recursive: true });

@@ -39,7 +39,7 @@ const temp = temporaryRoots();
  *
  * Each name is also asked whether anything uses it. A user is a file outside the package's own
  * `src`: a module of another family of the package, or a script, that imports the entry (by the
- * package's name or by the path of the entry file), a template, or a README that documents it. A name with a user is listed as `null`; a name without one carries a
+ * package's name, by the path of the entry file, or by the module the entry takes the name from), a template, or a README that documents it. A name with a user is listed as `null`; a name without one carries a
  * one-line reason, and a reason on a name that has a user is refused, so a list cannot say both.
  * The reasons are shared sentences, not a per-name argument: what they record is that the
  * consumers of a published package are not all visible from this repository, which is why a name
@@ -205,13 +205,69 @@ function importsEntry(
   return relativeImportTargets(relative, text).has(path.join(repositoryRoot, entryFile));
 }
 
-function usedName(pkg: string, entryFile: string, files: ReadonlyMap<string, string>) {
+/** One place a public name can be imported from inside the repository: the module and the name there. */
+interface NamedAt {
+  file: string;
+  name: string;
+}
+
+/**
+ * Where the names of an entry come from: for each, every module on the way from the entry to its
+ * declaration. A module of another family names the declaring one, not the entry.
+ */
+async function declaringModules(
+  entryFile: string,
+  readSource: (file: string) => Promise<string | null> = (file) =>
+    readFile(path.join(repositoryRoot, file), 'utf8').catch(() => null),
+): Promise<Map<string, NamedAt[]>> {
+  const read = new Map<string, Map<string, NamedAt[]>>();
+  async function namesOf(file: string): Promise<Map<string, NamedAt[]>> {
+    const known = read.get(file);
+    if (known) return known;
+    const names = new Map<string, NamedAt[]>();
+    read.set(file, names);
+    const source = await readSource(file);
+    for (const [, list = '', from = ''] of (source ?? '').matchAll(REEXPORT)) {
+      const target = path.posix.join(path.posix.dirname(file), from);
+      const further = await namesOf(target);
+      for (const written of list.replaceAll(COMMENT, '').split(',')) {
+        const [name = '', exported = name] = written
+          .trim()
+          .replace(/^type /u, '')
+          .split(/ as /u);
+        if (name)
+          names.set(exported, [{ file: target, name }, ...(further.get(name) ?? [])]);
+      }
+    }
+    return names;
+  }
+  return namesOf(entryFile);
+}
+const REEXPORT = /export (?:type )?\{([^}]*)\} from '(\.[^']+)';/gu;
+const COMMENT = /\/\*[\s\S]*?\*\/|\/\/.*$/gmu;
+
+function usedName(
+  pkg: string,
+  entryFile: string,
+  files: ReadonlyMap<string, string>,
+  declaredAt: ReadonlyMap<string, readonly NamedAt[]> = new Map(),
+) {
   const tokens = new Map<string, Set<string>>();
   for (const [relative, text] of files)
     if (!relative.startsWith(sourceDirectory(pkg)))
       tokens.set(relative, new Set(text.match(IDENTIFIER) ?? []));
+  const importsDeclaration = (relative: string, found: Set<string>, name: string) =>
+    relative.endsWith('.ts') &&
+    (declaredAt.get(name) ?? []).some(
+      (at) =>
+        found.has(at.name) &&
+        relativeImportTargets(relative, files.get(relative) ?? '').has(
+          path.join(repositoryRoot, at.file),
+        ),
+    );
   return (name: string) => {
     for (const [relative, found] of tokens) {
+      if (importsDeclaration(relative, found, name)) return true;
       if (!found.has(name)) continue;
       /* A source file counts only when it imports the package: the same word can be a local name. */
       if (
@@ -320,7 +376,10 @@ describe('the public names of the package are a deliberate list', () => {
       /* A star re-export would hide names from this list; the root writes every name it exports. */
       expect(opaque).toEqual([]);
       expect(names.length).toBeGreaterThan(minimum);
-      expect(inspectList(names, committed, usedName(pkg, source, files))).toEqual([]);
+      const declaredAt = await declaringModules(source);
+      expect(
+        inspectList(names, committed, usedName(pkg, source, files, declaredAt)),
+      ).toEqual([]);
     }, 60_000);
 
   for (const [pkg, committed] of SUBPATHS)
@@ -447,6 +506,32 @@ describe('the public names of the package are a deliberate list', () => {
     expect(releaseUsers('leafOnly')).toBe(false);
     expect(releaseUsers('runtimeOnly')).toBe(false);
     expect(releaseUsers('selfOnly')).toBe(false);
+  });
+
+  test('a module of another family that imports the declaring module is a user of the public name', async () => {
+    const entry = 'packages/sdk/src/index.ts';
+    const tree: Record<string, string> = {
+      [entry]:
+        "export { declared, inner as renamed } from './middle.ts';\nexport type { /* why */ Shape } from './shape.ts';",
+      'packages/sdk/src/middle.ts': "export { declared } from './deep.ts';",
+    };
+    const declaredAt = await declaringModules(entry, async (file) => tree[file] ?? null);
+    const usedBy = (text: string, file = 'packages/sdk/release/src/engine/stage.ts') =>
+      usedName('core', entry, new Map([[file, text]]), declaredAt);
+    const deep = usedBy("import { declared } from '../../../src/deep.ts';\ndeclared();");
+    expect(deep('declared')).toBe(true);
+    expect(deep('renamed')).toBe(false);
+    const middle = usedBy("import { inner } from '../../../src/middle.ts';\ninner();");
+    expect(middle('renamed')).toBe(true);
+    expect(middle('declared')).toBe(false);
+    /* The same word from another module, and the package's own use of it. */
+    expect(usedBy("import { Shape } from './shape.ts';")('Shape')).toBe(false);
+    expect(
+      usedBy(
+        "import { declared } from './deep.ts';",
+        'packages/sdk/src/own.ts',
+      )('declared'),
+    ).toBe(false);
   });
 
   test('a module of another family that imports the entry file by path is a user, as one that imports it by name', () => {

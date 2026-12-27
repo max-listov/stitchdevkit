@@ -40,6 +40,7 @@ import {
 } from '../src/node/dev-stands/wake-command.ts';
 import { lookupPosixPasswd } from '../src/system/os-identity.ts';
 import { NO_PROCESSES } from './fixtures/no-processes.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 
 /*
  * A node parks the checkouts its policy names as stands without roles: a dependency install a
@@ -110,15 +111,12 @@ async function nodeFixture(input: {
   const unitDir = path.join(root, 'units');
   for (const directory of [etc, stateRoot, unitDir])
     await mkdir(directory, { recursive: true });
-  const profileFile = path.join(etc, 'apps-profile.json');
+  const profileFile = path.join(etc, 'profile.json');
   await writeFile(
     profileFile,
     `${JSON.stringify({ schema: 'host-apps-profile/v1', mode: 'systemd', nodeId: 'test-dev-node', environment: 'development', stateRoot })}\n`,
   );
-  await writeFile(
-    path.join(etc, 'dev-stand-parking.json'),
-    `${JSON.stringify({ schema: 'dev-stand-parking/v1', ...input.parking })}\n`,
-  );
+  await writeNodeSettings(etc, { 'stand-parking': { ...input.parking } });
   for (const stand of input.stands ?? [])
     await writeFile(
       path.join(unitDir, `${stand.id}-web-dev.service`),
@@ -153,10 +151,11 @@ test('the checkouts under the declared roots are found once each, as stands with
   await checkout(path.join(projects, 'web'));
   await mkdir(path.join(projects, 'no-manifest/.git'), { recursive: true });
   await symlink(path.join(projects, 'alpha'), path.join(projects, 'alpha-link'));
-  await writeFile(
-    path.join(fixture.etc, 'dev-stand-parking.json'),
-    `${JSON.stringify({ schema: 'dev-stand-parking/v1', checkouts: { roots: [projects, path.join(fixture.root, 'absent')] } })}\n`,
-  );
+  await writeNodeSettings(fixture.etc, {
+    'stand-parking': {
+      checkouts: { roots: [projects, path.join(fixture.root, 'absent')] },
+    },
+  });
   await writeFile(
     path.join(fixture.unitDir, 'web-web-dev.service'),
     ownedByStand(
@@ -205,13 +204,10 @@ test('the checkouts policy keeps its defaults, refuses a path parking may not re
     { roots: [] },
     { roots: ['/srv/projects'], depth: 3 },
   ]) {
-    await writeFile(
-      path.join(fixture.etc, 'dev-stand-parking.json'),
-      `${JSON.stringify({ schema: 'dev-stand-parking/v1', checkouts })}\n`,
-    );
-    await expect(readDevStandParkingPolicy(fixture.etc)).rejects.toMatchObject({
-      code: 'policy-unreadable',
-    });
+    await writeNodeSettings(fixture.etc, { 'stand-parking': { checkouts } });
+    await expect(
+      (async () => readDevStandParkingPolicy(fixture.etc))(),
+    ).rejects.toMatchObject({ code: 'policy-unreadable' });
   }
 });
 
@@ -232,15 +228,13 @@ test('an idle checkout is parked; a changed, a just installed, a permanent one a
     path.join(projects, 'busy/src/index.ts'),
     'export const changed = true;\n',
   );
-  await writeFile(
-    path.join(fixture.etc, 'dev-stand-parking.json'),
-    `${JSON.stringify({
-      schema: 'dev-stand-parking/v1',
+  await writeNodeSettings(fixture.etc, {
+    'stand-parking': {
       autoPark: { enabled: true, defaultIdleAfterSeconds: 60 },
       permanentServices: { projects: ['infra-project'], units: [] },
       checkouts: { roots: [projects], idleAfterSeconds: 7_200 },
-    })}\n`,
-  );
+    },
+  });
   const swept = await sweepIdleDevStands({
     profileFile: fixture.profileFile,
     systemdUnitDir: fixture.unitDir,
@@ -277,10 +271,9 @@ test('a process working in a checkout, or running a program from it, holds its p
   const projects = path.join(fixture.root, 'projects');
   const tree = path.join(projects, 'held');
   await checkout(tree);
-  await writeFile(
-    path.join(fixture.etc, 'dev-stand-parking.json'),
-    `${JSON.stringify({ schema: 'dev-stand-parking/v1', checkouts: { roots: [projects], idleAfterSeconds: 60 } })}\n`,
-  );
+  await writeNodeSettings(fixture.etc, {
+    'stand-parking': { checkouts: { roots: [projects], idleAfterSeconds: 60 } },
+  });
   const park = (procRoot: string) =>
     parkDevStand({
       standId: 'held',
@@ -321,10 +314,9 @@ testRequiring(missingFrom(needs.linux(), needs.root()))(
     const projects = path.join(fixture.root, 'projects');
     const tree = path.join(projects, 'held');
     await checkout(tree);
-    await writeFile(
-      path.join(fixture.etc, 'dev-stand-parking.json'),
-      `${JSON.stringify({ schema: 'dev-stand-parking/v1', checkouts: { roots: [projects], idleAfterSeconds: 60 } })}\n`,
-    );
+    await writeNodeSettings(fixture.etc, {
+      'stand-parking': { checkouts: { roots: [projects], idleAfterSeconds: 60 } },
+    });
     const park = () =>
       parkDevStand({
         standId: 'held',

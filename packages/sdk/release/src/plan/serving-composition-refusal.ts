@@ -1,4 +1,4 @@
-import { CodedError } from '../../../src/index.ts';
+import { CodedError } from '../../../src/coded-error.ts';
 
 export type ServingCompositionRefusalCode =
   | 'serving-composition-changed'

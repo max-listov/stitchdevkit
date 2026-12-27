@@ -4,7 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ApplicationSnapshotSchema } from 'stitchkit/application';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { canonicalJson } from '../../src/index.ts';
+import { canonicalJson } from '../../src/canonical-serialization.ts';
 import { bunApi, bunWorker, defineApp, telegramBot } from '../src/app/define-app.ts';
 import { expandApp } from '../src/app/expand-app.ts';
 import {

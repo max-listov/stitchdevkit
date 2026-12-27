@@ -43,7 +43,10 @@ export interface RunProgressSession {
   readonly root: string | null;
   startStep(name: string): Promise<void>;
   finishStep(name: string, status: 'passed' | 'failed' | 'skipped'): Promise<void>;
-  finish(status: 'passed' | 'failed', failedStep?: string | null): Promise<void>;
+  finish(
+    status: 'passed' | 'failed' | 'expired',
+    failedStep?: string | null,
+  ): Promise<void>;
   childEnvironment(): Record<string, string>;
 }
 
@@ -60,6 +63,8 @@ export interface OpenRunProgressInput {
   kind: RunProgressKind;
   label: string;
   project?: string | null;
+  /** Until when a run of kind `wait` waits. */
+  deadlineAt?: Date;
   /** Working directory associated with the run for diagnostics (`null` when unavailable). */
   cwd?: string | null;
   steps: readonly RunProgressPlanStep[];
@@ -219,7 +224,52 @@ function runTimeOf(
     steps: runTimeSteps(state.steps),
     usage: null,
     revision: null,
+    command: null,
+    shortPlace: false,
+    outOfTurn: null,
   };
+}
+
+/** The last success of a plan, by which this run of it estimates what is left. */
+async function readLastSuccess(
+  root: string,
+  project: string,
+  planDigest: string,
+  report: (line: string) => void,
+): Promise<RunProgressPreviousSuccess | null> {
+  try {
+    const prior = await readRunProgressHistory(root, project, planDigest);
+    if (prior === null) return null;
+    const { completedAt, totalDurationMs, steps } = prior;
+    return { completedAt, totalDurationMs, steps };
+  } catch (error) {
+    report(
+      `→ run progress history unreadable: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return null;
+  }
+}
+
+/** Name the step a failed run stopped at; what an expired wait waited for has not happened yet. */
+function settleSteps(
+  state: NodeRunProgress,
+  outcome: 'passed' | 'failed' | 'expired',
+  failedStep: string | null | undefined,
+): void {
+  state.failedStep =
+    outcome === 'failed'
+      ? (failedStep ??
+        state.failedStep ??
+        state.steps.find((step) => step.status === 'failed')?.name ??
+        state.steps.find((step) => step.status === 'running')?.name ??
+        null)
+      : null;
+  if (outcome !== 'expired') return;
+  for (const step of state.steps)
+    if (step.status === 'running') {
+      step.status = 'pending';
+      step.startedAt = null;
+    }
 }
 
 /** Keep the last success of a plan, by which the next run of it estimates what is left. */
@@ -305,23 +355,12 @@ export async function openRunProgress(
   const label = claimsOuterId && context.label !== null ? context.label : input.label;
   const planDigest = computeRunPlanDigest(input.kind, input.steps);
 
-  let previousSuccess: RunProgressPreviousSuccess | null = null;
-  if (project !== null) {
-    try {
-      const prior = await readRunProgressHistory(root, project, planDigest);
-      if (prior !== null) {
-        previousSuccess = {
-          completedAt: prior.completedAt,
-          totalDurationMs: prior.totalDurationMs,
-          steps: prior.steps,
-        };
-      }
-    } catch (error) {
-      report(
-        `→ run progress history unreadable: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
-  }
+  /* How long others took says nothing about the next wait: it is neither estimated from nor kept. */
+  const isWait = input.kind === 'wait';
+  const previousSuccess =
+    project === null || isWait
+      ? null
+      : await readLastSuccess(root, project, planDigest, report);
 
   const startedDate = now();
   const startedAt = startedDate.toISOString();
@@ -350,6 +389,10 @@ export async function openRunProgress(
     failedStep: null,
     steps: planned.steps,
     previousSuccess,
+    ...(input.deadlineAt === undefined
+      ? {}
+      : { deadlineAt: input.deadlineAt.toISOString() }),
+    ...(isWait ? { actor } : {}),
   });
 
   try {
@@ -365,7 +408,7 @@ export async function openRunProgress(
     return NOOP_SESSION;
   }
 
-  if (actor !== null) {
+  if (actor !== null && !isWait) {
     try {
       await writeRunProgressActorFile(root, id, actor, visibility);
     } catch (error) {
@@ -376,34 +419,35 @@ export async function openRunProgress(
   }
 
   /* A plan that is the whole of a named run is recorded by the run; any other is a run of its own. */
-  const recorder: RunRecorder | null = claimsOuterId
-    ? null
-    : await recordRun(
-        {
-          root,
-          visibility,
-          id,
-          parentId,
-          label,
-          kind: input.kind,
-          project,
-          actor,
-          task: null,
-          queuedAt: null,
-          environment,
-          cwd,
-          scopeUnit: null,
-        },
-        {
-          planned: async () => ({
-            steps: runTimeSteps(state.steps),
-            failedStep: state.failedStep,
-          }),
-          report,
-          own: true,
-          now,
-        },
-      );
+  const recorder: RunRecorder | null =
+    claimsOuterId || isWait
+      ? null
+      : await recordRun(
+          {
+            root,
+            visibility,
+            id,
+            parentId,
+            label,
+            kind: input.kind,
+            project,
+            actor,
+            task: null,
+            queuedAt: null,
+            environment,
+            cwd,
+            scopeUnit: null,
+          },
+          {
+            planned: async () => ({
+              steps: runTimeSteps(state.steps),
+              failedStep: state.failedStep,
+            }),
+            report,
+            own: true,
+            now,
+          },
+        );
 
   // tolerates: sweeping expired sibling progress files is maintenance and never blocks the active run.
   const maintenance = sweepExpiredRunProgress(root, {
@@ -501,7 +545,7 @@ export async function openRunProgress(
       await flush();
     },
     async finish(
-      outcome: 'passed' | 'failed',
+      outcome: 'passed' | 'failed' | 'expired',
       failedStep?: string | null,
     ): Promise<void> {
       if (closed) return;
@@ -514,17 +558,12 @@ export async function openRunProgress(
       state.durationMs = Math.max(0, Math.round(finishedDate.getTime() - startedMs));
       state.completedSteps = completedCount(state.steps);
       state.currentStep = null;
-      if (outcome === 'failed') {
-        state.failedStep =
-          failedStep ??
-          state.failedStep ??
-          state.steps.find((step) => step.status === 'failed')?.name ??
-          state.steps.find((step) => step.status === 'running')?.name ??
-          null;
-      } else {
-        state.failedStep = null;
-      }
+      settleSteps(state, outcome, failedStep);
       await flush();
+      if (isWait || outcome === 'expired') {
+        await maintenance;
+        return;
+      }
       if (outcome === 'passed')
         await keepLastSuccess({ root, visibility }, state, report);
       try {

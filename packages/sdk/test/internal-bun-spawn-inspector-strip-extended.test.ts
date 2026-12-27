@@ -281,7 +281,7 @@ describe('shipped SDK spawns strip inherited BUN_INSPECT* variables (extended)',
     const projectRoot = path.join(root, 'stand');
     const stateRoot = path.join(root, 'state');
     const unitsDir = path.join(root, 'systemd');
-    const profileFile = path.join(root, 'apps-profile.json');
+    const profileFile = path.join(root, 'profile.json');
     const installOutput = path.join(root, 'install-seen.json');
     const buildOutput = path.join(root, 'build-seen.json');
     const installScript = path.join(root, 'install.sh');

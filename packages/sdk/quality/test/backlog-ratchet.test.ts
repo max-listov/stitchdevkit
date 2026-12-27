@@ -17,7 +17,7 @@ test('valid cross-repo references live in externalRelations without inflating ou
   );
   await writeFile(
     path.join(root, 'docs/backlog/planned/2026-11-01-handoff.md'),
-    '---\ntitle: Received handoff\nstatus: planned\ncreated: 2026-11-01\nupdated: 2026-11-01\nrelated:\n  - example-org/sender-a:2026-11-01-origin.md\n  - example-org/sender-b:2026-11-01-context.md\ncategory: feature\npriority: normal\n---\n',
+    '---\ntitle: Received handoff\ndescription: It is broken\nstatus: planned\ncreated: 2026-11-01\nupdated: 2026-11-01\nrelated:\n  - example-org/sender-a:2026-11-01-origin.md\n  - example-org/sender-b:2026-11-01-context.md\ncategory: feature\npriority: normal\n---\n',
   );
   const report = await inspectBacklogContract({
     root,
@@ -63,11 +63,11 @@ test('paired sourceRepository resolves product-keyed task links locally and refu
   );
   await writeFile(
     path.join(root, 'docs/backlog/planned/2026-11-01-target.md'),
-    '---\ntitle: Canonical target\nstatus: planned\ncreated: 2026-11-01\nupdated: 2026-11-01\ncategory: feature\npriority: normal\n---\n',
+    '---\ntitle: Canonical target\ndescription: It is broken\nstatus: planned\ncreated: 2026-11-01\nupdated: 2026-11-01\ncategory: feature\npriority: normal\n---\n',
   );
   await writeFile(
     path.join(root, 'docs/backlog/planned/2026-11-02-caller.md'),
-    '---\ntitle: Links by product key\nstatus: planned\ncreated: 2026-11-02\nupdated: 2026-11-02\nrelated:\n  - example-org/library:2026-11-01-target.md\n  - example-org/library:docs/architecture/design.md\n  - example-org/other-app:2026-11-02-upstream.md\ncategory: feature\npriority: normal\n---\n',
+    '---\ntitle: Links by product key\ndescription: It is broken\nstatus: planned\ncreated: 2026-11-02\nupdated: 2026-11-02\nrelated:\n  - example-org/library:2026-11-01-target.md\n  - example-org/library:docs/architecture/design.md\n  - example-org/other-app:2026-11-02-upstream.md\ncategory: feature\npriority: normal\n---\n',
   );
   const healthy = await inspectBacklogContract({ root });
   expect(healthy.findings).toEqual([]);
@@ -82,7 +82,7 @@ test('paired sourceRepository resolves product-keyed task links locally and refu
 
   await writeFile(
     path.join(root, 'docs/backlog/planned/2026-11-02-caller.md'),
-    '---\ntitle: Broken product key link\nstatus: planned\ncreated: 2026-11-02\nupdated: 2026-11-02\nrelated:\n  - example-org/library:2026-11-01-missing.md\ncategory: feature\npriority: normal\n---\n',
+    '---\ntitle: Broken product key link\ndescription: It is broken\nstatus: planned\ncreated: 2026-11-02\nupdated: 2026-11-02\nrelated:\n  - example-org/library:2026-11-01-missing.md\ncategory: feature\npriority: normal\n---\n',
   );
   const broken = await inspectBacklogContract({ root });
   expect(broken.findings.map((finding) => finding.reason)).toContain(

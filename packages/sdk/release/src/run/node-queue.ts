@@ -2,26 +2,47 @@ import { WorkOwnerSchema } from 'stitchkit/service-host/work';
 import { z } from 'zod';
 import { ActorSchema } from '../../../src/actor.ts';
 import { RunProgressKindSchema } from '../../../src/run-progress-contract.ts';
+import { OutOfTurnGrantSchema } from '../../../src/run-times.ts';
 import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import { resolveNodeQueueState } from '../node/run-policy.ts';
-import { readRunAdmissions } from './admission.ts';
+import { readNodeSettings } from '../node/settings/node-settings.ts';
 import {
   admissionProcessIsHeld,
   type ProcessInstanceProbe,
 } from './admission-process.ts';
 import { readRunWaiters } from './admission-queue.ts';
+import { readRunAdmissions } from './admission-registry.ts';
 import { probeRunHolderLease } from './queue-lease.ts';
+import { type RunExpected, readLineExpected, readRunExpected } from './run-expected.ts';
+import {
+  findBusyResource,
+  NodeQueueWaitingForResourceSchema,
+  probeBusyExternalResources,
+  RunResourceNameSchema,
+  readAllRunNeeds,
+} from './run-needs.ts';
 import {
   RunInitiatorSchema,
   type RunOrigin,
   RunTaskSchema,
   readRunOrigin,
 } from './run-origin.ts';
+import { readUsedWords, wordOfHolder } from './run-out-of-turn.ts';
 import {
   readRunLauncherRecord,
   readRunPlaceRecord,
   readRunWaiterMeta,
 } from './run-place-record.ts';
+import {
+  activeRunRaises,
+  RunRaiseSchema,
+  type RunRaises,
+  raiseCovering,
+  raiseOf,
+  readRunRaises,
+} from './run-raises.ts';
+import { estimateRunWaits } from './run-wait-estimate.ts';
+import { readShortPlace } from './short-place.ts';
 
 /** A run that holds one of the node's places now. */
 export const NodeQueueHolderSchema = z.strictObject({
@@ -52,11 +73,23 @@ export const NodeQueueHolderSchema = z.strictObject({
   initiator: RunInitiatorSchema.nullable(),
   /** Structured actor resolved via `resolveActorAsync()` (`run-actor/v1`), or `null` when absent. */
   actor: ActorSchema.nullable(),
+  /** The raise it was given the place by, or `null` for a place given in the ordinary order. */
+  raised: RunRaiseSchema.nullable(),
+  /** The word it started out of turn by, or `null`; such a run may stand above `concurrentRuns`. */
+  outOfTurn: OutOfTurnGrantSchema.nullable(),
+  /** It has the place kept for short runs, beside `concurrentRuns` ordinary ones. */
+  shortPlace: z.boolean(),
+  /** How long such a run usually takes, by the node's history; `null` when too few are known. */
+  usualMs: z.int().min(0).nullable(),
+  /** Exclusive shared resources declared with `--needs`, omitted when none. */
+  needs: z.array(RunResourceNameSchema).min(1).optional(),
 });
 export type NodeQueueHolder = z.infer<typeof NodeQueueHolderSchema>;
 
 /** A run standing in the node's line, at the place it will be admitted in. */
 export const NodeQueueWaiterSchema = z.strictObject({
+  /** Its id in the line, by which it is raised (`node-run-queue raise --run <waitId>`). */
+  waitId: z.uuid(),
   /** 1 is the run the next free place goes to. */
   position: z.int().positive(),
   label: z.string().min(1),
@@ -64,7 +97,7 @@ export const NodeQueueWaiterSchema = z.strictObject({
   project: z.string().min(1).nullable(),
   priority: z.int().min(0),
   waitingSince: UtcInstantSchema,
-  /** How long it waits before it gives up. */
+  /** How long it waits before it gives up; it grows while the run stands behind raised ones. */
   waitSeconds: z.int().positive(),
   /** The scope the waiter will run inside once admitted, or `null` when not yet chosen. */
   scope: z
@@ -78,6 +111,25 @@ export const NodeQueueWaiterSchema = z.strictObject({
   initiator: RunInitiatorSchema.nullable(),
   /** Structured actor resolved via `resolveActorAsync()` (`run-actor/v1`), or `null` when absent. */
   actor: ActorSchema.nullable(),
+  /** The raise that put it before the ordinary order, or `null`. */
+  raised: RunRaiseSchema.nullable(),
+  /** Known to be short: it goes before the long runs, and may take a place kept for short ones. */
+  short: z.boolean(),
+  /** Why it goes as a long one; `null` for a short one, or when nobody asked (`earlierDevkit`). */
+  whyLong: z.string().min(1).nullable(),
+  /** How long such a run usually takes, by the node's history; `null` when too few are known. */
+  usualMs: z.int().min(0).nullable(),
+  /** About how long it still waits when every run takes its usual time; `null` when that is not known. */
+  expectedWaitMs: z.int().min(0).nullable(),
+  /**
+   * It waits by the rules of an earlier DevKit, usually the one its project installs: nothing is known
+   * of its length, and no place kept for short runs is given to it.
+   */
+  earlierDevkit: z.boolean(),
+  /** Exclusive shared resources declared with `--needs`, omitted when none. */
+  needs: z.array(RunResourceNameSchema).min(1).optional(),
+  /** Shared resource this waiter is waiting for and who currently holds it, omitted when free. */
+  waitingForResource: NodeQueueWaitingForResourceSchema.optional(),
 });
 export type NodeQueueWaiter = z.infer<typeof NodeQueueWaiterSchema>;
 
@@ -97,8 +149,12 @@ export const NodeQueueSnapshotSchema = z.discriminatedUnion('status', [
     status: z.literal('ok'),
     observedAt: UtcInstantSchema,
     concurrentRuns: z.int().positive(),
+    /** How many places beside those are kept for short runs. */
+    shortPlaces: z.int().min(0),
     holders: z.array(NodeQueueHolderSchema),
     waiters: z.array(NodeQueueWaiterSchema),
+    /** What is raised now, a project none of whose runs wait included. */
+    raises: z.array(RunRaiseSchema),
   }),
   z.strictObject({ status: z.literal('unmanaged'), observedAt: UtcInstantSchema }),
   z.strictObject({
@@ -147,6 +203,17 @@ export async function readResolvedNodeQueue(
   input: ProcessInstanceProbe & { now?: () => Date },
 ): Promise<NodeQueueSnapshot> {
   const stateRoot = node.stateRoot;
+  let shortPlaces: number;
+  let resourceLocks: Readonly<Record<string, string>>;
+  try {
+    shortPlaces = readNodeSettings(node.policyDirectory, (all) => all['short-places']);
+    resourceLocks = readNodeSettings(
+      node.policyDirectory,
+      (all) => all['resource-locks'],
+    );
+  } catch (error) {
+    return queueUnavailable(observedAt, 'policy-unreadable', error);
+  }
   let registry: Awaited<ReturnType<typeof readRunAdmissions>>;
   try {
     registry = await readRunAdmissions(stateRoot);
@@ -154,11 +221,20 @@ export async function readResolvedNodeQueue(
     return queueUnavailable(observedAt, 'registry-unreadable', error);
   }
   let waiters: Awaited<ReturnType<typeof readRunWaiters>>;
+  let raises: RunRaises;
+  let used: Awaited<ReturnType<typeof readUsedWords>>;
+  let inShortPlace: string[];
+  let expected: ReadonlyMap<string, RunExpected>;
   try {
     waiters = await readRunWaiters(stateRoot, input);
+    raises = await readRunRaises(stateRoot);
+    used = await readUsedWords(stateRoot);
+    inShortPlace = await readShortPlace(stateRoot);
+    expected = await readLineExpected(stateRoot, waiters);
   } catch (error) {
     return queueUnavailable(observedAt, 'queue-unreadable', error);
   }
+  const active = activeRunRaises(raises, new Date(observedAt));
   const holders: NodeQueueHolder[] = [];
   for (const entry of registry.admissions) {
     const leaseState = await probeRunHolderLease(stateRoot, entry.admissionId);
@@ -167,10 +243,12 @@ export async function readResolvedNodeQueue(
     let place: Awaited<ReturnType<typeof readRunPlaceRecord>>;
     let launcher: Awaited<ReturnType<typeof readRunLauncherRecord>>;
     let origin: RunOrigin;
+    let usualMs: number | null;
     try {
       place = await readRunPlaceRecord(stateRoot, entry.admissionId);
       launcher = await readRunLauncherRecord(stateRoot, entry.admissionId);
       origin = await readRunOrigin(stateRoot, entry.admissionId);
+      usualMs = (await readRunExpected(stateRoot, entry.admissionId))?.usualMs ?? null;
     } catch (error) {
       return queueUnavailable(observedAt, 'registry-unreadable', error);
     }
@@ -189,8 +267,55 @@ export async function readResolvedNodeQueue(
       launchedBy: launcher?.launchedBy ?? null,
       kind: launcher?.kind ?? null,
       ...origin,
+      raised: raiseOf(raises, entry.admissionId),
+      outOfTurn: wordOfHolder(used, entry.admissionId),
+      shortPlace: inShortPlace.includes(entry.admissionId),
+      usualMs,
     });
   }
+  let holderNeeds: Map<string, readonly string[]>;
+  let waiterNeeds: Map<string, readonly string[]>;
+  let externallyBusy: Set<string>;
+  try {
+    [holderNeeds, waiterNeeds] = await Promise.all([
+      readAllRunNeeds(
+        stateRoot,
+        holders.map((holder) => holder.id),
+      ),
+      readAllRunNeeds(
+        stateRoot,
+        waiters.map((waiter) => waiter.waitId),
+      ),
+    ]);
+    const referenced = new Set<string>();
+    for (const list of waiterNeeds.values()) {
+      for (const resource of list) referenced.add(resource);
+    }
+    externallyBusy = await probeBusyExternalResources({
+      resources: referenced,
+      resourceLocks,
+    });
+  } catch (error) {
+    return queueUnavailable(observedAt, 'queue-unreadable', error);
+  }
+  for (const holder of holders) {
+    const needs = holderNeeds.get(holder.id);
+    if (needs && needs.length > 0) holder.needs = [...needs];
+  }
+  const lengths = waiters.map(({ waitId }) => ({
+    short: expected.get(waitId)?.short ?? false,
+    usualMs: expected.get(waitId)?.usualMs ?? null,
+  }));
+  const waits = estimateRunWaits({
+    concurrentRuns: node.concurrentRuns,
+    shortPlaces,
+    holders: holders.map(({ usualMs, shortPlace, admittedAt }) => ({
+      usualMs,
+      shortPlace,
+      elapsedMs: Math.max(0, Date.parse(observedAt) - Date.parse(admittedAt)),
+    })),
+    waiters: lengths,
+  });
   const queueWaiters: NodeQueueWaiter[] = [];
   for (const [index, waiter] of waiters.entries()) {
     let meta: Awaited<ReturnType<typeof readRunWaiterMeta>>;
@@ -201,7 +326,13 @@ export async function readResolvedNodeQueue(
     } catch (error) {
       return queueUnavailable(observedAt, 'queue-unreadable', error);
     }
+    const needs = waiterNeeds.get(waiter.waitId);
+    const waitingForResource =
+      needs && needs.length > 0
+        ? findBusyResource({ needs, holders, holderNeeds, externallyBusy })
+        : null;
     queueWaiters.push({
+      waitId: waiter.waitId,
       position: index + 1,
       label: waiter.label,
       pid: waiter.pid,
@@ -213,13 +344,23 @@ export async function readResolvedNodeQueue(
       launchedBy: meta?.launchedBy ?? null,
       kind: meta?.kind ?? null,
       ...origin,
+      raised: raiseCovering(active, waiter),
+      short: lengths[index]?.short ?? false,
+      usualMs: lengths[index]?.usualMs ?? null,
+      expectedWaitMs: waits[index] ?? null,
+      whyLong: expected.get(waiter.waitId)?.whyLong ?? null,
+      earlierDevkit: !expected.has(waiter.waitId),
+      ...(needs && needs.length > 0 ? { needs: [...needs] } : {}),
+      ...(waitingForResource === null ? {} : { waitingForResource }),
     });
   }
   return NodeQueueSnapshotSchema.parse({
     status: 'ok',
     observedAt,
     concurrentRuns: node.concurrentRuns,
+    shortPlaces,
     holders,
     waiters: queueWaiters,
+    raises: active,
   });
 }

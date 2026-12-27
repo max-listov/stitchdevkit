@@ -74,7 +74,7 @@ async function runCli(argv: string[], cwd: string) {
 describe('diff-based test and filter weakening detector', () => {
   test('positive controls: highlights added skip/todo/only/if/runIf/todoIf/each/x*/f*, Object.freeze allowlists, test-guard SELF_EXEMPTIONS, removed privacy regexes and JSONC rules.deferred growth', async () => {
     const root = await createRepo({
-      '.passport.json': `{\n  // JSONC comment supported by passport reader\n  "schemaVersion": 1,\n  "identity": { "repositoryId": "example/collector" },\n  "rules": { "noBiomeProfile": "a fixture", "scan": { "roots": ["src"] } }\n}\n`,
+      '.passport.json': `{\n  // JSONC comment supported by passport reader\n  "schemaVersion": 1,\n  "identity": { "repositoryId": "example/collector" },\n  "rules": { "noBiomeProfile": "a fixture", "scan": { "roots": ["src"], "outside": [{ "path": "test", "reason": "a fixture" }] } }\n}\n`,
       'src/index.ts': 'export const ok = true;\n',
       'src/privacy-audit.ts': [
         'const SELF_EXEMPTIONS = Object.freeze(["known-fixture"]);',
@@ -210,6 +210,26 @@ describe('diff-based test and filter weakening detector', () => {
           finding.detail.includes('silent-catch'),
       ),
     ).toBe(true);
+
+    /* 4. A folder newly left out of the checks is caught the same way. */
+    await writeFile(
+      path.join(root, '.passport.json'),
+      passportJson({
+        noBiomeProfile: 'a fixture',
+        scan: {
+          roots: ['src'],
+          outside: [
+            { path: 'test', reason: 'a fixture' },
+            { path: 'probes', reason: 'x' },
+          ],
+        },
+      }),
+    );
+    expect(
+      (await findDiffWeakeningFindings({ root }))
+        .filter((finding) => finding.file.endsWith('.passport.json'))
+        .map((finding) => finding.snippet),
+    ).toEqual(['rules.scan.outside +[probes]']);
   });
 
   test('subdirectory checkout, file renames, net-added capping and rules.deferred suppression work cleanly', async () => {

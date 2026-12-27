@@ -3,7 +3,8 @@ import { lstat, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { absentPath, temporaryRoots } from '../../../test/fixtures/temp-root.ts';
-import { landPreparedBatch, prepareBatchLandManifest } from '../src/batch-land/index.ts';
+import { landPreparedBatch } from '../src/batch-land/land.ts';
+import { prepareBatchLandManifest } from '../src/batch-land/prepare.ts';
 import { writeBatchTree } from './fixtures/batch-land-helpers.ts';
 
 const temp = temporaryRoots();

@@ -2,14 +2,9 @@ import { lstat, readFile, realpath, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
-import {
-  GitShaSchema,
-  isMissing,
-  mkdirExactMode,
-  presenceOf,
-  readDirentsOrEmpty,
-  UtcInstantSchema,
-} from '../../../src/index.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { isMissing, presenceOf, readDirentsOrEmpty } from '../../../src/fs-presence.ts';
+import { GitShaSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import { CleanupReleaseInventoryEvidenceSchema } from './cleanup-schema.ts';
 
 export const ReleaseServingInventoryEvidenceSchema = z

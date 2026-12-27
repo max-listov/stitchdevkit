@@ -1,6 +1,10 @@
 import { z } from 'zod';
-import { GitShaSchema, Sha256HexSchema, UtcInstantSchema } from '../../../src/index.ts';
 import { ReleaseMigrationsAuditSchema } from '../../../src/release-observability.ts';
+import {
+  GitShaSchema,
+  Sha256HexSchema,
+  UtcInstantSchema,
+} from '../../../src/wire-primitives.ts';
 import { ProcessStopEvidenceSchema } from '../process/process-activation-stop.ts';
 import { ReleaseProcessSnapshotSchema } from '../process/process-binding.ts';
 

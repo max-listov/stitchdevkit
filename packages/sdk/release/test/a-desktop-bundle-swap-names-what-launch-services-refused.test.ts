@@ -5,7 +5,7 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import {
   describeLaunchServicesFailure,
   swapAppBundle,
-} from '../src/desktop-dev/index.ts';
+} from '../src/desktop-dev/bundle-swap.ts';
 
 const tempRoot = temporaryRoots();
 

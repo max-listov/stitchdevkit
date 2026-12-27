@@ -1,11 +1,11 @@
 import { z } from 'zod';
+import { canonicalDigest } from '../../../../src/canonical-json.ts';
+import { canonicalJson } from '../../../../src/canonical-serialization.ts';
 import {
-  canonicalDigest,
-  canonicalJson,
   GitShaSchema,
   Sha256HexSchema,
   UtcInstantSchema,
-} from '../../../../src/index.ts';
+} from '../../../../src/wire-primitives.ts';
 import type { ReleaseObservationIdentity } from '../../contract/observation.ts';
 import {
   DeploymentRouteLogInventorySchema,

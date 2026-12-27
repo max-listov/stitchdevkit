@@ -1,6 +1,6 @@
 import { chmod, copyFile, lstat, mkdir, readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { inLibraryBatches, libraryTreeFiles } from './package-library-files.ts';
+import { forEachLibraryFile, libraryTreeFiles } from './package-library-files.ts';
 
 async function assertLibrarySource(source: string, ancestor = false): Promise<void> {
   const entry = await lstat(source);
@@ -88,11 +88,11 @@ export async function stageLibrarySource(input: {
   }
   for (const directory of [...directories].sort())
     await mkdir(directory, { recursive: true });
-  await inLibraryBatches(copies, async ({ source, destination }) => {
+  await forEachLibraryFile(copies, async ({ source, destination }) => {
     await copyFile(source, destination);
     await recordModeAsGitDoes(destination);
   });
-  await inLibraryBatches([...directories], (directory) => chmod(directory, 0o755));
+  await forEachLibraryFile([...directories], (directory) => chmod(directory, 0o755));
 }
 
 /**
@@ -113,7 +113,7 @@ async function recordModeAsGitDoes(file: string): Promise<void> {
 
 /** Generated files inherit the builder's umask and bundled files can carry a dependency's modes. */
 export async function normalizeLibraryFileModes(staged: string): Promise<void> {
-  await inLibraryBatches(await libraryTreeFiles(staged), (file) =>
+  await forEachLibraryFile(await libraryTreeFiles(staged), (file) =>
     recordModeAsGitDoes(path.join(staged, file)),
   );
 }

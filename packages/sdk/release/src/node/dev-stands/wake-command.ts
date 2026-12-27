@@ -2,9 +2,10 @@ import { stat } from 'node:fs/promises';
 import os from 'node:os';
 import {
   ambientEnvironmentWithoutInspector,
+  commandText,
   currentProcessEnvironment,
+  runFiniteCommand,
 } from '../../../../src/command.ts';
-import { commandText, runFiniteCommand } from '../../../../src/index.ts';
 import { lookupPosixPasswd } from '../../system/os-identity.ts';
 import { DevStandError } from './errors.ts';
 

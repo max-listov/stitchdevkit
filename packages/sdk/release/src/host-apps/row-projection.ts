@@ -1,4 +1,4 @@
-import { canonicalDigest } from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
 import type { ProductionRuntimeTarget } from '../contract/runtime-manifest.ts';
 import type { SystemdManagedPolicy } from '../contract/systemd-policy.ts';
 import {

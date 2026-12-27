@@ -84,7 +84,7 @@ async function spawnInstallProtocolSubprocess(input: {
   });
 }
 
-describe('devkit-apps-install stdout single-JSON-DTO protocol during profile migrations', () => {
+describe('devkit apps-install stdout single-JSON-DTO protocol during profile migrations', () => {
   test('emits only one valid JSON receipt on stdout on success and sends all migration diagnostics to stderr', async () => {
     const targetRoot = await tempRoot.shortRoot('ip-ok-');
     await seedLegacyHostFixture(targetRoot);

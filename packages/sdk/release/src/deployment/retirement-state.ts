@@ -3,14 +3,14 @@ import { lstat, open, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { AbsolutePathSchema } from '../../../src/absolute-path.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { isMissing } from '../../../src/fs-presence.ts';
 import {
-  canonicalDigest,
-  canonicalJson,
   GitShaSchema,
-  isMissing,
   Sha256HexSchema,
   UtcInstantSchema,
-} from '../../../src/index.ts';
+} from '../../../src/wire-primitives.ts';
 import {
   type ReleaseObservationIdentity,
   ReleaseObservationIdentitySchema,

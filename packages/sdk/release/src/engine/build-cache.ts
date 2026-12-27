@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { cp, mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { isSha256Hex, readDirentsOrEmpty } from '../../../src/index.ts';
+import { readDirentsOrEmpty } from '../../../src/fs-presence.ts';
+import { isSha256Hex } from '../../../src/wire-primitives.ts';
 import type { ReleaseBuildCache } from '../contract/adapters.ts';
 import {
   type CacheTransfer,
@@ -10,6 +11,7 @@ import {
   recordCacheEntry,
   writtenInPlaceOf,
 } from './build-cache-transfer.ts';
+import { operatorLine } from './command-output.ts';
 import { pathExists } from './layout.ts';
 
 /** What one build cache did in a release: whether it warmed the build, and how its bytes moved. */
@@ -107,7 +109,7 @@ async function restoreEntry(
       ? await entryIsUnchanged(cacheRoot, name)
       : { status: 'unrecorded' };
   if (verdict.status === 'changed') {
-    console.log(
+    operatorLine(
       `→ ${cache.id}: saved build cache ${name.slice(0, 12)} is not what was saved (${verdict.what}); removed`,
     );
     await rm(entry, { recursive: true, force: true });
@@ -143,7 +145,9 @@ export async function restoreBuildCaches(
   for (const cache of project.buildCaches) {
     const reusedOutput = findOverlappingReusedOutput(cache, reusedOutputs);
     if (reusedOutput) {
-      console.log(`→ ${cache.id}: skipped build cache for reused output ${reusedOutput}`);
+      operatorLine(
+        `→ ${cache.id}: skipped build cache for reused output ${reusedOutput}`,
+      );
       outcomes.push({ id: cache.id, hit: true });
       continue;
     }
@@ -162,7 +166,7 @@ export async function restoreBuildCaches(
       ? await restoreEntry(cache, paths.persistent, paths.candidate)
       : null;
     if (exact !== null) {
-      console.log(
+      operatorLine(
         `✓ ${cache.id}: restored build cache ${key.slice(0, 12)} (${megabytes(exact)})`,
       );
       outcomes.push({ id: cache.id, hit: true, restore: exact });
@@ -181,11 +185,11 @@ export async function restoreBuildCaches(
       if (transfer !== null) restored = { from: nearest, transfer };
     }
     if (restored === null) {
-      console.log(`→ ${cache.id}: cold build cache`);
+      operatorLine(`→ ${cache.id}: cold build cache`);
       outcomes.push({ id: cache.id, hit: false });
       continue;
     }
-    console.log(
+    operatorLine(
       `✓ ${cache.id}: restored the nearest build cache ${restored.from.slice(0, 12)} for ${key.slice(0, 12)} (${megabytes(restored.transfer)})`,
     );
     outcomes.push({
@@ -272,7 +276,7 @@ export async function saveBuildCaches(
         await rm(path.join(cacheRoot, entry.name), { recursive: true });
       }
     }
-    console.log(
+    operatorLine(
       `✓ ${cache.id}: saved build cache ${key.slice(0, 12)} (${megabytes(save)})`,
     );
   }

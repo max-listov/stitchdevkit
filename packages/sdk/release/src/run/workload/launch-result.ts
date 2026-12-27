@@ -78,7 +78,12 @@ export function failedLaunchResult(error: unknown): WorkloadLaunchResult {
  */
 export function launchResultOf(outcome: NodeRunWorkloadOutcome): WorkloadLaunchResult {
   if (outcome.status === 'refused')
-    return { schema: 'node-workload-result/v1', ...outcome };
+    return {
+      schema: 'node-workload-result/v1',
+      status: outcome.status,
+      reason: outcome.reason,
+      detail: outcome.detail,
+    };
   return {
     schema: 'node-workload-result/v1',
     status: outcome.status,

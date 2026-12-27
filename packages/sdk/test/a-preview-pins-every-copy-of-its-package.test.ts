@@ -41,12 +41,17 @@ async function pack(directory: string, destination: string): Promise<Uint8Array>
   return new Uint8Array(await readFile(path.join(destination, archive ?? '')));
 }
 
-async function packageTree(name: string, build: string, dependencies = {}) {
+async function packageTree(
+  name: string,
+  build: string,
+  dependencies = {},
+  version = name === KIT ? '0.1.0' : '1.0.0',
+) {
   const directory = path.join(work, `tree-${name}-${build}`);
   await mkdir(directory, { recursive: true });
   await writeFile(
     path.join(directory, 'package.json'),
-    JSON.stringify({ name, version: name === KIT ? '0.1.0' : '1.0.0', dependencies }),
+    JSON.stringify({ name, version, dependencies }),
   );
   await writeFile(path.join(directory, 'index.js'), `export const build = '${build}';\n`);
   return directory;
@@ -201,6 +206,41 @@ describe('a package preview pins every copy of its package', () => {
     expect(await readFile(path.join(kept, 'package.json'), 'utf8')).toBe(manifest);
   });
 
+  test('a lockfile a test keeps as its input stops nothing, and one of a root that declares it is named before the install', async () => {
+    const root = await consumer();
+    const fixture = path.join(root, 'tests/fixtures/app-a');
+    await mkdir(fixture, { recursive: true });
+    await writeFile(
+      path.join(fixture, 'package.json'),
+      JSON.stringify({ name: 'app-a', dependencies: { zod: '4.0.0' } }),
+    );
+    await writeFile(
+      path.join(fixture, 'bun.lock'),
+      '{"lockfileVersion":1,"packages":{}}',
+    );
+    const { receipt } = await previewKit(root, 'beside-a-fixture');
+    expect(await inspectPackagePreviews(root)).toEqual([{ status: 'intact', receipt }]);
+
+    /* The same file under a manifest that declares the kit: nothing could be proved there. */
+    const declared = JSON.stringify({ name: 'app-a', dependencies: { [KIT]: '0.1.0' } });
+    await writeFile(path.join(fixture, 'package.json'), declared);
+    const before = await readFile(path.join(root, 'package.json'), 'utf8');
+    for (const confirm of [false, true]) {
+      await expect(
+        previewPackage({
+          consumerRoot: root,
+          source: await packageTree(KIT, 'refused'),
+          confirm,
+          treeSource: SOURCE,
+        }),
+      ).rejects.toThrow(
+        'package-preview-lock-unreadable: tests/fixtures/app-a/bun.lock does not read as a bun.lock (shape)',
+      );
+      expect(await readFile(path.join(root, 'package.json'), 'utf8')).toBe(before);
+      expect(await readFile(path.join(fixture, 'package.json'), 'utf8')).toBe(declared);
+    }
+  });
+
   test('in both install roots, through a change of archive, and back to the registry', async () => {
     const root = await consumer();
     const release = path.join(root, 'scripts/release');
@@ -276,4 +316,54 @@ describe('a package preview pins every copy of its package', () => {
     }
     expect(await readdirOrEmpty(path.join(root, 'vendor', KIT))).toEqual([]);
   });
+
+  test('a package that only comes through another one is previewed first, and the other then takes its unpublished version', async () => {
+    const root = await consumer();
+    const manifest = path.join(root, 'package.json');
+    await rm(path.join(root, 'scripts'), { recursive: true });
+    const add = (tree: string) =>
+      previewPackage({
+        consumerRoot: root,
+        source: tree,
+        confirm: true,
+        treeSource: SOURCE,
+      });
+    /* The registry has no such version, as with a package its owner has not published yet. */
+    const unpublished = '0.1.1-dev.s0123456789ab';
+    const kit = await packageTree(KIT, 'unpublished', {}, unpublished);
+    const sdk = await packageTree(SDK, 'next', { [KIT]: unpublished }, '1.1.0');
+    const dependencies = { [SDK]: `file:./vendor/${SDK}-1.0.0.tgz` };
+    await writeFile(manifest, JSON.stringify({ name: 'tasks', private: true }));
+    await rm(path.join(root, 'bun.lock'), { force: true });
+    await expect(add(kit)).rejects.toThrow('package-preview-undeclared');
+
+    await writeFile(
+      manifest,
+      JSON.stringify({ name: 'tasks', private: true, dependencies }),
+    );
+    await requireProcess(['bun', 'install'], root);
+    await add(kit);
+    await add(sdk);
+    const locked = async () => {
+      const read = parseBunLockText(await readFile(path.join(root, 'bun.lock'), 'utf8'));
+      return read.ok ? read.lock.packages[KIT]?.[0] : read.reason;
+    };
+    expect(await locked()).toStartWith(`${KIT}@./vendor/${KIT}/${KIT}-preview-`);
+    expect((await inspectPackagePreviews(root)).map(({ status }) => status)).toEqual([
+      'intact',
+      'intact',
+    ]);
+    /* Nothing new is declared: the override alone brings it. */
+    expect(
+      Object.keys(JSON.parse(await readFile(manifest, 'utf8')).dependencies),
+    ).toEqual([SDK]);
+
+    for (const name of [SDK, KIT])
+      await retirePackagePreview({ consumerRoot: root, name, confirm: true });
+    const after = JSON.parse(await readFile(manifest, 'utf8'));
+    expect(after.dependencies).toEqual(dependencies);
+    expect(after.overrides ?? {}).toEqual({});
+    expect(await inspectPackagePreviews(root)).toEqual([]);
+    expect(await locked()).toBe(`${KIT}@0.1.0`);
+  }, 120_000);
 });

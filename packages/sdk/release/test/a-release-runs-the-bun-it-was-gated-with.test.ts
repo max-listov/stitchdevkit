@@ -13,7 +13,7 @@ import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { canonicalDigest, sha256Hex } from '../../src/canonical-json.ts';
-import { writeFileExactMode } from '../../src/index.ts';
+import { writeFileExactMode } from '../../src/exact-mode-file.ts';
 import { defineApp } from '../src/app/define-app.ts';
 import { hostAppsDoctor } from '../src/apps/command-contract.ts';
 import { assignDeploymentRoot } from '../src/deployment/roots.ts';
@@ -300,8 +300,9 @@ describe('launcher resolution priority and generation strict verification', () =
     });
     expect(units[0]?.launcher).toBe(resolved.nodeRuntimeLauncher?.executable);
     expect(units[0]?.launcherSha256).toBe(fake.sha256);
+    expect(units[0]?.named?.target).toBe(resolved.nodeRuntimeLauncher?.executable);
     expect(units[0]?.contents).toContain(
-      `ExecStart="${resolved.nodeRuntimeLauncher?.executable}"`,
+      `ExecStart=@"${units[0]?.named?.link}" "${resolved.nodeRuntimeLauncher?.executable}"`,
     );
 
     const schedules = createScheduledSystemdUnitsOf({
@@ -311,7 +312,7 @@ describe('launcher resolution priority and generation strict verification', () =
     expect(schedules[0]?.launcher).toBe(resolved.nodeRuntimeLauncher?.executable);
     expect(schedules[0]?.launcherSha256).toBe(fake.sha256);
     expect(schedules[0]?.service.contents).toContain(
-      `ExecStart="${resolved.nodeRuntimeLauncher?.executable}"`,
+      `ExecStart=@"${schedules[0]?.service.named?.link}" "${resolved.nodeRuntimeLauncher?.executable}"`,
     );
 
     const manifest = createProductionRuntimeManifest({

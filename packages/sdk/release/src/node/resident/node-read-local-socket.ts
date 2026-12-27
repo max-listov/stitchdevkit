@@ -1,5 +1,5 @@
 import { createServer, type Server, type Socket } from 'node:net';
-import { parseJsonOrNull } from '../../../../src/index.ts';
+import { parseJsonOrNull } from '../../../../src/json-text.ts';
 import {
   type createResidentNodeReadProcessor,
   errorResponse,

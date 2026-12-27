@@ -46,7 +46,7 @@ function reachedThroughDependencies(
 }
 
 /**
- * Every component command is one the graph reaches. `devkit-release check` runs every declared
+ * Every component command is one the graph reaches. `devkit release check` runs every declared
  * gate, while a release runs only what its plan selects from the graph, so a gate the graph never
  * reaches would pass `check` and be skipped by every release, and a build it never reaches would
  * be declared and never built.

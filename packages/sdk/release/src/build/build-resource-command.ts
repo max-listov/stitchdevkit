@@ -199,7 +199,7 @@ export async function runBuildResourceCommand(
           GOMEMLIMIT: `${Math.floor(resource.memoryMb * 0.9)}MiB`,
           ...input.env,
           /*
-           * The scope is this command's admitted run: a `devkit-run` inside it takes no
+           * The scope is this command's admitted run: a `devkit run` inside it takes no
            * second place and asks no second headroom, so the command declares its own peak.
            */
           [NODE_RUN_ENVIRONMENT]: JSON.stringify({

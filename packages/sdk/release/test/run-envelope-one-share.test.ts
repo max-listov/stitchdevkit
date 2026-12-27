@@ -3,9 +3,11 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { HostAppsProfileSchema } from '../src/host-apps/profile.ts';
-import { NODE_RUN_ENVELOPE_FILE, readNodeRunPolicy } from '../src/node/run-policy.ts';
-import { RunEnvelopePolicySchema, resolveRunEnvelope } from '../src/run/envelope.ts';
+import { readNodeRunPolicy } from '../src/node/run-policy.ts';
+import { resolveRunEnvelope } from '../src/run/envelope.ts';
+import { RunEnvelopePolicySchema } from '../src/run/envelope-contract.ts';
 import { baseProfile, stagedProfile } from './fixtures/node-profile-file.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 
 const tempRoot = temporaryRoots();
 const GIB = 1024 ** 3;
@@ -180,82 +182,49 @@ describe('a v2 policy has no machine share', () => {
 
 const BUDGET = { memoryMb: 512, cpuPercent: 50, scratchMb: 128 };
 
-async function nodeWith(options: { file?: Record<string, unknown> }): Promise<string> {
+async function nodeWith(settings: Record<string, unknown>): Promise<string> {
   const profileFile = await stagedProfile(baseProfile);
-  if (options.file)
-    await writeFile(
-      path.join(path.dirname(profileFile), NODE_RUN_ENVELOPE_FILE),
-      JSON.stringify(options.file),
-    );
+  await writeNodeSettings(path.dirname(profileFile), settings);
   return profileFile;
 }
 
-describe('the node policy file is read as v2 and nothing else', () => {
-  test('a v2 file is the node policy', async () => {
-    const profileFile = await nodeWith({
-      file: {
-        schema: 'node-run-envelope/v2',
-        policy: {
-          budget: BUDGET,
-          concurrentRuns: 2,
-          placement: { manager: 'system', slice: 'dev-workload.slice', slicePercent: 40 },
-        },
-      },
-    });
-    const node = await readNodeRunPolicy(profileFile);
+describe('the budget of a run is read from the settings of the node', () => {
+  test('the places, the budget and the slice are one policy', async () => {
+    const node = await readNodeRunPolicy(
+      await nodeWith({
+        places: 2,
+        'run-budget': BUDGET,
+        'run-slice': { slice: 'dev-workload.slice', slicePercent: 40 },
+      }),
+    );
     expect(node?.policy.concurrentRuns).toBe(2);
     expect(node?.policy.placement?.slicePercent).toBe(40);
   });
 
-  test('a v2 file that still carries machineSharePercent is refused by name', async () => {
-    const profileFile = await nodeWith({
-      file: {
-        schema: 'node-run-envelope/v2',
-        policy: { budget: BUDGET, concurrentRuns: 1, machineSharePercent: 50 },
-      },
-    });
-    await expect(readNodeRunPolicy(profileFile)).rejects.toThrow(
-      /run-envelope-unreadable:.*machineSharePercent/s,
-    );
+  test('a budget with a field nobody declares is refused by the name of the setting', async () => {
+    await expect(
+      readNodeRunPolicy(
+        await nodeWith({
+          places: 1,
+          'run-budget': { ...BUDGET, machineSharePercent: 50 },
+        }),
+      ),
+    ).rejects.toThrow(/node-settings-unreadable:.*run-budget/s);
   });
 
-  test('a v1 file is refused by name, and so is a profile that carries the policy', async () => {
-    const v1 = await nodeWith({
-      file: {
-        schema: 'node-run-envelope/v1',
-        policy: { budget: BUDGET, concurrentRuns: 1, machineSharePercent: 50 },
-      },
-    });
-    await expect(readNodeRunPolicy(v1)).rejects.toThrow(
-      /run-envelope-unreadable:.*not a node-run-envelope\/v2 document/s,
-    );
+  test('a profile that carries the budget itself is refused by name', async () => {
     const legacyProfile = {
       ...baseProfile,
       runEnvelope: { budget: BUDGET, concurrentRuns: 1, machineSharePercent: 60 },
     };
     expect(HostAppsProfileSchema.safeParse(legacyProfile).success).toBe(false);
-    const legacyProfileFile = await stagedProfile(legacyProfile);
-    await writeFile(
-      path.join(path.dirname(legacyProfileFile), NODE_RUN_ENVELOPE_FILE),
-      JSON.stringify({
-        schema: 'node-run-envelope/v2',
-        policy: { budget: BUDGET, concurrentRuns: 1 },
-      }),
-    );
-    await expect(readNodeRunPolicy(legacyProfileFile)).rejects.toThrow(
-      /run-envelope-unreadable:.*runEnvelope/s,
-    );
-  });
-
-  test('an unknown file version is refused', async () => {
-    const profileFile = await nodeWith({
-      file: {
-        schema: 'node-run-envelope/v3',
-        policy: { budget: BUDGET, concurrentRuns: 1 },
-      },
+    const profileFile = await stagedProfile(legacyProfile);
+    await writeNodeSettings(path.dirname(profileFile), {
+      places: 1,
+      'run-budget': BUDGET,
     });
     await expect(readNodeRunPolicy(profileFile)).rejects.toThrow(
-      'run-envelope-unreadable',
+      /run-node-profile-unreadable:.*runEnvelope/s,
     );
   });
 });

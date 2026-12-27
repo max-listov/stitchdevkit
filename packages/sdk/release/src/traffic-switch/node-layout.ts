@@ -1,6 +1,8 @@
 import { BlockList, isIP } from 'node:net';
 import path from 'node:path';
 import { z } from 'zod';
+import { machineFolders } from '../../../src/devkit-folders.ts';
+import { nodeTargetRoot } from '../../../src/node-target-root.ts';
 
 /**
  * Where the node's traffic switch lives and how systemd runs it.
@@ -15,7 +17,6 @@ import { z } from 'zod';
  */
 
 const TRAFFIC_SWITCH_UNIT = 'devkit-switch';
-export const TRAFFIC_SWITCH_POLICY_SCHEMA = 'node-traffic-switch/v1';
 /** Environment variable set on managed systemd units when the node declares a traffic switch. */
 export const TRAFFIC_SWITCH_ADDRESS_ENV = 'DEVKIT_TRAFFIC_SWITCH_ADDRESS';
 
@@ -82,11 +83,10 @@ function isNetwork(value: string): boolean {
 }
 
 /**
- * The node's declaration that it runs the switch, and on which addresses. Without this file no
- * switch unit exists on the node; removing it removes them.
+ * That the node runs the switch, and on which addresses: the setting `traffic-switch`. Without it
+ * no switch unit exists on the node; taking it back removes them.
  */
 export const TrafficSwitchNodePolicySchema = z.strictObject({
-  schema: z.literal(TRAFFIC_SWITCH_POLICY_SCHEMA),
   listen: ListenAddressSchema,
   /** A group allowed to use the control socket besides root; root alone when absent. */
   controlGroup: z
@@ -121,7 +121,8 @@ export interface TrafficSwitchNodeLayout {
   readonly targetRoot?: string;
   /** The unit name: `<unit>.socket`, `<unit>-control.socket` and `<unit>.service`. */
   readonly unit: string;
-  readonly policyFile: string;
+  /** Where the settings of the node lie; `traffic-switch` among them says that it runs the switch. */
+  readonly settingsDirectory: string;
   readonly binary: string;
   readonly unitDirectory: string;
   readonly socketUnitFile: string;
@@ -142,13 +143,14 @@ export interface TrafficSwitchNodeLayout {
 }
 
 /**
- * The layout on a node rooted at `targetRoot`. A test names its own unit, its own directory for
- * the units systemd reads at runtime and its own root for the binary; a node takes the defaults.
+ * The layout on a node rooted at `targetRoot`, or at the root every command of this process works
+ * under (`nodeTargetRoot`), so a run that was given a node of its own never reaches the switch of the
+ * machine. A test names its own unit and its own directory for the units systemd reads at runtime.
  */
 export function trafficSwitchNodeLayout(
   input: { targetRoot?: string; unit?: string; unitDirectory?: string } = {},
 ): TrafficSwitchNodeLayout {
-  const targetRoot = input.targetRoot ?? '/';
+  const targetRoot = nodeTargetRoot({ targetRoot: input.targetRoot });
   const unit = input.unit ?? TRAFFIC_SWITCH_UNIT;
   const unitDirectory =
     input.unitDirectory ?? path.join(targetRoot, 'etc/systemd/system');
@@ -156,7 +158,7 @@ export function trafficSwitchNodeLayout(
   return {
     targetRoot,
     unit,
-    policyFile: path.join(targetRoot, 'etc/stitchdevkit/traffic-switch.json'),
+    settingsDirectory: machineFolders(targetRoot).config,
     binary: path.join(targetRoot, 'usr/local/lib/stitchdevkit/traffic-switch', unit),
     unitDirectory,
     socketUnitFile: path.join(unitDirectory, `${unit}.socket`),

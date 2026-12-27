@@ -28,7 +28,7 @@ export interface ReleaseRunnerProgram {
   files?: Readonly<Record<string, string>>;
   /** The project file the runner's import graph starts at on disk: the runner file or the declaration. */
   graphRoot: string;
-  /** What runs this runner again with other arguments: the runner file, or the `devkit-release` program. */
+  /** What runs this runner again with other arguments: the runner file, or the `devkit release` program. */
   invocation: readonly string[];
   /** Declared release unit targets when present on the project (`productRelease.unit.targets`). */
   targets?: readonly string[];

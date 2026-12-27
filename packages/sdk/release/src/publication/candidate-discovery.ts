@@ -1,5 +1,6 @@
 import type { z } from 'zod';
-import { canonicalDigest, type GitShaSchema } from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
+import type { GitShaSchema } from '../../../src/wire-primitives.ts';
 import { withKernelFileLock } from '../system/kernel-file-lock.ts';
 import {
   PublicationCandidateDeclarationSchema,

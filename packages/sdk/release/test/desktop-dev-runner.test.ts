@@ -1,20 +1,18 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { isProcessRunning } from 'stitchkit/process';
 import {
   spawnUnderTest,
   stopProcessGroup,
 } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
-import {
-  defineDesktopDevStack,
-  isDesktopDevError,
-  listProcessTable,
-  processAlive,
-  readActiveRestartSeals,
-  runDesktopDevBundle,
-} from '../src/desktop-dev/index.ts';
+import { listProcessTable } from '../src/desktop-dev/app-process.ts';
+import { runDesktopDevBundle } from '../src/desktop-dev/bundle-runner.ts';
+import { defineDesktopDevStack } from '../src/desktop-dev/contract.ts';
+import { isDesktopDevError } from '../src/desktop-dev/errors.ts';
+import { readActiveRestartSeals } from '../src/desktop-dev/restart-seal.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -366,12 +364,12 @@ describe('bundle-runner lifecycle, rollback, signal guard, and SIGKILL survival'
             row.command.includes(` ${runnerProc.pid} ${fakeApp.pid}`),
         );
       }, 5_000);
-      expect(processAlive(fakeApp.pid)).toBe(true);
+      expect(isProcessRunning(fakeApp.pid)).toBe(true);
       // Abruptly SIGKILL the runner — JS traps cannot fire, only the detached watcher can stop fakeApp!
       process.kill(runnerProc.pid, 'SIGKILL');
       await runnerProc.exited;
-      await until(() => !processAlive(fakeApp.pid), 10_000);
-      expect(processAlive(fakeApp.pid)).toBe(false);
+      await until(() => !isProcessRunning(fakeApp.pid), 10_000);
+      expect(isProcessRunning(fakeApp.pid)).toBe(false);
     } finally {
       await stopProcessGroup(runnerProc);
       await stopProcessGroup(fakeApp);

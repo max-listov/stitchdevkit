@@ -1,10 +1,9 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import {
-  type ReleaseOriginReadOutcome,
-  readReleaseOrigin,
-  verifyReleaseOriginChannelStatement,
-} from '../../../../src/index.ts';
+import { mapConcurrently } from 'stitchkit/primitives';
+import { verifyReleaseOriginChannelStatement } from '../../../../src/release-origin-channel-identity.ts';
+import type { ReleaseOriginReadOutcome } from '../../../../src/release-origin-contract.ts';
+import { readReleaseOrigin } from '../../../../src/release-origin-read.ts';
 import type { NodeUpdateSource } from './contract.ts';
 import { NodeUpdateRefusal } from './refusal.ts';
 import {
@@ -161,12 +160,11 @@ export async function copyHttpNodeUpdateSource(input: {
       await write(object.file, await required(object.file, object.bytes));
     }),
   ];
-  const queue = [...work];
-  await Promise.all(
-    Array.from({ length: Math.min(PARALLEL_FETCHES, queue.length) }, async () => {
-      for (let next = queue.shift(); next; next = queue.shift()) await next();
-    }),
-  );
+  await mapConcurrently(work, {
+    limit: PARALLEL_FETCHES,
+    signal: input.signal,
+    run: (fetchAndWrite) => fetchAndWrite(),
+  });
   await write('channels/stable.json', channelBytes);
   await write(manifestFile, manifestBytes);
   const head = await readReleaseOrigin({

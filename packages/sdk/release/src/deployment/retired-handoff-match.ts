@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { canonicalJson } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import {
   type ReleaseObservationIdentity,
   ReleaseObservationIdentitySchema,

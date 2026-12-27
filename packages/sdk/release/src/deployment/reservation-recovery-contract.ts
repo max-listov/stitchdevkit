@@ -1,10 +1,10 @@
 import { z } from 'zod';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
 import {
-  canonicalDigest,
   GitShaSchema,
   Sha256HexSchema,
   UtcInstantSchema,
-} from '../../../src/index.ts';
+} from '../../../src/wire-primitives.ts';
 import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
 import { PortVariableKeySchema } from '../contract/port-variable.ts';
 import { PortSchema } from '../contract/primitives.ts';

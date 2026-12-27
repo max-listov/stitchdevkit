@@ -1,12 +1,10 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import {
-  type ReleaseOriginReadOutcome,
-  readReleaseOrigin,
-  runFiniteCommand,
-  verifyReleaseOriginChannelStatement,
-  verifyReleaseOriginManifestIdentity,
-} from '../../../../src/index.ts';
+import { runFiniteCommand } from '../../../../src/command.ts';
+import { verifyReleaseOriginChannelStatement } from '../../../../src/release-origin-channel-identity.ts';
+import type { ReleaseOriginReadOutcome } from '../../../../src/release-origin-contract.ts';
+import { readReleaseOrigin } from '../../../../src/release-origin-read.ts';
+import { verifyReleaseOriginManifestIdentity } from '../../../../src/release-origin-record.ts';
 import { parseSshFailure, type SshFailure } from '../../foreign-text/ssh.ts';
 import { buildRemoteShellCommand } from '../../transports/remote-shell.ts';
 import { targetRsh, targetSsh } from '../../transports/target-ssh.ts';

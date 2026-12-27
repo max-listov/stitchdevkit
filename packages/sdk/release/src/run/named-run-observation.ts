@@ -1,3 +1,4 @@
+import { mapConcurrently } from 'stitchkit/primitives';
 import type { probeProcessOwner } from 'stitchkit/process';
 import type { NodeNamedRun, NodeNamedRunSnapshot } from './named-run-contract.ts';
 import {
@@ -12,7 +13,7 @@ import {
 } from './named-run-store.ts';
 
 // On Darwin the owner probe can start ps. Bound the fan-out and share it across one PID's stages.
-const PROBE_BATCH = 8;
+const PROBES_AT_ONCE = 8;
 const MAX_LIVE_RUNS = 256;
 
 function processKey({ run, process }: NamedRunRecord): string {
@@ -54,18 +55,17 @@ export async function observeNamedRunDirectory(
     { run: NodeNamedRun; owner: 'live' | 'gone' | 'unknown' }
   >();
   const probes = new Map<string, ReturnType<typeof namedRunOwnerStatus>>();
-  for (let offset = 0; offset < ids.length; offset += PROBE_BATCH) {
-    await Promise.all(
-      ids.slice(offset, offset + PROBE_BATCH).map(async (id) => {
-        const record = await readNamedRunRecord(directory, id);
-        if (record === null) return;
-        const key = processKey(record);
-        const status = probes.get(key) ?? namedRunOwnerStatus(record, probe);
-        probes.set(key, status);
-        examined.set(id, { run: record.run, owner: await status });
-      }),
-    );
-  }
+  await mapConcurrently(ids, {
+    limit: PROBES_AT_ONCE,
+    run: async (id) => {
+      const record = await readNamedRunRecord(directory, id);
+      if (record === null) return;
+      const key = processKey(record);
+      const status = probes.get(key) ?? namedRunOwnerStatus(record, probe);
+      probes.set(key, status);
+      examined.set(id, { run: record.run, owner: await status });
+    },
+  });
   // Recheck after the complete census. A parent can end while we examine a later child.
   const active = new Map<string, NodeNamedRun>();
   for (const [id, { run, owner }] of examined) {

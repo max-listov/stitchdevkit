@@ -66,7 +66,7 @@ async function writeProjectWithDeployConfig(input: { runnerEntrypointExpr: strin
   return { root, declarationPath };
 }
 
-describe('devkit-release canonical releaseDeployConfig and dual-install delegation', () => {
+describe('devkit release canonical releaseDeployConfig and dual-install delegation', () => {
   test('accepts canonical releaseDeployConfig without runner.ts and refuses non-canonical runnerEntrypoint', async () => {
     const version = devkitVersion();
     const canonical = await writeProjectWithDeployConfig({

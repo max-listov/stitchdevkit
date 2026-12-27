@@ -1,4 +1,4 @@
-import { canonicalDigest } from '../../../../src/index.ts';
+import { canonicalDigest } from '../../../../src/canonical-json.ts';
 import type { RuntimeDefinition } from '../../contract/runtime-owner.ts';
 import { createRuntimeRestartPreview } from '../operation/restart-preview.ts';
 import type { RuntimeCatalogOwner } from '../target/catalog.ts';

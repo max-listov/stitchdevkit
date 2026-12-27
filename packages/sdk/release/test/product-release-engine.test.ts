@@ -7,10 +7,8 @@ import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { runRelease } from '../src/engine/release.ts';
 import { prepareReleaseSources } from '../src/engine/stages/prepare-sources.ts';
 import { syncSource } from '../src/engine/stages/sync.ts';
-import {
-  createNodeReleaseObservationExporter,
-  registerNodeReleaseObservationSource,
-} from '../src/node/observation/release-exporter.ts';
+import { registerNodeReleaseObservationSource } from '../src/node/observation/register-source.ts';
+import { createNodeReleaseObservationExporter } from '../src/node/observation/release-exporter.ts';
 import {
   type NodeReleaseRunsReadResult,
   NodeReleaseRunsReadResultSchema,

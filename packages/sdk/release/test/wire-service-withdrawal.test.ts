@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ServiceDescriptorSchema } from '@stitchwire/client/contracts';
-import { canonicalDigest } from '../../src/index.ts';
+import { canonicalDigest } from '../../src/canonical-json.ts';
 import { hostAppsPlatformPaths } from '../src/host-apps/paths.ts';
 import { readHostAppsProfile } from '../src/host-apps/profile.ts';
 import { runNodeServiceDeclare } from '../src/node/service/declare-cli.ts';

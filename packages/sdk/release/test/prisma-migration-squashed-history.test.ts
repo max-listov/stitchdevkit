@@ -7,20 +7,22 @@ import {
   createPrismaMigrationAdapter,
   PrismaMigrationAdapterInputSchema,
 } from '../src/adapters/prisma-migrations.ts';
+import { bunApi, defineApp, prisma } from '../src/app/define-app.ts';
 import { expandApp } from '../src/app/expand-app.ts';
-import { bunApi, defineApp, prisma } from '../src/app/index.ts';
 import { defineReleaseDeployConfig } from '../src/contract/deploy-config.ts';
 import { ReleaseProjectSchema } from '../src/contract/project-validation.ts';
+import { defineManagedApplicationRelease } from '../src/managed-application/managed-application-release.ts';
+import { bunApiRole } from '../src/managed-application/role-presets.ts';
+import {
+  buildReleaseExplain,
+  explainReleaseProject,
+} from '../src/release/project-explain.ts';
 import {
   assertReleasePlan,
-  buildReleaseExplain,
-  bunApiRole,
-  defineManagedApplicationRelease,
-  diffReleaseExplain,
-  explainReleaseProject,
   inspectReleasePlan,
-  parseReleaseExplain,
-} from '../src/index.ts';
+} from '../src/release/project-explain-assert.ts';
+import { diffReleaseExplain } from '../src/release/project-explain-diff.ts';
+import { parseReleaseExplain } from '../src/release/project-explain-schema.ts';
 import { runPreDeployChecks } from '../src/runner/pre-deploy-check.ts';
 import { portableProject } from './fixtures/portable-project.ts';
 
@@ -259,7 +261,7 @@ describe('createPrismaMigrationAdapter squashedMigrations configuration', () => 
       }),
       root,
     );
-    expect(expanded.project.database?.adapter.safetyPolicy().squashedMigrations).toEqual(
+    expect(expanded.project.database?.adapter.safetyPolicy()?.squashedMigrations).toEqual(
       SORTED_SQUASHED_MIGRATIONS,
     );
     const explain = buildReleaseExplain({

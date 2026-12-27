@@ -2,7 +2,8 @@ import { mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
-import { parseJsonOrNull, readTextOrNull } from '../../../src/index.ts';
+import { readTextOrNull } from '../../../src/fs-presence.ts';
+import { parseJsonOrNull } from '../../../src/json-text.ts';
 
 /*
  * A role's `restarts` means one thing on both supervisors: the restarts the supervisor made by

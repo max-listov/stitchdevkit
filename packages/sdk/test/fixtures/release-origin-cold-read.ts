@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { readReleaseOrigin } from '../../src/index.ts';
+import { readReleaseOrigin } from '../../src/release-origin-read.ts';
 
 const originRoot = Bun.argv[2];
 const publicKeyFile = Bun.argv[3];

@@ -41,7 +41,7 @@ async function prove(...defects: InstallerDefect[]) {
   });
 }
 
-/* Each defect alone reddens exactly the checks that exist for it. */
+/* Each defect reddens exactly the checks that exist for it. */
 const SEEN: Record<InstallerDefect, ProductInstallerCheck['id'][]> = {
   'no-signature-check': ['damaged-file', 'foreign-signature'],
   'no-checksum-check': ['damaged-file'],
@@ -56,6 +56,7 @@ const SEEN: Record<InstallerDefect, ProductInstallerCheck['id'][]> = {
     'damaged-file',
     'foreign-signature',
     'another-version',
+    'foreign-command',
     'two-at-once',
   ],
   'not-atomic': ['interruption'],
@@ -63,15 +64,22 @@ const SEEN: Record<InstallerDefect, ProductInstallerCheck['id'][]> = {
   'one-signature-only': ['two-signatures'],
   /* The command of a clean machine: it starts where the runtime is on PATH, and nowhere else. */
   'runtime-by-name': ['bare-terminal'],
+  'takes-any-file': ['foreign-command'],
 };
 
-describe('the proof of an installer', () => {
-  test('an installer that follows the contract passes every check', async () => {
-    const proof = await prove();
-    expect(proof.checks.filter(({ outcome }) => outcome !== 'passed')).toEqual([]);
-    expect(proof).toMatchObject({ ok: true, version: '1.1.0', olderVersion: '1.0.0' });
-  });
+/**
+ * A proof runs the installer many times over, so defects are proved together where no check is
+ * reddened by two of them: a red check then still names its one defect, and a check that no defect
+ * of the group explains still fails the test. Without a report nothing after the first check runs.
+ */
+const TOGETHER: ReadonlyArray<readonly InstallerDefect[]> = [
+  ['no-report'],
+  ['no-reason', 'not-atomic', 'one-signature-only', 'runtime-by-name'],
+  ['no-signature-check', 'downgrades', 'mkdir-lock', 'ignores-version', 'takes-any-file'],
+  ['no-checksum-check', 'no-lock'],
+];
 
+describe('the proof of an installer', () => {
   test('without ps nothing is judged: every check is not-run and says what is missing', async () => {
     const root = await roots('installable-proof-no-ps-');
     const programs = path.join(root, 'bin');
@@ -108,7 +116,7 @@ describe('the proof of an installer', () => {
     expect(proved.exitCode, proved.stderr).toBe(1);
     const proof = ProductInstallerProofSchema.parse(JSON.parse(proved.stdout));
     expect(proof.ok).toBe(false);
-    expect(proof.checks).toHaveLength(13);
+    expect(proof.checks).toHaveLength(17);
     for (const check of proof.checks)
       expect(check).toMatchObject({
         outcome: 'not-run',
@@ -116,26 +124,39 @@ describe('the proof of an installer', () => {
       });
   });
 
+  test('defects that share a proof redden no check in common, and every defect is in one', () => {
+    expect(TOGETHER.flat().sort()).toEqual([...InstallerDefectSchema.options].sort());
+    for (const defects of TOGETHER) {
+      const seen = defects.flatMap((defect) => SEEN[defect]);
+      expect(new Set(seen).size, defects.join(', ')).toBe(seen.length);
+    }
+  });
+
   /* Side by side: a proof waits far more than it computes. */
-  test('a defect of the installer reddens the check that exists for it, and no proof of it is green', async () => {
-    const proofs = await Promise.all(
-      Object.keys(SEEN).map(async (key) => {
-        const defect = InstallerDefectSchema.parse(key);
-        return { defect, proof: await prove(defect) };
-      }),
+  test('an installer that follows the contract passes every check, and a defect reddens the one that exists for it', async () => {
+    const [clean, ...proofs] = await Promise.all(
+      [[], ...TOGETHER].map(async (defects: readonly InstallerDefect[]) => ({
+        defects,
+        proof: await prove(...defects),
+      })),
     );
-    const failed = Object.fromEntries(
-      proofs.map(({ defect, proof }) => [
-        defect,
-        proof.checks.filter(({ outcome }) => outcome === 'failed').map(({ id }) => id),
-      ]),
-    );
-    expect(failed).toEqual(SEEN);
-    expect(proofs.filter(({ proof }) => proof.ok)).toEqual([]);
+    expect(clean?.proof.checks.filter(({ outcome }) => outcome !== 'passed')).toEqual([]);
+    expect(clean?.proof).toMatchObject({
+      ok: true,
+      version: '1.1.0',
+      olderVersion: '1.0.0',
+    });
+    for (const { defects, proof } of proofs) {
+      const failed = proof.checks.filter(({ outcome }) => outcome === 'failed');
+      expect(failed.map(({ id }) => id).sort(), defects.join(', ')).toEqual(
+        defects.flatMap((defect) => SEEN[defect]).sort(),
+      );
+      expect(proof.ok).toBe(false);
+    }
     /* What had no chance to run is named, not left out. */
-    const silent = proofs.find(({ defect }) => defect === 'no-report')?.proof;
+    const silent = proofs.find(({ defects }) => defects.includes('no-report'))?.proof;
     expect(silent?.checks.filter(({ outcome }) => outcome === 'not-run')).toHaveLength(
-      12,
+      16,
     );
   });
 });

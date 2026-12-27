@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { z } from 'zod';
-import { canonicalJson, DEVKIT_PACKAGE_NAME } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { DEVKIT_PACKAGE_NAME } from '../../../src/package-identity.ts';
 import { canonicalRepositoryPath, readGitText } from '../system/repository-path.ts';
 
 const JsonObjectSchema = z.record(z.string(), z.unknown());

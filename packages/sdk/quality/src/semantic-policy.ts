@@ -13,10 +13,17 @@ import {
   TypeDeclarations,
   type TypeModule,
 } from './semantic-empty-default-types.ts';
+import {
+  endlessTopLevelWaits,
+  forgottenAssertionAwaits,
+} from './semantic-forgotten-awaits.ts';
 import { forgottenBackticks } from './semantic-forgotten-backticks.ts';
 import { unexplainedLoads } from './semantic-load-on-demand.ts';
+import type { MarkedHit } from './semantic-marked-hits.ts';
 import { nameAliases } from './semantic-name-aliases.ts';
 import { runtimeNamespaces } from './semantic-namespaces.ts';
+import { programFoldersByHand } from './semantic-program-folder.ts';
+import { ProgramNames } from './semantic-program-names.ts';
 import {
   SEMANTIC_RULES,
   type SemanticRule,
@@ -35,10 +42,13 @@ import {
 } from './semantic-test-weakening.ts';
 import { uncheckedJsonTypes } from './semantic-unchecked-json.ts';
 import { legacyZodCalls } from './semantic-zod.ts';
+import {
+  inSkippedDirectory,
+  isSkippedDirectory,
+  ORIGINAL_SOURCE,
+} from './source-folders.ts';
 
-const SKIP_DIRECTORIES = new Set(['node_modules', 'dist', 'build', '.next', 'generated']);
 const SOURCE_EXTENSION = /\.[cm]?[jt]sx?$/;
-const ORIGINAL_SOURCE = /(?<!\.d)\.(?:ts|tsx)$/;
 const OPTIONS_BAG = /^(?:opts?|options|params)$/;
 const FUNCTION_TYPES = new Set([
   'FunctionDeclaration',
@@ -281,11 +291,6 @@ async function gitVisibleFiles(root: string): Promise<string[] | null> {
     .map((entry) => resolve(root, entry));
 }
 
-/** Whether a root-relative path lies in a directory no scan reads (dependencies, build output). */
-export function inSkippedDirectory(relative: string): boolean {
-  return relative.split('/').some((segment) => SKIP_DIRECTORIES.has(segment));
-}
-
 function insideSkippedDirectory(root: string, file: string): boolean {
   return inSkippedDirectory(file.slice(root.length + 1));
 }
@@ -316,7 +321,7 @@ export async function collectSourceFiles(
         return;
       }
       for (const entry of readdirSync(absolutePath)) {
-        if (!SKIP_DIRECTORIES.has(entry)) await visit(resolve(absolutePath, entry));
+        if (!isSkippedDirectory(entry)) await visit(resolve(absolutePath, entry));
       }
       return;
     }
@@ -345,6 +350,7 @@ export function findSemanticFindings(
   const root = options.root === undefined ? undefined : resolve(options.root);
   const types = new TypeDeclarations();
   const packageTypeCache = new Map<string, PackageModuleType>();
+  const programs = new ProgramNames();
   for (const file of files) {
     const source = readFileSync(file, 'utf8');
     const parsed = parseSync(file, source);
@@ -378,24 +384,25 @@ export function findSemanticFindings(
         }),
       );
     }
+    const { program, comments } = parsed;
+    const report = (rule: SemanticRuleId, hits: readonly MarkedHit[]) =>
+      findings.push(
+        ...hits.map((hit) => ({ rule, severity: 'error', file, ...hit }) as const),
+      );
+    report('forgotten-assertion-await', forgottenAssertionAwaits(program, source));
+    report('endless-top-level-await', endlessTopLevelWaits(program, source, comments));
     if (isProductSource(root === undefined ? file : relative(root, file))) {
-      for (const hit of unexplainedLoads(parsed.program, source, parsed.comments))
-        findings.push({ rule: 'load-on-demand-reason', severity: 'error', file, ...hit });
-      for (const hit of uncheckedJsonTypes(parsed.program, source, parsed.comments))
-        findings.push({ rule: 'unchecked-json-type', severity: 'error', file, ...hit });
-      for (const hit of forgottenBackticks(parsed.program, source, parsed.comments))
-        findings.push({ rule: 'forgotten-backticks', severity: 'error', file, ...hit });
-      for (const hit of serviceAppsInApplications(
-        parsed.program,
-        source,
-        parsed.comments,
-      ))
-        findings.push({
-          rule: 'service-app-in-applications',
-          severity: 'error',
-          file,
-          ...hit,
-        });
+      report('load-on-demand-reason', unexplainedLoads(program, source, comments));
+      report('unchecked-json-type', uncheckedJsonTypes(program, source, comments));
+      report('forgotten-backticks', forgottenBackticks(program, source, comments));
+      report(
+        'service-app-in-applications',
+        serviceAppsInApplications(program, source, comments),
+      );
+      report(
+        'program-folder-by-hand',
+        programFoldersByHand(program, source, comments, programs.of(file, root)),
+      );
     }
     for (const { node, detail } of legacyZodCalls(parsed.program)) {
       findings.push({

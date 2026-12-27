@@ -568,7 +568,7 @@ export async function createReleaseFixture(
       },
     },
   });
-  const nodeProfileFile = path.join(root, 'node-profile.json');
+  const nodeProfileFile = path.join(root, 'profile.json');
   await writeFile(
     nodeProfileFile,
     JSON.stringify({

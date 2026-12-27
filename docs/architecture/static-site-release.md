@@ -4,7 +4,7 @@ description: A release target without a process — a directory of ready files s
 type: architecture
 status: active
 created: 2026-11-12 10:39 +07:00
-updated: 2026-12-08 16:33 +04:00
+updated: 2026-12-26 05:40 +04:00
 ---
 
 # Releasing a static site
@@ -103,7 +103,7 @@ application (CalVer or SemVer in root `package.json` and `CHANGELOG.md`, sealed 
 The site's gates are the repository's gates, by the rule DevKit checks the repository by on an update: the
 commands of its `.devkit/gate.json`, or, for a repository without that file, the default gate of its
 `package.json` scripts (`check` and `test`, with `db:generate`, `lint` and `build` when present, and
-`bun devkit-quality check` when `.passport.json` declares rules and `lint` does not already run it). There is no
+`bun devkit quality check` when `.passport.json` declares rules and `lint` does not already run it). There is no
 second list in the declaration. The declaration imports the file, or the scripts and the passport, as JSON, and
 they travel in the runner to the node, so both machines plan the same gates:
 
@@ -282,6 +282,8 @@ description; files that did not change are hard links to the previous release in
 
 ## Readiness before the first release
 
+With `transport.default: 'local'` or `--local` the node is this machine: it is read without SSH.
+
 `bun scripts/release/runner.ts first-host` for a site checks both machines in one pass and
 changes nothing. On the producer's machine:
 
@@ -294,7 +296,7 @@ changes nothing. On the producer's machine:
 | `ignored-artifacts` | `.release-artifacts/` is ignored by Git; `devkit consumer-update` adds this to `.gitignore` itself |
 | `git-lfs` | a repository with files in Git LFS is released from a machine that has `git-lfs` and the objects |
 | `release-tree` | the commit holds every file the node reads from the release tree (`package.json`, `bun.lock`) |
-| `node-tools` | on the node `bun`, `git` and `tar` are available to non-interactive ssh |
+| `node-tools` | on the node `bun`, `git`, `tar`, `getfacl` and `setfacl` (package `acl`) are available to non-interactive ssh |
 
 On the node, this commit's runner, put there for the time of the question, reads its profile, nginx and
 disk:
@@ -304,8 +306,8 @@ disk:
 | `repository` | a bare repository at `repositoryRoot`; otherwise `git init --bare …` is printed |
 | `runtime-root` | the directory exists and is writable by this account |
 | `served-directory` | every directory above the site is traversable for the server's account (`o+x`) |
-| `domain-grant` | `routes.includeRoot` and a `routes.domainPolicies` entry for the deployment and the passport's domains; if the name is currently served by a hand-written file — `predecessor` with its path and current `sha256`, and the entry keeps everything this file did (otherwise — lines of losses and a ready entry) |
-| `route-logging` | a node with `routes.logging` — the site's route declares `route.logging` |
+| `domain-grant` | `routes.includeRoot`, an address in `routes.exposureAddresses` for the exposure of the site, and a `routes.domainPolicies` entry for the deployment and the passport's domains; if the name is currently served by a hand-written file — `predecessor` with its path and current `sha256`, and the entry keeps everything this file did (otherwise — lines of losses and a ready entry) |
+| `route-logging` | a node with `routes.logging` — the site's route declares `route.logging`; `staticSite()` declares it by itself |
 
 For every failed check a command or a ready profile entry (with the
 computed `sha256` of the previous vhost) is printed. The answer `ready` comes when all checks of both machines

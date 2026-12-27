@@ -77,7 +77,7 @@ interface ReleaseSiteAddressDeclaration {
 /**
  * A runner DevKit generates from the project's declaration, for a project that keeps no runner
  * file: `runnerEntrypoint` is then the path the generated runner takes beside the declaration,
- * which is not on disk, and `program` is what runs it again (the `devkit-release` command).
+ * which is not on disk, and `program` is what runs it again (the `devkit release` command).
  */
 export interface GeneratedReleaseRunner {
   /** Absolute path of the declaration module the runner imports. */
@@ -93,7 +93,7 @@ export interface GeneratedReleaseRunner {
 /**
  * A deploy configuration. The release machine runs one whose project is bound to its node and
  * reachable by the binding's alias (the default); a declaration states one whose project is the
- * repository half, and `devkit-release` binds it before any command that needs the node.
+ * repository half, and `devkit release` binds it before any command that needs the node.
  */
 export interface ReleaseDeployConfig<
   Project extends RepositoryReleaseProject = ReachableReleaseProject,

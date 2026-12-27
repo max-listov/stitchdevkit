@@ -2,11 +2,9 @@ import { expect } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import {
-  mkdirExactMode,
-  readInstalledConsumerUpdateController,
-  writeFileExactMode,
-} from '../../src/index.ts';
+import { readInstalledConsumerUpdateController } from '../../src/consumer-update/owner-state.ts';
+import { mkdirExactMode } from '../../src/exact-mode-directory.ts';
+import { writeFileExactMode } from '../../src/exact-mode-file.ts';
 import { installedConsumerUpdateControllerFile } from '../src/consumer-update/controller-install.ts';
 import { hostAppsPlatformPaths } from '../src/host-apps/paths.ts';
 import { readNodeUpdateStatus } from '../src/node/update/status.ts';

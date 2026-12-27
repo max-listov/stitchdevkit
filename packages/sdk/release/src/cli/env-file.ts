@@ -1,7 +1,8 @@
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
-import { isMissing, lstatOrNull, mkdirExactMode } from '../../../src/index.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { isMissing, lstatOrNull } from '../../../src/fs-presence.ts';
 import { engineReservedEnvironmentNames } from '../contract/deployment-environment-names.ts';
 import {
   assertReleaseEnvironmentFile,
@@ -170,4 +171,32 @@ export async function writeEnvFileAtomic(
     if (!isMissing(error)) throw error;
   }
   await writeFileAtomic(resolved, content, { mode: 0o600, durability: 'directory' });
+}
+
+export const InstalledEnvironmentSchema = z.strictObject({
+  schema: z.literal('environment-installed/v1'),
+  file: z.string().min(1),
+  keys: z.array(z.string().min(1)),
+});
+
+/**
+ * Bring the private file of a deployment to what its first release needs: the entries of `from` over
+ * those it holds, or an empty file where there is none and nothing is given. Answers with names alone.
+ */
+export async function installEnvironmentFile(
+  environmentFile: string,
+  from: string | null,
+): Promise<z.infer<typeof InstalledEnvironmentSchema>> {
+  const incoming = from === null ? {} : readEnvironmentDocument(from);
+  const held = await readEnvFileKeys(environmentFile);
+  if (from !== null || !held.present)
+    await writeEnvFileAtomic(environmentFile, {
+      ...(await readExistingEnvEntries(environmentFile)),
+      ...incoming,
+    });
+  return {
+    schema: 'environment-installed/v1',
+    file: environmentFile,
+    keys: (await readEnvFileKeys(environmentFile)).keys,
+  };
 }

@@ -1,6 +1,6 @@
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
-import { canonicalJson } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import type { ReleaseObservationIdentity } from '../contract/observation.ts';
 import {
   runStageCommand,
@@ -15,6 +15,8 @@ import {
 import { nodeObservationStateRootForContext } from '../host-apps/paths.ts';
 import { readHostAppsProfile } from '../host-apps/profile.ts';
 import { resolveHostAppsProfileFile } from '../host-apps/profile-location.ts';
+import { removeCertificate } from '../node/address/certbot.ts';
+import { withdrawDomainGrants } from '../node/address/domain-grant.ts';
 import { retireNodeReleaseObservationSource } from '../node/observation/source-retirement.ts';
 import {
   createDefaultNginxFragmentDriver,
@@ -98,7 +100,8 @@ export async function createInstalledDeploymentRetirementDriver(
   return {
     /**
      * Traffic first. A node that owns no part of the nginx tree owns no route to
-     * remove, and that is a complete answer rather than a silent skip.
+     * remove, and that is a complete answer rather than a silent skip. The names this node gave the
+     * deployment are free again once nothing serves them.
      */
     async removeRoute(identity) {
       if (!includeRoot) return;
@@ -110,6 +113,13 @@ export async function createInstalledDeploymentRetirementDriver(
         driver:
           input.nginx ??
           createDefaultNginxFragmentDriver(profile.routes?.executable ?? 'nginx'),
+      });
+      await withdrawDomainGrants({
+        identity,
+        profileFile,
+        stateRoot,
+        removeCertificate: (certificate) =>
+          removeCertificate({ ...certificate, capture }),
       });
     },
 

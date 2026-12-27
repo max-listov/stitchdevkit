@@ -3,8 +3,10 @@ import { open, readdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
+import { canonicalJson } from '../../../../src/canonical-serialization.ts';
+import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
 import { isMissing } from '../../../../src/fs-presence.ts';
-import { canonicalJson, mkdirExactMode, Sha256HexSchema } from '../../../../src/index.ts';
+import { Sha256HexSchema } from '../../../../src/wire-primitives.ts';
 import { readObservationJournalRecord } from '../observation/observation-journal.ts';
 import {
   type NodeReleaseSourceEvidence,

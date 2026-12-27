@@ -4,16 +4,17 @@ import net from 'node:net';
 import path from 'node:path';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { absentPath, temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { stageBundleBuild } from '../src/desktop-dev/bundle-stage.ts';
 import {
   type DesktopDevStackInput,
-  DevLogWriter,
   defineDesktopDevStack,
+} from '../src/desktop-dev/contract.ts';
+import { DevLogWriter } from '../src/desktop-dev/log-writer.ts';
+import { inspectBuildActivity, readLogTail } from '../src/desktop-dev/readiness.ts';
+import {
   findSocketListener,
-  inspectBuildActivity,
   parseSocketListenerFromLsof,
-  readLogTail,
-  stageBundleBuild,
-} from '../src/desktop-dev/index.ts';
+} from '../src/desktop-dev/single-instance.ts';
 
 const tempRoot = temporaryRoots();
 

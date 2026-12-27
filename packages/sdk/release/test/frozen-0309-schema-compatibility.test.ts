@@ -19,8 +19,9 @@ import {
   pauseStandsForRun,
   RELEASE_MEMORY_PAUSES,
 } from '../src/node/memory/stand-pause.ts';
-import { ReleaseMemoryFileSchema } from '../src/node/policy/release-memory-contract.ts';
+import { changeStandLists } from '../src/node/settings/stand-lists.ts';
 import { boundReleaseProject } from './fixtures/bound-release-project.ts';
+import { releaseMemory } from './fixtures/release-memory-systemd-fixture.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 const tempRoot = temporaryRoots();
@@ -85,34 +86,37 @@ const Frozen0309SnapshotV3Schema = z
   .loose();
 
 describe('frozen 0.309 schema compatibility and removed-contract refusals', () => {
-  test('release-memory/v1 emitted by 0.310+ parses under frozen 0.309 schema; unknown legacy pause/keep keys are refused', () => {
-    const policy = ReleaseMemoryFileSchema.parse({
+  test('the list of stands written for an older DevKit parses under its frozen schema', async () => {
+    const root = await tempRoot('release-memory-0309-');
+    await changeStandLists({
+      settingsDirectory: root,
+      entries: [
+        { unit: 'shop-web-dev.service', list: 'pause-stands', reason: 'dev watcher' },
+        {
+          unit: 'shop-db-dev.service',
+          list: 'keep-stands',
+          reason: 'shared local database',
+        },
+      ],
+      slice: 'dev-stands.slice',
+      why: 'the test',
+    });
+    expect(
+      Frozen0309ReleaseMemoryFileSchema.parse(
+        JSON.parse(await readFile(path.join(root, 'release-memory.json'), 'utf8')),
+      ),
+    ).toEqual({
       schema: 'release-memory/v1',
       pauseSystemd: [{ unit: 'shop-web-dev.service', reason: 'dev watcher' }],
       keepSystemd: [{ unit: 'shop-db-dev.service', reason: 'shared local database' }],
       systemdSlice: 'dev-stands.slice',
     });
-    expect(Frozen0309ReleaseMemoryFileSchema.parse(policy)).toEqual(policy);
-
-    const legacyPause = ReleaseMemoryFileSchema.safeParse({
-      schema: 'release-memory/v1',
-      pauseLegacy: [{ name: 'shop-dev', reason: 'legacy' }],
-    });
-    expect(legacyPause.success).toBe(false);
-
-    const legacyKeep = ReleaseMemoryFileSchema.safeParse({
-      schema: 'release-memory/v1',
-      pauseSystemd: [{ unit: 'shop-web-dev.service', reason: 'dev watcher' }],
-      keepLegacy: [{ name: 'shop-worker', reason: 'legacy' }],
-    });
-    expect(legacyKeep.success).toBe(false);
   });
 
   test('pauseStandsForRun always writes standKinds compatible with 0.309; legacy pause records without systemd are refused', async () => {
     const root = await tempRoot('frozen-0309-pause-');
     const records = path.join(root, RELEASE_MEMORY_PAUSES);
-    const memory = ReleaseMemoryFileSchema.parse({
-      schema: 'release-memory/v1',
+    const memory = releaseMemory({
       pauseSystemd: [{ unit: 'shop-web-dev.service', reason: 'dev watcher' }],
     });
     const online = new Set(['shop-web-dev.service']);

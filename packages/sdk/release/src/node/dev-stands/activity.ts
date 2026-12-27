@@ -8,20 +8,21 @@ import {
   type Stats,
 } from 'node:fs';
 import path from 'node:path';
-import { isMissing } from '../../../../src/index.ts';
-import { readRunAdmissions } from '../../run/admission.ts';
+import { isMissing } from '../../../../src/fs-presence.ts';
 import { admissionProcessIsHeld } from '../../run/admission-process.ts';
+import { readRunAdmissions } from '../../run/admission-registry.ts';
 import { sliceCgroupPath } from '../../run/envelope.ts';
 import { liveRunScopes } from '../../run/scope-census.ts';
 import { ownCgroup } from '../../system/cgroup-memory.ts';
 import { canonicalRepositoryPath } from '../../system/repository-path.ts';
 import { readNodeRunPolicy } from '../run-policy.ts';
-import type {
-  DevStandActivityObservation,
-  DevStandRoleObservation,
-  DevStandState,
-  DevStandStoredState,
-  NodeDevStandDeclaration,
+import {
+  activePinOf,
+  type DevStandActivityObservation,
+  type DevStandRoleObservation,
+  type DevStandState,
+  type DevStandStoredState,
+  type NodeDevStandDeclaration,
 } from './contract.ts';
 import { DEV_STAND_PARKING_PREFIX } from './recoverable-path-validation.ts';
 
@@ -448,8 +449,8 @@ export function computeDevStandState(input: {
   | { state: Exclude<DevStandState, 'hot'>; since: string } {
   const nowMs = input.now.getTime();
   const nowIso = input.now.toISOString();
-  const pin = input.stored?.pin ?? null;
-  if (pin && Date.parse(pin.until) > nowMs) {
+  const pin = activePinOf(input.stored, nowMs);
+  if (pin !== null) {
     return { state: 'pinned', since: pin.setAt };
   }
   if (input.roles.some((role) => role.status === 'unknown')) {

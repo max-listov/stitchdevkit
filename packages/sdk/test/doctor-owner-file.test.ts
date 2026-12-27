@@ -4,9 +4,9 @@ import path from 'node:path';
 import { needs, testRequiring } from '../../../test/fixtures/native-required.ts';
 import { requireProcessSync, runProcess } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
+import { verifySelf } from '../src/accountability/verify.ts';
 import { doctorConsumer } from '../src/doctor.ts';
 import { ownerFileCheck, parseZoneinfoSymlinkTarget } from '../src/doctor-owner-check.ts';
-import { verifySelf } from '../src/index.ts';
 import { CURRENT_PACKAGE_SUPPLY } from '../src/package-supply-contract.ts';
 
 const tempRoot = temporaryRoots();
@@ -255,7 +255,7 @@ describe('ownerFileCheck', () => {
   });
 });
 
-describe('devkit-doctor owner-file integration', () => {
+describe('devkit doctor owner-file integration', () => {
   test('keeps verified consumers ready on matching or missing owner file, warns on macOS drift, and exits 1 with the path on broken JSON', async () => {
     const consumer = await createVerifiedNpmConsumer();
     const xdg = await tempRoot('owner-check-cli-');

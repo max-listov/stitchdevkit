@@ -5,8 +5,8 @@ import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import {
   consumerOriginProfilePath,
   readConsumerOriginProfile,
-  writeConsumerOriginProfile,
-} from '../src/index.ts';
+} from '../src/consumer-update/origin-profile.ts';
+import { writeConsumerOriginProfile } from '../src/consumer-update/origin-profile-write.ts';
 
 const tempRoot = temporaryRoots();
 

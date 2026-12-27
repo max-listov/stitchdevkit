@@ -8,17 +8,17 @@ import {
 } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
+import { listProcessTable } from '../src/desktop-dev/app-process.ts';
+import { runDesktopDevBundle } from '../src/desktop-dev/bundle-runner.ts';
 import {
   copyFileWithCloneFallback,
   defaultBundleStageToolPorts,
-  defineDesktopDevStack,
-  isDesktopDevError,
-  listProcessTable,
-  openLogFifo,
-  runDesktopDevBundle,
   stageBundleBuild,
-  swapAppBundle,
-} from '../src/desktop-dev/index.ts';
+} from '../src/desktop-dev/bundle-stage.ts';
+import { swapAppBundle } from '../src/desktop-dev/bundle-swap.ts';
+import { defineDesktopDevStack } from '../src/desktop-dev/contract.ts';
+import { isDesktopDevError } from '../src/desktop-dev/errors.ts';
+import { openLogFifo } from '../src/desktop-dev/log-fifo.ts';
 
 const tempRoot = temporaryRoots();
 

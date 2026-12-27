@@ -77,7 +77,7 @@ export const TYPE_BESIDE =
 
 /** The root of `stitchdevkit`. */
 export const CORE_ROOT: PublicList = {
-  ConsumerGateDeclaration: TYPE_BESIDE,
+  ConsumerGateDeclaration: null,
   ConsumerReceipt: TYPE_BESIDE,
   ConsumerUpdateApplyOutcome: TYPE_BESIDE,
   ConsumerUpdateResult: TYPE_BESIDE,
@@ -102,7 +102,7 @@ export const CORE_ROOT: PublicList = {
   CommandOutput: null,
   CommandSpec: null,
   CommandStartError: null,
-  ConsumerGateDeclarationSchema: CONSUMER_SCAN,
+  ConsumerGateDeclarationSchema: null,
   ConsumerInstallDeclaration: null,
   ConsumerInstallDeclarationSchema: null,
   ConsumerMechanicalMigration: TYPE_BESIDE,
@@ -138,8 +138,7 @@ export const CORE_ROOT: PublicList = {
   GateToolIdentity: null,
   GateToolIdentitySchema: null,
   GitShaSchema: null,
-  OffsetInstantSchema:
-    'the offset form of the instant, beside UtcInstantSchema in the wire-primitives table of docs/architecture/package-boundaries.md; the only reader in this repository is Quality, which takes it from the module, not from the root',
+  OffsetInstantSchema: null,
   OriginFreshness: null,
   OriginFreshnessSchema: null,
   PackageArtifactManifestSchema: null,
@@ -154,8 +153,7 @@ export const CORE_ROOT: PublicList = {
   RunScratch: null,
   RunScratchCleanupOperation:
     'the measured cleanup callback payload for scratch consumers',
-  RunScratchCleanupOperationSchema:
-    'validates the measured cleanup callback payload for scratch consumers',
+  RunScratchCleanupOperationSchema: null,
   Sha256HexSchema: null,
   SuitePackage: null,
   SuiteVerificationResultSchema: null,
@@ -167,7 +165,7 @@ export const CORE_ROOT: PublicList = {
   assertPackedPackageContract: null,
   assertSuiteManifestIntact: null,
   verifyInstalledRelease: null,
-  InstalledRelease: null,
+  InstalledRelease: SIGNATURE_TYPE,
   OriginInstalledRelease: SIGNATURE_TYPE,
   NpmInstalledRelease: SIGNATURE_TYPE,
   restoreDevkitArchive: null,
@@ -291,7 +289,9 @@ export const RUNTIME_ROOT: PublicList = {
   notifySystemdReady: RUNTIME_CONTRACT,
   SystemdNotifyOutcome: RUNTIME_CONTRACT,
   applicationStateRoot: null,
-  RELEASE_STATE_ROOT_ENV: RUNTIME_CONTRACT,
+  RELEASE_STATE_ROOT_ENV: null,
+  releaseGateHandoffDir: null,
+  RELEASE_GATE_HANDOFF_DIR_ENV: RUNTIME_CONTRACT,
 };
 
 /** The Quality verdict entry; other Quality contracts have deliberate leaf exports. */

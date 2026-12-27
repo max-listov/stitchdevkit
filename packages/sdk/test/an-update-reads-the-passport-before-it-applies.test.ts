@@ -66,7 +66,7 @@ describe('an update reads the passport before it applies', () => {
       packageContents: reported,
       apply: false,
     });
-    expect(preview).toMatchObject({ removed: 'rules.fieldOrder', applied: false });
+    expect(preview).toMatchObject({ removed: ['rules.fieldOrder'], applied: false });
     expect(preview?.note).toContain('nothing here needs an entry of its own');
     expect(reported.size).toBe(0);
 
@@ -115,6 +115,47 @@ describe('an update reads the passport before it applies', () => {
     expect(contents.size).toBe(0);
   });
 
+  test('entries that repeat the suite go in the same step, and the words around them stay', async () => {
+    const text = `{
+  // the project's own declaration
+  "schemaVersion": 1,
+  "identity": { "repositoryId": "owner/repo" },
+  "rules": {
+    "requiredFields": [
+      { "field": "participants", "since": "2026-09-01" },
+      // asked by the owner
+      { "field": "completed", "since": "2026-09-01", "stages": ["done"] },
+      { "field": "description", "since": "2026-09-01" }
+    ],
+    "headerFields": [{ "field": "impact", "reason": "what a reader gets" }],
+    "biomeProfile": "strict"
+  }
+}
+`;
+    const root = await consumer(text);
+    const contents = new Map<string, string>();
+    const { passport } = await planPassportMigration({
+      consumerRoot: root,
+      packageContents: contents,
+      apply: true,
+    });
+    expect(passport).toMatchObject({
+      applied: true,
+      removed: [
+        'rules.headerFields impact',
+        'rules.requiredFields participants',
+        'rules.requiredFields description',
+      ],
+    });
+    const written = contents.get(path.join(root, '.passport.json')) ?? '';
+    expect(written).toContain("// the project's own declaration");
+    expect(written).toContain('// asked by the owner');
+    expect(parsePassport({ text: written, root }).rules).toEqual({
+      requiredFields: [{ field: 'completed', since: '2026-09-01', stages: ['done'] }],
+      biomeProfile: 'strict',
+    });
+  });
+
   test('any other refusal of the passport stops the update in the suite’s own words', async () => {
     const root = await consumer({ ...identity, unknownSection: true });
     await expect(
@@ -129,7 +170,7 @@ describe('an update reads the passport before it applies', () => {
   test('an apply without --align refuses before it touches the consumer', async () => {
     const migration: ConsumerPassportMigration = {
       file: '.passport.json',
-      removed: 'rules.fieldOrder',
+      removed: ['rules.fieldOrder'],
       applied: false,
       note: 'rules.fieldOrder is removed',
     };

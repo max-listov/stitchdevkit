@@ -5,10 +5,8 @@ import type { TemporaryRoot } from '../../../../test/fixtures/temp-root.ts';
 import { HostAppsProfileSchema } from '../src/host-apps/profile.ts';
 import { ApplicationStopReadyEventSchema } from '../src/managed-application/application-stop-ready-contract.ts';
 import { appendObservationEvent } from '../src/node/observation/observation-journal.ts';
-import {
-  createNodeReleaseObservationExporter,
-  registerNodeReleaseObservationSource,
-} from '../src/node/observation/release-exporter.ts';
+import { registerNodeReleaseObservationSource } from '../src/node/observation/register-source.ts';
+import { createNodeReleaseObservationExporter } from '../src/node/observation/release-exporter.ts';
 import { ReleaseLifecycleEventSchema } from '../src/release/lifecycle-events-contract.ts';
 import { ReleaseVerifiedEventV4Schema } from '../src/release/verified-release-event-contract.ts';
 

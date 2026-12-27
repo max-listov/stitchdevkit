@@ -13,15 +13,13 @@ import {
 } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { canonicalJson } from '../../src/index.ts';
+import { canonicalJson } from '../../src/canonical-serialization.ts';
 import { loadOnDemand } from '../../src/load-on-demand.ts';
 import { HostAppsIdentityCutoverReceiptSchema } from '../src/host-apps/identity-cutover-contract.ts';
 import { appendObservationEvent } from '../src/node/observation/observation-journal.ts';
 import { roots } from '../src/node/observation/observation-journal-layout.ts';
-import {
-  createNodeReleaseObservationExporter,
-  registerNodeReleaseObservationSource,
-} from '../src/node/observation/release-exporter.ts';
+import { registerNodeReleaseObservationSource } from '../src/node/observation/register-source.ts';
+import { createNodeReleaseObservationExporter } from '../src/node/observation/release-exporter.ts';
 import { identityKey, indexFile } from '../src/node/observation/release-identity.ts';
 import { withObservationIndexLock } from '../src/node/observation/release-state.ts';
 import { verifyNodeSourceEvidence } from '../src/node/observation/source-evidence-verification.ts';

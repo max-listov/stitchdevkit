@@ -2,15 +2,14 @@ import { readFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
+import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
 import {
   ignoreMissing,
   isMissing,
-  mkdirExactMode,
   readdirOrEmpty,
   readTextOrNull,
-  Sha256HexSchema,
-  UtcInstantSchema,
-} from '../../../../src/index.ts';
+} from '../../../../src/fs-presence.ts';
+import { Sha256HexSchema, UtcInstantSchema } from '../../../../src/wire-primitives.ts';
 import {
   RuntimeDefinitionSchema,
   RuntimeObservedIdentitySchema,

@@ -16,10 +16,7 @@ import {
 } from '../src/deployment/deployment-traffic.ts';
 import { NodeRouteDomainPolicySchema } from '../src/node/route/domain-policy.ts';
 import { inspectTrafficSwitchNode } from '../src/traffic-switch/node-inspect.ts';
-import {
-  TRAFFIC_SWITCH_POLICY_SCHEMA,
-  trafficSwitchNodeLayout,
-} from '../src/traffic-switch/node-layout.ts';
+import { trafficSwitchNodeLayout } from '../src/traffic-switch/node-layout.ts';
 import {
   memoizedEffectiveNginx,
   projectOwnedRoutesThroughSwitch,
@@ -28,6 +25,7 @@ import {
 import { readExpectedSwitchServices } from '../src/traffic-switch/node-services.ts';
 import { askNodeDeploymentTraffic } from '../src/transports/node-ask.ts';
 import { boundReleaseProject } from './fixtures/bound-release-project.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 import {
   HandoffSystemdDriver,
   makeHandoffProject,
@@ -925,11 +923,10 @@ describe('project-owned nginx vhosts behind devkit-switch', () => {
     ]);
     const baseLayout = trafficSwitchNodeLayout({ targetRoot: dir });
     const layout = { ...baseLayout, controlSocket: path.join(dir, 'run/control.sock') };
-    await mkdir(path.dirname(layout.policyFile), { recursive: true });
-    await writeFile(
-      layout.policyFile,
-      JSON.stringify({ schema: TRAFFIC_SWITCH_POLICY_SCHEMA, listen: LISTEN }),
-    );
+    await mkdir(layout.settingsDirectory, { recursive: true });
+    await writeNodeSettings(layout.settingsDirectory, {
+      'traffic-switch': { listen: LISTEN },
+    });
     await mkdir(path.dirname(layout.serviceUnitFile), { recursive: true });
     await writeFile(layout.serviceUnitFile, '[Service]\n');
     await mkdir(path.dirname(layout.controlSocket), { recursive: true });

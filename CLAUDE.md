@@ -24,7 +24,9 @@ typecheck under both `Bundler` and `NodeNext` with `skipLibCheck: false` without
 Quality modules import the core relatively, and a resource string that names an emitted file
 (`Bun.resolveSync('./x.js', …)`) keeps `.js`.
 `test/relative-imports-name-their-file.test.ts` refuses an extensionless, directory or
-`.js`-for-`.ts` specifier anywhere in `packages`, `scripts` and `test`.
+`.js`-for-`.ts` specifier anywhere in `packages`, `scripts` and `test`. It also refuses a relative import of an
+`index.ts` outside another `index.ts`: those files are the lists the package publishes, and one function taken
+through a list loads every module it names, in each test and at each start of a command.
 
 Import types at the top of the file with `import type`, not inline `import('module').Type`
 or `typeof import('module').export` in signatures and aliases. Type-only imports add no
@@ -125,13 +127,14 @@ the snapshot it proved. A tree that changed is gated again before it is released
 
 A dependency that is not published yet is taken from its tree: put `"<name>": "file:<archive.tgz>"`
 into the root `overrides`, keep the ordinary pin in `packages/sdk/package.json`, and the archive must
-carry the pinned version. The gate then installs that archive everywhere, the consumers its tests make
+carry the pinned version. A dev build of the dependency (`-dev.s<12 hex>`) keeps its own version: the pin
+names the release it will become, and the gate serves the build under that number. The gate then installs that archive everywhere, the consumers its tests make
 included (`scripts/gate-tree-packages.ts`): a registry of the run answers the pinned version with the
 archive and passes everything else on to npm. A green gate does not wait for the dependency's release;
 DevKit's own release does, and refuses with `release-package-not-published` before its first stage.
 
 A green run writes the checkout's freshness receipt under its mode, whole or selective, and
-`devkit-quality gate-status` answers from it whether the tree is still the one the last whole gate
+`devkit quality gate-status` answers from it whether the tree is still the one the last whole gate
 proved (`gate: fresh`, exit 0; `gate: STALE` with the changed files, exit 1): it asks for a whole
 gate, so a selective receipt reads as stale there. The manifest is taken from the snapshot before
 the stages, so an edit during the run reads as stale; a selective run never replaces a whole
@@ -139,13 +142,13 @@ receipt of the same tree, and a run with `DEVKIT_GATE_SKIP_FRESHNESS_RECEIPT=1` 
 its proof (section "Release order"). The receipt belongs to the checkout's owner
 (`resolveGateFreshnessStore`): a gate started through `sudo` writes it into the owner's
 `~/.local/state` and gives the owner what it creates, so the owner and root read the same file. A
-receipt that cannot be written is said and leaves the run green; `devkit-verify --gate`
+receipt that cannot be written is said and leaves the run green; `devkit verify --gate`
 writes one only from a gate it executed, never from a reused attestation.
 
 A gate run takes the node's one run place through the package (`withNodeRunPlace`), the same place a
-project's own suite takes through `devkit-run`, so the two are counted together. A place
+project's own suite takes through `devkit run`, so the two are counted together. A place
 already held, or another run before it in the node's line, puts the run in that line: it says whom
-it waits for and starts by itself on its turn, the higher priority of `run-priorities.json` first and
+it waits for and starts by itself on its turn, the higher number of the setting `priorities` first and
 then the earlier arrival (`docs/architecture/shared-run-admission.md`). It waits two hours unless
 `DEVKIT_GATE_WAIT_SECONDS=<seconds>` names another limit; `0` refuses at once. Nobody asks a
 neighbour to pause by letter: the line is the coordination.
@@ -278,10 +281,9 @@ release.
 
 Memory for a heavy run belongs to the node run admission, not to the release: the gates take it like
 any heavy run (`packages/sdk/release/src/node/memory/run-headroom.ts`). A run that has the node's place
-and is short of memory pauses the systemd stands the machine names — `release-memory.json` beside the node
-profile, `{ "schema": "release-memory/v1", "pauseSystemd": [{ "unit", "reason" }] }` — and reads the node
+and is short of memory pauses the systemd stands the machine names in the setting `pause-stands` and reads the node
 once more. Still short, it gives the stands back at once; it waits when another run holds the memory,
-and refuses at once when nothing waiting could free it. No file, nothing is paused.
+and refuses at once when nothing waiting could free it. No setting, nothing is paused.
 
 Paused stands start again when the run ends, whatever the outcome; each pause and return is a line
 of the run's output. Each pause is recorded under the node's run admission root before the first
@@ -291,19 +293,17 @@ reads the records next (`bun run status`, the next heavy run) starts once more a
 up on, and names one that fell again. A returned stand nobody has judged yet is said and is not green,
 and none is judged while another run holds stands paused.
 
-A machine lists every stand it may stop under `pauseSystemd`, and under `keepSystemd` (same shape)
-every stand it keeps running, with optional `systemdSlice` for slice drift checks. A run that pauses
+A machine lists every stand it may stop under `pause-stands`, and under `keep-stands` every stand it
+keeps running, with optional `stand-slice` for slice drift checks. A run that pauses
 and `bun run status` both say where those lists and systemd have parted, and an entry systemd does
-not have loaded is not green. A stand in both lists is refused when the file is read.
+not have loaded is not green. A stand is never put into both lists.
 
-`run-envelope.json`, `release-memory.json` and `run-priorities.json` are machine-local configuration
-under `/etc/stitchdevkit/` and are never stored in a DevKit repository. On the machine itself, the
-installed `node-policy` command judges and writes them (`node-policy show`, `node-policy check`,
-`node-policy write --file <file>` / `--from <dir>`, `node-policy set --memory-mb <n>`): the envelope
-against the machine's published memory layout (`/var/lib/fleet/host-resources.json`, refused by name
-when the machine has none), the list of stands against systemd, and priorities against their
-schema. One refusal writes nothing, writes are atomic (mode 644), and replaced revisions are archived
-locally under `<stateRoot>/node-policy-history/` (`docs/architecture/shared-run-admission.md`).
+The settings of a machine lie in one `settings.json` (`/etc/stitchdevkit` on Linux,
+`~/.config/stitchdevkit` on macOS) and are never stored in a DevKit repository. `devkit settings` shows
+and changes every one of them on the machine itself, with a reason, and judges a value before it writes:
+the budget against the machine's published memory layout (`/var/lib/fleet/host-resources.json`, refused
+by name when the machine has none), the lists of stands against systemd, the rest against their schemas.
+A refused value leaves the previous in force (`docs/architecture/node-settings.md`).
 
 The tag belongs to the `tag` stage; do not create or move it by hand. A published tag is never
 moved: a tag on origin that names another commit refuses with `release-tag-moved`, and one that

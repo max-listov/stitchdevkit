@@ -119,7 +119,7 @@ export function invalidGateDeclarationMessage(consumerRoot: string): string {
 
 /**
  * Refuses a first installation that has no gates to be verified by. The gates are the ones
- * `devkit-verify --gate` runs: `.devkit/gate.json` when the repository declares it, else the
+ * `devkit verify --gate` runs: `.devkit/gate.json` when the repository declares it, else the
  * default gate of its `package.json` scripts (`resolveConsumerGateDeclaration`), so a repository
  * with `check` and `test` installs without writing a declaration.
  */

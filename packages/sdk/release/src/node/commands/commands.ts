@@ -134,10 +134,10 @@ export const NODE_COMMANDS = literalTable({
     source: 'release/src/node/dev-stands/cli.js',
     effect: 'mutate',
   },
-  /* Inspect, judge and write this node's own run-envelope, release-memory and run-priorities files. */
-  policy: {
-    command: 'node-policy',
-    source: 'release/src/node/policy/cli.js',
+  /* Show the line for this node's run places, and put a project or one run first in it for a time. */
+  runQueue: {
+    command: 'node-run-queue',
+    source: 'release/src/node/run-queue-cli.js',
     effect: 'mutate',
   },
   /* Report active, orphaned, and settling stand pauses plus recent pause history; reads only. */

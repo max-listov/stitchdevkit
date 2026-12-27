@@ -4,8 +4,8 @@ import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { devkitVersion } from '../../src/devkit-version.ts';
 import { devkitPackageRoot } from '../../src/package-root.ts';
+import { bunApi, bunWorker, defineApp, nextApp, prisma } from '../src/app/define-app.ts';
 import { expandApp } from '../src/app/expand-app.ts';
-import { bunApi, bunWorker, defineApp, nextApp, prisma } from '../src/app/index.ts';
 import { runDevkitRelease } from '../src/runner/release-runner-bin.ts';
 
 const tempRoot = temporaryRoots();
@@ -75,6 +75,7 @@ describe('short declaration D4 & D5 shapes, defaults and multi-environment selec
     await writeJson(path.join(root, 'package.json'), {
       name: 'my-bot',
       version: '2026.12.09.1',
+      release: { kind: 'patch', audience: [], migration: '' },
       private: true,
       scripts: {
         check: 'true',
@@ -178,6 +179,7 @@ describe('short declaration D4 & D5 shapes, defaults and multi-environment selec
           owner: 'node-owned',
           ordinary: { errorLevel: 'warn' },
           security: 'node-owned',
+          optional: true,
         },
       },
       {
@@ -190,6 +192,7 @@ describe('short declaration D4 & D5 shapes, defaults and multi-environment selec
           owner: 'node-owned',
           ordinary: { errorLevel: 'warn' },
           security: 'node-owned',
+          optional: true,
         },
       },
     ]);
@@ -346,7 +349,7 @@ describe('short declaration D4 & D5 shapes, defaults and multi-environment selec
       ].join('\n'),
     );
 
-    /* CLI `devkit-release explain -e staging` selects staging environment cleanly! */
+    /* CLI `devkit release explain -e staging` selects staging environment cleanly! */
     const stagingExplain = await runExplain(root, ['-e', 'staging']);
     const stagingJson = JSON.parse(stagingExplain.output);
     expect(stagingJson.observation).toEqual({

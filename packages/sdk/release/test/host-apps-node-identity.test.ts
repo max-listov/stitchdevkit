@@ -258,7 +258,7 @@ describe('installed node identity', () => {
      * install refuse — and the surface update is an install, so the node could no
      * longer receive any release at all.
      */
-    const profileFile = path.join(targetRoot, 'etc/stitchdevkit/apps-profile.json');
+    const profileFile = path.join(targetRoot, 'etc/stitchdevkit/profile.json');
     const installed = JSON.parse(await readFile(profileFile, 'utf8'));
     await writeFile(
       profileFile,
@@ -291,7 +291,7 @@ describe('installed node identity', () => {
     });
     expect(first.identity.nodeId).toBe('node-keep');
 
-    const profileFile = path.join(targetRoot, 'etc/stitchdevkit/apps-profile.json');
+    const profileFile = path.join(targetRoot, 'etc/stitchdevkit/profile.json');
     const installed = JSON.parse(await readFile(profileFile, 'utf8'));
     /*
      * One field this version does not know — exactly what an operator preparing
@@ -342,7 +342,7 @@ describe('installed node identity', () => {
    */
   test('adopts the id an already-installed machine carries in its profile', async () => {
     const targetRoot = await tempRoot('devkit-node-migrate-');
-    const profileFile = path.join(targetRoot, 'etc/stitchdevkit/apps-profile.json');
+    const profileFile = path.join(targetRoot, 'etc/stitchdevkit/profile.json');
     const installedStateRoot = path.join(targetRoot, 'var/lib/stitchdevkit/apps');
     await mkdir(path.dirname(profileFile), { recursive: true });
     await writeFile(

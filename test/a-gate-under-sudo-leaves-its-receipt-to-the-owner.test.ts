@@ -122,7 +122,7 @@ async function carryParserBinding(cliDirectory: string) {
   );
 }
 
-/** `devkit-quality gate-status` as the owner, from a bundle the owner can read. */
+/** `devkit quality gate-status` as the owner, from a bundle the owner can read. */
 async function gateStatusAsOwner(base: string, checkout: string, home: string) {
   const bundle = path.join(base, 'cli', 'gate-status.js');
   await requireProcess(

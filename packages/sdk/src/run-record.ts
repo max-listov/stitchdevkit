@@ -21,6 +21,7 @@ import { runProgressModes } from './run-progress-files.ts';
 import { isHostRunProgressRoot, refusesRealNodeRoot } from './run-progress-store.ts';
 import {
   keepRunTime,
+  type OutOfTurnGrant,
   type RunTime,
   RunTimeSchema,
   type RunTimeStep,
@@ -77,6 +78,11 @@ export interface StartedRun {
   readonly cwd: string | null;
   /** The scope it lives in, when it has one of its own. */
   readonly scopeUnit: string | null;
+  /** The word it started out of turn by, when it did. */
+  readonly outOfTurn?: OutOfTurnGrant | null;
+  /** The digest of its command, when it is one command. */
+  readonly command?: string | null;
+  readonly shortPlace?: boolean;
 }
 
 /** The plan a run followed, when it declared one: its own record says the steps. */
@@ -250,6 +256,9 @@ export async function recordRun(
       failedStep: status === 'failed' ? (planned?.failedStep ?? null) : null,
       steps: planned?.steps ?? [],
       usage,
+      command: run.command ?? null,
+      shortPlace: run.shortPlace ?? false,
+      outOfTurn: run.outOfTurn ?? null,
       ...planned?.as,
       ...known,
     };

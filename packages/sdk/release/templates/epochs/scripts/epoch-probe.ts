@@ -18,6 +18,8 @@
  * `collectMetrics` and declare it in the release declaration: `epochs: { probe: 'scripts/epoch-probe.ts' }`.
  */
 
+export {};
+
 interface Metric {
   name: string;
   value: number;

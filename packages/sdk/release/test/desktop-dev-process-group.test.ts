@@ -8,17 +8,16 @@ import {
 } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
+import { isDesktopDevError } from '../src/desktop-dev/errors.ts';
+import { onDesktopDevLeaderExit, processGone } from '../src/desktop-dev/leader.ts';
 import {
   groupGone,
-  isDesktopDevError,
   listNonZombieGroupMembers,
   matchesOwnerCommand,
-  onDesktopDevLeaderExit,
   parseGroupRecord,
   parseNonZombieGroupMembers,
-  processGone,
   retireDesktopDevGroup,
-} from '../src/desktop-dev/index.ts';
+} from '../src/desktop-dev/process-group.ts';
 
 const tempRoot = temporaryRoots();
 const OWNER_MATCHER = /\/scripts\/dev\/owner\.ts\s*$/u;
@@ -63,6 +62,16 @@ describe('zombie-safe processGone, EPERM refusal, and portable groupGone', () =>
         queryState: async () => null,
       }),
     ).toBe(true);
+
+    // A process that takes signal 0 while the process table does not answer is not known to be gone.
+    expect(
+      await processGone(process.pid, {
+        killZero: () => undefined,
+        queryState: async () => {
+          throw new Error('command-timeout-exceeded');
+        },
+      }),
+    ).toBe(false);
 
     // Negative control: live same-UID process is NOT gone.
     expect(await processGone(process.pid)).toBe(false);

@@ -1,14 +1,4 @@
 import { readFile } from 'node:fs/promises';
-import {
-  ambientEnvironmentWith,
-  type CommandEnvironment,
-  commandText,
-  describeSweptRunScratch,
-  runFiniteCommand,
-  runTerminalCommand,
-  sweepDeadRunScratch,
-  withRunScratch,
-} from 'stitchdevkit';
 import type { HeldNodeRun } from 'stitchdevkit/release';
 import { ownCgroup } from 'stitchdevkit/release';
 import {
@@ -16,10 +6,17 @@ import {
   withRunCompilerPlaces,
 } from '../packages/sdk/release/src/node/run-compiler-places.ts';
 import {
+  ambientEnvironmentWith,
   ambientEnvironmentWithoutInspector,
   BUN_INSPECTOR_STRIPPED_ENVIRONMENT,
+  type CommandEnvironment,
+  commandText,
+  runFiniteCommand,
 } from '../packages/sdk/src/command.ts';
 import { openRunProgress } from '../packages/sdk/src/run-progress.ts';
+import { sweepDeadRunScratch, withRunScratch } from '../packages/sdk/src/run-scratch.ts';
+import { describeSweptRunScratch } from '../packages/sdk/src/run-scratch-sweep.ts';
+import { runTerminalCommand } from '../packages/sdk/src/terminal-command.ts';
 import { TEST_WORKERS_ENVIRONMENT } from './coverage-test-run.ts';
 import { asGateAccount, gateAccountHome, resolveGateAccount } from './gate-account.ts';
 import { type GateBudgetMode, gateBudgetLine } from './gate-budget-line.ts';

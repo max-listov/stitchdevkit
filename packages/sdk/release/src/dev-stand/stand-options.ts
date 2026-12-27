@@ -18,7 +18,7 @@ import {
 } from './host-driver.ts';
 import { verifyDevStandEnvFile } from './ownership.ts';
 
-/** What a command of `devkit-dev` was given about who runs the stand and with which bun. */
+/** What a command of `devkit dev` was given about who runs the stand and with which bun. */
 interface DevStandOptionInput {
   repoRoot: string;
   user?: string;
@@ -51,7 +51,7 @@ function identityRequestOf(effective: EffectiveDevStandOptions): {
 
 /**
  * Read the host defaults (unless given) and merge the command's options over them. Every
- * command of `devkit-dev` that renders or starts a stand begins here, so each reads them the
+ * command of `devkit dev` that renders or starts a stand begins here, so each reads them the
  * same way and none of them by a copy of its own.
  */
 export async function readDevStandHostOptions(

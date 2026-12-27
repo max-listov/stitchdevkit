@@ -1,5 +1,6 @@
 import path from 'node:path';
-import { fileSha256, writeFileExactMode } from '../../../src/index.ts';
+import { writeFileExactMode } from '../../../src/exact-mode-file.ts';
+import { fileSha256 } from '../../../src/file-sha256.ts';
 import { NODE_ROOT_ENVIRONMENT } from '../../../src/node-target-root.ts';
 import { buildReleaseArtifact } from '../artifact/bundle.ts';
 import {

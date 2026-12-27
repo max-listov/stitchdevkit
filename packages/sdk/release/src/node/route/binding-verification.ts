@@ -1,4 +1,4 @@
-import { canonicalJson } from '../../../../src/index.ts';
+import { canonicalJson } from '../../../../src/canonical-serialization.ts';
 import type { DeploymentRouteRole } from '../../contract/routing.ts';
 import {
   effectiveNginxServers,

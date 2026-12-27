@@ -61,7 +61,7 @@ export async function executeLaunch(
     const guardCommand = await deps.installedGuard();
     const outcome = await deps.runWorkload({
       ...request,
-      wait: { seconds: waitSeconds },
+      wait: { seconds: waitSeconds, extended: lifetime.extend },
       stdin,
       signal: lifetime.signal,
       ...(guardCommand ? { guardCommand } : {}),

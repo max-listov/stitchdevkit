@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import path from 'node:path';
 import { git } from '../../../../test/fixtures/git.ts';
-import { canonicalDigest } from '../../src/index.ts';
+import { canonicalDigest } from '../../src/canonical-json.ts';
 import { defineReleaseDeployConfig } from '../src/contract/deploy-config.ts';
 import { releaseRuntimeRoot } from '../src/contract/project-schema.ts';
 import { resolveDeploymentPlan } from '../src/deployment/plan.ts';

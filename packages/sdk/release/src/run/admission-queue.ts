@@ -6,22 +6,26 @@ import { ProcessInstanceSchema } from 'stitchkit/process';
 import type { WorkOwner } from 'stitchkit/service-host/work';
 import { z } from 'zod';
 import type { Actor } from '../../../src/actor.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
-import { mkdirExactMode, UtcInstantSchema } from '../../../src/index.ts';
 import type { RunProgressKind } from '../../../src/run-progress-contract.ts';
+import type { OutOfTurnWord } from '../../../src/run-times.ts';
+import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import { withAdmissionLock } from './admission-lock.ts';
 import {
   admissionProcessIsHeld,
   observeAdmissionProcess,
   type ProcessInstanceProbe,
 } from './admission-process.ts';
-import { RunBudgetSchema } from './envelope.ts';
+import { RunBudgetSchema } from './envelope-contract.ts';
 import { recordRunArrival } from './queue-arrivals.ts';
 import {
   acquireRunWaiterLease,
   probeRunWaiterLease,
   removeRunWaiterLease,
 } from './queue-lease.ts';
+import { NOTHING_EXPECTED, type RunExpected, readLineExpected } from './run-expected.ts';
+import { hasAged, orderRunWaiters } from './run-line-order.ts';
 import {
   hasRunOrigin,
   type RunInitiator,
@@ -29,6 +33,13 @@ import {
   runInitiatorOf,
 } from './run-origin.ts';
 import { removeRunWaiterMeta, writeRunWaiterMeta } from './run-place-record.ts';
+import {
+  type RunRaises,
+  raisedByWord,
+  readRunRaises,
+  settleRunRaises,
+  writeRunRaises,
+} from './run-raises.ts';
 import { RunWorkloadError } from './workload/errors.ts';
 import type { RunScopeUnitSchema } from './workload/scope.ts';
 
@@ -45,7 +56,7 @@ import type { RunScopeUnitSchema } from './workload/scope.ts';
  * process identity, as they judge a holder, and the next waiter to enter removes it.
  *
  * The line is also the order of admission: a free place goes to the first living waiter
- * (`orderRunWaiters`: the higher priority first, then the earlier `waitingSince`), and a run that is
+ * (`orderRunWaiters`, `run-line-order.ts`), and a run that is
  * not first is refused as `run-admission-queued` however free the place is. Without it the place
  * went to whichever waiter asked first after it was given back, and a run that had waited an hour
  * lost it to one that arrived a second earlier than the next poll.
@@ -64,7 +75,7 @@ const RunWaiterSchema = z.strictObject({
   budget: RunBudgetSchema.optional(),
   /** The project of the directory the run was started in, from its passport, or `null`. */
   project: z.string().min(1).nullable(),
-  /** The node's priority for that project (`run-priorities.json`); 0 when it names none. */
+  /** The node's priority for that project (the setting `priorities`); 0 when it names none. */
   priority: z.number().int().min(0),
 });
 export type RunWaiter = z.infer<typeof RunWaiterSchema>;
@@ -76,16 +87,6 @@ const RunQueueSchema = z.strictObject({
 
 export function runQueueFile(stateRoot: string): string {
   return path.join(stateRoot, 'run-queue.json');
-}
-
-/** The order the place is given in: the higher priority first, then the earlier wait, then the id. */
-export function orderRunWaiters(waiters: readonly RunWaiter[]): RunWaiter[] {
-  return [...waiters].sort(
-    (left, right) =>
-      right.priority - left.priority ||
-      left.waitingSince.localeCompare(right.waitingSince) ||
-      left.waitId.localeCompare(right.waitId),
-  );
 }
 
 async function readQueue(stateRoot: string): Promise<RunWaiter[]> {
@@ -125,7 +126,7 @@ async function writeQueue(
     `${JSON.stringify(
       RunQueueSchema.parse({
         schema: 'run-queue/v1',
-        waiters: orderRunWaiters(waiters),
+        waiters,
       }),
       null,
       2,
@@ -206,56 +207,130 @@ export async function preProbeQueueWaiters(
 
 /**
  * The runs waiting for a place now, in the order they get it, without changing the files: a waiter
- * whose process is gone is not in line, whether or not anyone has removed its entry yet.
+ * whose process is gone is not in line, whether or not anyone has removed its entry yet, and a raise
+ * whose time is over (`run-raises.ts`) puts nobody first, whether or not anyone has written that.
  */
 export async function readRunWaiters(
   stateRoot: string,
-  probe: ProcessInstanceProbe = {},
+  probe: ProcessInstanceProbe & { now?: () => Date } = {},
 ): Promise<RunWaiter[]> {
-  return orderRunWaiters(await living(await readQueue(stateRoot), probe, stateRoot));
+  const waiters = await living(await readQueue(stateRoot), probe, stateRoot);
+  const now = (probe.now ?? (() => new Date()))();
+  const { waiters: settled } = settleRunRaises({
+    waiters,
+    raises: await readRunRaises(stateRoot),
+    now,
+  });
+  const expected = await readLineExpected(stateRoot, settled);
+  return orderRunWaiters(settled, { expected, now });
 }
 
-/**
- * How long a run is passed by later arrivals of a higher priority before it stops being passed.
- *
- * Priorities alone starve: while the first project keeps arriving, a run of any other never reaches
- * the head of the line and ends on its own wait limit. After this long its entry takes the highest
- * priority, so it stands behind the runs that waited longer than it and ahead of everyone who came
- * later, whatever their project. The entry itself is rewritten, because every DevKit installed on the
- * node orders the line by what the file says: a rule kept in one version's code would give two
- * versions two different heads of one line.
- */
-export const RUN_WAITER_AGING_SECONDS = 1_800;
-/** The priority an aged waiter takes: the highest a node can name (`run-priorities.json`). */
+/** The priority an aged waiter takes: the highest a node can name (the setting `priorities`). */
 const RUN_WAITER_AGED_PRIORITY = 100;
 
 /**
- * The line as it is admitted from, with every waiter that has aged raised in the file. Called under
- * the admission lock by the admission that reads the line.
+ * The line as it is admitted from: the raises that hold now are in it and the ended ones are not
+ * (`settleRunRaises`), and every waiter that has aged takes the priority of its age. Called under the
+ * admission lock by the admission that reads the line; what changed is written, because the older
+ * versions on the node read only the file.
  */
-export async function ageRunWaiters(
+export async function settleRunLine(
   stateRoot: string,
   probe: ProcessInstanceProbe & {
     now?: () => Date;
     preProbed?: PreProbedWaiters;
+    /** The admissions alive now, so a mark of a holder that is gone goes with it. */
+    holders?: ReadonlySet<string>;
   } = {},
-): Promise<RunWaiter[]> {
-  const now = (probe.now ?? (() => new Date()))().getTime();
+): Promise<{
+  line: RunWaiter[];
+  raises: RunRaises;
+  expected: ReadonlyMap<string, RunExpected>;
+}> {
+  const now = (probe.now ?? (() => new Date()))();
   const alive = await living(
     await readQueue(stateRoot),
     probe,
     stateRoot,
     probe.preProbed,
   );
-  const aged = alive.map((waiter) =>
-    waiter.priority < RUN_WAITER_AGED_PRIORITY &&
-    now - Date.parse(waiter.waitingSince) >= RUN_WAITER_AGING_SECONDS * 1_000
+  const settled = settleRunRaises({
+    waiters: alive,
+    raises: await readRunRaises(stateRoot),
+    now,
+    ...(probe.holders === undefined ? {} : { holders: probe.holders }),
+  });
+  const line = settled.waiters.map((waiter) =>
+    waiter.priority < RUN_WAITER_AGED_PRIORITY && hasAged(waiter, now)
       ? { ...waiter, priority: RUN_WAITER_AGED_PRIORITY }
       : waiter,
   );
-  if (aged.some((waiter, index) => waiter !== alive[index]))
-    await writeQueue(stateRoot, aged);
-  return orderRunWaiters(aged);
+  await writeSettled(stateRoot, settled);
+  if (line.some((waiter, index) => waiter !== alive[index]))
+    await writeQueue(stateRoot, line);
+  const expected = await readLineExpected(stateRoot, line);
+  return {
+    line: orderRunWaiters(line, { expected, now }),
+    raises: settled.raises,
+    expected,
+  };
+}
+
+/** The raises first: a queue whose raised priorities nobody explains would keep them for good. */
+async function writeSettled(
+  stateRoot: string,
+  settled: { raises: RunRaises; changed: boolean },
+): Promise<void> {
+  if (settled.changed) await writeRunRaises(stateRoot, settled.raises);
+}
+
+/**
+ * Change the raises of the node under the admission lock and let the line follow at once, so a run
+ * that was last is first for the next place whatever version asks for it.
+ */
+export async function changeRunRaises(
+  input: {
+    stateRoot: string;
+    now: () => Date;
+    signal?: AbortSignal;
+    waitMs?: number;
+  } & ProcessInstanceProbe,
+  change: (waiters: readonly RunWaiter[], raises: RunRaises) => RunRaises,
+): Promise<{ line: RunWaiter[]; raises: RunRaises }> {
+  const preProbed = await preProbeQueueWaiters(input.stateRoot, input);
+  return withAdmissionLock(input, async () => {
+    const alive = await living(
+      await readQueue(input.stateRoot),
+      input,
+      input.stateRoot,
+      preProbed,
+    );
+    const now = input.now();
+    const expected = await readLineExpected(input.stateRoot, alive);
+    const settled = settleRunRaises({
+      waiters: alive,
+      raises: change(
+        orderRunWaiters(alive, { expected, now }),
+        await readRunRaises(input.stateRoot),
+      ),
+      now,
+    });
+    await mkdirExactMode(input.stateRoot, { mode: 0o750, recursive: true });
+    await writeRunRaises(input.stateRoot, settled.raises);
+    await writeQueue(input.stateRoot, settled.waiters);
+    return {
+      line: orderRunWaiters(settled.waiters, { expected, now }),
+      raises: settled.raises,
+    };
+  });
+}
+
+/** A run's own entry in the line, from the first refusal it outlasts to the end of its wait. */
+export interface RunLineEntry {
+  waitId: string;
+  leave: () => Promise<void>;
+  /** Say in the entry how long the run waits now, when a raise of others made its wait longer. */
+  extend: (waitSeconds: number) => Promise<void>;
 }
 
 /** Stand in line: written under the admission lock, dead entries removed in the same step. */
@@ -275,12 +350,18 @@ export async function enterRunQueue(
     initiator?: RunInitiator | null;
     /** Structured actor resolved via `resolveActorAsync()` (`run-actor/v1`). */
     actor?: Actor | null;
+    /** The word it asks to start out of turn by: it is raised by that word for as long as it waits. */
+    outOfTurn?: OutOfTurnWord;
+    /** What the node knows of its length, by which it stands in the line. */
+    expected?: Omit<RunExpected, 'passed'>;
+    /** Shared resources the run declares with `--needs`, stored beside the waiter entry. */
+    needs?: readonly string[];
     pid?: number;
     now?: () => Date;
     signal?: AbortSignal;
     waitMs?: number;
   } & ProcessInstanceProbe,
-): Promise<{ waitId: string; leave: () => Promise<void> }> {
+): Promise<RunLineEntry> {
   const pid = input.pid ?? process.pid;
   const identity = await observeAdmissionProcess(pid, input);
   if (!identity)
@@ -329,8 +410,19 @@ export async function enterRunQueue(
         ...(input.launchedBy ? { launchedBy: input.launchedBy } : {}),
         ...(input.kind ? { kind: input.kind } : {}),
         ...(hasRunOrigin(origin) ? { origin } : {}),
+        expected: { ...NOTHING_EXPECTED, ...input.expected },
+        ...(input.needs && input.needs.length > 0 ? { needs: input.needs } : {}),
       });
-      await writeQueue(input.stateRoot, [...alive, waiter]);
+      const raises = await readRunRaises(input.stateRoot);
+      const settled = settleRunRaises({
+        waiters: [...alive, waiter],
+        raises: input.outOfTurn
+          ? raisedByWord(raises, waiter, input.outOfTurn, input.actor ?? null)
+          : raises,
+        now: (input.now ?? (() => new Date()))(),
+      });
+      await writeSettled(input.stateRoot, settled);
+      await writeQueue(input.stateRoot, settled.waiters);
       await recordRunArrival(input.stateRoot, {
         type: 'queued',
         token: waiter.waitId,
@@ -347,6 +439,16 @@ export async function enterRunQueue(
   }
   return {
     waitId: waiter.waitId,
+    extend: (waitSeconds) =>
+      withAdmissionLock({ stateRoot: input.stateRoot }, async () => {
+        const waiters = await readQueue(input.stateRoot);
+        await writeQueue(
+          input.stateRoot,
+          waiters.map((entry) =>
+            entry.waitId === waiter.waitId ? { ...entry, waitSeconds } : entry,
+          ),
+        );
+      }),
     leave: async () => {
       try {
         await leaveRunQueue({

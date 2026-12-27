@@ -1,11 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import {
-  canonicalDigest,
-  canonicalJson,
-  lstatOrNull,
-  readDirentsOrEmpty,
-} from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { lstatOrNull, readDirentsOrEmpty } from '../../../src/fs-presence.ts';
 import type { ReleaseObservationIdentity } from '../contract/observation.ts';
 import type { ReleaseProject } from '../contract/project.ts';
 import { ProductionRuntimeManifestSchema } from '../contract/runtime-manifest.ts';

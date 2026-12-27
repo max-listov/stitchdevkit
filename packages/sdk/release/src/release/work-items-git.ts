@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto';
-import { ambientEnvironmentWithoutInspector } from '../../../src/command.ts';
-import { commandText, runFiniteCommand } from '../../../src/index.ts';
+import {
+  ambientEnvironmentWithoutInspector,
+  commandText,
+  runFiniteCommand,
+} from '../../../src/command.ts';
 
 const GIT_QUERY_TIMEOUT_MS = 10_000;
 const GIT_MAX_OUTPUT_BYTES = 2 * 1024 * 1024;

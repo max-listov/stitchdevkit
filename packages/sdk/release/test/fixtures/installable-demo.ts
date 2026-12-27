@@ -19,6 +19,7 @@ export const InstallerDefectSchema = z.enum([
   'ignores-version',
   'one-signature-only',
   'runtime-by-name',
+  'takes-any-file',
 ]);
 export type InstallerDefect = z.infer<typeof InstallerDefectSchema>;
 
@@ -76,6 +77,7 @@ grep -q '"channel": "proof"' "$FROM/manifest.json" || { say 'the manifest lost t
 ${unless('ignores-version', `[ "$NEW" = "$VERSION" ] || { say "the release is $NEW"; exit 3; }`)}
 OLD=''
 if [ -x "$BIN" ]; then OLD="$("$BIN" --version)"; fi
+case "$OLD" in ''|[0-9]*) ;; *) ${has('takes-any-file') ? "OLD=''" : `say "$BIN is somebody's own"; exit 2`} ;; esac
 if [ -n "$OLD" ] && [ "$OLD" != "$NEW" ] && [ "$(printf '%s\\n%s\\n' "$OLD" "$NEW" | sort -V | head -1)" = "$NEW" ]; then
   ${unless('downgrades', `say "$OLD is newer"; exit 2`)}
 fi

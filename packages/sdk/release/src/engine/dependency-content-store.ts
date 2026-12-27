@@ -2,15 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { chmod, link, lstat, readdir, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { z } from 'zod';
-import {
-  canonicalDigest,
-  fileSha256,
-  isMissing,
-  isSha256Hex,
-  lstatOrNull,
-  mkdirExactMode,
-  readdirOrEmpty,
-} from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { fileSha256 } from '../../../src/file-sha256.ts';
+import { isMissing, lstatOrNull, readdirOrEmpty } from '../../../src/fs-presence.ts';
+import { isSha256Hex } from '../../../src/wire-primitives.ts';
 import {
   inBoundedBatches,
   linkManifest,

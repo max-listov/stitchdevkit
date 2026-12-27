@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { isProcessRunning } from 'stitchkit/process';
 import {
   runProcess,
   spawnUnderTest,
@@ -13,16 +14,6 @@ import { until } from './fixtures/until.ts';
 const tempRoot = temporaryRoots();
 
 const SPAWN_MODULE = path.join(import.meta.dir, 'fixtures/run-process.ts');
-
-const exists = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    // tolerates: `kill(pid, 0)` throws exactly when no such process exists, which is the answer.
-    return false;
-  }
-};
 
 /** The group of a process, as the kernel reports it. */
 async function groupOf(pid: number): Promise<number> {
@@ -45,7 +36,7 @@ describe('spawnUnderTest', () => {
   test('the process leads a group of its own, and stopping the group takes its members with it', async () => {
     const child = spawnUnderTest(['sh', '-c', LEADER_WITH_MEMBER], { stdout: 'pipe' });
     const member = Number(await firstLine(child));
-    expect(exists(member)).toBe(true);
+    expect(isProcessRunning(member)).toBe(true);
     /* Positive control: the leader leads a group, the member is in it, and it is not ours. */
     expect(await groupOf(child.pid)).toBe(child.pid);
     expect(await groupOf(member)).toBe(child.pid);
@@ -54,8 +45,8 @@ describe('spawnUnderTest', () => {
     await stopProcessGroup(child);
 
     await child.exited;
-    expect(exists(member)).toBe(false);
-    expect(exists(child.pid)).toBe(false);
+    expect(isProcessRunning(member)).toBe(false);
+    expect(isProcessRunning(child.pid)).toBe(false);
   });
 
   test('a process that ignores TERM is stopped with KILL', async () => {
@@ -67,14 +58,14 @@ describe('spawnUnderTest', () => {
 
     await stopProcessGroup(child);
 
-    expect(exists(child.pid)).toBe(false);
+    expect(isProcessRunning(child.pid)).toBe(false);
   });
 
   test('stopping a group that is already gone is not an error', async () => {
     const child = spawnUnderTest(['true']);
     await child.exited;
     await stopProcessGroup(child);
-    expect(exists(child.pid)).toBe(false);
+    expect(isProcessRunning(child.pid)).toBe(false);
   });
 
   test('the process keeps the pipes and options of a plain spawn', async () => {
@@ -148,21 +139,21 @@ describe('a test that ends with a live process group', () => {
     expect(outcome.exitCode).not.toBe(0);
     expect(outcome.output).toContain('The test ended with a live process group');
     expect(outcome.output).toContain('sleep 120 & echo $!; wait');
-    await until(() => outcome.pids.every((pid) => !exists(pid)), 5_000);
+    await until(() => outcome.pids.every((pid) => !isProcessRunning(pid)), 5_000);
   }, 60_000);
 
   test('fails when the leader was killed and a member of its group still lives', async () => {
     const outcome = await runCase('kills-the-leader-only');
     expect(outcome.exitCode).not.toBe(0);
     expect(outcome.output).toContain('The test ended with a live process group');
-    await until(() => outcome.pids.every((pid) => !exists(pid)), 5_000);
+    await until(() => outcome.pids.every((pid) => !isProcessRunning(pid)), 5_000);
   }, 60_000);
 
   test('negative control: a test that stops the group itself passes, and nothing is left', async () => {
     const outcome = await runCase('stops-itself');
     expect(outcome.output).not.toContain('live process group');
     expect(outcome.exitCode).toBe(0);
-    expect(outcome.pids.every((pid) => !exists(pid))).toBe(true);
+    expect(outcome.pids.every((pid) => !isProcessRunning(pid))).toBe(true);
   }, 60_000);
 
   test('a process started without a group of its own is judged by its leader alone', async () => {
@@ -170,9 +161,9 @@ describe('a test that ends with a live process group', () => {
     expect(outcome.exitCode).not.toBe(0);
     expect(outcome.output).toContain('The test ended with a live process group');
     const [leader] = outcome.pids;
-    await until(() => leader !== undefined && !exists(leader), 5_000);
+    await until(() => leader !== undefined && !isProcessRunning(leader), 5_000);
     /* Only the leader was tracked, so its member is the caller's to reap: it is the control. */
     const member = outcome.pids[1];
-    if (member !== undefined && exists(member)) process.kill(member, 'SIGKILL');
+    if (member !== undefined && isProcessRunning(member)) process.kill(member, 'SIGKILL');
   }, 60_000);
 });

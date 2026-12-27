@@ -57,8 +57,8 @@ speaks about, and a repeated `devkit:verify` after the commit rewrites nothing.
 `.devkit/gate.json` is optional for standard repositories. When `.devkit/gate.json` is absent
 (`ENOENT`), `resolveConsumerGateDeclaration` derives a deterministic wave-based gate from
 `package.json` `scripts` (requiring at least `check` and `test`): `db:generate` (if present) →
-parallel wave (`check`, optional `lint`, and `bun devkit-quality check` when a non-minimal
-`.passport.json` exists and `scripts.lint` does not already invoke `devkit-quality check`) →
+parallel wave (`check`, optional `lint`, and `bun devkit quality check` when a non-minimal
+`.passport.json` exists and `scripts.lint` does not already invoke `devkit quality check`) →
 `test` → `build` (if present), writing its attestation to `.devkit/gates.json` and hashing
 `package.json` and `.passport.json` without requiring `.devkit/gate.json` on disk. If
 `.devkit/gate.json` exists and is unreadable, symlinked, or invalid, the resolver fails closed
@@ -194,7 +194,7 @@ bounded wave runner (`packages/sdk/src/wave-runner.ts`):
 - A wave with multiple executing steps runs concurrently up to `maxConcurrency`, sets
   `DEVKIT_WAVE_CONCURRENCY` in child environments, isolates each step in its own process group with
   `descendants: 'terminate-after-leader'`, streams `[stepName] ` line-prefixed output to `stderr`
-  (keeping `devkit-verify --gate` JSON on `stdout` intact), and cancels siblings fail-fast on the
+  (keeping `devkit verify --gate` JSON on `stdout` intact), and cancels siblings fail-fast on the
   first failure (marking cancelled siblings `skipped` in `run-progress/v1` and waiting for all
   in-flight process groups to settle before finishing).
 
@@ -228,13 +228,13 @@ Carrying `QualityWitness` forward from a reused step requires `prior.quality.wit
 matching `devkitVersion`, matching checkout `realpath`, matching `.passport.json` SHA-256 digest,
 and — for a scoped witnessing step — proof that no non-excluded file under `.passport.json`
 `rules.scan.roots`, `biome.json`/`biome.jsonc`, or `.devkit/plugins/**` changed outside the
-witnessing step's inputs. Any check failure invalidates reuse of that witnessing step so it executes
+witnessing step's inputs, and no TypeScript lies in a folder the passport does not declare. Any check failure invalidates reuse of that witnessing step so it executes
 fresh.
 
 ## Local gate freshness receipt
 
 The freshness receipt answers one question: did the last full gate prove exactly this working
-tree. It is read by `devkit-quality gate-status [root] [--json]`: exit `0` — `gate: fresh`,
+tree. It is read by `devkit quality gate-status [root] [--json]`: exit `0` — `gate: fresh`,
 `1` — `gate: STALE` (a file changed, was added or removed, an executable bit or a symlink target
 changed, the receipt is missing or corrupt), `2` — arguments, not Git, no state root, an I/O error.
 
@@ -268,7 +268,7 @@ trusts the checkout of the account from `SUDO_UID`.
   of the checkout during the run reads as stale. A selective run writes its receipt under the mode
   `selective`, which `gate-status` reads as stale because it asks for a whole gate, and never
   replaces a whole receipt of the same tree.
-- `verifySelf` (`devkit-verify --gate`) — only when the gate was executed, from the tree after the
+- `verifySelf` (`devkit verify --gate`) — only when the gate was executed, from the tree after the
   commands. A reused attestation does not write the receipt: `gateDigest` does not account for the executable
   bit that the receipt accounts for, so a tree after `chmod` passes reuse although no gate
   saw it, and `gate-status` honestly stays `STALE`.

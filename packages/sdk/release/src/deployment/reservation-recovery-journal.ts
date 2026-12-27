@@ -2,14 +2,11 @@ import { lstat, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { createManagedFileBoundary, writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
-import { sha256Hex } from '../../../src/canonical-json.ts';
+import { canonicalDigest, sha256Hex } from '../../../src/canonical-json.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
-import {
-  canonicalDigest,
-  canonicalJson,
-  mkdirExactMode,
-  Sha256HexSchema,
-} from '../../../src/index.ts';
+import { Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import {
   type DeploymentReservationRecoveryReceipt,
   DeploymentReservationRecoveryReceiptSchema,

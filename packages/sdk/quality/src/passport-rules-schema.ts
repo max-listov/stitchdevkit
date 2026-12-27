@@ -25,17 +25,16 @@ export const RuleSinceSchema = z
   .regex(DATE_OR_TIMESTAMP)
   .refine(isDocumentTime, 'must name a real calendar date or timestamp');
 
-/**
- * A field this repository's tasks owe, from the date it began owing it.
- *
- * The suite requires task classification by default. A repository replaces a default by the
- * same field name, and declares its additional requirements here. Identity fields such as
- * `participants` remain the repository's statement, independent of the classification defaults.
- */
 /** The date of a task a dated requirement is compared with. */
 export const RequirementBasisSchema = z.enum(['created', 'updated']);
 export type RequirementBasis = z.infer<typeof RequirementBasisSchema>;
 
+/**
+ * A field this repository's tasks owe, from the date it began owing it.
+ *
+ * What the suite requires of every task (`SUITE_TASK_REQUIREMENTS`) is not declared again: a
+ * repository declares only what it asks in addition.
+ */
 export const RequiredFieldSchema = z.strictObject({
   field: z.string().regex(/^[A-Za-z][\w-]*$/),
   since: RuleSinceSchema,
@@ -92,15 +91,49 @@ export const RequiredParticipantRoleSchema = z.strictObject({
  */
 export const DeferredRulesSchema = z.record(z.string().min(1), z.string().min(1));
 
-/** The document blocks a repository defines itself, beside the ones this package does. */
+/** One place where a program shows documents: a window, a page, a PDF. */
+const DocumentViewSchema = z.strictObject({
+  /** The blocks it draws; `records` is the lists other tools write. */
+  draws: z.array(z.string().min(1)),
+  /** The blocks it does not draw, each with its reason. */
+  leaves: z.record(z.string().min(1), z.string().regex(/\S/)).optional(),
+  /**
+   * A command of the repository that shows the document whose path is its last argument, and prints the words a
+   * person reads there before opening anything.
+   */
+  prints: z.tuple([z.string().min(1)], z.string().min(1)),
+  /** The systems the command runs on; every one without it. */
+  on: z
+    .array(z.enum(['darwin', 'linux']))
+    .min(1)
+    .optional(),
+});
+
+/** The document blocks of a repository: the ones it defines itself, and the places that show them. */
 export const DocumentBlocksDeclarationSchema = z.strictObject({
   /** A module that exports `documentBlockSchemas`: `base-*` names to Zod schemas. */
-  schemas: RepositoryRelativePathSchema,
+  schemas: RepositoryRelativePathSchema.optional(),
+  /** Every place where this program shows documents, by a name of its own. */
+  views: z.record(z.string().min(1), DocumentViewSchema).optional(),
 });
 
 /** The directories the semantic scan reads, relative to the repository root. */
 export const QualityScanSchema = z.strictObject({
   roots: z.array(RepositoryRelativePathSchema).min(1),
+  /** Folders with TypeScript the checks leave out on purpose: fixtures, templates, old measurements. */
+  outside: z
+    .array(
+      z.strictObject({
+        path: RepositoryRelativePathSchema,
+        reason: z.string().min(1).regex(/\S/),
+      }),
+    )
+    .min(1)
+    .refine(
+      (entries) => new Set(entries.map((entry) => entry.path)).size === entries.length,
+      'each path may appear at most once in rules.scan.outside',
+    )
+    .optional(),
 });
 
 /**
@@ -432,7 +465,7 @@ export const SignedTarballDependencySchema = z
   });
 export type SignedTarballDependency = z.infer<typeof SignedTarballDependencySchema>;
 
-/** Declarative dependency policy under `rules.dependencies`, enforced by quality checks and `devkit-deps upgrade`. */
+/** Declarative dependency policy under `rules.dependencies`, enforced by quality checks and `devkit deps upgrade`. */
 export const DependenciesPolicySchema = z
   .strictObject({
     pin: z.record(DependencyPinKeySchema, DependencyPinSchema).optional(),

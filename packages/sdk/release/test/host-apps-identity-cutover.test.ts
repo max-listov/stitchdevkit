@@ -10,10 +10,8 @@ import {
   readDeploymentReservations,
 } from '../src/deployment/reservation-registry.ts';
 import { importDeploymentReservation } from '../src/deployment/reservations.ts';
-import {
-  deploymentRootRegistryFile,
-  readDeploymentRootRegistry,
-} from '../src/deployment/roots.ts';
+import { deploymentRootRegistryFile } from '../src/deployment/root-registry-file.ts';
+import { readDeploymentRootRegistry } from '../src/deployment/roots.ts';
 import {
   readHostAppsCatalog,
   registerHostAppsDeployment,

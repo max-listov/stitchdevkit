@@ -1,4 +1,4 @@
-import { commandText, runFiniteCommand } from '../../../../src/index.ts';
+import { commandText, runFiniteCommand } from '../../../../src/command.ts';
 import { startSystemdUnit } from '../../adapters/systemd-unit-start.ts';
 import type { DevStandRoleDeclaration } from './contract.ts';
 import { DevStandError } from './errors.ts';

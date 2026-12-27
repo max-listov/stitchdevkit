@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { readTextOrNull } from 'stitchdevkit';
+import { readTextOrNull } from '../packages/sdk/src/fs-presence.ts';
 import { junitFileTimes } from './junit-summary.ts';
 
 export function coverageResultsFile(directory: string): string {

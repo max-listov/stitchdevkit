@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { isProcessRunning } from 'stitchkit/process';
 import { needs, testRequiring } from './fixtures/native-required.ts';
 import {
   requireProcess,
@@ -12,16 +13,6 @@ import { until } from './fixtures/until.ts';
 const CWD = process.cwd();
 
 const sh = (script: string): [string, ...string[]] => ['sh', '-c', script];
-
-const exists = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    // tolerates: `kill(pid, 0)` throws exactly when no such process exists, which is the answer.
-    return false;
-  }
-};
 
 describe('what a test may state about a command it runs to the end', () => {
   test('output is trimmed unless the test asks for it exactly', async () => {
@@ -69,13 +60,13 @@ describe('what a test may state about a command it runs to the end', () => {
   test('a helper the command leaves in its group is stopped, unless the test says why it stays', async () => {
     const start = sh('sleep 120 >/dev/null 2>&1 & echo $!');
     const stopped = Number((await runProcess(start, CWD)).stdout);
-    await until(() => !exists(stopped), 5_000);
+    await until(() => !isProcessRunning(stopped), 5_000);
 
     const stays = Number(
       (await runProcess(start, CWD, { leaves: 'a helper the test reaps itself' })).stdout,
     );
     try {
-      expect(exists(stays)).toBe(true);
+      expect(isProcessRunning(stays)).toBe(true);
     } finally {
       process.kill(stays, 'SIGKILL');
     }

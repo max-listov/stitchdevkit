@@ -69,6 +69,30 @@ describe('changedPathsSince and componentShippingPaths', () => {
     ]);
   });
 
+  test('a changed test asks for no new version, unless the program names it', async () => {
+    const repo = await temp('artifact-channel-tests-');
+    const baseSha = await initGitRepo(repo);
+    const write = (file: string, text: string) =>
+      writeFile(path.join(repo, 'packages/cli', file), text);
+    const changed = () => changedPathsSince(repo, baseSha, ['packages/cli']);
+    await write('localize.test.ts', "import './index.ts';\n");
+    await write('upload_spec.tsx', "import './localize.test.ts';\n");
+    expect(await changed()).toEqual([]);
+
+    /* A file beside them is what ships, and it is named alone. A comment about a test takes nothing. */
+    await write('index.ts', '// held by localize.test.ts\nexport const v = 2;\n');
+    expect(await changed()).toEqual(['packages/cli/index.ts']);
+
+    /* An import takes the test into the program, with the extension or without it. */
+    for (const specifier of ['./localize.test.ts', './localize.test']) {
+      await write('index.ts', `export * from '${specifier}';\n`);
+      expect(await changed()).toEqual([
+        'packages/cli/index.ts',
+        'packages/cli/localize.test.ts',
+      ]);
+    }
+  });
+
   test('changedPathsSince and runArtifactPublicationGate ignore poisoned GIT_DIR/GIT_WORK_TREE and refuse unsafe pathspecs', async () => {
     const repo = await temp('artifact-channel-git-real-');
     const baseSha = await initGitRepo(repo);

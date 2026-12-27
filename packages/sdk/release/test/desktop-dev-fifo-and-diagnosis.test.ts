@@ -4,19 +4,21 @@ import path from 'node:path';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { absentPath, temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
+import { runDesktopDevBundle } from '../src/desktop-dev/bundle-runner.ts';
+import { defineDesktopDevStack } from '../src/desktop-dev/contract.ts';
 import {
   createDesktopDevControl,
-  defineDesktopDevStack,
-  diagnoseOwnerFailure,
   formatDesktopDevStatus,
-  isDesktopDevError,
-  type ManagerStatus,
+} from '../src/desktop-dev/control.ts';
+import { isDesktopDevError } from '../src/desktop-dev/errors.ts';
+import {
   openLogFifo,
   openLogFifoWriter,
   probeLogFifoReader,
-  runDesktopDevBundle,
-  startDesktopDevOwner,
-} from '../src/desktop-dev/index.ts';
+} from '../src/desktop-dev/log-fifo.ts';
+import type { ManagerStatus } from '../src/desktop-dev/manager.ts';
+import { startDesktopDevOwner } from '../src/desktop-dev/owner.ts';
+import { diagnoseOwnerFailure } from '../src/desktop-dev/owner-failure.ts';
 
 const tempRoot = temporaryRoots();
 

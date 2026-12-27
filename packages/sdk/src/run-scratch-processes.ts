@@ -1,7 +1,9 @@
 import { readdirSync, readFileSync, readlinkSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { isProcessRunning } from 'stitchkit/process';
 import { sleepAbortable } from './abortable-sleep.ts';
 import { presenceOfSync } from './fs-presence.ts';
-import { errnoCodeOf, processAlive } from './os-errno.ts';
+import { errnoCodeOf } from './os-errno.ts';
 import { type ProcessRead, readProcessSync } from './process-descriptors.ts';
 import {
   measureScratchCleanup,
@@ -72,6 +74,7 @@ function processesFromProc(
   root: string,
   own: Set<number>,
   procRoot: string,
+  programOnly: boolean,
 ): RootedProcesses {
   const listing = presenceOfSync(() => readdirSync(procRoot));
   if (listing.status !== 'ok')
@@ -98,13 +101,16 @@ function processesFromProc(
   for (const entry of listing.value) {
     const pid = Number(entry);
     if (!Number.isInteger(pid) || pid <= 0 || own.has(pid)) continue;
-    let reads: [ProcessRead<string>, ProcessRead<string>, ProcessRead<string>];
+    let reads: ProcessRead<string>[];
     try {
-      reads = [
-        readProcessSync(() => readlinkSync(`${procRoot}/${pid}/cwd`)),
-        readProcessSync(() => readlinkSync(`${procRoot}/${pid}/exe`)),
-        readProcessSync(() => readFileSync(`${procRoot}/${pid}/environ`, 'utf8')),
-      ];
+      const program = readProcessSync(() => readlinkSync(`${procRoot}/${pid}/exe`));
+      reads = programOnly
+        ? [program]
+        : [
+            readProcessSync(() => readlinkSync(`${procRoot}/${pid}/cwd`)),
+            program,
+            readProcessSync(() => readFileSync(`${procRoot}/${pid}/environ`, 'utf8')),
+          ];
     } catch (cause) {
       unchecked.push(`process ${pid} could not be read (${describeFailure(cause)})`);
       continue;
@@ -125,7 +131,8 @@ function processesFromProc(
       unchecked.push(`process ${pid} refused to show what it holds (${refused.code})`);
       continue;
     }
-    if (reads.some((read) => read.state === 'read' && read.value.includes(root)))
+    const names = programOnly ? `${root}${path.sep}` : root;
+    if (reads.some((read) => read.state === 'read' && read.value.includes(names)))
       found.push(pid);
   }
   return { known: true, pids: found, unchecked };
@@ -143,6 +150,11 @@ export async function processesRootedIn(
     lsof?: string | null;
     /** Where the kernel's process table is mounted; a test points it at a fixture tree. */
     procRoot?: string;
+    /**
+     * Only the processes whose program lies in the directory. One that merely names it in its
+     * environment, as everything a program of that directory started does, is not counted.
+     */
+    programOnly?: boolean;
     signal?: AbortSignal;
   } = {},
 ): Promise<RootedProcesses> {
@@ -150,7 +162,12 @@ export async function processesRootedIn(
   const own = new Set<number>([process.pid, process.ppid]);
   const platform = options.platform ?? process.platform;
   if (platform === 'linux')
-    return processesFromProc(root, own, options.procRoot ?? '/proc');
+    return processesFromProc(
+      root,
+      own,
+      options.procRoot ?? '/proc',
+      options.programOnly ?? false,
+    );
   const run = options.run ?? runLsof;
   const lsof = options.lsof === undefined ? (Bun.which('lsof') ?? null) : options.lsof;
   return processesFromLsof(root, own, run, lsof, options.signal);
@@ -234,7 +251,7 @@ export async function terminateRootedIn(
       }
       await sleepAbortable(200, lookupOptions?.signal);
       for (const pid of rooted) {
-        if (!processAlive(pid, kill)) {
+        if (!isProcessRunning(pid)) {
           refused.delete(pid);
           continue;
         }
@@ -313,7 +330,7 @@ export function killRootedInSync(
   const own = new Set<number>([process.pid, process.ppid]);
   const answer =
     (options.platform ?? process.platform) === 'linux'
-      ? processesFromProc(root, own, options.procRoot ?? '/proc')
+      ? processesFromProc(root, own, options.procRoot ?? '/proc', false)
       : processesFromLsofSync(
           root,
           own,

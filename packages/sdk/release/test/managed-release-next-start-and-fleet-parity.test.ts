@@ -125,7 +125,7 @@ describe('managed release next-start, launcherArgs, shared PORT, and fleet role 
     expect(backendUnit?.contents).toContain('TimeoutStopSec=45000ms');
 
     expect(frontendUnit?.contents).toContain(
-      `ExecStart="/usr/local/bin/bun" "--bun" "/srv/fleet-app/releases/${sha}/apps/frontend/node_modules/.bin/next" "start"`,
+      `ExecStart=@"/srv/fleet-app/releases/${sha}/.release/systemd/process-names/fleet-frontend" "/usr/local/bin/bun" "--bun" "/srv/fleet-app/releases/${sha}/apps/frontend/node_modules/.bin/next" "start"`,
     );
     expect(frontendUnit?.contents).toContain('Environment="PORT=3001"');
     expect(frontendUnit?.contents).toContain(

@@ -1,7 +1,8 @@
 import { z } from 'zod';
-import { canonicalJson } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import { probeLocalPort } from '../node/local-port-ownership.ts';
 import { withNodeStateLock } from '../node/state-lock.ts';
+import { describeFailure } from '../terminal/failure-text.ts';
 import {
   DeploymentReservationRegistrySchema,
   DeploymentReservationSchema,
@@ -27,6 +28,7 @@ export const ExternalOccupantTransitionOutcomeSchema = z.discriminatedUnion('sta
       'occupant-changed',
       'permanent-occupant',
       'port-still-listening',
+      'port-not-measured',
       'port-ownership-conflict',
       'reservation-changed',
     ]),
@@ -41,6 +43,8 @@ export type ExternalOccupantTransitionOutcome = z.infer<
 export async function transitionExternalOccupant(input: {
   stateRoot: string;
   request: ExternalOccupantTransitionRequest;
+  /** The caller says that the service of a `permanent` record is gone for good. */
+  permanent?: boolean;
   probe?: (port: number) => Promise<'free' | 'occupied'>;
   now?: () => Date;
 }): Promise<ExternalOccupantTransitionOutcome> {
@@ -86,11 +90,18 @@ export async function transitionExternalOccupant(input: {
           'occupant-changed',
           'The port does not have the exact expected external occupant',
         );
-      if (request.expected.permanence !== 'until-released')
-        return refuse(
-          'permanent-occupant',
-          'Permanent services cannot enter first-adoption retirement or transfer',
-        );
+      if (request.expected.permanence === 'permanent') {
+        if (request.action.kind === 'transfer')
+          return refuse(
+            'permanent-occupant',
+            'The port of a permanent service is not transferred to a deployment',
+          );
+        if (input.permanent !== true)
+          return refuse(
+            'permanent-occupant',
+            'The record is permanent: a stopped service keeps its port. If the service is gone for good, repeat the command with --permanent',
+          );
+      }
       if (
         registry.reservations.some((one) => one.port === request.expected.port) ||
         registry.runtimeLeases.some((one) => one.port === request.expected.port)
@@ -103,10 +114,10 @@ export async function transitionExternalOccupant(input: {
         let listening: 'free' | 'occupied';
         try {
           listening = await (input.probe ?? probeLocalPort)(request.expected.port);
-        } catch {
+        } catch (error) {
           return refuse(
-            'port-still-listening',
-            'Listener absence could not be measured; ownership is unchanged',
+            'port-not-measured',
+            `Whether anything listens on the port could not be read, so the record stays: ${describeFailure(error)}`,
           );
         }
         if (listening !== 'free')

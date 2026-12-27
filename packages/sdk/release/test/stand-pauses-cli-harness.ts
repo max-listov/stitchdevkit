@@ -4,16 +4,18 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { RELEASE_MEMORY_PAUSES } from '../src/node/memory/stand-pause.ts';
 import type { SystemdStandControl } from '../src/node/memory/systemd-stand-control.ts';
 import type { ReleaseMemory } from '../src/node/policy/release-memory-contract.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 import { restoreSealedFixtureDirectories } from './fixtures/sealed-fixture.ts';
 
 const tempRoot = temporaryRoots({ beforeRemoval: restoreSealedFixtureDirectories });
 
 export const POLICY: ReleaseMemory = {
-  schema: 'release-memory/v1',
   pauseSystemd: [
     { unit: 'dev-frontend.service', reason: 'dev server holds 3 GiB' },
     { unit: 'dev-backend.service', reason: 'dev API holds 1 GiB' },
   ],
+  keepSystemd: [],
+  systemdSlice: null,
 };
 
 export function memorySystemd(initialOnline: readonly string[]): {
@@ -60,7 +62,7 @@ export async function createIsolatedManagedNode(
   await mkdir(policyDirectory, { recursive: true });
   await mkdir(stateRoot, { recursive: true });
 
-  const profileFile = path.join(policyDirectory, 'apps-profile.json');
+  const profileFile = path.join(policyDirectory, 'profile.json');
   await writeFile(
     profileFile,
     `${JSON.stringify({
@@ -71,22 +73,18 @@ export async function createIsolatedManagedNode(
       stateRoot,
     })}\n`,
   );
-  await writeFile(
-    path.join(policyDirectory, 'run-envelope.json'),
-    `${JSON.stringify({
-      schema: 'node-run-envelope/v2',
-      policy: {
-        admissionRoot: stateRoot,
-        concurrentRuns: 1,
-        budget: { memoryMb: 4_096, cpuPercent: 200, scratchMb: 1_024 },
-      },
-    })}\n`,
-  );
+  await writeNodeSettings(policyDirectory, {
+    'queue-folder': stateRoot,
+    places: 1,
+    'run-budget': { memoryMb: 4_096, cpuPercent: 200, scratchMb: 1_024 },
+  });
   if (options.withReleaseMemory !== false) {
-    await writeFile(
-      path.join(policyDirectory, 'release-memory.json'),
-      `${JSON.stringify(POLICY)}\n`,
-    );
+    await writeNodeSettings(policyDirectory, {
+      'pause-stands': {
+        'dev-frontend.service': 'dev server holds 3 GiB',
+        'dev-backend.service': 'dev API holds 1 GiB',
+      },
+    });
   }
   return {
     targetRoot,

@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { AbsolutePathSchema } from '../../../src/absolute-path.ts';
 import type { ReleaseProbe } from '../contract/adapters.ts';
 import {
   type DeclaredBootProbe,
@@ -25,6 +24,7 @@ import { CanonicalProcessLogsSchema } from '../contract/release-process.ts';
 import { DeploymentRouteRoleSchema } from '../contract/routing.ts';
 import { RuntimeResourceBudgetSchema } from '../contract/runtime-manifest.ts';
 import { SingleInstanceSchema } from '../contract/single-instance.ts';
+import { StatePathSchema } from '../contract/state-path.ts';
 import {
   DEFAULT_SYSTEMD_START_LIMIT,
   SystemdHandshakeSchema,
@@ -205,8 +205,8 @@ export const ManagedApplicationReleaseDeclarationSchema = z
      */
     roles: z.array(ApplicationRoleSchema).default([]),
     stateRootEnvironment: z.array(EnvironmentNameSchema).default([]),
-    /** Explicit existing absolute state paths exported as environment variables for application processes. */
-    statePathsEnv: z.record(EnvironmentNameSchema, AbsolutePathSchema).optional(),
+    /** State paths every process is told in its environment: absolute, or relative to the state root. */
+    statePathsEnv: z.record(EnvironmentNameSchema, StatePathSchema).optional(),
     /** Custom relative log file paths for the single-role shorthand; multi-role apps declare `logs` on each role. */
     logs: CanonicalProcessLogsSchema.optional(),
     stateExporter: z
@@ -235,7 +235,7 @@ export const ManagedApplicationReleaseDeclarationSchema = z
         migrations: z.strictObject({
           engine: LeadingAlnumIdentifierSchema,
           root: RelativePathSchema,
-          lockFile: RelativePathSchema,
+          lockFile: RelativePathSchema.optional(),
         }),
       })
       .optional(),

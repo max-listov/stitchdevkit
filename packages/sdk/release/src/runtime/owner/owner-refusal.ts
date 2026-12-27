@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { parseJsonOrNull } from '../../../../src/index.ts';
+import { parseJsonOrNull } from '../../../../src/json-text.ts';
 import type { Operation } from '../wire/owner-wire-transport.ts';
 import { RUNTIME_OWNER_DESCRIPTOR } from './owner-descriptor.ts';
 

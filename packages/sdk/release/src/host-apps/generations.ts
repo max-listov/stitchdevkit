@@ -5,7 +5,8 @@ import {
   orNullWhenAbsent,
   readDirentsOrEmpty,
   readlinkOrNull,
-} from '../../../src/index.ts';
+} from '../../../src/fs-presence.ts';
+import { type GenerationInUse, generationInUse } from './generation-in-use.ts';
 
 /**
  * How many compiled node surfaces a node keeps.
@@ -78,6 +79,7 @@ async function activeVersion(libraryRoot: string): Promise<string | null> {
 export async function reclaimNodeSurfaces(input: {
   libraryRoot: string;
   retain?: number;
+  inUse?: GenerationInUse;
 }): Promise<ReclaimedNodeSurface[]> {
   const retain = RetainedNodeSurfacesSchema.parse(
     input.retain ?? DEFAULT_RETAINED_NODE_SURFACES,
@@ -98,6 +100,11 @@ export async function reclaimNodeSurfaces(input: {
   for (const version of versions) {
     if (kept.has(version)) continue;
     const target = path.join(input.libraryRoot, version);
+    const used = await (input.inUse ?? generationInUse)(target);
+    if (used !== null) {
+      console.error(`→ node surface ${version} is kept: ${used}`);
+      continue;
+    }
     const bytes = await directoryBytes(target);
     try {
       await rm(target, { recursive: true, force: true });

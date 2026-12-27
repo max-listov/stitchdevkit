@@ -9,17 +9,17 @@ import { PASSPORT_FILE } from '../../quality/src/passport-schema.ts';
  */
 
 /**
- * A key of the project's passport that the suite being installed refuses and that the update can
+ * What the project's passport declares, the suite being installed refuses and the update can
  * remove by itself, because removing it is the whole migration. Rewritten under `--align`, like a
  * manifest value that disagrees with the suite's pins; otherwise reported, and an apply refuses
  * before it writes anything.
  */
 export const ConsumerPassportMigrationSchema = z.strictObject({
   file: z.literal(PASSPORT_FILE),
-  /** The key the suite refuses, as a path inside the passport. */
-  removed: z.literal('rules.fieldOrder'),
+  /** What the suite refuses: a key as a path inside the passport, or an entry of one by its field. */
+  removed: z.array(z.string().min(1)).min(1),
   applied: z.boolean(),
-  /** The suite's own migration note for the key, which also says what to run after. */
+  /** Why it goes, in the suite's own words, which also say what to run after. */
   note: z.string().min(1),
 });
 export type ConsumerPassportMigration = z.infer<typeof ConsumerPassportMigrationSchema>;
@@ -75,7 +75,7 @@ export function vocabularyDeclarationNotice(
   return `${owed}, and their labels belong to no single ready vocabulary, so the update declares none: once it is in, declare ${declaration.ready.map(vocabularyDeclarationLine).join(' or ')} in ${file}, or an object of labels${command}`;
 }
 
-/** What an apply without `--align` says before it writes anything, when the passport still holds the key. */
+/** What an apply without `--align` says before it writes anything, when the passport still holds them. */
 export function passportMigrationRefusal(migration: ConsumerPassportMigration): string {
-  return `${migration.file} declares ${migration.removed}, which the suite this update installs refuses, and removing it is the whole migration: add --align to the same command to have it removed. Nothing was applied`;
+  return `${migration.file} declares ${migration.removed.join(', ')}, which the suite this update installs refuses, and removing that is the whole migration: add --align to the same command to have it removed. Nothing was applied`;
 }

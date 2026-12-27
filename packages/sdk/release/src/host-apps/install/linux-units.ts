@@ -1,11 +1,8 @@
 import { readlink, unlink } from 'node:fs/promises';
 import path from 'node:path';
-import {
-  ignoreMissing,
-  lstatOrNull,
-  mkdirExactMode,
-  writeFileExactMode,
-} from '../../../../src/index.ts';
+import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
+import { writeFileExactMode } from '../../../../src/exact-mode-file.ts';
+import { ignoreMissing, lstatOrNull } from '../../../../src/fs-presence.ts';
 import { NODE_ROOT_ENVIRONMENT } from '../../../../src/node-target-root.ts';
 import { CONSUMER_UPDATE_AUTHORITY_SOCKET_ENVIRONMENT } from '../../consumer-update/authority-policy.ts';
 import {

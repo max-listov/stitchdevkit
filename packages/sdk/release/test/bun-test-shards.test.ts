@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { isProcessRunning } from 'stitchkit/process';
 import {
   collectProcess,
   runProcess,
@@ -9,7 +10,7 @@ import {
   stopProcessGroup,
 } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { until } from '../../../../test/fixtures/until.ts';
+import { until, untilPid } from '../../../../test/fixtures/until.ts';
 import { ambientEnvironmentWithoutInspector } from '../../src/command.ts';
 import {
   formatBunTestFailureTail,
@@ -27,27 +28,18 @@ import {
   readValidBunTestTimings,
   resolveBunTestTimingsCachePath,
 } from '../src/node/bun-test-timings.ts';
-import { formatRunUsage, parseRunArguments } from '../src/node/run-place-args.ts';
+import { environmentRecord } from '../src/node/run-compiler-places.ts';
+import { RUN_LAUNCHER_ENVIRONMENT } from '../src/node/run-launcher.ts';
+import { parseRunArguments, RUN_USAGE } from '../src/node/run-place-args.ts';
 import { runNodePlaceCli } from '../src/node/run-place-cli.ts';
 
 const tempRoot = temporaryRoots();
 const runPlaceCliPath = path.resolve(import.meta.dir, '../src/node/run-place-cli.ts');
 
-function isPidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error instanceof Error && 'code' in error && error.code === 'EPERM';
-  }
-}
-
-describe('devkit-run --shards argument parsing and usage', () => {
-  test('formatRunUsage names --shards for both devkit-run and devkit run', () => {
-    expect(formatRunUsage('devkit-run')).toContain('Usage: devkit-run ');
-    expect(formatRunUsage('devkit-run')).toContain('[--shards <N|auto>]');
-    expect(formatRunUsage('devkit run')).toContain('Usage: devkit run ');
-    expect(formatRunUsage('devkit run')).toContain('[--shards <N|auto>]');
+describe('devkit run --shards argument parsing and usage', () => {
+  test('the usage of devkit run names --shards', () => {
+    expect(RUN_USAGE).toContain('Usage: devkit run ');
+    expect(RUN_USAGE).toContain('[--shards <N|auto>]');
   });
 
   test('parses valid --shards values and allows non-conflicting bun test flags', () => {
@@ -370,6 +362,7 @@ describe('foreign-text bun test summary parser', () => {
       skip: 1,
       todo: 1,
       errors: 0,
+      assertions: 4,
       filesRan: 1,
       totalFiles: 2,
     });
@@ -390,6 +383,7 @@ describe('foreign-text bun test summary parser', () => {
       skip: 0,
       todo: 0,
       errors: 2,
+      assertions: 0,
       filesRan: 2,
       totalFiles: 4,
     });
@@ -409,6 +403,7 @@ describe('foreign-text bun test summary parser', () => {
       skip: 0,
       todo: 0,
       errors: 0,
+      assertions: 0,
       filesRan: 0,
       totalFiles: 2,
     });
@@ -422,6 +417,7 @@ describe('foreign-text bun test summary parser', () => {
       skip: 0,
       todo: 0,
       errors: 0,
+      assertions: 0,
       filesRan: null,
       totalFiles: 2,
     });
@@ -435,6 +431,7 @@ describe('foreign-text bun test summary parser', () => {
       skip: 0,
       todo: 0,
       errors: 0,
+      assertions: 0,
       filesRan: null,
       totalFiles: null,
     });
@@ -585,7 +582,7 @@ describe('sharded bun test execution', () => {
     expect(exit1).toBe(0);
     expect(
       lines.some((l) =>
-        /^devkit-run shards: 3 shards, 3 files, 3 pass, 0 fail, 0 skip, wall \d+\.\ds \(sum \d+\.\ds\)$/u.test(
+        /^devkit run shards: 3 shards, 3 files, 3 pass, 0 fail, 0 skip, wall \d+\.\ds \(sum \d+\.\ds\)$/u.test(
           l,
         ),
       ),
@@ -809,14 +806,13 @@ describe('sharded bun test execution', () => {
       writeStdout: () => {},
       writeStderr: () => {},
     });
-    await until(() => Bun.file(pidFile).exists(), 10_000, 'descendant pid written');
-    const pid1 = Number((await readFile(pidFile, 'utf8')).trim());
+    const pid1 = await untilPid(pidFile);
     expect(pid1).toBeGreaterThan(0);
     ac.abort(new Error('test-cancel'));
     await expect(runPromise).rejects.toThrow('test-cancel');
-    await until(() => !isPidAlive(pid1), 5_000, 'descendant killed on AbortSignal');
+    await until(() => !isProcessRunning(pid1), 5_000, 'descendant killed on AbortSignal');
 
-    /* SIGTERM path via disposable child devkit-run --observe-only --shards 2 */
+    /* SIGTERM path via disposable child devkit run --observe-only --shards 2 */
     const pidFile2 = path.join(base, 'descendant2.pid');
     await writeFile(
       path.join(suiteDir, 'hang-a.test.ts'),
@@ -854,19 +850,22 @@ describe('sharded bun test execution', () => {
       },
     );
     try {
-      await until(() => Bun.file(pidFile2).exists(), 10_000, 'sigterm child pid written');
-      const pid2 = Number((await readFile(pidFile2, 'utf8')).trim());
+      const pid2 = await untilPid(pidFile2);
       child.kill('SIGTERM');
       const outcome = await collectProcess(child);
       expect(outcome.exitCode).toBe(143);
-      await until(() => !isPidAlive(pid2), 5_000, 'descendant killed on SIGTERM');
+      await until(() => !isProcessRunning(pid2), 5_000, 'descendant killed on SIGTERM');
     } finally {
       await stopProcessGroup(child);
     }
   }, 30_000);
 
   test('re-enters once inside a granted scope wrapper and returns refused when admission fails', async () => {
-    const calls: Array<{ argv: readonly [string, ...string[]]; cwd?: string }> = [];
+    const calls: Array<{
+      argv: readonly [string, ...string[]];
+      cwd?: string;
+      launcher: string | undefined;
+    }> = [];
     const grantedOutcome = await runShardedBunTestInNodePlace({
       label: 'pkg-suite',
       kind: 'test',
@@ -898,14 +897,19 @@ describe('sharded bun test execution', () => {
           release: async () => {},
         }),
         stop: async () => ({ status: 'stopped', unit: 'devkit-run-0123456789ab.scope' }),
-        execute: async (argv, _env, _sig, cwd) => {
-          calls.push({ argv, cwd });
+        execute: async (argv, env, _sig, cwd) => {
+          calls.push({
+            argv,
+            cwd,
+            launcher: environmentRecord(env)[RUN_LAUNCHER_ENVIRONMENT],
+          });
           return 0;
         },
       },
     });
     expect(grantedOutcome).toEqual({ status: 'ran', exitCode: 0 });
     expect(calls).toHaveLength(1);
+    expect(calls[0]?.launcher).toBe(String(process.pid));
     const reentryArgv = calls[0]?.argv ?? [];
     expect(reentryArgv.slice(0, 3)).toEqual([
       '/usr/bin/systemd-run',
@@ -976,7 +980,7 @@ describe('sharded bun test execution', () => {
       },
     );
     expect(cliRes.exitCode).toBe(0);
-    expect(cliRes.stderr).toContain('devkit-run shards: 2 shards, 2 files, 2 pass');
+    expect(cliRes.stderr).toContain('devkit run shards: 2 shards, 2 files, 2 pass');
   }, 30_000);
 
   test('disables cache on broken symlink into git worktree, uses cached timings to balance shards on rerun, and keeps pre-start failures out of onStart', async () => {

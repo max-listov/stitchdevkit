@@ -2,7 +2,8 @@ import {
   type TaskResultBuildProof,
   TaskResultOriginReceiptSchema,
 } from '../../../quality/src/task-result-contract.ts';
-import { readReleaseOrigin, readSuiteManifest } from '../../../src/index.ts';
+import { readReleaseOrigin } from '../../../src/release-origin-read.ts';
+import { readSuiteManifest } from '../../../src/suite.ts';
 import { taskResultArchiveDigest } from './task-result-package.ts';
 import {
   MixedTaskResultBuildsError,

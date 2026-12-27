@@ -1,3 +1,4 @@
+import type { StepOutputObserver } from '../../../src/step-output.ts';
 import type { AppsControlAction } from '../apps-control/contract.ts';
 import { auditedAppsControl } from '../apps-control/journal.ts';
 import {
@@ -39,6 +40,7 @@ export async function runQuickRunCli(input: {
   driver?: DevStandHostDriver;
   write?: (line: string) => void;
   program?: string;
+  onStepOutput?: StepOutputObserver;
 }): Promise<number> {
   const write = input.write ?? ((line: string) => console.log(line));
   const program = input.program ?? 'devkit process';
@@ -178,6 +180,14 @@ export async function runQuickRunCli(input: {
   if (command === 'list' || command === 'ls') {
     const entries = await listQuickRuns({
       ...(input.driver !== undefined ? { driver: input.driver } : {}),
+    });
+    input.onStepOutput?.({
+      total: entries.length,
+      running: entries.filter((entry) => entry.activeState === 'active').length,
+      items: entries.map((entry) => ({
+        name: entry.name,
+        state: entry.activeState,
+      })),
     });
     if (parsed.json) write(JSON.stringify(entries, null, 2));
     else for (const line of formatQuickRunListText(entries)) write(line);

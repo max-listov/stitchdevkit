@@ -2,15 +2,14 @@ import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { isMissing } from '../../../src/fs-presence.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { isMissing, lstatOrNull } from '../../../src/fs-presence.ts';
 import {
-  canonicalDigest,
-  canonicalJson,
   GitShaSchema,
-  lstatOrNull,
   Sha256HexSchema,
   UtcInstantSchema,
-} from '../../../src/index.ts';
+} from '../../../src/wire-primitives.ts';
 import {
   type ActiveRuntimeManifestSet,
   type ProductionRuntimeManifest,

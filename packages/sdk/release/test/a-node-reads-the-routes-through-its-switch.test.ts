@@ -9,12 +9,10 @@ import { createResidentNodeReadProcessor } from '../src/node/resident/node-read-
 import { NodeRouteDomainPolicySchema } from '../src/node/route/domain-policy.ts';
 import type { TrafficSwitchStatus } from '../src/traffic-switch/contract.ts';
 import { inspectTrafficSwitchNode } from '../src/traffic-switch/node-inspect.ts';
-import {
-  TRAFFIC_SWITCH_POLICY_SCHEMA,
-  trafficSwitchNodeLayout,
-} from '../src/traffic-switch/node-layout.ts';
+import { trafficSwitchNodeLayout } from '../src/traffic-switch/node-layout.ts';
 import { NODE_TRAFFIC_SWITCH_READ } from '../src/traffic-switch/node-report.ts';
 import { readExpectedSwitchServices } from '../src/traffic-switch/node-services.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 
 /*
  * The node's report of its switch, the one `apps doctor` and the node read service answer with:
@@ -145,11 +143,10 @@ async function answeringSwitch(services: TrafficSwitchStatus['services']) {
     ...trafficSwitchNodeLayout({ targetRoot: root }),
     controlSocket: path.join(root, 'run/control.sock'),
   };
-  await mkdir(path.dirname(layout.policyFile), { recursive: true });
-  await writeFile(
-    layout.policyFile,
-    JSON.stringify({ schema: TRAFFIC_SWITCH_POLICY_SCHEMA, listen: LISTEN }),
-  );
+  await mkdir(layout.settingsDirectory, { recursive: true });
+  await writeNodeSettings(layout.settingsDirectory, {
+    'traffic-switch': { listen: LISTEN },
+  });
   await mkdir(path.dirname(layout.binary), { recursive: true });
   await writeFile(layout.binary, '');
   await mkdir(path.dirname(layout.controlSocket), { recursive: true });

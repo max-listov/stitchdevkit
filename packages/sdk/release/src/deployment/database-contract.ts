@@ -1,6 +1,7 @@
 import { ProcessInstanceSchema } from 'stitchkit/process';
 import { z } from 'zod';
-import { canonicalJson, UtcInstantSchema } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
 
 const DeploymentDatabaseStateSchema = z.enum([

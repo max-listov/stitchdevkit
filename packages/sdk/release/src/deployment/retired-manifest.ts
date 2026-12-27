@@ -2,7 +2,8 @@ import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { AbsolutePathSchema } from '../../../src/absolute-path.ts';
-import { GitShaSchema, isMissing, Sha256HexSchema } from '../../../src/index.ts';
+import { isMissing } from '../../../src/fs-presence.ts';
+import { GitShaSchema, Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import { isStrictlyInside } from '../artifact/project-containment.ts';
 import { MAX_ARTIFACT_MANIFEST_BYTES } from '../artifact-channel/manifest.ts';
 import {

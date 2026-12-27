@@ -11,6 +11,7 @@ import {
   expectRefusalCode,
   SHARED_NON_SHELL_EXECUTABLE,
 } from './fixtures/dev-stand-launcher-host.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 
 const tempRoot = temporaryRoots();
 const RELEASE_SRC_ROOT = path.resolve(import.meta.dir, '../src');
@@ -220,7 +221,7 @@ describe('compiled host surface devkit.dev.ts subprocess loader', () => {
     ).toBe(process.execPath);
   });
 
-  test('compiled standalone devkit-dev and devkit dev load devkit.dev.ts with node_modules imports and host defaults', async () => {
+  test('compiled standalone devkit dev and devkit dev load devkit.dev.ts with node_modules imports and host defaults', async () => {
     const root = await tempRoot('dev-stand-compiled-nm-');
     const binDir = path.join(root, 'bin');
     const nodeRoot = path.join(root, 'node-root');
@@ -232,14 +233,9 @@ describe('compiled host surface devkit.dev.ts subprocess loader', () => {
       installedDevkitVersion: '0.308.0',
     });
 
-    await writeFile(
-      path.join(policyDir, 'dev-stand-defaults.json'),
-      `${JSON.stringify({
-        schema: 'dev-stand-host-defaults/v1',
-        user: 'root',
-        bunPath: process.execPath,
-      })}\n`,
-    );
+    await writeNodeSettings(policyDir, {
+      'stand-defaults': { user: 'root', bunPath: process.execPath },
+    });
 
     const binaryPath = path.join(binDir, 'stitchdevkit-node');
     await cachedBuildBinary({ sourceRoot: RELEASE_SRC_ROOT })(
@@ -264,6 +260,8 @@ describe('compiled host surface devkit.dev.ts subprocess loader', () => {
     expect(viaDevkit.exitCode).toBe(0);
     const viaJson = JSON.parse(viaDevkit.stdout);
     expect(viaJson.plan.id).toBe('compiled-workspace-demo');
-    expect(viaJson.plan.units[0]?.contents).toContain('Environment="PORT=4310"');
+    const [unit] = viaJson.plan.units;
+    expect(unit?.environmentFile.contents).toContain('PORT="4310"\n');
+    expect(unit?.contents).toContain(`EnvironmentFile=${unit?.environmentFile.path}`);
   }, 150_000);
 });

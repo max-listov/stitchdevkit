@@ -2,8 +2,8 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
-import { mkdirExactMode } from '../../../src/index.ts';
 import { readReleaseStatus } from './git-porcelain.ts';
 
 export const PREPARED_IGNORED_RELATIVE_PATH = '.release/prepared-ignored.json';

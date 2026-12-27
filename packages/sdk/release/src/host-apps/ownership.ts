@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { readdirOrEmptySync, readTextOrNullSync } from '../../../src/fs-presence.ts';
-import { parseJsonOrNull } from '../../../src/index.ts';
+import { parseJsonOrNull } from '../../../src/json-text.ts';
 import { activePortQuarantines } from '../deployment/reservation-contract.ts';
 import { readDeploymentReservations } from '../deployment/reservation-registry.ts';
 import { DeploymentRetirementSchema } from '../deployment/retirement.ts';

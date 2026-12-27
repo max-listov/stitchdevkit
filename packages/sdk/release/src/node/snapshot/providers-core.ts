@@ -26,6 +26,7 @@ const NODE_CONTRACT_CAPABILITIES: readonly { id: string; version: number }[] = [
   { id: 'node-events-read', version: 1 },
   { id: 'node-target-log-read', version: 1 },
   { id: 'node-route-logs-read', version: 1 },
+  { id: 'node-release-history-read', version: 1 },
   { id: 'host-apps-snapshot', version: 4 },
   { id: 'host-app-failure-read', version: 1 },
   { id: 'host-apps-presentation-asset-read', version: 1 },

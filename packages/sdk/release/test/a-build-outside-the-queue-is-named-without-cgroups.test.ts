@@ -1,24 +1,24 @@
 import { expect, test } from 'bun:test';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
-import { NODE_ROOT_ENVIRONMENT } from '../../src/node-target-root.ts';
-import { runNodePolicyCli } from '../src/node/policy/cli.ts';
-import { judgeNodePolicyText } from '../src/node/policy/judge.ts';
-import { accountRunQueueStateRoot } from '../src/node/run-queue-policy.ts';
-import type { OutsideQueueEntry, OutsideQueuePolicy } from '../src/run/outside-queue.ts';
+import { hostAppsPlatformPaths } from '../src/host-apps/paths.ts';
+import { runNodeSettingsCli } from '../src/node/settings/cli.ts';
+import type { OutsideQueuePolicy } from '../src/node/settings/contract.ts';
+import { readNodeSettings } from '../src/node/settings/node-settings.ts';
+import type { OutsideQueueEntry } from '../src/run/outside-queue.ts';
 import {
   isBuildCommand,
   measureBuildsOutsideQueue,
 } from '../src/run/outside-queue-builds.ts';
 import { resolveNodeOutsideQueue } from '../src/run/outside-queue-node.ts';
 import { watchOutsideQueue } from '../src/run/outside-queue-watch.ts';
+import { stageRunQueue, writeNodeSettings } from './fixtures/node-settings.ts';
 
 const tempRoot = temporaryRoots();
 const policy: OutsideQueuePolicy = {
-  schema: 'node-outside-queue/v1',
   cpuPercent: 150,
   windowSeconds: 2,
 };
@@ -191,20 +191,16 @@ test('a build is told from what only looks like one', () => {
 
 test('a queue without cgroups measures the live process table and names the project', async () => {
   const root = await tempRoot('outside-queue-builds-');
-  const profileFile = path.join(root, 'apps-profile.json');
-  await writeFile(
-    path.join(root, 'run-queue-policy.json'),
-    JSON.stringify({ schema: 'node-run-queue/v1', concurrentRuns: 1, stateRoot: root }),
-  );
+  const profileFile = path.join(root, 'profile.json');
+  await writeNodeSettings(root, { places: 1, 'queue-folder': root });
   /* Control: a queue whose node says nothing about the work outside it measures nothing. */
   expect(await resolveNodeOutsideQueue(profileFile)).toEqual({
     status: 'not-declared',
-    missing: 'outside-queue.json',
+    missing: 'outside-queue',
   });
-  await writeFile(
-    path.join(root, 'outside-queue.json'),
-    JSON.stringify({ ...policy, cpuPercent: 20, windowSeconds: 1 }),
-  );
+  await writeNodeSettings(root, {
+    'outside-queue': { ...policy, cpuPercent: 20, windowSeconds: 1 },
+  });
   const project = path.join(root, 'project');
   await mkdir(project);
   await writeFile(
@@ -257,50 +253,40 @@ test('a window nobody could read does not fail the run it watches, and says why'
   expect(await watch.stop()).toEqual({ found: [], unmeasured: 'ps did not answer' });
 });
 
-test('node-policy keeps the files of a queue where the active queue policy lies', async () => {
-  const targetRoot = await tempRoot('outside-queue-policy-');
-  const account = await accountRunQueueStateRoot({ [NODE_ROOT_ENVIRONMENT]: targetRoot });
-  if (account === null) throw new Error('this account has no home');
-  const candidate = path.join(targetRoot, 'candidate.json');
-  await writeFile(candidate, JSON.stringify(policy));
+test('devkit settings writes what the measurement reads, and a refused value leaves the one before', async () => {
+  const targetRoot = await tempRoot('outside-queue-settings-');
+  await stageRunQueue(targetRoot, 2);
   const run = async (...args: string[]) => {
-    const lines: string[] = [];
-    const exitCode = await runNodePolicyCli({
+    const said: string[] = [];
+    const exitCode = await runNodeSettingsCli({
       args,
       targetRoot,
-      write: (line) => lines.push(line),
+      stdout: (text) => said.push(text),
+      stderr: (text) => said.push(text),
     });
-    return { exitCode, text: lines.join('\n') };
+    return { exitCode, text: said.join('') };
   };
-  await mkdir(account, { recursive: true });
-  await writeFile(
-    path.join(account, 'run-queue-policy.json'),
-    JSON.stringify({ schema: 'node-run-queue/v1', concurrentRuns: 2 }),
+  const { profileFile } = hostAppsPlatformPaths({ targetRoot });
+  const held = () =>
+    readNodeSettings(path.dirname(profileFile), (settings) => settings['outside-queue']);
+  const value = (document: object) => [
+    'outside-queue',
+    '--value',
+    JSON.stringify(document),
+  ];
+  expect((await run(...value(policy), '--why', 'the test')).exitCode).toBe(0);
+  expect(held()).toEqual(policy);
+  expect(await resolveNodeOutsideQueue(profileFile)).toMatchObject({
+    status: 'declared',
+    policy,
+  });
+  expect((await run('outside-queue')).text).toContain(JSON.stringify(policy));
+  const refused = await run(
+    ...value({ ...policy, windowSeconds: 0 }),
+    '--why',
+    'the test',
   );
-  const installed = path.join(account, 'outside-queue.json');
-  expect(await run('write', '--file', candidate)).toEqual({
-    exitCode: 0,
-    text: expect.stringContaining(`${installed}: written`),
-  });
-  expect(JSON.parse(await readFile(installed, 'utf8'))).toEqual(policy);
-  const shown = await run('show');
-  expect(shown.text).toContain('serializes runs via file lock: 2 concurrent run(s)');
-  expect(shown.text).toContain('names work outside the queue from 150% CPU');
-  /* Control: a directory named by the caller is that directory. */
-  const elsewhere = path.join(targetRoot, 'elsewhere');
-  expect((await run('write', '--file', candidate, '--to', elsewhere)).text).toContain(
-    path.join(elsewhere, 'outside-queue.json'),
-  );
-});
-
-test('node-policy judges outside-queue.json before it is written', async () => {
-  const judge = (document: unknown) =>
-    judgeNodePolicyText('outside-queue.json', JSON.stringify(document), '/none', {});
-  expect(await judge(policy)).toEqual({
-    verdict: 'sound',
-    said: 'names work outside the queue from 150% CPU over 2 s',
-  });
-  expect(await judge({ ...policy, windowSeconds: 0 })).toMatchObject({
-    verdict: 'refused',
-  });
+  expect(refused.exitCode).toBe(1);
+  expect(refused.text).toContain('windowSeconds');
+  expect(held()).toEqual(policy);
 });

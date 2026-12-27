@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
-import { canonicalJson, mkdirExactMode } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import {
   type ActiveRuntimeManifestInventoryReadResult,
   createActiveRuntimeManifestInventoryReader,

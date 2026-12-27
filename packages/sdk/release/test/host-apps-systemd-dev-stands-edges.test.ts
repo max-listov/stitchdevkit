@@ -76,7 +76,7 @@ describe('managed systemd DEV-stand edge cases and security boundaries', () => {
       renderOwnedUnit('my.stand', 'api', standRoot),
     );
 
-    const profileFile = path.join(etcDir, 'apps-profile.json');
+    const profileFile = path.join(etcDir, 'profile.json');
 
     const observedUnitsCalled: string[][] = [];
     const activeUnits = new Map<string, HostAppsSystemdObservation>([

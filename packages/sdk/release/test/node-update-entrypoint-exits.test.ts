@@ -39,7 +39,7 @@ fifoTest(
   'devkit update exits after SIGTERM abandons a step whose read never answers',
   async () => {
     const node = await configured();
-    const profile = path.join(node.targetRoot, 'etc/stitchdevkit/apps-profile.json');
+    const profile = path.join(node.targetRoot, 'etc/stitchdevkit/profile.json');
     await rm(profile);
     const made = await runProcess(['mkfifo', '-m', '600', profile], node.root);
     expect(made.exitCode).toBe(0);

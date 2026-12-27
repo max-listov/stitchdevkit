@@ -2,7 +2,8 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { sha256Hex } from '../../../src/canonical-json.ts';
-import { isMissing } from '../../../src/index.ts';
+import { isMissing } from '../../../src/fs-presence.ts';
+import { roleAddressEnvironment } from '../app/role-addresses.ts';
 import { getReleaseProcessEnvironment } from '../contract/environment.ts';
 import type { ReleaseProject } from '../contract/project.ts';
 import { releaseRuntimeRoot } from '../contract/project-schema.ts';
@@ -12,6 +13,7 @@ import {
   systemdTimerOf,
 } from '../contract/systemd-schedule.ts';
 import { TRAFFIC_SWITCH_ADDRESS_ENV } from '../traffic-switch/node-layout.ts';
+import { type NamedLauncher, namedLauncher, renderExecStart } from './named-launcher.ts';
 import { SYSTEMD_UNIT_ARTIFACT_DIRECTORY } from './systemd-boot-binding.ts';
 import { systemdNodeAccess } from './systemd-node-access.ts';
 import { renderScheduleDirectives } from './systemd-schedule-directives.ts';
@@ -43,6 +45,8 @@ interface ScheduledSystemdUnit {
   artifactRelativePath: string;
   contents: string;
   sha256: string;
+  /** The link that names the process of the service; a timer starts none. */
+  named: NamedLauncher | null;
 }
 
 export interface ScheduledSystemdUnits {
@@ -168,6 +172,11 @@ export function createScheduledSystemdUnits(input: {
     path.join(releaseRoot, binding.entrypoint),
     ...binding.args,
   ];
+  const named = namedLauncher(
+    path.join(releaseRoot, SYSTEMD_UNIT_ARTIFACT_DIRECTORY),
+    binding.unit,
+    resolvedLauncher,
+  );
   const identity = Object.entries(
     getReleaseProcessEnvironment(input.project, {
       sha: input.releaseSha,
@@ -192,13 +201,16 @@ export function createScheduledSystemdUnits(input: {
     `WorkingDirectory=${encodeSystemdAbsolutePath(path.join(releaseRoot, binding.cwd), 'WorkingDirectory')}`,
     `EnvironmentFile=${encodeSystemdAbsolutePath(input.project.environmentFile, 'EnvironmentFile')}`,
     ...identity.map(([name, value]) => `Environment=${encodeEnvironment(name, value)}`),
+    ...Object.entries(
+      roleAddressEnvironment(input.name, input.project.nodeRoleAddresses ?? {}),
+    ).map(([name, value]) => `Environment=${encodeEnvironment(name, value)}`),
     ...(input.project.nodeTrafficSwitchAddress !== undefined
       ? [
           `Environment=${encodeEnvironment(TRAFFIC_SWITCH_ADDRESS_ENV, input.project.nodeTrafficSwitchAddress)}`,
         ]
       : []),
     `ExecStartPre=${startRecord(records.started)}`,
-    `ExecStart=${argv.map(encodeArgv).join(' ')}`,
+    `ExecStart=${renderExecStart(argv, named)}`,
     `ExecStopPost=${finishRecord(records)}`,
     /* The budget of one run: a run still going when it is spent is killed and recorded `timeout`. */
     `TimeoutStartSec=${binding.run.timeoutMs}ms`,
@@ -228,11 +240,16 @@ export function createScheduledSystemdUnits(input: {
     'WantedBy=timers.target',
     '',
   ].join('\n')}`;
-  const unitOf = (unit: string, contents: string): ScheduledSystemdUnit => ({
+  const unitOf = (
+    unit: string,
+    contents: string,
+    named: NamedLauncher | null,
+  ): ScheduledSystemdUnit => ({
     unit,
     artifactRelativePath: path.join(SYSTEMD_UNIT_ARTIFACT_DIRECTORY, unit),
     contents,
     sha256: sha256Hex(contents),
+    named,
   });
   return {
     name: input.name,
@@ -242,8 +259,8 @@ export function createScheduledSystemdUnits(input: {
     log: binding.logNamespace
       ? { kind: 'journal', namespace: binding.logNamespace }
       : { kind: 'journal' },
-    service: unitOf(binding.unit, service),
-    timer: unitOf(timerUnit, timer),
+    service: unitOf(binding.unit, service, named),
+    timer: unitOf(timerUnit, timer, null),
   };
 }
 

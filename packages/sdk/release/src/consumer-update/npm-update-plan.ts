@@ -21,7 +21,6 @@ import {
 } from '../../../src/consumer-update/schemas.ts';
 import { readConsumerSuiteIdentity } from '../../../src/consumer-update/update-target.ts';
 import { lstatOrNull } from '../../../src/fs-presence.ts';
-import { compareSemanticVersions, DEVKIT_PACKAGE_NAME } from '../../../src/index.ts';
 import {
   discoverNpmDevkitDeclarations,
   type NpmDevkitDiscovery,
@@ -34,8 +33,12 @@ import {
   readLegacyOriginalPins,
 } from '../../../src/legacy-consumer-forms.ts';
 import { inspectLegacyConsumerForms } from '../../../src/legacy-consumer-inspect.ts';
+import { DEVKIT_PACKAGE_NAME } from '../../../src/package-identity.ts';
 import { DEVKIT_PREVIEW_RECEIPT_REL } from '../../../src/package-preview-contract.ts';
-import { SemanticVersionSchema } from '../../../src/semantic-version.ts';
+import {
+  compareSemanticVersions,
+  SemanticVersionSchema,
+} from '../../../src/semantic-version.ts';
 import {
   type GithubReleasesNodeUpdateSource,
   readGithubReleaseHead,

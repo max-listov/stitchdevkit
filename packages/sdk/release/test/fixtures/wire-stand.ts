@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../../test/fixtures/temp-root.ts';
-import { createSystemdSupervisor } from '../../src/adapters/index.ts';
+import { createSystemdSupervisor } from '../../src/adapters/systemd.ts';
 import type { ReleaseProcessContext } from '../../src/contract/adapters.ts';
 import { resolveProcessWireServices } from '../../src/contract/wire-kit.ts';
 import type { WireService } from '../../src/contract/wire-service-contract.ts';

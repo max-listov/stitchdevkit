@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { RepositoryReleaseProject } from '../contract/project.ts';
+import { operatorLine } from '../engine/command-output.ts';
 import { orderReleaseGates } from '../plan/component-plan.ts';
 import {
   type ComponentReleasePlan,
@@ -62,7 +63,7 @@ export async function runLocalCheckGates(input: {
   const sourceGates = sourceGateIds(input.project);
   if (sourceGates.length === 0 || input.dirty) {
     if (sourceGates.length > 0 && input.dirty)
-      console.log(
+      operatorLine(
         `→ source gates: run in the check's candidate; nothing is recorded for a release, because the tree is dirty (tracked=${input.dirty.trackedChanges} untracked=${input.dirty.untrackedFiles})`,
       );
     await runEveryReleaseGate({
@@ -73,7 +74,7 @@ export async function runLocalCheckGates(input: {
     });
     return;
   }
-  console.log(
+  operatorLine(
     '→ source gates: run on the release bench, so a release of this tree counts them',
   );
   await executeDirectSourceGateRun({

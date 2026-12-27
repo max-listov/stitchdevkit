@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { chmod, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import { writeNodeSettings } from '../packages/sdk/release/test/fixtures/node-settings.ts';
 import { NODE_ROOT_ENVIRONMENT } from '../packages/sdk/src/node-target-root.ts';
 import { commit, git } from './fixtures/git.ts';
 import {
@@ -255,10 +256,10 @@ beforeAll(async () => {
   await mkdir(binDir, { recursive: true });
   await mkdir(path.join(nodeRoot, 'etc/stitchdevkit'), { recursive: true });
   await mkdir(homeDir, { recursive: true });
-  await writeFile(
-    path.join(nodeRoot, 'etc/stitchdevkit/node-profile.json'),
-    `${JSON.stringify({ schema: 'node-profile/v1', appsRoot, envRoot })}\n`,
-  );
+  await writeNodeSettings(path.join(nodeRoot, 'etc/stitchdevkit'), {
+    'apps-root': appsRoot,
+    'env-root': envRoot,
+  });
 
   consumer = await installConsumer({
     directory: path.join(root, 'shop'),

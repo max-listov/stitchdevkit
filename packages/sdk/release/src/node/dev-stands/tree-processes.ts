@@ -1,6 +1,6 @@
 import { readdir, readFile, readlink, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { isMissing } from '../../../../src/index.ts';
+import { isMissing } from '../../../../src/fs-presence.ts';
 import { DevStandError } from './errors.ts';
 
 /** One process working in a tree: its id and the name the kernel gives it. */

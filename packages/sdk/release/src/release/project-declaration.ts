@@ -35,7 +35,7 @@ export interface ReleaseDeployConfigOptions {
   artifactRoot?: string | undefined;
   /**
    * The project keeps no runner file: the runner is generated from this declaration at the
-   * canonical runner path beside it, and this program runs it again. `devkit-release` passes it.
+   * canonical runner path beside it, and this program runs it again. `devkit release` passes it.
    */
   generatedRunner?: GeneratedReleaseRunner | undefined;
 }

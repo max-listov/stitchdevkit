@@ -1,6 +1,6 @@
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { isMissing } from 'stitchdevkit';
+import { isMissing } from '../packages/sdk/src/fs-presence.ts';
 
 /**
  * `bun.lock` records each workspace package's own version, and that record is

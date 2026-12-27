@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { git } from '../../../../test/fixtures/git.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { writeFileExactMode } from '../../src/exact-mode-file.ts';
 import { PRODUCT_VERSION_SOURCE_TRAILER } from '../src/product/product-version-commit.ts';
 import {
   prepareProductReleaseVersion,
@@ -93,6 +94,42 @@ test('the version commit says the leading note, not the gate fix committed last'
       named.sha,
     ),
   ).toBe(await git(root, 'rev-parse', `${named.sha}^`));
+});
+
+test('the version commit names its source only when it holds the version and its notes and nothing else', async () => {
+  const { root } = await repository();
+  await prepare(root);
+  const notes = (text: string) =>
+    `# Changelog\n\n## Unreleased\n\n${text}\n\n- ${text}\n`;
+  const delivered = async (value: number) => {
+    await change(root, 'src/index.ts', `export const value = ${value};\n`, 'feat: value');
+    await change(root, 'CHANGELOG.md', notes(`The value is ${value}.`), 'docs: notes');
+    return await git(root, 'rev-parse', 'HEAD');
+  };
+  const source = await delivered(2);
+  expect(await prepare(root)).toMatchObject({ status: 'bumped', namedSource: source });
+
+  /* A hook may write more into that commit: another file, or another field of the manifest with the version. */
+  const hooks = [
+    ['src/index.ts', 'echo "// by the hook" >>src/index.ts'],
+    [
+      'package.json',
+      `sed 's/^{/{ "description": "by the hook",/' package.json >.new && mv .new package.json`,
+    ],
+  ] as const;
+  for (const [index, [file, writes]] of hooks.entries()) {
+    await rm(path.join(root, '.git/hooks/pre-commit'), { force: true });
+    await delivered(3 + index);
+    await writeFileExactMode(
+      path.join(root, '.git/hooks/pre-commit'),
+      `#!/bin/sh\n${writes}\ngit add ${file}\n`,
+      { mode: 0o755 },
+    );
+    const named = await prepare(root);
+    expect(named.status, file).toBe('bumped');
+    expect(await git(root, 'show', `${named.sha}:${file}`)).toContain('by the hook');
+    expect(named, file).not.toHaveProperty('namedSource');
+  }
 });
 
 test('historical naming source and a forged source trailer never become public work', async () => {

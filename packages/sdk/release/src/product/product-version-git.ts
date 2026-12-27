@@ -1,9 +1,9 @@
-import { MAX_COMMAND_TIMEOUT_MS } from '../../../src/command.ts';
 import {
   commandText,
-  overranCommandBound,
+  MAX_COMMAND_TIMEOUT_MS,
   runFiniteCommand,
-} from '../../../src/index.ts';
+} from '../../../src/command.ts';
+import { overranCommandBound } from '../../../src/command-error.ts';
 import { REPOSITORY_CONTENT_MAX_BYTES } from '../engine/command.ts';
 import type { ReleaseUnit } from '../release/unit-contract.ts';
 

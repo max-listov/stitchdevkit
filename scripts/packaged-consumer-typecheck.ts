@@ -1,10 +1,15 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { commandText, requireExitZero, runFiniteCommand } from 'stitchdevkit';
 import { z } from 'zod';
-import { ambientEnvironmentWithoutInspector } from '../packages/sdk/src/command.ts';
+import {
+  ambientEnvironmentWithoutInspector,
+  commandText,
+  requireExitZero,
+  runFiniteCommand,
+} from '../packages/sdk/src/command.ts';
 import { withCompilerSlot } from '../packages/sdk/src/compiler-admission.ts';
 import { compilerThreadArguments } from '../packages/sdk/src/compiler-threads.ts';
+import { settleTogether } from '../packages/sdk/src/settle-together.ts';
 
 /**
  * The compiler and declarations a packaged consumer typechecks with. Pinned: `bun-types` asks for
@@ -105,7 +110,7 @@ export async function typecheckPackagedConsumer(root: string): Promise<void> {
   for (const lib of [['ES2023', 'DOM'], ['ES2023']])
     for (const resolution of ['bundler', 'NodeNext']) configs.push({ lib, resolution });
 
-  const perConfigFailures = await Promise.all(
+  const perConfigFailures = await settleTogether(
     configs.map(async ({ lib, resolution }) => {
       const domLabel = lib.includes('DOM') ? 'DOM' : 'noDOM';
       const label = `${resolution}/${domLabel}`;

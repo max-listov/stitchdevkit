@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { sleepAbortable } from '../../../../src/abortable-sleep.ts';
-import { CommandBoundError } from '../../../../src/index.ts';
+import { CommandBoundError } from '../../../../src/command-error.ts';
 import { describeRunWorkloadFailure } from '../../run/workload/errors.ts';
 import { causeTree } from '../../terminal/cause-tree.ts';
 import type { NodeSurfaceApply } from './apply.ts';

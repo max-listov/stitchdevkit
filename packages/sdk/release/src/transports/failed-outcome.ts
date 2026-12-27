@@ -4,31 +4,39 @@ import { releaseRuntimeRoot } from '../contract/project-schema.ts';
 import { ReleaseInvocationPointerSchema } from '../engine/attempt.ts';
 import { type ReleaseAttempt, ReleaseAttemptSchema } from '../engine/outcome-schema.ts';
 import { readReleaseEvidence } from './outcome-read.ts';
+import type { DeployMode } from './schemas.ts';
 
 export interface FailedReleaseOutcome {
   attempt: ReleaseAttempt;
   reportPaths: string[];
 }
 
-/** Correlated archive evidence; latest reports and another attempt never substitute for it. */
+/**
+ * Correlated archive evidence; latest reports and another attempt never substitute for it. A local
+ * release that names none was refused before the engine admitted it, and answers `undefined`.
+ */
 export async function readFailedReleaseOutcome(input: {
   config: ReleaseDeployConfig;
   sha: string;
   invocationId: string;
+  mode: DeployMode;
   ssh: string;
-}): Promise<FailedReleaseOutcome> {
-  const read = (evidence: string) =>
+}): Promise<FailedReleaseOutcome | undefined> {
+  const read = (evidence: string, optional = false) =>
     readReleaseEvidence({
       config: input.config,
       evidence,
-      mode: 'direct',
+      mode: input.mode,
       ssh: input.ssh,
+      optional,
     });
   const pointerEvidence = path.posix.join(
     'state/runtime/invocations',
     `${input.invocationId}.json`,
   );
-  const pointer = ReleaseInvocationPointerSchema.parse(await read(pointerEvidence));
+  const named = await read(pointerEvidence, input.mode === 'local');
+  if (named === null) return undefined;
+  const pointer = ReleaseInvocationPointerSchema.parse(named);
   if (pointer.invocationId !== input.invocationId || pointer.sha !== input.sha)
     throw new Error('Failed outcome invocation identity mismatch');
   const attemptEvidence = path.posix.join('state/runtime/attempts', pointer.attemptFile);

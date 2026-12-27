@@ -21,21 +21,21 @@ hosts:
   skips cleanly when no legacy targets exist or `pm2` is not installed on the host. Rolling back
   into a retained legacy PM2 manifest fails closed before stopping any service with
   `runtime-target-kind-unsupported`.
-- **`devkit-doctor` migration diagnostics**: detects legacy PM2 files and fields
+- **`devkit doctor` migration diagnostics**: detects legacy PM2 files and fields
   (`ecosystem*.config.*`, `createPm2Supervisor`, `runtime.mode`, `stopExitPolicy`,
   `predecessorStopPolicyAdoptions`) and prints concrete instructions for migrating to `defineApp`
   and `devkit.dev.ts`.
 
 For complete runnable TypeScript references, see:
 - [`examples/bun-systemd-nextjs-release.ts`](../../examples/bun-systemd-nextjs-release.ts) — production `defineManagedApplicationRelease` and `createSystemdSupervisor` with automatic traffic-switch routing;
-- [`examples/bun-dev-stand.ts`](../../examples/bun-dev-stand.ts) — repository-level `defineDevStand` declaration for `devkit-dev`.
+- [`examples/bun-dev-stand.ts`](../../examples/bun-dev-stand.ts) — repository-level `defineDevStand` declaration for `devkit dev`.
 
 ## Migration roadmap at a glance
 
 ```text
 Phase 1: Upgrade StitchDevKit on the host and in the repository
    ↓
-Phase 2: Move shared dev stands to systemd (dev-stands.slice + release-memory/v1)
+Phase 2: Move shared dev stands to systemd (dev-stands.slice + the lists of stands)
    ↓
 Phase 3: Move disruptive production apps one by one (adopt → first-host → cutover → verify)
    ↓
@@ -50,7 +50,7 @@ Phase 5: Retire PM2 and pm2-logrotate once zero workloads remain
 | Custom multi-process layout | `defineReleaseProject` + `createSystemdSupervisor` (`stitchdevkit/release/adapters`) | Single release (`disruptive`) | Per-process `boot`, `runtimeStatePaths`, `dependsOn`, `DEFAULT_MANAGED_LOG_LIFECYCLE` |
 | Zero-downtime HTTP app | Either API above + the node's traffic switch | **Two-step cutover** (`disruptive` → `zero-downtime`) | Automatic traffic-switch wiring in `createSystemdSupervisor`, optional `singleInstance` pause mode, HTTP readiness on every routed role, `httpAvailabilityMeasurement` |
 | Static assets only | `createStaticSupervisor` | Atomic symlink swap | `<runtimeRoot>/current` (see [`static-site-release.md`](./static-site-release.md)) |
-| Shared Linux dev stands (`bun --watch`, `next dev`) | `defineDevStand` (`stitchdevkit/release/dev-stand`) + `devkit-dev` | Project by project | `devkit.dev.ts`, `devkit-dev up/apply/logs/status`, `outside-queue.json` (`exemptCgroups`), `release-memory/v1` |
+| Shared Linux dev stands (`bun --watch`, `next dev`) | `defineDevStand` (`stitchdevkit/release/dev-stand`) + `devkit dev` | Project by project | `devkit.dev.ts`, `devkit dev up/apply/logs/status`, settings `outside-queue` (`exemptCgroups`), `pause-stands`, `keep-stands` |
 
 ---
 
@@ -66,43 +66,33 @@ release through the traffic switch:
 
 ```bash
 apps doctor --json
-node-policy check
+devkit settings
 ```
 
-Older strict readers reject unknown keys in `/etc/stitchdevkit/release-memory.json`; completing
-Phase 1 first guarantees every launcher and observer on the host understands the new fields.
+Completing Phase 1 first moves the settings of the host into one file
+([node-settings.md](./node-settings.md)), which older copies keep reading in theirs.
 
 ---
 
-## Phase 2: Migrate shared development stands (`defineDevStand` + `devkit-dev`)
+## Phase 2: Migrate shared development stands (`defineDevStand` + `devkit dev`)
 
 Shared Linux development machines pause resident dev watchers (`next dev`, `bun --watch`) during
-heavy queued runs (`devkit-run`, test gates) via `/etc/stitchdevkit/release-memory.json`. Rather
+heavy queued runs (`devkit run`, test gates) by the setting `pause-stands`. Rather
 than hand-editing `.service` files in `/etc/systemd/system/` or maintaining untyped PM2
 `ecosystem.dev.config.cjs` files, each repository declares its dev processes once in typed
 TypeScript (`devkit.dev.ts`, `scripts/dev/stand-config.ts`, or `scripts/dev/dev-stand.ts`) and
-operates them through `devkit-dev`. Systemd units remain a generated, ownership-fenced projection
+operates them through `devkit dev`. Systemd units remain a generated, ownership-fenced projection
 on the host, never the source of truth.
 
 ### Step 2.1 — Exempt `dev.slice/dev-stands.slice` from outside-the-queue alerts (once per dev host)
 
 Before starting any dev stand inside `dev-stands.slice`, add the canonical nested cgroup v2 path
 (`sliceCgroupPath('dev-stands.slice') === 'dev.slice/dev-stands.slice'`, with **no** leading `/`)
-to `/etc/stitchdevkit/outside-queue.json` under `exemptCgroups`:
-
-```json
-{
-  "schema": "node-outside-queue/v1",
-  "cpuPercent": 200,
-  "windowSeconds": 5,
-  "exemptCgroups": ["dev.slice/dev-stands.slice"]
-}
-```
-
-Validate with:
+to `exemptCgroups` of the setting `outside-queue`:
 
 ```bash
-node-policy check
+sudo devkit settings outside-queue --why "stands are residents" --value \
+  '{ "cpuPercent": 200, "windowSeconds": 5, "exemptCgroups": ["dev.slice/dev-stands.slice"] }'
 ```
 
 ### Step 2.2 — Declare `devkit.dev.ts` inside the repository
@@ -148,7 +138,7 @@ is a `oneshot` with `TimeoutStartSec=` and no install section, and its timer of 
 starts; `down` and `remove` stop the timer before a run that is going, and `remove` deletes both
 (`dev-stand/scheduled-role.ts`). Such a role declares no `readiness`, `handshake`, `restart`,
 `restartSec` or `restartBackoff`, no role depends on it, and its `memoryPause.mode` is `keep`: a
-pause stops a service and its return starts it, which for a run is one run more. `devkit-dev
+pause stops a service and its return starts it, which for a run is one run more. `devkit dev
 status` prints the role's timer on its own line — `armed (next …)`, `stopped (…)` after `down`, or
 `timer missing` when its file is gone — beside the state of its last run, and the node's DEV stand
 row reads the same timer: `scheduled`, `stopped` with `timer-not-armed`, `missing` with
@@ -161,32 +151,32 @@ row reads the same timer: `scheduled`, `stopped` with `timer-not-armed`, `missin
 Preview the rendered units and SHA-256 digests side-effect-free on any OS (Linux or macOS):
 
 ```bash
-devkit-dev explain
+devkit dev explain
 ```
 
-### Step 2.3 — Switch the project's dev stand from PM2 to `devkit-dev`
+### Step 2.3 — Switch the project's dev stand from PM2 to `devkit dev`
 
 1. Stop and delete the old PM2 dev process(es) for this project (`pm2 delete <names>`).
-2. Apply the managed systemd units, synchronize `/etc/stitchdevkit/release-memory.json` (preserving
-   every other project's `pauseSystemd` and `keepSystemd` entries), and
+2. Apply the managed systemd units, list them in `pause-stands` and `keep-stands` (beside
+   every other project's entries), and
    start the stand in dependency wave order:
 
 ```bash
-devkit-dev apply --sync-memory-policy
-devkit-dev up
+devkit dev apply --sync-memory-policy
+devkit dev up
 ```
 
-3. Use `devkit-dev` for day-to-day work without typing unit names:
+3. Use `devkit dev` for day-to-day work without typing unit names:
 
 ```bash
-devkit-dev status                  # live state, PID, RSS, SHA-256 drift, and active pause holds
-devkit-dev restart api             # re-applies if devkit.dev.ts drifted, restarts one role
-devkit-dev logs web --lines 100    # bounded journald read by role name (or --follow)
-devkit-dev down                    # wave-ordered stop (dependents first)
-devkit-dev remove --sync-memory-policy  # removes only units owned by this checkout
-devkit-dev ready --wait 60 --json  # exit 0 once every role is ready; otherwise what holds each
-devkit-dev ports --json            # TCP ports each role's processes listen on (from its cgroup)
-devkit-dev graph --json            # conditions, start order, and the critical chain by systemd time
+devkit dev status                  # live state, PID, RSS, SHA-256 drift, and active pause holds
+devkit dev restart api             # re-applies if devkit.dev.ts drifted, restarts one role
+devkit dev logs web --lines 100    # bounded journald read by role name (or --follow)
+devkit dev down                    # wave-ordered stop (dependents first)
+devkit dev remove --sync-memory-policy  # removes only units owned by this checkout
+devkit dev ready --wait 60 --json  # exit 0 once every role is ready; otherwise what holds each
+devkit dev ports --json            # TCP ports each role's processes listen on (from its cgroup)
+devkit dev graph --json            # conditions, start order, and the critical chain by systemd time
 ```
 
 A role waits for the roles it depends on by condition. `dependsOn: [{ role: 'api', condition }]`
@@ -206,16 +196,15 @@ restarted. Every other running role is left as it runs: its `systemctl start` ch
 4. Confirm host-wide policy consistency:
 
 ```bash
-node-policy check
+devkit settings
 devkit stand-pauses --json
 apps doctor --json
 ```
 
-What `devkit-dev` guarantees under the hood:
+What `devkit dev` guarantees under the hood:
 
-- **Global host surface & host defaults:** the host installer exposes `/usr/local/bin/devkit-dev`
-  (and `devkit dev`) alongside `node-policy`-managed `/etc/stitchdevkit/dev-stand-defaults.json`
-  (`dev-stand-host-defaults/v1`, read with `O_NOFOLLOW`), providing machine-wide defaults for
+- **Global host surface & host defaults:** the host installer exposes `/usr/local/bin/devkit dev`
+  (and `devkit dev`) and reads the setting `stand-defaults`, providing machine-wide defaults for
   `user`, `group`, `allowRoot`, `bunPath`, and `preferredBinDirs` while explicit CLI flags always
   take precedence. Whether invoked from the compiled standalone host binary (`/$bunfs/`) or from
   a project's own `node_modules/.bin/devkit dev`, `devkit dev` evaluates `devkit.dev.ts` in a
@@ -228,7 +217,7 @@ What `devkit-dev` guarantees under the hood:
   else of the release, so it is evaluated once, in tens of milliseconds; the release barrel
   `stitchdevkit/release` no longer holds those names, and a declaration that still asks it for one
   is refused with the import to write. Read-only
-  `devkit-dev status` infers `User=`/`Group=` from owned installed units
+  `devkit dev status` infers `User=`/`Group=` from owned installed units
   on root-owned checkouts without requiring defaults, whereas mutating commands stay fail-closed
   (with `restart` preflighting defaults and identity before stopping any unit).
 - **Shared runtime resolution & workspace PATH:** bare executables such as `bun` are ranked across
@@ -546,7 +535,7 @@ Once every production application on a host runs on `systemd` (or `static`) and 
 a shared dev host runs in `dev-stands.slice`:
 
 1. Confirm `pm2 jlist` reports no application processes (only `pm2-logrotate`, if still installed).
-2. On a dev host, ensure `/etc/stitchdevkit/release-memory.json` contains only `pauseSystemd` / `keepSystemd` / `systemdSlice` (removing any legacy `pausePm2` / `keepPm2` keys via `node-policy write --file <candidate.json>`) and confirm `node-policy check` passes.
+2. On a dev host, read `pause-stands`, `keep-stands` and `stand-slice` with `devkit settings`: they name only systemd services.
 3. Stop and disable the host PM2 service (which also retires `pm2-logrotate`, since `journald`
    namespaces and [`node-owned-logging.md`](./node-owned-logging.md) now own log retention).
 4. Run a final `apps doctor --json` check to confirm the host is green without PM2.
@@ -556,6 +545,7 @@ a shared dev host runs in `dev-stands.slice`:
 - [`managed-application-runtime.md`](./managed-application-runtime.md) — `defineManagedApplicationRelease`, `ProtectSystem=strict`, sockets, directories, and state publisher
 - [`runtime-generation.md`](./runtime-generation.md) — immutable generation descriptors, `dependsOn` waves, and rollback evidence
 - [`availability-and-switching-policy.md`](./availability-and-switching-policy.md) — `zero-downtime` vs `disruptive` policy and `httpAvailabilityMeasurement`
-- [`shared-run-admission.md`](./shared-run-admission.md) — `release-memory/v1`, `outside-queue.json`, `node-policy`, and `devkit stand-pauses`
+- [`shared-run-admission.md`](./shared-run-admission.md) — the queue, work outside it, and `devkit stand-pauses`
+- [`node-settings.md`](./node-settings.md) — every setting of a node and `devkit settings`
 - [`node-owned-logging.md`](./node-owned-logging.md) — host-owned logging and route-fragment contracts
 - [`host-apps-operator.md`](./host-apps-operator.md) — `apps` CLI, `apps logs`, `apps failures`, and catalog-fenced restarts

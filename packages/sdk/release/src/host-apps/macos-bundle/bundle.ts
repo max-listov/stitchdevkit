@@ -9,15 +9,14 @@ import {
   replaceAppBundle,
   swapDirectoriesDarwin,
 } from 'stitchkit/service-host/macos';
+import { commandText, runFiniteCommand } from '../../../../src/command.ts';
+import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
+import { writeFileExactMode } from '../../../../src/exact-mode-file.ts';
 import {
-  commandText,
   lstatOrNull,
-  mkdirExactMode,
   readDirentsOrEmpty,
   readTextOrNull,
-  runFiniteCommand,
-  writeFileExactMode,
-} from '../../../../src/index.ts';
+} from '../../../../src/fs-presence.ts';
 import { loadAdjustedTimeoutMs } from '../../node/update/load-budget.ts';
 import {
   type BundleInfoRecord,
@@ -203,6 +202,7 @@ export async function ensureSignedBundle(
     }));
 
   const applicationsDir = path.join(input.homeDirectory, 'Applications');
+  // program-folder: the cache of the system; the bundle waits there for the moment it is swapped in.
   const cachesDir = path.join(input.homeDirectory, 'Library', 'Caches');
   await mkdirExactMode(path.dirname(paths.bundlePath), { mode: 0o755, recursive: true });
   await mkdirExactMode(cachesDir, { mode: 0o700, recursive: true });

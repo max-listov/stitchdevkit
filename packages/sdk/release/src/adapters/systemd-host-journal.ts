@@ -4,6 +4,7 @@ import { ServiceUnitSchema } from '../contract/primitives.ts';
 import { STANDBY_UNIT_SUFFIX } from '../contract/reserved-names.ts';
 import {
   isJournalctlEmptyNamespaceExit,
+  isJournalctlNoMatchExit,
   journalCursorOf,
 } from '../foreign-text/journalctl.ts';
 import { managedLogNamespace } from '../supervisor/systemd-boot-binding.ts';
@@ -173,6 +174,13 @@ function splitJournalPage(stdout: string): { text: string; cursor: string | null
  * at a time, and hand each page to `visit` until it answers `true` or the window ends. A page is
  * whole entries, so a line is never cut between two pages. An application that logs more than one
  * command may print is read in as many pages as it takes; a lost cursor refuses.
+ *
+ * The first entry is asked for on its own, from the cursor and not after it. The cursor is the end of
+ * the whole namespace and often no entry of the unit, and `--after-cursor` with `--unit` then drops
+ * the unit's first entry before systemd 254 (measured on systemd 252: of six lines written after
+ * such a cursor it showed five; systemd 259 shows six). From the cursor on, both show every one, the
+ * cursor's own entry included when it is the unit's, which is not new. Every later page starts
+ * after an entry of the unit, where `--after-cursor` loses nothing.
  */
 export async function scanJournalSince(
   runtime: SystemdHostRuntime,
@@ -183,8 +191,8 @@ export async function scanJournalSince(
 ): Promise<void> {
   const exact = exactManagedJournalReadBinding(unit, namespace);
   const until = `--until=@${Math.ceil(Date.now() / 1000)}`;
-  let after = cursor;
-  let entries = JOURNAL_PAGE_ENTRIES;
+  let from: readonly [string, string] = ['--cursor', cursor];
+  let entries = 1;
   let read = 0;
   for (;;) {
     const result = await runtime
@@ -199,8 +207,7 @@ export async function scanJournalSince(
           '--show-cursor',
           `--lines=+${entries}`,
           until,
-          '--after-cursor',
-          after,
+          ...from,
         ]),
       )
       .catch((error: unknown) => {
@@ -211,16 +218,24 @@ export async function scanJournalSince(
       entries = Math.ceil(entries / 2);
       continue;
     }
-    if (result.exitCode !== 0) throw new Error('Managed journal cursor was lost');
+    if (result.exitCode !== 0) {
+      if (isJournalctlNoMatchExit(result)) return;
+      throw new Error(
+        `Managed journal cursor was lost: ${result.stderr.trim() || `journalctl exited ${result.exitCode}`}`,
+      );
+    }
     const page = splitJournalPage(result.stdout);
-    if (page.text !== '') {
+    const known = page.cursor === from[1];
+    if (page.text !== '' && !known) {
       read += Buffer.byteLength(page.text);
       if (read > JOURNAL_WINDOW_MAX_BYTES)
         throw new Error('Managed journal verification window exceeds 256 MiB');
       if (visit(page.text) === true) return;
     }
     /* No entries, or none past the last page: the window has been read to its end. */
-    if (page.text === '' || page.cursor === null || page.cursor === after) return;
-    after = page.cursor;
+    const first = from[0] === '--cursor';
+    if (page.text === '' || page.cursor === null || (known && !first)) return;
+    from = ['--after-cursor', page.cursor];
+    if (first) entries = JOURNAL_PAGE_ENTRIES;
   }
 }

@@ -1,5 +1,8 @@
-import { ambientEnvironmentWithoutInspector } from '../../../src/command.ts';
-import { runFiniteCommand, signalExitStatus } from '../../../src/index.ts';
+import {
+  ambientEnvironmentWithoutInspector,
+  runFiniteCommand,
+  signalExitStatus,
+} from '../../../src/command.ts';
 import { ConsumerUpdateWorkerRefusal } from './worker-refusal.ts';
 
 const MAX_WORKER_OUTPUT_BYTES = 1_048_576;

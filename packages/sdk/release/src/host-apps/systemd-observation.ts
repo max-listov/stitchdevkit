@@ -48,7 +48,8 @@ export function nullableCgroupCounter(value: string | undefined): bigint | null 
   return parsed < UINT64_MAX ? parsed : null;
 }
 
-function primaryExecStartPath(execStart: string | undefined): string | null {
+/** The file `ExecStart` names first, as `systemctl show` prints it. */
+export function primaryExecStartPath(execStart: string | undefined): string | null {
   if (!execStart) return null;
   const match = /(?:^|[;{ ])path=([^ ;}]+)/.exec(execStart);
   const candidate = match?.[1];
@@ -252,6 +253,8 @@ export function systemdObservation(
 
 export function systemdEffectiveBindingMatches(input: {
   execStart: string;
+  /** The file the program of `execStart` runs, when that is the link of the service (`launchedFile`). */
+  launched?: string | null;
   environmentFiles: readonly string[];
   executable: string;
   environmentFile: string;
@@ -267,7 +270,7 @@ export function systemdEffectiveBindingMatches(input: {
   );
   return (
     executablePaths.length === 1 &&
-    executablePaths[0] === input.executable &&
+    (input.launched ?? executablePaths[0]) === input.executable &&
     environmentPaths.length === (input.projectEnvironmentFile ? 2 : 1) &&
     (input.projectEnvironmentFile === undefined ||
       environmentPaths[0] === input.projectEnvironmentFile) &&

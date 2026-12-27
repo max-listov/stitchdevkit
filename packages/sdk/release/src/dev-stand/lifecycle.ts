@@ -14,6 +14,7 @@ import {
   type DevStandHostDriver,
   requireSystemctlZero,
 } from './host-driver.ts';
+import { launchFilesInPlace } from './launch-files.ts';
 import {
   restartLaunchdDevStand,
   startLaunchdDevStandRoles,
@@ -37,9 +38,11 @@ import { readBoundedRegularFileNoFollow } from './ownership.ts';
 import {
   filterDevStandForPlatform,
   selectDevStandRoleIdsForProfile,
+  withDependencies,
 } from './profile-selection.ts';
 import { type ApplyDevStandResult, applyDevStand } from './reconcile.ts';
 import { devStandUnitFiles } from './render.ts';
+import { assertRolePortsAreFree } from './role-ports.ts';
 import { devStandInstalledUnit } from './role-units.ts';
 import { runsEarlierUnitDefinition } from './running-definition.ts';
 import {
@@ -139,7 +142,7 @@ async function reconcileBeforeUpIfNeeded(
       if (missingPlists.length > 0) {
         throw new DevStandRunnerRefusal(
           'dev-stand-command-failed',
-          `LaunchAgent plist(s) not installed in ${driver.launchdAgentsDir}: ${missingPlists.join(', ')}; run \`devkit-dev apply\` or omit --no-apply`,
+          `LaunchAgent plist(s) not installed in ${driver.launchdAgentsDir}: ${missingPlists.join(', ')}; run \`devkit dev apply\` or omit --no-apply`,
         );
       }
       return null;
@@ -154,19 +157,17 @@ async function reconcileBeforeUpIfNeeded(
     if (missingUnits.length > 0) {
       throw new DevStandRunnerRefusal(
         'dev-stand-command-failed',
-        `unit(s) not installed in ${driver.systemdUnitDir}: ${missingUnits.join(', ')}; run \`devkit-dev apply\` or omit --no-apply`,
+        `unit(s) not installed in ${driver.systemdUnitDir}: ${missingUnits.join(', ')}; run \`devkit dev apply\` or omit --no-apply`,
       );
     }
     return null;
   }
 
-  const reconcileRoleIds = selectDevStandRoleIdsForProfile({
-    osDeclaration,
-    ...(input.profile !== undefined ? { profile: input.profile } : {}),
-  });
+  /* Only what is started and what it depends on: a unit written for another role starts at boot. */
+  const reconcileRoleIds = withDependencies(osDeclaration, selectedIds);
   const applyInput = {
     declaration: osDeclaration,
-    ...(input.profile !== undefined ? { profile: input.profile } : {}),
+    roles: reconcileRoleIds,
     driver,
     repoRoot: canonicalRepoRoot,
     ...identityOptionsOf(input),
@@ -204,7 +205,9 @@ async function reconcileBeforeUpIfNeeded(
   const sliceRead = await readBoundedRegularFileNoFollow(
     path.join(driver.systemdUnitDir, desiredPlan.slice.unit),
   );
-  let needsApply = sliceRead.status !== 'present';
+  let needsApply =
+    sliceRead.status !== 'present' ||
+    !(await launchFilesInPlace(driver.stateRoot, desiredPlan.units));
   if (!needsApply) {
     for (const unitPlan of devStandUnitFiles(desiredPlan)) {
       const read = await readBoundedRegularFileNoFollow(
@@ -267,6 +270,11 @@ export async function upDevStand(input: DevStandUpInput): Promise<UpDevStandResu
   const selectedRoles = selectedIds
     .map((roleId) => roleById.get(roleId))
     .filter((role): role is DevStandRole => role !== undefined);
+  await assertRolePortsAreFree({
+    declaration: osDeclaration,
+    roles: selectedRoles,
+    driver,
+  });
   const options = await readDevStandHostOptions(input, driver);
 
   const applied = await reconcileBeforeUpIfNeeded(
@@ -356,6 +364,11 @@ export async function restartDevStand(
   const selectedRoles = selectedIds
     .map((roleId) => roleById.get(roleId))
     .filter((role): role is DevStandRole => role !== undefined);
+  await assertRolePortsAreFree({
+    declaration: osDeclaration,
+    roles: selectedRoles,
+    driver,
+  });
   await verifySelectedRolesBeforeStart(
     { ...input, declaration: osDeclaration },
     options,

@@ -61,14 +61,15 @@ so an accidental `npm publish` from the source checkout fails immediately with `
 - `bun run publication:assemble` packs the staged npm directory into two strictly separated sibling
   directories under `dist/public-release/`:
   - `release/` — public GitHub Release assets only (`stitchdevkit-<version>.tgz`,
+    `devkit-<version>-<system>.tgz` for every system, `bun-<version>-LICENSE.md`,
     `devkit-switch-<version>-linux-amd64`, `devkit-switch-<version>-linux-arm64`, `install.sh`,
     `manifest.json`, `THIRD_PARTY_NOTICES.txt`, `SHA256SUMS`, and optional Ed25519 `SHA256SUMS.sig`).
   - `rollback/` — operator-only rollback metadata (`rollback-note.json`), never uploaded to a
     public release.
 - `manifest.json` follows the release contract applications install by (`stitch-release/1`,
   [installable-release.md](./installable-release.md)): `tool`, `version`, `builtAt` (the time of the release
-  commit, so two builds of it are one release), `requires` (the Bun the package is built with) and every file
-  with its `kind` (`package`, `installer`, `notices`, `node-binary`), `platform`, `arch`, `sha256` and `bytes`.
+  commit, so two builds of it are one release) and every file
+  with its `kind` (`package`, `archive`, `licenses`, `installer`, `notices`, `node-binary`), `platform`, `arch`, `sha256` and `bytes`.
   All of them and `manifest.json` itself are listed in `SHA256SUMS` and covered by `SHA256SUMS.sig`.
 - `verifyPublicReleaseDirectory` refuses any rollback file, private key (`*.pem`, `*.key`),
   internal origin file, `.manifest.json` sidecar or unlisted file inside `release/`, validates
@@ -101,8 +102,7 @@ so an accidental `npm publish` from the source checkout fails immediately with `
     `key-ring-expired`, `invalid-key-ring-signature`), and persist an anti-rollback + latching floor
     in `<stateRoot>/release-key-ring-floor.json` (on `apply`, never `--check`) so stripping or
     rolling back `release-keys.json` fails closed (`key-ring-downgrade-refused`, `key-ring-rollback`).
-    The stateless installer `contrib/install.sh --root-pubkey <file>` verifies the same signed
-    `release-keys.json` + `release-keys.json.sig` bundle before extraction without persisting a floor.
+    The `install.sh` of a release knows the keys of `stitchdevkit/product` and no ring.
   - Until an operator pins a live offline root key, the built-in default root key remains `null` and
     existing pinned-key releases continue to verify without `release-keys.json` unless `--root-public-key`
     or a latched floor is active.
@@ -143,41 +143,19 @@ so an accidental `npm publish` from the source checkout fails immediately with `
     a sealed local `.tgz` archive and emits a JSON summary (accepting `--archive`, `--version`,
     `--sha`, `--tag`, `--name`, `--repository`, `--workflow-path`, `--workflow-ref`, `--registry`,
     `--no-wait`).
-- `contrib/install.sh` (also attached as `install.sh` to each GitHub Release) is written in strict
-  POSIX `sh` (`#!/bin/sh`, `set -eu`, clean under `shellcheck -s sh` and `dash -n`), is strictly
-  non-interactive and supports `darwin-arm64`, `darwin-x64`, `linux-arm64` and `linux-x64`
-  (exiting `2` with an explicit reason on unsupported platforms or `--base-url` userinfo bypasses).
-  Key flags:
-  - `--version <X.Y.Z|vX.Y.Z>` (default: latest release via HTTPS redirect, avoiding API limits),
-  - `--from <release-dir>` (the release from a local directory, every listed file verified; with `--version` it must be that version),
-  - `--pubkey <file>` (override pinned release signing key),
-  - `--root-pubkey <file>` (verify signed `release-keys.json` + `release-keys.json.sig` offline root key ring),
-  - `--no-install-bun` (never downloads or executes a Bun installer),
-  - `--no-install-deps` (skip `bun install --production` inside the staged package; by default,
-    when Bun is available, `install.sh` populates `node_modules` via
-    `bun install --production --no-save --ignore-scripts --prefer-offline` inside a same-filesystem
-    staging directory `$PREFIX/.package.staging.<pid>` with output routed to a temporary log so
-    `--json` stdout stays pure JSON),
-  - `--json` (prints one line on stdout: `tool`, `action` (`installed`, `updated`, `noop`, or `uninstalled` after `--uninstall`), `fromVersion`, `toVersion`, and DevKit's own `repaired`, `path`, `configured`, `warnings`),
-  - `--uninstall` (non-interactive removal of the installed package, `.install-state` and managed `devkit` shim).
-- Before downloading or extracting any archive, `install.sh` fetches `SHA256SUMS` and
-  `SHA256SUMS.sig` over HTTPS (`--proto '=https' --proto-redir '=https'`), verifies the Ed25519
-  signature via Bun/Node `node:crypto` (falling back to OpenSSL 3+ only when Bun/Node are absent,
-  never relying on stock macOS LibreSSL `-rawin`), checks `$PREFIX/.install-state` plus intact
-  shim and `node_modules` for fast-path idempotency (honestly repairing missing dependencies or
-  stale shims with `repaired: true`), verifies the archive SHA-256, and swaps
-  `package/` + `~/.local/bin/devkit` atomically on the same filesystem with backup/rollback on
-  failure. It never installs an older version over a newer one, and one installation runs at a time per
-  prefix (a lock directory beside it; the lock of a process that is gone is taken over). A run killed
-  between its two renames is repaired by the next one. Exit codes: `0` done or already there, `1` local or
-  dependency-install error, `2` refused by a rule (usage, unsupported platform, an older version, another
-  installation running), `3` network, signature, checksum or another version than asked for. The last line of
-  stderr is the reason. `bun run installer:prove` proves all of it ([installable-release.md](./installable-release.md)).
-- The installed `devkit` starts the Bun that `install.sh` ran with, by its path. When that one is gone it takes the Bun on
-  `PATH`, then `~/.bun/bin/bun`, and says where it looked when there is none. So it works in a terminal without Bun on
-  `PATH`, and puts the folder of its Bun last on the `PATH` of what it starts. `install.sh` also finds a Bun in
-  `~/.bun/bin` that is not on `PATH`, and names the command's own folder in `warnings` when `PATH` does not have it; it
-  changes no shell file.
+- `install.sh` of a release is the common installer of DevKit, written from `devkitInstaller`
+  (`scripts/release/installed-program.ts`); how it checks, replaces and returns is in
+  [installable-release.md](./installable-release.md#describe-the-installer). `bun run installer:prove` proves it.
+  - `devkit-<version>-<system>.tgz` holds one file, `devkit`: the program a node runs too, compiled from the package npm
+    serves and its production dependencies in the versions of `bun.lock`. Bun is inside it, and its license is beside it.
+  - One machine compiles it for every system with `buildBunProgram` of StitchKit (`node/commands/multicall-compile.ts`).
+    The program for Apple silicon has the signature Bun gives it; the one for Intel has none.
+  - Two builds of one commit give the same bytes: the program holds no time, and its archive has the time of the commit.
+  - `devkit quality`, `devkit land`, `devkit installable` and `devkit verify --gate` run in a project that has DevKit
+    installed: their parsers are not in the program. It gives such a call to the DevKit of the project and refuses it elsewhere
+    with `<command>-project-install-required`.
+  - It installs the command alone. `devkit apps-install` sets a node up with the same program: it copies itself, so
+    the machine needs neither Bun nor npm ([release README](../../packages/sdk/release/README.md)).
 - Read-only status probes: `devkit --version` prints the binary version immediately without
   starting any daemon, and `devkit status --json` distinguishes `installed-unconfigured` (binary
   installed without a host profile or update source) from `installed-configured` and

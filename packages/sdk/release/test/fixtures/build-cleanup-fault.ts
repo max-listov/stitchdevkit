@@ -32,7 +32,7 @@ try {
   );
   // biome-ignore lint/plugin: The isolated fault fixture registers native mocks before loading their owner.
   const { BuildResourcePolicySchema } = await import(
-    '../../src/build/build-resource-policy.ts'
+    '../../src/build/build-resource-contract.ts'
   );
   const policy = BuildResourcePolicySchema.parse({
     memoryMb: 384,

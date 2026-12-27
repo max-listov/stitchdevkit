@@ -24,7 +24,7 @@ function takeFlagValue(args: readonly string[], index: number, flag: string): st
   return value;
 }
 
-/** Parse `devkit-verify` CLI arguments strictly, rejecting conflicting modes, duplicate flags or unknown arguments. */
+/** Parse `devkit verify` CLI arguments strictly, rejecting conflicting modes, duplicate flags or unknown arguments. */
 export function parseDevkitVerifyArgs(args: readonly string[]): ParsedDevkitVerifyArgs {
   if (args.includes('--help') || args.includes('-h')) return { mode: 'help' };
   let gate = false;

@@ -5,8 +5,10 @@ import {
   Sha256HexSchema,
   UtcInstantSchema,
 } from '../../../src/wire-primitives.ts';
-import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
-import { ReleaseInvocationIdSchema } from '../engine/schema-core.ts';
+import {
+  ReleaseInvocationIdSchema,
+  ReleaseObservationIdentitySchema,
+} from '../contract/observation.ts';
 import {
   type ExtractedReceiptEnvelope,
   extractReceiptEnvelope,

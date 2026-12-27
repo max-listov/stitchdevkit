@@ -1,6 +1,4 @@
-import path from 'node:path';
 import { sha256Hex } from '../../../../src/canonical-json.ts';
-import { effectiveNginxServers } from '../../node/nginx/nginx-effective-logging.ts';
 import type { NodeRouteDomainPolicy } from '../../node/route/domain-policy.ts';
 import type { NginxFragmentDriver } from '../../node/route/driver.ts';
 import type { DeploymentRouteOutcome } from '../../node/route/plan.ts';
@@ -9,35 +7,6 @@ import {
   predecessorLosses,
   readHandWrittenVhost,
 } from '../../node/route/predecessor-parity.ts';
-
-/**
- * Whether nginx serves one of these domains from a file outside the node's include directory:
- * somebody's own vhost, which the node replaces only under a grant naming that file.
- *
- * By the files as they are on disk: nginx names a server by the path its include was written
- * with, and an include directory reached through a link or written with a trailing slash is the
- * same directory.
- */
-export async function servesHandWrittenVhost(input: {
-  driver: NginxFragmentDriver;
-  includeRoot: string;
-  effectiveText: string;
-  domains: readonly string[];
-}): Promise<boolean> {
-  const onDisk = async (file: string) =>
-    input.driver.canonicalFile
-      ? await input.driver.canonicalFile(file)
-      : path.resolve(file);
-  const ownedRoot = await onDisk(input.includeRoot);
-  let handWritten = false;
-  for (const server of effectiveNginxServers(input.effectiveText)) {
-    if (!server.domains.some((domain) => input.domains.includes(domain))) continue;
-    const inside = path.relative(ownedRoot, await onDisk(server.file));
-    if (inside === '' || inside.startsWith('..') || path.isAbsolute(inside))
-      handWritten = true;
-  }
-  return handWritten;
-}
 
 /** Whether the vhost a takeover was reviewed by still holds those bytes. */
 async function holdsReviewedBytes(

@@ -13,7 +13,7 @@ export const runWorkspaceVersions: CliCommand = async (context) => {
     return refuse(context, `workspace-versions does not accept ${flag}`, 2);
   }
   if (context.paths.length > 1) {
-    return refuse(context, 'Usage: devkit-quality workspace-versions [root]', 2);
+    return refuse(context, 'Usage: devkit quality workspace-versions [root]', 2);
   }
   const root = resolvePath(context, context.paths[0] ?? '.');
   let report: Awaited<ReturnType<typeof inspectWorkspaceVersions>>;

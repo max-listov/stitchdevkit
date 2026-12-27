@@ -6,8 +6,8 @@ import { z } from 'zod';
 import { sha256Hex } from '../../../src/canonical-json.ts';
 import { darwinProgramNativePackaging } from '../../../src/darwin-native-packaging.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
-import { Sha256HexSchema } from '../../../src/index.ts';
 import { programStitchkitRefusal } from '../../../src/program-stitchkit.ts';
+import { Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import {
   type RuntimeProgramBuildResult,
   type RuntimeProgramOutput,
@@ -157,6 +157,7 @@ interface RuntimeProgramInput {
   entry: string;
   plugins?: Bun.BunPlugin[];
   minify?: boolean;
+  splitting?: boolean;
   metafile?: boolean;
   /** Declared release targets; Darwin `.node` addons are omitted only when every target is strictly Linux. */
   targets?: readonly string[];
@@ -218,27 +219,27 @@ export async function bundleRuntimeProgram(input: RuntimeProgramInput): Promise<
   });
   const useCache =
     Bun.env.DEVKIT_TEST_SCRATCH_OWNED === '1' && (input.plugins?.length ?? 0) === 0;
-  const portableBase =
-    useCache && input.minify === true && input.files === undefined
+  const candidatePortableBase =
+    useCache && input.minify === true
       ? await portableScopeBaseFor(input.entrypoint)
       : null;
-  const cacheKey = useCache
+  const cacheEntry = useCache
     ? await runtimeBundleCacheKey({
         program: input,
         graphEntry,
         entry,
         native,
-        portableBase,
+        portableBase: candidatePortableBase,
       })
     : null;
-  if (cacheKey !== null) {
+  if (cacheEntry !== null) {
     const cached = await readCachedRuntimeBundle({
-      cacheKey,
+      cacheKey: cacheEntry.key,
       entry,
       native,
       hasInlineFiles: input.files !== undefined,
       wantMetafile: input.metafile === true,
-      portableBase,
+      portableBase: cacheEntry.portableBase,
     });
     if (cached !== null) return cached;
   }
@@ -254,6 +255,7 @@ export async function bundleRuntimeProgram(input: RuntimeProgramInput): Promise<
     target: 'bun',
     naming: runtimeProgramNaming(entry),
     ...(input.minify === undefined ? {} : { minify: input.minify }),
+    ...(input.splitting === undefined ? {} : { splitting: input.splitting }),
     ...(useCache || input.metafile === true
       ? { metafile: true }
       : input.metafile === false
@@ -275,8 +277,13 @@ export async function bundleRuntimeProgram(input: RuntimeProgramInput): Promise<
       output.kind === 'entry-point' && output.path.replace(/^\.\//, '') === entry,
   );
   if (!executable) throw new Error('Runtime program entrypoint output missing');
-  if (cacheKey !== null)
-    await writeCachedRuntimeBundle({ cacheKey, program: input, result, portableBase });
+  if (cacheEntry !== null)
+    await writeCachedRuntimeBundle({
+      cacheKey: cacheEntry.key,
+      program: input,
+      result,
+      portableBase: cacheEntry.portableBase,
+    });
   return { entry, native, result, executable };
 }
 

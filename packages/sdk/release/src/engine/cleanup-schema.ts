@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { GitShaSchema, Sha256HexSchema } from '../../../src/index.ts';
+import { GitShaSchema, Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import {
   CapacityRetentionPlanSchema,
   CapacityRetentionResultSchema,

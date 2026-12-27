@@ -1,7 +1,9 @@
 import { z } from 'zod';
+import { candidateGateProof } from '../../../src/accountability/attestation-check.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import { assertNoConsumerDevDeliveryForRelease } from '../../../src/consumer-dev-delivery.ts';
 import { devkitVersion } from '../../../src/devkit-version.ts';
-import { candidateGateProof, canonicalJson, GitShaSchema } from '../../../src/index.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { assertSingleCommandDeployConfig } from '../contract/deploy-config.ts';
 import { RequestedComponentsSchema } from '../plan/component-selection.ts';
@@ -9,8 +11,10 @@ import { inspectSupersededProductVersion } from '../product/product-superseded-s
 import { prepareProductReleaseVersion } from '../product/product-version-preparation.ts';
 import { assertReleaseConfigurationCommitted } from '../release/configuration-commit.ts';
 import { resolveRequestedPlan } from '../runner/auto-deploy.ts';
+import { operatorStateRoot } from '../transports/direct-gate-evidence.ts';
 import { parsePlanRequest } from '../transports/plan-request.ts';
 import type { DeployRequest } from '../transports/schemas.ts';
+import { carrySourceGateProof } from '../transports/source-gate-proof.ts';
 import { assertTargetReleaseOrigin } from '../transports/target-release-origin.ts';
 import { assertTargetRuntime } from '../transports/target-runtime.ts';
 
@@ -128,6 +132,22 @@ export async function prepareDeploymentCandidate(
         await assertTargetReleaseOrigin({ config, mode, sha: head, ...sshOption });
     },
   });
+  if (naming.status === 'bumped' && naming.namedSource !== undefined)
+    await carrySourceGateProof({
+      stateRoot: operatorStateRoot({
+        project: config.project,
+        operatorStateRoot: config.operatorStateRoot,
+      }),
+      repositoryRoot: config.projectRoot,
+      source: naming.namedSource,
+      named: naming.sha,
+      version: naming.version,
+    }).catch((error: unknown) => {
+      // tolerates: the name is published already, and without the record the gates only run again.
+      console.error(
+        `the green run of ${naming.namedSource?.slice(0, 12)} is not counted for ${naming.version}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
   return PreparedProductReleaseSchema.parse({
     schema: 'prepared-product-release/v1',
     status: naming.status,

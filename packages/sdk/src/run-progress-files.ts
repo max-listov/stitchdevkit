@@ -27,6 +27,11 @@ const MAX_PROGRESS_FILE_BYTES = 1_048_576;
 const MAX_RETAINED_COMPLETED = 64;
 const HISTORY_DIRECTORY = 'history';
 const ACTORS_DIRECTORY = '.actors';
+/*
+ * Every DevKit on the node reads the progress folder strictly, and one that does not know the kind
+ * `wait` would refuse the whole folder. It passes over names that begin with a dot.
+ */
+const WAITS_DIRECTORY = '.waits';
 const UUID_SCHEMA = z.uuid();
 
 /**
@@ -59,6 +64,10 @@ export function runProgressModes(visibility: RunProgressVisibility): {
 
 function runProgressFilePath(root: string, id: string): string {
   return path.join(root, `${UUID_SCHEMA.parse(id)}.json`);
+}
+
+function runWaitsDirectory(root: string): string {
+  return path.join(root, WAITS_DIRECTORY);
 }
 
 function runProgressActorsDirectory(root: string): string {
@@ -96,14 +105,17 @@ export async function writeRunProgressFile(
    * which older readers skip because the directory starts with `.`.
    */
   const { actor: _omittedActor, ...diskProgress } = record.progress;
+  /* No older reader opens a wait, so its actor stays in its record. */
+  const isWait = record.progress.kind === 'wait';
   const validated = RunProgressFileSchema.parse({
     ...record,
-    progress: diskProgress,
+    progress: isWait ? record.progress : diskProgress,
   });
+  const directory = isWait ? runWaitsDirectory(root) : root;
   const modes = runProgressModes(visibility);
-  await mkdirExactMode(root, { mode: modes.directory, recursive: true });
+  await mkdirExactMode(directory, { mode: modes.directory, recursive: true });
   await writeFileAtomic(
-    runProgressFilePath(root, validated.progress.id),
+    runProgressFilePath(directory, validated.progress.id),
     `${JSON.stringify(validated, null, 2)}\n`,
     { mode: modes.file, durability: 'none' },
   );
@@ -377,11 +389,27 @@ async function readSingleProgressActorFile(
  */
 export async function readRunProgressFiles(
   root: string,
-  options: {
-    now?: () => Date;
-    retentionMs?: number;
-    probeOwner?: typeof probeProcessOwner;
-  } = {},
+  options: RunProgressReadOptions = {},
+): Promise<NodeRunProgress[]> {
+  const runs = [
+    ...(await readRunProgressDirectory(root, options)),
+    ...(await readRunProgressDirectory(runWaitsDirectory(root), options)),
+  ];
+  return runs.sort(
+    (left, right) =>
+      left.startedAt.localeCompare(right.startedAt) || left.id.localeCompare(right.id),
+  );
+}
+
+interface RunProgressReadOptions {
+  now?: () => Date;
+  retentionMs?: number;
+  probeOwner?: typeof probeProcessOwner;
+}
+
+async function readRunProgressDirectory(
+  root: string,
+  options: RunProgressReadOptions,
 ): Promise<NodeRunProgress[]> {
   let metadata: Awaited<ReturnType<typeof lstatOrNull>>;
   try {
@@ -467,10 +495,7 @@ export async function readRunProgressFiles(
     runs.push(progress);
   }
 
-  return runs.sort(
-    (left, right) =>
-      left.startedAt.localeCompare(right.startedAt) || left.id.localeCompare(right.id),
-  );
+  return runs;
 }
 
 /**
@@ -479,11 +504,15 @@ export async function readRunProgressFiles(
  */
 export async function sweepExpiredRunProgress(
   root: string,
-  options: {
-    now?: () => Date;
-    retentionMs?: number;
-    probeOwner?: typeof probeProcessOwner;
-  } = {},
+  options: RunProgressReadOptions = {},
+): Promise<void> {
+  await sweepRunProgressDirectory(root, options);
+  await sweepRunProgressDirectory(runWaitsDirectory(root), options);
+}
+
+async function sweepRunProgressDirectory(
+  root: string,
+  options: RunProgressReadOptions,
 ): Promise<void> {
   const metadata = await lstatOrNull(root);
   if (metadata === null || !metadata.isDirectory()) return;

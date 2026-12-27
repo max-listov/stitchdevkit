@@ -27,13 +27,11 @@ import { assembleNodeSnapshot } from '../src/node/snapshot/assemble.ts';
 import { NODE_SNAPSHOT_SECTION_CONTRACTS } from '../src/node/snapshot/contract.ts';
 import { CompatibleHostAppsSnapshotSchema } from '../src/read-only/read-only-host-apps-contract.ts';
 import { CompatibleDeclaredNodeRouteSchema } from '../src/read-only/read-only-routes-contract.ts';
-import {
-  TRAFFIC_SWITCH_POLICY_SCHEMA,
-  trafficSwitchNodeLayout,
-} from '../src/traffic-switch/node-layout.ts';
+import { trafficSwitchNodeLayout } from '../src/traffic-switch/node-layout.ts';
 import { readNodeSwitchRoutes } from '../src/traffic-switch/node-routes.ts';
 import { switchOwnerOf } from '../src/traffic-switch/service-name.ts';
 import { writeSystemdScopeFixtureManifest } from './fixtures/host-apps-presentation.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 import { switchInMemory } from './fixtures/traffic-switch-in-memory.ts';
 
 const roots = temporaryRoots();
@@ -254,7 +252,7 @@ describe('read-only export of declared routes, health probes, and live devkit-sw
     const dir = await roots.shortRoot('route-export-');
     const stateRoot = path.join(dir, 'apps');
     const runtimeRoot = path.join(dir, 'srv', 'shop');
-    const profileFile = path.join(dir, 'apps-profile.json');
+    const profileFile = path.join(dir, 'profile.json');
     await mkdir(path.join(stateRoot, 'runtime'), { recursive: true });
     const catalog = makeCatalog(runtimeRoot);
     const deployment = catalog.deployments[0];
@@ -309,11 +307,10 @@ describe('read-only export of declared routes, health probes, and live devkit-sw
     });
     const baseLayout = trafficSwitchNodeLayout({ targetRoot: dir });
     const layout = { ...baseLayout, controlSocket: path.join(dir, 'run/control.sock') };
-    await mkdir(path.dirname(layout.policyFile), { recursive: true });
-    await writeFile(
-      layout.policyFile,
-      JSON.stringify({ schema: TRAFFIC_SWITCH_POLICY_SCHEMA, listen: '127.0.0.1:8080' }),
-    );
+    await mkdir(layout.settingsDirectory, { recursive: true });
+    await writeNodeSettings(layout.settingsDirectory, {
+      'traffic-switch': { listen: '127.0.0.1:8080' },
+    });
     await mkdir(path.dirname(layout.controlSocket), { recursive: true });
     const switchStatus = await routing.client.status();
     const switchServer = Bun.serve({
@@ -486,7 +483,7 @@ describe('read-only export of declared routes, health probes, and live devkit-sw
     const dir = await roots('no-switch-export-');
     const stateRoot = path.join(dir, 'apps');
     const runtimeRoot = path.join(dir, 'srv', 'shop');
-    const profileFile = path.join(dir, 'apps-profile.json');
+    const profileFile = path.join(dir, 'profile.json');
     await mkdir(path.join(stateRoot, 'runtime'), { recursive: true });
     const catalog = makeCatalog(runtimeRoot);
     const deployment = catalog.deployments[0];
@@ -538,11 +535,10 @@ describe('read-only export of declared routes, health probes, and live devkit-sw
     expect(apiRow?.traffic).toEqual({ via: 'direct' });
 
     /* Switch declared, but control socket does not answer -> not-measured with detail, zero throws. */
-    await mkdir(path.dirname(absentLayout.policyFile), { recursive: true });
-    await writeFile(
-      absentLayout.policyFile,
-      JSON.stringify({ schema: TRAFFIC_SWITCH_POLICY_SCHEMA, listen: '127.0.0.1:8080' }),
-    );
+    await mkdir(absentLayout.settingsDirectory, { recursive: true });
+    await writeNodeSettings(absentLayout.settingsDirectory, {
+      'traffic-switch': { listen: '127.0.0.1:8080' },
+    });
     const routesUnavailable = await readNodeRoutes({
       profile,
       switchLayout: absentLayout,

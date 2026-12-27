@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { createCommandMigrationAdapter } from '../src/adapters/index.ts';
+import { createCommandMigrationAdapter } from '../src/adapters/command-migrations.ts';
 
 /** A release root with an environment: what an adapter is handed since the
  * database it reaches became a property of the deployment rather than of the

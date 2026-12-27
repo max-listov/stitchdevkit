@@ -31,8 +31,30 @@ const RemoteDevkitRunInputSchema = z
     memoryMb: z.number().int().min(1).max(RUN_MEMORY_MB_MAX).optional(),
     waitSeconds: z.number().int().min(0).max(RUN_WAIT_SECONDS_MAX).optional(),
     observeOnly: z.boolean().optional(),
+    /** How long a command of kind `wait` waits; every wait has one, and nothing else does. */
+    deadlineSeconds: z.number().int().min(1).max(RUN_WAIT_SECONDS_MAX).optional(),
   })
   .superRefine((value, context) => {
+    if ((value.kind === 'wait') !== (value.deadlineSeconds !== undefined)) {
+      context.addIssue({
+        code: 'custom',
+        path: ['deadlineSeconds'],
+        message: 'a wait has deadlineSeconds, and nothing else does',
+      });
+    }
+    if (
+      value.kind === 'wait' &&
+      (value.observeOnly === true ||
+        value.waitSeconds !== undefined ||
+        value.memoryMb !== undefined)
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['kind'],
+        message:
+          'a wait takes no place: observeOnly, waitSeconds and memoryMb do not apply',
+      });
+    }
     if (value.observeOnly === true && value.waitSeconds !== undefined) {
       context.addIssue({
         code: 'custom',
@@ -78,29 +100,26 @@ function validateBinDirs(dirs: readonly string[]): readonly string[] {
   return dirs;
 }
 
-function buildLookupBranches(
-  binary: 'devkit' | 'devkit-run',
-  execPrefix: readonly string[],
-  systemBinDirs: readonly string[],
-): string[] {
-  const suffix = [...execPrefix, '"$@"'].join(' ');
+/** Where `devkit` may be on the host, in order, each place starting its `run` when it is there. */
+function devkitRunBranches(systemBinDirs: readonly string[]): string[] {
+  const suffix = 'run "$@"';
   const branches: string[] = [
-    `_devkit_bin=$(command -v ${binary} 2>/dev/null) && case "$_devkit_bin" in -*) false ;; */*) [ -f "$_devkit_bin" ] && [ -x "$_devkit_bin" ] ;; *) false ;; esac; then exec "$_devkit_bin" ${suffix}`,
+    `_devkit_bin=$(command -v devkit 2>/dev/null) && case "$_devkit_bin" in -*) false ;; */*) [ -f "$_devkit_bin" ] && [ -x "$_devkit_bin" ] ;; *) false ;; esac; then exec "$_devkit_bin" ${suffix}`,
   ];
   for (const dir of systemBinDirs) {
-    const candidate = shellQuote(path.posix.join(dir, binary));
+    const candidate = shellQuote(path.posix.join(dir, 'devkit'));
     branches.push(
       `[ -f ${candidate} ] && [ -x ${candidate} ]; then exec ${candidate} ${suffix}`,
     );
   }
   branches.push(
-    `case "\${HOME:-}" in /*) [ -f "\${HOME}/.local/bin/${binary}" ] && [ -x "\${HOME}/.local/bin/${binary}" ] ;; *) false ;; esac; then exec "\${HOME}/.local/bin/${binary}" ${suffix}`,
+    `case "\${HOME:-}" in /*) [ -f "\${HOME}/.local/bin/devkit" ] && [ -x "\${HOME}/.local/bin/devkit" ] ;; *) false ;; esac; then exec "\${HOME}/.local/bin/devkit" ${suffix}`,
   );
   return branches;
 }
 
 /**
- * Build the POSIX shell subshell that locates `devkit` / `devkit-run` on a remote host and runs
+ * Build the POSIX shell subshell that locates `devkit` on a remote host and runs
  * `input.command` inside `/bin/sh -c -- <command>` so inner redirects stay isolated from `devkit`
  * stderr diagnostics and missing DevKit fails closed with exit 75 (`RUN_REFUSED_EXIT`).
  */
@@ -119,6 +138,9 @@ export function buildRemoteDevkitRunCommand(
     ...(parsed.task === undefined ? [] : ['--task', parsed.task]),
     ...(parsed.memoryMb === undefined ? [] : ['--memory-mb', String(parsed.memoryMb)]),
     ...(parsed.observeOnly === true ? ['--observe-only'] : []),
+    ...(parsed.deadlineSeconds === undefined
+      ? []
+      : ['--deadline', String(parsed.deadlineSeconds)]),
     ...(parsed.waitSeconds === 0
       ? ['--no-wait']
       : parsed.waitSeconds !== undefined
@@ -130,10 +152,7 @@ export function buildRemoteDevkitRunCommand(
     '--',
     parsed.command,
   ];
-  const branches = [
-    ...buildLookupBranches('devkit', ['run'], systemBinDirs),
-    ...buildLookupBranches('devkit-run', [], systemBinDirs),
-  ];
+  const branches = devkitRunBranches(systemBinDirs);
   const searched = ['PATH', ...systemBinDirs, '$HOME/.local/bin'].join(', ');
   const missingMessage = shellQuote(
     `${COMMAND_NOT_STARTED_PREFIX}devkit is not installed on this host (searched ${searched})`,

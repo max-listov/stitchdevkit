@@ -2,10 +2,10 @@ import { z } from 'zod';
 import {
   commandText,
   declaredEnvironment,
-  isMissing,
-  overranCommandBound,
   runFiniteCommand,
-} from '../../../src/index.ts';
+} from '../../../src/command.ts';
+import { overranCommandBound } from '../../../src/command-error.ts';
+import { isMissing } from '../../../src/fs-presence.ts';
 import { commandEnvironment } from '../engine/command.ts';
 
 /**

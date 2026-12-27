@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { isProcessRunning } from 'stitchkit/process';
 import { collectProcess, spawnUnderTest } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
-import { until } from '../../../test/fixtures/until.ts';
+import { until, untilPid } from '../../../test/fixtures/until.ts';
 import { ambientEnvironmentWithoutInspector } from '../src/command.ts';
 import { runTerminalCommand } from '../src/terminal-command.ts';
 import {
@@ -19,15 +20,6 @@ const UNTIL_MODULE = new URL('../../../test/fixtures/until.ts', import.meta.url)
 const WAVE_RUNNER_MODULE = new URL('../src/wave-runner.ts', import.meta.url).pathname;
 const TERMINAL_COMMAND_MODULE = new URL('../src/terminal-command.ts', import.meta.url)
   .pathname;
-
-function isPidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 function singleRunner(step: WaveStepSpec, signal?: AbortSignal): Promise<number> {
   return runTerminalCommand({
@@ -264,8 +256,8 @@ process.exit(7);
 
     const grandchildPid = Number((await readFile(childPidFile, 'utf8')).trim());
     expect(Number.isInteger(grandchildPid) && grandchildPid > 0).toBe(true);
-    await until(() => !isPidAlive(grandchildPid), 5_000);
-    expect(isPidAlive(grandchildPid)).toBe(false);
+    await until(() => !isProcessRunning(grandchildPid), 5_000);
+    expect(isProcessRunning(grandchildPid)).toBe(false);
   }, 30_000);
 
   test('returns deterministic first failure in declaration order when multiple steps fail in one wave', async () => {
@@ -332,16 +324,15 @@ await child.exited;
       writeOutput: () => {},
     });
 
-    await until(() => Bun.file(pidFile).exists(), 15_000);
-    const grandchildPid = Number((await readFile(pidFile, 'utf8')).trim());
+    const grandchildPid = await untilPid(pidFile, 15_000);
     const reason = new Error('caller-cancelled');
     controller.abort(reason);
 
     await expect(running).rejects.toBe(reason);
     expect(process.listenerCount('SIGTERM')).toBe(sigtermBefore);
     expect(process.listenerCount('SIGINT')).toBe(sigintBefore);
-    await until(() => !isPidAlive(grandchildPid), 5_000);
-    expect(isPidAlive(grandchildPid)).toBe(false);
+    await until(() => !isProcessRunning(grandchildPid), 5_000);
+    expect(isProcessRunning(grandchildPid)).toBe(false);
   }, 30_000);
 
   test('disposable coordinator handles SIGTERM during a parallel wave and kills grandchildren cleanly', async () => {
@@ -385,15 +376,14 @@ try {
       stderr: 'pipe',
     });
     const collected = collectProcess(child);
-    await until(() => Bun.file(readyFile).exists(), 15_000);
-    const grandchildPid = Number((await readFile(readyFile, 'utf8')).trim());
-    expect(isPidAlive(grandchildPid)).toBe(true);
+    const grandchildPid = await untilPid(readyFile, 15_000);
+    expect(isProcessRunning(grandchildPid)).toBe(true);
 
     child.kill('SIGTERM');
     const result = await collected;
     expect(result.exitCode, result.stderr).toBe(143);
-    await until(() => !isPidAlive(grandchildPid), 5_000);
-    expect(isPidAlive(grandchildPid)).toBe(false);
+    await until(() => !isProcessRunning(grandchildPid), 5_000);
+    expect(isProcessRunning(grandchildPid)).toBe(false);
   }, 30_000);
 
   test('aborts concurrent wave immediately when signal aborts during skipped onStepFinish and rethrows onStepStart failure', async () => {

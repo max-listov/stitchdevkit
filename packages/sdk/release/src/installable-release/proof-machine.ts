@@ -2,6 +2,21 @@ import { constants } from 'node:fs';
 import { access, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { currentProcessEnvironment } from '../../../src/command.ts';
+import {
+  type InstallerSystem,
+  type ProductInstallerDeclaration,
+  readInstallerDeclaration,
+} from './installer.ts';
+
+/** What the installer says of itself for this computer, or `null` when it says nothing or has no program here. */
+export function installerPartsHere(installer: ProductInstallerDeclaration | undefined) {
+  if (installer === undefined) return null;
+  const { systems, partsOf } = readInstallerDeclaration(installer);
+  const system = systems.find(
+    (name: InstallerSystem) => name === `${process.platform}-${process.arch}`,
+  );
+  return system === undefined ? null : { ...partsOf(system), system };
+}
 
 async function permits(file: string, mode: number): Promise<boolean> {
   try {

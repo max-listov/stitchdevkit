@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { canonicalJson } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import type { ReleaseObservationIdentity } from '../contract/observation.ts';
 import type { NodeRouteFragment } from '../node/route/schema.ts';
 import type { DeclaredPlacement } from '../release/passport-read.ts';

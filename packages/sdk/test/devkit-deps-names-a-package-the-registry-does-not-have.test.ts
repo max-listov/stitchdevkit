@@ -6,7 +6,7 @@ import { upgradeDependencies } from '../src/deps/upgrade.ts';
 
 /*
  * One dependency the registry does not have — unpublished, removed, private to another registry —
- * is one line of the plan, not the end of it: `devkit-deps` names it with the registry's answer and
+ * is one line of the plan, not the end of it: `devkit deps` names it with the registry's answer and
  * plans every other dependency. Any other refusal of the registry still ends the run, because it
  * says nothing about one package and everything about the lookup.
  */

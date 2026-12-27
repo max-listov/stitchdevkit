@@ -13,18 +13,15 @@ import path from 'node:path';
 import { requireProcess } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import { ConsumerCheckFailure } from '../src/accountability/consumer-check-failure.ts';
+import { inspectConsumerGateProof, inspectSelf } from '../src/accountability/inspect.ts';
+import { verifySelf } from '../src/accountability/verify.ts';
 import { RELEASE_STATE_ROOT_ENV } from '../src/application-state-root.ts';
+import { canonicalDigest } from '../src/canonical-json.ts';
 import { consumerCheckFailureExit } from '../src/consumer-verify-cli.ts';
 import { doctorConsumer } from '../src/doctor.ts';
+import type { GateAttestation } from '../src/gate-attestation.ts';
 import { publishGateAttestation, readGateAttestation } from '../src/gate-attestation.ts';
 import { inspectGateFreshness } from '../src/gate-freshness.ts';
-import {
-  canonicalDigest,
-  type GateAttestation,
-  inspectConsumerGateProof,
-  inspectSelf,
-  verifySelf,
-} from '../src/index.ts';
 import { openRunProgress } from '../src/run-progress.ts';
 import {
   formatRunProgressEnvironment,

@@ -1,18 +1,24 @@
 import { z } from 'zod';
-import { type RunBudget, RunBudgetSchema } from './envelope.ts';
+import { type RunBudget, RunBudgetSchema } from './envelope-contract.ts';
 import { RunWorkloadError } from './workload/errors.ts';
 
 export interface RunMemoryRequest {
   budget: RunBudget;
   /** Measured inside the shared admission lock, including every target cgroup ancestor. */
   measureAvailableBytes(): Promise<number>;
+  /** What a holder's scope uses now, by the same count as the free memory; `null` when it cannot be read. */
+  measureUsedBytes?(scope: { unit: string }): Promise<number | null>;
 }
 
-/** Full budgets remain reserved through cleanup, including memory already materialised. */
+/**
+ * Whether the request fits beside the holders. A holder keeps its whole budget until its scope is
+ * cleaned up; the part it uses already is not in the free memory any more, so only the rest is taken
+ * from it. A holder whose use cannot be read counts with the whole budget.
+ */
 export function runMemoryRefusal(input: {
   request: RunBudget;
   availableBytes: number;
-  held: readonly { budget?: RunBudget }[];
+  held: readonly { budget?: RunBudget; usedBytes?: number | null }[];
 }): { reason: string; detail: string } | null {
   const budget = RunBudgetSchema.parse(input.request);
   const available = z.number().int().nonnegative().parse(input.availableBytes);
@@ -24,7 +30,8 @@ export function runMemoryRefusal(input: {
     };
   const requested = budget.memoryMb * 1024 * 1024;
   const held = input.held.reduce(
-    (sum, entry) => sum + (entry.budget?.memoryMb ?? 0) * 1024 * 1024,
+    (sum, { budget: reserved, usedBytes }) =>
+      sum + Math.max(0, (reserved?.memoryMb ?? 0) * 1024 * 1024 - (usedBytes ?? 0)),
     0,
   );
   const required = held + requested;

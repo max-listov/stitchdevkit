@@ -9,7 +9,7 @@ import {
   commandText,
   requireExitZero,
   runFiniteCommand,
-} from '../../src/index.ts';
+} from '../../src/command.ts';
 import { hostAppsDoctor } from '../src/apps/command-contract.ts';
 import { defineReleaseDeployConfig } from '../src/contract/deploy-config.ts';
 import { deployLockFile } from '../src/engine/layout.ts';
@@ -23,6 +23,7 @@ import {
   inspectManagedApplicationFirstHost,
   runManagedApplicationFirstHostCommand,
 } from '../src/managed-application/managed-application-first-host.ts';
+import type { AccountCommand } from '../src/node/first-host-accounts.ts';
 import { prepareFirstHostNode } from '../src/node/first-host-prepare.ts';
 import { explainReleaseProject } from '../src/release/project-explain.ts';
 import { ReleaseUnitSchema } from '../src/release/unit-contract.ts';
@@ -108,8 +109,8 @@ function managedAppDeclaration(
       runtimeRoot,
       environmentFile,
       launcher: process.execPath,
-      user: 'app',
-      group: 'app',
+      user: 'root',
+      group: 'root',
     },
   };
 }
@@ -594,12 +595,59 @@ describe('idempotent first-host node preparation', () => {
         path: path.resolve(registryFile),
         status: 'created',
       },
+      accounts: [{ user: 'root', group: 'root', status: 'unchanged' }],
     });
     expect(first.checks.find((check) => check.id === 'repository')?.status).toBe('ready');
     expect(
       first.checks.find((check) => check.id === 'product-release-registry')?.status,
     ).toBe('ready');
     expect(printed).toHaveLength(1);
+
+    /* A node that never saw the application gets the account its unit runs as, and once. */
+    const asked: string[] = [];
+    const held = new Set<string>();
+    const accountCommand: AccountCommand = async (argv) => {
+      asked.push(argv.join(' '));
+      if (argv[0] !== 'getent') held.add(argv[0] === 'useradd' ? 'passwd' : 'group');
+      return {
+        exitCode: argv[0] !== 'getent' || held.has(argv[1] ?? '') ? 0 : 2,
+        stderr: '',
+      };
+    };
+    const provisioned = await prepareFirstHostNode({
+      project: release.project,
+      accountCommand,
+    });
+    expect(provisioned.accounts[0]?.status).toBe('created');
+    expect(asked).toEqual([
+      'getent group root',
+      'getent passwd root',
+      'groupadd --system root',
+      'useradd --system --no-create-home --home-dir / --shell /usr/sbin/nologin --gid root root',
+    ]);
+    asked.length = 0;
+    const repeated = await prepareFirstHostNode({
+      project: release.project,
+      accountCommand,
+    });
+    expect(repeated.accounts[0]?.status).toBe('unchanged');
+    expect(asked).toEqual(['getent group root', 'getent passwd root']);
+    /* A user database that does not answer is not a node without the account. */
+    await expect(
+      prepareFirstHostNode({
+        project: release.project,
+        accountCommand: async () => ({ exitCode: 1, stderr: 'no answer' }),
+      }),
+    ).rejects.toThrow('first-host-account-unread: getent group root exited 1: no answer');
+    await expect(
+      prepareFirstHostNode({
+        project: release.project,
+        accountCommand: async ([command]) => ({
+          exitCode: command === 'getent' ? 2 : 10,
+          stderr: 'Permission denied.',
+        }),
+      }),
+    ).rejects.toThrow('`groupadd --system root` exited 10: Permission denied.');
 
     const registryBytesBefore = await readFile(registryFile, 'utf8');
 
@@ -814,6 +862,33 @@ describe('idempotent first-host node preparation', () => {
     );
     const statRepo = await Bun.file(repositoryRoot).stat();
     expect(statRepo.isDirectory()).toBe(true);
+
+    /* A node that is this machine is asked here: neither ssh nor scp is started. */
+    const absent = path.join(workRoot, 'absent');
+    const repositoryHere = path.join(workRoot, 'here/repo.git');
+    const here = await runStaticSiteFirstHostCommand({
+      config: {
+        ...config,
+        project: { ...config.project, repositoryRoot: repositoryHere },
+      },
+      thisNode: {
+        profileFile: path.join(workRoot, 'profile.json'),
+        surface: {
+          ownership: { includeRoot: null, exposureAddresses: {}, domainPolicies: [] },
+          driver: {
+            effectiveConfig: async () => ({
+              status: 'ok',
+              text: '# configuration file /etc/nginx/nginx.conf:\nhttp { }\n',
+            }),
+          },
+        },
+      },
+      args: ['--prepare'],
+      executables: { ssh: absent, scp: absent },
+      write: () => {},
+    });
+    expect(here.checks.find((check) => check.id === 'repository')?.status).toBe('ready');
+    expect(await Bun.file(path.join(repositoryHere, 'HEAD')).exists()).toBe(true);
   }, 120_000);
 
   test('managed-application local first-host --prepare takes the deployment lock so it cannot race an active release', async () => {

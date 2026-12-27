@@ -1,6 +1,9 @@
 import { realpath, stat } from 'node:fs/promises';
-import { commandText, runFiniteCommand } from 'stitchdevkit';
-import { ambientEnvironmentWithoutInspector } from '../packages/sdk/src/command.ts';
+import {
+  ambientEnvironmentWithoutInspector,
+  commandText,
+  runFiniteCommand,
+} from '../packages/sdk/src/command.ts';
 
 /** The Bun a gate run's stages start: the file behind `bun` on the run's PATH, and what it says it is. */
 interface GateRuntime {

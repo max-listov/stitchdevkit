@@ -272,7 +272,7 @@ describe('private-side client-source-names inspection', () => {
     expect(dirtySubset.err).toContain('src/leaked.ts:4: repo-path');
     expect(dirtySubset.err).toContain('src/leaked.ts:5: document-name');
 
-    /* Real subprocess invocation of devkit-quality client-source-names. */
+    /* Real subprocess invocation of devkit quality client-source-names. */
     const sub = await runProcess(
       [
         process.execPath,
@@ -424,7 +424,7 @@ describe('private-side client-source-names inspection', () => {
     /* CLI usage / help / unsupported flag / operational error exit codes. */
     const help = await runCli(['client-source-names', '--help'], privateRoot);
     expect(help.code).toBe(0);
-    expect(help.out).toContain('Usage: devkit-quality client-source-names');
+    expect(help.out).toContain('Usage: devkit quality client-source-names');
 
     const badOpt = await runCli(['client-source-names', '--write'], privateRoot);
     expect(badOpt.code).toBe(2);

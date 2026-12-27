@@ -1,0 +1,650 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "release-history/v1",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": "release-history/v1"
+    },
+    "releases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 36,
+            "maxLength": 36
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["deployment", "publication"]
+          },
+          "identity": {
+            "type": "object",
+            "properties": {
+              "projectId": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": ["projectId"],
+            "additionalProperties": true
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tag": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sha": {
+            "type": "string",
+            "minLength": 40,
+            "maxLength": 40
+          },
+          "previousSha": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 40,
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "command": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "x-devkit-open-enum": ["deploy", "rollback"]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attemptNumber": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outcome": {
+            "type": "string",
+            "minLength": 1,
+            "x-devkit-open-enum": [
+              "not-launched",
+              "running",
+              "rehearsed",
+              "verified",
+              "no-op",
+              "failed",
+              "rejected",
+              "abandoned",
+              "superseded"
+            ]
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "actor": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": ["kind"],
+                "additionalProperties": true
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "startedAt": {
+            "type": "string",
+            "minLength": 20
+          },
+          "updatedAt": {
+            "type": "string",
+            "minLength": 20
+          },
+          "finishedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 20
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "durationMs": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "state": {
+                  "type": "string",
+                  "minLength": 1,
+                  "x-devkit-open-enum": ["running", "passed", "failed"]
+                },
+                "durationMs": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": ["durationMs", "name", "state"],
+              "additionalProperties": true
+            }
+          },
+          "availability": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "minLength": 1,
+                    "x-devkit-open-enum": [
+                      "measured",
+                      "not-measured",
+                      "incomplete",
+                      "observer-failed",
+                      "unavailable"
+                    ]
+                  },
+                  "interruptionMs": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["interruptionMs", "status"],
+                "additionalProperties": true
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "timing": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "scope": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "x-devkit-open-enum": ["deploy-only", "full-pipeline"]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "gateMs": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "buildMs": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "publishMs": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "deployMs": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "totalMs": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "buildMs",
+                  "deployMs",
+                  "gateMs",
+                  "publishMs",
+                  "scope",
+                  "totalMs"
+                ],
+                "additionalProperties": true
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "migrations": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "minLength": 1,
+                    "x-devkit-open-enum": [
+                      "applied",
+                      "none",
+                      "not-applicable",
+                      "not-measured"
+                    ]
+                  },
+                  "count": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "reason": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["count", "names", "reason", "status"],
+                "additionalProperties": true
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recovery": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "minLength": 1,
+                    "x-devkit-open-enum": [
+                      "not-needed",
+                      "rolled-back",
+                      "manual-required",
+                      "unavailable"
+                    ]
+                  },
+                  "reasons": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
+                "required": ["reasons", "state"],
+                "additionalProperties": true
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "commitSubject": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "node": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "transferred": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "from": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "at": {
+                    "type": "string",
+                    "minLength": 20
+                  }
+                },
+                "required": ["at", "from"],
+                "additionalProperties": true
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "purpose": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "contents": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "unit": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "version": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "summary": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "notes": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": ["notes", "summary", "unit", "version"],
+              "additionalProperties": true
+            }
+          },
+          "workItems": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "repositoryId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "workItemId": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": ["repositoryId", "workItemId"],
+              "additionalProperties": true
+            }
+          }
+        },
+        "required": [
+          "actor",
+          "attemptNumber",
+          "availability",
+          "command",
+          "commitSubject",
+          "durationMs",
+          "finishedAt",
+          "id",
+          "identity",
+          "kind",
+          "migrations",
+          "node",
+          "outcome",
+          "previousSha",
+          "reason",
+          "recovery",
+          "sha",
+          "stage",
+          "stages",
+          "startedAt",
+          "summary",
+          "tag",
+          "timing",
+          "transferred",
+          "updatedAt",
+          "version"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "nextCursor": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^rhc1_[A-Za-z0-9_-]{1,256}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "mark": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^rhm1_[A-Za-z0-9_-]{1,256}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "continued": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "completeSince": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 20
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "oldestAt": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 20
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "ignoredFields": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      }
+    }
+  },
+  "required": [
+    "completeSince",
+    "continued",
+    "mark",
+    "nextCursor",
+    "oldestAt",
+    "releases",
+    "schema",
+    "total"
+  ],
+  "additionalProperties": true
+}

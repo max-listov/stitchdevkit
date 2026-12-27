@@ -150,7 +150,7 @@ nodeTest(
     );
     const stale = await runProcess([node, 'report.mjs'], consumer);
     expect(stale.exitCode).not.toBe(0);
-    expect(stale.stderr).toContain('devkit-quality plugins .devkit/plugins');
+    expect(stale.stderr).toContain('devkit quality plugins .devkit/plugins');
   },
   120_000,
 );

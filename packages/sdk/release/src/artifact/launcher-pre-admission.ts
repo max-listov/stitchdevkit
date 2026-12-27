@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { lstatOrNull, readdirOrEmpty, readTextOrNull } from '../../../src/index.ts';
+import { lstatOrNull, readdirOrEmpty, readTextOrNull } from '../../../src/fs-presence.ts';
 import type { ReleaseObservationIdentity } from '../contract/observation.ts';
 import { writeArchivedReleaseAttempt } from '../engine/attempt.ts';
 import { getActiveReleaseSha } from '../engine/layout.ts';

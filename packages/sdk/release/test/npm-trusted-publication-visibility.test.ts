@@ -1,11 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  IN_TOTO_PAYLOAD_TYPE,
-  type NpmRegistryFetch,
-  publishTrustedNpmPackages,
-  verifyTrustedNpmPackages,
-  waitForNpmVisibility,
-} from '../src/npm/index.ts';
+import { IN_TOTO_PAYLOAD_TYPE, type NpmRegistryFetch } from '../src/npm/contracts.ts';
+import { publishTrustedNpmPackages } from '../src/npm/publish.ts';
+import { verifyTrustedNpmPackages } from '../src/npm/verify.ts';
+import { waitForNpmVisibility } from '../src/npm/visibility.ts';
 import {
   buildAttestationBundle,
   buildSlsaStatement,

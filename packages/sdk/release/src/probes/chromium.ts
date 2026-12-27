@@ -3,15 +3,16 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { z } from 'zod';
-import { ambientEnvironmentWithoutInspector } from '../../../src/command.ts';
 import {
-  CommandBoundError,
+  ambientEnvironmentWithoutInspector,
   commandText,
   runFiniteCommand,
-  withRunScratch,
-} from '../../../src/index.ts';
+} from '../../../src/command.ts';
+import { CommandBoundError } from '../../../src/command-error.ts';
+import { withRunScratch } from '../../../src/run-scratch.ts';
 import type { ReleaseProbe, ReleaseProbeAttemptDetail } from '../contract/adapters.ts';
 import { ReleaseProbePhaseSchema } from '../contract/probe-phase.ts';
+import { operatorLine } from '../engine/command-output.ts';
 import {
   ReleaseProbeFailure,
   semanticProbeFailure,
@@ -222,7 +223,7 @@ async function prepareChromium(id: string, cwd: string): Promise<void> {
       { cause: error },
     );
   }
-  console.log(
+  operatorLine(
     `→ ${id}: this host cannot launch the Chromium of Playwright ${playwright.version}; running its installer`,
   );
   let seconds = await runChromiumInstaller(playwright, cwd, false);
@@ -231,7 +232,7 @@ async function prepareChromium(id: string, cwd: string): Promise<void> {
     result.exitCode !== 0 &&
     launchFailure(result).includes("Executable doesn't exist")
   ) {
-    console.log(
+    operatorLine(
       `→ ${id}: the browser cache marks this revision installed and its executable is missing; installing it again`,
     );
     seconds += await runChromiumInstaller(playwright, cwd, true);
@@ -241,7 +242,7 @@ async function prepareChromium(id: string, cwd: string): Promise<void> {
     throw new Error(
       `Chromium launch failed after its installation: ${launchFailure(result)}`,
     );
-  console.log(
+  operatorLine(
     `→ ${id}: the Chromium of Playwright ${playwright.version} launches; its installer took ${seconds.toFixed(1)} s`,
   );
 }

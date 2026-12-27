@@ -1,5 +1,7 @@
 import path from 'node:path';
-import { canonicalDigest, canonicalJson, durableFiles } from '../../../../src/index.ts';
+import { canonicalDigest } from '../../../../src/canonical-json.ts';
+import { canonicalJson } from '../../../../src/canonical-serialization.ts';
+import { durableFiles } from '../../../../src/durable-file.ts';
 import type { PrivateRuntimeEnvironment } from '../../contract/environment.ts';
 import type { ReleaseActivationAttempt } from '../../managed-application/application-activation-attempt.ts';
 import type { ComponentReleasePlan } from '../../plan/component-plan-contract.ts';
@@ -10,6 +12,7 @@ import {
 } from '../../process/process-activation.ts';
 import type { ReleaseProcessSnapshot } from '../../process/process-binding.ts';
 import { hashOutputTrees } from '../candidate.ts';
+import { operatorLine } from '../command-output.ts';
 import {
   type MaintenanceVerificationLifecycle,
   maintenanceVerificationLifecycle,
@@ -180,7 +183,7 @@ export async function verifyRelease(
       (input.databaseMode === 'not-checked' || verificationPlan?.databaseImpact === false)
     ) {
       capabilities[options.project.database.adapter.id] = 'not-checked';
-      console.log(
+      operatorLine(
         input.databaseMode === 'not-checked'
           ? '→ database migration state not checked during code rollback'
           : '→ database migration state not checked: activated plan excludes database impact',
@@ -204,7 +207,7 @@ export async function verifyRelease(
     ReturnType<typeof runProbePhase>
   >['attemptEvidence'] = {};
   if (options.processMode === 'filesystem') {
-    console.log(
+    operatorLine(
       '✓ filesystem activation verified; process and network checks are not requested',
     );
   } else {
@@ -403,7 +406,7 @@ export async function verifyRelease(
     );
     await sealEngineProductRelease(options);
   }
-  console.log(JSON.stringify({ releaseVerification: verifiedReport }));
-  console.log('✓ runtime and public release verification passed');
+  operatorLine(JSON.stringify({ releaseVerification: verifiedReport }));
+  operatorLine('✓ runtime and public release verification passed');
   return verifiedReport;
 }

@@ -137,7 +137,7 @@ test('a named version whose delivery changed since its tag warns offline when su
   /* 2026.10.08.1 is named: its tag stands on the commit, and the runner changed since. */
   await git(root, 'tag', 'v2026.10.08.1');
   await writeFile(path.join(root, 'scripts/runner.ts'), "console.log('runner two');\n");
-  /* Offline check cannot query the target deployment: carriable superseded notes warn instead of blocking devkit-verify on a post-failure fix commit. */
+  /* Offline check cannot query the target deployment: carriable superseded notes warn instead of blocking devkit verify on a post-failure fix commit. */
   const warned: string[] = [];
   await runPreDeployChecks(config, (line) => warned.push(line));
   expect(warned).toContain(

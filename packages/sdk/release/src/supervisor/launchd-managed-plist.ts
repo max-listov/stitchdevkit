@@ -10,13 +10,11 @@ import type { SystemdSchedule } from '../contract/systemd-schedule.ts';
 import { parsePlistDict } from '../desktop/plist.ts';
 import { readBoundedRegularFileNoFollow } from '../dev-stand/ownership.ts';
 import { hostAppsPlatformPaths } from '../host-apps/paths.ts';
+import {
+  DEV_STAND_LAUNCHD_LABEL_PREFIX,
+  QUICK_RUN_LAUNCHD_LABEL_PREFIX,
+} from './launchd-labels.ts';
 import { translateSystemdScheduleToLaunchd } from './launchd-schedule.ts';
-
-/** LaunchAgent label prefix owned by `devkit-process` (quick-run) on macOS. */
-export const QUICK_RUN_LAUNCHD_LABEL_PREFIX = 'com.stitchdevkit.process.';
-
-/** LaunchAgent label prefix owned by `devkit-dev` (DEV stands) on macOS. */
-export const DEV_STAND_LAUNCHD_LABEL_PREFIX = 'com.stitchdevkit.dev.';
 
 /** Managed LaunchAgent owner families that stamp XML ownership comments onto plists. */
 type ManagedLaunchdKind = 'quick-run' | 'dev-stand';

@@ -161,7 +161,7 @@ describe('the private half declares its source pair', () => {
       ]),
     ).toEqual([]);
 
-    /* Real devkit-quality check passes cleanly with zero findings on a DevKit-managed client repo omitting identity.policy. */
+    /* Real devkit quality check passes cleanly with zero findings on a DevKit-managed client repo omitting identity.policy. */
     const root = await tempRoot('minimal-client-passport-');
     await writeFile(
       path.join(root, '.passport.json'),

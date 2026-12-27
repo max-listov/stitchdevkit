@@ -5,7 +5,7 @@ import {
   type CommandOutcome,
   commandText,
   runFiniteCommand,
-} from 'stitchdevkit';
+} from '../../packages/sdk/src/command.ts';
 import { untilRead } from './until.ts';
 
 type CommandResult = { exitCode: number; stdout: string; stderr: string };

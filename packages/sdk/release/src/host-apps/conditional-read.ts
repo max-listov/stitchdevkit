@@ -1,9 +1,6 @@
 import { z } from 'zod';
-import {
-  canonicalDigest,
-  Sha256HexSchema,
-  UtcInstantSchema,
-} from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
+import { Sha256HexSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import {
   type HostAppRow,
   type HostAppsSnapshot,

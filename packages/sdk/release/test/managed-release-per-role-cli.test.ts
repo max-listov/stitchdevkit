@@ -15,8 +15,8 @@ const tempRoot = temporaryRoots();
 const RELEASE_INDEX = path.resolve(import.meta.dir, '../src/index.ts');
 const RELEASE_CLI = path.resolve(import.meta.dir, '../src/runner/release-runner-cli.ts');
 
-describe('per-role managed application devkit-release CLI', () => {
-  test('devkit-release check and gate run each application gate and build exactly once on a Next.js nextAppRole fixture', async () => {
+describe('per-role managed application devkit release CLI', () => {
+  test('devkit release check and gate run each application gate and build exactly once on a Next.js nextAppRole fixture', async () => {
     const root = await tempRoot('devkit-release-per-role-next-');
     const logDir = await tempRoot('devkit-release-per-role-log-');
     const invocationLog = path.join(logDir, 'invocations.log');

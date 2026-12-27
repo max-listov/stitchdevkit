@@ -31,7 +31,7 @@ async function runCli(argv: string[], cwd: string) {
   return { code, out: out.join('\n'), err: err.join('\n') };
 }
 
-describe('devkit-quality evidence', () => {
+describe('devkit quality evidence', () => {
   test('passes when a repository has no evidence directory and no proof-of-work', async () => {
     const root = await seedTree({
       'docs/VISION.md': '# Vision\n',
@@ -328,7 +328,7 @@ describe('devkit-quality evidence', () => {
     ]);
   });
 
-  test('runs automatically as a step of devkit-quality check without changing package.json', async () => {
+  test('runs automatically as a step of devkit quality check without changing package.json', async () => {
     const root = await seedTree({
       '.passport.json': JSON.stringify({
         schemaVersion: 1,
@@ -366,7 +366,7 @@ describe('devkit-quality evidence', () => {
 
     const help = await runCli(['evidence', '--help'], root);
     expect(help.code).toBe(0);
-    expect(help.out).toContain('Usage: devkit-quality evidence');
+    expect(help.out).toContain('Usage: devkit quality evidence');
 
     const fail = await runCli(['evidence'], root);
     expect(fail.code).toBe(1);

@@ -1,4 +1,4 @@
-import { canonicalJson } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import type { ReleaseObservationIdentity } from '../contract/observation.ts';
 import { hostAppsPlatformPaths } from '../host-apps/paths.ts';
 import { describeFailure } from '../terminal/failure-text.ts';

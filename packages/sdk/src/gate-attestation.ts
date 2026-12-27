@@ -36,7 +36,7 @@ export const GateSourceSchema = z.strictObject({
 export type GateSource = z.infer<typeof GateSourceSchema>;
 
 /**
- * Whether `devkit-quality check` finished with exit 0 at the consumer root during the run.
+ * Whether `devkit quality check` finished with exit 0 at the consumer root during the run.
  *
  * It is the run's own witness and not a reading of the commands: Quality, started by whatever the
  * gate is made of (a script, a task runner, a nested shell), found the run of this root and wrote

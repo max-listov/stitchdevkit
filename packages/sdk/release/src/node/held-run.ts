@@ -1,7 +1,10 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { NODE_RUN_ENVIRONMENT } from '../../../src/node-run-environment.ts';
+import {
+  NODE_RUN_ENVIRONMENT,
+  NODE_RUN_QUEUE_ENVIRONMENT,
+} from '../../../src/node-run-environment.ts';
 import { ownCgroup } from '../system/cgroup-memory.ts';
 
 /*
@@ -30,9 +33,6 @@ const HeldNodeRunSchema = z.strictObject({
 
 /** The run this process is inside, as far as work that must not take a second place is concerned. */
 export type HeldNodeRun = z.infer<typeof HeldNodeRunSchema>;
-
-/** Environment variable identifying a live queue-only (non-cgroup) run place held by an ancestor. */
-export const NODE_RUN_QUEUE_ENVIRONMENT = 'DEVKIT_NODE_RUN_QUEUE';
 
 const HeldQueueRunSchema = z.strictObject({
   schema: z.literal('held-queue-run/v1'),

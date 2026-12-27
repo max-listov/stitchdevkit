@@ -9,18 +9,19 @@ import {
 } from '../src/task-category.ts';
 import {
   backlogProject,
-  categoryRequired,
   categoryTask,
+  suiteRequirements,
 } from './fixtures/backlog-project.ts';
 
-const since = '2026-11-04 18:00 +07:00';
+/** The hour the suite began asking for category and priority. */
+const since = '2026-11-04 00:00 +07:00';
 const file = 'docs/backlog/planned/2026-11-04-result.md';
 
 test('the shared vocabulary describes five results and accepts each in a task', async () => {
   expect(TASK_CATEGORIES).toEqual(['bug', 'feature', 'improvement', 'research', 'ops']);
   const typed: TaskCategory = 'research';
   expect(TaskCategorySchema.parse(typed)).toBe('research');
-  const p = await backlogProject(categoryRequired(since));
+  const p = await backlogProject();
   for (const category of [
     'bug',
     'feature',
@@ -35,7 +36,7 @@ test('the shared vocabulary describes five results and accepts each in a task', 
 });
 
 test('the actual CLI repairs only fix, preserves the body, and is green on the next read', async () => {
-  const p = await backlogProject(categoryRequired(since));
+  const p = await backlogProject();
   const original = categoryTask({ category: 'fix' });
   await p.put(file, original);
   const before = await p.run();
@@ -62,7 +63,7 @@ test.each([
 ])(
   'an unknown or non-string category %s is refused without guessing a repair',
   async (category) => {
-    const p = await backlogProject(categoryRequired(since));
+    const p = await backlogProject();
     const text = categoryTask({ category });
     await p.put(file, text);
     const report = await inspectBacklogContract({ root: p.root });
@@ -80,22 +81,10 @@ test('old unedited tasks pass the suite default, and present values always use t
   expect((await p.run()).code).toBe(0);
   await p.put(file, categoryTask({ category: 'idea', created: '2026-10-01' }));
   expect((await p.run()).code).toBe(1);
-  await p.put(
-    '.passport.json',
-    JSON.stringify({
-      schemaVersion: 1,
-      identity: { repositoryId: 'example/project' },
-      rules: categoryRequired(since),
-    }),
-  );
-  await p.put(file, categoryTask({ created: '2026-11-04 17:59 +07:00' }));
-  expect((await p.run()).code).toBe(0);
-  await p.put(file, categoryTask({ created: '2026-11-03' }));
-  expect((await p.run()).code).toBe(0);
 });
 
 test.each([
-  since,
+  '2026-11-04 18:00 +07:00',
   '2026-11-04 18:01 +07:00',
   '2026-11-04',
   '2026-11-04 11:00 +00:00',
@@ -103,17 +92,30 @@ test.each([
   '2026-11-03 99:99 +07:00',
   '2026-02-30',
   null,
-])('a task created at %s cannot evade the cutoff with no category', async (created) => {
-  const p = await backlogProject(categoryRequired(since));
-  await p.put(file, categoryTask({ created }));
-  const report = await inspectBacklogContract({ root: p.root });
-  expect(report.findings).toMatchObject([
-    { reason: 'missing-required-field', repairable: false },
-  ]);
-});
+])(
+  'a task created at %s cannot evade the cutoff of a declared field',
+  async (created) => {
+    const p = await backlogProject({
+      requiredFields: [{ field: 'owner', since: '2026-11-04 18:00 +07:00' }],
+    });
+    /* A frozen task is written as it stands: the fixture gives an undated open one a date. */
+    const asked = async (date: string | null) => {
+      await p.put(
+        'docs/backlog/icebox/2026-11-04-result.md',
+        categoryTask({ stage: 'icebox', created: date }),
+      );
+      const { findings } = await inspectBacklogContract({ root: p.root });
+      return findings.filter((finding) => finding.token === 'owner');
+    };
+    expect(await asked(created)).toMatchObject([
+      { reason: 'missing-required-field', repairable: false },
+    ]);
+    expect(await asked('2026-11-03')).toEqual([]);
+  },
+);
 
 test('all four unclosed stages owe category, completed tasks and documents do not', async () => {
-  const p = await backlogProject(categoryRequired(since));
+  const p = await backlogProject();
   for (const stage of ['inbox', 'planned', 'in-progress', 'icebox', 'done']) {
     await p.put(`docs/backlog/${stage}/2026-11-04-${stage}.md`, categoryTask({ stage }));
   }
@@ -140,22 +142,26 @@ test('all four unclosed stages owe category, completed tasks and documents do no
 });
 
 test('the threshold and its basis reach the text and JSON reports; an invalid since is a configuration refusal', async () => {
-  const p = await backlogProject(categoryRequired(since));
-  await p.put(file, categoryTask({ category: 'feature' }));
+  const p = await backlogProject({
+    requiredFields: [{ field: 'tags', since: '2026-11-04 18:00 +07:00' }],
+  });
+  await p.put(file, categoryTask({ category: 'feature', extra: 'tags: example' }));
   const result = await p.run(['--report', 'report.json']);
   expect(result.code).toBe(0);
-  expect(result.out).toContain(`category since ${since} by created`);
+  expect(result.out).toContain('tags since 2026-11-04 18:00 +07:00 by created');
   expect(result.out).toContain('done excluded');
   expect(JSON.parse(await p.read('report.json')).appliedRequirements).toEqual([
-    { field: 'category', since, basis: 'created' },
-    { field: 'priority', since: '2026-11-04 00:00 +07:00', basis: 'updated' },
+    { field: 'tags', since: '2026-11-04 18:00 +07:00', basis: 'created' },
+    ...suiteRequirements,
   ]);
   await p.put(
     '.passport.json',
     JSON.stringify({
       schemaVersion: 1,
       identity: { repositoryId: 'example/project' },
-      rules: categoryRequired('2026-11-04 99:99 +07:00'),
+      rules: {
+        requiredFields: [{ field: 'tags', since: '2026-11-04 99:99 +07:00' }],
+      },
     }),
   );
   const invalid = await p.run();
@@ -165,7 +171,7 @@ test('the threshold and its basis reach the text and JSON reports; an invalid si
 });
 
 test('YAML blocks and referenced anchors are never corrupted by a scalar repair', async () => {
-  const p = await backlogProject(categoryRequired(since));
+  const p = await backlogProject();
   const text = categoryTask({ category: '>-\n  fix' });
   await p.put(file, text);
   const r = await inspectBacklogContract({ root: p.root });
@@ -181,7 +187,7 @@ test('YAML blocks and referenced anchors are never corrupted by a scalar repair'
 });
 
 test('header ordering neither breaks alias syntax nor changes a resolved alias value', async () => {
-  const p = await backlogProject(categoryRequired(since));
+  const p = await backlogProject();
   for (const earlierAnchor of [false, true]) {
     const text = categoryTask({ extra: 'tags: &choice bug\ncategory: *choice' }).replace(
       'title: A task result',
@@ -199,7 +205,7 @@ test('header ordering neither breaks alias syntax nor changes a resolved alias v
 });
 
 test('withheld stages and malformed or duplicate headers cannot obtain a category repair', async () => {
-  const p = await backlogProject({ ...categoryRequired(since), writeStages: ['inbox'] });
+  const p = await backlogProject({ writeStages: ['inbox'] });
   const original = categoryTask({ category: 'fix' });
   await p.put(file, original);
   expect((await p.run(['--write'])).code).toBe(1);
@@ -222,7 +228,7 @@ test('withheld stages and malformed or duplicate headers cannot obtain a categor
 });
 
 test('a nested YAML category does not supply the required top-level field', async () => {
-  const p = await backlogProject(categoryRequired(since));
+  const p = await backlogProject();
   await p.put(file, categoryTask({ extra: 'tags:\n  category: bug' }));
   expect((await inspectBacklogContract({ root: p.root })).findings).toMatchObject([
     { reason: 'missing-required-field', repairable: false },
@@ -260,12 +266,7 @@ test('priority and category share one header reader: the header line, its commen
  * the threshold owes it once it is edited after, and a closed record, never edited again, does not.
  */
 test('a task edited after the threshold owes the field by updated; one edited before does not', async () => {
-  const p = await backlogProject({
-    requiredFields: [
-      { field: 'category', since, basis: 'updated' },
-      { field: 'priority', since, basis: 'updated' },
-    ],
-  });
+  const p = await backlogProject();
   await p.put(
     file,
     categoryTask({
@@ -292,16 +293,14 @@ test('a task edited after the threshold owes the field by updated; one edited be
     file,
     categoryTask({
       created: '2026-08-01 10:00 +07:00',
-      updated: '2026-11-04 17:59 +07:00',
+      updated: '2026-11-03 23:59 +07:00',
     }),
   );
   expect((await inspectBacklogContract({ root: p.root })).findings).toEqual([]);
 });
 
 test('a closed task edited after the threshold is not asked for a field required by updated', async () => {
-  const p = await backlogProject({
-    requiredFields: [{ field: 'category', since, basis: 'updated' }],
-  });
+  const p = await backlogProject();
   await p.put(
     'docs/backlog/done/2026-08-01-closed.md',
     categoryTask({
@@ -316,20 +315,19 @@ test('a closed task edited after the threshold is not asked for a field required
 test('the report prints the threshold and the basis of every rule', async () => {
   const p = await backlogProject({
     requiredFields: [
-      { field: 'category', since, basis: 'updated' },
-      { field: 'participants', since: '2026-09-01' },
+      { field: 'owner', since, basis: 'updated' },
+      { field: 'origin', since: '2026-09-01' },
     ],
   });
   await p.put(
     file,
     categoryTask({
       category: 'bug',
-      extra:
-        'participants:\n  - role: authored\n    name: Example\n    at: 2026-11-04 18:00 +07:00',
+      extra: 'origin: Example\nowner: Example',
     }),
   );
   const result = await p.run();
   expect(result.out).toContain(
-    `required from: category since ${since} by updated, participants since 2026-09-01 by created`,
+    `required from: owner since ${since} by updated, origin since 2026-09-01 by created, created since ${since} by updated`,
   );
 });

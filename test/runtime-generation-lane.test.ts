@@ -307,8 +307,13 @@ test('no installed test reaches the shared helper by its source path', async () 
   for (const file of SHARED_TEST_SUPPORT_FILES) {
     const helper = path.basename(file, '.ts');
     const copy = path.join(consumer, SHARED_TEST_SUPPORT_DIRECTORY, helper);
+    /* The copy differs from its source only where it names a module of the package: that is the installed one. */
     expect(await Bun.file(`${copy}.ts`).text()).toBe(
-      await Bun.file(path.join(source, file)).text(),
+      bindInstalledTestImports(
+        await Bun.file(path.join(source, file)).text(),
+        path.dirname(path.join(source, file)),
+        installedSourceRoots(installed),
+      ),
     );
     copies.set(helper, copy);
     rebound[helper] = 0;

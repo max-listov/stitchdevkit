@@ -1,6 +1,5 @@
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileSha256 } from 'stitchdevkit';
 import {
   type InstallableReleaseDeclaration,
   sealInstallableRelease,
@@ -13,7 +12,8 @@ import {
   type VerifiedReleaseKeyRing,
 } from '../packages/sdk/release/src/node/update/release-key-ring.ts';
 import { sha256Hex } from '../packages/sdk/src/canonical-json.ts';
-import { product, RELEASE_PUBLIC_KEY_PEM } from '../packages/sdk/src/product-entry.ts';
+import { fileSha256 } from '../packages/sdk/src/file-sha256.ts';
+import { RELEASE_PUBLIC_KEY_PEM } from '../packages/sdk/src/product-entry.ts';
 import {
   assertValidNow,
   exportEd25519SpkiPem,
@@ -23,6 +23,7 @@ import {
   resolveAuthorizedReleasePublicKey,
   verifyPinnedReleaseSignature,
 } from './publication-release-key-authority.ts';
+import { devkitInstaller } from './release/installed-program.ts';
 
 const GITHUB_REPOSITORY_PATTERN = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 
@@ -88,6 +89,8 @@ export async function finalizeVerifiedPublicRelease(
       keyId: string;
       defaultPublicKeyPem: string;
       declaration: InstallableReleaseDeclaration;
+      /** Not every system has its program: enough for a test, refused in a release. */
+      partial: boolean;
       privateKeyPem?: string;
       loadedRing: LoadedVerifiedReleaseKeyRing | null;
     },
@@ -102,7 +105,8 @@ export async function finalizeVerifiedPublicRelease(
   const publicKeyPem = resolveAuthorizedReleasePublicKey(input);
   const { signedWith } = await sealInstallableRelease({
     folder: input.releaseDir,
-    product: { ...product, publicKeys: { [input.keyId]: publicKeyPem } },
+    installer: devkitInstaller({ [input.keyId]: publicKeyPem }),
+    partial: input.partial,
     release: input.declaration,
     ...(input.privateKeyPem === undefined ? {} : { privateKeys: [input.privateKeyPem] }),
   });

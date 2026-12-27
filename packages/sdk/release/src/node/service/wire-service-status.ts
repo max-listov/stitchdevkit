@@ -1,7 +1,10 @@
 import path from 'node:path';
 import { z } from 'zod';
-import { readdirOrNull } from '../../../../src/fs-presence.ts';
-import { lstatOrNull, readTextOrNull } from '../../../../src/index.ts';
+import {
+  lstatOrNull,
+  readdirOrNull,
+  readTextOrNull,
+} from '../../../../src/fs-presence.ts';
 import { underNodeRoot } from '../../../../src/node-target-root.ts';
 import type { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
 import type { HostAppsProfile } from '../../host-apps/profile.ts';

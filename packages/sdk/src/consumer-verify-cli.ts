@@ -11,7 +11,7 @@ import { assertInstalledSdkDependencyPins } from './installed-sdk-provider.ts';
 import { loadOnDemand } from './load-on-demand.ts';
 import { NODE_RUN_ENVIRONMENT } from './node-run-environment.ts';
 import { PACKAGE_PREVIEW_DIR_REL } from './package-preview-contract.ts';
-import { devkitPackageRoot } from './package-root.ts';
+import { devkitPackageRoot, isVirtualPackageRoot } from './package-root.ts';
 import { SdkMetadataSchema } from './sdk-provider-resolution.ts';
 import { runTerminalCommand } from './terminal-command.ts';
 
@@ -94,8 +94,14 @@ export async function runVerifyCli(
     return 0;
   }
 
-  // The emitted verifier admits tool dependency pins before loading its command graph.
-  if (!fileURLToPath(import.meta.url).endsWith('.ts')) {
+  /*
+   * The emitted verifier admits tool dependency pins before loading its command graph. The compiled program has its
+   * dependencies inside and no manifest beside it.
+   */
+  if (
+    !fileURLToPath(import.meta.url).endsWith('.ts') &&
+    !isVirtualPackageRoot(devkitPackageRoot)
+  ) {
     const consumerRoot = path.resolve(parsed.consumerRoot ?? process.cwd());
     // load-on-demand: a consumer without previews reads none.
     const previews =
@@ -139,7 +145,7 @@ export async function runVerifyCli(
         await report(reused);
         return 0;
       }
-      stderr(`devkit-verify: the gate runs: ${reused.reason}`);
+      stderr(`devkit verify: the gate runs: ${reused.reason}`);
       return gateInNodeRunPlace(path.resolve(root));
     }
     try {

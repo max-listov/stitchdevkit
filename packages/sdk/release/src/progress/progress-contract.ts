@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { GitShaSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import { BuildAdmissionContextSchema } from '../build/build-admission-contract.ts';
-import { ReleaseInvocationIdSchema } from '../engine/schema-core.ts';
+import { ReleaseInvocationIdSchema } from '../contract/observation.ts';
 import { GateMeasurementSchema } from '../plan/gate-measurement-contract.ts';
 
 /**

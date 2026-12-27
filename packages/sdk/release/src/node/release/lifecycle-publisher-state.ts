@@ -4,12 +4,10 @@ import { open } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
-import {
-  isMissing,
-  mkdirExactMode,
-  parseJsonOrNull,
-  UtcInstantSchema,
-} from '../../../../src/index.ts';
+import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
+import { isMissing } from '../../../../src/fs-presence.ts';
+import { parseJsonOrNull } from '../../../../src/json-text.ts';
+import { UtcInstantSchema } from '../../../../src/wire-primitives.ts';
 
 const StateSchema = z.strictObject({
   schema: z.literal('release-lifecycle-publisher/v1'),

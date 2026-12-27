@@ -1,6 +1,10 @@
 import { lstat, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { loadOnDemand } from '../../../src/load-on-demand.ts';
+import {
+  NODE_RUN_ENVIRONMENT,
+  NODE_RUN_QUEUE_ENVIRONMENT,
+} from '../../../src/node-run-environment.ts';
 import { isStrictlyInside } from '../artifact/project-containment.ts';
 
 const DEVKIT_HOST_DELEGATED_ENVIRONMENT = 'DEVKIT_HOST_DELEGATED';
@@ -18,6 +22,7 @@ const MachineControllerCommands: ReadonlySet<string> = new Set([
   'hold',
   'resume',
   'publish-hosted-archive',
+  'release-history',
 ]);
 
 export const ProjectReleaseCommands: ReadonlySet<string> = new Set([
@@ -149,6 +154,8 @@ async function resolveDelegatedManifestPath(input: {
     if (input.subcommand === 'verify' && input.args.includes('--signed-release')) {
       return null;
     }
+    /* The processes are the machine's, not the project's. */
+    if (input.subcommand === 'doctor' && input.args[0] === '--processes') return null;
     for (const candidate of extractWorkspaceCandidatePaths(
       input.subcommand,
       input.args,
@@ -256,30 +263,19 @@ export async function tryDelegateCompiledToProjectDevkit(input: {
 }
 
 /**
- * When a project's `node_modules/.bin/devkit` shadows the machine-installed `devkit` binary on
- * `PATH` (for example under `bun run devkit:update`), forward node-controller commands to the
- * first non-`node_modules` `devkit` executable on `PATH` so updates run from the independent
- * controller rather than from inside the `node_modules` tree being replaced.
+ * The `devkit` installed on the machine, when this is the one of a project's `node_modules` that hides
+ * it on `PATH` (under `bun run` and `bun x`); `null` when this is the machine's own or there is none.
  */
-export async function tryDelegatePackageBinToMachineDevkit(input: {
-  readonly cwd: string;
-  readonly subcommand: string;
-  readonly args: readonly string[];
-  readonly env?: Readonly<Record<string, string | undefined>>;
-}): Promise<{ delegated: boolean; exitCode?: number }> {
-  const env = input.env ?? Bun.env;
-  if (Bun.main.includes('$bunfs')) return { delegated: false };
-  if (!Bun.main.split(path.sep).includes('node_modules')) return { delegated: false };
-  if (env[DEVKIT_MACHINE_DELEGATED_ENVIRONMENT] === '1') return { delegated: false };
-  if (!MachineControllerCommands.has(input.subcommand)) return { delegated: false };
-
+async function machineDevkitBehindPackage(
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<string | null> {
+  if (Bun.main.includes('$bunfs')) return null;
+  if (!Bun.main.split(path.sep).includes('node_modules')) return null;
   const realSelf = await realpath(Bun.main).catch(
     // tolerates: unresolved entrypoint path falls back to literal Bun.main comparison.
     () => Bun.main,
   );
-  const pathEntries = (env.PATH ?? '').split(path.delimiter).filter(Boolean);
-  let targetBin: string | null = null;
-  for (const dir of pathEntries) {
+  for (const dir of (env.PATH ?? '').split(path.delimiter).filter(Boolean)) {
     if (dir.split(path.sep).includes('node_modules')) continue;
     const candidate = path.join(dir, 'devkit');
     try {
@@ -290,13 +286,30 @@ export async function tryDelegatePackageBinToMachineDevkit(input: {
       const binStat = await stat(realCandidate);
       if (!binStat.isFile() || (binStat.mode & 0o111) === 0) continue;
       /* Preserve the PATH symlink path (e.g. /usr/local/bin/devkit) as argv[0] for multicall dispatch. */
-      targetBin = candidate;
-      break;
+      return candidate;
     } catch {
       // tolerates: missing, broken, or unreadable PATH entries are skipped when locating the host controller.
     }
   }
-  if (!targetBin) return { delegated: false };
+  return null;
+}
+
+/**
+ * Node-controller commands go to the machine's `devkit` (for example under `bun run devkit:update`),
+ * so updates run from the independent controller rather than from inside the `node_modules` tree
+ * being replaced.
+ */
+export async function tryDelegatePackageBinToMachineDevkit(input: {
+  readonly cwd: string;
+  readonly subcommand: string;
+  readonly args: readonly string[];
+  readonly env?: Readonly<Record<string, string | undefined>>;
+}): Promise<{ delegated: boolean; exitCode?: number }> {
+  const env = input.env ?? Bun.env;
+  if (env[DEVKIT_MACHINE_DELEGATED_ENVIRONMENT] === '1') return { delegated: false };
+  if (!MachineControllerCommands.has(input.subcommand)) return { delegated: false };
+  const targetBin = await machineDevkitBehindPackage(env);
+  if (targetBin === null) return { delegated: false };
   // load-on-demand: only a delegated call starts a process.
   const [
     { ambientEnvironmentWithoutInspector, signalExitStatus },
@@ -321,4 +334,52 @@ export async function tryDelegatePackageBinToMachineDevkit(input: {
     }
     throw error;
   }
+}
+
+/** The commands of the machine's line for run places. */
+const RunLineCommands: ReadonlySet<string> = new Set(['run', 'queue']);
+
+/** The release a DevKit names itself by; a build made before that release counts as the release. */
+const releaseIn = (text: string): string | null =>
+  /\d+\.\d+\.\d+/u.exec(text)?.[0] ?? null;
+
+/**
+ * Give a command of the run line to the `devkit` of the machine, in place of this process.
+ *
+ * The line is one for the machine, and the project's own DevKit is whatever its lockfile names. With
+ * each run asking by the rules of its project, an update of the machine changed the order for none of
+ * them: a lint of a minute stood behind checks of half an hour long after the machine knew better.
+ *
+ * Returns when this process keeps the command: no machine `devkit`, one older than the project's (it
+ * may not know an option), or a run inside a place that is held already, which stands in no line.
+ */
+export async function becomeMachineRunLine(input: {
+  readonly subcommand: string;
+  readonly args: readonly string[];
+}): Promise<void> {
+  const env = Bun.env;
+  if (!RunLineCommands.has(input.subcommand)) return;
+  if (env[NODE_RUN_ENVIRONMENT] || env[NODE_RUN_QUEUE_ENVIRONMENT]) return;
+  const machine = await machineDevkitBehindPackage(env);
+  if (machine === null) return;
+  // load-on-demand: only a project's DevKit on a machine with its own asks which is newer.
+  const [
+    { ambientEnvironmentWithoutInspector, commandText, runFiniteCommand },
+    { devkitVersion },
+  ] = await Promise.all([
+    loadOnDemand(() => import('../../../src/command.ts')),
+    loadOnDemand(() => import('../../../src/devkit-version.ts')),
+  ]);
+  const asked = await runFiniteCommand({
+    argv: [machine, '--version'],
+    environment: ambientEnvironmentWithoutInspector({}, env),
+    descendants: 'terminate-after-leader',
+    output: { capture: { maxBytes: 4_096 } },
+    timeoutMs: 10_000,
+  }).catch(() => null); // tolerates: a program that cannot be asked is not given the command.
+  if (asked?.exitCode !== 0) return;
+  const theirs = releaseIn(commandText(asked, 'stdout', { trim: true }));
+  const own = releaseIn(devkitVersion());
+  if (theirs === null || own === null || Bun.semver.order(theirs, own) < 0) return;
+  process.execve?.(machine, [machine, input.subcommand, ...input.args], { ...env });
 }

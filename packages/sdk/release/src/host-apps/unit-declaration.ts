@@ -1,4 +1,4 @@
-import { DEVKIT_REPOSITORY } from '../../../src/index.ts';
+import { DEVKIT_REPOSITORY } from '../../../src/devkit-repository.ts';
 import { NODE_UPDATE_LAUNCHD_LABEL } from '../node/update/scheduler-policy.ts';
 import {
   type NodeUnitDeclaration,

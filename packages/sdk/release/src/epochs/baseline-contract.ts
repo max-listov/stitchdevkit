@@ -2,12 +2,12 @@ import path from 'node:path';
 import { z } from 'zod';
 import { ParticipantFieldsSchema } from '../../../quality/src/participant-identity.ts';
 import { absolutePath } from '../../../src/absolute-path.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import {
-  canonicalJson,
   GitShaSchema,
   Sha256HexSchema,
   UtcInstantSchema,
-} from '../../../src/index.ts';
+} from '../../../src/wire-primitives.ts';
 import {
   type ReleaseObservationIdentity,
   ReleaseObservationIdentitySchema,

@@ -1,4 +1,5 @@
 import { constants } from 'node:os';
+import { errnoName, LIBC_LIBRARY, loadErrno } from './libc.ts';
 import { loadOnDemand } from './load-on-demand.ts';
 
 /**
@@ -14,11 +15,6 @@ export interface KernelFlock {
 
 let loaded: Promise<KernelFlock> | undefined;
 
-function errnoName(errno: number): string {
-  const name = Object.entries(constants.errno).find(([, value]) => value === errno)?.[0];
-  return name ? `${name} (errno ${errno})` : `errno ${errno}`;
-}
-
 /** Node-neutral imports stay native-free; only a Bun lock holder loads its FFI provider. */
 export function kernelFlock(): Promise<KernelFlock> {
   loaded ??= loadKernelFlock();
@@ -27,29 +23,14 @@ export function kernelFlock(): Promise<KernelFlock> {
 
 async function loadKernelFlock(): Promise<KernelFlock> {
   if (typeof Bun === 'undefined') throw new Error('kernel-file-lock-requires-bun');
-  const library =
-    process.platform === 'linux'
-      ? 'libc.so.6'
-      : process.platform === 'darwin'
-        ? 'libSystem.B.dylib'
-        : null;
+  const library = LIBC_LIBRARY[process.platform];
   if (!library) throw new Error('kernel-file-lock-unsupported-platform');
   // load-on-demand: bun:ffi exists only in Bun, and this module is loaded under Node too.
-  const { dlopen, FFIType, read } = await loadOnDemand(() => import('bun:ffi'));
+  const { dlopen, FFIType } = await loadOnDemand(() => import('bun:ffi'));
   const libc = dlopen(library, {
     flock: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
   });
-  const errnoAddress =
-    process.platform === 'darwin'
-      ? dlopen(library, { __error: { args: [], returns: FFIType.ptr } }).symbols.__error
-      : dlopen(library, { __errno_location: { args: [], returns: FFIType.ptr } }).symbols
-          .__errno_location;
-  /* Read straight after the failing call: nothing that allocates runs between the two FFI calls. */
-  const failedErrno = () => {
-    const address = errnoAddress();
-    if (address === null) throw new Error('kernel-file-lock-errno-unavailable');
-    return read.i32(address);
-  };
+  const failedErrno = await loadErrno();
   return {
     tryLock(fd, mode) {
       for (;;) {

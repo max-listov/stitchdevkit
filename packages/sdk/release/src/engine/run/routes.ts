@@ -1,6 +1,7 @@
 import type { PrivateRuntimeEnvironment } from '../../contract/environment.ts';
 import { describeAttemptFailure } from '../attempt.ts';
 import { prepareHostRequirements, runHostRequirements } from '../candidate.ts';
+import { operatorLine } from '../command-output.ts';
 import { planDatabaseTransition } from '../database-transition.ts';
 import { pathExists } from '../layout.ts';
 import { refuseUnsafeIncomingMigrations } from '../migration-safety.ts';
@@ -137,7 +138,7 @@ async function prepareRolledBackRuntime(
   try {
     await prepareHostRequirements(options, privateEnvironment);
   } catch (error) {
-    console.log(
+    operatorLine(
       `→ the rolled-back release serves; a host capability its probes use could not be prepared: ${describeAttemptFailure(error)}`,
     );
   }
@@ -146,7 +147,7 @@ async function prepareRolledBackRuntime(
 /** Reactivates a retained release; the database is not reversed and its compatibility is the consumer's probes to prove. */
 const runRollback: Route = async (context) => {
   const { options } = context;
-  console.log(
+  operatorLine(
     '→ code rollback does not reverse or validate database migrations; consumer readiness probes must prove runtime compatibility',
   );
   await startAvailabilityObserver(context, context.availability.targetBindingStrategy);

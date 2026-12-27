@@ -1,4 +1,4 @@
-import { canonicalJson } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import type { ReleaseProcessContext } from '../contract/adapters.ts';
 import {
   type ReleaseObservationIdentity,

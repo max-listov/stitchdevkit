@@ -2,6 +2,10 @@ import path from 'node:path';
 import { DEFAULT_SYSTEMD_START_LIMIT } from '../contract/systemd-policy.ts';
 import type { DevStandBootPolicy } from '../dev-stand/platform-schemas.ts';
 import { assertValidPosixIdentitySyntax } from '../dev-stand/render.ts';
+import {
+  type ServiceEnvironmentFile,
+  serviceEnvironmentFile,
+} from '../supervisor/service-environment-file.ts';
 import { renderServiceConfinement } from '../supervisor/systemd-service-confinement.ts';
 import {
   renderRestartDirectives,
@@ -45,6 +49,8 @@ interface RenderQuickRunUnitInput {
   group: string;
   env: Readonly<Record<string, string>>;
   envFile: string | null;
+  /** The folder for the values that must win over `envFile` (`quickRunEnvironmentPlace`). */
+  environmentPlace: string;
   port: number | null;
   memoryMb: number;
   cpuPercent: number;
@@ -59,6 +65,8 @@ interface RenderedQuickRunUnit {
   cwd: string;
   executable: string;
   args: readonly string[];
+  /** The named values in a file of their own; `null` when no project file could win over them. */
+  environmentFile: ServiceEnvironmentFile | null;
   contents: string;
   bodyDigest: string;
   contentSha256: string;
@@ -81,6 +89,10 @@ function assertAbsolutePosixPath(value: string, label: string): string {
     ? normalized.slice(0, -1)
     : normalized;
 }
+
+/** The folder of one process below the state of the node. */
+export const quickRunEnvironmentPlace = (stateRoot: string, unit: string): string =>
+  path.posix.join(stateRoot, 'quick-run-environment', unit.replace(/\.service$/u, ''));
 
 function buildQuickRunPathEnvironment(resolvedExecutable: string, cwd: string): string {
   const entries = [
@@ -137,6 +149,11 @@ export function renderQuickRunUnit(input: RenderQuickRunUnitInput): RenderedQuic
   const extraEnv = Object.entries(mergedEnv).sort(([left], [right]) =>
     left.localeCompare(right),
   );
+  /* A file of the project wins over `Environment=` in systemd, so beside one the values go into a file too. */
+  const environmentFile =
+    envFile === null
+      ? null
+      : serviceEnvironmentFile(input.environmentPlace, Object.fromEntries(extraEnv));
   const pathEnv = buildQuickRunPathEnvironment(resolvedExecutable, cwd);
 
   const linesWithoutOwnership: string[] = [
@@ -155,8 +172,15 @@ export function renderQuickRunUnit(input: RenderQuickRunUnitInput): RenderedQuic
     ...(envFile !== null
       ? [`EnvironmentFile=${encodeSystemdAbsolutePath(envFile, 'EnvironmentFile')}`]
       : []),
+    ...(environmentFile !== null
+      ? [
+          `EnvironmentFile=${encodeSystemdAbsolutePath(environmentFile.path, 'EnvironmentFile')}`,
+        ]
+      : []),
     `Environment=${encodeEnvironment('PATH', pathEnv)}`,
-    ...extraEnv.map(([key, value]) => `Environment=${encodeEnvironment(key, value)}`),
+    ...(environmentFile === null ? extraEnv : []).map(
+      ([key, value]) => `Environment=${encodeEnvironment(key, value)}`,
+    ),
     `ExecStart=${argv.map(encodeArgv).join(' ')}`,
     ...renderRestartDirectives({
       condition: input.restart,
@@ -205,6 +229,7 @@ export function renderQuickRunUnit(input: RenderQuickRunUnitInput): RenderedQuic
     cwd,
     executable: resolvedExecutable,
     args: [...input.args],
+    environmentFile,
     contents,
     bodyDigest,
     contentSha256,

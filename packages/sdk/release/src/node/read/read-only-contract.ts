@@ -18,6 +18,10 @@ import {
 } from '../../read-only/read-only-host-apps-contract.ts';
 import { CompatibleObservationPageSchema } from '../../read-only/read-only-observation-contract.ts';
 import { CompatibleNodeRoutesReadResultSchema } from '../../read-only/read-only-routes-contract.ts';
+import {
+  NODE_RELEASE_HISTORY_READ,
+  NodeReleaseHistoryPageSchema,
+} from '../../release-history/contract.ts';
 import { NODE_TRAFFIC_SWITCH_READ } from '../../traffic-switch/node-report.ts';
 import { NODE_DEV_STANDS_READ } from '../dev-stands/contract.ts';
 import { NODE_EVENTS_READ, NodeEventPageSchema } from '../events/contract.ts';
@@ -56,6 +60,7 @@ const CompatibleResidentNodeOperationSchema = z.enum([
   NODE_EVENTS_READ,
   NODE_TARGET_LOG_READ,
   NODE_ROUTE_LOGS_READ,
+  NODE_RELEASE_HISTORY_READ,
 ]);
 
 /*
@@ -249,6 +254,11 @@ const CompatibleResidentNodeReadResponseSchema = z.union([
     status: z.literal('ok'),
     operation: z.literal(NODE_ROUTE_LOGS_READ),
     result: NodeRouteLogsPageSchema,
+  }),
+  CompatibleResponseBaseSchema.extend({
+    status: z.literal('ok'),
+    operation: z.literal(NODE_RELEASE_HISTORY_READ),
+    result: NodeReleaseHistoryPageSchema,
   }),
   CompatibleResponseBaseSchema.extend({
     status: z.literal('refused'),

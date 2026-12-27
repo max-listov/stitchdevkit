@@ -1,7 +1,8 @@
 import { constants } from 'node:fs';
 import { open, readdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { canonicalDigest, lstatOrNull } from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
+import { lstatOrNull } from '../../../src/fs-presence.ts';
 import { deployLockFile } from '../engine/layout.ts';
 import { ownedLogStateFile } from '../node/logs/log-generation-storage.ts';
 import {

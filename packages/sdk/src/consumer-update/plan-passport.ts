@@ -7,6 +7,7 @@ import {
   PASSPORT_FILE,
   retiredFieldOrderMigration,
 } from '../../quality/src/passport-schema.ts';
+import { withoutSuiteCopies } from '../../quality/src/passport-suite-copies.ts';
 import { readBoundedRegularFileOrNull } from '../bounded-file.ts';
 import {
   type ConsumerPassportMigration,
@@ -17,6 +18,8 @@ import {
   vocabularyDeclarationNotice,
 } from './passport-migration-record.ts';
 
+const SUITE_COPIES_NOTE =
+  'the suite says it for every repository; run `devkit quality backlog` for the tasks whose title or description has to be written';
 const EDIT = { formattingOptions: { insertSpaces: true, tabSize: 2 } };
 
 function withoutRetiredOrder(text: string): string {
@@ -55,7 +58,7 @@ export async function planPassportMigration(input: {
   const file = path.join(input.consumerRoot, PASSPORT_FILE);
   const text = await readBoundedRegularFileOrNull(file, 1_048_576);
   if (text === null) return { passport: null, vocabulary: null };
-  const passport = removedPassportKey({ ...input, file, text });
+  const passport = removedPassportKeys({ ...input, file, text });
   const owed = await owedVocabularyDeclaration({
     root: input.consumerRoot,
     text: passport.text,
@@ -77,8 +80,8 @@ export async function planPassportMigration(input: {
   };
 }
 
-/** The retired key a refused passport only needs deleting, and the text it is read as after. */
-function removedPassportKey(input: {
+/** What a refused passport only needs deleting, and the text it is read as after. */
+function removedPassportKeys(input: {
   consumerRoot: string;
   packageContents: Map<string, string>;
   apply: boolean;
@@ -96,12 +99,17 @@ function removedPassportKey(input: {
   };
   const refusal = read(text);
   if (refusal === null) return { migration: null, text };
-  const migration = retiredFieldOrderMigration(parse(text));
-  const candidate = migration === null ? null : withoutRetiredOrder(text);
+  const copies = withoutSuiteCopies(text);
+  const own = copies?.text ?? text;
+  const order = retiredFieldOrderMigration(parse(own));
+  const candidate = order === null ? own : withoutRetiredOrder(own);
+  const removed = [
+    ...(copies?.removed ?? []),
+    ...(order === null ? [] : ['rules.fieldOrder']),
+  ];
   if (
-    migration === null ||
-    migration.owed.length > 0 ||
-    candidate === null ||
+    removed.length === 0 ||
+    (order !== null && order.owed.length > 0) ||
     read(candidate) !== null
   )
     throw new Error(
@@ -111,9 +119,12 @@ function removedPassportKey(input: {
   return {
     migration: ConsumerPassportMigrationSchema.parse({
       file: PASSPORT_FILE,
-      removed: 'rules.fieldOrder',
+      removed,
       applied: input.apply,
-      note: migration.note,
+      note: [
+        ...(copies === null ? [] : [SUITE_COPIES_NOTE]),
+        ...(order === null ? [] : [order.note]),
+      ].join('; '),
     }),
     text: candidate,
   };

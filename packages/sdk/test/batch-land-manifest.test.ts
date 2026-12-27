@@ -2,11 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { absentPath, temporaryRoots } from '../../../test/fixtures/temp-root.ts';
-import {
-  BatchLandError,
-  BatchLandManifestSchema,
-  prepareBatchLandManifest,
-} from '../src/batch-land/index.ts';
+import { BatchLandError, BatchLandManifestSchema } from '../src/batch-land/contract.ts';
+import { prepareBatchLandManifest } from '../src/batch-land/prepare.ts';
 import { sha256Hex } from '../src/canonical-json.ts';
 import { writeBatchTree } from './fixtures/batch-land-helpers.ts';
 

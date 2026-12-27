@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { moduleSpecifiers } from './module-specifiers.ts';
 import { visitLibraryFiles } from './package-library-emit.ts';
-import { inLibraryBatches } from './package-library-files.ts';
+import { forEachLibraryFile } from './package-library-files.ts';
 import { packageNameOf } from './package-name.ts';
 import type {
   PackageImportInventory,
@@ -30,7 +30,7 @@ async function scanPackageImports(root: string): Promise<Map<string, ImportedPac
     string,
     readonly { name: string; value: string; declaration: boolean }[]
   >();
-  await inLibraryBatches(files, async (file) => {
+  await forEachLibraryFile(files, async (file) => {
     const declaration = file.endsWith('.d.ts');
     const imports: { name: string; value: string; declaration: boolean }[] = [];
     for (const { value } of moduleSpecifiers(file, await readFile(file, 'utf8'))) {

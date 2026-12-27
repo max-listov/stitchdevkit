@@ -1,4 +1,5 @@
-import { canonicalDigest, lstatOrNull } from '../../../../src/index.ts';
+import { canonicalDigest } from '../../../../src/canonical-json.ts';
+import { lstatOrNull } from '../../../../src/fs-presence.ts';
 import type {
   DeploymentRouteLogInventory,
   NodeRouteLoggingOwnership,

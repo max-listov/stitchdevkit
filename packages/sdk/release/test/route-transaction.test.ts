@@ -61,7 +61,7 @@ async function nodeProfile(input: {
   includeRoot: string;
   executable: string;
 }): Promise<string> {
-  const profileFile = path.join(input.root, 'apps-profile.json');
+  const profileFile = path.join(input.root, 'profile.json');
   await writeFile(
     profileFile,
     `${JSON.stringify({
@@ -494,7 +494,7 @@ describe('a rollback puts back the route it replaced', () => {
     const nodeRoot = path.join(fixture.root, 'node');
     await mkdir(nodeRoot, { recursive: true });
     /* A node that declares no include root owns no part of the nginx tree. */
-    const profileFile = path.join(nodeRoot, 'apps-profile.json');
+    const profileFile = path.join(nodeRoot, 'profile.json');
     await writeFile(
       profileFile,
       `${JSON.stringify({

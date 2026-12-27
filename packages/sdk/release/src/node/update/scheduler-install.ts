@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
-import { mkdirExactMode } from '../../../../src/index.ts';
+import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
 import type { LaunchdController } from '../../host-apps/launchd.ts';
 import type { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
 import { nodeUpdateLaunchAgentForms, renderNodeUpdateLauncher } from './launch-agent.ts';
@@ -114,7 +114,7 @@ export async function prepareNodeUpdateLaunchAgent(input: SchedulerInstallInput)
           status: 'conflict',
           intervalSeconds: NODE_UPDATE_INTERVAL_SECONDS,
           detail:
-            'The updated LaunchAgent plist is written, but the running updater job could not boot itself out; run `devkit-apps-install` from a terminal to load the new LaunchAgent.',
+            'The updated LaunchAgent plist is written, but the running updater job could not boot itself out; run `devkit apps-install` from a terminal to load the new LaunchAgent.',
         };
       }
       return {

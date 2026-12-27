@@ -39,11 +39,11 @@ const EPOCH_COMMANDS = ['status', 'context', 'open', 'check', 'due'];
 
 /**
  * The project's epoch commands run through its release runner, which reads `epochs` from the same
- * declaration: its own runner file when it keeps one, `devkit-release` when it keeps only the
+ * declaration: its own runner file when it keeps one, `devkit release` when it keeps only the
  * declaration. No second entry file is laid down beside them.
  */
 async function epochScriptLines(projectRoot: string): Promise<string[]> {
-  let runner = 'devkit-release';
+  let runner = 'devkit release';
   try {
     await access(path.join(projectRoot, RELEASE_RUNNER_PATH));
     runner = `bun ${RELEASE_RUNNER_PATH}`;

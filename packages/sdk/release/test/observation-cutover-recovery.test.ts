@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { sha256Hex } from '../../src/canonical-json.ts';
-import { canonicalJson } from '../../src/index.ts';
+import { canonicalJson } from '../../src/canonical-serialization.ts';
 import { runHostAppsCli } from '../src/apps/cli.ts';
 import type { ReleaseObservationIdentity } from '../src/contract/observation.ts';
 import { HostAppsCatalogSchema } from '../src/host-apps/contract.ts';

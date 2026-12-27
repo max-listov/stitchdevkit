@@ -1,4 +1,4 @@
-import { GitShaSchema } from '../../../src/index.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import { discardReleaseCandidate } from '../artifact/candidate-discard.ts';
 import { createReleaseLayout, getActiveReleaseSha } from '../engine/layout.ts';
 import { ReleaseOptionsSchema } from '../engine/options-schema.ts';

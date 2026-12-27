@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { GitShaSchema, Sha256HexSchema, UtcInstantSchema } from '../../../src/index.ts';
+import {
+  GitShaSchema,
+  Sha256HexSchema,
+  UtcInstantSchema,
+} from '../../../src/wire-primitives.ts';
 import { ArtifactIdentitySchema } from '../artifact/artifact-identity-contract.ts';
 import { OutputEnvironmentFileMapSchema } from '../build/environment-file-state.ts';
 import { PreviousBuildAssetDigestMapSchema } from '../contract/previous-build-assets-contract.ts';

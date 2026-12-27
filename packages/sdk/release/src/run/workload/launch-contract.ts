@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ManagedInstallSchema } from '../../build/managed-install-contract.ts';
-import { RunBudgetSchema } from '../envelope.ts';
+import { RunBudgetSchema } from '../envelope-contract.ts';
 import { RunWorkloadFailureSchema } from './contract.ts';
 
 const AbsolutePathSchema = z.string().startsWith('/').min(2);

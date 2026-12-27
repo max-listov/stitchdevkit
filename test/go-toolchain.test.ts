@@ -3,8 +3,8 @@ import { createHash } from 'node:crypto';
 import { chmod, mkdir, readdir, readFile, rm, symlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { mkdirExactMode } from 'stitchdevkit';
 import { writeFileAtomic } from 'stitchkit/files';
+import { mkdirExactMode } from '../packages/sdk/src/exact-mode-directory.ts';
 import {
   ensureGoToolchain,
   GO_TOOLCHAIN,

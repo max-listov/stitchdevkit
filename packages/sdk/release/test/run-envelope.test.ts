@@ -10,26 +10,26 @@ import {
 import { requireProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { HostAppsProfileSchema } from '../src/host-apps/profile.ts';
-import {
-  NODE_RUN_ENVELOPE_FILE,
-  nodeRunAdmission,
-  nodeRunEnvelope,
-} from '../src/node/run-policy.ts';
+import { nodeRunAdmission, nodeRunEnvelope } from '../src/node/run-policy.ts';
+import { NODE_SETTINGS_FILE } from '../src/node/settings/places.ts';
 import { runAdmissionsFile } from '../src/run/admission-registry.ts';
 import {
   createDefaultRunEnvelopeProbe,
   describeRunEnvelope,
   envelopedRunCommand,
   heldRunScope,
-  type RunEnvelopePolicy,
-  RunEnvelopePolicySchema,
   resolveRunEnvelope,
   runEnvelopeCommand,
   sliceCgroupPath,
 } from '../src/run/envelope.ts';
+import {
+  type RunEnvelopePolicy,
+  RunEnvelopePolicySchema,
+} from '../src/run/envelope-contract.ts';
 import { userManagerPrefix } from '../src/run/envelope-stop.ts';
 import { readRunPlaceRecord } from '../src/run/run-place-record.ts';
 import { baseProfile, stagedProfile } from './fixtures/node-profile-file.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 
 const nativeTest = testRequiring(
   missingFrom(needs.linux(), needs.root(), needs.systemd()),
@@ -37,12 +37,29 @@ const nativeTest = testRequiring(
 
 const tempRoot = temporaryRoots();
 
-/** The node's run policy file beside a staged profile. */
-async function writePolicyFile(profileFile: string, policy: object): Promise<void> {
-  await writeFile(
-    path.join(path.dirname(profileFile), NODE_RUN_ENVELOPE_FILE),
-    JSON.stringify({ schema: 'node-run-envelope/v2', policy }),
-  );
+/** A policy as the settings of the node beside a staged profile. */
+async function writePolicy(
+  profileFile: string,
+  policy: RunEnvelopePolicy,
+): Promise<void> {
+  const { placement } = policy;
+  await writeNodeSettings(path.dirname(profileFile), {
+    places: policy.concurrentRuns,
+    'run-budget': policy.budget,
+    ...(placement === undefined
+      ? {}
+      : {
+          'run-slice': {
+            slice: placement.slice,
+            ...(placement.slicePercent === undefined
+              ? {}
+              : { slicePercent: placement.slicePercent }),
+          },
+        }),
+    ...(policy.admissionRoot === undefined
+      ? {}
+      : { 'queue-folder': policy.admissionRoot }),
+  });
 }
 
 const POLICY: RunEnvelopePolicy = RunEnvelopePolicySchema.parse({
@@ -285,7 +302,7 @@ describe('the budget is node policy', () => {
 describe("the gate run reads this node's policy", () => {
   test('a declared envelope reaches the gate run', async () => {
     const profileFile = await stagedProfile(baseProfile);
-    await writePolicyFile(profileFile, {
+    await writePolicy(profileFile, {
       budget: { memoryMb: 3_072, cpuPercent: 100, scratchMb: 2_048 },
       concurrentRuns: 2,
     });
@@ -316,7 +333,7 @@ describe("the gate run reads this node's policy", () => {
       concurrentRuns: 1,
     };
     const profileFile = await stagedProfile({ ...baseProfile, stateRoot: unwritable });
-    await writePolicyFile(profileFile, { ...envelope, admissionRoot });
+    await writePolicy(profileFile, { ...envelope, admissionRoot });
     const admitted = await nodeRunAdmission({
       label: 'test',
       profileFile,
@@ -343,7 +360,7 @@ describe("the gate run reads this node's policy", () => {
     }
     /* Without it the state root is used, exactly as before. */
     const stateRooted = await stagedProfile({ ...baseProfile, stateRoot: unwritable });
-    await writePolicyFile(stateRooted, envelope);
+    await writePolicy(stateRooted, envelope);
     await expect(
       nodeRunAdmission({ label: 'test', profileFile: stateRooted }),
     ).rejects.toThrow();
@@ -363,13 +380,15 @@ describe("the gate run reads this node's policy", () => {
     ).toBe(true);
   });
 
-  test('a broken policy file is refused by name', async () => {
+  test('settings that are not JSON are refused by name', async () => {
     const profileFile = await stagedProfile(baseProfile);
     await writeFile(
-      path.join(path.dirname(profileFile), NODE_RUN_ENVELOPE_FILE),
-      '{"schema":',
+      path.join(path.dirname(profileFile), NODE_SETTINGS_FILE),
+      '{"places":',
     );
-    await expect(nodeRunEnvelope(profileFile)).rejects.toThrow('run-envelope-unreadable');
+    await expect(nodeRunEnvelope(profileFile)).rejects.toThrow(
+      'node-settings-unreadable',
+    );
   });
 
   test('a node that declares none gives runs none, and says so by absence', async () => {

@@ -2,6 +2,7 @@ import { commandText } from '../../../src/command.ts';
 import {
   createDefaultDevStandHostDriver,
   type DevStandHostDriver,
+  journalSearchFoundNothing,
 } from '../dev-stand/host-driver.ts';
 import {
   formatJournalctlSinceUtc,
@@ -234,8 +235,12 @@ export async function logsQuickRun(input: {
     ...matchArgs,
     ...unitArgs,
   ]);
-  requireQuickRunSystemctlZero(outcome, `journalctl -u ${owned.unit}`);
-  let output = commandText(outcome, 'stdout', { trim: false, invalid: 'replace' });
+  const foundNothing = match !== undefined && journalSearchFoundNothing(outcome);
+  if (!foundNothing) requireQuickRunSystemctlZero(outcome, `journalctl -u ${owned.unit}`);
+  /* In place of entries journalctl prints `-- No entries --`, which is no line of the process. */
+  let output = foundNothing
+    ? ''
+    : commandText(outcome, 'stdout', { trim: false, invalid: 'replace' });
   if (match !== undefined && output.length > 0) {
     const { lines: reversed, trailingNewline } = splitOutputLines(output);
     output =

@@ -2,18 +2,19 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
+import { fileSha256 } from '../src/file-sha256.ts';
+import { DEVKIT_PACKAGE_NAME } from '../src/package-identity.ts';
 import {
-  createSuiteManifest,
-  DEVKIT_PACKAGE_NAME,
-  fileSha256,
   generateReleaseOriginIdentity,
-  readReleaseOrigin,
   readReleaseOriginPrivateKey,
   readReleaseOriginPublicKey,
-  type SuitePackage,
+} from '../src/release-origin-identity.ts';
+import {
+  publishReleaseOriginVersion,
   stageReleaseOrigin,
-} from '../src/index.ts';
-import { publishReleaseOriginVersion } from '../src/release-origin-publish.ts';
+} from '../src/release-origin-publish.ts';
+import { readReleaseOrigin } from '../src/release-origin-read.ts';
+import { createSuiteManifest, type SuitePackage } from '../src/suite.ts';
 import { updateReleaseOriginChannel } from './fixtures/release-origin-channel.ts';
 
 const tempRoot = temporaryRoots();

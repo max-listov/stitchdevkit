@@ -3,8 +3,8 @@ import path from 'node:path';
 import type { ReleaseObservationIdentity } from '../../src/contract/observation.ts';
 import { nodePolicyDirectory } from '../../src/deployment/node-facts.ts';
 import { assignDeploymentRoot } from '../../src/deployment/roots.ts';
-import { NODE_PROFILE_FILE } from '../../src/node/policy/node-profile-contract.ts';
 import { bundledAppsCli } from './bundled-apps-cli.ts';
+import { writeNodeSettings } from './node-settings.ts';
 import { openSshStandIn } from './openssh-stand-in.ts';
 
 /**
@@ -24,16 +24,12 @@ export async function nodeHoldingDeployment(input: {
   const policy = nodePolicyDirectory(nodeRoot);
   await mkdir(policy, { recursive: true });
   await mkdir(binRoot, { recursive: true });
+  await writeNodeSettings(policy, {
+    'apps-root': path.join(input.root, 'node-apps'),
+    'env-root': path.join(input.root, 'node-env'),
+  });
   await writeFile(
-    path.join(policy, NODE_PROFILE_FILE),
-    `${JSON.stringify({
-      schema: 'node-profile/v1',
-      appsRoot: path.join(input.root, 'node-apps'),
-      envRoot: path.join(input.root, 'node-env'),
-    })}\n`,
-  );
-  await writeFile(
-    path.join(policy, 'apps-profile.json'),
+    path.join(policy, 'profile.json'),
     `${JSON.stringify({
       schema: 'host-apps-profile/v1',
       mode: 'systemd',

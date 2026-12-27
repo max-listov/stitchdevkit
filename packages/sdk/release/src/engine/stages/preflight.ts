@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { presenceOf } from '../../../../src/index.ts';
+import { presenceOf } from '../../../../src/fs-presence.ts';
 import type { ReleaseProbe } from '../../contract/adapters.ts';
 import type { PrivateRuntimeEnvironment } from '../../contract/environment.ts';
 import { resolveReleaseCommand } from '../../contract/environment.ts';
@@ -17,6 +17,7 @@ import {
 import { ReleaseProbeFailure } from '../../release/probe-failure.ts';
 import { readProductionRuntimeManifest } from '../../runtime/manifest.ts';
 import { runStageCommand, STAGE_COMMAND_CEILING_MS } from '../command.ts';
+import { operatorLine } from '../command-output.ts';
 import type { DatabaseTransitionPlan } from '../database-evidence-schema.ts';
 import { planDatabaseTransition } from '../database-transition.ts';
 import {
@@ -161,15 +162,15 @@ export async function preflightRelease(
       ),
     );
     const pending = databaseTransition?.pendingMigrations ?? [];
-    console.log(
+    operatorLine(
       pending.length === 0
         ? '✓ database migrations are up to date'
         : `→ pending migrations (${databaseTransition?.strategy}): ${pending.join(', ')}`,
     );
   } else if (options.project.database) {
-    console.log('→ database preflight skipped: sealed plan has no database impact');
+    operatorLine('→ database preflight skipped: sealed plan has no database impact');
   } else {
-    console.log('→ database: not configured');
+    operatorLine('→ database: not configured');
   }
   const probeResult = await measureStageOperation('pre-activation-probes', () =>
     runProbePhase(options, privateEnvironment, 'pre-activation'),
@@ -288,7 +289,7 @@ export async function runProbePhase(
               responseStatus: null,
             },
           ];
-          console.log(
+          operatorLine(
             `→ ${probe.id}: optional-disabled — ${missingEnvironment.join(', ')} absent`,
           );
           return;

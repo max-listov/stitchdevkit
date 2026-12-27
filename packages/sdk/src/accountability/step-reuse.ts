@@ -1,6 +1,11 @@
 import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import {
+  isUndeclaredSource,
+  isUnder,
+  type SourceDeclaration,
+} from '../../quality/src/source-folders.ts';
 import { sha256Hex } from '../canonical-json.ts';
 import { readTextOrNull } from '../fs-presence.ts';
 import type {
@@ -18,6 +23,7 @@ const PassportScanRootsSchema = z.object({
   rules: z.object({
     scan: z.object({
       roots: z.array(z.string().min(1)).min(1),
+      outside: z.array(z.object({ path: z.string().min(1) })).optional(),
     }),
   }),
 });
@@ -48,22 +54,26 @@ function normalizeScanRoot(raw: string): string {
   return posix.length === 0 ? '.' : posix;
 }
 
-function parsePassportScanRoots(passportText: string): string[] | null {
+function parsePassportScan(passportText: string): SourceDeclaration | null {
   try {
     const parsed = PassportScanRootsSchema.safeParse(JSON.parse(passportText));
-    return parsed.success ? parsed.data.rules.scan.roots.map(normalizeScanRoot) : null;
+    if (!parsed.success) return null;
+    const { roots, outside = [] } = parsed.data.rules.scan;
+    return {
+      roots: roots.map(normalizeScanRoot),
+      outside: outside.map((entry) => normalizeScanRoot(entry.path)),
+    };
   } catch {
     // tolerates: malformed .passport.json invalidates scoped QualityWitness reuse fail-closed.
     return null;
   }
 }
 
-function isQualityWatchedFile(file: string, scanRoots: readonly string[]): boolean {
+function isQualityWatchedFile(file: string, scan: SourceDeclaration): boolean {
   if (file === 'biome.json' || file === 'biome.jsonc') return true;
   if (file === '.devkit/plugins' || file.startsWith('.devkit/plugins/')) return true;
-  return scanRoots.some(
-    (root) => root === '.' || file === root || file.startsWith(`${root}/`),
-  );
+  /* TypeScript in a folder nobody declared is what the check refuses, so it has to run. */
+  return scan.roots.some((root) => isUnder(file, root)) || isUndeclaredSource(file, scan);
 }
 
 function literalGlobPrefix(pattern: string): string {
@@ -120,17 +130,17 @@ function scopedWitnessInvalidatedByChanges(input: {
   readonly sharedInputs: readonly string[];
   readonly nonReusableSteps: readonly ConsumerGateStep[];
   readonly filesByStep: ReadonlyMap<string, ReadonlySet<string>>;
-  readonly scanRoots: readonly string[];
+  readonly scan: SourceDeclaration;
 }): boolean {
   const witnessFiles = input.filesByStep.get(input.witnessStep.name) ?? new Set<string>();
   const witnessPatterns = [...(input.witnessStep.inputs ?? []), ...input.sharedInputs];
-  const targets = [...input.scanRoots, 'biome.json', 'biome.jsonc', '.devkit/plugins'];
+  const targets = [...input.scan.roots, 'biome.json', 'biome.jsonc', '.devkit/plugins'];
   for (const other of input.nonReusableSteps) {
     if (other.name === input.witnessStep.name || other.inputs === undefined) continue;
     const otherFiles = input.filesByStep.get(other.name);
     if (otherFiles !== undefined) {
       for (const file of otherFiles) {
-        if (!witnessFiles.has(file) && isQualityWatchedFile(file, input.scanRoots)) {
+        if (!witnessFiles.has(file) && isQualityWatchedFile(file, input.scan)) {
           return true;
         }
       }
@@ -222,7 +232,7 @@ export async function planStepReuse(input: {
       for (const [name, priorStep] of [...reusable.entries()])
         if (priorStep.qualityWitnessed) reusable.delete(name);
     } else {
-      const scanRoots = parsePassportScanRoots(passportText);
+      const scan = parsePassportScan(passportText);
       let changed = true;
       while (changed) {
         changed = false;
@@ -231,13 +241,13 @@ export async function planStepReuse(input: {
           const priorStep = reusable.get(step.name);
           if (!priorStep?.qualityWitnessed || step.inputs === undefined) continue;
           const invalid =
-            scanRoots === null ||
+            scan === null ||
             scopedWitnessInvalidatedByChanges({
               witnessStep: step,
               sharedInputs: input.sharedInputs ?? [],
               nonReusableSteps,
               filesByStep: input.stepDigests.filesByStep,
-              scanRoots,
+              scan,
             });
           if (invalid) {
             reusable.delete(step.name);

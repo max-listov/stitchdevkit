@@ -7,6 +7,7 @@ import type {
 import { withRuntimeManifestRegistryLock } from '../../runtime/manifest-registry.ts';
 import { collectUnusedNodeRuntimes } from '../../runtime/node-runtime-inventory.ts';
 import type { CleanupReport, CleanupRetentionVerdict } from '../cleanup-schema.ts';
+import { operatorLine } from '../command-output.ts';
 import { createReleaseLayout } from '../layout.ts';
 import type { ReleaseOptions } from '../options-schema.ts';
 import type { readReleaseServingInventory } from '../release-inventory-evidence.ts';
@@ -279,9 +280,9 @@ export async function cleanupReleases(
       extraRuntimeRoots: [layout.runtimeRoot],
     });
     if (gc.skippedReason !== null) {
-      console.log(`! node runtime cleanup skipped: ${gc.skippedReason}`);
+      operatorLine(`! node runtime cleanup skipped: ${gc.skippedReason}`);
     } else if (gc.removed.length > 0) {
-      console.log(
+      operatorLine(
         `✓ removed ${gc.removed.length} unused node runtime(s): ${gc.removed.join(', ')}`,
       );
     }

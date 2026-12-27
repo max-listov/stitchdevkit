@@ -4,7 +4,7 @@ import {
   type ConsumerUpdateAdmissionRequest,
   ConsumerUpdateAdmissionRequestSchema,
   ConsumerUpdateAdmissionResponseSchema,
-} from '../../../src/index.ts';
+} from '../../../src/consumer-update/owner-contract.ts';
 import { parseJsonOrNull } from '../../../src/json-text.ts';
 import { CONSUMER_UPDATE_AUTHORITY_DESCRIPTOR } from './authority-descriptor.ts';
 

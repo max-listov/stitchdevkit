@@ -1,11 +1,11 @@
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { mapConcurrently } from 'stitchkit/primitives';
 import { z } from 'zod';
 import { isMissing } from '../../../src/fs-presence.ts';
 import type { ReleaseProbe, ReleaseProbeContext } from '../contract/adapters.ts';
 import { RelativePathSchema } from '../contract/paths.ts';
 import { ReleaseProbePhaseSchema } from '../contract/probe-phase.ts';
-import { forEachSiteAddress } from './site-worker.ts';
 
 /* The node's own listener, assembled rather than written: core source names no host. */
 const LOOPBACK = ['127', '0', '0', '1'].join('.');
@@ -169,29 +169,31 @@ export function createStaticSiteProbe(input: StaticSiteProbeInput): ReleaseProbe
       const failures: string[] = [];
       const said = (error: unknown) =>
         error instanceof Error ? error.message : String(error);
-      await forEachSiteAddress([...pages].sort(), CONCURRENCY, async (address) => {
-        if (Date.now() >= deadline) {
-          failures.push(
-            `${address} was not asked: the probe's ${PROBE_BUDGET_MS / 1000} s ran out`,
-          );
-          return;
-        }
-        try {
-          const response = await request(address, 'GET');
-          await response.arrayBuffer();
-          if (response.status === 200) return;
-          const location = response.headers.get('location');
-          failures.push(
-            `${address} answered ${response.status}${location ? ` → ${location}` : ''}`,
-          );
-        } catch (error) {
-          failures.push(`${address} did not answer: ${said(error)}`);
-        }
+      await mapConcurrently([...pages].sort(), {
+        limit: CONCURRENCY,
+        run: async (address) => {
+          if (Date.now() >= deadline) {
+            failures.push(
+              `${address} was not asked: the probe's ${PROBE_BUDGET_MS / 1000} s ran out`,
+            );
+            return;
+          }
+          try {
+            const response = await request(address, 'GET');
+            await response.arrayBuffer();
+            if (response.status === 200) return;
+            const location = response.headers.get('location');
+            failures.push(
+              `${address} answered ${response.status}${location ? ` → ${location}` : ''}`,
+            );
+          } catch (error) {
+            failures.push(`${address} did not answer: ${said(error)}`);
+          }
+        },
       });
-      await forEachSiteAddress(
-        [...new Set(config.files)].sort(),
-        CONCURRENCY,
-        async (address) => {
+      await mapConcurrently([...new Set(config.files)].sort(), {
+        limit: CONCURRENCY,
+        run: async (address) => {
           try {
             const held = await stat(
               path.join(directory, decodeURIComponent(new URL(address, origin).pathname)),
@@ -220,7 +222,7 @@ export function createStaticSiteProbe(input: StaticSiteProbeInput): ReleaseProbe
             failures.push(`${address} did not answer: ${said(error)}`);
           }
         },
-      );
+      });
       if (failures.length === 0) return undefined;
       failures.sort();
       const asked = pages.size + new Set(config.files).size;

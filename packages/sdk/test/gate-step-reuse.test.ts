@@ -73,6 +73,7 @@ function isolatedProgressEnv(progressRoot: string): Record<string, string> {
 async function setupQualityFixture(
   root: string,
   scanRoots: readonly string[],
+  outside?: readonly { readonly path: string; readonly reason: string }[],
 ): Promise<void> {
   await writeFile(path.join(root, '.gitignore'), '.devkit/archives/\nnode_modules/\n');
   await mkdir(path.join(root, 'node_modules/.bin'), { recursive: true });
@@ -98,7 +99,7 @@ async function setupQualityFixture(
     `${JSON.stringify({
       schemaVersion: 1,
       identity: { repositoryId: 'owner/fixture' },
-      rules: { noBiomeProfile: 'a fixture', scan: { roots: [...scanRoots] } },
+      rules: { noBiomeProfile: 'a fixture', scan: { roots: [...scanRoots], outside } },
     })}\n`,
   );
 }
@@ -211,8 +212,8 @@ describe('ConsumerGateDeclarationSchema steps, waves and input patterns', () => 
   });
 });
 
-describe('devkit-verify --gate parallel waves and JSON stdout integrity', () => {
-  test('parallel wave overlaps in real time and keeps devkit-verify --gate stdout valid JSON', async () => {
+describe('devkit verify --gate parallel waves and JSON stdout integrity', () => {
+  test('parallel wave overlaps in real time and keeps devkit verify --gate stdout valid JSON', async () => {
     const root = await tempRoot('verify-waves-cli-');
     const origin = await createTestOrigin({ root: path.join(root, 'origin') });
     const nodeRoot = path.join(root, 'node');
@@ -554,6 +555,12 @@ describe('QualityWitness attribution, soundness and candidateGateProof under ste
       devkitVersion: metadata.version,
     });
     expect(proof).toMatchObject({ status: 'proven' });
+
+    /* TypeScript in a folder nobody declared -> quality runs again and refuses the folder. */
+    await writeFile(path.join(value.root, 'tools/probe.ts'), 'export const probe = 1;\n');
+    await expect(
+      verifySelf({ root: value.root, publicKeyPem: value.publicKeyPem }),
+    ).rejects.toThrow('quality');
   }, 60_000);
 
   test('invalidates reuse of a scoped witnessing step when rules.scan.roots, biome.json, .devkit/plugins or .passport.json changes outside step.inputs', async () => {
@@ -723,7 +730,11 @@ describe('QualityWitness attribution, soundness and candidateGateProof under ste
 
   test('planStepReuse refuses inputDigest/gateDigest mismatch, toolIdentity drift, biome.jsonc change, and deleting the last file under a brace glob', async () => {
     const value = await accountabilityConsumer();
-    await setupQualityFixture(value.root, ['packages/b']);
+    await setupQualityFixture(
+      value.root,
+      ['packages/b'],
+      [{ path: 'packages/a', reason: 'only the reuse of its step is judged here' }],
+    );
     await mkdir(path.join(value.root, 'packages/a'), { recursive: true });
     await mkdir(path.join(value.root, 'packages/b'), { recursive: true });
     await writeFile(path.join(value.root, 'packages/a/a.ts'), 'console.log("a", 1);\n');

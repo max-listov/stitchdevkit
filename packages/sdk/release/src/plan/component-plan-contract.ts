@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { Sha256HexSchema } from '../../../src/index.ts';
 import { TargetBindingStrategySchema } from '../../../src/release-availability.ts';
+import { Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import { BuildDataFingerprintIdSchema } from '../build/build-data.ts';
 import { KebabIdentifierSchema } from '../contract/primitives.ts';
 import { ComponentSelectionSchema } from './component-selection.ts';

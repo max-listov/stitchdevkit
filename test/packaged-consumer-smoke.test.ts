@@ -1,13 +1,13 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileSha256 } from 'stitchdevkit';
 import {
   NODE_MULTICALL_BINARY,
   NODE_MULTICALL_SOURCE,
 } from '../packages/sdk/release/src/host-apps/install.ts';
 import { cachedCompilation } from '../packages/sdk/release/test/fixtures/compiled-binary.ts';
 import type { ConsumerDoctorResult } from '../packages/sdk/src/doctor-schema.ts';
+import { fileSha256 } from '../packages/sdk/src/file-sha256.ts';
 import { packDevkitArtifact } from '../packages/sdk/test/fixtures/packed-devkit.ts';
 import { runPackagedCliSuiteSmoke } from '../scripts/packaged-cli-suite-smoke.ts';
 import { runPackagedConsumerSmoke } from '../scripts/packaged-consumer-smoke.ts';

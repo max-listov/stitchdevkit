@@ -8,7 +8,8 @@ import {
 } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
-import { mkdirExactMode, writeFileExactMode } from '../../src/index.ts';
+import { mkdirExactMode } from '../../src/exact-mode-directory.ts';
+import { writeFileExactMode } from '../../src/exact-mode-file.ts';
 import {
   registerNodeObservationDeclaration,
   unregisterNodeServiceDeclaration,

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AbsolutePathSchema } from '../../../../src/absolute-path.ts';
-import { UtcInstantSchema } from '../../../../src/index.ts';
+import { UtcInstantSchema } from '../../../../src/wire-primitives.ts';
 import { NODE_UPDATE_INTERVAL_SECONDS } from './scheduler-policy.ts';
 
 export const NodeUpdateSchedulerSchema = z.strictObject({

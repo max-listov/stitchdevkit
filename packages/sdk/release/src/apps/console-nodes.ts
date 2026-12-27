@@ -1,10 +1,9 @@
 import { commandText, runFiniteCommand } from '../../../src/command.ts';
 import type { HostAppRow, HostAppsSnapshot } from '../host-apps/contract.ts';
 import { HostAppsSnapshotOfAnyNodeSchema } from '../host-apps/snapshot-v2.ts';
-import { NodeReleaseRunsReadResultSchema } from '../node/release/runs-read-cli.ts';
 import { targetSsh } from '../transports/target-ssh.ts';
 import { APPS_NODE_ALIAS_PATTERN } from './console-config.ts';
-import { type AppsReleaseEntry, normalizeNodeReleaseRun } from './console-releases.ts';
+import { type AppsReleaseEntry, releaseEntriesOfPage } from './console-releases.ts';
 
 export interface AppsRowOrigin {
   readonly nodeAlias: string;
@@ -42,7 +41,7 @@ const REMOTE_APPS_LIST_COMMAND =
   'if [ -x /usr/local/bin/apps ]; then /usr/local/bin/apps list --json; else /usr/local/bin/devkit apps list --json; fi';
 
 const REMOTE_RELEASES_COMMAND =
-  'if command -v node-release-runs-read >/dev/null 2>&1; then node-release-runs-read --format json --pages 3; elif [ -x /usr/local/bin/node-release-runs-read ]; then /usr/local/bin/node-release-runs-read --format json --pages 3; fi';
+  'if command -v devkit >/dev/null 2>&1; then devkit release-history --limit 500 --json; elif [ -x /usr/local/bin/devkit ]; then /usr/local/bin/devkit release-history --limit 500 --json; fi';
 
 function assertSafePeerAlias(alias: string): void {
   if (!APPS_NODE_ALIAS_PATTERN.test(alias)) {
@@ -173,9 +172,7 @@ export function createSshPeerFetcher(): AppsPeerFetcher {
       if (outcome.exitCode !== 0) return [];
       const stdout = commandText(outcome, 'stdout', { trim: true, invalid: 'replace' });
       if (!stdout) return [];
-      const parsed = NodeReleaseRunsReadResultSchema.safeParse(JSON.parse(stdout));
-      if (!parsed.success) return [];
-      return parsed.data.runs.map((run) => normalizeNodeReleaseRun(run, nodeId));
+      return releaseEntriesOfPage(JSON.parse(stdout), nodeId);
     },
   };
 }

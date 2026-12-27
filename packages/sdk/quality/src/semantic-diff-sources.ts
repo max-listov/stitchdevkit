@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { readTextOrNull, statOrNull } from '../../src/fs-presence.ts';
 import { gitQuery } from './git-query.ts';
-import { inSkippedDirectory } from './semantic-policy.ts';
+import { inSkippedDirectory } from './source-folders.ts';
 
 /** A listing is one path per changed file; 64 MiB covers hundreds of thousands of them. */
 const MAX_GIT_LIST_BYTES = 64 * 1024 * 1024;

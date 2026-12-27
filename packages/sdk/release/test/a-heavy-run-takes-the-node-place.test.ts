@@ -192,7 +192,7 @@ describe('one command as one admitted run', () => {
           ...(place.status === 'unmanaged'
             ? { namedRunDirectory: path.join(await tempRoot('test-run-place-'), 'named') }
             : {}),
-          /* The environment the run inherits, stated: under `devkit-run` or the gate the test's own
+          /* The environment the run inherits, stated: under `devkit run` or the gate the test's own
            * one already names compiler places, and a run handed them keeps them and says nothing. */
           ambientEnvironment: {
             PATH: Bun.env.PATH,
@@ -738,9 +738,11 @@ describe('the devkit-run command line', () => {
     );
     let asked = 0;
     expect(
-      await runNodePlaceCli(['--label', 'suite', '--', 'true'], async () => {
-        asked += 1;
-        return { status: 'ran', exitCode: 0 };
+      await runNodePlaceCli(['--label', 'suite', '--', 'true'], {
+        run: async () => {
+          asked += 1;
+          return { status: 'ran', exitCode: 0 };
+        },
       }),
     ).toBe(64);
     expect(asked).toBe(0);
@@ -772,9 +774,11 @@ describe('the devkit-run command line', () => {
     expect(
       await runNodePlaceCli(
         ['--label', 'build', '--kind', 'build', '--attempts', '3', '--', 'make'],
-        async (input) => {
-          asked.push({ label: input.label, kind: input.kind, argv: input.argv });
-          return { status: 'ran', exitCode: codes.shift() ?? 0 };
+        {
+          run: async (input) => {
+            asked.push({ label: input.label, kind: input.kind, argv: input.argv });
+            return { status: 'ran', exitCode: codes.shift() ?? 0 };
+          },
         },
       ),
     ).toBe(0);
@@ -784,11 +788,13 @@ describe('the devkit-run command line', () => {
     expect(
       await runNodePlaceCli(
         ['--label', 'build', '--kind', 'build', '--attempts', '2', '--', 'make'],
-        async () => {
-          const code = refusedAfterFailure.shift();
-          return code === undefined
-            ? { status: 'refused', message: 'run-admission-full: …' }
-            : { status: 'ran', exitCode: code };
+        {
+          run: async () => {
+            const code = refusedAfterFailure.shift();
+            return code === undefined
+              ? { status: 'refused', message: 'run-admission-full: …' }
+              : { status: 'ran', exitCode: code };
+          },
         },
       ),
     ).toBe(75);
@@ -858,22 +864,20 @@ describe('the devkit-run command line', () => {
 
   test("a refused run exits 75, the command's own code passes through", async () => {
     expect(
-      await runNodePlaceCli(
-        ['--label', 'suite', '--kind', 'test', '--', 'bun'],
-        async () => ({
+      await runNodePlaceCli(['--label', 'suite', '--kind', 'test', '--', 'bun'], {
+        run: async () => ({
           status: 'refused',
           message: FULL,
         }),
-      ),
+      }),
     ).toBe(75);
     expect(
-      await runNodePlaceCli(
-        ['--label', 'suite', '--kind', 'test', '--', 'bun'],
-        async () => ({
+      await runNodePlaceCli(['--label', 'suite', '--kind', 'test', '--', 'bun'], {
+        run: async () => ({
           status: 'ran',
           exitCode: 9,
         }),
-      ),
+      }),
     ).toBe(9);
     expect(await runNodePlaceCli(['bun'])).toBe(64);
   });
@@ -882,14 +886,18 @@ describe('the devkit-run command line', () => {
     expect(
       await runNodePlaceCli(
         ['--label', 'suite', '--kind', 'test', '--wait', '60', '--', 'bun'],
-        async () => {
-          throw new NodeRunInterruptedError();
+        {
+          run: async () => {
+            throw new NodeRunInterruptedError();
+          },
         },
       ),
     ).toBe(130);
     await expect(
-      runNodePlaceCli(['--label', 'suite', '--kind', 'test', '--', 'bun'], async () => {
-        throw new Error('node-run-interrupted');
+      runNodePlaceCli(['--label', 'suite', '--kind', 'test', '--', 'bun'], {
+        run: async () => {
+          throw new Error('node-run-interrupted');
+        },
       }),
     ).rejects.toThrow('node-run-interrupted');
   });

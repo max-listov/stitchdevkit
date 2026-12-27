@@ -1,5 +1,6 @@
 import { RELEASE_STATE_ROOT_ENV } from '../../../src/application-state-root.ts';
 import { normalizePosixPath } from '../../../src/posix-path.ts';
+import { RELEASE_GATE_HANDOFF_DIR_ENV } from '../../../src/release-gate-handoff.ts';
 import { processStopWaves } from '../process/process-stop-order.ts';
 import { TRAFFIC_SWITCH_ADDRESS_ENV } from '../traffic-switch/node-layout.ts';
 import {
@@ -61,6 +62,7 @@ function suppliedEnvironmentNamesForProcess(
     RELEASE_ROOT_ENV,
     RELEASE_STATE_ROOT_ENV,
     RELEASE_IDENTITY_FILE_ENV,
+    RELEASE_GATE_HANDOFF_DIR_ENV,
     TRAFFIC_SWITCH_ADDRESS_ENV,
     ...process.stateRootEnv,
     ...Object.keys(process.statePathsEnv),

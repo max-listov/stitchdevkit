@@ -68,9 +68,9 @@ type ReleaseEngineLayout = z.infer<typeof ReleaseEngineLayoutSchema>;
  *
  * Three layouts are adopted. The release tooling as a package of its own: the canonical check, a
  * `release:prepare` that installs it and the runner file. A single-boundary declaration alone: the
- * check is `devkit-release check`, the project holds its declaration, and neither a runner file nor
+ * check is `devkit release check`, the project holds its declaration, and neither a runner file nor
  * a release package. And a dual-install declaration without a runner file: the check is
- * `bun run release:prepare && devkit-release check`, the project holds its declaration,
+ * `bun run release:prepare && devkit release check`, the project holds its declaration,
  * `release:prepare` and its release package (`scripts/release/package.json`), and no runner file
  * competing with the generated runner.
  */
@@ -204,7 +204,7 @@ function invokesDevkitVerifyGate(command: string | undefined): boolean {
 
 /**
  * The canonical `gate` requirement is satisfied either by a dedicated `gate` script or by
- * `devkit:verify` invoking `devkit verify --gate` / `devkit-verify --gate` when `.devkit/gate.json`
+ * `devkit:verify` invoking `devkit verify --gate` / `devkit verify --gate` when `.devkit/gate.json`
  * (or the default `check` + `test` scripts when `.devkit/gate.json` is absent) resolves cleanly.
  */
 async function hasCanonicalGateScript(

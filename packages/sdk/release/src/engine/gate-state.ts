@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { isAbsolutePath } from '../../../src/absolute-path.ts';
 import { RELEASE_STATE_ROOT_ENV } from '../../../src/application-state-root.ts';
 import type { RepositoryReleaseProject } from '../contract/project.ts';
 
@@ -38,10 +39,11 @@ export function gateStateEnvironment(input: {
         environment[name] = path.join(input.stateRoot, 'paths', name);
         continue;
       }
-      const relative =
-        input.deploymentStateRoot === undefined
+      const relative = isAbsolutePath(value)
+        ? input.deploymentStateRoot === undefined
           ? null
-          : path.relative(input.deploymentStateRoot, value);
+          : path.relative(input.deploymentStateRoot, value)
+        : value;
       environment[name] =
         relative !== null && !relative.startsWith('..') && !path.isAbsolute(relative)
           ? path.join(input.stateRoot, relative)

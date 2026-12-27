@@ -45,7 +45,7 @@ console.log('packed-waiting-on-ok',TASK_WAITING_ON_CONFORMANCE.length);
 `,
   );
   const invalid =
-    '---\ntitle: Review result\nstatus: planned\nupdated: 2026-11-05 12:00 +07:00\ncategory: ops\npriority: normal\nwaiting-on: [{who: release, what: Review result}]\n---\n';
+    '---\ntitle: Review result\ndescription: Nobody has read the result\nstatus: planned\ncreated: 2026-11-05 12:00 +07:00\nupdated: 2026-11-05 12:00 +07:00\nparticipants:\n  - role: authored\n    harness: Harness\n    model: Model\n    at: 2026-11-05 12:00 +07:00\ncategory: ops\npriority: normal\nwaiting-on: [{who: release, what: Review result}]\n---\n';
   await writeFile(path.join(consumer, 'task.md'), invalid);
   const probe = await runProcess(['bun', 'verify.ts'], consumer, { timeoutMs: 10_000 });
   expect(probe.exitCode, probe.stderr).toBe(0);

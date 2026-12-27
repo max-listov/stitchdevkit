@@ -16,7 +16,6 @@ import {
   assertConsumerPath,
 } from '../../../src/consumer-update/paths.ts';
 import { lstatOrNull } from '../../../src/fs-presence.ts';
-import { DEVKIT_PACKAGE_NAME } from '../../../src/index.ts';
 import { stripLegacyTrialCatalogEntry } from '../../../src/legacy-consumer-cleanup.ts';
 import {
   isAnyPreviewArchiveSpec,
@@ -26,6 +25,7 @@ import {
   LegacyDevkitPreviewSchema,
   readLegacyJsonOrNull,
 } from '../../../src/legacy-consumer-forms.ts';
+import { DEVKIT_PACKAGE_NAME } from '../../../src/package-identity.ts';
 import {
   canonicalPreviewArchiveRel,
   DEVKIT_PREVIEW_RECEIPT_REL,

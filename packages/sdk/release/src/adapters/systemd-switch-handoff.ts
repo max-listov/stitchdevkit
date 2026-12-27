@@ -179,17 +179,17 @@ export function createSwitchTargetBindingHandoff(
       moves,
     });
   };
-  const declares = async () =>
+  const declares = () =>
     input.client !== undefined ||
-    (await readTrafficSwitchNodePolicy(
-      (input.layout ?? trafficSwitchNodeLayout()).policyFile,
-    )) !== null;
+    readTrafficSwitchNodePolicy(
+      (input.layout ?? trafficSwitchNodeLayout()).settingsDirectory,
+    ) !== null;
   const resolveDisruptive = async (
     process: ReleaseProcessContext,
     runtime: SystemdRuntime,
   ) => {
     if (!hasRoutedSystemdRoles(process.project, runtime)) return null;
-    if (!(await declares())) return null;
+    if (!declares()) return null;
     const roles = await switchRolesOf(process, runtime, null, ceilingOptions);
     if (roles.length === 0) return null;
     const client = input.client ?? (await nodeTrafficSwitch(input.layout));
@@ -245,7 +245,7 @@ export function createSwitchTargetBindingHandoff(
       }),
     async routesBypassSwitch(process, runtime) {
       if (!hasRoutedSystemdRoles(process.project, runtime)) return null;
-      if (!(await declares())) return null;
+      if (!declares()) return null;
       let client = input.client;
       if (client === undefined) {
         const layout = input.layout ?? trafficSwitchNodeLayout();

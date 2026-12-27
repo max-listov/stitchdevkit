@@ -3,8 +3,8 @@ import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { ZodError } from 'zod';
 import packageMetadata from '../../../package.json' with { type: 'json' };
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
-import { mkdirExactMode } from '../../../src/index.ts';
 import {
   type PublicationCandidateCheckpoint,
   PublicationCandidateCheckpointSchema,

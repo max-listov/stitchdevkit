@@ -1,4 +1,4 @@
-import { canonicalDigest } from '../../../../src/index.ts';
+import { canonicalDigest } from '../../../../src/canonical-json.ts';
 import type { AppIconBuild } from '../../../../src/package-app-icon.ts';
 import { SemanticVersionSchema } from '../../../../src/semantic-version.ts';
 import { APP_ICON_BUILD } from './app-icon-bytes.ts';

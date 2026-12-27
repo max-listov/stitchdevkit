@@ -1,6 +1,6 @@
 ---
 title: Dependency-ordered batch landing into a shared checkout
-description: Validate, lock, topologically order, format-check, atomically land, post-check with safe rollback, monotonically touch and observer-verify a prepared batch of files into an active checkout via stitchdevkit/batch-land and devkit-land.
+description: Validate, lock, topologically order, format-check, atomically land, post-check with safe rollback, monotonically touch and observer-verify a prepared batch of files into an active checkout via stitchdevkit/batch-land and devkit land.
 type: architecture
 status: active
 created: 2026-12-04 20:50 +08:00
@@ -9,7 +9,7 @@ updated: 2026-12-18 23:07 +04:00
 
 # Dependency-ordered batch landing
 
-When a multi-file change cannot be typed into a shared checkout one file at a time without breaking concurrent builds or live dev servers, the change is prepared in an isolated copy directory and landed as one verified batch through `stitchdevkit/batch-land` and the `devkit-land` CLI.
+When a multi-file change cannot be typed into a shared checkout one file at a time without breaking concurrent builds or live dev servers, the change is prepared in an isolated copy directory and landed as one verified batch through `stitchdevkit/batch-land` and the `devkit land` CLI.
 
 ## Failure modes addressed
 
@@ -28,11 +28,11 @@ When a multi-file change cannot be typed into a shared checkout one file at a ti
   - `acquireBatchLandLock` and `resolveDefaultBatchLandLockDir` — exclusive inter-process `flock` per canonical checkout root with holder metadata written directly inside the locked descriptor (`0o700` state directory, `0o600` `O_NOFOLLOW` lock file, never unlinked on release). Importing `stitchdevkit/batch-land` is Node-neutral; acquiring the kernel lock at runtime requires Bun because `kernelFlock()` loads `bun:ffi` lazily.
   - `landPreparedBatch` — executes the full landing pipeline (lock, preflight, stand-restart discovery and sensitive-prefix warnings, pre-write/format checks, staging + private `0o700` backups, pre-commit `lstat` re-check, atomic dependency-ordered commit, post-land checks with third-party-safe rollback, monotonic `utimes`, and observer verification with retouch recovery).
   - `DEV_STAND_DECLARATION_FILE` (`.devkit/dev-stand.json`), `DESKTOP_DEV_STACK_FILE` (`devkit.desktop-dev.ts`), `BatchLandDevStandDeclarationSchema`, `BatchLandStandEntrySchema`, `BatchLandDesktopDevStandEntrySchema`, `BatchLandStandRestartPathSchema` — strict schemas and constants for repository dev-stand discovery.
-- CLI binary: `devkit-land` (`packages/sdk/src/batch-land/cli.ts`), also `devkit land`. The standalone host binary does not carry the native parser land reads imports with, so there `devkit land` runs the project's installed `stitchdevkit` (the checkout of `--checkout`, else the working directory), as `doctor` and `quality` do; without one it refuses with `land-project-install-required` instead of the parser's `Cannot find native binding`.
-  - `devkit-land prepare --checkout <dir> --staged <dir> [--path <rel>...] [--remove <rel>...] [--out <file>] [--json]`
-  - `devkit-land apply --checkout <dir> --staged <dir> --manifest <file> [--check] [--wait-ms <ms>] [--label <text>] [--lock-dir <dir>] [--format-check <json>] [--before-write-check <json>...] [--post-land-check <json>...] [--warn-prefix <prefix>...] [--verify-url <url>...] [--expected-status <code>] [--content-type <text>] [--verify-command <json-argv>...] [--expect <text>...] [--forbid <text>...] [--timeout-ms <ms>] [--retouch-delay-ms <ms>] [--max-retouch-attempts <n>] [--json]`
+- CLI binary: `devkit land` (`packages/sdk/src/batch-land/cli.ts`), also `devkit land`. The standalone host binary does not carry the native parser land reads imports with, so there `devkit land` runs the project's installed `stitchdevkit` (the checkout of `--checkout`, else the working directory), as `doctor` and `quality` do; without one it refuses with `land-project-install-required` instead of the parser's `Cannot find native binding`.
+  - `devkit land prepare --checkout <dir> --staged <dir> [--path <rel>...] [--remove <rel>...] [--out <file>] [--json]`
+  - `devkit land apply --checkout <dir> --staged <dir> --manifest <file> [--check] [--wait-ms <ms>] [--label <text>] [--lock-dir <dir>] [--format-check <json>] [--before-write-check <json>...] [--post-land-check <json>...] [--warn-prefix <prefix>...] [--verify-url <url>...] [--expected-status <code>] [--content-type <text>] [--verify-command <json-argv>...] [--expect <text>...] [--forbid <text>...] [--timeout-ms <ms>] [--retouch-delay-ms <ms>] [--max-retouch-attempts <n>] [--json]`
 
-Exit codes for `devkit-land`:
+Exit codes for `devkit land`:
 
 | Exit code | Meaning |
 |---|---|
@@ -107,13 +107,13 @@ Exit codes for `devkit-land`:
 
 ## Stand restart discovery (`.devkit/dev-stand.json` / `devkit.desktop-dev.ts`)
 
-Both `devkit-land apply` and `devkit-land apply --check` automatically discover declared dev stands in the live checkout and emit `stand-restart` warnings before writes, naming the affected stand and what restarts, without repeating lockfiles via manual `--warn-prefix` flags:
+Both `devkit land apply` and `devkit land apply --check` automatically discover declared dev stands in the live checkout and emit `stand-restart` warnings before writes, naming the affected stand and what restarts, without repeating lockfiles via manual `--warn-prefix` flags:
 
-1. If `.devkit/dev-stand.json` (`devkit-dev-stand/v1`) exists in `checkoutRoot`, `devkit-land` reads it fail-closed (refusing symlinks, non-regular files, unreadable bytes, invalid JSON, duplicate entries, or schema errors with `status: "refused"` and refusal code `stand-declaration-invalid`) and evaluates each declared stand.
-2. If `.devkit/dev-stand.json` is absent and `devkit.desktop-dev.ts` exists at `checkoutRoot`, `devkit-land` auto-discovers it as a single `kind: "desktop-dev"` stand.
+1. If `.devkit/dev-stand.json` (`devkit-dev-stand/v1`) exists in `checkoutRoot`, `devkit land` reads it fail-closed (refusing symlinks, non-regular files, unreadable bytes, invalid JSON, duplicate entries, or schema errors with `status: "refused"` and refusal code `stand-declaration-invalid`) and evaluates each declared stand.
+2. If `.devkit/dev-stand.json` is absent and `devkit.desktop-dev.ts` exists at `checkoutRoot`, `devkit land` auto-discovers it as a single `kind: "desktop-dev"` stand.
 3. If neither file exists, stand discovery spawns no subprocess and adds no warnings.
 
-Each `kind: "desktop-dev"` stand module is verified for checkout containment (no symlinks or path escape) and evaluated once in a bounded `bun --no-env-file` subprocess whose structured JSON travels via a private scratch file (so module stdout never corrupts `devkit-land --json`). When `export` is omitted, the loader checks `default`, `desktopDevStack`, `devStack`, `stack`, `createDesktopDevStack`, `createDevStack`, `createStack`, or a single unambiguous stack-shaped object export, invoking a resolved factory function with zero arguments.
+Each `kind: "desktop-dev"` stand module is verified for checkout containment (no symlinks or path escape) and evaluated once in a bounded `bun --no-env-file` subprocess whose structured JSON travels via a private scratch file (so module stdout never corrupts `devkit land --json`). When `export` is omitted, the loader checks `default`, `desktopDevStack`, `devStack`, `stack`, `createDesktopDevStack`, `createDevStack`, `createStack`, or a single unambiguous stack-shaped object export, invoking a resolved factory function with zero arguments.
 
 Restart rules derived from each stand are matched in impact priority (at most one `stand-restart` warning per `(path, stand)`):
 - `lockfiles` inside `checkoutRoot` — restarts the stand group (`owner`, `Vite`, `app`, and `runtime` when `runtimeProcessMatcher`, `inspectRuntime`, or `extraBinaries` is declared).
@@ -241,8 +241,8 @@ Regression coverage is split across focused suites under `packages/sdk/test/`:
 - `packages/sdk/test/batch-land-order.test.ts` — relative and monorepo workspace dependency ordering and `type-only`/runtime cycle breaking
 - `packages/sdk/test/batch-land-apply.test.ts` — preflight drift refusal, `--check` zero-write mode, atomic commit, pre-commit `lstat` re-check and `EEXIST` add protection
 - `packages/sdk/test/batch-land-observers.test.ts` — live dev-server ordering, HTTP `500` negative control, missed-watcher retouch recovery and command observers
-- `packages/sdk/test/batch-land-cli.test.ts` — `devkit-land` subprocess CLI behavior, argument parsing and human report formatting
+- `packages/sdk/test/batch-land-cli.test.ts` — `devkit land` subprocess CLI behavior, argument parsing and human report formatting
 - `packages/sdk/test/batch-land-checks-rollback.test.ts` — pre-write format refusals with zero writes, post-land check failures and timeouts with third-party-safe rollback (preserving concurrent edits and third-party symlinks and advancing restored `mtime`), and skip-when-no-matching-paths on delete-only and non-code batches
-- `packages/sdk/test/batch-land-lock-workspaces.test.ts` — inter-process exclusive checkout lock contention and `--wait-ms` queueing, segment-boundary `warnPathPrefixes`, `resolveAffectedWorkspaces` transitive reverse dependents, and end-to-end integration with `devkit-quality client-source-names`
+- `packages/sdk/test/batch-land-lock-workspaces.test.ts` — inter-process exclusive checkout lock contention and `--wait-ms` queueing, segment-boundary `warnPathPrefixes`, `resolveAffectedWorkspaces` transitive reverse dependents, and end-to-end integration with `devkit quality client-source-names`
 - `packages/sdk/test/batch-land-stand-restarts.test.ts` — `.devkit/dev-stand.json` and `devkit.desktop-dev.ts` stand discovery, `DesktopDevStack` `lockfiles` / `cargoLockFiles` / `restartPaths` warnings on `apply` and `apply --check`, `--warn-prefix` non-duplication, multi-stand / `launchd` support, and negative controls (unrelated paths and stand-free checkouts)
 - `packages/sdk/test/batch-land-stand-refusals.test.ts` — schema validation and fail-closed `stand-declaration-invalid` refusals (corrupt JSON, symlinks, missing/throwing/ambiguous/malformed modules, and unreadable declarations under an unprivileged account)

@@ -167,7 +167,7 @@ export async function readNodeTargetLog(
       logPath: resolved.logPath,
       ...(input.cursor !== undefined ? { cursor: input.cursor } : {}),
       direction: input.direction,
-      from: from === 'head' ? 'head' : 'tail',
+      from: from === 'tail' ? 'tail' : 'head',
       ...(sinceMs !== undefined ? { sinceMs } : {}),
       ...(match !== undefined ? { match } : {}),
       limit,

@@ -1,5 +1,6 @@
 import path from 'node:path';
-import { GitShaSchema, readDirentsOrEmpty } from '../../../src/index.ts';
+import { readDirentsOrEmpty } from '../../../src/fs-presence.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import type { PrivateRuntimeEnvironment } from '../contract/environment.ts';
 import { describeFailure } from '../terminal/failure-text.ts';
 import {

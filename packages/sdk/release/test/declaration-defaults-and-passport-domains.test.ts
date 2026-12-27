@@ -22,19 +22,19 @@ import {
   type SystemdScheduleBindingInput,
   SystemdScheduleBindingSchema,
 } from '../src/contract/systemd-schedule.ts';
+import { defineManagedApplicationRelease } from '../src/managed-application/managed-application-release.ts';
+import { ManagedApplicationReleaseDeclarationSchema } from '../src/managed-application/managed-application-release-schema.ts';
+import type { HttpAvailabilityTarget } from '../src/release/availability-http.ts';
+import { loopbackProxyHeaders } from '../src/release/loopback-proxy-headers.ts';
 import {
-  createProductionRuntimeManifest,
   type DeclaredPlacement,
-  defineManagedApplicationRelease,
-  type HttpAvailabilityTarget,
-  loopbackProxyHeaders,
   type PassportSiteSource,
   passportSiteDomains,
   readReleasePlacements,
   requirePassportSiteDomain,
   requirePassportSitePort,
-} from '../src/index.ts';
-import { ManagedApplicationReleaseDeclarationSchema } from '../src/managed-application/managed-application-release-schema.ts';
+} from '../src/release/passport-read.ts';
+import { createProductionRuntimeManifest } from '../src/runtime/manifest-build.ts';
 import { createRevisionBoundSystemdUnits } from '../src/supervisor/systemd-boot-binding.ts';
 import { createScheduledSystemdUnits } from '../src/supervisor/systemd-schedule-units.ts';
 import {

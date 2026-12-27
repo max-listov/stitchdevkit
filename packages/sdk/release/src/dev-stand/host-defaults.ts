@@ -1,29 +1,6 @@
-import path from 'node:path';
-import { DevStandRunnerRefusal, formatDevStandZodIssues } from './contract.ts';
-import {
-  DEV_STAND_HOST_DEFAULTS_FILE,
-  type DevStandHostDefaults,
-  DevStandHostDefaultsReaderSchema,
-} from './host-defaults-contract.ts';
-import { readBoundedRegularFileNoFollow } from './ownership.ts';
-
-const FUTURE_HOST_DEFAULTS_SCHEMA_PATTERN =
-  /^dev-stand-host-defaults\/v(?:[2-9]\d*|1\d+)$/;
-
-function detectUnsupportedHostDefaultsSchema(parsedJson: unknown): string | null {
-  if (
-    typeof parsedJson !== 'object' ||
-    parsedJson === null ||
-    Array.isArray(parsedJson)
-  ) {
-    return null;
-  }
-  const schema = Reflect.get(parsedJson, 'schema');
-  if (typeof schema === 'string' && FUTURE_HOST_DEFAULTS_SCHEMA_PATTERN.test(schema)) {
-    return schema;
-  }
-  return null;
-}
+import { NodeSettingsRefusal, readNodeSettings } from '../node/settings/node-settings.ts';
+import { DevStandRunnerRefusal } from './contract.ts';
+import type { DevStandHostDefaults } from './host-defaults-contract.ts';
 
 interface DevStandCliOptionOverrides {
   user?: string;
@@ -41,59 +18,21 @@ export interface EffectiveDevStandOptions {
   hasExplicitIdentity: boolean;
 }
 
-/**
- * Read `/etc/stitchdevkit/dev-stand-defaults.json` (under `policyDir`) fail-closed with
- * `O_RDONLY | O_NOFOLLOW` and strict UTF-8 decoding. Absent file returns `null`; symlinks,
- * non-regular files, invalid JSON, or schema violations throw `dev-stand-policy-refused`.
- */
-export async function readDevStandHostDefaults(
-  policyDir: string,
-): Promise<DevStandHostDefaults | null> {
-  const filePath = path.join(policyDir, DEV_STAND_HOST_DEFAULTS_FILE);
-  const read = await readBoundedRegularFileNoFollow(filePath);
-  if (read.status === 'absent') return null;
-  if (read.status === 'refused') {
-    throw new DevStandRunnerRefusal(
-      'dev-stand-policy-refused',
-      `${filePath} cannot be read safely: ${read.detail}`,
-    );
-  }
-  let rawText: string;
+/** What the node gives a stand that names no account and no Bun, or `null` when it sets nothing. */
+export function readDevStandHostDefaults(
+  settingsDirectory: string,
+): DevStandHostDefaults | null {
   try {
-    rawText = new TextDecoder('utf-8', { fatal: true }).decode(read.bytes);
+    return (
+      readNodeSettings(settingsDirectory, (settings) => settings['stand-defaults']) ??
+      null
+    );
   } catch (error) {
-    throw new DevStandRunnerRefusal(
-      'dev-stand-policy-refused',
-      `${filePath} is not valid UTF-8`,
-      { cause: error },
-    );
+    if (!(error instanceof NodeSettingsRefusal)) throw error;
+    throw new DevStandRunnerRefusal('dev-stand-policy-refused', error.message, {
+      cause: error,
+    });
   }
-  let parsedJson: unknown;
-  try {
-    parsedJson = JSON.parse(rawText);
-  } catch (error) {
-    throw new DevStandRunnerRefusal(
-      'dev-stand-policy-refused',
-      `${filePath} is not valid JSON: ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error },
-    );
-  }
-  const unsupportedSchema = detectUnsupportedHostDefaultsSchema(parsedJson);
-  if (unsupportedSchema !== null) {
-    throw new DevStandRunnerRefusal(
-      'dev-stand-policy-refused',
-      `${filePath} uses unsupported schema "${unsupportedSchema}"; this DevKit supports "dev-stand-host-defaults/v1" — upgrade stitchdevkit`,
-    );
-  }
-  const parsed = DevStandHostDefaultsReaderSchema.safeParse(parsedJson);
-  if (!parsed.success) {
-    throw new DevStandRunnerRefusal(
-      'dev-stand-policy-refused',
-      `${filePath} is not a valid dev-stand-host-defaults/v1 document: ${formatDevStandZodIssues(parsed.error)}`,
-      { cause: parsed.error },
-    );
-  }
-  return parsed.data;
 }
 
 /**

@@ -1,17 +1,18 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { fileSha256 } from '../../src/file-sha256.ts';
+import { DEVKIT_PACKAGE_NAME } from '../../src/package-identity.ts';
 import {
-  createSuiteManifest,
-  DEVKIT_PACKAGE_NAME,
-  fileSha256,
   generateReleaseOriginIdentity,
   readReleaseOriginPrivateKey,
   readReleaseOriginPublicKey,
-  type SuitePackage,
+} from '../../src/release-origin-identity.ts';
+import {
+  publishReleaseOriginVersion,
   stageReleaseOrigin,
-} from '../../src/index.ts';
-import { publishReleaseOriginVersion } from '../../src/release-origin-publish.ts';
+} from '../../src/release-origin-publish.ts';
+import { createSuiteManifest, type SuitePackage } from '../../src/suite.ts';
 import { updateReleaseOriginChannel } from './release-origin-channel.ts';
 
 /** The replicas this module hands out are removed after the test that asked for them. */

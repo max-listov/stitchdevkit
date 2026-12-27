@@ -1,5 +1,5 @@
-import { parseJsonOrNull } from 'stitchdevkit';
 import { z } from 'zod';
+import { parseJsonOrNull } from '../packages/sdk/src/json-text.ts';
 import { ReleaseVersionSchema } from '../packages/sdk/src/release-version.ts';
 import { PUBLIC_RELEASE_REPOSITORY } from './publication-guard.ts';
 import type { FleetNode, Line, ReadCommand } from './status-line.ts';

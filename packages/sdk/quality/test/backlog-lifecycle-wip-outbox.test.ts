@@ -12,6 +12,7 @@ import { documentVocabulary } from '../src/document-vocabulary.ts';
 import { inspectParticipantIdentity } from '../src/participant-identity-audit.ts';
 import { PassportSchema } from '../src/passport-schema.ts';
 import { ownerEnvironment } from './fixtures/owner-zone.ts';
+import { statedTask } from './fixtures/stated-task.ts';
 
 const tempRoot = temporaryRoots();
 const environment = await ownerEnvironment();
@@ -34,7 +35,7 @@ function taskDoc(input: {
   const modelValue = input.model === undefined ? 'runtime-model.42' : input.model;
   return `---
 title: ${input.title ?? 'Example task'}
-description: Fixture description
+description: It is broken
 status: ${input.stage}
 created: ${input.at ?? AFTER}
 updated: ${input.at ?? AFTER}
@@ -56,7 +57,7 @@ async function createRepo(files: Record<string, string>): Promise<string> {
   for (const [relative, content] of Object.entries(files)) {
     const full = path.join(root, relative);
     await mkdir(path.dirname(full), { recursive: true });
-    await writeFile(full, content);
+    await writeFile(full, statedTask(full, content));
   }
   return root;
 }
@@ -359,7 +360,7 @@ describe('WIP limit in in-progress/', () => {
     }
     baseFiles['docs/backlog/in-progress/2026-11-24-human-taken.md'] = `---
 title: Human took over
-description: Fixture description
+description: It is broken
 status: in-progress
 created: ${AFTER}
 updated: ${AFTER}
@@ -970,12 +971,12 @@ Internal note referencing example/project-dev:2026-11-24-task.md.
       )
       .map((finding) => [finding.line, finding.token]);
     expect(leakFindings).toEqual([
-      [5, 'example/project-dev'],
-      [6, 'example/project-dev'],
       [7, 'example/project-dev'],
       [8, 'example/project-dev'],
       [9, 'example/project-dev'],
-      [10, 'example/internal-hub'],
+      [10, 'example/project-dev'],
+      [11, 'example/project-dev'],
+      [12, 'example/internal-hub'],
     ]);
 
     expect(

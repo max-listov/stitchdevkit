@@ -1,19 +1,20 @@
 import { describe, expect, test } from 'bun:test';
 import { readdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { isProcessRunning } from 'stitchkit/process';
 import { absentPath, temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { DesktopDevError, isDesktopDevError } from '../src/desktop-dev/errors.ts';
 import {
   awaitDesktopDevRestart,
   createRestartGateProbes,
-  DesktopDevError,
-  isDesktopDevError,
+  prepareDesktopDevRestart,
+} from '../src/desktop-dev/restart-gate.ts';
+import {
   liftRestartSeal,
   placeRestartSeal,
-  prepareDesktopDevRestart,
-  processAlive,
   RESTART_SEAL_TTL_MS,
   readActiveRestartSeals,
-} from '../src/desktop-dev/index.ts';
+} from '../src/desktop-dev/restart-seal.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -63,8 +64,8 @@ describe('restart seals', () => {
       readActiveRestartSeals(sealDir, { now: baseNow, alive: () => true }),
     ).toThrow('not a valid restart seal');
 
-    expect(processAlive(process.pid)).toBe(true);
-    expect(processAlive(2 ** 22 - 11)).toBe(false);
+    expect(isProcessRunning(process.pid)).toBe(true);
+    expect(isProcessRunning(2 ** 22 - 11)).toBe(false);
   });
 
   test('placeRestartSeal preserves concurrent live sibling seals, tolerates corrupt siblings, rejects mismatched holder filenames, and enforces exact modes', async () => {

@@ -33,7 +33,7 @@ export async function watchOutsideQueue(
     environment?: Readonly<Record<string, string | undefined>>;
   } = {},
 ): Promise<OutsideQueueWatch | null> {
-  /* Inside a run place, as `devkit-run` itself decides it: the variable names the run, the cgroup proves it. */
+  /* Inside a run place, as `devkit run` itself decides it: the variable names the run, the cgroup proves it. */
   const environment = input.environment ?? Bun.env;
   if (heldNodeRun(environment) !== null || parseHeldQueueRun(environment) !== null)
     return null;

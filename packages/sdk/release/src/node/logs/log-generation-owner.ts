@@ -1,5 +1,5 @@
 import { rename, unlink } from 'node:fs/promises';
-import { lstatOrNull } from '../../../../src/index.ts';
+import { lstatOrNull } from '../../../../src/fs-presence.ts';
 import type { OwnedLogSource } from '../../contract/owned-log.ts';
 import type { RouteLogWriterReceipt } from '../../contract/route-logging.ts';
 import { withKernelFileLock } from '../../system/kernel-file-lock.ts';

@@ -1,6 +1,6 @@
 import { lstat, readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { canonicalDigest } from '../../../../src/index.ts';
+import { canonicalDigest } from '../../../../src/canonical-json.ts';
 import type { RetentionArtifact } from '../../release/capacity-retention-contract.ts';
 import { pathExists } from '../layout.ts';
 import { measureReleaseTreeFootprint } from '../release-tree-footprint.ts';

@@ -466,7 +466,7 @@ await writeFile(reportFile, JSON.stringify({ afterFirst, afterSecond }));
     root,
   );
   expect(runtimeOk.exitCode).toBe(1);
-  expect(runtimeOk.stderr).toContain('Usage: devkit-update');
+  expect(runtimeOk.stderr).toContain('Usage: devkit update');
 
   // Negative control: removing package.json breaks the updater's external JSON import at runtime.
   await rm(path.join(syntheticOut, 'package.json'));
@@ -475,6 +475,6 @@ await writeFile(reportFile, JSON.stringify({ afterFirst, afterSecond }));
     root,
   );
   expect(runtimeMissingManifest.exitCode).not.toBe(0);
-  expect(runtimeMissingManifest.stderr).not.toContain('Usage: devkit-update');
+  expect(runtimeMissingManifest.stderr).not.toContain('Usage: devkit update');
   expect(runtimeMissingManifest.stderr).toContain('../../package.json');
 }, 120_000);

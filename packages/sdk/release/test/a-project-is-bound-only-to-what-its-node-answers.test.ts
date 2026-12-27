@@ -16,6 +16,7 @@ import { releaseMachineProject } from '../src/release/project-node-binding.ts';
 import { assertBoundToThisNode } from '../src/runner/runner-node-facts-check.ts';
 import { askNodeDeploymentFacts, type NodeAsk } from '../src/transports/node-ask.ts';
 import type { SshAgentPolicy } from '../src/transports/target-ssh.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 import { portableVariant } from './fixtures/portable-project.ts';
 
 const tempRoot = temporaryRoots();
@@ -28,10 +29,10 @@ const DEPLOYMENT: Pick<ReleaseObservationIdentity, 'deploymentId' | 'environment
 async function nodeRoot(): Promise<string> {
   const root = await tempRoot('bound-node-');
   await mkdir(nodePolicyDirectory(root), { recursive: true });
-  await writeFile(
-    path.join(nodePolicyDirectory(root), 'node-profile.json'),
-    `${JSON.stringify({ schema: 'node-profile/v1', appsRoot: path.join(root, 'srv'), envRoot: path.join(root, 'etc') })}\n`,
-  );
+  await writeNodeSettings(nodePolicyDirectory(root), {
+    'apps-root': path.join(root, 'srv'),
+    'env-root': path.join(root, 'etc'),
+  });
   return root;
 }
 
@@ -87,7 +88,7 @@ test('a runner refuses facts its own node does not answer, and runs facts it doe
   ).rejects.toThrow(
     `node-facts-foreign: this release was bound to facts this node does not answer (the apps root ${foreign.answer.appsRoot}, this node: ${local.answer.appsRoot};`,
   );
-  /* A node with no profile at all answers nothing, and says which file it lacks. */
+  /* A node that sets nothing answers with the layout of a new one, which is not where this one runs. */
   await expect(
     assertBoundToThisNode({
       project: local.project,
@@ -95,7 +96,7 @@ test('a runner refuses facts its own node does not answer, and runs facts it doe
       nodeStateRoot: undefined,
       targetRoot: await tempRoot('bare-node-'),
     }),
-  ).rejects.toThrow('node-profile-missing: ');
+  ).rejects.toThrow('this node: /srv;');
   /* A project nobody bound to a node's answer carries no apps root, and is not judged. */
   await assertBoundToThisNode({
     project: foreign.project,

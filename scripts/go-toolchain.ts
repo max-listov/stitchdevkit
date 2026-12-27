@@ -1,18 +1,15 @@
 import { createHash } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { lstat, mkdir, readFile, realpath, rm } from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
-import {
-  isMissing,
-  mkdirExactMode,
-  requireExitZero,
-  runFiniteCommand,
-  Sha256HexSchema,
-} from 'stitchdevkit';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
+import { requireExitZero, runFiniteCommand } from '../packages/sdk/src/command.ts';
+import { machineFolders, runFolder } from '../packages/sdk/src/devkit-folders.ts';
+import { mkdirExactMode } from '../packages/sdk/src/exact-mode-directory.ts';
+import { isMissing } from '../packages/sdk/src/fs-presence.ts';
 import { buildOnceUnderHold, publishByRename } from '../packages/sdk/src/process-hold.ts';
+import { Sha256HexSchema } from '../packages/sdk/src/wire-primitives.ts';
 import { GATE_SCRATCH_ENVIRONMENT } from './gate-scratch-environment.ts';
 
 /**
@@ -104,11 +101,7 @@ export function persistentGoToolchainCache(
   uid: number,
   environment: Readonly<Record<string, string | undefined>> = Bun.env,
 ): string {
-  if (uid === 0) return '/var/cache/stitchdevkit';
-  return path.join(
-    environment.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'),
-    'stitchdevkit',
-  );
+  return uid === 0 ? machineFolders().cache : runFolder('cache', environment);
 }
 
 /** The name of an account's cache directory: root's is the machine's, any other is per uid. */

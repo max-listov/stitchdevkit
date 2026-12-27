@@ -1,6 +1,7 @@
 import type { ReleaseCommand } from '../contract/command-schema.ts';
 import { resolveReleaseCommand } from '../contract/environment.ts';
 import { runStageCommand, STAGE_COMMAND_CEILING_MS } from '../engine/command.ts';
+import { operatorLine } from '../engine/command-output.ts';
 import { describeWaveAdmission, orderWaveAdmission } from './build-admission-order.ts';
 import {
   type BuildBound,
@@ -34,7 +35,7 @@ export async function resolveDeclaredBuildBounds(input: {
     throw new Error(`build-bound-refused: ${describeBuildBoundResolution(bounds)}`);
   }
   if (bounds.bounds.length > 0) {
-    console.log(`→ build bounds: ${describeBuildBoundResolution(bounds)}`);
+    operatorLine(`→ build bounds: ${describeBuildBoundResolution(bounds)}`);
   }
   return bounds;
 }
@@ -56,15 +57,15 @@ export async function runReleaseBuildWaves(input: {
   /* Undeclared, a wave is unbounded. */
   const stageConcurrency = declaredStageConcurrency();
   if (stageConcurrency !== undefined) {
-    console.log(`→ stage concurrency declared by the node: ${stageConcurrency}`);
+    operatorLine(`→ stage concurrency declared by the node: ${stageConcurrency}`);
   }
   for (const [index, batch] of input.batches.entries()) {
-    console.log(
+    operatorLine(
       `→ release build wave ${index + 1}/${input.batches.length}: ${batch.length}`,
     );
     const ordered = orderWaveAdmission(batch, buildExecution.getStore()?.policy ?? null);
     const order = describeWaveAdmission(ordered);
-    if (order !== null) console.log(order);
+    if (order !== null) operatorLine(order);
     const outcomes = await inWaves(
       ordered,
       stageConcurrency,

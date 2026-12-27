@@ -1,13 +1,10 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import {
-  CodedError,
-  commandText,
-  isMissing,
-  runFiniteCommand,
-  withRunScratch,
-} from '../../../../src/index.ts';
+import { CodedError } from '../../../../src/coded-error.ts';
+import { commandText, runFiniteCommand } from '../../../../src/command.ts';
+import { isMissing } from '../../../../src/fs-presence.ts';
+import { withRunScratch } from '../../../../src/run-scratch.ts';
 import { loadAdjustedTimeoutMs } from '../../node/update/load-budget.ts';
 
 type MacosBundleErrorCode =

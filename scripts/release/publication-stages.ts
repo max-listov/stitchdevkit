@@ -1,6 +1,5 @@
 import { access, constants, mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { fileSha256, withRunScratch } from 'stitchdevkit';
 import { compareSemanticVersions, SemanticVersionSchema } from 'stitchdevkit/primitives';
 import {
   buildLibraryReleaseNotes,
@@ -10,18 +9,21 @@ import {
   releaseOnGithub,
 } from 'stitchdevkit/release/library';
 import { z } from 'zod';
+import { fileSha256 } from '../../packages/sdk/src/file-sha256.ts';
 import { RELEASE_KEY_ID } from '../../packages/sdk/src/product-entry.ts';
+import { withRunScratch } from '../../packages/sdk/src/run-scratch.ts';
 import {
   PUBLIC_RELEASE_REPOSITORY,
-  trafficSwitchReleaseArtifacts,
   verifyPublicReleaseDirectory,
 } from '../publication-guard.ts';
+import { INSTALLED_SYSTEMS, installedProgramName } from './installed-program.ts';
 import {
   DEV_RESTORE_COMMAND,
   nodeUpdatePlan,
   readNodeHold,
   resolveHostDevkit,
 } from './node-hold.ts';
+import { trafficSwitchReleaseArtifacts } from './traffic-switch-assets.ts';
 
 /**
  * The stages of a DevKit release that are DevKit's own, not the publication primitive's: the
@@ -146,7 +148,18 @@ export async function releaseNotes(input: {
         {
           name: 'install.sh',
           sha256: await digest('install.sh'),
+          detail: 'installs the program of this computer',
         },
+        ...(await Promise.all(
+          INSTALLED_SYSTEMS.map(async (system) => {
+            const name = installedProgramName(input.version, system);
+            return {
+              name,
+              sha256: await digest(name),
+              detail: `the installed program for ${system}`,
+            };
+          }),
+        )),
         ...(await Promise.all(
           trafficSwitchReleaseArtifacts(input.version).map(async (artifact) => ({
             name: artifact.name,

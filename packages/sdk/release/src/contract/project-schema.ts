@@ -42,6 +42,7 @@ import {
   PortVariableKeySchema,
   reservedPortVariableKeys,
 } from './port-variable.ts';
+import { KebabIdentifierSchema } from './primitives.ts';
 import {
   ReleaseBuildCacheSchema,
   ReleaseGateCacheSchema,
@@ -216,7 +217,7 @@ export const ReleaseProjectBaseSchema = z.strictObject({
   branch: z.string().min(1),
   /**
    * The SSH alias the release machine reaches the node by. It is the release machine's fact, from
-   * its deployment binding (`devkit-release bind`), never the repository's; on the node itself a
+   * its deployment binding (`devkit release bind`), never the repository's; on the node itself a
    * project carries none, because nothing there reaches the node over SSH.
    */
   sshHost: z.string().min(1).optional(),
@@ -327,8 +328,15 @@ export const ReleaseProjectBaseSchema = z.strictObject({
   /** The node's answer for declared directory capabilities; see `node-directories`. */
   nodeDirectoryGrants: NodeDirectoryGrantsSchema.optional(),
   nodeRuntimeLauncher: NodeRuntimeLauncherSchema.optional(),
-  /** Loopback `listen` address from the node's `traffic-switch.json`, resolved by the engine. */
+  /** Loopback `listen` address from the node's setting `traffic-switch`, resolved by the engine. */
   nodeTrafficSwitchAddress: ListenAddressSchema.optional(),
+  /** Where each listening role is reached, by its target id; resolved by the engine. */
+  nodeRoleAddresses: z
+    .record(
+      KebabIdentifierSchema,
+      z.strictObject({ local: z.string(), public: z.string().optional() }),
+    )
+    .optional(),
   processActivation: z
     .strictObject({
       targetBindingStrategy: TargetBindingStrategySchema.default('disruptive'),
@@ -427,7 +435,7 @@ export const ReleaseProjectBaseSchema = z.strictObject({
     .strictObject({
       engine: z.string().regex(/^[a-z0-9][a-z0-9-]*$/),
       root: z.string().min(1),
-      lockFile: z.string().min(1),
+      lockFile: z.string().min(1).optional(),
     })
     .optional(),
   /**

@@ -3,7 +3,7 @@ import type { publishInstalledConsumerUpdateController } from '../../consumer-up
 import type { ConsumerUpdateIssuerProfile } from '../../consumer-update/issuer-contract.ts';
 import type { StageCapture, StageRun } from '../../engine/command.ts';
 import type { NodeObservationServiceDeclaration } from '../../node/observation/declaration.ts';
-import type { NodePlaneManifest } from '../../node/read/plane-manifest.ts';
+import type { NodePlaneManifest } from '../../node/read/plane-manifest-schema.ts';
 import type {
   NodeUpdateAuthority,
   NodeUpdateSource,

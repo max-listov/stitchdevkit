@@ -20,6 +20,6 @@ test('the updater reports an error it does not handle as its reason, not as sour
     import.meta.dir,
   );
   expect(result.exitCode).toBe(1);
-  expect(result.stderr.startsWith('✗ Usage: devkit-update')).toBeTrue();
+  expect(result.stderr.startsWith('✗ Usage: devkit update')).toBeTrue();
   expect(result.stderr).not.toMatch(/^\s*\d+ \| /m);
 });

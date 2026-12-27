@@ -2,13 +2,15 @@ import { describe, expect, test } from 'bun:test';
 import { chmod, mkdir, stat, utimes, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
+import { isProcessRunning } from 'stitchkit/process';
 import {
   requireProcess,
   spawnUnderTest,
   stopProcessGroup,
 } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { fileSha256, readTextOrNull } from '../../src/index.ts';
+import { fileSha256 } from '../../src/file-sha256.ts';
+import { readTextOrNull } from '../../src/fs-presence.ts';
 import { appsControlJournal } from '../src/apps-control/journal.ts';
 import { defineDevStand } from '../src/dev-stand/contract.ts';
 import { renderDevStandPlan } from '../src/dev-stand/render.ts';
@@ -29,6 +31,7 @@ import {
 } from '../src/node/dev-stands/role-control.ts';
 import { admitRun } from '../src/run/admission.ts';
 import { NO_PROCESSES } from './fixtures/no-processes.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 import { restoreSealedFixtureDirectories } from './fixtures/sealed-fixture.ts';
 
 const tempRoot = temporaryRoots({ beforeRemoval: restoreSealedFixtureDirectories });
@@ -47,24 +50,6 @@ async function reserveEphemeralPort(): Promise<number> {
       server.close((error) => (error ? reject(error) : resolve(port)));
     });
   });
-}
-
-async function isProcessRunning(pid: number): Promise<boolean> {
-  if (process.platform === 'linux') {
-    const statText = await readTextOrNull(`/proc/${pid}/stat`);
-    if (statText === null) return false;
-    const state = statText.slice(
-      statText.lastIndexOf(')') + 2,
-      statText.lastIndexOf(')') + 3,
-    );
-    return state !== 'Z' && state !== 'X';
-  }
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 async function createFakeSystemctl(input: {
@@ -148,8 +133,8 @@ async function createFakeSystemctl(input: {
   return scriptPath;
 }
 
-describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idle sweep, wake)', () => {
-  test('idle sweep respects pin/active-run/expiry, derives roles from devkit-dev units, reclaims real df blocks, preserves protected files, and wake restores routes', async () => {
+describe('dev stands end-to-end lifecycle (devkit dev unit derivation, park, idle sweep, wake)', () => {
+  test('idle sweep respects pin/active-run/expiry, derives roles from devkit dev units, reclaims real df blocks, preserves protected files, and wake restores routes', async () => {
     const root = await tempRoot('dev-stands-lifecycle-');
     const etcDir = path.join(root, 'etc');
     const stateRoot = path.join(root, 'state');
@@ -284,7 +269,7 @@ describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idl
       })}\n`,
     );
 
-    // Render devkit-dev unit with lifecycle metadata into unitDir — zero manual dev-stands.json!
+    // Render devkit dev unit with lifecycle metadata into unitDir — zero manual dev-stands.json!
     const devStandDecl = defineDevStand({
       id: 'demo-stand',
       permanent: false,
@@ -313,6 +298,7 @@ describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idl
     const plan = renderDevStandPlan({
       declaration: devStandDecl,
       repoRoot: projectRoot,
+      namesPlace: '/var/lib/stitchdevkit/apps',
       user: 'devuser',
       group: 'devgroup',
       resolvedExecutables: { web: process.execPath },
@@ -340,8 +326,7 @@ describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idl
       }
     };
 
-    const profileFile = path.join(etcDir, 'apps-profile.json');
-    const parkingFile = path.join(etcDir, 'dev-stand-parking.json');
+    const profileFile = path.join(etcDir, 'profile.json');
     await writeFile(
       profileFile,
       `${JSON.stringify({
@@ -352,13 +337,9 @@ describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idl
         stateRoot,
       })}\n`,
     );
-    await writeFile(
-      parkingFile,
-      `${JSON.stringify({
-        schema: 'dev-stand-parking/v1',
-        autoPark: { enabled: true, defaultIdleAfterSeconds: 1800 },
-      })}\n`,
-    );
+    await writeNodeSettings(etcDir, {
+      'stand-parking': { autoPark: { enabled: true, defaultIdleAfterSeconds: 1800 } },
+    });
 
     const resolvedConfig = await discoverNodeDevStands(profileFile, {
       systemdUnitDir: unitDir,
@@ -422,6 +403,7 @@ describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idl
         expect((await fetch(`http://127.0.0.1:${port}/health`)).status).toBe(200);
       }
       const beforeSweep = await readNodeDevStands({
+        measureSizes: true,
         profileFile,
         systemdUnitDir: unitDir,
         roleOptions,
@@ -454,7 +436,7 @@ describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idl
           roleOptions,
         });
         expect(busySweep.actions[0]?.action).toBe('hot');
-        expect(await isProcessRunning(serverPid)).toBe(true);
+        expect(isProcessRunning(serverPid)).toBe(true);
         expect(await Bun.file(path.join(projectRoot, 'dist/asset.bin')).exists()).toBe(
           true,
         );
@@ -481,7 +463,7 @@ describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idl
         roleOptions,
       });
       expect(pinnedSweep.actions[0]?.action).toBe('skipped-pinned');
-      expect(await isProcessRunning(serverPid)).toBe(true);
+      expect(isProcessRunning(serverPid)).toBe(true);
       expect(await Bun.file(path.join(projectRoot, 'dist/asset.bin')).exists()).toBe(
         true,
       );
@@ -521,8 +503,8 @@ describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idl
         ),
       );
 
-      expect(await isProcessRunning(serverPid)).toBe(false);
-      expect(await isProcessRunning(workerPid)).toBe(false);
+      expect(isProcessRunning(serverPid)).toBe(false);
+      expect(isProcessRunning(workerPid)).toBe(false);
       expect(await Bun.file(path.join(projectRoot, 'dist/asset.bin')).exists()).toBe(
         false,
       );
@@ -669,6 +651,7 @@ describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idl
           ],
         }),
         repoRoot: projectRoot,
+        namesPlace: '/var/lib/stitchdevkit/apps',
         user: 'devuser',
         group: 'devgroup',
         resolvedExecutables: { web: process.execPath },
@@ -693,18 +676,14 @@ describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idl
     );
     await chmod(fakeSystemctl, 0o755);
 
-    const profileFile = path.join(etcDir, 'apps-profile.json');
+    const profileFile = path.join(etcDir, 'profile.json');
     await writeFile(
       profileFile,
       `${JSON.stringify({ schema: 'host-apps-profile/v1', mode: 'systemd', nodeId: 'dev-node-2', environment: 'development', stateRoot })}\n`,
     );
-    await writeFile(
-      path.join(etcDir, 'dev-stand-parking.json'),
-      `${JSON.stringify({
-        schema: 'dev-stand-parking/v1',
-        autoPark: { enabled: true, defaultIdleAfterSeconds: 1 },
-      })}\n`,
-    );
+    await writeNodeSettings(etcDir, {
+      'stand-parking': { autoPark: { enabled: true, defaultIdleAfterSeconds: 1 } },
+    });
 
     const lockedDir = path.join(unreadableProject, 'src/locked');
     await chmod(lockedDir, 0o000);

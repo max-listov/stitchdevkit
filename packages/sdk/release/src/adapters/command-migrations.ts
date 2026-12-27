@@ -2,11 +2,12 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { sha256Hex } from '../../../src/canonical-json.ts';
-import { Sha256HexSchema } from '../../../src/index.ts';
+import { Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import { ReleaseCommandSchema } from '../contract/command-schema.ts';
 import type {
   AdapterMigrationSafety,
   DatabaseStatus,
+  JudgingDatabaseAdapter,
   ReleaseDatabaseAdapter,
   ReleaseDatabaseInspectionContext,
 } from '../contract/database-adapters.ts';
@@ -16,11 +17,11 @@ import {
   STAGE_OUTPUT_MAX_BYTES,
   STAGE_QUERY_TIMEOUT_MS,
 } from '../engine/command.ts';
+import { operatorLine } from '../engine/command-output.ts';
 
-const CommandMigrationAdapterConfigSchema = z.object({
+/** What a migration is judged by before it runs, whoever says which ones are pending. */
+const JudgedMigrationsConfigSchema = z.object({
   id: z.string().min(1),
-  status: ReleaseCommandSchema,
-  pendingLinePattern: z.string().min(1),
   migrationsRoot: z.string().min(1),
   migrationFile: z.string().min(1),
   unsafeSqlPattern: z.string().min(1),
@@ -43,6 +44,11 @@ const CommandMigrationAdapterConfigSchema = z.object({
       }),
     )
     .optional(),
+});
+
+const CommandMigrationAdapterConfigSchema = JudgedMigrationsConfigSchema.extend({
+  status: ReleaseCommandSchema,
+  pendingLinePattern: z.string().min(1),
 });
 
 /**
@@ -94,7 +100,7 @@ async function inspectMigrations(
 
 async function assertMigrationSafety(
   releaseRoot: string,
-  config: CommandMigrationAdapterConfig,
+  config: z.infer<typeof JudgedMigrationsConfigSchema>,
   status: DatabaseStatus,
 ): Promise<AdapterMigrationSafety[]> {
   /* Reads migration files from the release root; it reaches no database. */
@@ -125,7 +131,7 @@ async function assertMigrationSafety(
           `Compatibility-reviewed migration changed: ${migration} (${sha256} != ${compatibilityVerdict.sha256})`,
         );
       }
-      console.log(
+      operatorLine(
         `✓ ${compatibilityVerdict.compatibility}: ${migration} — ${compatibilityVerdict.reason}`,
       );
       evidence.push({
@@ -144,7 +150,7 @@ async function assertMigrationSafety(
           `Maintenance-reviewed migration changed: ${migration} (${sha256} != ${verdict.sha256})`,
         );
       }
-      console.log(`✓ maintenance verdict: ${migration} — ${verdict.reason}`);
+      operatorLine(`✓ maintenance verdict: ${migration} — ${verdict.reason}`);
       evidence.push(
         compatibilityVerdicts
           ? {
@@ -179,10 +185,22 @@ async function assertMigrationSafety(
   return evidence;
 }
 
+/** An adapter that is told which migrations are pending by a command of the project. */
 export function createCommandMigrationAdapter(
   input: CommandMigrationAdapterInput,
-): ReleaseDatabaseAdapter {
+): JudgingDatabaseAdapter {
   const config = CommandMigrationAdapterConfigSchema.parse(input);
+  return createJudgedMigrationAdapter(config, (context) =>
+    inspectMigrations(context, config),
+  );
+}
+
+/** An adapter over files of SQL: `inspect` names the pending ones, their bytes are judged here. */
+export function createJudgedMigrationAdapter(
+  input: z.input<typeof JudgedMigrationsConfigSchema>,
+  inspect: ReleaseDatabaseAdapter['inspect'],
+): JudgingDatabaseAdapter {
+  const config = JudgedMigrationsConfigSchema.parse(input);
   const verdictNames = new Set(
     config.maintenanceVerdicts.map((verdict) => verdict.migration),
   );
@@ -220,7 +238,7 @@ export function createCommandMigrationAdapter(
         ]),
       ].sort(),
     }),
-    inspect: (context) => inspectMigrations(context, config),
+    inspect,
     assertSafe: (context, status) =>
       assertMigrationSafety(context.releaseRoot, config, status),
   };

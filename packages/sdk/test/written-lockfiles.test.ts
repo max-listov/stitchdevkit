@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
-import { writtenLockfiles } from '../src/index.ts';
+import { writtenLockfiles } from '../src/consumer-update/schemas.ts';
 
 const tempRoot = temporaryRoots();
 

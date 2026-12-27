@@ -4,10 +4,15 @@ import path from 'node:path';
 import { recordQualityWitness } from '../../src/accountability/gate-witness.ts';
 import { devkitVersion } from '../../src/devkit-version.ts';
 import { openRunProgress } from '../../src/run-progress.ts';
-import { checkChangelogs } from './changelog-check.ts';
 import { checkArgumentRefusal } from './check-arguments.ts';
 import { runBacklog } from './cli-backlog.ts';
 import { policyStanding, runBiome, UNDECLARED_POLICY } from './cli-check-policy.ts';
+import {
+  checkChangelogFiles,
+  checkDeclaredSource,
+  checkSemantics,
+  checkTypeScriptCoverage,
+} from './cli-check-source.ts';
 import {
   type CliCommand,
   type CliContext,
@@ -16,6 +21,7 @@ import {
   refuse,
 } from './cli-context.ts';
 import { runDocBlocks } from './cli-doc-blocks.ts';
+import { runDocViews } from './cli-doc-views.ts';
 import { runEvidence } from './cli-evidence.ts';
 import { runImports } from './cli-imports.ts';
 import {
@@ -24,7 +30,6 @@ import {
 } from './cli-owner-leaks.ts';
 import { runPolicy } from './cli-policy.ts';
 import { sayProseScripts } from './cli-prose-scripts.ts';
-import { printFindings } from './cli-scan.ts';
 import { runWorkspaceVersions } from './cli-workspace-versions.ts';
 import { inspectOwnerLeaks } from './owner-leaks.ts';
 import { readPassport } from './passport.ts';
@@ -33,8 +38,6 @@ import { declaredRepositoryPolicy } from './passport-policy.ts';
 import { PASSPORT_FILE } from './passport-schema.ts';
 import { policyFromDeclaration } from './policy-declaration.ts';
 import { inspectProseScripts } from './prose-scripts.ts';
-import { inspectTypeScriptCoverage } from './typescript-coverage.ts';
-import { evaluateQuality } from './verdict.ts';
 import { shouldCheckWorkspaceVersions } from './workspace-versions.ts';
 
 interface Step {
@@ -86,7 +89,7 @@ async function witnessGateRun(context: CliContext): Promise<number> {
  *
  * What runs is declared by the repository's passport and not by a script that was copied into it:
  * the shared policy and Biome, which it takes or declines with a reason, the semantic scan of the roots it declares, that
- * every TypeScript file under them is typechecked by a `tsconfig.json`, the import boundary over
+ * every TypeScript file under them is in a `tsconfig.json`, the import boundary over
  * those roots, the evidence contract over the documentation roots, the backlog when it declares
  * backlog roots, and every tracked `CHANGELOG.md` by the release engine's own reader. Nothing is written — a stored verdict goes stale with every edit and changes in
  * half of a project's commits.
@@ -100,14 +103,15 @@ export const runCheck: CliCommand = async (context) => {
   } catch (error) {
     return refuse(context, describeFailure(error), 1);
   }
-  const roots = declared?.rules?.scan?.roots;
-  if (declared === null || roots === undefined) {
+  const scan = declared?.rules?.scan;
+  if (declared === null || scan === undefined) {
     return refuse(
       context,
       `.passport.json in ${context.cwd} does not declare what to scan. Add { "rules": { "scan": { "roots": ["src"] } } }, listing the directories with source.`,
       1,
     );
   }
+  const { roots } = scan;
   const steps: Step[] = [];
   const skipped: string[] = [];
   let standing: ReturnType<typeof policyStanding>;
@@ -135,50 +139,20 @@ export const runCheck: CliCommand = async (context) => {
     steps.push({ name: 'biome', run: runBiome });
   else skipped.push('biome — there is no biome.json');
   steps.push({
-    name: 'semantic scan',
-    run: async (inner) => {
-      let verdict: Awaited<ReturnType<typeof evaluateQuality>>;
-      try {
-        verdict = await evaluateQuality({ root: inner.cwd });
-      } catch (error) {
-        inner.err(describeFailure(error));
-        return 1;
-      }
-      printFindings(
-        inner,
-        verdict.reviewOnlyFindings,
-        verdict.blockingFindings,
-        verdict.uncheckedFindings,
-      );
-      if (verdict.deferredRules.length > 0)
-        inner.out(`   deferred by declaration: ${verdict.deferredRules.join(', ')}`);
-      if (verdict.blockingFindings.length === 0) {
-        inner.out(
-          `✅ semantic scan: no blocking findings (${verdict.scannedFiles} files)`,
-        );
-        return 0;
-      }
-      return 1;
-    },
+    name: 'declared source',
+    run: (inner) => checkDeclaredSource(inner, scan),
   });
+
+  steps.push({
+    name: 'semantic scan',
+    run: checkSemantics,
+  });
+
   steps.push({
     name: 'typescript coverage',
-    run: async (inner) => {
-      let coverage: Awaited<ReturnType<typeof inspectTypeScriptCoverage>>;
-      try {
-        coverage = await inspectTypeScriptCoverage(inner.cwd, roots);
-      } catch (error) {
-        inner.err(describeFailure(error));
-        return 1;
-      }
-      for (const finding of coverage.findings) inner.err(finding);
-      if (coverage.findings.length > 0) return 1;
-      inner.out(
-        `✅ typescript coverage: ${coverage.files} file(s) typechecked by ${coverage.configs.length} tsconfig.json`,
-      );
-      return 0;
-    },
+    run: (inner) => checkTypeScriptCoverage(inner, roots),
   });
+
   steps.push({
     name: 'import boundary',
     run: (inner) => asStep(runImports, inner, { paths: [...roots] }),
@@ -278,25 +252,18 @@ export const runCheck: CliCommand = async (context) => {
     name: 'document blocks',
     run: (inner) => asStep(runDocBlocks, inner, { paths: [] }),
   });
+  if (declared.rules?.documentBlocks?.views === undefined)
+    skipped.push('document views — rules.documentBlocks.views is not declared');
+  else
+    steps.push({
+      name: 'document views',
+      run: (inner) => asStep(runDocViews, inner, { paths: [] }),
+    });
   steps.push({
     name: 'changelog',
-    run: async (inner) => {
-      let checked: Awaited<ReturnType<typeof checkChangelogs>>;
-      try {
-        checked = await checkChangelogs(inner.cwd);
-      } catch (error) {
-        inner.err(describeFailure(error));
-        return 1;
-      }
-      for (const finding of checked.findings)
-        inner.err(`${finding.file}:${finding.line}: ${finding.message}`);
-      if (checked.findings.length > 0) return 1;
-      inner.out(
-        `✅ changelog: ${checked.files} file(s) read as the release engine reads them`,
-      );
-      return 0;
-    },
+    run: checkChangelogFiles,
   });
+
   const progress = await openRunProgress({
     kind: 'quality',
     label: 'quality-check',
@@ -339,6 +306,12 @@ export const runCheck: CliCommand = async (context) => {
     context.out(`ℹ️  ${pairedReminder}`);
   }
   for (const line of skipped) context.out(`   skipped: ${line}`);
+  context.onStepOutput?.({
+    passed: steps.length - failed.length,
+    failed: failed.length,
+    skipped: skipped.length,
+    total: steps.length,
+  });
   if (failed.length === 0) {
     context.out(`✅ quality: ${steps.map((step) => step.name).join(', ')}`);
     return witnessGateRun(context);

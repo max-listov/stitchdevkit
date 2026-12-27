@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Sha256HexSchema, UtcInstantSchema } from '../../../../src/index.ts';
+import { Sha256HexSchema, UtcInstantSchema } from '../../../../src/wire-primitives.ts';
 
 const LogIdSchema = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,127}$/);
 

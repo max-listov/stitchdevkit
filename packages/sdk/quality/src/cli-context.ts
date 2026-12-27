@@ -1,7 +1,8 @@
 import { resolve } from 'node:path';
+import type { StepOutputObserver } from '../../src/step-output.ts';
 
 /**
- * What one `devkit-quality` command is given and what it may do with it.
+ * What one `devkit quality` command is given and what it may do with it.
  *
  * A command reads its options and paths, writes lines to two streams and returns the
  * exit code. It never exits the process and never prints on its own, so a test runs it
@@ -22,6 +23,7 @@ export interface CliContext {
    * finds the owner file by `XDG_CONFIG_HOME` and `HOME`). Absent, such a command knows of none.
    */
   environment?: ProcessEnvironment;
+  onStepOutput?: StepOutputObserver;
   out(line: string): void;
   err(line: string): void;
 }

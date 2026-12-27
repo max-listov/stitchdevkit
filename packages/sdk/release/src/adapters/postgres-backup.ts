@@ -7,7 +7,7 @@ import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import { writeFileExactMode } from '../../../src/exact-mode-file.ts';
 import { FileDigestSizeMismatch, fileSha256 } from '../../../src/file-sha256.ts';
 import { orNullWhenAbsent, readTextOrNull } from '../../../src/fs-presence.ts';
-import { GitShaSchema, Sha256HexSchema } from '../../../src/index.ts';
+import { GitShaSchema, Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import type { DatabaseBackupEvidence } from '../contract/database-adapters.ts';
 import {
   type PostgresClient,

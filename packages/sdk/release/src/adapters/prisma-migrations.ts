@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import type { ReleaseCommand } from '../contract/command-schema.ts';
 import type {
-  ReleaseDatabaseAdapter,
+  JudgingDatabaseAdapter,
   ReleaseDatabaseInspectionContext,
 } from '../contract/database-adapters.ts';
 import { CanonicalRelativePosixPathSchema } from '../contract/paths.ts';
@@ -272,7 +272,7 @@ function buildPrismaStatusCommand(input: {
  */
 export function createPrismaMigrationAdapter(
   input: PrismaMigrationAdapterInput,
-): ReleaseDatabaseAdapter {
+): JudgingDatabaseAdapter {
   const config = PrismaMigrationAdapterInputSchema.parse(input);
   const id = config.id ?? PRISMA_ADAPTER_DEFAULT_ID;
   const migrationsRoot = config.migrationsRoot ?? deriveMigrationsRoot(config.schema);
@@ -280,7 +280,7 @@ export function createPrismaMigrationAdapter(
   assertValidSqlPattern(unsafeSqlPattern);
 
   const staticEffectiveCwd = config.cwd === '.' ? undefined : config.cwd;
-  const buildInnerAdapter = (effectiveCwd: string | undefined): ReleaseDatabaseAdapter =>
+  const buildInnerAdapter = (effectiveCwd: string | undefined) =>
     createCommandMigrationAdapter({
       id,
       status: buildPrismaStatusCommand({

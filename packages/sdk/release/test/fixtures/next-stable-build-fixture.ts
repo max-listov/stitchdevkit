@@ -23,7 +23,7 @@ import {
 } from '../../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../../test/fixtures/temp-root.ts';
 import { untilRead } from '../../../../../test/fixtures/until.ts';
-import { writeFileExactMode } from '../../../src/index.ts';
+import { writeFileExactMode } from '../../../src/exact-mode-file.ts';
 import type {
   ReleaseBuildCache,
   ReleaseProcessSupervisor,

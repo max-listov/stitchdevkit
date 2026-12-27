@@ -3,20 +3,21 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { runDevkitCli } from '../src/devkit-cli.ts';
-import { runNodePolicy } from '../src/node/policy/policy.ts';
 import {
   type ReleaseMemory,
   type ReleaseMemorySystemdProbe,
   releaseMemoryListDrift,
 } from '../src/node/policy/release-memory-contract.ts';
+import { runNodeSettingsCli } from '../src/node/settings/cli.ts';
+import { readNodeSettings } from '../src/node/settings/node-settings.ts';
 import { readNodeMemoryPauses } from '../src/run/node-memory-pauses.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 
 const tempRoot = temporaryRoots();
 
-describe('release-memory/v1 systemd stand policy drift and CLI reporting', () => {
-  test('judges systemd units and slice drift, refuses unjudged when unreadable, and refuses removed keys', async () => {
+describe('the lists of stands, their drift and CLI reporting', () => {
+  test('judges systemd units and slice drift, refuses unjudged when unreadable', async () => {
     const systemdOnly: ReleaseMemory = {
-      schema: 'release-memory/v1',
       pauseSystemd: [{ unit: 'dev-web.service', reason: 'holds 3 GiB' }],
       keepSystemd: [{ unit: 'dev-agent.service', reason: 'kept online' }],
       systemdSlice: 'dev-stands.slice',
@@ -55,67 +56,36 @@ describe('release-memory/v1 systemd stand policy drift and CLI reporting', () =>
       'systemd slice dev-stands.slice holds dev-extra.service',
     );
 
-    const root = await tempRoot('node-policy-systemd-');
-    const sourceDir = path.join(root, 'src');
-    const etcDir = path.join(root, 'etc');
-    await mkdir(sourceDir, { recursive: true });
-    await mkdir(etcDir, { recursive: true });
-    await writeFile(
-      path.join(sourceDir, 'release-memory.json'),
-      `${JSON.stringify(systemdOnly, null, 2)}\n`,
+    /* What the command asks systemd before it writes the lists. */
+    const targetRoot = await tempRoot('settings-systemd-');
+    const list = async (systemd: ReleaseMemorySystemdProbe, unit: string) => {
+      const said: string[] = [];
+      const exitCode = await runNodeSettingsCli({
+        args: ['pause-stands', unit, 'holds 3 GiB', '--why', 'the test'],
+        targetRoot,
+        platform: 'linux',
+        systemd,
+        stdout: (text) => said.push(text),
+        stderr: (text) => said.push(text),
+      });
+      return { exitCode, said: said.join('') };
+    };
+    expect((await list(loadedProbe, 'dev-web.service')).exitCode).toBe(0);
+    const unknown = await list(driftProbe, 'dev-agent.service');
+    expect(unknown.exitCode).toBe(1);
+    expect(unknown.said).toContain('dev-agent.service');
+    const unread = await list(
+      { inspectUnits: async () => null, sliceServices: async () => null },
+      'dev-other.service',
     );
-    const sound = await runNodePolicy(
-      {
-        mode: 'check',
-        source: { kind: 'directory', directory: sourceDir },
-        to: etcDir,
-        layout: path.join(root, 'absent-layout.json'),
-        historyDir: null,
-      },
-      { systemd: loadedProbe },
-    );
-    expect(sound.exitCode).toBe(0);
-    expect(sound.lines[0]).toContain(
-      'names every systemd stand: 1 paused by a release, 1 kept running in dev-stands.slice',
-    );
-
-    const unjudged = await runNodePolicy(
-      {
-        mode: 'check',
-        source: { kind: 'directory', directory: sourceDir },
-        to: etcDir,
-        layout: path.join(root, 'absent-layout.json'),
-        historyDir: null,
-      },
-      {
-        systemd: { inspectUnits: async () => null, sliceServices: async () => null },
-      },
-    );
-    expect(unjudged.exitCode).toBe(1);
-    expect(unjudged.lines[0]).toStartWith(
-      'release-memory.json: release-memory-unjudged:',
-    );
-
-    /* Legacy pauseLegacy key is refused by name. */
-    await writeFile(
-      path.join(sourceDir, 'release-memory.json'),
-      `${JSON.stringify({
-        schema: 'release-memory/v1',
-        pauseLegacy: [{ name: 'stand-a', reason: 'removed supervisor' }],
-      })}\n`,
-    );
-    const refusedLegacy = await runNodePolicy(
-      {
-        mode: 'check',
-        source: { kind: 'directory', directory: sourceDir },
-        to: etcDir,
-        layout: path.join(root, 'absent-layout.json'),
-        historyDir: null,
-      },
-      { systemd: loadedProbe },
-    );
-    expect(refusedLegacy.exitCode).toBe(1);
-    expect(refusedLegacy.lines[0]).toContain('pauseLegacy');
+    expect(unread.exitCode).toBe(1);
+    expect(unread.said).toContain('systemd');
+    expect(
+      readNodeSettings(
+        path.join(targetRoot, 'etc/stitchdevkit'),
+        (settings) => settings['pause-stands'],
+      ),
+    ).toEqual({ 'dev-web.service': 'holds 3 GiB' });
   });
 
   test('readNodeMemoryPauses and devkit stand-pauses surface configured systemd stands cleanly', async () => {
@@ -125,7 +95,7 @@ describe('release-memory/v1 systemd stand policy drift and CLI reporting', () =>
     await mkdir(policyDir, { recursive: true });
     await mkdir(stateRoot, { recursive: true });
     await writeFile(
-      path.join(policyDir, 'apps-profile.json'),
+      path.join(policyDir, 'profile.json'),
       JSON.stringify({
         schema: 'host-apps-profile/v1',
         mode: 'systemd',
@@ -134,27 +104,17 @@ describe('release-memory/v1 systemd stand policy drift and CLI reporting', () =>
         stateRoot,
       }),
     );
-    await writeFile(
-      path.join(policyDir, 'run-envelope.json'),
-      JSON.stringify({
-        schema: 'node-run-envelope/v2',
-        policy: {
-          admissionRoot: stateRoot,
-          concurrentRuns: 1,
-          budget: { memoryMb: 8_192, cpuPercent: 100, scratchMb: 1_024 },
-        },
-      }),
-    );
-    await writeFile(
-      path.join(policyDir, 'release-memory.json'),
-      JSON.stringify({
-        schema: 'release-memory/v1',
-        pauseSystemd: [{ unit: 'dev-web.service', reason: 'dev web holds 3 GiB' }],
-      }),
-    );
+    await writeNodeSettings(policyDir, {
+      'queue-folder': stateRoot,
+      places: 1,
+      'run-budget': { memoryMb: 8_192, cpuPercent: 100, scratchMb: 1_024 },
+    });
+    await writeNodeSettings(policyDir, {
+      'pause-stands': { 'dev-web.service': 'dev web holds 3 GiB' },
+    });
 
     const snapshot = await readNodeMemoryPauses({
-      profileFile: path.join(policyDir, 'apps-profile.json'),
+      profileFile: path.join(policyDir, 'profile.json'),
     });
     expect(snapshot.status).toBe('ok');
     if (snapshot.status === 'ok') {
@@ -183,8 +143,6 @@ describe('release-memory/v1 systemd stand policy drift and CLI reporting', () =>
         location: { targetRoot },
       }),
     ).toBe(0);
-    expect(standOut.join('')).toContain(
-      'configured in release-memory.json: dev web holds 3 GiB',
-    );
+    expect(standOut.join('')).toContain('in pause-stands: dev web holds 3 GiB');
   });
 });

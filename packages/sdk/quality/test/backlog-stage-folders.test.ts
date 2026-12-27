@@ -6,17 +6,12 @@ import { BacklogContractInputSchema } from '../src/backlog-contract-schema.ts';
 import { PassportCatalogSchema, PassportSchema } from '../src/passport-schema.ts';
 import { readPlanTasks } from '../src/plan-tasks.ts';
 import { inspectDocumentBody } from '../src/task-body-document.ts';
-import {
-  backlogProject,
-  categoryRequired,
-  categoryTask,
-} from './fixtures/backlog-project.ts';
+import { backlogProject, categoryTask } from './fixtures/backlog-project.ts';
 
 const valid = 'docs/backlog/planned/2026-11-04-result.md';
-const since = '2026-11-04 18:00 +07:00';
 
 test('hidden files share the checked denominator and a linked task is refused, never followed or skipped', async () => {
-  const p = await backlogProject(categoryRequired(since));
+  const p = await backlogProject();
   const direct = [
     'docs/backlog/planned/2026-11-04-visible.md',
     'docs/backlog/planned/.2026-11-04-hidden.md',
@@ -77,7 +72,7 @@ test('each misplaced task is named by file, including nested stages and a root o
 });
 
 test('outbox subtrees under documentation roots and README files are not tasks, retired backlog/outbox is refused, and a folder without a task is a named leftover', async () => {
-  const p = await backlogProject(categoryRequired(since));
+  const p = await backlogProject();
   await p.put(valid, categoryTask({ category: 'ops' }));
   for (const file of [
     'docs/backlog/README.md',
@@ -201,7 +196,7 @@ test('a removed lane declaration is refused by its owner, API and CLI, and passe
 });
 
 test('actual --write repairs a canonical neighbour and preserves all bytes of a misplaced task', async () => {
-  const p = await backlogProject(categoryRequired(since));
+  const p = await backlogProject();
   await p.put(valid, categoryTask({ category: 'fix' }));
   const misplaced = 'docs/backlog/runtime/2026-11-04-closed.md';
   const text = `${categoryTask({ category: 'fix', stage: 'done' }).replace(

@@ -1,10 +1,11 @@
-import { parseJsonOrNull, UtcInstantSchema } from 'stitchdevkit';
 import { z } from 'zod';
 import { describeNodeReleaseRollout } from '../packages/sdk/release/src/node/update/presentation.ts';
 import {
   type NodeUpdateScheduler,
   NodeUpdateSchedulerSchema,
 } from '../packages/sdk/release/src/node/update/scheduler-contract.ts';
+import { parseJsonOrNull } from '../packages/sdk/src/json-text.ts';
+import { UtcInstantSchema } from '../packages/sdk/src/wire-primitives.ts';
 import {
   type FleetNode,
   type Line,

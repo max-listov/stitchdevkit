@@ -217,11 +217,13 @@ export function describeBacklogContract(report: BacklogContractReport): string {
   if (report.findings.length === 0) {
     return `✅ backlog contract ${devkitVersion()}: ${report.tasks.size} tasks, every reference names a file${expandedRoots}${categories}${applied}${identity}${rawRootsNote}${pairedReposNote}${warningsSummary}${outside}${converted}${acceptedHistory}${prose}${unexamined}${unsettleable}${report.checkerOrigin}`;
   }
-  const lines = report.findings.map(
-    (finding) =>
-      `  ${finding.repairable ? '~' : '✗'} ${finding.file}:${finding.line} ${finding.reason}` +
-      `\n      ${finding.hint}`,
-  );
+  /* One hint under every finding it answers: a hundred tasks to rewrite read as a list of tasks. */
+  const lines = report.findings.map((finding, index) => {
+    const line = `  ${finding.repairable ? '~' : '✗'} ${finding.file}:${finding.line} ${finding.reason}`;
+    return report.findings[index + 1]?.hint === finding.hint
+      ? line
+      : `${line}\n      ${finding.hint}`;
+  });
   /*
    * Three counts, because they answer three different questions and a single
    * "N findings, M repairable" hides the third. A finding the tool cannot

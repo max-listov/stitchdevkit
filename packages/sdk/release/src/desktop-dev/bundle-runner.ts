@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { isProcessRunning } from 'stitchkit/process';
 import { sleepAbortable } from '../../../src/abortable-sleep.ts';
 import {
   ambientEnvironmentWithoutInspector,
@@ -6,7 +7,6 @@ import {
   runFiniteCommand,
 } from '../../../src/command.ts';
 import { lstatOrNull } from '../../../src/fs-presence.ts';
-import { processAlive } from '../../../src/os-errno.ts';
 import { type AppProcess, listAppProcessesByBundleId } from './app-process.ts';
 import {
   type BundleRunnerWatcherHandle,
@@ -159,7 +159,7 @@ function resolveRunnerPorts(
       }),
     gateProbes,
     signalPid: overrides.signalPid ?? defaultSignalPid,
-    isPidAlive: overrides.isPidAlive ?? processAlive,
+    isPidAlive: overrides.isPidAlive ?? isProcessRunning,
     isPidGone: overrides.isPidGone ?? ((pid) => processGone(pid, { env })),
     spawnParentExitWatcher:
       overrides.spawnParentExitWatcher ??

@@ -13,12 +13,12 @@ const tempRoot = temporaryRoots();
 const WORKSPACE_ROOT = path.resolve(import.meta.dir, '../../../..');
 const CLI_ENTRY = path.resolve(import.meta.dir, '../src/dev-stand/cli.ts');
 
-describe('devkit-dev CLI discovery, help, and explain --json', () => {
+describe('devkit dev CLI discovery, help, and explain --json', () => {
   test('devkit-dev --help exits 0 with canonical usage line, and missing command exits 1', async () => {
     const helpResult = await runProcess(['bun', CLI_ENTRY, '--help'], WORKSPACE_ROOT);
     expect(helpResult.exitCode).toBe(0);
     expect(helpResult.stdout).toContain(
-      'Usage: devkit-dev <explain|apply|up|down|restart|status|ready|ports|graph|logs|remove> [options]',
+      'Usage: devkit dev <explain|apply|up|down|restart|status|ready|ports|graph|logs|remove> [options]',
     );
 
     const missingResult = await runProcess(['bun', CLI_ENTRY], WORKSPACE_ROOT);
@@ -184,7 +184,7 @@ describe('devkit-dev CLI discovery, help, and explain --json', () => {
     /* Parked by the node: `restart` puts the dependencies back before a role starts, and a stand
        with no lockfile to install from is refused there, before its roles are touched. */
     const nodeState = path.join(host.driver.stateRoot, 'node');
-    const nodeProfile = path.join(host.driver.policyDir, 'apps-profile.json');
+    const nodeProfile = path.join(host.driver.policyDir, 'profile.json');
     await writeFile(
       nodeProfile,
       `${JSON.stringify({ schema: 'host-apps-profile/v1', mode: 'systemd', nodeId: 'test-dev-node', environment: 'development', stateRoot: nodeState })}\n`,

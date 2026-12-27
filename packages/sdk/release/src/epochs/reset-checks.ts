@@ -1,4 +1,4 @@
-import { lstatOrNull } from '../../../src/index.ts';
+import { lstatOrNull } from '../../../src/fs-presence.ts';
 import type { RouteLogWriterReceipt } from '../contract/route-logging.ts';
 import { restartOwnedLogGenerations } from '../node/logs/log-generation-owner.ts';
 import {

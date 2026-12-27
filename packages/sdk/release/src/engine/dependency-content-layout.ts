@@ -3,7 +3,8 @@ import { link, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { writeFileAtomic } from 'stitchkit/files';
-import { isMissing, mkdirExactMode } from '../../../src/index.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { isMissing } from '../../../src/fs-presence.ts';
 import type { DependencyContentManifest } from './dependency-content-manifest.ts';
 
 export function storeLayout(stateRoot: string) {

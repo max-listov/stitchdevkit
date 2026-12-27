@@ -7,22 +7,24 @@ import {
 } from '../../../../test/fixtures/run-process.ts';
 import { absentPath, temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
+import { defineDesktopDevStack } from '../src/desktop-dev/contract.ts';
 import {
-  type BuildActivityStatus,
   createDesktopDevControl,
-  type DesktopDevManagerDriver,
-  type DevServerHttpProbeResult,
-  defineDesktopDevStack,
   formatDesktopDevStatus,
   formatDevServerProbe,
+} from '../src/desktop-dev/control.ts';
+import { isDesktopDevError } from '../src/desktop-dev/errors.ts';
+import type { DesktopDevManagerDriver } from '../src/desktop-dev/manager.ts';
+import {
+  type BuildActivityStatus,
   inspectBuildActivity,
-  isDesktopDevError,
   isNativeBuildCommand,
   parseLsofPids,
   readDevOverlayUrl,
   readLogTail,
   waitForDesktopDevReady,
-} from '../src/desktop-dev/index.ts';
+} from '../src/desktop-dev/readiness.ts';
+import type { DevServerHttpProbeResult } from '../src/desktop-dev/vite-probe.ts';
 
 const tempRoot = temporaryRoots();
 

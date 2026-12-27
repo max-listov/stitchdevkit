@@ -1,15 +1,17 @@
 import { extractEnvironmentFlag } from '../app/release-env-flag.ts';
-import { DEVKIT_RELEASES_USAGE } from '../cli/releases.ts';
-import { DEVKIT_ROLLBACK_USAGE } from '../cli/rollback.ts';
 import { DEVKIT_SETUP_USAGE } from '../cli/setup-contract.ts';
-import { DESKTOP_RELEASE_USAGE } from '../desktop/desktop-release-command.ts';
-import { EPOCH_USAGE } from '../epochs/repo-cli.ts';
-import { LAUNCH_DIFF_USAGE } from '../launch-diff/command.ts';
-import { RELEASE_GATE_USAGE } from '../runner/runner-gate.ts';
 import { deployUsage } from '../transports/schemas.ts';
-import { RELEASE_CHECK_USAGE } from './check.ts';
-import { RELEASE_EXPLAIN_USAGE } from './project-explain-cli.ts';
-import { RELEASE_TERMINAL_RESULT_USAGE } from './terminal-result.ts';
+import {
+  DESKTOP_RELEASE_USAGE,
+  DEVKIT_RELEASES_USAGE,
+  DEVKIT_ROLLBACK_USAGE,
+  EPOCH_USAGE,
+  LAUNCH_DIFF_USAGE,
+  RELEASE_CHECK_USAGE,
+  RELEASE_EXPLAIN_USAGE,
+  RELEASE_GATE_USAGE,
+  RELEASE_TERMINAL_RESULT_USAGE,
+} from './command-usages.ts';
 
 function hasHelpFlagBeforeSeparator(args: readonly string[]): boolean {
   for (const token of args) {
@@ -44,7 +46,7 @@ export function offlineReleaseSubcommandHelp(
     return 'Usage: devkit release bundle\n\nBuild the runner bundle the node executes.';
   }
   if (command === 'first-host') {
-    return 'Usage: devkit release first-host [--prepare] [--json]\n\nCheck (or prepare) node readiness before the first release.';
+    return 'Usage: devkit release first-host [--prepare] [--local] [--json]\n\nCheck (or prepare) node readiness before the first release.';
   }
   if (command === 'adopt') {
     return 'Usage: devkit release adopt\n\nRead the installed package and declaration of a managed application; writes nothing.';
@@ -93,7 +95,7 @@ export function releaseProjectUsage(program: string): string {
     '  bundle       build the runner bundle the node executes',
     '  adopt        read the installed package and the declaration of a managed application; writes nothing',
     '  bind         bind an environment of this project to a node: bind <env> --node <ssh alias>',
-    '  setup        complete first release in one command: bind, first-host, env, deploy',
+    '  setup        complete first release in one command: bind, address, first-host, env, deploy',
     '  releases     list active and retained releases for this deployment [--json]',
     '  rollback     roll back to a retained release (auto-selects previous when SHA is omitted) [--json]',
     '  env          manage deployment environment keys without printing secret values (<list|set|unset|diff>)',

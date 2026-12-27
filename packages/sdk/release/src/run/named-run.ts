@@ -19,6 +19,7 @@ import {
   type RunProgressVisibility,
 } from '../../../src/run-progress-contract.ts';
 import { resolveStandaloneProgressContext } from '../../../src/run-progress-store.ts';
+import { runNamedEnvironment } from '../process/run-process-names.ts';
 import { passportProjectOf } from '../product/passport-project.ts';
 import { NamedRunIdSchema, NodeNamedRunSchema } from './named-run-contract.ts';
 import {
@@ -96,7 +97,13 @@ export async function withNamedRun<T>(
   },
   action: (run: UnmanagedNodeRun) => Promise<T>,
 ): Promise<T> {
-  const ambient = input.ambientEnvironment ?? Bun.env;
+  const report = input.report ?? console.error;
+  const ambient = await runNamedEnvironment({
+    label: input.label,
+    projectId: input.projectId ?? null,
+    environment: input.ambientEnvironment ?? Bun.env,
+    report,
+  });
   const runAction = (
     id?: string,
     progress?: { root: string; visibility: RunProgressVisibility } | null,
@@ -127,7 +134,6 @@ export async function withNamedRun<T>(
           : {}),
       }),
     });
-  const report = input.report ?? console.error;
   let directory: string;
   let record: NamedRunRecord;
   let release: () => Promise<void>;
@@ -196,7 +202,8 @@ export async function withNamedRun<T>(
       : undefined;
   try {
     return await tellingFailure(
-      progressTarget === null
+      /* A wait is neither a failure to tell nor a time to compare the next one with. */
+      progressTarget === null || input.kind === 'wait'
         ? null
         : {
             ...progressTarget,

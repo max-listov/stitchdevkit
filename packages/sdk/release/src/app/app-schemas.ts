@@ -6,6 +6,7 @@ import {
   addSquashedVerdictOverlapIssues,
   PrismaSquashedMigrationsSchema,
 } from '../adapters/prisma-migrations.ts';
+import { ReviewedMigrationSchema } from '../adapters/sqlite-migrations.ts';
 import type { ReleaseProbe } from '../contract/adapters.ts';
 import { type HttpProbeHeaders, HttpProbeHeadersSchema } from '../contract/boot-probe.ts';
 import {
@@ -27,9 +28,11 @@ import {
 } from '../contract/routing.ts';
 import { RuntimeResourceBudgetSchema } from '../contract/runtime-manifest.ts';
 import { SingleInstanceSchema } from '../contract/single-instance.ts';
+import { StaticServingSchema } from '../contract/static-site-contract.ts';
 import {
   DevStandBootPolicySchema,
   DevStandPlatformsListSchema,
+  DevStandProcessNameSchema,
   DevStandProcessTypeSchema,
   DevStandProfilesListSchema,
 } from '../dev-stand/platform-schemas.ts';
@@ -103,6 +106,8 @@ const AppRoleDevConfigSchema = z.strictObject({
   profiles: DevStandProfilesListSchema.optional(),
   /** Optional macOS `launchd` `ProcessType` (darwin roles only). */
   processType: DevStandProcessTypeSchema.optional(),
+  /** The name macOS shows for the processes of the service, when its unit is too long to be one. */
+  processName: DevStandProcessNameSchema.optional(),
   /** Boot auto-start policy (`auto` or `manual`). */
   boot: DevStandBootPolicySchema.optional(),
   /** Fixed local development port override for listening roles; falls back to `.passport.json` development placement or dynamic reservation. */
@@ -194,7 +199,7 @@ const RoleCommon = {
   probes: RoleProbeListSchema.optional(),
   /** Declared probe ids attached selectively to this role's component when `universalProbes` is set. */
   componentProbes: z.array(KebabIdentifierSchema).optional(),
-  /** Local DEV stand configuration for `devkit-dev`. */
+  /** Local DEV stand configuration for `devkit dev`. */
   dev: AppRoleDevSchema.optional(),
   /** What this role's own build and gates need, overriding the app's `resourceLimits`. */
   resourceLimits: ManagedApplicationResourceLimitsSchema.optional(),
@@ -282,13 +287,53 @@ export const TelegramBotSchema = z
     path: ['dev', 'port'],
   });
 
+/**
+ * A site of ready files. On a stand it is a dev server; in a release it is the directory its
+ * package's `build` leaves, which the node's web server answers from, so no process runs for it.
+ */
+export const StaticSiteSchema = z.strictObject({
+  preset: z.literal('staticSite'),
+  dir: RoleCommon.dir,
+  inputs: RoleCommon.inputs,
+  resourceLimits: RoleCommon.resourceLimits,
+  componentProbes: RoleCommon.componentProbes,
+  dev: RoleCommon.dev,
+  /** The directory the build leaves, inside the package. */
+  output: RelativePathSchema.default('dist'),
+  /** `/about` answers with `about.html` or `about/index.html`: one address per page. */
+  cleanUrls: StaticServingSchema.shape.cleanUrls.unwrap().default(true),
+  immutablePrefixes: StaticServingSchema.shape.immutablePrefixes,
+  notFoundPage: StaticServingSchema.shape.notFoundPage,
+  /** The variable the dev server of a stand is told its port in. */
+  portEnvironmentName: ListeningRole.portEnvironmentName,
+  routes: AppStaticRoutesDeclarationSchema.refine(
+    (routes) => routes === false || routes.length === 1,
+    { error: 'a site answers at the root of its domains, so it has one route' },
+  ).optional(),
+  tls: ListeningRole.tls,
+});
+export type StaticSiteRole = z.infer<typeof StaticSiteSchema>;
+
 export const AppRoleSchema = z.discriminatedUnion('preset', [
   BunApiSchema,
   NextAppSchema,
   BunWorkerSchema,
   TelegramBotSchema,
+  StaticSiteSchema,
 ]);
 export type AppRole = z.infer<typeof AppRoleSchema>;
+/** A role a process runs for on the node. */
+export type AppProcessRole = Exclude<AppRole, StaticSiteRole>;
+type AppHttpRole = Extract<AppRole, { preset: 'bunApi' | 'nextApp' }>;
+
+export function isStaticSite(role: AppRole): role is StaticSiteRole {
+  return role.preset === 'staticSite';
+}
+
+/** Whether a process of the role answers HTTP on the port the node issues it. */
+export function isHttpRole(role: AppRole): role is AppHttpRole {
+  return role.preset === 'bunApi' || role.preset === 'nextApp';
+}
 
 export const AppReleaseTransitionSchema = z.strictObject({
   stateDirectory: CanonicalRelativePosixPathSchema,
@@ -346,3 +391,32 @@ export const PrismaMigrationSchema = z
     addSquashedVerdictOverlapIssues(value, ctx);
   });
 export type PrismaMigration = z.infer<typeof PrismaMigrationSchema>;
+
+export const SqliteDatabaseSchema = z.strictObject({
+  kind: z.literal('sqlite'),
+  /**
+   * The migrations (`<dir>/<name>/migration.sql`, by name), relative to the root. The release
+   * applies them, all pending ones in one transaction. Absent when the application applies its
+   * own tables as it opens the file.
+   */
+  dir: CanonicalRelativePosixPathSchema.optional(),
+  /** The file, relative to the deployment's state root; its top directory is kept across releases. */
+  file: CanonicalRelativePosixPathSchema.refine((file) => file.includes('/'), {
+    error:
+      'an SQLite file lies in a directory of its own, because SQLite writes beside it',
+  }).default('data/app.sqlite'),
+  /** The variable every role is told the path of the file in. */
+  env: EnvironmentNameSchema.default('DATABASE_PATH'),
+  /** Migrations a person read and admits although their SQL takes something away. */
+  reviewed: z.array(ReviewedMigrationSchema).optional(),
+  /** Globs selecting database work in place of the migrations; every path when there are none. */
+  inputs: z.array(z.string().min(1)).min(1).optional(),
+});
+export type SqliteDatabase = z.infer<typeof SqliteDatabaseSchema>;
+
+/** The database of an application, and who changes its tables. */
+export const AppDatabaseSchema = z.discriminatedUnion('kind', [
+  PrismaMigrationSchema,
+  SqliteDatabaseSchema,
+]);
+export type AppDatabaseDeclaration = z.infer<typeof AppDatabaseSchema>;

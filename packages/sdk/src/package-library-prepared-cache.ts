@@ -11,7 +11,7 @@ import type { AppIconBuild } from './package-app-icon.ts';
 import { packageManifestVersionlessDigest } from './package-library-emit-cache.ts';
 import {
   copyLibraryTree,
-  inLibraryBatches,
+  forEachLibraryFile,
   libraryTreeDigests,
 } from './package-library-files.ts';
 import { installedPackageNotices, installedPackageRoot } from './package-notices.ts';
@@ -123,7 +123,7 @@ async function embeddedInstalledFiles(read: readonly string[]): Promise<string[]
 
 async function fileDigests(files: readonly string[]): Promise<Record<string, string>> {
   const digests: Record<string, string> = {};
-  await inLibraryBatches(files, async (file) => {
+  await forEachLibraryFile(files, async (file) => {
     digests[file] = sha256Hex(await readFile(file));
   });
   return Object.fromEntries(

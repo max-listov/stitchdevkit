@@ -1,8 +1,4 @@
-import { createServer } from 'node:net';
-import path from 'node:path';
-import { readTextOrNull } from '../../../src/fs-presence.ts';
-import { parseJsonOrNull } from '../../../src/json-text.ts';
-import type { AppRole } from '../app/app-schemas.ts';
+import { type AppRole, isHttpRole, isStaticSite } from '../app/app-schemas.ts';
 import { liveAppTree } from '../app/app-tree.ts';
 import { readOptionalAppPassportPlacements } from '../app/app-workspace.ts';
 import type { AppDeclaration } from '../app/define-app.ts';
@@ -16,42 +12,22 @@ import {
   writeDeploymentReservationRegistryUnderLock,
 } from '../deployment/reservation-registry.ts';
 import { decideDeploymentPort } from '../deployment/reservations.ts';
-import {
-  NODE_PROFILE_FILE,
-  NodeProfileSchema,
-} from '../node/policy/node-profile-contract.ts';
+import { probePortToIssue } from '../node/local-port-ownership.ts';
+import { readNodeSettings } from '../node/settings/node-settings.ts';
 import { withNodeStateLock } from '../node/state-lock.ts';
 import { filterCanonicalPlacements } from '../release/passport-read.ts';
 import { DevStandRunnerRefusal } from './contract.ts';
 
-async function readOptionalNodePortRange(policyDir: string): Promise<PortRange> {
-  const raw = await readTextOrNull(path.join(policyDir, NODE_PROFILE_FILE));
-  if (raw === null) return DEFAULT_RESERVATION_RANGE;
-  const parsed = NodeProfileSchema.safeParse(parseJsonOrNull(raw));
-  return parsed.success && parsed.data.ports !== undefined
-    ? parsed.data.ports
-    : DEFAULT_RESERVATION_RANGE;
+function nodePortRange(settingsDirectory: string): PortRange {
+  return (
+    readNodeSettings(settingsDirectory, (settings) => settings['app-ports']) ??
+    DEFAULT_RESERVATION_RANGE
+  );
 }
 
-function probeLoopbackTcpPort(port: number): Promise<'free' | 'occupied'> {
-  return new Promise((resolve) => {
-    const server = createServer();
-    server.unref();
-    server.once('error', () => {
-      resolve('occupied');
-    });
-    server.once('listening', () => {
-      server.close(() => resolve('free'));
-    });
-    server.listen(port, '127.0.0.1');
-  });
-}
-
-/** The environment variable a listening role reads its port from, or undefined for non-listening roles. */
+/** The variable a role that listens on a stand reads its port from; a site does, through its dev server. */
 export function listeningPortEnvironmentName(role: AppRole): string | undefined {
-  return role.preset === 'bunApi' || role.preset === 'nextApp'
-    ? role.portEnvironmentName
-    : undefined;
+  return isHttpRole(role) || isStaticSite(role) ? role.portEnvironmentName : undefined;
 }
 
 function reservationVariableForRole(
@@ -127,7 +103,7 @@ async function reserveDevelopmentPorts(input: {
   persist: boolean;
 }): Promise<Record<string, number>> {
   if (input.roles.length === 0) return {};
-  const range = await readOptionalNodePortRange(input.policyDir);
+  const range = nodePortRange(input.policyDir);
   const decideAll = async (
     baseProbe: ((port: number) => Promise<'free' | 'occupied'>) | undefined,
   ) => {
@@ -170,7 +146,7 @@ async function reserveDevelopmentPorts(input: {
   return await withNodeStateLock(
     { stateRoot: input.stateRoot, name: 'deployment-reservations' },
     async () => {
-      const result = await decideAll(probeLoopbackTcpPort);
+      const result = await decideAll((port) => probePortToIssue(port));
       if (result.changed) {
         await writeDeploymentReservationRegistryUnderLock(
           input.stateRoot,

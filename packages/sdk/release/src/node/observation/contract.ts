@@ -4,6 +4,10 @@ import {
   type ScopedContractDef,
 } from 'stitchkit/contract';
 import { z } from 'zod';
+import {
+  NODE_RELEASE_HISTORY_READ,
+  NodeReleaseHistoryReadInputSchema,
+} from '../../release-history/contract.ts';
 import { NODE_TRAFFIC_SWITCH_READ } from '../../traffic-switch/node-report.ts';
 import { NODE_DEV_STANDS_READ } from '../dev-stands/contract.ts';
 import { NODE_EVENTS_READ, NodeEventsReadInputSchema } from '../events/contract.ts';
@@ -88,7 +92,7 @@ const NodeReleaseLiveLogReadRequestSchema = RequestIdentitySchema.extend(
   NodeReleaseLiveLogReadInputSchema.shape,
 ).strict();
 /*
- * The four node-contract reads tolerate unknown future fields at the transport edge so the
+ * The five node-contract reads tolerate unknown future fields at the transport edge so the
  * processor can strip and echo them back in `ignoredFields` without breaking forward evolution.
  */
 const NodeSnapshotReadWireInputSchema = z.looseObject({
@@ -106,6 +110,10 @@ const NodeTargetLogReadWireInputSchema = z.looseObject({
 const NodeRouteLogsReadWireInputSchema = z.looseObject({
   requestId: z.uuid(),
   ...NodeRouteLogsReadInputSchema.shape,
+});
+const NodeReleaseHistoryReadWireInputSchema = z.looseObject({
+  requestId: z.uuid(),
+  ...NodeReleaseHistoryReadInputSchema.shape,
 });
 
 /**
@@ -161,6 +169,7 @@ type ObservationEndpoints = {
   [NODE_EVENTS_READ]: ReadEndpoint<typeof NodeEventsReadWireInputSchema>;
   [NODE_TARGET_LOG_READ]: ReadEndpoint<typeof NodeTargetLogReadWireInputSchema>;
   [NODE_ROUTE_LOGS_READ]: ReadEndpoint<typeof NodeRouteLogsReadWireInputSchema>;
+  [NODE_RELEASE_HISTORY_READ]: ReadEndpoint<typeof NodeReleaseHistoryReadWireInputSchema>;
   'worktree-observe': EndpointDef & {
     method: 'POST';
     effect: 'read';
@@ -373,6 +382,16 @@ export const nodeObservationContract: ScopedContractDef<
       path: '/node-route-logs-read',
       desc: 'Read bounded L7 HTTP request logs and sliding latency/status aggregates from the traffic switch and project nginx access logs',
       input: NodeRouteLogsReadWireInputSchema,
+      output: ResponseSchema,
+      maxJsonBodyBytes: NODE_OBSERVATION_MAX_REQUEST_BYTES,
+      timeout: NODE_OBSERVATION_TIMEOUT_MS,
+    },
+    [NODE_RELEASE_HISTORY_READ]: {
+      method: 'POST',
+      effect: 'read',
+      path: '/node-release-history-read',
+      desc: 'Read the releases this machine made, deployments and publications: a page of the list, or what changed since a mark',
+      input: NodeReleaseHistoryReadWireInputSchema,
       output: ResponseSchema,
       maxJsonBodyBytes: NODE_OBSERVATION_MAX_REQUEST_BYTES,
       timeout: NODE_OBSERVATION_TIMEOUT_MS,

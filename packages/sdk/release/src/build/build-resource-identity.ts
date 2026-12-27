@@ -1,4 +1,4 @@
-import { canonicalDigest } from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
 import type { ReleaseProject } from '../contract/project.ts';
 
 /** Only opt-in declarations add identity; unmodified candidates retain their shape. */

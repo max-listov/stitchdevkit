@@ -1,13 +1,12 @@
-import type { Actor } from '../../../src/actor.ts';
-import { hostAppsPlatformPaths } from '../host-apps/paths.ts';
-import type { NodeReleaseRun } from '../node/release/runs.ts';
+import { isUnknownEnumValue } from '../contract/node-contract-shape.ts';
+import { actorName } from '../node/history-table.ts';
 import {
-  NodeReleaseRunsReadResultSchema,
-  runNodeReleaseRunsRead,
-} from '../node/release/runs-read-cli.ts';
-import type { PublicationRun } from '../publication/observation-contract.ts';
-import { openPublicationTail } from '../publication/runs-cursor.ts';
-import { readPublicationRunsFromTail } from '../publication/runs-read.ts';
+  MAX_RELEASE_PAGE,
+  NodeReleaseHistoryPageSchema,
+  type NodeReleaseOutcome,
+  type NodeReleaseSummary,
+} from '../release-history/contract.ts';
+import { readNodeReleases } from '../release-history/read.ts';
 
 export interface AppsReleaseStageTiming {
   readonly stage: string;
@@ -30,7 +29,6 @@ export interface AppsReleaseEntry {
   readonly durationMs: number | null;
   readonly stages: readonly AppsReleaseStageTiming[];
   readonly actorLabel: string | null;
-  readonly eventsCount: number | null;
 }
 
 export interface AppsReleaseTrend {
@@ -50,118 +48,60 @@ export interface AppsReleaseTrend {
 
 const SPARKLINE_BLOCKS = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 const MAX_SPARKLINE_SAMPLES = 16;
-const RECENT_PUBLICATION_RECORD_WINDOW = 500;
 
-function formatActor(actor: Actor | undefined): string | null {
-  if (!actor || actor.kind === 'unknown') return null;
-  if (actor.kind === 'human') return actor.name;
-  if (actor.kind === 'agent') {
-    return actor.model ? `${actor.harness} (${actor.model})` : actor.harness;
-  }
-  return actor.workflow ? `${actor.provider}/${actor.workflow}` : actor.provider;
-}
+const STATUS_OF: Readonly<Record<NodeReleaseOutcome, AppsReleaseEntry['status']>> = {
+  'not-launched': 'running',
+  running: 'running',
+  verified: 'verified',
+  failed: 'failed',
+  rejected: 'failed',
+  abandoned: 'abandoned',
+  superseded: 'abandoned',
+  rehearsed: 'other',
+  'no-op': 'other',
+};
 
-function mapNodeReleaseStatus(run: NodeReleaseRun): AppsReleaseEntry['status'] {
-  if (run.state === 'verified') return 'verified';
-  if (run.state === 'failed' || run.state === 'rejected') return 'failed';
-  if (run.state === 'abandoned') return 'abandoned';
-  if (!run.terminal) return 'running';
-  return 'other';
-}
-
-/** Normalize a `node-release-runs/v2` deployment run into the unified console release shape. */
-export function normalizeNodeReleaseRun(
-  run: NodeReleaseRun,
+/** A release of a machine's history in the shape the console shows, a deployment or a publication. */
+export function releaseEntryOf(
+  release: NodeReleaseSummary,
   nodeId: string,
 ): AppsReleaseEntry {
-  const versionFromProduct = run.productRelease?.release.version ?? null;
-  const versionFromContent =
-    run.releaseContent?.status === 'declared'
-      ? (run.releaseContent.units[0]?.version ?? null)
-      : null;
-  const version = versionFromProduct ?? versionFromContent;
-  const startMs = Date.parse(run.startedAt);
-  const endMs = Date.parse(run.lastEventAt);
-  const measuredMs =
-    run.terminal && Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs
-      ? endMs - startMs
-      : null;
-  const id = `node:${nodeId}:${run.identity.projectId}:${run.identity.deploymentId}:${run.identity.environment}:${run.invocationId}:${run.attemptId ?? '-'}`;
+  const { identity, actor } = release;
+  const [place, environment] =
+    'registry' in identity
+      ? [identity.packageName, identity.registry]
+      : [identity.deploymentId, identity.environment];
   return {
-    id,
-    projectId: run.identity.projectId,
-    environment: run.identity.environment,
-    nodeId,
-    version,
-    previousVersion: null,
-    sha: run.sha,
-    status: mapNodeReleaseStatus(run),
-    stage: run.stage,
-    startedAt: run.startedAt,
-    finishedAt: run.terminal ? run.lastEventAt : null,
-    durationMs: measuredMs,
-    stages: [],
-    actorLabel: null,
-    eventsCount: run.events,
-  };
-}
-
-/** Normalize a `publication-runs/v2` publication run with per-stage timing breakdown. */
-export function normalizePublicationRun(
-  run: PublicationRun,
-  nodeId: string,
-): AppsReleaseEntry {
-  const byStage = new Map<string, { durationMs: number | null; state: string }>();
-  for (const event of run.stages) {
-    const existing = byStage.get(event.stage);
-    const nextDuration =
-      event.state === 'superseded'
-        ? (existing?.durationMs ?? null)
-        : (event.durationMs ?? existing?.durationMs ?? null);
-    byStage.set(event.stage, { durationMs: nextDuration, state: event.state });
-  }
-  const orderedNames: string[] = [];
-  for (const name of run.plannedStages) {
-    if (byStage.has(name)) orderedNames.push(name);
-  }
-  for (const name of byStage.keys()) {
-    if (!orderedNames.includes(name)) orderedNames.push(name);
-  }
-  const stages: AppsReleaseStageTiming[] = orderedNames.map((stage) => {
-    const info = byStage.get(stage);
-    return {
-      stage,
-      durationMs: info?.durationMs ?? null,
-      ...(info ? { state: info.state } : {}),
-    };
-  });
-  const status: AppsReleaseEntry['status'] =
-    run.state === 'verified'
-      ? 'verified'
-      : run.state === 'failed'
-        ? 'failed'
-        : run.state === 'running'
-          ? 'running'
-          : 'abandoned';
-  const durationMs = run.durationMs ?? run.timing?.totalMs ?? null;
-  const environment = run.identity.registry || 'publication';
-  return {
-    id: `pub:${nodeId}:${run.identity.projectId}:${environment}:${run.invocationId}`,
-    projectId: run.identity.projectId,
+    id: `${nodeId}:${release.id}:${place}`,
+    projectId: identity.projectId,
     environment,
     nodeId,
-    version: run.productRelease?.release.version ?? run.version,
+    version: release.version,
     previousVersion: null,
-    sha: run.sha,
-    status,
-    stage: run.stage,
-    startedAt: run.startedAt,
-    finishedAt: run.state === 'running' ? null : run.updatedAt,
-    durationMs,
-    stages,
-    actorLabel: formatActor(run.actor),
-    eventsCount: run.stages.length,
+    sha: release.sha,
+    status: isUnknownEnumValue(release.outcome) ? 'other' : STATUS_OF[release.outcome],
+    stage: release.stage,
+    startedAt: release.startedAt,
+    finishedAt: release.finishedAt,
+    durationMs: release.durationMs,
+    stages: release.stages.map(({ name, state, durationMs }) => ({
+      stage: name,
+      durationMs,
+      state: isUnknownEnumValue(state) ? state.raw : state,
+    })),
+    actorLabel: actor === null || actor.kind === 'unknown' ? null : actorName(actor),
   };
+}
+
+/** The releases of another machine, from the page of history it printed. */
+export function releaseEntriesOfPage(
+  page: unknown,
+  nodeId: string,
+): readonly AppsReleaseEntry[] {
+  const parsed = NodeReleaseHistoryPageSchema.safeParse(page);
+  return parsed.success
+    ? parsed.data.releases.map((release) => releaseEntryOf(release, nodeId))
+    : [];
 }
 
 function compareIsoTimestamp(left: string, right: string): number {
@@ -314,56 +254,13 @@ export function computeReleaseDurationTrend(
   };
 }
 
-/** Read recent local publication runs (tail window) and local node release runs without throwing. */
+/** The latest releases of this machine, from its history. */
 export async function readLocalReleaseEntries(
   localNodeId: string,
-  options: { readonly publicationRoot?: string } = {},
 ): Promise<readonly AppsReleaseEntry[]> {
-  const entries: AppsReleaseEntry[] = [];
-  const pubRoot = options.publicationRoot ?? hostAppsPlatformPaths({}).publicationRoot;
-
-  try {
-    const tail = await openPublicationTail({
-      root: pubRoot,
-      limit: RECENT_PUBLICATION_RECORD_WINDOW,
-    });
-    if (tail.status === 'ok' && tail.names.length > 0) {
-      const windowNames = tail.names.slice(-RECENT_PUBLICATION_RECORD_WINDOW);
-      const { digest: _dropped, ...tailBase } = tail;
-      const page = await readPublicationRunsFromTail({
-        ...tailBase,
-        names: windowNames,
-        limit: RECENT_PUBLICATION_RECORD_WINDOW,
-        ownerCursor: null,
-        cursor: null,
-      });
-      if (page.status === 'ok') {
-        for (const run of page.runs) {
-          entries.push(normalizePublicationRun(run, localNodeId));
-        }
-      }
-    }
-  } catch {
-    // tolerates: absent or unreadable local publication journal still leaves node releases usable.
-  }
-
-  try {
-    let raw = '';
-    await runNodeReleaseRunsRead({
-      args: ['--format', 'json', '--pages', '5'],
-      write: (chunk) => {
-        raw += chunk;
-      },
-    });
-    const parsed = NodeReleaseRunsReadResultSchema.safeParse(JSON.parse(raw));
-    if (parsed.success) {
-      for (const run of parsed.data.runs) {
-        entries.push(normalizeNodeReleaseRun(run, localNodeId));
-      }
-    }
-  } catch {
-    // tolerates: host without a local node-release observation journal returns no node release entries.
-  }
-
-  return linkPreviousVersions(entries);
+  // tolerates: a history this account may not read; the console shows the applications without it.
+  const page = await readNodeReleases({ limit: MAX_RELEASE_PAGE }).catch(() => null);
+  return linkPreviousVersions(
+    (page?.releases ?? []).map((release) => releaseEntryOf(release, localNodeId)),
+  );
 }

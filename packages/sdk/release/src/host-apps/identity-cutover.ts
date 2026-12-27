@@ -4,10 +4,8 @@ import {
   deploymentReservationFile,
   writeDeploymentReservationRegistryUnderLock,
 } from '../deployment/reservation-registry.ts';
-import {
-  deploymentRootRegistryFile,
-  writeDeploymentRootRegistryUnderLock,
-} from '../deployment/roots.ts';
+import { deploymentRootRegistryFile } from '../deployment/root-registry-file.ts';
+import { writeDeploymentRootRegistryUnderLock } from '../deployment/roots.ts';
 import { withObservationJournalLock } from '../node/observation/observation-journal.ts';
 import { withNodeStateLock } from '../node/state-lock.ts';
 import {

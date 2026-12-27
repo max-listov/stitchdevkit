@@ -1,7 +1,8 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileSha256, PackageArtifactManifestSchema } from 'stitchdevkit';
+import { fileSha256 } from '../packages/sdk/src/file-sha256.ts';
+import { PackageArtifactManifestSchema } from '../packages/sdk/src/package-artifact.ts';
 import { qualifiedSourceTree } from '../packages/sdk/test/fixtures/qualified-suite.ts';
 import { packRelease } from '../scripts/pack-release.ts';
 import { runReleaseSmoke } from '../scripts/release-smoke.ts';

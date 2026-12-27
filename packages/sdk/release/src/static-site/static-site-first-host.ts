@@ -6,12 +6,18 @@ import {
   STAGE_OUTPUT_MAX_BYTES,
   STAGE_QUERY_TIMEOUT_MS,
 } from '../engine/command.ts';
+import {
+  accessToolsPackage,
+  DEPLOYMENT_ACCESS_TOOLS,
+} from '../engine/deployment-access.ts';
+import { prepareFirstHostUnderLock } from '../node/first-host-prepare-locked.ts';
 import { readReleasePlacements } from '../release/passport-read.ts';
 import { buildRemoteShellCommand } from '../transports/remote-shell.ts';
 import { runServingRunner } from '../transports/serving-runner.ts';
 import { targetSsh } from '../transports/target-ssh.ts';
 import {
   describeStaticSiteHostReadiness,
+  inspectStaticSiteHost,
   type StaticSiteHostCheck,
   type StaticSiteHostReadiness,
   StaticSiteHostReadinessSchema,
@@ -86,6 +92,77 @@ async function nodeChecks(
   return StaticSiteHostReadinessSchema.parse(JSON.parse(asked.stdout)).checks;
 }
 
+/** What stands in for the profile and the nginx of a node that is this machine. */
+type ThisNode = Pick<
+  Parameters<typeof inspectStaticSiteHost>[0],
+  'profileFile' | 'surface'
+>;
+
+const NODE_TOOLS = ['bun', 'git', 'tar', ...DEPLOYMENT_ACCESS_TOOLS] as const;
+
+/** The same answer on a node that is this machine: read here, with no SSH to itself. */
+async function thisNodeChecks(
+  config: ReleaseDeployConfig,
+  domains: readonly string[],
+  thisNode: ThisNode,
+  prepare: boolean,
+): Promise<StaticSiteHostCheck[]> {
+  const absent = NODE_TOOLS.filter((tool) => Bun.which(tool) === null);
+  if (absent.length > 0) return [absentTools(absent, 'this machine')];
+  if (prepare) await prepareFirstHostUnderLock({ project: config.project });
+  return (await inspectStaticSiteHost({ ...thisNode, project: config.project, domains }))
+    .checks;
+}
+
+function absentTools(tools: readonly string[], node: string): StaticSiteHostCheck {
+  const named = tools.join(', ');
+  return {
+    id: 'node-tools',
+    status: 'missing',
+    detail: `${node} has no ${named} on the PATH`,
+    remediation: `Install ${named} on ${node} where a non-interactive shell finds them${accessToolsPackage(tools)}`,
+  };
+}
+
+/** The answer of a node reached over SSH. */
+async function boundNodeChecks(
+  config: ReleaseDeployConfig,
+  domains: readonly string[],
+  executables: { ssh?: string; scp?: string } | undefined,
+  prepare: boolean,
+): Promise<StaticSiteHostCheck[]> {
+  /* The runner is run by bun; a node without it is told so before a runner is staged for nothing. */
+  const asked = await targetSsh({
+    ssh: executables?.ssh ?? 'ssh',
+    target: config.project,
+    remote: buildRemoteShellCommand([
+      'bash',
+      '-c',
+      `for tool in ${NODE_TOOLS.join(' ')}; do command -v "$tool" >/dev/null || echo "$tool"; done`,
+    ]),
+  });
+  const tools = await runStageCommand({
+    command: asked.command,
+    args: asked.args,
+    cwd: config.projectRoot,
+    descendants: asked.descendants,
+    timeoutMs: STAGE_QUERY_TIMEOUT_MS,
+    output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
+  });
+  if (tools.exitCode !== 0)
+    return [
+      {
+        id: 'node-tools',
+        status: 'missing',
+        detail: `${config.project.sshHost} did not answer over ssh: ${tools.stderr || 'no output'}`,
+        remediation: `Make ${config.project.sshHost} answer a non-interactive ssh command from this machine`,
+      },
+    ];
+  const absent = tools.stdout.split('\n').filter(Boolean);
+  if (absent.length > 0) return [absentTools(absent, config.project.sshHost)];
+  return await nodeChecks(config, domains, executables, prepare);
+}
+
 /**
  * Ask the node whether it is ready for the first release of this site, from the machine that
  * will deploy it.
@@ -94,9 +171,12 @@ async function nodeChecks(
  * stages it and removed afterwards: the node reads its own profile, its own nginx and its own
  * disk, with the code that will later install the route. Nothing on the node is changed unless
  * `--prepare` is passed to create the bare repository and empty product release registry.
+ *
+ * `thisNode` says that the node is this machine: the same questions are asked here.
  */
 export async function runStaticSiteFirstHostCommand(input: {
   config: ReleaseDeployConfig;
+  thisNode?: ThisNode;
   args?: string[];
   executables?: { ssh?: string; scp?: string };
   write?: (line: string) => void;
@@ -114,40 +194,9 @@ export async function runStaticSiteFirstHostCommand(input: {
       'site-domain-undeclared: the passport places no site of this deployment on a name (domain.sites[] with the target of the site and no port)',
     );
   const producer = await inspectStaticSiteProducer(config);
-  const ssh = input.executables?.ssh ?? 'ssh';
-  /* The runner is run by bun; a node without it is told so before a runner is staged for nothing. */
-  const asked = await targetSsh({
-    ssh,
-    target: config.project,
-    remote: buildRemoteShellCommand([
-      'bash',
-      '-c',
-      'for tool in bun git tar; do command -v "$tool" >/dev/null || echo "$tool"; done',
-    ]),
-  });
-  const tools = await runStageCommand({
-    command: asked.command,
-    args: asked.args,
-    cwd: config.projectRoot,
-    descendants: asked.descendants,
-    timeoutMs: STAGE_QUERY_TIMEOUT_MS,
-    output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
-  });
-  const absent = tools.stdout.split('\n').filter(Boolean);
-  const node: StaticSiteHostCheck[] =
-    tools.exitCode !== 0 || absent.length > 0
-      ? [
-          {
-            id: 'node-tools',
-            status: 'missing',
-            detail:
-              tools.exitCode !== 0
-                ? `${config.project.sshHost} did not answer over ssh: ${tools.stderr || 'no output'}`
-                : `${config.project.sshHost} has no ${absent.join(', ')} on the PATH of a non-interactive ssh command`,
-            remediation: `Install ${absent.join(', ') || 'bun, git and tar'} on ${config.project.sshHost} where a non-interactive shell finds them`,
-          },
-        ]
-      : await nodeChecks(config, domains, input.executables, prepare);
+  const node = input.thisNode
+    ? await thisNodeChecks(config, domains, input.thisNode, prepare)
+    : await boundNodeChecks(config, domains, input.executables, prepare);
   const checks = [...producer, ...node];
   const readiness = StaticSiteHostReadinessSchema.parse({
     schema: 'static-site-host-readiness/v1',

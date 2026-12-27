@@ -2,13 +2,10 @@ import { readlink, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { sleepAbortable } from '../../../../src/abortable-sleep.ts';
-import {
-  CodedError,
-  commandText,
-  overranCommandBound,
-  parseJsonOrNull,
-  runFiniteCommand,
-} from '../../../../src/index.ts';
+import { CodedError } from '../../../../src/coded-error.ts';
+import { commandText, runFiniteCommand } from '../../../../src/command.ts';
+import { overranCommandBound } from '../../../../src/command-error.ts';
+import { parseJsonOrNull } from '../../../../src/json-text.ts';
 import { compareSemanticVersions } from '../../../../src/semantic-version.ts';
 import { HostAppsSnapshotSchema } from '../../host-apps/contract.ts';
 import { readRuntimeOwnerLaunchAgent } from '../../host-apps/launchd.ts';
@@ -96,8 +93,11 @@ const EXPORTS_READ_TIMEOUT_MS = 30_000;
 const VERSION_READ_TIMEOUT_MS = 30_000;
 /** The bound of one `list --json` snapshot read of the installed generation (30 s tolerates sustained host load). */
 const SNAPSHOT_READ_TIMEOUT_MS = 30_000;
-/** How long a retryable snapshot read is asked again before the candidate is refused. */
-const SNAPSHOT_RETRY_WINDOW_MS = 30_000;
+/**
+ * How long a retryable snapshot read is asked again before the candidate is refused. A machine with a
+ * load of ten runs per core gave the resident no answer in 30 s and a second one a minute later.
+ */
+const SNAPSHOT_RETRY_WINDOW_MS = 90_000;
 /**
  * The bounds the resident proof runs under after its window: one socket answer as
  * `proveCatalogReader` bounds it, one `launchctl print` and one `readDarwinParentPid` on macOS.

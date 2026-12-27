@@ -1,7 +1,9 @@
 import os from 'node:os';
 import path from 'node:path';
+import { actorAddress } from '../../../../src/actor.ts';
 import { readNodeMemoryPauses } from '../../run/node-memory-pauses.ts';
 import { readNodeQueue } from '../../run/node-queue.ts';
+import type { RunRaise } from '../../run/run-raises.ts';
 import { readReleaseMemory } from '../memory/stand-pause.ts';
 import { declaredPausableStands } from '../policy/release-memory-contract.ts';
 import { readNodeDatabases } from '../read/databases-read.ts';
@@ -138,6 +140,16 @@ export async function buildReleasesSection(
   };
 }
 
+const raiseSummary = (raise: RunRaise | null) =>
+  raise === null
+    ? null
+    : {
+        reason: raise.reason,
+        source: raise.source,
+        by: actorAddress(raise.actor),
+        until: raise.until,
+      };
+
 export async function buildRunsSection(
   context: SnapshotContext,
 ): Promise<
@@ -172,6 +184,10 @@ export async function buildRunsSection(
       usage: await readScopeCgroupUsage(holder.scope?.unit ?? null, {
         capture: context.capture,
       }),
+      raised: raiseSummary(holder.raised),
+      outOfTurn: holder.outOfTurn,
+      shortPlace: holder.shortPlace,
+      usualMs: holder.usualMs,
     })),
   );
   const queued = (queue.status === 'ok' ? queue.waiters : []).map((waiter) => ({
@@ -180,6 +196,14 @@ export async function buildRunsSection(
     kind: mapRunKind(waiter.kind),
     requestedMemoryMb: 0,
     enqueuedAt: waiter.waitingSince,
+    waitId: waiter.waitId,
+    project: waiter.project,
+    raised: raiseSummary(waiter.raised),
+    short: waiter.short,
+    whyLong: waiter.whyLong,
+    usualMs: waiter.usualMs,
+    expectedWaitMs: waiter.expectedWaitMs,
+    earlierDevkit: waiter.earlierDevkit,
   }));
   return {
     status: 'ok',

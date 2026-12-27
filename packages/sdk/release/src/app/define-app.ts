@@ -26,6 +26,7 @@ import {
 import { AppEnvironmentsSchema } from './app-environment-schemas.ts';
 import { validateDeclaredAppEnvironments } from './app-environments.ts';
 import {
+  AppDatabaseSchema,
   AppEnvDeclarationSchema,
   AppReleaseTransitionSchema,
   type AppRole,
@@ -40,6 +41,9 @@ import {
   PrismaMigrationSchema,
   RoleProbeListSchema,
   SliceSchema,
+  type SqliteDatabase,
+  SqliteDatabaseSchema,
+  type StaticSiteSchema,
   type TelegramBotSchema,
 } from './app-schemas.ts';
 
@@ -113,7 +117,7 @@ export const AppDeclarationSchema = z
     env: AppEnvDeclarationSchema.optional(),
     /** Optional root package script run for code generation before builds, independent of `migrate: prisma()`. */
     generate: AppScriptCommandSchema.optional(),
-    migrate: PrismaMigrationSchema.optional(),
+    migrate: AppDatabaseSchema.optional(),
     gates: z
       .strictObject({
         /** A root script run with the gates, beside `check` and `test`. */
@@ -144,7 +148,7 @@ export const AppDeclarationSchema = z
       .custom<ReleaseProbe>(isReleaseProbe, { error: 'readiness probe is invalid' })
       .optional(),
     ...AppCapabilityShape,
-    /** Optional defaults for `devkit-dev` when running this app as a local DEV stand. */
+    /** Optional defaults for `devkit dev` when running this app as a local DEV stand. */
     dev: z
       .strictObject({
         slice: SliceSchema.optional(),
@@ -160,7 +164,10 @@ export const AppDeclarationSchema = z
 export type AppDeclaration = z.infer<typeof AppDeclarationSchema>;
 
 /** The presets whose role listens, on the port the node issues it in `portEnvironmentName` (`PORT` by default). */
-const LISTENING_PRESETS = new Set(['bunApi', 'nextApp']);
+const LISTENING_PRESETS = new Set<string>([
+  'bunApi',
+  'nextApp',
+] satisfies AppRole['preset'][]);
 
 /**
  * A role that still names a port is told what to do by name, before a schema calls the key unknown:
@@ -178,6 +185,11 @@ function refuseRolePort(input: unknown, preset: string, fallbackPortVar?: string
       : fallbackPortVar && fallbackPortVar.length > 0
         ? fallbackPortVar
         : 'PORT';
+  if (preset === 'staticSite')
+    throw new ReleaseRefusal(
+      'role-port-issued-by-node',
+      `${named}, and a released site has none: the node's web server answers with its files. Delete port from staticSite({ ... }); a stand issues its dev server a port in ${portVar}`,
+    );
   throw new ReleaseRefusal(
     'role-port-issued-by-node',
     LISTENING_PRESETS.has(preset)
@@ -234,6 +246,14 @@ export function nextApp(input: PresetInput<typeof NextAppSchema> = {}): AppRole 
   return preset('nextApp', input);
 }
 
+/**
+ * A site of files: its package's `build` leaves them, the node's web server answers with them, and
+ * they stay reachable while every process of the application is down. A stand serves it live.
+ */
+export function staticSite(input: PresetInput<typeof StaticSiteSchema> = {}): AppRole {
+  return preset('staticSite', input);
+}
+
 /** A Bun process with no listener. */
 export function bunWorker(input: PresetInput<typeof BunWorkerSchema> = {}): AppRole {
   return preset('bunWorker', input);
@@ -249,4 +269,17 @@ export function prisma(
   input: Omit<z.input<typeof PrismaMigrationSchema>, 'kind'> = {},
 ): PrismaMigration {
   return PrismaMigrationSchema.parse({ kind: 'prisma', ...input });
+}
+
+/**
+ * One SQLite file that outlives every release, told to every role in `DATABASE_PATH`.
+ *
+ * With `dir` the release applies its migrations before activation; without it the application
+ * applies its own as it opens the file. Either way a copy of the file is taken first, and a
+ * rollback leaves the data as it is.
+ */
+export function sqlite(
+  input: Omit<z.input<typeof SqliteDatabaseSchema>, 'kind'> = {},
+): SqliteDatabase {
+  return SqliteDatabaseSchema.parse({ kind: 'sqlite', ...input });
 }

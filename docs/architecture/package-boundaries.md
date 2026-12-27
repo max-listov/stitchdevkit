@@ -29,7 +29,7 @@ updated: 2026-12-25 07:55 +04:00
 | Whose a directory is, and what its project looks like | `stitchdevkit/project` (`describeProject`, `readProjectPicture`), `stitchdevkit/project/browser` (the schemas of the answer) |
 | Every project of a machine | `stitchdevkit/project` (`describeMachineProjects`), `devkit projects [--json]` |
 | Backlog and declarations | `stitchdevkit/quality/backlog`, `stitchdevkit/quality/backlog/browser`, `stitchdevkit/quality/passport` |
-| Shared-checkout batch landing | `stitchdevkit/batch-land` (`prepareBatchLandManifest`, `orderBatchWritePaths`, `resolveAffectedWorkspaces`, `acquireBatchLandLock`, `landPreparedBatch`) and `devkit-land` CLI |
+| Shared-checkout batch landing | `stitchdevkit/batch-land` (`prepareBatchLandManifest`, `orderBatchWritePaths`, `resolveAffectedWorkspaces`, `acquireBatchLandLock`, `landPreparedBatch`) and `devkit land` CLI |
 | Repository DEV stand declaration (`devkit.dev.ts`) | `stitchdevkit/release/dev-stand` (`defineDevStand`, `DevStandDeclarationSchema`, `DevStandRunnerRefusal`, `resolveDevStandRoleUnit`, `renderDevStandPlan`, `parseDevStandOwnership`) |
 | Desktop development stack supervision | `stitchdevkit/release/desktop-dev` (`defineDesktopDevStack`, `startDesktopDevOwner`, `createDesktopDevControl`, `startViteSupervisor`, `runDesktopDevBundle`, `stageBundleBuild`, `swapAppBundle`, `awaitDesktopDevRestart`) |
 

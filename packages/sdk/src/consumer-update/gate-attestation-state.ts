@@ -11,7 +11,7 @@ import { parseJsonOrNull } from '../json-text.ts';
 
 /**
  * Whether the consumer holds a gate attestation of the schema this DevKit reads, found when the
- * result was made. `devkit-verify` is the one command that writes it.
+ * result was made. `devkit verify` is the one command that writes it.
  */
 export const GateAttestationStateSchema = z.strictObject({
   /** The attestation file, relative to the consumer root. */

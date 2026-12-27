@@ -1,7 +1,7 @@
 import { readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
-import { mkdirExactMode } from '../../../../src/index.ts';
+import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
 import type { NodeUpdateStage } from './contract.ts';
 import { formatNodeLoad, isNodeUnderLoad, type NodeLoadSnapshot } from './load-budget.ts';
 

@@ -1,8 +1,8 @@
 import { realpathSync } from 'node:fs';
 import path from 'node:path';
+import { isProcessRunning } from 'stitchkit/process';
 import { sleepAbortable } from '../../../src/abortable-sleep.ts';
 import { orNullWhenAbsentSync } from '../../../src/fs-presence.ts';
-import { processAlive } from '../../../src/os-errno.ts';
 import {
   type AppProcess,
   bundleOfExecutable,
@@ -148,7 +148,7 @@ export async function settleSurvivingBundleApps(
     ((bundleId: string) => listAppProcessesByBundleId(bundleId, { env: options.env }));
   const listProcesses = ports.listProcesses ?? (() => listProcessTable(options.env));
   const signalPid = ports.signalPid ?? defaultSignalPid;
-  const isPidAlive = ports.isPidAlive ?? processAlive;
+  const isPidAlive = ports.isPidAlive ?? isProcessRunning;
   const isPidGone =
     ports.isPidGone ?? ((pid: number) => processGone(pid, { env: options.env }));
   const now = ports.now ?? (() => performance.now());

@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { z } from 'zod';
-import { readDirentsOrEmpty, readTextOrNull } from '../../../../src/index.ts';
+import { readDirentsOrEmpty, readTextOrNull } from '../../../../src/fs-presence.ts';
 import type { ReleaseObservationIdentity } from '../../contract/observation.ts';
 import {
   type AbandonedAttemptClosure,

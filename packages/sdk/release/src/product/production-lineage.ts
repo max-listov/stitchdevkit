@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { GitShaSchema, isMissing, UtcInstantSchema } from '../../../src/index.ts';
+import { isMissing } from '../../../src/fs-presence.ts';
+import { GitShaSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import { EnvironmentFileStateSchema } from '../build/environment-file-state.ts';
 import { ServingCompositionSchema } from '../plan/serving-composition.ts';
 

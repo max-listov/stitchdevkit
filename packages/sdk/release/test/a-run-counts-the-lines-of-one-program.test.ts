@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { type RunTime, readNodeRunHistory } from 'stitchdevkit/release/run-observation';
+import { isProcessRunning } from 'stitchkit/process';
 import { runProcess, spawnUnderTest } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
@@ -29,7 +30,7 @@ async function counted(flags: readonly string[], script: string) {
        ],
        ...flags,
        ...['--', 'sh', '-c', script],
-     ])}, undefined, ${JSON.stringify(path.join(root, 'named-runs'))}));`,
+     ])}, { namedRunDirectory: ${JSON.stringify(path.join(root, 'named-runs'))} }));`,
   ] as const satisfies readonly [string, ...string[]];
   const progressRoot = path.join(root, 'run-progress');
   const run = async (): Promise<RunTime | undefined> =>
@@ -116,7 +117,7 @@ test.each([
     child.kill(signal);
     expect(await child.exited).toBe(code);
     /* The program is in a group of its own, and goes with the run that started it. */
-    expect(() => process.kill(pid, 0)).toThrow();
+    expect(isProcessRunning(pid)).toBe(false);
     const kept = await run();
     expect(kept?.status).toBe('aborted');
     expect(stepsOf(kept)?.slice(0, 4)).toEqual([

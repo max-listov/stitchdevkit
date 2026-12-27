@@ -1,6 +1,14 @@
-import { BUN_INSPECTOR_STRIPPED_ENVIRONMENT } from '../../../src/command.ts';
-import { type CommandEnvironment, declaredEnvironment } from '../../../src/index.ts';
-import { NODE_RUN_ENVIRONMENT } from '../../../src/node-run-environment.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
+import {
+  BUN_INSPECTOR_STRIPPED_ENVIRONMENT,
+  type CommandEnvironment,
+  declaredEnvironment,
+} from '../../../src/command.ts';
+import {
+  NODE_RUN_ENVIRONMENT,
+  NODE_RUN_NEEDS_ENVIRONMENT,
+  NODE_RUN_QUEUE_ENVIRONMENT,
+} from '../../../src/node-run-environment.ts';
 import { isFailedExit, tellingFailure } from '../../../src/run-failure.ts';
 import {
   formatRunProgressActorEnvironment,
@@ -8,19 +16,17 @@ import {
   parseRunProgressEnvironment,
   RUN_PROGRESS_ACTOR_ENVIRONMENT,
   RUN_PROGRESS_ENVIRONMENT,
-  type RunProgressKind,
+  type RunWorkKind,
 } from '../../../src/run-progress-contract.ts';
+import type { OutOfTurnWord } from '../../../src/run-times.ts';
 import { TerminalCommandSignal } from '../../../src/terminal-command.ts';
+import { operatorLine } from '../engine/command-output.ts';
+import { runNamedEnvironment } from '../process/run-process-names.ts';
 import type { RunScopeStop } from '../run/envelope-stop.ts';
 import { verifyHeldQueueRun } from '../run/held-queue-run.ts';
 import { type UnmanagedNodeRun, withNamedRun } from '../run/named-run.ts';
 import type { RunDiskGuard } from './disk-guard.ts';
-import {
-  type HeldNodeRun,
-  type HeldQueueRun,
-  heldNodeRun,
-  NODE_RUN_QUEUE_ENVIRONMENT,
-} from './held-run.ts';
+import { type HeldNodeRun, type HeldQueueRun, heldNodeRun } from './held-run.ts';
 import {
   describePauseInterruption,
   type ReleaseMemoryPauseRestoreOptions,
@@ -30,6 +36,7 @@ import type { NodeRunWait } from './run-line.ts';
 import { type NodeRunPlace, takeNodeRunPlace } from './run-place-acquire.ts';
 import { type RunScope, stopRunScopeAfter } from './run-place-scope.ts';
 import { type EndedScopeMemoryDeps, reportEndedScopeMemory } from './run-scope-memory.ts';
+import { moveOlderSettingsBeforeRun } from './settings/before-run.ts';
 
 /**
  * One heavy run on a node is one place among its runs, one scope and one headroom check.
@@ -125,18 +132,44 @@ const TERMINAL_INTERRUPTS: NodeRunInterrupts = {
  * every outcome, and the scope this process opened is stopped by name; a scope it was started
  * inside belongs to whoever opened it, and stopping it from here would end this process too.
  */
-/** The disk's refusal, asked again after the run gave back what it could; `null` when it may start. */
+/**
+ * The disk's refusal, asked again after the run gave back what its dead runs left and then after the
+ * node freed what builds write again; `null` when the run may start.
+ */
 async function diskRefusalAfterReclaim(
   disk: RunDiskGuard | null | undefined,
   reclaim: (() => Promise<string | null>) | undefined,
   report: (line: string) => void,
 ): Promise<string | null> {
   const full = (await disk?.refusal()) ?? null;
-  if (full === null || reclaim === undefined) return full;
-  const reclaimed = await reclaim();
-  if (reclaimed === null) return full;
-  report(`→ ${reclaimed}`);
-  return (await disk?.refusal()) ?? null;
+  if (full === null || !disk) return full;
+  const reclaimed = (await reclaim?.()) ?? null;
+  if (reclaimed !== null) {
+    report(`→ ${reclaimed}`);
+    if ((await disk.refusal()) === null) return null;
+  }
+  await disk.reclaim(report);
+  return await disk.refusal();
+}
+
+function progressOfOuterRun(environment: Readonly<Record<string, string | undefined>>) {
+  try {
+    return parseRunProgressEnvironment(environment[RUN_PROGRESS_ENVIRONMENT]);
+  } catch {
+    // tolerates: malformed inherited progress context never blocks taking a node run place.
+    return null;
+  }
+}
+
+/** How paused stands are given back: said to be after an interrupted run, by a signal or by the work itself. */
+function restoreAfter(
+  signal: AbortSignal,
+  interruption: Error | null,
+): ReleaseMemoryPauseRestoreOptions | undefined {
+  const reason: unknown = signal.aborted ? signal.reason : interruption;
+  return reason === null
+    ? undefined
+    : { interrupted: true, detail: describePauseInterruption(reason) };
 }
 
 export async function withNodeRunPlace<T>(input: {
@@ -144,13 +177,22 @@ export async function withNodeRunPlace<T>(input: {
   /** Project of an unmanaged run, when the current checkout does not supply a passport. */
   projectId?: string;
   /** Typed workload kind (`gate`, `build`, `test`, `acceptance`, `verify`, `quality`, `release`). */
-  kind?: RunProgressKind;
+  kind?: RunWorkKind;
   /** The task the run is for, as the caller names it. */
   task?: string;
   /** Optional smaller memory ceiling in MiB (bounded by the node envelope policy). */
   memoryMb?: number;
   runtimeMaxSeconds?: number;
   wait?: NodeRunWait;
+  /**
+   * The word of whoever let this run start out of turn: it passes the line and starts beside the
+   * runs that hold the places. A word covers the job of one project (`run/run-out-of-turn.ts`).
+   */
+  outOfTurn?: OutOfTurnWord;
+  /** Shared resources the run declares with `--needs`. */
+  needs?: readonly string[];
+  /** The command it runs, by which its earlier runs are known; absent for a run of several. */
+  argv?: readonly string[];
   /** Where the lines about the envelope, the place and the queue go; standard output by default. */
   report?: (line: string) => void;
   /**
@@ -177,8 +219,11 @@ export async function withNodeRunPlace<T>(input: {
       runtimeMaxSeconds?: number;
       memoryMb?: number;
       wait?: NodeRunWait;
+      outOfTurn?: OutOfTurnWord;
+      needs?: readonly string[];
+      command?: string;
       project?: string | null;
-      kind?: RunProgressKind | null;
+      kind?: RunWorkKind | null;
       task?: string | null;
       profileFile?: string;
       signal?: AbortSignal;
@@ -228,7 +273,9 @@ export async function withNodeRunPlace<T>(input: {
     process.on('SIGTERM', terminate);
     process.on('SIGHUP', terminate);
   }
-  const report = input.report ?? ((line: string) => console.log(line));
+  const report = input.report ?? operatorLine;
+  if (input.deps?.disk === undefined)
+    await moveOlderSettingsBeforeRun({ profileFile: input.deps?.profileFile, report });
   const disk =
     input.deps?.disk === undefined
       ? await nodeRunDiskGuard(input.projectId ?? null, input.deps?.profileFile)
@@ -238,6 +285,7 @@ export async function withNodeRunPlace<T>(input: {
     const full = await diskRefusalAfterReclaim(disk, input.reclaim, report);
     if (full) return { status: 'refused', message: full };
     const queuedAt = new Date();
+    const command = input.argv === undefined ? null : canonicalDigest(input.argv);
     const taken = await (input.deps?.take ?? takeNodeRunPlace)({
       label: input.label,
       ...(input.runtimeMaxSeconds === undefined
@@ -245,6 +293,9 @@ export async function withNodeRunPlace<T>(input: {
         : { runtimeMaxSeconds: input.runtimeMaxSeconds }),
       ...(input.memoryMb === undefined ? {} : { memoryMb: input.memoryMb }),
       ...(input.wait ? { wait: input.wait } : {}),
+      ...(input.outOfTurn ? { outOfTurn: input.outOfTurn } : {}),
+      ...(input.needs && input.needs.length > 0 ? { needs: input.needs } : {}),
+      ...(command === null ? {} : { command }),
       ...(input.projectId ? { project: input.projectId } : {}),
       ...(input.kind ? { kind: input.kind } : {}),
       ...(input.task ? { task: input.task } : {}),
@@ -265,7 +316,7 @@ export async function withNodeRunPlace<T>(input: {
             label: input.label,
             ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
             /* Its lines go where this run says its others go: standard output unless told. */
-            report: input.report ?? ((line: string) => console.log(line)),
+            report: input.report ?? operatorLine,
             ...(input.kind === undefined ? {} : { kind: input.kind }),
             ...(input.task === undefined ? {} : { task: input.task }),
             failed: input.failed ?? isFailedAnswer,
@@ -280,22 +331,14 @@ export async function withNodeRunPlace<T>(input: {
         ),
       };
     }
-    let interruptionReason: unknown;
-    let wasInterrupted = false;
+    let interruption: Error | null = null;
     try {
       interrupted.signal.throwIfAborted();
       const scope: RunScope | null =
         taken.wrapper.length > 0 && taken.held !== null
           ? { unit: taken.held.unit, manager: taken.held.manager }
           : null;
-      let outerProgress: ReturnType<typeof parseRunProgressEnvironment> = null;
-      try {
-        const ambient = input.deps?.ambientEnvironment ?? Bun.env;
-        outerProgress = parseRunProgressEnvironment(ambient[RUN_PROGRESS_ENVIRONMENT]);
-      } catch {
-        // tolerates: malformed inherited progress context never blocks taking a node run place.
-        outerProgress = null;
-      }
+      const outerProgress = progressOfOuterRun(input.deps?.ambientEnvironment ?? Bun.env);
       const progressEnvironment =
         taken.admissionId && taken.progressRoot
           ? {
@@ -329,10 +372,19 @@ export async function withNodeRunPlace<T>(input: {
         ...(taken.queueHeld !== undefined
           ? { [NODE_RUN_QUEUE_ENVIRONMENT]: JSON.stringify(taken.queueHeld) }
           : {}),
+        ...(input.needs && input.needs.length > 0
+          ? { [NODE_RUN_NEEDS_ENVIRONMENT]: input.needs.join(',') }
+          : {}),
       };
       const startedAt = new Date();
       let measured: { startedAt: Date; finishedAt: Date } | null = null;
       const work = async () => {
+        const named = await runNamedEnvironment({
+          label: input.label,
+          projectId: taken.project ?? input.projectId ?? null,
+          environment: input.deps?.ambientEnvironment ?? Bun.env,
+          report,
+        });
         const began = new Date();
         try {
           return await input.granted({
@@ -347,7 +399,7 @@ export async function withNodeRunPlace<T>(input: {
                 ...progressEnvironment,
                 ...progressActorEnvironment,
               },
-              input.deps?.ambientEnvironment,
+              named,
             ),
             signal: interrupted.signal,
           });
@@ -373,6 +425,9 @@ export async function withNodeRunPlace<T>(input: {
               environment: input.deps?.ambientEnvironment ?? Bun.env,
               cwd: process.cwd(),
               scopeUnit: scope?.unit ?? null,
+              command,
+              shortPlace: taken.shortPlace ?? false,
+              outOfTurn: taken.outOfTurn ?? null,
               startedAt,
             }
           : null,
@@ -395,24 +450,11 @@ export async function withNodeRunPlace<T>(input: {
         error instanceof TerminalCommandSignal ||
         error instanceof NodeRunInterruptedError
       ) {
-        wasInterrupted = true;
-        interruptionReason = error;
+        interruption = error;
       }
       throw error;
     } finally {
       teardownPhase = true;
-      const releaseOptions: ReleaseMemoryPauseRestoreOptions | undefined = interrupted
-        .signal.aborted
-        ? {
-            interrupted: true,
-            detail: describePauseInterruption(interrupted.signal.reason),
-          }
-        : wasInterrupted
-          ? {
-              interrupted: true,
-              detail: describePauseInterruption(interruptionReason),
-            }
-          : undefined;
       /* While the place is still held: nobody else of this project starts a build in between. */
       try {
         await disk?.afterRun(report);
@@ -421,7 +463,7 @@ export async function withNodeRunPlace<T>(input: {
           `→ build directories were not measured: ${error instanceof Error ? error.message : String(error)}`,
         );
       } finally {
-        await taken.release(releaseOptions);
+        await taken.release(restoreAfter(interrupted.signal, interruption));
       }
     }
   } finally {

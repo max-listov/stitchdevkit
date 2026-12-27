@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { processAlive } from '../packages/sdk/src/os-errno.ts';
+import { isProcessRunning } from 'stitchkit/process';
 import { processesRootedIn } from '../packages/sdk/src/run-scratch-processes.ts';
 import { runScratchRoot } from '../packages/sdk/src/run-scratch-root.ts';
 import { COVERAGE_LAYERS } from '../scripts/coverage-floor.ts';
@@ -143,18 +143,18 @@ describe('a gate run ends with nothing of its own left alive', () => {
       const root = path.join(runScratchRoot(tmp), String(directory));
       const before = await processesRootedIn(root);
       expect(before.known && before.pids.includes(daemon)).toBe(true);
-      expect(processAlive(daemon)).toBe(true);
+      expect(isProcessRunning(daemon)).toBe(true);
 
       gate.kill('SIGTERM');
       await gate.exited;
 
-      await until(() => !processAlive(daemon), 5_000, 'the daemon outlived the gate');
+      await until(() => !isProcessRunning(daemon), 5_000, 'the daemon outlived the gate');
       expect(await gateDirectories(tmp)).toEqual([]);
       /* The suite itself, which carries the directory in its environment, is gone too. */
       const after = await processesRootedIn(root);
       expect(after.known && after.pids).toEqual([]);
     } finally {
-      if (processAlive(daemon)) process.kill(daemon, 'SIGKILL');
+      if (isProcessRunning(daemon)) process.kill(daemon, 'SIGKILL');
     }
   }, 120_000);
 
@@ -165,10 +165,10 @@ describe('a gate run ends with nothing of its own left alive', () => {
       const { exitCode, stderr } = await collectProcess(gate);
       expect(stderr).toContain('below its');
       expect(exitCode).toBe(1);
-      await until(() => !processAlive(daemon), 5_000, 'the daemon outlived the gate');
+      await until(() => !isProcessRunning(daemon), 5_000, 'the daemon outlived the gate');
       expect(await gateDirectories(tmp)).toEqual([]);
     } finally {
-      if (processAlive(daemon)) process.kill(daemon, 'SIGKILL');
+      if (isProcessRunning(daemon)) process.kill(daemon, 'SIGKILL');
     }
   }, 120_000);
 
@@ -180,10 +180,10 @@ describe('a gate run ends with nothing of its own left alive', () => {
       expect(exitCode).toBe(0);
       /* The run reports its own parallelism while the report it comes from exists. */
       expect(stdout).toContain('suite timing: 4 files');
-      await until(() => !processAlive(daemon), 5_000, 'the daemon outlived the gate');
+      await until(() => !isProcessRunning(daemon), 5_000, 'the daemon outlived the gate');
       expect(await gateDirectories(tmp)).toEqual([]);
     } finally {
-      if (processAlive(daemon)) process.kill(daemon, 'SIGKILL');
+      if (isProcessRunning(daemon)) process.kill(daemon, 'SIGKILL');
     }
   }, 120_000);
 });

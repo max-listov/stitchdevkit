@@ -20,7 +20,8 @@ import { isMissing } from '../../../src/fs-presence.ts';
  * `[test] root`.
  */
 
-const TEST_FILE = /[._](?:test|spec)\.(?:js|jsx|ts|tsx|mjs|cjs|mts|cts)$/u;
+/** A file Bun takes as a test, by its name. */
+export const BUN_TEST_FILE = /[._](?:test|spec)\.(?:js|jsx|ts|tsx|mjs|cjs|mts|cts)$/u;
 
 /** Flags of `bun test` that take the next word as their value when written without `=`. */
 const VALUE_FLAGS = new Set([
@@ -94,6 +95,8 @@ interface BunTestSelection {
   paths: string[];
   filters: string[];
   ignorePatterns: string[] | null;
+  /** The words that are neither: the flags, each with its value. */
+  flags: string[];
 }
 
 const isPathArgument = (word: string): boolean =>
@@ -103,9 +106,14 @@ const isPathArgument = (word: string): boolean =>
   word.startsWith('../') ||
   word.startsWith('/');
 
-/** The paths, filters and ignore patterns of a `bun test` argv, or `null` when a flag is not followed. */
+/** The paths, filters, ignore patterns and flags of a `bun test` argv, or `null` when a flag is not followed. */
 export function bunTestSelection(argv: readonly string[]): BunTestSelection | null {
-  const selection: BunTestSelection = { paths: [], filters: [], ignorePatterns: null };
+  const selection: BunTestSelection = {
+    paths: [],
+    filters: [],
+    ignorePatterns: null,
+    flags: [],
+  };
   let flags = true;
   for (let index = 2; index < argv.length; index += 1) {
     const word = argv[index] ?? '';
@@ -117,6 +125,7 @@ export function bunTestSelection(argv: readonly string[]): BunTestSelection | nu
       (isPathArgument(word) ? selection.paths : selection.filters).push(word);
       continue;
     }
+    const from = index;
     const equals = word.indexOf('=');
     const name = equals === -1 ? word : word.slice(0, equals);
     if (UNFOLLOWED_FLAGS.has(name)) return null;
@@ -131,6 +140,7 @@ export function bunTestSelection(argv: readonly string[]): BunTestSelection | nu
       return null;
     if (name === '--path-ignore-patterns' && value !== null)
       selection.ignorePatterns = [...(selection.ignorePatterns ?? []), value];
+    selection.flags.push(...argv.slice(from, index + 1));
   }
   return selection;
 }
@@ -161,17 +171,17 @@ async function testFilesUnder(directory: string): Promise<string[]> {
       if (entry.isDirectory()) {
         if (entry.name !== 'node_modules' && !entry.name.startsWith('.'))
           pending.push(full);
-      } else if (entry.isFile() && TEST_FILE.test(entry.name)) found.push(full);
+      } else if (entry.isFile() && BUN_TEST_FILE.test(entry.name)) found.push(full);
     }
   }
   return found;
 }
 
-/** The number of test files `bun test` with this argv runs in `cwd`, or `null` when it cannot be told. */
-export async function countBunTestFiles(input: {
+/** The test files `bun test` with this argv runs in `cwd`, or `null` when they cannot be told. */
+export async function listBunTestFiles(input: {
   argv: readonly string[];
   cwd: string;
-}): Promise<number | null> {
+}): Promise<string[] | null> {
   const selection = bunTestSelection(input.argv);
   if (selection === null) return null;
   const configured = await bunfigIgnorePatterns(input.cwd);
@@ -191,12 +201,12 @@ export async function countBunTestFiles(input: {
       else if (kind?.isDirectory())
         for (const file of await testFilesUnder(full)) if (kept(file)) files.add(file);
     }
-    return files.size;
+    return [...files];
   }
   const all = (await testFilesUnder(input.cwd)).filter(kept);
-  if (selection.filters.length === 0) return all.length;
+  if (selection.filters.length === 0) return all;
   return all.filter((file) => {
     const relative = path.relative(input.cwd, file);
     return selection.filters.some((filter) => relative.includes(filter));
-  }).length;
+  });
 }

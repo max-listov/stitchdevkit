@@ -146,8 +146,11 @@ export function tokenizeSystemdWords(
   return words;
 }
 
-function stripExecPrefixFlags(executable: string): string {
-  return executable.replace(/^[-@+:!]+(?=\/)/u, '');
+/** The argv the process reports: after `@` the first word is the file and the second is `argv[0]`. */
+function startedArgv([program = '', ...rest]: readonly string[]): string[] {
+  const flags = /^[-@+:!]+(?=\/)/u.exec(program)?.[0] ?? '';
+  if (flags.includes('@') && rest.length > 0) return rest;
+  return [program.slice(flags.length), ...rest];
 }
 
 function joinUnitFileLines(unitText: string): string[] {
@@ -208,10 +211,7 @@ export function parseUnitFileDirectives(unitText: string): ParsedUnitFileDirecti
         execStartArgv = null;
       } else {
         const tokens = tokenizeSystemdWords(value, { unescapeDollar: true });
-        if (tokens[0] !== undefined) {
-          tokens[0] = stripExecPrefixFlags(tokens[0]);
-          execStartArgv = tokens;
-        }
+        if (tokens.length > 0) execStartArgv = startedArgv(tokens);
       }
     } else if (key === 'WorkingDirectory') {
       workingDirectory = value === '' ? null : unescapeSystemdBytes(value);

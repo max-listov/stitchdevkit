@@ -6,10 +6,8 @@ import { ReleaseAttemptSchema } from '../src/engine/outcome-schema.ts';
 import { runRelease } from '../src/engine/release.ts';
 import { HostAppsCatalogSchema } from '../src/host-apps/contract.ts';
 import { runObservationJournalResealCli } from '../src/node/observation/journal-reseal-cli.ts';
-import {
-  createNodeReleaseObservationExporter,
-  registerNodeReleaseObservationSource,
-} from '../src/node/observation/release-exporter.ts';
+import { registerNodeReleaseObservationSource } from '../src/node/observation/register-source.ts';
+import { createNodeReleaseObservationExporter } from '../src/node/observation/release-exporter.ts';
 import { IndexStateSchema } from '../src/node/observation/release-state-schema.ts';
 import { manifestReleaseFixture } from './runtime-manifest-fixture.ts';
 

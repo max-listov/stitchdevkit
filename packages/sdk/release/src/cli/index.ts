@@ -3,6 +3,10 @@ export {
   DevkitPrismaGenerateOutputSchema,
 } from '../../../src/prisma/generate.ts';
 export {
+  DEVKIT_RELEASES_USAGE,
+  DEVKIT_ROLLBACK_USAGE,
+} from '../release/command-usages.ts';
+export {
   DEVKIT_ENV_USAGE,
   type DeploymentEnvKeysRead,
   DeploymentEnvKeysReadSchema,
@@ -40,7 +44,6 @@ export {
   redactSecretValues,
 } from './failed-role-logs.ts';
 export {
-  DEVKIT_RELEASES_USAGE,
   type DeploymentReleasesRead,
   DeploymentReleasesReadSchema,
   type DevkitReleaseEntry,
@@ -50,7 +53,6 @@ export {
   formatDevkitReleasesTable,
 } from './releases.ts';
 export {
-  DEVKIT_ROLLBACK_USAGE,
   type DevkitRollbackOutput,
   DevkitRollbackOutputSchema,
 } from './rollback.ts';
@@ -65,8 +67,6 @@ export {
   DevkitExplainOutputSchema,
   DevkitHostedArchiveOutputSchema,
   DevkitLandOutputSchema,
-  DevkitNodePolicyOutputSchema,
-  DevkitNodePolicyShowOutputSchema,
   DevkitProcessOutputSchema,
   DevkitQualityOutputSchema,
   DevkitReleaseOutputSchema,

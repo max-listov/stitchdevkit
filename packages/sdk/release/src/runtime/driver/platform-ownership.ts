@@ -1,7 +1,7 @@
 import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
-import type { CommandOutcome, runFiniteCommand } from '../../../../src/index.ts';
-import { orNullWhenAbsent } from '../../../../src/index.ts';
+import type { CommandOutcome, runFiniteCommand } from '../../../../src/command.ts';
+import { orNullWhenAbsent } from '../../../../src/fs-presence.ts';
 import type { RuntimePlatformOwner } from '../../contract/runtime-attribution.ts';
 import { hostOutputText, RUNTIME_HOST_OUTPUT_MAX_BYTES } from '../logs/host-output.ts';
 

@@ -1,8 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
-import { mkdirExactMode, parseJsonOrNull } from '../../../src/index.ts';
+import { parseJsonOrNull } from '../../../src/json-text.ts';
 import {
   DEFAULT_RESERVATION_RANGE,
   type DeploymentReservationRegistry,

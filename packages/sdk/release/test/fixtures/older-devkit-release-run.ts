@@ -3,7 +3,7 @@ import { lstat, mkdir, readFile, symlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { requireProcess } from '../../../../../test/fixtures/run-process.ts';
-import { writeFileExactMode } from '../../../src/index.ts';
+import { writeFileExactMode } from '../../../src/exact-mode-file.ts';
 import { publishOnce } from './publish-once.ts';
 
 /**

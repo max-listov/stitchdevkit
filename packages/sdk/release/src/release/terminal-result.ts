@@ -1,15 +1,17 @@
 import { z } from 'zod';
-import { canonicalJson, GitShaSchema } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
+import { ReleaseInvocationIdSchema } from '../contract/observation.ts';
 import { ReleaseVerificationSchema } from '../engine/evidence-schema.ts';
 import {
   ReleaseAttemptSchema,
   ReleaseLifecycleReceiptSchema,
 } from '../engine/outcome-schema.ts';
-import { ReleaseInvocationIdSchema } from '../engine/schema-core.ts';
 import { releaseVerificationMismatch } from '../engine/verification-evidence.ts';
 import { readOutcome, readReleaseAttemptArchive } from '../transports/outcome-read.ts';
 import { bindRemoteDeploymentRuntime } from '../transports/repository.ts';
+import { RELEASE_TERMINAL_RESULT_USAGE } from './command-usages.ts';
 
 export const ReleaseTerminalResultRequestSchema = z.strictObject({
   sha: GitShaSchema,
@@ -203,9 +205,6 @@ export async function readReleaseTerminalResult(input: {
     verification: outcome.verification,
   });
 }
-
-export const RELEASE_TERMINAL_RESULT_USAGE =
-  'Usage: deploy result --sha <40-hex SHA> --attempt <UUID> --invocation-id <UUID> [--direct|--local] [--json] [--progress-file <file>]';
 
 export function parseReleaseTerminalResultArguments(args: string[]) {
   const fields: Record<string, string> = {};

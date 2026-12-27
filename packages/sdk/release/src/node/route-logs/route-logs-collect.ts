@@ -6,6 +6,7 @@ import {
   trafficSwitchClient,
 } from '../../traffic-switch/client.ts';
 import type { TrafficSwitchRequestsResponse } from '../../traffic-switch/contract.ts';
+import { readTrafficSwitchNodePolicy } from '../../traffic-switch/node-install.ts';
 import {
   type TrafficSwitchNodeLayout,
   trafficSwitchNodeLayout,
@@ -16,8 +17,12 @@ import type {
   NodeRouteLogsReadParsedInput,
 } from './contract.ts';
 import type { ParsedRouteLogsCursor } from './cursor.ts';
-import { parseNginxAccessLine, readNginxAccessLogFile } from './nginx-access.ts';
-import type { NodeRouteAttributionIndex } from './route-index.ts';
+import { readNginxAccessLogFile } from './nginx-access.ts';
+import { type NginxLogLine, nginxLineReader } from './nginx-log-format.ts';
+import type {
+  DiscoveredNginxAccessSource,
+  NodeRouteAttributionIndex,
+} from './route-index.ts';
 import {
   matchesRouteStatusClass,
   routePathPrefixMatches,
@@ -125,7 +130,7 @@ export async function resolveSwitchClient(
   const layout = options.switchLayout ?? trafficSwitchNodeLayout();
   const [socketPresence, policyPresence] = await Promise.all([
     presenceOf(() => lstat(layout.controlSocket)),
-    presenceOf(() => lstat(layout.policyFile)),
+    presenceOf(async () => readTrafficSwitchNodePolicy(layout.settingsDirectory)),
   ]);
   if (socketPresence.status === 'unavailable') {
     return {
@@ -158,7 +163,7 @@ export async function resolveSwitchClient(
       presenceError: routeLogsErrorMessage(policyPresence.cause),
     };
   }
-  if (policyPresence.status === 'ok') {
+  if (policyPresence.status === 'ok' && policyPresence.value !== null) {
     return {
       configured: true,
       client: trafficSwitchClient({
@@ -223,6 +228,27 @@ export async function readEffectiveNginxText(
   return null;
 }
 
+/** Reads a line of a log in the first of its formats that could have written it. */
+function lineReaderOf(
+  { formats }: DiscoveredNginxAccessSource,
+  declared: NodeRouteAttributionIndex['nginxFormats'],
+): { read: (line: string) => NginxLogLine | null; undeclared: string | null } {
+  const readers = formats.flatMap((name) => {
+    const format = declared.get(name);
+    return format === undefined ? [] : [nginxLineReader(format)];
+  });
+  return {
+    read: (line) => {
+      for (const reader of readers) {
+        const read = reader(line);
+        if (read !== null) return read;
+      }
+      return null;
+    },
+    undeclared: formats.find((name) => !declared.has(name)) ?? null,
+  };
+}
+
 export async function collectNginxRouteEvents(input: {
   readonly index: NodeRouteAttributionIndex;
   readonly parsedCursor: ParsedRouteLogsCursor | null;
@@ -278,6 +304,9 @@ export async function collectNginxRouteEvents(input: {
       error = error ?? read.detail;
       continue;
     }
+    const lines = lineReaderOf(src, index.nginxFormats);
+    if (lines.undeclared !== null)
+      error ??= `the nginx configuration declares no log_format ${lines.undeclared}, so ${src.file} cannot be read`;
     readableCount += 1;
     if (read.hasMore) hasMore = true;
     if (read.rotated && prev !== undefined && gap === null) {
@@ -289,24 +318,29 @@ export async function collectNginxRouteEvents(input: {
     nextNginxPos[src.key] = { inode: read.inode, offset: read.nextOffset };
     readMeta.set(src.key, { inode: read.inode, resumeOffset: read.resumeOffset });
     for (const rawLine of read.lines) {
-      const parsed = parseNginxAccessLine(rawLine.text, src.primaryDomain);
-      if (parsed === null) continue;
-      if (isServedBySwitch(parsed.host, parsed.path)) continue;
-      const attr = index.lookupByHostPath(parsed.host, parsed.path) ?? src.attribution;
+      const line = lines.read(rawLine.text.trimEnd());
+      if (line === null) continue;
+      const { at, status, method } = line;
+      if (at === null || status === null || method === null || line.path === null)
+        continue;
+      const host = sanitizeRouteHost(line.host ?? src.primaryDomain);
+      const reqPath = sanitizeRoutePath(line.path);
+      if (isServedBySwitch(host, reqPath)) continue;
+      const attr = index.lookupByHostPath(host, reqPath) ?? src.attribution;
       const mapped: NodeRouteLogEventWriter = {
-        time: parsed.time,
+        time: at,
         projectId: attr?.projectId ?? null,
         deploymentId: attr?.deploymentId ?? null,
         environment: attr?.environment ?? null,
         routeId: attr?.routeId ?? null,
         service: null,
-        host: parsed.host,
-        method: parsed.method,
-        path: parsed.path,
-        status: parsed.status,
-        durationMs: parsed.durationMs,
+        host,
+        method: sanitizeRouteMethod(method),
+        path: reqPath,
+        status,
+        durationMs: line.durationMs,
         source: 'nginx',
-        requestId: parsed.requestId,
+        requestId: sanitizeRouteRequestId(line.requestId),
       };
       if (eventMatchesFilter(mapped, request, sinceMs)) {
         events.push({

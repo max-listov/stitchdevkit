@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { GitShaSchema, Sha256HexSchema, UtcInstantSchema } from '../../../src/index.ts';
+import {
+  GitShaSchema,
+  Sha256HexSchema,
+  UtcInstantSchema,
+} from '../../../src/wire-primitives.ts';
 import {
   DeclaredRouteHealthProbeSchema,
   DeclaredRouteSwitchBindingSchema,
@@ -12,7 +16,7 @@ import {
   DeploymentRepositoryKeySchema,
   ProductionRuntimeTargetSchema,
 } from '../contract/runtime-manifest.ts';
-import { NodePlaneManifestSchema } from '../node/read/plane-manifest.ts';
+import { NodePlaneManifestSchema } from '../node/read/plane-manifest-schema.ts';
 import { NodeEngineFreshnessSchema } from '../node/update/engine-freshness.ts';
 import { ProductReleaseSchema } from '../product/product-release-contract.ts';
 import { HostAppManagementSchema } from './management-contract.ts';

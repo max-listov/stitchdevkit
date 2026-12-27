@@ -3,12 +3,8 @@ import { open, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { sha256Hex } from '../../../src/canonical-json.ts';
-import {
-  isMissing,
-  lstatOrNull,
-  mkdirExactMode,
-  orNullWhenAbsent,
-} from '../../../src/index.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { isMissing, lstatOrNull, orNullWhenAbsent } from '../../../src/fs-presence.ts';
 import { resolveThroughExistingAncestor } from '../../../src/path-ancestor.ts';
 import {
   PRIVATE_RUNTIME_ENVIRONMENT_MAX_BYTES,

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { runFiniteCommand } from '../../../../src/index.ts';
+import type { runFiniteCommand } from '../../../../src/command.ts';
 import type {
   RuntimeObservedIdentity,
   RuntimeTarget,

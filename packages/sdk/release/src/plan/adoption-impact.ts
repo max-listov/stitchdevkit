@@ -2,9 +2,9 @@ import path from 'node:path';
 import {
   CONSUMER_RECEIPT_PATH,
   ConsumerReceiptSchema,
-  DEVKIT_PACKAGE_NAME,
-  ReleaseOriginManifestSchema,
-} from '../../../src/index.ts';
+} from '../../../src/accountability/schemas.ts';
+import { DEVKIT_PACKAGE_NAME } from '../../../src/package-identity.ts';
+import { ReleaseOriginManifestSchema } from '../../../src/release-origin-contract.ts';
 import { canonicalRepositoryPath, readGitText } from '../system/repository-path.ts';
 import {
   type AdoptionArtifactPaths,

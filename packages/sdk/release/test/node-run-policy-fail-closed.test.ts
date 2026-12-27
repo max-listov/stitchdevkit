@@ -1,31 +1,29 @@
 import { expect, test } from 'bun:test';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { readNodeQueue, readNodeRunProgress } from 'stitchdevkit/release/run-observation';
-import { runProcessSync } from '../../../../test/fixtures/run-process.ts';
+import { runUnprivileged } from '../../../../test/fixtures/as-unprivileged.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import {
-  NODE_RUN_ENVELOPE_FILE,
   nodeRunAdmission,
   nodeRunEnvelope,
   readNodeRunPolicy,
   resolveNodeQueueState,
 } from '../src/node/run-policy.ts';
-import { NODE_RUN_QUEUE_POLICY_FILE } from '../src/node/run-queue-policy.ts';
-import { readRunAdmissions } from '../src/run/admission.ts';
+import { NODE_SETTINGS_FILE } from '../src/node/settings/places.ts';
+import { readRunAdmissions } from '../src/run/admission-registry.ts';
+import { baseProfile } from './fixtures/node-profile-file.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 
 const tempRoot = temporaryRoots();
-const MINIMAL_ENVELOPE = {
-  schema: 'node-run-envelope/v2',
-  policy: {
-    budget: { memoryMb: 512, cpuPercent: 50, scratchMb: 128 },
-    concurrentRuns: 1,
-  },
+const BUDGETED = {
+  'run-budget': { memoryMb: 512, cpuPercent: 50, scratchMb: 128 },
+  places: 1,
 };
 
 async function fixture() {
   const root = await tempRoot('node-run-policy-refusal-');
-  const profileFile = path.join(root, 'apps-profile.json');
+  const profileFile = path.join(root, 'profile.json');
   const stateRoot = path.join(root, 'state');
   const profile = {
     schema: 'host-apps-profile/v1',
@@ -43,8 +41,7 @@ test('only absence means no policy; malformed profile and profile IO refuse with
   expect(await nodeRunEnvelope(path.join(root, 'absent.json'))).toBeNull();
   expect(await nodeRunEnvelope(profileFile)).toBeNull();
 
-  const envelopeFile = path.join(root, NODE_RUN_ENVELOPE_FILE);
-  await writeFile(envelopeFile, JSON.stringify(MINIMAL_ENVELOPE));
+  await writeNodeSettings(root, BUDGETED);
 
   const invalidProfiles: readonly (readonly [string, string])[] = [
     ['{invalid', 'is not valid JSON'],
@@ -58,11 +55,11 @@ test('only absence means no policy; malformed profile and profile IO refuse with
   for (const [value, expectedDetail] of invalidProfiles) {
     await writeFile(profileFile, value);
     await expect(nodeRunEnvelope(profileFile)).rejects.toThrow(
-      `run-envelope-unreadable: node profile ${profileFile}`,
+      `run-node-profile-unreadable: node profile ${profileFile}`,
     );
     await expect(nodeRunEnvelope(profileFile)).rejects.toThrow(expectedDetail);
     await expect(nodeRunAdmission({ label: 'refused', profileFile })).rejects.toThrow(
-      `run-envelope-unreadable: node profile ${profileFile}`,
+      `run-node-profile-unreadable: node profile ${profileFile}`,
     );
   }
 
@@ -73,70 +70,47 @@ test('only absence means no policy; malformed profile and profile IO refuse with
 
   await mkdir(profileFile);
   await expect(readNodeRunPolicy(profileFile)).rejects.toThrow(
-    `run-envelope-unreadable: node profile ${profileFile} IO failed`,
+    `run-node-profile-unreadable: node profile ${profileFile} IO failed`,
   );
 });
 
-test('an unreadable policy file is a refusal, never «no policy»', async () => {
+test('settings nobody can read are a refusal, never «no policy»', async () => {
   const { root, profileFile, stateRoot } = await fixture();
-  const policy = {
-    budget: { memoryMb: 512, cpuPercent: 50, scratchMb: 128 },
-    concurrentRuns: 1,
-  };
-  const file = path.join(root, NODE_RUN_ENVELOPE_FILE);
-  await writeFile(file, JSON.stringify({ schema: 'node-run-envelope/v2', policy }));
-  expect(await readNodeRunPolicy(profileFile)).toMatchObject({ policy });
+  const file = await writeNodeSettings(root, BUDGETED);
+  expect(await readNodeRunPolicy(profileFile)).toMatchObject({
+    policy: { budget: BUDGETED['run-budget'], concurrentRuns: 1 },
+  });
   await rm(file);
   await mkdir(file);
   await expect(readNodeRunPolicy(profileFile)).rejects.toThrow(
-    'run-envelope-unreadable: node policy IO failed',
+    `node-settings-unreadable: ${file}`,
   );
-  await expect(readNodeRunPolicy(profileFile)).rejects.toThrow(file);
   await expect(nodeRunAdmission({ label: 'refused', profileFile })).rejects.toThrow(
-    'run-envelope-unreadable: node policy IO failed',
+    'node-settings-unreadable',
   );
   expect((await readRunAdmissions(stateRoot)).admissions).toEqual([]);
 });
 
-for (const source of ['profile', 'policy'])
-  test(`EACCES on the ${source} remains a refusal with its native cause`, async () => {
-    const { root, profileFile } = await fixture();
-    const envelopeFile = path.join(root, NODE_RUN_ENVELOPE_FILE);
-    if (source === 'profile') {
-      await writeFile(envelopeFile, JSON.stringify(MINIMAL_ENVELOPE));
-    }
-    const target = source === 'profile' ? profileFile : envelopeFile;
-    // Fault injection is local to a subprocess, including under parallel test workers.
-    const script = `
-      import { mock } from 'bun:test';
-      const denied = () => Object.assign(new Error('denied'), {code:'EACCES'});
-      const original = await import('node:fs/promises');
-      const read = original.readFile;
-      mock.module('node:fs/promises', () => ({...original, readFile: async (file, ...args) => {
-        if (String(file) === ${JSON.stringify(target)}) throw denied();
-        return read(file, ...args);
-      }}));
-      // The policy is read synchronously, the profile asynchronously: both readers are denied.
-      const originalSync = await import('node:fs');
-      const readSync = originalSync.readFileSync;
-      mock.module('node:fs', () => ({...originalSync, readFileSync: (file, ...args) => {
-        if (String(file) === ${JSON.stringify(target)}) throw denied();
-        return readSync(file, ...args);
-      }}));
-      const { readNodeRunPolicy } = await import(${JSON.stringify(path.resolve(import.meta.dir, '../src/node/run-policy.ts'))});
-      try { await readNodeRunPolicy(${JSON.stringify(profileFile)}); process.exitCode = 3; }
-      catch (error) { console.log(error.message); console.log(error.cause?.code); }
-    `;
-    const result = runProcessSync(
-      [process.execPath, '--eval', script],
-      path.resolve(import.meta.dir, '..'),
-      { timeoutMs: 5000, maxOutputBytes: 32 * 1024 },
-    );
-    expect(result.exitCode).toBe(0);
-    expect(result.stderr).toBe('');
-    expect(result.stdout).toContain('run-envelope-unreadable:');
-    expect(result.stdout).toContain(target);
-    expect(result.stdout).toContain('EACCES');
+for (const source of ['profile', 'settings'])
+  test(`${source} an account may not read are a refusal with the native cause`, async () => {
+    const root = await tempRoot.shortRoot('node-run-policy-denied-');
+    await chmod(root, 0o755);
+    const profileFile = path.join(root, 'profile.json');
+    await writeFile(profileFile, JSON.stringify(baseProfile));
+    const settingsFile = await writeNodeSettings(root, BUDGETED);
+    const target = source === 'profile' ? profileFile : settingsFile;
+    await chmod(target, 0);
+    const answer = await runUnprivileged(`
+      import { readNodeRunPolicy } from ${JSON.stringify(path.resolve(import.meta.dir, '../src/node/run-policy.ts'))};
+      const answer = await readNodeRunPolicy(${JSON.stringify(profileFile)}).then(
+        () => 'read',
+        (error) => error.message,
+      );
+      console.log(JSON.stringify(answer));
+    `);
+    expect(answer).toContain(`node-${source}-unreadable:`);
+    expect(answer).toContain(target);
+    expect(answer).toContain('EACCES');
   });
 
 test('forward-compatible profile read tolerates unknown keys and future surfaceUpdateSource.kind across run-policy, queue and progress', async () => {
@@ -153,10 +127,7 @@ test('forward-compatible profile read tolerates unknown keys and future surfaceU
       },
     }),
   );
-  await writeFile(
-    path.join(root, NODE_RUN_ENVELOPE_FILE),
-    JSON.stringify(MINIMAL_ENVELOPE),
-  );
+  await writeNodeSettings(root, BUDGETED);
 
   const policy = await readNodeRunPolicy(profileFile);
   expect(policy).not.toBeNull();
@@ -172,23 +143,14 @@ test('forward-compatible profile read tolerates unknown keys and future surfaceU
   expect(progress.status).toBe('ok');
 });
 
-test('explicit policy.admissionRoot skips reading apps-profile.json even when unrelated profile sections are unreadable or missing', async () => {
+test('an explicit queue-folder skips reading profile.json even when unrelated profile sections are unreadable or missing', async () => {
   const root = await tempRoot('node-run-policy-admission-root-');
-  const profileFile = path.join(root, 'apps-profile.json');
+  const profileFile = path.join(root, 'profile.json');
   const admissionRoot = path.join(root, 'run-admissions');
   await mkdir(admissionRoot, { recursive: true });
-  await writeFile(
-    path.join(root, NODE_RUN_ENVELOPE_FILE),
-    JSON.stringify({
-      schema: 'node-run-envelope/v2',
-      policy: {
-        ...MINIMAL_ENVELOPE.policy,
-        admissionRoot,
-      },
-    }),
-  );
+  await writeNodeSettings(root, { ...BUDGETED, 'queue-folder': admissionRoot });
 
-  /* Profile absent: explicit admissionRoot suffices. */
+  /* Profile absent: an explicit queue folder suffices. */
   expect(await readNodeRunPolicy(profileFile)).toMatchObject({
     stateRoot: admissionRoot,
   });
@@ -211,7 +173,7 @@ test('explicit policy.admissionRoot skips reading apps-profile.json even when un
   expect((await readNodeRunProgress({ profileFile })).status).toBe('ok');
 });
 
-test('queue-only node without run-envelope.json resolves run-queue-policy.json cleanly despite future profile fields', async () => {
+test('a node with places and no budget resolves its queue despite future profile fields', async () => {
   const { root, profile, profileFile, stateRoot } = await fixture();
   const explicitQueueRoot = path.join(root, 'queue-state');
   await mkdir(stateRoot, { recursive: true });
@@ -225,16 +187,8 @@ test('queue-only node without run-envelope.json resolves run-queue-policy.json c
     }),
   );
 
-  /* 1. run-queue-policy.json with explicit stateRoot (macOS pattern). */
-  const queuePolicyFile = path.join(root, NODE_RUN_QUEUE_POLICY_FILE);
-  await writeFile(
-    queuePolicyFile,
-    JSON.stringify({
-      schema: 'node-run-queue/v1',
-      concurrentRuns: 1,
-      stateRoot: explicitQueueRoot,
-    }),
-  );
+  /* 1. The queue lies where its folder is named. */
+  await writeNodeSettings(root, { places: 1, 'queue-folder': explicitQueueRoot });
   expect(await readNodeRunPolicy(profileFile)).toBeNull();
   expect(await resolveNodeQueueState(profileFile)).toMatchObject({
     mode: 'queue-only',
@@ -244,11 +198,8 @@ test('queue-only node without run-envelope.json resolves run-queue-policy.json c
   expect((await readNodeQueue({ profileFile })).status).toBe('ok');
   expect((await readNodeRunProgress({ profileFile })).status).toBe('ok');
 
-  /* 2. run-queue-policy.json omitting stateRoot still reads stateRoot tolerantly from profile.json. */
-  await writeFile(
-    queuePolicyFile,
-    JSON.stringify({ schema: 'node-run-queue/v1', concurrentRuns: 2 }),
-  );
+  /* 2. Without a named folder it lies in the state root of the profile, read tolerantly. */
+  await writeNodeSettings(root, { places: 2, 'queue-folder': undefined });
   expect(await resolveNodeQueueState(profileFile)).toMatchObject({
     mode: 'queue-only',
     stateRoot,
@@ -260,18 +211,18 @@ test('queue-only node without run-envelope.json resolves run-queue-policy.json c
 
 test('readNodeQueue and readNodeRunProgress surface file path and failing field in policy-unreadable detail', async () => {
   const { root, profileFile } = await fixture();
-  const envelopeFile = path.join(root, NODE_RUN_ENVELOPE_FILE);
+  const settingsFile = path.join(root, NODE_SETTINGS_FILE);
 
-  /* Broken JSON in run-envelope.json. */
-  await writeFile(envelopeFile, '{broken');
+  /* Settings that are not JSON. */
+  await writeFile(settingsFile, '{broken');
   const badEnvelopeQueue = await readNodeQueue({ profileFile });
   expect(badEnvelopeQueue).toMatchObject({
     status: 'unavailable',
     reason: 'policy-unreadable',
   });
   if (badEnvelopeQueue.status === 'unavailable') {
-    expect(badEnvelopeQueue.detail).toContain(envelopeFile);
-    expect(badEnvelopeQueue.detail).toContain('not valid JSON');
+    expect(badEnvelopeQueue.detail).toContain(settingsFile);
+    expect(badEnvelopeQueue.detail).toContain('JSON');
   }
   const badEnvelopeProgress = await readNodeRunProgress({ profileFile });
   expect(badEnvelopeProgress).toMatchObject({
@@ -279,12 +230,14 @@ test('readNodeQueue and readNodeRunProgress surface file path and failing field 
     reason: 'policy-unreadable',
   });
   if (badEnvelopeProgress.status === 'unavailable') {
-    expect(badEnvelopeProgress.detail).toContain(envelopeFile);
-    expect(badEnvelopeProgress.detail).toContain('not valid JSON');
+    expect(badEnvelopeProgress.detail).toContain(settingsFile);
+    expect(badEnvelopeProgress.detail).toContain('JSON');
   }
 
-  /* Valid run-envelope.json without admissionRoot + invalid stateRoot in apps-profile.json. */
-  await writeFile(envelopeFile, JSON.stringify(MINIMAL_ENVELOPE));
+  await rm(settingsFile);
+
+  /* A budget without a queue folder, and a profile whose stateRoot is invalid. */
+  await writeNodeSettings(root, BUDGETED);
   await writeFile(
     profileFile,
     JSON.stringify({ schema: 'host-apps-profile/v1', stateRoot: 'not-absolute' }),
@@ -308,25 +261,8 @@ test('readNodeQueue and readNodeRunProgress surface file path and failing field 
     expect(badStateProgress.detail).toContain('stateRoot');
   }
 
-  /* Corrupt run-queue-policy.json without run-envelope.json. */
-  await rm(envelopeFile);
-  const queuePolicyFile = path.join(root, NODE_RUN_QUEUE_POLICY_FILE);
-  await writeFile(queuePolicyFile, '{broken');
-  const badQueuePolicy = await readNodeQueue({ profileFile });
-  expect(badQueuePolicy).toMatchObject({
-    status: 'unavailable',
-    reason: 'policy-unreadable',
-  });
-  if (badQueuePolicy.status === 'unavailable') {
-    expect(badQueuePolicy.detail).toContain(queuePolicyFile);
-    expect(badQueuePolicy.detail).toContain('not valid JSON');
-  }
-
-  /* Valid run-queue-policy.json without stateRoot + invalid stateRoot in sibling profile.json. */
-  await writeFile(
-    queuePolicyFile,
-    JSON.stringify({ schema: 'node-run-queue/v1', concurrentRuns: 1 }),
-  );
+  /* The same of a queue without a budget. */
+  await writeNodeSettings(root, { places: 1, 'run-budget': undefined });
   const badFallbackState = await readNodeQueue({ profileFile });
   expect(badFallbackState).toMatchObject({
     status: 'unavailable',
@@ -340,16 +276,7 @@ test('readNodeQueue and readNodeRunProgress surface file path and failing field 
 
 test('node convenience propagates cancellation before registering any slot', async () => {
   const { root, profileFile, stateRoot } = await fixture();
-  await writeFile(
-    path.join(root, NODE_RUN_ENVELOPE_FILE),
-    JSON.stringify({
-      schema: 'node-run-envelope/v2',
-      policy: {
-        budget: { memoryMb: 512, cpuPercent: 50, scratchMb: 128 },
-        concurrentRuns: 1,
-      },
-    }),
-  );
+  await writeNodeSettings(root, BUDGETED);
   const controller = new AbortController();
   const reason = new Error('cancelled node launch');
   controller.abort(reason);

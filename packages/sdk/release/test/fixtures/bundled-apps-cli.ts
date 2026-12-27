@@ -74,6 +74,7 @@ async function buildAppsCli(sourceRoot: string, scratch: string): Promise<void> 
         scratch,
         APPS_CLI_BUNDLE_ENTRY,
         '--minify',
+        ...(process.platform === 'linux' ? ['--splitting', '--no-darwin-native'] : []),
       ],
       process.cwd(),
       { timeoutMs: APPS_CLI_BUILD_TIMEOUT_MS },
@@ -99,7 +100,7 @@ export function bundledAppsCli(): Promise<string> {
       os.tmpdir(),
       `devkit-apps-cli-${process.getuid?.() ?? 'shared'}`,
     );
-    const graphRoot = path.join(root, `${await bundledAppsCliName(sourceRoot)}-v2`);
+    const graphRoot = path.join(root, `${await bundledAppsCliName(sourceRoot)}-v3`);
     await publishOnce(
       graphRoot,
       (scratch) => buildAppsCli(sourceRoot, scratch),

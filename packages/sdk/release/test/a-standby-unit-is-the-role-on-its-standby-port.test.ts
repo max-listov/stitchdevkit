@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'bun:test';
+import path from 'node:path';
 import { createSystemdSupervisor } from '../src/adapters/systemd.ts';
 import type { SystemdProcessBinding } from '../src/adapters/systemd-host-driver.ts';
 import { createRevisionBoundSystemdUnits } from '../src/supervisor/systemd-boot-binding.ts';
 import { standbySystemdUnit } from '../src/supervisor/systemd-standby-names.ts';
 import { createStandbySystemdUnits } from '../src/supervisor/systemd-standby-units.ts';
+import { decodeExecStart } from '../src/supervisor/systemd-unit-values.ts';
 import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
@@ -89,9 +91,11 @@ describe('a standby unit is the role on its standby port', () => {
     expect(canonical.contents).toContain('fixture-api.environment');
     expect(canonical.contents).toContain('[Install]');
     expect(standby.contents).not.toContain('[Install]');
-    const exec = (contents: string) =>
-      contents.split('\n').find((line) => line.startsWith('ExecStart='));
-    expect(exec(standby.contents)).toBe(exec(canonical.contents));
+    /* The same command under a name of its own: both processes run while a release changes over. */
+    expect(decodeExecStart(standby.contents)?.argv).toEqual(
+      decodeExecStart(canonical.contents)?.argv,
+    );
+    expect(path.basename(standby.named?.link ?? '')).toBe('fixture-api-standby');
     expect(standby.sha256).not.toBe(canonical.sha256);
   });
 

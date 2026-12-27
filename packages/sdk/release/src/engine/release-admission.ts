@@ -1,4 +1,4 @@
-import { canonicalDigest } from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
 import { assertReleasePlacementComplete } from '../contract/project.ts';
 import { releaseRuntimeRoot } from '../contract/project-schema.ts';
 import type { DeclaredPlacement } from '../release/passport-read.ts';
@@ -20,6 +20,7 @@ import { withResolvedNodeRuntimeLauncher } from './node-runtime-launcher.ts';
 import { withResolvedNodeSocketGrants } from './node-sockets.ts';
 import { withResolvedNodeTrafficSwitchAddress } from './node-traffic-switch.ts';
 import type { ReleaseOptions } from './options-schema.ts';
+import { withReleaseRoleAddresses } from './role-addresses.ts';
 import { validateRollbackTarget } from './rollback-target.ts';
 import { assertServingComposition } from './serving-composition-admission.ts';
 import { assertRequestedCommit, fetchReleaseSource } from './stages/fetch-source.ts';
@@ -110,12 +111,16 @@ export async function admitRelease(input: ReleaseOptions): Promise<ReleaseAdmiss
     input.project.runtimeRoot === binding.runtimeRoot
       ? input.project
       : { ...input.project, runtimeRoot: binding.runtimeRoot };
+  const issuedPorts = nodeBindingEnvironment(binding);
   const options: ReleaseOptions = {
     ...input,
     project: await withResolvedNodeRuntimeLauncher({
       project: await withResolvedNodeTrafficSwitchAddress(
         await withResolvedNodeDirectoryGrants(
-          await withResolvedNodeSocketGrants(boundProject, input.nodeProfileFile),
+          await withResolvedNodeSocketGrants(
+            withReleaseRoleAddresses(boundProject, { placements, issuedPorts }),
+            input.nodeProfileFile,
+          ),
           input.nodeProfileFile,
         ),
         input.nodeProfileFile,
@@ -124,7 +129,7 @@ export async function admitRelease(input: ReleaseOptions): Promise<ReleaseAdmiss
       command: input.command,
       nodeStateRoot: input.nodeStateRoot,
     }),
-    nodeIssuedPorts: nodeBindingEnvironment(binding),
+    nodeIssuedPorts: issuedPorts,
     nodeIssuedStandbyPorts: nodeBindingStandbyPorts(binding),
     nodeIssuedDatabase: binding.database,
   };

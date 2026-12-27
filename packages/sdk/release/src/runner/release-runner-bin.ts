@@ -28,7 +28,7 @@ import {
   tryDelegateDualInstalledDevkitRelease,
 } from './release-runner-delegation.ts';
 
-/** A refusal of `devkit-release` before any command runs, by its code. */
+/** A refusal of `devkit release` before any command runs, by its code. */
 export class ReleaseRunnerRefusal extends Error {
   constructor(
     readonly code:
@@ -67,7 +67,7 @@ export async function findReleaseProject(
     if (path.dirname(directory) === directory)
       throw new ReleaseRunnerRefusal(
         'release-declaration-missing',
-        `no ${RELEASE_PROJECT_MODULES.join(' or ')} in ${path.resolve(cwd)} or above it: devkit-release generates the runner from the project's declaration`,
+        `no ${RELEASE_PROJECT_MODULES.join(' or ')} in ${path.resolve(cwd)} or above it: devkit release generates the runner from the project's declaration`,
       );
   }
 }
@@ -135,7 +135,7 @@ export async function assertReleaseRunnerDevkit(input: {
     const packageRoot = await realpath(rawPackageRoot);
     throw new ReleaseRunnerRefusal(
       'release-runner-devkit-mismatch',
-      `${relativeDeclaration} resolves no stitchdevkit (${reason}), and devkit-release ${version} runs from ${packageRoot}: install stitchdevkit where the declaration imports it`,
+      `${relativeDeclaration} resolves no stitchdevkit (${reason}), and devkit release ${version} runs from ${packageRoot}: install stitchdevkit where the declaration imports it`,
     );
   }
   const declared = await realpath(path.dirname(manifest));
@@ -152,7 +152,7 @@ export async function assertReleaseRunnerDevkit(input: {
     );
     throw new ReleaseRunnerRefusal(
       'release-runner-devkit-mismatch',
-      `the declaration imports stitchdevkit ${declaredVersion.success ? declaredVersion.data.version : '(version unreadable)'} from ${declared}, and devkit-release ${version} runs from ${packageRoot}: keep one installation (remove the other pin and its node_modules), or run the devkit-release of the installation the declaration imports`,
+      `the declaration imports stitchdevkit ${declaredVersion.success ? declaredVersion.data.version : '(version unreadable)'} from ${declared}, and devkit release ${version} runs from ${packageRoot}: keep one installation (remove the other pin and its node_modules), or run the devkit release of the installation the declaration imports`,
     );
   }
   let pinned: { version: string };
@@ -175,7 +175,7 @@ export async function assertReleaseRunnerDevkit(input: {
 }
 
 /**
- * `devkit-release <command>`: the release runner of a project that keeps nothing but its
+ * `devkit release <command>`: the release runner of a project that keeps nothing but its
  * declaration. It finds the declaration, holds the DevKit it imports to this one and to the pin,
  * and hands the declaration, its hooks and the arguments to `runReleaseProjectCommand`, with the
  * runner generated from the declaration in place of a runner file.

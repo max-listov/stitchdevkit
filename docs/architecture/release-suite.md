@@ -35,7 +35,7 @@ public key, and `bun run origin:publish` writes a packed suite into one. The ori
 
 DevKit's own public release (`bun run release`, section "Publishing a release") ships a different
 set: the signed public assets of [publication](publication.md) (`stitchdevkit-<version>.tgz`,
-`install.sh`, `manifest.json`, `THIRD_PARTY_NOTICES.txt`, `SHA256SUMS`, `SHA256SUMS.sig`) in a GitHub
+the installed program of every system with its Bun, `install.sh`, `manifest.json`, `THIRD_PARTY_NOTICES.txt`, `SHA256SUMS`, `SHA256SUMS.sig`) in a GitHub
 Release, and the same archive on npm. Package-specific tags and partial releases are not supported.
 
 The DevKit library keeps the ordinary bare imports of its dependencies: each is declared, this
@@ -89,7 +89,7 @@ check of signed bytes are not rewritten. A missing export of the selected versio
 the SDK. Explicit paths to the loader of another physical installation are not rewritten and get the
 standard native packaging refusal. `doctor` uses the same resolver and names such foreign paths separately.
 The application's StitchKit + the native-free `stitchdevkit/runtime` remains an independent supported graph.
-Entrypoints that bundle `stitchdevkit/release` require StitchKit `>=0.146.0 <1` (plus the published Wire client's StitchKit peer range). The release runner uses its provider's contract effects.
+Entrypoints that bundle `stitchdevkit/release` require StitchKit `>=0.152.0 <1` (plus the published Wire client's StitchKit peer range). The release runner uses its provider's contract effects.
 
 The runtime builder keeps one `entry/file/digest` row for identical Bun outputs of one
 entrypoint. Different versions of an installed dependency may produce identical native assets;
@@ -332,7 +332,7 @@ A tag needs both, and `tag` asks for both itself:
   node (the native lanes, the installed lane, coverage floors). The gate decides what the tree owes,
   every test for a minor version and the tests the change can reach for a patch, and a green run
   leaves a freshness receipt under that mode, bound to file content, so a gate already run on this
-  tree is not run again. The release accepts either mode; `devkit-quality gate-status` asks for a
+  tree is not run again. The release accepts either mode; `devkit quality gate-status` asks for a
   whole gate.
 - **The clean runner**, `.github/workflows/ci.yml` dispatched on the candidate branch, runs
   `bun run check`, `bun run lint` and `bun run release:smoke`. It proves what the node cannot: a

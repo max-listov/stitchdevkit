@@ -139,7 +139,7 @@ test('an update whose first write fails changed nothing, and leaves the running 
   const modules = {
     install: path.resolve(import.meta.dir, '../src/traffic-switch/node-install.ts'),
     standIn: path.resolve(import.meta.dir, 'fixtures/traffic-switch-stand-in-node.ts'),
-    layout: path.resolve(import.meta.dir, '../src/traffic-switch/node-layout.ts'),
+    settings: path.resolve(import.meta.dir, 'fixtures/node-settings.ts'),
   };
   /*
    * Root writes past a mode of 555, so the failure is met by an account without root: the units
@@ -148,11 +148,11 @@ test('an update whose first write fails changed nothing, and leaves the running 
    */
   const outcome = await runUnprivileged(`
     import { createHash } from 'node:crypto';
-    import { chmod, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+    import { chmod, copyFile, mkdir, readFile } from 'node:fs/promises';
     import path from 'node:path';
     import { applyTrafficSwitchNode } from ${JSON.stringify(modules.install)};
     import { installedStandInNode, systemctlFailing } from ${JSON.stringify(modules.standIn)};
-    import { TRAFFIC_SWITCH_POLICY_SCHEMA } from ${JSON.stringify(modules.layout)};
+    import { writeNodeSettings } from ${JSON.stringify(modules.settings)};
     let made = 0;
     const roots = async (prefix) => {
       const dir = process.cwd() + '/' + prefix + (made++);
@@ -165,7 +165,7 @@ test('an update whose first write fails changed nothing, and leaves the running 
     const sha256 = createHash('sha256').update(await readFile(binary)).digest('hex');
     const asset = { path: binary, sha256, version: 'installed' };
     const { layout } = await installedStandInNode(roots, asset);
-    await writeFile(layout.policyFile, JSON.stringify({ schema: TRAFFIC_SWITCH_POLICY_SCHEMA, listen: '127.0.0.1:39258' }));
+    await writeNodeSettings(layout.settingsDirectory, { 'traffic-switch': { listen: '127.0.0.1:39258' } });
     const socketUnit = await readFile(layout.socketUnitFile);
     const units = path.dirname(layout.socketUnitFile);
     await chmod(units, 0o555);

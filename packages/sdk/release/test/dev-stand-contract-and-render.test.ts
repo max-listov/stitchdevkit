@@ -274,6 +274,7 @@ describe('pure systemd rendering and ownership parser', () => {
     const input = {
       declaration,
       repoRoot: '/srv/work/demo app %100',
+      namesPlace: '/var/lib/stitchdevkit/apps',
       user: 'devuser',
       group: 'devgroup',
       resolvedExecutables: {
@@ -317,6 +318,7 @@ describe('pure systemd rendering and ownership parser', () => {
         ],
       }),
       repoRoot: '/srv/work/mono',
+      namesPlace: '/var/lib/stitchdevkit/apps',
       user: 'devuser',
       group: 'devgroup',
       resolvedExecutables: { root: '/usr/local/bin/bun' },
@@ -366,6 +368,7 @@ describe('pure systemd rendering and ownership parser', () => {
     const plan = renderDevStandPlan({
       declaration,
       repoRoot: '/srv/work/app',
+      namesPlace: '/var/lib/stitchdevkit/apps',
       user: 'devuser',
       group: 'devgroup',
       resolvedExecutables: { runner: '/usr/local/bin/bun' },

@@ -9,12 +9,14 @@ import {
 import { temporaryRoots } from '../../../../../test/fixtures/temp-root.ts';
 import { sha256Hex } from '../../../src/canonical-json.ts';
 import { hostAppsPlatformPaths } from '../../src/host-apps/paths.ts';
-import { readRunAdmissions, releaseRun } from '../../src/run/admission.ts';
+import { releaseRun } from '../../src/run/admission.ts';
+import { readRunAdmissions } from '../../src/run/admission-registry.ts';
 import {
   type WorkloadLaunchRequest,
   WorkloadLaunchResultSchema,
 } from '../../src/run/workload/launch-contract.ts';
 import { cachedCompilation } from './compiled-binary.ts';
+import { writeNodeSettings } from './node-settings.ts';
 import { installPackedWorkloadFixture } from './packed-workload-installer.ts';
 import { writePublicWorkloadConsumer } from './public-workload-consumer.ts';
 
@@ -81,17 +83,11 @@ export function publicWorkloadLaunchFixture() {
         stateRoot,
       }),
     );
-    await writeFile(
-      path.join(directory, 'run-envelope.json'),
-      JSON.stringify({
-        schema: 'node-run-envelope/v2',
-        policy: {
-          budget: { memoryMb: 256, cpuPercent: 100, scratchMb: 8 },
-          concurrentRuns: 1,
-          placement: { manager: 'system', slice: 'system.slice' },
-        },
-      }),
-    );
+    await writeNodeSettings(directory, {
+      'run-budget': { memoryMb: 256, cpuPercent: 100, scratchMb: 8 },
+      places: 1,
+      'run-slice': { slice: 'system.slice' },
+    });
     return { root: directory, scratchRoot, stateRoot, profileFile };
   }
   async function context() {

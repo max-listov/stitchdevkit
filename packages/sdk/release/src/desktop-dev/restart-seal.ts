@@ -11,6 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
+import { isProcessRunning } from 'stitchkit/process';
 import { z } from 'zod';
 import {
   isMissing,
@@ -18,7 +19,7 @@ import {
   readTextOrNullSync,
 } from '../../../src/fs-presence.ts';
 import { parseJsonOrNull } from '../../../src/json-text.ts';
-import { errnoCodeOf, processAlive } from '../../../src/os-errno.ts';
+import { errnoCodeOf } from '../../../src/os-errno.ts';
 import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
 
 /** Maximum lifetime of a single restart seal when its holder stays alive without unsealing. */
@@ -89,7 +90,7 @@ export function readActiveRestartSeals(
   options: ReadRestartSealsOptions = {},
 ): RestartSeal[] {
   const now = options.now ?? Date.now();
-  const alive = options.alive ?? processAlive;
+  const alive = options.alive ?? isProcessRunning;
   const seals: RestartSeal[] = [];
   for (const name of readdirOrEmptySync(sealDirectory)) {
     const match = SEAL_FILE_PATTERN.exec(name);
@@ -119,7 +120,7 @@ export function placeRestartSeal(
 ): RestartSeal {
   const now = options.now ?? Date.now();
   const ttlMs = options.ttlMs ?? RESTART_SEAL_TTL_MS;
-  const alive = options.alive ?? processAlive;
+  const alive = options.alive ?? isProcessRunning;
   const seal: RestartSeal = RestartSealSchema.parse({
     holder,
     until: new Date(now + ttlMs).toISOString(),

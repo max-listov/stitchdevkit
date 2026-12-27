@@ -1,5 +1,4 @@
 import { ownCgroup } from '../../system/cgroup-memory.ts';
-import { readRunAdmissions } from '../admission.ts';
 import {
   measureRunCache,
   measureRunDisk,
@@ -8,7 +7,11 @@ import {
 } from '../admission-disk.ts';
 import { withAdmissionLock } from '../admission-lock.ts';
 import { admissionProcessIsHeld } from '../admission-process.ts';
-import { type RunAdmission, writeRunAdmissions } from '../admission-registry.ts';
+import {
+  type RunAdmission,
+  readRunAdmissions,
+  writeRunAdmissions,
+} from '../admission-registry.ts';
 import type { RunWorkloadManifest } from './contract.ts';
 import { RunWorkloadError } from './errors.ts';
 import { diskReserveExceeded } from './guard-limits.ts';

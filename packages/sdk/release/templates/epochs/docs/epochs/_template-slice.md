@@ -46,4 +46,4 @@ form, the timestamp is UTC in backticks, and the number continues the previous o
 
 The slice timestamp is the `generatedAt` moment of the `epoch context` output the slice was written
 from: the next window then starts exactly where this one ended.
-Record the conducting session in the journal frontmatter with `devkit-quality stamp --participant '{"role":"validated","event":"slice:N",...}' docs/epochs/<journal>.md`.
+Record the conducting session in the journal frontmatter with `devkit quality stamp --participant '{"role":"validated","event":"slice:N",...}' docs/epochs/<journal>.md`.

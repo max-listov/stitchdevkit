@@ -8,18 +8,22 @@ export interface NodeRunWait {
   /** What a test replaces: the pause between two asks, and the clock the wait is measured by. */
   pause?: (ms: number, signal?: AbortSignal) => Promise<void>;
   now?: () => number;
+  /** Told by how much the wait grew each time, for a caller that bounds the whole launch. */
+  extended?: (ms: number) => void;
 }
 
 /**
  * How long a run stands in the node's line when its caller names no wait: two hours, longer than a
  * whole release of any project on the node. A caller that wants a taken place refused at once says
- * so (`wait: { seconds: 0 }`, `devkit-run --no-wait`, `DEVKIT_GATE_WAIT_SECONDS=0`); a run on a
+ * so (`wait: { seconds: 0 }`, `devkit run --no-wait`, `DEVKIT_GATE_WAIT_SECONDS=0`); a run on a
  * shared node otherwise waits its turn rather than asking a neighbour to stop.
  */
 export const DEFAULT_NODE_RUN_WAIT_SECONDS = 7_200;
 
 const WAIT_POLL_MS = 5_000;
 const WAIT_REPEAT_MS = 60_000;
+/** The entry in the line says a longer wait in steps of this, not at every ask. */
+const WAIT_EXTENSION_WRITTEN_MS = 60_000;
 
 /**
  * An admission refusal that clears by itself: the place is held, another run is before this one in
@@ -29,7 +33,9 @@ const WAIT_REPEAT_MS = 60_000;
 const BUSY_ADMISSION_REASONS: ReadonlySet<string> = new Set([
   'run-admission-full',
   'run-admission-queued',
+  'run-admission-resource-busy',
   'run-admission-lock-busy',
+  'run-out-of-turn-busy',
   'run-workload-headroom-insufficient',
   'run-admission-disk-insufficient',
 ]);
@@ -54,6 +60,8 @@ export type BusyAttempt<Detail extends object = object> = {
   status: 'busy';
   message: string;
   waitsFor?: string;
+  /** Others were raised before this run: the time it stands behind them is not of its wait. */
+  behindRaised?: boolean;
 } & Detail;
 
 const combineFailure = (first: unknown, second: unknown, detail: string) =>
@@ -63,11 +71,31 @@ const combineFailure = (first: unknown, second: unknown, detail: string) =>
     { cause: first },
   );
 
+/** The run's entry in the line; `extend` writes how long it waits now, for whoever reads the line. */
+interface LineEntry {
+  waitId: string;
+  leave: () => Promise<void>;
+  extend?: (waitSeconds: number) => Promise<void>;
+}
+
+/** Whether the longer wait was written; a lock held by others leaves it for the next ask. */
+async function sayExtension(entry: LineEntry, waitSeconds: number): Promise<boolean> {
+  try {
+    await entry.extend?.(waitSeconds);
+    return true;
+  } catch (error) {
+    if (error instanceof NodeStateLockTimeoutError) return false;
+    throw error;
+  }
+}
+
 /**
  * Ask until the node answers something other than «busy», standing in its line from the first busy
  * answer to the end of the wait, however it ends. The one loop every heavy run waits in: the place
  * of `takeNodeRunPlace`, the workload of `runNodeWorkload`. A wait of 0 answers the first busy ask's
- * refusal; a wait that runs out answers the last one with the time it waited.
+ * refusal; a wait that runs out answers the last one with the time it waited. The time a run stands
+ * behind raised ones (`run-raises.ts`) is added to its wait, so putting one project first ends
+ * nobody's wait early.
  */
 export async function standInNodeLine<Outcome, Detail extends object = object>(input: {
   label: string;
@@ -81,10 +109,7 @@ export async function standInNodeLine<Outcome, Detail extends object = object>(i
     lockWaitMs?: number,
   ) => Promise<Outcome | BusyAttempt<Detail>>;
   /** Stand in the node's line; `null` on a node that has none. */
-  enter: (
-    waitSeconds: number,
-    lockWaitMs?: number,
-  ) => Promise<{ waitId: string; leave: () => Promise<void> } | null>;
+  enter: (waitSeconds: number, lockWaitMs?: number) => Promise<LineEntry | null>;
   /** The refusal the wait ends with, from the last busy ask: at once (`waited` null) or when its time ran out. */
   refuse: (last: BusyAttempt<Detail>, waited: string | null) => Outcome;
   /** Give back what an ask granted, when leaving the line fails after it. */
@@ -96,16 +121,28 @@ export async function standInNodeLine<Outcome, Detail extends object = object>(i
   const now = wait.now ?? (() => performance.now());
   const pause = wait.pause ?? sleepAbortable;
   const began = now();
-  const deadline = began + seconds * 1_000;
+  let extensionMs = 0;
+  let writtenExtensionMs = 0;
+  /** When the run was last told that it stands behind raised ones; the time since is added. */
+  let behindRaisedAt: number | null = null;
+  const deadline = () => began + seconds * 1_000 + extensionMs;
+  const waitedOut = (at: number) =>
+    `Waited ${Math.round((at - began) / 1_000)} s of ${allowed()} s for the place.`;
+  const allowed = () => Math.round(seconds + extensionMs / 1_000);
+  /** Why the wait is longer than the caller named, and that it goes on growing. */
+  const behindRaised = () =>
+    extensionMs === 0 && behindRaisedAt === null
+      ? ''
+      : ` (${seconds} s of its own; the time behind raised runs is added)`;
   let said: { waitsFor: string; at: number } | null = null;
   /* In line from the first refusal the run outlasts, so a reader dates the wait by when it began. */
-  let waiter: { waitId: string; leave: () => Promise<void> } | null = null;
+  let waiter: LineEntry | null = null;
   let answered: { value: Outcome } | null = null;
   let bodyError: { value: unknown } | null = null;
   const remainingLockWaitMs = (): number | undefined =>
     seconds === 0
       ? undefined
-      : Math.max(1, Math.min(NODE_STATE_LOCK_WAIT_MS, Math.ceil(deadline - now())));
+      : Math.max(1, Math.min(NODE_STATE_LOCK_WAIT_MS, Math.ceil(deadline() - now())));
   const isBusy = (value: Outcome | BusyAttempt<Detail>): value is BusyAttempt<Detail> =>
     typeof value === 'object' &&
     value !== null &&
@@ -120,17 +157,17 @@ export async function standInNodeLine<Outcome, Detail extends object = object>(i
         return attempt;
       }
       let at = now();
+      if (behindRaisedAt !== null) {
+        extensionMs += at - behindRaisedAt;
+        wait.extended?.(at - behindRaisedAt);
+      }
+      behindRaisedAt = seconds > 0 && attempt.behindRaised === true ? at : null;
       /*
        * Refused when the time is up, not one poll before it: a wait shorter than a poll was refused
        * at its first ask ("Waited 0 s of 5 s"), and every longer one lost its last part.
        */
-      if (at >= deadline)
-        return input.refuse(
-          attempt,
-          seconds === 0
-            ? null
-            : `Waited ${Math.round((at - began) / 1_000)} s of ${seconds} s for the place.`,
-        );
+      if (at >= deadline())
+        return input.refuse(attempt, seconds === 0 ? null : waitedOut(at));
       const waitsFor = attempt.waitsFor ?? attempt.message;
       const reportWaiting = () => {
         if (
@@ -139,7 +176,7 @@ export async function standInNodeLine<Outcome, Detail extends object = object>(i
           at - said.at >= WAIT_REPEAT_MS
         ) {
           report(
-            `→ waiting for a run place, ${Math.round((at - began) / 1_000)} s of ${seconds} s: ${attempt.message}`,
+            `→ waiting for a run place, ${Math.round((at - began) / 1_000)} s of ${allowed()} s${behindRaised()}: ${attempt.message}`,
           );
           said = { waitsFor, at };
         }
@@ -164,16 +201,18 @@ export async function standInNodeLine<Outcome, Detail extends object = object>(i
            * within `--wait` and retry registration on the next pass rather than aborting.
            */
           at = now();
-          if (at >= deadline) {
-            return input.refuse(
-              attempt,
-              `Waited ${Math.round((at - began) / 1_000)} s of ${seconds} s for the place.`,
-            );
-          }
+          if (at >= deadline()) return input.refuse(attempt, waitedOut(at));
         }
       }
+      if (
+        waiter !== null &&
+        extensionMs - writtenExtensionMs >= WAIT_EXTENSION_WRITTEN_MS
+      ) {
+        const written = await sayExtension(waiter, allowed());
+        if (written) writtenExtensionMs = extensionMs;
+      }
       reportWaiting();
-      await pause(Math.min(WAIT_POLL_MS, Math.max(0, deadline - at)), input.signal);
+      await pause(Math.min(WAIT_POLL_MS, Math.max(0, deadline() - at)), input.signal);
     }
   } catch (error) {
     bodyError = { value: error };

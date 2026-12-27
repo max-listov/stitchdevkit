@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { requireProcessSync } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
@@ -71,7 +71,7 @@ describe('check is the whole judgement of a tree, from the passport', () => {
     expect(run.out).toContain('→ biome');
     expect(run.out).toContain('→ semantic scan');
     expect(run.out).toContain(
-      '✅ typescript coverage: 1 file(s) typechecked by 1 tsconfig.json',
+      '✅ typescript coverage: 1 file(s) are in 1 tsconfig.json; nothing checks their types: no script of package.json runs tsc',
     );
     expect(run.out).toContain('→ import boundary');
     expect(run.out).toContain('✅ quality');
@@ -113,6 +113,58 @@ describe('check is the whole judgement of a tree, from the passport', () => {
     expect(imports.err).toContain('not-declared-anywhere');
   });
 
+  test('a folder with TypeScript nobody declared is refused by name until it is declared or left out with a reason', async () => {
+    const root = await project(CLEAN);
+    const write = async (file: string, content: string) => {
+      await mkdir(path.dirname(path.join(root, file)), { recursive: true });
+      await writeFile(path.join(root, file), content);
+    };
+    const declare = (scan: unknown) =>
+      write(
+        '.passport.json',
+        JSON.stringify({
+          schemaVersion: 1,
+          identity: { repositoryId: 'owner/fixture' },
+          rules: { noBiomeProfile: 'a fixture', scan },
+        }),
+      );
+    const CONFIG = 'example.config.ts';
+    await write(CONFIG, CLEAN);
+    await write('.gitignore', 'node_modules\nlocal/\n');
+    await write('local/ignored.ts', CLEAN);
+    await write('dist/built.ts', CLEAN);
+    await write('types/only.d.ts', 'export {};\n');
+    const quiet = await check(root);
+    expect([quiet.code, quiet.err]).toEqual([0, '']);
+    expect(quiet.out).toContain(`single files beside them are not read: ${CONFIG}`);
+
+    await write('tools/probe/a.ts', CLEAN);
+    await write('tools/b.ts', CLEAN);
+    const refused = await check(root);
+    expect(refused.code).toBe(1);
+    expect(refused.err).toContain(
+      'tools: 2 TypeScript file(s) outside rules.scan.roots, so no check reads them (tools/b.ts, tools/probe/a.ts)',
+    );
+    expect(refused.err).toContain('❌ quality: declared source failed');
+    expect(refused.err).not.toContain('local');
+
+    const outside = [{ path: 'tools/probe', reason: 'a recorded experiment' }];
+    await declare({ roots: ['src'], outside });
+    const half = await check(root);
+    expect(half.err).toContain('tools/b.ts: 1 TypeScript file(s) outside');
+    expect(half.err).not.toContain('tools/probe/a.ts');
+
+    await declare({ roots: ['src'], outside: [{ path: 'tools', reason: 'probes' }] });
+    expect((await check(root)).code).toBe(0);
+
+    await declare({ roots: ['src'], outside: [{ path: 'src', reason: 'x' }] });
+    expect((await check(root)).err).toContain(
+      'src: rules.scan.outside of .passport.json excludes no TypeScript here',
+    );
+    await declare({ roots: ['src'], outside: [{ path: 'tools', reason: ' ' }] });
+    expect((await check(root)).code).toBe(1);
+  });
+
   test('a TypeScript file under the scan roots that no tsconfig.json includes is refused by name', async () => {
     const root = await project(CLEAN);
     await mkdir(path.join(root, 'src/scripts'), { recursive: true });
@@ -143,7 +195,21 @@ describe('check is the whole judgement of a tree, from the passport', () => {
     expect(passed.err).toBe('');
     expect(passed.code).toBe(0);
     expect(passed.out).toContain(
-      '✅ typescript coverage: 2 file(s) typechecked by 1 tsconfig.json',
+      '✅ typescript coverage: 2 file(s) are in 1 tsconfig.json; nothing checks their types',
+    );
+
+    /* A type error passes this step, so it names the command that would find it. */
+    const manifest = path.join(root, 'package.json');
+    const declared = JSON.parse(await readFile(manifest, 'utf8'));
+    await writeFile(
+      manifest,
+      JSON.stringify({
+        ...declared,
+        scripts: { build: 'bun build.ts', types: 'rm -rf out && tsc --noEmit' },
+      }),
+    );
+    expect((await check(root)).out).toContain(
+      'types are checked by "bun run types", not here',
     );
   });
 

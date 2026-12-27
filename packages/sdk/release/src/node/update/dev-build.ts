@@ -8,6 +8,10 @@ import { parseJsonOrNull } from '../../../../src/json-text.ts';
 import { ReleaseVersionSchema } from '../../../../src/release-version.ts';
 import { compareSemanticVersions } from '../../../../src/semantic-version.ts';
 import { Sha256HexSchema, UtcInstantSchema } from '../../../../src/wire-primitives.ts';
+import {
+  type GenerationInUse,
+  generationInUse,
+} from '../../host-apps/generation-in-use.ts';
 import { describeFailure } from '../../terminal/failure-text.ts';
 
 export const NODE_DEV_BUILD_FILE = 'dev-build.json';
@@ -234,7 +238,6 @@ export async function decideNodeUpdateWithDevBuild(input: {
   };
 }
 
-/** Remove all `*-dev.*` generation directories except an optional active `keepGeneration`. */
 /** The `*-dev.*` generation directories present under `libraryRoot`, sorted. */
 export async function listDevGenerations(libraryRoot: string): Promise<string[]> {
   const entries = await readdir(libraryRoot, { withFileTypes: true }).catch(
@@ -249,14 +252,25 @@ export async function listDevGenerations(libraryRoot: string): Promise<string[]>
     .sort();
 }
 
+/**
+ * Remove the `*-dev.*` generation directories except `keepGeneration` and those something still
+ * runs from; a later delivery or update removes them once they are free.
+ */
 export async function cleanupDevGenerations(
   libraryRoot: string,
   keepGeneration?: string,
+  inUse: GenerationInUse = generationInUse,
 ): Promise<string[]> {
   const removed: string[] = [];
   for (const name of await listDevGenerations(libraryRoot)) {
     if (keepGeneration !== undefined && name === keepGeneration) continue;
-    await rm(path.join(libraryRoot, name), { recursive: true, force: true });
+    const directory = path.join(libraryRoot, name);
+    const used = await inUse(directory);
+    if (used !== null) {
+      console.error(`→ ${name} is kept: ${used}`);
+      continue;
+    }
+    await rm(directory, { recursive: true, force: true });
     removed.push(name);
   }
   return removed;

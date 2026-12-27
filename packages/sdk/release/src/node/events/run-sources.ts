@@ -62,20 +62,21 @@ export async function indexRunSource(
         ref: RUNS_REF,
       });
     };
+    /* A run holds a place under its admission id; one that waits has none, so it is known by its process. */
     const arrival = (item: {
-      id?: string;
+      admissionId: string | null;
       pid: number;
       occurredAt: string;
       label: string;
       kind: string | null;
       memoryMb?: number | null;
     }) => {
-      const { pid, occurredAt, label, kind } = item;
-      const id = item.id ?? `${pid}:${occurredAt}`;
-      const seen = item.id ? active : queued;
+      const { admissionId, pid, occurredAt, label, kind } = item;
+      const id = admissionId ?? `${pid}:${occurredAt}`;
+      const seen = admissionId === null ? queued : active;
       if (!seen.has(id)) {
         seen.add(id);
-        if (item.id)
+        if (admissionId !== null)
           publish('run.started', id, occurredAt, {
             pid,
             label,
@@ -94,15 +95,17 @@ export async function indexRunSource(
           ? arrivals.length
           : arrivals.findIndex((item) => item.token === runArrivalCursor) + 1;
       for (const item of arrivals.slice(offset)) {
-        arrival({ ...item, ...(item.type === 'started' ? { id: item.token } : {}) });
+        arrival({ ...item, admissionId: item.type === 'started' ? item.token : null });
       }
       runArrivalCursor = arrivals.at(-1)?.token ?? null;
     }
     for (const waiter of queue.waiters) {
-      nextQueued.push(arrival({ ...waiter, occurredAt: waiter.waitingSince }));
+      nextQueued.push(
+        arrival({ ...waiter, admissionId: null, occurredAt: waiter.waitingSince }),
+      );
     }
     for (const holder of queue.holders) {
-      arrival({ ...holder, occurredAt: holder.admittedAt });
+      arrival({ ...holder, admissionId: holder.id, occurredAt: holder.admittedAt });
     }
     for (const id of active) {
       if (!nextActive.has(id)) publish('run.finished', id, timestamp, { id });

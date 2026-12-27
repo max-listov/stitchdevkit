@@ -125,13 +125,19 @@ export async function executeDeployTransport(input: {
     });
   } catch (error) {
     if (error instanceof ReleaseInvocationFailure) throw error;
-    if (error instanceof LauncherObservationError && error.reason === 'engine-failed') {
+    /* A local release is told by the exit of its launcher; the attempt it left says why. */
+    const local = input.mode === 'local';
+    if (
+      local ||
+      (error instanceof LauncherObservationError && error.reason === 'engine-failed')
+    ) {
       let outcome: FailedReleaseOutcome | undefined;
       try {
         outcome = await readFailedReleaseOutcome({
           config: input.config,
           sha: input.sha,
           invocationId,
+          mode: local ? 'local' : 'direct',
           ssh: input.executables?.ssh ?? defaultTransportExecutables.ssh,
         });
       } catch (readError) {
@@ -139,7 +145,14 @@ export async function executeDeployTransport(input: {
           `Failed engine outcome unavailable: ${readError instanceof Error ? readError.message : String(readError)}`,
         );
       }
-      throw new ReleaseInvocationFailure('ambiguous', error, outcome, {
+      const cause =
+        local && outcome?.attempt.failureDetail
+          ? new Error(
+              `the release failed at ${outcome.attempt.stage}: ${outcome.attempt.failureDetail}`,
+              { cause: error },
+            )
+          : error;
+      throw new ReleaseInvocationFailure('ambiguous', cause, outcome, {
         invocationId,
         sha: input.sha,
       });

@@ -1,8 +1,7 @@
 import path from 'node:path';
 import { z } from 'zod';
 import { AbsolutePathSchema } from '../../../src/absolute-path.ts';
-import { readBoundedRegularFile } from '../../../src/bounded-file.ts';
-import { isMissing, lstatOrNull } from '../../../src/fs-presence.ts';
+import { lstatOrNull } from '../../../src/fs-presence.ts';
 import { loadOnDemand } from '../../../src/load-on-demand.ts';
 import {
   type ReleaseNodeFacts,
@@ -14,13 +13,8 @@ import {
 } from '../contract/observation.ts';
 import { ReleaseRefusal } from '../contract/release-refusal.ts';
 import { hostAppsPlatformPaths } from '../host-apps/paths.ts';
-import {
-  NODE_PROFILE_FILE,
-  type NodeProfile,
-  NodeProfileSchema,
-} from '../node/policy/node-profile-contract.ts';
-import { nodeProfileWriteCommand } from '../node/policy/node-profile-migration.ts';
-import { parseNodePolicyDocument } from '../node/policy/parse-document.ts';
+import { type NodeProfile, readNodeProfile } from '../node/settings/node-profile.ts';
+import { NodeSettingsRefusal } from '../node/settings/node-settings.ts';
 import { PortRangeSchema } from './reservation-contract.ts';
 import {
   DEPLOYMENT_REPOSITORY_DIRECTORY,
@@ -42,8 +36,6 @@ const EMPTY_REGISTRY: DeploymentRootRegistry = {
   revision: 0,
   deployments: [],
 };
-
-const MAX_NODE_PROFILE_BYTES = 65_536;
 
 /**
  * `deployment-facts-read/v1`: what a node answers about one deployment, read on the node by
@@ -67,7 +59,6 @@ export type DeploymentFactsRead = z.infer<typeof DeploymentFactsReadSchema>;
 export class ReleaseNodeFactsRefusal extends ReleaseRefusal {
   constructor(
     override readonly code:
-      | 'node-profile-missing'
       | 'node-profile-invalid'
       | 'deployment-root-ambiguous'
       | 'deployment-environment-unrecorded',
@@ -78,41 +69,21 @@ export class ReleaseNodeFactsRefusal extends ReleaseRefusal {
   }
 }
 
-/** Where this machine keeps its node policy: the directory of `apps-profile.json`. */
+/** Where this machine keeps its settings and its profile. */
 export function nodePolicyDirectory(targetRoot?: string): string {
   return path.dirname(
     hostAppsPlatformPaths(targetRoot === undefined ? {} : { targetRoot }).profileFile,
   );
 }
 
-/**
- * The node profile of this machine, read the one way every caller reads it. A machine that holds
- * none is refused by name with the command that writes it; nothing stands in for its layout.
- */
-export async function readLocalNodeProfile(
-  input: { targetRoot?: string } = {},
-): Promise<NodeProfile> {
-  const file = path.join(nodePolicyDirectory(input.targetRoot), NODE_PROFILE_FILE);
-  let text: string;
+/** The layout of this machine for the applications it runs, read the one way every caller reads it. */
+export function readLocalNodeProfile(input: { targetRoot?: string } = {}): NodeProfile {
   try {
-    text = await readBoundedRegularFile(file, MAX_NODE_PROFILE_BYTES);
-  } catch (cause) {
-    if (!isMissing(cause)) throw cause;
-    throw new ReleaseNodeFactsRefusal(
-      'node-profile-missing',
-      `this node holds no ${file}; write it from the layout the node already uses: ${nodeProfileWriteCommand()}`,
-    );
+    return readNodeProfile(nodePolicyDirectory(input.targetRoot));
+  } catch (error) {
+    if (!(error instanceof NodeSettingsRefusal)) throw error;
+    throw new ReleaseNodeFactsRefusal('node-profile-invalid', error.message);
   }
-  const parsed = parseNodePolicyDocument(
-    text,
-    NodeProfileSchema,
-    'node-profile-unreadable',
-    'node-profile/v1',
-    file,
-  );
-  if (!parsed.ok)
-    throw new ReleaseNodeFactsRefusal('node-profile-invalid', parsed.refused.said);
-  return parsed.data;
 }
 
 /**
@@ -128,7 +99,7 @@ export async function readThisNodeDeploymentFacts(input: {
   return resolveReleaseNodeFacts({
     identity: input.identity,
     environmentLink: input.environmentLink,
-    nodeProfile: await readLocalNodeProfile(root),
+    nodeProfile: readLocalNodeProfile(root),
     stateRoot: await readThisNodeStateRoot(root),
   });
 }
@@ -142,7 +113,7 @@ export async function readThisNodeDeploymentRoot(input: {
   const stateRoot = await readThisNodeStateRoot(root);
   const { deploymentRoot } = await resolveNodeDeploymentRoot({
     identity: input.identity,
-    nodeProfile: await readLocalNodeProfile(root),
+    nodeProfile: readLocalNodeProfile(root),
     registry:
       stateRoot === null ? EMPTY_REGISTRY : await readDeploymentRootRegistry(stateRoot),
   });
@@ -320,7 +291,7 @@ export async function recordThisNodeDeploymentEnvironment(input: {
       `${environmentFile} is not a file on this node; name the environment file ${describeIdentity(input.identity)} runs with`,
     );
   const root = input.targetRoot === undefined ? {} : { targetRoot: input.targetRoot };
-  const nodeProfile = await readLocalNodeProfile(root);
+  const nodeProfile = readLocalNodeProfile(root);
   const stateRoot = await readThisNodeStateRoot(root);
   const registry =
     stateRoot === null ? EMPTY_REGISTRY : await readDeploymentRootRegistry(stateRoot);

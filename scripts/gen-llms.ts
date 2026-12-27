@@ -1,8 +1,8 @@
 import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { isMissing } from 'stitchdevkit';
 import { z } from 'zod';
 import { frontmatterHeader } from '../packages/sdk/src/frontmatter.ts';
+import { isMissing } from '../packages/sdk/src/fs-presence.ts';
 
 const SdkManifestSchema = z.object({
   name: z.string().min(1),
@@ -45,7 +45,7 @@ const SUBPATH_DESCRIPTIONS: Readonly<Record<string, string>> = {
   './release/read-only/wire-client':
     'StitchWire-backed node observation delivery, descriptor, node surface and verification',
   './release/run-observation':
-    'Live node queue, named runs, run progress, publications in flight, memory pause state, workload runner and remote SSH devkit-run wrapper/refusal classifier',
+    'Live node queue, named runs, run progress, publications in flight, memory pause state, workload runner and remote SSH devkit run wrapper/refusal classifier',
   './release/node-control':
     'Revision publication, route fragments and logging, node jobs, runtime plans and runtime owner contracts',
   './release/probes/mcp': 'Isolated MCP tool probe',

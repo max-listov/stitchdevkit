@@ -1,6 +1,5 @@
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
-import { fileSha256 } from 'stitchdevkit';
 import {
   type NpmPublicationDependencies,
   type TrustedNpmSource,
@@ -8,6 +7,7 @@ import {
   verifyTrustedNpmPackages,
 } from 'stitchdevkit/release/npm';
 import { z } from 'zod';
+import { fileSha256 } from '../packages/sdk/src/file-sha256.ts';
 
 const VerifyCliOptionsSchema = z.strictObject({
   archivePath: z.string().min(1),

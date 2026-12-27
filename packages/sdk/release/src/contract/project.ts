@@ -6,6 +6,7 @@ import { resolveReleaseObservationIdentity } from './observation.ts';
 import {
   assertPlacementComplete,
   type PlacementNotApplicable,
+  placementAbsences,
 } from './placement-applicability.ts';
 import {
   type ReleaseProjectSchema,
@@ -32,7 +33,7 @@ export type ReachableReleaseProject = ReleaseProject & { sshHost: string };
 
 /**
  * A release project, as its repository states it. Where it runs is not part of it: the node a
- * deployment goes to is bound on the release machine (`devkit-release bind`) and that node answers
+ * deployment goes to is bound on the release machine (`devkit release bind`) and that node answers
  * its own roots, so a fact of a machine written here is refused as a key the schema does not know.
  */
 export function defineReleaseProject(
@@ -107,7 +108,7 @@ function deploymentReadersOn(
         : `this deployment declares webServerTraversal: '${traversal}' for the node's web server`;
     throw new ReleaseRefusal(
       'deployment-readers-missing',
-      `${subject}, which admits only the deployment's owner and its units, and this node's profile names no web server account. On the node, add the account its web server runs as to node-profile.json ("webServer": { "user": "www-data" } on Debian) and write it with node-policy write --file node-profile.json, then release again`,
+      `${subject}, which admits only the deployment's owner and its units, and the settings of this node name no web server account. On the node, name the account its web server runs as (devkit settings web-server user www-data --why "the web server" on Debian), then release again`,
     );
   }
   return [node.webServer];
@@ -183,6 +184,9 @@ export function assertReleasePlacementComplete(input: {
       ports: (input.project.environmentNames?.ports.length ?? 0) > 0,
       routes: declaration.routes.length > 0 || here.length > 0,
     },
-    notApplicable: input.notApplicable,
+    notApplicable: placementAbsences({
+      targets: declaration.targets,
+      declared: input.notApplicable,
+    }),
   });
 }

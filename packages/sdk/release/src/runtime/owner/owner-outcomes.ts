@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Sha256HexSchema } from '../../../../src/index.ts';
+import { Sha256HexSchema } from '../../../../src/wire-primitives.ts';
 import { RuntimeIdSchema } from '../../contract/runtime-owner.ts';
 import { RuntimeOperationSchema } from '../operation/operation-store.ts';
 import { RuntimeOpenChoiceSchema } from '../target/endpoints.ts';

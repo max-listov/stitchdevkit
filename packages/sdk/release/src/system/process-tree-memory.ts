@@ -17,6 +17,8 @@ const PS_MAX_BYTES = 4 * 1024 * 1024;
 const KIB = 1_024;
 
 interface ProcessTreeMemoryOptions {
+  /** Only what the roots started: the roots themselves are left out of their sums. */
+  readonly below?: boolean;
   readonly platform?: NodeJS.Platform;
   readonly readPsTable?: () => Promise<string>;
   readonly listPids?: () => Promise<readonly string[]>;
@@ -154,7 +156,7 @@ export async function processTreeResidentBytes(
     const sums = new Map<number, number>();
     for (const pid of parents.keys()) {
       const root = rootOfProcess(pid, roots, parents);
-      if (root === null) continue;
+      if (root === null || (options?.below && root === pid)) continue;
       const resident = residentBytes.get(pid);
       if (resident !== undefined) sums.set(root, (sums.get(root) ?? 0) + resident);
     }
@@ -164,7 +166,7 @@ export async function processTreeResidentBytes(
   const sums = new Map<number, number>();
   for (const pid of parents.keys()) {
     const root = rootOfProcess(pid, roots, parents);
-    if (root === null) continue;
+    if (root === null || (options?.below && root === pid)) continue;
     const status = await readProcTextOrNull(`/proc/${pid}/status`, options?.readProcFile);
     const resident = status === null ? null : procStatusResidentBytes(status);
     if (resident !== null) sums.set(root, (sums.get(root) ?? 0) + resident);

@@ -3,6 +3,7 @@ import { writeFileAtomic } from 'stitchkit/files';
 import type { PrivateRuntimeEnvironment } from '../../contract/environment.ts';
 import { resolveReleaseCommand } from '../../contract/environment.ts';
 import { runStageCommand, STAGE_COMMAND_CEILING_MS } from '../command.ts';
+import { operatorLine } from '../command-output.ts';
 import { BootstrapSeedMarkerSchema } from '../evidence-schema.ts';
 import { createReleaseLayout, getActiveReleaseSha, pathExists } from '../layout.ts';
 import type { ReleaseOptions } from '../options-schema.ts';
@@ -30,7 +31,7 @@ async function productDataIsPresent(
   if (!inspect) {
     const activeSha = await getActiveReleaseSha(layout);
     if (!activeSha) return false;
-    console.log(`✓ active release already exists (${activeSha}); initial seed skipped`);
+    operatorLine(`✓ active release already exists (${activeSha}); initial seed skipped`);
     return true;
   }
   const state = await inspect({
@@ -41,10 +42,10 @@ async function productDataIsPresent(
     environment,
   });
   if (state === 'present') {
-    console.log('✓ the database reports the product data is present; seed skipped');
+    operatorLine('✓ the database reports the product data is present; seed skipped');
     return true;
   }
-  console.log('→ the database reports no product data; seeding before activation');
+  operatorLine('→ the database reports no product data; seeding before activation');
   return false;
 }
 
@@ -53,11 +54,11 @@ export async function seedInitialRelease(
   privateEnvironment: PrivateRuntimeEnvironment,
 ): Promise<boolean> {
   if (options.plan?.databaseImpact === false) {
-    console.log('→ initial seed skipped: sealed plan has no database mutation scope');
+    operatorLine('→ initial seed skipped: sealed plan has no database mutation scope');
     return false;
   }
   if (!options.project.database?.seed) {
-    console.log('→ initial seed skipped: not configured');
+    operatorLine('→ initial seed skipped: not configured');
     return false;
   }
   const layout = createReleaseLayout(options);
@@ -84,7 +85,7 @@ export async function seedInitialRelease(
         `Previous bootstrap seed outcome is unknown for ${marker.sha}; inspect database and runtime state before retrying`,
       );
     }
-    console.log(`✓ initial seed already completed for ${marker.sha}; retry skipped`);
+    operatorLine(`✓ initial seed already completed for ${marker.sha}; retry skipped`);
     return false;
   }
   const startedAt = new Date().toISOString();
@@ -106,7 +107,7 @@ export async function seedInitialRelease(
     startedAt,
     completedAt: new Date().toISOString(),
   });
-  console.log('✓ initial product data seeded before activation');
+  operatorLine('✓ initial product data seeded before activation');
   return true;
 }
 

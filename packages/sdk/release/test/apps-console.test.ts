@@ -16,7 +16,6 @@ import {
 import { navigateAppsConsole } from '../src/apps/console-navigation.ts';
 import {
   isCompletedOneshot,
-  readAppsHostMetrics,
   readAppsNodeActivity,
 } from '../src/apps/console-telemetry.ts';
 import {
@@ -502,52 +501,6 @@ describe('apps console state and input boundaries', () => {
     expect(formatRelativeAge('2026-08-01T13:00:00.000Z', nowMs)).toBe('2026-08-01');
   });
 
-  test('reads measured host telemetry and leaves failed probes null rather than zero', async () => {
-    const measured = await readAppsHostMetrics({
-      totalMemory: () => 16 * 1_073_741_824,
-      measureAvailable: async () => 6 * 1_073_741_824,
-      readLoad: () => [2.25, 1.5, 1.0],
-      readCpuCount: () => 8,
-      readStatfs: async () => ({
-        bsize: 4096n,
-        blocks: 1_000_000n,
-        bavail: 400_000n,
-      }),
-    });
-    expect(measured).toEqual({
-      memoryUsedBytes: 10 * 1_073_741_824,
-      memoryTotalBytes: 16 * 1_073_741_824,
-      load1: 2.25,
-      cpuCount: 8,
-      diskUsedBytes: 600_000 * 4096,
-      diskTotalBytes: 1_000_000 * 4096,
-    });
-
-    const unavailable = await readAppsHostMetrics({
-      totalMemory: () => 16 * 1_073_741_824,
-      measureAvailable: async () => {
-        throw new Error('meminfo unreadable');
-      },
-      readLoad: () => {
-        throw new Error('load unreadable');
-      },
-      readCpuCount: () => {
-        throw new Error('cpus unreadable');
-      },
-      readStatfs: async () => {
-        throw new Error('statfs unreadable');
-      },
-    });
-    expect(unavailable).toEqual({
-      memoryUsedBytes: null,
-      memoryTotalBytes: 16 * 1_073_741_824,
-      load1: null,
-      cpuCount: null,
-      diskUsedBytes: null,
-      diskTotalBytes: null,
-    });
-  });
-
   test('extracts live node activity, ignores stale pending publications, and degrades cleanly when absent', async () => {
     const observedAt = '2026-10-02T13:00:00.000Z';
     const digest = 'a'.repeat(64);
@@ -741,6 +694,10 @@ describe('apps console state and input boundaries', () => {
                         },
                       },
                     },
+                    raised: null,
+                    shortPlace: false,
+                    usualMs: null,
+                    outOfTurn: null,
                   },
                 ],
                 queued: [
@@ -750,6 +707,14 @@ describe('apps console state and input boundaries', () => {
                     kind: 'build',
                     requestedMemoryMb: 2048,
                     enqueuedAt: '2026-10-02T12:59:00.000Z',
+                    waitId: 'wait-1',
+                    project: 'app-1',
+                    raised: null,
+                    short: false,
+                    whyLong: null,
+                    usualMs: null,
+                    expectedWaitMs: null,
+                    earlierDevkit: false,
                   },
                 ],
               },
@@ -872,14 +837,6 @@ describe('apps console state and input boundaries', () => {
     });
     const model = createAppsConsoleModel(160, 28);
     model.inventory = 'ready';
-    model.hostMetrics = {
-      memoryUsedBytes: 10 * 1_073_741_824,
-      memoryTotalBytes: 16 * 1_073_741_824,
-      load1: 1.42,
-      cpuCount: 8,
-      diskUsedBytes: 40 * 1_073_741_824,
-      diskTotalBytes: 100 * 1_073_741_824,
-    };
     model.nodeActivity = {
       observedAt: '2026-10-02T13:00:00.000Z',
       activeRuns: [
@@ -931,7 +888,8 @@ describe('apps console state and input boundaries', () => {
     expect(splitVisible).toContain('56.85s');
     expect(splitVisible).toContain('50%');
     expect(splitVisible).toContain('2h ago');
-    expect(splitVisible).toContain('RAM 10 GiB/16 GiB (63%)');
+    /* The header counts the processes of the node; how loaded the machine is, monitoring says. */
+    expect(splitVisible).not.toMatch(/\b(?:RAM|LOAD|DISK)\b/);
 
     // Toggle pause mode (`p`) and inspector visibility (`i`)
     expect(navigateAppsConsole(model, { type: 'text', text: 'p' })).toBe('pause-toggle');

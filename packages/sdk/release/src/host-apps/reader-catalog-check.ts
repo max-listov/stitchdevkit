@@ -1,5 +1,8 @@
-import { ambientEnvironmentWithoutInspector } from '../../../src/command.ts';
-import { CommandBoundError, runFiniteCommand } from '../../../src/index.ts';
+import {
+  ambientEnvironmentWithoutInspector,
+  runFiniteCommand,
+} from '../../../src/command.ts';
+import { CommandBoundError } from '../../../src/command-error.ts';
 import {
   loadAdjustedTimeoutMs,
   type NodeLoadSnapshot,

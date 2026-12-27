@@ -35,8 +35,6 @@ describe('the dev delivery remote runner', () => {
         VERSION,
         '--build-hash',
         HASH,
-        '--generation-name',
-        GENERATION,
       ]),
     ).toMatchObject({ command: 'deliver', dryRun: true, tarball: undefined });
     expect(parseRemoteDevDeliveryArgs(['restore', '--dry-run'])).toMatchObject({
@@ -44,15 +42,7 @@ describe('the dev delivery remote runner', () => {
       dryRun: true,
     });
     expect(() =>
-      parseRemoteDevDeliveryArgs([
-        'deliver',
-        '--version',
-        VERSION,
-        '--build-hash',
-        HASH,
-        '--generation-name',
-        GENERATION,
-      ]),
+      parseRemoteDevDeliveryArgs(['deliver', '--version', VERSION, '--build-hash', HASH]),
     ).toThrow('dev-delivery-remote-usage');
     expect(() =>
       parseRemoteDevDeliveryArgs([
@@ -61,11 +51,9 @@ describe('the dev delivery remote runner', () => {
         '--version',
         VERSION,
         '--build-hash',
-        HASH,
-        '--generation-name',
-        `${VERSION}-dev.000000000000`,
+        HASH.slice(0, 12),
       ]),
-    ).toThrow('dev-delivery-remote-generation-mismatch');
+    ).toThrow('dev-delivery-remote-build-hash-invalid');
     expect(() => parseRemoteDevDeliveryArgs(['restore', '--force'])).toThrow(
       'dev-delivery-remote-unknown-option',
     );
@@ -82,8 +70,6 @@ describe('the dev delivery remote runner', () => {
         VERSION,
         '--build-hash',
         HASH,
-        '--generation-name',
-        GENERATION,
         '--traffic-switch-asset',
         `/tmp/devkit-switch-${VERSION}-linux-amd64`,
         '--traffic-switch-sha256',
@@ -106,8 +92,6 @@ describe('the dev delivery remote runner', () => {
         VERSION,
         '--build-hash',
         HASH,
-        '--generation-name',
-        GENERATION,
         '--traffic-switch-asset',
         `/tmp/devkit-switch-${VERSION}-linux-amd64`,
       ]),
@@ -121,8 +105,6 @@ describe('the dev delivery remote runner', () => {
         VERSION,
         '--build-hash',
         HASH,
-        '--generation-name',
-        GENERATION,
         '--traffic-switch-asset',
         `/tmp/devkit-switch-${VERSION}-linux-amd64`,
         '--traffic-switch-sha256',
@@ -138,8 +120,6 @@ describe('the dev delivery remote runner', () => {
         VERSION,
         '--build-hash',
         HASH,
-        '--generation-name',
-        GENERATION,
         '--traffic-switch-asset',
         '/tmp/devkit-switch-0.999.0-linux-amd64',
         '--traffic-switch-sha256',
@@ -168,8 +148,6 @@ describe('the dev delivery remote runner', () => {
       VERSION,
       '--build-hash',
       HASH,
-      '--generation-name',
-      GENERATION,
       '--target-root',
       targetRoot,
       '--home-directory',
@@ -185,6 +163,18 @@ describe('the dev delivery remote runner', () => {
       generationName: GENERATION,
       version: VERSION,
     });
+  });
+
+  test('a tarball that is not the one the hash names is not installed', async () => {
+    const root = await tempRoot('dev-delivery-remote-other-');
+    const tarball = path.join(root, 'stitchdevkit.tgz');
+    await writeFile(tarball, 'half of it');
+    await expect(
+      runRemoteDevDeliveryCli([
+        ...['deliver', '--version', VERSION, '--build-hash', HASH],
+        ...['--tarball', tarball, '--target-root', root, '--home-directory', root],
+      ]),
+    ).rejects.toThrow('dev-delivery-remote-tarball-mismatch');
   });
 
   test('a dry-run restore on a node without a dev build answers that nothing is to restore', async () => {
@@ -270,8 +260,6 @@ describe('the dev delivery remote runner', () => {
         VERSION,
         '--build-hash',
         HASH,
-        '--generation-name',
-        GENERATION,
         '--target-root',
         targetRoot,
         '--home-directory',

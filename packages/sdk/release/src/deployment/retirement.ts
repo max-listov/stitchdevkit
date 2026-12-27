@@ -2,13 +2,10 @@ import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
 import { AbsolutePathSchema } from '../../../src/absolute-path.ts';
-import {
-  GitShaSchema,
-  mkdirExactMode,
-  parseJsonOrNull,
-  readTextOrNull,
-  UtcInstantSchema,
-} from '../../../src/index.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { readTextOrNull } from '../../../src/fs-presence.ts';
+import { parseJsonOrNull } from '../../../src/json-text.ts';
+import { GitShaSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import {
   type ReleaseObservationIdentity,
   ReleaseObservationIdentitySchema,

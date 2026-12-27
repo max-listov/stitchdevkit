@@ -1,7 +1,7 @@
 /**
  * `stitchdevkit/release/dev-stand`: what a repository's `devkit.dev.ts` imports — the typed DEV
  * stand declaration (`defineDevStand`) and its systemd unit renderer. It reaches no other part of
- * the release, so `devkit-dev` evaluates a declaration in a few tens of milliseconds and exactly
+ * the release, so `devkit dev` evaluates a declaration in a few tens of milliseconds and exactly
  * once.
  */
 

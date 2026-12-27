@@ -23,6 +23,8 @@ export interface ParsedBunTestSummary {
   readonly skip: number;
   readonly todo: number;
   readonly errors: number;
+  /** `expect()` calls; 0 when the summary has no such line. */
+  readonly assertions: number;
   readonly filesRan: number | null;
   readonly totalFiles: number | null;
 }
@@ -39,8 +41,8 @@ const FAIL_PATTERN = /^(\d+)\s+fail$/u;
 const SKIP_PATTERN = /^(\d+)\s+skip$/u;
 const TODO_PATTERN = /^(\d+)\s+todo$/u;
 const ERROR_PATTERN = /^(\d+)\s+errors?$/u;
-const EXTRA_SUMMARY_LINE_PATTERN =
-  /^\d+\s+(?:filtered\s+out|expect\(\)\s+calls?|snapshots?\b.*)$/u;
+const ASSERTIONS_PATTERN = /^(\d+)\s+expect\(\)\s+calls?$/u;
+const EXTRA_SUMMARY_LINE_PATTERN = /^\d+\s+(?:filtered\s+out|snapshots?\b.*)$/u;
 
 /** Parse the last `bun test` summary block and shard header from stderr text. */
 export function parseBunTestSummary(rawText: string): ParsedBunTestSummary {
@@ -78,6 +80,7 @@ export function parseBunTestSummary(rawText: string): ParsedBunTestSummary {
       skip: 0,
       todo: 0,
       errors: 0,
+      assertions: 0,
       filesRan: null,
       totalFiles,
     };
@@ -88,6 +91,7 @@ export function parseBunTestSummary(rawText: string): ParsedBunTestSummary {
   let skip = 0;
   let todo = 0;
   let errors = 0;
+  let assertions = 0;
 
   for (let index = lastRanIndex - 1; index >= 0; index -= 1) {
     const trimmed = (lines[index] ?? '').trim();
@@ -117,6 +121,11 @@ export function parseBunTestSummary(rawText: string): ParsedBunTestSummary {
       errors = Number(errorMatch[1]);
       continue;
     }
+    const assertionsMatch = ASSERTIONS_PATTERN.exec(trimmed);
+    if (assertionsMatch?.[1] !== undefined) {
+      assertions = Number(assertionsMatch[1]);
+      continue;
+    }
     if (EXTRA_SUMMARY_LINE_PATTERN.test(trimmed)) continue;
     break;
   }
@@ -129,6 +138,7 @@ export function parseBunTestSummary(rawText: string): ParsedBunTestSummary {
     skip,
     todo,
     errors,
+    assertions,
     filesRan,
     totalFiles,
   };

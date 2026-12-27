@@ -9,7 +9,7 @@ import type {
 import type { ApplyDevStandResult, ExplainDevStandResult } from './reconcile.ts';
 import type { RemoveDevStandResult } from './remove.ts';
 
-/* The human lines of each `devkit-dev` command; `--json` prints the result itself. */
+/* The human lines of each `devkit dev` command; `--json` prints the result itself. */
 
 export function formatExplainText(result: ExplainDevStandResult): string[] {
   const lines: string[] = [
@@ -25,6 +25,12 @@ export function formatExplainText(result: ExplainDevStandResult): string[] {
       `--- ${unit.unit} (${unit.roleId}, sha256=${unit.contentSha256.slice(0, 12)}) ---`,
     );
     lines.push(unit.contents.trimEnd());
+    if (unit.environmentFile !== null)
+      lines.push(
+        '',
+        `# ${unit.environmentFile.path}`,
+        unit.environmentFile.contents.trimEnd(),
+      );
   }
   return lines;
 }
@@ -37,17 +43,18 @@ export function formatApplyText(result: ApplyDevStandResult): string[] {
   for (const unit of result.units) {
     lines.push(`  unit ${unit.unit} (${unit.roleId}): ${unit.action}`);
   }
-  lines.push(`  release-memory.json: ${result.memoryPolicy.status}`);
+  lines.push(`  memory lists: ${result.memoryPolicy.status}`);
   for (const warning of result.warnings) lines.push(`  warning: ${warning}`);
   return lines;
 }
 
-export function formatUpText(result: UpDevStandResult): string[] {
+export function formatUpText(result: UpDevStandResult, address: string | null): string[] {
   const lines: string[] = [`Started DEV stand "${result.id}"`];
   for (const [index, wave] of result.startedWaves.entries()) {
     lines.push(`  wave ${index + 1}: ${wave.join(', ')}`);
   }
   for (const warning of result.warnings) lines.push(`  warning: ${warning}`);
+  if (address !== null) lines.push('', `Open ${address}`);
   return lines;
 }
 
@@ -65,8 +72,11 @@ export function formatDownText(result: DownDevStandResult): string[] {
   return lines;
 }
 
-export function formatRestartText(result: RestartDevStandResult): string[] {
-  return [...formatDownText(result.down), ...formatUpText(result.up)];
+export function formatRestartText(
+  result: RestartDevStandResult,
+  address: string | null,
+): string[] {
+  return [...formatDownText(result.down), ...formatUpText(result.up, address)];
 }
 
 /**
@@ -84,7 +94,7 @@ function timerVerdict(
   return `stopped (${timer.activeState}/${timer.subState})`;
 }
 
-/** The lines `devkit-dev status` prints. */
+/** The lines `devkit dev status` prints. */
 export function formatStatusText(result: DevStandStatusResult): string[] {
   const lines: string[] = [
     `DEV stand: ${result.id} (${result.repoRoot}, slice=${result.slice})`,
@@ -124,12 +134,12 @@ export function formatRemoveText(result: RemoveDevStandResult): string[] {
   if (result.alreadyAbsentUnits.length > 0) {
     lines.push(`  already absent: ${result.alreadyAbsentUnits.join(', ')}`);
   }
-  lines.push(`  release-memory.json: ${result.memoryPolicy.status}`);
+  lines.push(`  memory lists: ${result.memoryPolicy.status}`);
   for (const warning of result.warnings) lines.push(`  warning: ${warning}`);
   return lines;
 }
 
-/** Execute one `devkit-dev` CLI invocation against a discovered repository declaration. */
+/** Execute one `devkit dev` CLI invocation against a discovered repository declaration. */
 
 export function formatReadyText(result: DevStandReadyResult): string[] {
   return [
@@ -144,7 +154,13 @@ export function formatReadyText(result: DevStandReadyResult): string[] {
 export function formatPortsText(result: DevStandPortsResult): string[] {
   return result.roles.map(
     (role) =>
-      `${role.id} ${role.state}: ${role.ports.length === 0 ? 'no listening ports' : role.ports.join(', ')}`,
+      `${role.id} ${role.state}: ${
+        role.ports === null
+          ? 'this machine does not show whose the listening ports are'
+          : role.ports.length === 0
+            ? 'no listening ports'
+            : role.ports.join(', ')
+      }`,
   );
 }
 

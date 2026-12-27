@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { sha256Hex } from '../../../src/canonical-json.ts';
-import { DEVKIT_PACKAGE_NAME } from '../../../src/index.ts';
+import { DEVKIT_PACKAGE_NAME } from '../../../src/package-identity.ts';
 import { fetchBoundedWithRedirects } from '../node/update/source-github-releases-http.ts';
 
 /** The public registry `bun install` reads when the consumer names no other. */

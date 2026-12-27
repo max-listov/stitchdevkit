@@ -6,15 +6,14 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
 import {
   bundleOfExecutable,
-  defineDesktopDevStack,
-  groupGone,
   listAppProcessesByBundleId,
   listProcessTable,
   parseProcessTable,
-  readDevFacts,
-  startDesktopDevOwner,
-} from '../src/desktop-dev/index.ts';
-import { endProcessGroup } from '../src/desktop-dev/process-group.ts';
+} from '../src/desktop-dev/app-process.ts';
+import { defineDesktopDevStack } from '../src/desktop-dev/contract.ts';
+import { readDevFacts } from '../src/desktop-dev/events.ts';
+import { startDesktopDevOwner } from '../src/desktop-dev/owner.ts';
+import { endProcessGroup, groupGone } from '../src/desktop-dev/process-group.ts';
 
 const tempRoot = temporaryRoots();
 

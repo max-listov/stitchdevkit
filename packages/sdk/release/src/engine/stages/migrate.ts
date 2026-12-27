@@ -1,10 +1,7 @@
-import { rm, stat } from 'node:fs/promises';
+import { chmod, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
-import {
-  mkdirExactMode,
-  orNullWhenAbsent,
-  readdirOrEmpty,
-} from '../../../../src/index.ts';
+import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
+import { orNullWhenAbsent, readdirOrEmpty } from '../../../../src/fs-presence.ts';
 import type { ReleaseMigrationsAudit } from '../../../../src/release-observability.ts';
 import type { AdapterMigrationSafety } from '../../contract/database-adapters.ts';
 import type { PrivateRuntimeEnvironment } from '../../contract/environment.ts';
@@ -13,6 +10,7 @@ import type { ReleaseActivationAttempt } from '../../managed-application/applica
 import { databaseDeploymentStrategy } from '../../plan/database-deployment-strategy.ts';
 import { migrationFingerprint } from '../candidate.ts';
 import { runStageCommand, STAGE_COMMAND_CEILING_MS } from '../command.ts';
+import { operatorLine } from '../command-output.ts';
 import type {
   DatabaseMaintenanceEvidence,
   DatabaseTransitionPlan,
@@ -59,7 +57,7 @@ async function takeRestorePoint(
   const directory = path.join(layout.stateRoot, 'restore-points');
   await mkdirExactMode(directory, { mode: 0o750, recursive: true });
   const file = path.join(directory, `${options.sha}-${Date.now()}.restore-point`);
-  console.log(`→ restore point before migrations: ${file}`);
+  operatorLine(`→ restore point before migrations: ${file}`);
   await runStageCommand({
     ...resolveReleaseCommand(layout.releaseRoot, command),
     env: { ...environment, DEVKIT_RESTORE_POINT: file },
@@ -73,9 +71,29 @@ async function takeRestorePoint(
       `Restore point was not written before migrations: ${file}. The release stopped here, where nothing has changed yet.`,
     );
   }
-  console.log(`✓ restore point: ${file} (${written.size} bytes)`);
+  /* A copy of the data is for whoever restores it, whatever mask the command wrote it under. */
+  await chmod(file, 0o600);
+  operatorLine(`✓ restore point: ${file} (${written.size} bytes)`);
   await pruneRestorePoints(directory, options.project.retainedReleases);
   return file;
+}
+
+const RESTORE_POINT_NAME = /^[0-9a-f]+-(\d+)\.restore-point$/u;
+
+/**
+ * The restore points beyond the newest `keep`. The name begins with the commit, which says nothing
+ * of the time: in the order of names the copy of this very release could be the first to go.
+ */
+export function staleRestorePoints(entries: readonly string[], keep: number): string[] {
+  return entries
+    .flatMap((name) => {
+      const takenAt = RESTORE_POINT_NAME.exec(name)?.[1];
+      return takenAt === undefined ? [] : [{ name, takenAt: Number(takenAt) }];
+    })
+    .sort((left, right) => right.takenAt - left.takenAt)
+    .slice(Math.max(1, keep))
+    .map(({ name }) => name)
+    .reverse();
 }
 
 /**
@@ -87,11 +105,9 @@ async function takeRestorePoint(
  * could be restored alongside protects nothing anybody can still deploy.
  */
 async function pruneRestorePoints(directory: string, keep: number): Promise<void> {
-  const entries = await readdirOrEmpty(directory);
-  const points = entries.filter((entry) => entry.endsWith('.restore-point')).sort();
-  for (const stale of points.slice(0, Math.max(0, points.length - keep))) {
+  for (const stale of staleRestorePoints(await readdirOrEmpty(directory), keep)) {
     await rm(path.join(directory, stale), { force: true });
-    console.log(`→ pruned restore point beyond retention: ${stale}`);
+    operatorLine(`→ pruned restore point beyond retention: ${stale}`);
   }
 }
 
@@ -126,7 +142,7 @@ export async function migrateRelease(
     );
   const database = touchedDatabase(options);
   if (!database) {
-    console.log(
+    operatorLine(
       options.project.database
         ? '→ database migration skipped: sealed plan has no database impact'
         : '→ database migration skipped: not configured',
@@ -235,9 +251,13 @@ export async function migrateRelease(
    *
    * Nothing is taken when there is nothing to protect against: a stage with no
    * pending migrations changes no data, and demanding a snapshot for it would
-   * be a cost with no risk behind it.
+   * be a cost with no risk behind it. An application that applies its own tables
+   * changes them when it starts, so its restore point is taken every time.
    */
-  const command = before.pending.length > 0 ? options.project.restorePoint : undefined;
+  const command =
+    before.pending.length > 0 || database.appliedByApplication === true
+      ? options.project.restorePoint
+      : undefined;
   const restorePoint = command
     ? await measureStageOperation('restore-point', () =>
         takeRestorePoint(options, layout, command, inspectionContext.environment),
@@ -283,7 +303,7 @@ export async function migrateRelease(
   }
   if (!after.ready)
     throw new Error(`Migrations remain pending: ${after.pending.join(', ')}`);
-  console.log('✓ database migrations are up to date');
+  operatorLine('✓ database migrations are up to date');
   const afterFingerprint = migrationFingerprint(after.pending);
   const migrationsApplied =
     before.pending.length > 0 && after.ready && beforeFingerprint !== afterFingerprint;

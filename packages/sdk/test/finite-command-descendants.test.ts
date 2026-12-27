@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { isProcessRunning } from 'stitchkit/process';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import {
   type CommandDescendants,
@@ -35,24 +36,15 @@ async function startHelper(descendants: CommandDescendants) {
   return { outcome, pid };
 }
 
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 test('a helper in the command group is stopped with the leader unless the caller leaves it', async () => {
   const stopped = await startHelper('terminate-after-leader');
   expect(stopped.outcome.descendantsStopped).toBeTrue();
-  expect(alive(stopped.pid)).toBeFalse();
+  expect(isProcessRunning(stopped.pid)).toBeFalse();
 
   const left = await startHelper({ leave: 'a helper that serves the next command' });
   try {
     expect(left.outcome.descendantsStopped).toBeFalse();
-    expect(alive(left.pid)).toBeTrue();
+    expect(isProcessRunning(left.pid)).toBeTrue();
   } finally {
     process.kill(left.pid, 'SIGKILL');
   }

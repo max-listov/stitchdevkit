@@ -16,11 +16,13 @@ import {
   Sha256HexSchema,
   UtcInstantSchema,
 } from '../../../src/wire-primitives.ts';
-import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
+import {
+  ReleaseInvocationIdSchema,
+  ReleaseObservationIdentitySchema,
+} from '../contract/observation.ts';
 import { ReleasePlannedStagesSchema } from '../engine/planned-stages.ts';
 import {
   type ReleaseGateEvidence,
-  ReleaseInvocationIdSchema,
   type ReleaseStageTiming,
   ReleaseStageTimingSchema,
 } from '../engine/schema-core.ts';

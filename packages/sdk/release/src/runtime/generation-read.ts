@@ -1,6 +1,6 @@
 import { createManagedFileBoundary, ManagedFileError } from 'stitchkit/files';
 import { z } from 'zod';
-import { GitShaSchema } from '../../../src/index.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import type { ReleaseProcessContext } from '../contract/adapters.ts';
 import {
   type PreviousBuildAssetDigestMap,

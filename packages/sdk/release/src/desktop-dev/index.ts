@@ -6,7 +6,7 @@
  * detection, and launchd lifecycle control).
  */
 
-export { errnoCodeOf, processAlive } from '../../../src/os-errno.ts';
+export { errnoCodeOf } from '../../../src/os-errno.ts';
 
 export {
   type AppProcess,

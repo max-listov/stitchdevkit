@@ -32,7 +32,7 @@ async function writeTree(
   return root;
 }
 
-describe('devkit-deps signed file: tarball upgrades', () => {
+describe('devkit deps signed file: tarball upgrades', () => {
   test('upgrades signed tarballs across root, workspace and standalone install roots with real bun install, dry-run, tagPrefix, publicKeyFile and CLI', async () => {
     const keyA = makeEd25519KeyPair();
     const keyB = makeEd25519KeyPair();

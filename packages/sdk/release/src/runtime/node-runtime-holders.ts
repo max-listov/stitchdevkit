@@ -2,7 +2,8 @@ import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { AbsolutePathSchema } from '../../../src/absolute-path.ts';
-import { GitShaSchema, presenceOf, Sha256HexSchema } from '../../../src/index.ts';
+import { presenceOf } from '../../../src/fs-presence.ts';
+import { GitShaSchema, Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import {
   ProjectIdSchema,
   type ReleaseObservationIdentity,
@@ -14,10 +15,8 @@ import {
   RuntimeResourceBudgetSchema,
   SystemdServiceUnitSchema,
 } from '../contract/runtime-manifest.ts';
-import {
-  deploymentRootRegistryFile,
-  readDeploymentRootRegistry,
-} from '../deployment/roots.ts';
+import { deploymentRootRegistryFile } from '../deployment/root-registry-file.ts';
+import { readDeploymentRootRegistry } from '../deployment/roots.ts';
 import { readHostAppsCatalog } from '../host-apps/catalog.ts';
 import { parseNodeRuntimeExecutablePath } from './node-runtime-store.ts';
 

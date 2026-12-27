@@ -4,15 +4,14 @@ import path from 'node:path';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
+import { defineDesktopDevStack } from '../src/desktop-dev/contract.ts';
+import { isDesktopDevError } from '../src/desktop-dev/errors.ts';
+import { openLogFifo, openLogFifoWriter } from '../src/desktop-dev/log-fifo.ts';
+import { startDesktopDevOwner } from '../src/desktop-dev/owner.ts';
 import {
-  defineDesktopDevStack,
-  isDesktopDevError,
-  openLogFifo,
-  openLogFifoWriter,
   parseLsofCwdByPid,
   retireDesktopDevGroup,
-  startDesktopDevOwner,
-} from '../src/desktop-dev/index.ts';
+} from '../src/desktop-dev/process-group.ts';
 
 const tempRoot = temporaryRoots();
 

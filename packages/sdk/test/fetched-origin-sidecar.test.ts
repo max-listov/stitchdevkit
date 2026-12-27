@@ -3,7 +3,8 @@ import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { runProcess } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
-import { ReleaseOriginEvidenceSchema, releaseOriginSidecarPath } from '../src/index.ts';
+import { ReleaseOriginEvidenceSchema } from '../src/release-origin-contract.ts';
+import { releaseOriginSidecarPath } from '../src/suite.ts';
 
 const tempRoot = temporaryRoots();
 

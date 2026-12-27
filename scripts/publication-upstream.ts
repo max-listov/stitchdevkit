@@ -2,10 +2,15 @@ import { createHash } from 'node:crypto';
 import { chmod, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { type ParseError, parse } from 'jsonc-parser';
-import { requireExitZero, runFiniteCommand, withRunScratch } from 'stitchdevkit';
 import { Sha512IntegritySchema, sha512Integrity } from 'stitchdevkit/release/npm';
 import { z } from 'zod';
-import { TAR_ENVIRONMENT, TAR_EXECUTABLE } from '../packages/sdk/src/command.ts';
+import {
+  requireExitZero,
+  runFiniteCommand,
+  TAR_ENVIRONMENT,
+  TAR_EXECUTABLE,
+} from '../packages/sdk/src/command.ts';
+import { withRunScratch } from '../packages/sdk/src/run-scratch.ts';
 
 const REQUEST_TIMEOUT_MS = 30_000;
 const ARCHIVE_MAX_BYTES = 64 * 1024 * 1024;

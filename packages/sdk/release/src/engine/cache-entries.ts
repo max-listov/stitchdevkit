@@ -1,6 +1,6 @@
 import { readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { isSha256Hex } from '../../../src/index.ts';
+import { isSha256Hex } from '../../../src/wire-primitives.ts';
 
 interface KeyedCacheEntry {
   name: string;

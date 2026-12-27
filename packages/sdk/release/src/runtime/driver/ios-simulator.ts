@@ -1,6 +1,6 @@
-import type { runFiniteCommand } from '../../../../src/index.ts';
+import type { runFiniteCommand } from '../../../../src/command.ts';
 import type { RuntimeTarget } from '../../contract/runtime-owner.ts';
-import { LAUNCHCTL } from '../../supervisor/launchctl-stage.ts';
+import { LAUNCHCTL } from '../../supervisor/launchctl.ts';
 import { hostOutputText, RUNTIME_HOST_OUTPUT_MAX_BYTES } from '../logs/host-output.ts';
 import type { RuntimeAdapterObservation, RuntimeTargetAdapter } from './drivers.ts';
 

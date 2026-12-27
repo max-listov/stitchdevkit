@@ -2,8 +2,8 @@ import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { z } from 'zod';
 import { isMissing } from '../../../src/fs-presence.ts';
-import { UtcInstantSchema } from '../../../src/index.ts';
 import { parseJsonOrNull } from '../../../src/json-text.ts';
+import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import { BuildAdmissionContextSchema } from '../build/build-admission-contract.ts';
 import { RELEASE_PROGRESS_TEXT_MAX } from '../progress/progress-contract.ts';
 import {
@@ -35,7 +35,10 @@ const StageProgressTypeSchema = z.enum([
 export const LAUNCHER_PROGRESS_TEXT_MAX = 160;
 
 /** Events in one observation, which shares a 32 KiB reply with the launcher evidence. */
-export const LAUNCHER_PROGRESS_MAX_EVENTS = 24;
+export const LAUNCHER_PROGRESS_MAX_EVENTS = 64;
+
+/** Serialised progress budget inside one 32 KiB observation reply (leaves room for evidence and failureDetail). */
+const PROGRESS_REPLY_MAX_BYTES = 20_480;
 
 /** Log bytes one poll reads: four of the longest line the stage log writes. */
 const PROGRESS_WINDOW_BYTES = 262_144;
@@ -197,16 +200,22 @@ export async function readLauncherProgress(
   let skippedLines = 0;
   let start = 0;
   let more = false;
+  let eventBytes = 0;
   for (;;) {
     const end = window.indexOf(0x0a, start);
     if (end === -1) break;
     const event = progressEvent(window.subarray(start, end).toString('utf8'));
     if (event !== null && event !== 'skipped') {
-      if (events.length === LAUNCHER_PROGRESS_MAX_EVENTS) {
+      const size = Buffer.byteLength(JSON.stringify(event)) + 1;
+      if (
+        events.length === LAUNCHER_PROGRESS_MAX_EVENTS ||
+        (events.length > 0 && eventBytes + size > PROGRESS_REPLY_MAX_BYTES)
+      ) {
         more = true;
         break;
       }
       events.push(event);
+      eventBytes += size;
     } else if (event === 'skipped') skippedLines += 1;
     start = end + 1;
     cursor = from + start;

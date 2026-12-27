@@ -1,13 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { AbsolutePathSchema } from '../../../src/absolute-path.ts';
-import {
-  readReleaseOrigin,
-  replicateReleaseOrigin,
-  Sha256HexSchema,
-  writeConsumerOriginProfile,
-} from '../../../src/index.ts';
+import { writeConsumerOriginProfile } from '../../../src/consumer-update/origin-profile-write.ts';
+import { readReleaseOrigin } from '../../../src/release-origin-read.ts';
+import { replicateReleaseOrigin } from '../../../src/release-origin-replica.ts';
 import { ReleaseVersionSchema } from '../../../src/release-version.ts';
+import { Sha256HexSchema } from '../../../src/wire-primitives.ts';
 
 const BootstrapSchema = z.strictObject({
   stagingRoot: AbsolutePathSchema,

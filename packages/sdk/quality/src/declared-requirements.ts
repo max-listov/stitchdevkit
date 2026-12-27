@@ -222,7 +222,7 @@ export async function inspectDeclaredRequirements(
       declarationText,
       created: before,
       updated: before,
-      omit: requirement.field === 'created' ? null : requirement.field,
+      omit: requirement.field,
       fields,
     });
     const outcome = requirementFailure({

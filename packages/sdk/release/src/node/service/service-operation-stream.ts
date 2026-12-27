@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { parseJsonOrNull } from '../../../../src/index.ts';
+import { parseJsonOrNull } from '../../../../src/json-text.ts';
 
 /** The transport owns this extensible envelope; consumers validate only its payload. */
 const ServiceStreamEnvelopeSchema = z.looseObject({

@@ -1,11 +1,11 @@
 import type { z } from 'zod';
 import type { Actor } from '../../../src/actor.ts';
-import { ambientEnvironmentWithoutInspector } from '../../../src/command.ts';
 import {
+  ambientEnvironmentWithoutInspector,
   commandText,
-  overranCommandBound,
   runFiniteCommand,
-} from '../../../src/index.ts';
+} from '../../../src/command.ts';
+import { overranCommandBound } from '../../../src/command-error.ts';
 import type { ReleaseAttemptNumber } from '../../../src/release-observability.ts';
 import { resolveActorAsync } from '../actor/resolve.ts';
 import { ReleasePublicationIdentitySchema } from '../contract/observation.ts';

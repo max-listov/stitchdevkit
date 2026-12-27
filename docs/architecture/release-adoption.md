@@ -12,13 +12,13 @@ updated: 2026-12-12 11:20 +04:00
 ## Consumer boundary
 
 The project keeps one root `devkit.config.ts` (`defineApp` from `stitchdevkit/app`) and runs
-`devkit-release` (or, for lower-level custom declarations, keeps `scripts/release/project-config.ts`
-with `devkit-release` or a thin runner calling `runReleaseProjectCommand`), plus its lockfile
+`devkit release` (or, for lower-level custom declarations, keeps `scripts/release/project-config.ts`
+with `devkit release` or a thin runner calling `runReleaseProjectCommand`), plus its lockfile
 boundary and official workflow template. DevKit owns every generic release operation. Consumer
 wrappers, copied engine modules, alternate deploy paths and compatibility aliases are forbidden.
 
 The project's release runner calls `runReleaseProjectCommand({ declaration, projectRoot, args: Bun.argv.slice(2) })`
-from `stitchdevkit/release` (or the project keeps no runner file and invokes `devkit-release`), and a
+from `stitchdevkit/release` (or the project keeps no runner file and invokes `devkit release`), and a
 consumer that needs a durable terminal notification exports `deployObserver: { terminal }` from its
 declaration module beside `afterVerifiedDeploy`; the exact calls are in
 [the release README](../../packages/sdk/release/README.md), the one place they are written.
@@ -265,13 +265,13 @@ attempt identity to `release-log-read`, with bounded byte/line pagination. Consu
 SSH `cat`, arbitrary log paths or shell wrappers. Missing/expired/corrupt log detail does not
 reinterpret the attempt or receipt verdict.
 
-There is no tracked generated evidence to prepare: derived files are judged by `devkit-quality check`
+There is no tracked generated evidence to prepare: derived files are judged by `devkit quality check`
 in the gate, on the bytes that are released, and `defineReleaseProject({ generatedEvidence })` and
 `snapshot.refresh` no longer exist. `bun run release:check` runs on an
 isolated capture of the working tree.
 
 A green `release:check` also asks what a deploy refuses only after its tag is published, whether
-the project keeps a runner calling `runReleaseProjectCommand` or runs `devkit-release` directly:
+the project keeps a runner calling `runReleaseProjectCommand` or runs `devkit release` directly:
 
 - for a project with a runtime manifest, the passport states every half of the placement: ports
   (`environmentNames.ports` or a site's port in this environment) and routes

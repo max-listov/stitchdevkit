@@ -1,9 +1,10 @@
 import { lstat, mkdir, readFile, rename, rm, symlink } from 'node:fs/promises';
 import path from 'node:path';
-import { commandText, runFiniteCommand, writeFileExactMode } from 'stitchdevkit';
 import { defineCliCommand } from 'stitchkit/cli';
 import { z } from 'zod';
 import { runTerminalCli } from '../packages/sdk/release/src/terminal/terminal-cli.ts';
+import { commandText, runFiniteCommand } from '../packages/sdk/src/command.ts';
+import { writeFileExactMode } from '../packages/sdk/src/exact-mode-file.ts';
 import { isMissing } from '../packages/sdk/src/fs-presence.ts';
 import { shellQuote } from '../packages/sdk/src/shell-quote.ts';
 
@@ -99,7 +100,7 @@ await runTerminalCli({
     defineCliCommand({
       name: 'build',
       description:
-        'Build an isolated apps-dev and devkit-dev preview without installing node services.',
+        'Build an isolated apps-dev and devkit dev preview without installing node services.',
       input: z.strictObject({ output: absolute, bin: absolute }),
       output: z.strictObject({
         output: absolute,

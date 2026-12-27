@@ -259,8 +259,8 @@ an option it does not know.
 A run closed as `superseded` is not told. A machine that never published answers `ok` with an empty list; a journal that
 cannot be read answers `unavailable` with `journal-unreadable` or `record-invalid`.
 
-All node commands are one multicall binary compiled to bytecode (`node/commands/multicall-compile.ts`; on macOS with the embedded Darwin addon of its own architecture, otherwise the binary cannot read process identity), and each
-loads only its own module. Measured on 2026-09-29 on a dev node: an empty read cost 0.35 s of CPU, now
+All node commands are one multicall binary compiled to bytecode (`node/commands/multicall-compile.ts`, with the native addon of its system inside), and each reads only the code
+it needs. Measured on 2026-09-29 on a dev node: an empty read cost 0.35 s of CPU, now
 0.02 s.
 
 The write is made locally and names an authority that is not local. The package is published by CI, and
@@ -627,7 +627,7 @@ The topic stays episodic: there is no heartbeat and no artificial events between
 
 The operator profile is in `Library/Application Support/StitchDevKit/apps/profile.json`
 of the home directory of the user under which the resident is installed. Linux uses
-`/etc/stitchdevkit/apps-profile.json`. Pointing at another user's socket or changing the
+`/etc/stitchdevkit/profile.json`. Pointing at another user's socket or changing the
 identity while setting up delivery is not allowed.
 
 1. In the existing profile set `releaseLifecycleTopic` and `releaseLifecycleTransport`
@@ -637,7 +637,7 @@ identity while setting up delivery is not allowed.
    grant for the reader. For catch-up, caller/target grants on
    `devkit-node-observation` / `node-release-observation-read` are needed separately; receipt/log operations
    are allowed separately, if the consumer uses them.
-3. Run the published `devkit-apps-install` as the Mac installation user,
+3. Run the published `devkit apps-install` as the Mac installation user,
    keeping the existing identity/profile settings. The installer keeps the operator
    sections, updates the generated node-plane manifest and the resident service. The manifest is not
    edited by hand; there is no special new CLI flag for the binding.

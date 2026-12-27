@@ -1,6 +1,6 @@
 ---
 title: Document data blocks
-description: Browser-safe Zod schemas, strict unknown-field parser, Markdown fence validator, JSON Schema exporter and CLI gate for `base-*` and hyphenated records blocks.
+description: The schemas of `base-*` and records blocks, the check of documents by them, and what every program that shows documents says of the blocks it draws.
 type: architecture
 status: active
 created: 2026-12-20 05:15 +04:00
@@ -53,6 +53,51 @@ a field the schema does not have is refused, and a `base-*` block nobody declare
 this package defines cannot be redefined. The module is run, so it belongs to the repository: a path that
 leaves it is refused, and so is a module that does not load or exports something else. The schemas are
 the project's own Zod objects; the version of Zod need not be this package's.
+
+## Programs that show documents
+
+A program that shows documents says in `.passport.json` what it does with every block. One entry of `views` is one place: a window, a page, a PDF.
+
+```json
+{
+  "rules": {
+    "documentBlocks": {
+      "views": {
+        "window": {
+          "draws": ["base-callout", "base-metrics", "base-flow", "base-timeline", "base-graph", "records"],
+          "leaves": {
+            "base-offers": "the window has no price cards yet",
+            "base-benchmark": "read in the browser",
+            "base-bench": "read in the browser"
+          },
+          "prints": ["swift", "run", "document-text"],
+          "on": ["darwin"]
+        }
+      }
+    }
+  }
+}
+```
+
+| Field | What it says |
+|---|---|
+| `draws` | The blocks this place draws. `records` stands for the lists of other tools |
+| `leaves` | The blocks it does not draw, each with its reason |
+| `prints` | A command of the repository. It gets the path of a Markdown document as its last argument, shows it the way a person sees it and prints the words they can read before they open anything: words, not markup |
+| `on` | The systems the command runs on, `darwin` or `linux`. Without it the command runs everywhere |
+
+`devkit quality doc-views [view...] [--json]`, and the `document views` step of `check`, then judge every view:
+
+- A block that is in neither list is a finding with its name. So a block that is new in this package is seen at the next update by every
+  program that shows documents. Blocks of the repository's own are asked for too.
+- The command gets a sample document with one block of every kind. A block in `draws` has to show its words and not its code. A block in
+  `leaves` has to show a card with the name of the block, and the code only when the card is opened.
+- On another system the lists are judged and the sample is not shown. The step says so.
+
+The command may be written in any language: it has 180 seconds and ends with 0. `devkit quality doc-views --sample` prints the sample,
+`documentBlockSample()` returns it, and `judgeDocumentView(view, text)` gives the same findings inside a test of the program.
+The words prove that a block is drawn, not that it is drawn well: colours and layout are for the program's own tests.
+A repository that shows no documents declares nothing. One that shows them and does not say so is not found by this check.
 
 ## CLI and quality gate
 

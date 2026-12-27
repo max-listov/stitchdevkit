@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { z } from 'zod';
-import { canonicalJson, parseJsonOrNull } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { parseJsonOrNull } from '../../../src/json-text.ts';
 
 /**
  * What of a file an install actually reads.

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { UtcInstantSchema } from '../../../src/index.ts';
+import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import type { ReleaseProbe, ReleaseProbeAttemptDetail } from '../contract/adapters.ts';
 import { RequestHeadersSchema } from '../contract/http-headers.ts';
 import { ReleaseProbePhaseSchema } from '../contract/probe-phase.ts';

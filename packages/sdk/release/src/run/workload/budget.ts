@@ -1,4 +1,4 @@
-import type { RunBudget } from '../envelope.ts';
+import type { RunBudget } from '../envelope-contract.ts';
 
 /** An operation can narrow every resource bound; node policy alone sets the ceilings. */
 export function workloadBudget(

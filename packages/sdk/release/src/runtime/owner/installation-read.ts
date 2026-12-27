@@ -8,7 +8,7 @@ import {
   commandText,
   declaredEnvironment,
   runFiniteCommand,
-} from '../../../../src/index.ts';
+} from '../../../../src/command.ts';
 import { SYSTEMD_UNIT_NAME } from '../../contract/runtime-owner.ts';
 import { resolveRuntimeAttribution } from '../target/attribution.ts';
 import {

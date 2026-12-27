@@ -2,11 +2,7 @@ import { hostAppsPlatformPaths } from '../host-apps/paths.ts';
 import { readNodeDevBuildActive } from '../node/update/dev-build.ts';
 import { trafficSwitchClient } from './client.ts';
 import { readTrafficSwitchNodePolicy } from './node-install.ts';
-import {
-  TRAFFIC_SWITCH_POLICY_SCHEMA,
-  type TrafficSwitchNodeLayout,
-  trafficSwitchNodeLayout,
-} from './node-layout.ts';
+import { type TrafficSwitchNodeLayout, trafficSwitchNodeLayout } from './node-layout.ts';
 
 /**
  * What to do on a node whose switch a release needs and does not find. `devBuild` is whether the
@@ -14,10 +10,10 @@ import {
  * cannot be read, which names both ways in rather than guessing the signed one.
  */
 export function trafficSwitchInstallAction(
-  layout: TrafficSwitchNodeLayout = trafficSwitchNodeLayout(),
   options: { readonly devBuild?: boolean | null } = {},
 ): string {
-  const declare = `declare ${layout.policyFile} (schema ${TRAFFIC_SWITCH_POLICY_SCHEMA})`;
+  const declare =
+    'run `devkit settings traffic-switch listen 127.0.0.1:<port> --why <reason>`';
   const devDeliver =
     '`bun run dev:deliver --local --confirm` (or `--ssh <alias> [--allow-production] --confirm`) from the StitchDevKit working tree';
   if (options.devBuild === null) {
@@ -45,7 +41,7 @@ export async function nodeTrafficSwitchInstallAction(
     // tolerates: an unreadable library slot; the advice then names both ways in instead of one.
     devBuild = null;
   }
-  return trafficSwitchInstallAction(layout, { devBuild });
+  return trafficSwitchInstallAction({ devBuild });
 }
 
 /** What the node says of its traffic switch: none declared, one answering, or one that is silent. */
@@ -67,7 +63,7 @@ export type NodeTrafficSwitchAnswer =
 export async function observeNodeTrafficSwitch(
   layout: TrafficSwitchNodeLayout = trafficSwitchNodeLayout(),
 ): Promise<NodeTrafficSwitchAnswer> {
-  if ((await readTrafficSwitchNodePolicy(layout.policyFile)) === null)
+  if (readTrafficSwitchNodePolicy(layout.settingsDirectory) === null)
     return { status: 'undeclared' };
   try {
     const status = await trafficSwitchClient({

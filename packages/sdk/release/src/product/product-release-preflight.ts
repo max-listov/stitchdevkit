@@ -1,18 +1,13 @@
 import path from 'node:path';
 import { z } from 'zod';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import { CodedError } from '../../../src/coded-error.ts';
-import {
-  canonicalDigest,
-  canonicalJson,
-  commandText,
-  GitShaSchema,
-  runFiniteCommand,
-  Sha256HexSchema,
-} from '../../../src/index.ts';
+import { commandText, runFiniteCommand } from '../../../src/command.ts';
+import { GitShaSchema, Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import { REPOSITORY_CONTENT_MAX_BYTES } from '../engine/command.ts';
 import {
-  CHANGELOG_SUMMARY_MAX_CHARS,
-  CHANGELOG_SUMMARY_MIN_CHARS,
+  CHANGELOG_SUMMARY_REQUEST,
   MULTIPLE_SUMMARY_PARAGRAPHS_MESSAGE,
   splitLeadingChangelogSummary,
   validateChangelogSummary,
@@ -256,7 +251,7 @@ function assertTreeSectionSummary(
   if (policy === 'required') {
     throw new CodedError(
       'release-content-summary-missing',
-      `release-content-summary-missing: ${unit.id} ${sectionLabel}: add a plain-text summary paragraph (${CHANGELOG_SUMMARY_MIN_CHARS}–${CHANGELOG_SUMMARY_MAX_CHARS} characters) directly under ## ${sectionLabel} before headings or bullet lists (or set unit.summaryPolicy to 'optional')`,
+      `release-content-summary-missing: ${unit.id} ${sectionLabel}: add a ${CHANGELOG_SUMMARY_REQUEST} directly under ## ${sectionLabel} before headings or bullet lists (or set unit.summaryPolicy to 'optional')`,
     );
   }
 }

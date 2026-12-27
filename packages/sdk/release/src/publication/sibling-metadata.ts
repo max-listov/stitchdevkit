@@ -1,5 +1,5 @@
 import { type Actor, StrictActorSchema } from '../../../src/actor.ts';
-import { canonicalDigest } from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
 import {
   type ReleaseAttemptNumber,
   ReleaseAttemptNumberSchema,

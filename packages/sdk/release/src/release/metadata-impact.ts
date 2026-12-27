@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { canonicalJson, parseJsonOrNull } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { parseJsonOrNull } from '../../../src/json-text.ts';
 import {
   REPOSITORY_CONTENT_MAX_BYTES,
   runStageCommand,

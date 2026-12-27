@@ -11,9 +11,9 @@ import {
   runFiniteCommand,
 } from '../../../src/command.ts';
 import type { StageCapture } from '../engine/command.ts';
+import { LAUNCHCTL } from './launchctl.ts';
 import {
   isLaunchdBootstrapTransitionRace,
-  LAUNCHCTL,
   waitUntilLaunchdReleased,
 } from './launchctl-stage.ts';
 import { forgetPendingLaunchdDefinition } from './launchd-loaded-definition.ts';

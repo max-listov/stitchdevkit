@@ -16,7 +16,8 @@ import {
   testRequiring,
 } from '../../../../test/fixtures/native-required.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { mkdirExactMode, writeFileExactMode } from '../../src/index.ts';
+import { mkdirExactMode } from '../../src/exact-mode-directory.ts';
+import { writeFileExactMode } from '../../src/exact-mode-file.ts';
 import { hashOutputTrees } from '../src/engine/candidate.ts';
 import { materializeRuntimeState } from '../src/engine/runtime-state.ts';
 import { resolvePosixOwner } from '../src/system/os-identity.ts';

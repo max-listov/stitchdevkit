@@ -1,17 +1,39 @@
 import { measureReleaseHeadroom } from '../../release/headroom.ts';
-import { measureCgroupMemoryRoom } from '../../system/cgroup-memory.ts';
+import { measureCgroupMemoryRoom, measureCgroupUse } from '../../system/cgroup-memory.ts';
+import type { RunMemoryRequest } from '../admission-memory.ts';
 import { sliceCgroupPath } from '../envelope.ts';
+import type { RunBudget } from '../envelope-contract.ts';
 import type { RunEnvelopeManager } from '../envelope-stop.ts';
 import { RunWorkloadError } from './errors.ts';
 import { runWorkloadManagerCommand } from './scope.ts';
 
-/** The tightest target ancestor and host headroom; no caller cgroup is substituted for it. */
-export async function measureWorkloadMemory(input: {
+interface WorkloadPlace {
   scratchRoot: string;
   unit: string;
   manager: RunEnvelopeManager;
   slice?: string;
-}): Promise<number> {
+}
+
+/** What an admission asks of the node's memory for a budget in a place, the use of other holders included. */
+export function workloadMemoryRequest(
+  budget: RunBudget,
+  place: WorkloadPlace,
+): RunMemoryRequest {
+  const { slice } = place;
+  return {
+    budget,
+    measureAvailableBytes: () => measureWorkloadMemory(place),
+    ...(slice === undefined
+      ? {}
+      : {
+          measureUsedBytes: ({ unit }) =>
+            measureCgroupUse(`/${sliceCgroupPath(slice)}/${unit}`),
+        }),
+  };
+}
+
+/** The tightest target ancestor and host headroom; no caller cgroup is substituted for it. */
+async function measureWorkloadMemory(input: WorkloadPlace): Promise<number> {
   let targetGroup: string;
   if (input.slice) targetGroup = `/${sliceCgroupPath(input.slice)}`;
   else {

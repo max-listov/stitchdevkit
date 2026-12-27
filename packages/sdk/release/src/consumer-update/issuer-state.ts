@@ -6,12 +6,12 @@ import {
   writeFileAtomic,
 } from 'stitchkit/files';
 import { z } from 'zod';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
 import {
   ConsumerUpdateAdmissionRequestSchema,
   ConsumerUpdateAdmissionResponseSchema,
-  canonicalDigest,
-  mkdirExactMode,
-} from '../../../src/index.ts';
+} from '../../../src/consumer-update/owner-contract.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 
 const IssuedConsumerUpdateSchema = z.strictObject({
   schema: z.literal('consumer-update-issued/v1'),

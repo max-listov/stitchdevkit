@@ -2,10 +2,13 @@ import { createHash } from 'node:crypto';
 import { cp, mkdir, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { canonicalJson, mkdirExactMode, Sha256HexSchema } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import type { RepositoryReleaseProject } from '../contract/project.ts';
 import { keyedCacheEntries, removeEntriesBeyond } from './cache-entries.ts';
 import { hashOutputTrees } from './candidate.ts';
+import { operatorLine } from './command-output.ts';
 import { installRelevantBytes } from './install-inputs.ts';
 import { pathExists } from './layout.ts';
 
@@ -105,7 +108,7 @@ export async function restoreGateCaches(input: {
         hit: false,
         skipped: 'full-plan',
       };
-      console.log(`→ ${describeGateCacheOutcome(skipped)}: gate cache not restored`);
+      operatorLine(`→ ${describeGateCacheOutcome(skipped)}: gate cache not restored`);
       outcomes.push(skipped);
       continue;
     }
@@ -145,7 +148,7 @@ export async function restoreGateCaches(input: {
         });
       }
     }
-    console.log(`${hit ? '✓' : '→'} ${cache.id}: ${hit ? 'warm' : 'cold'} gate cache`);
+    operatorLine(`${hit ? '✓' : '→'} ${cache.id}: ${hit ? 'warm' : 'cold'} gate cache`);
     outcomes.push({ id: cache.id, hit });
   }
   return outcomes;

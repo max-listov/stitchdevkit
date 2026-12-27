@@ -2,6 +2,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { attemptLogFileName } from '../../../release/log-artifact-contract.ts';
 import { resolveRuntimeManifestRetentionPins } from '../../../runtime/manifest-registry.ts';
+import { operatorLine } from '../../command-output.ts';
 import type { ReleaseRetentionMetadata } from '../../evidence-schema.ts';
 import { createReleaseLayout, pathExists } from '../../layout.ts';
 import { activationIsSettled, readReleaseRetentionMetadata } from '../../metadata.ts';
@@ -74,7 +75,7 @@ export async function pinManifestReleases(run: CleanupRun): Promise<void> {
     releasesRoot: layout.releasesRoot,
   });
   for (const sha of manifestPins.absentRollbackReleaseShas) {
-    console.log(
+    operatorLine(
       `→ runtime manifest names ${sha.slice(0, 12)} as its rollback target, and that release is gone: nothing to pin`,
     );
   }

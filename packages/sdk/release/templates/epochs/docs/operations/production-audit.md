@@ -90,7 +90,7 @@ A new release of the window is appended to the "Epoch releases" table.
 ## 7. Check and answer
 
 ```bash
-devkit-quality epochs .
+devkit quality epochs .
 ```
 
 The journal is read by the same parser that counts the due date; the links of the findings

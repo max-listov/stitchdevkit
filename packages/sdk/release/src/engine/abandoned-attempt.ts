@@ -1,10 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import {
-  parseJsonOrNull,
-  readDirentsOrEmpty,
-  readTextOrNull,
-} from '../../../src/index.ts';
+import { readDirentsOrEmpty, readTextOrNull } from '../../../src/fs-presence.ts';
+import { parseJsonOrNull } from '../../../src/json-text.ts';
 import { appendLifecycleEventFromAttempt } from '../release/lifecycle-events.ts';
 import { writeReleaseAttempt } from './attempt.ts';
 import { ActiveReleaseControlSchema, publisherIsGone } from './control.ts';

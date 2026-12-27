@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
-import { isMissing, mkdirExactMode } from '../../../../src/index.ts';
+import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
+import { isMissing } from '../../../../src/fs-presence.ts';
 import {
   type RuntimeDefinition,
   RuntimeDefinitionSchema,

@@ -3,7 +3,7 @@ import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { git } from '../../../../test/fixtures/git.ts';
 import { absentPath, temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { runLibraryRelease } from '../src/library/index.ts';
+import { runLibraryRelease } from '../src/library/release.ts';
 import {
   type ConductedPublication,
   conductPublication,

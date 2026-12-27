@@ -1,8 +1,9 @@
 import { chmod, chown, rm, stat, symlink } from 'node:fs/promises';
 import path from 'node:path';
-import { mkdirExactMode } from '../../../src/index.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import type { ReleaseProject, RepositoryReleaseProject } from '../contract/project.ts';
 import { resolvePosixOwner } from '../system/os-identity.ts';
+import { operatorLine } from './command-output.ts';
 import { DEPLOYMENT_BARRIER_MODE } from './deployment-access.ts';
 
 export function getRuntimeStatePaths(project: RepositoryReleaseProject): string[] {
@@ -236,6 +237,6 @@ export async function materializeRuntimeState(input: {
     await mkdirReleaseLinkParent(path.dirname(releasePath));
     const target = path.relative(path.dirname(releasePath), statePath);
     await symlink(target, releasePath, 'dir');
-    console.log(`✓ runtime state linked: ${runtimeStatePath}`);
+    operatorLine(`✓ runtime state linked: ${runtimeStatePath}`);
   }
 }

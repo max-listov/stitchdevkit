@@ -7,10 +7,7 @@ import type { ReleaseObservationIdentity } from '../src/contract/observation.ts'
 import { HostAppsSnapshotSchema } from '../src/host-apps/contract.ts';
 import type { TrafficSwitchStatus } from '../src/traffic-switch/contract.ts';
 import { inspectTrafficSwitchNode } from '../src/traffic-switch/node-inspect.ts';
-import {
-  TRAFFIC_SWITCH_POLICY_SCHEMA,
-  trafficSwitchNodeLayout,
-} from '../src/traffic-switch/node-layout.ts';
+import { trafficSwitchNodeLayout } from '../src/traffic-switch/node-layout.ts';
 import { TRAFFIC_SWITCH_CRASH_LOOP_RESTARTS } from '../src/traffic-switch/node-service-state.ts';
 import {
   type ExpectedSwitchService,
@@ -18,6 +15,7 @@ import {
 } from '../src/traffic-switch/node-services.ts';
 import { TrafficSwitchInstallRefusal } from '../src/traffic-switch/node-systemctl.ts';
 import { emptyNodeRuntimes } from './fixtures/empty-node-runtimes.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 
 /*
  * What `apps doctor` says about the node's switch, read from a layout in the run's scratch: the
@@ -58,11 +56,10 @@ test('a node that declares no switch and has none reports nothing to find', asyn
 
 test('a declared switch that is not installed, not held and not answering is named for each', async () => {
   const layout = await layoutIn(await roots('switch-inspect-'));
-  await mkdir(path.dirname(layout.policyFile), { recursive: true });
-  await writeFile(
-    layout.policyFile,
-    JSON.stringify({ schema: TRAFFIC_SWITCH_POLICY_SCHEMA, listen: '127.0.0.1:39253' }),
-  );
+  await mkdir(layout.settingsDirectory, { recursive: true });
+  await writeNodeSettings(layout.settingsDirectory, {
+    'traffic-switch': { listen: '127.0.0.1:39253' },
+  });
   const report = await inspectTrafficSwitchNode({
     layout,
     devkitVersion: '1.0.0',
@@ -128,11 +125,10 @@ test('units left without a declaration are a finding, and the doctor is degraded
 test('a switch serving beyond loopback, or on a state it could not trust, is named for each', async () => {
   const root = await roots('switch-inspect-');
   const layout = await layoutIn(root);
-  await mkdir(path.dirname(layout.policyFile), { recursive: true });
-  await writeFile(
-    layout.policyFile,
-    JSON.stringify({ schema: TRAFFIC_SWITCH_POLICY_SCHEMA, listen: '127.0.0.1:39254' }),
-  );
+  await mkdir(layout.settingsDirectory, { recursive: true });
+  await writeNodeSettings(layout.settingsDirectory, {
+    'traffic-switch': { listen: '127.0.0.1:39254' },
+  });
   await mkdir(path.dirname(layout.binary), { recursive: true });
   await writeFile(layout.binary, '');
   await mkdir(path.dirname(layout.controlSocket), { recursive: true });
@@ -186,11 +182,10 @@ test('a switch serving beyond loopback, or on a state it could not trust, is nam
 test('a switch systemd restarted three times since its count was set back is crash-looping, however long it has served since', async () => {
   const root = await roots('switch-inspect-');
   const layout = await layoutIn(root);
-  await mkdir(path.dirname(layout.policyFile), { recursive: true });
-  await writeFile(
-    layout.policyFile,
-    JSON.stringify({ schema: TRAFFIC_SWITCH_POLICY_SCHEMA, listen: '127.0.0.1:39256' }),
-  );
+  await mkdir(layout.settingsDirectory, { recursive: true });
+  await writeNodeSettings(layout.settingsDirectory, {
+    'traffic-switch': { listen: '127.0.0.1:39256' },
+  });
   await mkdir(path.dirname(layout.binary), { recursive: true });
   await writeFile(layout.binary, '');
   const read = async (restarts: number, activeState = 'active') => {
@@ -232,11 +227,10 @@ test('a switch systemd restarted three times since its count was set back is cra
 test('systemd that cannot be asked is a finding, never a healthy switch', async () => {
   const root = await roots('switch-inspect-');
   const layout = await layoutIn(root);
-  await mkdir(path.dirname(layout.policyFile), { recursive: true });
-  await writeFile(
-    layout.policyFile,
-    JSON.stringify({ schema: TRAFFIC_SWITCH_POLICY_SCHEMA, listen: '127.0.0.1:39258' }),
-  );
+  await mkdir(layout.settingsDirectory, { recursive: true });
+  await writeNodeSettings(layout.settingsDirectory, {
+    'traffic-switch': { listen: '127.0.0.1:39258' },
+  });
   await mkdir(path.dirname(layout.binary), { recursive: true });
   await writeFile(layout.binary, '');
   const unasked = async () => {
@@ -271,11 +265,10 @@ test('systemd that cannot be asked is a finding, never a healthy switch', async 
 test('a service the node routes to the switch and the switch does not hold as routed is named for each', async () => {
   const root = await roots('switch-inspect-');
   const layout = await layoutIn(root);
-  await mkdir(path.dirname(layout.policyFile), { recursive: true });
-  await writeFile(
-    layout.policyFile,
-    JSON.stringify({ schema: TRAFFIC_SWITCH_POLICY_SCHEMA, listen: '127.0.0.1:39255' }),
-  );
+  await mkdir(layout.settingsDirectory, { recursive: true });
+  await writeNodeSettings(layout.settingsDirectory, {
+    'traffic-switch': { listen: '127.0.0.1:39255' },
+  });
   await mkdir(path.dirname(layout.binary), { recursive: true });
   await writeFile(layout.binary, '');
   await mkdir(path.dirname(layout.controlSocket), { recursive: true });

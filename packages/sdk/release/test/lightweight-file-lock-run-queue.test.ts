@@ -14,11 +14,12 @@ import {
 } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
+import { NODE_RUN_QUEUE_ENVIRONMENT } from '../../src/node-run-environment.ts';
 import { NODE_ROOT_ENVIRONMENT } from '../../src/node-target-root.ts';
 import { hostAppsPlatformPaths } from '../src/host-apps/paths.ts';
-import { NODE_RUN_QUEUE_ENVIRONMENT } from '../src/node/held-run.ts';
-import { runNodePolicyCli } from '../src/node/policy/cli.ts';
-import { NODE_RUN_QUEUE_POLICY_FILE } from '../src/node/run-queue-policy.ts';
+import { runNodeSettingsCli } from '../src/node/settings/cli.ts';
+import { NODE_SETTINGS_FILE } from '../src/node/settings/places.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 
 const tempRoot = temporaryRoots();
 const RUN_PLACE_CLI = path.resolve(import.meta.dir, '../src/node/run-place-cli.ts');
@@ -44,11 +45,11 @@ async function createQueueOnlyNode(concurrentRuns = 1): Promise<{
   const configDir = path.dirname(paths.profileFile);
   await mkdir(configDir, { recursive: true });
   await mkdir(stateRoot, { recursive: true });
-  const policyFile = path.join(configDir, NODE_RUN_QUEUE_POLICY_FILE);
-  await writeFile(
-    policyFile,
-    `${JSON.stringify({ schema: 'node-run-queue/v1', concurrentRuns, stateRoot }, null, 2)}\n`,
-  );
+  const policyFile = path.join(configDir, NODE_SETTINGS_FILE);
+  await writeNodeSettings(configDir, {
+    places: concurrentRuns,
+    'queue-folder': stateRoot,
+  });
   const projectRoot = await tempRoot('lightweight-queue-project-');
   await writeFile(
     path.join(projectRoot, '.passport.json'),
@@ -71,7 +72,7 @@ async function createQueueOnlyNode(concurrentRuns = 1): Promise<{
 }
 
 describe('lightweight file-lock run queue without Linux cgroups', () => {
-  test('serializes concurrent devkit-run processes, exposes holders and waiters in readNodeQueue, and links run-progress by admissionId', async () => {
+  test('serializes concurrent devkit run processes, exposes holders and waiters in readNodeQueue, and links run-progress by admissionId', async () => {
     const { nodeRoot, profileFile, projectRoot } = await createQueueOnlyNode(1);
     const syncDir = await tempRoot('lightweight-queue-sync-');
     const firstReady = path.join(syncDir, 'first.ready');
@@ -238,7 +239,7 @@ describe('lightweight file-lock run queue without Linux cgroups', () => {
     }
   });
 
-  test('passes re-entrant nested devkit-run through without deadlocking or taking a second slot, and ignores stale markers', async () => {
+  test('passes re-entrant nested devkit run through without deadlocking or taking a second slot, and ignores stale markers', async () => {
     const { nodeRoot, profileFile, projectRoot } = await createQueueOnlyNode(1);
     const captureFile = path.join(
       await tempRoot('lightweight-reentrant-'),
@@ -364,7 +365,7 @@ describe('lightweight file-lock run queue without Linux cgroups', () => {
         '--',
         process.execPath,
         '-e',
-        `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(holderReady)}, '1'); await new Promise(() => {});`,
+        `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(holderReady)}, '1'); setInterval(() => {}, 1_000);`,
       ],
       { cwd: projectRoot, env, stdout: 'pipe', stderr: 'pipe' },
     );
@@ -418,7 +419,7 @@ describe('lightweight file-lock run queue without Linux cgroups', () => {
     }
   });
 
-  test('stays unmanaged when absent, fails closed on corrupt policy, and integrates with node-policy without host-resources.json', async () => {
+  test('stays unmanaged when absent, is given a queue by one command, and fails closed on settings nobody can read', async () => {
     const bareNodeRoot = await tempRoot('lightweight-bare-node-');
     const paths = hostAppsPlatformPaths({ targetRoot: bareNodeRoot });
     const projectRoot = await tempRoot('lightweight-bare-project-');
@@ -452,22 +453,18 @@ describe('lightweight file-lock run queue without Linux cgroups', () => {
     expect(unmanagedRun.exitCode).toBe(0);
     expect(unmanagedRun.stderr).toContain('this node declares no run envelope');
 
-    /* node-policy write/check/show handle node-run-queue/v1 without host-resources.json. */
-    const candidateDir = await tempRoot('lightweight-policy-src-');
-    const candidateFile = path.join(candidateDir, NODE_RUN_QUEUE_POLICY_FILE);
-    const customState = path.join(bareNodeRoot, 'custom-queue-state');
-    await writeFile(
-      candidateFile,
-      `${JSON.stringify({ schema: 'node-run-queue/v1', concurrentRuns: 1, stateRoot: customState }, null, 2)}\n`,
-    );
-    const writeLines: string[] = [];
-    const writeExit = await runNodePolicyCli({
-      args: ['write', '--file', candidateFile, '--to', path.dirname(paths.profileFile)],
-      targetRoot: bareNodeRoot,
-      write: (line) => writeLines.push(line),
-    });
-    expect(writeExit).toBe(0);
-    expect(writeLines.join('\n')).toContain('serializes runs via file lock');
+    /* One command gives the node a queue, without a budget and without the layout of its memory. */
+    const said: string[] = [];
+    const set = (...args: string[]) =>
+      runNodeSettingsCli({
+        args: [...args, '--why', 'the test'],
+        targetRoot: bareNodeRoot,
+        stdout: () => {},
+        stderr: (text) => said.push(text),
+      });
+    const queue = path.join(bareNodeRoot, 'custom-queue-state');
+    expect(await set('queue-folder', queue), said.join('')).toBe(0);
+    expect(await set('places', '1'), said.join('')).toBe(0);
 
     const configuredQueue = await readNodeQueue({ profileFile: paths.profileFile });
     expect(configuredQueue.status).toBe('ok');
@@ -475,9 +472,9 @@ describe('lightweight file-lock run queue without Linux cgroups', () => {
       expect(configuredQueue.concurrentRuns).toBe(1);
     }
 
-    /* Corrupt run-queue-policy.json fails closed as policy-unreadable, never unmanaged. */
+    /* Settings nobody can read fail closed as policy-unreadable, never unmanaged. */
     await writeFile(
-      path.join(path.dirname(paths.profileFile), NODE_RUN_QUEUE_POLICY_FILE),
+      path.join(path.dirname(paths.profileFile), NODE_SETTINGS_FILE),
       '{ broken',
     );
     expect(await readNodeQueue({ profileFile: paths.profileFile })).toMatchObject({

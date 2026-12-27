@@ -4,14 +4,12 @@ import path from 'node:path';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import { writeGateDeclaration } from '../release/src/consumer-update/gate-declaration.ts';
 import { runDevkitCli } from '../release/src/devkit-cli.ts';
+import { ConsumerGateDeclarationSchema } from '../src/accountability/schemas.ts';
 import {
+  createConsumerInstallPlan,
   defaultConsumerInstallDeclaration,
   gateDeclarationCommand,
 } from '../src/consumer-update/install.ts';
-import {
-  ConsumerGateDeclarationSchema,
-  createConsumerInstallPlan,
-} from '../src/index.ts';
 import { applyPlanUnderTest } from './fixtures/apply-plan.ts';
 import { createSuiteFixture } from './fixtures/suite-fixture.ts';
 
@@ -20,7 +18,7 @@ const tempRoot = temporaryRoots();
 /*
  * A site without DevKit installs it with no file written by hand. The ownership of one root is
  * the default, and so is the gate: a repository with `check` and `test` scripts is verified by the
- * default gate `devkit-verify --gate` derives from them, and no declaration is written for it. A
+ * default gate `devkit verify --gate` derives from them, and no declaration is written for it. A
  * repository that gives no default gate stops before anything is written, says which script it
  * lacks, and names the command that writes a declaration from the scripts it has.
  */

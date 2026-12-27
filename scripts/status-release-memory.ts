@@ -26,8 +26,7 @@ async function machineListDrift() {
  */
 /** Where this node records the stands a run paused: under its run admission root. */
 async function nodePauseRecords(): Promise<string | null> {
-  // tolerates: a node without a run-envelope policy pauses nothing, so it has no records to read.
-  const nodePolicy = await readNodeRunPolicy().catch(() => null);
+  const nodePolicy = await readNodeRunPolicy();
   return nodePolicy === null
     ? null
     : path.join(
@@ -51,7 +50,16 @@ export async function releaseMemoryLine(
       state: 'unknown',
       detail: 'read as root: development stands and their pause records are root-owned',
     };
-  const records = input.records === undefined ? await nodePauseRecords() : input.records;
+  let records = input.records;
+  try {
+    records ??= await nodePauseRecords();
+  } catch (error) {
+    return {
+      subject: 'release memory',
+      state: 'unknown',
+      detail: error instanceof Error ? error.message : String(error),
+    };
+  }
   if (records === null)
     return {
       subject: 'release memory',

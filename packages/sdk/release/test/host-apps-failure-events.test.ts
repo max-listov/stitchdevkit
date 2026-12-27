@@ -416,7 +416,7 @@ describe('durable host app terminal failure events', () => {
     });
     expect(reloads).toBe(1);
 
-    expect(
+    await expect(
       captureHostAppFailureEventFromEnvironment({
         args: ['stop', 'catalog-app/primary/production/web', '/tmp/log'],
         env: {
@@ -426,7 +426,7 @@ describe('durable host app terminal failure events', () => {
         uid: 0,
       }),
     ).rejects.toThrow('Invalid host app event capture invocation');
-    expect(
+    await expect(
       captureHostAppFailureEventFromEnvironment({
         args: ['stop', 'catalog-app-web.service'],
         env: {

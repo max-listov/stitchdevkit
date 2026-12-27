@@ -3,10 +3,14 @@ import { sha256Hex } from '../../../../src/canonical-json.ts';
 import type { ReleaseObservationIdentity } from '../../contract/observation.ts';
 import { readHostAppsCatalog } from '../../host-apps/catalog.ts';
 import type { HostAppsProfile } from '../../host-apps/profile.ts';
-import { effectiveNginxServers } from '../nginx/nginx-effective-logging.ts';
+import {
+  effectiveNginxLogFormats,
+  effectiveNginxServers,
+} from '../nginx/nginx-effective-logging.ts';
 import { routeLoggingIdentity } from '../route/domain-policy.ts';
 import { readNodeRouteRegistry } from '../route/registry.ts';
 import { routeLogSources } from '../route/route-logging.ts';
+import { NGINX_COMBINED_FORMAT } from './nginx-log-format.ts';
 import { routePathPrefixMatches, sanitizeRouteHost } from './sanitize.ts';
 
 /** Canonical deployment/route ownership attributed to an observed HTTP request. */
@@ -23,6 +27,8 @@ export interface RouteAttribution {
 export interface DiscoveredNginxAccessSource {
   readonly key: string;
   readonly file: string;
+  /** The names of the formats its lines are written in: one, unless several servers share the file. */
+  readonly formats: readonly string[];
   readonly primaryDomain: string;
   readonly domains: readonly string[];
   readonly attribution: RouteAttribution | null;
@@ -32,6 +38,8 @@ export interface DiscoveredNginxAccessSource {
 export interface NodeRouteAttributionIndex {
   readonly routes: readonly RouteAttribution[];
   readonly nginxSources: readonly DiscoveredNginxAccessSource[];
+  /** Each format by its name, as the configuration of nginx declares it. */
+  readonly nginxFormats: ReadonlyMap<string, string>;
   readonly lookupByHostPath: (
     host: string,
     requestPath: string,
@@ -44,35 +52,37 @@ export interface NodeRouteAttributionIndex {
 }
 
 const EFFECTIVE_NGINX_CACHE_TTL_MS = 60_000;
-let cachedEffectiveNginx: {
-  readonly key: string;
-  readonly expiresAt: number;
+interface EffectiveNginx {
   readonly servers: ReturnType<typeof effectiveNginxServers>;
-} | null = null;
+  readonly formats: ReadonlyMap<string, string>;
+}
+let cachedEffectiveNginx:
+  | (EffectiveNginx & { readonly key: string; readonly expiresAt: number })
+  | null = null;
 
 function sourceKeyOf(file: string): string {
   return sha256Hex(file).slice(0, 12);
 }
 
-function parseServersCached(
+function parseNginxCached(
   cacheKey: string,
   effectiveConfigText: string,
   nowMs: number,
-): ReturnType<typeof effectiveNginxServers> {
+): EffectiveNginx {
   if (
     cachedEffectiveNginx !== null &&
     cachedEffectiveNginx.key === cacheKey &&
     cachedEffectiveNginx.expiresAt > nowMs
   ) {
-    return cachedEffectiveNginx.servers;
+    return cachedEffectiveNginx;
   }
-  const servers = effectiveNginxServers(effectiveConfigText);
   cachedEffectiveNginx = {
     key: cacheKey,
     expiresAt: nowMs + EFFECTIVE_NGINX_CACHE_TTL_MS,
-    servers,
+    servers: effectiveNginxServers(effectiveConfigText),
+    formats: effectiveNginxLogFormats(effectiveConfigText),
   };
-  return servers;
+  return cachedEffectiveNginx;
 }
 
 function addRouteIfMissing(
@@ -161,6 +171,7 @@ export async function buildNodeRouteAttributionIndex(input: {
               nginxByFile.set(source.file, {
                 key: sourceKeyOf(source.file),
                 file: source.file,
+                formats: [source.format],
                 primaryDomain: domains[0] ?? '',
                 domains,
                 attribution: {
@@ -213,16 +224,21 @@ export async function buildNodeRouteAttributionIndex(input: {
     return best;
   };
 
+  let nginxFormats: ReadonlyMap<string, string> = new Map([
+    ['combined', NGINX_COMBINED_FORMAT],
+  ]);
   if (input.effectiveNginxText) {
     const nowMs = (input.now ?? (() => new Date()))().getTime();
-    const servers = parseServersCached(
+    const { servers, formats } = parseNginxCached(
       `${input.stateRoot}:${sha256Hex(input.effectiveNginxText).slice(0, 16)}`,
       input.effectiveNginxText,
       nowMs,
     );
+    nginxFormats = formats;
     const fileServers = new Map<
       string,
       Array<{
+        readonly format: string;
         readonly domains: readonly string[];
         readonly matchedRoutes: readonly RouteAttribution[];
       }>
@@ -243,7 +259,11 @@ export async function buildNodeRouteAttributionIndex(input: {
             continue;
           }
           const entries = fileServers.get(access.file) ?? [];
-          entries.push({ domains: serverDomains, matchedRoutes });
+          entries.push({
+            format: access.format,
+            domains: serverDomains,
+            matchedRoutes,
+          });
           fileServers.set(access.file, entries);
         }
       }
@@ -283,6 +303,7 @@ export async function buildNodeRouteAttributionIndex(input: {
       nginxByFile.set(file, {
         key: sourceKeyOf(file),
         file,
+        formats: [...new Set(entries.map((entry) => entry.format))],
         primaryDomain,
         domains: allDomains,
         attribution: singleOwner,
@@ -329,6 +350,7 @@ export async function buildNodeRouteAttributionIndex(input: {
 
   return {
     routes,
+    nginxFormats,
     nginxSources: [...nginxByFile.values()].sort((a, b) => a.file.localeCompare(b.file)),
     lookupByHostPath,
     lookupBySwitchService,

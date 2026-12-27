@@ -126,7 +126,7 @@ export function compilerSlotCount(
 /*
  * The places of this process, for a run that names none. Measured: a test that type-checks an
  * installed consumer in four projects started four compilers at once (1.76 to 1.94 GiB each,
- * 7.7 GiB together), because only the gate named the places and the same file under `devkit-run`
+ * 7.7 GiB together), because only the gate named the places and the same file under `devkit run`
  * or a bare `bun test` took them all at once.
  */
 let processPlacesHeld = 0;

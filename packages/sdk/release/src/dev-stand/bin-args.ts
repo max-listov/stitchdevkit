@@ -2,7 +2,7 @@ import { isValidLogSinceQuery } from '../host-apps/log-query.ts';
 import { DevStandRunnerRefusal } from './contract.ts';
 
 const DEVKIT_DEV_USAGE =
-  'Usage: devkit-dev <explain|apply|up|down|restart|status|ready|ports|graph|logs|remove> [options]';
+  'Usage: devkit dev <explain|apply|up|down|restart|status|ready|ports|graph|logs|remove> [options]';
 
 type DevStandCommandName =
   | 'explain'
@@ -17,7 +17,7 @@ type DevStandCommandName =
   | 'logs'
   | 'remove';
 
-const COMMANDS: ReadonlySet<string> = new Set<DevStandCommandName>([
+export const DEV_STAND_COMMANDS: ReadonlySet<string> = new Set<DevStandCommandName>([
   'explain',
   'apply',
   'up',
@@ -39,6 +39,7 @@ const ROLE_FILTER_COMMANDS: ReadonlySet<DevStandCommandName> = new Set([
   'ready',
   'ports',
   'logs',
+  'remove',
 ]);
 
 interface ParsedDevkitDevArgs {
@@ -71,7 +72,7 @@ export function renderDevkitDevHelpText(): string {
     '',
     'Commands:',
     '  explain              Preview rendered systemd units or launchd plists and start/stop waves',
-    '  apply                Reconcile managed units/plists and sync release-memory.json on Linux',
+    '  apply                Reconcile managed units/plists and list them for memory pauses on Linux',
     '  up [role...]         Apply if needed and start roles in dependency order',
     '  down [role...]       Stop roles in reverse dependency order',
     '  restart [role...]    Stop and start roles in dependency order',
@@ -80,7 +81,8 @@ export function renderDevkitDevHelpText(): string {
     "  ports [role...]      List the TCP ports each role's processes listen on",
     '  graph                Show dependency conditions, start order and the critical chain',
     '  logs [role...]       Read or follow service logs (journald on Linux, log files on macOS)',
-    '  remove               Stop, unload/disable, unlink managed units/plists, and prune policy',
+    '  remove [role...]     Stop, unload/disable, unlink managed units/plists, and prune policy;',
+    '                       all roles, or the named ones, or those of --profile',
     '                       (every surface and its journal: docs/architecture/dev-stands.md)',
     '',
     'Options:',
@@ -91,7 +93,7 @@ export function renderDevkitDevHelpText(): string {
     '  --allow-root         Explicitly allow User=root when repository is owned by uid 0',
     '  --bun-path <path>    Explicit absolute path for bare "bun" executable',
     '  --json               Emit machine-readable JSON output',
-    '  --sync-memory-policy Fail closed if release-memory.json cannot be synchronized',
+    '  --sync-memory-policy Fail closed if pause-stands and keep-stands cannot be written',
     '  --apply              Force unit reconciliation before up/restart',
     '  --no-apply           Skip automatic unit reconciliation before up/restart',
     '  --force              Bypass active heavy-run memory pause guard on up/restart',
@@ -106,7 +108,7 @@ export function renderDevkitDevHelpText(): string {
 }
 
 function isCommandName(value: string): value is DevStandCommandName {
-  return COMMANDS.has(value);
+  return DEV_STAND_COMMANDS.has(value);
 }
 
 function takeFlagValue(args: readonly string[], index: number, flag: string): string {
@@ -247,12 +249,6 @@ export function parseDevkitDevArgs(args: readonly string[]): ParsedDevkitDevArgs
     throw new DevStandRunnerRefusal(
       'dev-stand-args-invalid',
       '--apply and --no-apply cannot be combined',
-    );
-  }
-  if (parsed.profile !== undefined && parsed.command === 'remove') {
-    throw new DevStandRunnerRefusal(
-      'dev-stand-args-invalid',
-      '--profile cannot be combined with remove; remove tears down the stand on this OS',
     );
   }
   if (parsed.roles.length > 0 && !ROLE_FILTER_COMMANDS.has(parsed.command)) {

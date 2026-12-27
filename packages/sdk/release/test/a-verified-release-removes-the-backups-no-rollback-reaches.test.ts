@@ -1,7 +1,7 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 import { copyFile, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { createPostgresMaintenance } from '../src/adapters/index.ts';
+import { createPostgresMaintenance } from '../src/adapters/postgres-maintenance.ts';
 import type {
   ReleaseDatabaseCapability,
   ReleaseDatabaseMaintenanceCapability,

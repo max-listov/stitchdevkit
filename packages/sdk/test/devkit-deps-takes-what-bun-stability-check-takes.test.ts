@@ -19,7 +19,7 @@ import { upgradeDependencies } from '../src/deps/upgrade.ts';
 /*
  * Under `install.minimumReleaseAge` Bun does not simply take the newest version old enough: a
  * release followed too soon by the next is passed over as unsettled (its stability check). The
- * target `devkit-deps` writes is the one Bun takes, and `bun outdated`'s `*` on a version is the
+ * target `devkit deps` writes is the one Bun takes, and `bun outdated`'s `*` on a version is the
  * quarantine's mark, not part of the version.
  */
 
@@ -189,7 +189,7 @@ describe('the version taken under a minimum release age is the one bun install t
   }, 300_000);
 });
 
-describe('devkit-deps does not raise a floor to a version bun install passes over', () => {
+describe('devkit deps does not raise a floor to a version bun install passes over', () => {
   const NOW = Date.parse('2026-12-08T12:00:00.000Z');
   const metadata: RegistryPackageMetadata = {
     'dist-tags': { latest: '1.4.0' },

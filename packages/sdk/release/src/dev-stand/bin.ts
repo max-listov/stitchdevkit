@@ -19,12 +19,14 @@ import {
 } from './bin-format.ts';
 import { loadDevStandDeclaration } from './discover.ts';
 import {
+  assertRootForSystemUnitDir,
   createDefaultDevStandHostDriver,
   type DevStandHostDriver,
 } from './host-driver.ts';
 import { restartDevStand, upDevStand } from './lifecycle.ts';
 import { downDevStand } from './lifecycle-down.ts';
 import { logsDevStand, statusDevStand } from './observe.ts';
+import { openDevStandPage } from './open-page.ts';
 import { graphDevStand, portsDevStand, readyDevStand } from './overview.ts';
 import { applyDevStand, explainDevStand } from './reconcile.ts';
 import { removeDevStand } from './remove.ts';
@@ -36,7 +38,7 @@ export async function runDevkitDev(input: {
   write?: (line: string) => void;
   skipDevkitCheck?: boolean;
   hostSurface?: boolean;
-  /** The surface the control journal names; `devkit-dev` when a person types it. */
+  /** The surface the control journal names; `devkit dev` when a person types it. */
   surface?: AppsControlSurface;
   /** Who asks, when the caller knows it; resolved from the process otherwise. */
   actor?: Actor;
@@ -53,6 +55,12 @@ export async function runDevkitDev(input: {
 
   const persistReservations =
     parsed.command === 'apply' || parsed.command === 'up' || parsed.command === 'restart';
+  /* Asked before the ports are reserved and the request is recorded: both write where only root may. */
+  if (persistReservations || parsed.command === 'down' || parsed.command === 'remove')
+    assertRootForSystemUnitDir(
+      input.driver ?? createDefaultDevStandHostDriver(),
+      parsed.command,
+    );
   if (parsed.command === 'up' || parsed.command === 'restart') {
     const host = input.driver ?? createDefaultDevStandHostDriver();
     let thawed: Awaited<ReturnType<typeof thawParkedStand>> = null;
@@ -133,6 +141,14 @@ export async function runDevkitDev(input: {
     ...(input.driver !== undefined ? { driver: input.driver } : {}),
   };
 
+  const openPage = () =>
+    openDevStandPage({
+      declaration: loaded.declaration,
+      driver: input.driver,
+      page: loaded.page,
+      roles: parsed.roles,
+    });
+
   if (parsed.command === 'explain') {
     const result = await explainDevStand({
       declaration: loaded.declaration,
@@ -169,8 +185,9 @@ export async function runDevkitDev(input: {
         syncMemoryPolicy: parsed.syncMemoryPolicy,
       }),
     );
-    if (parsed.json) write(JSON.stringify(result, null, 2));
-    else for (const line of formatUpText(result)) write(line);
+    const address = await openPage();
+    if (parsed.json) write(JSON.stringify({ ...result, address }, null, 2));
+    else for (const line of formatUpText(result, address)) write(line);
     return 0;
   }
 
@@ -203,8 +220,9 @@ export async function runDevkitDev(input: {
         syncMemoryPolicy: parsed.syncMemoryPolicy,
       }),
     );
-    if (parsed.json) write(JSON.stringify(result, null, 2));
-    else for (const line of formatRestartText(result)) write(line);
+    const address = await openPage();
+    if (parsed.json) write(JSON.stringify({ ...result, address }, null, 2));
+    else for (const line of formatRestartText(result, address)) write(line);
     return 0;
   }
 
@@ -291,11 +309,15 @@ export async function runDevkitDev(input: {
     removeDevStand({
       declaration: loaded.declaration,
       repoRoot: loaded.projectRoot,
+      ...(parsed.profile !== undefined ? { profile: parsed.profile } : {}),
+      ...(parsed.roles.length > 0 ? { roles: parsed.roles } : {}),
       ...(input.driver !== undefined ? { driver: input.driver } : {}),
       syncMemoryPolicy: parsed.syncMemoryPolicy,
     }),
   );
-  if (loaded.fromApp && loaded.developmentIdentity !== undefined) {
+  /* The ports are the stand's as long as a role of it stays. */
+  const wholeStand = parsed.roles.length === 0 && parsed.profile === undefined;
+  if (wholeStand && loaded.fromApp && loaded.developmentIdentity !== undefined) {
     const stateRoot =
       input.driver?.stateRoot ?? createDefaultDevStandHostDriver().stateRoot;
     await releaseDeploymentReservations({

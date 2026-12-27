@@ -2,8 +2,8 @@ import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs
 import { open, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { z } from 'zod';
-import { isMissing } from '../../../src/fs-presence.ts';
-import { mkdirExactMode, orNullWhenAbsent } from '../../../src/index.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { isMissing, orNullWhenAbsent } from '../../../src/fs-presence.ts';
 import { syncDirectory } from '../../../src/sync-directory.ts';
 import { withKernelFileLock } from './kernel-file-lock.ts';
 

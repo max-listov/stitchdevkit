@@ -2,16 +2,17 @@ import { constants } from 'node:fs';
 import { type FileHandle, open } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { isProcessRunning } from 'stitchkit/process';
 import { z } from 'zod';
 import { sleepAbortable } from '../abortable-sleep.ts';
 import { sha256Hex } from '../canonical-json.ts';
 import { CodedError } from '../coded-error.ts';
 import { currentProcessEnvironment } from '../command.ts';
+import { runFolder } from '../devkit-folders.ts';
 import { mkdirExactMode } from '../exact-mode-directory.ts';
 import { lstatOrNull } from '../fs-presence.ts';
 import { parseJsonOrNull } from '../json-text.ts';
 import { kernelFlock } from '../kernel-flock.ts';
-import { processAlive } from '../os-errno.ts';
 import { UtcInstantSchema } from '../wire-primitives.ts';
 
 const LOCK_POLL_INTERVAL_MS = 50;
@@ -60,11 +61,7 @@ export type AcquireBatchLandLockResult = AcquiredBatchLandLock | ContendedBatchL
 export function resolveDefaultBatchLandLockDir(
   env: Readonly<Record<string, string | undefined>> = currentProcessEnvironment(),
 ): string {
-  const xdgState = env.XDG_STATE_HOME;
-  if (typeof xdgState === 'string' && xdgState.length > 0 && path.isAbsolute(xdgState)) {
-    return path.join(xdgState, 'stitchdevkit', 'batch-land-locks');
-  }
-  return path.join(os.homedir(), '.local', 'state', 'stitchdevkit', 'batch-land-locks');
+  return path.join(runFolder('state', env), 'batch-land-locks');
 }
 
 async function readHolderFromHandle(
@@ -208,7 +205,7 @@ export async function acquireBatchLandLock(input: {
   const label =
     input.options?.label !== undefined && input.options.label.trim().length > 0
       ? input.options.label.trim()
-      : `devkit-land pid=${process.pid}`;
+      : `devkit land pid=${process.pid}`;
 
   try {
     for (;;) {
@@ -246,7 +243,7 @@ export async function acquireBatchLandLock(input: {
         const holder = await readHolderFromHandle(handle).catch(() => null);
         const holderAlive =
           holder !== null && holder.host === os.hostname()
-            ? processAlive(holder.pid)
+            ? isProcessRunning(holder.pid)
             : null;
         await handle.close();
         return {

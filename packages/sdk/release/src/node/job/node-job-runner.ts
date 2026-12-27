@@ -1,7 +1,10 @@
 import { mkdir, open } from 'node:fs/promises';
 import path from 'node:path';
-import { ambientEnvironmentWithoutInspector } from '../../../../src/command.ts';
-import { overranCommandBound, runFiniteCommand } from '../../../../src/index.ts';
+import {
+  ambientEnvironmentWithoutInspector,
+  runFiniteCommand,
+} from '../../../../src/command.ts';
+import { overranCommandBound } from '../../../../src/command-error.ts';
 import { measureAvailableMemory } from '../../system/cgroup-memory.ts';
 import type { NodeJobRunner } from './node-job.ts';
 import type { DeclaredNodeJob } from './node-job-contract.ts';

@@ -2,15 +2,11 @@ import { expect, test } from 'bun:test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import {
-  describeOutsideQueue,
-  measureOutsideQueue,
-  type OutsideQueuePolicy,
-} from '../src/run/outside-queue.ts';
+import type { OutsideQueuePolicy } from '../src/node/settings/contract.ts';
+import { describeOutsideQueue, measureOutsideQueue } from '../src/run/outside-queue.ts';
 
 const tempRoot = temporaryRoots();
 const policy: OutsideQueuePolicy = {
-  schema: 'node-outside-queue/v1',
   cpuPercent: 150,
   windowSeconds: 2,
 };

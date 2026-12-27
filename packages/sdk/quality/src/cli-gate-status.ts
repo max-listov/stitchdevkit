@@ -1,7 +1,7 @@
 import { formatGateFreshness, inspectGateFreshness } from '../../src/gate-freshness.ts';
 import { type CliCommand, describeFailure, refuse, resolvePath } from './cli-context.ts';
 
-const GATE_STATUS_USAGE = 'Usage: devkit-quality gate-status [root] [--json]';
+const GATE_STATUS_USAGE = 'Usage: devkit quality gate-status [root] [--json]';
 const ALLOWED_OPTIONS = new Set(['--help', '--json']);
 
 /**

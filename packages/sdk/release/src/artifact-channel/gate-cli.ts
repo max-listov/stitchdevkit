@@ -125,7 +125,7 @@ const CONSOLE_OUTPUT: GateLines = {
 };
 
 /**
- * `devkit-artifact-gate <module> [--channel <id>] [--cwd <dir>]`: loads the channels the module
+ * `devkit artifact-gate <module> [--channel <id>] [--cwd <dir>]`: loads the channels the module
  * exports and runs the publication lag gate over the selected ones. Returns the exit code: 0 when
  * every selected channel passes, 1 on a refusal or on any error, which is printed, never thrown.
  */

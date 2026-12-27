@@ -125,7 +125,7 @@ export async function applyConsumerUpdateWithOwner(
         if (plan.passport?.applied || plan.vocabulary?.applied) {
           const reasons: string[] = [];
           if (plan.passport?.applied) {
-            reasons.push(`removed retired ${plan.passport.removed}`);
+            reasons.push(`removed retired ${plan.passport.removed.join(', ')}`);
           }
           if (plan.vocabulary?.applied) {
             reasons.push(`declared ${plan.vocabulary.declared}`);

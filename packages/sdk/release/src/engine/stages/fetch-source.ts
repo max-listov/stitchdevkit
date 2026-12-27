@@ -1,5 +1,5 @@
 import { stat } from 'node:fs/promises';
-import { orNullWhenAbsent } from '../../../../src/index.ts';
+import { orNullWhenAbsent } from '../../../../src/fs-presence.ts';
 import {
   runStageCommand,
   STAGE_COMMAND_CEILING_MS,

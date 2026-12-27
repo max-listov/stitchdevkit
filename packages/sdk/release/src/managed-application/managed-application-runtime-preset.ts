@@ -1,6 +1,8 @@
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { canonicalDigest, canonicalJson, isMissing } from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { isMissing } from '../../../src/fs-presence.ts';
 import type { ReleaseBuildCommand, ReleaseGateCommand } from '../contract/commands.ts';
 import { managedApplicationGates } from '../contract/managed-application-gates.ts';
 import {

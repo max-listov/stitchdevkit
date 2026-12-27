@@ -1,5 +1,74 @@
 # Changelog
 
+## 0.334.0 — 2026-12-27
+
+Shows every development process on macOS under the name of its job, not as one more Bun or Node.
+
+### ⚠️ Breaking changes
+
+**Who must act:** Every project with a backlog, projects on macOS that recognize Bun or Node by `process.execPath`, readers of `readNodeRunProgress` or release records, hosts running released systemd services, callers of `node-policy`, projects running `devkit quality check`, products sealing with `devkit installable seal`, and callers of DevKit's `install.sh`.
+
+- Every open task (`inbox`, `planned`, `in-progress`, `outbox`) requires `title` and `description` (up to 250 chars, plain words) and refuses `impact`, `because`, `now` and `future` ([backlog-contract.md](../../docs/architecture/backlog-contract.md#what-every-task-carries)).
+- Every open task requires `created` and `updated` with hour and offset, and `participants`, without passport declarations.
+- A passport repeating a suite rule in `rules.requiredFields` or `rules.headerFields` is refused: run `devkit quality backlog --write` or update with `--align`.
+- `darwinEmbeddedNativePackaging` (`stitchdevkit/darwin-native-packaging`) is removed: compile with `buildBunProgram` of `stitchkit/service-host`.
+- `processAlive` (`stitchdevkit/release/desktop-dev`) is removed: use `isProcessRunning` of `stitchkit/process`.
+- `ConsumerPassportMigration.removed` is a list of removed entries rather than one string.
+- Release summaries allow 300 characters (up from 160); update readers of release records first.
+- In `devkit dev`, `devkit process` and `devkit run`, `process.execPath` carries the job name; check `process.versions.bun` instead.
+- `readNodeQueue` adds `raises`, `shortPlaces`, per-waiter `waitId`/`short`/`expectedWaitMs`/`earlierDevkit`, and per-holder/waiter `raised`/`usualMs`/`outOfTurn`/`shortPlace`.
+- `readNodeRunProgress` adds run kind `wait` and status `expired`.
+- `devkit quality check` refuses undeclared TypeScript folders, two Bun 1.5 await patterns, and hand-written program folders.
+  - Declare TypeScript folders in `rules.scan.roots` or `rules.scan.outside` ([quality-adoption.md](../../docs/architecture/quality-adoption.md#every-folder-with-source-is-declared)).
+  - Fix `forgotten-assertion-await` and `endless-top-level-await` ([quality/README.md](./quality/README.md#awaits-that-bun-15-needs)), and take paths from `programFolders` of `stitchkit/program` ([quality/README.md](./quality/README.md#the-folders-of-a-program)).
+- `devkit installable seal` refuses an unsigned release unless `--unsigned` is passed.
+- DevKit's `install.sh` installs one command for one user and removes `--prefix`, `--bin-dir`, `--uninstall`, `--root-pubkey`, `--repo`, `--no-install-deps`, `--bootstrap-host-apps`, `contrib/install.sh` and Bun in `manifest.json` `requires` ([installable-release.md](../../docs/architecture/installable-release.md#devkit-itself)).
+  - Use `devkit apps-install` for node setup; delete legacy `~/.local/share/stitchdevkit/package` and `.install-state` manually.
+- `node-dev-stand status` leaves `reclaimableBytes` at `null` unless `--sizes` is passed ([dev-stands.md](../../docs/architecture/dev-stands.md#node-interfaces)).
+- A `defineApp` project without `release` in `package.json` and without `CHANGELOG.md` now releases by commit; `publication.status` adds `no-remote`; `devkit dev ports --json` returns `ports: null` when host ports are unread.
+- Machine settings move into one `settings.json` managed by `devkit settings`, and `node-policy` is removed ([node-settings.md](../../docs/architecture/node-settings.md)).
+  - Settings live in `/etc/stitchdevkit` on Linux and `~/.config/stitchdevkit` on macOS; replace `node-policy write` with `devkit settings <name> <value> --why "<reason>"`.
+  - Linux no longer reads per-account queue policy files; `orderRunWaiters` is removed in favor of `readRunWaiters`.
+- Projects bundling `stitchdevkit/release` require `stitchkit` 0.152.0 or later.
+- Released Linux systemd units launch Bun/Node via a named link (`ExecStart=@"…/process-names/<service>" "<runtime>" …`): update machines before releasing projects.
+- `devkit apps` header drops host memory, load and disk metrics in favor of monitoring, keeping process CPU/memory and the run queue.
+
+### Added
+
+- Permanent per-node release history (`devkit release-history`, `show`, `accept`, StitchWire `node-release-history-read`, `readReleaseHistoryPage`, `readNodeReleases`/`readNodeRelease`, and `devkit apps` releases view; [release-history.md](../../docs/architecture/release-history.md)).
+- Parse any nginx access-log `log_format` with `nginxLineReader(format)` from `stitchdevkit/release/read-only` ([node-contract.md](../../docs/architecture/node-contract.md)).
+- Node-issued TLS addresses in `devkit setup` (`tls: { owner: 'node-issued' }` and `devkit settings site-zones`; [small-apps.md](../../docs/architecture/small-apps.md#the-address)).
+- Sharded test runs (`devkit run --shards auto --alone <file> --max-shards <N>`) with combined `bun test` summary and automatic descendant cleanup on `SIGKILL` ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md)).
+- `STITCHKIT_STEPS=<file>` structured start/end step reporting for `devkit` commands ([devkit-cli.md](../../docs/architecture/devkit-cli.md)), `build`/`problem` fields in `devkit status --brief --json`, and automatic `~/.config/stitchmux/programs/devkit.json` registration on install/update ([node-update.md](../../docs/architecture/node-update.md)).
+- Exclusive shared resource locking with `devkit run --needs <resource>` and `devkit settings resource-locks` without holding a queue place while waiting ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md#waiting-for-a-shared-resource-before-taking-a-place---needs)).
+- Revision-bound database-gate to activation handoff via `DEVKIT_RELEASE_GATE_HANDOFF_DIR` and `releaseGateHandoffDir()` ([release-engine.md](../../docs/architecture/release-engine.md#database-gate-to-activation-handoff)).
+  - Exported from `stitchdevkit/runtime` and `stitchdevkit/release`; exposes `<runtimeRoot>/candidate-handoff/<sha>` read-only under `ProtectSystem=strict` while isolating `candidate-state/<sha>`.
+- Release repositories without `origin` over SSH, transitive StitchKit preview pinning and plugin refresh in `devkit preview add|retire` ([dev-delivery.md](../../docs/architecture/dev-delivery.md#layout-pinning-and-single-copy-guarantee)), and passport document-block view verification via `devkit quality doc-views` ([document-data-blocks.md](../../docs/architecture/document-data-blocks.md#programs-that-show-documents)).
+- Fast short-run queue lanes (measured memory on Linux/macOS, `devkit settings short-places`, `devkit queue raise --for --reason --source`, `devkit run --out-of-turn`, `--kind wait --deadline`, queue ETA, and machine-owned queue rules; [shared-run-admission.md](../../docs/architecture/shared-run-admission.md#short-runs-do-not-wait-for-long-ones)).
+- Small-app releases (`defineApp`, `staticSite()`, `migrate: sqlite()`, `devkit sqlite migrate|prepare|copy|check`, `--local` releases, automatic system accounts, `PUBLIC_URL`/`<ROLE>_URL`/`<ROLE>_PUBLIC_URL`; [small-apps.md](../../docs/architecture/small-apps.md)).
+- `devkit dev remove <role...>` / `--profile`, host-first port precedence on Linux, port-conflict refusal and readiness verification in `devkit dev up|restart`, and named processes on Linux and macOS (`processName`, `devkit doctor --processes`; [dev-stands.md](../../docs/architecture/dev-stands.md#devkit-dev-cli-and-introspection), [quick-run.md](../../docs/architecture/quick-run.md#the-name-a-process-is-shown-under-on-macos), [release-engine.md](../../docs/architecture/release-engine.md#the-name-of-a-service-in-ps)).
+- Unified machine configuration with `devkit settings` and pre-write validation ([node-settings.md](../../docs/architecture/node-settings.md)).
+- Shared product installer, signing, notarization, license collection, and publishing (`devkit installable seal|notarize|publish|new-key|identity|prove`, [installable-release.md](../../docs/architecture/installable-release.md#describe-the-installer), [publication.md](../../docs/architecture/publication.md)).
+  - Supports single-file self-contained `devkit`, per-OS `darwin`/`linux` commands, offline `--previous` return, `data` pause/rollback, `readBunLicense`, `refuseBuildPath`, `releaseLicenses` (with Rust/tar), private-repo `gh` downloads, `tagPrefix`, and bounded tree-build retention.
+- Reuse green source-gate evidence across `devkit deploy` calendar-version commits unless gates declare `reads: ['version']` ([release-acceleration.md](../../docs/architecture/release-acceleration.md#critical-path)).
+
+### Fixed
+
+- Emit `release.failed` (instead of `release.transition`) in `node-events-read`, support custom nginx JSON `log_format` in `node-route-logs-read`, tolerate unknown fields from newer StitchWire nodes, and anchor `node-target-log-read` `from`/`from: 'head'` at the requested start ([node-contract.md](../../docs/architecture/node-contract.md)).
+- Run `devkit verify` outside a project directory, remove legacy `~/.local/bin/devkit` on node install/update, wait up to 90 s for post-update node reads, and preserve older `devkit` builds while runs still use them ([node-update.md](../../docs/architecture/node-update.md)).
+- Wait for nginx config reload before probing new site addresses and fix `devkit setup` SSH and `--json` reliability.
+  - Fix `devkit quality check` command spelling in help/docs, support `devkit setup --env-file` and new-node prep over SSH, keep `--json` stdout clean, report unreadable `.passport.json` in `app-site-unplaced`, queue `devkit setup`, and end no-op repeats cleanly.
+- Refine terminal lint rules, test-only change detection, and legacy passport tolerance.
+  - Limit `no-native-inline-style` to HTML/SVG and skip `@opentui/*` with `no-raw-ui-primitives` ([quality-adoption.md](../../docs/architecture/quality-adoption.md#what-no-native-inline-style-catches)), ignore test-only edits in `changedPathsSince` ([artifact-channel.md](../../docs/architecture/artifact-channel.md#shipping-source-detection)), report typecheck scripts accurately, and allow stamping on legacy passports.
+- Fix process lifecycle, `devkit preview`, and stand port handling.
+  - Release exited/zombie processes immediately, keep Bun debuggers out of `stitchmux whois`, handle fixture `bun.lock` files safely in `devkit preview`, let `--env`/`--port` win over `--env-file` on Linux ([quick-run.md](../../docs/architecture/quick-run.md)), write only selected stand role jobs, and avoid ephemeral-port collisions.
+- Fix release durability, Debian 12 journals, and node-root isolation.
+  - Prune restore points by creation order, fix systemd 252 journal cursor loss, report failed `--local` stage/reason, emit one `STITCHKIT_STEPS` entry per command, allow retiring the last site, distinguish `rollback-cleanup-incomplete`, check `acl` before activation, grant service accounts access to node-owned files, and respect `DEVKIT_NODE_ROOT`.
+- Fix queue accounting, disk reclamation, macOS ports/names, and log search.
+  - Stop double-counting active run memory, avoid duplicate refusal codes, read macOS queue priorities from the written folder, reclaim `.next/dev` and build caches by mtime before `free-disk` refusals ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md#a-full-disk-refuses-the-run-and-build-directories-have-a-quota)), skip `node_modules` walks in `node-dev-stand status`, support `occupant-transition --permanent` and port cleanup on macOS, return empty log searches cleanly, stop Vite/desktop apps under load, show 15+ char macOS job names, fix bare-Mac signature checks, and make `scripts/epoch-probe.ts` a module.
+- Preserve `ctime` of a returned single-file binary after `settle` in shared `install.sh` and query the failed newer build when the earlier version lacks `status --brief --json`.
+- Keep SQLite temporary B-trees in memory and index `(node, changed)` so large `node-release-history-read` pages with `after` succeed over read-only service sockets.
+
 ## 0.333.0 — 2026-12-25
 
 Says who started every run and what it spent, lists every project of a machine through one function, and starts on a clean Mac.

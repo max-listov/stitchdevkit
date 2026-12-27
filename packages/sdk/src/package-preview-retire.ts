@@ -53,6 +53,7 @@ import {
   type CatalogMove,
   planCatalogMove,
 } from './package-preview-retire-catalog.ts';
+import { type PreviewedRules, rebuildPreviewedRules } from './package-preview-rules.ts';
 import { SemanticVersionSchema } from './semantic-version.ts';
 
 /**
@@ -320,19 +321,35 @@ async function retireLegacyPackageForm(input: {
   return { status: 'retired', manifests, pinned, skipped };
 }
 
-/**
- * Take a previewed package (or a retired legacy trial/delivery form of one) back to npm: every
- * manifest pointing at the archive pins `version`, or without one the spec it held before the
- * preview, and the archive and its receipt go only after installation succeeds.
- */
-export async function retirePackagePreview(input: {
+interface RetirePreviewInput {
   consumerRoot: string;
   name: string;
   version?: string;
   confirm: boolean;
   /** Installs the consumer after the manifests change; `bun install` per boundary by default. */
   install?: (root: string, files: readonly string[]) => Promise<void>;
-}): Promise<RetiredPreview> {
+}
+
+/**
+ * Take a previewed package (or a retired legacy trial/delivery form of one) back to npm: every
+ * manifest pointing at the archive pins `version`, or without one the spec it held before the
+ * preview, and the archive and its receipt go only after installation succeeds. The linter rules of
+ * the project are written again when the package is DevKit.
+ */
+export async function retirePackagePreview(
+  input: RetirePreviewInput,
+): Promise<RetiredPreview & { readonly rules: PreviewedRules | null }> {
+  const retired = await retirePreviewForm(input);
+  return {
+    ...retired,
+    rules:
+      retired.status === 'retired'
+        ? await rebuildPreviewedRules(path.resolve(input.consumerRoot), input.name)
+        : null,
+  };
+}
+
+async function retirePreviewForm(input: RetirePreviewInput): Promise<RetiredPreview> {
   const root = path.resolve(input.consumerRoot);
   const version =
     input.version === undefined ? null : SemanticVersionSchema.parse(input.version);

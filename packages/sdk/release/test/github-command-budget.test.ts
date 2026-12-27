@@ -17,7 +17,8 @@ test('GitHub metadata refuses a 2 MiB response and success leaves no deadline ti
   expect(
     (await runProcess([process.execPath, '-e', source], process.cwd())).exitCode,
   ).toBe(0);
-  expect(performance.now() - started).toBeLessThan(1500);
+  /* A timer left behind would hold the process until the deadline itself, whatever the load of the node. */
+  expect(performance.now() - started).toBeLessThan(GH_TIMEOUT_MS);
 });
 
 test('a jobs request is allowed more than three seconds, and a call past its deadline is refused', async () => {

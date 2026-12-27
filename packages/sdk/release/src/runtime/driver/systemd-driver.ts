@@ -1,4 +1,7 @@
-import { ambientEnvironmentWith, type runFiniteCommand } from '../../../../src/index.ts';
+import {
+  ambientEnvironmentWith,
+  type runFiniteCommand,
+} from '../../../../src/command.ts';
 import { startSystemdUnit } from '../../adapters/systemd-unit-start.ts';
 import type { RuntimeTarget } from '../../contract/runtime-owner.ts';
 import { parseProperties, scalarProperty } from '../../foreign-text/systemctl.ts';

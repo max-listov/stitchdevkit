@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { canonicalJson } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import { installedRouteSurface } from '../engine/stages/activation-route-surface.ts';
 import { releasesOfAnotherIdentity } from '../release/sealed-identity.ts';
 import { inspectNodeRuntimes } from '../runtime/node-runtime-inventory.ts';

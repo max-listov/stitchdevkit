@@ -7,13 +7,14 @@ import { defineDevStand } from '../src/dev-stand/contract.ts';
 import { ownedByStand } from '../src/dev-stand/ownership-section.ts';
 import { renderDevStandPlan } from '../src/dev-stand/render.ts';
 import type { NodeDevStandDeclaration } from '../src/node/dev-stands/contract.ts';
-import { DevStandParkingPolicySchema } from '../src/node/dev-stands/parking-policy.ts';
 import { discoverNodeDevStands } from '../src/node/dev-stands/policy-store.ts';
 import {
   observeStandRoles,
   startStandRoles,
   stopStandRoles,
 } from '../src/node/dev-stands/role-control.ts';
+import { DevStandParkingPolicySchema } from '../src/node/settings/contract.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -41,7 +42,7 @@ describe('dev stands unit discovery and fail-closed validation', () => {
     await Promise.all(
       [etcDir, unitDir, projectA, projectB].map((dir) => mkdir(dir, { recursive: true })),
     );
-    const profileFile = path.join(etcDir, 'apps-profile.json');
+    const profileFile = path.join(etcDir, 'profile.json');
     await writeFile(
       profileFile,
       `${JSON.stringify({
@@ -60,22 +61,17 @@ describe('dev stands unit discovery and fail-closed validation', () => {
         permanentServices: { projects: [], units: [], processes: ['legacy'] },
       }).success,
     ).toBe(false);
-    await writeFile(
-      path.join(etcDir, 'dev-stand-parking.json'),
-      `${JSON.stringify({
-        schema: 'dev-stand-parking/v1',
+    await writeNodeSettings(etcDir, {
+      'stand-parking': {
         permanentServices: { projects: [], units: [], processes: ['legacy'] },
-      })}\n`,
-    );
+      },
+    });
     await expect(
       discoverNodeDevStands(profileFile, { systemdUnitDir: unitDir }),
     ).rejects.toMatchObject({ code: 'policy-unreadable' });
 
     // Restore valid parking policy and check conflicting Root= across units of the same stand id.
-    await writeFile(
-      path.join(etcDir, 'dev-stand-parking.json'),
-      `${JSON.stringify({ schema: 'dev-stand-parking/v1' })}\n`,
-    );
+    await writeNodeSettings(etcDir, { 'stand-parking': {} });
     const baseLines = [
       '[Unit]',
       'Description=demo',
@@ -228,7 +224,7 @@ describe('dev stands unit discovery and fail-closed validation', () => {
     ).rejects.toMatchObject({ code: 'policy-unreadable' });
   });
 
-  test('discovers all installed devkit-dev stands including scheduled timers and RemainAfterExit oneshots while ignoring symlinks and foreign units', async () => {
+  test('discovers all installed devkit dev stands including scheduled timers and RemainAfterExit oneshots while ignoring symlinks and foreign units', async () => {
     const root = await tempRoot('dev-stands-derive-units-');
     const etcDir = path.join(root, 'etc');
     const unitDir = path.join(root, 'systemd-units');
@@ -268,6 +264,7 @@ describe('dev stands unit discovery and fail-closed validation', () => {
     const demoPlan = renderDevStandPlan({
       declaration: demoDecl,
       repoRoot: projectRoot,
+      namesPlace: '/var/lib/stitchdevkit/apps',
       user: 'devuser',
       group: 'devgroup',
       resolvedExecutables: {
@@ -315,6 +312,7 @@ describe('dev stands unit discovery and fail-closed validation', () => {
         ],
       }),
       repoRoot: otherRepo,
+      namesPlace: '/var/lib/stitchdevkit/apps',
       user: 'devuser',
       group: 'devgroup',
       resolvedExecutables: { worker: '/usr/bin/bun' },
@@ -335,7 +333,7 @@ describe('dev stands unit discovery and fail-closed validation', () => {
     await writeFile(symlinkTarget, firstDemoUnit.contents);
     await symlink(symlinkTarget, path.join(unitDir, 'demo-stand-symlinked.service'));
 
-    const profileFile = path.join(etcDir, 'apps-profile.json');
+    const profileFile = path.join(etcDir, 'profile.json');
     await writeFile(
       profileFile,
       `${JSON.stringify({
@@ -530,7 +528,7 @@ describe('dev stands systemd role driver', () => {
     ).rejects.toMatchObject({ code: 'role-stop-failed' });
   });
 
-  test('derives TimeoutStopSec up to 600_000 ms from rendered devkit-dev units and refuses values above 600_000 ms', async () => {
+  test('derives TimeoutStopSec up to 600_000 ms from rendered devkit dev units and refuses values above 600_000 ms', async () => {
     const root = await tempRoot('dev-stands-timeout-ceiling-');
     const etcDir = path.join(root, 'etc');
     const unitDir = path.join(root, 'systemd-units');
@@ -538,7 +536,7 @@ describe('dev stands systemd role driver', () => {
     await Promise.all(
       [etcDir, unitDir, projectRoot].map((dir) => mkdir(dir, { recursive: true })),
     );
-    const profileFile = path.join(etcDir, 'apps-profile.json');
+    const profileFile = path.join(etcDir, 'profile.json');
     await writeFile(
       profileFile,
       `${JSON.stringify({
@@ -563,6 +561,7 @@ describe('dev stands systemd role driver', () => {
         ],
       }),
       repoRoot: projectRoot,
+      namesPlace: '/var/lib/stitchdevkit/apps',
       user: 'devuser',
       group: 'devgroup',
       resolvedExecutables: { worker: '/usr/bin/bun' },

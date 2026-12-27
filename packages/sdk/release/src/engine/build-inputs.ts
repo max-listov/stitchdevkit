@@ -1,5 +1,6 @@
 import path from 'node:path';
-import { readDirentsOrEmpty, Sha256HexSchema } from '../../../src/index.ts';
+import { readDirentsOrEmpty } from '../../../src/fs-presence.ts';
+import { Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import {
   type BuildDataSnapshot,
   buildDataFingerprints,

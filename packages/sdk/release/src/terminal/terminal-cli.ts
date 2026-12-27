@@ -2,15 +2,47 @@ import {
   CliArgumentError,
   type CliCommandDefinition,
   type CliConfig,
+  type CliStep,
   coerceJsonArgs,
   createCli,
   createCliInvoker,
   parseCliArgs,
   renderCliView,
   scanCliInvocation,
+  startCliStep,
 } from 'stitchkit/cli';
+import { isStitchErrorCode, STITCH_ERROR_STATUS } from 'stitchkit/contract';
+import { currentProcessEnvironment } from '../../../src/command.ts';
 import { suggestNextCommand } from '../cli/errors.ts';
+import { bindStepInterruptHandlers } from '../cli/step-interrupt.ts';
 import { sanitizeTerminalText } from './terminal-presentation.ts';
+
+function isTerminalRefusalCode(code: string): boolean {
+  if (isStitchErrorCode(code)) {
+    const status = STITCH_ERROR_STATUS[code];
+    return status < 500 && status !== 408 && status !== 499;
+  }
+  return code === 'REFUSED';
+}
+
+/** A command that runs until somebody stops it, as asked here: it is no step, whichever way it answers. */
+function isLongRunningTerminalCommand(
+  programName: string,
+  commandName: string,
+  toolArgs: Readonly<Record<string, unknown>>,
+  argv: readonly string[],
+): boolean {
+  if (commandName === 'logs' && toolArgs.follow) return true;
+  if (
+    programName === 'apps' &&
+    commandName === 'list' &&
+    argv[0] !== 'list' &&
+    process.stdout.isTTY
+  ) {
+    return true;
+  }
+  return false;
+}
 
 function humanValue(value: unknown): string {
   if (value === undefined) return '—';
@@ -93,8 +125,23 @@ export async function runTerminalCli(config: CliConfig): Promise<void> {
   }
   const options = scan.framework;
   const { toolArgs } = parsed;
+  const serves = isLongRunningTerminalCommand(
+    config.name,
+    definition.name,
+    toolArgs,
+    argv,
+  );
   if (options.json || definition.output === undefined) {
-    await createCli({ ...config, stdout, stderr, exit });
+    const commands = config.commands?.map((command) =>
+      command === definition ? { ...command, serves } : command,
+    );
+    await createCli({
+      ...config,
+      ...(commands === undefined ? {} : { commands }),
+      stdout,
+      stderr,
+      exit,
+    });
     return;
   }
   if (
@@ -126,9 +173,36 @@ export async function runTerminalCli(config: CliConfig): Promise<void> {
     name: config.name,
     commands: [command],
   });
-  const result = await invoker.invoke(definition.name, toolArgs);
+  let step: CliStep | null = null;
+  let unbindSignals: (() => void) | null = null;
+  if (currentProcessEnvironment().STITCHKIT_STEPS && !serves) {
+    step = startCliStep({
+      program: { name: config.name, title: config.title ?? config.name },
+      operation: definition.name,
+      input: toolArgs,
+      ...(definition.shown !== undefined ? { shown: definition.shown } : {}),
+      ...(definition.effect !== undefined ? { effect: definition.effect } : {}),
+      schemas: {
+        input: definition.input,
+        output: definition.output,
+      },
+    });
+    unbindSignals = bindStepInterruptHandlers(step);
+  }
+  let result: Awaited<ReturnType<typeof invoker.invoke>>;
+  try {
+    result = await invoker.invoke(definition.name, toolArgs);
+  } catch (error) {
+    step?.fail('UNEXPECTED_ERROR');
+    unbindSignals?.();
+    throw error;
+  }
+  unbindSignals?.();
   if (!result.ok) {
     const error = result.error;
+    const code = error?.code ?? 'COMMAND_FAILED';
+    if (isTerminalRefusalCode(code)) step?.refuse(code);
+    else step?.fail(code);
     /* Input the command's schema refuses is the command line, as every node command answers it. */
     return refuse(
       `${error?.code ?? 'failed'}: ${error?.message ?? 'Command failed'}${error?.hint ? `. ${error.hint}` : ''}`,
@@ -136,6 +210,8 @@ export async function runTerminalCli(config: CliConfig): Promise<void> {
       definition.name,
     );
   }
+  if (result.exitCode === 0) step?.succeed(result.data);
+  else step?.fail(undefined, result.data);
   if (options.view) {
     try {
       const view = renderCliView(result.data, options.view);

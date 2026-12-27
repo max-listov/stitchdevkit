@@ -18,7 +18,6 @@ import {
 import { DevStandIdSchema, type DevStandRoleDeclaration } from './contract.ts';
 import { DevStandError } from './errors.ts';
 
-export const DEFAULT_SYSTEMD_UNIT_DIR = '/etc/systemd/system';
 const DEV_STAND_SERVICE_UNIT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,247}\.service$/;
 const DEFAULT_STOP_TIMEOUT_MS = 15_000;
 const DEFAULT_START_TIMEOUT_MS = 30_000;
@@ -123,7 +122,7 @@ export async function listInstalledDevStandUnitsByRoot(
   return units;
 }
 
-/** The `devkit-dev` units installed in `unitDir`, each with the stand, role and optional lifecycle metadata. */
+/** The `devkit dev` units installed in `unitDir`, each with the stand, role and optional lifecycle metadata. */
 export async function scanDevStandUnitRoles(
   systemdUnitDir: string,
 ): Promise<DiscoveredUnitRole[]> {

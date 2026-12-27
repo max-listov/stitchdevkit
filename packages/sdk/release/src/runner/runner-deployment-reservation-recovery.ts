@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
-import { canonicalJson } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
 import type { ReleaseProject } from '../contract/project.ts';
 import { recoverDeploymentReservations } from '../deployment/reservation-recovery.ts';

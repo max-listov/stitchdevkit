@@ -145,16 +145,35 @@ function countRegexPatterns(program: SemanticNode): number {
   return count;
 }
 
-function deferredKeysFromPassport(text: string): string[] | null {
+interface PassportExceptions {
+  readonly deferred: readonly string[];
+  readonly outside: readonly string[];
+}
+
+/** What a passport leaves unchecked: the rules it defers and the folders no scan reads. */
+function exceptionsFromPassport(text: string): PassportExceptions | null {
   try {
     const parsed: unknown = JSON.parse(stripJsonc(text));
     if (typeof parsed !== 'object' || parsed === null) return null;
-    const rules = Reflect.get(parsed, 'rules');
-    if (typeof rules !== 'object' || rules === null) return [];
-    const deferred = Reflect.get(rules, 'deferred');
-    if (typeof deferred !== 'object' || deferred === null || Array.isArray(deferred))
-      return [];
-    return Object.keys(deferred).sort();
+    const read = (holder: unknown, key: string): unknown =>
+      typeof holder === 'object' && holder !== null
+        ? Reflect.get(holder, key)
+        : undefined;
+    const rules = read(parsed, 'rules');
+    const deferred = read(rules, 'deferred');
+    const outside = read(read(rules, 'scan'), 'outside');
+    return {
+      deferred:
+        typeof deferred === 'object' && deferred !== null && !Array.isArray(deferred)
+          ? Object.keys(deferred).sort()
+          : [],
+      outside: Array.isArray(outside)
+        ? outside
+            .map((entry) => read(entry, 'path'))
+            .filter((entry) => typeof entry === 'string')
+            .sort()
+        : [],
+    };
   } catch {
     // tolerates: invalid JSON in an in-progress passport is reported by the passport parser itself
     return null;
@@ -266,17 +285,27 @@ function inspectRemovedTestFile(finder: Finder, entry: DiffEntry): boolean {
 }
 
 function inspectPassport(finder: Finder, before: string, after: string): void {
-  const beforeKeys = deferredKeysFromPassport(before);
-  const afterKeys = deferredKeysFromPassport(after);
-  if (beforeKeys === null || afterKeys === null) return;
-  const beforeSet = new Set(beforeKeys);
-  const added = afterKeys.filter((key) => !beforeSet.has(key));
-  if (added.length === 0) return;
-  warn(finder, 'filter-weakening-in-diff', PASSPORT_FILE, {
-    line: 1,
-    snippet: `rules.deferred +[${added.join(', ')}]`,
-    detail: `Diff adds ${added.length} new deferred rule(s) in ${PASSPORT_FILE}: ${added.join(', ')}.`,
-  });
+  const held = exceptionsFromPassport(before);
+  const holds = exceptionsFromPassport(after);
+  if (held === null || holds === null) return;
+  const report = (field: string, noun: string, added: readonly string[]) => {
+    if (added.length === 0) return;
+    warn(finder, 'filter-weakening-in-diff', PASSPORT_FILE, {
+      line: 1,
+      snippet: `${field} +[${added.join(', ')}]`,
+      detail: `Diff adds ${added.length} new ${noun} in ${PASSPORT_FILE}: ${added.join(', ')}.`,
+    });
+  };
+  report(
+    'rules.deferred',
+    'deferred rule(s)',
+    holds.deferred.filter((rule) => !held.deferred.includes(rule)),
+  );
+  report(
+    'rules.scan.outside',
+    'folder(s) left out of the checks',
+    holds.outside.filter((folder) => !held.outside.includes(folder)),
+  );
 }
 
 function inspectTestWeakening(
@@ -408,7 +437,7 @@ function inspected(file: string | null): file is string {
  * Test weakening is a net growth of calls through `.skip`/`.todo`/`.only`/`.failing`/`.skipIf`/`.if`/
  * `.runIf`/`.todoIf` and the `x*`/`f*` aliases, a reference to such a modifier chosen at run time
  * (`CI ? test.skip : test`), a deleted test file, and a test file renamed to a path no test runner
- * picks up. Filter weakening is new `rules.deferred` entries, growing exemption/allowlist tables
+ * picks up. Filter weakening is new `rules.deferred` and `rules.scan.outside` entries, growing exemption/allowlist tables
  * (test guards included), or removed regex patterns in non-test privacy/content-audit modules.
  *
  * Both sides of every file are read in batched Git calls, each refused by size before it is read:

@@ -2,8 +2,7 @@ import { readlinkSync } from 'node:fs';
 import { lstat, readlink, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { isMissing } from '../../../../src/fs-presence.ts';
-import { presenceOf } from '../../../../src/index.ts';
+import { isMissing, presenceOf } from '../../../../src/fs-presence.ts';
 import { parseNodeGenerationName } from '../update/dev-build.ts';
 import {
   NODE_COMMANDS,

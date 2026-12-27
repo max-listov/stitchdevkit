@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
+import {
+  ReleaseInvocationIdSchema,
+  resolveReleaseObservationIdentity,
+} from '../contract/observation.ts';
 import { nodeObservationStateRootForContext } from '../host-apps/paths.ts';
-import { registerNodeReleaseObservationSource } from '../node/observation/release-exporter.ts';
+import { registerNodeReleaseObservationSource } from '../node/observation/register-source.ts';
 import { sourceNotCaptured } from '../release/content-contract.ts';
 import { appendLifecycleEventFromAttempt } from '../release/lifecycle-events.ts';
 import { readReleasePassportFacts } from '../release/passport-read.ts';
@@ -17,6 +20,7 @@ import {
   writeReleaseInvocationPointer,
 } from './attempt.ts';
 import { runHostRequirements } from './candidate.ts';
+import { operatorLine } from './command-output.ts';
 import { errorRecordText } from './error-record.ts';
 import type { ReleaseLogWindow, ReleaseMetadata } from './evidence-schema.ts';
 import { createReleaseLayout, getActiveReleaseSha } from './layout.ts';
@@ -33,7 +37,7 @@ import { type ReleaseOptions, ReleaseOptionsSchema } from './options-schema.ts';
 import { type ReleaseAttempt, ReleaseAttemptSchema } from './outcome-schema.ts';
 import { resolveReleasePlannedStages } from './planned-stages.ts';
 import { readReleasePrivateEnvironment } from './release-binding.ts';
-import { ReleaseInvocationIdSchema } from './schema-core.ts';
+import { withReleaseRoleAddresses } from './role-addresses.ts';
 import { verifyRelease } from './stages/verify.ts';
 
 /**
@@ -84,7 +88,13 @@ export async function resolveCurrentVerificationOptions(
   if (activeSha !== expectedSha) {
     throw new Error(`Fresh verification expected ${expectedSha}, active ${activeSha}`);
   }
-  return options;
+  return {
+    ...options,
+    project: withReleaseRoleAddresses(options.project, {
+      ...readReleasePassportFacts(layout.releaseRoot),
+      issuedPorts: options.nodeIssuedPorts,
+    }),
+  };
 }
 
 export async function publishVerifiedCurrentRelease(
@@ -111,7 +121,7 @@ export async function publishVerifiedCurrentRelease(
     nodeStateRoot: options.nodeStateRoot,
   };
   if ((await restoreRuntimeManifestRollbackIdentity(subject)) === 'restored') {
-    console.log(
+    operatorLine(
       `✓ restored the rollback identity of ${options.sha} from its release metadata`,
     );
   }

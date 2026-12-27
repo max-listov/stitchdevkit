@@ -1,9 +1,10 @@
 #!/usr/bin/env bun
 import path from 'node:path';
-import { commandText, runFiniteCommand } from 'stitchdevkit';
 import { validateChangelogSummary } from 'stitchdevkit/release/artifacts';
 import { validatePublicChangelogFile } from 'stitchdevkit/release/library';
 import { z } from 'zod';
+import { CHANGELOG_SUMMARY_REQUEST } from '../packages/sdk/release/src/release/changelog-summary.ts';
+import { commandText, runFiniteCommand } from '../packages/sdk/src/command.ts';
 import { cyrillicListLines, splitListLines } from './changelog-lint.ts';
 import { type LockfileVersionDrift, lockfileVersionDrift } from './lockfile-versions.ts';
 import { SHIPPING_PATHS } from './shipping-paths.ts';
@@ -305,7 +306,7 @@ export function describeReleaseReadiness(readiness: ReleaseReadiness): string[] 
       ...readiness.invalidSummaryChangelogs.map(
         (item) => `  ${item.file}: ${item.code}: ${item.message}`,
       ),
-      '\n❌ rule changelog-summary: start the unpublished changelog entry with one plain-text summary paragraph (10–160 characters, no backticks or links) followed by one blank line and Keep a Changelog 2.0.0 `### ` sections.',
+      `\n❌ rule changelog-summary: start the unpublished changelog entry with one ${CHANGELOG_SUMMARY_REQUEST}, no backticks or links, followed by one blank line and Keep a Changelog 2.0.0 \`### \` sections.`,
     ]);
   }
   const extraPublicErrors = readiness.invalidPublicChangelogs

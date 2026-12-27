@@ -13,7 +13,7 @@ import {
 } from '../../../../test/fixtures/probe-units.ts';
 import { requireProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { writeFileExactMode } from '../../src/index.ts';
+import { writeFileExactMode } from '../../src/exact-mode-file.ts';
 import { loadDevStandDeclaration } from '../src/dev-stand/discover.ts';
 import { createDefaultDevStandHostDriver } from '../src/dev-stand/host-driver.ts';
 import { upDevStand } from '../src/dev-stand/lifecycle.ts';
@@ -145,7 +145,9 @@ nativeTest(
       stateRoot,
     });
 
-    const profileFile = path.join(etcDir, 'apps-profile.json');
+    const profileFile = path.join(etcDir, 'profile.json');
+    /* The profile lies outside a node's layout, so the test says that the units are this machine's. */
+    const node = { profileFile, systemdUnitDir: '/etc/systemd/system' };
     await writeFile(
       profileFile,
       `${JSON.stringify({
@@ -170,8 +172,8 @@ nativeTest(
         syncMemoryPolicy: false,
       });
 
-      // 1) Read discovers the devkit-dev unit role without dev-stands.json and reports running/hot.
-      const before = await readNodeDevStands({ profileFile });
+      // 1) Read discovers the devkit dev unit role without dev-stands.json and reports running/hot.
+      const before = await readNodeDevStands(node);
       const beforeStand = before.stands.find((entry) => entry.id === standId);
       expect(beforeStand?.state).toBe('hot');
       expect(beforeStand?.projectRoot).toBe(await realpath(repoRoot));
@@ -194,31 +196,31 @@ nativeTest(
         until: pinUntil,
         reason: 'native pin check',
         setBy: 'native-test',
-        profileFile,
+        ...node,
       });
       expect(pinned.status).toBe('pinned');
-      await expect(parkDevStand({ standId, profileFile })).rejects.toMatchObject({
+      await expect(parkDevStand({ standId, ...node })).rejects.toMatchObject({
         code: 'stand-pinned',
       });
       expect(await unitProperty(unitName, 'ActiveState')).toBe('active');
       expect(await Bun.file(path.join(repoRoot, 'dist/cache.bin')).exists()).toBe(true);
 
-      const unpinned = await unpinDevStand({ standId, profileFile });
+      const unpinned = await unpinDevStand({ standId, ...node });
       expect(unpinned.status).toBe('unpinned');
 
       // 3) Park stops the real systemd unit, clears dist/, and records cold.
-      const parked = await parkDevStand({ standId, profileFile });
+      const parked = await parkDevStand({ standId, ...node });
       expect(parked.state).toBe('cold');
       expect(await unitProperty(unitName, 'ActiveState')).toBe('inactive');
       expect(await Bun.file(path.join(repoRoot, 'dist/cache.bin')).exists()).toBe(false);
 
-      const whileCold = await readNodeDevStands({ profileFile });
+      const whileCold = await readNodeDevStands(node);
       const coldStand = whileCold.stands.find((entry) => entry.id === standId);
       expect(coldStand?.state).toBe('cold');
       expect(coldStand?.roles[0]?.status).toBe('stopped');
 
       // 4) Wake starts the real systemd unit again and confirms readiness URL.
-      const woken = await wakeDevStand({ standId, profileFile });
+      const woken = await wakeDevStand({ standId, ...node });
       expect(woken.state).toBe('hot');
       expect(woken.wake.verifiedUrls).toEqual([`http://127.0.0.1:${port}/`]);
       expect(await unitProperty(unitName, 'ActiveState')).toBe('active');

@@ -1,6 +1,7 @@
 import { lstat, readlink } from 'node:fs/promises';
 import path from 'node:path';
-import { fileSha256, orNullWhenAbsent } from '../../../src/index.ts';
+import { fileSha256 } from '../../../src/file-sha256.ts';
+import { orNullWhenAbsent } from '../../../src/fs-presence.ts';
 import { normalizeArtifactPosixPath } from './artifact-path.ts';
 import {
   buildArtifactSymlinkMap,

@@ -13,7 +13,7 @@ Upgrading StitchDevKit across consumer repositories used to fail in two recurrin
 
 ## Versioned `release-explain/v1` schema
 
-`explainReleaseProject`, `buildReleaseExplain`, and `devkit-release explain [--json]` emit a validated `release-explain/v1` document defined in `packages/sdk/release/src/release/project-explain-schema.ts` and exported from `stitchdevkit/release`.
+`explainReleaseProject`, `buildReleaseExplain`, and `devkit release explain [--json]` emit a validated `release-explain/v1` document defined in `packages/sdk/release/src/release/project-explain-schema.ts` and exported from `stitchdevkit/release`.
 
 - **Producer contract (`ReleaseExplainSchema`):** validates `schema: 'release-explain/v1'`, top-level identity (`id`, `branch`, `environment`, `deploymentId`, `buildMode`, `buildSite`), declared `roles[]` (`id`, `kind`, `process`, `unit`, `executable`, `cwd`, `launcher`, `launcherArgs`, `args`, `portEnv`, `singleInstance`, `exclusiveResource`, `dependsOn`, `probes`, `stopTimeoutMs`, `outputs`), `components[]`, `universalGates`, `universalProbes`, `commands`, `componentCommands`, `processes[]`, `probes[]`, `routes[]`, `environmentNames`, `migrations`, `trafficSwitching`, optional `executionCapability`, and `nodeFacts` (either `{ resolvedOn: 'node', fields, ask }` offline or live `deployment-facts-read/v1` facts when `explain --node` queries the target node).
 - **Forward-compatible reader (`ReleaseExplainReaderSchema` / `parseReleaseExplain`):** validates all required `release-explain/v1` fields while accepting unknown additive fields at top-level and nested sections (`roles`, `components`, `commands`, `componentCommands`, `processes`, `probes`, `routes`, `trafficSwitching`, `nodeFacts`), refusing incompatible major schema versions (such as `release-explain/v2`) and missing required structure.
@@ -27,9 +27,9 @@ Upgrading StitchDevKit across consumer repositories used to fail in two recurrin
 - CLI usage:
 
 ```bash
-devkit-release explain --json > baseline.json
-devkit-release explain --diff baseline.json
-devkit-release explain --diff baseline.json --json
+devkit release explain --json > baseline.json
+devkit release explain --diff baseline.json
+devkit release explain --diff baseline.json --json
 ```
 
 - Exit codes: `0` when `status === 'unchanged'`, `1` when `status === 'changed'` or the baseline file cannot be read/parsed, and `2` on invalid CLI arguments. `formatReleaseExplainDiff(diff)` renders section-grouped `+`, `-`, and `~` change lines.
@@ -70,7 +70,7 @@ assertReleasePlan(buildReleaseExplain({ project, componentGraph }), {
 
 | Migration ID | What it automates | Safety & negative-control boundary |
 |---|---|---|
-| `align-passport` | Removes retired `.passport.json` keys (such as `rules.fieldOrder`) and aligns owed vocabulary declarations via `planPassportMigration`. | Unparseable or unsupported passports are never mutated and emit `status: 'warning'`. |
+| `align-passport` | Removes retired `.passport.json` keys (such as `rules.fieldOrder`), removes entries of `rules.headerFields` and `rules.requiredFields` that repeat the suite, and aligns owed vocabulary declarations via `planPassportMigration`. | Unparseable or unsupported passports are never mutated and emit `status: 'warning'`. |
 | `migrate-lint-to-universal-gates` | Validates the release declaration with `Bun.Transpiler`, moves `application.scripts.lint` into `application.universalGates` (creating or appending without duplicates), and re-validates the rewritten source before writing. | Syntax errors or non-static expressions leave the declaration untouched with `status: 'warning'`. |
 | `retire-boilerplate-release-runner` | Detects pure boilerplate `scripts/release/runner.ts` wrappers via syntax and token-grammar classification, rewrites root `package.json` script invocations to `devkit`, and removes the redundant wrapper. | Any custom imports, extra statements, extra options, `releaseDeployConfig` exports, symlinks, or invalid `package.json` preserve `runner.ts` untouched with `status: 'warning'`. |
 | `rerender-quality-plugins` | Re-renders materialised `.devkit/plugins/*.grit` files and `restricted-imports.json` against the installed quality policy templates and deletes stale local copies of package-owned rules. | Missing or invalid quality declarations leave files untouched with `status: 'warning'`. |

@@ -49,7 +49,7 @@ test('an apply deadline covers delivery, compile, install and both self-verifica
 test('a check deadline covers delivery and a self-verification that keeps every step bound', () => {
   /* The self-verification sum holds at least the two windows a slow node spends on it. */
   expect(NODE_UPDATE_SELF_VERIFICATION_BUDGET_MS).toBeGreaterThanOrEqual(
-    30_000 + RESIDENT_PROOF_WINDOW_MS,
+    90_000 + RESIDENT_PROOF_WINDOW_MS,
   );
   expect(resolveNodeUpdateDeadlineMs({ mode: 'check' })).toBeGreaterThanOrEqual(
     NODE_UPDATE_TRANSFER_TIMEOUT_MS + NODE_UPDATE_SELF_VERIFICATION_BUDGET_MS,

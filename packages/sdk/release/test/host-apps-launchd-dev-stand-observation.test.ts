@@ -139,10 +139,7 @@ describe('native macOS launchd discovery and live observation in host-apps', () 
   test('createInstalledHostAppsOperator observes quick-run and multi-role DEV stands with warmup, presentations, and v2 projection', async () => {
     const root = await tempRoot('launchd-host-apps-');
     const homeDir = path.join(root, 'Users', 'example-user');
-    const profileDir = path.join(
-      homeDir,
-      'Library/Application Support/StitchDevKit/apps',
-    );
+    const profileDir = path.join(homeDir, '.config/stitchdevkit');
     const stateRoot = path.join(profileDir, 'state');
     const agentsDir = path.join(homeDir, 'Library/LaunchAgents');
     await mkdir(stateRoot, { recursive: true });

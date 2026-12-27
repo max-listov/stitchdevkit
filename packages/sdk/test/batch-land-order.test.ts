@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
-import { orderBatchWritePaths } from '../src/batch-land/index.ts';
+import { orderBatchWritePaths } from '../src/batch-land/order.ts';
 import { writeBatchTree } from './fixtures/batch-land-helpers.ts';
 
 const temp = temporaryRoots();

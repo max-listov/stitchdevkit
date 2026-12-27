@@ -8,8 +8,8 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
-import { isMissing } from 'stitchdevkit';
 import { z } from 'zod';
+import { isMissing } from '../packages/sdk/src/fs-presence.ts';
 import { prepareLibraryPackage } from '../packages/sdk/src/package-library.ts';
 import { copyLibraryTree } from '../packages/sdk/src/package-library-files.ts';
 import {

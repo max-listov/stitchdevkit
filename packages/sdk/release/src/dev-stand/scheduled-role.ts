@@ -9,7 +9,7 @@ import type { DevStandRole } from './contract.ts';
  * interval counts from boot and from the last run, and a calendar instant missed while the node
  * was off runs once when `catchUp` says so), and `timeoutMs` bounds one run.
  *
- * A release's `verify` has no stand counterpart: `devkit-dev up` arms the timer, it runs nothing.
+ * A release's `verify` has no stand counterpart: `devkit dev up` arms the timer, it runs nothing.
  */
 export const DevStandScheduledRunSchema = SystemdScheduledRunSchema.omit({
   verify: true,

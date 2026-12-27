@@ -4,8 +4,8 @@ import { appendFile, lstat, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
+import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
 import { isMissing } from '../../../../src/fs-presence.ts';
-import { mkdirExactMode } from '../../../../src/index.ts';
 import { UtcInstantSchema } from '../../../../src/wire-primitives.ts';
 import {
   MAX_NODE_EVENTS_LIMIT,

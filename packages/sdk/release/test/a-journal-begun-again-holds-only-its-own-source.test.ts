@@ -11,7 +11,7 @@ import {
   ReleaseObservationIdentitySchema,
 } from '../src/contract/observation.ts';
 import { HostAppsCatalogSchema } from '../src/host-apps/contract.ts';
-import { assertObservationJournalFollowed } from '../src/node/observation/journal-regression.ts';
+import { assertObservationJournalFollowed } from '../src/node/observation/journal-regression-read.ts';
 import { runObservationJournalResealCli } from '../src/node/observation/journal-reseal-cli.ts';
 import {
   appendObservationEvent,

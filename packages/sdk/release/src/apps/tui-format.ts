@@ -1,13 +1,12 @@
 import type { HostAppRow } from '../host-apps/contract.ts';
 import {
   clipTerminalText,
-  formatTerminalBytes,
   sanitizeTerminalText,
   terminalWidth,
 } from '../terminal/terminal-presentation.ts';
 import { appsGroupChildLabel, isCollapsedAdHocRow } from './console-group-identity.ts';
 import { measuredRowMetric } from './console-metrics.ts';
-import type { AppsHostMetrics, AppsPauseFact } from './console-telemetry.ts';
+import type { AppsPauseFact } from './console-telemetry.ts';
 import { type AppsGroupSummary, describeAppsGroupState } from './console-tree.ts';
 
 const ESC = String.fromCharCode(27);
@@ -376,57 +375,4 @@ export function formatUsageBar(
         ? TUI_ANSI.boldYellow
         : TUI_ANSI.green;
   return `${TUI_ANSI.muted}[${tone}${'█'.repeat(filled)}${TUI_ANSI.muted}${'░'.repeat(empty)}]${TUI_ANSI.reset} ${tone}${percent}%${TUI_ANSI.reset}`;
-}
-
-/** Format measured host telemetry (RAM, load average, disk) fitting cleanly inside `maxWidth`. */
-export function formatHostMetricsStrip(
-  metrics: AppsHostMetrics | undefined,
-  maxWidth?: number,
-): string {
-  if (!metrics) return '';
-  const parts: string[] = [];
-  if (
-    metrics.memoryUsedBytes !== null &&
-    metrics.memoryTotalBytes !== null &&
-    metrics.memoryTotalBytes > 0
-  ) {
-    const pct = Math.round((metrics.memoryUsedBytes / metrics.memoryTotalBytes) * 100);
-    const tone =
-      pct >= 90 ? TUI_ANSI.boldRed : pct >= 75 ? TUI_ANSI.boldYellow : TUI_ANSI.green;
-    parts.push(
-      `${TUI_ANSI.muted}RAM${TUI_ANSI.reset} ${tone}${formatTerminalBytes(metrics.memoryUsedBytes)}/${formatTerminalBytes(metrics.memoryTotalBytes)} (${pct}%)${TUI_ANSI.reset}`,
-    );
-  }
-  if (metrics.load1 !== null) {
-    const loadTone =
-      metrics.cpuCount !== null && metrics.load1 >= metrics.cpuCount
-        ? TUI_ANSI.boldYellow
-        : TUI_ANSI.softText;
-    parts.push(
-      `${TUI_ANSI.muted}LOAD${TUI_ANSI.reset} ${loadTone}${metrics.load1.toFixed(2)}${TUI_ANSI.reset}`,
-    );
-  }
-  if (
-    metrics.diskUsedBytes !== null &&
-    metrics.diskTotalBytes !== null &&
-    metrics.diskTotalBytes > 0
-  ) {
-    const pct = Math.round((metrics.diskUsedBytes / metrics.diskTotalBytes) * 100);
-    const diskTone =
-      pct >= 90 ? TUI_ANSI.boldRed : pct >= 80 ? TUI_ANSI.boldYellow : TUI_ANSI.softText;
-    parts.push(
-      `${TUI_ANSI.muted}DISK${TUI_ANSI.reset} ${diskTone}${pct}%${TUI_ANSI.reset}`,
-    );
-  }
-  if (maxWidth === undefined) return parts.join('  ');
-  const fitted: string[] = [];
-  let used = 0;
-  for (const part of parts) {
-    const w = terminalWidth(part);
-    const sep = fitted.length > 0 ? 2 : 0;
-    if (used + sep + w > maxWidth) break;
-    fitted.push(part);
-    used += sep + w;
-  }
-  return fitted.join('  ');
 }

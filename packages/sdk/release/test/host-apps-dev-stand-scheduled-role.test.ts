@@ -80,6 +80,7 @@ async function scheduledStand() {
       ],
     }),
     repoRoot,
+    namesPlace: '/var/lib/stitchdevkit/apps',
     user: 'devuser',
     group: 'devgroup',
     resolvedExecutables: { sweep: '/usr/bin/bun' },
@@ -88,7 +89,7 @@ async function scheduledStand() {
   if (!sweep?.timer) throw new Error('fixture: the scheduled role renders a timer');
   await writeFile(path.join(unitDir, sweep.unit), sweep.contents);
   await writeFile(path.join(unitDir, sweep.timer.unit), sweep.timer.contents);
-  return { profileFile: path.join(root, 'apps-profile.json'), unitDir };
+  return { profileFile: path.join(root, 'profile.json'), unitDir };
 }
 
 async function sweepRow(
@@ -198,6 +199,7 @@ test('a completed Type=oneshot RemainAfterExit=yes DEV job unit is reported as r
       ],
     }),
     repoRoot,
+    namesPlace: '/var/lib/stitchdevkit/apps',
     user: 'devuser',
     group: 'devgroup',
     resolvedExecutables: { migrate: '/usr/bin/bun' },
@@ -261,7 +263,7 @@ test('a completed Type=oneshot RemainAfterExit=yes DEV job unit is reported as r
       },
     },
     {
-      profileFile: path.join(root, 'apps-profile.json'),
+      profileFile: path.join(root, 'profile.json'),
       systemdUnitDir: unitDir,
       driver,
       now: () => new Date('2026-12-10T08:00:00.000Z'),

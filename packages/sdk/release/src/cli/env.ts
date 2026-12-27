@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { resolveAppForEnvironment } from '../app/app-environments.ts';
+import { isStaticSite } from '../app/app-schemas.ts';
 import { AppDeclarationSchema } from '../app/define-app.ts';
 import {
   type DeclaredEnvironment,
@@ -77,7 +78,8 @@ export function extractDeclaredEnvNames(
       for (const key of Object.keys(resolvedApp.env.plain)) plainSet.add(key);
     }
     for (const role of Object.values(resolvedApp.roles)) {
-      for (const key of Object.keys(role.env ?? {})) plainSet.add(key);
+      if (!isStaticSite(role))
+        for (const key of Object.keys(role.env ?? {})) plainSet.add(key);
     }
   }
   const roles = declaration.managedApplicationRelease?.declaration.roles ?? [];

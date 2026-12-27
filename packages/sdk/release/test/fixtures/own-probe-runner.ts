@@ -1,6 +1,6 @@
+import type { ReleaseProbe } from '../../src/contract/adapters.ts';
 import type { ProbeAttemptEvidence } from '../../src/engine/evidence-schema.ts';
 import { attemptReleaseProbe } from '../../src/engine/stages/probe-attempts.ts';
-import type { ReleaseProbe } from '../../src/index.ts';
 import {
   createOwnDependencyProbe,
   createOwnReadinessProbe,

@@ -1,4 +1,3 @@
-import { existsSync, readFileSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { observeProcessInstance, type ProcessInstanceSchema } from 'stitchkit/process';
@@ -7,10 +6,9 @@ import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
 import { orNullWhenAbsent } from '../../../../src/fs-presence.ts';
 import {
   declaredPausableStands,
-  RELEASE_MEMORY_FILE,
   type ReleaseMemory,
-  ReleaseMemoryFileSchema,
 } from '../policy/release-memory-contract.ts';
+import { NodeSettingsRefusal, readNodeSettings } from '../settings/node-settings.ts';
 import {
   buildStandKindsForStands,
   pausingProcess,
@@ -33,18 +31,24 @@ import { type SystemdStandControl, systemSystemd } from './systemd-stand-control
 /** Under a node or release state root: one record per process that paused stands. */
 export const RELEASE_MEMORY_PAUSES = 'release-memory-pauses';
 
-export function readReleaseMemory(directory: string): ReleaseMemory | null {
-  const file = path.join(directory, RELEASE_MEMORY_FILE);
-  if (!existsSync(file)) return null;
-  const parsed = ReleaseMemoryFileSchema.safeParse(
-    JSON.parse(readFileSync(file, 'utf8')),
-  );
-  if (!parsed.success)
-    throw new Error(
-      `release-memory-unreadable: ${file}: ${parsed.error.issues.map((issue) => `${issue.path.join('.') || '<root>'}: ${issue.message}`).join('; ')}`,
-    );
-  return parsed.data;
+/** The services a run may stop for memory and the ones it may not, or `null` when neither is named. */
+export function readReleaseMemory(settingsDirectory: string): ReleaseMemory | null {
+  return readNodeSettings(settingsDirectory, (settings) => {
+    const pauseSystemd = standsOf(settings['pause-stands']);
+    const keepSystemd = standsOf(settings['keep-stands']);
+    if (pauseSystemd.length === 0 && keepSystemd.length === 0) return null;
+    const both = keepSystemd.filter(({ unit }) => unit in settings['pause-stands']);
+    if (both.length > 0)
+      throw new NodeSettingsRefusal(
+        'node-settings-unreadable',
+        `${both.map(({ unit }) => unit).join(', ')} is in pause-stands and in keep-stands; a service is paused or kept`,
+      );
+    return { pauseSystemd, keepSystemd, systemdSlice: settings['stand-slice'] ?? null };
+  });
 }
+
+const standsOf = (stands: Readonly<Record<string, string>>) =>
+  Object.entries(stands).map(([unit, reason]) => ({ unit, reason }));
 
 /**
  * How long after its return a stand is left before it is judged. A stand that enters a rapid

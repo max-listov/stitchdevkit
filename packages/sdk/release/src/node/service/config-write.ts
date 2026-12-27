@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { chown, lstat, readFile, realpath, rename, unlink } from 'node:fs/promises';
-import { ignoreMissing, writeFileExactMode } from '../../../../src/index.ts';
+import { writeFileExactMode } from '../../../../src/exact-mode-file.ts';
+import { ignoreMissing } from '../../../../src/fs-presence.ts';
 
 type ConfigAttributes = { mode: number; uid: number; gid: number };
 

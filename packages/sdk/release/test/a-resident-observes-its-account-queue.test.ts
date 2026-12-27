@@ -9,39 +9,28 @@ import {
 } from '../../src/node-target-root.ts';
 import { hostAppsPlatformPaths } from '../src/host-apps/paths.ts';
 import { NodeEventPageSchema } from '../src/node/events/contract.ts';
-import {
-  accountRunQueueStateRoot,
-  NODE_RUN_QUEUE_POLICY_FILE,
-} from '../src/node/run-queue-policy.ts';
 import { NodeSnapshotSchema } from '../src/node/snapshot/contract.ts';
 import { admitRun } from '../src/run/admission.ts';
 import { enterRunQueue } from '../src/run/admission-queue.ts';
 import { baseProfile } from './fixtures/node-profile-file.ts';
+import { stageRunQueue } from './fixtures/node-settings.ts';
 
 const tempRoot = temporaryRoots();
 
-test('the installed reader and its events agree on an account queue, an explicit file is isolated', async () => {
+test('the installed reader and its events agree on the queue of the node, and a profile elsewhere is isolated', async () => {
   const nodeRoot = await tempRoot('resident-account-queue-');
   const environmentWith = {
     [NODE_ROOT_ENVIRONMENT]: nodeRoot,
     [REFUSE_REAL_NODE_ROOT_ENVIRONMENT]: '1',
   };
   const { profileFile, stateRoot } = hostAppsPlatformPaths({ targetRoot: nodeRoot });
-  const accountRoot = await accountRunQueueStateRoot(environmentWith);
-  if (
-    !accountRoot?.startsWith(nodeRoot + path.sep) ||
-    !profileFile.startsWith(nodeRoot + path.sep)
-  ) {
-    throw new Error('The test requires staged account and node paths');
-  }
-  await mkdir(path.dirname(profileFile), { recursive: true });
+  const elsewhere = path.join(nodeRoot, 'elsewhere/profile.json');
   await mkdir(stateRoot, { recursive: true });
-  await mkdir(accountRoot, { recursive: true });
-  await writeFile(profileFile, JSON.stringify({ ...baseProfile, stateRoot }));
-  await writeFile(
-    path.join(accountRoot, NODE_RUN_QUEUE_POLICY_FILE),
-    JSON.stringify({ schema: 'node-run-queue/v1', concurrentRuns: 1 }),
-  );
+  const accountRoot = await stageRunQueue(nodeRoot, 1);
+  for (const file of [profileFile, elsewhere]) {
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, JSON.stringify({ ...baseProfile, stateRoot }));
+  }
   const held = await admitRun({
     stateRoot: accountRoot,
     concurrentRuns: 1,
@@ -62,7 +51,7 @@ test('the installed reader and its events agree on an account queue, an explicit
           process.execPath,
           '--no-env-file',
           path.join(import.meta.dir, 'fixtures/account-queue-reader.ts'),
-          ...(explicit ? [profileFile] : []),
+          ...(explicit ? [elsewhere] : []),
         ],
         nodeRoot,
         { environmentWith, timeoutMs: 15_000 },

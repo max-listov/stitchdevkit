@@ -11,16 +11,12 @@ import {
   realpath,
 } from 'node:fs/promises';
 import path from 'node:path';
-import {
-  commandText,
-  GitShaSchema,
-  mkdirExactMode,
-  runFiniteCommand,
-  Sha256HexSchema,
-  withRunScratch,
-  writeFileExactMode,
-} from 'stitchdevkit';
 import { z } from 'zod';
+import { commandText, runFiniteCommand } from '../packages/sdk/src/command.ts';
+import { mkdirExactMode } from '../packages/sdk/src/exact-mode-directory.ts';
+import { writeFileExactMode } from '../packages/sdk/src/exact-mode-file.ts';
+import { withRunScratch } from '../packages/sdk/src/run-scratch.ts';
+import { GitShaSchema, Sha256HexSchema } from '../packages/sdk/src/wire-primitives.ts';
 import { inspectPublicationText } from './publication-privacy.ts';
 
 const DEFAULT_PRIVATE_EVIDENCE_ROOT = '/var/lib/stitchdevkit/private-evidence';

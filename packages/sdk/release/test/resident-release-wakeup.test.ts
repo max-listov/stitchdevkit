@@ -78,7 +78,7 @@ test('resident delivers the last append from a killed writer after transport rec
       `import { appendObservationEvent } from ${JSON.stringify(modulePath)};
 await appendObservationEvent(${JSON.stringify(f.runtimeRoot)}, ${JSON.stringify(f.lifecycle(1))});
 process.stdout.write('appended');
-await new Promise(() => {});`,
+setInterval(() => {}, 1_000);`,
     ],
     { stdout: 'pipe', stderr: 'pipe' },
   );

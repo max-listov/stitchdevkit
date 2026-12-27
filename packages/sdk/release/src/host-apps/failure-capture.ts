@@ -1,7 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { canonicalJson, GitShaSchema, presenceOf } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { presenceOf } from '../../../src/fs-presence.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import { ProductionRuntimeManifestSchema } from '../contract/runtime-manifest.ts';
 import { createActiveRuntimeManifestInventoryReader } from '../read-only/active-runtime-manifest-inventory.ts';
 import type { HostAppIdentity, HostAppsCatalog } from './contract.ts';

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Sha256HexSchema, UtcInstantSchema } from '../../../../src/index.ts';
+import { Sha256HexSchema, UtcInstantSchema } from '../../../../src/wire-primitives.ts';
 import { HostAppsConditionalReadResultSchema } from '../../host-apps/conditional-read.ts';
 import {
   type HostAppsSnapshot,

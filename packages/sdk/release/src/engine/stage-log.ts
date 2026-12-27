@@ -2,8 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { appendFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import { sha256Hex } from '../../../src/canonical-json.ts';
-import { canonicalDigest } from '../../../src/index.ts';
+import { canonicalDigest, sha256Hex } from '../../../src/canonical-json.ts';
 import type { BuildAdmissionContext } from '../build/build-admission-contract.ts';
 import {
   MAX_RELEASE_LOG_ARTIFACT_BYTES,
@@ -17,6 +16,7 @@ import {
   emptyCommandDiagnostic,
   rememberCommandDiagnostic,
 } from './command-diagnostic.ts';
+import { operatorLine } from './command-output.ts';
 import type {
   CommandWorkSummary,
   MeasuredCommandTiming,
@@ -501,7 +501,7 @@ export function deactivateStageLog(): void {
  * reader of the artifact is printed as `said`, the sentence an operator reads.
  */
 export function recordEngineEvidence(text: string, said = text): void {
-  console.log(said);
+  operatorLine(said);
   activeStageLog()?.said(text, said);
 }
 

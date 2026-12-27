@@ -4,7 +4,7 @@ import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import type { z } from 'zod';
 import { sha256Hex } from '../../../../src/canonical-json.ts';
-import { mkdirExactMode } from '../../../../src/index.ts';
+import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
 import {
   BoundedStatFingerprintCache,
   regularFileFingerprint,

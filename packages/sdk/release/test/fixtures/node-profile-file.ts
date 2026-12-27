@@ -9,7 +9,7 @@ export async function stagedProfile(
   profile: Record<string, unknown> | null,
 ): Promise<string> {
   const nodeRoot = await tempRoot('devkit-run-envelope-node-');
-  const profileFile = path.join(nodeRoot, 'etc/stitchdevkit/apps-profile.json');
+  const profileFile = path.join(nodeRoot, 'etc/stitchdevkit/profile.json');
   if (profile) {
     await mkdir(path.dirname(profileFile), { recursive: true });
     await writeFile(profileFile, `${JSON.stringify(profile)}\n`);

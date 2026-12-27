@@ -4,9 +4,9 @@ import {
   buildExecution,
   runLocalBuildResourceCheck,
 } from '../src/build/build-resource-context.ts';
+import { BuildResourcePolicySchema } from '../src/build/build-resource-contract.ts';
 import { BuildResourceLimitsSchema } from '../src/build/build-resource-limits.ts';
 import {
-  BuildResourcePolicySchema,
   buildAdmissionFloorMb,
   resolveBuildResourceLimits,
 } from '../src/build/build-resource-policy.ts';

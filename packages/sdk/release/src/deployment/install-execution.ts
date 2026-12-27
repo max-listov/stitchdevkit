@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { sha256Hex } from '../../../src/canonical-json.ts';
-import { canonicalDigest } from '../../../src/index.ts';
+import { canonicalDigest, sha256Hex } from '../../../src/canonical-json.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
 import { validatePrivateRuntimeEnvironmentContent } from '../engine/env.ts';
 import { createReleaseLayout } from '../engine/layout.ts';

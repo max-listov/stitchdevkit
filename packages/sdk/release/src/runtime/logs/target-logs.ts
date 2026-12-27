@@ -1,6 +1,7 @@
 import { open, stat } from 'node:fs/promises';
 import { z } from 'zod';
-import { orNullWhenAbsent, parseJsonOrNull } from '../../../../src/index.ts';
+import { orNullWhenAbsent } from '../../../../src/fs-presence.ts';
+import { parseJsonOrNull } from '../../../../src/json-text.ts';
 import type { RuntimeTargetLogStream } from '../owner/owner-inputs.ts';
 import {
   type RuntimeTargetLogSlice,

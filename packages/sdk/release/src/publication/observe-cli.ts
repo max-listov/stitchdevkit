@@ -3,8 +3,8 @@
 import path from 'node:path';
 import { z } from 'zod';
 import { type Actor, parseActorSpec } from '../../../src/actor.ts';
-import { GitShaSchema } from '../../../src/index.ts';
 import { ReleaseAttemptNumberSchema } from '../../../src/release-observability.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import { hostAppsPlatformPaths } from '../host-apps/paths.ts';
 import { runNodeCommandMain } from '../node/commands/answer.ts';
 import {

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { UtcInstantSchema } from '../../../src/index.ts';
+import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import { isTimeZone } from './nginx-time.ts';
 
 /**

@@ -4,6 +4,8 @@ import { inspectPackagePreviews } from './package-preview.ts';
 import { previewPackage } from './package-preview-add.ts';
 import { PackagePreviewReceiptSchema } from './package-preview-contract.ts';
 import { retirePackagePreview } from './package-preview-retire.ts';
+import type { PreviewedRules } from './package-preview-rules.ts';
+import type { StepOutputObserver } from './step-output.ts';
 
 const USAGE = [
   'Usage: devkit preview [project-root] [--json]',
@@ -22,6 +24,9 @@ const USAGE = [
   'return to npm (to --version, or to the specs the manifests held before the preview); the archive',
   'and receipt are removed only after installation succeeds. Without --confirm each command reports',
   'what it would do.',
+  '',
+  'With another stitchdevkit the linter rules a project keeps are written again by the installed',
+  'command (devkit quality plugins). When it refuses, the package stays and the exit code is 1.',
 ].join('\n');
 
 export const DevkitPreviewOutputSchema = z.strictObject({
@@ -69,21 +74,69 @@ function saySkipped(
     );
 }
 
-/** Run `devkit preview`; exit 0 unless a preview the consumer holds is not intact. */
-export async function runPackagePreviewCli(
+/** Say what became of the project's linter rules; the answer is the exit code they leave. */
+function sayRules(rules: PreviewedRules | null, stdout: (line: string) => void): number {
+  if (rules === null) return 0;
+  if (rules.status === 'failed') {
+    stdout(
+      `✗ the linter rules in ${rules.directory} are still those of the version before, so the policy is not active: ${rules.reason}\n  Fix that, then run: devkit quality plugins`,
+    );
+    return 1;
+  }
+  stdout(
+    rules.files.length === 0
+      ? `✓ the linter rules in ${rules.directory} are those of this version`
+      : `✓ linter rules written again: ${rules.files.join(', ')}`,
+  );
+  return 0;
+}
+
+export interface ParsedPackagePreviewArgs {
+  readonly help: boolean;
+  readonly confirm: boolean;
+  readonly json: boolean;
+  readonly version?: string;
+  readonly sha256?: string;
+  readonly positionals: readonly string[];
+}
+
+/** Parse `devkit preview` flags and positionals once, shared by execution and step reporting. */
+export function parsePackagePreviewArgs(
   argv: readonly string[],
-  output: { stdout?: (line: string) => void } = {},
-): Promise<number> {
-  const stdout = output.stdout ?? ((line: string) => console.log(line));
+): ParsedPackagePreviewArgs {
   const args = [...argv];
   if (takeFlag(args, '--help') || takeFlag(args, '-h')) {
-    stdout(USAGE);
-    return 0;
+    return { help: true, confirm: false, json: false, positionals: [] };
   }
   const confirm = takeFlag(args, '--confirm');
   const json = takeFlag(args, '--json');
   const version = takeValue(args, '--version');
   const sha256 = takeValue(args, '--sha256');
+  return {
+    help: false,
+    confirm,
+    json,
+    ...(version === undefined ? {} : { version }),
+    ...(sha256 === undefined ? {} : { sha256 }),
+    positionals: args,
+  };
+}
+
+/** Run `devkit preview`; exit 0 unless a held preview is not intact or the linter rules stayed behind. */
+export async function runPackagePreviewCli(
+  argv: readonly string[],
+  output: {
+    stdout?: (line: string) => void;
+    onStepOutput?: StepOutputObserver;
+  } = {},
+): Promise<number> {
+  const stdout = output.stdout ?? ((line: string) => console.log(line));
+  const parsed = parsePackagePreviewArgs(argv);
+  if (parsed.help) {
+    stdout(USAGE);
+    return 0;
+  }
+  const { confirm, json, version, sha256, positionals: args } = parsed;
   const [first, second, third, ...rest] = args;
   if (first === 'try' || first === 'restore') {
     throw new Error(
@@ -104,6 +157,13 @@ export async function runPackagePreviewCli(
     for (const warning of result.warnings) stdout(`⚠ ${warning}`);
     saySkipped(result.skipped, result.receipt.name, stdout);
     const { receipt } = result;
+    output.onStepOutput?.({
+      name: receipt.name,
+      version: receipt.version,
+      status: result.status,
+      warnings: result.warnings.length,
+      skipped: result.skipped.length,
+    });
     const origin =
       'commit' in receipt.source
         ? `${receipt.source.commit.slice(0, 12)}${receipt.source.dirty ? ' with uncommitted changes' : ''}`
@@ -113,7 +173,7 @@ export async function runPackagePreviewCli(
         ? `→ would preview ${receipt.name} ${receipt.version} as ${receipt.archive}; run again with --confirm`
         : `✓ ${receipt.name} ${receipt.version} previewed as ${receipt.archive} (${origin}); leave uncommitted for a local trial, commit vendor/ and .devkit/previews/ with the manifests and lockfiles only when releasing, or run devkit preview retire ${receipt.name} --confirm`,
     );
-    return 0;
+    return sayRules(result.rules, stdout);
   }
   if (first === 'retire') {
     if (second === undefined || rest.length > 0) throw new Error(USAGE);
@@ -130,7 +190,7 @@ export async function runPackagePreviewCli(
         ? `→ would pin ${second} ${result.pinned}${where} and remove its preview; run again with --confirm`
         : `✓ ${second} pinned at ${result.pinned}${where}; its preview archive and receipt are removed`,
     );
-    return 0;
+    return sayRules(result.rules, stdout);
   }
   if (second !== undefined || version !== undefined || confirm) throw new Error(USAGE);
   const previews = await inspectPackagePreviews(first ?? '.');

@@ -5,6 +5,7 @@ import {
 } from '../../process/process-activation.ts';
 import type { ProcessActivationProgress } from '../../process/process-activation-stop.ts';
 import { createActivationSetIdentity } from '../../process/process-binding.ts';
+import { operatorLine } from '../command-output.ts';
 import type { ReleaseLayout } from '../layout.ts';
 import { type readReleaseMetadata, writeReleaseMetadata } from '../metadata.ts';
 import type { ReleaseOptions } from '../options-schema.ts';
@@ -66,7 +67,7 @@ export async function activateFilesystemRelease(input: {
       processActivationIntent: null,
     });
     input.onEvidence?.(evidence);
-    console.log(`✓ active release: ${options.sha}`);
+    operatorLine(`✓ active release: ${options.sha}`);
     return evidence;
   } catch (error) {
     const evidence = checkpoint(false);

@@ -3,15 +3,15 @@ import { readFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
-import { ambientEnvironmentWithoutInspector } from '../../../src/command.ts';
-import { isMissing } from '../../../src/fs-presence.ts';
 import {
+  ambientEnvironmentWithoutInspector,
   type CommandOutput,
   commandText,
-  measureDirectoryBytes,
-  mkdirExactMode,
   runFiniteCommand,
-} from '../../../src/index.ts';
+} from '../../../src/command.ts';
+import { measureDirectoryBytes } from '../../../src/directory-bytes.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { isMissing } from '../../../src/fs-presence.ts';
 import type { ManagedInstall } from '../build/managed-install-contract.ts';
 import {
   admissionWaitsOut,
@@ -20,12 +20,13 @@ import {
   standInNodeLine,
 } from '../node/run-line.ts';
 import { readNodeRunPolicy } from '../node/run-policy.ts';
-import { readNodeRunPriorities, runPriorityOf } from '../node/run-priorities.ts';
+import { readNodeRunPriority } from '../node/run-priorities.ts';
 import { NodeStateLockTimeoutError } from '../node/state-lock.ts';
 import { passportProjectOf } from '../product/passport-project.ts';
 import { admitRun, describeRunAdmission, type RunAdmissionOutcome } from './admission.ts';
 import { enterRunQueue } from './admission-queue.ts';
-import { envelopedRunCommand, type RunBudget, resolveRunEnvelope } from './envelope.ts';
+import { envelopedRunCommand, resolveRunEnvelope } from './envelope.ts';
+import type { RunBudget } from './envelope-contract.ts';
 import type { RunEnvelopeManager } from './envelope-stop.ts';
 import {
   type RunWorkloadExit,
@@ -33,7 +34,7 @@ import {
   RunWorkloadManifestSchema,
 } from './workload/contract.ts';
 import { RunWorkloadCleanupFailed, RunWorkloadError } from './workload/errors.ts';
-import { measureWorkloadMemory } from './workload/headroom.ts';
+import { workloadMemoryRequest } from './workload/headroom.ts';
 import {
   workloadJournalArguments,
   workloadOomKillEvidence,
@@ -154,6 +155,7 @@ async function askWorkloadAdmission(admit: () => Promise<RunAdmissionOutcome>): 
       status: 'busy';
       message: string;
       waitsFor?: string;
+      behindRaised?: boolean;
       admission: RefusedWorkloadAdmission;
     }
 > {
@@ -186,6 +188,7 @@ async function askWorkloadAdmission(admit: () => Promise<RunAdmissionOutcome>): 
         message: describeRunAdmission(outcome),
         /* Memory and disk figures move on every ask; what is waited for is the shortage. */
         ...(MEASURED_SHORTAGES.has(outcome.reason) ? { waitsFor: outcome.reason } : {}),
+        ...(outcome.behindRaised ? { behindRaised: true } : {}),
         admission: outcome,
       }
     : outcome;
@@ -278,16 +281,12 @@ export async function runNodeWorkload(
       ...(lockWaitMs === undefined ? {} : { waitMs: lockWaitMs }),
       signal: input.signal,
       workload: { unit, manager: manager, phase: 'pending' },
-      memory: {
-        budget: budget,
-        measureAvailableBytes: () =>
-          measureWorkloadMemory({
-            scratchRoot: input.scratchRoot,
-            unit,
-            manager: manager,
-            ...(policy.placement ? { slice: policy.placement.slice } : {}),
-          }),
-      },
+      memory: workloadMemoryRequest(budget, {
+        scratchRoot: input.scratchRoot,
+        unit,
+        manager,
+        ...(policy.placement ? { slice: policy.placement.slice } : {}),
+      }),
       disk: {
         scratchRoot: input.scratchRoot,
         bytes: budget.scratchMb * 1024 * 1024,
@@ -316,7 +315,7 @@ export async function runNodeWorkload(
         budget,
         workload: { unit, manager },
         project,
-        priority: runPriorityOf(project, await readNodeRunPriorities(input.profileFile)),
+        priority: readNodeRunPriority(project, node.policyDirectory),
         ...(lockWaitMs === undefined ? {} : { waitMs: lockWaitMs }),
         ...(input.signal ? { signal: input.signal } : {}),
       });

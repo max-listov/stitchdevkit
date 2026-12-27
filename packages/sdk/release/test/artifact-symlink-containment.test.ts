@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { lstat, mkdir, readFile, readlink, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { fileSha256 } from '../../src/file-sha256.ts';
 import { lstatOrNull } from '../../src/fs-presence.ts';
-import { fileSha256 } from '../../src/index.ts';
 import { ArtifactGateReceiptSchema } from '../src/artifact/artifact-gate-receipt.ts';
 import {
   buildArtifactSymlinkMap,

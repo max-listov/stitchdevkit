@@ -155,7 +155,7 @@ test('signal refusal stays distinct from unavailable lookup and a stopped proces
     {
       platform: 'darwin',
       lsof: '/controlled/lsof',
-      run: async () => ({ code: 0, stdout: 'p424242\nn/controlled-scratch/inside\n' }),
+      run: async () => ({ code: 0, stdout: 'p1\nn/controlled-scratch/inside\n' }),
     },
   );
   expect(result.stopped).toBe(0);

@@ -1,7 +1,8 @@
-import { readFile, realpath } from 'node:fs/promises';
+import { readFile, readlink, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { sha256Hex } from '../../../src/canonical-json.ts';
+import { errnoCodeOf } from '../../../src/os-errno.ts';
 import { parseProperties, scalarProperty } from '../foreign-text/systemctl.ts';
 import { executableOnDisk } from '../node/update/process-table.ts';
 import type {
@@ -9,7 +10,7 @@ import type {
   ProcessStartTime,
 } from '../process/process-binding.ts';
 import { startedAtFromTimestamp } from '../runtime/driver/start-time.ts';
-import { decodeExecStartArgv } from '../supervisor/systemd-unit-values.ts';
+import { decodeExecStart } from '../supervisor/systemd-unit-values.ts';
 import { readLinuxBootId } from '../system/boot-identity.ts';
 import { describeFailure } from '../terminal/failure-text.ts';
 import type { SystemdUnitObservation, SystemdUnitState } from './systemd-host-driver.ts';
@@ -141,11 +142,23 @@ export async function observeMainProcessRuntime(
   }
 }
 
+/** Whether the process is there and the kernel refuses this one the name of its program. */
+async function mainProcessReadIsDenied(pid: number): Promise<boolean> {
+  try {
+    await readlink(`/proc/${pid}/exe`);
+    return false;
+  } catch (error) {
+    // tolerates: a process that is gone or between two programs; only a refusal is an answer here.
+    const code = errnoCodeOf(error);
+    return code === 'EACCES' || code === 'EPERM';
+  }
+}
+
 function definitionArgvOf(unitContents: Uint8Array | null): {
   definitionArgv?: string[];
 } {
   const argv = unitContents
-    ? decodeExecStartArgv(new TextDecoder().decode(unitContents))
+    ? (decodeExecStart(new TextDecoder().decode(unitContents))?.argv ?? null)
     : null;
   return argv ? { definitionArgv: argv } : {};
 }
@@ -170,6 +183,8 @@ export async function observeSystemdUnit(
   const field = (name: string) => scalarProperty(properties, name);
   const pid = parseNonnegativeInteger(field('MainPID'));
   const observedRuntime = pid > 0 ? await observeMainProcessRuntime(pid) : null;
+  const runtimeDenied =
+    pid > 0 && observedRuntime === null && (await mainProcessReadIsDenied(pid));
   const activeState = field('ActiveState') ?? 'unknown';
   const subState = field('SubState') ?? 'unknown';
   const unitContents = await readUnitFile(path.join(runtime.systemdRoot, 'system', unit));
@@ -254,5 +269,6 @@ export async function observeSystemdUnit(
     ...(unitContents ? { definitionSha256: sha256Hex(unitContents) } : {}),
     ...definitionArgvOf(unitContents),
     runtime: observedRuntime,
+    ...(runtimeDenied ? { runtimeDenied } : {}),
   };
 }

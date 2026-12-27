@@ -4,8 +4,8 @@ import path from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { sweepAtomicStaging, writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
+import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
 import { isMissing } from '../../../../src/fs-presence.ts';
-import { mkdirExactMode } from '../../../../src/index.ts';
 import { withKernelFileLock } from '../../system/kernel-file-lock.ts';
 import {
   canonicalObservationIndex,

@@ -80,8 +80,13 @@ test('the packed package installs its public runtime and strict type dependencie
       'utf8',
     ),
   ).toContain('stitchkit/files');
+  /* The notices name what is bundled: the StitchKit installed here, a dev build of it included. */
+  const bundled = await installedDependency(
+    'stitchkit',
+    path.resolve(import.meta.dir, '..'),
+  );
   expect(await readFile(path.join(library, 'THIRD_PARTY_NOTICES.txt'), 'utf8')).toContain(
-    `stitchkit@${metadata.dependencies.stitchkit}`,
+    `stitchkit@${bundled?.metadata.version}`,
   );
   expect(
     (await readdir(path.join(library, 'entrypoints'))).some((name) =>

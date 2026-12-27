@@ -1,18 +1,17 @@
 #!/usr/bin/env bun
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { z } from 'zod';
 import {
-  acquireRunScratch,
   commandText,
   declaredEnvironment,
-  describeSweptRunScratch,
-  presenceOf,
-  type RunScratch,
   runFiniteCommand,
-  WorkspacePackageSchema,
-} from 'stitchdevkit';
-import { z } from 'zod';
+} from '../packages/sdk/src/command.ts';
+import { presenceOf } from '../packages/sdk/src/fs-presence.ts';
 import { assertInstalledSdkDependencyPins } from '../packages/sdk/src/installed-sdk-provider.ts';
+import { WorkspacePackageSchema } from '../packages/sdk/src/packed-package.ts';
+import { acquireRunScratch, type RunScratch } from '../packages/sdk/src/run-scratch.ts';
+import { describeSweptRunScratch } from '../packages/sdk/src/run-scratch-sweep.ts';
 import { SdkMetadataSchema } from '../packages/sdk/src/sdk-provider-resolution.ts';
 import { nativeLaneEnvironment } from '../test/fixtures/linux-cgroup.ts';
 import { packSdkArtifact } from '../test/fixtures/pack-sdk-artifact.ts';

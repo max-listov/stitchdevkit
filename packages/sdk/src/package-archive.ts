@@ -35,7 +35,7 @@ export async function readPackageArchive(input: {
   /** A directory the archive's manifest is read from. */
   scratch: string;
   sha256?: string;
-  refusal: 'package-preview';
+  refusal: 'package-preview' | 'tree-package';
 }): Promise<{ bytes: Uint8Array; sha256: string; name: string; version: string }> {
   const info = await stat(input.archivePath);
   if (!info.isFile() || info.size > ARCHIVE_MAX_BYTES)

@@ -1,11 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import {
-  canonicalDigest,
-  canonicalJson,
-  GitShaSchema,
-  Sha256HexSchema,
-} from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { GitShaSchema, Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import type { ReleaseProject } from '../contract/project.ts';
 import { runHostRequirements } from '../engine/candidate.ts';
 import { resolveCurrentVerificationOptions } from '../engine/current-verification.ts';

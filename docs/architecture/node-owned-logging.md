@@ -4,12 +4,15 @@ description: Route declaration, verification of effective contexts, inventory, w
 type: architecture
 status: active
 created: 2026-10-01 15:32 +07:00
-updated: 2026-12-16 15:00 +04:00
+updated: 2026-12-26 05:40 +04:00
 ---
 
 The project declares the required policy next to the route role. Log paths, UID/GID,
 the nginx executable and the scanner snippet belong to the installed node profile.
 A route without `logging` keeps the ordinary contract; logging needs no epochs.
+A node without `routes.logging` in its profile refuses a route that asks for it, unless the route says
+`optional: true`: then it gets the logging where the node has it and goes without elsewhere. The routes
+`defineApp` writes by itself are optional.
 
 ```ts
 routes: [{

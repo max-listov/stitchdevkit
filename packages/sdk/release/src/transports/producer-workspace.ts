@@ -1,6 +1,7 @@
 import { lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { orNullWhenAbsent, restoreDevkitArchive } from '../../../src/index.ts';
+import { restoreDevkitArchive } from '../../../src/devkit-restore.ts';
+import { orNullWhenAbsent } from '../../../src/fs-presence.ts';
 import { runDisposableInstall } from '../build/managed-install.ts';
 import { sourceBenchProject } from '../build/source-install.ts';
 import { resolveReleaseCommand } from '../contract/environment.ts';

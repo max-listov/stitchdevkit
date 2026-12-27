@@ -3,12 +3,12 @@ import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   COVERAGE_LAYERS,
+  declaresOnlyTypes,
   enforceCoverageFloors,
   evaluateCoverage,
   layerOf,
   parseLcov,
   SUBPROCESS_ENTRY_POINTS,
-  TYPE_ONLY_MODULES,
 } from '../scripts/coverage-floor.ts';
 import {
   coverageTestCommand,
@@ -274,7 +274,7 @@ test('a PM2 daemon a test starts lives in the gate scratch, not in a home', () =
 /*
  * Who checks the checker's own exemptions.
  *
- * Two lists excuse a module from "no test loads this, so no floor can describe
+ * A list excuses a module from "no test loads this, so no floor can describe
  * it", and until now each entry was justified by a sentence beside it. Prose is
  * the one thing nothing in this suite examines: the author is both the
  * measurement and its acceptance. The failure it hides is quiet and permanent —
@@ -285,11 +285,9 @@ test('a PM2 daemon a test starts lives in the gate scratch, not in a home', () =
  * simply never been pointed here.
  */
 describe('the exemptions this gate grants itself', () => {
-  const exempted = [...SUBPROCESS_ENTRY_POINTS, ...TYPE_ONLY_MODULES];
-
   test('every exempted module is a file that exists', async () => {
     const missing: string[] = [];
-    for (const file of exempted) {
+    for (const file of SUBPROCESS_ENTRY_POINTS) {
       if (!(await Bun.file(path.resolve(import.meta.dir, '..', file)).exists())) {
         missing.push(file);
       }
@@ -299,35 +297,25 @@ describe('the exemptions this gate grants itself', () => {
 
   /* An exemption for a file no layer covers excuses nothing and hides the next real one. */
   test('every exempted module lies inside a layer that could have judged it', () => {
-    expect(exempted.filter((file) => layerOf(file) === null)).toEqual([]);
+    expect(SUBPROCESS_ENTRY_POINTS.filter((file) => layerOf(file) === null)).toEqual([]);
   });
 
-  test('every type-only exemption erases to zero runtime code', async () => {
-    const transpiler = new Bun.Transpiler({ loader: 'ts', minifyWhitespace: true });
-    expect(transpiler.transformSync('export interface Fixture { value: string }')).toBe(
-      '',
-    );
-    expect(transpiler.transformSync('export function fixture() { return 1; }')).not.toBe(
-      '',
-    );
-    for (const file of TYPE_ONLY_MODULES) {
-      const source = await Bun.file(path.resolve(import.meta.dir, '..', file)).text();
-      expect(transpiler.transformSync(source), file).toBe('');
-    }
-  });
-
-  /* A module cannot be both a subprocess entry point and a declaration of types. */
-  test('no module is exempted twice for contradictory reasons', () => {
-    const both = SUBPROCESS_ENTRY_POINTS.filter((file) =>
-      TYPE_ONLY_MODULES.includes(file),
-    );
-    expect(both).toEqual([]);
+  test('a module of types alone is told by its own text', async () => {
+    expect(declaresOnlyTypes('export interface Fixture { value: string }')).toBe(true);
+    expect(
+      declaresOnlyTypes("import type { A } from './a.ts';\nexport type B = A;"),
+    ).toBe(true);
+    expect(declaresOnlyTypes('export function fixture() { return 1; }')).toBe(false);
+    expect(declaresOnlyTypes("export * from './a.ts';")).toBe(false);
+    const contract = '../packages/sdk/release/src/contract/adapters.ts';
+    expect(
+      declaresOnlyTypes(await Bun.file(path.resolve(import.meta.dir, contract)).text()),
+    ).toBe(true);
   });
 
   /* The denominator, so a green here is not a green over an empty list. */
-  test('the lists are not empty, so these cases examined something', () => {
+  test('the list is not empty, so these cases examined something', () => {
     expect(SUBPROCESS_ENTRY_POINTS.length).toBeGreaterThan(10);
-    expect(TYPE_ONLY_MODULES.length).toBeGreaterThan(0);
   });
 });
 

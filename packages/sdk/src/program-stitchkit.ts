@@ -54,13 +54,16 @@ export function programStitchkitProvider(entrypoint: string): BunPlugin {
   };
 }
 
-/** Minimum StitchKit range required by `stitchdevkit/release` (`stitchkit/env/file` `readEnvFile(path, options)` and `parseEnvFileText`, `stitchkit/declaration` version 2 since 0.146.0, `stitchkit/service-host` launchd plist/print/domain primitives since 0.142.2, `stitchkit/service-host/macos` since 0.140.0, `stitchkit/primitives` `ProcessInstanceSchema` since 0.138.1, plus `stitchkit/cli` and `stitchkit/cli/publish`). */
-const RELEASE_STITCHKIT_RANGE = '>=0.146.0 <1';
+/**
+ * The StitchKit `stitchdevkit/release` needs where the entry is built. `stitchkit/program`, which holds
+ * the folders and the settings of a node, is there since 0.152.0 and is the newest part it takes.
+ */
+const RELEASE_STITCHKIT_RANGE = '>=0.152.0 <1';
 
 /**
  * Why a bundle of this entrypoint cannot be built on the StitchKit it resolves, or `null` when
  * that StitchKit is one this package supports. Checks both `stitchdevkit/release`'s own surface
- * floor (`>=0.146.0 <1`) and the Wire client's peer range. A build that fails asks
+ * floor (`RELEASE_STITCHKIT_RANGE`) and the Wire client's peer range. A build that fails asks
  * this to name both versions; a build that works is never refused by it.
  */
 export async function programStitchkitRefusal(

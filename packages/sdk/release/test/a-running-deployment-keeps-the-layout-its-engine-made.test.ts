@@ -4,7 +4,7 @@ import path from 'node:path';
 import { commit, git } from '../../../../test/fixtures/git.ts';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { lstatOrNull } from '../../src/index.ts';
+import { lstatOrNull } from '../../src/fs-presence.ts';
 import type { ReleaseObservationIdentity } from '../src/contract/observation.ts';
 import {
   nodePolicyDirectory,
@@ -20,8 +20,9 @@ import {
 } from '../src/engine/layout.ts';
 import { addReleaseWorktree } from '../src/engine/release-tree.ts';
 import { activationCurrent } from '../src/engine/stages/activation-current.ts';
-import type { NodeProfile } from '../src/node/policy/node-profile-contract.ts';
+import type { NodeProfile } from '../src/node/settings/node-profile.ts';
 import { initializeProductReleaseRegistry } from '../src/product/product-release-registry.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 
 /*
  * A node answers what a deployment it runs was released with, from the layout the engine left,
@@ -50,15 +51,14 @@ async function node(): Promise<Node> {
   const root = await tempRoot('running-layout-');
   const nodeRoot = path.join(root, 'node');
   const profile: NodeProfile = {
-    schema: 'node-profile/v1',
     appsRoot: path.join(root, 'srv'),
     envRoot: path.join(root, 'etc'),
   };
   await mkdir(nodePolicyDirectory(nodeRoot), { recursive: true });
-  await writeFile(
-    path.join(nodePolicyDirectory(nodeRoot), 'node-profile.json'),
-    `${JSON.stringify(profile)}\n`,
-  );
+  await writeNodeSettings(nodePolicyDirectory(nodeRoot), {
+    'apps-root': path.join(root, 'srv'),
+    'env-root': path.join(root, 'etc'),
+  });
   const stateRoot = path.join(root, 'state');
   await mkdir(stateRoot, { recursive: true });
   return { root, nodeRoot, stateRoot, profile };
@@ -230,7 +230,7 @@ describe('a running deployment keeps the layout its engine made', () => {
       await lstatOrNull(path.join(n.profile.envRoot, 'shop/production.env')),
     ).toBeNull();
     await writeFile(
-      path.join(nodePolicyDirectory(n.nodeRoot), 'apps-profile.json'),
+      path.join(nodePolicyDirectory(n.nodeRoot), 'profile.json'),
       JSON.stringify({
         schema: 'host-apps-profile/v1',
         mode: 'systemd',

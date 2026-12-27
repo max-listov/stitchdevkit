@@ -17,6 +17,10 @@ import {
   readProcessTreeListeningPortsDarwin,
 } from '../src/dev-stand/listening-ports.ts';
 import {
+  DEV_STAND_LAUNCHD_LABEL_PREFIX,
+  QUICK_RUN_LAUNCHD_LABEL_PREFIX,
+} from '../src/supervisor/launchd-labels.ts';
+import {
   LaunchdAgentRefusal,
   loadAndStartLaunchdAgent,
   resolveLaunchdUserDomain,
@@ -31,13 +35,11 @@ import {
   waitForLaunchdStartSettlement,
 } from '../src/supervisor/launchd-managed-inspect.ts';
 import {
-  DEV_STAND_LAUNCHD_LABEL_PREFIX,
   defaultDarwinLaunchdPaths,
   devStandLaunchdLabel,
   devStandLaunchdPlistFilename,
   LaunchdPlistRefusal,
   parseManagedLaunchdPlistOwnership,
-  QUICK_RUN_LAUNCHD_LABEL_PREFIX,
   quickRunLaunchdLabel,
   quickRunLaunchdPlistFilename,
   renderManagedLaunchdPlist,
@@ -120,7 +122,7 @@ describe('launchd labels, paths, and XML-safe ownership codec', () => {
       ),
     );
     expect(paths.policyDir).toBe(
-      path.join(root, 'Users/fixture-user/Library/Application Support/StitchDevKit/apps'),
+      path.join(root, 'Users/fixture-user/.config/stitchdevkit'),
     );
     expect(paths.stateRoot).toBe(
       path.join(

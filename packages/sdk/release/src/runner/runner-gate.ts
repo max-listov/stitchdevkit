@@ -8,6 +8,7 @@ import {
   ComponentReleasePlanSchema,
 } from '../plan/component-plan-contract.ts';
 import { executeEveryReleaseGate, executeReleaseGates } from '../plan/gate-execution.ts';
+import { RELEASE_GATE_USAGE } from '../release/command-usages.ts';
 import { writeTransportGateEvidence } from '../transports/gate-evidence.ts';
 import { generateBeforeGates } from './gate-generation.ts';
 import { releaseRunnerProgram } from './release-runner-program.ts';
@@ -17,15 +18,6 @@ import {
   runnerOfContext,
 } from './runner-command.ts';
 import { withRunnerNodeRunPlace } from './runner-run-place.ts';
-
-export const RELEASE_GATE_USAGE = [
-  'Usage: devkit release gate [--local] [--plan <json>] [--evidence-out <file>] [--exclude-gates <json>]',
-  '',
-  '  --local                 probe this machine for a retired-deployment handoff before running gates',
-  '  --plan <json>           execute only the gates selected by a component release plan',
-  '  --evidence-out <file>   run source-side gates and write transport gate evidence to <file>',
-  '  --exclude-gates <json>  exclude listed component gate ids (cannot combine with --plan or --evidence-out)',
-].join('\n');
 
 /**
  * `gate` of a project bound to its node: without `--local` the gates also ask that node whether a

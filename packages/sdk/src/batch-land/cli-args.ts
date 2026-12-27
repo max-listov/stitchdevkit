@@ -12,7 +12,7 @@ import {
 } from './contract.ts';
 
 export const BATCH_LAND_USAGE = [
-  'Usage: devkit-land <prepare|apply> [options]',
+  'Usage: devkit land <prepare|apply> [options]',
   '',
   'Commands:',
   '  prepare  Build a batch-land-manifest/v1 JSON manifest from staged files',
@@ -324,7 +324,7 @@ export function parseApplyArgs(args: readonly string[]): ParseApplyArgsResult {
   };
 }
 
-/** Render a concise multi-line operator report for `devkit-land apply` without `--json`. */
+/** Render a concise multi-line operator report for `devkit land apply` without `--json`. */
 export function formatHumanBatchLandReport(report: BatchLandReport): string {
   const lines: string[] = [
     `batch-land ${report.mode}: ${report.status} (observer: ${report.observerStatus})`,

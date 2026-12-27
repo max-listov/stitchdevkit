@@ -2,7 +2,10 @@ import { createPublicKey, generateKeyPairSync, verify } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../../test/fixtures/temp-root.ts';
-import type { LibraryReleaseDeclaration, VerifyAssets } from '../../src/library/index.ts';
+import type {
+  LibraryReleaseDeclaration,
+  VerifyAssets,
+} from '../../src/library/contract.ts';
 
 /*
  * A library of two tags for the publication primitive's tests: `v<version>` carries the library and

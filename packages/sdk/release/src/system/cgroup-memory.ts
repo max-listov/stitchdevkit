@@ -3,13 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { freemem } from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
-import { isMissing } from '../../../src/fs-presence.ts';
-import {
-  commandText,
-  presenceOf,
-  readTextOrNull,
-  runFiniteCommand,
-} from '../../../src/index.ts';
+import { commandText, runFiniteCommand } from '../../../src/command.ts';
+import { isMissing, presenceOf, readTextOrNull } from '../../../src/fs-presence.ts';
 
 /**
  * What the kernel's reclaim can take back from a cgroup, by class, as `memory.stat` states it.
@@ -98,6 +93,15 @@ async function counters(directory: string) {
     ),
   );
 }
+/** What a cgroup uses and reclaim cannot take back; `null` when the kernel does not say. */
+export async function measureCgroupUse(
+  group: string,
+  cgroupRoot = '/sys/fs/cgroup',
+): Promise<number | null> {
+  const [, current, stat] = await counters(path.join(cgroupRoot, group));
+  const used = bytes(current);
+  return used === null ? null : Math.max(0, used - reclaimableFromStat(stat, used).total);
+}
 /** One cgroup hierarchy reader; local residual admission never credits its own use. */
 export async function measureCgroupMemoryRoom(input: {
   group: string;
@@ -117,12 +121,8 @@ export async function measureCgroupMemoryRoom(input: {
   if (input.own) {
     const ownDirectory = path.join(root, input.own);
     if (ownDirectory.startsWith(`${directory}/`)) {
-      const [, current, stat] = await counters(ownDirectory);
       /* The run's own use is measured by the same definition as the slice's, or the two sides subtract different things. */
-      ownUse = Math.max(
-        0,
-        (bytes(current) ?? 0) - reclaimableFromStat(stat, bytes(current) ?? 0).total,
-      );
+      ownUse = (await measureCgroupUse(input.own, root)) ?? 0;
     }
   }
   let answer: CgroupMemoryRoom = { status: 'unlimited' };

@@ -13,6 +13,7 @@ import path from 'node:path';
 import { writeFileExactMode } from 'stitchdevkit';
 import { requireProcess, runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { devkitVersion } from '../../src/devkit-version.ts';
 import { NODE_ROOT_ENVIRONMENT } from '../../src/node-target-root.ts';
 import { installHostApps } from '../src/host-apps/install.ts';
 import { runHostAppsInstallCli } from '../src/host-apps/install-cli.ts';
@@ -37,6 +38,19 @@ const buildBinary = cachedBuildBinary({
 });
 
 describe('host apps standalone command publication', () => {
+  test('asked by the compiled program, a node gets that program and nothing is compiled', async () => {
+    const targetRoot = await tempRoot.shortRoot('ha-itself-');
+    const receipt = await installHostApps({
+      packageRoot: '/$bunfs/root',
+      targetRoot,
+      nodeId: 'node-gamma',
+    });
+    expect(receipt.version).toBe(devkitVersion());
+    expect(
+      (await readFile(receipt.binary.path)).equals(await readFile(process.execPath)),
+    ).toBe(true);
+  });
+
   test('atomically publishes standalone command and boot oneshot in a host-shaped root', async () => {
     const targetRoot = await tempRoot.shortRoot('ha-');
     /* Both services are declared, which is what makes them exist at all. */
@@ -442,10 +456,10 @@ describe('host apps standalone command publication', () => {
       }),
     ).toBe(0);
     expect(JSON.parse(output)).toEqual(receipt);
-    expect(
+    await expect(
       runHostAppsInstallCli({ args: [], uid: 1, install: async () => receipt }),
     ).rejects.toThrow('requires the host root privilege boundary');
-    expect(runHostAppsInstallCli({ args: ['unexpected'], uid: 0 })).rejects.toThrow(
+    await expect(runHostAppsInstallCli({ args: ['unexpected'], uid: 0 })).rejects.toThrow(
       'Usage:',
     );
     /*

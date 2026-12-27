@@ -66,7 +66,13 @@ variable; the variables that name the invocation (`npm_lifecycle_*`, the shell's
 session's own, DevKit's `DEVKIT_*` run coordination) are left out. The plan's source gates must be
 among those the run ran, and a full plan counts only a run that restored no gate cache. A gate
 declared `reads: ['network']` is never recorded or counted, nor is a run that read a retired
-deployment's handover. Anything short of a match runs the gates as before and says why in one line
+deployment's handover.
+
+The commit DevKit makes to name a calendar version keeps the green run of the commit it stands on:
+it differs by the version and its notes alone, and the line says so (`… on this tree before version
+2026.12.26.1 was written`). A commit hook that changed anything else in it, or any other commit after
+the run, makes the gates run. A gate that judges the version or the notes of a release declares
+`reads: ['version']`, and then a run from before they were written is not counted. Anything short of a match runs the gates as before and says why in one line
 (`→ source gates: run (…)`); a counted run says which (`→ source gates: counted the green run …`),
 and the sealed evidence names it (`provenance.reusedFrom`) rather than presenting it as this
 invocation's run. There is no age limit: the environment is part of the key. Measured on one

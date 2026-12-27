@@ -102,7 +102,7 @@ test('verified packed updater carries its native output graph without an install
       scratch,
     );
     expect(exitCode).toBe(1);
-    expect(stderr).toContain('Usage: devkit-update');
+    expect(stderr).toContain('Usage: devkit update');
     for (const dependency of dependencies)
       expect(stderr).not.toContain(`resolving package '${dependency}'`);
   } finally {

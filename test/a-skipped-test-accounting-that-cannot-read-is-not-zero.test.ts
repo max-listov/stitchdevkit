@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import { writeFileExactMode } from 'stitchdevkit';
+import { writeFileExactMode } from '../packages/sdk/src/exact-mode-file.ts';
 import { coverageResultsFile, skippedTests } from '../scripts/coverage-test-report.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 

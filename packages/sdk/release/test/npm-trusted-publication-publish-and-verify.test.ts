@@ -4,10 +4,10 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import {
   type NpmCommandRunner,
   type NpmRegistryFetch,
-  publishTrustedNpmPackages,
   SLSA_PROVENANCE_PREDICATE_TYPE,
-  verifyTrustedNpmPackages,
-} from '../src/npm/index.ts';
+} from '../src/npm/contracts.ts';
+import { publishTrustedNpmPackages } from '../src/npm/publish.ts';
+import { verifyTrustedNpmPackages } from '../src/npm/verify.ts';
 import {
   BASE_SOURCE,
   buildAttestationBundle,

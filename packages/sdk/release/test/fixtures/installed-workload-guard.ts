@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { runNodeWorkload } from '../../src/run/workload.ts';
+import { writeNodeSettings } from './node-settings.ts';
 
 /** Execute the installed multicall guard with a disposable node declaration. */
 export async function runInstalledWorkloadGuard(input: {
@@ -21,17 +22,11 @@ export async function runInstalledWorkloadGuard(input: {
         stateRoot: path.join(root, 'admissions'),
       }),
     ),
-    writeFile(
-      path.join(root, 'run-envelope.json'),
-      JSON.stringify({
-        schema: 'node-run-envelope/v2',
-        policy: {
-          budget: { memoryMb: 256, cpuPercent: 100, scratchMb: 8 },
-          concurrentRuns: 1,
-          placement: { manager: 'system', slice: 'system.slice' },
-        },
-      }),
-    ),
+    writeNodeSettings(root, {
+      'run-budget': { memoryMb: 256, cpuPercent: 100, scratchMb: 8 },
+      places: 1,
+      'run-slice': { slice: 'system.slice' },
+    }),
   ]);
   return runNodeWorkload({
     label: 'installed-guard',

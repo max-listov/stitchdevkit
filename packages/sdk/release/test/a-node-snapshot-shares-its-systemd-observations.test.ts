@@ -359,7 +359,7 @@ test('unit-role, checkout-path, declaration-store and profile memos observe edit
   expect((await store.read(stateRoot)).refused).toHaveLength(1);
 
   // Profile memo reads edits immediately.
-  const profileFile = path.join(root, 'apps-profile.json');
+  const profileFile = path.join(root, 'profile.json');
   await writeFile(
     profileFile,
     JSON.stringify({

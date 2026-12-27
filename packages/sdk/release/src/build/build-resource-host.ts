@@ -2,17 +2,13 @@ import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { cpus, totalmem } from 'node:os';
 import path from 'node:path';
 import { sha256Hex } from '../../../src/canonical-json.ts';
-import {
-  commandText,
-  mkdirExactMode,
-  presenceOf,
-  readdirOrEmpty,
-  runFiniteCommand,
-} from '../../../src/index.ts';
+import { commandText, runFiniteCommand } from '../../../src/command.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { presenceOf, readdirOrEmpty } from '../../../src/fs-presence.ts';
 import { parseProperties, scalarProperty } from '../foreign-text/systemctl.ts';
 import { withKernelFileLock } from '../system/kernel-file-lock.ts';
+import type { BuildResourcePolicy } from './build-resource-contract.ts';
 import { BUILD_ENFORCEMENT_PLATFORM } from './build-resource-enforcement.ts';
-import type { BuildResourcePolicy } from './build-resource-policy.ts';
 
 /** Bounded control commands never inherit consumer PATH or environment. */
 export async function buildSystemctl(

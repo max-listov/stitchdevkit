@@ -29,6 +29,7 @@ import {
   type ReleaseMemory,
   releaseMemoryListDrift,
 } from '../packages/sdk/release/src/node/policy/release-memory-contract.ts';
+import { writeNodeSettings } from '../packages/sdk/release/test/fixtures/node-settings.ts';
 import { runProcess } from './fixtures/run-process.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
@@ -112,11 +113,11 @@ async function returnedStands(records: string): Promise<string[][]> {
 }
 
 const memory: ReleaseMemory = {
-  schema: 'release-memory/v1',
   pauseSystemd: [
     { unit: 'stand-frontend.service', reason: 'dev frontend holds 2.3 GB' },
     { unit: 'stand-backend.service', reason: 'dev backend' },
   ],
+  keepSystemd: [],
   systemdSlice: 'dev-stands.slice',
 };
 
@@ -353,26 +354,13 @@ test('a release that pauses nothing writes nothing', async () => {
   expect(calls).toEqual([]);
 });
 
-test('a machine without the file lets a release pause nothing; a malformed or legacy pausePm2 file is refused', async () => {
+test('a machine that names no stand lets a release pause nothing; a list of another form is refused', async () => {
   const root = await tempRoot('release-memory-');
   expect(readReleaseMemory(root)).toBeNull();
-  await writeFile(
-    path.join(root, 'release-memory.json'),
-    JSON.stringify({
-      schema: 'release-memory/v1',
-      pauseSystemd: [{ unit: 'x.service' }],
-    }),
-  );
-  expect(() => readReleaseMemory(root)).toThrow('release-memory-unreadable');
-
-  await writeFile(
-    path.join(root, 'release-memory.json'),
-    JSON.stringify({
-      schema: 'release-memory/v1',
-      pausePm2: [{ name: 'legacy-stand', reason: 'removed supervisor' }],
-    }),
-  );
-  expect(() => readReleaseMemory(root)).toThrow('release-memory-unreadable');
+  await writeNodeSettings(root, { 'pause-stands': { 'x.service': 7 } });
+  expect(() => readReleaseMemory(root)).toThrow('node-settings-unreadable');
+  await writeNodeSettings(root, { 'pause-stands': ['x.service'] });
+  expect(() => readReleaseMemory(root)).toThrow('node-settings-unreadable');
 });
 
 test('a returned stand systemd gave up on is started once more, and named when it falls again', async () => {
@@ -669,12 +657,12 @@ test('a list that parted from systemd names the stands on each side, and one tha
   expect(drift?.absent).toEqual(['stand-frontend.service']);
   expect(drift?.unlisted).toEqual(['stand-worker.service', 'stand-api.service']);
   expect(drift?.said).toBe(
-    'release-memory.json names stand-frontend.service, which systemd does not have loaded; systemd slice dev-stands.slice holds stand-worker.service, stand-api.service, which release-memory.json does not name and no release pauses',
+    "the node's settings name stand-frontend.service, which systemd does not have loaded; systemd slice dev-stands.slice holds stand-worker.service, stand-api.service, which neither pause-stands nor keep-stands names",
   );
   expect(
     (await releaseMemoryListDrift(memory, probe(['stand-backend.service'])))?.said,
   ).toBe(
-    'release-memory.json names stand-frontend.service, which systemd does not have loaded',
+    "the node's settings name stand-frontend.service, which systemd does not have loaded",
   );
 });
 
@@ -718,16 +706,12 @@ test('a stand the machine keeps through a release is neither paused nor named as
 
 test('a stand both paused and kept is refused when the file is read', async () => {
   const root = await tempRoot('release-memory-keep-');
-  await writeFile(
-    path.join(root, 'release-memory.json'),
-    JSON.stringify({
-      schema: 'release-memory/v1',
-      pauseSystemd: [{ unit: 'stand-voice.service', reason: 'dev stand' }],
-      keepSystemd: [{ unit: 'stand-voice.service', reason: 'the owner works with it' }],
-    }),
-  );
+  await writeNodeSettings(root, {
+    'pause-stands': { 'stand-voice.service': 'dev stand' },
+    'keep-stands': { 'stand-voice.service': 'the owner works with it' },
+  });
   expect(() => readReleaseMemory(root)).toThrow(
-    'keepSystemd.0.unit: stand-voice.service is both paused and kept; a stand is in one list',
+    'stand-voice.service is in pause-stands and in keep-stands; a service is paused or kept',
   );
 });
 
@@ -878,8 +862,9 @@ test('pause records, context sidecars, and history keep exact group-readable mod
     };
     const session = await pauseStandsForRun({
       memory: {
-        schema: 'release-memory/v1',
         pauseSystemd: [{ unit: 'stand-frontend.service', reason: 'holds memory' }],
+        keepSystemd: [],
+        systemdSlice: null,
       },
       systemd,
       report: () => {},

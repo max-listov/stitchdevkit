@@ -5,6 +5,7 @@ import {
   unsettledServingMessage,
 } from '../plan/serving-composition.ts';
 import { ServingCompositionRefusal } from '../plan/serving-composition-refusal.ts';
+import { operatorLine } from './command-output.ts';
 import { createReleaseLayout, getActiveReleaseSha } from './layout.ts';
 import { readReleaseMetadata, writeReleaseMetadata } from './metadata.ts';
 import type { ReleaseOptions } from './options-schema.ts';
@@ -68,7 +69,7 @@ export async function clearUnsettledInitialRelease(
       `refused to clear unsettled initial release ${activeSha} automatically (${reason}); ${unsettledServingMessage(environment)}`,
     );
   }
-  console.log(
+  operatorLine(
     `↷ cleared unsettled initial release ${activeSha.slice(0, 7)} before deploying ${options.sha.slice(0, 7)}`,
   );
   return true;

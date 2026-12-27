@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { GitShaSchema, UtcInstantSchema } from '../../../src/index.ts';
+import { GitShaSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
 
 /** The node registry publication boundary, independent of activation and a Git mirror. */
 export const RuntimePublicationEvidenceSchema = z

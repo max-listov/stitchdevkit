@@ -40,6 +40,9 @@ export const RELEASE_ROOT: PublicList = {
     'binds a materialized retired-deployment handoff to the gated repository root so unit tests on synthetic Git checkouts stay isolated',
   TRAFFIC_SWITCH_ADDRESS_ENV:
     'canonical environment variable carrying the node traffic-switch listen address into managed systemd units for role-to-role HTTP calls',
+  RELEASE_GATE_HANDOFF_DIR_ENV:
+    'canonical environment variable carrying the revision-bound candidate handoff directory from database-reading gates to candidate activation',
+  releaseGateHandoffDir: null,
   RetiredDeploymentHandoffSchema:
     'validates the sealed retired-deployment handoff JSON issued during relocated deployment source gates',
   RetiredDeploymentHandoff: TYPE_BESIDE,
@@ -366,8 +369,6 @@ export const RELEASE_ROOT: PublicList = {
   RunWaiter: TYPE_BESIDE,
   runQueueFile:
     'the file a reader that does not import the package reads the line from, beside run-admissions.json',
-  orderRunWaiters:
-    'a reader that holds the line in its own hands puts it in the order the place is given in',
   defineDesktopRelease:
     'a project declares its Mac application and runs desktop prepare, verify, smoke and publish from its runner',
   DesktopRelease: TYPE_BESIDE,
@@ -505,17 +506,15 @@ export const RELEASE_ROOT: PublicList = {
     'verifies live HTTP delivery of a published artifact manifest and every archive it advertises',
   /* Actor, observability, changelog summaries, work items and availability policy. */
   parseActorSpec: 'parses an operator or CI --actor specification into a validated Actor',
-  Actor: TYPE_BESIDE,
-  ActorSchema:
-    'validates structured initiator identity across deploys, rollbacks, publications, runs and app control records',
+  Actor: null,
+  ActorSchema: null,
   ReleaseAttemptNumber: TYPE_BESIDE,
   ReleaseAttemptNumberSchema:
     'validates consecutive attempt counters on release and publication journals',
   MuxSessionActorInfo: SIGNATURE_TYPE,
   resolveActor:
     'resolves Actor deterministically from explicit input, environment, session file, CI or interactive TTY',
-  resolveActorAsync:
-    'resolves Actor with bounded local stitchmux whois enrichment when running inside a managed session',
+  resolveActorAsync: null,
   ReleaseMigrationsAudit: TYPE_BESIDE,
   ReleaseMigrationsAuditSchema:
     'validates structured database migration audits distinguishing applied, none, not-applicable and not-measured',
@@ -530,12 +529,11 @@ export const RELEASE_ROOT: PublicList = {
     'validates non-overlapping deploy-only vs full-pipeline timing breakdowns on release records',
   AvailabilityPolicySubject: TYPE_BESIDE,
   AvailabilityPolicySubjectSchema:
-    'validates availability-policy inspection inputs shared between release:check and devkit-doctor',
+    'validates availability-policy inspection inputs shared between release:check and devkit doctor',
   AvailabilityPolicyVerdict: TYPE_BESIDE,
   AvailabilityPolicyVerdictSchema:
-    'validates availability-policy verdicts shared between release:check and devkit-doctor',
-  inspectAvailabilityMeasurementPolicy:
-    'judges availability measurement and switching strategy policy for HTTP services and background workers',
+    'validates availability-policy verdicts shared between release:check and devkit doctor',
+  inspectAvailabilityMeasurementPolicy: null,
   CHANGELOG_SUMMARY_MAX_CHARS:
     'maximum length of the single-paragraph changelog summary required above version bullets',
   CHANGELOG_SUMMARY_MIN_CHARS:
@@ -551,8 +549,7 @@ export const RELEASE_ROOT: PublicList = {
   ReleaseSummaryPolicy: TYPE_BESIDE,
   ReleaseSummaryPolicySchema:
     'validates per-unit changelog summary enforcement policy (required or optional)',
-  validateChangelogSummary:
-    'validates a changelog summary paragraph against length, newline and plain-text constraints',
+  validateChangelogSummary: null,
   collectAutoReleaseIntent:
     'seals an auto-collected V2 release intent from tasks closed between the previous and target release',
   collectClosedWorkItems:

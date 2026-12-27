@@ -1,11 +1,9 @@
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
-import { orNullWhenAbsent } from '../../../../src/index.ts';
+import { orNullWhenAbsent } from '../../../../src/fs-presence.ts';
 import { setDeploymentPortQuarantine } from '../../deployment/reservation-release.ts';
-import {
-  type NodePlaneManifest,
-  publishNodePlaneManifest,
-} from '../../node/read/plane-manifest.ts';
+import { publishNodePlaneManifest } from '../../node/read/plane-manifest.ts';
+import type { NodePlaneManifest } from '../../node/read/plane-manifest-schema.ts';
 import {
   type NodeEngineFreshness,
   readNodeEngineFreshness,

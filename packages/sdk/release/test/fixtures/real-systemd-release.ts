@@ -2,7 +2,8 @@ import { chmod, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { runProcess, runProcessSync } from '../../../../../test/fixtures/run-process.ts';
-import { mkdirExactMode, writeFileExactMode } from '../../../src/index.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { writeFileExactMode } from '../../../src/exact-mode-file.ts';
 import { createSystemdSupervisor } from '../../src/adapters/systemd.ts';
 import {
   createSystemdHostDriver,
@@ -27,10 +28,8 @@ import {
 import { ReleaseOptionsSchema } from '../../src/engine/options-schema.ts';
 import { materializeRuntimeState } from '../../src/engine/runtime-state.ts';
 import { createRuntimeGeneration } from '../../src/runtime/generation.ts';
-import {
-  createRevisionBoundSystemdUnits,
-  revisionBoundSystemdUnitArtifactPath,
-} from '../../src/supervisor/systemd-boot-binding.ts';
+import { writeReleaseUnit } from '../../src/runtime/manifest-build.ts';
+import { createRevisionBoundSystemdUnits } from '../../src/supervisor/systemd-boot-binding.ts';
 import { boundReleaseProject } from './bound-release-project.ts';
 import { portableProject } from './portable-project.ts';
 import {
@@ -406,9 +405,7 @@ export async function prepareProbeRelease(
     releaseSha: sha,
     issuedPorts: undefined,
   })) {
-    const artifact = revisionBoundSystemdUnitArtifactPath(layout.releaseRoot, unit.unit);
-    await mkdirExactMode(path.dirname(artifact), { mode: 0o755, recursive: true });
-    await writeFileExactMode(artifact, unit.contents, { mode: 0o644 });
+    await writeReleaseUnit(layout.releaseRoot, unit);
   }
   await writeProbeSchedules(deployment, layout, sha);
   await materializeRuntimeState({

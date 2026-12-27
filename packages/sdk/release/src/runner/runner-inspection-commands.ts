@@ -1,37 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { artifactFilesHeld } from '../artifact/hermetic-artifact.ts';
+import { loadOnDemand } from '../../../src/load-on-demand.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
 import { releaseRuntimeRoot } from '../contract/project-schema.ts';
-import { staticServingOf } from '../contract/static-site.ts';
-import {
-  readReleaseControlStatus,
-  requestReleaseCancellation,
-} from '../engine/control.ts';
 import { deployLockFile } from '../engine/layout.ts';
-import {
-  readReleaseArtifactManifest,
-  releaseHeldByNode,
-} from '../engine/release-artifact.ts';
 import { assertCanonicalRuntimeRoot } from '../engine/runtime-root-canonical.ts';
-import { assertSealedPlanFits } from '../engine/sealed-plan-admission.ts';
-import { installedEffectiveConfig } from '../engine/stages/activation-route-surface.ts';
-import { prepareFirstHostNode } from '../node/first-host-prepare.ts';
-import {
-  appendObservationEvent,
-  compactObservationJournal,
-  readObservationJournal,
-} from '../node/observation/observation-journal.ts';
-import { recordOperatorOutcomes } from '../node/observation/operator-outcome-record.ts';
-import { ServingCompositionRefusal } from '../plan/serving-composition-refusal.ts';
-import { createActiveRuntimeManifestInventoryReader } from '../read-only/active-runtime-manifest-inventory.ts';
-import { createReleaseLogArtifactReader } from '../release/log-artifact.ts';
-import { reconcileVerifiedReleaseEvents } from '../release/verified-release-event.ts';
-import { createVerifiedReleaseReceiptReader } from '../release/verified-release-receipt.ts';
-import { servedSitePages } from '../static-site/site-addresses.ts';
-import { inspectStaticSiteHost } from '../static-site/static-site-host-readiness.ts';
 import type { RunnerCommand } from './runner-command.ts';
-import { nodeObservationStateRootOfThisMachine } from './runner-node-context.ts';
 
 /** The value that follows a flag, or nothing when the flag is not there. */
 function optionValue(args: readonly string[], flag: string): string | undefined {
@@ -45,6 +19,7 @@ function optionValues(args: readonly string[], flag: string): string[] {
 }
 
 /** The reads and journal operations a node asks of a release runtime root; each prints one JSON document. */
+// load-on-demand: launcher scalar queries (`launcher-settings`, `lock-file`, `runtime-root`) run on every deploy and must not pull nginx, journal, or artifact readers into startup.
 export const INSPECTION_COMMANDS: Readonly<Record<string, RunnerCommand>> = {
   'lock-file': async ({ project }) => {
     /* The first question every node script asks before it writes, so the refusal comes first too. */
@@ -77,6 +52,9 @@ export const INSPECTION_COMMANDS: Readonly<Record<string, RunnerCommand>> = {
     ) {
       throw new Error('active-runtime-manifest-read accepts only --max-bytes VALUE');
     }
+    const { createActiveRuntimeManifestInventoryReader } = await loadOnDemand(
+      () => import('../read-only/active-runtime-manifest-inventory.ts'),
+    );
     console.log(
       JSON.stringify(
         await createActiveRuntimeManifestInventoryReader({
@@ -90,6 +68,9 @@ export const INSPECTION_COMMANDS: Readonly<Record<string, RunnerCommand>> = {
   'observation-read': async ({ project, args }) => {
     const after = args.includes('--after') ? optionValue(args, '--after') : null;
     const limit = optionValue(args, '--limit');
+    const { readObservationJournal } = await loadOnDemand(
+      () => import('../node/observation/observation-journal.ts'),
+    );
     const page = await readObservationJournal({
       runtimeRoot: releaseRuntimeRoot(project),
       afterCursor: after,
@@ -107,6 +88,9 @@ export const INSPECTION_COMMANDS: Readonly<Record<string, RunnerCommand>> = {
         'observation-receipt-read requires --cursor, --digest and --attempt',
       );
     }
+    const { createVerifiedReleaseReceiptReader } = await loadOnDemand(
+      () => import('../release/verified-release-receipt.ts'),
+    );
     console.log(
       JSON.stringify(
         await createVerifiedReleaseReceiptReader({
@@ -144,6 +128,9 @@ export const INSPECTION_COMMANDS: Readonly<Record<string, RunnerCommand>> = {
     if (!cursor || !sha256 || !attemptId) {
       throw new Error('release-log-read requires --cursor, --digest and --attempt');
     }
+    const { createReleaseLogArtifactReader } = await loadOnDemand(
+      () => import('../release/log-artifact.ts'),
+    );
     console.log(
       JSON.stringify(
         await createReleaseLogArtifactReader({
@@ -162,6 +149,9 @@ export const INSPECTION_COMMANDS: Readonly<Record<string, RunnerCommand>> = {
   'observation-append': async ({ project, args }) => {
     const event = args[1];
     if (!event) throw new Error('observation-append requires one JSON event');
+    const { appendObservationEvent } = await loadOnDemand(
+      () => import('../node/observation/observation-journal.ts'),
+    );
     console.log(
       JSON.stringify(
         await appendObservationEvent(releaseRuntimeRoot(project), JSON.parse(event)),
@@ -176,6 +166,11 @@ export const INSPECTION_COMMANDS: Readonly<Record<string, RunnerCommand>> = {
   'observation-operator-record': async ({ project, args, capabilities }) => {
     const file = optionValue(args, '--events-file');
     if (!file) throw new Error('observation-operator-record requires --events-file FILE');
+    const [{ recordOperatorOutcomes }, { nodeObservationStateRootOfThisMachine }] =
+      await Promise.all([
+        loadOnDemand(() => import('../node/observation/operator-outcome-record.ts')),
+        loadOnDemand(() => import('./runner-node-context.ts')),
+      ]);
     console.log(
       JSON.stringify(
         await recordOperatorOutcomes({
@@ -191,6 +186,9 @@ export const INSPECTION_COMMANDS: Readonly<Record<string, RunnerCommand>> = {
     );
   },
   'observation-compact': async ({ project, args }) => {
+    const { compactObservationJournal } = await loadOnDemand(
+      () => import('../node/observation/observation-journal.ts'),
+    );
     console.log(
       JSON.stringify(
         await compactObservationJournal({
@@ -201,6 +199,9 @@ export const INSPECTION_COMMANDS: Readonly<Record<string, RunnerCommand>> = {
     );
   },
   'observation-reconcile': async ({ project }) => {
+    const { reconcileVerifiedReleaseEvents } = await loadOnDemand(
+      () => import('../release/verified-release-event.ts'),
+    );
     console.log(
       JSON.stringify(await reconcileVerifiedReleaseEvents(releaseRuntimeRoot(project))),
     );
@@ -208,6 +209,9 @@ export const INSPECTION_COMMANDS: Readonly<Record<string, RunnerCommand>> = {
   cancel: async ({ project, args }) => {
     const sha = optionValue(args, '--sha');
     if (!sha) throw new Error('cancel --sha requires the active release SHA');
+    const { requestReleaseCancellation } = await loadOnDemand(
+      () => import('../engine/control.ts'),
+    );
     const control = await requestReleaseCancellation({
       runtimeRoot: releaseRuntimeRoot(project),
       sha,
@@ -224,10 +228,25 @@ export const INSPECTION_COMMANDS: Readonly<Record<string, RunnerCommand>> = {
     const artifactRoot = optionValue(args, '--release-artifact');
     if (!artifactRoot)
       throw new Error('artifact-held --release-artifact requires the staged artifact');
+    const [
+      { readReleaseArtifactManifest, releaseHeldByNode },
+      { artifactFilesHeld },
+      { staticServingOf },
+    ] = await Promise.all([
+      loadOnDemand(() => import('../engine/release-artifact.ts')),
+      loadOnDemand(() => import('../artifact/hermetic-artifact.ts')),
+      loadOnDemand(() => import('../contract/static-site.ts')),
+    ]);
     const manifest = await readReleaseArtifactManifest(artifactRoot);
     /* A plan this node sealed the commit's release for differently is refused before any byte travels. */
     const planFile = optionValue(args, '--plan-file');
     if (planFile) {
+      const [{ assertSealedPlanFits }, { ServingCompositionRefusal }] = await Promise.all(
+        [
+          loadOnDemand(() => import('../engine/sealed-plan-admission.ts')),
+          loadOnDemand(() => import('../plan/serving-composition-refusal.ts')),
+        ],
+      );
       try {
         await assertSealedPlanFits({
           runtimeRoot: releaseRuntimeRoot(project),
@@ -259,20 +278,25 @@ export const INSPECTION_COMMANDS: Readonly<Record<string, RunnerCommand>> = {
       throw new Error(
         'artifact-held --site-domain names a site this project does not serve',
       );
+    let served: unknown = null;
+    if (siteDomains.length > 0 && serving !== null) {
+      const [{ servedSitePages }, { installedEffectiveConfig }] = await Promise.all([
+        loadOnDemand(() => import('../static-site/site-addresses.ts')),
+        loadOnDemand(() => import('../engine/stages/activation-route-surface.ts')),
+      ]);
+      served = await servedSitePages({
+        runtimeRoot: releaseRuntimeRoot(project),
+        domains: siteDomains,
+        rules: serving,
+        effectiveConfig: installedEffectiveConfig,
+      });
+    }
     console.log(
       JSON.stringify({
         schema: 'artifact-held/v2',
         release: heldRoot === null ? null : path.basename(heldRoot),
         held: await artifactFilesHeld(heldRoot, manifest),
-        served:
-          siteDomains.length === 0 || serving === null
-            ? null
-            : await servedSitePages({
-                runtimeRoot: releaseRuntimeRoot(project),
-                domains: siteDomains,
-                rules: serving,
-                effectiveConfig: installedEffectiveConfig,
-              }),
+        served,
       }),
     );
   },
@@ -281,7 +305,39 @@ export const INSPECTION_COMMANDS: Readonly<Record<string, RunnerCommand>> = {
     const domains = optionValues(args, '--domain');
     if (domains.length === 0)
       throw new Error('site-readiness --domain requires the names of the site');
+    const { inspectStaticSiteHost } = await loadOnDemand(
+      () => import('../static-site/static-site-host-readiness.ts'),
+    );
     console.log(JSON.stringify(await inspectStaticSiteHost({ project, domains })));
+  },
+  /* The names of a site on this node with a certificate; takes the locks of nginx and of the profile itself. */
+  'site-address': async ({ project, args, capabilities }) => {
+    const domains = optionValues(args, '--domain');
+    if (domains.length === 0)
+      throw new Error('site-address --domain requires the names of the site');
+    const { targetRoot } = capabilities;
+    const { issueSiteAddressHere } = await loadOnDemand(
+      () => import('../node/address/this-node.ts'),
+    );
+    console.log(
+      JSON.stringify(
+        await issueSiteAddressHere({
+          project,
+          domains,
+          ...(targetRoot === undefined ? {} : { targetRoot }),
+        }),
+      ),
+    );
+  },
+  /* The private file of the deployment, from one staged beside the runner; prints names, no value. */
+  'install-environment': async ({ project, args }) => {
+    const file = optionValue(args, '--file');
+    const { installEnvironmentFile } = await loadOnDemand(
+      () => import('../cli/env-file.ts'),
+    );
+    console.log(
+      JSON.stringify(await installEnvironmentFile(project.environmentFile, file ?? null)),
+    );
   },
   /*
    * Idempotent first-host provisioning: bare repository, runtime/state roots and empty product registry.
@@ -289,9 +345,15 @@ export const INSPECTION_COMMANDS: Readonly<Record<string, RunnerCommand>> = {
    * hold the deployment lock (e.g. `runServingRunner({ lock: true })`) so it cannot race a release.
    */
   'prepare-first-host': async ({ project }) => {
+    const { prepareFirstHostNode } = await loadOnDemand(
+      () => import('../node/first-host-prepare.ts'),
+    );
     console.log(JSON.stringify(await prepareFirstHostNode({ project })));
   },
   'control-status': async ({ project }) => {
+    const { readReleaseControlStatus } = await loadOnDemand(
+      () => import('../engine/control.ts'),
+    );
     console.log(
       JSON.stringify(await readReleaseControlStatus(releaseRuntimeRoot(project))),
     );

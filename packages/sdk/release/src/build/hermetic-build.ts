@@ -1,6 +1,6 @@
 import { lstat, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { orNullWhenAbsent, readTextOrNull } from '../../../src/index.ts';
+import { orNullWhenAbsent, readTextOrNull } from '../../../src/fs-presence.ts';
 import { compareCodeUnits } from '../artifact/artifact-path.ts';
 import { walkOutputTree } from '../artifact/output-tree-walk.ts';
 import { assertPortableArtifactFileBudget } from '../artifact/portable-artifact-limits.ts';

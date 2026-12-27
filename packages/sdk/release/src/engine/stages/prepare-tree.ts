@@ -10,8 +10,8 @@ import {
 } from 'node:fs/promises';
 import path from 'node:path';
 import { sha256Hex } from '../../../../src/canonical-json.ts';
-import { isMissing } from '../../../../src/fs-presence.ts';
-import { fileSha256, lstatOrNull, orNullWhenAbsent } from '../../../../src/index.ts';
+import { fileSha256 } from '../../../../src/file-sha256.ts';
+import { isMissing, lstatOrNull, orNullWhenAbsent } from '../../../../src/fs-presence.ts';
 import type { GateCreatedOutputEvidence } from './prepare-types.ts';
 
 function assertLexicalDescendant(root: string, target: string, label: string): void {

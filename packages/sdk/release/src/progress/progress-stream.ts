@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { isMissing } from '../../../src/fs-presence.ts';
+import { operatorLine } from '../engine/command-output.ts';
 import {
   RELEASE_PROGRESS_HEARTBEAT_MS,
   RELEASE_PROGRESS_SCHEMA,
@@ -89,7 +90,7 @@ export class ReleaseProgress {
   emit(body: ReleaseProgressBody): ReleaseProgressEvent {
     const event = this.record(body);
     const line = renderReleaseProgress(event);
-    if (line !== null) (this.options.write ?? console.log)(line);
+    if (line !== null) (this.options.write ?? operatorLine)(line);
     return event;
   }
 

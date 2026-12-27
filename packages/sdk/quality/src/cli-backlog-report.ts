@@ -10,7 +10,7 @@ import type { ParticipantIdentityAudit } from './participant-identity-audit.ts';
 import { PASSPORT_FILE } from './passport-schema.ts';
 
 export const BACKLOG_USAGE = [
-  'Usage: devkit-quality backlog [root] [options]',
+  'Usage: devkit quality backlog [root] [options]',
   '',
   '  --write                     apply the repairs the check reported',
   '  --audit-participants       print the complete identity audit without repairs; cannot combine with --write',

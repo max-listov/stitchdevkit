@@ -105,7 +105,6 @@ export function buildReleaseStageLines(input: {
     const parts = [
       `total ${formatDurationPrecise(release.durationMs)}`,
       `stage ${release.stage ?? 'unknown'}`,
-      ...(release.eventsCount !== null ? [`${release.eventsCount} events`] : []),
     ];
     lines.push(paint(`(${parts.join(', ')})`, TUI_ANSI.dimText));
     return lines;

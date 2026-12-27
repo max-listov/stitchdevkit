@@ -186,15 +186,8 @@ export async function createInstalledRuntimeOwner(input: {
      * Who holds a port, read from the kernel's tables rather than by connecting:
      * a port that answers and a port somebody holds are different facts, and the
      * refusal this feeds has to be about the second one.
-     *
-     * Linux only, and deliberately absent elsewhere. The reader is `/proc/net/tcp`,
-     * and on a platform without it every table is unreadable — which the function
-     * reports as zero listeners, that is, as `free`. Wiring it there would turn «I
-     * cannot look» into «nobody is holding it», and a check that answers a
-     * confident wrong thing is worse than one that is not asked. Absent, the plan
-     * simply does not ask, which is what the option's absence means.
      */
-    ...(platform === 'linux' ? { probePort: probeLocalPort } : {}),
+    probePort: probeLocalPort,
     appsControl: controlAppsByCall(platform, { stateRoot: input.profile.stateRoot }),
     nodeId: input.profile.nodeId,
     bootId: await currentBoot(),

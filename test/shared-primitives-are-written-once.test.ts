@@ -276,11 +276,11 @@ const PRIMITIVES: readonly Primitive[] = [
     ].join('\n'),
   },
   {
-    rule: 'where launchctl lives is named by launchctl-stage',
-    owners: ['packages/sdk/release/src/supervisor/launchctl-stage.ts'],
+    rule: 'where launchctl lives is named by launchctl',
+    owners: ['packages/sdk/release/src/supervisor/launchctl.ts'],
     find: (program) => collect(program, (node) => literalText(node) === '/bin/launchctl'),
     bad: "const launchctl = '/bin/launchctl';",
-    good: "// '/bin/launchctl' is in launchctl-stage\nconst message = 'run /bin/launchctl print';",
+    good: "// '/bin/launchctl' is in launchctl.ts\nconst message = 'run /bin/launchctl print';",
   },
   {
     rule: 'where a header ends is decided by splitFrontmatter',

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile, readlink, rename, symlink, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
-import { isMissing, lstatOrNull, readTextOrNull } from '../../../../src/index.ts';
+import { isMissing, lstatOrNull, readTextOrNull } from '../../../../src/fs-presence.ts';
 import {
   runStageCommand,
   STAGE_COMMAND_CEILING_MS,

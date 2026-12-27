@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { lstatOrNull } from '../../../src/index.ts';
+import { lstatOrNull } from '../../../src/fs-presence.ts';
 import { isCanonicalRelativePosixPath } from '../contract/paths.ts';
 import {
   type OutputPreviousBuildAssetDigest,

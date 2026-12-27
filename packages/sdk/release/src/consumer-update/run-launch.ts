@@ -7,17 +7,21 @@ import {
   invalidGateDeclarationMessage,
   missingGateDeclarationMessage,
 } from '../../../src/consumer-update/install.ts';
-import { inspectConsumerUpdateAdoptionRequirement } from '../../../src/consumer-update/transaction.ts';
-import type { readConsumerSuiteIdentity } from '../../../src/consumer-update/update-target.ts';
 import {
-  createConsumerUpdateLaunch,
-  deliverConsumerUpdateAdmission,
-  prepareConsumerUpdateTarget,
-  readConsumerUpdateLease,
-  readInstalledConsumerUpdateController,
   readOriginHostLabel,
   readOriginIssuerNode,
-} from '../../../src/index.ts';
+} from '../../../src/consumer-update/origin-host.ts';
+import { deliverConsumerUpdateAdmission } from '../../../src/consumer-update/owner-admission.ts';
+import {
+  createConsumerUpdateLaunch,
+  prepareConsumerUpdateTarget,
+} from '../../../src/consumer-update/owner-launch.ts';
+import {
+  readConsumerUpdateLease,
+  readInstalledConsumerUpdateController,
+} from '../../../src/consumer-update/owner-state.ts';
+import { inspectConsumerUpdateAdoptionRequirement } from '../../../src/consumer-update/transaction.ts';
+import type { readConsumerSuiteIdentity } from '../../../src/consumer-update/update-target.ts';
 import { readHostAppsProfile } from '../host-apps/profile.ts';
 import { createFittingWireClient } from '../node/service/wire-client-socket.ts';
 import { assertMayCallAnotherNode } from '../node/zone.ts';

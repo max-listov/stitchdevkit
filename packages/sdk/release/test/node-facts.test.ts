@@ -1,29 +1,23 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { withCompilerSlot } from '../../src/compiler-admission.ts';
 import { compilerThreadArguments } from '../../src/compiler-threads.ts';
-import { writeFileExactMode } from '../../src/exact-mode-file.ts';
+import { settleTogether } from '../../src/settle-together.ts';
 import type { ReleaseObservationIdentity } from '../src/contract/observation.ts';
 import {
   readLocalNodeProfile,
   readThisNodeDeploymentFacts,
   resolveReleaseNodeFacts,
 } from '../src/deployment/node-facts.ts';
-import { DEFAULT_ISSUED_DEPLOYMENT_BASE } from '../src/deployment/roots.ts';
+import { DEFAULT_ISSUED_DEPLOYMENT_BASE } from '../src/deployment/root-registry-file.ts';
 import { hostAppsPlatformPaths } from '../src/host-apps/paths.ts';
-import {
-  effectiveNodeProfile,
-  writeNodeProfileOnce,
-} from '../src/node/policy/node-profile-migration.ts';
 import { deploymentFactsCommand } from '../src/transports/node-ask.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 
 const tempRoot = temporaryRoots();
-const NODE_POLICY_CLI = path.resolve(import.meta.dir, '../src/node/policy/cli.ts');
-/* Written out, so a change of the words an operator is told to run is a change this test sees. */
-const WRITE_COMMAND = `printf '%s\\n' '{"schema":"node-profile/v1","appsRoot":"/srv","envRoot":"/etc"}' > node-profile.json && node-policy write --file node-profile.json`;
 const IDENTITY: ReleaseObservationIdentity = {
   schemaVersion: 1,
   projectId: 'shop',
@@ -31,13 +25,11 @@ const IDENTITY: ReleaseObservationIdentity = {
   environment: 'production',
 };
 
-async function nodeWithProfile(profile: object | string): Promise<string> {
+async function nodeWith(settings: Record<string, unknown>): Promise<string> {
   const targetRoot = await tempRoot('node-facts-');
-  const configDir = path.dirname(hostAppsPlatformPaths({ targetRoot }).profileFile);
-  await mkdir(configDir, { recursive: true });
-  await writeFile(
-    path.join(configDir, 'node-profile.json'),
-    typeof profile === 'string' ? profile : `${JSON.stringify(profile)}\n`,
+  await writeNodeSettings(
+    path.dirname(hostAppsPlatformPaths({ targetRoot }).profileFile),
+    settings,
   );
   return targetRoot;
 }
@@ -53,7 +45,6 @@ describe('what a node answers about a deployment', () => {
       identity: IDENTITY,
       environmentLink: '.env',
       nodeProfile: {
-        schema: 'node-profile/v1',
         appsRoot: path.join(root, 'apps'),
         envRoot: path.join(root, 'env'),
       },
@@ -63,83 +54,33 @@ describe('what a node answers about a deployment', () => {
     expect(Object.hasOwn(answer.facts, 'runtimeRoot')).toBe(false);
   });
 
-  test('a node without a profile, or with one it cannot read, is refused by name', async () => {
-    const bare = await tempRoot('node-facts-bare-');
-    await expect(
+  test('a node that names no folders answers with the default ones, and a value it cannot read is refused by name', async () => {
+    const answerOf = (targetRoot: string) =>
       readThisNodeDeploymentFacts({
         identity: IDENTITY,
         environmentLink: '.env',
-        targetRoot: bare,
-      }),
-    ).rejects.toThrow(
-      `this node holds no ${path.join(bare, 'etc/stitchdevkit/node-profile.json')}; write it from the layout the node already uses: ${WRITE_COMMAND}`,
+        targetRoot,
+      });
+    const bare = await answerOf(await tempRoot('node-facts-bare-'));
+    expect(bare.appsRoot).toBe(DEFAULT_ISSUED_DEPLOYMENT_BASE);
+    expect(bare.facts.environmentFile).toBe('/etc/shop/production.env');
+
+    const broken = await nodeWith({ 'apps-root': 'relative' });
+    expect(() => readLocalNodeProfile({ targetRoot: broken })).toThrow(
+      /^node-profile-invalid: .*apps-root/s,
     );
-    const broken = await nodeWithProfile({
-      schema: 'node-profile/v1',
-      appsRoot: 'relative',
-    });
-    await expect(readLocalNodeProfile({ targetRoot: broken })).rejects.toThrow(
-      /^node-profile-invalid: /,
-    );
-    /* Positive control: the same reader answers once the profile is sound. */
-    const sound = await nodeWithProfile({
-      schema: 'node-profile/v1',
-      appsRoot: '/srv/apps',
-      envRoot: '/etc/apps',
-    });
-    const answer = await readThisNodeDeploymentFacts({
-      identity: IDENTITY,
-      environmentLink: '.env',
-      targetRoot: sound,
-    });
+
+    const folders = { 'apps-root': '/srv/apps', 'env-root': '/etc/apps' };
+    const answer = await answerOf(await nodeWith(folders));
     expect(answer.appsRoot).toBe('/srv/apps');
     expect(answer.facts.environmentFile).toBe('/etc/apps/shop/production.env');
-    /* A profile that names no web server answers none; one that does answers it. */
+    /* A node that names no web server answers none; one that does answers it. */
     expect(Object.hasOwn(answer.facts, 'webServer')).toBe(false);
-    const serving = await nodeWithProfile({
-      schema: 'node-profile/v1',
-      appsRoot: '/srv/apps',
-      envRoot: '/etc/apps',
-      webServer: { user: 'nginx' },
-    });
-    expect(
-      (
-        await readThisNodeDeploymentFacts({
-          identity: IDENTITY,
-          environmentLink: '.env',
-          targetRoot: serving,
-        })
-      ).facts.webServer,
-    ).toEqual({ user: 'nginx' });
+    const serving = await answerOf(
+      await nodeWith({ ...folders, 'web-server': { user: 'nginx' } }),
+    );
+    expect(serving.facts.webServer).toEqual({ user: 'nginx' });
   });
-
-  test('the command the refusal names writes the profile, through node-policy, and the node then answers', async () => {
-    const bare = await tempRoot('node-facts-written-');
-    const configDir = path.join(bare, 'etc/stitchdevkit');
-    await mkdir(configDir, { recursive: true });
-    const bin = await tempRoot('node-facts-bin-');
-    /* The installed `node-policy`, pointed at the scratch node instead of this machine's /etc. */
-    await writeFileExactMode(
-      path.join(bin, 'node-policy'),
-      `#!/usr/bin/env bash\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(NODE_POLICY_CLI)} "$@" --to ${JSON.stringify(configDir)} --history-dir ${JSON.stringify(path.join(bare, 'history'))}\n`,
-      { mode: 0o755 },
-    );
-    const ran = await runProcess(
-      ['bash', '-c', WRITE_COMMAND],
-      await tempRoot('node-facts-cwd-'),
-      {
-        environmentWith: { PATH: `${bin}${path.delimiter}${Bun.env.PATH ?? ''}` },
-      },
-    );
-    expect(ran.exitCode).toBe(0);
-    const answer = await readThisNodeDeploymentFacts({
-      identity: IDENTITY,
-      environmentLink: '.env',
-      targetRoot: bare,
-    });
-    expect(answer.appsRoot).toBe(DEFAULT_ISSUED_DEPLOYMENT_BASE);
-    expect(answer.facts.environmentFile).toBe('/etc/shop/production.env');
-  }, 60_000);
 
   test('the release machine asks the installed command with the identity and nothing else', () => {
     expect(
@@ -167,7 +108,7 @@ test('the installed command reads the words the release machine asks it with', a
   /* This machine's own profile decides which answer comes; either one proves the words were read. */
   const answer = JSON.parse(asked.stdout || asked.stderr);
   if (asked.exitCode === 0) expect(answer.schema).toBe('deployment-facts-read/v1');
-  else expect(answer.error).toBe('node-profile-missing');
+  else expect(answer.error).toBe('node-profile-invalid');
   /* Negative control: a word the command does not know is refused before anything is read. */
   const misspelled = await runProcess(
     [
@@ -180,29 +121,6 @@ test('the installed command reads the words the release machine asks it with', a
   expect(misspelled.exitCode).toBe(2);
   expect(misspelled.stderr).toContain('Unknown option "--environment-link"');
 }, 60_000);
-
-describe('the node profile a running node is given once', () => {
-  test('writes the layout the node already uses, once, and never replaces a profile it holds', async () => {
-    const configDir = path.join(await tempRoot('node-profile-migration-'), 'etc');
-    const historyDir = path.join(path.dirname(configDir), 'history');
-    const now = new Date('2026-12-08T00:00:00.000Z');
-    const file = path.join(configDir, 'node-profile.json');
-    const written = await writeNodeProfileOnce({ configDir, historyDir, now });
-    expect(written.join('\n')).toContain(`${file}: written from`);
-    expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({
-      schema: 'node-profile/v1',
-      appsRoot: DEFAULT_ISSUED_DEPLOYMENT_BASE,
-      envRoot: '/etc',
-    });
-    expect(effectiveNodeProfile().appsRoot).toBe(DEFAULT_ISSUED_DEPLOYMENT_BASE);
-
-    /* An operator's own profile is the node's word: the migration leaves it alone. */
-    const own = `${JSON.stringify({ schema: 'node-profile/v1', appsRoot: '/data/apps', envRoot: '/etc/apps' })}\n`;
-    await writeFile(file, own);
-    expect(await writeNodeProfileOnce({ configDir, historyDir, now })).toEqual([]);
-    expect(await readFile(file, 'utf8')).toBe(own);
-  });
-});
 
 /*
  * The repository half is a type, so whether `explain`, `check` and the gate read a fact of a machine
@@ -222,7 +140,7 @@ describe('the repository half carries no machine field', () => {
     const dir = await tempRoot('repository-half-types-');
     const allowedFile = path.join(dir, 'allowed.ts');
     const forbiddenFile = path.join(dir, 'forbidden.ts');
-    await Promise.all([
+    await settleTogether([
       writeFile(
         allowedFile,
         `import type { RepositoryReleaseProject } from ${JSON.stringify(PROJECT)};\nexport const readId = (project: RepositoryReleaseProject) => project.id;\n`,

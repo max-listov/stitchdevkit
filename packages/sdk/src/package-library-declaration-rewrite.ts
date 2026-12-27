@@ -2,7 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseSync } from 'oxc-parser';
 import { moduleSpecifiers } from './module-specifiers.ts';
-import { inLibraryBatches } from './package-library-files.ts';
+import { forEachLibraryFile } from './package-library-files.ts';
 
 interface AstNode {
   type: string;
@@ -403,7 +403,7 @@ export async function rewriteEmittedDeclarations(
   const originals = new Map<string, string>();
   const normalized = new Map<string, string>();
 
-  await inLibraryBatches(resolvedFiles, async (file) => {
+  await forEachLibraryFile(resolvedFiles, async (file) => {
     const source = await readFile(file, 'utf8');
     originals.set(file, source);
     normalized.set(file, rewriteDeclarationSpecifiers(file, source));
@@ -444,7 +444,7 @@ export async function rewriteEmittedDeclarations(
       updates.push({ file, content: finalContent });
   }
 
-  await inLibraryBatches(updates, async ({ file, content }) => {
+  await forEachLibraryFile(updates, async ({ file, content }) => {
     await writeFile(file, content);
   });
 }

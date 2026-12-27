@@ -20,10 +20,13 @@ export async function ownWorkloadLaunchLifetime(timeoutMs: number) {
     controller.abort(new RunWorkloadError('run-workload-cancelled', 'SIGINT'));
   process.on('SIGTERM', terminate);
   process.on('SIGINT', interrupt);
-  const timer = setTimeout(
-    () => controller.abort(new RunWorkloadError('run-workload-deadline-exceeded')),
-    timeoutMs,
-  );
+  let endsAt = performance.now() + timeoutMs;
+  const armed = () =>
+    setTimeout(
+      () => controller.abort(new RunWorkloadError('run-workload-deadline-exceeded')),
+      Math.max(0, endsAt - performance.now()),
+    );
+  let timer = armed();
   let closed = false;
   const monitor = (async () => {
     while (!closed && !controller.signal.aborted) {
@@ -45,6 +48,13 @@ export async function ownWorkloadLaunchLifetime(timeoutMs: number) {
   })().catch((cause: unknown) => controller.abort(cause));
   return {
     signal: controller.signal,
+    /** The wait for the place grew: the launch keeps the time its payload was given. */
+    extend(ms: number) {
+      if (closed) return;
+      clearTimeout(timer);
+      endsAt += ms;
+      timer = armed();
+    },
     async close() {
       closed = true;
       clearTimeout(timer);

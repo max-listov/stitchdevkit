@@ -2,6 +2,10 @@ import { z } from 'zod';
 import { BuildModeSchema } from '../build/build-mode.ts';
 import { ProjectRunDeclarationSchema } from './project-run.ts';
 
+/** Operator-owned correlation identity. It is evidence only, never release policy. */
+export const ReleaseInvocationIdSchema = z.uuid();
+export type ReleaseInvocationId = z.infer<typeof ReleaseInvocationIdSchema>;
+
 /**
  * Which of the three a deployment is. Declared here because it is a property of
  * the deployment declaration itself; `deployment/profile.ts` carries the

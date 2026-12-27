@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { treePackages, withTreePackages } from '../scripts/gate-tree-packages.ts';
 import { releasePreflightRefusal } from '../scripts/release.ts';
 import {
+  archiveManifest,
   minimalPackageArchive,
   startPackageRegistry,
 } from './fixtures/package-registry.ts';
@@ -42,12 +43,22 @@ describe('a package taken from its tree', () => {
         name: 'family-kit',
         version: '1.0.0',
         archivePath: path.join(root, 'family-kit.tgz'),
+        archiveVersion: '1.0.0',
       },
     ]);
     expect(await treePackages(await checkout('1.0.0', null))).toEqual([]);
     await expect(treePackages(await checkout('1.0.0', '1.1.0'))).rejects.toThrow(
       'gate-tree-package-version',
     );
+  });
+
+  test('is refused before the stages when the account of the gates cannot read it', async () => {
+    const root = await checkout('1.0.0', '1.0.0');
+    const archive = path.join(root, 'family-kit.tgz');
+    await chmod(archive, 0o600);
+    await expect(treePackages(root)).rejects.toThrow('gate-tree-package-closed');
+    await chmod(archive, 0o644);
+    expect(await treePackages(root)).toHaveLength(1);
   });
 
   test('is what a project installs under the pinned version, and its other versions stay', async () => {
@@ -96,6 +107,36 @@ describe('a package taken from its tree', () => {
     } finally {
       npm.close();
     }
+  });
+
+  test('is a dev build that stands in for the release it will become', async () => {
+    const devBuild = '0.9.1-dev.s0123456789ab';
+    const root = await checkout('1.0.0', devBuild);
+    expect(await treePackages(root)).toMatchObject([
+      { version: '1.0.0', archiveVersion: devBuild },
+    ]);
+    const served = await withTreePackages(
+      { root, scratchRoot: path.join(root, 'scratch'), report: () => {} },
+      async (environment) => {
+        return await Promise.all(
+          ['1.0.0', devBuild].map(async (version) => {
+            const tarball = `${environment.DEVKIT_TEST_NPM_REGISTRY}/tarballs/family-kit/${version}.tgz`;
+            const archive = path.join(root, `served-${version}.tgz`);
+            await writeFile(archive, await (await fetch(tarball)).bytes());
+            return await archiveManifest(archive);
+          }),
+        );
+      },
+    );
+    /* The build keeps its own number beside it, for whoever read the version of the installed one. */
+    expect(served).toMatchObject([
+      { name: 'family-kit', version: '1.0.0' },
+      { name: 'family-kit', version: devBuild },
+    ]);
+    /* The checkout still holds the build under its own name: a project is refused a release with it. */
+    expect(await archiveManifest(path.join(root, 'family-kit.tgz'))).toMatchObject({
+      version: devBuild,
+    });
   });
 
   test('keeps what the archive says of its peers, so an optional one is not installed', async () => {

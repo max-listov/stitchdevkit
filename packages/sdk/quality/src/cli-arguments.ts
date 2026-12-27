@@ -37,6 +37,7 @@ const SWITCHES = [
   '--audit-participants',
   '--due',
   '--json',
+  '--sample',
   '--schemas',
   '--staged',
 ];

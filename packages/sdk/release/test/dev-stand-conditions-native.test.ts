@@ -12,7 +12,7 @@ import {
 } from '../../../../test/fixtures/probe-units.ts';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { writeFileExactMode } from '../../src/index.ts';
+import { writeFileExactMode } from '../../src/exact-mode-file.ts';
 import {
   type DevStandDeclaration,
   type DevStandDeclarationInput,
@@ -58,6 +58,8 @@ interface ConditionStand {
 async function conditionStand(input: { migrateExit: number }): Promise<ConditionStand> {
   const repo = await roots.shortRoot('devkit-probe-cond-');
   await chmod(repo, 0o755);
+  const stateRoot = await roots.shortRoot('devkit-probe-state-');
+  await chmod(stateRoot, 0o755);
   const port = freePort();
   const programs: Record<string, string> = {
     'migrate.js': `console.log('migration ${input.migrateExit === 0 ? 'applied' : 'broke'}');\nprocess.exit(${input.migrateExit});\n`,
@@ -108,7 +110,7 @@ async function conditionStand(input: { migrateExit: number }): Promise<Condition
     driver: createDefaultDevStandHostDriver({
       systemdUnitDir: '/etc/systemd/system',
       policyDir: await roots('dev-stand-cond-policy-'),
-      stateRoot: await roots('dev-stand-cond-state-'),
+      stateRoot,
     }),
     unitOf: (role) => `${id}-${role}-dev.service`,
   };

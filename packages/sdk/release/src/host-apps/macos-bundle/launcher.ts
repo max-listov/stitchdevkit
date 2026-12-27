@@ -1,12 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { chmod, rm } from 'node:fs/promises';
 import { sha256Hex } from '../../../../src/canonical-json.ts';
-import {
-  commandText,
-  runFiniteCommand,
-  writeFileExactMode,
-} from '../../../../src/index.ts';
+import { commandText, runFiniteCommand } from '../../../../src/command.ts';
+import { writeFileExactMode } from '../../../../src/exact-mode-file.ts';
 import { loadAdjustedTimeoutMs } from '../../node/update/load-budget.ts';
+import { LAUNCHER_NAMES_SOURCE, NAME_RUNTIMES_OPTION } from './launcher-names.ts';
 
 const LAUNCHER_COMPILE_TIMEOUT_MS = 60_000;
 const LAUNCHER_COMPILE_TIMEOUT_MAX_MS = 240_000;
@@ -18,20 +16,30 @@ const LAUNCHER_COMPILE_MAX_BYTES = 1024 * 1024;
  * Uses `posix_spawnp` without `POSIX_SPAWN_SETEXEC` and without disclaiming responsibility,
  * so the child inherits the signed bundle's macOS responsibility chain while preserving
  * multi-call `argv[0]` dispatch (passing `&argv[1]` directly to the spawned target).
+ * A job of launchd gets its own name first (`launcher-names.ts`): the command that is started may be
+ * a clone of its runtime. `argv[0]` is then the path of that clone: Activity Monitor shows the last part
+ * of `argv[0]` for a name of 15 characters or more, and what the job starts by `process.argv0` is named too.
  * Refuses direct non-launchd invocation (`getppid() != 1` -> exit 125) unless compiled
  * with `-DDEVKIT_LAUNCHER_ALLOW_NON_LAUNCHD` for isolated tests.
  */
 const DEVKIT_LAUNCHER_SOURCE = `#include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <copyfile.h>
+#else
+#include <sys/sendfile.h>
+#endif
 
 extern char **environ;
-
+${LAUNCHER_NAMES_SOURCE}
 static volatile sig_atomic_t g_child_pid = 0;
 
 static void forward_signal(int sig) {
@@ -52,6 +60,10 @@ static int fail_step(const char *step, int err, posix_spawnattr_t *attr, int att
 }
 
 int main(int argc, char **argv) {
+  if (argc == 4 && strcmp(argv[1], "${NAME_RUNTIMES_OPTION}") == 0) {
+    (void)name_runtimes(argv[2], argv[3], NULL);
+    return 0;
+  }
 #ifndef DEVKIT_LAUNCHER_ALLOW_NON_LAUNCHD
   if (getppid() != 1) {
     fprintf(
@@ -121,7 +133,17 @@ int main(int argc, char **argv) {
 
   pid_t child_pid = 0;
   char **child_argv = &argv[1];
-  rc = posix_spawnp(&child_pid, child_argv[0], NULL, &attr, child_argv, environ);
+  char *declared = child_argv[0];
+  char *named = name_job(declared);
+  if (named != NULL) child_argv[0] = named;
+  rc = posix_spawnp(
+    &child_pid, child_argv[0], NULL, &attr, child_argv, environ
+  );
+  if (rc != 0 && named != NULL) {
+    fprintf(stderr, "stitchdevkit-launcher: process not named: start %s: %s\\n", named, strerror(rc));
+    child_argv[0] = declared;
+    rc = posix_spawnp(&child_pid, child_argv[0], NULL, &attr, child_argv, environ);
+  }
   (void)posix_spawnattr_destroy(&attr);
   attr_init = 0;
   if (rc != 0) {

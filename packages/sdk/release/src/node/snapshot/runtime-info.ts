@@ -9,6 +9,7 @@ import {
   BoundedStatFingerprintCache,
   regularFileFingerprint,
 } from '../../host-apps/stat-fingerprint-cache.ts';
+import { launchedFile } from '../../supervisor/named-launcher-files.ts';
 
 interface ResolvedAppRuntime {
   readonly interpreter: string | null;
@@ -121,7 +122,8 @@ export async function resolveAppRuntimeInfo(input: {
 }): Promise<ResolvedAppRuntime> {
   const capture = input.capture ?? runStageCommand;
   const pidExe = await resolveExecutableFromPid(input.pid);
-  const candidates = [pidExe, input.execStartPath ?? null].filter(
+  const declared = input.execStartPath ? await launchedFile(input.execStartPath) : null;
+  const candidates = [pidExe, declared].filter(
     (value): value is string => value?.startsWith('/') === true,
   );
   for (const executable of candidates) {

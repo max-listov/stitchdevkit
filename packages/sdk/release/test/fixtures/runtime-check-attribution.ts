@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import { canonicalDigest } from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
 import type { RuntimeAttribution } from '../../src/contract/runtime-attribution.ts';
 import type { RuntimeCheckReferenceSchema } from '../../src/contract/runtime-check-reference.ts';
 import { resolveRuntimeAttribution } from '../../src/runtime/target/attribution.ts';

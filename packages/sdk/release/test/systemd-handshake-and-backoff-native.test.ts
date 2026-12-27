@@ -12,7 +12,7 @@ import {
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
-import { writeFileExactMode } from '../../src/index.ts';
+import { writeFileExactMode } from '../../src/exact-mode-file.ts';
 import type { HostAppsSystemdObservation } from '../src/host-apps/driver-contract.ts';
 import { incidentOf, stateOf } from '../src/host-apps/row-projection.ts';
 import { createDefaultHostAppsDriver } from '../src/host-apps/systemd-driver.ts';

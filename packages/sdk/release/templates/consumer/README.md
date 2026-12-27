@@ -26,17 +26,17 @@ Root scripts:
 
 ```json
 {
-  "quality:check": "devkit-quality check",
+  "quality:check": "devkit quality check",
   "gate": "<consumer gate chain>",
   "devkit:verify": "devkit verify --gate .",
-  "release:check": "devkit-release check",
-  "deploy": "devkit-release deploy"
+  "release:check": "devkit release check",
+  "deploy": "devkit release deploy"
 }
 ```
 
 When `"devkit:verify": "devkit verify --gate ."` is declared alongside `.devkit/gate.json` (or the default `check` and `test` scripts), a separate `"gate"` script is optional.
 
-Canonical `devkit.config.ts` (production release and local `devkit-dev` stand from one file):
+Canonical `devkit.config.ts` (production release and local `devkit dev` stand from one file):
 
 ```ts
 import { bunApi, defineApp, nextApp } from 'stitchdevkit/app';
@@ -56,22 +56,22 @@ Bind each target node once on the release machine (never store host names, runti
 in the repository):
 
 ```bash
-devkit-release bind production --node <ssh-alias>
-devkit-release explain
-devkit-release check
-devkit-dev up
+devkit release bind production --node <ssh-alias>
+devkit release explain
+devkit release check
+devkit dev up
 ```
 
-No `scripts/release/runner.ts` or separate `scripts/release/package.json` is needed: `devkit-release`
-generates the runner from `devkit.config.ts` and `devkit-dev` starts the local systemd stand from the
+No `scripts/release/runner.ts` or separate `scripts/release/package.json` is needed: `devkit release`
+generates the runner from `devkit.config.ts` and `devkit dev` starts the local systemd stand from the
 same file. Existing repositories still on `scripts/release/project-config.ts` or
-`scripts/releases/declaration.ts` can run `devkit-doctor .` for a tailored migration patch to
+`scripts/releases/declaration.ts` can run `devkit doctor .` for a tailored migration patch to
 `devkit.config.ts`. For low-level escape hatches (`defineManagedApplicationRelease`), see
 `docs/architecture/managed-deployment.md` and `examples/bun-systemd-nextjs-release.ts`.
 
 The update is `devkit consumer-update .`: the issuer is the machine's Wire node, so no script names
 one. A project does not keep an update script of its own; `doctor` names the ones copied from an
-earlier layout (`devkit-update`, `quality:update`, `release:materialize`, `scripts/devkit-verify.ts`)
+earlier layout (`devkit update`, `quality:update`, `release:materialize`, `scripts/devkit-verify.ts`)
 with the command that removes each.
 
 ## A release boundary with a package.json of its own
@@ -92,7 +92,7 @@ same StitchKit. Two rules then apply to it together, and neither alone says what
 ## Consumer gate declaration
 
 `.devkit/gate.json` is consumer-owned executable policy. It names the real package scripts that
-prove this repository; DevKit never writes it. Without it, `devkit-verify --gate`, `devkit-doctor`,
+prove this repository; DevKit never writes it. Without it, `devkit verify --gate`, `devkit doctor`,
 the first installation and every update run the default gate of the `package.json` scripts
 (`check` and `test`, with `lint`, `build` and `db:generate` when present). A repository with a
 different policy, or without those scripts, declares it — `devkit gate-declaration . --scripts check,lint,test`
@@ -177,11 +177,11 @@ from outside. Both forms pass the same `ComponentGraphSchema.parse`.
 **2. Name every canonical script, even when it wraps one command.**
 
 ```json
-✅ { "quality:check": "devkit-quality check" }
+✅ { "quality:check": "devkit quality check" }
 ```
 ```json
 ❌ // .devkit/gate.json invokes the binary directly and package.json declares nothing
-   { "commands": ["devkit-quality check"] }
+   { "commands": ["devkit quality check"] }
 ```
 
 The gate and a developer must reach the same command by the same name. When the command exists
@@ -197,9 +197,9 @@ explicitly non-transferable. A green summary names untracked bytes because they 
 A custom `release:check` is never overwritten by the updater and is a blocking doctor finding with
 the exact replacement command.
 
-Derived files are judged, not rebuilt: `devkit-quality check` in the gate refuses a materialised
+Derived files are judged, not rebuilt: `devkit quality check` in the gate refuses a materialised
 rule that no longer matches what the package ships and names the command that writes it again
-(`devkit-quality plugins <directory>`). No committed report and no `release:materialize` exist;
+(`devkit quality plugins <directory>`). No committed report and no `release:materialize` exist;
 A partial engine layout (some of `release:check`, `release:prepare`
 and `scripts/release/runner.ts`, not all) is a blocking doctor finding rather than a guessed script
 rewrite, and a project-owned deploy layout is preserved.
@@ -216,7 +216,7 @@ the boundary are excluded from this rule: the updater rewrites them, and their `
 the version by construction.
 
 `runner.ts` only calls `runReleaseProjectCommand({ declaration, projectRoot, args: Bun.argv.slice(2) })`
-(or the project keeps no runner file and invokes `devkit-release`). Project-specific
+(or the project keeps no runner file and invokes `devkit release`). Project-specific
 commands, components, processes, database policy, probes and paths live in `project-config.ts`.
 
 The engine has a hard phase barrier: `commands.generate` completes before gate proof/execution,
@@ -326,7 +326,7 @@ accepts `<root>`, `--issuer` (only to name another node than the machine's), `--
 anything else by name (`--install` is never a bare boolean flag). Ordinary updates and a first adoption of one root already run `bun install` and take no `--install` flag: without `--install`, a first adoption declares
 DevKit in the `devDependencies` of the root `package.json`. The
 origin, trust key, tag and digest flags belong to the standalone updater a downloaded suite carries
-(`devkit-update`), described in the consumer adoption guide. The update stages and verifies
+(`devkit update`), described in the consumer adoption guide. The update stages and verifies
 the bytes, applies the transaction and installs at every boundary the receipt names. It never edits
 a pin: it names the file, line and stale value, and exits non-zero until you update it.
 

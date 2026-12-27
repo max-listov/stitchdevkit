@@ -3,7 +3,7 @@ import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
 import { absolutePath } from '../../../src/absolute-path.ts';
-import { mkdirExactMode } from '../../../src/index.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import type {
   ReleaseProcessContext,
   SystemdManagedBootBinding,
@@ -32,6 +32,7 @@ import type {
   ProcessEpochStartEvidence,
   ProcessStartTime,
 } from '../process/process-binding.ts';
+import { encodeEnvironmentFile } from '../supervisor/systemd-unit-values.ts';
 import { readEnvironmentFileAsSystemd } from './systemd-environment-file.ts';
 import {
   captureJournalCursor,
@@ -139,6 +140,8 @@ export interface SystemdUnitObservation {
     /** Kernel executable; interpreted entries are proved separately through argv. */
     executable: string;
   } | null;
+  /** The main process is there and this one may not read it, so no wait makes `runtime` appear. */
+  runtimeDenied?: true;
 }
 
 export interface SystemdSupervisorDriver {
@@ -223,13 +226,6 @@ export function systemdBindingEnvironmentFile(
  */
 export const SYSTEMD_BINDING_DIRECTORY_MODE = 0o750;
 
-function quoteEnvironmentValue(value: string): string {
-  if (value.includes('\0') || value.includes('\n') || value.includes('\r')) {
-    throw new Error('systemd environment values cannot contain line breaks or NUL bytes');
-  }
-  return `"${value.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
-}
-
 export function createSystemdHostDriver(config?: {
   systemdRoot?: string;
   run?: StageRun;
@@ -250,11 +246,9 @@ export function createSystemdHostDriver(config?: {
         recursive: true,
       });
       await chmod(directory, SYSTEMD_BINDING_DIRECTORY_MODE);
-      const contents = `${Object.entries(environment)
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([name, value]) => `${name}=${quoteEnvironmentValue(value)}`)
-        .join('\n')}\n`;
-      await writeFileAtomic(destination, contents, { mode: 0o600 });
+      await writeFileAtomic(destination, encodeEnvironmentFile(environment), {
+        mode: 0o600,
+      });
     },
     installUnit: (context, unit, expectedSha256, options) =>
       installUnit(runtime, context, unit, expectedSha256, options),

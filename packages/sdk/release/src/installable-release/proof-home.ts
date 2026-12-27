@@ -6,6 +6,7 @@ import {
   type ProductDescription,
   type ProductInstallReport,
   ProductInstallReportSchema,
+  productCommand,
 } from 'stitchkit/products';
 import type { ProductMachine } from 'stitchkit/products/install';
 import {
@@ -35,8 +36,21 @@ export interface InstallerRun {
   readonly milliseconds: number;
 }
 
+/** When a run is ended before it is done. */
+interface StopOptions {
+  readonly stopAfter?: {
+    readonly milliseconds: number;
+    readonly signal: 'SIGTERM' | 'SIGKILL';
+  };
+  readonly stopWhenCommandGone?: boolean;
+}
+
 const RUN_TIMEOUT_MS = 15 * 60_000;
 const ANSWER_TIMEOUT_MS = 30_000;
+/** The command that answers for the product on this computer. */
+export const commandHere = (product: ProductDescription) =>
+  productCommand(product, process.platform === 'darwin' ? 'darwin' : 'linux');
+
 /** Between two looks at the installed command: a look is one or three `stat` calls. */
 const COMMAND_WATCH_MS = 2;
 const OUTPUT_BYTES = 8 * 1024 * 1024;
@@ -72,7 +86,8 @@ function lastLine(outcome: CommandOutcome, channel: 'stdout' | 'stderr'): string
  * passed, so an installer that restarts a service of the user does not reach the one that runs here.
  */
 export class ProofHome {
-  readonly #environment: CommandEnvironment;
+  readonly #variables: Readonly<Record<string, string | undefined>>;
+  #environment: CommandEnvironment;
   readonly #temporary: string;
 
   constructor(
@@ -84,13 +99,14 @@ export class ProofHome {
   ) {
     const ambient = currentProcessEnvironment();
     this.#temporary = `${root}.tmp`;
-    this.#environment = declaredEnvironment({
+    this.#variables = {
       ...Object.fromEntries(PASSED.map((name) => [name, ambient[name]])),
       HOME: root,
       TMPDIR: this.#temporary,
       PATH: `${root}/.local/bin:${root}/.bun/bin:${ambient.PATH ?? '/usr/local/bin:/usr/bin:/bin'}`,
       ...environment,
-    });
+    };
+    this.#environment = declaredEnvironment(this.#variables);
   }
 
   async create(): Promise<this> {
@@ -105,22 +121,10 @@ export class ProofHome {
    */
   async install(
     release: ProofRelease,
-    options: {
-      readonly version?: string;
-      readonly stopAfter?: {
-        readonly milliseconds: number;
-        readonly signal: 'SIGTERM' | 'SIGKILL';
-      };
-      readonly stopWhenCommandGone?: boolean;
-    } = {},
+    options: StopOptions & { readonly version?: string } = {},
   ): Promise<InstallerRun> {
-    const started = performance.now();
-    const { stopAfter } = options;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let ended = false;
-    const outcome = await runFiniteCommand({
-      argv: [
-        '/bin/bash',
+    return await this.#run(
+      [
         release.installer,
         '--version',
         options.version ?? release.version,
@@ -131,6 +135,28 @@ export class ProofHome {
         '--from',
         release.folder,
       ],
+      options,
+    );
+  }
+
+  /** Return to the version before this one, with the script the installer left in this home. */
+  async previous(): Promise<InstallerRun> {
+    const script = path.join(
+      this.root,
+      '.local/share',
+      this.product.id,
+      'program/install.sh',
+    );
+    return await this.#run([script, '--previous', '--json']);
+  }
+
+  async #run(args: readonly string[], options: StopOptions = {}): Promise<InstallerRun> {
+    const started = performance.now();
+    const { stopAfter } = options;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let ended = false;
+    const outcome = await runFiniteCommand({
+      argv: ['/bin/bash', ...args],
       cwd: this.root,
       environment: this.#environment,
       stdin: new Uint8Array(),
@@ -171,7 +197,7 @@ export class ProofHome {
 
   /** The product's command inside this home, or `null`; a command of the machine itself is not it. */
   async command(): Promise<string | null> {
-    const { command } = this.product;
+    const command = commandHere(this.product);
     const candidates = command.startsWith('~/')
       ? [path.join(this.root, command.slice(2))]
       : command.startsWith('/')
@@ -204,6 +230,14 @@ export class ProofHome {
       version: outcome.exitCode === 0 ? (VERSION.exec(text)?.[0] ?? null) : null,
       said: `exit ${outcome.exitCode ?? outcome.signal}: ${lastLine(outcome, 'stderr') || text}`,
     };
+  }
+
+  /** From now on everything here sees the PATH of ssh or a window: the programs of the system, without Bun or Node. */
+  async seesOnlyTheSystem(): Promise<void> {
+    this.#environment = declaredEnvironment({
+      ...this.#variables,
+      PATH: await this.#systemPrograms(),
+    });
   }
 
   /** `/usr/bin:/bin`, as links to all but the runtimes a machine may have put there. */

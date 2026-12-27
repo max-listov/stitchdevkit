@@ -8,10 +8,7 @@ import { createHostAppsCpuSampler } from '../src/host-apps/row-projection.ts';
 import { createHostAppsSnapshotReader } from '../src/host-apps/snapshot.ts';
 import { hostAppsSnapshotV2 } from '../src/host-apps/snapshot-v2.ts';
 import type { TrafficSwitchStatus } from '../src/traffic-switch/contract.ts';
-import {
-  TRAFFIC_SWITCH_POLICY_SCHEMA,
-  trafficSwitchNodeLayout,
-} from '../src/traffic-switch/node-layout.ts';
+import { trafficSwitchNodeLayout } from '../src/traffic-switch/node-layout.ts';
 import {
   type NodeSwitchRoutes,
   readNodeSwitchRoutes,
@@ -21,6 +18,7 @@ import {
   createPresentationNodeFixture,
   identity,
 } from './fixtures/host-apps-presentation.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 
 /*
  * A row of `apps` says where the node sends its route's traffic: through the switch, and to which
@@ -156,11 +154,10 @@ test("the node's switch routes are read from its declaration, its control socket
   expect(await readNodeSwitchRoutes({ stateRoot, layout })).toEqual({
     status: 'undeclared',
   });
-  await mkdir(path.dirname(layout.policyFile), { recursive: true });
-  await writeFile(
-    layout.policyFile,
-    JSON.stringify({ schema: TRAFFIC_SWITCH_POLICY_SCHEMA, listen: LISTEN }),
-  );
+  await mkdir(layout.settingsDirectory, { recursive: true });
+  await writeNodeSettings(layout.settingsDirectory, {
+    'traffic-switch': { listen: LISTEN },
+  });
   expect(await readNodeSwitchRoutes({ stateRoot, layout })).toMatchObject({
     status: 'unavailable',
     reason: 'switch-not-answering',

@@ -343,6 +343,14 @@ const RunUsageContract = contractObject({
   }),
 });
 
+/** Who put a run first, on whose word, why and until when (`node-run-queue raise`). */
+const RunRaiseSummaryContract = contractObject({
+  reason: contractNonEmptyString(512),
+  source: contractNullable(contractNonEmptyString(512)),
+  by: contractNullable(contractNonEmptyString(160)),
+  until: contractUtcInstant(),
+});
+
 const ActiveRunSummaryContract = contractObject({
   id: contractNonEmptyString(128),
   label: contractNonEmptyString(256),
@@ -352,6 +360,22 @@ const ActiveRunSummaryContract = contractObject({
   scopeUnit: contractNullable(contractNonEmptyString(256)),
   startedAt: contractUtcInstant(),
   usage: RunUsageContract,
+  raised: contractAdded(contractNullable(RunRaiseSummaryContract)),
+  /** It has the place kept for short runs, beside the ordinary ones. */
+  shortPlace: contractAdded(contractBoolean()),
+  /** How long such a run usually takes; `null` when too few are known. */
+  usualMs: contractAdded(contractNullable(contractNonNegInt())),
+  /** The word that started it out of turn, above the limit when every place was taken. */
+  outOfTurn: contractAdded(
+    contractNullable(
+      contractObject({
+        words: contractNonEmptyString(512),
+        source: contractNonEmptyString(512),
+        /** Until when its project may start other runs by it; `null` for a word of one run. */
+        until: contractNullable(contractUtcInstant()),
+      }),
+    ),
+  ),
 });
 
 const QueuedRunSummaryContract = contractObject({
@@ -360,6 +384,19 @@ const QueuedRunSummaryContract = contractObject({
   kind: openEnum(['test', 'build', 'gate', 'release', 'other']),
   requestedMemoryMb: contractNonNegInt(),
   enqueuedAt: contractUtcInstant(),
+  /** The id to raise it by: `node-run-queue raise --run <waitId>`. */
+  waitId: contractAdded(contractNonEmptyString(64)),
+  project: contractAdded(contractNullable(contractNonEmptyString(256))),
+  raised: contractAdded(contractNullable(RunRaiseSummaryContract)),
+  /** Known to be short: it goes before the long runs. */
+  short: contractAdded(contractBoolean()),
+  /** Why it goes as a long one; `null` for a short one. */
+  whyLong: contractAdded(contractNullable(contractNonEmptyString(256))),
+  usualMs: contractAdded(contractNullable(contractNonNegInt())),
+  /** About how long it still waits when every run takes its usual time. */
+  expectedWaitMs: contractAdded(contractNullable(contractNonNegInt())),
+  /** It waits by the rules of an earlier DevKit, which knows no short runs. */
+  earlierDevkit: contractAdded(contractBoolean()),
 });
 
 const RunsSectionDataContractDef = contractObject(

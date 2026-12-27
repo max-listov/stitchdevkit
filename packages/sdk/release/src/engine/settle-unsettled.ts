@@ -1,7 +1,7 @@
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
-import { isMissing } from '../../../src/index.ts';
+import { isMissing } from '../../../src/fs-presence.ts';
 import {
   type ProcessActivationEvidence,
   ProcessActivationEvidenceSchema,

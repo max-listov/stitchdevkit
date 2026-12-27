@@ -12,7 +12,6 @@ import { type Actor, parseActorSpec, StrictActorSchema } from '../../../src/acto
 import {
   ambientEnvironmentWithoutInspector,
   commandText,
-  declaredEnvironment,
   runFiniteCommand,
 } from '../../../src/command.ts';
 import {
@@ -367,7 +366,6 @@ function resolveActorCore(
  */
 async function defaultQueryMuxWhois(input: {
   env: Readonly<Record<string, string | undefined>>;
-  useAmbientEnv: boolean;
   externalHarness: string | null;
   timeoutMs: number;
 }): Promise<MuxSessionActorInfo | null> {
@@ -384,9 +382,11 @@ async function defaultQueryMuxWhois(input: {
   try {
     const result = await runFiniteCommand({
       argv,
-      environment: input.useAmbientEnv
-        ? ambientEnvironmentWithoutInspector()
-        : declaredEnvironment(input.env),
+      /* A question of DevKit's own is no step of the agent that ran the command. */
+      environment: ambientEnvironmentWithoutInspector(
+        { STITCHKIT_STEPS: undefined },
+        input.env,
+      ),
       descendants: 'terminate-after-leader',
       output: { capture: { maxBytes: STITCHMUX_WHOIS_MAX_OUTPUT_BYTES } },
       timeoutMs: input.timeoutMs,
@@ -480,7 +480,6 @@ export async function resolveActorAsync(input?: {
     } else {
       whoisSession = await defaultQueryMuxWhois({
         env,
-        useAmbientEnv: input?.env === undefined,
         externalHarness: external?.harness ?? null,
         timeoutMs: input?.whoisTimeoutMs ?? STITCHMUX_WHOIS_TIMEOUT_MS,
       });

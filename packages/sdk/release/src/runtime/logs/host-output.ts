@@ -1,4 +1,4 @@
-import type { CommandOutcome } from '../../../../src/index.ts';
+import type { CommandOutcome } from '../../../../src/command.ts';
 
 /** What one host tool may write, stdout and stderr together, before the runner stops it. */
 export const RUNTIME_HOST_OUTPUT_MAX_BYTES = 1_048_576;

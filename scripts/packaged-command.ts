@@ -1,6 +1,9 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { commandText, runFiniteCommand } from 'stitchdevkit';
-import { ambientEnvironmentWithoutInspector } from '../packages/sdk/src/command.ts';
+import {
+  ambientEnvironmentWithoutInspector,
+  commandText,
+  runFiniteCommand,
+} from '../packages/sdk/src/command.ts';
 
 /**
  * The packaged-consumer lane runs installers, CLIs and shell probes inside a scratch

@@ -1,18 +1,20 @@
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import {
-  acquireRunScratch,
-  ConsumerInstallDeclarationSchema,
-  ConsumerUpdateResultSchema,
-  createConsumerInstallPlan,
-  DEVKIT_PACKAGE_NAME,
-  ReleaseOriginReadOutcomeSchema,
-  readSuiteManifest,
-  SuiteVerificationResultSchema,
-} from 'stitchdevkit';
 import { z } from 'zod';
 import workspaceMetadata from '../package.json';
 import { extractTargetUpdater } from '../packages/sdk/src/consumer-update/bootstrap.ts';
+import {
+  ConsumerInstallDeclarationSchema,
+  createConsumerInstallPlan,
+} from '../packages/sdk/src/consumer-update/install.ts';
+import { ConsumerUpdateResultSchema } from '../packages/sdk/src/consumer-update/schemas.ts';
+import { DEVKIT_PACKAGE_NAME } from '../packages/sdk/src/package-identity.ts';
+import { ReleaseOriginReadOutcomeSchema } from '../packages/sdk/src/release-origin-contract.ts';
+import { acquireRunScratch } from '../packages/sdk/src/run-scratch.ts';
+import {
+  readSuiteManifest,
+  SuiteVerificationResultSchema,
+} from '../packages/sdk/src/suite.ts';
 import {
   runInstalledCli,
   runInstalledEntrypoint,

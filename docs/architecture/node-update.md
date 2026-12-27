@@ -3,7 +3,7 @@ title: Updating DevKit with one command
 description: Operator commands, the declared delivery source and the verified installation of the node's signed surface.
 status: active
 created: 2026-10-02 21:27 +07:00
-updated: 2026-12-17 21:56 +04:00
+updated: 2026-12-26 05:40 +04:00
 type: architecture
 ---
 
@@ -110,8 +110,8 @@ or another strictly read field of the profile, the owner of that machine rewrite
 in the profile by hand once (the former file stays as a copy beside it): the installed previous release reads the new words
 if it already accepts them. Other nodes receive the rename through installation.
 
-Node policy that the profile must not know is kept beside it in a separate file
-(`release-retention.json`, `release-memory.json`), because the profile is read strictly by every engine of every project
+What a person decides about the node lies beside the profile in `settings.json`
+([node-settings.md](./node-settings.md)), because the profile is read strictly by every engine of every project
 on the node, and a field the previous engine does not know would stop everyone's releases.
 
 ## Automatic machine update
@@ -121,11 +121,11 @@ The installer installs the schedule regardless of the chosen workload manager. O
 15 minutes with a randomized delay of up to 5 minutes, and in `ExecStartPost` the service runs
 `node-dev-stand sweep` and `node-abandoned-runs` from the directory of the node's installed commands (`binRoot`),
 each with the `-` prefix so that its failure does not turn the update red. The unit's bounds:
-- `TimeoutStartSec=4800` — above the longest apply the operation deadline admits, plus the
+- `TimeoutStartSec=5280` — above the longest apply the operation deadline admits, plus the
   `ExecStartPost` steps;
 - `KillMode=mixed` — stopping the unit signals only the updater, which asks the installer to
   cancel and waits for it; only what remains after the updater exits is killed;
-- `TimeoutStopSec=1080` — covers the budget of an installer already running and the work after it.
+- `TimeoutStopSec=1200` — covers the budget of an installer already running and the work after it.
 
 Both bounds are unit constants: the unit module cannot import the step budgets, because the
 installer that renders it is imported by the steps themselves. `node-update-operation-budget.test.ts`
@@ -260,10 +260,31 @@ devkit status --json
 ```
 
 `devkit status --brief --json` is for a program that installs products: one line and exit code 0 in every
-state, without the network. It holds `tool`, `version`, `daemonVersion`, `configured`, `daemonState`
-(`running`, `stopped`, `unconfigured`) and `update`, which is `null` or the version updates are held at with
-the reason (`node/update/brief-status.ts`, [installable-release.md](./installable-release.md)). What it cannot
-read it leaves out; `devkit status` names it.
+state, without the network and without sign-in. It holds `tool`, `version`, `daemonVersion`, `configured`,
+`daemonState` (`running`, `stopped`, `unconfigured`), `update` (`null` or the version updates are held at with
+the reason), `build` (`{ kind: 'release' | 'development' }`, where a working-tree or dev-delivered build is
+`development` regardless of version), and an optional plain-sentence `problem` when a local profile or state
+file is damaged or unreadable — without file paths or raw error text (`node/update/brief-status.ts`,
+[installable-release.md](./installable-release.md)). DevKit has no remote server profiles or MCP server of its
+own, so `servers` and `mcp` are omitted. `devkit status` names the full diagnostic details.
+
+Every install and update puts the installed `devkit` into the list of programs that StitchMux reads,
+`~/.config/stitchmux/programs/devkit.json` (`node/update/program-registration.ts`). A node install writes it
+itself; `install.sh` does it with `devkit apps-install --register-program`.
+
+- The folder is made when it is not there: StitchMux may be installed later and finds `devkit` in it.
+- A machine may hold both the command of the node (`/usr/local/bin/devkit`) and one of a person
+  (`~/.local/bin/devkit`). The list names the node's while that file exists.
+- A list that cannot be written is a warning on stderr with exit code 0. `install.sh` would answer any other
+  code by bringing the previous version back.
+- `devkit` run from source never writes the file.
+
+The earlier `install.sh` put its command into `~/.local/bin/devkit` of the account. A login shell looks
+there before `/usr/local/bin`, so on a node it went on answering with the version it was installed with.
+Every installation of a node (`devkit apps-install`, `devkit update`, a dev delivery) removes that
+command once its own is committed, and says so on stderr. It knows the command by the mark and the start
+line that installer wrote. The files under `~/.local/share/stitchdevkit/package` stay: delete them by
+hand. A link or any other program under the name is left alone.
 
 `devkit status` prints one headline saying what runs here (a signed release, a dev build of a
 version, updates paused), then one aligned field per question, in words rather than state names
@@ -371,7 +392,8 @@ error the installer ended on: `node-update-candidate-install-failed: enospc`. Th
 names the code in the last line of its diagnostics
 (`node-surface-install-failure-code: <code>`, `install-terminal.ts`): the innermost along the
 `cause` chain (for an `AggregateError`, by its first member), and only a `CodedError` code of this package or the code of a
-system error with a `syscall`, in lower case. The updater reads that one line; the rest of the
+system error with a `syscall`, in lower case. A refusal with a machine refinement is named with it
+(`candidate-read-failed-exit-1-resident-unavailable`), as long as both fit in 64 characters. The updater reads that one line; the rest of the
 diagnostics, which also receives the output of child commands, is not parsed. An installer of the previous version
 does not print the line, and the answer stays without a refinement. A refusal with operator prose (`note`) and any
 error the package did not name (an OS error, a dependency error) give no text outward:
@@ -517,6 +539,13 @@ The update does not remove what the removed epoch module installed: the units
 state root, the binding file and the executor's data. This is the operator's work **before** the update, together with the
 `observationEpochs` key in the profile; without it the update stops at the refusal above.
 
+## A build somebody still runs from
+
+An installation removes older builds of the node except those a process runs from. A run that waits in the
+queue was started by the build of that moment and may begin a day and several updates later. The answer comes
+from the open files of the processes, not from the words of their command lines. A machine that cannot say who
+runs keeps the build; the next installation asks again.
+
 ## The lock change window
 
 The current generation takes `locks/<name>.lock` as a kernel `flock`; a generation before 0.201.0 took it as a token lock
@@ -579,8 +608,8 @@ In a checkout a developer builds a separate preview surface:
 ```bash
 bun run preview:node --output /absolute/path/to/preview --bin /absolute/path/to/preview-bin
 apps-dev
-devkit-dev status
-devkit-dev update --check
+devkit dev status
+devkit dev update --check
 ```
 
 The preview consists of a real compiled multicall and shows an unpublished review tree mark.

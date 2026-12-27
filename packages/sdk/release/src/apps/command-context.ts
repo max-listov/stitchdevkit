@@ -3,7 +3,7 @@ import type { HostAppsReadOptions } from '../host-apps/read-options.ts';
 import type { AppsUnitController } from './console-control.ts';
 import type { AppsPeerFetcher } from './console-nodes.ts';
 import type { AppsReleaseEntry } from './console-releases.ts';
-import type { AppsHostMetrics, AppsNodeActivity } from './console-telemetry.ts';
+import type { AppsNodeActivity } from './console-telemetry.ts';
 import type { AppsOperator } from './resident-authority.ts';
 export interface AppsCommandContext {
   args: string[];
@@ -15,7 +15,6 @@ export interface AppsCommandContext {
   readKey?: () => string | null;
   refreshMs?: number;
   maxRefreshes?: number;
-  readHostMetrics?: () => Promise<AppsHostMetrics | undefined>;
   readNodeActivity?: (
     options?: HostAppsReadOptions,
   ) => Promise<AppsNodeActivity | undefined>;

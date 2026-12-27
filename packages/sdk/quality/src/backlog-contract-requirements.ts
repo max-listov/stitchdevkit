@@ -128,8 +128,10 @@ export function inspectResponsibility(
   const created = fieldOf(text, 'created');
   const outsideStage = (stages: readonly string[] | undefined) =>
     stages !== undefined && input.stage !== undefined && !stages.includes(input.stage);
+  /* A field can stand in two requirements, its presence and its shape; its absence is one finding. */
+  const absent = new Set<string>();
   for (const requirement of input.requiredFields ?? []) {
-    if (outsideStage(requirement.stages)) continue;
+    if (absent.has(requirement.field) || outsideStage(requirement.stages)) continue;
     const due = owes(text, requirement, input.closedRecord);
     if (!due.owed) continue;
     const present =
@@ -137,6 +139,7 @@ export function inspectResponsibility(
         ? participants.length > 0
         : fieldOf(text, requirement.field) !== null;
     if (present) continue;
+    absent.add(requirement.field);
     const words = VOCABULARIES[requirement.field];
     findings.push({
       file,

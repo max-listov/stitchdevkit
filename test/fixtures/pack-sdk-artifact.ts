@@ -1,15 +1,15 @@
 import { chmod, copyFile, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import {
-  assertPackedPackageContract,
-  fileSha256,
-  gateInputDigest,
-  WorkspacePackageSchema,
-} from 'stitchdevkit';
 import type { z } from 'zod';
+import { gateInputDigest } from '../../packages/sdk/src/accountability/digests.ts';
 import { readBoundedRegularFile } from '../../packages/sdk/src/bounded-file.ts';
+import { fileSha256 } from '../../packages/sdk/src/file-sha256.ts';
 import { ReviewTreePackageArtifactManifestSchema } from '../../packages/sdk/src/package-artifact.ts';
 import { LIBRARY_BUILD_CACHE_ENVIRONMENT } from '../../packages/sdk/src/package-library-emit-cache.ts';
+import {
+  assertPackedPackageContract,
+  WorkspacePackageSchema,
+} from '../../packages/sdk/src/packed-package.ts';
 import { timedFixture } from './fixture-timing.ts';
 import { PREPARED_SDK_ENVIRONMENT, PreparedSdkSchema } from './prepared-sdk.ts';
 import { requireProcess } from './run-process.ts';

@@ -15,7 +15,7 @@ import { hostAppsPlatformPaths } from '../src/host-apps/paths.ts';
 import { defineManagedApplicationRelease } from '../src/managed-application/managed-application-release.ts';
 import { nextAppRole } from '../src/managed-application/role-presets.ts';
 import { runReleaseProjectCommand } from '../src/release/project-command.ts';
-import { TRAFFIC_SWITCH_POLICY_SCHEMA } from '../src/traffic-switch/node-layout.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 import { portableVariant } from './fixtures/portable-project.ts';
 
 const tempRoot = temporaryRoots();
@@ -30,14 +30,10 @@ async function createStagedNode(nodeId: string) {
   const policyDir = nodePolicyDirectory(root);
   await mkdir(policyDir, { recursive: true });
   await mkdir(paths.stateRoot, { recursive: true });
-  await writeFile(
-    path.join(policyDir, 'node-profile.json'),
-    `${JSON.stringify({
-      schema: 'node-profile/v1',
-      appsRoot: path.join(root, 'srv'),
-      envRoot: path.join(root, 'etc'),
-    })}\n`,
-  );
+  await writeNodeSettings(policyDir, {
+    'apps-root': path.join(root, 'srv'),
+    'env-root': path.join(root, 'etc'),
+  });
   await writeFile(
     paths.profileFile,
     `${JSON.stringify({
@@ -166,7 +162,7 @@ test('runReleaseProjectCommand first-host observes traffic-switch policy under n
     },
   });
 
-  /* 1. Without traffic-switch.json under targetRoot, remediation names targetRoot's policy path. */
+  /* 1. Without a traffic switch in the settings under targetRoot, remediation names targetRoot's policy path. */
   const runFirstHost = async () => {
     const lines: string[] = [];
     const previousExit = process.exitCode;
@@ -200,16 +196,10 @@ test('runReleaseProjectCommand first-host observes traffic-switch policy under n
   expect(withoutSwitch).toMatchObject({ id: 'traffic-switch', status: 'ready' });
   expect(withoutSwitch?.detail).toContain('declares no traffic switch');
 
-  /* 2. Writing traffic-switch.json under targetRoot flips the check to silent/conflicting (not undeclared). */
-  const switchPolicyFile = path.join(
-    isolated.root,
-    'etc/stitchdevkit/traffic-switch.json',
-  );
-  await mkdir(path.dirname(switchPolicyFile), { recursive: true });
-  await writeFile(
-    switchPolicyFile,
-    `${JSON.stringify({ schema: TRAFFIC_SWITCH_POLICY_SCHEMA, listen: '127.0.0.1:18080' })}\n`,
-  );
+  /* 2. Declaring one under targetRoot flips the check to silent/conflicting (not undeclared). */
+  await writeNodeSettings(path.join(isolated.root, 'etc/stitchdevkit'), {
+    'traffic-switch': { listen: '127.0.0.1:18080' },
+  });
   const withSwitch = await runFirstHost();
   expect(withSwitch).toMatchObject({ id: 'traffic-switch', status: 'conflicting' });
   expect(withSwitch?.detail).toContain('declares a traffic switch that does not answer');

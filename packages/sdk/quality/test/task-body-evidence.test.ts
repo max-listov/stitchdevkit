@@ -6,6 +6,7 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { inspectBacklogContract } from '../src/backlog-contract.ts';
 import { describeBacklogContract } from '../src/backlog-contract-report.ts';
 import { inspectDocumentBody } from '../src/task-body-document.ts';
+import { statedTask } from './fixtures/stated-task.ts';
 
 const tempRoot = temporaryRoots();
 const cli = path.resolve(import.meta.dir, '../src/semantic-cli.ts');
@@ -23,7 +24,7 @@ function taskDoc(input: {
 }): string {
   return `---
 title: Example task
-description: Fixture description
+description: It is broken
 status: ${input.status}
 created: ${input.created}
 updated: ${input.created}
@@ -45,7 +46,7 @@ async function createRepo(files: Record<string, string>): Promise<string> {
   for (const [relative, content] of Object.entries(files)) {
     const full = path.join(root, relative);
     await mkdir(path.dirname(full), { recursive: true });
-    await writeFile(full, content);
+    await writeFile(full, statedTask(full, content));
   }
   return root;
 }

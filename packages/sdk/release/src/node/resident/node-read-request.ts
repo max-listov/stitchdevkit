@@ -4,6 +4,11 @@ import {
   HOST_APPS_PRESENTATION_ASSET_READ,
   HostAppPresentationAssetReadInputSchema,
 } from '../../host-apps/presentation-contract.ts';
+import {
+  isOneReleaseQuestion,
+  NODE_RELEASE_HISTORY_READ,
+  NodeReleaseHistoryReadInputSchema,
+} from '../../release-history/contract.ts';
 import { NODE_TRAFFIC_SWITCH_READ } from '../../traffic-switch/node-report.ts';
 import { NODE_DEV_STANDS_READ } from '../dev-stands/contract.ts';
 import { NODE_EVENTS_READ, NodeEventsReadInputSchema } from '../events/contract.ts';
@@ -77,6 +82,11 @@ const NodeRouteLogsReadRequestSchema = RequestBaseSchema.extend({
   ...NodeRouteLogsReadInputSchema.shape,
 }).strict();
 
+const NodeReleaseHistoryReadRequestSchema = RequestBaseSchema.extend({
+  operation: z.literal(NODE_RELEASE_HISTORY_READ),
+  ...NodeReleaseHistoryReadInputSchema.shape,
+}).strict();
+
 const ResidentNodeReadRequestUnionSchema = z.discriminatedUnion('operation', [
   RequestBaseSchema.extend({
     operation: z.literal('catalog-reader-capability'),
@@ -142,6 +152,7 @@ const ResidentNodeReadRequestUnionSchema = z.discriminatedUnion('operation', [
   NodeEventsReadRequestSchema,
   NodeTargetLogReadRequestSchema,
   NodeRouteLogsReadRequestSchema,
+  NodeReleaseHistoryReadRequestSchema,
 ]);
 
 export const ResidentNodeReadRequestSchema = ResidentNodeReadRequestUnionSchema.refine(
@@ -149,6 +160,10 @@ export const ResidentNodeReadRequestSchema = ResidentNodeReadRequestUnionSchema.
     request.operation !== NODE_TARGET_LOG_READ ||
     !(request.cursor !== undefined && request.from !== undefined),
   { message: 'cursor and from are mutually exclusive' },
+).refine(
+  (request) =>
+    request.operation !== NODE_RELEASE_HISTORY_READ || isOneReleaseQuestion(request),
+  { message: 'cursor and after, node and allNodes are mutually exclusive' },
 );
 
 export type ResidentNodeReadRequest = z.infer<typeof ResidentNodeReadRequestSchema>;
@@ -182,6 +197,7 @@ const KNOWN_RESIDENT_OPERATIONS = new Set<string>([
   NODE_EVENTS_READ,
   NODE_TARGET_LOG_READ,
   NODE_ROUTE_LOGS_READ,
+  NODE_RELEASE_HISTORY_READ,
 ]);
 
 const TOLERANT_OPERATION_KNOWN_KEYS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
@@ -189,6 +205,10 @@ const TOLERANT_OPERATION_KNOWN_KEYS: ReadonlyMap<string, ReadonlySet<string>> = 
   [NODE_EVENTS_READ, new Set(Object.keys(NodeEventsReadRequestSchema.shape))],
   [NODE_TARGET_LOG_READ, new Set(Object.keys(NodeTargetLogReadRequestSchema.shape))],
   [NODE_ROUTE_LOGS_READ, new Set(Object.keys(NodeRouteLogsReadRequestSchema.shape))],
+  [
+    NODE_RELEASE_HISTORY_READ,
+    new Set(Object.keys(NodeReleaseHistoryReadRequestSchema.shape)),
+  ],
 ]);
 
 const EnvelopeProbeSchema = z.object({
@@ -220,7 +240,7 @@ const zUuid = z.uuid();
  * Classifies an incoming resident read request:
  * - unknown `operation` names return `unsupported-operation` instead of `invalid-request`;
  * - the new contract operations (`node-snapshot-read`, `node-events-read`, `node-target-log-read`,
- *   `node-route-logs-read`) tolerate unknown future fields and report them in `ignoredFields`;
+ *   `node-route-logs-read`, `node-release-history-read`) tolerate unknown future fields and report them in `ignoredFields`;
  * - legacy operations keep strict unknown-field refusal (`invalid-request`).
  */
 export function parseResidentNodeReadEnvelope(

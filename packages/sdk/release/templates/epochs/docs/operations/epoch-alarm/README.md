@@ -16,7 +16,7 @@ Once a day `epoch-alarm.timer` starts `epoch-alarm.service`, which runs `epoch-a
 asks the journal, and only the journal:
 
 ```bash
-devkit-quality epochs . --due
+devkit quality epochs . --due
 ```
 
 | Exit code | Meaning | What the script does |

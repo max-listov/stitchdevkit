@@ -397,7 +397,7 @@ export async function prepareOwnerInputs(input: {
     dependencies[name] = spec;
   }
   const packageDigest = await packageInputsDigest(input.packageRoot, input.sourceRoot);
-  const controllerBin = path.join(input.root, 'controller');
+  const controllerBin = path.join(input.root, 'devkit');
   await ensureCachedController({
     packageRoot: input.packageRoot,
     controllerSource: input.controllerSource,
@@ -405,9 +405,17 @@ export async function prepareOwnerInputs(input: {
     packageDigest,
     destination: controllerBin,
   });
+  const workerExecutable = await realpath(process.execPath);
+  const [controllerBinDigest, workerExecutableDigest] = await Promise.all([
+    fileSha256(controllerBin),
+    fileSha256(workerExecutable),
+  ]);
   const suites = new Map<string, Promise<{ staging: string; manifestPath: string }>>();
   return {
     controllerBin,
+    controllerBinDigest,
+    workerExecutable,
+    workerExecutableDigest,
     suite(version: string, updater: boolean, shape: OwnerSuiteShape = {}) {
       const declaration =
         shape.declaration === undefined ? CURRENT_DECLARATION : shape.declaration;

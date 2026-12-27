@@ -1,13 +1,14 @@
 import path from 'node:path';
+import { requireExitZero, runFiniteCommand } from '../packages/sdk/src/command.ts';
 import {
-  acquireRunScratch,
-  promoteReleaseOrigin,
   readReleaseOriginPrivateKey,
   releaseOriginPublicKey,
-  requireExitZero,
-  runFiniteCommand,
+} from '../packages/sdk/src/release-origin-identity.ts';
+import {
+  promoteReleaseOrigin,
   stageReleaseOrigin,
-} from 'stitchdevkit';
+} from '../packages/sdk/src/release-origin-publish.ts';
+import { acquireRunScratch } from '../packages/sdk/src/run-scratch.ts';
 import { packRelease } from './pack-release.ts';
 
 function usage(): never {

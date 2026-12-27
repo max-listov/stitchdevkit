@@ -3,10 +3,11 @@ import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { requireProcess } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
+import { createConsumerInstallPlan } from '../src/consumer-update/install.ts';
 import { updateManifestDependencySpec } from '../src/consumer-update/manifest-edit.ts';
 import { MINIMUM_CONSUMER_RELEASE } from '../src/consumer-update/owner-protocol.ts';
 import { createConsumerUpdatePlan } from '../src/consumer-update/plan.ts';
-import { createConsumerInstallPlan, DEVKIT_PACKAGE_NAME } from '../src/index.ts';
+import { DEVKIT_PACKAGE_NAME } from '../src/package-identity.ts';
 import { applyPlanUnderTest } from './fixtures/apply-plan.ts';
 import { createSuiteFixture, releaseAfterMinimum } from './fixtures/suite-fixture.ts';
 

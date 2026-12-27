@@ -18,6 +18,7 @@ import {
   runFiniteCommand,
 } from '../command.ts';
 import { orNullWhenAbsent } from '../fs-presence.ts';
+import { programNameOf } from '../process-names.ts';
 import type { Environment } from './config-values.ts';
 import { projectInstallRoots } from './install-boundaries.ts';
 import { readLockedVersions, type SecondCopy } from './locked-versions.ts';
@@ -125,7 +126,7 @@ export interface InstallRootSecondCopy extends SecondCopy {
 }
 
 function resolveBunExecutable(): string {
-  const base = path.basename(process.execPath);
+  const base = programNameOf(process.execPath);
   return base === 'bun' || base === 'bun.exe' ? process.execPath : 'bun';
 }
 

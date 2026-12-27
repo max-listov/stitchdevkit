@@ -17,6 +17,12 @@ export function operatorCommandDescriptor(channel: 'stdout' | 'stderr'): number 
     : OPERATOR_STANDARD_OUTPUT;
 }
 
+/** A line for the operator, beside a machine answer rather than in it when one is being made. */
+export function operatorLine(line: string): void {
+  if (diagnosticCommandOutput.getStore()) console.error(line);
+  else console.log(line);
+}
+
 /**
  * Forward bytes to an operator descriptor without building a stream over it.
  *

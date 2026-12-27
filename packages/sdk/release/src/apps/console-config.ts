@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
+import { accountFolders } from '../../../src/devkit-folders.ts';
 import { hostAppsPlatformPaths } from '../host-apps/paths.ts';
 import {
   DEPLOYMENT_BINDINGS_DIRECTORY,
@@ -31,7 +32,7 @@ const DEFAULT_APPS_CONSOLE_CONFIG: AppsConsoleConfig = {
 
 /** Default per-user console configuration file path. */
 function defaultAppsConsoleConfigPath(homeDirectory = os.homedir()): string {
-  return path.join(homeDirectory, '.config', 'stitchdevkit', 'apps-console.json');
+  return path.join(accountFolders(homeDirectory).config, 'apps-console.json');
 }
 
 /** Read persisted console preferences; returns defaults fail-closed on missing or invalid JSON. */

@@ -12,7 +12,7 @@ describe('runGc node context flags', () => {
     const fixture = await createReleaseFixture();
     const root = await tempRoot('runner-gc-node-context-');
     const stateRoot = path.join(root, 'node-state');
-    const profileFile = path.join(root, 'apps-profile.json');
+    const profileFile = path.join(root, 'profile.json');
     await mkdir(stateRoot, { recursive: true });
     await writeFile(
       profileFile,

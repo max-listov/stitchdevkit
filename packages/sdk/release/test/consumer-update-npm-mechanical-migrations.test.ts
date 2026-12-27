@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { DEVKIT_PACKAGE_NAME } from '../../src/index.ts';
+import { DEVKIT_PACKAGE_NAME } from '../../src/package-identity.ts';
 import { presentConsumerUpdate } from '../src/consumer-update/cli.ts';
 import { runConsumerUpdate } from '../src/consumer-update/run.ts';
 import type { HostAppsProfile } from '../src/host-apps/profile.ts';

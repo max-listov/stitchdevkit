@@ -12,7 +12,7 @@ import type {
   AppPartEnvOverride,
   AppRoleEnvOverride,
 } from './app-environment-schemas.ts';
-import { type AppRole, AppRoleSchema } from './app-schemas.ts';
+import { type AppRole, AppRoleSchema, isHttpRole, isStaticSite } from './app-schemas.ts';
 import type { AppDeclaration } from './define-app.ts';
 
 function assertUniqueProbeIds(probes: readonly ReleaseProbe[], owner: string): void {
@@ -55,12 +55,16 @@ function mergeRoleOverride(
   override: AppRoleEnvOverride,
   environment: string,
 ): AppRole {
+  /* A site has neither; an override that names one is refused by the schema of the role below. */
+  const { env: baseEnv, probes: baseProbes } = isStaticSite(base)
+    ? { env: undefined, probes: undefined }
+    : base;
   const mergedEnv =
-    base.env !== undefined || override.env !== undefined
-      ? { ...(base.env ?? {}), ...(override.env ?? {}) }
+    baseEnv !== undefined || override.env !== undefined
+      ? { ...(baseEnv ?? {}), ...(override.env ?? {}) }
       : undefined;
   const mergedProbes = mergeProbesById(
-    base.probes,
+    baseProbes,
     override.probes,
     `role ${roleId} (${environment})`,
   );
@@ -154,10 +158,10 @@ function validateMergedAppConstraints(
     assertUniqueProbeIds(app.probes, `application ${app.id}${scope}`);
   }
   for (const [roleId, role] of Object.entries(app.roles)) {
-    if (role.probes !== undefined) {
+    if (!isStaticSite(role) && role.probes !== undefined) {
       assertUniqueProbeIds(role.probes, `role ${roleId}${scope}`);
     }
-    if (role.preset === 'bunApi' || role.preset === 'nextApp') {
+    if (isHttpRole(role) || isStaticSite(role)) {
       if (role.routes === false && role.tls !== undefined) {
         throw new ReleaseRefusal(
           'app-routes-disabled-conflict',

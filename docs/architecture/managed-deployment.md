@@ -271,18 +271,16 @@ Before the first command:
 - The passport (`.passport.json`) declares the ports and routes or the reason there are none
   (`domain.placement.{ports,routes}.notApplicable`).
 - `entrypoint` is an executable program: the supervisor starts it as is, without an interpreter.
-- The node has a node profile (`node-profile.json` beside its apps profile, written once from what the
-  node already does when DevKit installs a version there; `node-profile-missing` names the
-  `node-policy write` that writes the same profile on a node already current), and the profile
-  places the deployment: its root is `<appsRoot>/<project>-<deployment>-<environment>`, and its
-  environment file is the one the root's environment link already names, else
-  `<envRoot>/<project>/<environment>.env`. The declaration names none of these: `explain --node`
+- The settings of the node place the deployment ([node-settings.md](./node-settings.md)): its root is
+  `<apps-root>/<project>-<deployment>-<environment>`, and its environment file is the one the root's
+  environment link already names, else `<env-root>/<project>/<environment>.env`. A node that sets neither
+  uses `/srv` and `/etc`. The declaration names none of these: `explain --node`
   prints what the node answers.
 - The node has that environment file, a state root `<root>/state`, a bare repository
   `<root>/repo.git` with the project's branch, `git >= 2.36.0` (required for
   `git worktree list --porcelain -z`), an initialized product release registry when
   `productRelease` is declared, and
-  a build resource policy (`build-resources.json` beside the node profile): the build of a managed
+  a build resource policy (the setting `build-resources`): the build of a managed
   application declares resource limits, and a node without a policy refuses before prepare.
   `first-host`, `explain` and `apps doctor` check the `git` version before release
   (`git-version-unsupported`), and `first-host --prepare` provisions the runtime/state roots,
@@ -294,8 +292,8 @@ On a Mac — the same commands, with what Darwin supports (verified by a run on 
   (`build-resource-enforcement-unsupported-platform`), and an artifact without a portable build with the
   code `artifact-channel-requires-portable-build`. The release is `deploy --local` with an artifact built by
   `bundle` on the same Mac.
-- The node profile lies in `~/Library/Application Support/StitchDevKit/apps/profile.json`, and the producer
-  profile on a Mac does not declare `build-resources.json`: there is nobody there to execute a build policy,
+- The profile and the settings of the node lie in `~/.config/stitchdevkit`, and a Mac that produces builds does
+  not set `build-resources`: there is nobody there to execute a build policy,
   and gates with it refuse.
 - The runtime root is declared without a symlink in the path: `/private/tmp/...`, not `/tmp/...`
   (`runtime-root-not-canonical`).
@@ -450,7 +448,7 @@ its shell deploys and owner declarations stay its files, and a script that ran a
 is named by doctor with a command for deletion (`consumer-adoption.md`); immutable evidence is kept. Native
 Mac qualification uses owned fixtures without live credentials.
 
-## The canonical declaration (`devkit.config.ts` and `devkit-release`)
+## The canonical declaration (`devkit.config.ts` and `devkit release`)
 
 The canonical layout keeps a single declaration at the repository root — `devkit.config.ts` using
 `defineApp` from `stitchdevkit/app` — with no runner file, no separate release package, and no second
@@ -477,78 +475,78 @@ customize those gates, reuse a role probe for readiness, name several routes on 
 provide an explicit `availabilityMeasurement`. Local DEV stands use `roles` and their optional
 `dev` overrides. Lower-level declarations (`scripts/release/declaration.ts` or
 `scripts/release/project-config.ts` exporting `managedApplicationRelease`, `staticSiteRelease`, or a
-canonical `releaseDeployConfig`) continue to work through the same `devkit-release` entrypoint.
+canonical `releaseDeployConfig`) continue to work through the same `devkit release` entrypoint.
 `resolveReleaseProjectModule` checks `package.json` `stitchdevkit.releaseModule` first, then
 `devkit.config.ts`, `scripts/release/project-config.ts`, `scripts/release/declaration.ts`,
 `scripts/releases/project-config.ts`, and `scripts/releases/declaration.ts`.
 
-The `devkit-release` program generates the runner — the same call of `runReleaseProjectCommand` with
+The `devkit release` program generates the runner — the same call of `runReleaseProjectCommand` with
 the declaration — at the canonical path `scripts/release/runner.ts` in memory. It is bundled from
 there, so the artifact, the release control plane (`scripts/release/**`), and the runner the node
 executes match a handwritten runner; the commit comparison before a deploy judges the declaration and
-what it imports, and a hosted gate attests the bytes of the generated runner, not of `devkit-release`.
+what it imports, and a hosted gate attests the bytes of the generated runner, not of `devkit release`.
 `release-tree-file-missing`, the candidate identity, and the release steps are those of the recipe
 above. To target another environment on a `devkit.config.ts` project without maintaining a second
-runner file, pass `-e <environment>` (for example `devkit-release deploy -e stage`; default
+runner file, pass `-e <environment>` (for example `devkit release deploy -e stage`; default
 `production`).
 
 Before the first command:
 
 - **Single-boundary install (`declaration` layout):** the root `package.json` pins an exact
   `stitchdevkit` version, `bun.lock` at the root is the only lock, `install:boundaries` is
-  `bun install --frozen-lockfile`, `release:check` is `devkit-release check`, and
+  `bun install --frozen-lockfile`, `release:check` is `devkit release check`, and
   `candidate.identityFiles` names `bun.lock`.
 - **Dual-install (`prepared-declaration` layout):** a monorepo that installs `stitchdevkit` at both
   the repository root and beside its release declaration (for example `scripts/release/package.json`
   and `scripts/release/bun.lock`) pins the exact same npm version in every boundary and sets
-  `release:check` to `bun run release:prepare && devkit-release check`. `verifyInstalledNpmRelease`
-  verifies all installed paths (`installedPaths`), and when root `devkit-release` is invoked while
+  `release:check` to `bun run release:prepare && devkit release check`. `verifyInstalledNpmRelease`
+  verifies all installed paths (`installedPaths`), and when root `devkit release` is invoked while
   the declaration imports `stitchdevkit` from its verified sibling installation inside the repository
   root, `tryDelegateDualInstalledDevkitRelease` transparently delegates execution to that
-  installation's `devkit-release` (guarded against loops by `DEVKIT_RELEASE_DELEGATED=1`). Any
+  installation's `devkit release` (guarded against loops by `DEVKIT_RELEASE_DELEGATED=1`). Any
   version skew, unverified or orphan `node_modules`, or symlink escape fails closed with
   `release-runner-devkit-mismatch`.
-- **Migrating away from `scripts/release/runner.ts`:** `devkit-release` refuses a competing
+- **Migrating away from `scripts/release/runner.ts`:** `devkit release` refuses a competing
   `runner.ts` beside the declaration (`release-runner-file-present`) so two entrypoints cannot
   diverge. `devkit consumer-update` automatically retires boilerplate `scripts/release/runner.ts`
-  wrappers and rewrites matching root `package.json` scripts to `devkit-release`
+  wrappers and rewrites matching root `package.json` scripts to `devkit release`
   (`retire-boilerplate-release-runner`), while preserving custom runners with a warning;
-  `devkit-doctor` emits a non-blocking advisory warning (`declaration-layout-migration`) with a
+  `devkit doctor` emits a non-blocking advisory warning (`declaration-layout-migration`) with a
   tailored `devkit.config.ts` starter whenever legacy `scripts/release/` files remain. A declaration
   without `runner.ts` that exports `releaseDeployConfig` is accepted when `runnerEntrypoint` names
   the canonical `runner.ts` path beside the declaration (`isCanonicalGeneratedReleaseDeployConfig`);
   any non-canonical `runnerEntrypoint` refuses with `release-runner-deploy-config-exported`.
 - A rollback across the move from a legacy runner file runs the retained release's own runner.
 
-`check` and `gate` take the node's run place themselves: run outside one, `devkit-release` runs itself
+`check` and `gate` take the node's run place themselves: run outside one, `devkit release` runs itself
 again inside the place, and its exit code is the check's.
 
 1. Look at the resolved declaration and this node's `executionCapability`.
 
    ```bash
-   bun devkit-release explain
+   bun devkit release explain
    ```
 
 2. Check the committed source, the generated evidence and the packing of the generated runner.
 
    ```bash
-   bun devkit-release check
+   bun devkit release check
    ```
 
 3. Release the committed revision.
 
    ```bash
-   bun devkit-release deploy
+   bun devkit release deploy
    ```
 
 4. Return a retained release by its SHA, including one released with a runner file.
 
    ```bash
-   bun devkit-release deploy --rollback <retained-sha>
+   bun devkit release deploy --rollback <retained-sha>
    ```
 
 The other commands of the runner (`bundle`, `adopt`, `first-host`, `deploy verify`, `epoch`) are the same
-words after `devkit-release`. `release/test/a-declaration-alone-releases-through-devkit-release.test.ts` exercises this layout through `devkit-release`.
+words after `devkit release`. `release/test/a-declaration-alone-releases-through-devkit-release.test.ts` exercises this layout through `devkit release`.
 
 ## Several environments of one application on one node
 
@@ -582,6 +580,6 @@ All commands (`explain`, `check`, `bundle`, `adopt`, `first-host`, `deploy`, `de
 ### What is isolated automatically
 
 - **The artifact directory (`artifactRoot`)**: for `scripts/release/runner.ts` `.release-artifacts` is kept, and for each additional runner its own directory `.release-artifacts/deployments/<slug>-<hash>` is derived inside the ignored `.release-artifacts` (if needed, the path can be overridden with the `artifactRoot` parameter). Cleaning the root `.release-artifacts` when the main runner builds does not delete the `deployments/` subdirectory.
-- **Wire Kit `projectId` and systemd unit prefixes**: for `primary`/`production` the prefix stays equal to `<applicationId>` (`<applicationId>-<role>` with several roles). For other environments with `deploymentId === 'primary'` `<applicationId>-<environment>` is derived (when it exceeds 63 characters, a truncated prefix with an 8-character hash), and for non-`primary` deployments `<applicationId>-<deploymentId>-<environment>-<hash>` (within 63 characters), so different `(deploymentId, environment)` pairs do not overlap. Internal `role.id` and route target IDs do not change. Projects on `devkit.config.ts` select environments with `-e <environment>` on `devkit-release` instead of maintaining a second runner file.
+- **Wire Kit `projectId` and systemd unit prefixes**: for `primary`/`production` the prefix stays equal to `<applicationId>` (`<applicationId>-<role>` with several roles). For other environments with `deploymentId === 'primary'` `<applicationId>-<environment>` is derived (when it exceeds 63 characters, a truncated prefix with an 8-character hash), and for non-`primary` deployments `<applicationId>-<deploymentId>-<environment>-<hash>` (within 63 characters), so different `(deploymentId, environment)` pairs do not overlap. Internal `role.id` and route target IDs do not change. Projects on `devkit.config.ts` select environments with `-e <environment>` on `devkit release` instead of maintaining a second runner file.
 - **Locks, `current`, retained releases and the `host-apps` catalog**: each environment keeps its own `current`, retained releases and state in its `runtimeRoot`, and the catalog records and locks are separated by `(projectId, deploymentId, environment)`. A rollback of one environment (`bun scripts/release/stage-runner.ts deploy --rollback <sha>`) does not touch the processes, `current`, `state/` and catalog of the other environment.
 - **Observation through `apps`**: when two environments of one application run on a node, the short name `apps status <application-id>` returns `ambiguous-target`; a particular environment is chosen with the exact selector `apps status <project>/<deployment>/<environment>/<target>` (for example, `apps status <app>/primary/stage/<app>`).

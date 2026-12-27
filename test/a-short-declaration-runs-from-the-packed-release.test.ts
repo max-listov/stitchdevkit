@@ -21,7 +21,7 @@ import { temporaryRoots } from './fixtures/temp-root.ts';
 /*
  * A project declared in `devkit.config.ts` alone, as a consumer has it: the packed release
  * installed from a registry, `export default defineApp(...)` imported from `stitchdevkit/release`,
- * and nothing else of DevKit's in the repository. `devkit-release` and `devkit-doctor` are the
+ * and nothing else of DevKit's in the repository. `devkit release` and `devkit doctor` are the
  * project's `node_modules/.bin` entries, run as processes in the project.
  */
 
@@ -136,7 +136,7 @@ beforeAll(async () => {
 afterAll(() => registry?.close());
 
 describe('a project declared in devkit.config.ts alone, from the packed release', () => {
-  test('devkit-release explain reads it, and devkit-release check runs the gates and the build it derived, once each', async () => {
+  test('devkit release explain reads it, and devkit release check runs the gates and the build it derived, once each', async () => {
     const explained = await inConsumer([
       consumerBin(consumer, 'devkit'),
       'release',
@@ -186,7 +186,7 @@ describe('a project declared in devkit.config.ts alone, from the packed release'
     ]);
     if (checked.exitCode !== 0)
       throw new Error(
-        `devkit-release check exited ${checked.exitCode}\n${checked.stderr}\n${checked.stdout}`,
+        `devkit release check exited ${checked.exitCode}\n${checked.stderr}\n${checked.stdout}`,
       );
     expect((await readFile(steps(), 'utf8')).split('\n').filter(Boolean).sort()).toEqual([
       'build',
@@ -195,7 +195,7 @@ describe('a project declared in devkit.config.ts alone, from the packed release'
     ]);
   }, 300_000);
 
-  test('devkit-doctor reads the same declaration as a release project', async () => {
+  test('devkit doctor reads the same declaration as a release project', async () => {
     const result = await inConsumer([
       consumerBin(consumer, 'devkit'),
       'doctor',

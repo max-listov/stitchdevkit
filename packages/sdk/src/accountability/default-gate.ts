@@ -97,7 +97,7 @@ function scriptCommand(
   return typeof value === 'string' && value.trim().length > 0 ? value : null;
 }
 
-/** Whether a `package.json` `lint` script already invokes `devkit-quality check`. */
+/** Whether a `package.json` `lint` script already invokes `devkit quality check`. */
 export function lintScriptInvokesQualityCheck(script: string): boolean {
   return LINT_INVOKES_QUALITY_CHECK.test(script);
 }
@@ -199,8 +199,8 @@ export function missingDefaultGateScriptsReason(
 /**
  * The deterministic standard wave-based gate of `package.json` scripts that have `check` and
  * `test`, with the quality step when the passport (its text, or `null` without one) declares rules
- * and `lint` does not already run `devkit-quality check`. The one rule an update, a first
- * installation, `devkit-verify --gate` and a site release derive a repository's gates by.
+ * and `lint` does not already run `devkit quality check`. The one rule an update, a first
+ * installation, `devkit verify --gate` and a site release derive a repository's gates by.
  */
 export function defaultGateDeclaration(input: {
   readonly scripts: Readonly<Record<string, string>>;

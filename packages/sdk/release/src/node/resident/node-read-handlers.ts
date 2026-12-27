@@ -2,11 +2,18 @@ import path from 'node:path';
 import { devkitVersion } from '../../../../src/devkit-version.ts';
 import { lstatOrNull } from '../../../../src/fs-presence.ts';
 import type { HostAppsSystemdObservation } from '../../host-apps/driver-contract.ts';
+import { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
 import { createHostAppsPresentationAssetReader } from '../../host-apps/presentation.ts';
 import { type HostAppsProfile, readHostAppsProfile } from '../../host-apps/profile.ts';
 import { resolveHostAppsProfileFile } from '../../host-apps/profile-location.ts';
 import { createInstalledHostAppsOperator } from '../../host-apps/runtime.ts';
 import { createDefaultHostAppsDriver } from '../../host-apps/systemd-driver.ts';
+import {
+  createReleaseHistoryFollower,
+  followingAloud,
+} from '../../release-history/follow.ts';
+import { readNodeReleases } from '../../release-history/read.ts';
+import { releaseHistoryRootOf } from '../../release-history/store.ts';
 import { readNodeExecutionCapability } from '../../system/execution-capability.ts';
 import { trafficSwitchClient } from '../../traffic-switch/client.ts';
 import { trafficSwitchNodeLayout } from '../../traffic-switch/node-layout.ts';
@@ -28,6 +35,9 @@ import { assembleNodeSnapshot } from '../snapshot/assemble.ts';
 import { readUnitBootStartsFromObservations } from '../snapshot/host-units.ts';
 import { createScopedHostAppsDriver } from '../snapshot/scoped-systemd-observations.ts';
 import type { ResidentNodeReadHandlers } from './node-read-dispatch.ts';
+
+/** What a page of releases may weigh: the wire carries a megabyte, and the envelope escapes the text again. */
+const RELEASE_HISTORY_PAGE_BYTES = 384 * 1024;
 
 /**
  * The read handlers a node with an installed profile answers with.
@@ -59,19 +69,33 @@ export async function installedNodeReadHandlers(input: {
     ...(scopedSystemd ? { systemdDriver: scopedSystemd.driver } : {}),
   });
   const catalogFile = path.join(profile.stateRoot, 'catalog.json');
+  const observationStateRoot = path.join(
+    path.dirname(profile.stateRoot),
+    'node-release-observation',
+  );
   const exporter = createNodeReleaseObservationExporter({
     catalogFile,
-    stateRoot: path.join(path.dirname(profile.stateRoot), 'node-release-observation'),
+    stateRoot: observationStateRoot,
     nodeId: profile.nodeId,
   });
   const { lifetime } = input;
   const devStandsCache = createDevStandsReadCache({ signal: lifetime });
   const eventJournal = createNodeEventJournal({ stateRoot: profile.stateRoot });
+  const releaseHistory = releaseHistoryRootOf(observationStateRoot);
+  const followReleases = followingAloud(
+    createReleaseHistoryFollower({
+      root: releaseHistory,
+      publicationRoot: hostAppsPlatformPaths({}).publicationRoot,
+      deployments: async () =>
+        Object.values((await exporter.readIndexState()).state.checkpoints),
+    }),
+  );
   const eventIndexer = createNodeEventIndexer({
     journal: eventJournal,
     stateRoot: profile.stateRoot,
     runSource: selection,
     readObservations: (req) => exporter.reconcileAndRead(req, lifetime),
+    followReleases,
   });
   eventIndexer.start();
   lifetime.addEventListener('abort', () => eventIndexer.stop(), { once: true });
@@ -203,6 +227,12 @@ export async function installedNodeReadHandlers(input: {
         profile,
         signal: options?.signal ?? lifetime,
       }),
+    nodeReleaseHistory: async (request) => {
+      await followReleases();
+      return readNodeReleases(request, releaseHistory, {
+        maxBytes: RELEASE_HISTORY_PAGE_BYTES,
+      });
+    },
   };
   return { handlers, profile, close: () => eventIndexer.close() };
 }

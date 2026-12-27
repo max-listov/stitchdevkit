@@ -1,6 +1,6 @@
 import path from 'node:path';
-import { z } from 'zod';
-import { readTextOrNull } from './fs-presence.ts';
+import { accountFolders, machineFolders } from './devkit-folders.ts';
+import { loadOnDemand } from './load-on-demand.ts';
 import {
   NODE_ROOT_ENVIRONMENT,
   REFUSE_REAL_NODE_ROOT_ENVIRONMENT,
@@ -31,7 +31,7 @@ async function realAccountRunProgressRoot(): Promise<string> {
       cause,
     );
   });
-  return path.join(home, '.local', 'state', 'stitchdevkit', 'run-progress');
+  return path.join(accountFolders(home).state, 'run-progress');
 }
 
 /** Account-local progress root used on unmanaged hosts beside `named-runs`, rooted under `DEVKIT_NODE_ROOT` when staged. */
@@ -46,117 +46,54 @@ export async function accountRunProgressRoot(
   return underNodeRoot(targetRoot, realRoot);
 }
 
-const MinimalNodeEnvelopeSchema = z.object({
-  schema: z.literal('node-run-envelope/v2'),
-  policy: z.object({
-    admissionRoot: z.string().min(1).optional(),
-  }),
-});
-
-const MinimalNodeProfileSchema = z.object({
-  stateRoot: z.string().min(1),
-});
-
-const MinimalNodeQueuePolicySchema = z.object({
-  schema: z.literal('node-run-queue/v1'),
-  stateRoot: z.string().startsWith('/').optional(),
-});
-
-async function readOptionalHostConfig(file: string): Promise<string | null> {
-  // tolerates: optional host config may be absent or unreadable in restricted environments; remaining host roots still apply.
-  return readTextOrNull(file).catch(() => null);
+/** The folders of this machine's real node, in which nothing but the node itself keeps runs. */
+// program-folder: the programs and the journals of a node on macOS lie there too.
+async function hostStateRoots(): Promise<string[]> {
+  const uid = process.geteuid?.();
+  // tolerates: account lookup may fail in restricted environments; the folders of the machine still apply.
+  const account = uid === undefined ? null : await osAccountOf(uid).catch(() => null);
+  return [
+    ...(process.platform === 'linux' ? [machineFolders().data] : []),
+    ...(account === null
+      ? []
+      : [
+          accountFolders(account.home).state,
+          ...(process.platform === 'darwin'
+            ? [path.join(account.home, 'Library/Application Support/StitchDevKit')]
+            : []),
+        ]),
+  ];
 }
 
-/** Resolve the ambient host's real run-progress roots so `DEVKIT_REFUSE_REAL_NODE_ROOT=1` blocks leaks to any of them. */
-async function hostRunProgressRoots(): Promise<Set<string>> {
-  const roots = new Set<string>();
-  // tolerates: account lookup may fail in restricted environments; remaining host roots still apply.
-  const accountRoot = await realAccountRunProgressRoot().catch(() => null);
-  if (accountRoot !== null) {
-    roots.add(path.resolve(accountRoot));
-    const accountStateDir = path.dirname(accountRoot);
-    const localQueuePolicy = await readOptionalHostConfig(
-      path.join(accountStateDir, 'run-queue-policy.json'),
-    );
-    if (localQueuePolicy !== null) {
-      try {
-        const parsed = MinimalNodeQueuePolicySchema.safeParse(
-          JSON.parse(localQueuePolicy),
-        );
-        if (parsed.success && parsed.data.stateRoot) {
-          roots.add(path.resolve(parsed.data.stateRoot, 'run-progress'));
-        }
-      } catch {
-        // tolerates: malformed host policy does not suppress checking the remaining host roots.
-      }
-    }
-  }
-  if (process.platform === 'linux') {
-    roots.add('/var/lib/stitchdevkit/apps/run-progress');
-    const configDir = '/etc/stitchdevkit';
-    const envelopeText = await readOptionalHostConfig(
-      path.join(configDir, 'run-envelope.json'),
-    );
-    if (envelopeText !== null) {
-      try {
-        const parsed = MinimalNodeEnvelopeSchema.safeParse(JSON.parse(envelopeText));
-        if (parsed.success && parsed.data.policy.admissionRoot) {
-          roots.add(path.resolve(parsed.data.policy.admissionRoot, 'run-progress'));
-        }
-      } catch {
-        // tolerates: malformed host envelope does not suppress checking other host roots.
-      }
-    }
-    const profileText = await readOptionalHostConfig(
-      path.join(configDir, 'apps-profile.json'),
-    );
-    if (profileText !== null) {
-      try {
-        const parsed = MinimalNodeProfileSchema.safeParse(JSON.parse(profileText));
-        if (parsed.success) {
-          roots.add(path.resolve(parsed.data.stateRoot, 'run-progress'));
-        }
-      } catch {
-        // tolerates: malformed host profile does not suppress checking other host roots.
-      }
-    }
-  } else if (process.platform === 'darwin') {
-    const uid = process.geteuid?.();
-    if (uid !== undefined) {
-      // tolerates: account lookup may fail in restricted environments; remaining host roots still apply.
-      const account = await osAccountOf(uid).catch(() => null);
-      if (account !== null) {
-        const appRoot = path.join(
-          account.home,
-          'Library/Application Support/StitchDevKit/apps',
-        );
-        roots.add(path.resolve(appRoot, 'state', 'run-progress'));
-        const queuePolicyText = await readOptionalHostConfig(
-          path.join(appRoot, 'run-queue-policy.json'),
-        );
-        if (queuePolicyText !== null) {
-          try {
-            const parsed = MinimalNodeQueuePolicySchema.safeParse(
-              JSON.parse(queuePolicyText),
-            );
-            if (parsed.success && parsed.data.stateRoot) {
-              roots.add(path.resolve(parsed.data.stateRoot, 'run-progress'));
-            }
-          } catch {
-            // tolerates: malformed host queue policy does not suppress checking other host roots.
-          }
-        }
-      }
-    }
-  }
-  return roots;
+/** Where the runs of the node with settings in `directory` lie, or `null` when it sets no budget. */
+async function budgetedQueueFolder(directory: string): Promise<string | null> {
+  // load-on-demand: only a root that may be the one of this machine asks for its settings.
+  const { readNodeSettings } = await loadOnDemand(
+    () => import('../release/src/node/settings/node-settings.ts'),
+  );
+  const queue = readNodeSettings(directory, (settings) =>
+    settings.places === undefined || settings['run-budget'] === undefined
+      ? null
+      : { folder: settings['queue-folder'] },
+  );
+  if (queue === null) return null;
+  if (queue.folder !== undefined) return queue.folder;
+  // load-on-demand: only a node whose settings name no folder of the queue asks for its profile.
+  const { readNodeProfileStateRoot } = await loadOnDemand(
+    () => import('../release/src/node/profile-state-root.ts'),
+  );
+  return readNodeProfileStateRoot(path.join(directory, 'profile.json'));
 }
 
 /** Whether `candidateRoot` points at the host's real run-progress directory rather than an isolated fixture root. */
 export async function isHostRunProgressRoot(candidateRoot: string): Promise<boolean> {
   const resolved = path.resolve(candidateRoot);
-  const hosts = await hostRunProgressRoots();
-  return hosts.has(resolved);
+  const inside = (root: string) => resolved.startsWith(`${root}${path.sep}`);
+  if ((await hostStateRoots()).some(inside)) return true;
+  if (process.platform !== 'linux') return false;
+  // tolerates: settings nobody can read do not say that a folder is the node's own.
+  const named = await budgetedQueueFolder(machineFolders().config).catch(() => null);
+  return named !== null && inside(path.resolve(named));
 }
 
 /**
@@ -200,42 +137,21 @@ export async function resolveStandaloneProgressContext(
   }
   if (process.platform === 'linux') {
     const configDir = path.join(targetRoot, 'etc', 'stitchdevkit');
-    const envelopeText = await readTextOrNull(path.join(configDir, 'run-envelope.json'));
-    if (envelopeText !== null) {
-      const parsedEnvelope = MinimalNodeEnvelopeSchema.safeParse(
-        JSON.parse(envelopeText),
-      );
-      if (parsedEnvelope.success) {
-        let stateRoot = parsedEnvelope.data.policy.admissionRoot;
-        if (stateRoot === undefined) {
-          const profileText = await readTextOrNull(
-            path.join(configDir, 'apps-profile.json'),
-          );
-          if (profileText !== null) {
-            const parsedProfile = MinimalNodeProfileSchema.safeParse(
-              JSON.parse(profileText),
-            );
-            if (parsedProfile.success) stateRoot = parsedProfile.data.stateRoot;
-          }
-        }
-        if (stateRoot !== undefined) {
-          const progressRoot = path.join(stateRoot, 'run-progress');
-          if (refuseRealHost && (await isHostRunProgressRoot(progressRoot))) {
-            return null;
-          }
-          return {
-            root: progressRoot,
-            runId: null,
-            parentId: null,
-            admissionId: null,
-            namedRunId: null,
-            label: null,
-            project: null,
-            scope: null,
-            visibility: 'group',
-          };
-        }
-      }
+    const stateRoot = await budgetedQueueFolder(configDir);
+    if (stateRoot !== null) {
+      const progressRoot = path.join(stateRoot, 'run-progress');
+      if (refuseRealHost && (await isHostRunProgressRoot(progressRoot))) return null;
+      return {
+        root: progressRoot,
+        runId: null,
+        parentId: null,
+        admissionId: null,
+        namedRunId: null,
+        label: null,
+        project: null,
+        scope: null,
+        visibility: 'group',
+      };
     }
   }
   const accountRoot = await accountRunProgressRoot(environment);

@@ -23,6 +23,7 @@ import {
   type TrafficSwitchNodeLayout,
   trafficSwitchNodeLayout,
 } from '../src/traffic-switch/node-layout.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 import {
   CANONICAL_PORTS,
   HandoffSystemdDriver,
@@ -370,11 +371,10 @@ describe('a release through the switch moves its routes', () => {
       [],
     );
 
-    await mkdir(path.dirname(node.policyFile), { recursive: true });
-    await writeFile(
-      node.policyFile,
-      JSON.stringify({ schema: 'node-traffic-switch/v1', listen: '127.0.0.1:39250' }),
-    );
+    await mkdir(node.settingsDirectory, { recursive: true });
+    await writeNodeSettings(node.settingsDirectory, {
+      'traffic-switch': { listen: '127.0.0.1:39250' },
+    });
     const silent = await release({ probe: 'http', node });
     expect(await silent.bypass()).toBeNull();
     await expect(silent.activate()).rejects.toThrow(
@@ -453,11 +453,10 @@ describe('a release through the switch moves its routes', () => {
       targetRoot,
       unit: 'devkit-probe-silent-switch',
     });
-    await mkdir(path.dirname(node.policyFile), { recursive: true });
-    await writeFile(
-      node.policyFile,
-      JSON.stringify({ schema: 'node-traffic-switch/v1', listen: '127.0.0.1:39251' }),
-    );
+    await mkdir(node.settingsDirectory, { recursive: true });
+    await writeNodeSettings(node.settingsDirectory, {
+      'traffic-switch': { listen: '127.0.0.1:39251' },
+    });
     const silent = await release({ probe: 'http', node });
     await expect(silent.preflight('disruptive')).rejects.toThrow(
       `traffic-switch-not-installed: the declared switch does not answer on ${node.controlSocket}`,
@@ -477,11 +476,10 @@ describe('a release through the switch moves its routes', () => {
       targetRoot,
       unit: 'devkit-probe-silent-empty-routes',
     });
-    await mkdir(path.dirname(node.policyFile), { recursive: true });
-    await writeFile(
-      node.policyFile,
-      JSON.stringify({ schema: 'node-traffic-switch/v1', listen: '127.0.0.1:39252' }),
-    );
+    await mkdir(node.settingsDirectory, { recursive: true });
+    await writeNodeSettings(node.settingsDirectory, {
+      'traffic-switch': { listen: '127.0.0.1:39252' },
+    });
     const silent = await release({ probe: 'http', node, routes: [] });
     await silent.preflight('disruptive');
     expect(await silent.upstreams()).toBeNull();

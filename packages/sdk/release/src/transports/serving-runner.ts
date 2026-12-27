@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { withRunScratch } from '../../../src/index.ts';
+import { withRunScratch } from '../../../src/run-scratch.ts';
 import {
   buildReleaseArtifact,
   releaseArtifactTransferFiles,

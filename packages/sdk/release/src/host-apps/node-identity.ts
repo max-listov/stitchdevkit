@@ -3,15 +3,11 @@ import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
 import { sha256Hex } from '../../../src/canonical-json.ts';
-import { isMissing } from '../../../src/fs-presence.ts';
-import {
-  mkdirExactMode,
-  parseJsonOrNull,
-  readTextOrNull,
-  Sha256HexSchema,
-  UtcInstantSchema,
-} from '../../../src/index.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { isMissing, readTextOrNull } from '../../../src/fs-presence.ts';
+import { parseJsonOrNull } from '../../../src/json-text.ts';
 import { ReleaseVersionSchema } from '../../../src/release-version.ts';
+import { Sha256HexSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import { ReleaseNodeIdSchema } from '../node/identity.ts';
 import { withNodeStateLock } from '../node/state-lock.ts';
 

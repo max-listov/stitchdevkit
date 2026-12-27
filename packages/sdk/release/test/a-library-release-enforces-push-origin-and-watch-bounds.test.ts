@@ -15,7 +15,7 @@ import {
   checkoutGit,
   prepareCandidate,
 } from '../src/library/candidate.ts';
-import { runLibraryStage } from '../src/library/index.ts';
+import { runLibraryStage } from '../src/library/release.ts';
 import {
   ARCHIVES,
   checkout,

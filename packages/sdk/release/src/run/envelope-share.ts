@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { isMissing } from '../../../src/fs-presence.ts';
-import type { RunEnvelopePolicy } from './envelope.ts';
+import type { RunEnvelopePolicy } from './envelope-contract.ts';
 
 /** A policy that does not fit the room it names; the resolver turns it into a refusal. */
 interface RunShareRefusal {

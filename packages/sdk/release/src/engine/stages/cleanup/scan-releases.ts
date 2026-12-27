@@ -1,9 +1,9 @@
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { isGitSha, mkdirExactMode } from '../../../../../src/index.ts';
+import { mkdirExactMode } from '../../../../../src/exact-mode-directory.ts';
 import { parseJsonOrNull } from '../../../../../src/json-text.ts';
-import { GitShaSchema } from '../../../../../src/wire-primitives.ts';
+import { GitShaSchema, isGitSha } from '../../../../../src/wire-primitives.ts';
 import { createReleaseLayout, getActiveReleaseSha, pathExists } from '../../layout.ts';
 import { readReleaseIdentity } from '../../metadata.ts';
 import { readGitWorktreeInventory } from '../../worktree-inventory.ts';

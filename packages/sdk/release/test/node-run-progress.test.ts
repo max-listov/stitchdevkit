@@ -22,13 +22,14 @@ import {
   RUN_PROGRESS_SCHEMA,
 } from '../../src/run-progress-contract.ts';
 import { accountRunProgressRoot } from '../../src/run-progress-store.ts';
-import { NODE_RUN_ENVELOPE_FILE } from '../src/node/run-policy.ts';
+import { NODE_SETTINGS_FILE } from '../src/node/settings/places.ts';
 import { runEveryReleaseGate } from '../src/plan/gate-execution.ts';
 import { admitRun } from '../src/run/admission.ts';
 import { withNamedRun } from '../src/run/named-run.ts';
 import { readNamedRunSnapshot } from '../src/run/named-run-observation.ts';
 import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { baseProfile, stagedProfile } from './fixtures/node-profile-file.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 import { probeWhere } from './fixtures/process-owner-probe.ts';
 import { createReleaseFixture, fixtureReleasePlan } from './project-fixture.ts';
 
@@ -50,16 +51,10 @@ async function managedNode(): Promise<{
 }> {
   const stateRoot = await tempRoot('run-progress-state-');
   const profileFile = await stagedProfile({ ...baseProfile, stateRoot });
-  await writeFile(
-    path.join(path.dirname(profileFile), NODE_RUN_ENVELOPE_FILE),
-    JSON.stringify({
-      schema: 'node-run-envelope/v2',
-      policy: {
-        budget: { memoryMb: 512, cpuPercent: 50, scratchMb: 64 },
-        concurrentRuns: 1,
-      },
-    }),
-  );
+  await writeNodeSettings(path.dirname(profileFile), {
+    'run-budget': { memoryMb: 512, cpuPercent: 50, scratchMb: 64 },
+    places: 1,
+  });
   return {
     profileFile,
     stateRoot,
@@ -334,6 +329,7 @@ describe('node run progress observation (run-progress/v1)', () => {
     expect(run1?.failedStep).toBeNull();
     expect(run1?.previousSuccess).toBeNull();
     expect(run1?.steps.map((step) => step.name)).toEqual([
+      'declared source',
       'semantic scan',
       'typescript coverage',
       'import boundary',
@@ -365,6 +361,7 @@ describe('node run progress observation (run-progress/v1)', () => {
     expect(failedRun?.failedStep).toBe('typescript coverage');
     expect(failedRun?.previousSuccess).not.toBeNull();
     expect(failedRun?.previousSuccess?.steps.map((step) => step.name)).toEqual([
+      'declared source',
       'semantic scan',
       'typescript coverage',
       'import boundary',
@@ -795,9 +792,9 @@ describe('node run progress observation (run-progress/v1)', () => {
       reason: 'store-unreadable',
     });
 
-    /* Unreadable node policy -> unavailable ('policy-unreadable'). */
+    /* Unreadable settings -> unavailable ('policy-unreadable'). */
     await writeFile(
-      path.join(path.dirname(profileFile), NODE_RUN_ENVELOPE_FILE),
+      path.join(path.dirname(profileFile), NODE_SETTINGS_FILE),
       '{ invalid',
     );
     expect(await readNodeRunProgress({ profileFile })).toMatchObject({
@@ -1136,7 +1133,7 @@ describe('node run progress observation (run-progress/v1)', () => {
     expect(snapshot.runs.find((run) => run.id === withNullCwd.id)?.cwd).toBeNull();
     expect(snapshot.runs.find((run) => run.id === legacyId)?.cwd).toBeUndefined();
 
-    /* 3. devkit-quality check with a passport declaring only identity.repositoryId records repositoryId + cwd. */
+    /* 3. devkit quality check with a passport declaring only identity.repositoryId records repositoryId + cwd. */
     const repoOnlyRoot = await createQualityProjectFixture('repo-without-project');
     await writeFile(
       path.join(repoOnlyRoot, '.passport.json'),

@@ -28,7 +28,7 @@ describe('managed systemd DEV-stand states, scoping and doctor contracts', () =>
     const projectRoot = await createProjectWithPassport(root, 'states-app');
     await mkdir(etcDir, { recursive: true });
     await mkdir(unitDir, { recursive: true });
-    const profileFile = path.join(etcDir, 'apps-profile.json');
+    const profileFile = path.join(etcDir, 'profile.json');
     const stateUnits: ReadonlyArray<readonly [string, string]> = [
       ['stopped-role', 'st-stopped.service'],
       ['missing-role', 'st-missing.service'],
@@ -152,7 +152,7 @@ describe('managed systemd DEV-stand states, scoping and doctor contracts', () =>
     const root = await tempRoot('host-apps-dev-malformed-');
     const etcDir = path.join(root, 'etc/stitchdevkit');
     await mkdir(etcDir, { recursive: true });
-    const profileFile = path.join(etcDir, 'apps-profile.json');
+    const profileFile = path.join(etcDir, 'profile.json');
     const notADir = path.join(root, 'not-a-directory');
     await writeFile(notADir, 'x');
 
@@ -210,7 +210,7 @@ describe('managed systemd DEV-stand states, scoping and doctor contracts', () =>
       renderOwnedUnit('dev-app-dev', 'api', projectRoot),
     );
 
-    const profileFile = path.join(etcDir, 'apps-profile.json');
+    const profileFile = path.join(etcDir, 'profile.json');
     await writeFile(
       profileFile,
       JSON.stringify({
@@ -241,7 +241,7 @@ describe('managed systemd DEV-stand states, scoping and doctor contracts', () =>
     expect(snap.rows.map((row) => row.unit)).toEqual(['dev-app-api-dev.service']);
     expect(observedCalls.length).toBeGreaterThanOrEqual(1);
 
-    // Ad-hoc profileFile (not ending in /etc/stitchdevkit/apps-profile.json, no targetRoot) MUST NOT scan host /etc/systemd/system
+    // Ad-hoc profileFile (not ending in /etc/stitchdevkit/profile.json, no targetRoot) MUST NOT scan host /etc/systemd/system
     const adHocProfileFile = path.join(root, 'adhoc-profile.json');
     await writeFile(
       adHocProfileFile,

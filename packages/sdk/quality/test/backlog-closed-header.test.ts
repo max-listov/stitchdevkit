@@ -5,6 +5,7 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { inspectBacklogContract } from '../src/backlog-contract.ts';
 import { repairBacklogContract } from '../src/backlog-contract-repair.ts';
 import { describeBacklogContract } from '../src/backlog-contract-report.ts';
+import { statedTask } from './fixtures/stated-task.ts';
 
 const tempRoot = temporaryRoots();
 const closed = 'docs/backlog/done/2026-09-01-closed.md';
@@ -20,7 +21,7 @@ async function fixture(writeStages?: string[]) {
   ]) {
     const target = path.join(root, file ?? '');
     await mkdir(path.dirname(target), { recursive: true });
-    await writeFile(target, text ?? '');
+    await writeFile(target, statedTask(target, text ?? ''));
   }
   if (writeStages) {
     await writeFile(
@@ -77,7 +78,7 @@ test('closed semantic corruption and new malformed records remain hard refusals'
     path.join(root, closed),
     '---\ntitle: Example\nstatus: done\nstatus: planned\n---\n',
   );
-  await writeFile(path.join(root, open), '---\ntitle: Example\n---\n');
+  await writeFile(path.join(root, open), statedTask(open, '---\ntitle: Example\n---\n'));
   const report = await inspectBacklogContract({ root });
   expect(
     report.findings.some(

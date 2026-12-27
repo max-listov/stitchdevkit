@@ -1,6 +1,5 @@
 import { readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { orNullWhenAbsent } from 'stitchdevkit';
 import { stampInstant } from '../packages/sdk/quality/src/document-time.ts';
 import { readyVocabularies } from '../packages/sdk/quality/src/document-vocabulary.ts';
 import { readPassport } from '../packages/sdk/quality/src/passport.ts';
@@ -13,7 +12,7 @@ import {
   type TaskBodySection,
 } from '../packages/sdk/quality/src/task-body.ts';
 import { frontmatterHeader } from '../packages/sdk/src/frontmatter.ts';
-import { isMissing } from '../packages/sdk/src/fs-presence.ts';
+import { isMissing, orNullWhenAbsent } from '../packages/sdk/src/fs-presence.ts';
 
 interface DocumentationFailure {
   file: string;

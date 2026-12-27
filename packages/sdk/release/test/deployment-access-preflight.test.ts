@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { writeFileExactMode } from '../../src/index.ts';
+import { writeFileExactMode } from '../../src/exact-mode-file.ts';
 import { createStaticSupervisor } from '../src/adapters/static.ts';
 import { createSystemdSupervisorWithHandoff } from '../src/adapters/systemd.ts';
 import {

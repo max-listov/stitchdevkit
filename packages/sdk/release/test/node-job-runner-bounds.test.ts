@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { isProcessRunning } from 'stitchkit/process';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until, untilRead } from '../../../../test/fixtures/until.ts';
 import { createNodeJobRunner } from '../src/node/job/node-job-runner.ts';
@@ -64,7 +65,7 @@ for (const cause of ['timeout', 'cancel']) {
         await until(terminated, 5_000, 'the job process ended');
         expect(await terminated()).toBe(true);
       } else {
-        expect(() => process.kill(pid, 0)).toThrow();
+        expect(isProcessRunning(pid)).toBe(false);
       }
     } finally {
       controller.abort();

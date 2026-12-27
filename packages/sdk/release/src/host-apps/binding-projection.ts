@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { z } from 'zod';
-import { parseJsonOrNull, readTextOrNull } from '../../../src/index.ts';
+import { readTextOrNull } from '../../../src/fs-presence.ts';
+import { parseJsonOrNull } from '../../../src/json-text.ts';
 import type { ProductionRuntimeTarget } from '../contract/runtime-manifest.ts';
 import { ObservationReleaseProcessBindingMapSchema } from '../process/observation-process-activation.ts';
 import type { HostAppRow } from './contract.ts';

@@ -1,9 +1,6 @@
 import { z } from 'zod';
-import {
-  canonicalDigest,
-  Sha256HexSchema,
-  UtcInstantSchema,
-} from '../../../../src/index.ts';
+import { canonicalDigest } from '../../../../src/canonical-json.ts';
+import { Sha256HexSchema, UtcInstantSchema } from '../../../../src/wire-primitives.ts';
 import { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
 import {
   NodeExportInventorySchema,
@@ -16,7 +13,8 @@ import {
   readNodeEngineFreshness,
 } from '../update/engine-freshness.ts';
 import { NodeSurfaceSchema, readInstalledNodeSurfaceOutcome } from '../update/surface.ts';
-import { NodePlaneManifestSchema, readNodePlaneManifest } from './plane-manifest.ts';
+import { readNodePlaneManifest } from './plane-manifest.ts';
+import { NodePlaneManifestSchema } from './plane-manifest-schema.ts';
 
 /**
  * Everything discovery needs about this node, read once and shaped once.

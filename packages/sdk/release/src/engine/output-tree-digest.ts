@@ -2,9 +2,8 @@ import { lstat, readdir, readFile, readlink } from 'node:fs/promises';
 import path from 'node:path';
 import { withAnchoredFilePath } from '../../../src/anchored-path.ts';
 import { readBoundedRegularBytes } from '../../../src/bounded-file.ts';
-import { sha256Hex } from '../../../src/canonical-json.ts';
-import { isMissing } from '../../../src/fs-presence.ts';
-import { canonicalDigest, lstatOrNull } from '../../../src/index.ts';
+import { canonicalDigest, sha256Hex } from '../../../src/canonical-json.ts';
+import { isMissing, lstatOrNull } from '../../../src/fs-presence.ts';
 import { isCanonicalRelativePosixPath, posixPathsOverlap } from '../contract/paths.ts';
 import {
   type OutputPreviousBuildAssetDigest,

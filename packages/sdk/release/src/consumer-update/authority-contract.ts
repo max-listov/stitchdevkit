@@ -2,7 +2,7 @@ import { createContractFactory } from 'stitchkit/contract';
 import {
   ConsumerUpdateAdmissionRequestSchema,
   ConsumerUpdateAdmissionResponseSchema,
-} from '../../../src/index.ts';
+} from '../../../src/consumer-update/owner-contract.ts';
 import {
   CONSUMER_UPDATE_AUTHORITY_INGRESS_PATH,
   CONSUMER_UPDATE_AUTHORITY_MAX_REQUEST_BYTES,

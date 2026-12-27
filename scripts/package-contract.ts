@@ -1,6 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { type WorkspacePackage, WorkspacePackageSchema } from 'stitchdevkit';
+import {
+  type WorkspacePackage,
+  WorkspacePackageSchema,
+} from '../packages/sdk/src/packed-package.ts';
 
 /** Workspace layout is the packer's concern; the packed contract is the package's. */
 export async function discoverWorkspacePackages(

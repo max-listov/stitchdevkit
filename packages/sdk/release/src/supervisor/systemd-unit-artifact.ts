@@ -1,6 +1,7 @@
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { sha256Hex } from '../../../src/canonical-json.ts';
+import { readlinkOrNull } from '../../../src/fs-presence.ts';
 import type { ReleaseProject } from '../contract/project.ts';
 import {
   runStageCommand,
@@ -15,6 +16,7 @@ import {
 } from './systemd-boot-binding.ts';
 import { createScheduledSystemdUnitsOf } from './systemd-schedule-units.ts';
 import { createStandbySystemdUnits } from './systemd-standby-units.ts';
+import { decodeExecStart } from './systemd-unit-values.ts';
 
 /**
  * Validate the exact immutable artifacts with the target parser. The artifact
@@ -110,6 +112,13 @@ export async function verifySystemdUnitArtifact(input: {
   const observed = sha256Hex(bytes);
   if (observed !== input.expectedSha256) {
     throw new Error(`Revision-bound systemd unit digest mismatch: ${input.unit}`);
+  }
+  /* The digest holds the text of the unit; where the link in it leads is a fact of the disk. */
+  const start = decodeExecStart(new TextDecoder().decode(bytes));
+  if (start?.link && (await readlinkOrNull(start.link)) !== start.argv[0]) {
+    throw new Error(
+      `Revision-bound systemd unit ${input.unit} starts through ${start.link}, which does not lead to ${start.argv[0]}`,
+    );
   }
   const result = await runStageCommand({
     command: 'systemd-analyze',

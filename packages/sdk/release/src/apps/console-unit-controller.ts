@@ -18,7 +18,8 @@ import {
   standsOfUnits,
 } from '../apps-control/methods.ts';
 import { hostAppsPlatformPaths } from '../host-apps/paths.ts';
-import { LAUNCHCTL } from '../supervisor/launchctl-stage.ts';
+import { LAUNCHCTL } from '../supervisor/launchctl.ts';
+import { QUICK_RUN_LAUNCHD_LABEL_PREFIX } from '../supervisor/launchd-labels.ts';
 import {
   type LaunchctlRunner,
   loadAndStartLaunchdAgent,
@@ -26,10 +27,7 @@ import {
   restartLaunchdAgent,
   stopLaunchdAgent,
 } from '../supervisor/launchd-managed-agent.ts';
-import {
-  defaultDarwinLaunchdPaths,
-  QUICK_RUN_LAUNCHD_LABEL_PREFIX,
-} from '../supervisor/launchd-managed-plist.ts';
+import { defaultDarwinLaunchdPaths } from '../supervisor/launchd-managed-plist.ts';
 import type { AppsUnitController } from './console-control.ts';
 import {
   type AppsRemoveHostOptions,

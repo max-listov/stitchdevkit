@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { rename, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
-import { mkdirExactMode } from '../../../../src/index.ts';
+import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
 
 /** Points `destination` at `target` by one rename, so a reader never sees the link missing. */
 export async function atomicSymlink(target: string, destination: string): Promise<void> {

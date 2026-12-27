@@ -10,7 +10,7 @@ import {
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
-import { mkdirExactMode } from '../../src/index.ts';
+import { mkdirExactMode } from '../../src/exact-mode-directory.ts';
 import {
   HostAppsCatalogSchema,
   HostAppsSnapshotSchema,

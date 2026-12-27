@@ -1,4 +1,4 @@
-import { canonicalJson } from '../../../../src/index.ts';
+import { canonicalJson } from '../../../../src/canonical-serialization.ts';
 import { getReleaseProcessBindingEnvironment } from '../../contract/environment.ts';
 import type { ReleaseProcessBinding } from '../../process/process-binding.ts';
 import { assertBindingRoot } from '../../process/process-binding-runtime.ts';

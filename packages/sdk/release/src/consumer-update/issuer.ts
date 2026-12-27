@@ -1,11 +1,11 @@
 import { createWireClient, type WireClient } from '@stitchwire/client';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
 import {
   ConsumerUpdateAdmissionRequestSchema,
   type ConsumerUpdateAdmissionResponse,
   ConsumerUpdateAdmissionResponseSchema,
-  canonicalDigest,
-  signConsumerUpdateAuthority,
-} from '../../../src/index.ts';
+} from '../../../src/consumer-update/owner-contract.ts';
+import { signConsumerUpdateAuthority } from '../../../src/consumer-update/update-authority.ts';
 import { createFittingWireClient } from '../node/service/wire-client-socket.ts';
 import { withNodeStateLock } from '../node/state-lock.ts';
 import { readNodeUpdateStatus } from '../node/update/status.ts';

@@ -1,5 +1,5 @@
 import { beforeAll, expect } from 'bun:test';
-import { readFile, rm } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import {
   missingFrom,
   needs,
@@ -16,6 +16,7 @@ import {
   startSignedGithubSwitchRelease,
   verifiedProof,
 } from './fixtures/github-release-switch.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 import {
   countingTarget,
   installedProbeNode,
@@ -107,7 +108,7 @@ nativeTest(
         version: 'second',
       });
 
-      await rm(layout.policyFile);
+      await writeNodeSettings(layout.settingsDirectory, { 'traffic-switch': undefined });
       expect(
         await applyTrafficSwitchNode({ layout, asset: await asset('second') }),
       ).toEqual({
@@ -222,7 +223,9 @@ nativeTest(
       expect(again.status).toBe('current');
       expect(release.requested).not.toContain(`/assets/${release.switchName}`);
 
-      await rm(probe.layout.policyFile);
+      await writeNodeSettings(probe.layout.settingsDirectory, {
+        'traffic-switch': undefined,
+      });
       release.requested.length = 0;
       const removed = await runNodeUpdate({
         platform: 'linux',

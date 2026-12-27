@@ -11,7 +11,8 @@ import {
   removeProbeUnits,
 } from '../../../../test/fixtures/probe-units.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { mkdirExactMode, writeFileExactMode } from '../../src/index.ts';
+import { mkdirExactMode } from '../../src/exact-mode-directory.ts';
+import { writeFileExactMode } from '../../src/exact-mode-file.ts';
 import type { ReleaseProcessContext } from '../src/contract/adapters.ts';
 import {
   activateProbeRelease,

@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { canonicalDigest, GitShaSchema } from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import { withKernelFileLock } from '../system/kernel-file-lock.ts';
 import { mergePublicationAuthorityEvidence } from './authority-evidence.ts';
 import {

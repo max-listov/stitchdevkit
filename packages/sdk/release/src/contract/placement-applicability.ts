@@ -18,6 +18,22 @@ export const PlacementNotApplicableSchema = z.strictObject({
 });
 export type PlacementNotApplicable = z.infer<typeof PlacementNotApplicableSchema>;
 
+/** Why a release of files alone has no port: it is told from its targets, so no passport repeats it. */
+const FILES_LISTEN_ON_NOTHING =
+  'the release is files the web server of the node reads, and nothing in it listens on a port';
+
+/** The absences a release has: those its passport gives a reason for, and the one its targets show. */
+export function placementAbsences(input: {
+  targets: readonly { kind: string }[];
+  declared: PlacementNotApplicable;
+}): PlacementNotApplicable {
+  const filesAlone =
+    input.targets.length > 0 && input.targets.every(({ kind }) => kind === 'static');
+  return filesAlone
+    ? { ports: FILES_LISTEN_ON_NOTHING, ...input.declared }
+    : input.declared;
+}
+
 const HALVES = {
   ports: {
     declared: '`environmentNames.ports`, each issued a port by the node',

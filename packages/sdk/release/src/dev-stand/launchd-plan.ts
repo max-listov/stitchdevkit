@@ -2,6 +2,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { LaunchdPlistConfig } from 'stitchkit/service-host';
 import { readdirOrEmpty } from '../../../src/fs-presence.ts';
+import { PROCESS_NAME_ENVIRONMENT } from '../../../src/process-names.ts';
 import { launchdCommandOwner } from '../supervisor/launchd-application.ts';
 import {
   LaunchdAgentRefusal,
@@ -346,7 +347,12 @@ export async function renderDevStandLaunchdPlan(input: {
         homeDir: driver.homeDir,
         repoRoot: canonicalRepoRoot,
         ...(existingVerifiedPaths.length > 0 ? { envFiles: existingVerifiedPaths } : {}),
-        ...(role.environment !== undefined ? { env: role.environment } : {}),
+        env: {
+          ...role.environment,
+          ...(role.processName === undefined
+            ? {}
+            : { [PROCESS_NAME_ENVIRONMENT]: role.processName }),
+        },
         runAtLoad,
         keepAlive,
         ...(throttleInterval !== undefined ? { throttleInterval } : {}),
@@ -398,7 +404,7 @@ export async function renderDevStandLaunchdPlan(input: {
   };
 }
 
-/** Adapt a macOS LaunchAgent plan to `RenderedDevStandPlan` for `devkit-dev explain`. */
+/** Adapt a macOS LaunchAgent plan to `RenderedDevStandPlan` for `devkit dev explain`. */
 export function toExplainRenderedPlan(
   plan: RenderedDevStandLaunchdPlan,
   slice: string,
@@ -415,7 +421,9 @@ export function toExplainRenderedPlan(
       cwd: entry.cwd,
       executable: entry.executable,
       args: entry.args,
+      named: null,
       envFiles: entry.envFiles,
+      environmentFile: null,
       afterUnits: entry.afterUnits,
       contents: entry.contents,
       bodyDigest: entry.bodyDigest,

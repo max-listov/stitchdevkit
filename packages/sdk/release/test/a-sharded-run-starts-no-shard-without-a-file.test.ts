@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import path from 'node:path';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { bunTestSelection, countBunTestFiles } from '../src/node/bun-test-files.ts';
+import { bunTestSelection, listBunTestFiles } from '../src/node/bun-test-files.ts';
 import {
   boundRequestedShards,
   computeAutoShardCount,
@@ -12,6 +12,10 @@ import {
 import { runShardedBunTest } from '../src/node/bun-test-shards.ts';
 
 const tempRoot = temporaryRoots();
+
+/** How many files the list has, or `null` when they cannot be told. */
+const countBunTestFiles = async (input: Parameters<typeof listBunTestFiles>[0]) =>
+  (await listBunTestFiles(input))?.length ?? null;
 
 const TEST_BODY =
   "import { expect, test } from 'bun:test';\ntest('t', () => expect(1).toBe(1));\n";
@@ -104,6 +108,7 @@ describe('a sharded run counts the files it runs', () => {
       paths: ['.'],
       filters: [],
       ignorePatterns: null,
+      flags: ['--preload', './p.ts', '--isolate'],
     });
     await Bun.write(path.join(root, 'bunfig.toml'), '[test]\nroot = "c"\n');
     expect(await countBunTestFiles({ argv: ['bun', 'test'], cwd: root })).toBeNull();
@@ -168,7 +173,7 @@ describe('a sharded run starts no shard without a file', () => {
       return {
         exitCode,
         decision: lines.find((line) => line.startsWith('→ shards: ')) ?? null,
-        summary: lines.find((line) => line.startsWith('devkit-run shards: ')) ?? null,
+        summary: lines.find((line) => line.startsWith('devkit run shards: ')) ?? null,
       };
     };
     const two = await run(4, ['one.test.ts', 'two.test.ts']);
@@ -176,13 +181,13 @@ describe('a sharded run starts no shard without a file', () => {
       exitCode: 0,
       decision: '→ shards: 2 (4 requested, 2 test files)',
     });
-    expect(two.summary).toStartWith('devkit-run shards: 2 shards, 2 files, 2 pass');
+    expect(two.summary).toStartWith('devkit run shards: 2 shards, 2 files, 2 pass');
     const auto = await run('auto', ['one.test.ts', 'two.test.ts']);
     expect(auto.exitCode).toBe(0);
     expect(auto.decision).toMatch(/^→ shards: [12] \(.*, 2 test files\)$/u);
     /* Control: four files fill the four requested shards, and nothing is said about the count. */
     const four = await run(4, []);
     expect(four).toMatchObject({ exitCode: 0, decision: null });
-    expect(four.summary).toStartWith('devkit-run shards: 4 shards, 4 files, 4 pass');
+    expect(four.summary).toStartWith('devkit run shards: 4 shards, 4 files, 4 pass');
   }, 120_000);
 });

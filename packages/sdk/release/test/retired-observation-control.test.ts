@@ -10,11 +10,9 @@ import {
 } from '../src/deployment/retirement.ts';
 import { HostAppsCatalogSchema } from '../src/host-apps/contract.ts';
 import { appendObservationEvent } from '../src/node/observation/observation-journal.ts';
+import { registerNodeReleaseObservationSource } from '../src/node/observation/register-source.ts';
 import { NodeReleaseObservationPageSchema } from '../src/node/observation/release-contract.ts';
-import {
-  createNodeReleaseObservationExporter,
-  registerNodeReleaseObservationSource,
-} from '../src/node/observation/release-exporter.ts';
+import { createNodeReleaseObservationExporter } from '../src/node/observation/release-exporter.ts';
 import { digest } from '../src/node/observation/release-identity.ts';
 import { ResidentNodeReadResponseSchema } from '../src/node/resident/node-read-contract.ts';
 import { startResidentNodeReadService } from '../src/node/resident/node-read-service.ts';

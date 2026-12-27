@@ -1,6 +1,6 @@
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
 import { runConfirmedInstallation } from '../deployment/install-execution.ts';
-import { assertObservationJournalFollowed } from '../node/observation/journal-regression.ts';
+import { assertObservationJournalFollowed } from '../node/observation/journal-regression-read.ts';
 import { describeAttemptFailure } from './attempt.ts';
 import { clearActiveReleaseControl } from './control.ts';
 import { verifyCurrentRelease } from './current-verification.ts';

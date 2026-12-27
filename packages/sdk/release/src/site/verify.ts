@@ -1,7 +1,7 @@
 import path from 'node:path';
+import { mapConcurrently } from 'stitchkit/primitives';
 import { readBoundedRegularFile } from '../../../src/bounded-file.ts';
 import { canonicalDigest, sha256Hex } from '../../../src/canonical-json.ts';
-import { forEachSiteAddress } from '../probes/site-worker.ts';
 import { type SiteCheckpoint, withSiteCheckpoint } from './checkpoint.ts';
 import {
   type SitePage,
@@ -117,18 +117,21 @@ export async function verifySite(input: {
     async ({ finished, record }) => {
       for (const page of finished.values())
         for (const hop of page.hops) scope.countTarget(hop.url);
-      await forEachSiteAddress(ids, profile.limits.concurrency, async (key) => {
-        reader.check();
-        if (finished.has(key)) return;
-        const href = census.pages.get(key);
-        if (!href) throw new SiteRefusal('coverage-incomplete');
-        const url = new URL(href);
-        const rules = census.robots.get(url.origin);
-        if (!rules) throw new SiteRefusal('robots-missing', scope.label(key));
-        const page = await observe(reader, url, rules(url));
-        reader.check();
-        record(page);
-        finished.set(key, page);
+      await mapConcurrently(ids, {
+        limit: profile.limits.concurrency,
+        run: async (key) => {
+          reader.check();
+          if (finished.has(key)) return;
+          const href = census.pages.get(key);
+          if (!href) throw new SiteRefusal('coverage-incomplete');
+          const url = new URL(href);
+          const rules = census.robots.get(url.origin);
+          if (!rules) throw new SiteRefusal('robots-missing', scope.label(key));
+          const page = await observe(reader, url, rules(url));
+          reader.check();
+          record(page);
+          finished.set(key, page);
+        },
       });
       reader.check();
       await census.verifyStable();

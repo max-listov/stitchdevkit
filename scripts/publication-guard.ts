@@ -1,26 +1,23 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { chmod, copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { commandText, requireExitZero, runFiniteCommand } from 'stitchdevkit';
-import type { InstallableReleaseDeclaration } from 'stitchdevkit/release/installable';
-import { BUN_PRODUCT_ID, ProductReleaseManifestSchema } from 'stitchkit/products';
-import { z } from 'zod';
 import {
-  TRAFFIC_SWITCH_ARCHITECTURES,
-  type TrafficSwitchArchitecture,
-  trafficSwitchAssetName,
-} from '../packages/sdk/release/src/traffic-switch/node-install.ts';
-import { ambientEnvironmentWithoutInspector } from '../packages/sdk/src/command.ts';
+  type InstallableReleaseDeclaration,
+  readBunLicense,
+} from 'stitchdevkit/release/installable';
+import { ProductReleaseManifestSchema } from 'stitchkit/products';
+import {
+  ambientEnvironmentWithoutInspector,
+  commandText,
+  requireExitZero,
+  runFiniteCommand,
+} from '../packages/sdk/src/command.ts';
 import { libraryBuildCacheRoot } from '../packages/sdk/src/package-library-emit-cache.ts';
-import { libraryTreeDigests } from '../packages/sdk/src/package-library-files.ts';
-import { buildOnceUnderHold, publishByRename } from '../packages/sdk/src/process-hold.ts';
 import {
   product,
   RELEASE_KEY_ID,
   RELEASE_PUBLIC_KEY_PEM,
 } from '../packages/sdk/src/product-entry.ts';
 import { THIRD_PARTY_NOTICES_FILE } from './dependency-inventory.ts';
-import { GO_TOOLCHAIN, goHostPlatform } from './go-toolchain.ts';
 import {
   assertPublishableManifest,
   assertSourceManifestsPrivate,
@@ -34,34 +31,20 @@ import {
   githubRepositoryFromUrl,
   verifyReleaseDirectoryAssets,
 } from './publication-release-verification.ts';
-import { buildTrafficSwitchBinary, TRAFFIC_SWITCH_SOURCE } from './traffic-switch.ts';
+import {
+  INSTALLED_SYSTEMS,
+  type InstalledSystem,
+  packInstalledProgram,
+} from './release/installed-program.ts';
+import {
+  buildOrReuseTrafficSwitchBinary,
+  trafficSwitchBuildInputsDigest,
+  trafficSwitchReleaseArtifacts,
+} from './release/traffic-switch-assets.ts';
 
 /** Public key rotation policy, as README.md states it. */
 export const PUBLIC_RELEASE_KEY_ROTATION_POLICY =
   'Dual-signed overlap across at least one minor release before retiring a keyId; public key pins are published in README.md and in stitchdevkit/product.';
-
-/** The machine each switch binary runs on, in the words of a release manifest. */
-const TRAFFIC_SWITCH_CPU: Record<TrafficSwitchArchitecture, 'x64' | 'arm64'> = {
-  amd64: 'x64',
-  arm64: 'arm64',
-};
-
-/** The node's traffic switch binaries a release of `version` ships, by asset name. */
-export function trafficSwitchReleaseArtifacts(version: string): Array<{
-  name: string;
-  kind: 'node-binary';
-  arch: TrafficSwitchArchitecture;
-  platform: 'linux';
-  cpu: 'x64' | 'arm64';
-}> {
-  return TRAFFIC_SWITCH_ARCHITECTURES.map((arch) => ({
-    name: trafficSwitchAssetName(version, arch),
-    kind: 'node-binary',
-    arch,
-    platform: 'linux',
-    cpu: TRAFFIC_SWITCH_CPU[arch],
-  }));
-}
 
 export const PUBLIC_RELEASE_MANIFEST_FILE = 'manifest.json';
 export const PUBLIC_RELEASE_INSTALLER_FILE = 'install.sh';
@@ -72,25 +55,22 @@ export const PublicReleaseManifestSchema = ProductReleaseManifestSchema.refine(
   { message: `the release is not of ${product.id}` },
 );
 
-const PackageManagerSchema = z
-  .object({ packageManager: z.templateLiteral(['bun@', z.string()]) })
-  .transform(({ packageManager }) => packageManager.slice('bun@'.length));
+/** The license of the Bun inside the program: whoever gives Bun on has to give that on too. */
+export const BUN_LICENSE_FILE = `bun-${Bun.version}-LICENSE.md`;
 
-/** What DevKit says about its release; its files are hashed where they lie. */
+/** What a DevKit release holds beside its program for each system, which the seal lists itself. */
 export function publicReleaseDeclaration(input: {
   version: string;
   tarballName: string;
   builtAt: string;
-  /** The lowest Bun the package runs on, the one it is built and tested with. */
-  bunVersion: string;
 }): InstallableReleaseDeclaration {
   return {
     version: input.version,
     builtAt: input.builtAt,
-    requires: [{ tool: BUN_PRODUCT_ID, version: input.bunVersion }],
     assets: [
       { name: input.tarballName, kind: 'package', platform: 'any', arch: 'any' },
       { name: THIRD_PARTY_NOTICES_FILE, kind: 'notices', platform: 'any', arch: 'any' },
+      { name: BUN_LICENSE_FILE, kind: 'licenses', platform: 'any', arch: 'any' },
       ...trafficSwitchReleaseArtifacts(input.version).map(
         ({ name, kind, platform, cpu }) => ({
           name,
@@ -130,91 +110,6 @@ async function readOptionalFlagFile(
   return filePath !== undefined ? await readFile(filePath, 'utf8') : undefined;
 }
 
-const TRAFFIC_SWITCH_CACHE_HOLD_LIMIT_MS = 10 * 60_000;
-
-/** Content digest of the Go traffic-switch sources, builder script and pinned toolchains. */
-async function trafficSwitchBuildInputsDigest(): Promise<string> {
-  const [digests, builderScript] = await Promise.all([
-    libraryTreeDigests(TRAFFIC_SWITCH_SOURCE),
-    readFile(path.join(import.meta.dir, 'traffic-switch.ts')),
-  ]);
-  const platform = goHostPlatform();
-  const hash = createHash('sha256');
-  const part = (label: string, value: string | Uint8Array) => {
-    hash.update(`${label}\0`);
-    hash.update(value);
-    hash.update('\0');
-  };
-  part('go-version', GO_TOOLCHAIN.version);
-  part('go-archive', GO_TOOLCHAIN.archives[platform]);
-  part('go-host', platform);
-  part('bun-version', Bun.version);
-  part('builder', builderScript);
-  for (const [file, digest] of [...digests].sort(([a], [b]) => a.localeCompare(b))) {
-    part(`go:${file}`, digest);
-  }
-  return hash.digest('hex');
-}
-
-async function buildOrReuseTrafficSwitchBinary(input: {
-  cacheRoot: string | null;
-  inputsDigest: string | null;
-  version: string;
-  arch: TrafficSwitchArchitecture;
-  output: string;
-  goWork?: string;
-}): Promise<void> {
-  if (input.cacheRoot === null || input.inputsDigest === null) {
-    await buildTrafficSwitchBinary({
-      version: input.version,
-      arch: input.arch,
-      output: input.output,
-      ...(input.goWork === undefined ? {} : { work: input.goWork }),
-    });
-    await chmod(input.output, 0o755);
-    return;
-  }
-  const key = createHash('sha256')
-    .update([input.inputsDigest, input.version, input.arch].join('\0'))
-    .digest('hex')
-    .slice(0, 24);
-  const cacheDir = path.join(input.cacheRoot, 'traffic-switch');
-  await mkdir(cacheDir, { recursive: true });
-  const cached = path.join(cacheDir, `devkit-switch-${key}`);
-  const hold = `${cached}.hold`;
-  await buildOnceUnderHold({
-    hold,
-    reuse: async () => {
-      if (!(await isRegularFile(cached))) return false;
-      await copyFile(cached, input.output);
-      return true;
-    },
-    build: async () => {
-      const staging = `${cached}.preparing-${process.pid}-${randomUUID()}`;
-      try {
-        await buildTrafficSwitchBinary({
-          version: input.version,
-          arch: input.arch,
-          output: staging,
-          ...(input.goWork === undefined ? {} : { work: input.goWork }),
-        });
-        await chmod(staging, 0o755);
-        await publishByRename(staging, cached);
-      } catch (error) {
-        await rm(staging, { force: true });
-        throw error;
-      }
-      await copyFile(cached, input.output);
-    },
-    holdLimitMs: TRAFFIC_SWITCH_CACHE_HOLD_LIMIT_MS,
-    expired: (holder) =>
-      new Error(
-        `traffic-switch-cache-hold-expired: ${hold} is held by ${holder ?? 'a process that named no pid'}`,
-      ),
-  });
-  await chmod(input.output, 0o755);
-}
-
 /**
  * Assemble public release artifacts strictly separated into `release/` (public GitHub Release assets)
  * and `rollback/` (operator-only metadata never uploaded to public releases). `libraryCacheRoot` null
@@ -235,9 +130,15 @@ export async function assemblePublicRelease(input: {
   now?: Date;
   /** Where the switch's Go build cache lives; the run's shared Go cache when absent. */
   goWork?: string;
+  /** The program for these systems alone, such as the one a test runs on. A release is for all of them. */
+  systems?: readonly InstalledSystem[];
+  /** The license of Bun, for an assembly without network; it comes from the repository of Bun when it is not said. */
+  bunLicense?: string;
 }): Promise<{
   releaseDir: string;
   rollbackDir: string;
+  /** The built package the archive and the programs are made of. */
+  packageDir: string;
   tarballPath: string;
   tarballSha256: string;
   manifestPath: string;
@@ -280,8 +181,8 @@ export async function assemblePublicRelease(input: {
       ? {}
       : { libraryCacheRoot: input.libraryCacheRoot }),
   });
-  const installerPath = path.join(releaseDir, PUBLIC_RELEASE_INSTALLER_FILE);
   const trafficSwitch = trafficSwitchReleaseArtifacts(staged.version);
+  const builtAt = await releaseBuiltAt(repositoryRoot);
   const effectiveCacheRoot =
     input.libraryCacheRoot !== undefined
       ? input.libraryCacheRoot
@@ -308,9 +209,21 @@ export async function assemblePublicRelease(input: {
       timeoutMs: 120_000,
     }),
     writeFile(path.join(releaseDir, THIRD_PARTY_NOTICES_FILE), staged.noticesContent),
-    copyFile(path.join(repositoryRoot, 'contrib/install.sh'), installerPath).then(() =>
-      chmod(installerPath, 0o755),
-    ),
+    packInstalledProgram({
+      repositoryRoot,
+      packageDir: staged.packageDir,
+      releaseDir,
+      workRoot: path.join(outputRoot, 'program'),
+      version: staged.version,
+      builtAt,
+      systems: input.systems ?? INSTALLED_SYSTEMS,
+      cacheRoot: effectiveCacheRoot,
+    }),
+    (async () =>
+      writeFile(
+        path.join(releaseDir, BUN_LICENSE_FILE),
+        input.bunLicense ?? (await readBunLicense(Bun.version)),
+      ))(),
     ...trafficSwitch.map((artifact) =>
       buildOrReuseTrafficSwitchBinary({
         cacheRoot: effectiveCacheRoot,
@@ -341,11 +254,9 @@ export async function assemblePublicRelease(input: {
     declaration: publicReleaseDeclaration({
       version: staged.version,
       tarballName,
-      builtAt: await releaseBuiltAt(repositoryRoot),
-      bunVersion: PackageManagerSchema.parse(
-        JSON.parse(await readFile(path.join(repositoryRoot, 'package.json'), 'utf8')),
-      ),
+      builtAt,
     }),
+    partial: input.systems !== undefined,
     repository: input.repository ?? staged.repository,
     privateKeyPem: input.privateKeyPem,
     loadedRing,
@@ -355,8 +266,9 @@ export async function assemblePublicRelease(input: {
   return {
     releaseDir,
     rollbackDir,
+    packageDir: staged.packageDir,
     tarballPath,
-    installerPath,
+    installerPath: path.join(releaseDir, PUBLIC_RELEASE_INSTALLER_FILE),
     version: staged.version,
     ...finalized,
   };

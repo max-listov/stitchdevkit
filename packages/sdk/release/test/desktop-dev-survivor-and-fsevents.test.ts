@@ -4,23 +4,22 @@ import path from 'node:path';
 import { spawnUnderTest } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
+import { settleSurvivingBundleApps } from '../src/desktop-dev/app-survivor.ts';
+import { runDesktopDevBundle } from '../src/desktop-dev/bundle-runner.ts';
+import { defineDesktopDevStack } from '../src/desktop-dev/contract.ts';
+import { isDesktopDevError } from '../src/desktop-dev/errors.ts';
+import { createDevEventJournal, readDevFacts } from '../src/desktop-dev/events.ts';
+import { openLogFifo } from '../src/desktop-dev/log-fifo.ts';
+import { startDesktopDevOwner } from '../src/desktop-dev/owner.ts';
 import {
-  createDevEventJournal,
   createViteMissedEventsPlugin,
-  defineDesktopDevStack,
   describeFsEventDropFlags,
   FSEVENT_FLAG_KERNEL_DROPPED,
   FSEVENT_FLAG_MUST_SCAN_SUBDIRS,
   FSEVENT_FLAG_USER_DROPPED,
-  isDesktopDevError,
-  openLogFifo,
-  readDevFacts,
-  runDesktopDevBundle,
-  settleSurvivingBundleApps,
-  startDesktopDevOwner,
   type ViteMissedEventsModuleNode,
   type ViteMissedEventsServer,
-} from '../src/desktop-dev/index.ts';
+} from '../src/desktop-dev/vite-missed-events.ts';
 
 const tempRoot = temporaryRoots();
 

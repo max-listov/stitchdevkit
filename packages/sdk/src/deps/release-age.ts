@@ -4,7 +4,7 @@ import { DepsConfigRefusal, type ValueSource } from './config-values.ts';
  * Bun's quarantine of fresh versions, `install.minimumReleaseAge` and
  * `install.minimumReleaseAgeExcludes` in `bunfig.toml` (Bun's install and bunfig documentation,
  * checked against `bun install` 1.4.5). `bun install` filters out every version published more
- * recently than the age, so a target `devkit-deps` chose among them would be written into the
+ * recently than the age, so a target `devkit deps` chose among them would be written into the
  * manifest and then refused by the install; the plan holds such a dependency and names the age.
  *
  * - The age is a number of seconds, or a string: a decimal number of seconds (`1e3`, `+5`, `.5`), or

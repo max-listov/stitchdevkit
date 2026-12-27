@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
-import { describeSweptRunScratch, withRunScratch } from '../../../src/index.ts';
+import { withRunScratch } from '../../../src/run-scratch.ts';
+import { describeSweptRunScratch } from '../../../src/run-scratch-sweep.ts';
 import { ARTIFACT_TARGET_ANY } from '../artifact/artifact-identity-contract.ts';
 import { computeArtifactIdentity } from '../artifact/hermetic-artifact.ts';
 import { DEFAULT_HERMETIC_BUILD_BOUNDS } from '../build/build-bounds.ts';
@@ -19,6 +20,7 @@ import {
   type RetiredDeploymentHandoff,
   withMaterializedRetiredHandoff,
 } from '../deployment/retired-handoff.ts';
+import { operatorLine } from '../engine/command-output.ts';
 import { gateStateEnvironment } from '../engine/gate-state.ts';
 import { describePauseInterruption } from '../node/memory/pause-restore.ts';
 import type { ComponentReleasePlan } from '../plan/component-plan-contract.ts';
@@ -97,7 +99,7 @@ export async function withProducedArtifact<T>(
           {
             prefix: PRODUCER_BUILD_SCRATCH_PREFIX,
             name: producerBuildName(project),
-            onSweep: (swept) => console.log(`→ ${describeSweptRunScratch(swept)}`),
+            onSweep: (swept) => operatorLine(`→ ${describeSweptRunScratch(swept)}`),
             /*
              * The workspace holds a checkout and its dependencies, and goes when the release does,
              * after the node's verdict: the stream names what that took, step by step, so the time

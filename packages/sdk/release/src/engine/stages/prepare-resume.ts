@@ -1,17 +1,18 @@
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import { canonicalDigest } from '../../../../src/canonical-json.ts';
 import {
-  canonicalDigest,
   GitShaSchema,
   Sha256HexSchema,
   UtcInstantSchema,
-} from '../../../../src/index.ts';
+} from '../../../../src/wire-primitives.ts';
 import { assertCommandResourceIdentity } from '../../build/build-resource-identity.ts';
 import {
   assertBuildInputFingerprints,
   resolveBuildInputFingerprints,
 } from '../build-inputs.ts';
+import { operatorLine } from '../command-output.ts';
 import {
   createReleaseLayout,
   getActiveReleaseSha,
@@ -109,7 +110,7 @@ export async function resumePreparedSources({
         }
         assertCandidateCoversPlan(metadata.builtOutputs, options.plan);
         await assertRetainedCandidateBoundary(layout, input.runtimeBoundary);
-        console.log(`✓ release already prepared: ${options.sha}`);
+        operatorLine(`✓ release already prepared: ${options.sha}`);
         return {
           mode: 'already-prepared',
           gateEvidence: metadata.gateEvidence,
@@ -213,7 +214,7 @@ export async function resumePreparedSources({
         };
       }
       await rm(markerPath);
-      console.log(`✓ resumed prewarmed candidate: ${options.sha}`);
+      operatorLine(`✓ resumed prewarmed candidate: ${options.sha}`);
     }
   }
   return resumedPrewarm;

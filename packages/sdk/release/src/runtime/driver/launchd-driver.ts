@@ -2,11 +2,11 @@ import { parseLaunchctlPrint } from 'stitchkit/service-host';
 import { z } from 'zod';
 import {
   ambientEnvironmentWith,
-  parseJsonOrNull,
   type runFiniteCommand,
-} from '../../../../src/index.ts';
+} from '../../../../src/command.ts';
+import { parseJsonOrNull } from '../../../../src/json-text.ts';
 import type { RuntimeTarget } from '../../contract/runtime-owner.ts';
-import { LAUNCHCTL } from '../../supervisor/launchctl-stage.ts';
+import { LAUNCHCTL } from '../../supervisor/launchctl.ts';
 import { parseLaunchdDomainServices } from '../../supervisor/launchd-service-state.ts';
 import { hostOutputText, RUNTIME_HOST_OUTPUT_MAX_BYTES } from '../logs/host-output.ts';
 import type {

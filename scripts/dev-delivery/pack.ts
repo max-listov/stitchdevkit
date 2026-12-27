@@ -1,17 +1,18 @@
-import { readFile } from 'node:fs/promises';
+import { copyFile, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import {
-  acquireRunScratch,
-  commandText,
-  DEVKIT_PACKAGE_NAME,
-  requireExitZero,
-  runFiniteCommand,
-} from 'stitchdevkit';
 import { z } from 'zod';
 import { formatDevGenerationName } from '../../packages/sdk/release/src/node/update/dev-build.ts';
 import { sha256Hex } from '../../packages/sdk/src/canonical-json.ts';
-import { ambientEnvironmentWithoutInspector } from '../../packages/sdk/src/command.ts';
+import {
+  ambientEnvironmentWithoutInspector,
+  commandText,
+  requireExitZero,
+  runFiniteCommand,
+} from '../../packages/sdk/src/command.ts';
+import { DEVKIT_PACKAGE_NAME } from '../../packages/sdk/src/package-identity.ts';
 import { prepareLibraryPackage } from '../../packages/sdk/src/package-library.ts';
+import { acquireRunScratch } from '../../packages/sdk/src/run-scratch.ts';
+import { treePackages } from '../gate-tree-packages.ts';
 import { OUTPUT_LIMIT } from './output-limit.ts';
 
 export const REPOSITORY_ROOT = path.resolve(import.meta.dir, '../..');
@@ -27,6 +28,8 @@ export interface PackedDevBuild {
   tarballName: string;
   tarballPath: string;
   suiteRoot: string;
+  /** Archives of the packages this checkout takes from their trees: a node cannot get them from npm. */
+  treePackages?: readonly string[];
   release: () => Promise<void>;
 }
 
@@ -55,6 +58,7 @@ export async function packWorkingTreeDevBuild(input: {
     });
     requireExitZero(checked, 'fast dev typecheck (packages/sdk check)');
   }
+  const fromTrees = await treePackages(repositoryRoot);
   const scratch = await acquireRunScratch({ prefix: 'devkit-dev-build' });
   try {
     const prepared = await prepareLibraryPackage(
@@ -65,12 +69,24 @@ export async function packWorkingTreeDevBuild(input: {
     let tarballName: string;
     let version: string;
     try {
-      const pkg = z
-        .object({ version: z.string().min(1) })
-        .parse(
-          JSON.parse(await readFile(path.join(prepared.root, 'package.json'), 'utf8')),
-        );
-      version = pkg.version;
+      /* A product that tries the build lists its license, as it does with the published package. */
+      await copyFile(
+        path.join(repositoryRoot, 'LICENSE'),
+        path.join(prepared.root, 'LICENSE'),
+      );
+      const manifestFile = path.join(prepared.root, 'package.json');
+      const manifest = z
+        .looseObject({
+          version: z.string().min(1),
+          dependencies: z.record(z.string(), z.string()),
+        })
+        .parse(JSON.parse(await readFile(manifestFile, 'utf8')));
+      version = manifest.version;
+      /* A dev build works with the very build of a dependency it was proved with, and says so. */
+      for (const { name, archiveVersion } of fromTrees)
+        manifest.dependencies[name] = archiveVersion;
+      if (fromTrees.length > 0)
+        await writeFile(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`);
       const packed = await runFiniteCommand({
         argv: [
           'bun',
@@ -104,6 +120,7 @@ export async function packWorkingTreeDevBuild(input: {
       tarballName,
       tarballPath,
       suiteRoot: scratch.root,
+      treePackages: fromTrees.map(({ archivePath }) => archivePath),
       release: () => scratch.release(),
     };
   } catch (error) {

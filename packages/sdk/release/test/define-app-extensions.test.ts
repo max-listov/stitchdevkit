@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { withSitesAsParts } from '../src/app/app-static-sites.ts';
 import {
   bunApi,
   bunWorker,
@@ -259,7 +260,7 @@ describe('defineApp extensions and expandApp parity', () => {
 
     /* Direct traffic derivation verifies canonical www. exclusion and clean single-target IDs. */
     const derivedApexAndWww = deriveRoutesAndAvailability({
-      app,
+      app: withSitesAsParts(app),
       environment: 'production',
       placements: [
         { domain: 'api.example.com', environment: 'production', target: 'api' },
@@ -280,7 +281,7 @@ describe('defineApp extensions and expandApp parity', () => {
 
     /* Negative control 1: standalone www.<domain> without its apex is NOT excluded. */
     const derivedSoloWww = deriveRoutesAndAvailability({
-      app,
+      app: withSitesAsParts(app),
       environment: 'production',
       placements: [
         { domain: 'www.solo.example.com', environment: 'production', target: 'web' },
@@ -296,7 +297,7 @@ describe('defineApp extensions and expandApp parity', () => {
 
     /* Negative control 2: multi-domain target excludes only www. with matching apex and scopes remaining IDs. */
     const derivedMultiDomain = deriveRoutesAndAvailability({
-      app,
+      app: withSitesAsParts(app),
       environment: 'production',
       placements: [
         { domain: 'a.example.com', environment: 'production', target: 'web' },

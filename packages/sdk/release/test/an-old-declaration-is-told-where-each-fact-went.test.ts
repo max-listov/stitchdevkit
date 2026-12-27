@@ -88,7 +88,7 @@ test("the web server that reads a site's files is the node's to name, and a site
     project: { branch: 'main', deploymentReaders: [reader] },
   };
   expect(() => Reflect.apply(defineStaticSiteRelease, undefined, [declared])).toThrow(
-    /node-fact-in-declaration: project\.deploymentReaders is a fact of the node[\s\S]*"webServer": \{ "user": "www-data" \} on Debian\), and the node gives it to each deployment whose files it serves/,
+    /node-fact-in-declaration: project\.deploymentReaders is a fact of the node[\s\S]*in those settings \(`web-server`\), and the node gives it to each deployment whose files it serves/,
   );
   expect(() =>
     defineReleaseProject(
@@ -110,9 +110,9 @@ test("the web server that reads a site's files is the node's to name, and a site
   expect(
     bindReleaseProject(project, { ...facts, webServer: reader }).deploymentReaders,
   ).toEqual([reader]);
-  /* A node that names none refuses the site by name, with the line to write in its profile. */
+  /* A node that names none refuses the site by name, with the setting that names it. */
   expect(() => bindReleaseProject(project, facts)).toThrow(
-    /deployment-readers-missing: site is served by the node's web server from the release tree[\s\S]*this node's profile names no web server account[\s\S]*"webServer": \{ "user": "www-data" \} on Debian\) and write it with node-policy write --file node-profile\.json/,
+    /deployment-readers-missing: site is served by the node's web server from the release tree[\s\S]*the settings of this node name no web server account[\s\S]*devkit settings web-server/,
   );
   /* A deployment with no files to serve is given no reader, whatever the node's web server is. */
   expect(

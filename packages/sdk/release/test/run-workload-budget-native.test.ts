@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   missingFrom,
@@ -7,7 +7,8 @@ import {
   testRequiring,
 } from '../../../../test/fixtures/native-required.ts';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
-import { readRunAdmissions } from '../src/run/admission.ts';
+import { readRunAdmissions } from '../src/run/admission-registry.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 import { publicWorkloadLaunchFixture } from './fixtures/public-workload-launch.ts';
 
 const nativeTest = testRequiring(
@@ -42,18 +43,11 @@ nativeTest(
     const suffix = crypto.randomUUID().replaceAll('-', '');
     const slice = `devkitbudget${suffix}.slice`;
     const anchor = `devkitbudget${suffix}.service`;
-    const policyFile = path.join(value.root, 'run-envelope.json');
-    await writeFile(
-      policyFile,
-      JSON.stringify({
-        schema: 'node-run-envelope/v2',
-        policy: {
-          budget: { memoryMb: 7168, cpuPercent: 100, scratchMb: 3072 },
-          concurrentRuns: 1,
-          placement: { manager: 'system', slice },
-        },
-      }),
-    );
+    const policyFile = await writeNodeSettings(value.root, {
+      'run-budget': { memoryMb: 7168, cpuPercent: 100, scratchMb: 3072 },
+      places: 1,
+      'run-slice': { slice },
+    });
     const policyBytes = await readFile(policyFile);
     const budget = { memoryMb: 256, cpuPercent: 50, scratchMb: 8 };
     const start = await runProcess(

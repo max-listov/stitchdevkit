@@ -1,10 +1,11 @@
-import { chmod, chown, readFile, stat } from 'node:fs/promises';
+import { chmod, chown, lstat, readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { orNullWhenAbsent } from '../../../src/fs-presence.ts';
 import {
   type DeploymentReader,
   deploymentReaderAclEntry,
 } from '../contract/deployment-readers.ts';
+import { CANDIDATE_GATE_HANDOFF_DIRECTORY } from '../contract/environment.ts';
 import { parseSystemdServiceIdentity } from '../supervisor/systemd-service-identity.ts';
 import { resolvePosixOwner } from '../system/os-identity.ts';
 import {
@@ -39,7 +40,14 @@ import {
  */
 export const DEPLOYMENT_BARRIER_MODE = 0o710;
 
-const DEPLOYMENT_ACCESS_TOOLS: readonly string[] = ['getfacl', 'setfacl'];
+export const DEPLOYMENT_ACCESS_TOOLS: readonly string[] = ['getfacl', 'setfacl'];
+
+/** The package that brings the ACL tools, for a remediation that lists them among others. */
+export function accessToolsPackage(missing: readonly string[]): string {
+  return DEPLOYMENT_ACCESS_TOOLS.some((tool) => missing.includes(tool))
+    ? ` (${DEPLOYMENT_ACCESS_TOOLS.join(' and ')} come with the package acl)`
+    : '';
+}
 
 /**
  * Verifies that the POSIX ACL tools used by `adoptDeploymentAccess` and `restoreDeploymentAccess`
@@ -170,6 +178,28 @@ async function setDeploymentReaders(
 }
 
 /**
+ * Grants the candidate units' group read-only traversal and file read access to the
+ * revision-bound `candidate-handoff` tree while leaving symlinks untouched and removing
+ * group write and world access bits.
+ */
+async function grantGroupReadOnlyTree(directory: string, gid: number): Promise<void> {
+  const entries = await readdir(directory, { withFileTypes: true });
+  for (const entry of entries) {
+    if (entry.isSymbolicLink()) continue;
+    const entryPath = path.join(directory, entry.name);
+    const meta = await lstat(entryPath);
+    if (meta.isSymbolicLink()) continue;
+    await chown(entryPath, meta.uid, gid);
+    if (meta.isDirectory()) {
+      await chmod(entryPath, ((meta.mode & 0o777) | 0o050) & ~0o027);
+      await grantGroupReadOnlyTree(entryPath, gid);
+    } else if (meta.isFile()) {
+      await chmod(entryPath, ((meta.mode & 0o777) | 0o040) & ~0o027);
+    }
+  }
+}
+
+/**
  * Gives the deployment's barrier to `gid`: each directory keeps its owner, takes the group and
  * `DEPLOYMENT_BARRIER_MODE`. Directories not made yet are left to whoever makes them. Returns what
  * was there before.
@@ -203,6 +233,18 @@ export async function adoptDeploymentAccess(
     if (directoryReaders !== undefined)
       await setDeploymentReaders(directory, directoryReaders);
     await chmod(directory, DEPLOYMENT_BARRIER_MODE);
+  }
+  const handoffRoot = path.join(root, CANDIDATE_GATE_HANDOFF_DIRECTORY);
+  const handoffBefore = await orNullWhenAbsent(() => lstat(handoffRoot));
+  if (handoffBefore?.isDirectory() && !handoffBefore.isSymbolicLink()) {
+    previous.push({
+      path: handoffRoot,
+      gid: handoffBefore.gid,
+      mode: handoffBefore.mode & 0o7777,
+    });
+    await chown(handoffRoot, handoffBefore.uid, gid);
+    await chmod(handoffRoot, DEPLOYMENT_BARRIER_MODE);
+    await grantGroupReadOnlyTree(handoffRoot, gid);
   }
   return previous;
 }

@@ -46,6 +46,8 @@ export {
   summarizeRunProgress,
 } from '../../src/run-progress-contract.ts';
 export {
+  type OutOfTurnWord,
+  OutOfTurnWordSchema,
   type RunTime,
   RunTimeSchema,
   type RunTimeStep,
@@ -84,6 +86,26 @@ export {
   NodePublicationStateSchema,
 } from './publication/node-publications-contract.ts';
 export {
+  type NodeRelease,
+  type NodeReleaseHistoryPage,
+  NodeReleaseHistoryPageSchema,
+  type NodeReleaseHistoryPageWriter,
+  type NodeReleaseHistoryReadInput,
+  type NodeReleaseKind,
+  NodeReleaseKindSchema,
+  type NodeReleaseOutcome,
+  NodeReleaseOutcomeSchema,
+  NodeReleaseSchema,
+  type NodeReleaseSummary,
+  NodeReleaseSummarySchema,
+  type ReleaseTransferResult,
+  ReleaseTransferResultSchema,
+  type TransferredRelease,
+  TransferredReleaseSchema,
+} from './release-history/contract.ts';
+export { readNodeRelease, readNodeReleases } from './release-history/read.ts';
+export { acceptTransferredReleases } from './release-history/transfer.ts';
+export {
   type NamedRunUnavailableReason,
   type NodeNamedRun,
   NodeNamedRunSchema,
@@ -114,6 +136,7 @@ export {
   NodeRunHistorySchema,
   readNodeRunHistory,
 } from './run/run-history.ts';
+export { type RunRaise, RunRaiseSchema } from './run/run-raises.ts';
 export {
   type NodeRunWorkloadOptions,
   type NodeRunWorkloadOutcome,

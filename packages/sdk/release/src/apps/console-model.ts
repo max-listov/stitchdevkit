@@ -22,11 +22,7 @@ import {
   type LocatedAppsRow,
 } from './console-nodes.ts';
 import type { AppsReleaseEntry } from './console-releases.ts';
-import {
-  type AppsHostMetrics,
-  type AppsNodeActivity,
-  hasActiveNodeActivity,
-} from './console-telemetry.ts';
+import { type AppsNodeActivity, hasActiveNodeActivity } from './console-telemetry.ts';
 import { type AppsVisibleItem, buildVisibleAppsItems } from './console-tree.ts';
 
 type AppsConsoleView =
@@ -60,7 +56,6 @@ export interface AppsConsoleModel {
   paused: boolean;
   refreshMs: number;
   refreshCount: number;
-  hostMetrics?: AppsHostMetrics;
   nodeActivity?: AppsNodeActivity;
   width: number;
   height: number;

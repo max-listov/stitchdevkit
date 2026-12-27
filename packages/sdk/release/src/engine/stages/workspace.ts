@@ -2,13 +2,15 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
+import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
 import { isMissing } from '../../../../src/fs-presence.ts';
-import { GitShaSchema, mkdirExactMode, UtcInstantSchema } from '../../../../src/index.ts';
+import { GitShaSchema, UtcInstantSchema } from '../../../../src/wire-primitives.ts';
 import {
   runStageCommand,
   STAGE_OUTPUT_MAX_BYTES,
   STAGE_QUERY_TIMEOUT_MS,
 } from '../command.ts';
+import { operatorLine } from '../command-output.ts';
 import { pathExists, type ReleaseLayout } from '../layout.ts';
 import type { ReleaseOptions } from '../options-schema.ts';
 import type { WorkspaceSyncOutcome } from '../schema-core.ts';
@@ -257,7 +259,7 @@ export async function syncDeclaredWorkspace(
       }),
     );
   }
-  console.log(`✓ workspace synced to ${options.sha.slice(0, 7)}: ${declared.path}`);
+  operatorLine(`✓ workspace synced to ${options.sha.slice(0, 7)}: ${declared.path}`);
   return recordOutcome(
     layout,
     prior,

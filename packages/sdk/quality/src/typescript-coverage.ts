@@ -1,6 +1,7 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { NativeCommandError, runNativeCommand } from 'stitchkit/process';
+import { z } from 'zod';
 import { readJsoncFile } from './jsonc.ts';
 import { collectSourceFiles } from './semantic-policy.ts';
 import { extendsListOf, resolveTsconfigExtends } from './tsconfig-paths.ts';
@@ -9,7 +10,34 @@ import { extendsListOf, resolveTsconfigExtends } from './tsconfig-paths.ts';
 interface TypeScriptCoverage {
   files: number;
   configs: string[];
+  /** The scripts of the project's manifests that run a TypeScript compiler over the types. */
+  typeChecks: string[];
   findings: string[];
+}
+
+/** A command that reads types: `tsc`, its native port, or the wrapper a component compiler has. */
+const TYPE_CHECK_COMMAND =
+  /(?:^|[\s/;&|(])(?:tsc|tsgo|vue-tsc|svelte-check)(?=$|[\s;&|)])/u;
+
+/**
+ * Which scripts of the project read the types: this check asks the compiler for its list of files and
+ * for nothing else, so a type error passes it, and whoever reads the verdict has to know where it does
+ * not pass.
+ */
+function typeCheckScripts(root: string, configs: readonly string[]): string[] {
+  const directories = new Set([root, ...configs.map((config) => dirname(config))]);
+  return [...directories].flatMap((directory) => {
+    const manifest = join(directory, 'package.json');
+    if (!existsSync(manifest)) return [];
+    const parsed = z
+      .object({ scripts: z.record(z.string(), z.string()).default({}) })
+      .safeParse(readJsoncFile(manifest));
+    if (!parsed.success) return [];
+    const place = relative(root, directory);
+    return Object.entries(parsed.data.scripts)
+      .filter(([, command]) => TYPE_CHECK_COMMAND.test(command))
+      .map(([name]) => `bun run ${place === '' ? '' : `--cwd ${place} `}${name}`);
+  });
 }
 
 const CONFIG_NAME = 'tsconfig.json';
@@ -170,7 +198,7 @@ async function programOf(
 }
 
 /**
- * Whether every TypeScript file under the declared scan roots is typechecked by some `tsconfig.json`.
+ * Whether every TypeScript file under the declared scan roots is in the program of some `tsconfig.json`.
  *
  * A file no config includes still runs — Bun erases its types — so an import of a module that does
  * not exist, or a call the runtime's types would refuse, waits for the line to execute, and the
@@ -186,12 +214,13 @@ export async function inspectTypeScriptCoverage(
       .map((scanRoot) => resolve(root, scanRoot))
       .filter((path) => existsSync(path)),
   );
-  if (files.length === 0) return { files: 0, configs: [], findings: [] };
+  if (files.length === 0) return { files: 0, configs: [], typeChecks: [], findings: [] };
   const compiler = projectCompiler(root);
   if (compiler === null)
     return {
       files: files.length,
       configs: [],
+      typeChecks: [],
       findings: [
         `TypeScript is not installed in this project (node_modules/.bin/tsc): ${files.length} TypeScript file(s) under ${scanRoots.join(', ')} cannot be typechecked; install typescript`,
       ],
@@ -216,6 +245,7 @@ export async function inspectTypeScriptCoverage(
   return {
     files: files.length,
     configs: configs.map((config) => relative(root, config)),
+    typeChecks: typeCheckScripts(root, configs),
     findings,
   };
 }

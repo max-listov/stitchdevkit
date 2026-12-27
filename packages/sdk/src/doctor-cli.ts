@@ -4,6 +4,10 @@ import {
   describeBacklogClassification,
   inspectBacklogClassification,
 } from '../quality/src/backlog-classification.ts';
+import {
+  describeUnnamedProcesses,
+  findUnnamedProcesses,
+} from '../release/src/process/unnamed-processes.ts';
 import { doctorConsumer } from './doctor.ts';
 import { describeRunQueueScripts, inspectRunQueueScripts } from './doctor-run-queue.ts';
 
@@ -12,6 +16,7 @@ const USAGE = [
   '  devkit doctor [consumer-root] [--json] [--suite <manifest-path>]',
   '  devkit doctor --backlogs <project-root...> [--json]',
   '  devkit doctor --run-queue <project-root...> [--json]',
+  '  devkit doctor --processes [--json]',
   '  devkit doctor --help',
 ].join('\n');
 
@@ -41,6 +46,17 @@ export async function runDoctorCli(
         : describeBacklogClassification(result),
     );
     return result.projects.some((project) => project.status === 'unavailable') ? 1 : 0;
+  }
+  if (args[0] === '--processes') {
+    if (args.slice(1).some((argument) => argument !== '--json'))
+      throw new Error('Usage: devkit doctor --processes [--json]');
+    const found = await findUnnamedProcesses();
+    stdout(
+      args.includes('--json')
+        ? JSON.stringify(found, null, 2)
+        : describeUnnamedProcesses(found),
+    );
+    return found !== null && found.processes.length > 0 ? 1 : 0;
   }
   if (args[0] === '--run-queue') {
     const roots = args.slice(1).filter((argument) => argument !== '--json');

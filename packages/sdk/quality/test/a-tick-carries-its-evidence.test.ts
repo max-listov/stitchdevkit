@@ -5,6 +5,7 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { inspectBacklogContract } from '../src/backlog-contract.ts';
 import { documentVocabulary } from '../src/document-vocabulary.ts';
 import { fencedOpenBoxes, parseTaskBody } from '../src/task-body.ts';
+import { statedTask } from './fixtures/stated-task.ts';
 
 const tempRoot = temporaryRoots();
 const en = documentVocabulary('en');
@@ -19,7 +20,7 @@ function task(input: {
 }): string {
   return `---
 title: Fixture
-description: d
+description: It is broken
 status: ${input.status}
 created: ${input.created}
 updated: ${input.created}
@@ -60,7 +61,10 @@ async function backlog(files: Record<string, string>): Promise<string> {
   const root = await tempRoot('devkit-task-body-');
   for (const [name, text] of Object.entries(files)) {
     await mkdir(path.join(root, 'docs/backlog', path.dirname(name)), { recursive: true });
-    await writeFile(path.join(root, 'docs/backlog', name), text);
+    await writeFile(
+      path.join(root, 'docs/backlog', name),
+      statedTask(`docs/backlog/${name}`, text),
+    );
   }
   return root;
 }

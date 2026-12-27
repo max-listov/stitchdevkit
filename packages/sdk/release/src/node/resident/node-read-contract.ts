@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { UtcInstantSchema } from '../../../../src/index.ts';
+import { UtcInstantSchema } from '../../../../src/wire-primitives.ts';
 import { HostAppsConditionalReadResultSchema } from '../../host-apps/conditional-read.ts';
 import { HostAppsSnapshotSchema } from '../../host-apps/contract.ts';
 import { HostAppFailureEventSliceSchema } from '../../host-apps/contract-events.ts';
@@ -9,6 +9,10 @@ import {
 } from '../../host-apps/presentation-contract.ts';
 import { CatalogReaderCapabilitySchema } from '../../read-only/catalog-reader-contract.ts';
 import { NodeReleaseLiveLogReadResultSchema } from '../../release/live-log-contract.ts';
+import {
+  NODE_RELEASE_HISTORY_READ,
+  NodeReleaseHistoryPageWriterSchema,
+} from '../../release-history/contract.ts';
 import { NodeExecutionCapabilitySchema } from '../../system/execution-capability.ts';
 import {
   NODE_TRAFFIC_SWITCH_READ,
@@ -158,6 +162,11 @@ export const ResidentNodeReadResponseSchema = z.union([
     result: NodeRouteLogsPageWriterSchema,
   }).strict(),
   ResponseBaseSchema.extend({
+    status: z.literal('ok'),
+    operation: z.literal(NODE_RELEASE_HISTORY_READ),
+    result: NodeReleaseHistoryPageWriterSchema,
+  }).strict(),
+  ResponseBaseSchema.extend({
     status: z.literal('refused'),
     reason: z.enum([
       'invalid-request',
@@ -224,6 +233,7 @@ export const ResidentNodeReadAuditRecordSchema = z.strictObject({
     NODE_EVENTS_READ,
     NODE_TARGET_LOG_READ,
     NODE_ROUTE_LOGS_READ,
+    NODE_RELEASE_HISTORY_READ,
     'unsupported',
     'invalid',
   ]),

@@ -677,6 +677,164 @@ describe('ML quality Biome plugins', () => {
     expect(browser.exitCode).not.toBe(0);
   });
 
+  test('allows inline style and raw primitives in an @opentui module by import', async () => {
+    const reactImport = await lintPlugin(
+      `import { useKeyboard } from '@opentui/react';
+       export function Panel() {
+         useKeyboard(() => {});
+         return (
+           <box style={{ flexDirection: 'column', padding: 1 }}>
+             <input />
+             <select />
+             <textarea />
+             <button />
+           </box>
+         );
+       }`,
+      'tsx',
+      'src/terminal/panel.tsx',
+    );
+    const wrappedImport = await lintPlugin(
+      `import {
+         BoxRenderable,
+         TextRenderable,
+       } from '@opentui/core';
+       export const kinds = [BoxRenderable, TextRenderable];
+       export function Screen() {
+         return (
+           <box style={{ flexDirection: 'column' }}>
+             <input />
+           </box>
+         );
+       }`,
+      'tsx',
+      'src/terminal/screen.tsx',
+    );
+    const typeImport = await lintPlugin(
+      `import type { BoxProps } from '@opentui/react';
+       export function Summary(_props: BoxProps) {
+         return (
+           <box style={{ flexDirection: 'column' }}>
+             <select />
+           </box>
+         );
+       }`,
+      'tsx',
+      'src/terminal/summary.tsx',
+    );
+    /* Same path without the terminal runtime: an ordinary web module stays judged by both rules. */
+    const ordinary = await lintPlugin(
+      `export function WebForm() {
+         return (
+           <div style={{ padding: 8 }}>
+             <input />
+           </div>
+         );
+       }`,
+      'tsx',
+      'src/terminal/web-form.tsx',
+    );
+
+    expect(reactImport.exitCode).toBe(0);
+    expect(wrappedImport.exitCode).toBe(0);
+    expect(typeImport.exitCode).toBe(0);
+    expect(ordinary.exitCode).not.toBe(0);
+    expect(ordinary.output).toContain('semantic token');
+    expect(ordinary.output).toContain('Use the project UI primitive');
+  });
+
+  test('keeps @jsxImportSource react under both rules', async () => {
+    const reactPragma = await lintPlugin(
+      `/** @jsxImportSource react */
+       import { useState } from 'react';
+       export function DomForm() {
+         const [value] = useState('');
+         return (
+           <div style={{ padding: 8 }}>
+             <input value={value} />
+           </div>
+         );
+       }`,
+      'tsx',
+      'src/terminal/dom-form.tsx',
+    );
+    const stringMention = await lintPlugin(
+      `export function Docs() {
+         const note = '/** @jsxImportSource @opentui/react */';
+         return (
+           <div style={{ padding: 8 }}>
+             <input placeholder={note} />
+           </div>
+         );
+       }`,
+      'tsx',
+      'src/terminal/docs.tsx',
+    );
+
+    expect(reactPragma.exitCode).not.toBe(0);
+    expect(reactPragma.output).toContain('semantic token');
+    expect(reactPragma.output).toContain('Use the project UI primitive');
+    expect(stringMention.exitCode).not.toBe(0);
+    expect(stringMention.output).toContain('semantic token');
+    expect(stringMention.output).toContain('Use the project UI primitive');
+  });
+
+  test('judges the style of an element of HTML alone, however the module chooses its renderer', async () => {
+    const pragmaOnly = await lintPlugin(
+      `/** @jsxImportSource @opentui/react */
+       export function StatusPanel() {
+         return (
+           <box style={{ flexDirection: 'column', gap: 1 }}>
+             <text style={{ fg: 'red' }}>ready</text>
+             <scrollbox style={{ height: 4 }} />
+           </box>
+         );
+       }`,
+      'tsx',
+      'src/terminal/status-panel.tsx',
+    );
+    const pragmaBeforeImport = await lintPlugin(
+      `/** @jsxImportSource @opentui/react */
+       import { useState } from 'react';
+       export function PromptPanel() {
+         const [value] = useState('');
+         return (
+           <box style={{ flexDirection: 'column' }}>
+             {value}
+           </box>
+         );
+       }`,
+      'tsx',
+      'src/terminal/prompt-panel.tsx',
+    );
+    /* Every element of the page is judged as before, a drawn one included. */
+    const judged = [
+      'a',
+      'button',
+      'div',
+      'h2',
+      'li',
+      'section',
+      'span',
+      'td',
+      'svg',
+      'path',
+    ];
+    const page = await Promise.all(
+      judged.map((tag) =>
+        lintPlugin(
+          `export function Part() { return <${tag} style={{ padding: 8 }} />; }`,
+          'tsx',
+          `src/page/${tag}.tsx`,
+        ),
+      ),
+    );
+
+    expect(pragmaOnly.exitCode).toBe(0);
+    expect(pragmaBeforeImport.exitCode).toBe(0);
+    for (const { output } of page) expect(output).toContain('semantic token');
+  });
+
   test('requires an explicit reason for query invalidation', async () => {
     const invalid = await lintPlugin(`
       queryClient.invalidateQueries({ queryKey: PROJECT_QUERY_KEY });

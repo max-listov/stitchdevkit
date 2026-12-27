@@ -2,7 +2,7 @@
 
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
-import { readTextOrNull } from '../../../src/index.ts';
+import { readTextOrNull } from '../../../src/fs-presence.ts';
 import { hostAppsPlatformPaths } from '../host-apps/paths.ts';
 import { readHostAppsProfile } from '../host-apps/profile.ts';
 import {

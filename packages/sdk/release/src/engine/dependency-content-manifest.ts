@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { z } from 'zod';
-import { GitShaSchema, Sha256HexSchema } from '../../../src/index.ts';
+import { GitShaSchema, Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import { ObjectFingerprintSchema } from './dependency-object-proof.ts';
 
 export const RelativePathSchema = z

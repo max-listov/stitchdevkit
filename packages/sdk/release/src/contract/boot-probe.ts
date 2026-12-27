@@ -168,7 +168,7 @@ export function addressBootProbe(
   if (!isRoleHttpBootProbe(probe)) return normalizeManagedBootProbe(probe);
   if (issued.variable === null || issued.port === undefined)
     throw new Error(
-      `role-port-unissued: ${issued.process} answers its readiness on ${probe.path} of the port the node issues it${issued.variable === null ? ', and it reads no port' : ` in ${issued.variable}`}, and this release holds no issued port for it. The node issues ports from its state (host-apps-profile.json or --node-state-root); a release without one cannot address the role`,
+      `role-port-unissued: ${issued.process} answers its readiness on ${probe.path} of the port the node issues it${issued.variable === null ? ', and it reads no port' : ` in ${issued.variable}`}, and this release holds no issued port for it. The node issues ports from its state (profile.json or --node-state-root); a release without one cannot address the role`,
     );
   return ManagedBootProbeSchema.parse({
     kind: 'http',

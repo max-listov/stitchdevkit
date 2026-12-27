@@ -1,6 +1,6 @@
 import { createConnection } from 'node:net';
 import path from 'node:path';
-import { isMissing, lstatOrNull } from '../../../../src/index.ts';
+import { isMissing, lstatOrNull } from '../../../../src/fs-presence.ts';
 
 export type WireSocketState = {
   socket: 'listening' | 'absent' | 'stale' | 'not-private' | 'unavailable';

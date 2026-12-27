@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { mkdirExactMode } from '../../src/index.ts';
+import { mkdirExactMode } from '../../src/exact-mode-directory.ts';
 import { materializeRuntimeState } from '../src/engine/runtime-state.ts';
 import { createSystemdRuntimeStateProject } from './fixtures/systemd-runtime-state-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';

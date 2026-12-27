@@ -263,10 +263,8 @@ export async function applyLaunchdDevStand(input: {
     action: 'apply',
     declaration,
     policyDir: driver.policyDir,
-    stateRoot: driver.stateRoot,
     explicitSync: Boolean(input.syncMemoryPolicy),
     platform: driver.platform,
-    ...(driver.now !== undefined ? { now: driver.now } : {}),
   });
   const outsideQueue = await checkOutsideQueueForDevStand({
     slice: declaration.slice,

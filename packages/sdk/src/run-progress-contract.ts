@@ -34,8 +34,17 @@ export const RUN_PROGRESS_DISABLED = 'off';
 
 export const RunProgressKindSchema = z.enum(RUN_PROGRESS_KINDS);
 export type RunProgressKind = z.infer<typeof RunProgressKindSchema>;
+/** What holds a run place: a wait does no work of its own and never takes one. */
+export type RunWorkKind = Exclude<RunProgressKind, 'wait'>;
 
-export const RunProgressStatusSchema = z.enum(['running', 'passed', 'failed', 'aborted']);
+export const RunProgressStatusSchema = z.enum([
+  'running',
+  'passed',
+  'failed',
+  'aborted',
+  /* A wait whose deadline came first. Nothing failed: what it waited for did not happen in time. */
+  'expired',
+]);
 export type RunProgressStatus = z.infer<typeof RunProgressStatusSchema>;
 
 export const RunProgressStepStatusSchema = z.enum([
@@ -117,6 +126,8 @@ export const NodeRunProgressSchema = z.strictObject({
   startedAt: UtcInstantSchema,
   updatedAt: UtcInstantSchema,
   finishedAt: UtcInstantSchema.nullable(),
+  /** Until when a wait waits. Only a run of kind `wait` has one. */
+  deadlineAt: UtcInstantSchema.nullable().optional(),
   durationMs: z.int().min(0).nullable(),
   totalSteps: z.int().min(1),
   totalWaves: z.int().min(1),

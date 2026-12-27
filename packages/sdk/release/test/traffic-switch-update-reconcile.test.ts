@@ -5,6 +5,7 @@ import { writeFileAtomic } from 'stitchkit/files';
 import { needs, testRequiring } from '../../../../test/fixtures/native-required.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { sha256Hex } from '../../src/canonical-json.ts';
+import { NODE_SETTINGS_FILE } from '../src/node/settings/places.ts';
 import { nodeSurfaceHoldPath } from '../src/node/update/hold.ts';
 import { runNodeUpdate } from '../src/node/update/update.ts';
 import type {
@@ -13,7 +14,6 @@ import type {
 } from '../src/traffic-switch/node-install.ts';
 import {
   renderTrafficSwitchUnits,
-  TRAFFIC_SWITCH_POLICY_SCHEMA,
   type TrafficSwitchNodePolicy,
   trafficSwitchNodeLayout,
 } from '../src/traffic-switch/node-layout.ts';
@@ -22,6 +22,7 @@ import {
   startSignedGithubSwitchRelease,
   verifiedProof,
 } from './fixtures/github-release-switch.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 
 const roots = temporaryRoots();
 const linuxOnly = testRequiring(needs.linux());
@@ -93,12 +94,13 @@ describe('same-version github-releases update reconciles the traffic switch', ()
         expect(release.requested).not.toContain(`/assets/${release.switchName}`);
 
         /* 2. Staged targetRoot without explicit layout ignores switch declaration on the target. */
-        await mkdir(path.dirname(layout.policyFile), { recursive: true });
+        await mkdir(layout.settingsDirectory, { recursive: true });
         const policy: TrafficSwitchNodePolicy = {
-          schema: TRAFFIC_SWITCH_POLICY_SCHEMA,
           listen: '127.0.0.1:18080',
         };
-        await writeFile(layout.policyFile, JSON.stringify(policy));
+        await writeNodeSettings(layout.settingsDirectory, {
+          'traffic-switch': { listen: '127.0.0.1:18080' },
+        });
         const staged = await runNodeUpdate({
           platform: 'linux',
           targetRoot: node.targetRoot,
@@ -186,13 +188,9 @@ describe('same-version github-releases update reconciles the traffic switch', ()
         expect(release.requested).not.toContain(`/assets/${release.switchName}`);
 
         /* 6. Changed declaration updates units without re-downloading the matching binary. */
-        await writeFile(
-          layout.policyFile,
-          JSON.stringify({
-            schema: TRAFFIC_SWITCH_POLICY_SCHEMA,
-            listen: '127.0.0.1:18081',
-          }),
-        );
+        await writeNodeSettings(layout.settingsDirectory, {
+          'traffic-switch': { listen: '127.0.0.1:18081' },
+        });
         release.requested.length = 0;
         const unitUpdated = await runNodeUpdate({
           platform: 'linux',
@@ -213,7 +211,9 @@ describe('same-version github-releases update reconciles the traffic switch', ()
         expect(switchApplyCalls[0]?.asset).toBeNull();
 
         /* 7. Inactive socket triggers apply without re-downloading the binary. */
-        await writeFile(layout.policyFile, JSON.stringify(policy));
+        await writeNodeSettings(layout.settingsDirectory, {
+          'traffic-switch': { listen: '127.0.0.1:18080' },
+        });
         release.requested.length = 0;
         switchApplyCalls.length = 0;
         const socketStarted = await runNodeUpdate({
@@ -259,7 +259,9 @@ describe('same-version github-releases update reconciles the traffic switch', ()
         expect(switchApplyCalls[0]?.bytes).toEqual(switchBytes);
 
         /* 9. Removing the declaration removes the switch without downloading anything. */
-        await rm(layout.policyFile);
+        await writeNodeSettings(layout.settingsDirectory, {
+          'traffic-switch': undefined,
+        });
         release.requested.length = 0;
         switchApplyCalls.length = 0;
         const removed = await runNodeUpdate({
@@ -302,10 +304,11 @@ describe('same-version github-releases update reconciles the traffic switch', ()
           apiBaseUrl: noAssetRelease.apiBaseUrl,
         });
         const layout = trafficSwitchNodeLayout({ targetRoot: node.targetRoot });
-        await mkdir(path.dirname(layout.policyFile), { recursive: true });
+        await mkdir(layout.settingsDirectory, { recursive: true });
 
         /* 1. Unreadable declaration fails with traffic-switch-policy-unreadable via real applyTrafficSwitchNode. */
-        await writeFile(layout.policyFile, '{not-json');
+        const settingsFile = path.join(layout.settingsDirectory, NODE_SETTINGS_FILE);
+        await writeFile(settingsFile, '{not-json');
         const badPolicy = await runNodeUpdate({
           platform: 'linux',
           targetRoot: node.targetRoot,
@@ -321,13 +324,10 @@ describe('same-version github-releases update reconciles the traffic switch', ()
         );
 
         /* 2. Valid declaration when release lists no switch asset reports it on check and refuses on apply. */
-        await writeFile(
-          layout.policyFile,
-          JSON.stringify({
-            schema: TRAFFIC_SWITCH_POLICY_SCHEMA,
-            listen: '127.0.0.1:18082',
-          }),
-        );
+        await rm(settingsFile);
+        await writeNodeSettings(layout.settingsDirectory, {
+          'traffic-switch': { listen: '127.0.0.1:18082' },
+        });
         const checked = await runNodeUpdate({
           platform: 'linux',
           targetRoot: node.targetRoot,

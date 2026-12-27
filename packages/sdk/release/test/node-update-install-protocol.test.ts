@@ -6,6 +6,7 @@ import {
   INSTALL_FAILURE_CODE_LINE,
   installFailureCode,
   installFailureCodeOf,
+  NodeUpdateCandidateProofFailed,
   NodeUpdateFailedInstallSchema,
   readNodeUpdateInstallFailure,
 } from '../src/node/update/install-terminal.ts';
@@ -110,6 +111,18 @@ nodeUpdateTest(
     expect(installFailureCodeOf(new NodeUpdateRefusal('candidate-package-failed'))).toBe(
       'candidate-package-failed',
     );
+    /* How it failed goes with it, and where it does not fit the line the code stays alone. */
+    const read = (qualifier: string) =>
+      installFailureCodeOf(
+        new NodeUpdateCandidateProofFailed(
+          new NodeUpdateRefusal('candidate-read-failed', { qualifier }),
+        ),
+      );
+    expect(read('exit-1-resident-unavailable')).toBe(
+      'candidate-read-failed-exit-1-resident-unavailable',
+    );
+    expect(read('a'.repeat(60))).toBe('candidate-read-failed');
+    expect(read('/private/state')).toBe('candidate-read-failed');
     /* A `code` that is not this package's and not the system's is somebody's text: a token, a host, prose. */
     for (const foreign of [
       new Error('plain, no code'),

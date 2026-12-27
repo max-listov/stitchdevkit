@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { lstatOrNull } from '../../../../src/index.ts';
+import { lstatOrNull } from '../../../../src/fs-presence.ts';
 import { nodeTargetRoot } from '../../../../src/node-target-root.ts';
 import { runStageCommand, type StageCapture } from '../../engine/command.ts';
 import type { LaunchdController } from '../../host-apps/launchd.ts';
@@ -71,17 +71,17 @@ export async function readNodeUpdateScheduler(
       if (forms.moved.includes(installed ?? ''))
         return result(
           'conflict',
-          'The LaunchAgent on disk starts the signed StitchDevKit bundle at its previous place in ~/Applications. Run `devkit-apps-install` from a terminal to move it.',
+          'The LaunchAgent on disk starts the signed StitchDevKit bundle at its previous place in ~/Applications. Run `devkit apps-install` from a terminal to move it.',
         );
       if (forms.unassociated.includes(installed ?? ''))
         return result(
           'conflict',
-          'The LaunchAgent on disk lacks AssociatedBundleIdentifiers for the signed StitchDevKit bundle. Run `devkit-apps-install` from a terminal to replace it.',
+          'The LaunchAgent on disk lacks AssociatedBundleIdentifiers for the signed StitchDevKit bundle. Run `devkit apps-install` from a terminal to replace it.',
         );
       if (forms.unwrapped.includes(installed ?? ''))
         return result(
           'conflict',
-          'The LaunchAgent on disk is the form an earlier node wrote: it is not wrapped by the signed StitchDevKit bundle. Run `devkit-apps-install` from a terminal to replace it.',
+          'The LaunchAgent on disk is the form an earlier node wrote: it is not wrapped by the signed StitchDevKit bundle. Run `devkit apps-install` from a terminal to replace it.',
         );
       if (installed !== forms.current)
         return result(
@@ -129,9 +129,9 @@ export async function readNodeUpdateScheduler(
           : observed.status === 'inactive'
             ? 'The user LaunchAgent is not loaded.'
             : observed.status === 'unlaunchable'
-              ? `launch-agent-not-running: launchd cannot start the user LaunchAgent (${said || 'spawn failed'}), so the scheduled slots do not run. Run \`devkit-apps-install\` to load it again.${where}`
+              ? `launch-agent-not-running: launchd cannot start the user LaunchAgent (${said || 'spawn failed'}), so the scheduled slots do not run. Run \`devkit apps-install\` to load it again.${where}`
               : observed.status === 'previous'
-                ? `The loaded LaunchAgent still names the command of an earlier node (${said || 'loaded'}); it fails after the next update. Run \`devkit-apps-install\` from a terminal to load the launcher.${where}`
+                ? `The loaded LaunchAgent still names the command of an earlier node (${said || 'loaded'}); it fails after the next update. Run \`devkit apps-install\` from a terminal to load the launcher.${where}`
                 : 'The loaded LaunchAgent belongs to a different command or plist.',
         observed.status === 'scheduled' ? nextCalendarUpdateAt(now) : null,
       );

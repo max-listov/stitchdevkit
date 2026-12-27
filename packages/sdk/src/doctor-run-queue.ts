@@ -2,7 +2,9 @@ import { readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { passportProjectOf } from '../release/src/product/passport-project.ts';
+import { isBuildCommand } from '../release/src/run/outside-queue-builds.ts';
 import {
+  commandsOf,
   parseQueueWrapperStep,
   type QueueWrapperInfo,
   splitTopLevelShellSteps,
@@ -12,6 +14,7 @@ import {
 
 const RunQueueScriptIssueReasonSchema = z.enum([
   'bypass-observe-only',
+  'bypass-wait',
   'unwrapped-heavy-script',
   'redundant-project-flag',
   'project-passport-mismatch',
@@ -119,7 +122,8 @@ const TRIVIAL_PLUMBING_COMMANDS = new Set([
 const RUNNER_SCRIPT_PATTERN = /(?:^|\/)runner\.(?:ts|js)$/u;
 const SCRIPT_FILE_PATTERN = /(?:\/|\.(?:[cm]?[jt]sx?)$)/u;
 
-type StepKind = 'admitted' | 'benign' | 'observe-only' | 'uncovered';
+type StepKind =
+  'admitted' | 'benign' | 'observe-only' | 'uncovered' | 'wait' | 'waited-work';
 
 type ClassifiedStep = {
   kind: StepKind;
@@ -132,6 +136,9 @@ type ScriptAnalysis = {
   wrappers: QueueWrapperInfo[];
   hasAdmittedStep: boolean;
   hasObserveOnly: boolean;
+  hasWait: boolean;
+  /** Builds and tests that run as a wait, and so outside the queue. */
+  waitedWork: string[];
   uncoveredSteps: string[];
 };
 
@@ -179,7 +186,11 @@ function classifyBunRunStep(
     const nextSeen = new Set(seen);
     nextSeen.add(target);
     const delegated = analyzeScriptCommand(scripts[target] ?? '', scripts, nextSeen);
-    if (delegated.hasObserveOnly || delegated.uncoveredSteps.length > 0) {
+    if (
+      delegated.hasObserveOnly ||
+      delegated.waitedWork.length > 0 ||
+      delegated.uncoveredSteps.length > 0
+    ) {
       return { kind: 'uncovered', raw: rawStep, wrapper: null };
     }
     return {
@@ -192,6 +203,14 @@ function classifyBunRunStep(
     return { kind: 'uncovered', raw: rawStep, wrapper: null };
   }
   return classifyCommandTokens(args.slice(targetIndex), rawStep, scripts, seen);
+}
+
+/** Whether a command builds or tests, by itself or as the package script it names. */
+function isWork(command: readonly string[]): boolean {
+  if (isBuildCommand(command.join(' '))) return true;
+  if (command[0] !== 'bun' || command[1] !== 'run') return false;
+  const script = firstNonFlag(command.slice(2));
+  return script !== undefined && isHeavyScriptName(script);
 }
 
 /**
@@ -211,6 +230,13 @@ function classifyCommandTokens(
 
   const wrapper = parseQueueWrapperStep(effective);
   if (wrapper !== null) {
+    if (wrapper.wait) {
+      return {
+        kind: commandsOf(wrapper.childTokens).some(isWork) ? 'waited-work' : 'wait',
+        raw: rawStep,
+        wrapper,
+      };
+    }
     return {
       kind: wrapper.observeOnly ? 'observe-only' : 'admitted',
       raw: rawStep,
@@ -290,11 +316,15 @@ function analyzeScriptCommand(
   const wrappers: QueueWrapperInfo[] = [];
   let hasAdmittedStep = false;
   let hasObserveOnly = false;
+  let hasWait = false;
+  const waitedWork: string[] = [];
   const uncoveredSteps: string[] = [];
   for (const step of steps) {
     if (step.wrapper !== null) wrappers.push(step.wrapper);
     if (step.kind === 'admitted') hasAdmittedStep = true;
     else if (step.kind === 'observe-only') hasObserveOnly = true;
+    else if (step.kind === 'wait') hasWait = true;
+    else if (step.kind === 'waited-work') waitedWork.push(step.raw);
     else if (step.kind === 'uncovered') uncoveredSteps.push(step.raw);
   }
   return {
@@ -302,6 +332,8 @@ function analyzeScriptCommand(
     wrappers,
     hasAdmittedStep,
     hasObserveOnly,
+    hasWait,
+    waitedWork,
     uncoveredSteps,
   };
 }
@@ -360,6 +392,15 @@ async function inspectProject(root: string): Promise<RunQueueProjectReport> {
           hint: `remove --observe-only so "${script}" enters the shared node queue`,
         });
       }
+      for (const step of analysis.waitedWork) {
+        findings.push({
+          script,
+          command,
+          severity: 'error',
+          reason: 'bypass-wait',
+          hint: `"${step}" in "${script}" is work, not a wait: name its kind (build, test, verify) so it enters the shared node queue`,
+        });
+      }
       if (analysis.wrappers.some((wrapper) => wrapper.compoundShellWithoutPlan)) {
         findings.push({
           script,
@@ -378,15 +419,20 @@ async function inspectProject(root: string): Promise<RunQueueProjectReport> {
           command,
           severity: 'error',
           reason: 'unwrapped-heavy-script',
-          hint: `wrap uncovered step(s) ${stepList} in "${script}" with devkit-run or devkit run --label <name> --kind <kind> -- …`,
+          hint: `wrap uncovered step(s) ${stepList} in "${script}" with devkit run or devkit run --label <name> --kind <kind> -- …`,
         });
-      } else if (!analysis.hasAdmittedStep && !analysis.hasObserveOnly) {
+      } else if (
+        !analysis.hasAdmittedStep &&
+        !analysis.hasObserveOnly &&
+        !analysis.hasWait &&
+        analysis.waitedWork.length === 0
+      ) {
         findings.push({
           script,
           command,
           severity: 'error',
           reason: 'unwrapped-heavy-script',
-          hint: `wrap "${script}" with devkit-run or devkit run --label <name> --kind <kind> -- …`,
+          hint: `wrap "${script}" with devkit run or devkit run --label <name> --kind <kind> -- …`,
         });
       }
     }
@@ -426,7 +472,7 @@ export async function inspectRunQueueScripts(
   });
 }
 
-/** Human-readable report for `devkit-doctor --run-queue`. */
+/** Human-readable report for `devkit doctor --run-queue`. */
 export function describeRunQueueScripts(audit: RunQueueAudit): string {
   const lines: string[] = [];
   for (const project of audit.projects) {

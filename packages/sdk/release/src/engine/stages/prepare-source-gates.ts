@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { lstatOrNull } from '../../../../src/index.ts';
+import { lstatOrNull } from '../../../../src/fs-presence.ts';
 import {
   RUN_PROGRESS_DISABLED,
   RUN_PROGRESS_ENVIRONMENT,
@@ -15,6 +15,7 @@ import { readHostAppsProfile } from '../../host-apps/profile.ts';
 import { resolveHostAppsProfileFile } from '../../host-apps/profile-location.ts';
 import { runReleaseGateBatches } from '../../plan/gate-execution.ts';
 import { resolveBuildInputFingerprints } from '../build-inputs.ts';
+import { operatorLine } from '../command-output.ts';
 import { restoreGateCaches, saveGateCaches } from '../gate-cache.ts';
 import {
   getActiveReleaseSha,
@@ -118,12 +119,12 @@ export async function gateReleaseSources({
       ? transportEvidence.provenance
       : null;
   if (gateWitness && transportEvidence) {
-    console.log(
+    operatorLine(
       `→ transport run ${gateWitness.runId} gated ${transportEvidence.gates.join(', ')} elsewhere; this build-in-place candidate is gated here, on the bytes it will serve`,
     );
   }
   if (transportEvidence?.schemaVersion === 2 && evidenceCoversActivatedBytes(options)) {
-    console.log(
+    operatorLine(
       `✓ gates executed by transport run ${transportEvidence.provenance.runId}: ${transportEvidence.gates.join(', ')}`,
     );
     return {

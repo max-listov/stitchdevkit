@@ -14,7 +14,7 @@ import { DEFAULT_GATE_ATTESTATION_PATH } from './schemas.ts';
 /*
  * How a gate run learns that Quality passed in it.
  *
- * The verifier that holds the gate lock writes a run record beside the lock; `devkit-quality
+ * The verifier that holds the gate lock writes a run record beside the lock; `devkit quality
  * check` looks for that record at the root it runs in, and when it passes there it appends one
  * line to the witness file. Neither the gate's commands nor the way they reach Quality are read:
  * a script, a task runner that strips the environment, a nested shell all meet the same file,
@@ -129,7 +129,7 @@ async function activeRun(
 }
 
 /**
- * Called by a passing `devkit-quality check`: records the witness when a gate run of this
+ * Called by a passing `devkit quality check`: records the witness when a gate run of this
  * very directory is going on, and says whether it did. Outside a run, or in any directory but the
  * root of one, it writes nothing.
  */

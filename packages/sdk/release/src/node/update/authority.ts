@@ -1,4 +1,5 @@
-import { readConsumerOriginProfile, readReleaseOrigin } from '../../../../src/index.ts';
+import { readConsumerOriginProfile } from '../../../../src/consumer-update/origin-profile.ts';
+import { readReleaseOrigin } from '../../../../src/release-origin-read.ts';
 import type { NodeUpdateAuthority } from './contract.ts';
 import { NodeUpdateRefusal } from './refusal.ts';
 

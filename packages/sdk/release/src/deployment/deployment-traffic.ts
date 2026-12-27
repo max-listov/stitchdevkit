@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { z } from 'zod';
-import { canonicalJson } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import {
   type InstalledNodeRoutes,
   routesThroughSwitch,

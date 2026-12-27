@@ -1,6 +1,9 @@
-import { realpath, unlink } from 'node:fs/promises';
-import { orNullWhenAbsent } from '../../../src/fs-presence.ts';
+import { realpath, rm, unlink } from 'node:fs/promises';
+import path from 'node:path';
+import { orNullWhenAbsent, statOrNull } from '../../../src/fs-presence.ts';
+import { removeEmptyDir } from '../../../src/legacy-consumer-cleanup.ts';
 import { processStopWaves } from '../process/process-stop-order.ts';
+import { removeJobNames } from '../process/run-process-names.ts';
 import { stopLaunchdAgent } from '../supervisor/launchd-managed-agent.ts';
 import { type DevStandDeclaration, DevStandRunnerRefusal } from './contract.ts';
 import type { DevStandHostDriver } from './host-driver.ts';
@@ -14,6 +17,7 @@ import {
 import { refuseIfForeignLoadedLabel } from './launchd-reconcile.ts';
 import { readBoundedRegularFileNoFollow } from './ownership.ts';
 import { syncReleaseMemoryForDevStand } from './policy-sync.ts';
+import { refuseRemovingWhatOthersNeed } from './profile-selection.ts';
 import type { RemoveDevStandResult } from './remove.ts';
 import { dependencyRoleIds } from './role-dependencies.ts';
 
@@ -24,11 +28,24 @@ import { dependencyRoleIds } from './role-dependencies.ts';
  */
 export async function removeLaunchdDevStand(input: {
   readonly declaration: DevStandDeclaration;
+  /** The roles that go; the leftovers of roles nobody declares any more go with the whole stand only. */
+  readonly removed: ReadonlySet<string>;
   readonly repoRoot: string;
   readonly driver: DevStandHostDriver;
   readonly syncMemoryPolicy?: boolean;
 }): Promise<RemoveDevStandResult> {
-  const { declaration, driver } = input;
+  const { declaration: whole, removed, driver } = input;
+  await refuseRemovingWhatOthersNeed({
+    osDeclaration: whole,
+    removed,
+    installed: async (role) =>
+      (await statOrNull(devStandLaunchdRolePaths(whole.id, role, driver).plistPath)) !==
+      null,
+  });
+  const declaration = {
+    ...whole,
+    roles: whole.roles.filter(({ id }) => removed.has(id)),
+  };
   const canonicalRepoRoot = await realpath(input.repoRoot);
   const domain = await resolveLaunchdDomain(driver);
   const roleById = new Map(declaration.roles.map((role) => [role.id, role]));
@@ -74,22 +91,25 @@ export async function removeLaunchdDevStand(input: {
     }
   }
 
-  const stalePlists = await findStaleLaunchdDevStandPlists({
-    launchdAgentsDir: driver.launchdAgentsDir,
-    declarationId: declaration.id,
-    canonicalRepoRoot,
-    declaredPlistFilenames: new Set(
-      [...pathsByRole.values()].map((entry) => entry.plistFilename),
-    ),
-    declaredRoleIds: new Set(declaration.roles.map((role) => role.id)),
-  });
+  const stalePlists =
+    removed.size < whole.roles.length
+      ? []
+      : await findStaleLaunchdDevStandPlists({
+          launchdAgentsDir: driver.launchdAgentsDir,
+          declarationId: declaration.id,
+          canonicalRepoRoot,
+          declaredPlistFilenames: new Set(
+            [...pathsByRole.values()].map((entry) => entry.plistFilename),
+          ),
+          declaredRoleIds: new Set(declaration.roles.map((role) => role.id)),
+        });
 
   const stopWaves = processStopWaves(
     declaration.roles.map((role) => ({
       name: role.id,
-      dependsOn: dependencyRoleIds(role),
+      dependsOn: dependencyRoleIds(role).filter((id) => removed.has(id)),
     })),
-    new Set(declaration.roles.map((role) => role.id)),
+    removed,
   );
 
   const stoppedWaves: string[][] = [];
@@ -121,6 +141,9 @@ export async function removeLaunchdDevStand(input: {
     const paths = pathsByRole.get(role.id);
     if (paths === undefined || !presentRoleIds.has(role.id)) continue;
     await orNullWhenAbsent(() => unlink(paths.plistPath));
+    /* systemd keeps the journal of a unit by its own bounds; a file here has nobody to remove it later. */
+    await rm(paths.logPath, { force: true });
+    await removeEmptyDir(path.dirname(paths.logPath));
     removedUnits.push(paths.unit);
   }
   for (const stale of stalePlists) {
@@ -139,15 +162,20 @@ export async function removeLaunchdDevStand(input: {
     await orNullWhenAbsent(() => unlink(stale.path));
     removedUnits.push(stale.unit);
   }
+  await removeJobNames(
+    [
+      ...[...presentRoleIds].map((roleId) => pathsByRole.get(roleId)?.label ?? ''),
+      ...stalePlists.map((stale) => stale.label),
+    ],
+    { home: driver.homeDir },
+  );
 
   const memoryPolicy = await syncReleaseMemoryForDevStand({
     action: 'remove',
     declaration,
     policyDir: driver.policyDir,
-    stateRoot: driver.stateRoot,
     explicitSync: Boolean(input.syncMemoryPolicy),
     platform: driver.platform,
-    ...(driver.now !== undefined ? { now: driver.now } : {}),
   });
 
   return {

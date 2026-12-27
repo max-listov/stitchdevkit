@@ -9,6 +9,7 @@ import type {
   NodeQueueSnapshot,
   NodeQueueWaiter,
 } from '../packages/sdk/release/src/run/node-queue.ts';
+import { writeNodeSettings } from '../packages/sdk/release/test/fixtures/node-settings.ts';
 import { sha256Hex } from '../packages/sdk/src/canonical-json.ts';
 import { fileSha256 } from '../packages/sdk/src/file-sha256.ts';
 import {
@@ -40,12 +41,17 @@ function makeHolder(overrides: Partial<NodeQueueHolder> = {}): NodeQueueHolder {
     task: null,
     initiator: null,
     actor: null,
+    raised: null,
+    shortPlace: false,
+    usualMs: null,
+    outOfTurn: null,
     ...overrides,
   };
 }
 
 function makeWaiter(overrides: Partial<NodeQueueWaiter> = {}): NodeQueueWaiter {
   return {
+    waitId: randomUUID(),
     position: 1,
     label: 'queued-verify',
     pid: 42_425,
@@ -59,6 +65,12 @@ function makeWaiter(overrides: Partial<NodeQueueWaiter> = {}): NodeQueueWaiter {
     task: null,
     initiator: null,
     actor: null,
+    raised: null,
+    short: false,
+    whyLong: null,
+    usualMs: null,
+    expectedWaitMs: null,
+    earlierDevkit: false,
     ...overrides,
   };
 }
@@ -113,8 +125,10 @@ function okQueue(
     status: 'ok',
     observedAt: '2026-12-16T09:00:10.000Z',
     concurrentRuns: 1,
+    shortPlaces: 1,
     holders,
     waiters,
+    raises: [],
   };
 }
 
@@ -387,7 +401,7 @@ describe('active verify queue guard before consumer dev:deliver --preview', () =
       const siblingRoot = path.join(work, 'consumer-sibling');
       const stateRoot = path.join(work, 'node-state');
       const etcDir = path.join(work, 'etc/stitchdevkit');
-      const profileFile = path.join(etcDir, 'apps-profile.json');
+      const profileFile = path.join(etcDir, 'profile.json');
       await mkdir(consumerRoot, { recursive: true });
       await mkdir(siblingRoot, { recursive: true });
       await mkdir(stateRoot, { recursive: true });
@@ -412,17 +426,11 @@ describe('active verify queue guard before consumer dev:deliver --preview', () =
           stateRoot,
         }),
       );
-      await writeFile(
-        path.join(etcDir, 'run-envelope.json'),
-        JSON.stringify({
-          schema: 'node-run-envelope/v2',
-          policy: {
-            budget: { memoryMb: 1024, cpuPercent: 200, scratchMb: 512 },
-            concurrentRuns: 1,
-            admissionRoot: stateRoot,
-          },
-        }),
-      );
+      await writeNodeSettings(etcDir, {
+        'run-budget': { memoryMb: 1024, cpuPercent: 200, scratchMb: 512 },
+        places: 1,
+        'queue-folder': stateRoot,
+      });
 
       /* Real living child process in consumerRoot (simulating `devkit run --kind verify -- <cmd>` without run-progress). */
       const sleeper = spawnUnderTest(
@@ -632,7 +640,7 @@ describe('active verify queue guard before consumer dev:deliver --preview', () =
     const work = await tempRoot('dev-delivery-refuse-real-node-root-');
     const consumerRoot = path.join(work, 'consumer');
     const etcDir = path.join(work, 'etc/stitchdevkit');
-    const profileFile = path.join(etcDir, 'apps-profile.json');
+    const profileFile = path.join(etcDir, 'profile.json');
     await mkdir(consumerRoot, { recursive: true });
     await mkdir(etcDir, { recursive: true });
     await writeFile(

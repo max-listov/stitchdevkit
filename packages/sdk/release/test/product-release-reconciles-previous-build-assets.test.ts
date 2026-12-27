@@ -4,7 +4,7 @@ import { cp, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { git } from '../../../../test/fixtures/git.ts';
-import { canonicalDigest } from '../../src/index.ts';
+import { canonicalDigest } from '../../src/canonical-json.ts';
 import { previousBuildAssetsManifestPath } from '../src/contract/previous-build-assets-contract.ts';
 import {
   type ProductionRuntimeManifest,

@@ -1,4 +1,9 @@
 import {
+  NODE_RELEASE_HISTORY_READ,
+  type NodeReleaseHistoryPage,
+  type NodeReleaseHistoryReadInput,
+} from '../../release-history/contract.ts';
+import {
   NODE_EVENTS_READ,
   type NodeEventPage,
   type NodeEventsReadInput,
@@ -203,6 +208,36 @@ export async function readRouteLogs(
     reply.status === 'supported' &&
     reply.response.status === 'ok' &&
     reply.response.operation === NODE_ROUTE_LOGS_READ
+  ) {
+    return {
+      status: 'ok',
+      data: reply.response.result,
+      requestId: reply.response.requestId,
+    };
+  }
+  return mapFailureOutcome(reply);
+}
+
+/**
+ * Reads the releases a machine made, deployments and publications alike. Without `after` it is a page of
+ * the list, the newest first, and `nextCursor` asks for the next one. With `after` it is what changed since
+ * that `mark`, the oldest change first, and `null` asks for everything: hand each page's `mark` back until a
+ * page is empty.
+ */
+export async function readReleaseHistoryPage(
+  client: NodeReadOnlyClient,
+  input: NodeReleaseHistoryReadInput = {},
+  options: { signal?: AbortSignal } = {},
+): Promise<NodeContractReadOutcome<NodeReleaseHistoryPage>> {
+  const request = nodeReadRequest({
+    operation: NODE_RELEASE_HISTORY_READ,
+    ...input,
+  });
+  const reply = await client.call(request, options);
+  if (
+    reply.status === 'supported' &&
+    reply.response.status === 'ok' &&
+    reply.response.operation === NODE_RELEASE_HISTORY_READ
   ) {
     return {
       status: 'ok',

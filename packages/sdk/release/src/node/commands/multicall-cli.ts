@@ -1,6 +1,7 @@
 #!/usr/bin/env -S bun --no-env-file
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { bootstrapPackageProcess } from 'stitchkit/process/bootstrap';
 import { loadOnDemand } from '../../../../src/load-on-demand.ts';
 import { preparePublicationRead } from '../../publication/runs-head.ts';
 import { NodeCliUsageError } from '../release/cli-arguments.ts';
@@ -90,8 +91,10 @@ const RUNNERS: Readonly<Record<NodeMulticallCommand, NodeCommandRunner>> = {
     }),
   'node-dev-stand': async (args) =>
     (await loadOnDemand(() => import('../dev-stands/cli.ts'))).runNodeDevStandCli(args),
-  'node-policy': async (args) =>
-    (await loadOnDemand(() => import('../policy/cli.ts'))).runNodePolicyCli({ args }),
+  'node-run-queue': async (args) =>
+    (await loadOnDemand(() => import('../run-queue-cli.ts'))).runNodeRunQueueCli({
+      args,
+    }),
   'node-stand-pauses-read': async (args) =>
     (
       await loadOnDemand(() => import('../memory/stand-pauses-read-cli.ts'))
@@ -192,7 +195,11 @@ export async function runNodeMulticall(input: {
   return answerNodeCommand(input.command, () => run(input.args, input), input);
 }
 
-if (import.meta.main) {
+/*
+ * The guard of a command that must end with its owner is this same executable, started again by
+ * StitchKit. Such a start is served before the name of a command is read.
+ */
+if (import.meta.main && !bootstrapPackageProcess()) {
   const output = installCompleteNodeCliOutput();
   /*
    * A compiled Bun executable currently normalizes `Bun.argv[0]` to `bun`.

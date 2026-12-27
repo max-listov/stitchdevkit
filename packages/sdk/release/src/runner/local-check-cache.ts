@@ -1,16 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type { Stats } from 'node:fs';
 import { lstat, readdir, readlink, rename, rm } from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
+import { runFolder } from '../../../src/devkit-folders.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
-import {
-  canonicalDigest,
-  Sha256HexSchema,
-  UtcInstantSchema,
-} from '../../../src/index.ts';
 import { errnoCodeOf } from '../../../src/os-errno.ts';
+import { Sha256HexSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import {
   KernelFileLockTimeoutError,
   kernelFileLockIsAvailable,
@@ -32,16 +29,8 @@ const REMOVING_PREFIX = '.removing-';
 const PROJECT_ENTRY = /^[a-z0-9-]+$/;
 
 /** Where local checks of this user keep their state, one directory per project. */
-export function localCheckCacheRoot(
-  environment: { home?: string; cacheHome?: string } = {},
-): string {
-  return path.join(
-    environment.cacheHome ??
-      Bun.env.XDG_CACHE_HOME ??
-      path.join(environment.home ?? os.homedir(), '.cache'),
-    'stitchdevkit',
-    'local-check',
-  );
+export function localCheckCacheRoot(): string {
+  return path.join(runFolder('cache', Bun.env), 'local-check');
 }
 
 /** The lock a check of the project holds shared for as long as it uses its state root. */

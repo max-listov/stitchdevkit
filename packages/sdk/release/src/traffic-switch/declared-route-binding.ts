@@ -55,7 +55,7 @@ export function extractTargetHealthProbe(
 
 /**
  * Bounded, side-effect-free observation of the node's `devkit-switch` for read-only contracts.
- * Never touches host `/etc/stitchdevkit/traffic-switch.json` unless `enableHostSwitch` is true
+ * Never touches the node's setting `traffic-switch` unless `enableHostSwitch` is true
  * or an explicit `layout`/`client` is supplied.
  */
 export async function readSwitchBindingObservation(
@@ -80,7 +80,7 @@ export async function readSwitchBindingObservation(
   }
   const layout = options.layout ?? trafficSwitchNodeLayout();
   try {
-    const policy = await readTrafficSwitchNodePolicy(layout.policyFile);
+    const policy = readTrafficSwitchNodePolicy(layout.settingsDirectory);
     if (policy === null) return { status: 'switch-absent' };
   } catch (error) {
     return {

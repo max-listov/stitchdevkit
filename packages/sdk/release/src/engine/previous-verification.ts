@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
-import { canonicalDigest, isMissing } from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
+import { isMissing } from '../../../src/fs-presence.ts';
 import { ServingCompositionRefusal } from '../plan/serving-composition-refusal.ts';
 import {
   type ReleaseMetadata,

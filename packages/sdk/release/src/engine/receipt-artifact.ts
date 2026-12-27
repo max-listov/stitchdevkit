@@ -4,8 +4,9 @@ import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
 import { sha256Hex } from '../../../src/canonical-json.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
-import { mkdirExactMode, Sha256HexSchema } from '../../../src/index.ts';
+import { Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import { ReleaseLifecycleReceiptSchema } from './outcome-schema.ts';
 
 /** Attempt and complete byte digest name immutable evidence; SHA names only the latest view. */

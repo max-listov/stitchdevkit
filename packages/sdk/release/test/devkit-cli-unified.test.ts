@@ -5,25 +5,26 @@ import { z } from 'zod';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { runHostAppsCli } from '../src/apps/cli.ts';
+import { codedMessage } from '../src/cli/coded-message.ts';
 import { runDevkitEnvCommand } from '../src/cli/env.ts';
 import {
-  collectFailedRoleLogTails,
-  formatFailedRoleLogTails,
-} from '../src/cli/failed-role-logs.ts';
-import {
-  DEVKIT_SUBCOMMANDS,
-  DevkitCliOutputSchemas,
   DevkitEnvDiffOutputSchema,
   DevkitEnvListOutputSchema,
   DevkitEnvSetOutputSchema,
   DevkitEnvUnsetOutputSchema,
+} from '../src/cli/env-contract.ts';
+import {
   detectAgentSignal,
   detectCliEnvironment,
-  formatCliError,
   isAgentEnvironment,
+} from '../src/cli/environment.ts';
+import { formatCliError, suggestNextCommand } from '../src/cli/errors.ts';
+import {
+  collectFailedRoleLogTails,
+  formatFailedRoleLogTails,
   redactSecretValues,
-  suggestNextCommand,
-} from '../src/cli/index.ts';
+} from '../src/cli/failed-role-logs.ts';
+import { DEVKIT_SUBCOMMANDS, DevkitCliOutputSchemas } from '../src/cli/schemas.ts';
 import { ENGINE_RESERVED_ENVIRONMENT_NAMES } from '../src/contract/deployment-environment-names.ts';
 import { runDevkitCli } from '../src/devkit-cli.ts';
 import { formatReleaseResult } from '../src/release/result.ts';
@@ -107,7 +108,9 @@ describe('unified devkit binary surface', () => {
       'deps',
       'status',
       'update',
-      'node-policy',
+      'queue',
+      'release-history',
+      'settings',
       'apps',
       'apps-install',
     ]) {
@@ -133,9 +136,14 @@ describe('unified devkit binary surface', () => {
       {
         args: ['setup', '--help'],
         expectText:
-          '  4. deploy      run target gates, build, activate, and verify (with productRelease, run `devkit verify --gate .` first)',
+          '  5. deploy      run target gates, build, activate, and verify (with productRelease, run `devkit verify --gate .` first)',
       },
-      { args: ['node-policy', '--help'], expectText: 'usage: devkit node-policy' },
+      { args: ['settings', '--help'], expectText: 'devkit settings' },
+      { args: ['queue', '--help'], expectText: 'usage: devkit queue' },
+      {
+        args: ['release-history', '--help'],
+        expectText: 'usage: devkit release-history',
+      },
     ];
     for (const probe of helpProbes) {
       let out = '';
@@ -613,6 +621,15 @@ describe('agent detection, actionable Next errors and failed role log tails', ()
   });
 });
 
+test('a refusal says its code once, also when its message begins with the code', () => {
+  const code = 'demo-refused';
+  expect(codedMessage({ code, message: 'demo-refused: the reason' })).toBe(
+    'demo-refused: the reason',
+  );
+  expect(codedMessage({ code, message: 'demo-refused' })).toBe('demo-refused');
+  expect(codedMessage({ code, message: 'the reason' })).toBe('demo-refused: the reason');
+});
+
 describe('published DevkitCliOutputSchemas cover every subcommand', () => {
   test('every subcommand in DEVKIT_SUBCOMMANDS has a Zod schema and live --json outputs pass validation', async () => {
     const root = await tempRoot('devkit-schemas-check-');
@@ -621,7 +638,7 @@ describe('published DevkitCliOutputSchemas cover every subcommand', () => {
     const etcDir = path.join(root, 'etc/stitchdevkit');
     await mkdir(etcDir, { recursive: true });
     await writeFile(
-      path.join(etcDir, 'apps-profile.json'),
+      path.join(etcDir, 'profile.json'),
       `${JSON.stringify({
         schema: 'host-apps-profile/v1',
         mode: 'systemd',
@@ -667,8 +684,8 @@ describe('published DevkitCliOutputSchemas cover every subcommand', () => {
       { subcommand: 'doctor', args: ['doctor', root, '--json'] },
       { subcommand: 'env', args: ['env', 'list', '--file', envFile, '--json'] },
       {
-        subcommand: 'node-policy',
-        args: ['node-policy', 'show', '--to', root, '--json'],
+        subcommand: 'settings',
+        args: ['settings', '--json'],
       },
       { subcommand: 'dependency-store', args: ['dependency-store', root, '--json'] },
       { subcommand: 'restore', args: ['restore', root, '--json'] },

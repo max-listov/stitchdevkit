@@ -65,7 +65,6 @@ function fakeSystemd(
 }
 
 const POLICY: ReleaseMemory = {
-  schema: 'release-memory/v1',
   pauseSystemd: [
     {
       unit: 'dev-frontend.service',
@@ -76,6 +75,7 @@ const POLICY: ReleaseMemory = {
       reason: 'Dev API holds 1 GiB needed by release gates',
     },
   ],
+  keepSystemd: [],
   systemdSlice: 'dev-stands.slice',
 };
 

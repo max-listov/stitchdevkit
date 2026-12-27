@@ -1,3 +1,6 @@
+import path from 'node:path';
+import { writeFileAtomic } from 'stitchkit/files';
+import { readTextOrNull } from '../../src/fs-presence.ts';
 import { inspectBacklogContract } from './backlog-contract.ts';
 import { describeBacklogContract } from './backlog-contract-report.ts';
 import {
@@ -11,6 +14,20 @@ import {
 } from './cli-backlog-report.ts';
 import { backlogInvocation } from './cli-backlog-settings.ts';
 import { type CliCommand, describeFailure, refuse, resolvePath } from './cli-context.ts';
+import { PASSPORT_FILE } from './passport-schema.ts';
+import { withoutSuiteCopies } from './passport-suite-copies.ts';
+
+/**
+ * Takes what the suite already says for every repository out of the passport, before the check
+ * reads it: a passport that repeats the suite is refused, and the repair is a deletion.
+ */
+async function removeSuiteCopies(root: string): Promise<string[]> {
+  const file = path.join(root, PASSPORT_FILE);
+  const copies = withoutSuiteCopies((await readTextOrNull(file)) ?? '');
+  if (copies === null) return [];
+  await writeFileAtomic(file, copies.text);
+  return copies.removed;
+}
 
 /**
  * `backlog [root] [options]`: the backlog contract, as a check or with `--write` as the
@@ -49,6 +66,11 @@ export const runBacklog: CliCommand = async (context) => {
    */
   let report: Awaited<ReturnType<typeof inspectBacklogContract>>;
   try {
+    if (context.options.has('--write'))
+      for (const removed of await removeSuiteCopies(root))
+        context.out(
+          `  repaired ${PASSPORT_FILE}: removed ${removed}, which the suite says`,
+        );
     report = await inspectBacklogContract({ root, ...settings });
   } catch (error) {
     return refuse(context, describeFailure(error), 2);

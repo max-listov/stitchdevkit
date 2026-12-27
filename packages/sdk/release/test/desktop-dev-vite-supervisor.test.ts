@@ -2,10 +2,12 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
+import { isProcessRunning } from 'stitchkit/process';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
+import { writeFileExactMode } from '../../src/exact-mode-file.ts';
+import { createDevEventJournal, readDevFacts } from '../src/desktop-dev/events.ts';
 import {
-  createDevEventJournal,
   createTreeCpuShareMeter,
   DEFAULT_DEV_SERVER_PROBE_TIMEOUT_MS,
   descendantsOfAll,
@@ -14,9 +16,8 @@ import {
   httpProbeDevServer,
   parseCpuTimeMs,
   parseProcessTreeCpu,
-  readDevFacts,
-  startViteSupervisor,
-} from '../src/desktop-dev/index.ts';
+} from '../src/desktop-dev/vite-probe.ts';
+import { startViteSupervisor } from '../src/desktop-dev/vite-supervisor.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -247,11 +248,17 @@ describe('startViteSupervisor end-to-end supervision in live process', () => {
         'process.on("SIGTERM", () => { server.stop(true); process.exit(0); });',
       ].join('\n'),
     );
+    /* The real `ps` sometimes answers within any short bound, and a failure in a row then starts over. */
+    const silentTools = path.join(root, 'bin');
+    await mkdir(silentTools);
+    await writeFileExactMode(path.join(silentTools, 'ps'), '#!/bin/sh\nexec sleep 60\n', {
+      mode: 0o755,
+    });
     const logs: string[] = [];
     const supervisor = startViteSupervisor({
       command: [process.execPath, serverScript],
       cwd: root,
-      env: { ...Bun.env },
+      env: { ...Bun.env, PATH: `${silentTools}:${Bun.env.PATH}` },
       url,
       limits: {
         probeIntervalMs: 30,
@@ -262,7 +269,7 @@ describe('startViteSupervisor end-to-end supervision in live process', () => {
         walkIntervalMs: 60_000,
         brokenLimitMs: 80,
         busyShare: 0.1,
-        processTableTimeoutMs: 1,
+        processTableTimeoutMs: 50,
       },
       journal: createDevEventJournal(eventsDir),
       captureDir: path.join(root, 'captures'),
@@ -308,7 +315,7 @@ describe('startViteSupervisor end-to-end supervision in live process', () => {
       logs.some((line) => line.includes('the vite process tree could not be read')),
     ).toBe(true);
     const pid = await vitePid();
-    expect(() => process.kill(pid, 0)).toThrow();
+    expect(isProcessRunning(pid)).toBe(false);
     expect(logs.some((line) => line.startsWith('watch failed'))).toBe(false);
     const eventFiles = await readdir(eventsDir);
     const { facts } = readDevFacts(

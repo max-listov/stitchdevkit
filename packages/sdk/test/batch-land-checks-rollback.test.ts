@@ -3,13 +3,11 @@ import { chmod, lstat, readFile, rm, symlink, unlink, writeFile } from 'node:fs/
 import path from 'node:path';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import { until } from '../../../test/fixtures/until.ts';
+import type { BatchLandCheckSpec } from '../src/batch-land/checks.ts';
 import { selectCheckPaths } from '../src/batch-land/checks.ts';
-import {
-  type BatchLandCheckSpec,
-  BatchLandReportSchema,
-  landPreparedBatch,
-  prepareBatchLandManifest,
-} from '../src/batch-land/index.ts';
+import { BatchLandReportSchema } from '../src/batch-land/contract.ts';
+import { landPreparedBatch } from '../src/batch-land/land.ts';
+import { prepareBatchLandManifest } from '../src/batch-land/prepare.ts';
 import { writeBatchTree } from './fixtures/batch-land-helpers.ts';
 
 const temp = temporaryRoots();

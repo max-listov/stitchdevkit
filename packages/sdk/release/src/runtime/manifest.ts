@@ -1,8 +1,12 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { sha256Hex } from '../../../src/canonical-json.ts';
-import { orNullWhenAbsent } from '../../../src/fs-presence.ts';
-import { canonicalJson, lstatOrNull, readTextOrNull } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import {
+  lstatOrNull,
+  orNullWhenAbsent,
+  readTextOrNull,
+} from '../../../src/fs-presence.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
 import type { PlacementNotApplicable } from '../contract/placement-applicability.ts';
 import type { ReleaseProject } from '../contract/project.ts';

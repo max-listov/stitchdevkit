@@ -1,4 +1,4 @@
-import { isGitSha } from '../../../../src/index.ts';
+import { isGitSha } from '../../../../src/wire-primitives.ts';
 import {
   deliversTagged,
   readProductReleaseSource,

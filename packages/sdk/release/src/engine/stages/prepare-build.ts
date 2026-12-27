@@ -1,3 +1,4 @@
+import { operatorLine } from '../command-output.ts';
 import { createReleaseLayout, getActiveReleaseSha } from '../layout.ts';
 import type { ReleaseOptions } from '../options-schema.ts';
 import { buildEnvironmentFileOf } from '../output-environment-files.ts';
@@ -46,7 +47,7 @@ async function takePrebuiltCandidate(
   });
   if (drift !== null)
     throw new Error(`Prebuilt candidate refused: ${drift}. Release again`);
-  console.log(
+  operatorLine(
     `✓ builds executed in prewarm: ${(prebuilt.durationMs / 1000).toFixed(1)}s, finished ${prebuilt.finishedAt}`,
   );
   return {

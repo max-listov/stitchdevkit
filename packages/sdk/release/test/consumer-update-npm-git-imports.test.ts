@@ -3,13 +3,10 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { loadSelf } from '../../src/accountability/inspect.ts';
+import { requireExitZero, runFiniteCommand } from '../../src/command.ts';
 import { assertConsumerSdkDependencies } from '../../src/consumer-sdk-dependencies.ts';
 import { findUndeclaredSdkImports } from '../../src/consumer-update/application-imports.ts';
-import {
-  DEVKIT_PACKAGE_NAME,
-  requireExitZero,
-  runFiniteCommand,
-} from '../../src/index.ts';
+import { DEVKIT_PACKAGE_NAME } from '../../src/package-identity.ts';
 import { releaseAfterMinimum } from '../../test/fixtures/suite-fixture.ts';
 import {
   commitAndRemoveNpmUpdateBackup,

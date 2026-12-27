@@ -1,4 +1,4 @@
-import { canonicalJson } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { ReleasePrewarmEvidenceSchema } from '../release/result-schema.ts';
 import { parsePlanRequest } from '../transports/plan-request.ts';

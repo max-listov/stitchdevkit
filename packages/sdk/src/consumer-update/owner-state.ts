@@ -11,6 +11,7 @@ import {
 import { z } from 'zod';
 import { sleepAbortable } from '../abortable-sleep.ts';
 import { canonicalDigest } from '../canonical-json.ts';
+import { machineFolders } from '../devkit-folders.ts';
 import { mkdirExactMode } from '../exact-mode-directory.ts';
 import { fileSha256 } from '../file-sha256.ts';
 import { isMissing } from '../fs-presence.ts';
@@ -62,10 +63,11 @@ export const CONSUMER_UPDATE_LOCK_OPTIONS = {
   mode: 0o600,
 } satisfies ExclusiveLockOptions;
 
+// program-folder: every version on the Mac holds an update of a project by the same lock.
 function consumerUpdateOwnerStateRoot(): string {
   return process.platform === 'darwin'
     ? path.join(homedir(), 'Library/Application Support/StitchDevKit/consumer-updates')
-    : '/var/lib/stitchdevkit/consumer-updates';
+    : path.join(machineFolders().data, 'consumer-updates');
 }
 
 export function consumerUpdateOwnerDirectory(

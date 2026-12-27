@@ -1,6 +1,6 @@
 import type { z } from 'zod';
 import { AbsolutePathSchema } from '../../../src/absolute-path.ts';
-import { Sha256HexSchema } from '../../../src/index.ts';
+import { Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import type { ReleaseProject } from '../contract/project.ts';
 import {

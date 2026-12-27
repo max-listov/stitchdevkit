@@ -7,9 +7,9 @@ import {
   measureStandActivity,
   standRuns,
 } from '../src/node/dev-stands/activity.ts';
-import { NODE_RUN_ENVELOPE_FILE } from '../src/node/run-policy.ts';
 import { admitRun, releaseRun } from '../src/run/admission.ts';
 import { baseProfile, stagedProfile } from './fixtures/node-profile-file.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -41,16 +41,10 @@ test('a run keeps hot the stand it runs in, and no other', async () => {
   await writeFile(path.join(shop, 'index.ts'), 'export {};\n');
   await writeFile(path.join(lab, 'index.ts'), 'export {};\n');
   const profileFile = await stagedProfile({ ...baseProfile, stateRoot });
-  await writeFile(
-    path.join(path.dirname(profileFile), NODE_RUN_ENVELOPE_FILE),
-    JSON.stringify({
-      schema: 'node-run-envelope/v2',
-      policy: {
-        budget: { memoryMb: 512, cpuPercent: 50, scratchMb: 64 },
-        concurrentRuns: 1,
-      },
-    }),
-  );
+  await writeNodeSettings(path.dirname(profileFile), {
+    'run-budget': { memoryMb: 512, cpuPercent: 50, scratchMb: 64 },
+    places: 1,
+  });
   const held = await admitRun({
     stateRoot,
     concurrentRuns: 1,

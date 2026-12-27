@@ -2,9 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import type { ReleaseObservationIdentity } from '../src/contract/observation.ts';
+import { deploymentRootRegistryFile } from '../src/deployment/root-registry-file.ts';
 import {
   assignDeploymentRoot,
-  deploymentRootRegistryFile,
   describeDeploymentRootConflict,
   inspectDeploymentRoot,
   issuedDeploymentRoot,

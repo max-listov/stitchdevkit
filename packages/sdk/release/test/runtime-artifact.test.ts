@@ -16,11 +16,8 @@ import { fileURLToPath } from 'node:url';
 import { inspectNativeArtifact } from 'stitchkit/files/packaging';
 import { requireProcess, runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import {
-  buildReleaseArtifact,
-  releaseArtifactFiles,
-  writeArtifactChecksums,
-} from '../src/artifact/bundle.ts';
+import { buildReleaseArtifact, releaseArtifactFiles } from '../src/artifact/bundle.ts';
+import { writeArtifactChecksums } from '../src/artifact/checksums.ts';
 import { defineReleaseDeployConfig } from '../src/contract/deploy-config.ts';
 import {
   buildRuntimeProgram,

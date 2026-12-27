@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { z } from 'zod';
-import { sha256Hex } from '../../../../src/canonical-json.ts';
-import { canonicalDigest, Sha256HexSchema } from '../../../../src/index.ts';
+import { canonicalDigest, sha256Hex } from '../../../../src/canonical-json.ts';
+import { Sha256HexSchema } from '../../../../src/wire-primitives.ts';
 
 export const ForeignConfigFingerprintSchema = z.strictObject({
   schema: z.literal('foreign-config-fingerprint/v1'),
@@ -45,7 +45,11 @@ export function foreignConfigFingerprint(
     if (owned(includeRoot) || expectedToChange.some(owned)) continue;
     files.push({
       file,
-      sha256: sha256Hex(effectiveText.slice(start, end)),
+      /*
+       * Without the blank end: the last section of the text loses its own, and which one is last
+       * changes when our only fragment leaves the tree.
+       */
+      sha256: sha256Hex(effectiveText.slice(start, end).trimEnd()),
     });
   }
   files.sort((left, right) => left.file.localeCompare(right.file));

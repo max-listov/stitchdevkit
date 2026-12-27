@@ -2,11 +2,8 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { sha256Hex } from '../../../src/canonical-json.ts';
-import {
-  DEVKIT_PACKAGE_NAME,
-  requireExitZero,
-  runFiniteCommand,
-} from '../../../src/index.ts';
+import { requireExitZero, runFiniteCommand } from '../../../src/command.ts';
+import { DEVKIT_PACKAGE_NAME } from '../../../src/package-identity.ts';
 import {
   CURRENT_PACKAGE_SUPPLY,
   PACKAGE_IMPORT_INVENTORY,

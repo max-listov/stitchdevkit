@@ -418,7 +418,7 @@ describe('the release error gate reads stderr where the unit puts it', () => {
             : { exitCode: 1, stdout: 'disabled\n', stderr: '' };
         }
         /* One page after the release's cursor, then nothing past it. */
-        if (input.args.includes('--after-cursor')) {
+        if (/^--(after-)?cursor$/u.test(input.args.at(-2) ?? '')) {
           return input.args.at(-1) === 's=exact-start'
             ? { exitCode: 0, stdout: 'ready\n-- cursor: s=after-ready\n', stderr: '' }
             : { exitCode: 0, stdout: '-- cursor: s=after-ready\n', stderr: '' };
@@ -711,7 +711,7 @@ describe('the release error gate reads stderr where the unit puts it', () => {
       },
       async capture(input) {
         commands.push([input.command, ...input.args]);
-        if (input.args.includes('--after-cursor')) {
+        if (/^--(after-)?cursor$/u.test(input.args.at(-2) ?? '')) {
           return input.args.at(-1) === 's=bootstrap'
             ? {
                 exitCode: 0,
@@ -937,13 +937,78 @@ describe('the release error gate reads stderr where the unit puts it', () => {
     const quiet = await verify(window(null));
     expect(quiet.outcome).toBeNull();
     /* A page over the budget is asked again at half its entries, and the window is read to its end. */
-    expect(quiet.asked.slice(0, 2)).toEqual([1_000, 500]);
+    expect(quiet.asked.slice(0, 3)).toEqual([1, 1_000, 500]);
     expect(quiet.asked.length).toBeGreaterThan(12);
 
     const failing = await verify(window(5_000));
     expect(String(failing.outcome)).toContain('in: ReferenceError: deep release failure');
     /* The reading stops at the page that holds the failure. */
     expect(failing.asked.length).toBeLessThan(quiet.asked.length);
+  });
+
+  test('the journal of a unit is read whole by a journalctl older than systemd 254', async () => {
+    /*
+     * What systemd 252 was measured to answer: with `--unit`, `--after-cursor` passes one entry of the
+     * unit for a cursor that is not the unit's own, and a window with nothing in it ends with 1 and
+     * without a word.
+     */
+    const read = async (entries: readonly string[], cursor = 's=other-unit') => {
+      const seen: string[] = [];
+      await scanJournalSince(
+        {
+          systemdRoot: absentPath('/tmp', 'systemd'),
+          async run() {},
+          async capture(input: { args: string[] }) {
+            const [flag, at = ''] = input.args.slice(-2);
+            if (at === 'junk')
+              return {
+                exitCode: 1,
+                stdout: '',
+                stderr: 'Failed to seek to cursor: Invalid argument',
+              };
+            const own = at === 's=other-unit' ? null : Number(at.slice(3));
+            const start =
+              own === null
+                ? flag === '--cursor'
+                  ? 0
+                  : 1
+                : own + (flag === '--cursor' ? 0 : 1);
+            const lines = Number(
+              input.args.find((arg) => arg.startsWith('--lines=+'))?.slice(9),
+            );
+            const page = entries.slice(start, start + lines);
+            return page.length === 0
+              ? { exitCode: 1, stdout: '', stderr: '' }
+              : {
+                  exitCode: 0,
+                  stdout: `${page.join('\n')}\n-- cursor: s=e${start + page.length - 1}\n`,
+                  stderr: '',
+                };
+          },
+        },
+        'fixture-api.service',
+        managedLogNamespace('fixture-api.service'),
+        cursor,
+        (page) => {
+          seen.push(...page.trimEnd().split('\n'));
+          return undefined;
+        },
+      );
+      return seen;
+    };
+    expect(await read([])).toEqual([]);
+    expect(await read(['first'])).toEqual(['first']);
+    expect(await read(['first', 'second', 'third'])).toEqual([
+      'first',
+      'second',
+      'third',
+    ]);
+    /* A cursor that is the unit's own entry was read before the release: it is not new. */
+    expect(await read(['old', 'new'], 's=e0')).toEqual(['new']);
+    expect(await read(['old'], 's=e0')).toEqual([]);
+    await expect(read(['first'], 'junk')).rejects.toThrow(
+      'Managed journal cursor was lost: Failed to seek to cursor: Invalid argument',
+    );
   });
 
   test('an error written by a managed unit is still refused', async () => {

@@ -5,7 +5,7 @@ import {
   createSuiteManifest,
   type DevKitSuiteManifest,
   readSuiteManifest,
-} from 'stitchdevkit';
+} from '../packages/sdk/src/suite.ts';
 
 export { assertSuiteManifestIntact, createSuiteManifest, readSuiteManifest };
 

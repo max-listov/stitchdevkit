@@ -1,15 +1,15 @@
 import { cp, lstat, mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { DEVKIT_ARCHIVE_DIRECTORY } from '../../../src/accountability/schemas.ts';
 import {
   commandText,
-  DEVKIT_ARCHIVE_DIRECTORY,
   declaredEnvironment,
-  GitShaSchema,
-  lstatOrNull,
   requireExitZero,
   runFiniteCommand,
-  withRunScratch,
-} from '../../../src/index.ts';
+} from '../../../src/command.ts';
+import { lstatOrNull } from '../../../src/fs-presence.ts';
+import { withRunScratch } from '../../../src/run-scratch.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import {
   type ArtifactChannelAction,
   type ArtifactChannelPublication,

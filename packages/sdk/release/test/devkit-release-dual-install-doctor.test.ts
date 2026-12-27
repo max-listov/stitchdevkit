@@ -3,9 +3,9 @@ import { mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { verifySelf } from '../../src/accountability/verify.ts';
 import { devkitVersion } from '../../src/devkit-version.ts';
 import { doctorConsumer } from '../../src/doctor.ts';
-import { verifySelf } from '../../src/index.ts';
 import { CURRENT_PACKAGE_SUPPLY } from '../../src/package-supply-contract.ts';
 import { runDevkitRelease } from '../src/runner/release-runner-bin.ts';
 
@@ -106,8 +106,8 @@ function makeLockfile(
   )}\n`;
 }
 
-describe('dual-install devkit-release consumer layout and doctor', () => {
-  test('dual-install repo without runner.ts passes devkit-release explain, check and devkit-doctor (verified: ready), and refuses runner.ts or missing release:prepare', async () => {
+describe('dual-install devkit release consumer layout and doctor', () => {
+  test('dual-install repo without runner.ts passes devkit release explain, check and devkit doctor (verified: ready), and refuses runner.ts or missing release:prepare', async () => {
     const version = devkitVersion();
     const root = await tempRoot('devkit-dual-install-doctor-');
     const releaseDir = path.join(root, 'scripts/release');

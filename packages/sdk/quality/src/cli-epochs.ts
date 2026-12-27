@@ -20,7 +20,7 @@ export const runEpochs: CliCommand = async (context) => {
   if (context.options.has('--help') || context.paths.includes('--help')) {
     context.out(
       [
-        'Usage: devkit-quality epochs [root] [options]',
+        'Usage: devkit quality epochs [root] [options]',
         '',
         '  --epochs-dir <path>     where the journals live, relative to the root (default: docs/epochs)',
         '  --backlog-roots <a,b>   where finding tasks are resolved (default: docs/backlog)',

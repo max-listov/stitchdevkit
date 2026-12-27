@@ -1,6 +1,7 @@
 import { readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { canonicalJson, lstatOrNull } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { lstatOrNull } from '../../../src/fs-presence.ts';
 import type { ReleaseObservationIdentity } from '../contract/observation.ts';
 import { readHostAppsCatalog, withHostAppsCatalogLock } from '../host-apps/catalog.ts';
 import { identityKey } from '../node/observation/release-identity.ts';
@@ -9,6 +10,8 @@ import {
   withObservationIndexLock,
 } from '../node/observation/release-state.ts';
 import { withNodeStateLock } from '../node/state-lock.ts';
+import { followDeploymentReleases } from '../release-history/follow.ts';
+import { releaseHistoryRootOf } from '../release-history/store.ts';
 import {
   formatDeploymentIdentity,
   inspectDeploymentRuntimeRootSafety,
@@ -175,6 +178,11 @@ async function validateAndOptionallyRemoveData(
     if (input.mode === 'preflight') {
       return;
     }
+    if (observationStateRoot)
+      await followDeploymentReleases(releaseHistoryRootOf(observationStateRoot), {
+        identity: input.identity,
+        runtimeRoot: safety.runtimeRoot,
+      });
     await rm(safety.runtimeRoot, { recursive: true, force: true });
     if ((await lstatOrNull(safety.runtimeRoot)) !== null) {
       throw new Error(

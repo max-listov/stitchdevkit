@@ -14,11 +14,9 @@ import {
   resolveReleaseNodeFacts,
 } from '../../src/deployment/node-facts.ts';
 import { deploymentBindingRelativePath } from '../../src/node/policy/deployment-binding-contract.ts';
-import {
-  NODE_PROFILE_FILE,
-  type NodeProfile,
-} from '../../src/node/policy/node-profile-contract.ts';
+import type { NodeProfile } from '../../src/node/settings/node-profile.ts';
 import { bundledAppsCli } from './bundled-apps-cli.ts';
+import { writeNodeSettings } from './node-settings.ts';
 
 /** The deployment the loopback project releases, observed or not. */
 const LOOPBACK_IDENTITY: ReleaseObservationIdentity = {
@@ -54,7 +52,6 @@ export async function stageLoopbackNode(input: {
 }): Promise<LoopbackNode> {
   const nodeRoot = path.join(input.root, 'node');
   const nodeProfile: NodeProfile = {
-    schema: 'node-profile/v1',
     appsRoot: path.join(input.root, 'apps'),
     envRoot: path.join(input.root, 'etc'),
   };
@@ -67,10 +64,10 @@ export async function stageLoopbackNode(input: {
     }),
   );
   await mkdir(path.dirname(bindingFile), { recursive: true });
-  await writeFile(
-    path.join(policy, NODE_PROFILE_FILE),
-    `${JSON.stringify(nodeProfile)}\n`,
-  );
+  await writeNodeSettings(policy, {
+    'apps-root': path.join(input.root, 'apps'),
+    'env-root': path.join(input.root, 'etc'),
+  });
   await writeFile(
     bindingFile,
     `${JSON.stringify({

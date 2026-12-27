@@ -13,8 +13,12 @@ import {
   createSystemdStandControl,
   type SystemdCommandRunner,
 } from '../src/node/memory/systemd-stand-control.ts';
-import { ReleaseMemoryFileSchema } from '../src/node/policy/release-memory-contract.ts';
-import { BUDGET, cmdOutcome, GIB } from './fixtures/release-memory-systemd-fixture.ts';
+import {
+  BUDGET,
+  cmdOutcome,
+  GIB,
+  releaseMemory,
+} from './fixtures/release-memory-systemd-fixture.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -36,8 +40,7 @@ function systemctl(readable: boolean, argvLog: string[][] = []): SystemdCommandR
   };
 }
 
-const memory = ReleaseMemoryFileSchema.parse({
-  schema: 'release-memory/v1',
+const memory = releaseMemory({
   pauseSystemd: [{ unit: 'dev-web.service', reason: 'dev web server' }],
 });
 
@@ -81,7 +84,7 @@ describe('an unreadable supervisor is unknown, not empty', () => {
   });
 
   test('a slice whose services cannot be read is refused, not counted as empty', async () => {
-    const withSlice = ReleaseMemoryFileSchema.parse({
+    const withSlice = releaseMemory({
       ...memory,
       systemdSlice: 'dev-stands.slice',
     });

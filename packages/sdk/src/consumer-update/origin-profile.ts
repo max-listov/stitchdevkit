@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
+import { machineFolders } from '../devkit-folders.ts';
 import { isMissing, presenceOf } from '../fs-presence.ts';
 import { parseJsonOrNull } from '../json-text.ts';
 import { nodeTargetRoot, underNodeRoot } from '../node-target-root.ts';
@@ -44,11 +45,12 @@ export function consumerOriginProfilePath(
   const rooted = (absolute: string): string => underNodeRoot(targetRoot, absolute);
   if (platform === 'darwin') {
     const home = path.resolve(input.homeDirectory ?? homedir());
+    // program-folder: the file an owner put there by hand; every version on the Mac reads it.
     return rooted(
       path.join(home, 'Library/Application Support/StitchDevKit/origin-profile.json'),
     );
   }
-  return rooted('/etc/stitchdevkit/origin-profile.json');
+  return rooted(path.join(machineFolders().config, 'origin-profile.json'));
 }
 
 export async function readConsumerOriginProfile(

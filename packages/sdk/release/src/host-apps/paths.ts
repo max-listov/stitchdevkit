@@ -1,10 +1,12 @@
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { accountFolders, machineFolders } from '../../../src/devkit-folders.ts';
 import { nodeTargetRoot, underNodeRoot } from '../../../src/node-target-root.ts';
 import { CONSUMER_UPDATE_AUTHORITY_SOCKET } from '../consumer-update/authority-policy.ts';
 import { nodeCommandPaths } from '../node/commands/commands.ts';
 import { NODE_OBSERVATION_SOCKET } from '../node/observation/policy.ts';
 import { RESIDENT_RUN_ROOT } from '../node/resident/socket-paths.ts';
+import { NODE_PROFILE_FILE } from '../node/settings/places.ts';
 import { NODE_UPDATE_LAUNCHD_LABEL } from '../node/update/scheduler-policy.ts';
 import { RUNTIME_OWNER_SOCKET } from '../runtime/owner/owner-policy.ts';
 import { devkitBundlePaths, previousDevkitBundlePaths } from './macos-bundle/paths.ts';
@@ -67,7 +69,7 @@ export function hostAppsPlatformPaths(input: {
     const bundle = devkitBundlePaths(rootedHome);
     return {
       platform,
-      profileFile: path.join(applicationRoot, 'profile.json'),
+      profileFile: path.join(accountFolders(rootedHome).config, NODE_PROFILE_FILE),
       stateRoot: path.join(applicationRoot, 'state'),
       observationStateRoot: path.join(applicationRoot, 'node-release-observation'),
       libraryRoot: path.join(applicationRoot, 'bin'),
@@ -119,14 +121,12 @@ export function hostAppsPlatformPaths(input: {
       updateLog: path.join(applicationRoot, 'logs/node-update.log'),
     };
   }
+  const machine = machineFolders(targetRoot);
   return {
     platform,
-    profileFile: path.join(targetRoot, 'etc/stitchdevkit/apps-profile.json'),
-    stateRoot: path.join(targetRoot, 'var/lib/stitchdevkit/apps'),
-    observationStateRoot: path.join(
-      targetRoot,
-      'var/lib/stitchdevkit/node-release-observation',
-    ),
+    profileFile: path.join(machine.config, NODE_PROFILE_FILE),
+    stateRoot: path.join(machine.data, 'apps'),
+    observationStateRoot: path.join(machine.data, 'node-release-observation'),
     libraryRoot: path.join(targetRoot, 'usr/local/lib/stitchdevkit/apps'),
     executable: path.join(targetRoot, 'usr/local/bin/apps'),
     binRoot: path.join(targetRoot, 'usr/local/bin'),
@@ -167,6 +167,6 @@ export function hostAppsPlatformPaths(input: {
      * whoever published it and never to a node, which has nothing to do with a
      * package going to a registry.
      */
-    publicationRoot: path.join(targetRoot, 'var/lib/stitchdevkit/publications'),
+    publicationRoot: path.join(machine.data, 'publications'),
   };
 }

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { canonicalDigest } from '../../../../src/index.ts';
+import { canonicalDigest } from '../../../../src/canonical-json.ts';
 import { hostAppsStateRevision } from '../../host-apps/conditional-read.ts';
 import { HOST_APPS_PRESENTATION_ASSET_READ } from '../../host-apps/presentation-contract.ts';
 import { NODE_EVENTS_READ } from '../events/contract.ts';

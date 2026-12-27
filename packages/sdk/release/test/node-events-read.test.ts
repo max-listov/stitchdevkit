@@ -22,6 +22,8 @@ import {
   createResidentNodeReadProcessor,
   MAX_WAITING_READ_REQUESTS,
 } from '../src/node/resident/node-read-processor.ts';
+import { createReleaseHistoryFollower } from '../src/release-history/follow.ts';
+import { readNodeReleases } from '../src/release-history/read.ts';
 import {
   makeLifecycleEvent,
   makeObservationIdentity,
@@ -69,6 +71,7 @@ describe('node-events-read journal, indexer, retention, epoch, restart and waite
       catalogFile,
       stateRoot: obsStateRoot,
     });
+    const historyRoot = path.join(root, 'release-history');
     const journal1 = createNodeEventJournal({ stateRoot });
     const indexer1 = createNodeEventIndexer({
       journal: journal1,
@@ -76,10 +79,17 @@ describe('node-events-read journal, indexer, retention, epoch, restart and waite
       runSource: null,
       publicationRoot: path.join(stateRoot, 'publications'),
       readObservations: (req) => exporter.reconcileAndRead(req),
+      /* The history follows in the same pass, from the sources that pass found. */
+      followReleases: createReleaseHistoryFollower({
+        root: historyRoot,
+        deployments: async () =>
+          Object.values((await exporter.readIndexState()).state.checkpoints),
+      }).follow,
     });
 
     const indexedCount = await indexer1.syncNow();
     expect(indexedCount).toBe(2);
+    expect((await readNodeReleases({}, historyRoot)).total).toBe(1);
 
     const page1 = await journal1.read({ after: null, limit: 10 });
     expect(page1.status).toBe('events');
@@ -112,6 +122,16 @@ describe('node-events-read journal, indexer, retention, epoch, restart and waite
     expect(nextPage.status).toBe('events');
     expect(nextPage.events).toHaveLength(1);
     expect(nextPage.events[0]?.kind).toBe('release.transition');
+
+    /* A release that failed is told by its own kind, so nobody has to read each one to find it. */
+    const failed = makeLifecycleEvent(identity, 3);
+    await appendObservationEvent(runtimeRoot, {
+      ...failed,
+      payload: { ...failed.payload, state: 'failed' },
+    });
+    expect(await indexer2.syncNow()).toBe(1);
+    const lastPage = await journal2.read({ after: nextPage.nextCursor, limit: 10 });
+    expect(lastPage.events.map(({ kind }) => kind)).toEqual(['release.failed']);
   });
 
   test('reports retention, epoch-changed and journal-corrupt gaps cleanly', async () => {

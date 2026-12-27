@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { defineCliCommand } from 'stitchkit/cli';
 import { z } from 'zod';
-import { Sha256HexSchema } from '../../../../../src/index.ts';
+import { Sha256HexSchema } from '../../../../../src/wire-primitives.ts';
 import { renderAppsEvidence } from '../../../apps/presenters.ts';
 import { ReleaseObservationIdentitySchema } from '../../../contract/observation.ts';
 import { hostAppsPlatformPaths } from '../../../host-apps/paths.ts';

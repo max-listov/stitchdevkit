@@ -1,10 +1,9 @@
 import path from 'node:path';
-import {
-  canonicalDigest,
-  GitShaSchema,
-  readDirentsOrEmpty,
-} from '../../../../../src/index.ts';
+import { canonicalDigest } from '../../../../../src/canonical-json.ts';
+import { readDirentsOrEmpty } from '../../../../../src/fs-presence.ts';
+import { GitShaSchema } from '../../../../../src/wire-primitives.ts';
 import { DatabaseMaintenanceRecoveryReceiptSchema } from '../../../deployment/database-maintenance-recovery-contract.ts';
+import { operatorLine } from '../../command-output.ts';
 import {
   maintenanceRecoveryPaths,
   readMaintenanceRecoveryDocument,
@@ -111,7 +110,7 @@ export async function retireMaintenanceRecords(
   }
   await retireRecoveryEvidence(run, keep, records);
   if (retired.length > 0)
-    console.log(
+    operatorLine(
       `→ retired the database maintenance record${retired.length === 1 ? '' : 's'} of removed release${retired.length === 1 ? '' : 's'} ${retired.map((sha) => sha.slice(0, 12)).join(', ')}: ${retired.length === 1 ? 'its' : 'their'} maintenance ended`,
     );
   return retired;

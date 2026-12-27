@@ -9,6 +9,7 @@ import {
   rm,
 } from 'node:fs/promises';
 import path from 'node:path';
+import { mapConcurrently } from 'stitchkit/primitives';
 import { readBoundedRegularFile } from './bounded-file.ts';
 import { sha256Hex } from './canonical-json.ts';
 import {
@@ -18,13 +19,14 @@ import {
   TAR_ENVIRONMENT,
   TAR_EXECUTABLE,
 } from './command.ts';
+import { writeFileExactMode } from './exact-mode-file.ts';
 import { fileSha256 } from './file-sha256.ts';
 import { type FileSnapshotPolicy, fileChangedDuringRead } from './file-snapshot.ts';
 import { acquireRunScratch } from './run-scratch.ts';
 import { Sha256HexSchema } from './wire-primitives.ts';
 
 /** Files compared at once: enough to hide the file system's latency, few enough to stay under its descriptor limits. */
-const FILE_COMPARISON_BATCH = 32;
+const FILES_COMPARED_AT_ONCE = 32;
 
 /** List every regular archive-owned file under `root`, sorted; rejects symlinks and non-regular entries. */
 export async function listSdkOwnedFiles(
@@ -158,26 +160,19 @@ export async function assertInstalledSdkFiles(
       },
     });
   }
-  // A file costs several round trips to the file system, so a package of thousands is compared in
-  // batches, not one file after another. The verdict is still the first file in listing order.
-  for (let offset = 0; offset < expected.length; offset += FILE_COMPARISON_BATCH) {
-    const batch = expected.slice(offset, offset + FILE_COMPARISON_BATCH);
-    const compared = await Promise.allSettled(
-      batch.map((relative) =>
-        compareRegularFiles(
-          path.join(installedRoot, relative),
-          path.join(expectedRoot, relative),
-        ),
-      ),
-    );
-    for (const [index, outcome] of compared.entries()) {
-      if (outcome.status === 'rejected') throw outcome.reason;
-      if (outcome.value !== null)
-        throw new Error(
-          `devkit-sdk-owned-file-corrupt: ${batch[index]} (${outcome.value})`,
-        );
-    }
-  }
+  // A file costs several round trips to the file system, so a package of thousands is not compared one
+  // file after another. The verdict is still the first file in listing order.
+  await mapConcurrently(expected, {
+    limit: FILES_COMPARED_AT_ONCE,
+    run: async (relative) => {
+      const difference = await compareRegularFiles(
+        path.join(installedRoot, relative),
+        path.join(expectedRoot, relative),
+      );
+      if (difference !== null)
+        throw new Error(`devkit-sdk-owned-file-corrupt: ${relative} (${difference})`);
+    },
+  });
 }
 
 /**
@@ -224,7 +219,13 @@ export async function extractFrozenPackageArchive(
       throw new Error(
         `devkit-frozen-archive-digest-mismatch: ${path.basename(input.archivePath)} is ${digest}, expected ${expected}`,
       );
-    const listed = await tar(['-tzf', archive]);
+    /* Two listings and the extraction read the members, so the bytes are decompressed once. */
+    const members = path.join(scratch.root, 'approved.tar');
+    await writeFileExactMode(members, Bun.gunzipSync(await Bun.file(archive).bytes()), {
+      mode: 0o600,
+    });
+    await rm(archive);
+    const listed = await tar(['-tf', members]);
     requireExitZero(listed, 'Frozen package archive listing');
     const paths = commandText(listed, 'stdout', { trim: true }).split('\n');
     if (
@@ -240,7 +241,7 @@ export async function extractFrozenPackageArchive(
       })
     )
       throw new Error('devkit-frozen-archive-path-invalid');
-    const modes = await tar(['-tvzf', archive]);
+    const modes = await tar(['-tvf', members]);
     requireExitZero(modes, 'Frozen package archive entry types');
     const entries = commandText(modes, 'stdout', { trim: true }).split('\n');
     if (entries.length !== paths.length || entries.some((entry) => !/^[-d]/.test(entry)))
@@ -250,8 +251,8 @@ export async function extractFrozenPackageArchive(
     const memberModes = new Map(
       paths.map((member, index) => [member, entries[index]?.slice(0, 10) ?? '']),
     );
-    requireExitZero(await tar(['-xzf', archive]), 'Frozen package archive extraction');
-    await rm(archive);
+    requireExitZero(await tar(['-xf', members]), 'Frozen package archive extraction');
+    await rm(members);
     const root = path.join(scratch.root, 'package');
     if ((await readdir(root)).includes('node_modules'))
       throw new Error('devkit-frozen-archive-contains-node-modules');

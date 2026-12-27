@@ -1,6 +1,6 @@
 import { readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { isGitSha } from '../../../../src/index.ts';
+import { isGitSha } from '../../../../src/wire-primitives.ts';
 import type { ReleaseProject } from '../../contract/project.ts';
 import { RELEASE_LOG_RETENTION_DAYS } from '../../release/log-artifact-contract.ts';
 import {
@@ -9,6 +9,7 @@ import {
   STAGE_OUTPUT_MAX_BYTES,
   STAGE_QUERY_TIMEOUT_MS,
 } from '../command.ts';
+import { operatorLine } from '../command-output.ts';
 import { pathExists, type ReleaseLayout } from '../layout.ts';
 
 const STALE_STAGING_AGE_MS = 60 * 60 * 1000;
@@ -129,7 +130,7 @@ export async function pruneRuntimeState(input: {
     report.removedInvocationPointers +
     report.removedSnapshotRefs;
   if (total > 0) {
-    console.log(
+    operatorLine(
       `→ runtime state: pruned ${report.removedRunnerDirectories} runner directories, ${report.removedStaleBuildStaging} stale build staging directories, ${report.removedAttemptLogs} old attempt logs, ${report.removedInvocationPointers} old invocation pointers, ${report.removedSnapshotRefs} snapshot refs`,
     );
   }

@@ -6,7 +6,8 @@ import {
   stageContext,
   startsWith,
 } from '../../../../test/fixtures/release-stage-world.ts';
-import { type LibraryReleaseDeclaration, runLibraryStage } from '../src/library/index.ts';
+import type { LibraryReleaseDeclaration } from '../src/library/contract.ts';
+import { runLibraryStage } from '../src/library/release.ts';
 import type { verifyTrustedNpmPackages } from '../src/npm/verify.ts';
 import {
   ARCHIVES,

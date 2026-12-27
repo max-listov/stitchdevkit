@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AbsolutePathSchema } from '../../../src/absolute-path.ts';
-import { canonicalDigest } from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
 import type { ReleaseProbe } from '../contract/adapters.ts';
 import {
   type DeclaredBootProbe,
@@ -25,6 +25,7 @@ import {
   type SingleInstanceDeclaration,
   SingleInstanceSchema,
 } from '../contract/single-instance.ts';
+import { StatePathSchema } from '../contract/state-path.ts';
 import { StopTimeoutMsSchema } from '../contract/stop-timeout.ts';
 import { SuccessExitCodesSchema } from '../contract/success-exit-codes.ts';
 import {
@@ -122,8 +123,8 @@ export const ApplicationRoleSchema = z
     launcherArgs: z.array(z.string().min(1)).max(32).optional(),
     /** Fixed non-secret environment variables declared for this role's process. */
     environment: z.record(EnvironmentNameSchema, z.string()).optional(),
-    /** Explicit existing absolute state paths exported as environment variables for this role. */
-    statePathsEnv: z.record(EnvironmentNameSchema, AbsolutePathSchema).optional(),
+    /** State paths this role is told in its environment: absolute, or relative to the state root. */
+    statePathsEnv: z.record(EnvironmentNameSchema, StatePathSchema).optional(),
     /** Per-role graceful stop window in milliseconds (systemd `TimeoutStopSec`). */
     stopTimeoutMs: StopTimeoutMsSchema.optional(),
     /**

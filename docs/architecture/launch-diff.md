@@ -9,7 +9,7 @@ updated: 2026-12-09 18:21 +04:00
 
 # Pre-release process launch diff
 
-`devkit-release launch-diff` is a strictly read-only command that compares every process launch
+`devkit release launch-diff` is a strictly read-only command that compares every process launch
 definition implied by a project's release declaration against what is currently configured on the
 target node — before any build, transfer, or cutover runs.
 
@@ -21,7 +21,7 @@ those exact field transitions (`now -> after`) ahead of deployment without mutat
 ## Command surface and exit codes
 
 ```bash
-devkit-release launch-diff [--json] [--local] [--legacy-dump <file.json>] [-e <env>]
+devkit release launch-diff [--json] [--local] [--legacy-dump <file.json>] [-e <env>]
 ```
 
 Three outcomes are guaranteed to produce distinct exit codes:

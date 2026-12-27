@@ -2,10 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { cp, mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { isAtomicStagingName } from 'stitchkit/files';
-import { ignoreMissing, mkdirExactMode, writeFileExactMode } from '../../../src/index.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { writeFileExactMode } from '../../../src/exact-mode-file.ts';
+import { ignoreMissing } from '../../../src/fs-presence.ts';
 import type { RepositoryReleaseProject } from '../contract/project.ts';
 import { keyedCacheEntries, removeEntriesBeyond } from './cache-entries.ts';
 import { hashOutputTrees } from './candidate.ts';
+import { operatorLine } from './command-output.ts';
 import { pathExists } from './layout.ts';
 import {
   cacheKey,
@@ -53,7 +56,7 @@ export async function savePrepareCache(input: {
   }
   timing(operations, 'validation', validationStartedAt);
   if (input.coldPreparationDurationMs < cache.minimumColdPreparationDurationMs) {
-    console.log(
+    operatorLine(
       `→ ${cache.id}: prepare cache skipped because ${input.coldPreparationDurationMs}ms cold prepare is below ${cache.minimumColdPreparationDurationMs}ms minimum`,
     );
     return evidence({
@@ -73,7 +76,7 @@ export async function savePrepareCache(input: {
     cache,
   });
   if (knownCacheCostMs !== null && knownCacheCostMs >= input.coldPreparationDurationMs) {
-    console.log(
+    operatorLine(
       `→ ${cache.id}: prepare cache skipped because known cache cost is not faster`,
     );
     return evidence({
@@ -93,7 +96,7 @@ export async function savePrepareCache(input: {
     coldPreparationDurationMs: input.coldPreparationDurationMs,
   });
   if (refusal) {
-    console.log(
+    operatorLine(
       `→ ${cache.id}: prepare cache skipped because publishing it did not finish within ${refusal.unfinishedWithinMs}ms, against a ${input.coldPreparationDurationMs}ms cold prepare`,
     );
     return evidence({
@@ -187,7 +190,7 @@ export async function savePrepareCache(input: {
   await rm(verdictPath(input.stateRoot, cache), { force: true }).catch(
     ignoreMissing('prepare cache verdict'),
   );
-  console.log(`✓ ${cache.id}: saved prepare cache ${key.slice(0, 12)}`);
+  operatorLine(`✓ ${cache.id}: saved prepare cache ${key.slice(0, 12)}`);
   return evidence({
     cache,
     key,
@@ -261,7 +264,7 @@ export async function prunePrepareCache(input: {
     await removeEntriesBeyond(cacheRoot, keyed, cache.retainedEntries)
   ).length;
   if (report.removedEntries > 0 || report.removedStaging > 0) {
-    console.log(
+    operatorLine(
       `→ ${cache.id}: pruned ${report.removedEntries} prepare cache entries and ${report.removedStaging} stale staging directories`,
     );
   }

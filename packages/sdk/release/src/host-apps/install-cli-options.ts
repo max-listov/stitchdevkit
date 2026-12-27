@@ -1,5 +1,5 @@
 /**
- * The arguments of `devkit-apps-install`: their usage text, their schema and their parse. The
+ * The arguments of `devkit apps-install`: their usage text, their schema and their parse. The
  * installer itself is `install-cli.ts`.
  */
 import { createPublicKey } from 'node:crypto';
@@ -21,7 +21,7 @@ export async function assertReadableEd25519PublicKeyFile(
   try {
     pem = await readBoundedRegularFile(filePath, MAX_KEY_FILE_BYTES);
   } catch (cause) {
-    throw new Error(`devkit-apps-install: ${flag} cannot be read: ${filePath}`, {
+    throw new Error(`devkit apps-install: ${flag} cannot be read: ${filePath}`, {
       cause,
     });
   }
@@ -34,7 +34,7 @@ export async function assertReadableEd25519PublicKeyFile(
     }
   } catch (cause) {
     throw new Error(
-      `devkit-apps-install: ${flag} is not a valid Ed25519 public key PEM: ${filePath}`,
+      `devkit apps-install: ${flag} is not a valid Ed25519 public key PEM: ${filePath}`,
       { cause },
     );
   }
@@ -43,7 +43,7 @@ export async function assertReadableEd25519PublicKeyFile(
 /** Human-readable CLI help printed on `--help` / `-h`. */
 export function formatHostAppsInstallUsage(): string {
   return [
-    'Usage: devkit-apps-install [options]',
+    'Usage: devkit apps-install [options]',
     '',
     'Install or update the StitchDevKit host apps node surface and profile.',
     '',
@@ -70,6 +70,7 @@ export function formatHostAppsInstallUsage(): string {
     '  --dev-build-hash <sha256>                   Install into a tree dev-delivery generation slot',
     '  --traffic-switch-asset <abs-path>           Signed traffic switch binary for this machine (used by devkit update)',
     '  --traffic-switch-sha256 <sha256>            Its digest in the signed SHA256SUMS (with --traffic-switch-asset)',
+    '  --register-program                          Register the installed devkit command in ~/.config/stitchmux/programs and exit 0',
     '  -h, --help                                  Show this help and exit 0',
   ].join('\n');
 }
@@ -134,6 +135,8 @@ const InstallOptionsSchema = z
     forceBundle: z.literal(true).optional(),
     /** Dedicated `<version>-dev.<shortHash>` generation slot for tree dev delivery. */
     devBuildHash: Sha256HexSchema.optional(),
+    /** Register the installed `devkit` command in `~/.config/stitchmux/programs`. */
+    registerProgram: z.literal(true).optional(),
   })
   .superRefine((parsed, context) => {
     if ((parsed.originRoot === undefined) !== (parsed.trustKey === undefined)) {
@@ -202,10 +205,14 @@ export function parseHostAppsInstallOptions(args: string[]) {
       values.forceBundle = true;
       continue;
     }
+    if (flag === '--register-program') {
+      values.registerProgram = true;
+      continue;
+    }
     index += 1;
     const value = args[index];
     if (!flag || value === undefined)
-      throw new Error('Usage: devkit-apps-install [bounded options]');
+      throw new Error('Usage: devkit apps-install [bounded options]');
     if (flag === '--profile') values.profileMode = value;
     else if (flag === '--target-root') values.targetRoot = value;
     else if (flag === '--home-directory') values.homeDirectory = value;
@@ -231,7 +238,7 @@ export function parseHostAppsInstallOptions(args: string[]) {
     else if (flag === '--traffic-switch-sha256') values.trafficSwitchSha256 = value;
     else
       throw new Error(
-        `Usage: devkit-apps-install [bounded options] (unknown option: ${flag})`,
+        `Usage: devkit apps-install [bounded options] (unknown option: ${flag})`,
       );
   }
   return InstallOptionsSchema.parse(values);

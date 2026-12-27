@@ -298,7 +298,7 @@ describe('validatePassportDependencyPins filesystem checks', () => {
   });
 });
 
-describe('evaluateQuality and devkit-doctor integration', () => {
+describe('evaluateQuality and devkit doctor integration', () => {
   test('evaluateQuality enforces rules.dependencies.pin against manifests on disk', async () => {
     const root = await writeTree({
       'package.json': JSON.stringify({
@@ -357,7 +357,7 @@ describe('evaluateQuality and devkit-doctor integration', () => {
     );
   });
 
-  test('devkit-doctor preserves minimal identity passport when rules has only dependencies and refuses invalid pins', async () => {
+  test('devkit doctor preserves minimal identity passport when rules has only dependencies and refuses invalid pins', async () => {
     const minimalWithPins = await writeTree({
       'package.json': JSON.stringify({
         name: 'client-app',

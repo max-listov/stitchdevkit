@@ -1,4 +1,4 @@
-import { canonicalJson } from '../../../../src/index.ts';
+import { canonicalJson } from '../../../../src/canonical-serialization.ts';
 import { readObservationJournalRecord } from '../observation/observation-journal.ts';
 import { observationSourceDigest } from '../observation/observation-source-evidence.ts';
 import { opaque } from '../observation/release-identity.ts';

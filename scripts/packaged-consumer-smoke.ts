@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { assertPackedPackageContract } from 'stitchdevkit';
+import { assertPackedPackageContract } from '../packages/sdk/src/packed-package.ts';
+import { settleTogether } from '../packages/sdk/src/settle-together.ts';
 import { runPackagedCliSmoke } from './packaged-cli-smoke.ts';
 import {
   installAndSmokeRuntimeOwner,
@@ -242,7 +243,7 @@ export async function runPackagedConsumerSmoke(input: {
     expectedVersion: input.version,
   });
   const hostRoot = path.join(path.dirname(input.consumerRoot), 'h');
-  const [, releaseMetadata] = await Promise.all([
+  const [, releaseMetadata] = await settleTogether([
     runPackagedSingleArtifactSmoke({
       /* Inside the root the caller owns: a sibling outlived a smoke given a root of its own. */
       consumerRoot: path.join(input.consumerRoot, 'single-artifact'),
@@ -256,7 +257,7 @@ export async function runPackagedConsumerSmoke(input: {
           // This install has no separately installed Wire client. Run read-only CLI probes,
           // declaration typechecks, host install and runtime-owner smoke concurrently while
           // `releaseRoot/node_modules` stays undisturbed; hide `node_modules` only after they settle.
-          const [, metadata, , installed] = await Promise.all([
+          const [, metadata, , installed] = await settleTogether([
             runPackagedCliSmoke(releaseRoot),
             probePackedPackage(releaseRoot).then((found) => {
               assertPackedBinaries(found);

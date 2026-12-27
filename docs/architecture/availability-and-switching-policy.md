@@ -107,14 +107,14 @@ availabilityMeasurementNotApplicable: 'Internal test stand without external HTTP
 Declaring `availabilityMeasurementNotApplicable` alongside `availabilityMeasurement` or alongside
 `targetBindingStrategy: 'zero-downtime'` is refused at project-declaration validation time.
 
-## Automated checks (`release:check` and `devkit-doctor`)
+## Automated checks (`release:check` and `devkit doctor`)
 
-Both `runPreDeployChecks` (`release:check`) and `devkit-doctor` evaluate declarations through one
+Both `runPreDeployChecks` (`release:check`) and `devkit doctor` evaluate declarations through one
 shared policy function, `inspectAvailabilityMeasurementPolicy`:
 
 - **Failed (blocking):** `zero-downtime` declared without `availabilityMeasurement`, or
   `availabilityMeasurementNotApplicable` declared alongside `availabilityMeasurement` /
-  `zero-downtime`. `release:check` refuses and `devkit-doctor` reports a blocking failure.
+  `zero-downtime`. `release:check` refuses and `devkit doctor` reports a blocking failure.
 - **Warning (non-blocking):** `disruptive` project exposing an HTTP surface (declared
   `runtimeManifest.routes`, static targets, `environmentNames.ports`, process `portEnv`, or
   `phase: 'public'` probes) without `availabilityMeasurement` or

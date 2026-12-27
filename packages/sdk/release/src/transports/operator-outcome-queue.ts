@@ -2,12 +2,10 @@ import { readdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
-import {
-  canonicalDigest,
-  isMissing,
-  mkdirExactMode,
-  UtcInstantSchema,
-} from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { isMissing } from '../../../src/fs-presence.ts';
+import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import type { ReleaseObservationIdentity } from '../contract/observation.ts';
 import { OPERATOR_OUTCOMES_PER_DELIVERY } from '../node/observation/operator-outcome-record.ts';
 import { releaseProgressDirectory } from '../progress/progress-location.ts';

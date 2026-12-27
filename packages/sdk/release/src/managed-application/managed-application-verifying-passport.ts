@@ -1,6 +1,6 @@
 import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { canonicalJson } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import { MANAGED_APPLICATION_RUNTIME_IDENTITY_RELATIVE_PATH } from '../contract/environment.ts';
 import {
   type ManagedApplicationRuntimePassport,

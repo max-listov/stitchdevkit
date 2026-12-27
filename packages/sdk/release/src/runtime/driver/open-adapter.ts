@@ -1,4 +1,4 @@
-import type { runFiniteCommand } from '../../../../src/index.ts';
+import type { runFiniteCommand } from '../../../../src/command.ts';
 import type { RuntimeTarget } from '../../contract/runtime-owner.ts';
 import { hostOutputText, RUNTIME_HOST_OUTPUT_MAX_BYTES } from '../logs/host-output.ts';
 import type { RuntimeTargetAdapter } from './drivers.ts';

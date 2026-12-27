@@ -1,6 +1,7 @@
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { GitShaSchema, isMissing } from '../../../src/index.ts';
+import { isMissing } from '../../../src/fs-presence.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { STAGE_OUTPUT_MAX_BYTES } from '../engine/command.ts';
 import {

@@ -1,10 +1,11 @@
-import { gateToolIdentity } from '../../../src/index.ts';
+import { gateToolIdentity } from '../../../src/gate-attestation.ts';
 import {
   measureSourceGate,
   type SourceGateOperation,
 } from '../build/source-gate-timing.ts';
 import type { RepositoryReleaseProject } from '../contract/project.ts';
 import type { RetiredDeploymentHandoff } from '../deployment/retired-handoff.ts';
+import { operatorLine } from '../engine/command-output.ts';
 import type { ComponentReleasePlan } from '../plan/component-plan-contract.ts';
 import { exactSourceDigest, type ReusedSourceGateRun } from './direct-gate-evidence.ts';
 import {
@@ -51,7 +52,7 @@ export async function countedSourceGateRun(input: {
     (found) =>
       found.status === 'reused' ? `counted ${found.proof.runId}` : found.reason,
   );
-  console.log(describeSourceGateProofLookup(lookup));
+  operatorLine(describeSourceGateProofLookup(lookup));
   if (lookup.status === 'miss') return null;
   const sourceDigest = await measureSourceGate(operations, 'source-digest', () =>
     exactSourceDigest({ repositoryRoot: input.projectRoot, sha: input.sha }),

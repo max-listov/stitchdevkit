@@ -1,13 +1,14 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import type { CommandEnvironment } from '../../../src/command.ts';
 import { ambientEnvironmentWithoutInspector } from '../../../src/command.ts';
 import { writeFileExactMode } from '../../../src/exact-mode-file.ts';
-import type { CommandEnvironment } from '../../../src/index.ts';
 import { isFailedExit } from '../../../src/run-failure.ts';
 import { openRunProgress } from '../../../src/run-progress.ts';
-import type { RunProgressKind } from '../../../src/run-progress-contract.ts';
+import type { RunWorkKind } from '../../../src/run-progress-contract.ts';
 import { withRunScratch } from '../../../src/run-scratch.ts';
+import type { OutOfTurnWord } from '../../../src/run-times.ts';
 import {
   normalizeWaveSteps,
   runParallelWaves,
@@ -107,7 +108,7 @@ export async function readRunStepPlan(planPath: string): Promise<RunStepPlan> {
 
 async function executeStepsWithProgress(input: {
   plan: RunStepPlan;
-  kind: RunProgressKind;
+  kind: RunWorkKind;
   label: string;
   projectId: string | null;
   wrapper: readonly string[];
@@ -201,12 +202,16 @@ async function executeStepsWithProgress(input: {
 export async function runStepPlanInNodePlace(input: {
   plan: RunStepPlan;
   label: string;
-  kind: RunProgressKind;
+  kind: RunWorkKind;
   projectId?: string;
   task?: string;
   memoryMb?: number;
   observeOnly?: true;
   wait?: NodeRunWait;
+  /** The word that lets this run start out of turn. */
+  outOfTurn?: OutOfTurnWord;
+  /** Shared resources the run declares with `--needs`. */
+  needs?: readonly string[];
   runtimeMaxSeconds: number;
   namedRunDirectory?: string;
   progressRoot?: string;
@@ -263,6 +268,9 @@ export async function runStepPlanInNodePlace(input: {
     ...(input.memoryMb === undefined ? {} : { memoryMb: input.memoryMb }),
     runtimeMaxSeconds: input.runtimeMaxSeconds,
     ...(input.wait ? { wait: input.wait } : {}),
+    ...(input.outOfTurn ? { outOfTurn: input.outOfTurn } : {}),
+    ...(input.needs && input.needs.length > 0 ? { needs: input.needs } : {}),
+    argv: input.plan.steps.flatMap(({ argv }) => argv),
     report: input.report,
     ...(input.deps ? { deps: input.deps } : {}),
     failed: isFailedExit,

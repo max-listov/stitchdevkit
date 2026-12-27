@@ -11,9 +11,12 @@ import {
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { MAX_COMMAND_TIMEOUT_MS } from '../../src/command.ts';
 import { checkoutGit, prepareCandidate } from '../src/library/candidate.ts';
-import { publishProductVersion, runLibraryStage } from '../src/library/index.ts';
 import { parseGithubRemoteRepository, redactRemoteUrl } from '../src/library/origin.ts';
-import { DEFAULT_PRODUCT_VERSION_PUSH_TIMEOUT_MS } from '../src/product/product-version-git.ts';
+import { runLibraryStage } from '../src/library/release.ts';
+import {
+  DEFAULT_PRODUCT_VERSION_PUSH_TIMEOUT_MS,
+  publishProductVersion,
+} from '../src/product/product-version-git.ts';
 import { manifests, REPOSITORY, VERSION } from './fixtures/library-declaration.ts';
 import {
   captureWithOptions,

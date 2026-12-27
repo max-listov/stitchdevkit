@@ -233,7 +233,9 @@ describe('devkit installable', () => {
       });
       return { code, out, error };
     };
-    expect(await run('seal', '--release', 'release.json')).toMatchObject({ code: 0 });
+    expect(await run('seal', '--release', 'release.json', '--unsigned')).toMatchObject({
+      code: 0,
+    });
     expect(await run('verify')).toMatchObject({
       code: 1,
       error: expect.stringContaining('installable-release-unverified'),

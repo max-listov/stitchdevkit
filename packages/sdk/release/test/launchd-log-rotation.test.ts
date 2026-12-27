@@ -5,6 +5,7 @@ import {
   lstat,
   mkdir,
   open,
+  readdir,
   readFile,
   stat,
   symlink,
@@ -14,6 +15,7 @@ import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import type { CommandOutcome } from '../../src/command.ts';
 import { kernelFlock } from '../../src/kernel-flock.ts';
+import { PROCESS_NAMES_PLACE } from '../../src/process-names.ts';
 import { parsePlistDict } from '../src/desktop/plist.ts';
 import { createDefaultDevStandHostDriver } from '../src/dev-stand/host-driver.ts';
 import { hostAppsPlatformPaths } from '../src/host-apps/paths.ts';
@@ -439,7 +441,14 @@ describe('launchd in-place log rotation', () => {
     expect((await stat(appLog)).size).toBeLessThanOrEqual(LAUNCHD_PROCESS_LOG_KEPT_BYTES);
     expect(await Bun.file(`${appLog}.2`).exists()).toBe(true);
 
+    const names = path.join(driver.homeDir, PROCESS_NAMES_PLACE);
+    for (const label of [
+      'com.stitchdevkit.process.app',
+      'com.stitchdevkit.process.other',
+    ])
+      await mkdir(path.join(names, label, 'bun'), { recursive: true });
     await deleteQuickRun({ name: 'app', driver });
+    expect(await readdir(names)).toEqual(['com.stitchdevkit.process.other']);
     expect(await Bun.file(appLog).exists()).toBe(false);
     expect(await Bun.file(`${appLog}.1`).exists()).toBe(false);
     expect(await Bun.file(`${appLog}.2`).exists()).toBe(false);

@@ -8,6 +8,10 @@ import { applyDeploymentRoute } from '../src/node/route/apply.ts';
 import { NodeRouteDomainPolicySchema } from '../src/node/route/domain-policy.ts';
 import type { NginxFragmentDriver } from '../src/node/route/driver.ts';
 import { foreignConfigFingerprint } from '../src/node/route/fingerprint.ts';
+import {
+  type RouteCertificateFiles,
+  routeCertificateFiles,
+} from '../src/node/route/issued-certificate.ts';
 import { planDeploymentRoute } from '../src/node/route/plan.ts';
 import { renderDeploymentRouteFragment } from '../src/node/route/render.ts';
 import {
@@ -44,13 +48,16 @@ const ownership = {
 /* Lock and fence are mandatory inputs; certificate ownership is what varies here. */
 const serial = async <T>(action: () => Promise<T>): Promise<T> => await action();
 
-async function fence(driver: NginxFragmentDriver) {
+async function fence(
+  driver: NginxFragmentDriver,
+  certificate: RouteCertificateFiles = external,
+) {
   const effective = await driver.effectiveConfig();
   if (effective.status !== 'ok') throw new Error('unreachable');
   return foreignConfigFingerprint(
     effective.text,
     INCLUDE_ROOT,
-    certificatePathsExpectedToChange(external),
+    certificatePathsExpectedToChange(certificate),
   );
 }
 const now = () => new Date('2026-08-24T05:00:00.000Z');
@@ -62,7 +69,7 @@ const deployment = (environment: string): ReleaseObservationIdentity => ({
   environment,
 });
 
-const external: RouteTlsDeclaration = {
+const external: Extract<RouteTlsDeclaration, { owner: 'external' }> = {
   owner: 'external',
   certificateFile: `${LIVE}/fullchain.pem`,
   keyFile: `${LIVE}/privkey.pem`,
@@ -236,6 +243,54 @@ describe('route certificate ownership', () => {
   });
 
   /* An expiry has to be a warning before it is a refusal. */
+  test('finds the certificate it issued by the names of the route', async () => {
+    const nginx = fakeNginx();
+    const read: string[] = [];
+    const outcome = await applyDeploymentRoute({
+      identity: deployment('production'),
+      plan: planDeploymentRoute({
+        identity: deployment('production'),
+        role: role({ owner: 'node-issued' }),
+        binding,
+      }),
+      /* The node chose the file, so no root has to be declared for it. */
+      ownership: { ...ownership, credentialRoots: [] },
+      driver: nginx.driver,
+      lock: serial,
+      expectedForeign: await fence(
+        nginx.driver,
+        routeCertificateFiles({ owner: 'node-issued' }, binding.domains),
+      ),
+      certificates: {
+        read: async (file) => {
+          read.push(file);
+          return { status: 'ok', notAfter: '2026-12-01T00:00:00.000Z' };
+        },
+      },
+      now,
+    });
+
+    const issued = '/etc/letsencrypt/live/shop.example.invalid';
+    expect(outcome).toMatchObject({
+      status: 'installed',
+      fragment: { certificate: { owner: 'node-issued', state: 'valid' } },
+    });
+    expect(read).toEqual([`${issued}/fullchain.pem`]);
+    expect([...nginx.files.values()].join('')).toContain(
+      `ssl_certificate ${issued}/fullchain.pem;\n    ssl_certificate_key ${issued}/privkey.pem;`,
+    );
+  });
+
+  test('asks for no certificate a web server cannot prove', () => {
+    const files = (domains: string[]) =>
+      routeCertificateFiles({ owner: 'node-issued' }, domains);
+    expect(files(['www.example.invalid', 'example.invalid'])).toMatchObject({
+      certificateFile: '/etc/letsencrypt/live/example.invalid/fullchain.pem',
+    });
+    expect(() => files(['*.example.invalid'])).toThrow('route-certificate-not-issuable');
+    expect(routeCertificateFiles(external, ['*.example.invalid'])).toBe(external);
+  });
+
   test('reports an expiring certificate without refusing it', async () => {
     const status = await inspectRouteCertificate({
       tls: external,

@@ -222,13 +222,16 @@ location / {
 
 ### Role-to-role calls
 
-When a node declares `/etc/stitchdevkit/traffic-switch.json`, DevKit injects `DEVKIT_TRAFFIC_SWITCH_ADDRESS`
+When a node sets `traffic-switch`, DevKit injects `DEVKIT_TRAFFIC_SWITCH_ADDRESS`
 (set to the policy's `listen` address, such as `127.0.0.1:8080` or `[::1]:8080`, exported as
 `TRAFFIC_SWITCH_ADDRESS_ENV`) into every managed systemd service unit of the release — canonical,
 standby and scheduled — via `Environment=` (`withResolvedNodeTrafficSwitchAddress` in
 `packages/sdk/release/src/engine/node-traffic-switch.ts`). On a node that declares no switch the
 variable is not set. A repository cannot hardcode `DEVKIT_TRAFFIC_SWITCH_ADDRESS` in a process's
 `environment` declaration, because the address belongs to the node.
+
+The address of a role itself is in `<ROLE>_URL`
+([dev-stands.md](./dev-stands.md#the-addresses-of-an-application)).
 
 When one role of an application calls another routed role of the same application over HTTP (for
 example, a web frontend calling a `singleInstance` API during rendering), send plain HTTP/1.1 to
@@ -482,7 +485,9 @@ C compiler. `build` makes the static binaries:
 `linux/amd64` and `linux/arm64`. The build cache and module path live in the run's directory, by
 default `go-work` in the caller's own cache, mode 700: Go links cached objects into a binary
 unchecked, so a build cache is never shared between accounts, and root signs the release binaries
-from its own.
+from its own. After every use the cache is brought back under 1 GiB by removing the entries used
+longest ago (`scripts/go-build-cache.ts`): Go itself removes only what nothing used for five days. An
+entry used in the last 90 minutes stays, because another build may be about to open it.
 
 ## Gates and clean runner
 
@@ -511,10 +516,11 @@ separate build caches, gave identical bytes for both architectures.
 
 ## Node installation
 
-A node declares that it runs the switch in `/etc/stitchdevkit/traffic-switch.json`:
+A node declares that it runs the switch in the setting `traffic-switch` ([node-settings.md](./node-settings.md)):
 
-```json
-{ "schema": "node-traffic-switch/v1", "listen": "127.0.0.1:8080", "controlGroup": "<group>" }
+```bash
+sudo devkit settings traffic-switch --why "the node runs the switch" \
+  --value '{ "listen": "127.0.0.1:8080", "controlGroup": "<group>" }'
 ```
 
 `listen` is one loopback address. `controlGroup` is optional; without it only root uses the
@@ -525,8 +531,8 @@ without leading zeros, that lies inside a private or link-local range and is no 
 `169.254.0.0/16` (link-local), `fc00::/7` (unique local) and `fe80::/10` (link-local). A public
 address, however narrow, the whole network (`0.0.0.0/0`, `::/0`), a mapped IPv4 address
 (`::ffff:0:0/96`) and a zone (`fe80::1%eth0`, which `IPAddressAllow=` refuses: measured) are refused.
-Without the file no switch unit exists on the node, so a
-node that updates listens on nothing new; removing the file removes the units and the binary on
+Without the setting no switch unit exists on the node, so a
+node that updates listens on nothing new; taking it back (`--reset`) removes the units and the binary on
 the next install (the state directory stays with systemd).
 
 `devkit update` from signed GitHub Releases downloads the switch for the machine's architecture
@@ -546,7 +552,7 @@ signed release and `dev:deliver` on a dev build. When the node's `dev-build.json
 the signed one.
 
 When a Linux node already runs the latest signed DevKit release, `devkit update` still compares
-`/etc/stitchdevkit/traffic-switch.json` against the installed binary digest, the rendered systemd
+the setting `traffic-switch` against the installed binary digest, the rendered systemd
 units and the socket activation state (`assessTrafficSwitchDrift`, `reconcileCurrentTrafficSwitch`).
 If the switch differs (missing, different binary digest, missing or changed units, inactive sockets,
 or installed without a declaration), `devkit update --check` reports `available` without writing
@@ -788,7 +794,7 @@ then final on the deployment's own port. What of that path is in the package so 
   `createSystemdSupervisor`: there is one way to route systemd roles. The roles it serves are read
   once (`adapters/systemd-switch-roles.ts`), for the release and for `explain`.
 - **Enablement.** Whether a deployment is behind the switch is the node's fact: a node that
-  declares a switch (`/etc/stitchdevkit/traffic-switch.json`) puts every routed systemd role behind
+  declares a switch (the setting `traffic-switch`) puts every routed systemd role behind
   it, one that declares none sends the routes to the processes as before. `createSystemdSupervisor`
   asks the node (`placesStandbyPorts`), and on a node with a switch every dual-slot routed port of
   the deployment is placed with its standby port (single-instance and unrouted roles need no standby

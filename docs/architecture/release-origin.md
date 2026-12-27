@@ -52,7 +52,7 @@ producer of the next release was written. The reader checks the fields it knows,
 the signature over the whole record without the envelope (`signedContentOf`): a field added by a newer
 producer is covered by the signature just like a known one, and does not make the record `corrupt-manifest`.
 A record without unknown fields gives the previous digest — the published history reads unchanged.
-The node installs the next version with its own installer (`devkit-apps-install` from the
+The node installs the next version with its own installer (`devkit apps-install` from the
 added package) with the arguments pinned by the test
 `a-new-installer-accepts-what-an-old-updater-sends`. Together this makes a change of the release format
 an ordinary update, without a bridge for every node.
@@ -100,7 +100,7 @@ separate signed continuity contract and cannot use this bootstrap procedure.
 Production/consumer fetch without GitHub:
 
 ```bash
-devkit-update /path/to/consumer --dry-run \
+devkit update /path/to/consumer --dry-run \
   --origin /srv/stitchdevkit-origin \
   --trust-key /etc/stitchdevkit/origin-public.pem \
   --tag vX.Y.Z \

@@ -3,10 +3,7 @@ import { readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { computeArtifactIdentity } from '../src/artifact/hermetic-artifact.ts';
-import {
-  BUILD_RESOURCE_POLICY_FILE,
-  BuildResourcePolicySchema,
-} from '../src/build/build-resource-policy.ts';
+import { BuildResourcePolicySchema } from '../src/build/build-resource-contract.ts';
 import { resolveBuildInputFingerprints } from '../src/engine/build-inputs.ts';
 import { createReleaseLayout } from '../src/engine/layout.ts';
 import { readReleaseMetadata } from '../src/engine/metadata.ts';
@@ -21,6 +18,7 @@ import { withReleaseDiskClaimLifecycle } from '../src/engine/release-disk-reserv
 import { prepareRelease } from '../src/engine/stages/prepare.ts';
 import { syncSource } from '../src/engine/stages/sync.ts';
 import { computeReleaseIdentity } from '../src/release/identity.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 import { createReleaseFixture, executedGatesFor } from './project-fixture.ts';
 
 const tempRoot = temporaryRoots();
@@ -260,26 +258,20 @@ describe('a candidate prepared from an artifact', () => {
     await syncSource(receiver.options);
     if (!receiverOptions.nodeProfileFile)
       throw new Error('fixture declares a node profile');
-    await writeFile(
-      path.join(
-        path.dirname(receiverOptions.nodeProfileFile),
-        BUILD_RESOURCE_POLICY_FILE,
-      ),
-      JSON.stringify(
-        BuildResourcePolicySchema.parse({
-          memoryMb: 512,
-          servingMemoryMb: 512,
-          cpuPercent: 100,
-          tasksMax: 32,
-          waitSeconds: 1,
-          runSeconds: 1,
-          /* Small on purpose: the verdict must not depend on how full this machine's disk is. */
-          releaseFloorBytes: 1_000_000,
-          defaultClass: 'small',
-          classes: { small: { memoryMb: 512, cpuPercent: 100, tasksMax: 32, slots: 1 } },
-        }),
-      ),
-    );
+    await writeNodeSettings(path.dirname(receiverOptions.nodeProfileFile), {
+      'build-resources': BuildResourcePolicySchema.parse({
+        memoryMb: 512,
+        servingMemoryMb: 512,
+        cpuPercent: 100,
+        tasksMax: 32,
+        waitSeconds: 1,
+        runSeconds: 1,
+        /* Small on purpose: the verdict must not depend on how full this machine's disk is. */
+        releaseFloorBytes: 1_000_000,
+        defaultClass: 'small',
+        classes: { small: { memoryMb: 512, cpuPercent: 100, tasksMax: 32, slots: 1 } },
+      }),
+    });
     const lines: string[] = [];
     const log = spyOn(console, 'log').mockImplementation((...data: unknown[]) => {
       lines.push(data.join(' '));

@@ -3,12 +3,14 @@ import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { type WorkOwner, WorkOwnerSchema } from 'stitchkit/service-host/work';
 import { z } from 'zod';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
-import { mkdirExactMode } from '../../../src/index.ts';
 import {
   type RunProgressKind,
   RunProgressKindSchema,
 } from '../../../src/run-progress-contract.ts';
+import { type RunExpected, removeRunExpected, writeRunExpected } from './run-expected.ts';
+import { removeRunNeeds, writeRunNeeds } from './run-needs.ts';
 import { type RunOrigin, removeRunOrigin, writeRunOrigin } from './run-origin.ts';
 import { RunScopeUnitSchema } from './workload/scope.ts';
 
@@ -140,13 +142,17 @@ export async function writeRunLauncherRecord(
     launchedBy?: WorkOwner;
     kind?: RunProgressKind;
     origin?: RunOrigin;
+    expected?: RunExpected;
+    needs?: readonly string[];
   },
 ): Promise<void> {
   if (
     meta.project === undefined &&
     meta.launchedBy === undefined &&
     meta.kind === undefined &&
-    meta.origin === undefined
+    meta.origin === undefined &&
+    meta.expected === undefined &&
+    (meta.needs === undefined || meta.needs.length === 0)
   )
     return;
   const file = runLauncherFile(stateRoot, admissionId);
@@ -155,6 +161,9 @@ export async function writeRunLauncherRecord(
     recursive: true,
   });
   if (meta.origin) await writeRunOrigin(stateRoot, admissionId, meta.origin);
+  if (meta.expected) await writeRunExpected(stateRoot, admissionId, meta.expected);
+  if (meta.needs && meta.needs.length > 0)
+    await writeRunNeeds(stateRoot, admissionId, meta.needs);
   await writeFileAtomic(
     file,
     `${JSON.stringify(
@@ -193,6 +202,8 @@ export async function removeRunLauncherRecord(
 ): Promise<void> {
   await rm(runLauncherFile(stateRoot, admissionId), { force: true });
   await removeRunOrigin(stateRoot, admissionId);
+  await removeRunExpected(stateRoot, admissionId);
+  await removeRunNeeds(stateRoot, admissionId);
 }
 
 /** Written beside `run-queue/v1` so older readers of the queue never see unknown keys. */
@@ -204,8 +215,20 @@ export async function writeRunWaiterMeta(
     launchedBy?: WorkOwner;
     kind?: RunProgressKind;
     origin?: RunOrigin;
+    /** Written for every waiter: one without it was put in the line by an earlier DevKit. */
+    expected: RunExpected;
+    needs?: readonly string[];
   },
 ): Promise<void> {
+  const file = runWaiterMetaFile(stateRoot, waitId);
+  await mkdirExactMode(path.dirname(file), {
+    mode: runPlacesDirMode(),
+    recursive: true,
+  });
+  if (meta.origin) await writeRunOrigin(stateRoot, waitId, meta.origin);
+  await writeRunExpected(stateRoot, waitId, meta.expected);
+  if (meta.needs && meta.needs.length > 0)
+    await writeRunNeeds(stateRoot, waitId, meta.needs);
   if (
     meta.scope === undefined &&
     meta.launchedBy === undefined &&
@@ -213,12 +236,6 @@ export async function writeRunWaiterMeta(
     meta.origin === undefined
   )
     return;
-  const file = runWaiterMetaFile(stateRoot, waitId);
-  await mkdirExactMode(path.dirname(file), {
-    mode: runPlacesDirMode(),
-    recursive: true,
-  });
-  if (meta.origin) await writeRunOrigin(stateRoot, waitId, meta.origin);
   await writeFileAtomic(
     file,
     `${JSON.stringify(
@@ -257,4 +274,6 @@ export async function removeRunWaiterMeta(
 ): Promise<void> {
   await rm(runWaiterMetaFile(stateRoot, waitId), { force: true });
   await removeRunOrigin(stateRoot, waitId);
+  await removeRunExpected(stateRoot, waitId);
+  await removeRunNeeds(stateRoot, waitId);
 }

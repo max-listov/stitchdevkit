@@ -2,11 +2,11 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { resolveRunEnvelope } from '../src/run/envelope.ts';
 import {
   type RunEnvelopePolicy,
   RunEnvelopePolicySchema,
-  resolveRunEnvelope,
-} from '../src/run/envelope.ts';
+} from '../src/run/envelope-contract.ts';
 
 const tempRoot = temporaryRoots();
 const GIB = 1024 ** 3;

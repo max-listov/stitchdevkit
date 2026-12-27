@@ -4,7 +4,7 @@ import path from 'node:path';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { writeFileExactMode } from '../../src/exact-mode-file.ts';
-import { fileSha256 } from '../../src/index.ts';
+import { fileSha256 } from '../../src/file-sha256.ts';
 import { launcherEvidenceRoot } from '../src/artifact/launcher-evidence.ts';
 import type { ReleaseObservationIdentity } from '../src/contract/observation.ts';
 import {

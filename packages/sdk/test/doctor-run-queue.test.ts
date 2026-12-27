@@ -10,7 +10,7 @@ import {
 
 const tempRoot = temporaryRoots();
 
-describe('devkit-doctor --run-queue audit', () => {
+describe('devkit doctor --run-queue audit', () => {
   test('passes projects whose heavy scripts enter the node queue or invoke self-admitting runners', async () => {
     const cleanRoot = await tempRoot('doctor-queue-clean-');
     await writeFile(
@@ -18,9 +18,9 @@ describe('devkit-doctor --run-queue audit', () => {
       JSON.stringify({
         name: 'clean-app',
         scripts: {
-          check: 'devkit-run --label clean-check -- bun --filter "*" check',
+          check: 'devkit run --label clean-check -- bun --filter "*" check',
           test: 'devkit run --label clean-test -- bun test',
-          'build:apps': 'devkit-run --label clean-build -- bun build',
+          'build:apps': 'devkit run --label clean-build -- bun build',
           build: 'bun run build:apps',
           gate: 'bun scripts/release/runner.ts gate',
           'release:prepare': 'echo prepared',
@@ -42,8 +42,8 @@ describe('devkit-doctor --run-queue audit', () => {
     );
   });
 
-  /* A project that keeps only its declaration runs the generated runner through devkit-release, which takes the place itself. */
-  test('passes devkit-release check and gate as self-admitting, and still catches a bare suite beside them', async () => {
+  /* A project that keeps only its declaration runs the generated runner through devkit release, which takes the place itself. */
+  test('passes devkit release check and gate as self-admitting, and still catches a bare suite beside them', async () => {
     const root = await tempRoot('doctor-queue-declaration-');
     await writeFile(
       path.join(root, 'package.json'),
@@ -51,7 +51,7 @@ describe('devkit-doctor --run-queue audit', () => {
         name: 'declaration-app',
         scripts: {
           gate: 'devkit-release gate',
-          'release:check': 'devkit-release check',
+          'release:check': 'devkit release check',
           check: 'node_modules/.bin/devkit-release check',
           test: 'bun test',
         },
@@ -74,7 +74,7 @@ describe('devkit-doctor --run-queue audit', () => {
           gate: 'devkit-run --label leaky-gate --observe-only -- bun scripts/release/runner.ts gate',
           test: 'bun test',
           verify: 'bun scripts/verify.ts',
-          check: 'devkit-run --label leaky-check -- tsc --noEmit',
+          check: 'devkit run --label leaky-check -- tsc --noEmit',
         },
       }),
     );
@@ -127,10 +127,10 @@ describe('devkit-doctor --run-queue audit', () => {
       JSON.stringify({
         name: 'voice-app',
         scripts: {
-          check: 'devkit-run --label voice-check --kind quality -- tsc --noEmit',
-          test: 'devkit-run --label voice-test --project voice-app --kind test -- bun test',
+          check: 'devkit run --label voice-check --kind quality -- tsc --noEmit',
+          test: 'devkit run --label voice-test --project voice-app --kind test -- bun test',
           build:
-            'devkit-run --label voice-build --project other-app --kind build -- bun build',
+            'devkit run --label voice-build --project other-app --kind build -- bun build',
           'child-flag':
             'devkit-run --label voice-child --kind verify -- bun scripts/run.ts --project voice-app',
         },
@@ -151,7 +151,7 @@ describe('devkit-doctor --run-queue audit', () => {
       JSON.stringify({
         name: 'standalone-app',
         scripts: {
-          test: 'devkit-run --label standalone-test --project standalone-app --kind test -- bun test',
+          test: 'devkit run --label standalone-test --project standalone-app --kind test -- bun test',
         },
       }),
     );
@@ -159,7 +159,7 @@ describe('devkit-doctor --run-queue audit', () => {
     expect(standaloneAudit.projects[0]?.findings).toEqual([]);
   });
 
-  test('advises --plan for compound sh -c chains inside devkit-run without failing exit code', async () => {
+  test('advises --plan for compound sh -c chains inside devkit run without failing exit code', async () => {
     const chainRoot = await tempRoot('doctor-queue-chain-');
     await writeFile(
       path.join(chainRoot, 'package.json'),
@@ -169,11 +169,11 @@ describe('devkit-doctor --run-queue audit', () => {
           check:
             "devkit-run --label chain-check --kind quality -- sh -c 'bun run lint && bun run typecheck'",
           verify:
-            'devkit-run --label chain-verify --kind verify -- bash -ec "bun run a; bun run b"',
+            'devkit run --label chain-verify --kind verify -- bash -ec "bun run a; bun run b"',
           planned:
-            'devkit-run --label chain-plan --kind gate --plan .devkit/gate-plan.json',
+            'devkit run --label chain-plan --kind gate --plan .devkit/gate-plan.json',
           single: "devkit-run --label chain-single --kind test -- sh -c 'bun test'",
-          test: 'devkit-run --label chain-test --kind test -- bun test',
+          test: 'devkit run --label chain-test --kind test -- bun test',
         },
       }),
     );
@@ -216,16 +216,16 @@ describe('devkit-doctor --run-queue audit', () => {
       JSON.stringify({
         name: 'mixed-app',
         scripts: {
-          build: 'devkit-run --label mixed-build -- bun build && bun test',
-          check: 'devkit-run --label mixed-check -- bun build; tsc --noEmit',
+          build: 'devkit run --label mixed-build -- bun build && bun test',
+          check: 'devkit run --label mixed-check -- bun build; tsc --noEmit',
           verify:
-            'devkit-run --label mixed-verify -- bun build && (cd web && vitest run)',
-          gate: '{ devkit-run --label mixed-gate -- bun build; bun test; }',
+            'devkit run --label mixed-verify -- bun build && (cd web && vitest run)',
+          gate: '{ devkit run --label mixed-gate -- bun build; bun test; }',
           'test:backend':
-            'devkit-run --label ok-1 -- bun build && devkit-run --label ok-2 -- bun test',
+            'devkit run --label ok-1 -- bun build && devkit run --label ok-2 -- bun test',
           'test:frontend':
             'rm -rf dist && NODE_ENV=test env CI=1 bun --no-env-file ./node_modules/.bin/devkit-run --label ok-3 -- bun test 2>&1 | tee test.log',
-          'gate:database': 'bunx devkit-run --label ok-db -- bun test && echo done',
+          'gate:database': 'bunx devkit run --label ok-db -- bun test && echo done',
           'helper:clean': 'rm -rf dist',
           'helper:heavy': 'bun test',
           quality: 'bun run helper:clean && devkit-run --label ok-q -- bun build',
@@ -259,7 +259,31 @@ describe('devkit-doctor --run-queue audit', () => {
     expect(byScript.get('test:database')?.hint).toContain('bun run test:unit');
   });
 
-  test('checks --observe-only, --project and --plan strictly per devkit-run wrapper step before --', async () => {
+  test('takes a wait for no bypass, and work under a wait for one', async () => {
+    const root = await tempRoot('doctor-queue-wait-');
+    const wait = 'devkit run --label ci --kind wait --deadline 900 --';
+    await writeFile(
+      path.join(root, 'package.json'),
+      JSON.stringify({
+        scripts: {
+          'release:check': `${wait} gh run watch 1`,
+          'await:ci': `${wait} sh -c 'until gh run view 1; do sleep 5; done'`,
+          verify: `${wait} gh run watch 1 && devkit run --label v --kind verify -- bun test`,
+          test: `${wait} bun test`,
+          'await:tests': `${wait} sh -c 'cd app && bun run test'`,
+        },
+      }),
+    );
+    const audit = await inspectRunQueueScripts([root]);
+    expect(
+      audit.projects[0]?.findings.map((finding) => [finding.script, finding.reason]),
+    ).toEqual([
+      ['await:tests', 'bypass-wait'],
+      ['test', 'bypass-wait'],
+    ]);
+  });
+
+  test('checks --observe-only, --project and --plan strictly per devkit run wrapper step before --', async () => {
     const flagRoot = await tempRoot('doctor-queue-flags-');
     await writeFile(
       path.join(flagRoot, '.passport.json'),
@@ -277,11 +301,11 @@ describe('devkit-doctor --run-queue audit', () => {
       JSON.stringify({
         name: 'flag-app',
         scripts: {
-          test: 'devkit-run --label flag-test -- bun test --observe-only',
-          check: 'devkit-run --observe-only --label flag-check -- bun test',
-          build: 'devkit-run --observe-only --label flag-build -- bun build && bun test',
+          test: 'devkit run --label flag-test -- bun test --observe-only',
+          check: 'devkit run --observe-only --label flag-check -- bun test',
+          build: 'devkit run --observe-only --label flag-build -- bun build && bun test',
           verify:
-            'devkit-run --label v1 -- bun build && devkit-run --label v2 --project flag-app -- bun test',
+            'devkit run --label v1 -- bun build && devkit run --label v2 --project flag-app -- bun test',
           gate: "devkit-run --label g1 -- bun build && devkit-run --label g2 -- sh -c 'bun run a && bun run b'",
         },
       }),
@@ -337,17 +361,17 @@ describe('devkit-doctor --run-queue audit', () => {
         scripts: {
           'helper:light': 'echo ok',
           check:
-            'devkit-run --label local-build --kind quality -- bun build && bun run tsc --noEmit',
+            'devkit run --label local-build --kind quality -- bun build && bun run tsc --noEmit',
           verify:
-            'devkit-run --label local-build --kind quality -- bun build && devkit-run --label local-tsc --kind quality -- bun run tsc --noEmit',
+            'devkit run --label local-build --kind quality -- bun build && devkit run --label local-tsc --kind quality -- bun run tsc --noEmit',
           quality:
-            'devkit-run --label local-q --kind quality -- bun build && bun run helper:light',
+            'devkit run --label local-q --kind quality -- bun build && bun run helper:light',
           build: 'bun run devkit-run --label wrapped-bin -- bun build',
-          'test:backend': 'devkit-run --label tb -- bun test && bun run echo done',
+          'test:backend': 'devkit run --label tb -- bun test && bun run echo done',
           'test:frontend':
-            'devkit-run --label tf -- bun test && bun run custom-checker --strict',
-          'gate:database': 'devkit-run --label gd -- bun test && bunx tsc --noEmit',
-          'gate:tests': 'devkit-run --label gt -- bun test && bun x tsc --noEmit',
+            'devkit run --label tf -- bun test && bun run custom-checker --strict',
+          'gate:database': 'devkit run --label gd -- bun test && bunx tsc --noEmit',
+          'gate:tests': 'devkit run --label gt -- bun test && bun x tsc --noEmit',
         },
       }),
     );

@@ -1,12 +1,9 @@
 import { readlink, realpath, rm, symlink } from 'node:fs/promises';
 import path from 'node:path';
-import {
-  GitShaSchema,
-  lstatOrNull,
-  mkdirExactMode,
-  orNullWhenAbsent,
-  writeFileExactMode,
-} from '../../../src/index.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { writeFileExactMode } from '../../../src/exact-mode-file.ts';
+import { lstatOrNull, orNullWhenAbsent } from '../../../src/fs-presence.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import { releaseRuntimeRoot } from '../contract/project-schema.ts';
 import { RELEASE_CURRENT_LINK } from '../contract/static-site-contract.ts';
 import {

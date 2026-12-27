@@ -2,6 +2,7 @@ import { afterEach, beforeAll } from 'bun:test';
 import { generateKeyPairSync } from 'node:crypto';
 import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { isProcessRunning } from 'stitchkit/process';
 import { z } from 'zod';
 import {
   spawnUnderTest,
@@ -197,13 +198,12 @@ await until(() => Bun.file('install-release').exists(), 60_000, 'installation re
     };
   }
 
-  const alive = (pid: number) => {
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch {
-      return false;
-    }
+  return {
+    tempRoot,
+    prepared,
+    running,
+    launch,
+    parkInstallation,
+    alive: isProcessRunning,
   };
-  return { tempRoot, prepared, running, launch, parkInstallation, alive };
 }

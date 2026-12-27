@@ -9,6 +9,7 @@ import {
   STAGE_OUTPUT_MAX_BYTES,
   STAGE_QUERY_TIMEOUT_MS,
 } from '../command.ts';
+import { operatorLine } from '../command-output.ts';
 import {
   assertDirectReleasePath,
   createReleaseLayout,
@@ -104,7 +105,7 @@ async function removeInterruptedCandidate(
     timeoutMs: STAGE_COMMAND_CEILING_MS,
   });
   await rm(layout.runtimeStateRoot, { recursive: true, force: true });
-  console.log(`✓ removed clean interrupted candidate: ${releaseRoot}`);
+  operatorLine(`✓ removed clean interrupted candidate: ${releaseRoot}`);
 }
 
 /** The reader may only accept a nonempty interrupted tree that Git can clean up. */

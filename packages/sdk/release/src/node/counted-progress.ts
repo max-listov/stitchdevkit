@@ -1,5 +1,9 @@
-import { type CommandSpec, signalExitStatus } from '../../../src/command.ts';
-import { type CommandEnvironment, runFiniteCommand } from '../../../src/index.ts';
+import {
+  type CommandEnvironment,
+  type CommandSpec,
+  runFiniteCommand,
+  signalExitStatus,
+} from '../../../src/command.ts';
 import { isFailedExit } from '../../../src/run-failure.ts';
 import { openRunProgress } from '../../../src/run-progress.ts';
 import type { RunProgressKind } from '../../../src/run-progress-contract.ts';
@@ -15,8 +19,9 @@ import type { runNodeRunCommand } from './run-place-command.ts';
 
 /** How a run says how far it is: what counts, and the steps the count is told in. */
 export interface CountedProgress {
-  /** A line that says how much is done (the number of its first group) or, without a group, one more. */
-  readonly match: RegExp;
+  /** `null` when the command is one step and its lines say nothing.
+   * A line that says how much is done (the number of its first group) or, without a group, one more. */
+  readonly match: RegExp | null;
   /** How much there is to do. */
   readonly total: number;
   readonly steps: readonly { readonly name: string; readonly upTo: number }[];
@@ -188,23 +193,60 @@ async function runReadCommand(command: {
   }
 }
 
+/** What `timeout` of a shell exits with: a wait that did not end in time. */
+const WAIT_EXPIRED_EXIT = 124;
+/** The clock is asked again at least this often: a timer stands still while a laptop sleeps. */
+const DEADLINE_LOOK_MS = 30_000;
+
+/** One step for a command whose lines count nothing: it is done when the command is. */
+export function uncountedProgress(name: string): CountedProgress {
+  return { match: null, total: 1, steps: [{ name, upTo: 1 }] };
+}
+
+function startDeadline(seconds: number): {
+  at: Date;
+  signal: AbortSignal;
+  clear: () => void;
+} {
+  const at = new Date(Date.now() + seconds * 1_000);
+  const passed = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const look = (): void => {
+    const leftMs = at.getTime() - Date.now();
+    if (leftMs <= 0) passed.abort(new Error('wait-expired'));
+    else timer = setTimeout(look, Math.min(leftMs, DEADLINE_LOOK_MS));
+  };
+  look();
+  return { at, signal: passed.signal, clear: () => clearTimeout(timer) };
+}
+
 /**
  * Run one command and tell its progress by its own lines. The program writes to a pipe and not to the
  * terminal; every byte is passed on. A program that ends well before it did what it was to do has
- * failed: its run is red and so is the exit code.
+ * failed: its run is red and so is the exit code. One that is still running at its deadline is stopped
+ * with all it started, and its run has expired: that is neither a failure nor the exit code of one.
  */
 export function countingCommand(
   progress: CountedProgress,
-  run: { label: string; kind: RunProgressKind; report: (line: string) => void },
+  run: {
+    label: string;
+    kind: RunProgressKind;
+    report: (line: string) => void;
+    /** How long a wait waits. */
+    deadlineSeconds?: number;
+  },
 ): typeof runNodeRunCommand {
   return async (argv, environment, signal, cwd) => {
     const { steps, total, match } = progress;
+    const deadline =
+      run.deadlineSeconds === undefined ? null : startDeadline(run.deadlineSeconds);
     const session = await openRunProgress({
       kind: run.kind,
       label: run.label,
       steps: steps.map(({ name }, index) => ({ name, wave: index + 1 })),
       environment: environmentRecord(environment),
       report: run.report,
+      ...(deadline === null ? {} : { deadlineAt: deadline.at }),
     });
     let done = 0;
     let at = 0;
@@ -221,10 +263,11 @@ export function countingCommand(
         if (next !== undefined) await session.startStep(next.name);
       }
     };
-    const count = createLineCounter(match, (now) => {
+    const reached = (now: number) => {
       done = now;
       telling = telling.then(tell);
-    });
+    };
+    const count = match === null ? null : createLineCounter(match, reached);
     const named: CommandEnvironment = withPlacesNamed(
       environment,
       session.childEnvironment(),
@@ -235,27 +278,43 @@ export function countingCommand(
       if (cut !== null) await session.finishStep(cut, 'failed');
       await session.finish('failed', cut);
     };
+    const expire = async (): Promise<number> => {
+      await telling;
+      await session.finish('expired');
+      const counted = match === null ? '' : ` with ${done} of ${total} done`;
+      run.report(
+        `→ wait-expired: "${run.label}" did not happen in ${run.deadlineSeconds} s${counted}; the command was stopped`,
+      );
+      return WAIT_EXPIRED_EXIT;
+    };
     const [first] = steps;
     if (first !== undefined) await session.startStep(first.name);
+    const stops = [signal, deadline?.signal].filter((one) => one !== undefined);
     let exitCode: number;
     try {
       exitCode = await runReadCommand({
         argv,
         environment: named,
         ...(cwd ? { cwd } : {}),
-        ...(signal ? { signal } : {}),
-        read: count.write,
+        ...(stops.length === 0 ? {} : { signal: AbortSignal.any(stops) }),
+        read: (bytes, channel) => count?.write(bytes, channel),
       });
     } catch (error) {
+      if (deadline?.signal.aborted && !signal?.aborted) return await expire();
       /* Stopped from outside: the run that holds the place keeps it as aborted, at the step it was in. */
       if (!(error instanceof TerminalCommandSignal) && !signal?.aborted) await fail();
       throw error;
+    } finally {
+      deadline?.clear();
     }
+    /* A command that answers the stop with an exit code of its own was still stopped by the deadline. */
+    if (deadline?.signal.aborted && !signal?.aborted) return await expire();
     if (exitCode !== 0) {
       if (isFailedExit(exitCode) && !signal?.aborted) await fail();
       return exitCode;
     }
-    count.end();
+    if (count === null) reached(total);
+    else count.end();
     await telling;
     if (done >= total) {
       await session.finish('passed');

@@ -4,7 +4,7 @@ import {
   type MacosCommandRunner,
   uninstallMacosApp,
 } from 'stitchkit/service-host/macos';
-import { lstatOrNull } from '../../../../src/index.ts';
+import { lstatOrNull } from '../../../../src/fs-presence.ts';
 import {
   jobsOnReplacedLauncher,
   type LaunchdJobMove,

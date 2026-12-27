@@ -262,7 +262,7 @@ describe('inspectOwnerLeaks and CLI integration', () => {
 
     const help = await runCli(['owner-leaks', '--help'], root);
     expect(help.code).toBe(0);
-    expect(help.out).toContain('Usage: devkit-quality owner-leaks');
+    expect(help.out).toContain('Usage: devkit quality owner-leaks');
     expect(help.out).toContain(DEVKIT_PRIVATE_NAMES_ENV);
 
     const cleanJson = await runCli(

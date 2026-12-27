@@ -251,7 +251,7 @@ describe('epoch participant identity in baselines, templates, open and conforman
       }),
     ]);
 
-    // Stamp slice:1 participant using devkit-quality stamp --participant.
+    // Stamp slice:1 participant using devkit quality stamp --participant.
     const stampedSlice = await runProcess(
       [
         process.execPath,

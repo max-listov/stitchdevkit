@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { isProcessRunning } from 'stitchkit/process';
 import {
   spawnUnderTest,
   stopProcessGroup,
@@ -148,7 +149,7 @@ test('a kernel-confirmed blocked operator pipe cancels the native local check an
       // sleeps: the bound of a race that fails the test when the cancelled check never settles.
       await Promise.race([exited, Bun.sleep(2500).then(() => 'cancel-did-not-settle')]),
     ).toBe(0);
-    expect(() => process.kill(pid, 0)).toThrow();
+    expect(isProcessRunning(pid)).toBe(false);
     expect(JSON.parse(await Bun.file(path.join(root, 'result.json')).text())).toEqual({
       reasonPreserved: true,
       indexUnchanged: true,

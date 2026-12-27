@@ -1,12 +1,10 @@
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
-import {
-  ConsumerUpdateControllerSchema,
-  fileSha256,
-  inspectInstalledConsumerUpdateController,
-  mkdirExactMode,
-} from '../../../src/index.ts';
+import { ConsumerUpdateControllerSchema } from '../../../src/consumer-update/owner-contract.ts';
+import { inspectInstalledConsumerUpdateController } from '../../../src/consumer-update/owner-state.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { fileSha256 } from '../../../src/file-sha256.ts';
 import type { hostAppsPlatformPaths } from '../host-apps/paths.ts';
 
 export function installedConsumerUpdateControllerFile(

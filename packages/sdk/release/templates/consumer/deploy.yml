@@ -5,7 +5,7 @@
 # every stage with real timings.
 #
 # Fill in the two placeholders: <SSH_HOST_ALIAS> must equal the node the
-# deployment is bound to (`devkit-release bind <env> --node <alias>`).
+# deployment is bound to (`devkit release bind <env> --node <alias>`).
 # Secrets: SSH_PRIVATE_KEY, SSH_USER, VPS_HOST.
 name: Release
 run-name: release · ${{ inputs.releaseName }} · ${{ inputs.invocationId }}

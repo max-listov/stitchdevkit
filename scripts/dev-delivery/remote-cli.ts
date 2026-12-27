@@ -1,6 +1,5 @@
 #!/usr/bin/env bun
 import path from 'node:path';
-import { commandText, runFiniteCommand, Sha256HexSchema } from 'stitchdevkit';
 import { trafficSwitchAssetOf } from '../../packages/sdk/release/src/host-apps/install/traffic-switch.ts';
 import {
   NODE_UPDATE_COMPILE_TIMEOUT_MS,
@@ -13,9 +12,15 @@ import {
 import { formatDevGenerationName } from '../../packages/sdk/release/src/node/update/dev-build.ts';
 import { describeFailure } from '../../packages/sdk/release/src/terminal/failure-text.ts';
 import type { TrafficSwitchAsset } from '../../packages/sdk/release/src/traffic-switch/node-install.ts';
-import { ambientEnvironmentWithoutInspector } from '../../packages/sdk/src/command.ts';
+import {
+  ambientEnvironmentWithoutInspector,
+  commandText,
+  runFiniteCommand,
+} from '../../packages/sdk/src/command.ts';
+import { fileSha256OrNull } from '../../packages/sdk/src/file-sha256.ts';
 import { parseJsonOrNull } from '../../packages/sdk/src/json-text.ts';
 import { NODE_ROOT_ENVIRONMENT } from '../../packages/sdk/src/node-target-root.ts';
+import { Sha256HexSchema } from '../../packages/sdk/src/wire-primitives.ts';
 import { deliverDevBuildLocally, restoreLocalDevBuild } from './local-node.ts';
 import { OUTPUT_LIMIT } from './output-limit.ts';
 import type { PackedDevBuild } from './pack.ts';
@@ -26,7 +31,7 @@ type RemoteCliArgs =
       tarball: string | undefined;
       version: string;
       buildHash: string;
-      generationName: string;
+      treePackages: readonly string[];
       allowProduction: boolean;
       dryRun: boolean;
       targetRoot: string | undefined;
@@ -57,7 +62,7 @@ export function parseRemoteDevDeliveryArgs(args: readonly string[]): RemoteCliAr
   let tarball: string | undefined;
   let version: string | undefined;
   let buildHash: string | undefined;
-  let generationName: string | undefined;
+  const treePackages: string[] = [];
   let allowProduction = false;
   let dryRun = false;
   let targetRoot: string | undefined;
@@ -74,14 +79,14 @@ export function parseRemoteDevDeliveryArgs(args: readonly string[]): RemoteCliAr
     } else if (flag === '--tarball') {
       tarball = requireOptionValue(rest, index, flag);
       index++;
+    } else if (flag === '--tree-package') {
+      treePackages.push(path.resolve(requireOptionValue(rest, index, flag)));
+      index++;
     } else if (flag === '--version') {
       version = requireOptionValue(rest, index, flag);
       index++;
     } else if (flag === '--build-hash') {
       buildHash = requireOptionValue(rest, index, flag);
-      index++;
-    } else if (flag === '--generation-name') {
-      generationName = requireOptionValue(rest, index, flag);
       index++;
     } else if (flag === '--target-root') {
       targetRoot = requireOptionValue(rest, index, flag);
@@ -101,15 +106,14 @@ export function parseRemoteDevDeliveryArgs(args: readonly string[]): RemoteCliAr
   }
 
   if (command === 'deliver') {
-    if (!version || !buildHash || !generationName || (!dryRun && !tarball)) {
+    if (!version || !buildHash || (!dryRun && !tarball)) {
       throw new Error(
-        'dev-delivery-remote-usage: deliver requires --version, --build-hash, --generation-name and (unless --dry-run) --tarball',
+        'dev-delivery-remote-usage: deliver requires --version, --build-hash and (unless --dry-run) --tarball',
       );
     }
-    const expectedGeneration = formatDevGenerationName(version, buildHash);
-    if (generationName !== expectedGeneration) {
+    if (!Sha256HexSchema.safeParse(buildHash).success) {
       throw new Error(
-        `dev-delivery-remote-generation-mismatch: got ${generationName}, expected ${expectedGeneration}`,
+        'dev-delivery-remote-build-hash-invalid: --build-hash must be the whole SHA-256 of the tarball, 64 characters',
       );
     }
     const trafficSwitch = trafficSwitchAssetOf({
@@ -134,7 +138,7 @@ export function parseRemoteDevDeliveryArgs(args: readonly string[]): RemoteCliAr
       tarball,
       version,
       buildHash,
-      generationName,
+      treePackages,
       allowProduction,
       dryRun,
       targetRoot,
@@ -210,17 +214,25 @@ async function runInstalledDevkitUpdate(input: {
 /** Execute one remote dev-delivery or dev-restore command using the shared local implementation. */
 export async function runRemoteDevDeliveryCli(
   args: readonly string[],
+  report?: (line: string) => void,
 ): Promise<Record<string, unknown>> {
   const parsed = parseRemoteDevDeliveryArgs(args);
   if (parsed.command === 'deliver') {
     const tarballPath = parsed.tarball !== undefined ? path.resolve(parsed.tarball) : '';
+    const received = tarballPath ? await fileSha256OrNull(tarballPath) : null;
+    if (received !== null && received !== parsed.buildHash) {
+      throw new Error(
+        `dev-delivery-remote-tarball-mismatch: ${tarballPath} has the SHA-256 ${received}, and --build-hash says ${parsed.buildHash}; nothing was installed`,
+      );
+    }
     const build: PackedDevBuild = {
       version: parsed.version,
       buildHash: parsed.buildHash,
-      generationName: parsed.generationName,
+      generationName: formatDevGenerationName(parsed.version, parsed.buildHash),
       tarballName: tarballPath ? path.basename(tarballPath) : '',
       tarballPath,
       suiteRoot: tarballPath ? path.dirname(tarballPath) : '',
+      treePackages: parsed.treePackages,
       release: async () => {},
     };
     return await deliverDevBuildLocally({
@@ -229,6 +241,7 @@ export async function runRemoteDevDeliveryCli(
       allowProduction: parsed.allowProduction,
       sourceLabel: 'working-tree-ssh',
       runtime: process.execPath,
+      ...(report ? { report } : {}),
       ...(parsed.trafficSwitch !== null
         ? {
             trafficSwitch: {
@@ -256,7 +269,10 @@ export async function runRemoteDevDeliveryCli(
 
 if (import.meta.main) {
   try {
-    const result = await runRemoteDevDeliveryCli(Bun.argv.slice(2));
+    /* stdout is the one JSON answer, and what it is doing meanwhile goes beside it. */
+    const result = await runRemoteDevDeliveryCli(Bun.argv.slice(2), (line) =>
+      process.stderr.write(`${line}\n`),
+    );
     process.stdout.write(`${JSON.stringify(result)}\n`);
   } catch (error) {
     process.stderr.write(`${describeFailure(error)}\n`);

@@ -26,10 +26,7 @@ import {
   encodeRouteLogsCursor,
 } from '../src/node/route-logs/cursor.ts';
 import { projectTrafficSwitchMetricsToL7 } from '../src/node/route-logs/metrics.ts';
-import {
-  parseNginxAccessLine,
-  readNginxAccessLogFile,
-} from '../src/node/route-logs/nginx-access.ts';
+import { readNginxAccessLogFile } from '../src/node/route-logs/nginx-access.ts';
 import { buildNodeRouteAttributionIndex } from '../src/node/route-logs/route-index.ts';
 import { readNodeRouteLogs } from '../src/node/route-logs/route-logs-read.ts';
 import { assembleNodeSnapshot } from '../src/node/snapshot/assemble.ts';
@@ -63,6 +60,9 @@ function sampleLoggingOwnership(logRoot: string): NodeRouteLoggingOwnership {
     writerGid: 4,
   };
 }
+
+const combinedLine = (time: string, target: string): string =>
+  `127.0.0.1 - - [${time}] "GET ${target} HTTP/1.1" 200 512 "-" "curl/8.0"\n`;
 
 async function createRouteCatalogFixture(
   root: string,
@@ -317,51 +317,32 @@ describe('node-route-logs-read cursors, nginx parser, attribution, metrics and r
     expect(contractSrc).not.toMatch(/from\s+['"]node:/u);
   });
 
-  test('parseNginxAccessLine strips query secrets, preserves nullable durationMs, and reads JSON/combined/vhost_combined', () => {
-    const jsonLine = JSON.stringify({
-      time_iso8601: '2026-12-19T11:59:10+00:00',
-      host: 'SHOP.EXAMPLE.COM:443',
-      method: 'post',
-      request_uri: '/api/login?token=super-secret&code=123#frag',
-      status: 201,
-      request_time: 0.0425,
-      request_id: 'req-abc_123',
-    });
-    expect(parseNginxAccessLine(jsonLine, 'fallback.example.com')).toEqual({
-      time: '2026-12-19T11:59:10.000Z',
-      host: 'shop.example.com',
-      method: 'POST',
-      path: '/api/login',
-      status: 201,
-      durationMs: 42.5,
-      requestId: 'req-abc_123',
-    });
-
-    const combinedLine =
-      '127.0.0.1 - - [19/Dec/2026:11:59:20 +0000] "GET /items?api_key=secret-value HTTP/1.1" 200 512 "-" "curl/8.0"';
-    const parsedCombined = parseNginxAccessLine(combinedLine, 'docs.example.com');
-    expect(parsedCombined).toEqual({
-      time: '2026-12-19T11:59:20.000Z',
-      host: 'docs.example.com',
-      method: 'GET',
-      path: '/items',
-      status: 200,
-      durationMs: null,
-      requestId: null,
-    });
-
-    const vhostLine =
-      'docs.example.com:443 127.0.0.1 - - [19/Dec/2026:11:59:30 +0000] "GET /guide?secret=1 HTTP/2.0" 304 0 "-" "Mozilla/5.0" rt=0.015 rid=bad/request/id';
-    const parsedVhost = parseNginxAccessLine(vhostLine, '');
-    expect(parsedVhost).toEqual({
-      time: '2026-12-19T11:59:30.000Z',
-      host: 'docs.example.com',
-      method: 'GET',
-      path: '/guide',
-      status: 304,
-      durationMs: 15,
-      requestId: null,
-    });
+  test('a log is read by the format its nginx declares, and a format nobody declares is said', async () => {
+    const root = await tempRoot('devkit-route-logs-format-');
+    const fixture = await createRouteCatalogFixture(root);
+    const file = path.join(root, 'docs.log');
+    await writeFile(
+      file,
+      '{"timestamp":"2026-12-19T11:59:10+00:00","verb":"GET","asked":"/one?token=secret","code":200}\n',
+    );
+    const read = (declared: string) =>
+      readNodeRouteLogs(NodeRouteLogsReadInputSchema.parse({ source: 'nginx' }), {
+        stateRoot: fixture.stateRoot,
+        profile: fixture.profile,
+        switchClient: null,
+        readEffectiveNginx: async () =>
+          `http { ${declared} server { server_name docs.example.com; access_log ${file} site; } }`,
+        now: () => new Date(NOW_ISO),
+      });
+    const known = await read(
+      `log_format site escape=json '{"timestamp":"$time_iso8601","verb":"$request_method","asked":"$request_uri","code":$status}';`,
+    );
+    expect(known.events).toMatchObject([
+      { projectId: 'docs', host: 'docs.example.com', path: '/one', status: 200 },
+    ]);
+    const unknown = await read('');
+    expect(unknown.events).toEqual([]);
+    expect(unknown.detail).toContain('declares no log_format site');
   });
 
   test('readNginxAccessLogFile tracks offsets incrementally, detects rotation, and refuses symlinks with O_NOFOLLOW', async () => {
@@ -457,14 +438,7 @@ describe('node-route-logs-read cursors, nginx parser, attribution, metrics and r
     // shop.example.com is served by switch AND logged by nginx -> must NOT double-count in source: 'all'.
     await writeFile(
       fixture.shopAccessFile,
-      `${JSON.stringify({
-        time_iso8601: '2026-12-19T11:59:11Z',
-        host: 'shop.example.com',
-        method: 'GET',
-        request_uri: '/orders?secret=leak1',
-        status: 200,
-        request_time: 0.012,
-      })}\n`,
+      combinedLine('19/Dec/2026:11:59:11 +0000', '/orders?secret=leak1'),
     );
     // docs.example.com is static-site / nginx-only (combined format without durationMs).
     await writeFile(
@@ -474,14 +448,7 @@ describe('node-route-logs-read cursors, nginx parser, attribution, metrics and r
     // Shared security access log MUST NEVER be exposed even when populated.
     await writeFile(
       fixture.loggingOwner.securityAccessFile,
-      `${JSON.stringify({
-        time_iso8601: '2026-12-19T11:59:13Z',
-        host: 'shop.example.com',
-        method: 'GET',
-        request_uri: '/security-probe-must-not-appear',
-        status: 403,
-        request_time: 0.001,
-      })}\n`,
+      combinedLine('19/Dec/2026:11:59:13 +0000', '/security-probe-must-not-appear'),
     );
 
     let currentEpoch = 'epoch11111111111';
@@ -934,7 +901,6 @@ describe('node-route-logs-read cursors, nginx parser, attribution, metrics and r
 
     // 1. Real Unix domain socket: lstatOrNull().isSocket() succeeds and readNodeRouteLogs talks over real UDS
     const socketPath = path.join(root, 'control.sock');
-    const policyFile = path.join(root, 'policy.json');
     const server = http.createServer((req, res) => {
       res.setHeader('content-type', 'application/json');
       if (req.url?.startsWith('/v1/status')) {
@@ -987,7 +953,7 @@ describe('node-route-logs-read cursors, nginx parser, attribution, metrics and r
           switchLayout: {
             ...trafficSwitchNodeLayout(),
             controlSocket: socketPath,
-            policyFile,
+            settingsDirectory: root,
           },
           readEffectiveNginx: async () => null,
           now: () => new Date(NOW_ISO),
@@ -1003,17 +969,8 @@ describe('node-route-logs-read cursors, nginx parser, attribution, metrics and r
 
     // 2. Nginx multi-page limit & maxBytes pagination loses 0 lines; >maxBytes same inode paginates with hasMore=true, rotated=false; rotated mid-file drops partial first line
     const bigLog = path.join(root, 'paginate.log');
-    const fiveLines = Array.from(
-      { length: 5 },
-      (_, i) =>
-        `${JSON.stringify({
-          time_iso8601: `2026-12-19T11:59:0${i + 1}Z`,
-          host: 'docs.example.com',
-          method: 'GET',
-          request_uri: `/page-${i + 1}`,
-          status: 200,
-          request_time: 0.01,
-        })}\n`,
+    const fiveLines = Array.from({ length: 5 }, (_, i) =>
+      combinedLine(`19/Dec/2026:11:59:0${i + 1} +0000`, `/page-${i + 1}`),
     );
     if (!fixture.docsAccessFile) throw new Error('expected docs access file');
     await mkdir(path.dirname(fixture.docsAccessFile), { recursive: true });

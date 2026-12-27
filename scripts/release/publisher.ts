@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { isMissing } from 'stitchdevkit';
 import { hostAppsPlatformPaths } from 'stitchdevkit/release';
 import { z } from 'zod';
+import { isMissing } from '../../packages/sdk/src/fs-presence.ts';
 
 /**
  * What a machine that publishes DevKit declares about itself.

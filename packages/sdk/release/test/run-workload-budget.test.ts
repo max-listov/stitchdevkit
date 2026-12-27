@@ -1,12 +1,10 @@
 import { expect, test } from 'bun:test';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { admitRun, readRunAdmissions } from '../src/run/admission.ts';
+import { admitRun } from '../src/run/admission.ts';
 import { runMemoryRefusal } from '../src/run/admission-memory.ts';
-import {
-  type RunBudget,
-  RunEnvelopePolicySchema,
-  resolveRunEnvelope,
-} from '../src/run/envelope.ts';
+import { readRunAdmissions } from '../src/run/admission-registry.ts';
+import { resolveRunEnvelope } from '../src/run/envelope.ts';
+import { type RunBudget, RunEnvelopePolicySchema } from '../src/run/envelope-contract.ts';
 import { WorkloadLaunchRequestSchema } from '../src/run/workload/launch-contract.ts';
 import {
   describeLaunchProtocol,

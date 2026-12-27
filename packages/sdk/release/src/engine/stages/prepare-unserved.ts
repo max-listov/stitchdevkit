@@ -1,4 +1,5 @@
 import { readdir } from 'node:fs/promises';
+import { operatorLine } from '../command-output.ts';
 import {
   createReleaseLayout,
   getActiveReleaseSha,
@@ -55,7 +56,7 @@ export async function reclaimUnservedCandidates(
 ): Promise<number> {
   const unserved = await unservedCandidatesOfOtherCommits(options, layout);
   if (unserved.length === 0) return 0;
-  console.log(
+  operatorLine(
     `→ ${unserved.length} candidate(s) of another commit that nothing ever served hold disk ` +
       `(${unserved.map((sha) => sha.slice(0, 12)).join(', ')}): running release cleanup before judging the space`,
   );

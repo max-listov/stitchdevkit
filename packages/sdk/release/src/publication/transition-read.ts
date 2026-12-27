@@ -1,3 +1,4 @@
+import { mapConcurrently } from 'stitchkit/primitives';
 import { z } from 'zod';
 import { ActorSchema } from '../../../src/actor.ts';
 import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
@@ -8,7 +9,7 @@ import {
 } from '../node/observation/observation-journal-layout.ts';
 import { PublicationPublisherSchema } from './publisher-contract.ts';
 
-const RECORD_READ_BATCH = 64;
+const RECORDS_READ_AT_ONCE = 64;
 
 const TransitionStateSchema = z.enum(['running', 'verified', 'failed', 'superseded']);
 
@@ -89,14 +90,8 @@ export async function readPublicationTransitions(
   layout: ObservationJournalLayout,
   names: readonly string[],
 ): Promise<readonly PublicationTransitionOutcome[]> {
-  const outcomes: PublicationTransitionOutcome[] = [];
-  for (let start = 0; start < names.length; start += RECORD_READ_BATCH)
-    outcomes.push(
-      ...(await Promise.all(
-        names
-          .slice(start, start + RECORD_READ_BATCH)
-          .map((name) => readTransition(layout, name.replace(/\.json$/, ''))),
-      )),
-    );
-  return outcomes;
+  return await mapConcurrently(names, {
+    limit: RECORDS_READ_AT_ONCE,
+    run: (name) => readTransition(layout, name.replace(/\.json$/, '')),
+  });
 }

@@ -5,7 +5,7 @@ import { parseJsonOrNull } from './json-text.ts';
 
 /**
  * The release runner's canonical path: the runner file a project keeps, and the path the runner
- * `devkit-release` generates from the declaration takes, so the artifact root and the release
+ * `devkit release` generates from the declaration takes, so the artifact root and the release
  * control plane are the same for both.
  */
 export const RELEASE_RUNNER_PATH = 'scripts/release/runner.ts';

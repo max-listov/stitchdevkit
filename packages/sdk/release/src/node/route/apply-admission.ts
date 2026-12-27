@@ -8,6 +8,7 @@ import {
   refusal,
 } from './apply-input.ts';
 import { acceptedRouteDomainPolicy, routeLoggingIdentity } from './domain-policy.ts';
+import { routeCertificateFiles } from './issued-certificate.ts';
 import { inspectRouteCertificate, type RouteCertificateStatus } from './route-tls.ts';
 import { CredentialPathSchema, NginxAddressSchema } from './schema.ts';
 
@@ -72,7 +73,7 @@ async function admitCertificate(
   requiresTls: boolean,
 ): Promise<RouteCertificateStatus | RouteRefusal> {
   const certificate = await inspectRouteCertificate({
-    tls: plan.role.tls,
+    tls: routeCertificateFiles(plan.role.tls, plan.binding.domains),
     requiresTls,
     ...(input.certificates ? { reader: input.certificates } : {}),
     ...(input.now ? { now: input.now } : {}),
@@ -86,7 +87,7 @@ async function admitCertificate(
       `tls-certificate-${certificate.state}`,
       `${certificate.certificateFile ?? '(no path)'} is ${certificate.state}${
         certificate.notAfter ? ` (expired ${certificate.notAfter})` : ''
-      }.`,
+      }.${plan.role.tls.owner === 'node-issued' ? ' `devkit setup` asks the node for it.' : ''}`,
     );
   return certificate;
 }
@@ -97,16 +98,18 @@ function admitWrittenValues(
   plan: RoutePlanEntry,
   bindAddress: string,
 ): RouteRefusal | null {
-  const { role } = plan;
+  const certificate = routeCertificateFiles(plan.role.tls, plan.binding.domains);
   const credentialRoots = input.ownership.credentialRoots ?? [];
-  if (role.tls.owner !== 'none') {
-    for (const candidate of [role.tls.certificateFile, role.tls.keyFile]) {
+  if (certificate.owner !== 'none') {
+    for (const candidate of [certificate.certificateFile, certificate.keyFile]) {
       const safe = CredentialPathSchema.safeParse(candidate);
       if (!safe.success)
         return refusal(
           'config-value-unsafe',
           `${safe.error.issues[0]?.message ?? 'unsafe credential path'}: ${JSON.stringify(candidate)}`,
         );
+      /* The node chose these files itself, by the names it granted to the deployment. */
+      if (certificate.owner === 'node-issued') continue;
       const contained = credentialRoots.some(
         (root) =>
           path.resolve(candidate) === path.resolve(root) ||

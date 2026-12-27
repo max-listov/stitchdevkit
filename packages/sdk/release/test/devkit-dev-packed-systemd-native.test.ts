@@ -25,7 +25,8 @@ import {
 } from '../../../../test/fixtures/probe-units.ts';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { writeFileExactMode } from '../../src/index.ts';
+import { writeFileExactMode } from '../../src/exact-mode-file.ts';
+import { NODE_SETTINGS_FILE } from '../src/node/settings/places.ts';
 import { sliceCgroupPath } from '../src/run/envelope.ts';
 import { PROBE_ACCOUNT, unitProperty } from './fixtures/real-systemd-release.ts';
 
@@ -33,7 +34,7 @@ import { PROBE_ACCOUNT, unitProperty } from './fixtures/real-systemd-release.ts'
  * Native acceptance proof for mutating `devkit dev` commands (`apply`, `up`, `restart`, `down`,
  * `remove`) executed strictly as child processes from the packed `stitchdevkit` package
  * (`node_modules/.bin/devkit dev`) against the host's real systemd manager, with node policy
- * (`release-memory.json`) and state isolated under a temporary `DEVKIT_NODE_ROOT`.
+ * (`settings.json`) and state isolated under a temporary `DEVKIT_NODE_ROOT`.
  */
 
 const roots = temporaryRoots();
@@ -180,7 +181,8 @@ nativeTest(
       { mode: 0o644 },
     );
 
-    const nodeRoot = await realpath(await roots('devkit-dev-packed-node-'));
+    const nodeRoot = await realpath(await roots.shortRoot('devkit-probe-packed-node-'));
+    await chmod(nodeRoot, 0o755);
     const homeDir = await realpath(await roots('devkit-dev-packed-home-'));
     await mkdir(path.join(nodeRoot, 'etc/stitchdevkit'), { recursive: true });
     await mkdir(path.join(nodeRoot, 'etc/systemd'), { recursive: true });
@@ -212,7 +214,7 @@ nativeTest(
     const parentsBefore = await activeParents(slice);
     await adoptProbeUnits(probeUnits);
     try {
-      /* 1. apply reconciles real systemd units and isolated release-memory.json. */
+      /* 1. apply reconciles real systemd units and isolated settings. */
       const applied = await runDev(['apply', '--json', ...identityFlags]);
       expect(
         applied.exitCode,
@@ -231,7 +233,7 @@ nativeTest(
       );
       expect(
         await readFile(
-          path.join(nodeRoot, 'etc/stitchdevkit/release-memory.json'),
+          path.join(nodeRoot, 'etc/stitchdevkit', NODE_SETTINGS_FILE),
           'utf8',
         ),
       ).toContain(unitName);

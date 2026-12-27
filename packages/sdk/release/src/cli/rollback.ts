@@ -1,14 +1,10 @@
 import path from 'node:path';
 import { z } from 'zod';
-import {
-  GitShaSchema,
-  isGitSha,
-  lstatOrNull,
-  parseJsonOrNull,
-  readTextOrNull,
-  withRunScratch,
-} from '../../../src/index.ts';
+import { lstatOrNull, readTextOrNull } from '../../../src/fs-presence.ts';
+import { parseJsonOrNull } from '../../../src/json-text.ts';
 import { NODE_ROOT_ENVIRONMENT } from '../../../src/node-target-root.ts';
+import { withRunScratch } from '../../../src/run-scratch.ts';
+import { GitShaSchema, isGitSha } from '../../../src/wire-primitives.ts';
 import { buildReleaseArtifact } from '../artifact/bundle.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
@@ -22,6 +18,7 @@ import {
 } from '../engine/command.ts';
 import { getActiveReleaseSha, releaseRunnersRoot } from '../engine/layout.ts';
 import { ReleaseAttemptSchema } from '../engine/outcome-schema.ts';
+import { DEVKIT_ROLLBACK_USAGE } from '../release/command-usages.ts';
 import {
   nodeProject,
   type ReleaseNodeBindingContext,
@@ -57,20 +54,6 @@ export const DevkitRollbackOutputSchema = z.strictObject({
   result: ReleaseCommandResultSchema.optional(),
 });
 export type DevkitRollbackOutput = z.infer<typeof DevkitRollbackOutputSchema>;
-
-export const DEVKIT_ROLLBACK_USAGE = [
-  'Usage: devkit rollback [sha] [options]',
-  '',
-  'Roll back to a retained release. When <sha> is omitted, selects the previous',
-  'rollback-capable retained release automatically.',
-  '',
-  'Options:',
-  '  --sha <40-hex-sha>     Explicit release SHA to roll back to',
-  '  --local                Execute rollback on this machine (local runtime root)',
-  '  --runtime-root <dir>   Explicit local runtime root',
-  '  -e <env>               Target deployment environment',
-  '  --json                 Print structured JSON (devkit-rollback/v1)',
-].join('\n');
 
 interface ParsedRollbackArgs {
   readonly help: boolean;
@@ -240,8 +223,17 @@ async function runLocalRollback(input: {
             `local rollback exited ${run.exitCode}`;
       return {
         ok: false,
-        code: 'rollback-failed',
-        reason: detail,
+        ...unfinishedRollback({
+          detail,
+          stage: parsedAttempt.success ? parsedAttempt.data.stage : null,
+          targetSha: input.targetSha,
+          servingSha: await getActiveReleaseSha({
+            currentLink: path.join(input.runtimeRoot, 'current'),
+            releasesRoot: path.join(input.runtimeRoot, 'releases'),
+          })
+            // tolerates: a release nobody can name; the rollback is then reported as failed, with its reason.
+            .catch(() => null),
+        }),
         ...(failedRoleLogs && failedRoleLogs.length > 0 ? { failedRoleLogs } : {}),
       };
     }
@@ -259,6 +251,24 @@ async function runLocalRollback(input: {
     }
     return { ok: true };
   });
+}
+
+/**
+ * What a rollback that ended with an error left. The release is switched and verified before the old
+ * ones are removed, so a cleanup that stopped undid nothing, and the operator is told so.
+ */
+export function unfinishedRollback(input: {
+  detail: string;
+  stage: string | null;
+  targetSha: string;
+  servingSha: string | null;
+}): { code: string; reason: string } {
+  return input.stage === 'cleanup' && input.servingSha === input.targetSha
+    ? {
+        code: 'rollback-cleanup-incomplete',
+        reason: `${input.targetSha.slice(0, 7)} is active and verified, and older releases were not all removed. ${input.detail}`,
+      }
+    : { code: 'rollback-failed', reason: input.detail };
 }
 
 function renderRollbackHuman(output: DevkitRollbackOutput): string {

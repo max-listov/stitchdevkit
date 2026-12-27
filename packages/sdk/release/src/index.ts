@@ -12,6 +12,10 @@ export {
   inspectAvailabilityMeasurementPolicy,
 } from '../../src/release-availability-policy.ts';
 export {
+  RELEASE_GATE_HANDOFF_DIR_ENV,
+  releaseGateHandoffDir,
+} from '../../src/release-gate-handoff.ts';
+export {
   type ReleaseAttemptNumber,
   ReleaseAttemptNumberSchema,
   type ReleaseMigrationsAudit,
@@ -274,7 +278,6 @@ export { HostAppsProfileSchema } from './host-apps/profile.ts';
 export {
   type EvaluateLaunchDiffInput,
   evaluateLaunchDiff,
-  LAUNCH_DIFF_USAGE,
   type LaunchDiffOptions,
   parseLaunchDiffArgs,
   runLaunchDiffCommand,
@@ -498,6 +501,7 @@ export {
   ReleaseSummaryPolicySchema,
   validateChangelogSummary,
 } from './release/changelog-summary.ts';
+export { LAUNCH_DIFF_USAGE } from './release/command-usages.ts';
 export { readProductReleaseContent, readReleaseContent } from './release/content.ts';
 export {
   type ReleaseContent,
@@ -679,27 +683,24 @@ export {
   collectAutoReleaseIntent,
   collectClosedWorkItems,
 } from './release/work-items-collect.ts';
+export { admitRun, describeRunAdmission, releaseRun } from './run/admission.ts';
 export {
-  admitRun,
-  describeRunAdmission,
-  readRunAdmissions,
-  releaseRun,
-} from './run/admission.ts';
-export {
-  orderRunWaiters,
   type RunWaiter,
   readRunWaiters,
   runQueueFile,
 } from './run/admission-queue.ts';
+export { readRunAdmissions } from './run/admission-registry.ts';
 export {
   describeRunEnvelope,
   envelopedRunCommand,
-  type RunEnvelopePolicy,
-  RunEnvelopePolicySchema,
   type RunEnvelopeProbe,
   type RunEnvelopeResolution,
   resolveRunEnvelope,
 } from './run/envelope.ts';
+export {
+  type RunEnvelopePolicy,
+  RunEnvelopePolicySchema,
+} from './run/envelope-contract.ts';
 export {
   describeRunScopeStop,
   type RunEnvelopeManager,

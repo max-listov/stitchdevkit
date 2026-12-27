@@ -1,0 +1,70 @@
+/*
+ * Which TypeScript of a repository its declaration reaches. Pure paths, relative to the repository
+ * root: the check reads them from Git, and the gate asks whether a changed file is its business.
+ */
+
+const SKIP_DIRECTORIES = new Set(['node_modules', 'dist', 'build', '.next', 'generated']);
+/** TypeScript somebody wrote: a declaration file describes code that is elsewhere. */
+export const ORIGINAL_SOURCE = /(?<!\.d)\.(?:ts|tsx)$/;
+
+export interface SourceDeclaration {
+  /** `rules.scan.roots`. */
+  readonly roots: readonly string[];
+  /** The paths of `rules.scan.outside`. */
+  readonly outside: readonly string[];
+}
+
+/** Whether a directory of this name is read by no scan (dependencies, build output). */
+export function isSkippedDirectory(name: string): boolean {
+  return SKIP_DIRECTORIES.has(name);
+}
+
+/** Whether a root-relative path lies in a directory no scan reads. */
+export function inSkippedDirectory(relative: string): boolean {
+  return relative.split('/').some(isSkippedDirectory);
+}
+
+export function isUnder(file: string, folder: string): boolean {
+  return folder === '.' || file === folder || file.startsWith(`${folder}/`);
+}
+
+/** How the declaration treats one source file. */
+export type SourcePlacement =
+  | { readonly kind: 'declared' }
+  /** It lies in the repository root or in a folder that holds a declared one: a tool's config, mostly. */
+  | { readonly kind: 'single' }
+  /** The highest folder with nothing declared in it, or the file itself where there is none. */
+  | { readonly kind: 'undeclared'; readonly folder: string };
+
+export function placeSource(
+  file: string,
+  { roots, outside }: SourceDeclaration,
+): SourcePlacement {
+  if ([...roots, ...outside].some((folder) => isUnder(file, folder)))
+    return { kind: 'declared' };
+  const segments = file.split('/').slice(0, -1);
+  const holds = (folders: readonly string[], folder: string) =>
+    folders.some((declared) => declared.startsWith(`${folder}/`));
+  for (let depth = 1; depth <= segments.length; depth += 1) {
+    const folder = segments.slice(0, depth).join('/');
+    if (!holds(roots, folder) && !holds(outside, folder))
+      return { kind: 'undeclared', folder };
+  }
+  /* Every folder above it holds something declared. Beside an exception alone it is still unread code. */
+  const own = segments.join('/');
+  return own === '' || holds(roots, own)
+    ? { kind: 'single' }
+    : { kind: 'undeclared', folder: file };
+}
+
+/** Whether this file is original TypeScript in a folder the repository never declared. */
+export function isUndeclaredSource(
+  file: string,
+  declaration: SourceDeclaration,
+): boolean {
+  return (
+    ORIGINAL_SOURCE.test(file) &&
+    !inSkippedDirectory(file) &&
+    placeSource(file, declaration).kind === 'undeclared'
+  );
+}

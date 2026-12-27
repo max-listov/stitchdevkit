@@ -1,4 +1,4 @@
-import { canonicalJson } from '../../../../src/index.ts';
+import { canonicalJson } from '../../../../src/canonical-serialization.ts';
 import {
   type ReleaseObservationIdentity,
   ReleaseObservationIdentitySchema,
@@ -7,7 +7,7 @@ import { readNodeReleaseSourceArtifact } from '../release/source-artifacts.ts';
 import {
   observationJournalRegression,
   observationJournalResealCommand,
-} from './journal-regression.ts';
+} from './journal-regression-read.ts';
 import {
   MAX_NODE_RELEASE_OBSERVATION_PAGE_BYTES,
   type NodeReleaseObservationEvent,

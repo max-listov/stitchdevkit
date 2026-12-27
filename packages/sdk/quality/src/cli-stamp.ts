@@ -20,10 +20,10 @@ import { inspectDocumentBody } from './task-body-document.ts';
  */
 const PARTICIPANT_POLICIES = RepositoryPolicySchema.options.join('|');
 const PARTICIPANT_ROLE_LIST = PARTICIPANT_ROLES.join('|');
-const PARTICIPANT_USAGE = `Usage: devkit-quality stamp --participant role=implemented,harness=<harness>,model=<runtime-model>,address=<route>[,title=<thread-name, only when the address names no session>][,project=<project-key>][,event=open|slice:<N>|close] [--project <project-key>] [--participant-policy ${PARTICIPANT_POLICIES}] <document>`;
+const PARTICIPANT_USAGE = `Usage: devkit quality stamp --participant role=implemented,harness=<harness>,model=<runtime-model>,address=<route>[,title=<thread-name, only when the address names no session>][,project=<project-key>][,event=open|slice:<N>|close] [--project <project-key>] [--participant-policy ${PARTICIPANT_POLICIES}] <document>`;
 const STAMP_USAGE = [
-  'Usage: devkit-quality stamp [--completed] [--created] <document...>',
-  '       devkit-quality stamp --participant <fields> [--project <project-key>] [--participant-policy <policy>] <document>',
+  'Usage: devkit quality stamp [--completed] [--created] <document...>',
+  '       devkit quality stamp --participant <fields> [--project <project-key>] [--participant-policy <policy>] <document>',
   '',
   '  Two separate modes; every timestamp is read from the clock, never supplied.',
   '',
@@ -93,6 +93,7 @@ export const runStamp: CliCommand = async (context) => {
       const findings = await inspectDocumentBody({ file: resolvePath(context, file) });
       for (const finding of findings)
         context.err(`${file}:${finding.line}: ${finding.reason} — ${finding.hint}`);
+      context.onStepOutput?.({ stamped: 1, findings: findings.length });
       return findings.length === 0 ? 0 : 1;
     } catch (error) {
       context.err(`${file}: ${describeFailure(error)}`);
@@ -103,6 +104,8 @@ export const runStamp: CliCommand = async (context) => {
   if (context.options.has('--completed')) fields.push('completed');
   if (context.options.has('--created')) fields.push('created');
   let refused = false;
+  let stampedCount = 0;
+  let findingsCount = 0;
   for (const file of context.paths) {
     try {
       const stamped = await stampDocument({
@@ -110,6 +113,7 @@ export const runStamp: CliCommand = async (context) => {
         fields,
         environment,
       });
+      stampedCount += 1;
       context.out(
         `${file}: ${stamped.fields.join(', ')} = ${stamped.stamp} · ${describeStampZone(stamped.zone)}`,
       );
@@ -122,6 +126,7 @@ export const runStamp: CliCommand = async (context) => {
         file: resolvePath(context, file),
         closing: context.options.has('--completed'),
       });
+      findingsCount += findings.length;
       for (const finding of findings) {
         context.err(`${file}:${finding.line}: ${finding.reason} — ${finding.hint}`);
         refused = true;
@@ -136,5 +141,6 @@ export const runStamp: CliCommand = async (context) => {
       refused = true;
     }
   }
+  context.onStepOutput?.({ stamped: stampedCount, findings: findingsCount });
   return refused ? 1 : 0;
 };

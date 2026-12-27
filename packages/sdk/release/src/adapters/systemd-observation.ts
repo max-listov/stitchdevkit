@@ -317,10 +317,20 @@ export async function observeUntilReadable(
   const unobservable = awaited.filter((name) => result.snapshots[name] === undefined);
   if (unobservable.length > 0) {
     throw new Error(
-      `process-not-observable-within-boot-probe: ${unobservable.join(', ')} did not expose a readable runtime within the declared ${budgetMs}ms boot probe budget`,
+      `process-not-observable-within-boot-probe: ${unobservable.join(', ')} did not expose a readable runtime within the declared ${budgetMs}ms boot probe budget (${unobservable.map((name) => describeUnread(result.observations[name])).join('; ')})`,
     );
   }
   return result;
+}
+
+/** What systemd says of a unit whose process was never read, and whether waiting could have helped. */
+function describeUnread(observation: SystemdUnitObservation | undefined): string {
+  if (!observation) return 'its unit was not observed';
+  const { unit, activeState, subState, pid, result, runtimeDenied } = observation;
+  const state = `${unit} is ${activeState}/${subState}${pid > 0 ? ` with PID ${pid}` : ' with no process'}${result && result !== 'success' ? `, result ${result}` : ''}`;
+  return runtimeDenied
+    ? `${state}, and this release may not read /proc/${pid}: it needs root with CAP_SYS_PTRACE, which a container has only when it is given`
+    : state;
 }
 
 export function assertCanonicalSnapshot(

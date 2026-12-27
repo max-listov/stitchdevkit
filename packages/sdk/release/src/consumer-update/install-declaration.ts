@@ -3,7 +3,7 @@ import path from 'node:path';
 import {
   type ConsumerInstallDeclaration,
   ConsumerInstallDeclarationSchema,
-} from '../../../src/index.ts';
+} from '../../../src/consumer-update/install.ts';
 
 /**
  * Reads the ownership declaration of a first adoption. The file is the operator's

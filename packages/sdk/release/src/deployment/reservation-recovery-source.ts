@@ -1,6 +1,7 @@
 import { lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { canonicalDigest, canonicalJson } from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import { resolveIssuedPortForProcess } from '../contract/environment.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
 import { isScopedPortVariableKey } from '../contract/port-variable.ts';

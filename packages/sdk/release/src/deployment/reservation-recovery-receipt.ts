@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
-import { canonicalJson } from '../../../src/index.ts';
 import {
   type DeploymentReservationRecoveryReceipt,
   DeploymentReservationRecoveryRequestSchema,

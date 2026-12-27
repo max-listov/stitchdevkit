@@ -2,7 +2,7 @@ import { rm, stat } from 'node:fs/promises';
 import { writeFileAtomic } from 'stitchkit/files';
 
 /**
- * All or nothing for `devkit-deps upgrade`: the bytes of every manifest and lockfile before the
+ * All or nothing for `devkit deps upgrade`: the bytes of every manifest and lockfile before the
  * first write, and putting back after a failure exactly the files that changed. A file the upgrade
  * did not change is left as it is: writing it again replaces it, and when that write fails the
  * operator is told to compare files that never moved. Every changed file is tried, so one that

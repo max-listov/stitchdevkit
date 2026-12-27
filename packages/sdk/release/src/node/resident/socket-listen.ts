@@ -1,7 +1,8 @@
 import { chmod, chown, lstat, stat, unlink } from 'node:fs/promises';
 import { createConnection, type Server } from 'node:net';
 import path from 'node:path';
-import { isMissing, mkdirExactMode, orNullWhenAbsent } from '../../../../src/index.ts';
+import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
+import { isMissing, orNullWhenAbsent } from '../../../../src/fs-presence.ts';
 import { fittingSocketPath } from '../../system/unix-socket-path.ts';
 import type { createResidentSocketOwnership } from './socket-ownership.ts';
 

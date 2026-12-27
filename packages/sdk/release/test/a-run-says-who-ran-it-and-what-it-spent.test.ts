@@ -112,7 +112,6 @@ test('a run says who started it, for what task, how long it waited and what it s
     actor: ACTOR,
     task: 'task-7',
     steps: [{ name: 'burn', status: 'passed' }],
-    usage: { peakMemoryBytes: null },
     revision: await readWorktreeRevision(process.cwd()),
   });
   expect(spanMs(run.queuedAt, run.startedAt)).toBeGreaterThanOrEqual(290);
@@ -121,6 +120,8 @@ test('a run says who started it, for what task, how long it waited and what it s
     step?.durationMs ?? -1,
   );
   expect(run.usage?.cpuMs).toBeGreaterThanOrEqual(300);
+  /* Without a scope the memory is what the processes below the run held. */
+  expect(run.usage?.peakMemoryBytes).toBeGreaterThan(1_000_000);
   /* What a run writes while it lives goes with it. */
   expect(await readdir(path.join(progressRoot, 'history/runs/open'))).toEqual([]);
 });

@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { readAttachedFailedRoleLogs } from '../../cli/failed-role-logs.ts';
-import { registerNodeReleaseObservationSource } from '../../node/observation/release-exporter.ts';
+import { registerNodeReleaseObservationSource } from '../../node/observation/register-source.ts';
 import { sourceNotCaptured } from '../../release/content-contract.ts';
 import { bindReleaseIntentEvidence } from '../../release/intent-evidence.ts';
 import { appendLifecycleEventFromAttempt } from '../../release/lifecycle-events.ts';

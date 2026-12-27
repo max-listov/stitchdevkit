@@ -22,7 +22,7 @@ function taskIn(language: Language, stage: string): string {
   return [
     '---',
     `title: ${language.title}`,
-    `description: ${language.title}`,
+    'description: It is broken',
     `status: ${stage}`,
     'category: bug',
     'priority: normal',
@@ -55,8 +55,15 @@ function nextTask(language: Language): string {
   return [
     '---',
     `title: ${language.title}`,
-    `description: ${language.title}`,
+    'description: It is broken',
     'status: planned',
+    'created: 2026-11-24 10:00 +08:00',
+    'updated: 2026-11-24 10:00 +08:00',
+    'participants:',
+    '  - role: authored',
+    '    harness: Harness',
+    '    model: Model',
+    '    at: 2026-11-24 10:00 +08:00',
     `related: ${language.file}`,
     'category: bug',
     'priority: normal',
@@ -152,7 +159,7 @@ describe('a backlog written wholly in its own language', () => {
         [
           '---',
           `title: ${language.title}`,
-          `description: ${language.title}`,
+          'description: It is broken',
           'status: in-progress',
           'created: 2026-11-24 10:00 +08:00',
           'updated: 2026-11-24 10:00 +08:00',
@@ -231,11 +238,11 @@ describe('the ready vocabularies', () => {
     await project.put('src/parser.ts', 'export const parser = true;\n');
     await project.put(
       'docs/backlog/planned/2026-11-24-next.md',
-      '---\ntitle: Next\ndescription: d\nstatus: planned\nrelated: 2026-11-24-task.md\ncategory: bug\npriority: normal\n---\n\nThe second parser.\n',
+      '---\ntitle: Next\ndescription: It is broken\nstatus: planned\ncreated: 2026-11-24 10:00 +08:00\nupdated: 2026-11-24 10:00 +08:00\nparticipants:\n  - role: authored\n    harness: Harness\n    model: Model\n    at: 2026-11-24 10:00 +08:00\nrelated: 2026-11-24-task.md\ncategory: bug\npriority: normal\n---\n\nThe second parser.\n',
     );
     await project.put(
       'docs/backlog/in-progress/2026-11-24-task.md',
-      `---\ntitle: Task\ndescription: d\nstatus: in-progress\ncreated: 2026-11-24 10:00 +08:00\nupdated: 2026-11-24 10:00 +08:00\ncategory: bug\npriority: normal\n---\n\n${body}`,
+      `---\ntitle: Task\ndescription: It is broken\nstatus: in-progress\ncreated: 2026-11-24 10:00 +08:00\nupdated: 2026-11-24 10:00 +08:00\nparticipants:\n  - role: authored\n    harness: Harness\n    model: Model\n    at: 2026-11-24 10:00 +08:00\ncategory: bug\npriority: normal\n---\n\n${body}`,
     );
     const report = await inspectBacklogContract({ root: project.root });
     return report.findings
@@ -246,8 +253,8 @@ describe('the ready vocabularies', () => {
   test('an English backlog with `en` and a Russian one with `ru` reach the same verdict', async () => {
     const en = await verdict('en', english);
     expect(en).toEqual([
-      [16, 'false-checkbox-evidence'],
-      [23, 'ticked-without-evidence'],
+      [21, 'false-checkbox-evidence'],
+      [28, 'ticked-without-evidence'],
     ]);
     expect(await verdict('ru', russian)).toEqual(en);
   });

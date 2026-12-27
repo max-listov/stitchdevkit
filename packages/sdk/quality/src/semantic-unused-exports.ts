@@ -45,7 +45,7 @@ const FRAMEWORK_BASENAMES = new Set([
 const FRAMEWORK_DIRECTORY = /(?:^|\/)(?:pages|routes)\//;
 /** Expo Router loads every module under a package's `app/` (or `src/app/`) as a route. */
 const EXPO_ROUTES = /^(?:src\/)?app\//;
-/** Release declaration modules loaded dynamically by `devkit-release` and `devkit-doctor`. */
+/** Release declaration modules loaded dynamically by `devkit release` and `devkit doctor`. */
 const RELEASE_DECLARATION_MODULES = new Set<string>(RELEASE_PROJECT_MODULES);
 
 /** One line the rule names: an export nobody takes, or a marker that excuses none. */

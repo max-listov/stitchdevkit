@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { isProcessRunning } from 'stitchkit/process';
 import {
   spawnUnderTest,
   stopProcessGroup,
@@ -145,7 +146,8 @@ async function nativeFixture(
   };
 }
 
-async function ownedPid(file: string, startupMs = 1_000): Promise<number> {
+/** The manager is a Bun of its own: on a loaded machine it starts in seconds, and the operation gives it five. */
+async function ownedPid(file: string, startupMs = 4_000): Promise<number> {
   const value = await untilRead(
     () => readFile(file, 'utf8').catch(() => ''),
     (text) => /^[1-9][0-9]+$/.test(text),
@@ -172,7 +174,7 @@ describe('owning restart cancellation', () => {
       expect(await cli.exited).toBe(130);
       expect(await streamText(cli.stdout)).toContain('status: cancelled');
       expect(await streamText(cli.stderr)).toBe('');
-      expect(() => process.kill(pid, 0)).toThrow();
+      expect(isProcessRunning(pid)).toBe(false);
     } finally {
       await stopProcessGroup(cli);
       await cli.exited;
@@ -206,7 +208,7 @@ describe('owning restart cancellation', () => {
     abort.abort();
     expect(await task).toMatchObject({ status: 'cancelled', effect: 'unknown' });
     expect(f.cleaned()).toBe(true);
-    expect(() => process.kill(pid, 0)).toThrow();
+    expect(isProcessRunning(pid)).toBe(false);
   });
 
   test('readiness waiting is abortable and cannot retain a sleeping poll timer', async () => {
@@ -243,7 +245,7 @@ describe('owning restart cancellation', () => {
     const pid = await ownedPid(f.pidFile, deadlineMs);
     expect(await task).toMatchObject({ status: 'cancelled', effect: 'unknown' });
     expect(f.cleaned()).toBe(true);
-    expect(() => process.kill(pid, 0)).toThrow();
+    expect(isProcessRunning(pid)).toBe(false);
   });
 
   test('q immediately restores terminal, then waits for owning native cleanup without a late draw', async () => {

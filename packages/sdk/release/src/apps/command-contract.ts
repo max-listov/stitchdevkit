@@ -2,8 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { AppError } from 'stitchkit/contract';
 import { z } from 'zod';
 import { absolutePath } from '../../../src/absolute-path.ts';
-import { GitShaSchema } from '../../../src/index.ts';
-import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
+import { GitShaSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
 import { type HostAppsSnapshot, HostAppsSnapshotSchema } from '../host-apps/contract.ts';
 import { HostAppsEventSchema } from '../host-apps/contract-events.ts';
@@ -107,12 +106,12 @@ export const HostAppsDoctorSchema = z.strictObject({
   outputsWrittenAfterActivation: z.array(OutputWrittenAfterActivationSchema),
   /**
    * Heavy work holding no place in the node's run queue, measured over the window the node
-   * declares; `not-declared` where it declares no queue or no `outside-queue.json`.
+   * declares; `not-declared` where it declares no queue or no `outside-queue`.
    */
   outsideQueue: z.discriminatedUnion('status', [
     z.strictObject({
       status: z.literal('not-declared'),
-      missing: z.enum(['run queue', 'outside-queue.json', 'run placement slice']),
+      missing: z.enum(['run queue', 'outside-queue', 'run-slice']),
     }),
     z.strictObject({ status: z.literal('unreadable'), reason: z.string().min(1) }),
     z.strictObject({

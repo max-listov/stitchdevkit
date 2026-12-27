@@ -1,7 +1,8 @@
 import { readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { presenceOf, Sha256HexSchema } from '../../../src/index.ts';
+import { presenceOf } from '../../../src/fs-presence.ts';
+import { Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import type { NodeRuntimeLauncher } from '../contract/node-runtime-launcher.ts';
 import type { ReleaseProject } from '../contract/project.ts';
 import { releaseRuntimeRoot } from '../contract/project-schema.ts';

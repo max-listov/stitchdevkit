@@ -13,12 +13,12 @@ import {
   BatchLandError,
   BatchLandManifestSchema,
   BatchLandReportSchema,
-} from '../src/batch-land/index.ts';
+} from '../src/batch-land/contract.ts';
 import { BATCH_LAND_CLI, writeBatchTree } from './fixtures/batch-land-helpers.ts';
 
 const temp = temporaryRoots();
 
-describe('devkit-land CLI subprocess', () => {
+describe('devkit land CLI subprocess', () => {
   test('supports --help, prepare, apply --check, apply with --verify-url and --verify-command, and failure exit codes', async () => {
     const work = await temp('batch-cli-');
     const checkoutRoot = path.join(work, 'checkout');
@@ -38,21 +38,21 @@ describe('devkit-land CLI subprocess', () => {
 
     const help = await runProcess([process.execPath, BATCH_LAND_CLI, '--help'], work);
     expect(help.exitCode).toBe(0);
-    expect(help.stdout).toContain('Usage: devkit-land');
+    expect(help.stdout).toContain('Usage: devkit land');
 
     const prepareHelp = await runProcess(
       [process.execPath, BATCH_LAND_CLI, 'prepare', '--help'],
       work,
     );
     expect(prepareHelp.exitCode).toBe(0);
-    expect(prepareHelp.stdout).toContain('Usage: devkit-land');
+    expect(prepareHelp.stdout).toContain('Usage: devkit land');
 
     const applyHelp = await runProcess(
       [process.execPath, BATCH_LAND_CLI, 'apply', '-h'],
       work,
     );
     expect(applyHelp.exitCode).toBe(0);
-    expect(applyHelp.stdout).toContain('Usage: devkit-land');
+    expect(applyHelp.stdout).toContain('Usage: devkit land');
 
     const badUsage = await runProcess(
       [process.execPath, BATCH_LAND_CLI, 'apply', '--checkout', checkoutRoot],
@@ -360,7 +360,7 @@ describe('devkit-land CLI subprocess', () => {
         work,
       );
       expect(valueHelpApply.exitCode).toBe(0);
-      expect(valueHelpApply.stdout).not.toContain('Usage: devkit-land');
+      expect(valueHelpApply.stdout).not.toContain('Usage: devkit land');
       const valueReport = BatchLandReportSchema.parse(JSON.parse(valueHelpApply.stdout));
       expect(valueReport.status).toBe('ok');
       expect(valueReport.observerStatus).toBe('confirmed');
@@ -370,9 +370,9 @@ describe('devkit-land CLI subprocess', () => {
   });
 });
 
-describe('devkit-land CLI argument parsing and human formatting', () => {
+describe('devkit land CLI argument parsing and human formatting', () => {
   test('parses prepare/apply flags, rejects malformed inputs, and formats lock/check/rollback/observer reports', () => {
-    expect(BATCH_LAND_USAGE).toContain('Usage: devkit-land');
+    expect(BATCH_LAND_USAGE).toContain('Usage: devkit land');
     expect(parsePrepareArgs(['--help'])).toEqual({ kind: 'help' });
     expect(parsePrepareArgs(['--checkout', './c', '-h'])).toEqual({ kind: 'help' });
     expect(parseApplyArgs(['-h'])).toEqual({ kind: 'help' });

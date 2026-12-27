@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { canonicalJson, Sha256HexSchema } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import type {
   AdapterMigrationSafety,
   DatabaseMaintenanceInspection,

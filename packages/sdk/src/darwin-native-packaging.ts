@@ -247,20 +247,3 @@ export function darwinProgramNativePackaging(input: {
     );
   }
 }
-
-/**
- * The same backend for a compiled executable: Bun embeds the addon of the one architecture
- * the executable is built for, from the bytes StitchKit verified. A compiled executable that
- * is built without it cannot read process identity on a Darwin host, and every update that
- * records an owner fails there.
- */
-export function darwinEmbeddedNativePackaging(input: { architecture: 'arm64' | 'x64' }) {
-  const native = createNativePackaging({
-    platform: 'darwin',
-    architecture: input.architecture,
-    delivery: 'embedded',
-  });
-  if (native.state !== 'ready')
-    throw new Error(`darwin-native-packaging-${native.state}: ${native.code}`);
-  return native;
-}

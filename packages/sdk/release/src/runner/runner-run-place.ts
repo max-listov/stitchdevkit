@@ -1,6 +1,10 @@
-import { ambientEnvironmentWithoutInspector } from '../../../src/command.ts';
-import { type CommandEnvironment, signalExitStatus } from '../../../src/index.ts';
-import type { RunProgressKind } from '../../../src/run-progress-contract.ts';
+import {
+  ambientEnvironmentWithoutInspector,
+  type CommandEnvironment,
+  declaredEnvironment,
+  signalExitStatus,
+} from '../../../src/command.ts';
+import type { RunWorkKind } from '../../../src/run-progress-contract.ts';
 import { TerminalCommandSignal } from '../../../src/terminal-command.ts';
 import { extractEnvironmentFlag } from '../app/release-env-flag.ts';
 import { heldNodeRun } from '../node/held-run.ts';
@@ -17,11 +21,12 @@ export const RUNNER_ADMITTED_ENVIRONMENT = 'DEVKIT_RUNNER_ADMITTED';
 const RUNNER_RUNTIME_MAX_SECONDS = 7_200;
 
 const RUNNER_COMMAND_KIND: Readonly<
-  Record<'release-check' | 'gate' | 'deploy', RunProgressKind>
+  Record<'release-check' | 'gate' | 'deploy' | 'setup', RunWorkKind>
 > = {
   'release-check': 'verify',
   gate: 'gate',
   deploy: 'release',
+  setup: 'release',
 };
 
 const LIGHTWEIGHT_DEPLOY_SUBCOMMANDS = new Set([
@@ -50,7 +55,7 @@ const LIGHTWEIGHT_DEPLOY_FLAGS = new Set([
 
 /**
  * Whether a `deploy` invocation may execute heavy local source gates or producer builds
- * on this node and must therefore enter the shared `devkit-run` queue.
+ * on this node and must therefore enter the shared `devkit run` queue.
  *
  * Read-only queries, history maintenance, rollbacks, help and hosted Actions dispatches
  * run no local gates or builds and bypass the queue.
@@ -85,18 +90,11 @@ function addAdmittedMarker(
   environment: CommandEnvironment,
   ambient: Readonly<Record<string, string | undefined>>,
 ): CommandEnvironment {
-  if (environment === 'ambient') {
-    return ambientEnvironmentWithoutInspector(
-      { [RUNNER_ADMITTED_ENVIRONMENT]: '1' },
-      ambient,
-    );
-  }
-  return {
-    declared: {
-      ...environment.declared,
-      [RUNNER_ADMITTED_ENVIRONMENT]: '1',
-    },
-  };
+  /* The same command again: its step is the one the first process has open. */
+  const additions = { [RUNNER_ADMITTED_ENVIRONMENT]: '1', STITCHKIT_STEPS: undefined };
+  return environment === 'ambient'
+    ? ambientEnvironmentWithoutInspector(additions, ambient)
+    : declaredEnvironment({ ...environment.declared, ...additions });
 }
 
 /**
@@ -142,16 +140,16 @@ function directCliInvocationArgs(
 }
 
 /**
- * Admit direct CLI invocations of heavy runner commands (`check`, `gate`, `deploy`) into the
+ * Admit direct CLI invocations of heavy runner commands (`check`, `gate`, `deploy`, `setup`) into the
  * node's shared run queue and bounded scope.
  *
- * Re-entrant: a runner already started inside `devkit-run`, `devkit-verify --gate` or
+ * Re-entrant: a runner already started inside `devkit run`, `devkit verify --gate` or
  * a release scope sees `heldNodeRun() !== null` and runs directly without queuing twice. An
  * in-process library or unit-test call whose `Bun.argv` is not the runner CLI also runs directly.
  */
 export async function withRunnerNodeRunPlace(input: {
   projectId: string;
-  command: 'release-check' | 'gate' | 'deploy';
+  command: 'release-check' | 'gate' | 'deploy' | 'setup';
   args: readonly string[];
   /** What runs this runner again (`ReleaseRunnerProgram.invocation`); the executing program by default. */
   invocation?: readonly string[];

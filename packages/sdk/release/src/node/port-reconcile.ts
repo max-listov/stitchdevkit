@@ -1,7 +1,8 @@
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { canonicalJson, presenceOf } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { presenceOf } from '../../../src/fs-presence.ts';
 import type { ReleaseObservationIdentity } from '../contract/observation.ts';
 import { PortSchema } from '../contract/primitives.ts';
 import { routeUpstreamPort } from '../deployment/port-adoption.ts';

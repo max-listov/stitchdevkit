@@ -44,6 +44,7 @@ describe('a scheduled role of a DEV stand', () => {
     const plan = renderDevStandPlan({
       declaration: stand([API, SWEEP]),
       repoRoot: '/srv/repo',
+      namesPlace: '/var/lib/stitchdevkit/apps',
       user: 'devuser',
       group: 'devgroup',
       resolvedExecutables: { api: '/usr/bin/bun', sweep: '/usr/bin/bun' },

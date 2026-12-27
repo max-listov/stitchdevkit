@@ -1,6 +1,7 @@
 import type { CommandOutcome } from '../../../src/command.ts';
 import type { LocalMemoryMeasurement } from '../../src/build/local-build-memory.ts';
 import type { SystemdStandControl } from '../../src/node/memory/systemd-stand-control.ts';
+import type { ReleaseMemory } from '../../src/node/policy/release-memory-contract.ts';
 
 export const GIB = 1_024 ** 3;
 export const BUDGET = { memoryMb: 8_192, scratchMb: 1_024 };
@@ -55,3 +56,11 @@ export function measuredLocal(bytes: number): LocalMemoryMeasurement {
     cgroup: { status: 'not-applicable' },
   };
 }
+
+/** The lists of a node as a run reads them; what the test leaves out is empty. */
+export const releaseMemory = (lists: Partial<ReleaseMemory>): ReleaseMemory => ({
+  pauseSystemd: [],
+  keepSystemd: [],
+  systemdSlice: null,
+  ...lists,
+});

@@ -1,8 +1,7 @@
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { sha256Hex } from '../../../src/canonical-json.ts';
+import { canonicalDigest, sha256Hex } from '../../../src/canonical-json.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
-import { canonicalDigest } from '../../../src/index.ts';
 import { ReleaseLifecycleReceiptSchema } from '../engine/outcome-schema.ts';
 import {
   ObservationEventInputSchema,

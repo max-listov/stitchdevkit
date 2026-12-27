@@ -31,12 +31,12 @@ interface NodeSurfaceUpdateUnits {
  * the sum of the step bounds (`operation-budget.ts`); the unit cannot import them, because the
  * installer that renders it is imported by the steps.
  */
-const START_TIMEOUT_SECONDS = 5_100;
+const START_TIMEOUT_SECONDS = 5_280;
 /**
  * After a stop, the installer the updater already started keeps its bound, then the
  * self-verification, wind-down and tail: the same test holds it above their sum.
  */
-const STOP_TIMEOUT_SECONDS = 1_140;
+const STOP_TIMEOUT_SECONDS = 1_200;
 
 export function renderNodeSurfaceUpdateUnits(input: {
   binRoot: string;

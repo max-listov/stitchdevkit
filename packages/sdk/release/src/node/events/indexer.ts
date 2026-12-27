@@ -31,6 +31,8 @@ interface NodeEventIndexerOptions {
     after: string | null;
     limit: number;
   }) => Promise<NodeReleaseObservationPage>;
+  /** Brings the history of releases up with the journals this pass reads too. */
+  readonly followReleases?: () => Promise<unknown>;
   readonly pollIntervalMs?: number;
   readonly now?: () => Date;
 }
@@ -143,14 +145,11 @@ async function indexObservationSource(
     for (const record of page.records) {
       const eventType = record.event.eventType;
       const subjectId = `${record.identity.projectId}/${record.identity.deploymentId}/${record.identity.environment}`;
-      const failed =
-        eventType === 'release.lifecycle/v1' &&
-        'outcome' in record.event.payload &&
-        record.event.payload.outcome === 'failed';
+      const state = 'state' in record.event.payload ? record.event.payload.state : null;
       pending.push({
         occurredAt: record.event.occurredAt,
         section: 'releases',
-        kind: failed ? 'release.failed' : 'release.transition',
+        kind: state === 'failed' ? 'release.failed' : 'release.transition',
         subject: { kind: 'release', id: subjectId },
         sectionRevision: null,
         data: {
@@ -238,7 +237,7 @@ async function indexPublicationSource(
       pending.push({
         occurredAt: record.occurredAt,
         section: 'releases',
-        kind: 'release.transition',
+        kind: text('state') === 'failed' ? 'release.failed' : 'release.transition',
         subject: { kind: 'release', id: `publication:${record.invocationId}` },
         sectionRevision: null,
         data: {
@@ -337,6 +336,7 @@ export function createNodeEventIndexer(
     for (const item of pending) {
       await options.journal.append(item);
     }
+    await options.followReleases?.();
 
     const changed =
       pending.length > 0 ||

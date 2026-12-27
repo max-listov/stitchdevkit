@@ -15,6 +15,7 @@ import {
   expectRefusalCode,
   SHARED_NON_SHELL_EXECUTABLE,
 } from './fixtures/dev-stand-launcher-host.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -84,10 +85,7 @@ describe('the bun of a dev stand', () => {
   test('the host defaults name the bun for the loader as they do for the unit', async () => {
     const { first, second, policyDir } = await twoBuns();
     await mkdir(policyDir, { recursive: true });
-    await writeFile(
-      path.join(policyDir, 'dev-stand-defaults.json'),
-      `${JSON.stringify({ schema: 'dev-stand-host-defaults/v1', bunPath: second })}\n`,
-    );
+    await writeNodeSettings(policyDir, { 'stand-defaults': { bunPath: second } });
     expect(
       await resolveBunForDeclarationLoader({
         policyDir,

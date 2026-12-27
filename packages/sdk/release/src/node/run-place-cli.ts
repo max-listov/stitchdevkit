@@ -1,9 +1,12 @@
 #!/usr/bin/env -S bun --no-env-file
 import { signalExitStatus } from '../../../src/command.ts';
+import { commandsOf } from '../../../src/doctor-run-queue-shell.ts';
 import { isFailedExit } from '../../../src/run-failure.ts';
+import type { StepOutputObserver } from '../../../src/step-output.ts';
 import { TerminalCommandSignal } from '../../../src/terminal-command.ts';
 import { withNamedRun } from '../run/named-run.ts';
 import { describeOutsideQueue } from '../run/outside-queue.ts';
+import { isBuildCommand } from '../run/outside-queue-builds.ts';
 import {
   type OutsideQueueObservation,
   type OutsideQueueWatch,
@@ -12,14 +15,15 @@ import {
 import { RunWorkloadError } from '../run/workload/errors.ts';
 import { KernelFileLockTimeoutError } from '../system/kernel-file-lock.ts';
 import { runShardedBunTest, runShardedBunTestInNodePlace } from './bun-test-shards.ts';
-import { countingCommand } from './counted-progress.ts';
+import { countingCommand, uncountedProgress } from './counted-progress.ts';
 import { heldNodeRun } from './held-run.ts';
 import { runHistoryCli } from './run-history-cli.ts';
 import { NodeRunInterruptedError } from './run-place.ts';
 import {
-  formatRunUsage,
   parseRunArguments,
+  RUN_USAGE,
   type RunArguments,
+  shardOptionsOf,
 } from './run-place-args.ts';
 import { runInNodePlace, runNodeRunCommand } from './run-place-command.ts';
 import { readRunStepPlan, runStepPlanInNodePlace } from './run-step-plan.ts';
@@ -46,25 +50,32 @@ function formatNotStartedLine(message: string): string {
     : `${COMMAND_NOT_STARTED_PREFIX}${firstLine}`;
 }
 
+export interface RunNodePlaceCliOptions {
+  readonly run?: typeof runInNodePlace;
+  readonly namedRunDirectory?: string;
+  readonly onStepOutput?: StepOutputObserver;
+}
+
 /**
- * `devkit-run`: supervise one command, sharded `bun test` run, or declarative step plan with
+ * `devkit run`: supervise one command, sharded `bun test` run, or declarative step plan with
  * admission by default or observation only. Its output and exit code are the command's own.
  * Admission refusals and pre-start runner errors write a single `command not started: …` line
  * to stderr and exit 75.
  */
 export async function runNodePlaceCli(
   args: readonly string[],
-  run: typeof runInNodePlace = runInNodePlace,
-  namedRunDirectory?: string,
+  options: RunNodePlaceCliOptions = {},
 ): Promise<number> {
+  const { run = runInNodePlace, namedRunDirectory, onStepOutput } = options;
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
-    console.log(formatRunUsage('devkit-run'));
+    console.log(RUN_USAGE);
     return 0;
   }
   if (args[0] === 'history')
     return await runHistoryCli(args.slice(1), {
       write: (line) => console.log(line),
       writeError: (line) => console.error(line),
+      ...(onStepOutput ? { onStepOutput } : {}),
     });
   let parsed: RunArguments;
   try {
@@ -74,20 +85,28 @@ export async function runNodePlaceCli(
     return USAGE_EXIT;
   }
   const { label, projectId, kind, task, memoryMb } = parsed;
-  const identity = {
-    label,
-    ...(projectId === undefined ? {} : { projectId }),
-    kind,
-    ...(task === undefined ? {} : { task }),
-    ...(memoryMb === undefined ? {} : { memoryMb }),
-  };
   // The command owns stdout. Runner diagnostics go to stderr in either mode.
   const report = (line: string) => console.error(line);
-  const runCommand = parsed.progress
-    ? countingCommand(parsed.progress, { label, kind, report })
-    : runNodeRunCommand;
   let commandStarted = false;
   try {
+    if (kind === 'wait')
+      return await runWait(parsed, {
+        report,
+        namedRunDirectory,
+        onStart: () => {
+          commandStarted = true;
+        },
+      });
+    const identity = {
+      label,
+      ...(projectId === undefined ? {} : { projectId }),
+      kind,
+      ...(task === undefined ? {} : { task }),
+      ...(memoryMb === undefined ? {} : { memoryMb }),
+    };
+    const runCommand = parsed.progress
+      ? countingCommand(parsed.progress, { label, kind, report })
+      : runNodeRunCommand;
     if (parsed.planPath !== undefined) {
       let plan: Awaited<ReturnType<typeof readRunStepPlan>>;
       try {
@@ -110,6 +129,8 @@ export async function runNodePlaceCli(
           ...(memoryMb === undefined ? {} : { memoryMb }),
           ...(parsed.observeOnly ? { observeOnly: true } : {}),
           ...(parsed.wait ? { wait: parsed.wait } : {}),
+          ...(parsed.outOfTurn ? { outOfTurn: parsed.outOfTurn } : {}),
+          ...(parsed.needs ? { needs: parsed.needs } : {}),
           runtimeMaxSeconds: RUN_RUNTIME_MAX_SECONDS,
           ...(namedRunDirectory === undefined ? {} : { namedRunDirectory }),
           onStart: () => {
@@ -151,12 +172,7 @@ export async function runNodePlaceCli(
             return runShardedBunTest({
               argv,
               shards: parsed.shards,
-              ...(parsed.shardMemoryMb === undefined
-                ? {}
-                : { shardMemoryMb: parsed.shardMemoryMb }),
-              ...(parsed.compilerMemoryMb === undefined
-                ? {}
-                : { compilerMemoryMb: parsed.compilerMemoryMb }),
+              ...shardOptionsOf(parsed),
               environment,
               held: heldNodeRun(),
               onStart: () => {
@@ -175,15 +191,12 @@ export async function runNodePlaceCli(
         const outcome = await runShardedBunTestInNodePlace({
           ...identity,
           shards: parsed.shards,
-          ...(parsed.shardMemoryMb === undefined
-            ? {}
-            : { shardMemoryMb: parsed.shardMemoryMb }),
-          ...(parsed.compilerMemoryMb === undefined
-            ? {}
-            : { compilerMemoryMb: parsed.compilerMemoryMb }),
+          ...shardOptionsOf(parsed),
           argv,
           runtimeMaxSeconds: RUN_RUNTIME_MAX_SECONDS,
           ...(parsed.wait ? { wait: parsed.wait } : {}),
+          ...(parsed.outOfTurn ? { outOfTurn: parsed.outOfTurn } : {}),
+          ...(parsed.needs ? { needs: parsed.needs } : {}),
           onStart: () => {
             commandStarted = true;
           },
@@ -230,6 +243,8 @@ export async function runNodePlaceCli(
           argv,
           runtimeMaxSeconds: RUN_RUNTIME_MAX_SECONDS,
           ...(parsed.wait ? { wait: parsed.wait } : {}),
+          ...(parsed.outOfTurn ? { outOfTurn: parsed.outOfTurn } : {}),
+          ...(parsed.needs ? { needs: parsed.needs } : {}),
           report,
           deps: { execute },
         });
@@ -272,6 +287,53 @@ export async function runNodePlaceCli(
     }
     throw error;
   }
+}
+
+/** Wait for what happens elsewhere: a named run with a deadline, which takes no place. */
+async function runWait(
+  wait: RunArguments,
+  run: {
+    report: (line: string) => void;
+    namedRunDirectory: string | undefined;
+    onStart: () => void;
+  },
+): Promise<number> {
+  const { label, projectId, kind, task, argv, deadlineSeconds } = wait;
+  if (!argv || deadlineSeconds === undefined) return USAGE_EXIT;
+  const work = commandsOf(argv).find((one) => isBuildCommand(one.join(' ')));
+  if (work !== undefined) {
+    console.error(
+      `wait-is-work: "${work.join(' ')}" builds or tests, so it takes a place: name its kind (build, test, verify) instead of wait`,
+    );
+    return USAGE_EXIT;
+  }
+  const { report } = run;
+  const command = countingCommand(wait.progress ?? uncountedProgress(label), {
+    label,
+    kind,
+    report,
+    deadlineSeconds,
+  });
+  return await withNamedRun(
+    {
+      label,
+      ...(projectId === undefined ? {} : { projectId }),
+      report,
+      kind,
+      ...(task === undefined ? {} : { task }),
+      ...(run.namedRunDirectory === undefined
+        ? {}
+        : { directory: run.namedRunDirectory }),
+    },
+    ({ environment }) => {
+      const until = new Date(Date.now() + deadlineSeconds * 1_000);
+      report(
+        `→ waiting for "${label}" until ${until.toISOString()}; it takes no run place`,
+      );
+      run.onStart();
+      return command(argv, environment);
+    },
+  );
 }
 
 /** Takes the watch as an argument: a closure assigns it, and its reader sees only the declaration. */

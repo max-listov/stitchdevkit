@@ -3,8 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { admitRun, readRunAdmissions } from '../src/run/admission.ts';
+import { admitRun } from '../src/run/admission.ts';
 import { measureRunDisk, runDiskRefusal } from '../src/run/admission-disk.ts';
+import { readRunAdmissions } from '../src/run/admission-registry.ts';
 import type { RunWorkloadScope } from '../src/run/workload/scope.ts';
 
 const tempRoot = temporaryRoots();

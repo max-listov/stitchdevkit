@@ -15,12 +15,12 @@ import {
   checkoutGit,
   prepareCandidate,
 } from '../src/library/candidate.ts';
+import { libraryDeclarationRefusal } from '../src/library/contract.ts';
+import { runLibraryStage } from '../src/library/release.ts';
 import {
   findWorkflowRun,
-  libraryDeclarationRefusal,
-  runLibraryStage,
-} from '../src/library/index.ts';
-import { WORKFLOW_WATCH_TIMEOUT_MS } from '../src/transports/workflow-run.ts';
+  WORKFLOW_WATCH_TIMEOUT_MS,
+} from '../src/transports/workflow-run.ts';
 import {
   ARCHIVES,
   checkout,

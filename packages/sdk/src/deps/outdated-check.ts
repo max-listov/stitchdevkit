@@ -15,7 +15,7 @@ export interface OutdatedPackageRow {
   readonly packageName: string;
   /** The package the registry knows: the aliased one for `alias@npm:name`, else `packageName`. */
   readonly registryName: string;
-  /** Why `devkit-deps` did not rewrite this dependency, when it left it as written. */
+  /** Why `devkit deps` did not rewrite this dependency, when it left it as written. */
   readonly note?: string;
   readonly section: OutdatedDependencySection;
   readonly current: string;

@@ -690,6 +690,7 @@ describe('browser-safe exports stay browser-safe', () => {
       observationDts,
       [
         "import type { ReleaseProject } from './project.js';",
+        "export type { statOrNull } from '../../../src/fs-presence.js';",
         originalObservationDts,
         'export declare function releaseDecisionProject(project: ReleaseProject): ReleaseProject;',
       ].join('\n'),

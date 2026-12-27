@@ -4,14 +4,14 @@ import path from 'node:path';
 import { z } from 'zod';
 import { requireProcess, runProcess } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
+import { createConsumerInstallPlan } from '../src/consumer-update/install.ts';
 import { MINIMUM_CONSUMER_RELEASE } from '../src/consumer-update/owner-protocol.ts';
 import { verifyInstalledConsumerRelease } from '../src/consumer-verify.ts';
 import { HOSTED_ARCHIVE_RELEASE, publishHostedArchive } from '../src/hosted-archive.ts';
 import {
-  createConsumerInstallPlan,
   generateReleaseOriginIdentity,
   readReleaseOriginPublicKey,
-} from '../src/index.ts';
+} from '../src/release-origin-identity.ts';
 import { applyPlanUnderTest } from './fixtures/apply-plan.ts';
 import { createSuiteFixture, releaseAfterMinimum } from './fixtures/suite-fixture.ts';
 

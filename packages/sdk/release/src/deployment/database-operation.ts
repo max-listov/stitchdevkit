@@ -1,5 +1,5 @@
 import type { ProcessInstance } from 'stitchkit/process';
-import { canonicalJson } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import type { ReleaseObservationIdentity } from '../contract/observation.ts';
 import type { ProcessOwnerProbe } from '../process/process-owner-probe.ts';
 import {

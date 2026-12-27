@@ -7,7 +7,10 @@ import {
   ReleaseMemoryPauseSchema,
   readReleaseMemoryPauseOrNull,
 } from '../src/node/memory/pause-records.ts';
-import { recoverReleaseMemoryPause } from '../src/node/memory/stand-pause.ts';
+import {
+  readReleaseMemory,
+  recoverReleaseMemoryPause,
+} from '../src/node/memory/stand-pause.ts';
 import {
   createSystemdStandControl,
   readSystemdSliceServices,
@@ -15,89 +18,55 @@ import {
   type SystemdCommandRunner,
   type SystemdUnitState,
 } from '../src/node/memory/systemd-stand-control.ts';
-import { ReleaseMemoryFileSchema } from '../src/node/policy/release-memory-contract.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 import { cmdOutcome } from './fixtures/release-memory-systemd-fixture.ts';
 
 const tempRoot = temporaryRoots();
 
 describe('release-memory/v1 systemd stand schemas and control', () => {
-  test('validates systemd-only documents and rejects invalid or removed shapes by name', async () => {
+  test('reads the lists of stands and refuses a list or a pause record it cannot keep', async () => {
+    const root = await tempRoot('stand-lists-');
+    const lists = async (settings: Record<string, unknown>) => {
+      await writeNodeSettings(root, {
+        'pause-stands': undefined,
+        'keep-stands': undefined,
+        'stand-slice': undefined,
+        ...settings,
+      });
+      return readReleaseMemory(root);
+    };
     expect(
-      ReleaseMemoryFileSchema.safeParse({
-        schema: 'release-memory/v1',
-        pauseSystemd: [
-          { unit: 'dev-web.service', reason: 'dev web server' },
-          { unit: 'worker@dev.service', reason: 'concrete template instance' },
-        ],
-        keepSystemd: [{ unit: 'dev-agent.service', reason: 'owner interactive' }],
-        systemdSlice: 'dev-stands.slice',
-      }).success,
-    ).toBe(true);
-
-    // Removed legacy keys are refused naming the key.
-    const legacyPolicy = ReleaseMemoryFileSchema.safeParse({
-      schema: 'release-memory/v1',
-      pauseLegacy: [{ name: 'stand-a', reason: 'dev frontend' }],
+      await lists({
+        'pause-stands': {
+          'dev-web.service': 'dev web server',
+          'worker@dev.service': 'concrete template instance',
+        },
+        'keep-stands': { 'dev-agent.service': 'owner interactive' },
+        'stand-slice': 'dev-stands.slice',
+      }),
+    ).toEqual({
+      pauseSystemd: [
+        { unit: 'dev-web.service', reason: 'dev web server' },
+        { unit: 'worker@dev.service', reason: 'concrete template instance' },
+      ],
+      keepSystemd: [{ unit: 'dev-agent.service', reason: 'owner interactive' }],
+      systemdSlice: 'dev-stands.slice',
     });
-    expect(legacyPolicy.success).toBe(false);
-    if (!legacyPolicy.success) {
-      expect(legacyPolicy.error.issues.map((issue) => issue.message).join(' ')).toContain(
-        'pauseLegacy',
-      );
-    }
 
-    const invalidCases: unknown[] = [
-      { schema: 'release-memory/v1' },
-      { schema: 'release-memory/v1', pauseSystemd: [] },
+    const invalidCases: Record<string, unknown>[] = [
       {
-        schema: 'release-memory/v1',
-        keepSystemd: [{ unit: 'dev-agent.service', reason: 'only kept' }],
+        'pause-stands': Object.fromEntries(
+          Array.from({ length: 33 }, (_, index) => [`sys-${index}.service`, 'r']),
+        ),
       },
-      {
-        schema: 'release-memory/v1',
-        pauseSystemd: Array.from({ length: 33 }, (_, index) => ({
-          unit: `sys-${index}.service`,
-          reason: 'r',
-        })),
-      },
-      {
-        schema: 'release-memory/v1',
-        pauseSystemd: [{ unit: 'worker@.service', reason: 'template' }],
-      },
-      {
-        schema: 'release-memory/v1',
-        pauseSystemd: [{ unit: '-leading-dash.service', reason: 'flag injection' }],
-      },
-      {
-        schema: 'release-memory/v1',
-        pauseSystemd: [{ unit: 'dev-web.socket', reason: 'not a service' }],
-      },
-      {
-        schema: 'release-memory/v1',
-        pauseSystemd: [{ unit: 'dev-web.service', reason: 'ok' }],
-        systemdSlice: '-bad.slice',
-      },
-      {
-        schema: 'release-memory/v1',
-        pauseSystemd: [
-          { unit: 'dev-web.service', reason: 'first' },
-          { unit: 'dev-web.service', reason: 'duplicate' },
-        ],
-      },
-      {
-        schema: 'release-memory/v1',
-        pauseSystemd: [{ unit: 'dev-web.service', reason: 'pause' }],
-        keepSystemd: [{ unit: 'dev-web.service', reason: 'keep' }],
-      },
-      {
-        schema: 'release-memory/v1',
-        pauseSystemd: [{ unit: 'dev-web.service', reason: 'systemd' }],
-        keepLegacy: [{ name: 'legacy', reason: 'removed' }],
-      },
+      { 'pause-stands': { 'worker@.service': 'template' } },
+      { 'pause-stands': { '-leading-dash.service': 'flag injection' } },
+      { 'pause-stands': { 'dev-web.socket': 'not a service' } },
+      { 'pause-stands': { 'dev-web.service': '' } },
+      { 'pause-stands': { 'dev-web.service': 'ok' }, 'stand-slice': '-bad.slice' },
     ];
-    for (const candidate of invalidCases) {
-      expect(ReleaseMemoryFileSchema.safeParse(candidate).success).toBe(false);
-    }
+    for (const candidate of invalidCases)
+      await expect(lists(candidate)).rejects.toThrow('node-settings-unreadable');
 
     const basePause = {
       schema: 'release-memory-pause/v1',

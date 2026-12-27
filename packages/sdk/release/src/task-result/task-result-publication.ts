@@ -7,7 +7,7 @@ import {
   type TaskResultRegistryReceipt,
 } from '../../../quality/src/task-result-contract.ts';
 import { verifyTaskResultProof } from '../../../quality/src/task-result-proof.ts';
-import { canonicalDigest } from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
 import { verifyTaskResultBuildProof } from './task-result-build.ts';
 import {
   TASK_RESULT_ARCHIVE_MAX_BYTES,

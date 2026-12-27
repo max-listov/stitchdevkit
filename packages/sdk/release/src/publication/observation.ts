@@ -1,6 +1,6 @@
 import type { z } from 'zod';
 import type { Actor } from '../../../src/actor.ts';
-import { canonicalDigest } from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
 import type { ReleaseAttemptNumber } from '../../../src/release-observability.ts';
 import {
   type ReleasePublicationIdentitySchema,

@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { z } from 'zod';
 import { AbsolutePathSchema, absolutePath } from '../../../../src/absolute-path.ts';
-import { Sha256HexSchema, UtcInstantSchema } from '../../../../src/index.ts';
+import { Sha256HexSchema, UtcInstantSchema } from '../../../../src/wire-primitives.ts';
 
 /**
  * A long piece of work that is not a transition of a declared target.

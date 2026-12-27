@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
-import { fetchSuite, releaseOriginSidecarPath } from 'stitchdevkit';
+import { fetchSuite } from '../packages/sdk/src/consumer-update/fetch.ts';
+import { releaseOriginSidecarPath } from '../packages/sdk/src/suite.ts';
 
 /*
  * Fetching stays a separate command from updating: the update transaction rolls

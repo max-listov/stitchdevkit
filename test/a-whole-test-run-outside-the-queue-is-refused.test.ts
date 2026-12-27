@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { runUnprivileged } from './fixtures/as-unprivileged.ts';
 import { runProcess } from './fixtures/run-process.ts';
@@ -112,15 +112,13 @@ test('an unknown command line on a node with a queue is refused outside a place,
 
 test('a run policy that cannot be read is an unknown queue, not none, and a whole run is refused by that name', async () => {
   const unreadable = async () => {
-    throw new Error('/etc/stitchdevkit/run-envelope.json is not valid JSON');
+    throw new Error('/etc/stitchdevkit/settings.json is not valid JSON');
   };
-  expect(await nodeRunQueueState([async () => null, async () => null])).toBe('absent');
-  expect(await nodeRunQueueState([unreadable, async () => ({ concurrentRuns: 1 })])).toBe(
-    'present',
-  );
-  const unknown = await nodeRunQueueState([unreadable, async () => null]);
+  expect(await nodeRunQueueState(async () => null)).toBe('absent');
+  expect(await nodeRunQueueState(async () => ({ concurrentRuns: 1 }))).toBe('present');
+  const unknown = await nodeRunQueueState(unreadable);
   expect(unknown).toEqual({
-    unreadable: '/etc/stitchdevkit/run-envelope.json is not valid JSON',
+    unreadable: '/etc/stitchdevkit/settings.json is not valid JSON',
   });
   expect(
     placeRefusal({
@@ -129,7 +127,7 @@ test('a run policy that cannot be read is an unknown queue, not none, and a whol
       nodeQueue: unknown,
     }),
   ).toStartWith(
-    "test-run-policy-unreadable: the node's run policy cannot be read (/etc/stitchdevkit/run-envelope.json is not valid JSON)",
+    "test-run-policy-unreadable: the node's run policy cannot be read (/etc/stitchdevkit/settings.json is not valid JSON)",
   );
   expect(
     placeRefusal({ cmdline: ['bun', 'test', ''], holdsAPlace: true, nodeQueue: unknown }),
@@ -162,27 +160,24 @@ test('the preload refuses a whole run on a node whose run policy cannot be read,
   expect(none.exitCode, none.stderr).toBe(0);
 
   const policyDirectory = path.join(nodeRoot, 'etc/stitchdevkit');
+  const settings = path.join(policyDirectory, 'settings.json');
   await mkdir(policyDirectory, { recursive: true });
-  await writeFile(path.join(policyDirectory, 'run-envelope.json'), '{ not json');
+  await writeFile(settings, '{ not json');
   const whole = await bunTest();
   expect(whole.exitCode).toBe(75);
   expect(whole.stderr).toContain('test-run-policy-unreadable:');
-  expect(whole.stderr).toContain(path.join(policyDirectory, 'run-envelope.json'));
+  expect(whole.stderr).toContain(settings);
   /* A named file is a targeted run: the policy is not read and the run starts as before. */
   const named = await bunTest('probe.test.ts');
   expect(named.exitCode, named.stderr).toBe(0);
 
-  /* The lightweight queue policy is the other half of the question, and a broken one is refused too. */
-  await rm(path.join(policyDirectory, 'run-envelope.json'));
-  await writeFile(
-    path.join(policyDirectory, 'run-queue-policy.json'),
-    '{"schema":"node-run-queue/v1","concurrentRuns":"many"}',
-  );
+  /* A value of another form leaves the queue as unknown as a broken file. */
+  await writeFile(settings, '{"places":"many"}');
   const queue = await bunTest();
   expect(queue.exitCode).toBe(75);
   expect(queue.stderr).toContain('test-run-policy-unreadable:');
-  expect(queue.stderr).toContain('run-queue-policy-unreadable');
-  expect(queue.stderr).toContain(path.join(policyDirectory, 'run-queue-policy.json'));
+  expect(queue.stderr).toContain('node-settings-unreadable');
+  expect(queue.stderr).toContain(settings);
 });
 
 test('a run policy the account may not read is an unknown queue, and a whole run is refused', async () => {
@@ -193,9 +188,9 @@ test('a run policy the account may not read is an unknown queue, and a whole run
     import { nodeRunQueueState, placeRefusal } from ${JSON.stringify(path.resolve(import.meta.dir, 'run-place-required.ts'))};
     const directory = process.env.TMPDIR + '/policy';
     await mkdir(directory, { recursive: true });
-    await writeFile(directory + '/run-envelope.json', '{}');
-    await chmod(directory + '/run-envelope.json', 0o000);
-    const nodeQueue = await nodeRunQueueState([() => readNodeRunPolicy(directory + '/profile.json')]);
+    await writeFile(directory + '/settings.json', '{}');
+    await chmod(directory + '/settings.json', 0o000);
+    const nodeQueue = await nodeRunQueueState(() => readNodeRunPolicy(directory + '/profile.json'));
     const refusal = placeRefusal({ cmdline: ['bun', 'test', ''], holdsAPlace: false, nodeQueue });
     console.log(JSON.stringify({ uid: process.getuid(), nodeQueue, refusal }));
   `);

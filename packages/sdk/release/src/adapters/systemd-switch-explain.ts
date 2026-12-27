@@ -109,7 +109,7 @@ export function explainSwitchTraffic(input: {
   const notInstalled = (detail: string) =>
     said('refused', {
       code: 'traffic-switch-not-installed',
-      detail: `${detail}; ${trafficSwitchInstallAction(undefined, { devBuild })}`,
+      detail: `${detail}; ${trafficSwitchInstallAction({ devBuild })}`,
     });
   if (node.status === 'not-asked' || read === null)
     return declared.refusal ? said('refused', declared.refusal) : said('decided-by-node');

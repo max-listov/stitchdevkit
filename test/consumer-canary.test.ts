@@ -1,21 +1,21 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import {
-  consumerUpdateResult,
-  fileSha256,
-  gateInputDigest,
-  inspectSelf,
-  planConsumerUpdate,
-  restoreDevkitArchive,
-  verifyInstalledRelease,
-  verifySelf,
-  writtenLockfiles,
-} from 'stitchdevkit';
+import { gateInputDigest } from '../packages/sdk/src/accountability/digests.ts';
+import { inspectSelf } from '../packages/sdk/src/accountability/inspect.ts';
+import { verifySelf } from '../packages/sdk/src/accountability/verify.ts';
 import { MINIMUM_CONSUMER_RELEASE } from '../packages/sdk/src/consumer-update/owner-protocol.ts';
 import { createConsumerUpdatePlan } from '../packages/sdk/src/consumer-update/plan.ts';
+import {
+  consumerUpdateResult,
+  writtenLockfiles,
+} from '../packages/sdk/src/consumer-update/schemas.ts';
+import { planConsumerUpdate } from '../packages/sdk/src/consumer-update/update.ts';
+import { restoreDevkitArchive } from '../packages/sdk/src/devkit-restore.ts';
 import { doctorConsumer } from '../packages/sdk/src/doctor.ts';
+import { fileSha256 } from '../packages/sdk/src/file-sha256.ts';
 import { readGateAttestation } from '../packages/sdk/src/gate-attestation.ts';
+import { verifyInstalledRelease } from '../packages/sdk/src/installed-release.ts';
 import { applyPlanUnderTest } from '../packages/sdk/test/fixtures/apply-plan.ts';
 import type { TestOrigin } from '../packages/sdk/test/fixtures/signed-origin.ts';
 import { releaseAfterMinimum } from '../packages/sdk/test/fixtures/suite-fixture.ts';
@@ -249,7 +249,7 @@ describe('ephemeral consumer canary', () => {
     await writeFile(ruleFile, `${currentRule}\n// left by an earlier suite\n`);
     const stale = await runProcess(['bun', 'run', 'quality:check'], consumerRoot);
     expect(stale.exitCode).not.toBe(0);
-    expect(`${stale.stdout}${stale.stderr}`).toContain('devkit-quality plugins');
+    expect(`${stale.stdout}${stale.stderr}`).toContain('devkit quality plugins');
     await requireProcess(['bun', 'run', 'quality:plugins'], consumerRoot);
     expect(await readFile(ruleFile, 'utf8')).toBe(currentRule);
 

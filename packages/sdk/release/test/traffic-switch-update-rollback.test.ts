@@ -1,5 +1,5 @@
 import { beforeAll, expect } from 'bun:test';
-import { copyFile, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   missingFrom,
@@ -16,13 +16,13 @@ import {
   applyTrafficSwitchNode,
   type TrafficSwitchAsset,
 } from '../src/traffic-switch/node-install.ts';
-import { TRAFFIC_SWITCH_POLICY_SCHEMA } from '../src/traffic-switch/node-layout.ts';
 import {
   hostTrafficSwitchServiceProbe,
   TRAFFIC_SWITCH_CRASH_LOOP_RESTARTS,
   type TrafficSwitchServiceProbe,
 } from '../src/traffic-switch/node-service-state.ts';
 import { TrafficSwitchInstallRefusal } from '../src/traffic-switch/node-systemctl.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 import {
   countingTarget,
   installedProbeNode,
@@ -82,14 +82,9 @@ async function proveRollbackUnderLoad(): Promise<void> {
   let load: ReturnType<typeof postLoad> | null = null;
   /* Another drain renders other units, so the update takes the restart path; 2 s is installed. */
   const declare = async (shutdownTimeoutMs: number) => {
-    await writeFile(
-      layout.policyFile,
-      JSON.stringify({
-        schema: TRAFFIC_SWITCH_POLICY_SCHEMA,
-        listen: `127.0.0.1:${port}`,
-        shutdownTimeoutMs,
-      }),
-    );
+    await writeNodeSettings(layout.settingsDirectory, {
+      'traffic-switch': { listen: `127.0.0.1:${port}`, shutdownTimeoutMs },
+    });
   };
   const snapshot = async () => ({
     binary: sha256Hex(await readFile(layout.binary)),

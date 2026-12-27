@@ -75,6 +75,10 @@ export function appsPortCommands(
         'Retire a stopped external listener or transfer the same application to an exact deployment owner.',
       input: z.strictObject({
         request: absolutePath('request must be an absolute JSON file'),
+        permanent: z
+          .boolean()
+          .default(false)
+          .describe('Retire a permanent record too: its service is gone for good.'),
       }),
       output: ExternalOccupantTransitionOutcomeSchema,
       handler: async ({ input }) =>
@@ -83,6 +87,7 @@ export function appsPortCommands(
           request: ExternalOccupantTransitionRequestSchema.parse(
             JSON.parse(await readFile(input.request, 'utf8')),
           ),
+          permanent: input.permanent,
         }),
       present: ({ result, options }) =>
         options.json

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { isMissing } from '../../../../src/fs-presence.ts';
 import { nodeTargetRoot, underNodeRoot } from '../../../../src/node-target-root.ts';
-import type { RunEnvelopePolicy } from '../../run/envelope.ts';
+import type { RunEnvelopePolicy } from '../../run/envelope-contract.ts';
 
 /**
  * Environment variable that overrides the default path to the host memory layout receipt,

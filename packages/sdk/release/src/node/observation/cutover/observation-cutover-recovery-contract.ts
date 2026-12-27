@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Sha256HexSchema } from '../../../../../src/index.ts';
+import { Sha256HexSchema } from '../../../../../src/wire-primitives.ts';
 
 export const ObservationCutoverRecoveryRequestSchema = z.strictObject({
   receiptId: z.uuid(),

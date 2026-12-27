@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { canonicalDigest } from '../../src/index.ts';
+import { canonicalDigest } from '../../src/canonical-json.ts';
 import { NodeCliUsageError } from '../src/node/release/cli-arguments.ts';
 import { runPublicationCandidate } from '../src/publication/candidate-cli.ts';
 import { PublicationCandidateOutcomeSchema } from '../src/publication/candidate-contract.ts';

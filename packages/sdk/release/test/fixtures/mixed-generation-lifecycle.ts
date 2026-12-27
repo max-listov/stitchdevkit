@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import { canonicalDigest } from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
 import { MixedGenerationLifecycleEvidenceSchema } from '../../src/runtime/mixed-generation-conformance.ts';
 
 type MixedGenerationLifecycleEvidence = z.infer<

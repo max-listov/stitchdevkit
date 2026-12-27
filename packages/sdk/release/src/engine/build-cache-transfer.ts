@@ -11,7 +11,7 @@ import {
 } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { orNullWhenAbsent } from '../../../src/index.ts';
+import { orNullWhenAbsent } from '../../../src/fs-presence.ts';
 
 /** How the bytes of a cache reached their place, and how many of them there were. */
 export interface CacheTransfer {

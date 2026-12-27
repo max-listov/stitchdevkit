@@ -1,5 +1,6 @@
 import path from 'node:path';
-import { canonicalDigest, canonicalJson } from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import type { ProductionRuntimeTarget } from '../contract/runtime-manifest.ts';
 import {
   createActiveRuntimeManifestInventoryReader,

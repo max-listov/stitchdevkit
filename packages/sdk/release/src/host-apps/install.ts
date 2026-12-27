@@ -3,13 +3,14 @@ import { fileURLToPath } from 'node:url';
 import { orNullWhenAbsent } from '../../../src/fs-presence.ts';
 import { INSTALLED_COMMANDS } from '../node/commands/commands.ts';
 import { renameRouteLogOwner } from '../node/logs/log-generation-rename.ts';
-import { writeNodeProfileOnce } from '../node/policy/node-profile-migration.ts';
-import { NODE_POLICY_HISTORY_DIRECTORY } from '../node/policy/policy.ts';
 import { residentInstallTransaction } from '../node/resident/install-transaction.ts';
 import type { NodeRouteDomainPolicy } from '../node/route/domain-policy.ts';
 import { createDefaultNginxFragmentDriver } from '../node/route/driver.ts';
 import { computeProjectRouteLogDigestMappings } from '../node/route/logging.ts';
+import { takeOlderSettings } from '../node/settings/change.ts';
+import { nodeFolders } from '../node/settings/folders.ts';
 import { formatDevGenerationName } from '../node/update/dev-build.ts';
+import { registerInstalledDevkit } from '../node/update/program-registration.ts';
 import { NodeUpdateRefusal } from '../node/update/refusal.ts';
 import { withKernelFileLock } from '../system/kernel-file-lock.ts';
 import { readHostAppsCatalog } from './catalog.ts';
@@ -19,6 +20,7 @@ import type {
   SurfaceBinary,
 } from './install/contract.ts';
 import { prepareDarwinServices } from './install/darwin-units.ts';
+import { retireEarlierCommand } from './install/earlier-command.ts';
 import { prepareLinuxServices } from './install/linux-units.ts';
 import { publishNodePlane } from './install/node-plane.ts';
 import {
@@ -212,14 +214,16 @@ async function installHostAppsUnderLock(
   input.signal?.throwIfAborted();
   if (input.expectedAuthority && input.expectedAuthority.version !== version)
     throw new NodeUpdateRefusal('installer-version-mismatch');
+  /* What older versions keep in files of their own becomes the node's settings first: its profile is read from there. */
+  await takeOlderSettings(
+    nodeFolders({
+      platform,
+      targetRoot,
+      ...(input.homeDirectory ? { homeDirectory: input.homeDirectory } : {}),
+    }),
+  );
   const { profile, identity, residentReadInstalled, capabilityIds, routeLogRename } =
     await resolveInstalledProfile({ installer: input, platform, paths, version });
-  /* A node that predates node-profile/v1 gets the one it already lives by, before anything switches. */
-  await writeNodeProfileOnce({
-    configDir: path.dirname(paths.profileFile),
-    historyDir: path.join(paths.stateRoot, NODE_POLICY_HISTORY_DIRECTORY),
-    now: new Date(),
-  });
   const libraryRoot = paths.libraryRoot;
   await assertDevkitEntryOwned(paths);
   const retiredLinks = await retiredManagedCommandLinks({
@@ -339,6 +343,19 @@ async function installHostAppsUnderLock(
     residentPid: residentReadActivation.pid,
   });
   const reclaimedSurfaces = await commitAndReclaim({ transaction, libraryRoot, profile });
+  await retireEarlierCommand({
+    targetRoot,
+    ...(input.homeDirectory ? { homeDirectory: input.homeDirectory } : {}),
+  });
+  const installedDevkit = paths.nodeReleaseExecutables.devkit;
+  if (installedDevkit !== undefined) {
+    registerInstalledDevkit({
+      commandPath: installedDevkit,
+      targetRoot,
+      scope: 'node',
+      ...(input.homeDirectory ? { homeDirectory: input.homeDirectory } : {}),
+    });
+  }
   return buildReceipt({
     paths,
     surface: SURFACE,

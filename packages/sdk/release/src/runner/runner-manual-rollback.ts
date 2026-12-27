@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
-import { canonicalJson, readTextOrNull } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { readTextOrNull } from '../../../src/fs-presence.ts';
 import type { ReleaseAttemptNumber } from '../../../src/release-observability.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
 import {
@@ -36,7 +37,7 @@ import { assertCanonicalRuntimeRoot } from '../engine/runtime-root-canonical.ts'
 import { nodeObservationStateRootForContext } from '../host-apps/paths.ts';
 import { readHostAppsProfile } from '../host-apps/profile.ts';
 import { appendDeploymentJournalEvent } from '../node/observation/deployment-journal-append.ts';
-import { assertObservationJournalFollowed } from '../node/observation/journal-regression.ts';
+import { assertObservationJournalFollowed } from '../node/observation/journal-regression-read.ts';
 import { createNodeReleaseLifecycleBinding } from '../node/release/lifecycle-notifier.ts';
 import { projectLifecycleEventFromAttempt } from '../release/lifecycle-events.ts';
 import { deliverReleaseLifecycleNotification } from '../release/lifecycle-notification.ts';

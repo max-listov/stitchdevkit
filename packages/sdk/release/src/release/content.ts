@@ -1,6 +1,7 @@
 import { z } from 'zod';
-import { commandText, GitShaSchema, runFiniteCommand } from '../../../src/index.ts';
+import { commandText, runFiniteCommand } from '../../../src/command.ts';
 import { PassportRepositoryIdentitySchema } from '../../../src/passport-repository-identity.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import { REPOSITORY_CONTENT_MAX_BYTES } from '../engine/command.ts';
 import { ProductVersionSchema, parseProductVersion } from '../product/product-version.ts';
 import {

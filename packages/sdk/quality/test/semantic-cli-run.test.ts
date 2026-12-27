@@ -11,6 +11,7 @@ import type { ParticipantIdentityIssue } from '../src/participant-identity-audit
 import { templateNames } from '../src/policy-plugins.ts';
 import { RepositoryPolicySchema } from '../src/repository-content-contract.ts';
 import { ownerEnvironment } from './fixtures/owner-zone.ts';
+import { statedTask } from './fixtures/stated-task.ts';
 
 const environment = await ownerEnvironment();
 
@@ -39,7 +40,7 @@ async function project(files: Record<string, string>): Promise<string> {
   for (const [file, contents] of Object.entries(files)) {
     const target = path.join(root, file);
     await mkdir(path.dirname(target), { recursive: true });
-    await writeFile(target, contents);
+    await writeFile(target, statedTask(target, contents));
   }
   return root;
 }
@@ -108,7 +109,7 @@ describe('the command line as a whole', () => {
       const result = await cli(argv, root);
       expect(result.code).toBe(2);
       expect(result.err).toContain(
-        'Usage: devkit-quality <scan|check|connect|imports|policy|policy-profile|plugins|unused-deps|workspace-versions|rule-links|backlog|doc-blocks|evidence|epochs|declared-requirements|reply-to|stamp|plan-numbers|requirements-index|requirements-trace|stage-scope|gate-status|client-source-names|owner-leaks|prose-scripts|test>',
+        'Usage: devkit quality <scan|check|connect|imports|policy|policy-profile|plugins|unused-deps|workspace-versions|rule-links|backlog|doc-blocks|doc-views|evidence|epochs|declared-requirements|reply-to|stamp|plan-numbers|requirements-index|requirements-trace|stage-scope|gate-status|client-source-names|owner-leaks|prose-scripts|test>',
       );
     }
   });
@@ -122,7 +123,7 @@ describe('the command line as a whole', () => {
     const root = await project({});
     expect(await cli(['scan'], root)).toMatchObject({
       code: 2,
-      err: 'Usage: devkit-quality scan <file-or-directory> [...]',
+      err: 'Usage: devkit quality scan <file-or-directory> [...]',
     });
     expect((await cli(['update', 'src'], root)).code).toBe(2);
   });
@@ -175,7 +176,7 @@ describe('scan and check', () => {
     const root = await project({ 'src/a.ts': 'export const a = 1;\n' });
     expect(await cli(['check', 'src'], root)).toMatchObject({
       code: 2,
-      err: 'Usage: devkit-quality check [--private-names <file>] (what to scan is declared as rules.scan.roots in .passport.json)',
+      err: 'Usage: devkit quality check [--private-names <file>] (what to scan is declared as rules.scan.roots in .passport.json)',
     });
   });
 });
@@ -301,7 +302,7 @@ describe('stamp and reply-to', () => {
     expect((await cli(['stamp', 'a.md', '--report', 'r'], root)).code).toBe(2);
     const emptyReport = await cli(['stamp', 'a.md', '--report', ''], root);
     expect(emptyReport.code).toBe(2);
-    expect(emptyReport.err).toContain('Usage: devkit-quality stamp');
+    expect(emptyReport.err).toContain('Usage: devkit quality stamp');
     const participant = await cli(
       ['stamp', '--participant', 'role=implemented', 'a.md', 'b.md'],
       root,
@@ -318,7 +319,7 @@ describe('stamp and reply-to', () => {
     expect(help.code).toBe(0);
     expect(help.err).toBe('');
     for (const token of [
-      'Usage: devkit-quality stamp [--completed] [--created] <document...>',
+      'Usage: devkit quality stamp [--completed] [--created] <document...>',
       '--participant <fields>',
       '--participant-policy <policy>',
       '--project <project-key>',
@@ -437,7 +438,7 @@ describe('declared-requirements and epochs', () => {
       'epochs: 0 journal(s), 0 active, no findings',
     );
     expect((await cli(['epochs', '--help'], root)).out).toContain(
-      'Usage: devkit-quality epochs',
+      'Usage: devkit quality epochs',
     );
     /* The alarm's question about a journal directory that is not there is unreadable, never "not due". */
     const unreadable = await cli(
@@ -568,7 +569,7 @@ describe('the backlog command', () => {
   test('--help is answered before anything is read', async () => {
     const result = await cli(['backlog', '--help'], await project({}));
     expect(result.code).toBe(0);
-    expect(result.out).toContain('Usage: devkit-quality backlog [root] [options]');
+    expect(result.out).toContain('Usage: devkit quality backlog [root] [options]');
     expect(result.out).toContain('--audit-participants');
   });
 

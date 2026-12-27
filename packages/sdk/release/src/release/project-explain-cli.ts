@@ -6,6 +6,7 @@ import type { TrafficSwitchingExplanation } from '../contract/traffic-switching.
 import type { ComponentGraph } from '../plan/component-plan.ts';
 import { ReleaseUsageError } from '../runner/release-usage-error.ts';
 import type { ExecutionCapability } from '../system/execution-capability.ts';
+import { RELEASE_EXPLAIN_USAGE } from './command-usages.ts';
 import { buildReleaseExplain } from './project-explain.ts';
 import { diffReleaseExplain, formatReleaseExplainDiff } from './project-explain-diff.ts';
 import {
@@ -14,19 +15,6 @@ import {
 } from './project-explain-schema.ts';
 
 const MAX_EXPLAIN_BASELINE_BYTES = 10 * 1024 * 1024;
-
-export const RELEASE_EXPLAIN_USAGE = [
-  'Usage: explain [options]',
-  '',
-  '  --json               emit versioned JSON (release-explain/v1, or release-explain-diff/v1 with --diff)',
-  '  --diff <file>        compare the current release plan against a saved release-explain/v1 JSON baseline',
-  '  --node               ask the bound target node for nodeFacts and trafficSwitching',
-  '  --local              bind explain --node against this machine as the target node',
-  '  --help, -h           print this usage',
-  '',
-  'Without --diff, explain prints the release-explain/v1 JSON document and exits 0.',
-  'With --diff, explain exits 0 when unchanged and 1 when structural plan changes are found.',
-].join('\n');
 
 interface ExplainCliOptions {
   readonly help: boolean;

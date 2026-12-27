@@ -9,9 +9,9 @@ import type { SwitchedRouteEvidence } from './routing.ts';
  */
 export async function readSwitchedRouteEvidence(
   stateRoot: string,
-  policyFile: string = trafficSwitchNodeLayout().policyFile,
+  settingsDirectory: string = trafficSwitchNodeLayout().settingsDirectory,
 ): Promise<SwitchedRouteEvidence | undefined> {
-  const policy = await readTrafficSwitchNodePolicy(policyFile);
+  const policy = readTrafficSwitchNodePolicy(settingsDirectory);
   if (policy === null) return undefined;
   const registry = await readNodeRouteRegistry(stateRoot);
   return { listen: policy.listen, installed: registry.routes };

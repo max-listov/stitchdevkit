@@ -3,7 +3,8 @@ import { cp, mkdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
-import { canonicalJson, Sha256HexSchema } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import type { ReleasePrepareCache } from '../contract/adapters.ts';
 import type { RepositoryReleaseProject } from '../contract/project.ts';
 import { keyedCacheEntries } from './cache-entries.ts';
@@ -13,6 +14,7 @@ import {
   runStageCommand,
   STAGE_QUERY_TIMEOUT_MS,
 } from './command.ts';
+import { operatorLine } from './command-output.ts';
 import { installRelevantBytes } from './install-inputs.ts';
 import { pathExists } from './layout.ts';
 import {
@@ -191,7 +193,7 @@ export async function restorePrepareCache(input: {
   const lookupStartedAt = Date.now();
   if (!(await pathExists(cachePaths.root)) || !(await pathExists(cachePaths.manifest))) {
     timing(operations, 'lookup', lookupStartedAt);
-    console.log(`→ ${cache.id}: cold prepare cache`);
+    operatorLine(`→ ${cache.id}: cold prepare cache`);
     return {
       hit: false,
       key,
@@ -207,7 +209,7 @@ export async function restorePrepareCache(input: {
   }
   const knownCacheCostMs = knownManifestCost(manifest);
   if (manifest.coldPreparationDurationMs < cache.minimumColdPreparationDurationMs) {
-    console.log(
+    operatorLine(
       `→ ${cache.id}: prepare cache disabled because ${manifest.coldPreparationDurationMs}ms cold prepare is below ${cache.minimumColdPreparationDurationMs}ms minimum`,
     );
     return {
@@ -226,7 +228,7 @@ export async function restorePrepareCache(input: {
   }
   const acceptedRestoreBudgetMs = restoreBudget(manifest.coldPreparationDurationMs);
   if (knownCacheCostMs > acceptedRestoreBudgetMs) {
-    console.log(
+    operatorLine(
       `→ ${cache.id}: prepare cache disabled because known ${knownCacheCostMs}ms cost exceeds ${acceptedRestoreBudgetMs}ms warm budget`,
     );
     return {
@@ -331,7 +333,7 @@ export async function restorePrepareCache(input: {
         force: true,
       });
     }
-    console.log(
+    operatorLine(
       `→ ${cache.id}: prepare cache disabled after ${restoreDurationMs}ms restore exceeded ${acceptedRestoreBudgetMs}ms warm budget`,
     );
     return {
@@ -348,7 +350,7 @@ export async function restorePrepareCache(input: {
       }),
     };
   }
-  console.log(`✓ ${cache.id}: restored prepare cache ${key.slice(0, 12)}`);
+  operatorLine(`✓ ${cache.id}: restored prepare cache ${key.slice(0, 12)}`);
   return {
     hit: true,
     key,

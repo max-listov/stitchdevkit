@@ -3,18 +3,14 @@ import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { sha256Hex } from '../../../src/canonical-json.ts';
 import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
-import {
-  lstatOrNull,
-  orNullWhenAbsent,
-  readTextOrNull,
-} from '../../../src/fs-presence.ts';
+import { lstatOrNull, orNullWhenAbsent } from '../../../src/fs-presence.ts';
+import { NodeSettingsRefusal, readNodeSettings } from '../node/settings/node-settings.ts';
 import { trafficSwitchClient } from './client.ts';
 import { handOver, TRAFFIC_SWITCH_BUSY_WAIT_MS } from './node-handover.ts';
 import {
   renderTrafficSwitchUnits,
   type TrafficSwitchNodeLayout,
   type TrafficSwitchNodePolicy,
-  TrafficSwitchNodePolicySchema,
 } from './node-layout.ts';
 import {
   hostTrafficSwitchServiceProbe,
@@ -125,20 +121,32 @@ async function verifiedTrafficSwitchAsset(
   return bytes;
 }
 
-/** The node's declaration, or null when the node declares no switch. */
-export async function readTrafficSwitchNodePolicy(
-  file: string,
-): Promise<TrafficSwitchNodePolicy | null> {
-  const text = await readTextOrNull(file);
-  if (text === null) return null;
+/** What the node says about its switch, or null when it runs none. */
+export function readTrafficSwitchNodePolicy(
+  settingsDirectory: string,
+): TrafficSwitchNodePolicy | null {
   try {
-    return TrafficSwitchNodePolicySchema.parse(JSON.parse(text));
+    return (
+      readNodeSettings(settingsDirectory, (settings) => settings['traffic-switch']) ??
+      null
+    );
   } catch (error) {
+    if (!(error instanceof NodeSettingsRefusal)) throw error;
     throw new TrafficSwitchInstallRefusal(
       'traffic-switch-policy-unreadable',
-      `${file} is not a ${TrafficSwitchNodePolicySchema.shape.schema.value} declaration: ${error instanceof Error ? error.message : String(error)}`,
-      'Correct the declaration, or remove it to run no switch on this node',
+      error.message,
+      'Correct the setting traffic-switch, or reset it to run no switch on this node',
     );
+  }
+}
+
+/** The address of the node's switch for a port plan; a node without one, or one that cannot say, has none. */
+export function trafficSwitchListenOf(settingsDirectory: string): string | null {
+  try {
+    return readTrafficSwitchNodePolicy(settingsDirectory)?.listen ?? null;
+  } catch {
+    // tolerates: the switch is optional, and whatever starts it refuses an unreadable setting by name.
+    return null;
   }
 }
 
@@ -270,7 +278,7 @@ export async function applyTrafficSwitchNode(input: {
 }): Promise<TrafficSwitchApplyOutcome> {
   const { layout } = input;
   const systemctl = input.systemctl ?? hostSystemctl;
-  const policy = await readTrafficSwitchNodePolicy(layout.policyFile);
+  const policy = readTrafficSwitchNodePolicy(layout.settingsDirectory);
   if (policy === null)
     return {
       action: (await removeTrafficSwitchNode(layout, systemctl)) ? 'removed' : 'absent',
@@ -302,7 +310,7 @@ export async function applyTrafficSwitchNode(input: {
   if (bytes === null && !installed)
     throw new TrafficSwitchInstallRefusal(
       'traffic-switch-asset-missing',
-      `${layout.policyFile} declares the switch, and this update carries no switch asset for the machine`,
+      'the setting traffic-switch asks for the switch, and this update carries no switch asset for the machine',
       'Update from a signed GitHub release, which carries the asset for linux-amd64 and linux-arm64',
     );
   const firstInstall =

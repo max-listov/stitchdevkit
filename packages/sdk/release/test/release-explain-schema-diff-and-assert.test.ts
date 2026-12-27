@@ -2,30 +2,37 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { bunApi, bunWorker, defineApp } from '../src/app/define-app.ts';
 import { expandApp } from '../src/app/expand-app.ts';
-import { bunApi, bunWorker, defineApp } from '../src/app/index.ts';
+import type { DefineManagedApplicationReleaseInput } from '../src/managed-application/managed-application-release.ts';
+import { defineManagedApplicationRelease } from '../src/managed-application/managed-application-release.ts';
+import { bunApiRole, nextAppRole } from '../src/managed-application/role-presets.ts';
+import { httpAvailabilityMeasurement } from '../src/release/availability-http.ts';
+import { runReleaseProjectCommand } from '../src/release/project-command.ts';
+import {
+  buildReleaseExplain,
+  explainReleaseProject,
+} from '../src/release/project-explain.ts';
 import {
   assertReleasePlan,
-  buildReleaseExplain,
-  bunApiRole,
-  defineManagedApplicationRelease,
-  diffReleaseExplain,
-  explainReleaseProject,
-  formatReleaseExplainDiff,
-  httpAvailabilityMeasurement,
   inspectReleasePlan,
-  NODE_ANSWERED_FIELDS,
-  nextAppRole,
-  parseReleaseExplain,
+} from '../src/release/project-explain-assert.ts';
+import type { ReleasePlanExpectation } from '../src/release/project-explain-assert-contract.ts';
+import {
+  diffReleaseExplain,
+  formatReleaseExplainDiff,
+} from '../src/release/project-explain-diff.ts';
+import {
   RELEASE_EXPLAIN_DIFF_SCHEMA,
-  RELEASE_EXPLAIN_SCHEMA,
   ReleaseExplainDiffSchema,
+} from '../src/release/project-explain-diff-schema.ts';
+import {
+  NODE_ANSWERED_FIELDS,
+  parseReleaseExplain,
+  RELEASE_EXPLAIN_SCHEMA,
   ReleaseExplainReaderSchema,
   ReleaseExplainSchema,
-  type ReleasePlanExpectation,
-  runReleaseProjectCommand,
-} from '../src/index.ts';
-import type { DefineManagedApplicationReleaseInput } from '../src/managed-application/managed-application-release.ts';
+} from '../src/release/project-explain-schema.ts';
 
 const tempRoot = temporaryRoots();
 

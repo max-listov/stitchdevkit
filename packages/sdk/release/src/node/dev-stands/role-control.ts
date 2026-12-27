@@ -1,4 +1,4 @@
-import { commandText, runFiniteCommand } from '../../../../src/index.ts';
+import { commandText, runFiniteCommand } from '../../../../src/command.ts';
 import { parsePropertyRecords, scalarProperty } from '../../foreign-text/systemctl.ts';
 import type { HostAppsSystemdObservation } from '../../host-apps/driver-contract.ts';
 import type {

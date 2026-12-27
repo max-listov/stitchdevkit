@@ -1,9 +1,9 @@
 import { type HeldQueueRun, parseHeldQueueRun } from '../node/held-run.ts';
-import { readRunAdmissions } from './admission.ts';
 import {
   admissionProcessIsHeld,
   type ProcessInstanceProbe,
 } from './admission-process.ts';
+import { readRunAdmissions } from './admission-registry.ts';
 import { probeRunHolderLease } from './queue-lease.ts';
 
 /**

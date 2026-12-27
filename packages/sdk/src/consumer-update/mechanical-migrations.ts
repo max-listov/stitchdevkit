@@ -71,7 +71,7 @@ async function migratePassport(
 
   const reasons: string[] = [];
   if (planned.passport?.applied)
-    reasons.push(`removed retired ${planned.passport.removed}`);
+    reasons.push(`removed retired ${planned.passport.removed.join(', ')}`);
   if (planned.vocabulary?.applied) {
     reasons.push(`declared ${planned.vocabulary.declared}`);
   }
@@ -289,7 +289,7 @@ export interface RunConsumerMechanicalMigrationsInput {
   includeQualityPlugins?: boolean | undefined;
   /** Override quality package root (defaults to consumer's installed stitchdevkit/quality, then running DevKit). */
   qualityPackageRoot?: string | undefined;
-  /** Optional runner to execute the installed `devkit-quality plugins` command during `apply`. */
+  /** Optional runner to execute the installed `devkit quality plugins` command during `apply`. */
   runQualityPlugins?: ((relativeDirectory: string) => Promise<void>) | undefined;
 }
 

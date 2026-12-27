@@ -3,7 +3,6 @@ import path from 'node:path';
 import { z } from 'zod';
 import { devkitVersion } from '../../../src/devkit-version.ts';
 import { statOrNull } from '../../../src/fs-presence.ts';
-import { nodeTargetRoot } from '../../../src/node-target-root.ts';
 import { devkitPackageRoot } from '../../../src/package-root.ts';
 import {
   compareSemanticVersions,
@@ -17,6 +16,8 @@ import {
   formatDevStandZodIssues,
 } from './contract.ts';
 import { devStandFromApp, isAppDeclarationCandidate } from './from-app.ts';
+import { standNodePlaces } from './node-places.ts';
+import type { DevStandPage } from './open-page.ts';
 import {
   findInstalledDevkitManifest,
   loadDevStandModuleViaBunSubprocess,
@@ -42,6 +43,8 @@ interface LoadedDevStandDeclaration extends DiscoveredDevStandConfig {
   fromApp?: boolean;
   developmentIdentity?: ReleaseObservationIdentity;
   issuedPorts?: Record<string, number>;
+  /** The page of an application a person opens; absent when it has none. */
+  page?: DevStandPage;
 }
 
 async function resolveProjectRootForExplicitConfig(configFile: string): Promise<string> {
@@ -108,7 +111,7 @@ export async function findDevStandConfig(input: {
 
 /**
  * Verify that when `stitchdevkit` is installed in the declaration's `node_modules` ancestry,
- * it points to the exact same physical package installation as the running `devkit-dev` CLI.
+ * it points to the exact same physical package installation as the running `devkit dev` CLI.
  */
 async function verifyDevStandDevkitMatch(input: {
   configFile: string;
@@ -126,7 +129,7 @@ async function verifyDevStandDevkitMatch(input: {
   );
   throw new DevStandRunnerRefusal(
     'dev-stand-devkit-mismatch',
-    `declaration imports stitchdevkit ${declaredVersion.success ? declaredVersion.data.version : '(version unreadable)'} from ${declaredRoot}, while devkit-dev ${version} runs from ${runningRoot}; run the devkit-dev from the same installation`,
+    `declaration imports stitchdevkit ${declaredVersion.success ? declaredVersion.data.version : '(version unreadable)'} from ${declaredRoot}, while devkit dev ${version} runs from ${runningRoot}; run the devkit dev from the same installation`,
   );
 }
 
@@ -155,7 +158,7 @@ async function readInstalledDevkitVersion(configFile: string): Promise<string | 
  * Discover, verify DevKit installation alignment, evaluate and validate `devkit.dev.ts`.
  *
  * The declaration is evaluated in a bounded `bun` subprocess on every surface, the compiled host
- * binary and a project's own `node_modules/.bin/devkit-dev` alike: its imports resolve from the
+ * binary and a project's own `node_modules/.bin/devkit` alike: its imports resolve from the
  * repository's `node_modules`, and whatever it prints while it is evaluated stays out of this
  * process's standard output, which `--json` hands to a machine reader.
  */
@@ -165,6 +168,8 @@ export async function loadDevStandDeclaration(input: {
   bunPath?: string;
   policyDir?: string;
   stateRoot?: string;
+  /** The home of the account a node on macOS belongs to; the one of this process when absent. */
+  homeDir?: string;
   persistReservations?: boolean;
   platform?: NodeJS.Platform;
   skipDevkitCheck?: boolean;
@@ -185,9 +190,15 @@ export async function loadDevStandDeclaration(input: {
     });
   }
 
+  const places = () =>
+    standNodePlaces({
+      platform: input.platform,
+      ...(input.homeDir === undefined ? {} : { homeDir: input.homeDir }),
+    });
+  const policyDir = input.policyDir ?? places().policyDir;
   const bunExecutable = await resolveBunForDeclarationLoader({
     ...(input.bunPath !== undefined ? { bunPath: input.bunPath } : {}),
-    ...(input.policyDir !== undefined ? { policyDir: input.policyDir } : {}),
+    policyDir,
   });
   const evaluated = await loadDevStandModuleViaBunSubprocess({
     projectRoot: discovered.projectRoot,
@@ -202,18 +213,11 @@ export async function loadDevStandDeclaration(input: {
     );
   }
   if (isAppDeclarationCandidate(candidate)) {
-    const root = nodeTargetRoot({});
-    const defaultPolicyDir =
-      root === '/' ? '/etc/stitchdevkit' : path.join(root, 'etc/stitchdevkit');
-    const defaultStateRoot =
-      root === '/'
-        ? '/var/lib/stitchdevkit/apps'
-        : path.join(root, 'var/lib/stitchdevkit/apps');
     const derived = await devStandFromApp({
       candidate,
       projectRoot: discovered.projectRoot,
-      policyDir: input.policyDir ?? defaultPolicyDir,
-      stateRoot: input.stateRoot ?? defaultStateRoot,
+      policyDir,
+      stateRoot: input.stateRoot ?? places().stateRoot,
       persistReservations: input.persistReservations ?? false,
       ...(input.platform !== undefined ? { platform: input.platform } : {}),
     });
@@ -223,6 +227,7 @@ export async function loadDevStandDeclaration(input: {
       fromApp: true,
       developmentIdentity: derived.identity,
       issuedPorts: derived.issuedPorts,
+      ...(derived.page === null ? {} : { page: derived.page }),
     };
   }
   const parsed = DevStandDeclarationSchema.safeParse(candidate);
@@ -238,7 +243,7 @@ export async function loadDevStandDeclaration(input: {
         runningVersion.success &&
         compareSemanticVersions(declaredVersion, runningVersion.data) > 0
       ) {
-        versionHint = `; repository uses stitchdevkit ${declaredVersion} while global devkit-dev is ${runningVersion.data} — update the host surface with \`devkit update\` or run \`bun x devkit-dev\``;
+        versionHint = `; repository uses stitchdevkit ${declaredVersion} while global devkit dev is ${runningVersion.data} — update the host surface with \`devkit update\` or run \`bun x devkit dev\``;
       }
     }
     throw new DevStandRunnerRefusal(

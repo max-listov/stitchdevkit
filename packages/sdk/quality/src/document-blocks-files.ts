@@ -9,7 +9,7 @@ import {
   type DocumentBlockFinding,
 } from './document-blocks/check.ts';
 import { declaredDocumentBlocks } from './document-blocks-declared.ts';
-import { readPassport } from './passport.ts';
+import { readPassportForCatalog } from './passport.ts';
 import { declaredLayout } from './passport-content.ts';
 import { resolveDocumentationRoots } from './repository-layout.ts';
 import { DEFAULT_DOCUMENTATION_ROOTS } from './repository-layout-schema.ts';
@@ -75,7 +75,7 @@ async function resolveDefaultMarkdownFiles(input: {
   readonly root: string;
   readonly documentationRoots?: readonly string[];
 }): Promise<string[]> {
-  const passport = await readPassport(input.root);
+  const passport = await readPassportForCatalog(input.root);
   const layout = passport === null ? null : declaredLayout(passport);
   const declaredDocs =
     input.documentationRoots ?? layout?.documentationRoots ?? DEFAULT_DOCUMENTATION_ROOTS;
@@ -108,7 +108,8 @@ export async function inspectDocumentBlocks(input: {
 }): Promise<DocumentBlocksInspectionReport> {
   const root = path.resolve(input.root);
   const extraSchemas =
-    input.extraSchemas ?? (await declaredDocumentBlocks(root, await readPassport(root)));
+    input.extraSchemas ??
+    (await declaredDocumentBlocks(root, await readPassportForCatalog(root)));
   const files: string[] = [];
 
   if (input.targets !== undefined && input.targets.length > 0) {

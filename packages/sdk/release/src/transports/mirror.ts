@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { z } from 'zod';
-import { parseJsonOrNull } from '../../../src/index.ts';
+import { parseJsonOrNull } from '../../../src/json-text.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import type { ComponentReleasePlan } from '../plan/component-plan-contract.ts';
 import { formatReleaseResult } from '../release/result.ts';

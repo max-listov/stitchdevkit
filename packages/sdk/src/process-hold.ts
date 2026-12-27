@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { link, lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { isProcessRunning } from 'stitchkit/process';
 import { isMissing } from './fs-presence.ts';
-import { errnoCodeOf, processAlive } from './os-errno.ts';
+import { errnoCodeOf } from './os-errno.ts';
 
 /**
  * A hold on a name among processes that share a directory: one `mkdir` takes it, a `pid` file
@@ -61,7 +62,7 @@ export async function releaseHold(hold: string): Promise<void> {
  */
 export async function clearDeadHold(hold: string): Promise<boolean> {
   const holder = await holderOf(hold);
-  if (holder === null || processAlive(holder)) return false;
+  if (holder === null || isProcessRunning(holder)) return false;
   const aside = `${hold}.cleared-${process.pid}-${randomUUID()}`;
   try {
     await rename(hold, aside);

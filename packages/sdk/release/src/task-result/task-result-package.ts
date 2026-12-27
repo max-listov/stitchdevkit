@@ -3,7 +3,8 @@ import path from 'node:path';
 import { z } from 'zod';
 import { TaskResultIncludedFileSchema } from '../../../quality/src/task-result-contract.ts';
 import { sha256Hex } from '../../../src/canonical-json.ts';
-import { overranCommandBound, runFiniteCommand } from '../../../src/index.ts';
+import { runFiniteCommand } from '../../../src/command.ts';
+import { overranCommandBound } from '../../../src/command-error.ts';
 
 export const TASK_RESULT_ARCHIVE_MAX_BYTES = 64 * 1024 * 1024;
 export function taskResultBytesDigest(bytes: Uint8Array): string {

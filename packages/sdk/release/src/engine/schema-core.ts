@@ -6,10 +6,7 @@ import {
   UtcInstantSchema,
 } from '../../../src/wire-primitives.ts';
 import { SourceGateOperationSchema } from '../build/source-gate-timing.ts';
-
-/** Operator-owned correlation identity. It is evidence only, never release policy. */
-export const ReleaseInvocationIdSchema = z.uuid();
-export type ReleaseInvocationId = z.infer<typeof ReleaseInvocationIdSchema>;
+import { ReleaseInvocationIdSchema } from '../contract/observation.ts';
 
 export const ReleaseCommandSchema = z.enum([
   'auto',
@@ -86,8 +83,8 @@ const DirectGateProvenanceSchema = z.object({
   invocationId: ReleaseInvocationIdSchema,
   executor: z.literal('operator-node'),
   /**
-   * The green run of the same tree this release counted instead of running its source gates
-   * again (`findSourceGateProof`). Absent when this invocation ran them.
+   * The green run of the same tree, or of that tree before DevKit wrote the version into it, this
+   * release counted instead of running its source gates again (`findSourceGateProof`). Absent when this invocation ran them.
    */
   reusedFrom: z
     .object({ runId: z.string().min(1), recordedAt: UtcInstantSchema })

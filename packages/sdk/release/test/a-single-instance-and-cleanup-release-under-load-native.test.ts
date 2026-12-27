@@ -19,7 +19,6 @@ import { placementsFromPassport } from '../src/release/passport-read.ts';
 import { createProductionRuntimeManifest } from '../src/runtime/manifest-build.ts';
 import { trafficSwitchClient } from '../src/traffic-switch/client.ts';
 import {
-  freePorts,
   runSwitchLoad,
   SWITCH_LOAD_HOST,
   SWITCH_RESTART_GAP_MS,
@@ -58,7 +57,12 @@ async function setupNativeSwitchRelease(input: {
 }) {
   const node = await installedProbeNode(roots, await asset('first'));
   const listeners = new SwitchListeners();
-  const [api, web, apiStandby, webStandby] = freePorts();
+  const [api, web, apiStandby, webStandby] = [
+    listeners.issue(),
+    listeners.issue(),
+    listeners.issue(),
+    listeners.issue(),
+  ];
   const canonical = { API_PORT: String(api), WEB_PORT: String(web) };
   const standby = { API_PORT: String(apiStandby), WEB_PORT: String(webStandby) };
   const runtimeRoot = await roots('switch-native-load-');

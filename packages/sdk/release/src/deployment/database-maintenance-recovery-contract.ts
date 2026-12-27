@@ -1,6 +1,10 @@
 import { ProcessInstanceSchema } from 'stitchkit/process';
 import { z } from 'zod';
-import { GitShaSchema, Sha256HexSchema, UtcInstantSchema } from '../../../src/index.ts';
+import {
+  GitShaSchema,
+  Sha256HexSchema,
+  UtcInstantSchema,
+} from '../../../src/wire-primitives.ts';
 import {
   DatabaseMaintenanceEvidenceSchema,
   DatabaseMaintenanceJournalSchema,

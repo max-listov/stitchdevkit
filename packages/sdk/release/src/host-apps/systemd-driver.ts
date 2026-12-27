@@ -11,6 +11,7 @@ import {
 } from '../engine/command.ts';
 import {
   isJournalctlEmptyNamespaceExit,
+  isJournalctlNoMatchExit,
   journalCursorOf,
 } from '../foreign-text/journalctl.ts';
 import {
@@ -19,6 +20,7 @@ import {
   scalarProperty,
 } from '../foreign-text/systemctl.ts';
 import { verifyInstalledNodeRuntimeLauncher } from '../runtime/node-runtime-store.ts';
+import { launchedFile } from '../supervisor/named-launcher-files.ts';
 import type { HostAppsDriver, HostAppsSystemdObservation } from './driver-contract.ts';
 import {
   formatJournalctlSinceUtc,
@@ -29,6 +31,7 @@ import {
 import { TIMER_OBSERVATION_PROPERTIES, timerObservation } from './scheduled-row.ts';
 import {
   nullableInteger,
+  primaryExecStartPath,
   SYSTEMD_OBSERVATION_PROPERTIES,
   systemdDurationUsec,
   systemdEffectiveBindingMatches,
@@ -105,7 +108,9 @@ async function readSystemdJournal(
       exit: 'judge',
     },
   });
-  if (result.exitCode !== 0) {
+  const matchedNothing =
+    (grep || cursor !== undefined) && isJournalctlNoMatchExit(result);
+  if (result.exitCode !== 0 && !matchedNothing) {
     if (namespace && isJournalctlEmptyNamespaceExit(result)) {
       return { status: 'ok', lines: [], entries: [], cursor: cursor ?? null };
     }
@@ -128,7 +133,7 @@ async function readSystemdJournal(
     cursor && filtered.length > lines
       ? (selected.at(-1)?.cursor ?? parsed.tailCursor ?? cursor)
       : (parsed.tailCursor ?? cursor ?? null);
-  if (nextCursor === null && sinceInstant !== null && !cursor) {
+  if (nextCursor === null && (sinceInstant !== null || grep) && !cursor) {
     const anchor = await capture({
       command: 'journalctl',
       args: [
@@ -364,11 +369,14 @@ export function createDefaultHostAppsDriver(
         }
       }
       const launcherMatches = await verifyBootLauncher(input);
+      const execStart = scalarProperty(fields, 'ExecStart') ?? '';
+      const program = primaryExecStartPath(execStart);
       return (
         digest === input.unitFragmentSha256 &&
         launcherMatches &&
         systemdEffectiveBindingMatches({
-          execStart: scalarProperty(fields, 'ExecStart') ?? '',
+          execStart,
+          launched: program === null ? null : await launchedFile(program),
           environmentFiles: fields.get('EnvironmentFiles') ?? [],
           executable: input.executable,
           environmentFile: input.environmentFile,

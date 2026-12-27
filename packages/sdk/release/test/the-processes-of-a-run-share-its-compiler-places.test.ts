@@ -28,7 +28,7 @@ import { parseRunArguments } from '../src/node/run-place-args.ts';
 import { runInNodePlace } from '../src/node/run-place-command.ts';
 
 /*
- * `devkit-run -- bun test --parallel=N` started N processes, and each held its own three compiler
+ * `devkit run -- bun test --parallel=N` started N processes, and each held its own three compiler
  * places, so a run could hold 3N compilers at once. A run now names one directory of places for
  * every process it starts, as many as its memory takes at what a compiler weighs.
  */
@@ -210,7 +210,8 @@ describe('the processes of one run share its compiler places', () => {
 
   test('the next run of the command weighs a place by what this one measured', async () => {
     const fixture = await project({
-      holdMs: 1_150,
+      /* The weight sampler ticks every second; hold past two intervals so load jitter cannot miss it. */
+      holdMs: 2_200,
       allocMb: 96,
       fileNames: ['a'],
       probesPerFile: 1,

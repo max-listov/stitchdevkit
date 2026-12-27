@@ -13,7 +13,7 @@ import {
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { untilRead } from '../../../../test/fixtures/until.ts';
-import { writeFileExactMode } from '../../src/index.ts';
+import { writeFileExactMode } from '../../src/exact-mode-file.ts';
 import { defineDevStand } from '../src/dev-stand/contract.ts';
 import { createDefaultDevStandHostDriver } from '../src/dev-stand/host-driver.ts';
 import { upDevStand } from '../src/dev-stand/lifecycle.ts';
@@ -76,10 +76,13 @@ nativeTest(
         },
       ],
     });
+    /* The links that name the processes lie here, and the account of the stand starts through them. */
+    const stateRoot = await roots.shortRoot('devkit-probe-state-');
+    await chmod(stateRoot, 0o755);
     const driver = createDefaultDevStandHostDriver({
       systemdUnitDir: '/etc/systemd/system',
       policyDir: await roots('dev-stand-policy-'),
-      stateRoot: await roots('dev-stand-state-'),
+      stateRoot,
     });
     const service = `${id}-sweep-dev.service`;
     const timer = `${id}-sweep-dev.timer`;

@@ -17,6 +17,12 @@ import { z } from 'zod';
 import { fileSha256 } from '../../../src/file-sha256.ts';
 import { OffsetInstantSchema } from '../../../src/wire-primitives.ts';
 import { InstallableReleaseError } from './error.ts';
+import {
+  installerProgramName,
+  type ProductInstallerDeclaration,
+  readInstallerDeclaration,
+  renderProductInstaller,
+} from './installer.ts';
 import { verifyInstallableRelease } from './verify.ts';
 
 /** What the product says about its release; the files themselves say the rest. */
@@ -27,7 +33,9 @@ export const InstallableReleaseDeclarationSchema = z.strictObject({
   /** What has to be on the machine first, each at least in this version. */
   requires: z.array(ProductRequirementSchema).default([]),
   /** Every file of the folder. `install.sh` may be left out: it is `installer`, `any`, `any`. */
-  assets: z.array(ProductReleaseAssetSchema.omit({ sha256: true, bytes: true })),
+  assets: z
+    .array(ProductReleaseAssetSchema.omit({ sha256: true, bytes: true }))
+    .default([]),
   /**
    * Fields of the product's own, written into `manifest.json` beside those of the contract. A reader
    * of the contract passes over them; none may take a name the contract uses.
@@ -173,10 +181,26 @@ export function productFields(
     );
 }
 
-export interface SealInstallableReleaseOptions {
-  /** The folder with the archives and `install.sh`; the three files of the seal are written into it. */
+/** Whose release it is: a product with an `install.sh` of its own, or one that declares the common one. */
+type ReleaseOwner =
+  | { readonly product: ProductDescription; readonly installer?: undefined }
+  | {
+      /**
+       * What the product says about its installer. The seal writes `install.sh` into the folder and
+       * lists the programs itself, so `release.assets` names only what else is there.
+       */
+      readonly installer: ProductInstallerDeclaration;
+      readonly product?: undefined;
+      /**
+       * Seal the programs that are there. A release without a program of a declared system is
+       * refused otherwise: only a build for one's own machines may lack one.
+       */
+      readonly partial?: boolean;
+    };
+
+export type SealInstallableReleaseOptions = ReleaseOwner & {
+  /** The folder with the built files; the three files of the seal are written into it. */
   readonly folder: string;
-  readonly product: ProductDescription;
   readonly release: InstallableReleaseDeclaration;
   /**
    * The private keys, PEM, one for every key that signs. Without any the release stays unsigned:
@@ -188,12 +212,44 @@ export interface SealInstallableReleaseOptions {
    * A key left out is a spare: readers know it already, and its private half stays where it is kept.
    */
   readonly signWith?: readonly string[];
-}
+};
 
 export interface SealedInstallableRelease {
   readonly manifest: ProductReleaseManifest;
   /** Ids of the keys it is signed with, in the order of the signatures; empty when unsigned. */
   readonly signedWith: readonly string[];
+}
+
+/** Write the common `install.sh` and list the program of every declared system. */
+async function commonInstaller(
+  folder: string,
+  declaration: ProductInstallerDeclaration,
+  version: string,
+  partial: boolean,
+): Promise<z.output<typeof InstallableReleaseDeclarationSchema>['assets']> {
+  const { product, systems, partsOf } = readInstallerDeclaration(declaration);
+  const there = await releaseFiles(folder);
+  const programs = systems.map((system) => {
+    const [platform = '', arch = ''] = system.split('-');
+    const parts = partsOf(system);
+    const name = installerProgramName(parts, system, version);
+    const kind = parts.entry === undefined ? 'program' : 'archive';
+    return { asset: { name, platform, arch, kind } };
+  });
+  const absent = programs.filter(({ asset }) => !there.includes(asset.name));
+  if (absent.length === programs.length || (absent.length > 0 && !partial))
+    throw new InstallableReleaseError(
+      'installable-release-incomplete',
+      `${folder} lacks ${absent.map(({ asset }) => asset.name).join(', ')}; a release of ${product.id} has a program for every system it declares`,
+    );
+  await writeFileAtomic(
+    path.join(folder, PRODUCT_RELEASE_FILES.installer),
+    renderProductInstaller(declaration),
+    { mode: 0o755 },
+  );
+  return programs
+    .filter((program) => !absent.includes(program))
+    .map(({ asset }) => asset);
 }
 
 /**
@@ -205,7 +261,9 @@ export async function sealInstallableRelease(
   options: SealInstallableReleaseOptions,
 ): Promise<SealedInstallableRelease> {
   const folder = path.resolve(options.folder);
-  const product = ProductDescriptionSchema.parse(options.product);
+  const product = ProductDescriptionSchema.parse(
+    options.installer?.product ?? options.product,
+  );
   const declared = InstallableReleaseDeclarationSchema.safeParse(options.release);
   if (!declared.success)
     throw new InstallableReleaseError(
@@ -215,10 +273,21 @@ export async function sealInstallableRelease(
   const pems = options.privateKeys ?? [];
   const keys = pems.length === 0 ? [] : signingKeys(product, pems, options.signWith);
 
+  const assets = [
+    ...(options.installer
+      ? await commonInstaller(
+          folder,
+          options.installer,
+          declared.data.version,
+          options.partial === true,
+        )
+      : []),
+    ...declared.data.assets,
+  ];
   const files = await releaseFiles(folder);
-  const listed = declared.data.assets.some((asset) => asset.name === INSTALLER_ASSET.name)
-    ? declared.data.assets
-    : [...declared.data.assets, INSTALLER_ASSET];
+  const listed = assets.some((asset) => asset.name === INSTALLER_ASSET.name)
+    ? assets
+    : [...assets, INSTALLER_ASSET];
   const missing = listed.find((asset) => !files.includes(asset.name));
   if (missing)
     throw new InstallableReleaseError(

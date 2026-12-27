@@ -1,11 +1,12 @@
 import { z } from 'zod';
-import { GitShaSchema } from '../../../src/index.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
+import { DnsRecordSchema } from '../node/address/issue-address.ts';
 import { ReleaseCommandResultSchema } from '../release/result-schema.ts';
 import { formatCliError } from './errors.ts';
 import { FailedRoleLogTailSchema } from './failed-role-logs.ts';
 
 export const DevkitSetupStageSchema = z.strictObject({
-  stage: z.enum(['bind', 'first-host', 'env', 'deploy']),
+  stage: z.enum(['bind', 'address', 'first-host', 'env', 'deploy']),
   status: z.enum(['succeeded', 'skipped', 'failed']),
   detail: z.string().min(1),
 });
@@ -19,6 +20,10 @@ export const DevkitSetupOutputSchema = z.strictObject({
   target: z.string().min(1),
   activeSha: GitShaSchema.nullable(),
   stages: z.array(DevkitSetupStageSchema),
+  /** Where the release is opened, for the names the node issued a certificate for. */
+  addresses: z.array(z.url()).optional(),
+  /** The records to add where the domain is managed, when a name does not lead to the node yet. */
+  records: z.array(DnsRecordSchema).optional(),
   code: z.string().min(1).optional(),
   reason: z.string().min(1).optional(),
   nextCommand: z.string().min(1).optional(),
@@ -32,9 +37,10 @@ export const DEVKIT_SETUP_USAGE = [
   '',
   'Perform the complete first release of a project in one command:',
   '  1. bind        bind environment to a node (if not already bound)',
-  '  2. first-host  provision runtime/state roots, bare repository, and registries',
-  '  3. env         install or verify the deployment environment file (mode 0600)',
-  '  4. deploy      run target gates, build, activate, and verify (with productRelease, run `devkit verify --gate .` first)',
+  '  2. address     give the site its names on the node, with a certificate (tls.owner node-issued)',
+  '  3. first-host  provision runtime/state roots, bare repository, and registries',
+  '  4. env         install or verify the deployment environment file (mode 0600)',
+  '  5. deploy      run target gates, build, activate, and verify (with productRelease, run `devkit verify --gate .` first)',
   '',
   'Options:',
   '  --node <ssh-alias>   Node alias to bind when no binding exists yet',
@@ -110,8 +116,14 @@ export function renderSetupHuman(output: DevkitSetupOutput): string {
   ];
   if (output.status === 'succeeded') {
     if (output.activeSha) lines.push(`Active release: ${output.activeSha.slice(0, 7)}`);
+    for (const address of output.addresses ?? []) lines.push(`Open: ${address}`);
     return lines.join('\n');
   }
+  if (output.records && output.records.length > 0)
+    lines.push(
+      'DNS records to add:',
+      ...output.records.map(({ name, type, value }) => `  ${name}  ${type}  ${value}`),
+    );
   lines.push(
     formatCliError({
       command: 'setup',

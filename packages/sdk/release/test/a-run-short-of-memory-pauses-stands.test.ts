@@ -19,12 +19,14 @@ import {
 import {
   pauseStandsForRun,
   RELEASE_MEMORY_PAUSES,
+  readReleaseMemory,
   recoverReleaseMemoryPause,
 } from '../src/node/memory/stand-pause.ts';
 import type { SystemdStandControl } from '../src/node/memory/systemd-stand-control.ts';
 import { withNodeRunPlace } from '../src/node/run-place.ts';
 import { takeNodeRunPlace } from '../src/node/run-place-acquire.ts';
 import { readNodeMemoryPauses } from '../src/run/node-memory-pauses.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 
 const tempRoot = temporaryRoots();
 const managedTest = testRequiring(MISSING_RUN_MANAGER);
@@ -67,18 +69,20 @@ function fakeSystemd(input: { online: string[]; held?: string[] }): {
 }
 
 async function writePolicy(policyDir: string) {
-  await writeFile(
-    path.join(policyDir, 'release-memory.json'),
-    JSON.stringify({
-      schema: 'release-memory/v1',
-      pauseSystemd: [
-        { unit: 'dev-frontend.service', reason: 'dev server holds 3 GiB' },
-        { unit: 'dev-backend.service', reason: 'dev API holds 1 GiB' },
-      ],
-      keepSystemd: [{ unit: 'dev-worker.service', reason: 'slow stop timeout' }],
-      systemdSlice: 'dev-stands.slice',
-    }),
-  );
+  await writeNodeSettings(policyDir, {
+    'pause-stands': {
+      'dev-frontend.service': 'dev server holds 3 GiB',
+      'dev-backend.service': 'dev API holds 1 GiB',
+    },
+    'keep-stands': { 'dev-worker.service': 'slow stop timeout' },
+    'stand-slice': 'dev-stands.slice',
+  });
+}
+
+function writtenPolicy(policyDir: string) {
+  const memory = readReleaseMemory(policyDir);
+  if (memory === null) throw new Error('the node of the test names no stands');
+  return memory;
 }
 
 describe('a heavy run short of memory from stands pauses them like a release', () => {
@@ -381,7 +385,7 @@ describe('a heavy run short of memory from stands pauses them like a release', (
       await mkdir(policyDirectory, { recursive: true });
       await mkdir(stateRoot, { recursive: true });
 
-      const profileFile = path.join(policyDirectory, 'apps-profile.json');
+      const profileFile = path.join(policyDirectory, 'profile.json');
       await writeFile(
         profileFile,
         JSON.stringify({
@@ -392,20 +396,14 @@ describe('a heavy run short of memory from stands pauses them like a release', (
           stateRoot,
         }),
       );
-      await writeFile(
-        path.join(policyDirectory, 'run-envelope.json'),
-        JSON.stringify({
-          schema: 'node-run-envelope/v2',
-          policy: {
-            admissionRoot: stateRoot,
-            concurrentRuns: 1,
-            budget: { memoryMb: 8_192, cpuPercent: 100, scratchMb: 1_024 },
-            ...(AVAILABLE_RUN_MANAGER === 'system'
-              ? { placement: { manager: 'system', slice: 'system.slice' } }
-              : {}),
-          },
-        }),
-      );
+      await writeNodeSettings(policyDirectory, {
+        'queue-folder': stateRoot,
+        places: 1,
+        'run-budget': { memoryMb: 8_192, cpuPercent: 100, scratchMb: 1_024 },
+        ...(AVAILABLE_RUN_MANAGER === 'system'
+          ? { 'run-slice': { slice: 'system.slice' } }
+          : {}),
+      });
       await writePolicy(policyDirectory);
 
       const fake = fakeSystemd({
@@ -560,9 +558,7 @@ describe('a heavy run short of memory from stands pauses them like a release', (
   test('restores already-paused stands immediately when a mid-pause stop fails or signal aborts', async () => {
     const root = await tempRoot('run-stand-pause-mid-abort-');
     await writePolicy(root);
-    const policy = JSON.parse(
-      await readFile(path.join(root, 'release-memory.json'), 'utf8'),
-    );
+    const policy = writtenPolicy(root);
 
     /* Case 1: second stand stop throws -> first stand is restored and recorded as interrupted. */
     const stopFailRecords = path.join(root, 'stop-fail-records');
@@ -654,9 +650,7 @@ describe('a heavy run short of memory from stands pauses them like a release', (
   test('records left-down and keeps only failed stands in pause record when restore or recovery start fails', async () => {
     const root = await tempRoot('run-stand-start-failed-');
     await writePolicy(root);
-    const policy = JSON.parse(
-      await readFile(path.join(root, 'release-memory.json'), 'utf8'),
-    );
+    const policy = writtenPolicy(root);
     const recordsDirectory = path.join(root, 'release-memory-pauses');
 
     const online = new Set(['dev-frontend.service', 'dev-backend.service']);
@@ -760,7 +754,7 @@ describe('a heavy run short of memory from stands pauses them like a release', (
       await mkdir(policyDirectory, { recursive: true });
       await mkdir(stateRoot, { recursive: true });
 
-      const profileFile = path.join(policyDirectory, 'apps-profile.json');
+      const profileFile = path.join(policyDirectory, 'profile.json');
       await writeFile(
         profileFile,
         JSON.stringify({
@@ -771,20 +765,14 @@ describe('a heavy run short of memory from stands pauses them like a release', (
           stateRoot,
         }),
       );
-      await writeFile(
-        path.join(policyDirectory, 'run-envelope.json'),
-        JSON.stringify({
-          schema: 'node-run-envelope/v2',
-          policy: {
-            admissionRoot: stateRoot,
-            concurrentRuns: 1,
-            budget: { memoryMb: 8_192, cpuPercent: 100, scratchMb: 1_024 },
-            ...(AVAILABLE_RUN_MANAGER === 'system'
-              ? { placement: { manager: 'system', slice: 'system.slice' } }
-              : {}),
-          },
-        }),
-      );
+      await writeNodeSettings(policyDirectory, {
+        'queue-folder': stateRoot,
+        places: 1,
+        'run-budget': { memoryMb: 8_192, cpuPercent: 100, scratchMb: 1_024 },
+        ...(AVAILABLE_RUN_MANAGER === 'system'
+          ? { 'run-slice': { slice: 'system.slice' } }
+          : {}),
+      });
       await writePolicy(policyDirectory);
 
       /* Fits in 5 GiB live memory with memoryMb: 4096 -> zero stands paused, MemoryMax=4096M applied. */

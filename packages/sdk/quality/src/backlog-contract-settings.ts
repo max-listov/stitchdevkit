@@ -8,25 +8,26 @@ import { identityRefinementProblem } from './participant-identity-refinements.ts
 import { readPassport } from './passport.ts';
 import { backlogSettingsFromPassport } from './passport-content.ts';
 import { PASSPORT_FILE } from './passport-schema.ts';
-
-/** Task classification is suite policy; a declaration replaces a default by field. */
-const REQUIRED_TASK_FIELDS: NonNullable<BacklogContractSettings['requiredFields']> = [
-  { field: 'category', since: '2026-11-04 00:00 +07:00', basis: 'updated' },
-  { field: 'priority', since: '2026-11-04 00:00 +07:00', basis: 'updated' },
-];
+import { SUITE_TASK_REQUIREMENTS } from './task-header-fields.ts';
 
 /**
  * The settings one inspection runs with: the repository's declaration, then the
- * arguments the caller gave.
+ * arguments the caller gave, then what the suite requires of every task. A requirement a caller
+ * names for a field stands in place of the suite's for that run.
+ *
+ * `read` says whose declaration it is. A repository checking itself is told everything that is wrong
+ * with its passport; a reader of somebody else's document passes `readPassportForCatalog`, because a
+ * rule the suite took over since is for that repository to delete and no reason to refuse its task.
  */
 export async function resolveBacklogContractSettings(
   input: BacklogContractInput,
+  read: typeof readPassport = readPassport,
 ): Promise<BacklogContractSettings> {
   /*
    * The repository's own declaration is the floor; an explicit argument is the
    * caller overriding it for a one-off, which is why it wins.
    */
-  const declared = await readPassport(input.root);
+  const declared = await read(input.root);
   /*
    * The declaration is sectioned and these settings are flat, so the mapping is
    * named rather than spread. It used to be a spread, and the two schemas then
@@ -82,8 +83,13 @@ export async function resolveBacklogContractSettings(
     ...parsed,
     requiredFields: [
       ...fields,
-      ...REQUIRED_TASK_FIELDS.filter(
-        (required) => !fields.some((field) => field.field === required.field),
+      ...SUITE_TASK_REQUIREMENTS.filter(
+        (required) =>
+          !fields.some(
+            ({ field, shape }) =>
+              field === required.field &&
+              (shape === undefined || shape === required.shape),
+          ),
       ),
     ],
   };

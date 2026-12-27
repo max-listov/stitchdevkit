@@ -1,8 +1,9 @@
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ambientEnvironmentWithoutInspector } from '../../../src/command.ts';
-import { acquireRunScratch, runTerminalCommand } from '../../../src/index.ts';
 import { NODE_ROOT_ENVIRONMENT } from '../../../src/node-target-root.ts';
+import { acquireRunScratch } from '../../../src/run-scratch.ts';
+import { runTerminalCommand } from '../../../src/terminal-command.ts';
 import { readBoundedEnvironmentStdin } from '../deployment/install-environment.ts';
 import { runStageCommand, STAGE_QUERY_TIMEOUT_MS } from '../engine/command.ts';
 import { createReleaseLayout } from '../engine/layout.ts';

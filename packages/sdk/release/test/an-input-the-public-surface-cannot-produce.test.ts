@@ -11,13 +11,11 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
  * the modules directly would have proved nothing, because the modules were always there.
  */
 import {
-  type createProductionRuntimeManifest,
-  readReleasePlacements,
-} from '../src/index.ts';
-import {
   type DeclaredPlacement,
   placementsFromPassport,
+  readReleasePlacements,
 } from '../src/release/passport-read.ts';
+import type { createProductionRuntimeManifest } from '../src/runtime/manifest-build.ts';
 
 const tempRoot = temporaryRoots();
 

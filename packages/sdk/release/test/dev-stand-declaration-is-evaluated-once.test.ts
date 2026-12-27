@@ -2,18 +2,15 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { defineDevStand, resolveDevStandRoleUnit } from '../src/dev-stand/contract.ts';
 import { loadDevStandDeclaration } from '../src/dev-stand/discover.ts';
-import {
-  defineDevStand,
-  parseDevStandOwnership,
-  renderDevStandPlan,
-  resolveDevStandRoleUnit,
-} from '../src/dev-stand/index.ts';
+import { parseDevStandOwnership } from '../src/dev-stand/ownership-section.ts';
+import { renderDevStandPlan } from '../src/dev-stand/render.ts';
 import { loadDevStandModuleViaBunSubprocess } from '../src/dev-stand/subprocess-loader.ts';
 
 /*
  * A `devkit.dev.ts` imports `stitchdevkit/release/dev-stand`, an entry that reaches the dev stand's
- * contract and renderer and nothing else of the release, so `devkit-dev` evaluates it in its own
+ * contract and renderer and nothing else of the release, so `devkit dev` evaluates it in its own
  * `bun` once, quickly, with no stand-in for any module. The release barrel no longer holds those
  * names: a declaration that still asks it for one is refused with the import to write.
  */
@@ -114,6 +111,8 @@ describe('a dev stand declaration', () => {
       'release/src/node/dev-stands/errors.ts',
       'release/src/node/dev-stands/recoverable-path-validation.ts',
       'release/src/process/process-stop-order.ts',
+      'release/src/supervisor/named-launcher.ts',
+      'release/src/supervisor/service-environment-file.ts',
       'release/src/supervisor/systemd-schedule-directives.ts',
       'release/src/supervisor/systemd-unit-lifecycle.ts',
       'release/src/supervisor/systemd-unit-values.ts',
@@ -122,7 +121,9 @@ describe('a dev stand declaration', () => {
       'src/canonical-json.ts',
       'src/canonical-serialization.ts',
       'src/coded-error.ts',
+      'src/devkit-folders.ts',
       'src/posix-path.ts',
+      'src/process-names.ts',
     ]);
   });
 

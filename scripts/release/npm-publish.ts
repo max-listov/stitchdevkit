@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
-import { fileSha256 } from 'stitchdevkit';
 import { publishTrustedNpmPackages } from 'stitchdevkit/release/npm';
+import { fileSha256 } from '../../packages/sdk/src/file-sha256.ts';
 import { NPM_WORKFLOW, PACKAGE_NAME } from './publication-stages.ts';
 
 /**

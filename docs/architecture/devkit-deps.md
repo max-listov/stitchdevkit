@@ -1,15 +1,15 @@
 ---
-title: Dependency upgrades (devkit-deps)
-description: Registry resolution, credentials, byte and age limits, Ed25519-verified tarball updates, and atomic multi-root rollback in devkit-deps.
+title: Dependency upgrades (devkit deps)
+description: Registry resolution, credentials, byte and age limits, Ed25519-verified tarball updates, and atomic multi-root rollback in devkit deps.
 type: architecture
 status: active
 created: 2026-12-09 19:54 +04:00
 updated: 2026-12-09 19:54 +04:00
 ---
 
-# Dependency upgrades (`devkit-deps`)
+# Dependency upgrades (`devkit deps`)
 
-`devkit-deps` (`packages/sdk/src/deps-cli.ts`, `packages/sdk/src/deps/*.ts`) upgrades npm registry
+`devkit deps` (`packages/sdk/src/deps-cli.ts`, `packages/sdk/src/deps/*.ts`) upgrades npm registry
 dependencies and Ed25519-verified `file:` tarball archives across every install boundary of a
 repository, while enforcing `.passport.json` pins, Bun registry/quarantine rules, anti-downgrade
 invariants, and all-or-nothing rollback.
@@ -17,7 +17,7 @@ invariants, and all-or-nothing rollback.
 ## CLI surface and exit codes
 
 ```bash
-devkit-deps upgrade [--dry-run] [--json] [--cwd <dir>] [--github-api-base <url>]
+devkit deps upgrade [--dry-run] [--json] [--cwd <dir>] [--github-api-base <url>]
 ```
 
 - `--dry-run` plans all registry and signed tarball upgrades, validates every invariant, and prints
@@ -132,7 +132,7 @@ Target selection (`deps/upgrade-target.ts`, `deps/release-age.ts`, `deps/range-f
    `install.minimumReleaseAgeExcludes` exempts whole packages (`pkg`) or exact versions
    (`pkg@1.2.3 || 1.2.4`). When quarantine holds newer versions back, `chooseByReleaseAge` applies
    Bun's stability-window check (minimum gap `min(age, 7 days)` between consecutive releases) so
-   `devkit-deps` never writes a version `bun install` would reject or pass over as unsettled.
+   `devkit deps` never writes a version `bun install` would reject or pass over as unsettled.
 4. **Range preservation:** single-comparator shapes (`^1.2.3`, `~1.2`, `=1.2.3`, exact `1.2.3`,
    `1.x`, `1`, and `npm:<alias>@<range>`) keep their operator and wildcard structure when rewritten
    around the target version; compound ranges (`>=1 <2`), dist-tags (`latest`), and bare `*` are
@@ -147,8 +147,8 @@ Target selection (`deps/upgrade-target.ts`, `deps/release-age.ts`, `deps/range-f
 ## Passport policy (`rules.dependencies`)
 
 `.passport.json` declares dependency rules under `rules.dependencies`
-(`packages/sdk/quality/src/passport-rules-schema.ts`), validated by both `devkit-quality` and
-`devkit-deps upgrade` before any network lookup:
+(`packages/sdk/quality/src/passport-rules-schema.ts`), validated by both `devkit quality` and
+`devkit deps upgrade` before any network lookup:
 
 ```json
 {

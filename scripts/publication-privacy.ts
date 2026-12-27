@@ -1,7 +1,8 @@
 import { lstat, readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { commandText, orNullWhenAbsent, runFiniteCommand } from 'stitchdevkit';
 import { FLEET_NODE_IDENTITY_SOURCE } from '../packages/sdk/quality/src/fleet-node-identity.ts';
+import { commandText, runFiniteCommand } from '../packages/sdk/src/command.ts';
+import { orNullWhenAbsent } from '../packages/sdk/src/fs-presence.ts';
 import {
   inspectPublicationBytes,
   UNREADABLE_BINARY_RULE,

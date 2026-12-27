@@ -25,7 +25,7 @@ describe('installed node profile and installer CLI options', () => {
     });
 
     const onDisk = await readHostAppsProfile({
-      profileFile: path.join(targetRoot, 'etc/stitchdevkit/apps-profile.json'),
+      profileFile: path.join(targetRoot, 'etc/stitchdevkit/profile.json'),
     });
     expect(receipt.profile.mode).toBe('systemd');
     expect(onDisk.mode).toBe('systemd');

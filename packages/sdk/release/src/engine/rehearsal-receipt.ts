@@ -2,7 +2,9 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import packageMetadata from '../../../package.json' with { type: 'json' };
-import { canonicalDigest, canonicalJson, mkdirExactMode } from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import {
   assertCommandResourceIdentity,
   commandResourceIdentity,

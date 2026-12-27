@@ -17,13 +17,17 @@ import { placementsFromPassport } from '../src/release/passport-read.ts';
 import { createProductionRuntimeManifest } from '../src/runtime/manifest-build.ts';
 import { trafficSwitchClient } from '../src/traffic-switch/client.ts';
 import {
-  HandoffSystemdDriver,
+  runSwitchLoad,
+  SWITCH_LOAD_HOST,
+  SwitchListeners,
+  SwitchListeningDriver,
+} from './fixtures/switch-load-harness.ts';
+import {
   makeHandoffBindings,
   makeHandoffProject,
   PREVIOUS_SHA,
   seedActiveCanonicalUnits,
   seedHandoffReleaseTree,
-  seedStandbyUnits,
   TARGET_SHA,
 } from './fixtures/systemd-handoff-fixture.ts';
 import {
@@ -49,154 +53,28 @@ const nativeTest = testRequiring(
   missingFrom(needs.linux(), needs.root(), needs.systemd()),
 );
 const asset = trafficSwitchAssets(roots);
-const CLIENTS = 16;
-/** How long a role is down between the previous release stopping and the final one listening. */
-const RESTART_GAP_MS = 400;
-const HOST = 'api.example.invalid';
 
 beforeAll(async () => {
   await asset('first');
 }, 300_000);
 
-/** Four distinct ports free when asked: all held at once, then let go. */
-function freePorts(): [number, number, number, number] {
-  const held = Array.from({ length: 4 }, () =>
-    Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } }),
-  );
-  for (const one of held) one.stop(true);
-  const [a = 0, b = 0, c = 0, d = 0] = held.map((one) => one.port);
-  return [a, b, c, d];
-}
-
-/** The roles' listeners by unit, each answering `POST /` with `A`, counting ids, and `GET /ready`. */
-class Listeners {
-  readonly seen = new Map<string, number>();
-  private readonly servers = new Map<string, ReturnType<typeof Bun.serve>>();
-
-  open(unit: string, port: number): void {
-    if (this.servers.has(unit)) throw new Error(`${unit} already listens`);
-    this.servers.set(
-      unit,
-      Bun.serve({
-        hostname: '127.0.0.1',
-        port,
-        idleTimeout: 0,
-        fetch: (request) => {
-          const id = request.headers.get('x-id');
-          if (id !== null) this.seen.set(id, (this.seen.get(id) ?? 0) + 1);
-          return new Response('A');
-        },
-      }),
-    );
-  }
-
-  close(unit: string): void {
-    this.servers.get(unit)?.stop(true);
-    this.servers.delete(unit);
-  }
-
-  closeAll(): void {
-    for (const unit of [...this.servers.keys()]) this.close(unit);
-  }
-}
-
-/** The fake systemd whose units, when started, listen on their ports, and stop listening when stopped. */
-class ListeningDriver extends HandoffSystemdDriver {
-  standbyContext: { releaseRoot: string; stateRoot: string } | null = null;
-  constructor(
-    readonly listeners: Listeners,
-    readonly canonical: { API_PORT: string; WEB_PORT: string },
-    readonly standby: { API_PORT: string; WEB_PORT: string },
-  ) {
-    super();
-  }
-
-  private portOf(unit: string): number | null {
-    const [name, kind] = unit.replace(/\.service$/, '').split('-');
-    const ports = kind === 'standby' ? this.standby : this.canonical;
-    if (name === 'api') return Number(ports.API_PORT);
-    if (name === 'web') return Number(ports.WEB_PORT);
-    return null;
-  }
-
-  override async start(unit: string): Promise<void> {
-    const name = ['api', 'web'].find((one) => unit === `${one}-standby.service`);
-    if (name && this.standbyContext) {
-      this.calls.push(`start:${unit}`);
-      seedStandbyUnits({
-        driver: this,
-        ...this.standbyContext,
-        standbyPorts: this.standby,
-        targets: [name === 'api' ? ['api', 'API_PORT', 8101] : ['web', 'WEB_PORT', 8102]],
-        startedAt: 500_000,
-      });
-    } else {
-      await super.start(unit);
-      // sleeps: the restart gap a role without a switch leaves its clients in; the direct load must meet it.
-      if (this.portOf(unit) !== null) await Bun.sleep(RESTART_GAP_MS);
-    }
-    const port = this.portOf(unit);
-    if (port !== null) this.listeners.open(unit, port);
-  }
-
-  override async stop(unit: string): Promise<void> {
-    await super.stop(unit);
-    this.listeners.close(unit);
-  }
-}
-
-/** `CLIENTS` loops of POST to `url` with `host`, each request with its own id, until stopped. */
-function load(url: string, host: string, prefix: string) {
-  let running = true;
-  let next = 0;
-  const ids: string[] = [];
-  const errors: Record<string, number> = {};
-  let bad = 0;
-  const loops = Array.from({ length: CLIENTS }, async () => {
-    while (running) {
-      const id = `${prefix}-${next++}`;
-      try {
-        const response = await fetch(url, {
-          method: 'POST',
-          body: 'order',
-          headers: { host, 'x-id': id },
-        });
-        const body = await response.text();
-        if (response.status === 200 && body === 'A') ids.push(id);
-        else {
-          bad++;
-          const key = `${response.status} ${response.headers.get('x-switch-reason')}`;
-          errors[key] = (errors[key] ?? 0) + 1;
-        }
-      } catch (error) {
-        bad++;
-        const key = error instanceof Error ? error.name : String(error);
-        errors[key] = (errors[key] ?? 0) + 1;
-      }
-    }
-  });
-  return {
-    ok: () => ids.length,
-    async stop() {
-      running = false;
-      await Promise.all(loops);
-      return { ids, bad, errors };
-    },
-  };
-}
-
 nativeTest(
   'a zero-downtime release through the real switch loses no request under load, and the same load past the switch does',
   async () => {
     const node = await installedProbeNode(roots, await asset('first'));
-    const listeners = new Listeners();
+    const listeners = new SwitchListeners();
     try {
-      const [api, web, apiStandby, webStandby] = freePorts();
+      const [api, web, apiStandby, webStandby] = [
+        listeners.issue(),
+        listeners.issue(),
+        listeners.issue(),
+        listeners.issue(),
+      ];
       const canonical = { API_PORT: String(api), WEB_PORT: String(web) };
       const standby = { API_PORT: String(apiStandby), WEB_PORT: String(webStandby) };
       const runtimeRoot = await roots('switch-release-load-');
       const stateRoot = path.join(runtimeRoot, 'state');
-      const driver = new ListeningDriver(listeners, canonical, standby);
+      const driver = new SwitchListeningDriver(listeners, canonical, standby);
       /*
        * The routes the node installed once the disruptive release below put them behind the switch:
        * their upstream is the switch's address, which is what a zero-downtime release asks.
@@ -239,7 +117,12 @@ nativeTest(
           {
             domain: {
               sites: [
-                { domain: HOST, environment: 'production', target: 'api', port: api },
+                {
+                  domain: SWITCH_LOAD_HOST,
+                  environment: 'production',
+                  target: 'api',
+                  port: api,
+                },
                 {
                   domain: 'web.example.invalid',
                   environment: 'production',
@@ -296,8 +179,16 @@ nativeTest(
         worker: 'skip',
         web: 'reconcile',
       };
-      const throughSwitch = load(`http://127.0.0.1:${node.port}/`, HOST, 'switch');
-      const pastSwitch = load(`http://127.0.0.1:${api}/`, HOST, 'direct');
+      const throughSwitch = runSwitchLoad(
+        `http://127.0.0.1:${node.port}/`,
+        SWITCH_LOAD_HOST,
+        'switch',
+      );
+      const pastSwitch = runSwitchLoad(
+        `http://127.0.0.1:${api}/`,
+        SWITCH_LOAD_HOST,
+        'direct',
+      );
       await until(
         () => throughSwitch.ok() >= 200 && pastSwitch.ok() >= 200,
         30_000,

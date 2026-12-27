@@ -42,8 +42,8 @@ export function formatConsumerUpdateSummary(result: ConsumerUpdateResult): strin
   if (result.passport)
     lines.push(
       result.passport.applied
-        ? `${result.passport.file}: ${result.passport.removed} removed, which the suite refuses (${result.passport.note})`
-        : `${result.passport.file} declares ${result.passport.removed}, which the suite refuses (run with --align to remove it)`,
+        ? `${result.passport.file}: ${result.passport.removed.join(', ')} removed, which the suite refuses (${result.passport.note})`
+        : `${result.passport.file} declares ${result.passport.removed.join(', ')}, which the suite refuses (run with --align to remove it)`,
     );
   if (result.vocabulary) lines.push(vocabularyDeclarationNotice(result.vocabulary));
   if (result.staleReferences.length > 0) {

@@ -257,13 +257,13 @@ test('the complete backlog reader preserves kind when task and research basename
     await writeFile(
       path.join(root, file),
       file.includes('/backlog/')
-        ? '---\ntitle: Target\nstatus: inbox\nupdated: 2026-10-01\n---\n'
+        ? '---\ntitle: Target\ndescription: It is broken\nstatus: inbox\ncreated: 2026-08-01\nupdated: 2026-10-01\n---\n'
         : '---\ntitle: Context\n---\n',
     );
   const source = path.join(root, 'docs/backlog/inbox', a);
   await writeFile(
     source,
-    `---\ntitle: Followup\nstatus: inbox\nupdated: 2026-10-01\nrelated:\n  - ref: ${b}\n    relation: part-of\n    kind: task\n  - docs/research/${b}\n---\n`,
+    `---\ntitle: Followup\ndescription: It is broken\nstatus: inbox\ncreated: 2026-08-01\nupdated: 2026-10-01\nrelated:\n  - ref: ${b}\n    relation: part-of\n    kind: task\n  - docs/research/${b}\n---\n`,
   );
   const report = await inspectBacklogContract({ root, repositoryKey: 'owner/repo' });
   expect(report.findings).toEqual([]);
@@ -277,7 +277,7 @@ test('the complete backlog reader preserves kind when task and research basename
   ).toBe('task');
   await writeFile(
     source,
-    `---\ntitle: Followup\nstatus: inbox\nupdated: 2026-10-01\nrelated: ${b}\n---\n`,
+    `---\ntitle: Followup\ndescription: It is broken\nstatus: inbox\ncreated: 2026-08-01\nupdated: 2026-10-01\nrelated: ${b}\n---\n`,
   );
   const ambiguous = await inspectBacklogContract({ root, repositoryKey: 'owner/repo' });
   expect(ambiguous.findings.map((finding) => finding.reason)).toEqual([
@@ -295,13 +295,13 @@ test('stage-in-reference --write disambiguates with kind: task instead of loopin
   await mkdir(path.join(root, 'docs/research'), { recursive: true });
   await writeFile(
     path.join(root, 'docs/backlog/in-progress', b),
-    '---\ntitle: Target\nstatus: in-progress\nupdated: 2026-10-01\n---\n',
+    '---\ntitle: Target\ndescription: It is broken\nstatus: in-progress\ncreated: 2026-08-01\nupdated: 2026-10-01\n---\n',
   );
   await writeFile(path.join(root, 'docs/research', b), '---\ntitle: Research\n---\n');
   const source = path.join(root, 'docs/backlog/inbox', a);
   await writeFile(
     source,
-    `---\ntitle: Followup\nstatus: inbox\nupdated: 2026-10-01\nrelated:\n  - docs/backlog/in-progress/${b}\n---\n`,
+    `---\ntitle: Followup\ndescription: It is broken\nstatus: inbox\ncreated: 2026-08-01\nupdated: 2026-10-01\nrelated:\n  - docs/backlog/in-progress/${b}\n---\n`,
   );
 
   const initial = await inspectBacklogContract({ root, repositoryKey: 'owner/repo' });
@@ -331,11 +331,11 @@ test('stage-in-reference --write covers non-colliding negative control, multi-en
   await mkdir(path.join(root, 'docs/research'), { recursive: true });
   await writeFile(
     path.join(root, 'docs/backlog/in-progress', b),
-    '---\ntitle: Target B\nstatus: in-progress\nupdated: 2026-10-01\n---\n',
+    '---\ntitle: Target B\ndescription: It is broken\nstatus: in-progress\ncreated: 2026-08-01\nupdated: 2026-10-01\n---\n',
   );
   await writeFile(
     path.join(root, 'docs/backlog/in-progress', c),
-    '---\ntitle: Target C\nstatus: in-progress\nupdated: 2026-10-01\n---\n',
+    '---\ntitle: Target C\ndescription: It is broken\nstatus: in-progress\ncreated: 2026-08-01\nupdated: 2026-10-01\n---\n',
   );
   await writeFile(path.join(root, 'docs/research', b), '---\ntitle: Research B\n---\n');
 
@@ -344,7 +344,7 @@ test('stage-in-reference --write covers non-colliding negative control, multi-en
   /* 1) Negative control: non-colliding task repairs to bare filename, never typed object. */
   await writeFile(
     source,
-    `---\ntitle: Plain\nstatus: inbox\nupdated: 2026-10-01\nrelated:\n  - docs/backlog/in-progress/${c}\n---\n`,
+    `---\ntitle: Plain\ndescription: It is broken\nstatus: inbox\ncreated: 2026-08-01\nupdated: 2026-10-01\nrelated:\n  - docs/backlog/in-progress/${c}\n---\n`,
   );
   await repairBacklogContract({
     root,
@@ -356,7 +356,7 @@ test('stage-in-reference --write covers non-colliding negative control, multi-en
   /* 2) Multi-entry flow sequence [non-colliding, colliding] settles in one pass. */
   await writeFile(
     source,
-    `---\ntitle: Flow\nstatus: inbox\nupdated: 2026-10-01\nrelated: [docs/backlog/in-progress/${c}, docs/backlog/in-progress/${b}]\n---\n`,
+    `---\ntitle: Flow\ndescription: It is broken\nstatus: inbox\ncreated: 2026-08-01\nupdated: 2026-10-01\nrelated: [docs/backlog/in-progress/${c}, docs/backlog/in-progress/${b}]\n---\n`,
   );
   await repairBacklogContract({
     root,
@@ -372,7 +372,7 @@ test('stage-in-reference --write covers non-colliding negative control, multi-en
   /* 3) Block mapping with part-of + self-keyed stage path both settle in one pass. */
   await writeFile(
     source,
-    `---\ntitle: Mapping\nstatus: inbox\nupdated: 2026-10-01\nrelated:\n  - ref: docs/backlog/in-progress/${b}\n    relation: part-of\n  - owner/repo:docs/backlog/in-progress/${b}\n---\n`,
+    `---\ntitle: Mapping\ndescription: It is broken\nstatus: inbox\ncreated: 2026-08-01\nupdated: 2026-10-01\nrelated:\n  - ref: docs/backlog/in-progress/${b}\n    relation: part-of\n  - owner/repo:docs/backlog/in-progress/${b}\n---\n`,
   );
   await repairBacklogContract({
     root,
@@ -388,7 +388,7 @@ test('stage-in-reference --write covers non-colliding negative control, multi-en
   /* 4) Flow mapping { ref, relation: part-of } adds kind: task and settles in one pass. */
   await writeFile(
     source,
-    `---\ntitle: FlowMap\nstatus: inbox\nupdated: 2026-10-01\nrelated:\n  - { ref: docs/backlog/in-progress/${b}, relation: part-of }\n---\n`,
+    `---\ntitle: FlowMap\ndescription: It is broken\nstatus: inbox\ncreated: 2026-08-01\nupdated: 2026-10-01\nrelated:\n  - { ref: docs/backlog/in-progress/${b}, relation: part-of }\n---\n`,
   );
   await repairBacklogContract({
     root,
@@ -399,7 +399,7 @@ test('stage-in-reference --write covers non-colliding negative control, multi-en
   ).toEqual([]);
 
   /* 5) Unsafe quoted comma-scalar inside flow sequence is refused without corrupting YAML. */
-  const unsafe = `---\ntitle: Quoted\nstatus: inbox\nupdated: 2026-10-01\nrelated: ["foo, docs/backlog/in-progress/${b}, bar"]\n---\n`;
+  const unsafe = `---\ntitle: Quoted\ndescription: It is broken\nstatus: inbox\ncreated: 2026-08-01\nupdated: 2026-10-01\nrelated: ["foo, docs/backlog/in-progress/${b}, bar"]\n---\n`;
   await writeFile(source, unsafe);
   const unsafeReport = await inspectBacklogContract({
     root,
@@ -413,7 +413,7 @@ test('stage-in-reference --write covers non-colliding negative control, multi-en
   const stem = b.slice(0, -3);
   await writeFile(
     source,
-    `---\ntitle: Stem\nstatus: inbox\nupdated: 2026-10-01\nrelated: ${stem}\n---\n`,
+    `---\ntitle: Stem\ndescription: It is broken\nstatus: inbox\ncreated: 2026-08-01\nupdated: 2026-10-01\nrelated: ${stem}\n---\n`,
   );
   const stemReport = await inspectBacklogContract({ root, repositoryKey: 'owner/repo' });
   const stemFinding = stemReport.findings.find(
@@ -427,7 +427,7 @@ test('stage-in-reference --write covers non-colliding negative control, multi-en
   /* 7) Ambiguous part-of hint never suggests using the non-task document path. */
   await writeFile(
     source,
-    `---\ntitle: PartOfAmbiguous\nstatus: inbox\nupdated: 2026-10-01\nrelated:\n  - ref: ${b}\n    relation: part-of\n---\n`,
+    `---\ntitle: PartOfAmbiguous\ndescription: It is broken\nstatus: inbox\ncreated: 2026-08-01\nupdated: 2026-10-01\nrelated:\n  - ref: ${b}\n    relation: part-of\n---\n`,
   );
   const partOfReport = await inspectBacklogContract({
     root,
@@ -447,7 +447,7 @@ test('a related file outside the corpus resolves while it exists in the reposito
   const write = (related: string) =>
     writeFile(
       path.join(root, 'docs/backlog/inbox', a),
-      `---\ntitle: Test\nstatus: inbox\nupdated: 2026-10-01\nrelated:\n  - ${related}\n---\n`,
+      `---\ntitle: Test\ndescription: It is broken\nstatus: inbox\ncreated: 2026-08-01\nupdated: 2026-10-01\nrelated:\n  - ${related}\n---\n`,
     );
   await write('docs/index.json');
   const report = await inspectBacklogContract({ root, repositoryKey: 'owner/repo' });
@@ -486,7 +486,7 @@ test('public backlog reader carries typed metadata and validates the complete co
   ]) {
     await writeFile(
       path.join(root, 'docs/backlog/inbox', name ?? ''),
-      `---\ntitle: Test\nstatus: inbox\nupdated: 2026-10-01\n${related}\n---\n`,
+      `---\ntitle: Test\ndescription: It is broken\nstatus: inbox\ncreated: 2026-08-01\nupdated: 2026-10-01\n${related}\n---\n`,
     );
   }
   const report = await inspectBacklogContract({ root, repositoryKey: 'owner/repo' });
@@ -497,7 +497,7 @@ test('public backlog reader carries typed metadata and validates the complete co
   expect(report.taskRelations.edges[0]?.relation).toBe('part-of');
   await writeFile(
     path.join(root, 'docs/backlog/inbox', a),
-    `---\ntitle: Test\nstatus: inbox\nupdated: 2026-10-01\n${part(`other/repo:${b}`)}\n---\n`,
+    `---\ntitle: Test\ndescription: It is broken\nstatus: inbox\ncreated: 2026-08-01\nupdated: 2026-10-01\n${part(`other/repo:${b}`)}\n---\n`,
   );
   const partial = await inspectBacklogContract({ root, repositoryKey: 'owner/repo' });
   expect(partial.taskRelations.unresolved).toHaveLength(1);
@@ -506,11 +506,11 @@ test('public backlog reader carries typed metadata and validates the complete co
   expect(describeBacklogContract(partial)).toContain('1 unresolved');
   await writeFile(
     path.join(root, 'docs/backlog/inbox', a),
-    `---\ntitle: Test\nstatus: inbox\nupdated: 2026-10-01\n${part(b)}\n---\n`,
+    `---\ntitle: Test\ndescription: It is broken\nstatus: inbox\ncreated: 2026-08-01\nupdated: 2026-10-01\n${part(b)}\n---\n`,
   );
   await writeFile(
     path.join(root, 'docs/backlog/inbox', b),
-    `---\ntitle: Test\nstatus: inbox\nupdated: 2026-10-01\n${part(a)}\n---\n`,
+    `---\ntitle: Test\ndescription: It is broken\nstatus: inbox\ncreated: 2026-08-01\nupdated: 2026-10-01\n${part(a)}\n---\n`,
   );
   expect(
     (await inspectBacklogContract({ root, repositoryKey: 'owner/repo' })).findings.map(
@@ -572,9 +572,10 @@ test('backlog contract allows part-of from outbox task drafts under documentatio
     await mkdir(path.dirname(path.join(dir, file)), { recursive: true });
     await writeFile(path.join(dir, file), content);
   };
-  const taskBody = '---\ntitle: Parent task\nstatus: planned\nupdated: 2026-10-01\n---\n';
+  const taskBody =
+    '---\ntitle: Parent task\ndescription: It is broken\nstatus: planned\ncreated: 2026-10-01\nupdated: 2026-10-01\n---\n';
   const draftBody = (ref: string) =>
-    `---\ntitle: Outbox draft\nrelated:\n  - ref: ${ref}\n    relation: part-of\n---\n`;
+    `---\ntitle: Outbox draft\ndescription: It is broken\nrelated:\n  - ref: ${ref}\n    relation: part-of\n---\n`;
   for (const scenario of [
     {
       documentationRoots: ['data/docs'],
@@ -656,7 +657,11 @@ test('backlog contract allows part-of from outbox task drafts under documentatio
   ]) {
     const root = await tempRoot('outbox-target-negative-');
     await put(root, taskFile, taskBody);
-    await put(root, targetFile, '---\ntitle: Non-task target\n---\n');
+    await put(
+      root,
+      targetFile,
+      '---\ntitle: Non-task target\ndescription: It is broken\n---\n',
+    );
     await put(
       root,
       'data/docs/outbox/recipient/2026-11-23-draft.md',

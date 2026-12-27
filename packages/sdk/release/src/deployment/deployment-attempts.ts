@@ -1,7 +1,7 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { isMissing } from '../../../src/index.ts';
+import { isMissing } from '../../../src/fs-presence.ts';
 import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
 import { STAGE_OUTPUT_MAX_BYTES } from '../engine/command.ts';
 import { ReleaseAttemptSchema } from '../engine/outcome-schema.ts';

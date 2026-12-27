@@ -4,8 +4,8 @@ import path from 'node:path';
 import { needs, testRequiring } from '../../../test/fixtures/native-required.ts';
 import { runProcess } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
-import { resolveAffectedWorkspaces } from '../src/batch-land/index.ts';
 import { expandWorkspaceDirectories } from '../src/batch-land/workspace.ts';
+import { resolveAffectedWorkspaces } from '../src/batch-land/workspaces.ts';
 import { writeBatchTree } from './fixtures/batch-land-helpers.ts';
 
 const temp = temporaryRoots();

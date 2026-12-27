@@ -7,6 +7,7 @@ import {
   unquotedHeaderLine,
 } from './backlog-contract-header.ts';
 import { type FileScan, reportOnRecord } from './backlog-file-scan.ts';
+import { isReplacedTaskField } from './task-header-fields.ts';
 
 /**
  * A key written twice is valid YAML, so the unparseable check is silent
@@ -96,7 +97,11 @@ export function inspectHeaderShape(scan: FileScan): void {
    * history keeps its words, the contract keeps its teeth while a task is
    * open, and the shared shape stops drifting one passport at a time.
    */
-  for (const finding of header.undeclared) reportOnRecord(scan, { file, ...finding });
+  for (const finding of header.undeclared) {
+    /* An open task is told by its statement check; a closed or a frozen one keeps what it has. */
+    if (isReplacedTaskField(finding.token)) continue;
+    reportOnRecord(scan, { file, ...finding });
+  }
   if (header.repaired !== null) {
     lines.splice(1, scan.frontmatter.split('\n').length, ...header.repaired);
     scan.changed = true;

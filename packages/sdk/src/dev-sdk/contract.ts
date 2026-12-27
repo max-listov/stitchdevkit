@@ -1,5 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
+import { programFolders } from 'stitchkit/program';
 import { z } from 'zod';
 import { SemanticVersionSchema } from '../semantic-version.ts';
 import { Sha256HexSchema, UtcInstantSchema } from '../wire-primitives.ts';
@@ -114,7 +115,10 @@ export function defaultDevSdkDir(product: string, homeDir?: string): string {
       `homeDir "${homeDir}" must be an absolute path without NUL bytes`,
     );
   }
-  return path.join(homeDir ?? os.homedir(), '.cache', product, 'dev-sdk');
+  return path.join(
+    programFolders({ name: product, kind: 'user', root: homeDir ?? os.homedir() }).cache,
+    'dev-sdk',
+  );
 }
 
 /** Format a deterministic SemVer 2.0.0 prerelease dev-SDK version from base version + SHA-256 hash. */

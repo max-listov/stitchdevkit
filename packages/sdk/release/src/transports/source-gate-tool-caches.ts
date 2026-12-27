@@ -1,4 +1,4 @@
-import { mkdirExactMode } from '../../../src/index.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import type { SourceGateOperation } from '../build/source-gate-timing.ts';
 import { measureSourceGate } from '../build/source-gate-timing.ts';
 import { partitionReleaseGatesByExecution } from '../contract/commands.ts';
@@ -7,6 +7,7 @@ import {
   type RetiredDeploymentHandoff,
   withMaterializedRetiredHandoff,
 } from '../deployment/retired-handoff.ts';
+import { operatorLine } from '../engine/command-output.ts';
 import type { ExecutedCommandWitness } from '../engine/command-satisfaction.ts';
 import {
   describeGateCacheOutcome,
@@ -129,7 +130,7 @@ export async function gatedWithToolCaches(input: {
   } catch (error) {
     if (held || input.signal?.aborted) throw error;
     /* The state could not be held (a removal has its lock): the gates run cold, as before caches. */
-    console.log(
+    operatorLine(
       `→ gate caches not used: ${error instanceof Error ? error.message : String(error)}`,
     );
     return cold();

@@ -1,4 +1,5 @@
-import { CommandBoundError, commandText, runFiniteCommand } from 'stitchdevkit';
+import { commandText, runFiniteCommand } from '../packages/sdk/src/command.ts';
+import { CommandBoundError } from '../packages/sdk/src/command-error.ts';
 import type { ReadCommand } from './status-line.ts';
 
 /** Each question gets a few seconds: a state that takes longer to ask is not a status. */

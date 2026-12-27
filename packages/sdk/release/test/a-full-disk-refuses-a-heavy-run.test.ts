@@ -16,13 +16,13 @@ import { latestEntryWriteAge } from '../src/node/build-directory-age.ts';
 import {
   diskGuardRefusal,
   enforceBuildDirectoryQuotas,
-  NODE_DISK_GUARD_FILE,
   PROJECT_BUILD_DIRECTORIES_FILE,
   type ProjectBuildDirectories,
   projectBuildDirectoriesOf,
   readNodeBuildDirectories,
 } from '../src/node/disk-guard.ts';
 import { withNodeRunPlace } from '../src/node/run-place.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 
 const tempRoot = temporaryRoots();
 const GIB = 1024 ** 3;
@@ -64,10 +64,7 @@ async function project(): Promise<{
 
 async function nodePolicy(minFreeGb: number): Promise<string> {
   const policyDirectory = await tempRoot('disk-guard-policy-');
-  await writeFile(
-    path.join(policyDirectory, NODE_DISK_GUARD_FILE),
-    JSON.stringify({ schema: 'node-disk-guard/v1', minFreeGb }),
-  );
+  await writeNodeSettings(policyDirectory, { 'free-disk': minFreeGb });
   return policyDirectory;
 }
 
@@ -234,7 +231,7 @@ test('a node below its free-space threshold refuses the run and names the build 
   expect(await diskGuardRefusal(where, { freeBytes: async () => 50 * GIB })).toBeNull();
   /* Below it, with nothing declared on the node yet. */
   expect(await diskGuardRefusal(where, { freeBytes: async () => 30 * GIB })).toBe(
-    `run-disk-guard-refused: 30.0 GiB free on the filesystem of ${root}, and this node starts a heavy run with 50 GiB or more (${path.join(policyDirectory, NODE_DISK_GUARD_FILE)}). No project on this node has declared build directories (${PROJECT_BUILD_DIRECTORIES_FILE}).`,
+    `run-disk-guard-refused: 30.0 GiB free on the filesystem of ${root}, and this node starts a heavy run with 50 GiB or more (the setting free-disk). No project on this node has declared build directories (${PROJECT_BUILD_DIRECTORIES_FILE}).`,
   );
   await enforceBuildDirectoryQuotas(
     {
@@ -249,7 +246,7 @@ test('a node below its free-space threshold refuses the run and names the build 
     { measure, now: () => new Date('2026-02-01T00:00:00Z') },
   );
   expect(await diskGuardRefusal(where, { freeBytes: async () => 30 * GIB })).toBe(
-    `run-disk-guard-refused: 30.0 GiB free on the filesystem of ${root}, and this node starts a heavy run with 50 GiB or more (${path.join(policyDirectory, NODE_DISK_GUARD_FILE)}). Build directories by project, largest first: app-alpha ${build} 3.0 GiB at 2026-02-01T00:00:00.000Z.`,
+    `run-disk-guard-refused: 30.0 GiB free on the filesystem of ${root}, and this node starts a heavy run with 50 GiB or more (the setting free-disk). Build directories by project, largest first: app-alpha ${build} 3.0 GiB at 2026-02-01T00:00:00.000Z.`,
   );
   /* A checkout that was removed is no longer named: its record goes with it. */
   await rm(root, { recursive: true });
@@ -277,6 +274,7 @@ test('the run is refused before it stands in the line, and measured while it sti
       held: () => null,
       disk: {
         refusal: async () => 'run-disk-guard-refused: …',
+        reclaim: async () => {},
         afterRun: async () => {},
       },
       take: async () => {
@@ -300,6 +298,7 @@ test('the run is refused before it stands in the line, and measured while it sti
       interrupts: { on: () => {}, off: () => {} },
       disk: {
         refusal: async () => null,
+        reclaim: async () => {},
         afterRun: async () => {
           order.push('measured');
         },
@@ -342,6 +341,7 @@ test('a run gives back what its dead runs left before a full disk refuses it, an
         disk: {
           refusal: async () =>
             free >= 5 ? null : `run-disk-guard-refused: ${free} GiB free`,
+          reclaim: async () => {},
           afterRun: async () => {},
         },
         take: async () => ({
@@ -712,7 +712,7 @@ test('an unreadable nested directory is skipped untouched while genuinely older 
       "import os from 'node:os';",
       "import path from 'node:path';",
       `import { latestEntryWriteAge } from ${JSON.stringify(BUILD_AGE_MODULE)};`,
-      `import { enforceBuildDirectoryQuotas, NODE_DISK_GUARD_FILE } from ${JSON.stringify(DISK_GUARD_MODULE)};`,
+      `import { enforceBuildDirectoryQuotas } from ${JSON.stringify(DISK_GUARD_MODULE)};`,
       'const GIB = 1024 ** 3;',
       "const root = path.join(os.tmpdir(), 'project');",
       "const stateRoot = path.join(os.tmpdir(), 'state');",
@@ -726,7 +726,7 @@ test('an unreadable nested directory is skipped untouched while genuinely older 
       'await mkdir(oldEntry, { recursive: true });',
       'await mkdir(freshEntry, { recursive: true });',
       'await mkdir(policyDirectory, { recursive: true });',
-      "await writeFile(path.join(policyDirectory, NODE_DISK_GUARD_FILE), JSON.stringify({ schema: 'node-disk-guard/v1', minFreeGb: 10 }));",
+      "await writeFile(path.join(policyDirectory, 'settings.json'), JSON.stringify({ 'free-disk': 10 }));",
       "await writeFile(path.join(lockedSubdir, 'artifact'), 'live');",
       "await writeFile(path.join(oldEntry, 'data'), 'old');",
       "await writeFile(path.join(freshEntry, 'data'), 'fresh');",

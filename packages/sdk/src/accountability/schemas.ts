@@ -192,7 +192,7 @@ interface GateCommandStep {
  * The declaration's commands are shell text, run by `bash -c` when DevKit updates; a release runs
  * each of them as its own step on the producer and plans the same steps on the node, so it reads
  * them as the two commands a gate is made of: a `package.json` script (`bun run <script>`) and the
- * default gate's quality step (`bun devkit-quality check`). One reading for every place that does:
+ * default gate's quality step (`bun devkit quality check`). One reading for every place that does:
  * the gates of a site and the check that the site's gates are the repository's.
  */
 export function gateCommandStep(command: string): GateCommandStep {

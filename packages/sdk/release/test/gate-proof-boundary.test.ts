@@ -1,9 +1,12 @@
 import { expect, test } from 'bun:test';
 import path from 'node:path';
 import { acquireRunScratch } from 'stitchdevkit';
-import { executeEveryReleaseGate, executeReleaseGates } from '../src/index.ts';
 import { ComponentReleasePlanSchema } from '../src/plan/component-plan-contract.ts';
-import { releaseGateDeclarationDigest } from '../src/plan/gate-execution.ts';
+import {
+  executeEveryReleaseGate,
+  executeReleaseGates,
+  releaseGateDeclarationDigest,
+} from '../src/plan/gate-execution.ts';
 import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { portableProject } from './fixtures/portable-project.ts';
 

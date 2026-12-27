@@ -1,9 +1,9 @@
 import type { FileHandle } from 'node:fs/promises';
 import { mkdir, open, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { commandText, runFiniteCommand } from 'stitchdevkit';
-import { LAUNCHCTL } from '../packages/sdk/release/src/supervisor/launchctl-stage.ts';
+import { LAUNCHCTL } from '../packages/sdk/release/src/supervisor/launchctl.ts';
 import { parseLaunchdDomainServices } from '../packages/sdk/release/src/supervisor/launchd-service-state.ts';
+import { commandText, runFiniteCommand } from '../packages/sdk/src/command.ts';
 
 export interface SmokeLaunchAgent {
   label: string;

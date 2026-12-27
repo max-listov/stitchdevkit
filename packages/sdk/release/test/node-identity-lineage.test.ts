@@ -16,10 +16,8 @@ import { registerHostAppsDeployment } from '../src/host-apps/catalog.ts';
 import { HostAppsCatalogSchema } from '../src/host-apps/contract.ts';
 import { HostAppsIdentityCutoverReceiptSchema } from '../src/host-apps/identity-cutover-contract.ts';
 import { appendObservationEvent } from '../src/node/observation/observation-journal.ts';
-import {
-  createNodeReleaseObservationExporter,
-  registerNodeReleaseObservationSource,
-} from '../src/node/observation/release-exporter.ts';
+import { registerNodeReleaseObservationSource } from '../src/node/observation/register-source.ts';
+import { createNodeReleaseObservationExporter } from '../src/node/observation/release-exporter.ts';
 import { digest, identityKey } from '../src/node/observation/release-identity.ts';
 import { readState, writeState } from '../src/node/observation/release-state.ts';
 import { NodeIdentityLineageReadInputSchema } from '../src/node/read/identity-lineage-contract.ts';

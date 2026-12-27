@@ -1,24 +1,32 @@
 import { cp, readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { z } from 'zod';
 import {
-  acquireRunScratch,
-  assertPackedPackageContract,
   commandText,
-  generateReleaseOriginIdentity,
-  materializeReleaseOriginSource,
-  materializeReleaseOriginSuite,
-  promoteReleaseOrigin,
-  readReleaseOrigin,
-  readReleaseOriginPrivateKey,
-  readReleaseOriginPublicKey,
-  readSuiteManifest,
   requireExitZero,
   runFiniteCommand,
+} from '../packages/sdk/src/command.ts';
+import { assertPackedPackageContract } from '../packages/sdk/src/packed-package.ts';
+import {
+  generateReleaseOriginIdentity,
+  readReleaseOriginPrivateKey,
+  readReleaseOriginPublicKey,
+} from '../packages/sdk/src/release-origin-identity.ts';
+import {
+  materializeReleaseOriginSource,
+  materializeReleaseOriginSuite,
+} from '../packages/sdk/src/release-origin-materialize.ts';
+import {
+  promoteReleaseOrigin,
   stageReleaseOrigin,
+} from '../packages/sdk/src/release-origin-publish.ts';
+import { readReleaseOrigin } from '../packages/sdk/src/release-origin-read.ts';
+import { acquireRunScratch } from '../packages/sdk/src/run-scratch.ts';
+import {
+  assertCurrentDevKitSuite,
+  readSuiteManifest,
   verifyDevKitSuite,
-} from 'stitchdevkit';
-import { z } from 'zod';
-import { assertCurrentDevKitSuite } from '../packages/sdk/src/suite.ts';
+} from '../packages/sdk/src/suite.ts';
 import { packRelease } from './pack-release.ts';
 import { runPackagedCliSuiteSmoke } from './packaged-cli-suite-smoke.ts';
 import { runPackagedConsumerSmoke } from './packaged-consumer-smoke.ts';

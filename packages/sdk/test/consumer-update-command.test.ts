@@ -3,7 +3,10 @@ import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { requireProcessSync } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
-import { updaterDelegation } from '../src/consumer-update/bootstrap.ts';
+import {
+  extractTargetUpdater,
+  updaterDelegation,
+} from '../src/consumer-update/bootstrap.ts';
 import { fetchSuite } from '../src/consumer-update/fetch.ts';
 import {
   formatConsumerUpdateOutcome,
@@ -15,14 +18,13 @@ import {
   consumerUpdateResult,
 } from '../src/consumer-update/schemas.ts';
 import { inspectConsumerUpdateAdoptionRequirement } from '../src/consumer-update/transaction.ts';
+import { fileSha256 } from '../src/file-sha256.ts';
+import { DEVKIT_PACKAGE_NAME } from '../src/package-identity.ts';
 import {
   createSuiteManifest,
-  DEVKIT_PACKAGE_NAME,
-  extractTargetUpdater,
-  fileSha256,
   type SuitePackage,
   SuiteVerificationResultSchema,
-} from '../src/index.ts';
+} from '../src/suite.ts';
 import { createTestOrigin, publishSuite } from './fixtures/signed-origin.ts';
 
 const tempRoot = temporaryRoots();

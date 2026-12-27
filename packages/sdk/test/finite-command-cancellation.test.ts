@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { isProcessRunning } from 'stitchkit/process';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import { until } from '../../../test/fixtures/until.ts';
 import { type CommandSpec, runFiniteCommand } from '../src/command.ts';
@@ -132,7 +133,7 @@ test('cancellation settles before a blocked sink is released and the process is 
       // sleeps: the bound of a race that fails the test when the cancelled command never settles.
       await Promise.race([running, Bun.sleep(1500).then(() => 'cancel-did-not-settle')]),
     ).toBe(reason);
-    expect(() => process.kill(pid, 0)).toThrow();
+    expect(isProcessRunning(pid)).toBe(false);
   } finally {
     lifetime.abort(reason);
     release?.();

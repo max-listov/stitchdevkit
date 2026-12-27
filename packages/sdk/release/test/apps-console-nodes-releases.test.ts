@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { absentPath, temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
@@ -35,8 +35,8 @@ import {
   computeReleaseDurationTrend,
   findLatestProjectRelease,
   linkPreviousVersions,
-  normalizeNodeReleaseRun,
-  normalizePublicationRun,
+  releaseEntriesOfPage,
+  releaseEntryOf,
 } from '../src/apps/console-releases.ts';
 import type { AppsNodeActivity } from '../src/apps/console-telemetry.ts';
 import { createDefaultAppsUnitController } from '../src/apps/console-unit-controller.ts';
@@ -46,11 +46,15 @@ import { buildReleaseStageLines } from '../src/apps/tui-releases-stages.ts';
 import { ownedByStand } from '../src/dev-stand/ownership-section.ts';
 import { HostAppRowSchema, HostAppsSnapshotSchema } from '../src/host-apps/contract.ts';
 import { createHostAppsOperator } from '../src/host-apps/operator.ts';
-import { NodeReleaseRunSchema } from '../src/node/release/runs.ts';
 import { ResidentNodeReadUnavailableError } from '../src/node/resident/socket-frame.ts';
-import { PublicationRunSchema } from '../src/publication/observation-contract.ts';
+import { readNodeSettings } from '../src/node/settings/node-settings.ts';
 import { ownedByQuickRun } from '../src/quick-run/ownership.ts';
+import type {
+  NodeReleaseHistoryPage,
+  NodeReleaseSummary,
+} from '../src/release-history/contract.ts';
 import { stampManagedLaunchdPlist } from '../src/supervisor/launchd-managed-plist.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -145,7 +149,6 @@ function makeRelease(overrides: {
     durationMs: overrides.durationMs,
     stages: overrides.stages ?? [],
     actorLabel: 'ci/release',
-    eventsCount: overrides.stages?.length ?? 6,
   };
 }
 
@@ -512,59 +515,49 @@ describe('apps console multi-node overlay, domains, and releases analytics', () 
   });
 
   test('normalizes releases, links previousVersion, computes duration trend sparkline, and renders Releases page + inspector release transitions', async () => {
-    // 1. NodeReleaseRun + PublicationRun normalization
-    const nodeRun = NodeReleaseRunSchema.parse({
+    // 1. A deployment and a publication of the history in one shape
+    const release: NodeReleaseSummary = {
+      id: '22222222-2222-4222-8222-222222222222',
+      kind: 'deployment',
       identity: {
         schemaVersion: 1,
         projectId: 'proj-alpha',
         deploymentId: 'primary',
         environment: 'production',
       },
-      releaseContent: {
-        status: 'declared',
-        schema: 'release-content/v1',
-        repositoryId: 'owner/proj-alpha',
-        sha: 'd'.repeat(40),
-        units: [
-          {
-            version: '2026.10.09.1',
-            unit: {
-              id: 'proj-alpha',
-              kind: 'application',
-              manifest: 'package.json',
-              tagPrefix: 'v',
-              changelog: 'CHANGELOG.md',
-              shippingPaths: ['src'],
-              targets: ['linux-x64'],
-              members: [],
-              versionStrategy: { kind: 'calendar', timeZone: 'UTC' },
-            },
-            manifest: { path: 'package.json', sha256: 'e'.repeat(64), bytes: 10 },
-            changelog: { path: 'CHANGELOG.md', sha256: 'f'.repeat(64), bytes: 10 },
-            notes: { status: 'declared', text: 'release notes' },
-          },
-        ],
-      },
+      version: '2026.10.09.1',
+      tag: null,
       sha: 'd'.repeat(40),
-      invocationId: 'inv-1',
-      attemptId: null,
-      state: 'verified',
+      previousSha: null,
+      command: 'deploy',
+      attemptNumber: 1,
+      outcome: 'verified',
       stage: 'verify',
-      ordinal: 5,
-      plannedStages: 5,
+      reason: null,
+      actor: null,
       startedAt: '2026-10-09T10:00:00.000Z',
-      lastEventAt: '2026-10-09T10:01:42.000Z',
-      terminal: true,
-      verified: true,
-      events: 10,
-      lastCursor: `nro1_${'a'.repeat(43)}`,
-    });
-    const normalizedNode = normalizeNodeReleaseRun(nodeRun, 'node-prod');
+      updatedAt: '2026-10-09T10:01:42.000Z',
+      finishedAt: '2026-10-09T10:01:42.000Z',
+      durationMs: 102_000,
+      stages: [],
+      availability: null,
+      timing: null,
+      migrations: null,
+      recovery: null,
+      commitSubject: null,
+      node: null,
+      transferred: null,
+      summary: null,
+    };
+    const normalizedNode = releaseEntryOf(release, 'node-prod');
     expect(normalizedNode.version).toBe('2026.10.09.1');
     expect(normalizedNode.durationMs).toBe(102_000);
     expect(normalizedNode.stages).toHaveLength(0);
 
-    const pubRun = PublicationRunSchema.parse({
+    const published: NodeReleaseSummary = {
+      ...release,
+      id: '11111111-1111-4111-8111-111111111111',
+      kind: 'publication',
       identity: {
         schemaVersion: 1,
         kind: 'publication',
@@ -572,49 +565,31 @@ describe('apps console multi-node overlay, domains, and releases analytics', () 
         registry: 'npm',
         packageName: 'proj-sdk',
       },
-      invocationId: '11111111-1111-4111-8111-111111111111',
-      sha: '1'.repeat(40),
       version: '0.20.0',
-      tag: 'v0.20.0',
-      plannedStages: ['gate', 'build', 'publish'],
-      state: 'verified',
       stage: 'publish',
-      startedAt: '2026-10-10T09:00:00.000Z',
-      updatedAt: '2026-10-10T09:02:00.000Z',
       durationMs: 120_000,
       actor: { kind: 'human', name: 'operator' },
-      evidence: { ci: null, release: null, coordination: null },
       stages: [
-        {
-          eventId: `release-publication-${'1'.repeat(64)}`,
-          transitionOrdinal: 1,
-          ownerCursor: 'v1-00000000000000000001',
-          stage: 'gate',
-          state: 'verified',
-          occurredAt: '2026-10-10T09:01:00.000Z',
-          durationMs: 70_000,
-        },
-        {
-          eventId: `release-publication-${'2'.repeat(64)}`,
-          transitionOrdinal: 2,
-          ownerCursor: 'v1-00000000000000000002',
-          stage: 'build',
-          state: 'verified',
-          occurredAt: '2026-10-10T09:01:30.000Z',
-          durationMs: 30_000,
-        },
-        {
-          eventId: `release-publication-${'3'.repeat(64)}`,
-          transitionOrdinal: 3,
-          ownerCursor: 'v1-00000000000000000003',
-          stage: 'publish',
-          state: 'verified',
-          occurredAt: '2026-10-10T09:02:00.000Z',
-          durationMs: 20_000,
-        },
+        { name: 'gate', state: 'passed', durationMs: 70_000 },
+        { name: 'build', state: 'passed', durationMs: 30_000 },
+        { name: 'publish', state: 'passed', durationMs: 20_000 },
       ],
-    });
-    const normalizedPub = normalizePublicationRun(pubRun, 'node-dev');
+    };
+    /* Another machine prints its page, and one that prints something else has no releases to show. */
+    const page: NodeReleaseHistoryPage = {
+      schema: 'release-history/v1',
+      releases: [published],
+      total: 1,
+      nextCursor: null,
+      mark: null,
+      continued: null,
+      completeSince: '2026-10-01T00:00:00.000Z',
+      oldestAt: published.startedAt,
+    };
+    expect(releaseEntriesOfPage({ schema: 'something-else' }, 'node-dev')).toEqual([]);
+    const [normalizedPub] = releaseEntriesOfPage(page, 'node-dev');
+    if (normalizedPub === undefined) throw new Error('the page lost its release');
+    expect(normalizedPub).toMatchObject({ environment: 'npm', status: 'verified' });
     expect(normalizedPub.durationMs).toBe(120_000);
     expect(normalizedPub.actorLabel).toBe('operator');
     expect(normalizedPub.stages.map((s) => [s.stage, s.durationMs])).toEqual([
@@ -959,7 +934,7 @@ describe('apps console multi-node overlay, domains, and releases analytics', () 
       'Cannot remove managed production deployment from console; use release retire',
     );
 
-    // 4. Linux stop runs `stop` THEN `reset-failed`; Linux delete preflights ownership, timer, symlinks, and prunes release-memory.json
+    // 4. Linux stop runs `stop` THEN `reset-failed`; Linux delete preflights ownership, timer, symlinks, and prunes the stands of the settings
     const root = await tempRoot('apps-delete-linux-');
     const unitDir = path.join(root, 'systemd');
     const policyDir = path.join(root, 'policy');
@@ -1006,21 +981,13 @@ describe('apps console multi-node overlay, domains, and releases analytics', () 
       path.join(unitDir, 'school-dev-backend.service'),
       path.join(unitDir, 'linked-app.service'),
     );
-    await writeFile(
-      path.join(policyDir, 'release-memory.json'),
-      JSON.stringify(
-        {
-          schema: 'release-memory/v1',
-          pauseSystemd: [
-            { unit: 'school-dev-backend.service', reason: 'dev stand' },
-            { unit: 'other-stand-api.service', reason: 'keep other stand' },
-          ],
-          keepSystemd: [{ unit: 'devkit-quick-demo.service', reason: 'quick run' }],
-        },
-        null,
-        2,
-      ),
-    );
+    await writeNodeSettings(policyDir, {
+      'pause-stands': {
+        'school-dev-backend.service': 'dev stand',
+        'other-stand-api.service': 'keep other stand',
+      },
+      'keep-stands': { 'devkit-quick-demo.service': 'quick run' },
+    });
 
     const sysCalls: string[][] = [];
     const linuxController = createDefaultAppsUnitController('linux', {
@@ -1065,7 +1032,7 @@ describe('apps console multi-node overlay, domains, and releases analytics', () 
     expect(symlinkRes.status).toBe('failed');
     expect(sysCalls).toHaveLength(0);
 
-    // Positive control: deletes owned DEV stand service + companion timer + quick-run, reloads, resets-failed, and prunes release-memory.json
+    // Positive control: deletes owned DEV stand service + companion timer + quick-run, reloads, resets-failed, and prunes the stands of the settings
     const deleteRes = await linuxController({
       action: 'remove',
       units: ['school-dev-backend.service', 'devkit-quick-demo.service'],
@@ -1084,13 +1051,12 @@ describe('apps console multi-node overlay, domains, and releases analytics', () 
     expect(await statOrNull(path.join(unitDir, 'school-dev-backend.service'))).toBe(null);
     expect(await statOrNull(path.join(unitDir, 'school-dev-backend.timer'))).toBe(null);
     expect(await statOrNull(path.join(unitDir, 'devkit-quick-demo.service'))).toBe(null);
-    const updatedMemory = JSON.parse(
-      await readFile(path.join(policyDir, 'release-memory.json'), 'utf8'),
+    expect(readNodeSettings(policyDir, (settings) => settings['pause-stands'])).toEqual({
+      'other-stand-api.service': 'keep other stand',
+    });
+    expect(readNodeSettings(policyDir, (settings) => settings['keep-stands'])).toEqual(
+      {},
     );
-    expect(updatedMemory.pauseSystemd).toEqual([
-      { unit: 'other-stand-api.service', reason: 'keep other stand' },
-    ]);
-    expect(updatedMemory.keepSystemd).toBeUndefined();
 
     // 5. macOS launchd delete verifies ownership fail-closed before stopping and unlinking
     const darwinRoot = await tempRoot('apps-delete-darwin-');
@@ -1187,8 +1153,8 @@ describe('apps console multi-node overlay, domains, and releases analytics', () 
     ).toBe(null);
   });
 
-  test('enforces audit invariants: release-memory keepSystemd guard, 2-role hidden-oneshot grouping, remote isolation, nginx hardening, overlay dedupe, peer-poll race, and Releases polish', async () => {
-    // 1. release-memory.json guard: never wipe keepSystemd when removing last pauseSystemd entry (fails before any systemctl/unlink!)
+  test('enforces audit invariants: kept stands stay, 2-role hidden-oneshot grouping, remote isolation, nginx hardening, overlay dedupe, peer-poll race, and Releases polish', async () => {
+    // 1. Removing the last stand that may pause leaves the ones that are kept.
     const memRoot = await tempRoot('apps-delete-keep-guard-');
     const unitDir = path.join(memRoot, 'systemd');
     const policyDir = path.join(memRoot, 'policy');
@@ -1205,14 +1171,10 @@ describe('apps console multi-node overlay, domains, and releases analytics', () 
         '/srv/demo',
       ).contents,
     );
-    await writeFile(
-      path.join(policyDir, 'release-memory.json'),
-      JSON.stringify({
-        schema: 'release-memory/v1',
-        pauseSystemd: [{ unit: 'only-pausable.service', reason: 'pausable' }],
-        keepSystemd: [{ unit: 'pinned-stand.service', reason: 'kept' }],
-      }),
-    );
+    await writeNodeSettings(policyDir, {
+      'pause-stands': { 'only-pausable.service': 'pausable' },
+      'keep-stands': { 'pinned-stand.service': 'kept' },
+    });
     const guardCalls: string[][] = [];
     const guardedController = createDefaultAppsUnitController('linux', {
       systemdUnitDir: unitDir,
@@ -1227,11 +1189,15 @@ describe('apps console multi-node overlay, domains, and releases analytics', () 
       action: 'remove',
       units: ['only-pausable.service'],
     });
-    expect(guardRes.status).toBe('failed');
-    expect(guardRes.detail).toContain('zero pausable stands');
-    expect(guardCalls).toHaveLength(0);
-    expect(await statOrNull(path.join(unitDir, 'only-pausable.service'))).not.toBe(null);
-    expect(await statOrNull(path.join(policyDir, 'release-memory.json'))).not.toBe(null);
+    expect(guardRes.status).toBe('ok');
+    expect(guardCalls.length).toBeGreaterThan(0);
+    expect(await statOrNull(path.join(unitDir, 'only-pausable.service'))).toBe(null);
+    expect(readNodeSettings(policyDir, (settings) => settings['pause-stands'])).toEqual(
+      {},
+    );
+    expect(readNodeSettings(policyDir, (settings) => settings['keep-stands'])).toEqual({
+      'pinned-stand.service': 'kept',
+    });
 
     // 2. 2-role DEV stand (1 active daemon + 1 hidden completed oneshot) stays a group so inspector shows Init jobs & `d` deletes BOTH units
     const webDaemon = makeRow({
@@ -1413,7 +1379,6 @@ describe('apps console multi-node overlay, domains, and releases analytics', () 
       durationMs: 60_000,
       stages: [],
       actorLabel: null,
-      eventsCount: null,
     };
     const bg = createAppsBackgroundController({
       model: raceModel,
@@ -1455,7 +1420,7 @@ describe('apps console multi-node overlay, domains, and releases analytics', () 
     expect(hardenedPorts.has(4100)).toBe(false);
     expect(hardenedPorts.has(4102)).toBe(false);
 
-    // 6. Numeric timestamp sorting across timezone offsets, null eventsCount omission, and `i` toggle in Releases view
+    // 6. Numeric timestamp sorting across timezone offsets, and `i` toggle in Releases view
     const tzLinked = linkPreviousVersions([
       {
         id: 'rel-earlier',
@@ -1472,7 +1437,6 @@ describe('apps console multi-node overlay, domains, and releases analytics', () 
         durationMs: 60_000,
         stages: [],
         actorLabel: null,
-        eventsCount: null,
       },
       {
         id: 'rel-later',
@@ -1489,7 +1453,6 @@ describe('apps console multi-node overlay, domains, and releases analytics', () 
         durationMs: 60_000,
         stages: [],
         actorLabel: null,
-        eventsCount: null,
       },
     ]);
     const latestTz = tzLinked[0];
@@ -1502,7 +1465,6 @@ describe('apps console multi-node overlay, domains, and releases analytics', () 
         innerWidth: 50,
       }).join('\n');
       expect(stageLines).toContain('Per-stage timings not recorded');
-      expect(stageLines).not.toContain('0 events');
     }
 
     navigateAppsConsole(isoModel, { type: 'text', text: '2' });

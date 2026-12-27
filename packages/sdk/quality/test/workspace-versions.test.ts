@@ -211,7 +211,7 @@ describe('workspace package version enforcement', () => {
       );
   });
 
-  test('devkit-quality check enforces workspace versions automatically on monorepos', async () => {
+  test('devkit quality check enforces workspace versions automatically on monorepos', async () => {
     const root = await workspace({
       'package.json': JSON.stringify({
         name: 'example-app',

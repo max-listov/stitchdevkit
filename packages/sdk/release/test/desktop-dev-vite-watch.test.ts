@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import type { ModuleFailure, PageWalk } from '../src/desktop-dev/vite-graph.ts';
 import {
   afterPageRestart,
   failureKey,
@@ -6,13 +7,11 @@ import {
   initialViteWatch,
   judgeProbe,
   judgeWalk,
-  type ModuleFailure,
-  type PageWalk,
   VITE_WATCH_LIMITS,
   type ViteRestartVerdict,
   type ViteWatchPorts,
   watchVite,
-} from '../src/desktop-dev/index.ts';
+} from '../src/desktop-dev/vite-watch.ts';
 
 const HEALTHY: PageWalk = { complete: true, modules: 400, failures: [] };
 const OUTDATED: ModuleFailure = {

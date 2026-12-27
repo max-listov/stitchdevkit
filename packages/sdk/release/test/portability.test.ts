@@ -6,7 +6,9 @@ import { requireProcess, runProcess } from '../../../../test/fixtures/run-proces
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { withCompilerSlot } from '../../src/compiler-admission.ts';
 import { compilerThreadArguments } from '../../src/compiler-threads.ts';
+import { settleTogether } from '../../src/settle-together.ts';
 import { nodePolicyDirectory } from '../src/deployment/node-facts.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -19,10 +21,10 @@ describe('private package portability', () => {
     /* The node the bundled runner answers for: its profile places the deployment, not the project. */
     const nodeRoot = path.join(root, 'node');
     await mkdir(nodePolicyDirectory(nodeRoot), { recursive: true });
-    await writeFile(
-      path.join(nodePolicyDirectory(nodeRoot), 'node-profile.json'),
-      `${JSON.stringify({ schema: 'node-profile/v1', appsRoot: path.join(root, 'apps'), envRoot: path.join(root, 'etc') })}\n`,
-    );
+    await writeNodeSettings(nodePolicyDirectory(nodeRoot), {
+      'apps-root': path.join(root, 'apps'),
+      'env-root': path.join(root, 'etc'),
+    });
     await mkdir(packageOutput, { recursive: true });
     await mkdir(toolingRoot, { recursive: true });
     const artifact = await packSdkArtifact(
@@ -235,14 +237,14 @@ describe('private package portability', () => {
       ].join('\n'),
     );
 
-    await Promise.all([
+    await settleTogether([
       pureReaderCheck,
       requireProcess(['bun', 'install', '--prefer-offline'], consumerRoot),
       requireProcess(['bun', 'install', '--prefer-offline'], toolingRoot),
     ]);
     // The tooling's own typecheck is a compiler of about 1.4 GiB: it takes a place like any other.
     const artifactRoot = path.join(consumerRoot, '.release-artifacts');
-    await Promise.all([
+    await settleTogether([
       withCompilerSlot(() => requireProcess(['bun', 'run', 'check'], toolingRoot)),
       (async () => {
         await requireProcess(['git', 'init', '-b', 'main'], consumerRoot);

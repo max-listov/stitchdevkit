@@ -1,5 +1,5 @@
 import type { ReleaseCommand } from '../contract/command-schema.ts';
-import type { BuildResourcePolicy } from './build-resource-policy.ts';
+import type { BuildResourcePolicy } from './build-resource-contract.ts';
 
 /**
  * A build's turn in its wave: it asks its class for a slot after `after` settles, and says

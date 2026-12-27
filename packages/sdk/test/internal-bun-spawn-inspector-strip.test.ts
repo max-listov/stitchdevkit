@@ -242,7 +242,7 @@ describe('internal Bun spawns strip inherited BUN_INSPECT* variables', () => {
     expect(await readCaptured(output)).toEqual(EXPECTED_STRIPPED);
   });
 
-  test('devkit-quality test strips BUN_INSPECT* from its child bun test workers', async () => {
+  test('devkit quality test strips BUN_INSPECT* from its child bun test workers', async () => {
     const root = await tempRoot('inspector-quality-test-runner-');
     const output = path.join(root, 'seen.json');
     const preloadLog = path.join(root, 'preload.log');

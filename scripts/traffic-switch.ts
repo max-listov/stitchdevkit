@@ -1,13 +1,14 @@
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import { commandText, runFiniteCommand } from 'stitchdevkit';
 import {
   hostTrafficSwitchArchitecture,
   TRAFFIC_SWITCH_ARCHITECTURES,
   type TrafficSwitchArchitecture,
   trafficSwitchAssetName,
 } from '../packages/sdk/release/src/traffic-switch/node-install.ts';
+import { commandText, runFiniteCommand } from '../packages/sdk/src/command.ts';
 import { readGateSelection } from './gate-selection.ts';
+import { trimGoBuildCache } from './go-build-cache.ts';
 import {
   ensureGoToolchain,
   type GoToolchain,
@@ -51,6 +52,8 @@ interface GoRun {
   work: string;
 }
 
+const goBuildCacheOf = (work: string) => path.join(work, 'go-cache');
+
 function goEnvironment(
   run: GoRun,
   extra: Record<string, string>,
@@ -59,7 +62,7 @@ function goEnvironment(
     PATH: `${path.join(run.toolchain.goroot, 'bin')}:${Bun.env.PATH ?? '/usr/bin:/bin'}`,
     HOME: run.work,
     GOROOT: run.toolchain.goroot,
-    GOCACHE: path.join(run.work, 'go-cache'),
+    GOCACHE: goBuildCacheOf(run.work),
     GOPATH: path.join(run.work, 'go-path'),
     GOFLAGS: '-mod=mod',
     /* A go.work in any ancestor of the sources (the gate's scratch under /tmp) is not this module's. */
@@ -98,7 +101,8 @@ async function go(
  * run's scratch, so every Go command of one gate
  * run shares one cache and none outlives it. Go's cache is addressed by content and safe to share
  * between concurrent builds, but its objects are linked into the binary unchecked, so it is held
- * to the toolchain's rule: private to the caller, or refused.
+ * to the toolchain's rule: private to the caller, or refused. After the body the cache is brought
+ * back under its limit (`trimGoBuildCache`).
  */
 async function withGoRun<T>(
   work: string | undefined,
@@ -106,7 +110,11 @@ async function withGoRun<T>(
 ): Promise<T> {
   const toolchain = await ensureGoToolchain();
   const root = await privateDirectory(work ?? path.join(toolchain.cacheRoot, 'go-work'));
-  return await body({ toolchain, work: root });
+  try {
+    return await body({ toolchain, work: root });
+  } finally {
+    await trimGoBuildCache(goBuildCacheOf(root));
+  }
 }
 
 /**

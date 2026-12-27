@@ -177,7 +177,7 @@ test('the installed doctor sees the Quality witness of the installed gate, and r
   expect(unwitnessed.doctor.state).toBe('adopted-unverified');
   expect(unwitnessed.doctor.ready).toBe(false);
 
-  /* Minimal client passport (identity + presentation, no local rules) reaches verified/ready after devkit-verify. */
+  /* Minimal client passport (identity + presentation, no local rules) reaches verified/ready after devkit verify. */
   await writeFile(
     path.join(root, '.passport.json'),
     `${JSON.stringify({

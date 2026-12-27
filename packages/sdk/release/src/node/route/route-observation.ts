@@ -1,4 +1,4 @@
-import { canonicalJson } from '../../../../src/index.ts';
+import { canonicalJson } from '../../../../src/canonical-serialization.ts';
 import type { HostRouteDeclaration } from '../../contract/routing.ts';
 import { servedDirectoryUrl } from '../../contract/static-site.ts';
 import {
@@ -8,6 +8,7 @@ import {
 } from '../nginx/nginx-effective-logging.ts';
 import { type NginxDirective, nginxDescendants } from '../nginx/nginx-grammar.ts';
 import { inspectNginxProxyUpstream } from '../nginx/nginx-upstreams.ts';
+import { routeCertificateFiles } from './issued-certificate.ts';
 import type { HostRoutingRow } from './routing.ts';
 
 type RouteReason = HostRoutingRow['reasons'][number];
@@ -91,6 +92,7 @@ export function observeDeclaredRoute(input: {
   'effectiveDomains' | 'effectiveListeners' | 'effectiveUpstreams' | 'reasons'
 > & { unknown: boolean } {
   const { declaration } = input;
+  const certificate = routeCertificateFiles(declaration.tls, declaration.domains);
   const candidates = input.servers.filter((server) =>
     declaration.domains.some((domain) => server.domains.includes(domain)),
   );
@@ -182,9 +184,9 @@ export function observeDeclaredRoute(input: {
         const references = [...server.certificateFiles, ...server.keyFiles];
         if (references.some((one) => one.includes('$'))) unknown = true;
         else if (
-          declaration.tls.owner === 'none' ||
-          !sameSet(server.certificateFiles, [declaration.tls.certificateFile]) ||
-          !sameSet(server.keyFiles, [declaration.tls.keyFile])
+          certificate.owner === 'none' ||
+          !sameSet(server.certificateFiles, [certificate.certificateFile]) ||
+          !sameSet(server.keyFiles, [certificate.keyFile])
         )
           reasons.push('tls-mismatch');
       }
@@ -232,9 +234,9 @@ export function observeDeclaredRoute(input: {
       const references = [...server.certificateFiles, ...server.keyFiles];
       if (references.some((one) => one.includes('$'))) unknown = true;
       else if (
-        declaration.tls.owner === 'none' ||
-        !sameSet(server.certificateFiles, [declaration.tls.certificateFile]) ||
-        !sameSet(server.keyFiles, [declaration.tls.keyFile])
+        certificate.owner === 'none' ||
+        !sameSet(server.certificateFiles, [certificate.certificateFile]) ||
+        !sameSet(server.keyFiles, [certificate.keyFile])
       )
         reasons.push('tls-mismatch');
     }

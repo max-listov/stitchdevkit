@@ -41,7 +41,7 @@ const SubprocessStandResultSchema = z.discriminatedUnion('ok', [
  * Imports the consumer's desktop-dev stack declaration once, resolves either the explicitly named
  * export or a standard default/factory export, extracts only the serializable stack fields needed
  * for restart warnings (preserving boolean presence of Vite and runtime hooks), and writes JSON
- * to a scratch file so module stdout noise never corrupts `devkit-land --json`.
+ * to a scratch file so module stdout noise never corrupts `devkit land --json`.
  */
 const STAND_LOADER_SCRIPT = [
   "import { writeFileSync } from 'node:fs';",

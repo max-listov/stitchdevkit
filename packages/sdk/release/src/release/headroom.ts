@@ -1,4 +1,5 @@
-import { type RunBudget, sliceCgroupPath } from '../run/envelope.ts';
+import { sliceCgroupPath } from '../run/envelope.ts';
+import type { RunBudget } from '../run/envelope-contract.ts';
 import {
   type CgroupMemoryRoom,
   measureAvailableMemory,

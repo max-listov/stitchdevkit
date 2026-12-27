@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { RunScratch, runTerminalCommand } from 'stitchdevkit';
 import type { HeldNodeRun } from '../packages/sdk/release/src/node/held-run.ts';
+import type { RunScratch } from '../packages/sdk/src/run-scratch.ts';
+import type { runTerminalCommand } from '../packages/sdk/src/terminal-command.ts';
 import { parseLcov } from '../scripts/coverage-floor.ts';
 import { completeJunit, coverageResultsFile } from '../scripts/coverage-test-report.ts';
 import {

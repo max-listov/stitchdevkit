@@ -1,6 +1,7 @@
 import { readFile, readlink } from 'node:fs/promises';
 import path from 'node:path';
-import { canonicalDigest, lstatOrNull, presenceOf } from '../../../../../src/index.ts';
+import { canonicalDigest } from '../../../../../src/canonical-json.ts';
+import { lstatOrNull, presenceOf } from '../../../../../src/fs-presence.ts';
 import type { RetentionArtifact } from '../../../release/capacity-retention-contract.ts';
 import { ReleaseInvocationPointerSchema } from '../../attempt.ts';
 import { BUILD_CACHE_ENTRIES_FILE } from '../../build-cache-transfer.ts';

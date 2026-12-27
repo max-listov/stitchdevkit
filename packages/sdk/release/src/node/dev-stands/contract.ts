@@ -6,7 +6,7 @@ import {
   type DevStandWakeDeclaration,
   DevStandWakeDeclarationSchema,
 } from '../../dev-stand/lifecycle-contract.ts';
-import type { DevStandCheckoutsPolicy } from './parking-policy.ts';
+import type { DevStandCheckoutsPolicy } from '../settings/contract.ts';
 
 export const NODE_DEV_STANDS_READ = 'node-dev-stands-read';
 
@@ -80,6 +80,15 @@ const DevStandStoredStateSchema = z.strictObject({
   lastWake: DevStandWakeRecordSchema.nullable(),
 });
 export type DevStandStoredState = z.infer<typeof DevStandStoredStateSchema>;
+
+/** The pin that holds a stand at `nowMs`, or `null`: a pin past its `until` holds nothing. */
+export function activePinOf(
+  stored: DevStandStoredState | undefined,
+  nowMs: number,
+): DevStandStoredState['pin'] {
+  const pin = stored?.pin ?? null;
+  return pin !== null && Date.parse(pin.until) > nowMs ? pin : null;
+}
 
 export const NodeDevStandsStateSchema = z.strictObject({
   schema: z.literal('node-dev-stands-state/v1'),

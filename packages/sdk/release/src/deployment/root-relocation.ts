@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { z } from 'zod';
 import { AbsolutePathSchema } from '../../../src/absolute-path.ts';
-import { canonicalJson } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import {
   type ReleaseObservationIdentity,
   ReleaseObservationIdentitySchema,
@@ -18,6 +18,7 @@ import {
   writeState,
 } from '../node/observation/release-state.ts';
 import { withNodeStateLock } from '../node/state-lock.ts';
+import { deploymentRootRegistryFile } from './root-registry-file.ts';
 import {
   inspectTargetObservationJournal,
   nextCheckpointOwnerCursor,
@@ -29,7 +30,6 @@ import {
 } from './root-safety.ts';
 import {
   DeploymentRootRegistrySchema,
-  deploymentRootRegistryFile,
   readDeploymentRootRegistry,
   writeDeploymentRootRegistryUnderLock,
 } from './roots.ts';

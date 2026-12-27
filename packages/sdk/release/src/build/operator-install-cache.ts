@@ -4,8 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
-import { mkdirExactMode, parseJsonOrNull, Sha256HexSchema } from '../../../src/index.ts';
+import { parseJsonOrNull } from '../../../src/json-text.ts';
+import { Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import {
   KernelFileLockTimeoutError,
   withKernelFileLock,

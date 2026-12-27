@@ -1,6 +1,7 @@
 import { readdir, rm, rmdir } from 'node:fs/promises';
 import path from 'node:path';
 import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { RELEASE_GATE_HANDOFF_DIR_ENV } from '../../../src/release-gate-handoff.ts';
 import type {
   ReleaseDatabaseCapability,
   ReleaseDatabaseInspectionContext,
@@ -9,7 +10,10 @@ import type {
   PrivateRuntimeEnvironment,
   ReleaseBinding,
 } from '../contract/environment.ts';
-import { getReleaseEnvironment } from '../contract/environment.ts';
+import {
+  candidateGateHandoffDirectoryFor,
+  getReleaseEnvironment,
+} from '../contract/environment.ts';
 import { readPrivateRuntimeEnvironment } from './env.ts';
 import { gateStateEnvironment } from './gate-state.ts';
 import { createReleaseLayout } from './layout.ts';
@@ -95,6 +99,49 @@ export function candidateGateStateRoot(options: ReleaseOptions): string {
     'candidate-state',
     options.sha,
   );
+}
+
+/**
+ * Where a candidate's database gates place build artifacts to hand to the processes starting for
+ * the same revision, kept apart from `candidate-state` so gate scratch stays unreadable to units.
+ */
+export function candidateGateHandoffRoot(options: ReleaseOptions): string {
+  return candidateGateHandoffDirectoryFor(
+    createReleaseLayout(options).runtimeRoot,
+    options.sha,
+  );
+}
+
+/**
+ * Prepares a clean revision-bound handoff directory for `database-gates`, sweeping any prior
+ * candidate's or prior attempt's handoff entries before creating the new directory.
+ */
+async function prepareCandidateGateHandoff(options: ReleaseOptions): Promise<string> {
+  const handoffRoot = candidateGateHandoffRoot(options);
+  const candidates = path.dirname(handoffRoot);
+  // tolerates: a directory not made yet holds no previous handoff entries.
+  for (const entry of await readdir(candidates).catch((): string[] => []))
+    await rm(path.join(candidates, entry), { recursive: true, force: true });
+  await mkdirExactMode(candidates, { mode: 0o750, recursive: true });
+  await mkdirExactMode(handoffRoot, { mode: 0o750, recursive: true });
+  return handoffRoot;
+}
+
+/** Removes the verified release's candidate gate handoff directory and its parent when empty. */
+export async function removeCandidateGateHandoff(options: ReleaseOptions): Promise<void> {
+  const handoffRoot = candidateGateHandoffRoot(options);
+  await rm(handoffRoot, { recursive: true, force: true });
+  // tolerates: another candidate's handoff root, or none at all, leaves the parent as it is.
+  await rmdir(path.dirname(handoffRoot)).catch(() => undefined);
+}
+
+/** Environment override binding `DEVKIT_RELEASE_GATE_HANDOFF_DIR` for database gates. */
+export async function databaseGateHandoffEnvironmentFor(
+  options: ReleaseOptions,
+): Promise<Record<string, string>> {
+  return {
+    [RELEASE_GATE_HANDOFF_DIR_ENV]: await prepareCandidateGateHandoff(options),
+  };
 }
 
 /**

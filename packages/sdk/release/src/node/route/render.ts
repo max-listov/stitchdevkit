@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { sha256Hex } from '../../../../src/canonical-json.ts';
-import { canonicalJson } from '../../../../src/index.ts';
+import { canonicalJson } from '../../../../src/canonical-serialization.ts';
 import type { ReleaseObservationIdentity } from '../../contract/observation.ts';
 import { KebabIdentifierSchema } from '../../contract/primitives.ts';
 import type { NodeRouteLoggingOwnership } from '../../contract/route-logging.ts';
@@ -15,6 +15,7 @@ import {
   routeLoggingIdentity,
   routeProxyUpstream,
 } from './domain-policy.ts';
+import { routeCertificateFiles } from './issued-certificate.ts';
 import { renderRouteLogging } from './route-logging.ts';
 import {
   type DeploymentRouteBinding,
@@ -158,10 +159,11 @@ export function renderDeploymentRouteFragment(input: {
 }): { contents: string; sha256: string; upstream: string } {
   const upstream = routeBindingDestination(input.binding);
   const deployment = `${input.identity.projectId}/${input.identity.deploymentId}/${input.identity.environment}`;
+  const certificate = routeCertificateFiles(input.role.tls, input.binding.domains);
   const tls =
-    input.role.tls.owner === 'none'
+    certificate.owner === 'none'
       ? ''
-      : `    ssl_certificate ${input.role.tls.certificateFile};\n    ssl_certificate_key ${input.role.tls.keyFile};\n`;
+      : `    ssl_certificate ${certificate.certificateFile};\n    ssl_certificate_key ${certificate.keyFile};\n`;
   if (input.role.logging && !input.loggingOwnership)
     throw new Error('route logging requires node ownership');
   const logging =

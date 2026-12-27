@@ -1,9 +1,6 @@
 import { z } from 'zod';
 import { isForbiddenShellExecutable } from './contract.ts';
 
-/** Sibling host defaults policy file for `devkit-dev` beside `apps-profile.json` and `release-memory.json`. */
-export const DEV_STAND_HOST_DEFAULTS_FILE = 'dev-stand-defaults.json';
-
 const POSIX_IDENTITY_PATTERN = /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/;
 
 function isInsideRootDirectory(root: string, candidate: string): boolean {
@@ -87,7 +84,6 @@ const PreferredBinDirSchema = z.string().superRefine((value, ctx) => {
 });
 
 const DEV_STAND_HOST_DEFAULTS_SHAPE = {
-  schema: z.literal('dev-stand-host-defaults/v1'),
   user: PosixIdentityNameSchema.optional(),
   group: PosixIdentityNameSchema.optional(),
   allowRoot: z.boolean().optional(),
@@ -154,36 +150,9 @@ function validateDevStandHostDefaults(
   }
 }
 
-/**
- * Strict machine-wide defaults schema for `devkit-dev` stored at `/etc/stitchdevkit/dev-stand-defaults.json`.
- * Used by `node-policy check`/`write` so typos and unknown keys are refused when authoring.
- */
+/** What `devkit dev` takes for every stand of a node that says nothing of its own: the setting `stand-defaults`. */
 export const DevStandHostDefaultsSchema = z
   .strictObject(DEV_STAND_HOST_DEFAULTS_SHAPE)
   .superRefine(validateDevStandHostDefaults);
 
-/**
- * Forward-compatible reader schema for `/etc/stitchdevkit/dev-stand-defaults.json`:
- * accepts and strips unknown additive keys within `dev-stand-host-defaults/v1` so older
- * consumer DevKit installations keep reading host defaults when a newer version adds optional fields.
- */
-export const DevStandHostDefaultsReaderSchema = z
-  .object(DEV_STAND_HOST_DEFAULTS_SHAPE)
-  .superRefine(validateDevStandHostDefaults);
-
 export type DevStandHostDefaults = z.infer<typeof DevStandHostDefaultsSchema>;
-
-/** Summarize a valid `dev-stand-defaults.json` document for `node-policy` diagnostics. */
-export function describeDevStandHostDefaults(defaults: DevStandHostDefaults): string {
-  const parts: string[] = [];
-  if (defaults.user !== undefined) parts.push(`user=${defaults.user}`);
-  if (defaults.group !== undefined) parts.push(`group=${defaults.group}`);
-  if (defaults.allowRoot !== undefined) parts.push(`allowRoot=${defaults.allowRoot}`);
-  if (defaults.bunPath !== undefined) parts.push(`bunPath=${defaults.bunPath}`);
-  if (defaults.preferredBinDirs !== undefined) {
-    parts.push(`preferredBinDirs=${defaults.preferredBinDirs.join(':')}`);
-  }
-  return parts.length > 0
-    ? `dev stand defaults: ${parts.join(', ')}`
-    : 'dev stand defaults: empty';
-}

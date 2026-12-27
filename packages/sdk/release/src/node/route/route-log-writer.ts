@@ -1,16 +1,16 @@
 import { constants } from 'node:fs';
 import { lstat, open, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
+import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
+import { lstatOrNull } from '../../../../src/fs-presence.ts';
 import {
   descriptorAccessMode,
   descriptorInfoInode,
   listProcessDescriptors,
-  lstatOrNull,
-  mkdirExactMode,
   readDescriptorInfo,
   readProcess,
   statDescriptor,
-} from '../../../../src/index.ts';
+} from '../../../../src/process-descriptors.ts';
 import type { OwnedLogSource } from '../../contract/owned-log.ts';
 import {
   type RouteLogWriterReceipt,

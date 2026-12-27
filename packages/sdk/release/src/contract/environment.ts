@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { RELEASE_STATE_ROOT_ENV } from '../../../src/application-state-root.ts';
+import { RELEASE_GATE_HANDOFF_DIR_ENV } from '../../../src/release-gate-handoff.ts';
 import { systemdWireServiceSocketPath } from '../node/service/systemd-wire-services.ts';
 import { wireServiceSocketPath } from '../node/service/wire-service-socket.ts';
 import type { ReleaseCommand } from './command-schema.ts';
@@ -10,6 +11,7 @@ import {
 } from './port-variable.ts';
 import type { ReleaseProject, RepositoryReleaseProject } from './project.ts';
 import { CANONICAL_RELEASE_ENV_NAMES } from './release-environment-prefix.ts';
+import { resolveStatePaths } from './state-path.ts';
 import { resolveProcessWireServices } from './wire-kit.ts';
 import type { WireService } from './wire-service-contract.ts';
 
@@ -18,13 +20,32 @@ export const RELEASE_ROOT_ENV = CANONICAL_RELEASE_ENV_NAMES.root;
 export const RELEASE_IDENTITY_FILE_ENV = CANONICAL_RELEASE_ENV_NAMES.identityFile;
 export const MANAGED_APPLICATION_RUNTIME_IDENTITY_RELATIVE_PATH =
   '.release/managed-application-runtime-passport.json';
+export const CANDIDATE_GATE_HANDOFF_DIRECTORY = 'candidate-handoff';
 
 const RELEASE_BINDING_ENVIRONMENT_NAMES: readonly string[] = [
   RELEASE_SHA_ENV,
   RELEASE_ROOT_ENV,
   RELEASE_STATE_ROOT_ENV,
   RELEASE_IDENTITY_FILE_ENV,
+  RELEASE_GATE_HANDOFF_DIR_ENV,
 ];
+
+/** Whether `project` declares at least one gate that reads the product database. */
+function projectDeclaresDatabaseGates(
+  project: Pick<RepositoryReleaseProject, 'componentCommands'>,
+): boolean {
+  return Object.values(project.componentCommands?.gates ?? {}).some((gate) =>
+    gate.reads?.includes('database'),
+  );
+}
+
+/** The revision-bound directory carrying database-gate artifacts into candidate activation. */
+export function candidateGateHandoffDirectoryFor(
+  runtimeRoot: string,
+  sha: string,
+): string {
+  return path.join(path.resolve(runtimeRoot), CANDIDATE_GATE_HANDOFF_DIRECTORY, sha);
+}
 const RELEASE_BINDING_ENVIRONMENT_NAME_SET = new Set<string>(
   RELEASE_BINDING_ENVIRONMENT_NAMES,
 );
@@ -149,7 +170,9 @@ export function getReleaseEnvironment(
   const ambiguousStatePaths = new Set<string>();
   for (const process of project.processes) {
     for (const name of process.stateRootEnv) environment[name] = input.stateRoot;
-    for (const [name, value] of Object.entries(process.statePathsEnv)) {
+    for (const [name, value] of Object.entries(
+      resolveStatePaths(input.stateRoot, process.statePathsEnv),
+    )) {
       if (
         RELEASE_BINDING_ENVIRONMENT_NAME_SET.has(name) ||
         project.processes.some(
@@ -197,6 +220,12 @@ export function getReleaseProcessEnvironment(
     environment[RELEASE_IDENTITY_FILE_ENV] = path.join(
       input.releaseRoot,
       MANAGED_APPLICATION_RUNTIME_IDENTITY_RELATIVE_PATH,
+    );
+  }
+  if (projectDeclaresDatabaseGates(project)) {
+    environment[RELEASE_GATE_HANDOFF_DIR_ENV] = candidateGateHandoffDirectoryFor(
+      path.dirname(input.stateRoot),
+      input.sha,
     );
   }
   return environment;
@@ -287,7 +316,7 @@ export function getReleaseProcessBindingEnvironment(
         names.has(name),
       ),
     ),
-    ...releaseProcess.statePathsEnv,
+    ...resolveStatePaths(input.stateRoot, releaseProcess.statePathsEnv),
     ...processPorts,
     ...releaseProcess.environment,
     ...Object.fromEntries(
@@ -394,6 +423,21 @@ export function assertReleaseProcessBindingEnvironment(
     ) {
       throw new Error(
         'Release identity file must be one bounded JSON artifact inside the immutable release',
+      );
+    }
+  }
+  const gateHandoffDir = environment[RELEASE_GATE_HANDOFF_DIR_ENV];
+  if (gateHandoffDir !== undefined) {
+    const expectedHandoffDir = candidateGateHandoffDirectoryFor(
+      path.dirname(input.stateRoot),
+      input.sha,
+    );
+    if (
+      !path.isAbsolute(gateHandoffDir) ||
+      path.resolve(gateHandoffDir) !== expectedHandoffDir
+    ) {
+      throw new Error(
+        'Release gate handoff directory must be the revision-bound candidate handoff directory',
       );
     }
   }

@@ -347,6 +347,7 @@ export async function readRegistryConfig(input: {
   readonly environment: Environment;
 }): Promise<RegistryConfig> {
   const { environment } = input;
+  // program-folder: where Bun looks for its own settings.
   const xdg = environment.XDG_CONFIG_HOME;
   const userDirectory =
     xdg !== undefined && path.isAbsolute(xdg) ? xdg : (environment.HOME ?? homedir());

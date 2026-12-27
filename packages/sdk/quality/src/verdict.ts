@@ -59,7 +59,7 @@ async function assertPolicyIsThisSuite(
   throw new Error(
     `Materialised policy in ${directory} is not what ${DEVKIT_PACKAGE_NAME}/quality ${packageMetadata.version} produces from ${PASSPORT_FILE}: ${stale.join(', ')}. ` +
       'The linter is running rules from another suite, so a verdict would grade a policy nobody installed. ' +
-      `Run: devkit-quality plugins ${directory}`,
+      `Run: devkit quality plugins ${directory}`,
   );
 }
 

@@ -22,6 +22,14 @@ function satisfied(field: string): string[] {
     : [`${field}: ${WHO}`];
 }
 
+/** What every open task says of itself, in a fixture whose subject is another field. */
+function statement(description: string): [string, string[]][] {
+  return [
+    ['title', ['title: fixture']],
+    ['description', [`description: ${description}`]],
+  ];
+}
+
 export function dayBefore(since: string): string {
   const at = new Date(`${since.slice(0, 10)}T00:00:00Z`);
   at.setUTCDate(at.getUTCDate() - 1);
@@ -42,40 +50,23 @@ function fixture(
   fields: readonly { field: string }[],
 ): string {
   /*
-   * The header is withheld from too, and that is the half this used to miss.
-   *
-   * A fixture that always wrote `title`, `description`, `type`, `status`,
-   * `created` and `updated` could not withhold any of them, so a repository
-   * declaring one of those as required got `[]` back and was told its rule does
-   * not hold — when the truth was that this lane never tested it. Reported by a
-   * consumer on 0.86.0: three of four declared requirements read as broken, and
-   * all three were fields this header wrote unconditionally.
-   *
-   * The filename dates the boundary fixture when `created` itself is the field
-   * under test. Its control carries the day before in frontmatter, because that
-   * is the evidence that the threshold does not reach backwards.
+   * What the suite requires of every task is always there: a passport cannot declare it again, and
+   * its absence would answer beside the requirement under test. Whatever else the header writes can
+   * be withheld, or a repository that requires it would be told that its rule does not hold.
    */
-  const header: Record<string, string> = {
-    title: 'title: fixture',
-    description: 'description: one declared field withheld',
-    type: 'type: task',
-    status: 'status: inbox',
-    updated: `updated: ${updated}`,
-    category: 'category: improvement',
-    priority: 'priority: normal',
-  };
-  const lines = ['---'];
-  if (omit !== 'created') lines.push(`created: ${created}`);
-  for (const [field, line] of Object.entries(header)) {
-    if (field === omit) continue;
-    lines.push(line);
-  }
-  for (const { field } of fields) {
-    if (field === omit || field in header || field === 'created') continue;
-    lines.push(...satisfied(field));
-  }
-  lines.push('---', '', 'fixture', '');
-  return lines.join('\n');
+  const header = new Map<string, string[]>([
+    ...statement('one declared field withheld'),
+    ['status', ['status: inbox']],
+    ['created', [`created: ${created}`]],
+    ['updated', [`updated: ${updated}`]],
+    ['participants', satisfied('participants')],
+    ['category', ['category: improvement']],
+    ['priority', ['priority: normal']],
+  ]);
+  for (const { field } of fields)
+    if (!header.has(field)) header.set(field, satisfied(field));
+  if (omit !== null) header.delete(omit);
+  return ['---', ...[...header.values()].flat(), '---', '', 'fixture', ''].join('\n');
 }
 
 export async function namedFields(input: {
@@ -134,9 +125,9 @@ export async function namedRoles(input: {
       path.join(root, `docs/backlog/${input.stage}/${input.created}-fixture.md`),
       [
         '---',
-        'title: fixture',
-        'description: a log carrying only the roles under test',
-        'type: task',
+        ...statement('a log carries only the roles under test').flatMap(
+          ([, lines]) => lines,
+        ),
         `status: ${input.stage}`,
         `created: ${input.created}`,
         `updated: ${input.created}`,
@@ -211,9 +202,7 @@ export async function namedShape(input: {
         ? ['participants:', '  - role: authored', `    who: ${WHO}`, `    at: ${value}`]
         : [`${field}: ${value}`];
     const body = new Map<string, string[]>([
-      ['title', ['title: fixture']],
-      ['description', ['description: one field written at the precision under test']],
-      ['type', ['type: task']],
+      ...statement('one field is written at the precision under test'),
       ['status', [`status: ${input.stage}`]],
       ['created', [`created: ${moment}`]],
       ['updated', [`updated: ${moment}`]],
@@ -233,7 +222,8 @@ export async function namedShape(input: {
     return {
       named: report.findings
         .filter((finding) => finding.reason === 'required-field-is-not-a-timestamp')
-        .map((finding) => finding.token),
+        /* A journal answers for the moment of an entry, `participants.at`. */
+        .map((finding) => finding.token.replace(/\.at$/, '')),
       tasks: report.tasks.size,
     };
   } finally {

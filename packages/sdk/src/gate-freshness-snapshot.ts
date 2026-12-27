@@ -1,5 +1,6 @@
 import { lstat, readFile, readlink, realpath } from 'node:fs/promises';
 import path from 'node:path';
+import { mapConcurrently } from 'stitchkit/primitives';
 import { z } from 'zod';
 import { gateExclusion, trackedFiles } from './accountability/digests.ts';
 import { canonicalDigest, sha256Hex } from './canonical-json.ts';
@@ -12,7 +13,7 @@ import { GitShaSchema, Sha256HexSchema, UtcInstantSchema } from './wire-primitiv
  * receipts.
  */
 
-const HASH_BATCH_SIZE = 64;
+const FILES_HASHED_AT_ONCE = 64;
 const GIT_QUERY_TIMEOUT_MS = 60_000;
 const GIT_QUERY_MAX_BYTES = 1024 * 1024;
 
@@ -234,18 +235,11 @@ export async function captureGateWorktreeSnapshot(input: {
     (file) => !excluded(file),
   );
   const files: Record<string, GateFreshnessFileEntry> = Object.create(null);
-  for (let offset = 0; offset < listed.length; offset += HASH_BATCH_SIZE) {
-    const settled = await Promise.allSettled(
-      listed
-        .slice(offset, offset + HASH_BATCH_SIZE)
-        .map((file) => hashOneFile(boundaries.realRoot, file)),
-    );
-    for (const outcome of settled) {
-      if (outcome.status === 'rejected') throw outcome.reason;
-      const [file, entry] = outcome.value;
-      files[file] = entry;
-    }
-  }
+  const hashed = await mapConcurrently(listed, {
+    limit: FILES_HASHED_AT_ONCE,
+    run: (file) => hashOneFile(boundaries.realRoot, file),
+  });
+  for (const [file, entry] of hashed) files[file] = entry;
   const worktreeFingerprint = canonicalDigest({
     excludedPaths,
     excludedPatterns,

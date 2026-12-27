@@ -1,6 +1,6 @@
 import { readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { isMissing, lstatOrNull, orNullWhenAbsent } from '../../../src/index.ts';
+import { isMissing, lstatOrNull, orNullWhenAbsent } from '../../../src/fs-presence.ts';
 import {
   COMMIT_PLACEHOLDER,
   type LogFile,

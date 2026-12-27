@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { readReleaseOrigin } from '../src/index.ts';
+import { readReleaseOrigin } from '../src/release-origin-read.ts';
 import {
   originReleaseManifestPath,
   originRevocationPath,

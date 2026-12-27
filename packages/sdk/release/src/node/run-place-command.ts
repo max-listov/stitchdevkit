@@ -1,6 +1,10 @@
-import { type CommandEnvironment, runTerminalCommand } from '../../../src/index.ts';
+import type { CommandEnvironment } from '../../../src/command.ts';
 import { isFailedExit } from '../../../src/run-failure.ts';
-import type { RunProgressKind } from '../../../src/run-progress-contract.ts';
+import type { RunWorkKind } from '../../../src/run-progress-contract.ts';
+import type { OutOfTurnWord } from '../../../src/run-times.ts';
+import { runTerminalCommand } from '../../../src/terminal-command.ts';
+import { operatorLine } from '../engine/command-output.ts';
+import { underRunName } from '../process/run-process-names.ts';
 import {
   environmentRecord,
   withPlacesNamed,
@@ -25,7 +29,7 @@ export function runNodeRunCommand(
   cwd?: string,
 ): Promise<number> {
   return runTerminalCommand({
-    argv,
+    argv: underRunName(argv, environment),
     environment,
     ...(cwd ? { cwd } : {}),
     ...(signal ? { signal } : {}),
@@ -40,7 +44,7 @@ export function runNodeRunCommand(
 export async function runInNodePlace(input: {
   label: string;
   projectId?: string;
-  kind?: RunProgressKind;
+  kind?: RunWorkKind;
   /** The task the run is for, as the caller names it. */
   task?: string;
   /** Optional smaller memory ceiling in MiB (bounded by the node envelope policy). */
@@ -50,6 +54,10 @@ export async function runInNodePlace(input: {
   argv: readonly [string, ...string[]];
   runtimeMaxSeconds?: number;
   wait?: NodeRunWait;
+  /** The word that lets this run start out of turn. */
+  outOfTurn?: OutOfTurnWord;
+  /** Shared resources the run declares with `--needs`. */
+  needs?: readonly string[];
   report?: (line: string) => void;
   deps?: Parameters<typeof withNodeRunPlace>[0]['deps'] & {
     execute?: typeof runNodeRunCommand;
@@ -58,7 +66,7 @@ export async function runInNodePlace(input: {
   { status: 'refused'; message: string } | { status: 'ran'; exitCode: number }
 > {
   const execute = input.deps?.execute ?? runNodeRunCommand;
-  const report = input.report ?? ((line: string) => console.log(line));
+  const report = input.report ?? operatorLine;
   /* The command and every process it starts share one directory of compiler places. */
   const withPlaces = (
     environment: CommandEnvironment,
@@ -86,8 +94,11 @@ export async function runInNodePlace(input: {
       ? {}
       : { runtimeMaxSeconds: input.runtimeMaxSeconds }),
     ...(input.wait ? { wait: input.wait } : {}),
+    ...(input.outOfTurn ? { outOfTurn: input.outOfTurn } : {}),
+    ...(input.needs && input.needs.length > 0 ? { needs: input.needs } : {}),
     report,
     ...(input.deps ? { deps: input.deps } : {}),
+    argv: input.argv,
     failed: isFailedExit,
     inside: (held) =>
       withPlaces(

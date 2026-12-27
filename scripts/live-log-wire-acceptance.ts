@@ -4,14 +4,6 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import {
-  acquireRunScratch,
-  ambientEnvironmentWith,
-  commandText,
-  declaredEnvironment,
-  runFiniteCommand,
-  writeFileExactMode,
-} from 'stitchdevkit';
-import {
   writeReleaseAttempt,
   writeReleaseInvocationPointer,
 } from '../packages/sdk/release/src/engine/attempt.ts';
@@ -30,7 +22,15 @@ import { HostAppsCatalogSchema } from '../packages/sdk/release/src/host-apps/con
 import { hostAppsPlatformPaths } from '../packages/sdk/release/src/host-apps/paths.ts';
 import { appendObservationEvent } from '../packages/sdk/release/src/node/observation/observation-journal.ts';
 import { projectLifecycleEventFromAttempt } from '../packages/sdk/release/src/release/lifecycle-events.ts';
+import {
+  ambientEnvironmentWith,
+  commandText,
+  declaredEnvironment,
+  runFiniteCommand,
+} from '../packages/sdk/src/command.ts';
+import { writeFileExactMode } from '../packages/sdk/src/exact-mode-file.ts';
 import { NODE_ROOT_ENVIRONMENT } from '../packages/sdk/src/node-target-root.ts';
+import { acquireRunScratch } from '../packages/sdk/src/run-scratch.ts';
 import {
   decodeWireFrame,
   judgeFirstStream,

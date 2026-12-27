@@ -3,14 +3,11 @@ import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { requireProcessSync, runProcess } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
+import { inspectConsumerGateProof, inspectSelf } from '../src/accountability/inspect.ts';
+import { verifySelf } from '../src/accountability/verify.ts';
 import { doctorConsumer } from '../src/doctor.ts';
-import {
-  InstalledReleaseRefusal,
-  inspectConsumerGateProof,
-  inspectSelf,
-  verifyInstalledRelease,
-  verifySelf,
-} from '../src/index.ts';
+import { verifyInstalledRelease } from '../src/installed-release.ts';
+import { InstalledReleaseRefusal } from '../src/installed-release-refusal.ts';
 import { CURRENT_PACKAGE_SUPPLY } from '../src/package-supply-contract.ts';
 
 const tempRoot = temporaryRoots();
@@ -635,7 +632,7 @@ describe('npm-installed stitchdevkit verification and doctor', () => {
     expect(result.ready).toBeFalse();
   });
 
-  test('prints usage and exits 0 on --help and -h for devkit-doctor and devkit-verify', async () => {
+  test('prints usage and exits 0 on --help and -h for devkit doctor and devkit verify', async () => {
     for (const flag of ['--help', '-h']) {
       const doctorHelp = await runProcess([process.execPath, DOCTOR_CLI, flag], SDK_DIR, {
         timeoutMs: 30_000,
@@ -787,8 +784,8 @@ describe('npm-installed stitchdevkit verification and doctor', () => {
     );
   });
 
-  test('executes fresh CLI devkit-verify --gate, enforces SDK override checks, and respects explicit publicKeyPem in doctor', async () => {
-    // Fresh unattested npm consumer -> CLI devkit-verify --gate executes gates and writes attestation.
+  test('executes fresh CLI devkit verify --gate, enforces SDK override checks, and respects explicit publicKeyPem in doctor', async () => {
+    // Fresh unattested npm consumer -> CLI devkit verify --gate executes gates and writes attestation.
     const fresh = await createNpmConsumer();
     const freshGate = await runProcess(
       [process.execPath, VERIFY_CLI, '--gate', fresh],
@@ -831,7 +828,7 @@ describe('npm-installed stitchdevkit verification and doctor', () => {
     }
   });
 
-  test('devkit-doctor CLI accepts positional root before or after flags and refuses extra positional arguments', async () => {
+  test('devkit doctor CLI accepts positional root before or after flags and refuses extra positional arguments', async () => {
     const repo = await createNpmConsumer();
     const rootFirst = await runProcess(
       [process.execPath, DOCTOR_CLI, '.', '--json'],

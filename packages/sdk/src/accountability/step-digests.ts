@@ -1,12 +1,13 @@
 import { lstat, readFile, readlink } from 'node:fs/promises';
 import path from 'node:path';
+import { mapConcurrently } from 'stitchkit/primitives';
 import { canonicalDigest, sha256Hex } from '../canonical-json.ts';
 import { orNullWhenAbsent } from '../fs-presence.ts';
 import type { GateDeclarationSource } from './default-gate.ts';
 import { gateExclusion, trackedFiles } from './digests.ts';
 import { CONSUMER_GATE_DECLARATION_PATH, type ConsumerGateStep } from './schemas.ts';
 
-const DIGEST_READ_BATCH = 64;
+const FILES_READ_AT_ONCE = 64;
 const PACKAGE_MANIFEST_PATH = 'package.json';
 const PASSPORT_PATH = '.passport.json';
 
@@ -46,21 +47,15 @@ async function digestAllFiles(
   root: string,
   files: readonly string[],
 ): Promise<Map<string, string>> {
-  const digests = new Map<string, string>();
-  for (let offset = 0; offset < files.length; offset += DIGEST_READ_BATCH) {
-    const slice = files.slice(offset, offset + DIGEST_READ_BATCH);
-    const settled = await Promise.allSettled(
-      slice.map(async (file) => ({
+  return new Map(
+    await mapConcurrently(files, {
+      limit: FILES_READ_AT_ONCE,
+      run: async (file): Promise<[string, string]> => [
         file,
-        digest: await digestSingleFile(root, file),
-      })),
-    );
-    for (const outcome of settled) {
-      if (outcome.status === 'rejected') throw outcome.reason;
-      digests.set(outcome.value.file, outcome.value.digest);
-    }
-  }
-  return digests;
+        await digestSingleFile(root, file),
+      ],
+    }),
+  );
 }
 
 /**

@@ -5,6 +5,7 @@ import {
 } from '../src/host-apps/install/traffic-switch.ts';
 import { parseHostAppsInstallOptions } from '../src/host-apps/install-cli-options.ts';
 import type { TrafficSwitchApplyOutcome } from '../src/traffic-switch/node-install.ts';
+import { trafficSwitchNodeLayout } from '../src/traffic-switch/node-layout.ts';
 import { TrafficSwitchInstallRefusal } from '../src/traffic-switch/node-systemctl.ts';
 
 /*
@@ -65,10 +66,19 @@ test('the switch is applied only to the running Linux system, and a refusal is s
     apply,
     say: (line) => lines.push(line),
   });
-  expect(calls).toEqual([]);
+  /* The root of a test run is its own node (`DEVKIT_NODE_ROOT`): an installer that names none works there. */
   await applyNodeTrafficSwitch({
     platform: 'linux',
     targetRoot: undefined,
+    asset: null,
+    apply,
+    say: (line) => lines.push(line),
+  });
+  expect(trafficSwitchNodeLayout().targetRoot).not.toBe('/');
+  expect(calls).toEqual([]);
+  await applyNodeTrafficSwitch({
+    platform: 'linux',
+    targetRoot: '/',
     asset: null,
     apply,
     say: (line) => lines.push(line),

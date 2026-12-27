@@ -1,7 +1,8 @@
 import { mkdir, readdir, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { describeSweptRunScratch, withRunScratch } from 'stitchdevkit';
 import type { HeldNodeRun } from 'stitchdevkit/release';
+import { withRunScratch } from '../packages/sdk/src/run-scratch.ts';
+import { describeSweptRunScratch } from '../packages/sdk/src/run-scratch-sweep.ts';
 import { assertPreparedSdkCurrent } from '../test/fixtures/pack-sdk-artifact.ts';
 import { skippedTests } from './coverage-test-report.ts';
 import { runTestsWithCoverage } from './coverage-test-run.ts';
@@ -123,9 +124,9 @@ export const SUBPROCESS_ENTRY_POINTS = [
   'packages/sdk/release/src/run/workload/guard-cli.ts',
   /* Installed full launcher is exercised as a binary by run-workload-launch.test.ts. */
   'packages/sdk/release/src/run/workload/launch-cli.ts',
-  /* `devkit-dev`: repository DEV stand CLI runs as a subprocess in dev-stand-cli.test.ts. */
+  /* `devkit dev`: repository DEV stand CLI runs as a subprocess in dev-stand-cli.test.ts. */
   'packages/sdk/release/src/dev-stand/cli.ts',
-  /* `devkit-release`: a declaration's release runs through it as a process in a-declaration-alone-releases-through-devkit-release.test.ts. */
+  /* `devkit release`: a declaration's release runs through it as a process in a-declaration-alone-releases-through-devkit-release.test.ts. */
   'packages/sdk/release/src/runner/release-runner-cli.ts',
   'scripts/consumer-fetch.ts',
   'scripts/consumer-update.ts',
@@ -148,27 +149,15 @@ export const SUBPROCESS_ENTRY_POINTS = [
   'scripts/runtime-generation-conformance.ts',
 ];
 
+const transpiler = new Bun.Transpiler({ loader: 'ts', minifyWhitespace: true });
+
 /**
- * Modules that declare only types.
- *
- * They compile to nothing, so coverage has no line to report and their absence
- * means the opposite of untested. Listing them keeps the absent-file check
- * fail-closed for modules that really are unreached.
+ * Whether a module declares only types. It compiles to nothing, so coverage has no line to report
+ * and its absence means the opposite of untested. The file says it itself, so no list keeps it.
  */
-export const TYPE_ONLY_MODULES = [
-  'packages/sdk/release/src/apps/command-context.ts',
-  'packages/sdk/release/src/host-apps/driver-contract.ts',
-  'packages/sdk/release/src/contract/adapters.ts',
-  'packages/sdk/release/src/engine/stages/prepare-types.ts',
-  'packages/sdk/release/src/epochs/reset-host.ts',
-  'packages/sdk/release/src/host-apps/install/contract.ts',
-  'packages/sdk/release/src/contract/database-adapters.ts',
-  'packages/sdk/release/src/contract/project-validation-types.ts',
-  'packages/sdk/release/src/runtime/owner/owner-input.ts',
-  'packages/sdk/release/src/runtime/operation/operation-driver.ts',
-  'packages/sdk/release/src/node/snapshot/section-envelope-types.ts',
-  'packages/sdk/release/src/release/project-explain-assert-contract.ts',
-];
+export function declaresOnlyTypes(source: string): boolean {
+  return transpiler.transformSync(source) === '';
+}
 
 interface FileCoverage {
   found: number;
@@ -251,10 +240,7 @@ export function evaluateCoverage(input: {
   }
 
   const unreached = declaredSources.filter(
-    (file) =>
-      !report.has(file) &&
-      !SUBPROCESS_ENTRY_POINTS.includes(file) &&
-      !TYPE_ONLY_MODULES.includes(file),
+    (file) => !report.has(file) && !SUBPROCESS_ENTRY_POINTS.includes(file),
   );
   if (unreached.length > 0) {
     failures.push(
@@ -350,13 +336,15 @@ export async function enforceCoverageFloors(
   coverageDir: string,
   log?: (line: string) => void,
 ): Promise<string[]> {
-  const declaredSources: string[] = [];
-  for (const layer of COVERAGE_LAYERS) {
-    declaredSources.push(...(await sourceFiles(layer.root)));
-  }
+  const report = parseLcov(await readFile(path.join(coverageDir, 'lcov.info'), 'utf8'));
+  const declaredSources = new Set<string>();
+  for (const layer of COVERAGE_LAYERS)
+    for (const file of await sourceFiles(layer.root))
+      if (report.has(file) || !declaresOnlyTypes(await readFile(file, 'utf8')))
+        declaredSources.add(file);
   return evaluateCoverage({
-    report: parseLcov(await readFile(path.join(coverageDir, 'lcov.info'), 'utf8')),
-    declaredSources: [...new Set(declaredSources)],
+    report,
+    declaredSources: [...declaredSources],
     skipped: await skippedTests(coverageDir),
     ...(log ? { log } : {}),
   });

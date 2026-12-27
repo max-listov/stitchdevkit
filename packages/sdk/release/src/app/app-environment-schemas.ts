@@ -24,6 +24,7 @@ import { ManagedApplicationReleaseDeclarationSchema } from '../managed-applicati
 import { ManagedApplicationResourceLimitsSchema } from '../managed-application/managed-application-universal-gates.ts';
 import { ReleaseUnitKeySchema } from '../release/unit-contract.ts';
 import {
+  AppDatabaseSchema,
   AppEnvOverrideSchema,
   AppHealthSchema,
   AppReleaseTransitionSchema,
@@ -31,7 +32,6 @@ import {
   AppRoutingModeSchema,
   AppStaticRoutesDeclarationSchema,
   BootProbeTimeoutSchema,
-  PrismaMigrationSchema,
   RoleProbeListSchema,
   StopMsSchema,
 } from './app-schemas.ts';
@@ -132,7 +132,7 @@ const AppEnvironmentOverrideSchema = z
     state: z.array(RelativePathSchema).optional(),
     releaseTransition: AppReleaseTransitionSchema.optional(),
     errors: z.array(z.string().min(1)).min(1).optional(),
-    migrate: PrismaMigrationSchema.optional(),
+    migrate: AppDatabaseSchema.optional(),
   })
   .superRefine((value, ctx) => {
     if (

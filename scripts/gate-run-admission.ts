@@ -1,4 +1,3 @@
-import { type CommandEnvironment, signalExitStatus } from 'stitchdevkit';
 import {
   type HeldNodeRun,
   type NodeRunPlace,
@@ -9,6 +8,10 @@ import {
   withNodeRunPlace,
 } from 'stitchdevkit/release';
 import { NodeRunInterruptedError } from '../packages/sdk/release/src/node/run-place.ts';
+import {
+  type CommandEnvironment,
+  signalExitStatus,
+} from '../packages/sdk/src/command.ts';
 import { TerminalCommandSignal } from '../packages/sdk/src/terminal-command.ts';
 import { GATE_RUNTIME_MAX_SECONDS } from './gate-scope.ts';
 import {
@@ -28,7 +31,7 @@ import {
  * `enterGateRun`, so `bun run gates` and `bun run test` are the same mechanism at two sizes.
  *
  * The place itself is the package's (`withNodeRunPlace`): the same one a project's own heavy run
- * takes through `devkit-run`, so a gate and a project's suite are counted together.
+ * takes through `devkit run`, so a gate and a project's suite are counted together.
  */
 
 /** The variable by which a gate run started as its own process asks to stand in line: seconds. */

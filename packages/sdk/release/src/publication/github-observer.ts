@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { canonicalDigest, GitShaSchema, UtcInstantSchema } from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
+import { GitShaSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import { parseGhHttpStatus } from '../foreign-text/gh.ts';
 import { boundedGh } from '../transports/github-client.ts';
 import {

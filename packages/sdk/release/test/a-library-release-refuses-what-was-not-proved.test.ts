@@ -10,7 +10,8 @@ import {
 import { requireProcessSync } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { checkoutGit, prepareCandidate } from '../src/library/candidate.ts';
-import { type LibraryReleaseDeclaration, runLibraryStage } from '../src/library/index.ts';
+import type { LibraryReleaseDeclaration } from '../src/library/contract.ts';
+import { runLibraryStage } from '../src/library/release.ts';
 import {
   checkout,
   declaration,

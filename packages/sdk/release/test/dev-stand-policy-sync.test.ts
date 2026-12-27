@@ -1,68 +1,76 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { absentPath, temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { readTextOrNull } from '../../src/fs-presence.ts';
 import { defineDevStand } from '../src/dev-stand/contract.ts';
 import {
   checkOutsideQueueForDevStand,
   syncReleaseMemoryForDevStand,
 } from '../src/dev-stand/policy-sync.ts';
-import { NODE_POLICY_HISTORY_DIRECTORY } from '../src/node/policy/policy.ts';
-import {
-  RELEASE_MEMORY_FILE,
-  ReleaseMemoryFileSchema,
-} from '../src/node/policy/release-memory-contract.ts';
-import { OUTSIDE_QUEUE_POLICY_FILE } from '../src/run/outside-queue.ts';
+import { readNodeSettings } from '../src/node/settings/node-settings.ts';
 import {
   expectRefusalCode,
   makeSampleDeclaration,
 } from './fixtures/dev-stand-launcher-host.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 
 const tempRoot = temporaryRoots();
 
-describe('release-memory.json and outside-queue.json synchronization', () => {
-  test('preserves unrelated systemd stands, archives history, and handles mode flips (pausable <-> keep)', async () => {
+const listsOf = (directory: string) =>
+  readNodeSettings(directory, (settings) => ({
+    pause: settings['pause-stands'],
+    keep: settings['keep-stands'],
+    slice: settings['stand-slice'],
+  }));
+
+const oneRole = (
+  id: string,
+  mode: 'pausable' | 'keep',
+  slice?: string,
+): ReturnType<typeof defineDevStand> =>
+  defineDevStand({
+    id,
+    ...(slice === undefined ? {} : { slice }),
+    roles: [
+      {
+        id: 'api',
+        command: { executable: 'bun' },
+        memoryPause: { mode, reason: 'dev' },
+      },
+    ],
+  });
+
+describe('a stand is listed for memory pauses in the settings of its node', () => {
+  test('other stands stay, a role moves between the lists with its mode, and removal takes both away', async () => {
     const root = await tempRoot('dev-stand-policy-');
     const policyDir = path.join(root, 'etc-policy');
-    const stateRoot = path.join(root, 'var-lib-state');
-    await mkdir(policyDir, { recursive: true });
-    await mkdir(stateRoot, { recursive: true });
-
-    const seed = {
-      schema: 'release-memory/v1',
-      pauseSystemd: [{ unit: 'other-api-dev.service', reason: 'other stand' }],
-      keepSystemd: [{ unit: 'small-bot-dev.service', reason: 'always on' }],
-      systemdSlice: 'dev-stands.slice',
-    };
-    await writeFile(
-      path.join(policyDir, RELEASE_MEMORY_FILE),
-      `${JSON.stringify(seed, null, 2)}\n`,
-    );
+    await writeNodeSettings(policyDir, {
+      'pause-stands': { 'other-api-dev.service': 'other stand' },
+      'keep-stands': { 'small-bot-dev.service': 'always on' },
+      'stand-slice': 'dev-stands.slice',
+    });
+    const sync = (
+      action: 'apply' | 'remove',
+      declaration: ReturnType<typeof makeSampleDeclaration>,
+    ) =>
+      syncReleaseMemoryForDevStand({
+        action,
+        declaration,
+        policyDir,
+        explicitSync: true,
+      });
 
     const declaration = makeSampleDeclaration();
-    const firstSync = await syncReleaseMemoryForDevStand({
-      action: 'apply',
-      declaration,
-      policyDir,
-      stateRoot,
-      explicitSync: true,
-      now: () => new Date('2026-12-07T08:00:00.000Z'),
-    });
-    expect(firstSync.status).toBe('updated');
-    expect(firstSync.archivedPath).not.toBeNull();
-
-    const afterApply = ReleaseMemoryFileSchema.parse(
-      JSON.parse(await readFile(path.join(policyDir, RELEASE_MEMORY_FILE), 'utf8')),
-    );
-    expect(afterApply.keepSystemd).toEqual(seed.keepSystemd);
-    expect(afterApply.pauseSystemd.map((e) => e.unit)).toEqual([
+    expect((await sync('apply', declaration)).status).toBe('updated');
+    expect((await sync('apply', declaration)).status).toBe('unchanged');
+    const applied = listsOf(policyDir);
+    expect(applied.keep).toEqual({ 'small-bot-dev.service': 'always on' });
+    expect(Object.keys(applied.pause)).toEqual([
       'other-api-dev.service',
       'demo-app-api-dev.service',
       'demo-app-web-dev.service',
     ]);
 
-    // Flip web role from pausable -> keep
     const flipped = makeSampleDeclaration({
       roles: [
         {
@@ -77,256 +85,143 @@ describe('release-memory.json and outside-queue.json synchronization', () => {
         },
       ],
     });
-    await syncReleaseMemoryForDevStand({
-      action: 'apply',
-      declaration: flipped,
-      policyDir,
-      stateRoot,
-      explicitSync: true,
-      now: () => new Date('2026-12-07T08:01:00.000Z'),
+    await sync('apply', flipped);
+    expect(listsOf(policyDir)).toEqual({
+      pause: {
+        'other-api-dev.service': 'other stand',
+        'demo-app-api-dev.service': 'API dev watcher',
+      },
+      keep: {
+        'small-bot-dev.service': 'always on',
+        'demo-app-web-dev.service': 'operator inspecting web',
+      },
+      slice: 'dev-stands.slice',
     });
 
-    const afterFlip = ReleaseMemoryFileSchema.parse(
-      JSON.parse(await readFile(path.join(policyDir, RELEASE_MEMORY_FILE), 'utf8')),
-    );
-    expect(afterFlip.pauseSystemd?.map((e) => e.unit)).toEqual([
-      'other-api-dev.service',
-      'demo-app-api-dev.service',
-    ]);
-    expect(afterFlip.keepSystemd?.map((e) => e.unit)).toEqual([
-      'small-bot-dev.service',
-      'demo-app-web-dev.service',
-    ]);
-
-    const historyFiles = await readdir(
-      path.join(stateRoot, NODE_POLICY_HISTORY_DIRECTORY),
-    );
-    expect(historyFiles.length).toBe(2);
+    await sync('remove', flipped);
+    expect(listsOf(policyDir)).toEqual({
+      pause: { 'other-api-dev.service': 'other stand' },
+      keep: { 'small-bot-dev.service': 'always on' },
+      slice: 'dev-stands.slice',
+    });
   });
 
-  test('handles totalPausable === 0 on apply/remove, systemdSlice conflicts, unrecognized fields, and unmanaged hosts', async () => {
+  test('stands registered at once keep each other', async () => {
+    const policyDir = path.join(await tempRoot('dev-stand-policy-both-'), 'etc-policy');
+    await writeNodeSettings(policyDir, {});
+    const ids = Array.from({ length: 24 }, (_, index) => `stand-${index + 10}`);
+    await Promise.all(
+      ids.map((id) =>
+        syncReleaseMemoryForDevStand({
+          action: 'apply',
+          declaration: oneRole(id, 'pausable'),
+          policyDir,
+          explicitSync: true,
+        }),
+      ),
+    );
+    expect(Object.keys(listsOf(policyDir).pause).sort()).toEqual(
+      ids.map((id) => `${id}-api-dev.service`),
+    );
+  });
+
+  test('a stand no run stops needs no other stand that a run may stop', async () => {
+    const policyDir = path.join(await tempRoot('dev-stand-policy-keep-'), 'etc-policy');
+    await mkdir(policyDir, { recursive: true });
+    const sync = (action: 'apply' | 'remove', id: string, mode: 'pausable' | 'keep') =>
+      syncReleaseMemoryForDevStand({
+        action,
+        declaration: oneRole(id, mode),
+        policyDir,
+        explicitSync: true,
+      });
+    await sync('apply', 'keep-only', 'keep');
+    await sync('apply', 'solo', 'pausable');
+    await sync('remove', 'solo', 'pausable');
+    expect(listsOf(policyDir)).toEqual({
+      pause: {},
+      keep: { 'keep-only-api-dev.service': 'dev' },
+      slice: 'dev-stands.slice',
+    });
+  });
+
+  test('a conflict, a value nobody can read, a full list and an unknown unit are refused and change nothing', async () => {
     const root = await tempRoot('dev-stand-policy-edge-');
     const policyDir = path.join(root, 'etc-policy');
-    const stateRoot = path.join(root, 'var-lib-state');
-    await mkdir(policyDir, { recursive: true });
-    await mkdir(stateRoot, { recursive: true });
+    const apply = (
+      input: Partial<Parameters<typeof syncReleaseMemoryForDevStand>[0]> = {},
+    ) =>
+      syncReleaseMemoryForDevStand({
+        action: 'apply',
+        declaration: oneRole('solo', 'pausable'),
+        policyDir,
+        explicitSync: false,
+        ...input,
+      });
+    const refused = async (
+      settings: Record<string, unknown>,
+      input: Parameters<typeof apply>[0] = {},
+    ) => {
+      const file = await writeNodeSettings(policyDir, settings);
+      const before = await Bun.file(file).text();
+      const refusal = await expectRefusalCode(
+        () => apply(input),
+        'dev-stand-policy-refused',
+      );
+      expect(await Bun.file(file).text()).toBe(before);
+      return refusal.message;
+    };
 
-    // All-keep stand with no existing release-memory.json: skips with warning (or refuses if explicitSync)
-    const allKeep = defineDevStand({
-      id: 'keep-only',
-      roles: [
+    expect(
+      await refused(
+        { 'stand-slice': 'dev-stands.slice' },
+        { declaration: oneRole('other', 'pausable', 'custom-dev.slice') },
+      ),
+    ).toContain('custom-dev.slice');
+    expect(await refused({ 'pause-stands': [{ name: 'legacy-stand' }] })).toContain(
+      'pause-stands',
+    );
+    const thirtyTwo = Array.from({ length: 32 }, (_, index) => [
+      `stand-${index}-api-dev.service`,
+      'dev',
+    ]);
+    await refused({ 'pause-stands': Object.fromEntries(thirtyTwo) });
+    expect(
+      await refused(
+        { 'pause-stands': { 'existing-api-dev.service': 'dev' } },
         {
-          id: 'bot',
-          command: { executable: 'bun' },
-          memoryPause: { mode: 'keep', reason: 'tiny bot' },
-        },
-      ],
-    });
-    const skipped = await syncReleaseMemoryForDevStand({
-      action: 'apply',
-      declaration: allKeep,
-      policyDir,
-      stateRoot,
-      explicitSync: false,
-    });
-    expect(skipped.status).toBe('skipped');
-    expect(await readTextOrNull(path.join(policyDir, RELEASE_MEMORY_FILE))).toBeNull();
-
-    await expectRefusalCode(
-      () =>
-        syncReleaseMemoryForDevStand({
-          action: 'apply',
-          declaration: allKeep,
-          policyDir,
-          stateRoot,
-          explicitSync: true,
-        }),
-      'dev-stand-policy-refused',
-    );
-
-    // On remove when totalPausable === 0 while unrelated keepSystemd remains -> fail closed!
-    await writeFile(
-      path.join(policyDir, RELEASE_MEMORY_FILE),
-      `${JSON.stringify(
-        {
-          schema: 'release-memory/v1',
-          keepSystemd: [{ unit: 'kept-bot-dev.service', reason: 'must stay' }],
-          pauseSystemd: [{ unit: 'solo-api-dev.service', reason: 'dev' }],
-          systemdSlice: 'dev-stands.slice',
-        },
-        null,
-        2,
-      )}\n`,
-    );
-    const solo = defineDevStand({
-      id: 'solo',
-      roles: [
-        {
-          id: 'api',
-          command: { executable: 'bun' },
-          memoryPause: { mode: 'pausable', reason: 'dev' },
-        },
-      ],
-    });
-    await expectRefusalCode(
-      () =>
-        syncReleaseMemoryForDevStand({
-          action: 'remove',
-          declaration: solo,
-          policyDir,
-          stateRoot,
-          explicitSync: false,
-        }),
-      'dev-stand-policy-refused',
-    );
-
-    // Conflicting systemdSlice refused
-    const wrongSlice = defineDevStand({
-      id: 'other',
-      slice: 'custom-dev.slice',
-      roles: [
-        {
-          id: 'api',
-          command: { executable: 'bun' },
-          memoryPause: { mode: 'pausable', reason: 'dev' },
-        },
-      ],
-    });
-    await expectRefusalCode(
-      () =>
-        syncReleaseMemoryForDevStand({
-          action: 'apply',
-          declaration: wrongSlice,
-          policyDir,
-          stateRoot,
-          explicitSync: false,
-        }),
-      'dev-stand-policy-refused',
-    );
-
-    // Absent policy directory -> skipped on unmanaged host, refused with explicitSync
-    const missingPolicyDir = absentPath(root, 'missing-policy-dir');
-    const unmanaged = await syncReleaseMemoryForDevStand({
-      action: 'apply',
-      declaration: solo,
-      policyDir: missingPolicyDir,
-      stateRoot,
-      explicitSync: false,
-    });
-    expect(unmanaged.status).toBe('skipped');
-    await expectRefusalCode(
-      () =>
-        syncReleaseMemoryForDevStand({
-          action: 'apply',
-          declaration: solo,
-          policyDir: missingPolicyDir,
-          stateRoot,
-          explicitSync: true,
-        }),
-      'dev-stand-policy-refused',
-    );
-
-    // Unrecognized legacy fields in release-memory.json are refused
-    await writeFile(
-      path.join(policyDir, RELEASE_MEMORY_FILE),
-      `${JSON.stringify(
-        {
-          schema: 'release-memory/v1',
-          pauseLegacy: [{ name: 'legacy-stand', reason: 'removed supervisor' }],
-        },
-        null,
-        2,
-      )}\n`,
-    );
-    await expectRefusalCode(
-      () =>
-        syncReleaseMemoryForDevStand({
-          action: 'apply',
-          declaration: solo,
-          policyDir,
-          stateRoot,
-          explicitSync: false,
-        }),
-      'dev-stand-policy-refused',
-    );
-
-    // 32-stand cap refused
-    const thirtyTwo = Array.from({ length: 32 }, (_, idx) => ({
-      unit: `stand-${idx}-api-dev.service`,
-      reason: 'dev',
-    }));
-    await writeFile(
-      path.join(policyDir, RELEASE_MEMORY_FILE),
-      `${JSON.stringify(
-        {
-          schema: 'release-memory/v1',
-          pauseSystemd: thirtyTwo,
-          systemdSlice: 'dev-stands.slice',
-        },
-        null,
-        2,
-      )}\n`,
-    );
-    await expectRefusalCode(
-      () =>
-        syncReleaseMemoryForDevStand({
-          action: 'apply',
-          declaration: solo,
-          policyDir,
-          stateRoot,
-          explicitSync: false,
-        }),
-      'dev-stand-policy-refused',
-    );
-
-    // Live judgeReleaseMemoryPolicy refusal preserves existing file untouched
-    const beforeJudge = `${JSON.stringify(
-      {
-        schema: 'release-memory/v1',
-        pauseSystemd: [{ unit: 'existing-api-dev.service', reason: 'dev' }],
-        systemdSlice: 'dev-stands.slice',
-      },
-      null,
-      2,
-    )}\n`;
-    await writeFile(path.join(policyDir, RELEASE_MEMORY_FILE), beforeJudge);
-    await expectRefusalCode(
-      () =>
-        syncReleaseMemoryForDevStand({
-          action: 'apply',
-          declaration: solo,
-          policyDir,
-          stateRoot,
-          explicitSync: false,
           liveJudge: {
             systemd: {
               inspectUnits: async () => null,
               sliceServices: async () => null,
             },
           },
-        }),
+        },
+      ),
+    ).toContain('systemd');
+
+    /* A host without a settings folder is nobody's node: said, and refused to whoever insisted. */
+    const absent = absentPath(root, 'missing-policy-dir');
+    expect((await apply({ policyDir: absent })).status).toBe('skipped');
+    await expectRefusalCode(
+      () => apply({ policyDir: absent, explicitSync: true }),
       'dev-stand-policy-refused',
-    );
-    expect(await readFile(path.join(policyDir, RELEASE_MEMORY_FILE), 'utf8')).toBe(
-      beforeJudge,
     );
   });
 
-  test('verifies outside-queue.json against exact sliceCgroupPath ("dev.slice/dev-stands.slice", no leading "/")', async () => {
+  test('verifies the setting outside-queue against exact sliceCgroupPath ("dev.slice/dev-stands.slice", no leading "/")', async () => {
     const root = await tempRoot('dev-stand-outside-queue-');
     const policyDir = path.join(root, 'etc-policy');
     await mkdir(policyDir, { recursive: true });
 
     // Valid exemptCgroups
-    await writeFile(
-      path.join(policyDir, OUTSIDE_QUEUE_POLICY_FILE),
-      JSON.stringify({
-        schema: 'node-outside-queue/v1',
+    await writeNodeSettings(policyDir, {
+      'outside-queue': {
         cpuPercent: 100,
         windowSeconds: 5,
         exemptCgroups: ['dev.slice/dev-stands.slice'],
-      }),
-    );
+      },
+    });
     const exempt = await checkOutsideQueueForDevStand({
       slice: 'dev-stands.slice',
       policyDir,
@@ -338,15 +233,13 @@ describe('release-memory.json and outside-queue.json synchronization', () => {
     });
 
     // Malformed leading "/" or flat "dev-stands.slice" must warn naming exact "dev.slice/dev-stands.slice"!
-    await writeFile(
-      path.join(policyDir, OUTSIDE_QUEUE_POLICY_FILE),
-      JSON.stringify({
-        schema: 'node-outside-queue/v1',
+    await writeNodeSettings(policyDir, {
+      'outside-queue': {
         cpuPercent: 100,
         windowSeconds: 5,
         exemptCgroups: ['/dev-stands.slice', 'dev-stands.slice'],
-      }),
-    );
+      },
+    });
     const warned = await checkOutsideQueueForDevStand({
       slice: 'dev-stands.slice',
       policyDir,

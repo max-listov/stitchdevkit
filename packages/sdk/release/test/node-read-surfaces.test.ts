@@ -9,7 +9,7 @@ import { HostAppsCatalogSchema } from '../src/host-apps/contract.ts';
 import { NODE_COMMANDS } from '../src/node/commands/commands.ts';
 import { NODE_OBSERVATION_DESCRIPTOR } from '../src/node/observation/descriptor.ts';
 import { readNodeDatabases } from '../src/node/read/databases-read.ts';
-import { RESIDENT_READ_OPERATIONS } from '../src/node/read/plane-manifest.ts';
+import { RESIDENT_READ_OPERATIONS } from '../src/node/read/plane-manifest-schema.ts';
 import { readNodeTargets } from '../src/node/read/targets-read.ts';
 import {
   forgetNodeRoutes,

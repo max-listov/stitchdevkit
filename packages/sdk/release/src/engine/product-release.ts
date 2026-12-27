@@ -1,5 +1,6 @@
 import path from 'node:path';
-import { canonicalDigest, canonicalJson } from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import { buildDataFingerprintId } from '../build/build-data.ts';
 import { resolveBuildMode } from '../build/build-mode.ts';
 import { assertCommandResourceIdentity } from '../build/build-resource-identity.ts';

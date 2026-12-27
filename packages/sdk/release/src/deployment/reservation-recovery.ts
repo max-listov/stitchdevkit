@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { canonicalJson, mkdirExactMode } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import type { ReleaseProject } from '../contract/project.ts';
 import { resolveCurrentVerificationOptions } from '../engine/current-verification.ts';
 import { createReleaseLayout, deployLockFile } from '../engine/layout.ts';

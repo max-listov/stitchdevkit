@@ -42,7 +42,7 @@ export const managedApplicationRelease = defineManagedApplicationRelease({
 
 /**
  * A packaged consumer that installs DevKit once, at its root, under a receipt signed by the origin
- * its machine approves, releases from its declaration alone: the installed `devkit-release` finds
+ * its machine approves, releases from its declaration alone: the installed `devkit release` finds
  * the declaration, holds the installation to the pin, and resolves the project. A runner file left
  * beside the declaration is refused, because the generated runner would compete with it.
  */

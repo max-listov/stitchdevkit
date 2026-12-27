@@ -70,7 +70,7 @@ test('a commit that still holds the runner file refuses a deploy of the generate
 
 /*
  * `gate --evidence-out` on a hosted runner attests the runner the transport publishes. Run by
- * `devkit-release`, that is the runner generated from the declaration: not the bin, not the
+ * `devkit release`, that is the runner generated from the declaration: not the bin, not the
  * test or program that happened to start it (`process.argv[1]`).
  */
 test('a hosted gate of a generated runner attests the bytes the deploy compares with its commit', async () => {

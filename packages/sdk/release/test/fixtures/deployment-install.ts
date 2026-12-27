@@ -1,4 +1,4 @@
-import { mkdir, rename, writeFile } from 'node:fs/promises';
+import { mkdir, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { git } from '../../../../../test/fixtures/git.ts';
 import { runProcess } from '../../../../../test/fixtures/run-process.ts';
@@ -19,7 +19,6 @@ import { packReleaseArtifact } from '../../src/engine/release-artifact.ts';
 import { assignNodeIdentity } from '../../src/host-apps/node-identity.ts';
 import { hostAppsPlatformPaths } from '../../src/host-apps/paths.ts';
 import { HostAppsProfileSchema } from '../../src/host-apps/profile.ts';
-import { NODE_PROFILE_FILE } from '../../src/node/policy/node-profile-contract.ts';
 import { inspectProductRelease } from '../../src/product/product-release-preflight.ts';
 import {
   initializeProductReleaseRegistry,
@@ -28,6 +27,7 @@ import {
 import { ReleaseUnitSchema } from '../../src/release/unit-contract.ts';
 import { executedGatesFor, writeFixturePassport } from '../project-fixture.ts';
 import { bundledEngine } from './loopback-engine.ts';
+import { writeNodeSettings } from './node-settings.ts';
 import { staticSiteFixture, staticSitePlan } from './static-site.ts';
 
 export const nodeId = 'clean-node';
@@ -158,10 +158,11 @@ export async function fixtureForInstall(
    * The install runs on the node, and the node answers where the deployment's repository and
    * registry are: under the root it registered, by the profile the node holds.
    */
-  await writeFile(
-    path.join(nodePolicyDirectory(nodeRoot), NODE_PROFILE_FILE),
-    `${JSON.stringify({ schema: 'node-profile/v1', appsRoot, envRoot: path.join(root, 'etc'), webServer: { user: 'www-data' } })}\n`,
-  );
+  await writeNodeSettings(nodePolicyDirectory(nodeRoot), {
+    'apps-root': appsRoot,
+    'env-root': path.join(root, 'etc'),
+    'web-server': { user: 'www-data' },
+  });
   const repositoryRoot = path.join(runtimeRoot, 'repo.git');
   await mkdir(runtimeRoot, { recursive: true });
   await rename(fixture.repositoryRoot, repositoryRoot);

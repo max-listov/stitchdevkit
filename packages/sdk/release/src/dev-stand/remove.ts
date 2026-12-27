@@ -1,6 +1,6 @@
-import { realpath, unlink } from 'node:fs/promises';
+import { realpath, rm, unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { orNullWhenAbsent } from '../../../src/fs-presence.ts';
+import { orNullWhenAbsent, statOrNull } from '../../../src/fs-presence.ts';
 import { processStopWaves } from '../process/process-stop-order.ts';
 import {
   type DevStandDeclaration,
@@ -22,7 +22,12 @@ import {
   type ReleaseMemorySyncResult,
   syncReleaseMemoryForDevStand,
 } from './policy-sync.ts';
-import { filterDevStandForPlatform } from './profile-selection.ts';
+import {
+  filterDevStandForPlatform,
+  refuseRemovingWhatOthersNeed,
+  selectDevStandRolesToRemove,
+} from './profile-selection.ts';
+import { devStandNamePlace } from './render.ts';
 import { dependencyRoleIds } from './role-dependencies.ts';
 import { devStandInstalledUnit, devStandRoleUnits } from './role-units.ts';
 
@@ -38,9 +43,10 @@ export interface RemoveDevStandResult {
 }
 
 /**
- * Preflight ownership across ALL roles before removing anything, stop units in stop-wave order,
+ * Preflight ownership across all roles it removes before removing anything, stop units in stop-wave order,
  * disable BEFORE unlinking, reload systemd, best-effort `reset-failed`, and remove the stand from
- * `release-memory.json`. Never deletes `<slice>`.
+ * the settings `pause-stands` and `keep-stands`. Never deletes `<slice>`. With `roles` or `profile` the
+ * other roles stay as they are.
  *
  * A scheduled role's timer goes with its service: it is stopped first, so it starts no run while
  * the service is stopped, and it is the unit disabled, because the service has no install section.
@@ -48,16 +54,41 @@ export interface RemoveDevStandResult {
 export async function removeDevStand(input: {
   declaration: DevStandDeclaration;
   repoRoot: string;
+  /** Only the roles of this profile, or only these; the whole stand without either. */
+  profile?: string;
+  roles?: readonly string[];
   driver?: DevStandHostDriver;
   syncMemoryPolicy?: boolean;
 }): Promise<RemoveDevStandResult> {
   const driver = input.driver ?? createDefaultDevStandHostDriver();
   assertSupportedHost(driver, 'remove');
   assertRootForSystemUnitDir(driver, 'remove');
-  const osDeclaration = filterDevStandForPlatform(input.declaration, driver.platform);
+  const whole = filterDevStandForPlatform(input.declaration, driver.platform);
+  const removed = selectDevStandRolesToRemove({
+    osDeclaration: whole,
+    ...(input.profile !== undefined ? { profile: input.profile } : {}),
+    ...(input.roles !== undefined ? { roles: input.roles } : {}),
+  });
   if (driver.platform === 'darwin') {
-    return await removeLaunchdDevStand({ ...input, declaration: osDeclaration, driver });
+    return await removeLaunchdDevStand({
+      ...input,
+      declaration: whole,
+      removed,
+      driver,
+    });
   }
+  await refuseRemovingWhatOthersNeed({
+    osDeclaration: whole,
+    removed,
+    installed: async (role) =>
+      (await statOrNull(
+        path.join(driver.systemdUnitDir, devStandInstalledUnit(whole.id, role)),
+      )) !== null,
+  });
+  const osDeclaration = {
+    ...whole,
+    roles: whole.roles.filter(({ id }) => removed.has(id)),
+  };
 
   const canonicalRepoRoot = await realpath(input.repoRoot);
   const roleById = new Map(osDeclaration.roles.map((role) => [role.id, role]));
@@ -92,9 +123,9 @@ export async function removeDevStand(input: {
   const stopWaves = processStopWaves(
     osDeclaration.roles.map((role) => ({
       name: role.id,
-      dependsOn: dependencyRoleIds(role),
+      dependsOn: dependencyRoleIds(role).filter((id) => removed.has(id)),
     })),
-    new Set(osDeclaration.roles.map((role) => role.id)),
+    removed,
   );
 
   const stoppedWaves: string[][] = [];
@@ -128,6 +159,7 @@ export async function removeDevStand(input: {
   }
   for (const unit of presentUnits) {
     await orNullWhenAbsent(() => unlink(path.join(driver.systemdUnitDir, unit)));
+    await rm(devStandNamePlace(driver.stateRoot, unit), { recursive: true, force: true });
   }
 
   requireSystemctlZero(
@@ -141,13 +173,11 @@ export async function removeDevStand(input: {
     action: 'remove',
     declaration: osDeclaration,
     policyDir: driver.policyDir,
-    stateRoot: driver.stateRoot,
     explicitSync: Boolean(input.syncMemoryPolicy),
     platform: driver.platform,
     ...(driver.releaseMemoryJudges !== undefined
       ? { liveJudge: driver.releaseMemoryJudges }
       : {}),
-    ...(driver.now !== undefined ? { now: driver.now } : {}),
   });
 
   return {

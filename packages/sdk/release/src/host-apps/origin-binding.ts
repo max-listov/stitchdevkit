@@ -1,15 +1,17 @@
 import { z } from 'zod';
 import {
-  compareSemanticVersions,
   consumerOriginProfilePath,
+  readConsumerOriginProfile,
+} from '../../../src/consumer-update/origin-profile.ts';
+import { writeConsumerOriginProfile } from '../../../src/consumer-update/origin-profile-write.ts';
+import { readReleaseOrigin } from '../../../src/release-origin-read.ts';
+import {
   describeOriginFreshness,
   type OriginFreshness,
   OriginFreshnessSchema,
-  readConsumerOriginProfile,
   readOriginFreshness,
-  readReleaseOrigin,
-  writeConsumerOriginProfile,
-} from '../../../src/index.ts';
+} from '../../../src/release-origin-replica.ts';
+import { compareSemanticVersions } from '../../../src/semantic-version.ts';
 
 /**
  * Whether this machine is bound to the authority, said out loud.

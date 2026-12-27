@@ -16,4 +16,6 @@ export const RUN_PROGRESS_KINDS = kinds([
   'build',
   'test',
   'acceptance',
+  /* Waiting for something that happens elsewhere. It has a deadline and takes no run place. */
+  'wait',
 ]);

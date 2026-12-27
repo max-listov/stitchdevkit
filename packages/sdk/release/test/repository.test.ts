@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, readdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { git } from '../../../../test/fixtures/git.ts';
+import { readdirOrEmpty } from '../../src/fs-presence.ts';
 import { defineReleaseDeployConfig } from '../src/contract/deploy-config.ts';
 import { releaseRuntimeRoot } from '../src/contract/project-schema.ts';
 import { runStageCommand, STAGE_COMMAND_CEILING_MS } from '../src/engine/command.ts';
@@ -102,7 +103,7 @@ describe('release repository boundary', () => {
     const sha = await assertReleaseRepository(config);
     await publishExactGitSha(config, sha, {
       snapshot: false,
-      allowDeferred: false,
+      mode: 'direct',
     });
     const remote = await git(
       fixture.publisherRoot,
@@ -124,7 +125,7 @@ describe('release repository boundary', () => {
     const head = (await git(fixture.publisherRoot, 'rev-parse', 'HEAD')).trim();
     const publication = await publishExactGitSha(config, tagged, {
       snapshot: false,
-      allowDeferred: false,
+      mode: 'direct',
     });
     expect(publication).toMatchObject({
       status: 'published',
@@ -137,6 +138,44 @@ describe('release repository boundary', () => {
       'refs/heads/main',
     );
     expect(remote).toBe(`${head}\trefs/heads/main`);
+  });
+
+  test('a release of a repository with no origin owes nothing, and one after another goes through', async () => {
+    const { fixture, config } = await createConfig();
+    const sha = await assertReleaseRepository(config);
+    await git(fixture.publisherRoot, 'remote', 'remove', 'origin');
+    const intents = path.join(
+      releaseRuntimeRoot(config.project),
+      'state/runtime/publish-intents',
+    );
+    const local = { snapshot: false, mode: 'local' } as const;
+    for (let release = 0; release < 2; release += 1)
+      expect(await publishExactGitSha(config, sha, local)).toEqual({
+        status: 'no-remote',
+        targetRef: 'refs/heads/main',
+        publishDeferred: false,
+        failure: null,
+      });
+    expect(await readdirOrEmpty(intents)).toEqual([]);
+    /* The node keeps the source of a release that travels to it; a hosted run would have none to read. */
+    const travelling = (mode: 'direct' | 'actions') =>
+      publishExactGitSha(config, sha, { snapshot: false, mode });
+    expect(await travelling('direct')).toMatchObject({ status: 'no-remote' });
+    await expect(travelling('actions')).rejects.toThrow('origin');
+    /* An origin that is named and does not answer is a debt, and it stops the next release. */
+    const gone = path.join(fixture.root, 'gone.git');
+    await git(config.project.repositoryRoot, 'remote', 'remove', 'origin').catch(
+      () => null,
+    );
+    await git(fixture.publisherRoot, 'remote', 'add', 'origin', gone);
+    expect(await publishExactGitSha(config, sha, local)).toMatchObject({
+      status: 'deferred',
+    });
+    await expect(publishExactGitSha(config, sha, local)).rejects.toThrow('gone.git');
+    /* The checkout that names the origin pays the debt; the node's own repository names none. */
+    await git(fixture.root, 'init', '--quiet', '--bare', gone);
+    expect(await reconcileDeferredPublications(config)).toBe(1);
+    expect(await readdirOrEmpty(intents)).toEqual([]);
   });
 
   test('rejects a diverged branch and preserves remote HEAD', async () => {
@@ -214,7 +253,7 @@ describe('release repository boundary', () => {
     await expect(
       publishExactGitSha(config, localSha, {
         snapshot: false,
-        allowDeferred: false,
+        mode: 'direct',
       }),
     ).rejects.toThrow();
     const remote = await git(
@@ -251,7 +290,7 @@ describe('release repository boundary', () => {
     await rename(upstreamRoot, offlineRoot);
     const publication = await publishExactGitSha(config, sha, {
       snapshot: false,
-      allowDeferred: true,
+      mode: 'local',
     });
     expect(publication.status).toBe('deferred');
     expect(publication.publishDeferred).toBeTrue();

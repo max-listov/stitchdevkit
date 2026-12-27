@@ -109,14 +109,14 @@ test('systemd stand drift reports absent units as unknown and unlisted slice ser
     drift: async () => ({
       absent: ['dev-web.service'],
       unlisted: [],
-      said: 'release-memory.json names dev-web.service, which systemd does not have loaded',
+      said: "the node's settings name dev-web.service, which systemd does not have loaded",
     }),
   });
   expect(absentLine).toEqual({
     subject: 'release memory',
     state: 'unknown',
     detail:
-      'no stand left paused by a release; release-memory.json names dev-web.service, which systemd does not have loaded',
+      "no stand left paused by a release; the node's settings name dev-web.service, which systemd does not have loaded",
   });
 
   const unlistedLine = await releaseMemoryLine({
@@ -126,13 +126,13 @@ test('systemd stand drift reports absent units as unknown and unlisted slice ser
     drift: async () => ({
       absent: [],
       unlisted: ['dev-extra.service'],
-      said: 'systemd slice dev-stands.slice holds dev-extra.service, which release-memory.json does not name and no release pauses',
+      said: 'systemd slice dev-stands.slice holds dev-extra.service, which neither pause-stands nor keep-stands names',
     }),
   });
   expect(unlistedLine).toEqual({
     subject: 'release memory',
     state: 'ok',
     detail:
-      'no stand left paused by a release; systemd slice dev-stands.slice holds dev-extra.service, which release-memory.json does not name and no release pauses',
+      'no stand left paused by a release; systemd slice dev-stands.slice holds dev-extra.service, which neither pause-stands nor keep-stands names',
   });
 });

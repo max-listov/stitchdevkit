@@ -1,9 +1,14 @@
+import { homedir } from 'node:os';
 import { CodedError } from '../../../src/coded-error.ts';
+import { currentProcessEnvironment } from '../../../src/command.ts';
 import { InstalledReleaseRefusal } from '../../../src/installed-release-refusal.ts';
 import { loadOnDemand } from '../../../src/load-on-demand.ts';
+import type { StepOutputObserver } from '../../../src/step-output.ts';
 import type { runNodePlaceCli } from '../node/run-place-cli.ts';
 import type { NodeUpdateInput } from '../node/update/update-lifecycle.ts';
+import type { DevkitStepHandle } from './cli-steps.ts';
 import {
+  becomeMachineRunLine,
   ProjectReleaseCommands,
   tryDelegateCompiledToProjectDevkit,
   tryDelegatePackageBinToMachineDevkit,
@@ -31,12 +36,14 @@ async function formatThrownError(
   stderr: (text: string) => void,
 ): Promise<number> {
   // load-on-demand: only a failed command words an error.
+  const { codedMessage } = await loadOnDemand(() => import('./coded-message.ts'));
+  // load-on-demand: only a failed command words an error.
   const { formatCliError, suggestNextCommand } = await loadOnDemand(
     () => import('./errors.ts'),
   );
   const message =
     error instanceof InstalledReleaseRefusal || error instanceof CodedError
-      ? `${error.code}: ${error.message}`
+      ? codedMessage(error)
       : error instanceof Error
         ? error.message
         : String(error);
@@ -48,6 +55,37 @@ async function formatThrownError(
     }),
   );
   return 1;
+}
+
+/** Runs a command that refuses its own command line, and answers a request for its usage with it. */
+async function answerNodeCommand(
+  input: DelegatedDispatchInput,
+  command: string,
+  run: () => Promise<number>,
+): Promise<number> {
+  // load-on-demand: only a command that refuses its own command line needs its parser.
+  const { NodeCliUsageError } = await loadOnDemand(
+    () => import('../node/release/cli-arguments.ts'),
+  );
+  try {
+    return await run();
+  } catch (error) {
+    if (!(error instanceof NodeCliUsageError)) throw error;
+    if (error.help) {
+      input.stdout(`${error.message}\n`);
+      return 0;
+    }
+    // load-on-demand: only a failed command words an error.
+    const { formatCliError } = await loadOnDemand(() => import('./errors.ts'));
+    input.stderr(
+      formatCliError({
+        command,
+        message: error.message,
+        nextCommand: `devkit ${command} --help`,
+      }),
+    );
+    return 2;
+  }
 }
 
 /** The flags that ask `devkit` itself, not a command: its help and its version. */
@@ -104,14 +142,39 @@ async function maybePrintReleaseHelp(
   return true;
 }
 
+/** What the compiled program has not: the parsers of the source rules and the bundler of a release. */
+const PROJECT_INSTALL_COMMANDS: ReadonlySet<string> = new Set([
+  'quality',
+  'land',
+  'installable',
+  'verify --gate',
+]);
+
+/**
+ * The compiled program gives a command of a project to the DevKit that project installed. Asked where there is
+ * none, it says so for the commands it cannot run itself, instead of failing on a file it does not carry.
+ */
+function refuseWithoutProjectInstall(command: string, rest: readonly string[]): void {
+  if (!Bun.main.includes('$bunfs')) return;
+  const asked =
+    command === 'verify' && rest.includes('--gate') ? 'verify --gate' : command;
+  if (!PROJECT_INSTALL_COMMANDS.has(asked)) return;
+  throw new CodedError(
+    `${command}-project-install-required`,
+    `devkit ${asked} runs in a project with stitchdevkit installed; run bun install in the project first`,
+  );
+}
+
 // load-on-demand: one call runs one command, and each command loads its own code.
 async function dispatchRepositoryToolSubcommand(input: {
   readonly command: string;
   readonly rest: readonly string[];
   readonly cwd: string;
   readonly dispatch: DelegatedDispatchInput;
+  readonly onStepOutput?: StepOutputObserver;
 }): Promise<number | null> {
-  const { command, rest, cwd, dispatch } = input;
+  const { command, rest, cwd, dispatch, onStepOutput } = input;
+  refuseWithoutProjectInstall(command, rest);
   if (command === 'doctor') {
     const { runDoctorCli } = await loadOnDemand(
       () => import('../../../src/doctor-cli.ts'),
@@ -128,16 +191,16 @@ async function dispatchRepositoryToolSubcommand(input: {
   }
 
   if (command === 'installable') {
-    if (Bun.main.includes('$bunfs')) {
-      throw new CodedError(
-        'installable-project-install-required',
-        'devkit installable runs from a project with stitchdevkit installed; run bun install in the project first',
-      );
-    }
     const { runInstallableReleaseCli } = await loadOnDemand(
       () => import('../installable-release/cli.ts'),
     );
-    return await runInstallableReleaseCli(rest, { ...dispatch, cwd });
+    const environment = dispatch.env ?? currentProcessEnvironment();
+    return await runInstallableReleaseCli(rest, {
+      ...dispatch,
+      cwd,
+      environment,
+      home: environment.HOME || homedir(),
+    });
   }
 
   if (command === 'verify') {
@@ -151,18 +214,13 @@ async function dispatchRepositoryToolSubcommand(input: {
   }
 
   if (command === 'quality') {
-    if (Bun.main.includes('$bunfs')) {
-      throw new CodedError(
-        'quality-project-install-required',
-        'devkit quality requires a project with stitchdevkit installed (native parser bindings are not bundled in the standalone host binary); run bun install in the project first',
-      );
-    }
     const { runQualityCli } = await loadOnDemand(
       () => import('../../../quality/src/semantic-cli.ts'),
     );
     return await runQualityCli(rest, {
       cwd,
       ...(dispatch.env ? { environment: dispatch.env } : {}),
+      ...(onStepOutput ? { onStepOutput } : {}),
       out: writeLine(dispatch.stdout),
       err: writeLine(dispatch.stderr),
     });
@@ -183,7 +241,10 @@ async function dispatchRepositoryToolSubcommand(input: {
     const { runPackagePreviewCli } = await loadOnDemand(
       () => import('../../../src/package-preview-cli.ts'),
     );
-    return await runPackagePreviewCli(rest, { stdout: writeLine(dispatch.stdout) });
+    return await runPackagePreviewCli(rest, {
+      stdout: writeLine(dispatch.stdout),
+      ...(onStepOutput ? { onStepOutput } : {}),
+    });
   }
 
   if (command === 'vendored') {
@@ -204,12 +265,6 @@ async function dispatchRepositoryToolSubcommand(input: {
   }
 
   if (command === 'land') {
-    if (Bun.main.includes('$bunfs')) {
-      throw new CodedError(
-        'land-project-install-required',
-        'devkit land requires a project with stitchdevkit installed (native parser bindings are not bundled in the standalone host binary); run bun install in the project first',
-      );
-    }
     const { runBatchLandCli } = await loadOnDemand(
       () => import('../../../src/batch-land/cli.ts'),
     );
@@ -222,6 +277,18 @@ async function dispatchRepositoryToolSubcommand(input: {
   if (command === 'deps') {
     const { runDepsCli } = await loadOnDemand(() => import('../../../src/deps-cli.ts'));
     return await runDepsCli(rest, {
+      stdout: writeLine(dispatch.stdout),
+      stderr: writeLine(dispatch.stderr),
+    });
+  }
+
+  if (command === 'sqlite') {
+    const { runSqliteCli } = await loadOnDemand(
+      () => import('../../../src/sqlite-cli.ts'),
+    );
+    return await runSqliteCli(rest, {
+      cwd,
+      env: dispatch.env ?? Bun.env,
       stdout: writeLine(dispatch.stdout),
       stderr: writeLine(dispatch.stderr),
     });
@@ -263,6 +330,7 @@ export async function dispatchDelegatedDevkitSubcommand(
   if (delegated.delegated) return delegated.exitCode ?? 0;
 
   if (input.allowMachineDelegation) {
+    await becomeMachineRunLine({ subcommand: command, args: rest });
     const machineDelegated = await tryDelegatePackageBinToMachineDevkit({
       cwd,
       subcommand: command,
@@ -272,19 +340,44 @@ export async function dispatchDelegatedDevkitSubcommand(
     if (machineDelegated.delegated) return machineDelegated.exitCode ?? 0;
   }
 
+  const step = (input.env ?? currentProcessEnvironment()).STITCHKIT_STEPS
+    ? (await loadOnDemand(() => import('./cli-steps.ts'))).openDevkitStep(
+        command,
+        rest,
+        cwd,
+      )
+    : null;
+  try {
+    const code = await dispatchDelegatedBody(command, rest, cwd, input, step);
+    step?.finishExit(code);
+    return code;
+  } finally {
+    step?.dispose();
+  }
+}
+
+// load-on-demand: one call runs one command, and each command loads its own code.
+async function dispatchDelegatedBody(
+  command: string,
+  rest: readonly string[],
+  cwd: string,
+  input: DelegatedDispatchInput,
+  step: DevkitStepHandle | null,
+): Promise<number | null> {
+  const onStepOutput = step?.onStepOutput;
   try {
     if (command === 'run') {
       if (rest.length === 1 && (rest[0] === '--help' || rest[0] === '-h')) {
-        const { formatRunUsage } = await loadOnDemand(
+        const { RUN_USAGE } = await loadOnDemand(
           () => import('../node/run-place-args.ts'),
         );
-        input.stdout(`${formatRunUsage('devkit run')}\n`);
+        input.stdout(`${RUN_USAGE}\n`);
         return 0;
       }
       const runPlace =
         input.runPlace ??
         (await loadOnDemand(() => import('../node/run-place-cli.ts'))).runNodePlaceCli;
-      return await runPlace(rest);
+      return await runPlace(rest, onStepOutput ? { onStepOutput } : undefined);
     }
 
     if (command === 'dev') {
@@ -311,21 +404,14 @@ export async function dispatchDelegatedDevkitSubcommand(
     }
 
     if (command === 'process') {
-      const [{ runQuickRunCli }, { QuickRunRefusal }] = await Promise.all([
-        loadOnDemand(() => import('../quick-run/cli.ts')),
-        loadOnDemand(() => import('../quick-run/contract.ts')),
-      ]);
-      try {
-        return await runQuickRunCli({
-          cwd,
-          args: rest,
-          program: 'devkit process',
-          write: writeLine(input.stdout),
-        });
-      } catch (error) {
-        if (!(error instanceof QuickRunRefusal)) throw error;
-        return await formatThrownError('process', error, input.stderr);
-      }
+      const { runQuickRunCli } = await loadOnDemand(() => import('../quick-run/cli.ts'));
+      return await runQuickRunCli({
+        cwd,
+        args: rest,
+        program: 'devkit process',
+        write: writeLine(input.stdout),
+        ...(onStepOutput ? { onStepOutput } : {}),
+      });
     }
 
     const repositoryToolCode = await dispatchRepositoryToolSubcommand({
@@ -333,6 +419,7 @@ export async function dispatchDelegatedDevkitSubcommand(
       rest,
       cwd,
       dispatch: input,
+      ...(onStepOutput ? { onStepOutput } : {}),
     });
     if (repositoryToolCode !== null) return repositoryToolCode;
 
@@ -360,37 +447,46 @@ export async function dispatchDelegatedDevkitSubcommand(
       });
     }
 
-    if (command === 'node-policy') {
-      const [{ runNodePolicyCli }, { NodeCliUsageError }] = await Promise.all([
-        loadOnDemand(() => import('../node/policy/cli.ts')),
-        loadOnDemand(() => import('../node/release/cli-arguments.ts')),
-      ]);
-      try {
-        return await runNodePolicyCli({
+    if (command === 'settings') {
+      const { runNodeSettingsCli } = await loadOnDemand(
+        () => import('../node/settings/cli.ts'),
+      );
+      return await runNodeSettingsCli({
+        args: rest,
+        ...input.location,
+        stdout: input.stdout,
+        stderr: input.stderr,
+      });
+    }
+
+    if (command === 'queue') {
+      const { runNodeRunQueueCli } = await loadOnDemand(
+        () => import('../node/run-queue-cli.ts'),
+      );
+      return await answerNodeCommand(input, command, () =>
+        runNodeRunQueueCli({
           args: rest,
           ...(input.location?.targetRoot
             ? { targetRoot: input.location.targetRoot }
             : {}),
           write: writeLine(input.stdout),
-        });
-      } catch (error) {
-        if (error instanceof NodeCliUsageError) {
-          if (error.help) {
-            input.stdout(`${error.message}\n`);
-            return 0;
-          }
-          const { formatCliError } = await loadOnDemand(() => import('./errors.ts'));
-          input.stderr(
-            formatCliError({
-              command: 'node-policy',
-              message: error.message,
-              nextCommand: 'devkit node-policy --help',
-            }),
-          );
-          return 2;
-        }
-        throw error;
-      }
+          ...(input.env ? { env: input.env } : {}),
+          ...(onStepOutput ? { onStepOutput } : {}),
+        }),
+      );
+    }
+
+    if (command === 'release-history') {
+      const { runReleaseHistoryCli } = await loadOnDemand(
+        () => import('../release-history/cli.ts'),
+      );
+      return await answerNodeCommand(input, command, () =>
+        runReleaseHistoryCli({
+          args: rest,
+          write: writeLine(input.stdout),
+          ...(onStepOutput ? { onStepOutput } : {}),
+        }),
+      );
     }
 
     if (command === 'env') {
@@ -459,6 +555,7 @@ export async function dispatchDelegatedDevkitSubcommand(
 
     return null;
   } catch (error) {
+    step?.finishError(error);
     return await formatThrownError(command, error, input.stderr);
   }
 }

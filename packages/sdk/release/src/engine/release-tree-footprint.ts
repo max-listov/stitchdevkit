@@ -1,7 +1,7 @@
 import type { Stats } from 'node:fs';
 import { lstat, readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { isMissing, lstatOrNull, orNullWhenAbsent } from '../../../src/index.ts';
+import { isMissing, lstatOrNull, orNullWhenAbsent } from '../../../src/fs-presence.ts';
 import { ReleaseRetentionInventoryError } from './release-retention-inventory.ts';
 
 const MAX_DIRECTORY_DEPTH = 1_024;

@@ -26,13 +26,11 @@ import {
 import { readPreviousGenerationWriters } from '../packages/sdk/release/src/node/update/previous-writers.ts';
 import { readNodeUpdateStatus } from '../packages/sdk/release/src/node/update/status.ts';
 import { runNodeUpdate } from '../packages/sdk/release/src/node/update/update.ts';
+import { verifySelf } from '../packages/sdk/src/accountability/verify.ts';
 import { sha256Hex } from '../packages/sdk/src/canonical-json.ts';
+import { runFiniteCommand } from '../packages/sdk/src/command.ts';
+import { verifyInstalledConsumerRelease } from '../packages/sdk/src/consumer-verify.ts';
 import { doctorConsumer } from '../packages/sdk/src/doctor.ts';
-import {
-  runFiniteCommand,
-  verifyInstalledConsumerRelease,
-  verifySelf,
-} from '../packages/sdk/src/index.ts';
 import { packageTreeSource } from '../packages/sdk/src/package-preview.ts';
 import { previewPackage } from '../packages/sdk/src/package-preview-add.ts';
 import { retirePackagePreview } from '../packages/sdk/src/package-preview-retire.ts';
@@ -683,7 +681,6 @@ describe('fast reversible dev delivery', () => {
       tarballName: 'stitchdevkit-0.297.0.tgz',
       version: '0.297.0',
       buildHash: validHash,
-      generationName: formatDevGenerationName('0.297.0', validHash),
       allowProduction: false,
     });
     const restoreScript = buildSshRestoreScript();

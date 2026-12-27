@@ -4,8 +4,8 @@ import path from 'node:path';
 import { z } from 'zod';
 import { requireProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { Sha256HexSchema } from '../../src/index.ts';
 import { devkitPackageRoot } from '../../src/package-root.ts';
+import { Sha256HexSchema } from '../../src/wire-primitives.ts';
 import { buildReleaseArtifact } from '../src/artifact/bundle.ts';
 import { defineReleaseDeployConfig } from '../src/contract/deploy-config.ts';
 import { runPreDeployChecks } from '../src/runner/pre-deploy-check.ts';
@@ -132,7 +132,7 @@ test('a runner and the guardian of one root keep the addons of their own StitchK
   expect(await Bun.file(path.join(refusedRoot, 'foreign.js')).exists()).toBe(false);
 }, 90_000);
 
-test.each(['0.146.0', '0.145.2'])(
+test.each(['0.152.0', '0.146.0'])(
   'release engine bundles against the entrypoint StitchKit %s when it supplies required subpaths',
   async (version) => {
     const root = await tempRoot('release-wire-provider-');
@@ -145,7 +145,7 @@ test.each(['0.146.0', '0.145.2'])(
     );
     const artifact = path.join(root, 'artifact');
     const entry = 'release-runner.js';
-    if (version === '0.145.2') {
+    if (version === '0.146.0') {
       const error = await buildRuntimeProgram({
         entrypoint,
         root: artifact,
@@ -153,11 +153,11 @@ test.each(['0.146.0', '0.145.2'])(
       }).catch((cause: unknown) => cause);
       const diagnostics = error instanceof AggregateError ? error.errors.map(String) : [];
       /* The bundler names whichever newer StitchKit subpath or export it met first; the refusal names the versions. */
-      expect(diagnostics.join('\n')).toMatch(
-        /program-stitchkit-import-unavailable: stitchkit\/env(\/file)?|parseEnvFileText/,
+      expect(diagnostics.join('\n')).toContain(
+        'program-stitchkit-import-unavailable: stitchkit/program',
       );
       expect(error instanceof Error ? error.message : '').toMatch(
-        /^runtime-program-stitchkit-unsupported: the entry resolves stitchkit 0\.145\.2; stitchdevkit\/release needs stitchkit >=0\.146\.0 <1/,
+        /^runtime-program-stitchkit-unsupported: the entry resolves stitchkit 0\.146\.0; stitchdevkit\/release needs stitchkit >=0\.152\.0 <1/,
       );
       expect(await Bun.file(path.join(artifact, entry)).exists()).toBe(false);
       return;

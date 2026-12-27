@@ -1,5 +1,5 @@
 import packageMetadata from '../../../package.json' with { type: 'json' };
-import { canonicalDigest } from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
 import { assertReleaseContentNotes } from '../release/content-contract.ts';
 import { withKernelFileLock } from '../system/kernel-file-lock.ts';
 import { mergePublicationAuthorityEvidence } from './authority-evidence.ts';

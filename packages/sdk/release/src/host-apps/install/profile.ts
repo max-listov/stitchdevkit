@@ -2,12 +2,11 @@ import { chmod, chown, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
-import {
-  lstatOrNull,
-  mkdirExactMode,
-  parseJsonOrNull,
-  readTextOrNull,
-} from '../../../../src/index.ts';
+import { devkitVersion } from '../../../../src/devkit-version.ts';
+import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
+import { lstatOrNull, readTextOrNull } from '../../../../src/fs-presence.ts';
+import { parseJsonOrNull } from '../../../../src/json-text.ts';
+import { isVirtualPackageRoot } from '../../../../src/package-root.ts';
 import { ReleaseVersionSchema } from '../../../../src/release-version.ts';
 import { syncDirectory } from '../../../../src/sync-directory.ts';
 import type { NodeRouteLoggingOwnership } from '../../contract/route-logging.ts';
@@ -30,8 +29,9 @@ import type { HostAppsInstallInput, HostAppsPaths } from './contract.ts';
 
 const PackageSchema = z.object({ version: ReleaseVersionSchema });
 
-/** The version of the package being installed, from its manifest. */
+/** The version of the package being installed, from its manifest; the compiled program has its own inside. */
 export async function readPackageVersion(packageRoot: string): Promise<string> {
+  if (isVirtualPackageRoot(packageRoot)) return devkitVersion();
   return PackageSchema.parse(
     JSON.parse(await readFile(path.join(packageRoot, 'package.json'), 'utf8')),
   ).version;

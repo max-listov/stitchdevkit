@@ -12,10 +12,8 @@ import {
   type TrafficSwitchAsset,
   trafficSwitchAssetName,
 } from '../packages/sdk/release/src/traffic-switch/node-install.ts';
-import {
-  TRAFFIC_SWITCH_POLICY_SCHEMA,
-  trafficSwitchNodeLayout,
-} from '../packages/sdk/release/src/traffic-switch/node-layout.ts';
+import { trafficSwitchNodeLayout } from '../packages/sdk/release/src/traffic-switch/node-layout.ts';
+import { writeNodeSettings } from '../packages/sdk/release/test/fixtures/node-settings.ts';
 import { sha256Hex } from '../packages/sdk/src/canonical-json.ts';
 import {
   deliverDevBuildLocally,
@@ -117,11 +115,10 @@ describe('dev delivery and restore traffic-switch reconciliation', () => {
     expect(receivedAssets).toEqual([undefined]);
 
     /* Declared switch on unsupported architecture fails before apply. */
-    await mkdir(path.dirname(layout.policyFile), { recursive: true });
-    await writeFile(
-      layout.policyFile,
-      JSON.stringify({ schema: TRAFFIC_SWITCH_POLICY_SCHEMA, listen: '127.0.0.1:8080' }),
-    );
+    await mkdir(layout.settingsDirectory, { recursive: true });
+    await writeNodeSettings(layout.settingsDirectory, {
+      'traffic-switch': { listen: '127.0.0.1:8080' },
+    });
     await expect(
       deliverDevBuildLocally({
         build,

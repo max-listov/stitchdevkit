@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { createManagedFileBoundary } from 'stitchkit/files';
 import { parseLaunchctlPrint } from 'stitchkit/service-host';
-import { lstatOrNull } from '../../../../src/index.ts';
+import { lstatOrNull } from '../../../../src/fs-presence.ts';
 import { runStageCommand } from '../../engine/command.ts';
 import type { LaunchdController } from '../../host-apps/launchd.ts';
 import {

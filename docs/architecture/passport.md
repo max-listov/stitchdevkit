@@ -58,12 +58,24 @@ disk; the public package exposes the browser-safe subset through `stitchdevkit/q
 and the full Node passport surface through `stitchdevkit/quality/passport` (see
 `packages/sdk/CONSUMER_BREAKING_CHANGES.md` for past subpath consolidations).
 
+## Who is refused by a declaration
+
+A rule leaves the passport when the suite takes it over, and every release may do that. Who is told depends on
+whose document is being read.
+
+- **The repository itself is refused**, with what to delete: `readPassport`, `devkit quality backlog`,
+  `inspectBacklogContract` and `devkit quality check`.
+- **Everybody else passes over a repeated or retired rule**: `readPassportForCatalog`, the task cards, and whatever checks or
+  writes one document (`inspectDocumentBody`, `inspectDocumentBlocks`, `appendParticipant`, `stampDocument`,
+  `inspectBacklogClassification`). A task can be handed to a repository that has not updated yet.
+- **A declaration of the wrong shape is refused to both.** A zone nobody can read refuses the stamp and names its field.
+
 ## Sections
 
 - `identity` — `repositoryId`, `project`, `productName`, `role`, `originRepositoryId`,
   `supersededBy`, `policy`
 - `layout` — `documentationRoots`, `backlogRoots`, `surfaces`, `ruleFiles` (`files` and `linkRoots`: rule files and the roots under which every path in backticks must exist; checked by the `rule-links` mode)
-- `rules` — backlog requirements, the rule threshold, plugin acceptance, `workspaceVersions` (allowlist of independent workspace release lines allowed to declare `"version"`), `dependencies.pin` (declarative dependency version pins with mandatory `reason`, globally as `<pkg>` or workspace-scoped as `<workspace-rel>:<pkg>`, consumed by `devkit-deps upgrade` and validated by `devkit-quality check` and `devkit-doctor`), `dependencies.tarballs` (signed GitHub Release sources for `file:` tarball dependencies: `repository`, `asset` template holding `{version}` once, optional `tagPrefix`, and mutually exclusive `publicKeyPem` or repository-relative `publicKeyFile`, verified against Ed25519-signed `SHA256SUMS` + `SHA256SUMS.sig` by `devkit-deps upgrade` and validated on disk by `devkit-quality check` and `devkit-doctor`; because `DependenciesPolicySchema` is strict, upgrade fleet catalog readers running `PassportCatalogSchema` before adding `rules.dependencies.tarballs` to a repository passport), boundaries (`boundaries.restrictedImports` — the repository's own forbidden imports: `group`, `message`, `except`; materialized together with DevKit's own prohibitions)
+- `rules` — backlog requirements, the rule threshold, plugin acceptance, `workspaceVersions` (allowlist of independent workspace release lines allowed to declare `"version"`), `dependencies.pin` (declarative dependency version pins with mandatory `reason`, globally as `<pkg>` or workspace-scoped as `<workspace-rel>:<pkg>`, consumed by `devkit deps upgrade` and validated by `devkit quality check` and `devkit doctor`), `dependencies.tarballs` (signed GitHub Release sources for `file:` tarball dependencies: `repository`, `asset` template holding `{version}` once, optional `tagPrefix`, and mutually exclusive `publicKeyPem` or repository-relative `publicKeyFile`, verified against Ed25519-signed `SHA256SUMS` + `SHA256SUMS.sig` by `devkit deps upgrade` and validated on disk by `devkit quality check` and `devkit doctor`; because `DependenciesPolicySchema` is strict, upgrade fleet catalog readers running `PassportCatalogSchema` before adding `rules.dependencies.tarballs` to a repository passport), boundaries (`boundaries.restrictedImports` — the repository's own forbidden imports: `group`, `message`, `except`; materialized together with DevKit's own prohibitions)
 - `domain` — `client`, `finance`, `orderSource`
 - `presentation` — optional versioned icon token, repository-owned image, and/or compact display `shortName`
 - `source` — the paired source of a private half
@@ -97,7 +109,7 @@ passports are updated.
 
 To prevent private workspace identifiers from leaking into a paired client source repository
 without storing a list of private names inside the client tree, run
-`devkit-quality client-source-names` (or import `inspectClientSourceNames` from
+`devkit quality client-source-names` (or import `inspectClientSourceNames` from
 `stitchdevkit/quality/policy`) from the private workspace. It derives private repository keys
 (`identity.repositoryId`, private `pairedRepos`, and optional `--private-keys`), `<repo>/<top>`
 paths from the private tree, and dated document names (`YYYY-MM-DD-*.md`) under declared
@@ -111,7 +123,7 @@ Refused: a pair without `policy` (`pairedRepos[i].policy`), a pair with an inadm
 without it, `{ "repositoryId": "acme/product-dev", "relation": "source" }` in a public passport
 would name a private repository.
 
-When `pairedRepos` is present, the `devkit-quality backlog` and `devkit-quality check`
+When `pairedRepos` is present, the `devkit quality backlog` and `devkit quality check`
 checks print a non-blocking reminder line `paired repos: …` (in `check` it is not repeated if the
 `backlog` step has already run). Since `pairedRepos` is a top-level field of `PassportShape`, the strict
 catalog reader (`PassportCatalogSchema`) of an older DevKit version rejects the unknown top-level key.
@@ -165,13 +177,15 @@ compared with:
   asked.
 
 A task without the date the basis reads falls under the rule: nothing places it before the
-threshold. The suite requires a category and a priority by `updated` from `2026-11-04 00:00 +07:00`
-even without a passport. A declaration of one's own replaces the default for the same `field`:
+threshold.
 
-```json
-{ "field": "category", "since": "2026-11-05 00:00 +07:00", "basis": "updated" },
-{ "field": "priority", "since": "2026-11-05 00:00 +07:00", "basis": "updated" }
-```
+A passport declares only what the project adds. What the suite asks of every task it asks without a
+passport ([what every task carries](./backlog-contract.md#what-every-task-carries)), and an entry that
+repeats it is refused with the name of the field: the `title` and `description` of an open task, the
+fields these replaced, and `created`, `updated`, `participants`, `category` and `priority`. The same
+holds for `rules.headerFields` and the fields of the suite order. `devkit quality backlog --write` and
+`devkit consumer-update --align` remove such entries and leave the rest of the file, comments included, as it was.
+A shape the suite does not ask of a field is the project's own and stays.
 
 A `category` and a `priority` that are present in `inbox`, `planned`, `in-progress` and `icebox` are
 always checked against their vocabularies; a finding about a missing field names the vocabulary, and
@@ -352,7 +366,7 @@ A site may name a **placement**: the role that answers on that name.
 
 `target` is the id of a runtime target as the release configuration names it. The port that role
 listens on is **not** the passport's, and not the release configuration's either: the node issues it
-from its range (`ports` in `node-profile.json`, otherwise the range its reservation registry holds),
+from its range (the setting `app-ports`, otherwise the range its reservation registry holds),
 keeps it across releases through the reservation it filed for the role's port variable, and refuses a
 conflict by name. The route to the role points at that issued port.
 
@@ -538,7 +552,7 @@ under the declared prefixes; it does not touch `.d.*` declarations or test files
 `*.spec.*`, `__tests__/`, including inside the prefixes).
 
 Every prefix must judge at least one non-test source under `rules.scan.roots`. Otherwise
-`evaluateQuality` and `devkit-quality check` refuse, naming the field
+`evaluateQuality` and `devkit quality check` refuse, naming the field
 (`collectors[0] "src/colector"`): a typo or a path outside the roots would otherwise leave the rule
 switched on and silent forever. The form of a prefix is checked by the schema and its existence by a
 check of the tree, because the schema does not see the tree.

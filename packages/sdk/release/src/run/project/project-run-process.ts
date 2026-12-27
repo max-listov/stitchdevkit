@@ -7,13 +7,10 @@ import {
   type ProcessInstance,
   probeProcessOwner,
 } from 'stitchkit/process';
-import {
-  mkdirExactMode,
-  orNullWhenAbsent,
-  readProcess,
-  readTextOrNull,
-  writeFileExactMode,
-} from '../../../../src/index.ts';
+import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
+import { writeFileExactMode } from '../../../../src/exact-mode-file.ts';
+import { orNullWhenAbsent, readTextOrNull } from '../../../../src/fs-presence.ts';
+import { readProcess } from '../../../../src/process-descriptors.ts';
 import { classifyListenerOwnership } from '../../node/local-port-ownership.ts';
 import { procStatProcessGroup } from '../../system/proc-fs.ts';
 import { ProjectRunProcessIdentitySchema } from './project-run-contract.ts';

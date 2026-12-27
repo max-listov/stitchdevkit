@@ -4,15 +4,18 @@ import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { sha256Hex } from '../../../../src/canonical-json.ts';
-import { orNullWhenAbsentSync, readTextOrNullSync } from '../../../../src/fs-presence.ts';
 import {
   commandText,
   declaredEnvironment,
-  GitShaSchema,
-  orNullWhenAbsent,
-  readDirentsOrEmpty,
   runFiniteCommand,
-} from '../../../../src/index.ts';
+} from '../../../../src/command.ts';
+import {
+  orNullWhenAbsent,
+  orNullWhenAbsentSync,
+  readDirentsOrEmpty,
+  readTextOrNullSync,
+} from '../../../../src/fs-presence.ts';
+import { GitShaSchema } from '../../../../src/wire-primitives.ts';
 import { boundedEngineCommandPath } from '../../engine/command.ts';
 
 /**

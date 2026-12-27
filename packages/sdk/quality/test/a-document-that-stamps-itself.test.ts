@@ -211,7 +211,7 @@ describe('what the write leaves behind', () => {
 
   test('a missing document is named rather than created', async () => {
     const root = await scratch();
-    expect(
+    await expect(
       stampDocument({ environment, file: path.join(root, 'nothing.md') }),
     ).rejects.toThrow(/no-such-document/);
   });
@@ -277,7 +277,7 @@ describe('the verb a repository calls instead of its own copy', () => {
   test('no document is a usage error, not a silent success', async () => {
     const usage = await runProcess(['bun', cli, 'stamp'], process.cwd());
     expect(usage.exitCode).toBe(2);
-    expect(usage.stderr).toContain('devkit-quality stamp');
+    expect(usage.stderr).toContain('devkit quality stamp');
   });
 
   test('stamp --help prints participant flags on stdout and exits 0', async () => {
@@ -401,7 +401,7 @@ describe('the journal row nobody types by hand', () => {
       file,
       JOURNALLED.replace(/participants:\n(?: {2}.*\n| {4}.*\n)+/, 'participants: []\n'),
     );
-    expect(
+    await expect(
       appendParticipant({ environment, file, fields: { role: 'authored' } }),
     ).rejects.toThrow(/holds-a-value/);
   });
@@ -416,7 +416,7 @@ describe('the journal row nobody types by hand', () => {
         '  - {role: authored, address: node-b:workspace, at: 2026-09-15 08:33 +07:00}\n',
       ),
     );
-    expect(
+    await expect(
       appendParticipant({ environment, file, fields: { role: 'implemented' } }),
     ).rejects.toThrow(/flow-form/);
   });
@@ -425,10 +425,10 @@ describe('the journal row nobody types by hand', () => {
     const root = await scratch();
     const file = path.join(root, 'task.md');
     await writeFile(file, JOURNALLED);
-    expect(
+    await expect(
       appendParticipant({ environment, file, fields: { address: 'x' } }),
     ).rejects.toThrow(/role-required/);
-    expect(
+    await expect(
       appendParticipant({
         environment,
         file,
@@ -607,7 +607,6 @@ x
         schemaVersion: 1,
         identity: { repositoryId: 'example/example-dev', policy: 'own-private' },
         rules: {
-          requiredFields: [{ field: 'participants', since: '2026-09-01' }],
           headerFields: [
             { field: 'feedback', reason: 'ids closed together with the task' },
           ],

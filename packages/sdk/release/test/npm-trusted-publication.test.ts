@@ -1,15 +1,15 @@
 import { describe, expect, test } from 'bun:test';
+import { NpmPublicationError } from '../src/npm/contracts.ts';
 import {
   assertAttestationUrlMatches,
-  assertGithubOidcPublishContext,
-  assertNpmProvenanceStatement,
   encodeRegistryPackageSegment,
   formatNpmPurl,
-  inspectRegistryPackage,
-  NpmPublicationError,
   parseRegistryOrigin,
   sha512Hex,
-} from '../src/npm/index.ts';
+} from '../src/npm/package-archive.ts';
+import { assertNpmProvenanceStatement } from '../src/npm/provenance.ts';
+import { assertGithubOidcPublishContext } from '../src/npm/publish.ts';
+import { inspectRegistryPackage } from '../src/npm/registry.ts';
 import {
   BASE_SOURCE,
   buildSlsaStatement,

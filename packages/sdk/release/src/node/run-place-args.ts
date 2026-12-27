@@ -1,10 +1,12 @@
-import path from 'node:path';
 import { z } from 'zod';
+import { programNameOf } from '../../../src/process-names.ts';
 import {
   type RunProgressKind,
   RunProgressKindSchema,
 } from '../../../src/run-progress-contract.ts';
+import { type OutOfTurnWord, OutOfTurnWordSchema } from '../../../src/run-times.ts';
 import { NodeNamedRunSchema } from '../run/named-run-contract.ts';
+import { normalizeRunNeeds, RunResourceNameSchema } from '../run/run-needs.ts';
 import { RunTaskSchema } from '../run/run-origin.ts';
 import {
   type CountedProgress,
@@ -25,26 +27,34 @@ export interface RunArguments {
   shards?: ShardCountSpec;
   /** What one shard weighs, declared, for `--shards auto`; measured by the last run otherwise. */
   shardMemoryMb?: number;
+  /** The most shards `--shards auto` starts, whatever the machine could hold. */
+  maxShards?: number;
+  /** Test files that run after the shards, in one process, with nothing of the run beside them. */
+  alone?: readonly string[];
   /** What one compiler place weighs, declared; measured by the last run otherwise. */
   compilerMemoryMb?: number;
   observeOnly?: true;
+  /** How long a run of kind `wait` waits; every wait has one, and nothing else does. */
+  deadlineSeconds?: number;
   wait?: NodeRunWait;
+  /** The word that lets this one run start out of turn. */
+  outOfTurn?: OutOfTurnWord;
+  /** Exclusive shared resources this run waits for before taking a place. */
+  needs?: readonly string[];
   planPath?: string;
   /** How the command says how far it is, when its own lines are its steps. */
   progress?: CountedProgress;
   argv?: [string, ...string[]];
 }
 
-/** Format usage text for `devkit-run` or `devkit run` from one shared source of truth. */
-export function formatRunUsage(command: 'devkit-run' | 'devkit run'): string {
-  return (
-    `Usage: ${command} --label <name> --kind <quality|gate|verify|release|build|test|acceptance> [--project <id>] [--task <reference>] [--memory-mb <mib>] [--attempts <2-5>] [--shards <N|auto>] [--shard-memory-mb <mib>] [--compiler-memory-mb <mib>] [--wait <seconds> | --no-wait | --observe-only] (--plan <file.json|-> | [--progress-match <regexp> (--progress-total <n> [--progress-name <name>] | --progress-steps <a,b,…>)] -- <command> [arguments…])\n` +
-    `       ${command} history [--label <name>] — how long the last runs and their steps took\n` +
-    'Note: omit --project inside a repository with .passport.json — DevKit reads identity.project automatically.'
-  );
-}
+export const RUN_USAGE =
+  'Usage: devkit run --label <name> --kind <quality|gate|verify|release|build|test|acceptance> [--project <id>] [--task <reference>] [--memory-mb <mib>] [--needs <resource>]… [--attempts <2-5>] [--shards <N|auto>] [--max-shards <N>] [--alone <test file>]… [--shard-memory-mb <mib>] [--compiler-memory-mb <mib>] [--wait <seconds> | --no-wait | --observe-only] [--out-of-turn <words> --source <message or recording> [--once]] (--plan <file.json|-> | [--progress-match <regexp> (--progress-total <n> [--progress-name <name>] | --progress-steps <a,b,…>)] -- <command> [arguments…])\n' +
+  '       devkit run --label <name> --kind wait --deadline <seconds> [--project <id>] [--task <reference>] [--progress-match …] -- <command> [arguments…]\n' +
+  '         — wait for what happens elsewhere: takes no place, exits 124 when the deadline comes first\n' +
+  '       --out-of-turn: only by the word of the person the machine belongs to, in their words; the run starts at once, beside the others, when its memory fits. The word is good for every run of the project for 8 hours, one at a time; --once when it was said of one run\n' +
+  '       devkit run history [--label <name>] — how long the last runs and their steps took\n' +
+  'Note: omit --project inside a repository with .passport.json — DevKit reads identity.project automatically.';
 
-const USAGE = formatRunUsage('devkit-run');
 const LABEL = /^[a-z0-9][a-z0-9-]{0,47}$/u;
 export const RunLabelSchema = z.string().regex(LABEL);
 export const RunProjectSchema = NodeNamedRunSchema.shape.projectId.unwrap();
@@ -86,13 +96,13 @@ function findConflictingShardFlag(argv: readonly string[]): string | null {
 
 function validateShardedBunTestCommand(argv: readonly [string, ...string[]]): void {
   const [head, second] = argv;
-  if ((path.basename(head) !== 'bun' && head !== process.execPath) || second !== 'test') {
-    throw new Error(`${USAGE}\n--shards requires a "bun test" command`);
+  if ((programNameOf(head) !== 'bun' && head !== process.execPath) || second !== 'test') {
+    throw new Error(`${RUN_USAGE}\n--shards requires a "bun test" command`);
   }
   const conflict = findConflictingShardFlag(argv);
   if (conflict !== null) {
     throw new Error(
-      `${USAGE}\n--shards conflicts with "${conflict}" in the bun test command`,
+      `${RUN_USAGE}\n--shards conflicts with "${conflict}" in the bun test command`,
     );
   }
 }
@@ -107,18 +117,30 @@ export function hasPassWithNoTestsFlag(argv: readonly string[]): boolean {
   return false;
 }
 
+/** What a sharded run is told beside its count and its command. */
+export type ShardOptions = Pick<
+  RunArguments,
+  'shardMemoryMb' | 'compilerMemoryMb' | 'maxShards' | 'alone'
+>;
+
+/** The options of a sharded run, to be handed on as they are. */
+export function shardOptionsOf(input: ShardOptions): ShardOptions {
+  const { shardMemoryMb, compilerMemoryMb, maxShards, alone } = input;
+  return { shardMemoryMb, compilerMemoryMb, maxShards, alone };
+}
+
 /** Serialize sharded run arguments for single-scope re-entry inside a granted systemd scope. */
-export function formatShardReentryArgs(input: {
-  label: string;
-  kind: RunProgressKind;
-  projectId?: string;
-  task?: string;
-  memoryMb?: number;
-  shards: ShardCountSpec;
-  shardMemoryMb?: number;
-  compilerMemoryMb?: number;
-  argv: readonly [string, ...string[]];
-}): string[] {
+export function formatShardReentryArgs(
+  input: {
+    label: string;
+    kind: RunProgressKind;
+    projectId?: string;
+    task?: string;
+    memoryMb?: number;
+    shards: ShardCountSpec;
+    argv: readonly [string, ...string[]];
+  } & ShardOptions,
+): string[] {
   return [
     '--label',
     input.label,
@@ -135,16 +157,44 @@ export function formatShardReentryArgs(input: {
     ...(input.compilerMemoryMb === undefined
       ? []
       : ['--compiler-memory-mb', String(input.compilerMemoryMb)]),
+    ...(input.maxShards === undefined ? [] : ['--max-shards', String(input.maxShards)]),
+    ...(input.alone ?? []).flatMap((file) => ['--alone', file]),
     '--',
     ...input.argv,
   ];
+}
+
+/** The two halves of a word, or the refusal that names the one missing. */
+function outOfTurnWord(
+  words: string | undefined,
+  source: string | undefined,
+  once: boolean,
+): OutOfTurnWord | undefined {
+  if (words === undefined && source === undefined && !once) return undefined;
+  if (words === undefined || words.trim() === '')
+    throw new Error(
+      `run-out-of-turn-words-required: --out-of-turn says in whose words the run may pass the line\n${RUN_USAGE}`,
+    );
+  if (source === undefined || source.trim() === '')
+    throw new Error(
+      `run-out-of-turn-source-required: --source names the message or recording with these words\n${RUN_USAGE}`,
+    );
+  const word = OutOfTurnWordSchema.safeParse({
+    words,
+    source,
+    ...(once ? { once } : {}),
+  });
+  if (word.success) return word.data;
+  throw new Error(
+    `${RUN_USAGE}\n--out-of-turn and --source take up to 512 characters each`,
+  );
 }
 
 /** Everything before `--` is this command's; everything after it is the run, word for word. */
 export function parseRunArguments(args: readonly string[]): RunArguments {
   const separator = args.indexOf('--');
   if (separator === -1 && !args.includes('--plan'))
-    throw new Error(`${USAGE}\nthe command follows "--"`);
+    throw new Error(`${RUN_USAGE}\nthe command follows "--"`);
   const own = separator === -1 ? args : args.slice(0, separator);
   const commandPart = separator === -1 ? [] : args.slice(separator + 1);
   let label: string | undefined;
@@ -155,10 +205,17 @@ export function parseRunArguments(args: readonly string[]): RunArguments {
   let attempts: number | undefined;
   let shards: ShardCountSpec | undefined;
   let shardMemoryMb: number | undefined;
+  let maxShards: number | undefined;
+  const alone: string[] = [];
+  const needs: string[] = [];
   let compilerMemoryMb: number | undefined;
   let planPath: string | undefined;
   let observeOnly = false;
   let wait: NodeRunWait | undefined;
+  let deadlineSeconds: number | undefined;
+  let words: string | undefined;
+  let source: string | undefined;
+  let once = false;
   const progressFlags = new Map<string, string>();
   for (let index = 0; index < own.length; index++) {
     const name = own[index];
@@ -166,14 +223,25 @@ export function parseRunArguments(args: readonly string[]): RunArguments {
       observeOnly = true;
       continue;
     }
+    if (name === '--once') {
+      once = true;
+      continue;
+    }
     if (name === '--no-wait') {
-      if (wait) throw new Error(`${USAGE}\n--wait and --no-wait are one choice`);
+      if (wait) throw new Error(`${RUN_USAGE}\n--wait and --no-wait are one choice`);
       wait = { seconds: 0 };
+      continue;
+    }
+    if (name === '--out-of-turn' || name === '--source') {
+      /* A flag in place of the value is a value forgotten, and stays to be read as the flag it is. */
+      const given = own[index + 1]?.startsWith('--') ? '' : (own[++index] ?? '');
+      if (name === '--source') source = given;
+      else words = given;
       continue;
     }
     const value = own[++index];
     if (name !== undefined && PROGRESS_FLAGS.has(name)) {
-      if (value === undefined) throw new Error(`${USAGE}\n${name} needs a value`);
+      if (value === undefined) throw new Error(`${RUN_USAGE}\n${name} needs a value`);
       progressFlags.set(name, value);
       continue;
     }
@@ -189,6 +257,15 @@ export function parseRunArguments(args: readonly string[]): RunArguments {
       attempts = Number(value);
     else if (name === '--shards' && parseShardCount(value) !== null)
       shards = parseShardCount(value) ?? undefined;
+    else if (name === '--max-shards' && typeof parseShardCount(value) === 'number')
+      maxShards = Number(value);
+    else if (name === '--alone' && value && !value.startsWith('-')) alone.push(value);
+    else if (
+      name === '--needs' &&
+      value &&
+      RunResourceNameSchema.safeParse(value).success
+    )
+      needs.push(value);
     else if (
       name === '--memory-mb' &&
       value &&
@@ -217,51 +294,108 @@ export function parseRunArguments(args: readonly string[]): RunArguments {
       /^[1-9]\d{0,5}$/u.test(value) &&
       Number(value) <= RUN_WAIT_SECONDS_MAX
     ) {
-      if (wait) throw new Error(`${USAGE}\n--wait and --no-wait are one choice`);
+      if (wait) throw new Error(`${RUN_USAGE}\n--wait and --no-wait are one choice`);
       wait = { seconds: Number(value) };
+    } else if (
+      name === '--deadline' &&
+      value &&
+      /^[1-9]\d{0,5}$/u.test(value) &&
+      Number(value) <= RUN_WAIT_SECONDS_MAX
+    ) {
+      deadlineSeconds = Number(value);
     } else {
       throw new Error(
-        `${USAGE}\nrefused: ${[name, value].filter((part) => part !== undefined).join(' ')}; --label and --project use lower-case letters, digits and hyphens, --kind is one of ${RunProgressKindSchema.options.join('|')}, --task is a reference without spaces, --memory-mb, --shard-memory-mb and --compiler-memory-mb are whole numbers of MiB, --attempts is 2 to 5, --shards is auto or 1 to 32, --wait is a whole number of seconds`,
+        `${RUN_USAGE}\nrefused: ${[name, value].filter((part) => part !== undefined).join(' ')}; --label, --project and --needs use lower-case letters, digits and hyphens, --kind is one of ${RunProgressKindSchema.options.join('|')}, --task is a reference without spaces, --memory-mb, --shard-memory-mb and --compiler-memory-mb are whole numbers of MiB, --attempts is 2 to 5, --shards is auto or 1 to 32, --max-shards is 1 to 32, --alone is the path of a test file, --wait and --deadline are whole numbers of seconds`,
       );
     }
   }
-  if (label === undefined) throw new Error(`${USAGE}\n--label names the run`);
+  if (label === undefined) throw new Error(`${RUN_USAGE}\n--label names the run`);
   if (kind === undefined)
     throw new Error(
-      `run-kind-missing: --kind says what the run is, one of ${RunProgressKindSchema.options.join('|')}\n${USAGE}`,
+      `run-kind-missing: --kind says what the run is, one of ${RunProgressKindSchema.options.join('|')}\n${RUN_USAGE}`,
+    );
+  const outOfTurn = outOfTurnWord(words, source, once);
+  if (outOfTurn && (observeOnly || attempts !== undefined))
+    throw new Error(
+      `${RUN_USAGE}\n--out-of-turn starts one run in one place, so ${observeOnly ? '--observe-only' : '--attempts'} does not apply`,
+    );
+  if (kind === 'wait') {
+    if (deadlineSeconds === undefined)
+      throw new Error(
+        `wait-deadline-missing: --deadline <seconds> says how long to wait\n${RUN_USAGE}`,
+      );
+    const [refused] = [
+      observeOnly && '--observe-only',
+      wait && (wait.seconds === 0 ? '--no-wait' : '--wait'),
+      memoryMb !== undefined && '--memory-mb',
+      attempts !== undefined && '--attempts',
+      shards !== undefined && '--shards',
+      shardMemoryMb !== undefined && '--shard-memory-mb',
+      maxShards !== undefined && '--max-shards',
+      alone.length > 0 && '--alone',
+      needs.length > 0 && '--needs',
+      compilerMemoryMb !== undefined && '--compiler-memory-mb',
+      planPath !== undefined && '--plan',
+      outOfTurn !== undefined && '--out-of-turn',
+    ].filter((flag) => typeof flag === 'string');
+    if (refused !== undefined)
+      throw new Error(
+        `${RUN_USAGE}\n--kind wait does no work and takes no place, so ${refused} does not apply`,
+      );
+  } else if (deadlineSeconds !== undefined)
+    throw new Error(
+      `${RUN_USAGE}\n--deadline ends a wait (--kind wait); --wait limits the time in the line for a place`,
     );
   if (attempts !== undefined && (planPath !== undefined || observeOnly))
-    throw new Error(`${USAGE}\n--attempts repeats a command that holds a place`);
+    throw new Error(`${RUN_USAGE}\n--attempts repeats a command that holds a place`);
   if (shards !== undefined && planPath !== undefined)
-    throw new Error(`${USAGE}\n--shards and --plan are mutually exclusive`);
+    throw new Error(`${RUN_USAGE}\n--shards and --plan are mutually exclusive`);
   if (shardMemoryMb !== undefined && shards !== 'auto')
-    throw new Error(`${USAGE}\n--shard-memory-mb sizes --shards auto`);
+    throw new Error(`${RUN_USAGE}\n--shard-memory-mb sizes --shards auto`);
+  if (maxShards !== undefined && shards !== 'auto')
+    throw new Error(`${RUN_USAGE}\n--max-shards limits --shards auto`);
+  if (alone.length > 0 && shards === undefined)
+    throw new Error(
+      `${RUN_USAGE}\n--alone keeps a test file away from the shards of --shards`,
+    );
   if (shards !== undefined && attempts !== undefined)
-    throw new Error(`${USAGE}\n--shards and --attempts are mutually exclusive`);
+    throw new Error(`${RUN_USAGE}\n--shards and --attempts are mutually exclusive`);
   if (observeOnly && wait)
     throw new Error(
-      `${USAGE}\n--observe-only takes no place, so it neither waits nor refuses`,
+      `${RUN_USAGE}\n--observe-only takes no place, so it neither waits nor refuses`,
     );
   if (observeOnly && memoryMb !== undefined)
     throw new Error(
-      `${USAGE}\n--observe-only takes no place, so --memory-mb does not apply`,
+      `${RUN_USAGE}\n--observe-only takes no place, so --memory-mb does not apply`,
     );
+  if (observeOnly && needs.length > 0)
+    throw new Error(
+      `${RUN_USAGE}\n--observe-only takes no place, so --needs does not apply`,
+    );
+  let normalizedNeeds: string[] | undefined;
+  if (needs.length > 0) {
+    try {
+      normalizedNeeds = normalizeRunNeeds(needs);
+    } catch {
+      throw new Error(`${RUN_USAGE}\n--needs accepts at most 8 distinct resources`);
+    }
+  }
   if (compilerMemoryMb !== undefined && (planPath !== undefined || observeOnly))
     throw new Error(
-      `${USAGE}\n--compiler-memory-mb sizes the compiler places of one command that holds a place`,
+      `${RUN_USAGE}\n--compiler-memory-mb sizes the compiler places of one command that holds a place`,
     );
   if (planPath !== undefined && separator !== -1)
-    throw new Error(`${USAGE}\n--plan and "-- <command>" are mutually exclusive`);
+    throw new Error(`${RUN_USAGE}\n--plan and "-- <command>" are mutually exclusive`);
   let progress: CountedProgress | null;
   try {
     progress = parseCountedProgress(progressFlags);
   } catch (error) {
     throw new Error(
-      `${USAGE}\n${error instanceof Error ? error.message : String(error)}`,
+      `${RUN_USAGE}\n${error instanceof Error ? error.message : String(error)}`,
     );
   }
   if (progress !== null && (planPath !== undefined || shards !== undefined))
-    throw new Error(`${USAGE}\n--progress-match counts the lines of one command`);
+    throw new Error(`${RUN_USAGE}\n--progress-match counts the lines of one command`);
   const base: RunArguments = {
     label,
     ...(projectId ? { projectId } : {}),
@@ -269,12 +403,15 @@ export function parseRunArguments(args: readonly string[]): RunArguments {
     ...(task ? { task } : {}),
     ...(memoryMb !== undefined ? { memoryMb } : {}),
     ...(observeOnly ? { observeOnly: true } : {}),
+    ...(deadlineSeconds === undefined ? {} : { deadlineSeconds }),
     ...(wait ? { wait } : {}),
+    ...(outOfTurn ? { outOfTurn } : {}),
+    ...(normalizedNeeds ? { needs: normalizedNeeds } : {}),
   };
   if (planPath !== undefined) return { ...base, planPath };
-  if (separator === -1) throw new Error(`${USAGE}\nthe command follows "--"`);
+  if (separator === -1) throw new Error(`${RUN_USAGE}\nthe command follows "--"`);
   const [head, ...rest] = commandPart;
-  if (head === undefined) throw new Error(`${USAGE}\nno command follows "--"`);
+  if (head === undefined) throw new Error(`${RUN_USAGE}\nno command follows "--"`);
   const argv: [string, ...string[]] = [head, ...rest];
   if (shards !== undefined) validateShardedBunTestCommand(argv);
   return {
@@ -282,8 +419,12 @@ export function parseRunArguments(args: readonly string[]): RunArguments {
     ...(attempts ? { attempts } : {}),
     ...(progress ? { progress } : {}),
     ...(shards !== undefined ? { shards } : {}),
-    ...(shardMemoryMb !== undefined ? { shardMemoryMb } : {}),
-    ...(compilerMemoryMb !== undefined ? { compilerMemoryMb } : {}),
+    ...shardOptionsOf({
+      shardMemoryMb,
+      compilerMemoryMb,
+      maxShards,
+      alone: alone.length > 0 ? alone : undefined,
+    }),
     argv,
   };
 }

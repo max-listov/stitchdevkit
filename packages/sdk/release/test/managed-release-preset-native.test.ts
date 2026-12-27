@@ -11,7 +11,7 @@ import {
 } from '../../../../test/fixtures/probe-units.ts';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { until } from '../../../../test/fixtures/until.ts';
-import { runFiniteCommand } from '../../src/index.ts';
+import { runFiniteCommand } from '../../src/command.ts';
 import { buildSliceName } from '../src/build/build-resource-host.ts';
 import { createSystemdRuntimeAdapter } from '../src/runtime/driver/systemd-driver.ts';
 import { managedLogNamespace } from '../src/supervisor/systemd-boot-binding.ts';

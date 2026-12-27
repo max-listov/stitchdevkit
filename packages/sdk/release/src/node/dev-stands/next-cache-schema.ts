@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AbsolutePathSchema } from '../../../../src/absolute-path.ts';
-import { Sha256HexSchema, UtcInstantSchema } from '../../../../src/index.ts';
+import { Sha256HexSchema, UtcInstantSchema } from '../../../../src/wire-primitives.ts';
 import { DevStandIdSchema } from './contract.ts';
 
 /** Default idle retention age for stopped dev-stand `.next/dev` and `.next/diagnostics` caches (24 h). */
@@ -35,6 +35,7 @@ export const DevStandNextCacheEntryRefusalSchema = z.enum([
   'live',
   'liveness-unmeasurable',
   'occupied',
+  'pinned',
 ]);
 export type DevStandNextCacheEntryRefusal = z.infer<
   typeof DevStandNextCacheEntryRefusalSchema
@@ -47,7 +48,7 @@ export const DevStandNextCachePlanEntrySchema = z.strictObject({
   relativePath: z.string().min(1).max(1_024),
   kind: DevStandNextCacheKindSchema,
   identity: DevStandNextCacheIdentitySchema,
-  /** Last observed modification/access time to nanosecond precision; verified strictly at apply. */
+  /** The latest write anywhere in the directory, to nanosecond precision; verified strictly at apply. */
   lastUsedAt: UtcInstantSchema.nullable(),
   bytes: z.number().int().nonnegative(),
   verdict: z.enum(['expired', 'fresh', 'refused']),

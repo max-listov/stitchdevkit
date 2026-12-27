@@ -9,6 +9,21 @@ const repository = path.resolve(import.meta.dir, '../..');
 const RELEASE_FIXTURES = path.join(repository, 'packages/sdk/release/test/fixtures');
 
 /**
+ * A release fixture as a consumer writes it. In the source tree a fixture names the module that
+ * declares each name; outside it only the public subpaths of the package can be named, and the
+ * consumer's own typecheck then proves that they export what the fixture uses.
+ */
+export function bindFixtureToPackage(source: string): string {
+  return source
+    .replaceAll(
+      /'\.\.\/\.\.\/src\/adapters\/[^']+\.ts'/gu,
+      "'stitchdevkit/release/adapters'",
+    )
+    .replaceAll(/'\.\.\/\.\.\/src\/[^']+\.ts'/gu, "'stitchdevkit/release'")
+    .replaceAll("'../../../../../test/fixtures/until.ts'", "'./until.ts'");
+}
+
+/**
  * A consumer outside the workspace that installs the packed DevKit and runs release test fixtures
  * against it: each fixture is copied beside the install with its source imports rebound to the
  * package's public subpaths, and the consumer typechecks them with the package's own declarations
@@ -49,13 +64,7 @@ export async function packedFixtureConsumer(input: {
   for (const name of input.fixtures) {
     const source = await readFile(path.join(RELEASE_FIXTURES, name), 'utf8');
     waits ||= source.includes("'../../../../../test/fixtures/until.ts'");
-    await writeFile(
-      path.join(consumer, name),
-      source
-        .replaceAll("'../../src/index.ts'", "'stitchdevkit/release'")
-        .replaceAll("'../../src/adapters/index.ts'", "'stitchdevkit/release/adapters'")
-        .replaceAll("'../../../../../test/fixtures/until.ts'", "'./until.ts'"),
-    );
+    await writeFile(path.join(consumer, name), bindFixtureToPackage(source));
   }
   if (waits)
     await writeFile(

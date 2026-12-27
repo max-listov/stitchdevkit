@@ -1,5 +1,5 @@
 import { lstat } from 'node:fs/promises';
-import { isMissing, orNullWhenAbsent } from '../../../src/index.ts';
+import { isMissing, orNullWhenAbsent } from '../../../src/fs-presence.ts';
 import {
   describeMissingNodeSockets,
   type NodeSocketCapability,

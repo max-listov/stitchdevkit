@@ -1,8 +1,13 @@
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
-import { canonicalJson, mkdirExactMode, readTextOrNull } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { readTextOrNull } from '../../../src/fs-presence.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
-import type { PlacementNotApplicable } from '../contract/placement-applicability.ts';
+import {
+  type PlacementNotApplicable,
+  placementAbsences,
+} from '../contract/placement-applicability.ts';
 import type { ReleaseProject } from '../contract/project.ts';
 import {
   type DeploymentRouteRole,
@@ -27,6 +32,8 @@ import { createManagedApplicationRuntimePassport } from '../managed-application/
 import { loopbackUpstream } from '../node/route/render.ts';
 import type { ProductPublication } from '../product/product-release-contract.ts';
 import type { DeclaredPlacement } from '../release/passport-read.ts';
+import type { NamedLauncher } from '../supervisor/named-launcher.ts';
+import { writeNamedLauncher } from '../supervisor/named-launcher-files.ts';
 import {
   createRevisionBoundSystemdUnits,
   describeOperatorLog,
@@ -290,6 +297,10 @@ export function createProductionRuntimeManifest(input: {
       },
     };
   });
+  const notApplicable = placementAbsences({
+    targets,
+    declared: input.notApplicable ?? {},
+  });
   return ProductionRuntimeManifestSchema.parse({
     schema: 'runtime-manifest/v1',
     ...(input.productRelease ? { productRelease: input.productRelease } : {}),
@@ -307,9 +318,7 @@ export function createProductionRuntimeManifest(input: {
       project,
       issuedPorts: input.issuedPorts,
     }),
-    ...(input.notApplicable && Object.keys(input.notApplicable).length > 0
-      ? { notApplicable: input.notApplicable }
-      : {}),
+    ...(Object.keys(notApplicable).length > 0 ? { notApplicable } : {}),
     ...(project.managedApplicationRuntime
       ? {
           managedApplicationRuntime: createManagedApplicationRuntimePassport({
@@ -342,6 +351,19 @@ export async function writeDerivedReleaseEvidence(
   const existing = await readTextOrNull(target);
   if (existing === contents) return;
   await writeFileAtomic(target, contents, { mode });
+}
+
+/** A unit of the release: its file, and the link that gives its process the name of the service. */
+export async function writeReleaseUnit(
+  releaseRoot: string,
+  unit: { unit: string; contents: string; named: NamedLauncher | null },
+): Promise<void> {
+  if (unit.named) await writeNamedLauncher(unit.named);
+  await writeDerivedReleaseEvidence(
+    revisionBoundSystemdUnitArtifactPath(releaseRoot, unit.unit),
+    unit.contents,
+    0o644,
+  );
 }
 
 export async function materializeProductionRuntimeManifest(input: {
@@ -394,11 +416,7 @@ export async function materializeProductionRuntimeManifest(input: {
       standbyPorts: input.standbyPorts,
     }),
   ]) {
-    await writeDerivedReleaseEvidence(
-      revisionBoundSystemdUnitArtifactPath(input.layout.releaseRoot, unit.unit),
-      unit.contents,
-      0o644,
-    );
+    await writeReleaseUnit(input.layout.releaseRoot, unit);
     if (unit.logPolicyContents) {
       await writeDerivedReleaseEvidence(
         managedJournalPolicyArtifactPath(input.layout.releaseRoot, unit.unit),
@@ -412,11 +430,7 @@ export async function materializeProductionRuntimeManifest(input: {
     releaseSha: manifest.releaseSha,
   }))
     for (const unit of [units.service, units.timer])
-      await writeDerivedReleaseEvidence(
-        revisionBoundSystemdUnitArtifactPath(input.layout.releaseRoot, unit.unit),
-        unit.contents,
-        0o644,
-      );
+      await writeReleaseUnit(input.layout.releaseRoot, unit);
   if (manifest.managedApplicationRuntime) {
     await writeDerivedReleaseEvidence(
       managedApplicationRuntimeIdentityPath(input.layout),

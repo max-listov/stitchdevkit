@@ -1,8 +1,14 @@
 import path from 'node:path';
-import { acquireRunScratch } from 'stitchdevkit';
 import { NODE_MULTICALL_BINARY } from '../../packages/sdk/release/src/host-apps/install.ts';
 import { hostAppsPlatformPaths } from '../../packages/sdk/release/src/host-apps/paths.ts';
 import { readInstalledAppsVersion } from '../../packages/sdk/release/src/node/commands/export-inventory.ts';
+import { takeOlderSettings } from '../../packages/sdk/release/src/node/settings/change.ts';
+import { nodeFolders } from '../../packages/sdk/release/src/node/settings/folders.ts';
+import {
+  NodeSettingsRefusal,
+  readNodeSettings,
+} from '../../packages/sdk/release/src/node/settings/node-settings.ts';
+import { readOlderFiles } from '../../packages/sdk/release/src/node/settings/older-copies.ts';
 import { withNodeStateLock } from '../../packages/sdk/release/src/node/state-lock.ts';
 import { nodeSurfaceApply } from '../../packages/sdk/release/src/node/update/apply.ts';
 import {
@@ -35,8 +41,33 @@ import { assessTrafficSwitchDrift } from '../../packages/sdk/release/src/traffic
 import { fileSha256OrNull } from '../../packages/sdk/src/file-sha256.ts';
 import { lstatOrNull } from '../../packages/sdk/src/fs-presence.ts';
 import { nodeTargetRoot } from '../../packages/sdk/src/node-target-root.ts';
-import { assertDevDeliveryTarget } from './delivery-target.ts';
+import { acquireRunScratch } from '../../packages/sdk/src/run-scratch.ts';
+import { assertCommandByName, type readCommandByName } from './command-by-name.ts';
+import {
+  assertDeliveryFoldersWritable,
+  assertDevDeliveryTarget,
+} from './delivery-target.ts';
 import type { PackedDevBuild } from './pack.ts';
+import { deliveryStages } from './stage-report.ts';
+
+/** Whether the node declares the switch, also while its settings lie in the files of an older version. */
+async function declaresTrafficSwitch(settingsDirectory: string): Promise<boolean> {
+  try {
+    return readNodeSettings(
+      settingsDirectory,
+      (settings) => settings['traffic-switch'] !== undefined,
+    );
+  } catch (error) {
+    if (
+      !(error instanceof NodeSettingsRefusal) ||
+      error.code !== 'node-settings-not-moved'
+    )
+      throw error;
+    return (await readOlderFiles(settingsDirectory)).some(({ values }) =>
+      values.some(({ name }) => name === 'traffic-switch'),
+    );
+  }
+}
 
 async function assertDeliveredTrafficSwitch(input: {
   layout: TrafficSwitchNodeLayout;
@@ -141,6 +172,10 @@ export async function deliverDevBuildLocally(input: {
   resolveTrafficSwitch?: (arch: TrafficSwitchArchitecture) => Promise<TrafficSwitchAsset>;
   trafficSwitchLayout?: TrafficSwitchNodeLayout;
   assessTrafficSwitch?: typeof assessTrafficSwitchDrift;
+  /** Which `devkit` a terminal starts; without it, only a delivery to the machine's own root asks. */
+  readCommandByName?: typeof readCommandByName;
+  /** Takes the lines that say what the delivery is doing (`deliveryStages`). */
+  report?: (line: string) => void;
 }): Promise<{
   status: 'dry-run' | 'delivered';
   buildHash: string;
@@ -149,6 +184,8 @@ export async function deliverDevBuildLocally(input: {
   previousReleaseVersion: string | null;
   holdCreatedByDevDelivery: boolean;
   trafficSwitch?: string | { declared: boolean; platform: NodeJS.Platform; arch: string };
+  /** The `devkit` a login shell of the account starts. */
+  commandByName?: string;
 }> {
   const { where, paths } = resolveDevDeliveryPaths(input);
   await assertDevDeliveryTarget({
@@ -156,6 +193,14 @@ export async function deliverDevBuildLocally(input: {
     profileFile: paths.profileFile,
     allowProduction: input.allowProduction === true,
   });
+  const settings = nodeFolders(where);
+  await assertDeliveryFoldersWritable([
+    settings.config,
+    settings.state,
+    paths.stateRoot,
+    paths.libraryRoot,
+    paths.binRoot,
+  ]);
 
   const switchLayout =
     input.trafficSwitchLayout ??
@@ -173,7 +218,9 @@ export async function deliverDevBuildLocally(input: {
         ? existingDev.previousReleaseVersion
         : currentVersion
       : currentVersion;
-    const declared = (await lstatOrNull(switchLayout.policyFile)) !== null;
+    const declared =
+      where.platform === 'linux' &&
+      (await declaresTrafficSwitch(switchLayout.settingsDirectory));
     return {
       status: 'dry-run',
       buildHash: input.build.buildHash,
@@ -189,12 +236,14 @@ export async function deliverDevBuildLocally(input: {
     };
   }
 
+  /* The version being delivered reads only `settings.json`; the one it replaces keeps its own files. */
+  await takeOlderSettings(settings);
   let trafficSwitch = input.trafficSwitch;
   if (
     trafficSwitch === undefined &&
     input.resolveTrafficSwitch !== undefined &&
     manageTrafficSwitch &&
-    (await lstatOrNull(switchLayout.policyFile)) !== null
+    (await declaresTrafficSwitch(switchLayout.settingsDirectory))
   ) {
     const targetArch = hostTrafficSwitchArchitecture(input.arch);
     if (targetArch === null) {
@@ -251,16 +300,19 @@ export async function deliverDevBuildLocally(input: {
       }
 
       const applyScratch = await acquireRunScratch({ prefix: 'devkit-devbuild-apply' });
+      const stages = deliveryStages(input.report ?? (() => {}));
       let switchOutcome: string | undefined;
       try {
         const applied = await (input.apply ?? nodeSurfaceApply(runtime))({
           version: input.build.version,
           suiteRoot: input.build.suiteRoot,
           ...(input.build.tarballPath ? { archivePath: input.build.tarballPath } : {}),
+          ...(input.build.treePackages ? { treePackages: input.build.treePackages } : {}),
           ...(trafficSwitch ? { trafficSwitch } : {}),
           scratchRoot: applyScratch.root,
           targetRoot: where.targetRoot,
           devBuildHash: input.build.buildHash,
+          onStage: stages.onStage,
           ...(where.homeDirectory ? { homeDirectory: where.homeDirectory } : {}),
         });
         if (!applied.ok) {
@@ -277,6 +329,7 @@ export async function deliverDevBuildLocally(input: {
         }
         throw error;
       } finally {
+        stages.stop();
         await applyScratch.release();
       }
 
@@ -310,6 +363,12 @@ export async function deliverDevBuildLocally(input: {
         });
       }
 
+      const commandByName = await assertCommandByName({
+        targetRoot: where.targetRoot,
+        installed: paths.nodeReleaseExecutables.devkit,
+        ...(input.readCommandByName ? { read: input.readCommandByName } : {}),
+      });
+
       return {
         status: 'delivered',
         buildHash: input.build.buildHash,
@@ -320,6 +379,7 @@ export async function deliverDevBuildLocally(input: {
         ...(switchOutcome !== undefined && switchOutcome !== 'absent'
           ? { trafficSwitch: switchOutcome }
           : {}),
+        ...(commandByName === undefined ? {} : { commandByName }),
       };
     },
   );

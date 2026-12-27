@@ -3,11 +3,9 @@ import path from 'node:path';
 import { createManagedFileBoundary, ManagedFileError } from 'stitchkit/files';
 import { z } from 'zod';
 import packageMetadata from '../../../../package.json' with { type: 'json' };
-import {
-  ConsumerUpdateOwnerStatusSchema,
-  isMissing,
-  readConsumerUpdateOwnerStatus,
-} from '../../../../src/index.ts';
+import { ConsumerUpdateOwnerStatusSchema } from '../../../../src/consumer-update/owner-contract.ts';
+import { readConsumerUpdateOwnerStatus } from '../../../../src/consumer-update/owner-proof.ts';
+import { isMissing } from '../../../../src/fs-presence.ts';
 import { nodeTargetRoot } from '../../../../src/node-target-root.ts';
 import {
   inspectNodeConsumerUpdateController,

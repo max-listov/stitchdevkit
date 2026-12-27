@@ -2,12 +2,10 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
-import {
-  commandText,
-  DEVKIT_PACKAGE_NAME,
-  packageArchiveName,
-  runFiniteCommand,
-} from '../../../../src/index.ts';
+import { commandText, runFiniteCommand } from '../../../../src/command.ts';
+import { readPackageArchive } from '../../../../src/package-archive.ts';
+import { packageArchiveName } from '../../../../src/package-artifact.ts';
+import { DEVKIT_PACKAGE_NAME } from '../../../../src/package-identity.ts';
 import { BUNDLE_MOVE_LINE } from '../../host-apps/macos-bundle/paths.ts';
 import type { TrafficSwitchAsset } from '../../traffic-switch/node-install.ts';
 import {
@@ -25,6 +23,11 @@ export type NodeSurfaceApply = (input: {
   suiteRoot: string;
   /** Explicit archive path to install; defaults to `<suiteRoot>/stitchdevkit-<version>.tgz`. */
   archivePath?: string;
+  /**
+   * Archives of packages this build needs and npm does not have yet, taken from their trees: a dev
+   * build carries them, a release never does.
+   */
+  treePackages?: readonly string[];
   /** The node's traffic switch for this machine, downloaded and checked beside the archive. */
   trafficSwitch?: TrafficSwitchAsset;
   scratchRoot: string;
@@ -65,9 +68,18 @@ export function nodeSurfaceApply(runtime: string): NodeSurfaceApply {
   return async (input) => {
     const packageRoot = path.join(input.scratchRoot, 'package');
     await mkdir(packageRoot, { recursive: true });
+    const overrides: Record<string, string> = {};
+    for (const archivePath of input.treePackages ?? []) {
+      const { name } = await readPackageArchive({
+        archivePath,
+        scratch: input.scratchRoot,
+        refusal: 'tree-package',
+      });
+      overrides[name] = `file:${archivePath}`;
+    }
     await writeFile(
       path.join(packageRoot, 'package.json'),
-      `${JSON.stringify({ name: 'stitchdevkit-surface-update', private: true })}\n`,
+      `${JSON.stringify({ name: 'stitchdevkit-surface-update', private: true, overrides })}\n`,
     );
     const env = {
       ...nodeUpdateChildEnvironment({ ...input, runtime }),

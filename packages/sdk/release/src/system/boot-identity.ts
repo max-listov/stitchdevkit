@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
-import { canonicalDigest, commandText, runFiniteCommand } from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
+import { commandText, runFiniteCommand } from '../../../src/command.ts';
 
 const LINUX_BOOT_ID_FILE = '/proc/sys/kernel/random/boot_id';
 const DARWIN_BOOT_TIME_TIMEOUT_MS = 5_000;

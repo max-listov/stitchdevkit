@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import path from 'node:path';
-import { writeFileExactMode } from 'stitchdevkit';
+import { writeFileExactMode } from '../packages/sdk/src/exact-mode-file.ts';
 import { readCatalogs } from '../scripts/status-catalog.ts';
 import { runProcess } from './fixtures/run-process.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';

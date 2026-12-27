@@ -72,7 +72,7 @@ describe('inspectAvailabilityMeasurementPolicy', () => {
   });
 });
 
-describe('availability policy in defineReleaseProject, release:check and devkit-doctor', () => {
+describe('availability policy in defineReleaseProject, release:check and devkit doctor', () => {
   async function createCheckProject(
     overrides: Partial<Parameters<typeof boundReleaseProject>[0]> = {},
   ) {
@@ -259,7 +259,7 @@ describe('availability policy in defineReleaseProject, release:check and devkit-
     expect(botLines.filter((line) => line.startsWith('⚠'))).toEqual([]);
   });
 
-  test('devkit-doctor operationalChecks emits passed, non-blocking warning, and blocking failure accurately', async () => {
+  test('devkit doctor operationalChecks emits passed, non-blocking warning, and blocking failure accurately', async () => {
     const inspectFixture = async (projectObject: Record<string, unknown>) => {
       const root = await tempRoot('doctor-avail-');
       await mkdir(path.join(root, 'scripts/release'), { recursive: true });

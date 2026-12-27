@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { parseStrictIsoInstant } from '../../../src/calendar-date.ts';
-import { parseJsonOrNull } from '../../../src/index.ts';
+import { parseJsonOrNull } from '../../../src/json-text.ts';
 import { normalizeText, severityRank, truncateText } from './signature.ts';
 import type { EpochSeverity, EpochStream } from './window-contract.ts';
 

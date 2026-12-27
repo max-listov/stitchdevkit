@@ -1,4 +1,5 @@
-import { canonicalDigest, lstatOrNull } from '../../../../src/index.ts';
+import { canonicalDigest } from '../../../../src/canonical-json.ts';
+import { lstatOrNull } from '../../../../src/fs-presence.ts';
 import { withKernelFileLock } from '../../system/kernel-file-lock.ts';
 import { inspectRouteLogWriters } from '../route/route-log-writer.ts';
 import type { OwnedLogGenerationState } from './log-generation-contract.ts';

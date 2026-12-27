@@ -123,7 +123,7 @@ export function issuedPortOfPlacedTarget(input: {
   const port = input.issuedPorts?.[variable];
   if (port === undefined)
     throw new Error(
-      `runtime-placement-port-unissued: ${placement.domain} is placed on ${placement.target}, which reads its port from ${variable}, and this release holds no port the node issued for ${variable}. The node issues ports from its state (host-apps-profile.json or --node-state-root)`,
+      `runtime-placement-port-unissued: ${placement.domain} is placed on ${placement.target}, which reads its port from ${variable}, and this release holds no port the node issued for ${variable}. The node issues ports from its state (profile.json or --node-state-root)`,
     );
   return Number(port);
 }

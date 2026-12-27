@@ -33,7 +33,7 @@ describe('managed systemd DEV-stand observation in host-apps-snapshot/v3', () =>
     await mkdir(etcDir, { recursive: true });
     await mkdir(unitDir, { recursive: true });
 
-    const profileFile = path.join(etcDir, 'apps-profile.json');
+    const profileFile = path.join(etcDir, 'profile.json');
     const projectRoot = await createProjectWithPassport(root, 'demo-shop');
 
     // systemdUnitDir holds api, web, worker, plus foreign & reserved & symlinked units to ignore

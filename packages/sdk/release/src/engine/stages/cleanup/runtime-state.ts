@@ -1,4 +1,5 @@
-import { isGitSha, readDirentsOrEmpty } from '../../../../../src/index.ts';
+import { readDirentsOrEmpty } from '../../../../../src/fs-presence.ts';
+import { isGitSha } from '../../../../../src/wire-primitives.ts';
 import { collectDependencyContent } from '../../dependency-content-store.ts';
 import { pruneReleaseServingInventories } from '../../release-inventory-evidence.ts';
 import { pruneRuntimeState } from '../prune-runtime-state.ts';

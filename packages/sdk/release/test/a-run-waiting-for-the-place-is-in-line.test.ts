@@ -4,12 +4,13 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { withNodeRunPlace } from '../src/node/run-place.ts';
 import { takeNodeRunPlace } from '../src/node/run-place-acquire.ts';
 import { enterNodeRunQueue } from '../src/node/run-policy.ts';
-import { admitRun, readRunAdmissions } from '../src/run/admission.ts';
+import { admitRun } from '../src/run/admission.ts';
 import {
   enterRunQueue,
   readRunWaiters,
   runQueueFile,
 } from '../src/run/admission-queue.ts';
+import { readRunAdmissions } from '../src/run/admission-registry.ts';
 import { probeWhere } from './fixtures/process-owner-probe.ts';
 import { manualInterrupts } from './fixtures/run-interrupts.ts';
 

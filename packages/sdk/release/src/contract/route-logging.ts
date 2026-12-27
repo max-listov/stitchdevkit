@@ -33,10 +33,28 @@ export const DeploymentRouteLoggingPolicySchema = z.strictObject({
     ]),
   }),
   security: z.literal('node-owned'),
+  /**
+   * The route takes the node's logs where the node owns them, and nginx's own elsewhere. Without
+   * it a node that owns no route logs refuses the route.
+   */
+  optional: z.literal(true).optional(),
 });
 export type DeploymentRouteLoggingPolicy = z.infer<
   typeof DeploymentRouteLoggingPolicySchema
 >;
+
+/**
+ * The policy a route is installed with: what it asks for, without the asking. `undefined` when it
+ * asks for none, or would do without on a node that owns no route logs.
+ */
+export function installedRouteLogging(
+  policy: DeploymentRouteLoggingPolicy | undefined,
+  nodeOwnsRouteLogs: boolean,
+): DeploymentRouteLoggingPolicy | undefined {
+  if (!policy) return undefined;
+  const { optional, ...asked } = policy;
+  return optional && !nodeOwnsRouteLogs ? undefined : asked;
+}
 
 /** Only an installed node owner chooses source paths and scanner protection. */
 export const NodeRouteLoggingOwnershipSchema = z.strictObject({

@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { processAlive } from '../../../../src/os-errno.ts';
+import { isProcessRunning } from 'stitchkit/process';
 import {
   loadAdjustedTimeoutMs,
   type NodeLoadSnapshot,
@@ -54,7 +54,7 @@ export async function waitForResidentReader(input: {
   sampleLoad?: () => NodeLoadSnapshot;
 }): Promise<void> {
   const prove = input.prove ?? proveCatalogReader;
-  const alive = input.alive ?? processAlive;
+  const alive = input.alive ?? isProcessRunning;
   const readParent = input.readParentPid ?? readDarwinParentPid;
   const pauseMs = input.pauseMs ?? 50;
   const now = input.now ?? Date.now;

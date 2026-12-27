@@ -1,4 +1,4 @@
-import type { CommandOutcome } from '../../../../src/index.ts';
+import type { CommandOutcome } from '../../../../src/command.ts';
 import { hostOutputText } from '../logs/host-output.ts';
 
 /** A manager command that did not exit zero fails with its own words, or with how it ended. */

@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { GitShaSchema } from '../../../src/index.ts';
 import { PassportRepositoryIdentitySchema } from '../../../src/passport-repository-identity.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import { ReleaseObservationIdentitySchema } from './observation.ts';
 import { RuntimeCheckReferencesSchema } from './runtime-check-reference.ts';
 

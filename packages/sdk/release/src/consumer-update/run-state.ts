@@ -1,20 +1,26 @@
 import path from 'node:path';
 import type { createWireClient, WireClient } from '@stitchwire/client';
 import type {
-  createConsumerUpdateLaunch,
-  deliverConsumerUpdateAdmission,
-  prepareConsumerUpdateTarget,
-  readConsumerOriginProfile,
-  readConsumerUpdateLease,
-  readInstalledConsumerUpdateController,
   readOriginHostLabel,
   readOriginIssuerNode,
+} from '../../../src/consumer-update/origin-host.ts';
+import type { readConsumerOriginProfile } from '../../../src/consumer-update/origin-profile.ts';
+import type {
+  deliverConsumerUpdateAdmission,
   requestConsumerUpdateCancellation,
-} from '../../../src/index.ts';
+} from '../../../src/consumer-update/owner-admission.ts';
 import {
   type ConsumerUpdateRunRequest,
   ConsumerUpdateRunRequestSchema,
-} from '../../../src/index.ts';
+} from '../../../src/consumer-update/owner-contract.ts';
+import type {
+  createConsumerUpdateLaunch,
+  prepareConsumerUpdateTarget,
+} from '../../../src/consumer-update/owner-launch.ts';
+import type {
+  readConsumerUpdateLease,
+  readInstalledConsumerUpdateController,
+} from '../../../src/consumer-update/owner-state.ts';
 import type { readHostAppsProfile } from '../host-apps/profile.ts';
 import type { readGithubReleaseHead } from '../node/update/source-github-releases.ts';
 import type { readNodeZone } from '../node/zone.ts';

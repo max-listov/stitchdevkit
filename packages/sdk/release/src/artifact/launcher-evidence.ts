@@ -1,8 +1,14 @@
 import path from 'node:path';
 import { z } from 'zod';
-import { GitShaSchema, Sha256HexSchema, UtcInstantSchema } from '../../../src/index.ts';
-import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
-import { ReleaseInvocationIdSchema } from '../engine/schema-core.ts';
+import {
+  GitShaSchema,
+  Sha256HexSchema,
+  UtcInstantSchema,
+} from '../../../src/wire-primitives.ts';
+import {
+  ReleaseInvocationIdSchema,
+  ReleaseObservationIdentitySchema,
+} from '../contract/observation.ts';
 import { LauncherProgressSchema } from './launcher-progress.ts';
 import { LauncherRefusalSchema } from './launcher-refusal.ts';
 

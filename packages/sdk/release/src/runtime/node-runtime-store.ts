@@ -1,18 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { chmod, chown, open, realpath, rename, rm, stat } from 'node:fs/promises';
+import { chmod, chown, open, realpath, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { createSha256Hasher } from '../../../src/canonical-json.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import { fileSha256 } from '../../../src/file-sha256.ts';
-import {
-  ignoreMissing,
-  isMissing,
-  lstatOrNull,
-  mkdirExactMode,
-} from '../../../src/index.ts';
+import { ignoreMissing, isMissing, lstatOrNull } from '../../../src/fs-presence.ts';
 import { syncDirectory } from '../../../src/sync-directory.ts';
 import { Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import { withNodeStateLock } from '../node/state-lock.ts';
+import { letServicesEnterStateRoot } from '../node/state-root-access.ts';
 
 /**
  * Node-wide immutable store of Bun runtime binaries used by managed releases.
@@ -26,7 +23,6 @@ import { withNodeStateLock } from '../node/state-lock.ts';
 
 const NODE_RUNTIME_DIRECTORY_MODE = 0o755;
 const NODE_RUNTIME_BINARY_MODE = 0o755;
-const NODE_STATE_ROOT_TRAVERSE_MODE = 0o751;
 const COPY_BUFFER_BYTES = 4 * 1024 * 1024;
 const RUNTIME_VERSION_PATTERN = /^[A-Za-z0-9._-]+$/;
 const RUNTIME_ID_PATTERN = /^bun-([A-Za-z0-9._-]+)-([0-9a-f]{12})$/;
@@ -156,22 +152,6 @@ export async function verifyInstalledNodeRuntimeLauncher(input: {
   return observed;
 }
 
-async function ensureNodeStateRootTraversable(stateRoot: string): Promise<void> {
-  await mkdirExactMode(stateRoot, {
-    mode: NODE_STATE_ROOT_TRAVERSE_MODE,
-    recursive: true,
-  });
-  const metadata = await stat(stateRoot);
-  if (!metadata.isDirectory()) {
-    throw new Error(
-      `node-runtime-store-invalid: state root is not a directory: ${stateRoot}`,
-    );
-  }
-  if ((metadata.mode & 0o001) === 0) {
-    await chmod(stateRoot, (metadata.mode & 0o7777) | 0o001);
-  }
-}
-
 async function ensureDirectoryAccess(directory: string): Promise<void> {
   await chmod(directory, NODE_RUNTIME_DIRECTORY_MODE);
   if (isRunningAsRoot()) await chown(directory, 0, 0);
@@ -298,7 +278,7 @@ export async function installNodeBunRuntime(input: {
     }
   }
   const id = nodeRuntimeId(version, sourceSha256);
-  await ensureNodeStateRootTraversable(stateRoot);
+  await letServicesEnterStateRoot(stateRoot);
 
   return withNodeStateLock({ stateRoot, name: 'runtimes' }, async () => {
     const runtimesDir = nodeRuntimesDirectory(stateRoot);

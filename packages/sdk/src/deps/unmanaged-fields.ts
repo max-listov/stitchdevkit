@@ -6,7 +6,7 @@ import type {
 } from './upgrade-plan.ts';
 
 /**
- * The places of a manifest that decide versions and that `devkit-deps` does not rewrite, named
+ * The places of a manifest that decide versions and that `devkit deps` does not rewrite, named
  * in the plan instead of passed over in silence:
  *
  * - `peerDependencies`: the range a package promises its consumers. A planned move of the same

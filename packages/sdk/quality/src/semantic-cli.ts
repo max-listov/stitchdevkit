@@ -2,6 +2,7 @@
 
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { StepOutputObserver } from '../../src/step-output.ts';
 import type { ProcessEnvironment } from './cli-context.ts';
 import { runSemanticCli } from './cli-run.ts';
 
@@ -16,6 +17,7 @@ export async function runQualityCli(
   output?: {
     cwd?: string;
     environment?: ProcessEnvironment;
+    onStepOutput?: StepOutputObserver;
     out?: (line: string) => void;
     err?: (line: string) => void;
   },
@@ -24,6 +26,7 @@ export async function runQualityCli(
     cwd: output?.cwd ?? process.cwd(),
     packageRoot: resolve(dirname(fileURLToPath(import.meta.url)), '..'),
     environment: output?.environment ?? Bun.env,
+    ...(output?.onStepOutput ? { onStepOutput: output.onStepOutput } : {}),
     out: output?.out ?? ((line) => console.log(line)),
     err: output?.err ?? ((line) => console.error(line)),
   });

@@ -2,8 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { lchown, link, lstat, unlink } from 'node:fs/promises';
 import type { Server } from 'node:net';
 import path from 'node:path';
-import { isMissing } from '../../../../src/fs-presence.ts';
-import { lstatOrNull } from '../../../../src/index.ts';
+import { isMissing, lstatOrNull } from '../../../../src/fs-presence.ts';
 import { fittingSocketPath } from '../../system/unix-socket-path.ts';
 
 type SocketIdentity = { dev: number; ino: number };

@@ -56,7 +56,10 @@ not to several independently confirmed reviews.
   listener belongs to the app or its child, and stop checks that the same child is gone.
 - TCP readiness is accepted only when the listening socket is held by a process from the process group
   that we started: the listener's inode is read from `/proc/net/tcp{,6}` and matched against the `fd` of the processes
-  of that group. A foreign listener gives `foreign-listener` and a refusal with a named reason, not readiness.
+  of that group. On macOS, which
+  shows its table to no program of ours, the port is bound for a moment to learn whether anyone listens,
+  and `lsof` names the listeners of our group.
+  A foreign listener gives `foreign-listener` and a refusal with a named reason, not readiness.
   An empty process group is `foreign`, not "cannot check": the command on which the defect became visible
   (`/usr/bin/true`) manages to exit before the question, and "our group holds nothing" is exactly the
   answer that is needed while the port responds. `unreadable` remains a separate answer for `hidepid`
@@ -151,7 +154,7 @@ polling. A stream that closes without its terminal transport frame is refused as
 `logs` is bounded/cursor-based, rotated at 16 MiB and redacts every environment value handed to the
 child.
 
-On a real macOS host `devkit-apps-install --runtime-owner-declaration <absolute-json>` stores
+On a real macOS host `devkit apps-install --runtime-owner-declaration <absolute-json>` stores
 the validated caller/target policy in the node profile, publishes the descriptor/declaration and
 atomically replaces the user-domain LaunchAgent. The receipt says `projected` for a staged root and
 `active` only after `launchctl print` reports a running PID whose program is the exact versioned

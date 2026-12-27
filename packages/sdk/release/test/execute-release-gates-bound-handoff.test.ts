@@ -4,27 +4,33 @@ import path from 'node:path';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { writeFileExactMode } from '../../src/exact-mode-file.ts';
+import { createBunRuntimeAdapter } from '../src/adapters/bun-runtime.ts';
+import { createSystemdSupervisor } from '../src/adapters/systemd.ts';
 import {
-  createBunRuntimeAdapter,
-  createSystemdSupervisor,
-} from '../src/adapters/index.ts';
-import { nodePolicyDirectory } from '../src/deployment/node-facts.ts';
+  type ReleaseObservationIdentity,
+  resolveReleaseObservationIdentity,
+} from '../src/contract/observation.ts';
 import {
   bindReleaseProject,
-  DeploymentBindingSchema,
   defineReleaseProject,
+  reachableReleaseProject,
+} from '../src/contract/project.ts';
+import { isReleaseRefusal } from '../src/contract/release-refusal.ts';
+import { nodePolicyDirectory } from '../src/deployment/node-facts.ts';
+import { sshRetiredHandoffTarget } from '../src/deployment/project-retired-handoff.ts';
+import {
+  DeploymentBindingSchema,
+  deploymentBindingRelativePath,
+} from '../src/node/policy/deployment-binding-contract.ts';
+import {
   executeEveryReleaseGate,
   executeReleaseGates,
-  isReleaseRefusal,
+} from '../src/plan/gate-execution.ts';
+import {
   ReleaseNodeBindingRefusal,
-  type ReleaseObservationIdentity,
-  reachableReleaseProject,
   readDeploymentBinding,
-  resolveReleaseObservationIdentity,
-  sshRetiredHandoffTarget,
-} from '../src/index.ts';
-import { deploymentBindingRelativePath } from '../src/node/policy/deployment-binding-contract.ts';
-import { runBindCommand } from '../src/release/project-node-binding.ts';
+  runBindCommand,
+} from '../src/release/project-node-binding.ts';
 import { openSshStandIn } from './fixtures/openssh-stand-in.ts';
 
 const tempRoot = temporaryRoots();

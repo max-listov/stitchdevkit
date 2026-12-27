@@ -315,7 +315,7 @@ async function setupLinuxFixtureWorld(root: string) {
   await mkdir(unitDir, { recursive: true });
 
   const catalogFile = path.join(stateRoot, 'catalog.json');
-  const profileFile = path.join(etcDir, 'apps-profile.json');
+  const profileFile = path.join(etcDir, 'profile.json');
   const projectRoot = await createProjectWithPassport(root, 'demo-app');
   const quickRunDir = path.join(root, 'helper-worker');
   await mkdir(quickRunDir, { recursive: true });
@@ -333,6 +333,7 @@ async function setupLinuxFixtureWorld(root: string) {
     args: ['run', 'worker'],
     env: {},
     envFile: null,
+    environmentPlace: '/var/lib/devkit/quick-run-environment/probe',
     port: null,
     user: 'fixture-user',
     group: 'fixture-user',
@@ -648,6 +649,35 @@ describe('typed node-read SDK facade (stitchdevkit/node)', () => {
       '{"ts":"2026-12-11T11:57:00.000Z","level":"error","msg":"disk full"}',
     ]);
     expect(logs.entries[0]?.ts).toBe('2026-12-11T11:57:00.000Z');
+
+    /* From a moment on: the first line of that moment, where a tail with the same window has the last. */
+    const [fromMoment, lastOfWindow] = await Promise.all(
+      (
+        [
+          { from: '2026-12-11T11:50:00.000Z' },
+          { from: 'tail', since: '2026-12-11T11:50:00.000Z' },
+        ] as const
+      ).map((start) =>
+        readNodeTargetLog(
+          {
+            target: { selector: 'studio-app/studio-dev/development/api' },
+            limit: 1,
+            ...start,
+          },
+          {
+            catalogFile: path.join(root, 'no-catalog.json'),
+            platform: 'darwin',
+            launchdAgentsDir: agentsDir,
+          },
+        ),
+      ),
+    );
+    expect(fromMoment?.lines.map((line) => line.at)).toEqual([
+      '2026-12-11T11:55:00.000Z',
+    ]);
+    expect(lastOfWindow?.lines.map((line) => line.at)).toEqual([
+      '2026-12-11T11:57:00.000Z',
+    ]);
 
     // macOS launchd pagination with cursor + direction: 'older' + since stops cleanly at window boundary
     const macOlderPage1 = await readLocalTargetLogs({

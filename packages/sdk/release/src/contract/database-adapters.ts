@@ -43,7 +43,7 @@ export interface AdapterMigrationSafety {
  * the SQL and the reviewed verdicts both live in the repository, and a migration
  * that matches the pattern without a verdict is refused on production every time.
  */
-interface MigrationSafetyPolicy {
+export interface MigrationSafetyPolicy {
   migrationsRoot: string;
   migrationFile: string;
   unsafeSqlPattern: string;
@@ -90,6 +90,12 @@ export interface ReleaseDatabaseAdapter {
     context: ReleaseDatabaseInspectionContext,
     status: DatabaseStatus,
   ): Promise<AdapterMigrationSafety[]>;
+  /** How a migration of the source is judged; null when the source holds none the release applies. */
+  safetyPolicy(): MigrationSafetyPolicy | null;
+}
+
+/** An adapter of a source that always holds the migrations the release applies. */
+export interface JudgingDatabaseAdapter extends ReleaseDatabaseAdapter {
   safetyPolicy(): MigrationSafetyPolicy;
 }
 
@@ -274,6 +280,12 @@ export interface ReleaseDatabaseCapability {
     /** Idempotent: a database dropped twice is dropped once. */
     release: (context: ReleaseEphemeralDatabaseContext) => Promise<void>;
   };
+  /**
+   * The application applies its own tables when it opens the database, so no release can say
+   * whether something is pending. The restore point is then taken before every release that
+   * touches the database, and not only before a pending migration.
+   */
+  appliedByApplication?: boolean;
   ordering?: 'build-before-migrate' | 'migrate-before-build';
   /** Additive opt-in; absent consumers retain the pre-compatibility lifecycle. */
   maintenance?: ReleaseDatabaseMaintenanceCapability;

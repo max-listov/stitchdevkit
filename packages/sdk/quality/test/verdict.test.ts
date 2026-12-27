@@ -53,7 +53,7 @@ async function fixture(
   return root;
 }
 
-/** Exactly what `devkit-quality plugins` writes for a declaration with a policy. */
+/** Exactly what `devkit quality plugins` writes for a declaration with a policy. */
 async function materialise(root: string): Promise<string> {
   const directory = path.join(root, '.devkit', 'plugins');
   for (const [name, content] of materialisePolicy({
@@ -157,7 +157,7 @@ describe('a verdict is about the policy the linter runs', () => {
   test('refuses to grade a policy that was never materialised, naming the command', async () => {
     const root = await fixture(policy);
     await expect(evaluateQuality({ root })).rejects.toThrow(
-      'Run: devkit-quality plugins .devkit/plugins',
+      'Run: devkit quality plugins .devkit/plugins',
     );
   });
 
@@ -172,7 +172,7 @@ describe('a verdict is about the policy the linter runs', () => {
     );
     const refused = evaluateQuality({ root });
     await expect(refused).rejects.toThrow('no-raw-ui-primitives.grit');
-    await expect(refused).rejects.toThrow('Run: devkit-quality plugins');
+    await expect(refused).rejects.toThrow('Run: devkit quality plugins');
 
     await materialise(root);
     await evaluateQuality({ root });

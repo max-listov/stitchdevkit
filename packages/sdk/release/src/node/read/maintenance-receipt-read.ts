@@ -3,7 +3,7 @@ import { open } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { isMissing } from '../../../../src/fs-presence.ts';
-import { GitShaSchema, Sha256HexSchema } from '../../../../src/index.ts';
+import { GitShaSchema, Sha256HexSchema } from '../../../../src/wire-primitives.ts';
 import { ReleaseObservationIdentitySchema } from '../../contract/observation.ts';
 import { CleanupReportSchema } from '../../engine/cleanup-schema.ts';
 import { ReleaseGcIntentSchema } from '../../engine/gc-status.ts';

@@ -1,12 +1,9 @@
 import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import {
-  commandText,
-  overranCommandBound,
-  parseJsonOrNull,
-  runFiniteCommand,
-} from '../../../../src/index.ts';
+import { commandText, runFiniteCommand } from '../../../../src/command.ts';
+import { overranCommandBound } from '../../../../src/command-error.ts';
+import { parseJsonOrNull } from '../../../../src/json-text.ts';
 import type { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
 import {
   NodeUpdateAuthoritySchema,

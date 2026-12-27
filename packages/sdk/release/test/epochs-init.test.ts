@@ -44,7 +44,7 @@ describe('epoch init', () => {
       'wrote scripts/epoch-probe.ts',
     ]);
     /* A project that keeps only its declaration runs the epoch commands through devkit-release. */
-    expect(lines.join('\n')).toContain('"epoch:status": "devkit-release epoch status"');
+    expect(lines.join('\n')).toContain('"epoch:status": "devkit release epoch status"');
     expect(lines.join('\n')).not.toContain('epoch.ts');
   });
 

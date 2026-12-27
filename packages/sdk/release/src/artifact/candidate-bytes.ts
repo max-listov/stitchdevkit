@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { z } from 'zod';
-import { fileSha256, Sha256HexSchema } from '../../../src/index.ts';
+import { fileSha256 } from '../../../src/file-sha256.ts';
+import { Sha256HexSchema } from '../../../src/wire-primitives.ts';
 
 /**
  * The bytes of an accepted candidate, file by file: each release file's path, relative to the

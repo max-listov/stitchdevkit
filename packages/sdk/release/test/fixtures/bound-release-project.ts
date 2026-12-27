@@ -27,7 +27,7 @@ import {
 /*
  * The project the engine runs, written as one literal, for the tests of the engine and its
  * transports. It is the repository half (`defineReleaseProject`) bound to the facts a node answers
- * (`bindReleaseProject`), exactly what `devkit-release` builds; a consumer never writes one, and
+ * (`bindReleaseProject`), exactly what `devkit release` builds; a consumer never writes one, and
  * no define function takes the facts: they reach the project only through `bindReleaseProject`.
  */
 

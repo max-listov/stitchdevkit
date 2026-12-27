@@ -64,7 +64,7 @@ function renderStandUnit(standId: string, roleId: string, workDir: string): stri
 async function makeStandFixture(root: string) {
   const unitDir = path.join(root, 'systemd');
   const workDir = path.join(root, 'checkout');
-  const profileFile = path.join(root, 'apps-profile.json');
+  const profileFile = path.join(root, 'profile.json');
   await mkdir(unitDir, { recursive: true });
   await mkdir(path.join(workDir, 'docs/presentation'), { recursive: true });
   const unitFile = path.join(unitDir, 'shop-dev-web.service');

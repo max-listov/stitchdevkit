@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { canonicalDigest, fileSha256 } from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
+import { fileSha256 } from '../../../src/file-sha256.ts';
 import {
   DatabaseMaintenanceRecoveryReceiptJournalSchema,
   DatabaseMaintenanceRecoveryVerificationJournalSchema,

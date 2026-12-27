@@ -7,7 +7,6 @@ import { expandApp } from '../src/app/expand-app.ts';
 import { ReleaseRefusal } from '../src/contract/release-refusal.ts';
 import {
   evaluateLaunchDiff,
-  LAUNCH_DIFF_USAGE,
   parseLaunchDiffArgs,
   runLaunchDiffCommand,
 } from '../src/launch-diff/command.ts';
@@ -30,6 +29,7 @@ import {
 import { readLiveSystemdLaunchUnits } from '../src/launch-diff/read-live.ts';
 import { parseSystemdLaunchDefinition } from '../src/launch-diff/systemd-parse.ts';
 import { bunApiRole, nextAppRole } from '../src/managed-application/role-presets.ts';
+import { LAUNCH_DIFF_USAGE } from '../src/release/command-usages.ts';
 import { runReleaseProjectCommand } from '../src/release/project-command.ts';
 import { releaseDeployConfigOf } from '../src/release/project-declaration.ts';
 import { createRevisionBoundSystemdUnits } from '../src/supervisor/systemd-boot-binding.ts';
@@ -739,7 +739,7 @@ describe('launch-diff: secret safety, CLI integration and read-only SSH transpor
         write: (line) => helpOut.push(line),
       });
       expect(process.exitCode).toBe(0);
-      expect(helpOut.join('\n')).toContain('Usage: devkit-release launch-diff');
+      expect(helpOut.join('\n')).toContain('Usage: devkit release launch-diff');
 
       /* --legacy-dump --json detects changes and exits 2. */
       const changedOut: string[] = [];

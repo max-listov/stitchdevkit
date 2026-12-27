@@ -2,15 +2,17 @@ import { constants } from 'node:fs';
 import { access, lstat } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import {
-  commandText,
-  isMissing,
-  overranCommandBound,
-  runFiniteCommand,
-  UtcInstantSchema,
-} from '../../../src/index.ts';
+import { commandText, runFiniteCommand } from '../../../src/command.ts';
+import { overranCommandBound } from '../../../src/command-error.ts';
+import { isMissing } from '../../../src/fs-presence.ts';
+import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import { releaseRuntimeRoot } from '../contract/project-schema.ts';
+import {
+  accessToolsPackage,
+  DEPLOYMENT_ACCESS_TOOLS,
+} from '../engine/deployment-access.ts';
 import { FirstHostPrepareResultSchema } from '../node/first-host-prepare.ts';
+import { prepareFirstHostUnderLock } from '../node/first-host-prepare-locked.ts';
 import {
   auditFirstHostRuntimeLayout,
   type FirstHostRuntimeLayoutAudit,
@@ -23,7 +25,6 @@ import {
   observeNodeTrafficSwitch,
 } from '../traffic-switch/node-answer.ts';
 import { trafficSwitchNodeLayout } from '../traffic-switch/node-layout.ts';
-import { prepareManagedApplicationFirstHost } from './managed-application-first-host-prepare.ts';
 import { trafficSwitchCheck } from './managed-application-first-host-switch.ts';
 import type { BoundManagedApplicationRelease } from './managed-application-release.ts';
 
@@ -214,6 +215,7 @@ function declaredExecutables(release: BoundManagedApplicationRelease): string[] 
     ...Object.values(commands?.gates ?? {}).map((command) => command.executable),
     ...Object.values(commands?.builds ?? {}).map((command) => command.executable),
     'systemctl',
+    ...DEPLOYMENT_ACCESS_TOOLS,
     ...(release.declaration.runtime.launcher !== undefined
       ? [release.declaration.runtime.launcher]
       : []),
@@ -237,7 +239,7 @@ async function executableCheck(
       id: 'executables',
       status: 'missing',
       detail: `Required executables are unavailable: ${missing.join(', ')}`,
-      remediation: `Install the declared executables and expose non-absolute names through the bounded system PATH: ${missing.join(', ')}`,
+      remediation: `Install the declared executables and expose non-absolute names through the bounded system PATH: ${missing.join(', ')}${accessToolsPackage(missing)}`,
     };
   }
   return {
@@ -475,7 +477,7 @@ export async function runManagedApplicationFirstHostCommand(input: {
     );
   }
   const preparation = prepare
-    ? await prepareManagedApplicationFirstHost({
+    ? await prepareFirstHostUnderLock({
         project: input.release.project,
         ...(input.driver?.gitVersion ? { gitVersion: input.driver.gitVersion } : {}),
       })

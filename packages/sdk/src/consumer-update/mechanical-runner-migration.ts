@@ -282,7 +282,7 @@ function inspectRunnerCallTokens(
 
 /**
  * Determine whether `scripts/release/runner.ts` is strictly the standard boilerplate wrapper
- * around `runReleaseProjectCommand` (safe to retire in favor of `devkit-release`) or contains
+ * around `runReleaseProjectCommand` (safe to retire in favor of `devkit release`) or contains
  * custom code (preserved with a warning). Uses Bun's built-in TS syntax check + token grammar.
  */
 export function classifyReleaseRunnerSource(

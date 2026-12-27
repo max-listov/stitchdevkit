@@ -12,6 +12,7 @@ import {
 } from '../src/task-body.ts';
 import { inspectDocumentBody } from '../src/task-body-document.ts';
 import { ownerEnvironment } from './fixtures/owner-zone.ts';
+import { statedTask } from './fixtures/stated-task.ts';
 
 const environment = await ownerEnvironment();
 const en = documentVocabulary('en');
@@ -26,7 +27,7 @@ const cli = path.resolve(import.meta.dir, '../src/semantic-cli.ts');
 function task(status: string, body: string): string {
   return `---
 title: Fixture
-description: d
+description: It is broken
 status: ${status}
 created: ${CREATED}
 updated: ${CREATED}
@@ -54,7 +55,10 @@ async function repository(files: Record<string, string>): Promise<string> {
   );
   for (const [name, text] of Object.entries(files)) {
     await mkdir(path.join(root, 'docs/backlog', path.dirname(name)), { recursive: true });
-    await writeFile(path.join(root, 'docs/backlog', name), text);
+    await writeFile(
+      path.join(root, 'docs/backlog', name),
+      statedTask(`docs/backlog/${name}`, text),
+    );
   }
   return root;
 }

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { canonicalJson, GitShaSchema } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import type { DatabaseMaintenanceInspection } from '../contract/database-adapters.ts';
 import type { ReleaseProject } from '../contract/project.ts';
 import { describeAttemptFailure } from '../engine/attempt.ts';

@@ -1,12 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 import {
-  createDesktopDevManagerDriver,
-  createLaunchdManagerDriver,
   type DesktopDevLaunchdManager,
   DesktopDevLaunchdManagerSchema,
-  isDesktopDevError,
+} from '../src/desktop-dev/contract.ts';
+import { isDesktopDevError } from '../src/desktop-dev/errors.ts';
+import {
+  createDesktopDevManagerDriver,
+  createLaunchdManagerDriver,
   launchdServiceTarget,
-} from '../src/desktop-dev/index.ts';
+} from '../src/desktop-dev/manager.ts';
 
 describe('launchd manager driver', () => {
   test('drives status, restart, stop, and error refusals through launchctl', async () => {

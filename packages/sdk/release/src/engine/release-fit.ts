@@ -1,19 +1,18 @@
 import { readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import { isMissing, orNullWhenAbsent, readTextOrNull } from '../../../src/fs-presence.ts';
 import {
   GitShaSchema,
-  isMissing,
-  orNullWhenAbsent,
-  readTextOrNull,
   Sha256HexSchema,
   UtcInstantSchema,
-} from '../../../src/index.ts';
+} from '../../../src/wire-primitives.ts';
 import { buildExecution } from '../build/build-resource-context.ts';
 import { readBuildResourcePolicy } from '../build/build-resource-policy.ts';
 import { resolveHostAppsProfileFile } from '../host-apps/profile-location.ts';
 import { measureReleaseCapacity } from '../release/capacity.ts';
 import type { CapacityRetentionPolicy } from '../release/capacity-retention-contract.ts';
+import { operatorLine } from './command-output.ts';
 import {
   ensureRuntimeRoot,
   getActiveReleaseSha,
@@ -365,7 +364,7 @@ export async function assertReleaseFits(input: {
           ? (await measureReleaseTreeFootprint(activeRoot)).bytes
           : null;
   const durationMs = Date.now() - startedAt;
-  console.log(
+  operatorLine(
     stated !== undefined
       ? `→ release-tree inventory: stated by the artifact · ${gigabytes(stated)} to write`
       : `→ release-tree inventory: ${durable ? 'durable-receipt' : 'measured'} · ${durationMs}ms${durable?.digest ? ` · ${durable.digest.slice(0, 12)}` : ''}`,
@@ -382,7 +381,7 @@ export async function assertReleaseFits(input: {
     writeRoot: input.layout.runtimeRoot,
     projectId: input.projectId ?? input.layout.runtimeRoot,
     sha: candidateSha,
-    journal: (reaped) => console.log(describeReapedReservations(reaped)),
+    journal: (reaped) => operatorLine(describeReapedReservations(reaped)),
     decide: async (_available, reservedBytes) => {
       // The injected capacity owner also measures under this same lock.
       const { freeBytes } = await measureReleaseCapacity(input.layout.runtimeRoot);
@@ -396,7 +395,7 @@ export async function assertReleaseFits(input: {
     },
   });
   const line = describeReleaseFit(verdict);
-  if (line) console.log(line);
+  if (line) operatorLine(line);
   if (verdict.status === 'refused') {
     throw new ReleaseWouldNotFitError(verdict.detail, verdict.evidence);
   }

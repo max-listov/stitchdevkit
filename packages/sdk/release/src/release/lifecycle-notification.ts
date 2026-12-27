@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { absolutePath } from '../../../src/absolute-path.ts';
-import { GitShaSchema, UtcInstantSchema } from '../../../src/index.ts';
+import { GitShaSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
 import { errorRecordText } from '../engine/error-record.ts';
 import { ReleaseStageSchema } from '../engine/schema-core.ts';

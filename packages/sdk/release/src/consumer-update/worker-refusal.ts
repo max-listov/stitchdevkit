@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CodedError } from '../../../src/index.ts';
+import { CodedError } from '../../../src/coded-error.ts';
 
 /** Every way the consumer-update worker run stops that this package names itself. */
 const ConsumerUpdateWorkerRefusalCodeSchema = z.enum([

@@ -1,14 +1,16 @@
 import path from 'node:path';
+import { formatConsumerUpdateOutcome } from '../packages/sdk/src/consumer-update/report.ts';
 import {
   consumerUpdateResult,
-  formatConsumerUpdateOutcome,
-  planConsumerUpdate,
+  writtenLockfiles,
+} from '../packages/sdk/src/consumer-update/schemas.ts';
+import { planConsumerUpdate } from '../packages/sdk/src/consumer-update/update.ts';
+import { readTextOrNull } from '../packages/sdk/src/fs-presence.ts';
+import {
   type ReleaseOriginEvidence,
   ReleaseOriginEvidenceSchema,
-  readTextOrNull,
-  releaseOriginSidecarPath,
-  writtenLockfiles,
-} from 'stitchdevkit';
+} from '../packages/sdk/src/release-origin-contract.ts';
+import { releaseOriginSidecarPath } from '../packages/sdk/src/suite.ts';
 
 /*
  * Maintainer preview for exact suite bytes already on disk. Consumer apply is

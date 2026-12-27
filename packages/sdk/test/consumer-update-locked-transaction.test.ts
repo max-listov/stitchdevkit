@@ -2,9 +2,9 @@ import { expect, test } from 'bun:test';
 import { chmod, mkdir, readFile, stat, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
+import { createConsumerInstallPlan } from '../src/consumer-update/install.ts';
 import { MINIMUM_CONSUMER_RELEASE } from '../src/consumer-update/owner-protocol.ts';
 import { createConsumerUpdatePlan } from '../src/consumer-update/plan.ts';
-import { createConsumerInstallPlan } from '../src/index.ts';
 import { applyPlanUnderTest } from './fixtures/apply-plan.ts';
 import { createSuiteFixture, releaseAfterMinimum } from './fixtures/suite-fixture.ts';
 

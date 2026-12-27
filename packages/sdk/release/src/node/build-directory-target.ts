@@ -13,6 +13,7 @@ import { orNullWhenAbsent } from '../../../src/fs-presence.ts';
  * is followed — but only into a place that is a cache by its owner's convention, because a quota
  * removes whole entries of whatever directory it is pointed at.
  */
+// program-folder: the caches of every program of the account, not the one of DevKit.
 export function userCacheRoots(
   environment: Readonly<Record<string, string | undefined>> = Bun.env,
   home: string = homedir(),

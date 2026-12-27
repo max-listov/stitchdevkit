@@ -6,7 +6,7 @@ import {
 import { ReleaseLifecycleEventSchema } from '../../release/lifecycle-events-contract.ts';
 import { sameReleaseIdentity } from '../../release/sealed-identity.ts';
 import { appendDeploymentJournalEvent } from './deployment-journal-append.ts';
-import { observationJournalRegressionRefusal } from './journal-regression.ts';
+import { observationJournalRegressionRefusal } from './journal-regression-read.ts';
 
 /** Outcomes one delivery carries at most: the operator's queue never holds more. */
 export const OPERATOR_OUTCOMES_PER_DELIVERY = 50;

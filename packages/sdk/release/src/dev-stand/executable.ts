@@ -1,6 +1,7 @@
 import { lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { lstat, readlink, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { pathWithoutProcessNames, programNameOf } from '../../../src/process-names.ts';
 import { DevStandRunnerRefusal, isForbiddenShellExecutable } from './contract.ts';
 import {
   canPosixIdentityExecute,
@@ -18,9 +19,9 @@ const BUN_BINARY_NAME_PATTERN = /^bun(?:\.exe|-[0-9A-Za-z._-]+)?$/i;
 
 /** Whether `filePath`, or the file a link at it resolves to, is named like a bun runtime. */
 function namesBun(filePath: string): boolean {
-  if (BUN_BINARY_NAME_PATTERN.test(path.basename(filePath))) return true;
+  if (BUN_BINARY_NAME_PATTERN.test(programNameOf(filePath))) return true;
   const target = inspectCandidateTargetSync(filePath);
-  return target !== null && BUN_BINARY_NAME_PATTERN.test(path.basename(target));
+  return target !== null && BUN_BINARY_NAME_PATTERN.test(programNameOf(target));
 }
 
 function isExecutableRegularFileSync(candidate: string): boolean {
@@ -124,7 +125,7 @@ function collectBareExecutableCandidates(input: {
     if (found !== null) push(found);
   }
   if (raw.length === 0) {
-    const currentBase = path.basename(process.execPath).toLowerCase();
+    const currentBase = programNameOf(process.execPath).toLowerCase();
     if (declared === 'bun' && (currentBase === 'bun' || currentBase === 'bun.exe')) {
       push(process.execPath);
     }
@@ -150,6 +151,8 @@ function collectBareExecutableCandidates(input: {
  * How the host finds an executable by its bare name: every match on `PATH`, then what `which`
  * answers, or only what an injected `which` answers. The driver that renders a role and the
  * loader that evaluates `devkit.dev.ts` both look up through this, so they see the same files.
+ * The named runtimes of the job this process runs in are left out: they end with that job, and what
+ * is found here is written into the definition of another.
  */
 export function hostExecutableLookup(input: {
   which?: (name: string) => string | null;
@@ -159,7 +162,8 @@ export function hostExecutableLookup(input: {
   which: (name: string) => string | null;
   whichAll: (name: string) => readonly string[];
 } {
-  const which = input.which ?? ((name: string) => Bun.which(name));
+  const searched = pathWithoutProcessNames(input.pathEnv ?? Bun.env.PATH ?? '');
+  const which = input.which ?? ((name: string) => Bun.which(name, { PATH: searched }));
   if (input.whichAll !== undefined) return { which, whichAll: input.whichAll };
   if (input.which !== undefined)
     return {
@@ -172,7 +176,7 @@ export function hostExecutableLookup(input: {
   return {
     which,
     whichAll: (name) => {
-      const scanned = scanPathForExecutables(name, input.pathEnv ?? Bun.env.PATH);
+      const scanned = scanPathForExecutables(name, searched);
       if (scanned.length > 0) return scanned;
       const found = which(name);
       return found !== null ? [found] : [];

@@ -1,4 +1,4 @@
-import { GitShaSchema } from '../../../src/index.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import { passportFacts, RELEASE_PASSPORT_FILE } from '../release/passport-read.ts';
 import {
   REPOSITORY_CONTENT_MAX_BYTES,

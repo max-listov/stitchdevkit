@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { GitShaSchema } from '../../../src/wire-primitives.ts';
-import { ReleaseInvocationIdSchema } from '../engine/schema-core.ts';
+import { ReleaseInvocationIdSchema } from '../contract/observation.ts';
 
 /** The attempt identity is independent of application and supervisor lifecycle evidence. */
 export const ReleaseActivationAttemptSchema = z

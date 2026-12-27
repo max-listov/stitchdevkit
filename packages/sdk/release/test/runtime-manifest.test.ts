@@ -181,7 +181,7 @@ describe('production runtime manifest', () => {
     const unit = await readFile(artifact, 'utf8');
     expect(unit).toContain(`WorkingDirectory=${layout.releaseRoot}`);
     expect(unit).toContain(
-      `ExecStart="/opt/fixture/bin/bun" "${layout.releaseRoot}/build-output" "--smol"`,
+      `ExecStart=@"${layout.releaseRoot}/.release/systemd/process-names/fixture-api" "/opt/fixture/bin/bun" "${layout.releaseRoot}/build-output" "--smol"`,
     );
     expect(unit).toContain('MemoryHigh=512M');
     expect(unit).toContain('MemoryMax=512M');

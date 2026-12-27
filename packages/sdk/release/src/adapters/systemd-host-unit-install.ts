@@ -2,7 +2,8 @@ import { unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { sha256Hex } from '../../../src/canonical-json.ts';
-import { isMissing, mkdirExactMode } from '../../../src/index.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { isMissing } from '../../../src/fs-presence.ts';
 import type { ReleaseProcessContext } from '../contract/adapters.ts';
 import { releaseRuntimeRoot } from '../contract/project-schema.ts';
 import {

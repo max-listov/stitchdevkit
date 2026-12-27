@@ -1,8 +1,6 @@
-import {
-  readReleaseOrigin,
-  replicateReleaseOrigin,
-  verifyReleaseOriginChannelStatement,
-} from '../../../../src/index.ts';
+import { verifyReleaseOriginChannelStatement } from '../../../../src/release-origin-channel-identity.ts';
+import { readReleaseOrigin } from '../../../../src/release-origin-read.ts';
+import { replicateReleaseOrigin } from '../../../../src/release-origin-replica.ts';
 import type { NodeUpdateSource } from './contract.ts';
 import { NodeUpdateRefusal } from './refusal.ts';
 import {

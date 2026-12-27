@@ -15,12 +15,14 @@ import {
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
 import { hostAppsPlatformPaths } from '../src/host-apps/paths.ts';
-import { readRunAdmissions, releaseRun } from '../src/run/admission.ts';
+import { releaseRun } from '../src/run/admission.ts';
 import { measureRunDisk } from '../src/run/admission-disk.ts';
+import { readRunAdmissions } from '../src/run/admission-registry.ts';
 import {
   type WorkloadLaunchRequest,
   WorkloadLaunchResultSchema,
 } from '../src/run/workload/launch-contract.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 import { installPackedWorkloadFixture } from './fixtures/packed-workload-installer.ts';
 
 const tempRoot = temporaryRoots({ lifetime: 'file' });
@@ -55,15 +57,13 @@ async function fixture() {
       stateRoot: state,
     }),
   );
-  const policy = {
-    budget: { memoryMb: 256, cpuPercent: 100, scratchMb: 8 },
-    concurrentRuns: 3,
-    placement: { manager: 'system', slice: 'system.slice' },
-    diskReserveBytes: 0,
-    installCacheRoot: cache,
-  };
-  const policyFile = path.join(directory, 'run-envelope.json');
-  await writeFile(policyFile, JSON.stringify({ schema: 'node-run-envelope/v2', policy }));
+  await writeNodeSettings(directory, {
+    'run-budget': { memoryMb: 256, cpuPercent: 100, scratchMb: 8 },
+    places: 3,
+    'run-slice': { slice: 'system.slice' },
+    'run-disk-reserve': 0,
+    'install-cache': cache,
+  });
   const request: WorkloadLaunchRequest = {
     schema: 'node-workload-request/v1',
     label: 'managed-fixture',
@@ -77,7 +77,7 @@ async function fixture() {
     maxOutputBytes: 65536,
     maxStdinBytes: 1024,
   };
-  return { directory, scratch, cache, state, policy, policyFile, request };
+  return { directory, scratch, cache, state, request };
 }
 async function launch(request: WorkloadLaunchRequest) {
   const directory = await tempRoot.under(root, 'request-');
@@ -150,13 +150,9 @@ nativeTest(
   async () => {
     const f = await fixture();
     const measurement = await measureRunDisk(f.scratch);
-    await writeFile(
-      f.policyFile,
-      JSON.stringify({
-        schema: 'node-run-envelope/v2',
-        policy: { ...f.policy, diskReserveBytes: measurement.freeBytes + 1024 ** 3 },
-      }),
-    );
+    await writeNodeSettings(f.directory, {
+      'run-disk-reserve': measurement.freeBytes + 1024 ** 3,
+    });
     const out = await (await launch(f.request)).finish();
     expect(out.code).toBe(125);
     expect(out.result).toMatchObject({

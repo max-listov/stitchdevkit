@@ -1,6 +1,6 @@
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { withRunScratch } from '../../../src/index.ts';
+import { withRunScratch } from '../../../src/run-scratch.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import {
   type ReleaseObservationIdentity,

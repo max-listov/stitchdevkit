@@ -23,7 +23,7 @@ import {
   HostAppsSnapshotV2Schema,
   hostAppsSnapshotV2,
 } from '../src/host-apps/snapshot-v2.ts';
-import { revisionBoundSystemdUnitArtifactPath } from '../src/supervisor/systemd-boot-binding.ts';
+import { writeReleaseUnit } from '../src/runtime/manifest-build.ts';
 import { renderScheduleDirectives } from '../src/supervisor/systemd-schedule-directives.ts';
 import { createScheduledSystemdUnits } from '../src/supervisor/systemd-schedule-units.ts';
 import { portableProject } from './fixtures/portable-project.ts';
@@ -218,11 +218,8 @@ async function release(
       name,
       binding: one,
     });
-    for (const unit of [units.service, units.timer]) {
-      const artifact = revisionBoundSystemdUnitArtifactPath(releaseRoot, unit.unit);
-      await mkdir(path.dirname(artifact), { recursive: true });
-      await writeFile(artifact, unit.contents);
-    }
+    for (const unit of [units.service, units.timer])
+      await writeReleaseUnit(releaseRoot, unit);
   }
   return {
     project,

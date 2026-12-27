@@ -1,4 +1,4 @@
-import { readTextOrNull } from '../../../src/index.ts';
+import { readTextOrNull } from '../../../src/fs-presence.ts';
 import type { LaunchdController } from '../../src/host-apps/launchd.ts';
 import {
   nodeUpdateLaunchArguments,

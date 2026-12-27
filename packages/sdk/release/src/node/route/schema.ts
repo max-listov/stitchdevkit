@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AbsolutePathSchema, absolutePath } from '../../../../src/absolute-path.ts';
-import { Sha256HexSchema } from '../../../../src/index.ts';
+import { Sha256HexSchema } from '../../../../src/wire-primitives.ts';
 import { ReleaseObservationIdentitySchema } from '../../contract/observation.ts';
 import { KebabIdentifierSchema, PortSchema } from '../../contract/primitives.ts';
 import { DeploymentRouteLogInventorySchema } from '../../contract/route-logging.ts';

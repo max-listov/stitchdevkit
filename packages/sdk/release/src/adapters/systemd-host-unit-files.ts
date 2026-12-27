@@ -1,6 +1,6 @@
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { isMissing } from '../../../src/index.ts';
+import { isMissing } from '../../../src/fs-presence.ts';
 
 const UNIT_FILE_MAX_BYTES = 1_048_576;
 

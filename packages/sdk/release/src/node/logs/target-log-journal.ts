@@ -4,10 +4,13 @@ import {
   STAGE_QUERY_TIMEOUT_MS,
   type StageCapture,
 } from '../../engine/command.ts';
-import { isJournalctlEmptyNamespaceExit } from '../../foreign-text/journalctl.ts';
+import {
+  isJournalctlEmptyNamespaceExit,
+  isJournalctlNoMatchExit,
+} from '../../foreign-text/journalctl.ts';
 import {
   formatJournalctlSinceUtc,
-  journalctlNewestMatchesArgs,
+  journalctlMatchArgs,
   parseLogSinceInstant,
 } from '../../host-apps/log-query.ts';
 import { MAX_TARGET_LOG_BYTES } from './contract.ts';
@@ -27,6 +30,7 @@ interface TargetLogJournalQuery {
   readonly cursor?: string;
   readonly since?: string;
   readonly match?: string;
+  /** Newest first, from the end of the window; otherwise oldest first, from its beginning. */
   readonly reverse: boolean;
   readonly lines: number;
   readonly signal?: AbortSignal;
@@ -130,6 +134,11 @@ export function createDefaultTargetJournalQuery(
     const scanLines = hasPostFilter
       ? Math.max(query.lines, 5_000)
       : Math.max(1, query.lines);
+    /*
+     * `--lines N` alone means the last N entries of a window, so a read from its beginning asks for
+     * `+N`. A cursor is a beginning by itself, and journalctl counts from it either way.
+     */
+    const fromBeginning = !query.reverse && query.cursor === undefined;
     const args = [
       ...(query.namespace ? [`--namespace=${query.namespace}`] : []),
       '--unit',
@@ -138,12 +147,12 @@ export function createDefaultTargetJournalQuery(
       '--output=json',
       // A page reads six fields of an entry; the rest of journald's JSON was parsed for nothing.
       '--output-fields=MESSAGE,PRIORITY,_PID,_TRANSPORT',
-      ...(query.reverse && !grep ? ['--reverse'] : []),
+      ...(query.reverse ? ['--reverse'] : []),
       ...(query.cursor ? [`--cursor=${query.cursor}`] : []),
       ...(!query.cursor && formattedSince ? [`--since=${formattedSince}`] : []),
-      ...(grep && match !== undefined ? journalctlNewestMatchesArgs(match) : []),
+      ...(grep && match !== undefined ? journalctlMatchArgs(match) : []),
       '--lines',
-      String(scanLines),
+      `${fromBeginning ? '+' : ''}${scanLines}`,
     ];
     const result = await capture({
       command: 'journalctl',
@@ -161,7 +170,7 @@ export function createDefaultTargetJournalQuery(
         exit: 'judge',
       },
     });
-    if (result.exitCode !== 0) {
+    if (result.exitCode !== 0 && !(grep && isJournalctlNoMatchExit(result))) {
       if (query.namespace && isJournalctlEmptyNamespaceExit(result)) {
         return { status: 'ok', entries: [] };
       }
@@ -175,9 +184,7 @@ export function createDefaultTargetJournalQuery(
         `journalctl failed with exit code ${result.exitCode}: ${result.stderr.trim()}`,
       );
     }
-    const read = parseJournalJsonLines(result.stdout);
-    /* Newest first from journalctl; a forward read turns it oldest first. */
-    const parsed = grep && !query.reverse ? read.toReversed() : read;
+    const parsed = parseJournalJsonLines(result.stdout);
     if (!hasPostFilter) {
       return { status: 'ok', entries: parsed };
     }

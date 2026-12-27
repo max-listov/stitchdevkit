@@ -1,5 +1,5 @@
 import { stat } from 'node:fs/promises';
-import { runFiniteCommand } from '../../../../src/index.ts';
+import { runFiniteCommand } from '../../../../src/command.ts';
 import type { HostAppsProfile } from '../../host-apps/profile.ts';
 import { createContainerRuntimeAdapter } from '../driver/container-driver.ts';
 import { createDarwinApplicationAdapter } from '../driver/darwin-app.ts';

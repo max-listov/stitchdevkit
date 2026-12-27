@@ -95,6 +95,8 @@ export {
   DeploymentProfileSchema,
   type ProjectId,
   ProjectIdSchema,
+  type ReleaseInvocationId,
+  ReleaseInvocationIdSchema,
   type ReleaseObservationIdentity,
   ReleaseObservationIdentitySchema,
   type ReleasePublicationIdentity,
@@ -117,8 +119,6 @@ export {
 export {
   type ReleaseGateEvidence,
   ReleaseGateEvidenceSchema,
-  type ReleaseInvocationId,
-  ReleaseInvocationIdSchema,
   type ReleaseStage,
   ReleaseStageSchema,
   type ReleaseStageTiming,
@@ -538,3 +538,15 @@ export {
   type VerifiedReleaseReceiptReadResult,
   VerifiedReleaseReceiptReadResultSchema,
 } from './release/verified-release-receipt-contract.ts';
+export {
+  MAX_RELEASE_PAGE,
+  NODE_RELEASE_HISTORY_READ,
+  type NodeReleaseHistoryPage,
+  NodeReleaseHistoryPageSchema,
+  type NodeReleaseHistoryReadInput,
+  NodeReleaseHistoryReadInputSchema,
+  type NodeReleaseKind,
+  type NodeReleaseOutcome,
+  type NodeReleaseSummary,
+  NodeReleaseSummarySchema,
+} from './release-history/contract.ts';

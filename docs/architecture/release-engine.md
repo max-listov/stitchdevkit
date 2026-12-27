@@ -4,7 +4,7 @@ description: One-command exact-SHA state machine, immutable outputs and recovery
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-25 01:13 +04:00
+updated: 2026-12-27 07:22 +04:00
 ---
 
 # Release engine
@@ -49,7 +49,7 @@ motivate an identity-free regression, never a permanent cross-repository depende
 ## Public boundary
 
 The single public project command entry is `runReleaseProjectCommand({ declaration, projectRoot, args })`,
-exported by `stitchdevkit/release` (and invoked by `devkit-release` when a project keeps only its
+exported by `stitchdevkit/release` (and invoked by `devkit release` when a project keeps only its
 declaration). Its `deploy` subcommand is normally exposed as `bun run deploy`. It checks a clean canonical branch, reads active production SHA, creates one plan, safely pushes
 exact HEAD, executes the selected transport and returns one typed terminal result. Which transport
 a bare deploy takes is a project declaration — `transport: { default: 'actions' | 'direct' |
@@ -155,7 +155,7 @@ declaration rules out.
 
 Component gates declaring `reads: ['database']` run against the prepared database, not during
 artifact preparation. A gate declaring `reads: ['network']` reaches something outside its tree at
-run time; a green run of such a source gate is never counted for another release of the tree. `dependsOn` remains the complete dependency graph across phases. The
+run time; a green run of such a source gate is never counted for another release of the tree. A source gate declaring `reads: ['version']` judges the number a release gives itself or its notes, so a green run from before they were written is not counted. `dependsOn` remains the complete dependency graph across phases. The
 resolver validates that whole graph before projecting each phase; execution requires successful
 same-candidate evidence for prerequisites outside the current phase. An artifact gate cannot
 depend on an unexecuted database gate. Target gates may depend on verified source-gate evidence.
@@ -209,16 +209,14 @@ run instead of a few — worse rather than better. Choose the number by which wo
 willing to have every time, not by how many fit, and check it the way the spread was found: set
 it, run several releases and compare the maximum and the spread rather than the mean.
 
-A node declares build resources in `build-resources.json` beside its profile, never inside it,
-independently of application budgets and of the run policy (which limits the library's own
-checks). The run policy follows the same rule:
-`run-envelope.json` beside the profile (`node-run-envelope/v2`, the only schema read) carries the whole policy, including
-where runs register for `concurrentRuns` (`admissionRoot`, writable by the gate user) and which
-systemd slice their scope lives in (`placement: { manager: "system", slice }`). A user scope lands in
+A node declares build resources in the setting `build-resources` ([node-settings.md](./node-settings.md)), never in its
+profile, independently of application budgets and of what limits the library's own checks (`run-budget` and
+`places`). Runs register in `queue-folder`, writable by the gate user, and their scope lives in the systemd
+slice of `run-slice`. A user scope lands in
 `user.slice`, which a host may cap for the people logged into it; a system placement keeps runs out
 of it. Only root opens a system scope, so a gate started as root opens it around its unprivileged
 stages, and a gate recognises the `devkit-run-*.scope` it was started in by its own cgroup
-rather than opening a second one. `placement.slicePercent` (optional) names the one share of that slice's
+rather than opening a second one. `slicePercent` of `run-slice` (optional) names the one share of that slice's
 memory and CPU all runs together may hold; the budget is checked against the limits the kernel reports
 and the details live in `shared-run-admission.md`, "Slice share" and "The node policy beside the profile".
 
@@ -252,7 +250,7 @@ an unchanged amount of free memory under third-party writers and does not guaran
 A command in the frame gets `GOMEMLIMIT` at 90 % of the class's `memoryMb`, unless the project set it
 itself: a Go runtime (the TypeScript 7 compiler among them) does not read the scope's memory limit and
 grows its heap until the kernel kills it. The local check (`release:check`) builds in the same frame when
-the node has declared `build-resources.json` and the process can open it (root on Linux); otherwise it runs
+the node has declared `build-resources` and the process can open it (root on Linux); otherwise it runs
 under a local admission that bounds nothing and says so.
 
 `buildResources: bounded` names the effective memory/CPU/tasks, threshold and unit;
@@ -389,7 +387,7 @@ slot was busy is not short of memory.
 
 Admission binds the engine that runs the build, not the node. A consumer carries its own version,
 so a node's protection is only as strong as its least-upgraded consumer: a build driven by an
-engine that predates the policy reads no `build-resources.json`, is admitted by nothing and capped
+engine that predates the policy reads no `build-resources`, is admitted by nothing and capped
 by nothing, and on a shared node it is precisely that build which can still exhaust the machine
 while its bounded neighbours wait politely. The separation of the policy from the profile is what
 makes the upgrade incremental rather than a fleet-wide flag day, and the cost of that choice is
@@ -578,9 +576,8 @@ one of those: the selected items are carried out and the shortfall is reported a
 them. Existing declarations without the versioned policy retain their historical
 `retainedReleases` semantics, so adoption is additive rather than a silent retention migration.
 
-A node bounds what any project keeps with `release-retention.json` beside its profile
-(`{"schema": "release-retention/v1", "maxGenerations": N}`, 1 to 10, absent when the node names none; a file
-of its own, because every engine of every project on the node reads the profile strictly). The number that stands is the
+A node bounds what any project keeps with the setting `kept-releases` (1 to 10, absent when the node names
+none). The number that stands is the
 smaller of the project's own (`retainedReleases`, raised to the serving release and the
 `rollbackGenerations` of its retention policy) and the node's: a project that declares four on a
 node that holds two keeps two. One means the window holds the serving release alone, so nothing is kept
@@ -1963,6 +1960,22 @@ Fatal parser diagnostics stop the candidate before `/etc/systemd/system`, daemon
 restart mutation. External availability warnings do not masquerade as syntax errors and remain the
 responsibility of existing executable and environment host requirements.
 
+### The name of a service in `ps`
+
+Linux names a process after the file it was started from, so a unit that starts Bun or Node directly is
+one more `bun` in `ps` and `top`. A sealed release therefore holds a link with the name of the service
+beside its units, and the unit starts the runtime through it:
+
+```ini
+ExecStart=@"<release>/.release/systemd/process-names/example-api" "<runtime>/bun" "src/server.ts"
+```
+
+- The kernel shows the first 15 characters of the name.
+- `/proc/<pid>/exe` and `process.execPath` are the runtime itself, and the command line has no link in it.
+- Every reader of a unit takes the program from behind the link, and a unit without a link is read as before.
+- A service whose program is neither Bun nor Node has a name of its own and gets no link.
+- Development stands and `devkit process` on Linux start without a link.
+
 Exact boot proof parses `systemctl show` as ordered multi-value properties. Repeated
 `EnvironmentFiles=` lines remain distinct and must match the declared project file followed by the
 release-state file; missing, extra, reordered or substituted values fail binding verification.
@@ -1977,14 +1990,44 @@ file with byte-for-byte expected content. A symlink to identical external bytes 
 engine-owned artifact.
 
 Systemd inspection recognizes only canonical `DEVKIT_RELEASE_*` bindings
-(`DEVKIT_RELEASE_SHA`, `DEVKIT_RELEASE_ROOT`, `DEVKIT_RELEASE_STATE_ROOT`, and
-`DEVKIT_RELEASE_IDENTITY_FILE` for managed application runtimes), and wire-kit resolution accepts
+(`DEVKIT_RELEASE_SHA`, `DEVKIT_RELEASE_ROOT`, `DEVKIT_RELEASE_STATE_ROOT`,
+`DEVKIT_RELEASE_IDENTITY_FILE` for managed application runtimes, and
+`DEVKIT_RELEASE_GATE_HANDOFF_DIR` for projects declaring database-reading gates), and wire-kit resolution accepts
 only `stitchdevkit.wireService` in a kit's `package.json`. A live process without canonical
 `DEVKIT_RELEASE_SHA` and `DEVKIT_RELEASE_ROOT` is observed as unbound rather than adopting any
 other environment prefix. Retained generations bound under non-canonical release environment names
 or missing `stitchdevkit.wireService` fail binding validation and are refused as rollback targets.
 New candidates always emit and require canonical `DEVKIT_RELEASE_*` variables and
 `stitchdevkit.wireService` kit manifests.
+
+### Database-gate to activation handoff
+
+Projects that declare at least one gate with `reads: ['database']` may pass build outputs produced
+during `database-gates` to the candidate processes started for the same revision without writing to
+the live database or to `<runtimeRoot>/state`:
+
+- **Environment contract:** `RELEASE_GATE_HANDOFF_DIR_ENV` (`DEVKIT_RELEASE_GATE_HANDOFF_DIR`) and
+  `releaseGateHandoffDir()` are exported from `stitchdevkit/runtime` and `stitchdevkit/release`.
+  The variable is reserved by the engine (`ENGINE_RESERVED_ENVIRONMENT_NAMES`) and refused in
+  private environment files and fixed `process.environment` declarations.
+- **Directory placement:** `<runtimeRoot>/candidate-handoff/<sha>`, separate from
+  `<runtimeRoot>/candidate-state/<sha>` so gate scratch state remains `0o750 root:root` and
+  inaccessible to service units.
+- **Stage wiring:** `database-gates` sweeps prior entries under `<runtimeRoot>/candidate-handoff/`,
+  creates a fresh `<runtimeRoot>/candidate-handoff/<sha>` (`0o750`), and supplies the path writable
+  only to database-reading gates (never to cached or remote artifact gates). For projects declaring
+  database-reading gates, process bindings and revision-bound systemd units include
+  `Environment=DEVKIT_RELEASE_GATE_HANDOFF_DIR=<runtimeRoot>/candidate-handoff/<sha>` statically
+  (projects without database-reading gates see zero unit changes).
+- **Read-only confinement:** `adoptDeploymentAccess` opens `<runtimeRoot>/candidate-handoff` as a
+  group traversal barrier (`0o710 root:<unitGroup>`) and sets group read-only modes (`g+rX`, no
+  group write, no world bits, ignoring symlinks) inside it before candidate start. Systemd units
+  keep `ProtectSystem=strict` with `ReadWritePaths` limited to `<runtimeRoot>/state`, so candidate
+  processes can read the handoff directory and cannot write to it.
+- **Cleanup and restarts:** Verified `auto`, `deploy`, and `bootstrap` runs remove
+  `<runtimeRoot>/candidate-handoff/<sha>` (and its parent when empty) during cleanup; failed runs
+  retain it for inspection until the next candidate sweeps it. On subsequent restarts or rollbacks
+  the directory may no longer exist, and applications treat `null` or absence as an empty handoff.
 
 A project chooses one typed target-binding strategy for both forward activation and rollback:
 
@@ -2078,6 +2121,9 @@ release may survive an unavailable origin: it records a durable exact-SHA/ref in
 production runtime state and returns `publication.publishDeferred: true`. Before another local
 release can name a new SHA, every existing intent must push and verify successfully; continued
 origin outage therefore blocks the next release instead of accumulating divergent history.
+A repository that names no `origin` has nowhere to publish: a local or direct release returns
+`publication.status: 'no-remote'`, records no debt and blocks nothing, and the node keeps the source it was
+given. An Actions release still needs an origin, because the hosted run reads the source from it.
 Deferred publication never creates or moves a version tag and cannot satisfy promotion evidence.
 The decision and its boundary are recorded in
 `docs/decisions/2026-08-14-local-deferred-publication.md`.
@@ -2304,7 +2350,7 @@ An interrupted removal is planned and deleted as such. Nothing is followed: a li
 root is removed as a link.
 
 **Derived files are judged, not rebuilt.** A file derived from source — a materialised policy — is judged by
-`devkit-quality check` in the gate, which names the command that writes it again; the release engine
+`devkit quality check` in the gate, which names the command that writes it again; the release engine
 no longer materialises anything. `generatedEvidence` and `snapshot.refresh` no longer exist,
 and neither does `materialization-required`.
 
@@ -2459,7 +2505,7 @@ attempts and process evidence are not rewritten.
 ## Service account and OS identity
 
 Managed systemd units declare their unprivileged service account through `boot.user` and
-`boot.group` (defaulting from `defineApp`'s `id` or `node-profile.json`'s `service` account).
+`boot.group` (defaulting from `defineApp`'s `id` or the node's setting `app-account`).
 The legacy `ReleaseProcess.osIdentity` numeric `uid`/`gid` field is refused on managed systemd units
 in favor of `boot.user` and `boot.group`.
 

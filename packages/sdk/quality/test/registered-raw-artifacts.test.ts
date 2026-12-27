@@ -35,7 +35,7 @@ async function fixture(files = [{ path: artifact, sha256: digest }]) {
   );
   await writeFile(
     path.join(root, 'docs/backlog/inbox/2026-10-01-target.md'),
-    '---\nstatus: inbox\nupdated: 2026-10-01\n---\n',
+    '---\ntitle: Target\ndescription: It is broken\nstatus: inbox\ncreated: 2026-10-01\nupdated: 2026-10-01\n---\n',
   );
   return root;
 }

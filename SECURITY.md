@@ -22,7 +22,7 @@ Please include:
 
 In scope:
 
-- signature and checksum verification in package distribution, release verification and `contrib/install.sh`;
+- signature and checksum verification in package distribution, release verification and the `install.sh` of a release;
 - path, symlink, mode and archive boundary checks during installation, staging and updates;
 - process isolation, environment filtering and run admission enforcement;
 - policy and scanner bypasses in `stitchdevkit/quality`.

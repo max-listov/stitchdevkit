@@ -24,9 +24,9 @@ import {
 import { runShardedBunTest } from '../src/node/bun-test-shards.ts';
 import { resolveBunTestTimingsCachePath } from '../src/node/bun-test-timings.ts';
 import {
-  formatRunUsage,
   formatShardReentryArgs,
   parseRunArguments,
+  RUN_USAGE,
 } from '../src/node/run-place-args.ts';
 import { procStatProcessGroup, procStatusResidentBytes } from '../src/system/proc-fs.ts';
 import { processTreeResidentBytes } from '../src/system/process-tree-memory.ts';
@@ -158,7 +158,7 @@ describe('--shards auto counts what a shard weighs', () => {
 
 describe('--shard-memory-mb declares what a shard weighs', () => {
   test('is taken with --shards auto, carried into the scope, and refused without it', () => {
-    expect(formatRunUsage('devkit-run')).toContain('[--shard-memory-mb <mib>]');
+    expect(RUN_USAGE).toContain('[--shard-memory-mb <mib>]');
     const parsed = parseRunArguments([
       '--label',
       'suite',

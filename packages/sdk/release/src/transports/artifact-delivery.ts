@@ -9,8 +9,8 @@ import {
 } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { GitShaSchema } from '../../../src/index.ts';
 import { shellQuote } from '../../../src/shell-quote.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import {
   artifactFilesHeld,
   type PortableArtifact,
@@ -21,6 +21,7 @@ import {
   STAGE_COMMAND_CEILING_MS,
   STAGE_OUTPUT_MAX_BYTES,
 } from '../engine/command.ts';
+import { operatorLine } from '../engine/command-output.ts';
 import {
   readReleaseArtifactManifest,
   releaseArtifactGateReceiptFile,
@@ -102,7 +103,7 @@ function assertSiteKeepsItsAddresses(
     retired: site.retiredAddresses,
   });
   if (verdict.refusal !== null) throw new Error(verdict.refusal);
-  for (const line of verdict.lines) console.log(line);
+  for (const line of verdict.lines) operatorLine(line);
 }
 
 /** The two files that describe an artifact; they always travel, and the checksums name them. */
@@ -210,7 +211,7 @@ export async function deliverArtifactLocally(input: {
     release: heldRoot === null ? null : path.basename(heldRoot),
     held: await artifactFilesHeld(heldRoot, manifest),
   });
-  console.log(describeArtifactDelivery(delivery));
+  operatorLine(describeArtifactDelivery(delivery));
   for (const name of [
     ...TRANSPORT_ARTIFACT_METADATA,
     ...delivery.travel.map((file) => path.join(TRANSPORT_ARTIFACT_DIRECTORY, file)),
@@ -300,7 +301,7 @@ export async function deliverArtifactOverSsh(input: {
   if (answer.refusal) throw new Error(answer.refusal.detail);
   if (input.site) assertSiteKeepsItsAddresses(manifest, input.site, answer.served);
   const delivery = planArtifactDelivery(manifest, answer);
-  console.log(describeArtifactDelivery(delivery));
+  operatorLine(describeArtifactDelivery(delivery));
   if (delivery.travel.length === 0) return delivery;
   const names = path.join(input.artifactRoot, 'release-artifact.travel');
   await writeFile(names, delivery.travel.map((name) => `${name}\0`).join(''));

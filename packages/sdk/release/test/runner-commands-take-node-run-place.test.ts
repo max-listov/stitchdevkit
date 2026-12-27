@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { ambientEnvironmentWith, type CommandEnvironment } from '../../src/index.ts';
+import { ambientEnvironmentWith, type CommandEnvironment } from '../../src/command.ts';
 import { runReleaseProjectCommand } from '../src/release/project-command.ts';
 import {
   type ReleaseCommandResult,
@@ -101,6 +101,7 @@ describe('release runner check and gate commands take the shared node run place'
           BUN_INSPECT_CONNECT_TO: 'unix:///tmp/stale.sock',
           BUN_INSPECT_NOTIFY: 'unix:///tmp/notify.sock',
           BUN_INSPECT_PRELOAD: '/tmp/preload.ts',
+          STITCHKIT_STEPS: '/tmp/steps.jsonl',
         },
         cliArgv: ['/usr/bin/bun', '/workspace/scripts/release/runner.ts', 'gate'],
         execPath: '/usr/bin/bun',
@@ -127,6 +128,8 @@ describe('release runner check and gate commands take the shared node run place'
       throw new Error('expected declared environment');
     expect(capturedEnv.declared[RUNNER_ADMITTED_ENVIRONMENT]).toBe('1');
     expect(capturedEnv.declared.KEEP_ME).toBe('kept');
+    /* The first process has the step of this command open. */
+    expect(capturedEnv.declared.STITCHKIT_STEPS).toBeUndefined();
     expect(capturedEnv.declared.BUN_INSPECT).toBeUndefined();
     expect(capturedEnv.declared.BUN_INSPECT_CONNECT_TO).toBeUndefined();
     expect(capturedEnv.declared.BUN_INSPECT_NOTIFY).toBeUndefined();
@@ -136,9 +139,9 @@ describe('release runner check and gate commands take the shared node run place'
   /*
    * A project that keeps only its declaration has no runner file: the path its runner takes is not on
    * disk, and the declaration only exports. Run again as either, a check would start a module that
-   * checks nothing; the program that runs it again is `devkit-release`.
+   * checks nothing; the program that runs it again is `devkit release`.
    */
-  test('a runner generated from the declaration is run again by devkit-release, not by its path', async () => {
+  test('a runner generated from the declaration is run again by devkit release, not by its path', async () => {
     const program = releaseRunnerProgram({
       project: { candidate: { ttlSeconds: 60, identityFiles: ['bun.lock'] } },
       projectRoot: '/workspace',

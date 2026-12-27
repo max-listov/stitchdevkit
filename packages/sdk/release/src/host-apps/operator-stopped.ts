@@ -3,13 +3,10 @@ import { open } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
-import {
-  GitShaSchema,
-  mkdirExactMode,
-  parseJsonOrNull,
-  UtcInstantSchema,
-} from '../../../src/index.ts';
+import { parseJsonOrNull } from '../../../src/json-text.ts';
+import { GitShaSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import type { ReleaseObservationIdentity } from '../contract/observation.ts';
 import { withNodeStateLock } from '../node/state-lock.ts';
 import { type HostAppIdentity, HostAppIdentitySchema } from './contract.ts';

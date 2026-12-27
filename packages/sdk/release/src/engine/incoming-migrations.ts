@@ -108,6 +108,7 @@ export async function assertIncomingMigrationsSafe(input: {
   }
 
   const policy = input.adapter.safetyPolicy();
+  if (policy === null) return;
   const reviewed = new Set(policy.reviewedMigrations);
   const unsafe = compilePattern(policy.unsafeSqlPattern);
 

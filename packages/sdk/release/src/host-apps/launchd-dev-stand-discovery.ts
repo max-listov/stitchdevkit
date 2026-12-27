@@ -5,14 +5,16 @@ import { isMissing } from '../../../src/fs-presence.ts';
 import { isReservedInfrastructureName } from '../contract/reserved-names.ts';
 import { DEFAULT_QUICK_RUN_ENVIRONMENT } from '../quick-run/contract.ts';
 import {
+  DEV_STAND_LAUNCHD_LABEL_PREFIX,
+  QUICK_RUN_LAUNCHD_LABEL_PREFIX,
+} from '../supervisor/launchd-labels.ts';
+import {
   parseLaunchdDevStandOwnership,
   parseLaunchdQuickRunOwnership,
 } from '../supervisor/launchd-managed-ownership.ts';
 import {
-  DEV_STAND_LAUNCHD_LABEL_PREFIX,
   devStandLaunchdLabel,
   devStandLaunchdPlistFilename,
-  QUICK_RUN_LAUNCHD_LABEL_PREFIX,
   quickRunLaunchdLabel,
   quickRunLaunchdPlistFilename,
 } from '../supervisor/launchd-managed-plist.ts';

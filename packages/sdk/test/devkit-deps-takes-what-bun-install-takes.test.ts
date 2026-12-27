@@ -25,7 +25,7 @@ import {
 import { chooseUpgradeTarget } from '../src/deps/upgrade-target.ts';
 
 /*
- * `devkit-deps` chooses versions `bun install` then takes: it reads the configuration where Bun
+ * `devkit deps` chooses versions `bun install` then takes: it reads the configuration where Bun
  * reads it and as Bun reads it, holds back what Bun's quarantine of fresh versions would refuse,
  * holds what an override decides, names what it does not rewrite, and when the install fails
  * after the manifests were written, puts the manifests and lockfiles back.

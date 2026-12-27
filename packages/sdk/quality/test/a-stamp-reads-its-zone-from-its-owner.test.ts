@@ -216,7 +216,7 @@ describe('the passport', () => {
       });
       expect(result.exitCode).toBe(1);
       expect(result.stderr).toContain(
-        `.passport.json in ${root} is not a repository declaration`,
+        `document-stamp-zone-unreadable: ${path.join(root, '.passport.json')}`,
       );
       expect(result.stderr).toContain('rules.documentTimeZone: Nowhere/Land');
       expect(result.stdout).toBe('');

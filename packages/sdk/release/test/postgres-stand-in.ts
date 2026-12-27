@@ -5,7 +5,7 @@ import type { CommandSpec } from '../../src/command.ts';
 import {
   createPostgresMaintenance,
   type PostgresMaintenanceDeclaration,
-} from '../src/adapters/index.ts';
+} from '../src/adapters/postgres-maintenance.ts';
 
 const tempRoot = temporaryRoots();
 

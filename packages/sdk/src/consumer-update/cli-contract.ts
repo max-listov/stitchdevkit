@@ -58,7 +58,7 @@ export function hasBareInstallOption(tokens: readonly string[]): boolean {
  * token and is not for a person to type.
  */
 export const CONSUMER_UPDATER_USAGE =
-  'Usage: devkit-update [consumer-root] [--install <declaration.json>] [--tag vX.Y.Z] [--staging <dir>] [--origin <dir> --trust-key <pem> [--digest <sha256>]] [--allow-downgrade] [--align] [--dry-run] [--json]\n' +
+  'Usage: devkit update [consumer-root] [--install <declaration.json>] [--tag vX.Y.Z] [--staging <dir>] [--origin <dir> --trust-key <pem> [--digest <sha256>]] [--allow-downgrade] [--align] [--dry-run] [--json]\n' +
   "Ordinary updates and single-root first adoptions already run bun install without --install; pass --install <declaration.json> only for multi-boundary first adoptions. Without --origin, this machine's signed origin profile is used; a machine with neither is refused. A resolved suite older than the installed one is refused unless --allow-downgrade accompanies an exact --tag.";
 
 /** Arguments the updater cannot accept are refused with its usage and, beneath it, the reason. */

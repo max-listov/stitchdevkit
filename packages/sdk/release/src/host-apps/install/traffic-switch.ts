@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { nodeTargetRoot } from '../../../../src/node-target-root.ts';
 import { trafficSwitchClient } from '../../traffic-switch/client.ts';
 import {
   applyTrafficSwitchNode,
@@ -27,12 +28,12 @@ export function trafficSwitchAssetOf(input: {
   if (input.asset === undefined && input.sha256 === undefined) return null;
   if (input.asset === undefined || input.sha256 === undefined)
     throw new Error(
-      'devkit-apps-install: --traffic-switch-asset and --traffic-switch-sha256 are given together',
+      'devkit apps-install: --traffic-switch-asset and --traffic-switch-sha256 are given together',
     );
   const version = ASSET_NAME.exec(path.basename(input.asset))?.[1];
   if (version === undefined)
     throw new Error(
-      `devkit-apps-install: ${path.basename(input.asset)} is not named devkit-switch-<version>-linux-<arch>`,
+      `devkit apps-install: ${path.basename(input.asset)} is not named devkit-switch-<version>-linux-<arch>`,
     );
   return { path: input.asset, sha256: input.sha256, version };
 }
@@ -54,9 +55,11 @@ export async function applyNodeTrafficSwitch(input: {
   say?: (line: string) => void;
 }): Promise<void> {
   const say = input.say ?? ((line: string) => console.error(line));
-  if (input.platform !== 'linux' || (input.targetRoot ?? '/') !== '/') return;
+  if (input.platform !== 'linux') return;
+  const targetRoot = nodeTargetRoot({ targetRoot: input.targetRoot });
+  if (targetRoot !== '/') return;
   try {
-    const layout = trafficSwitchNodeLayout();
+    const layout = trafficSwitchNodeLayout({ targetRoot });
     const outcome = await (input.apply ?? applyTrafficSwitchNode)({
       layout,
       asset: input.asset,

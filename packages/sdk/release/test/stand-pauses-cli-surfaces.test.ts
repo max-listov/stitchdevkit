@@ -24,6 +24,7 @@ import {
 } from '../src/node/memory/stand-pause.ts';
 import { runNodeStandPausesRead } from '../src/node/memory/stand-pauses-read-cli.ts';
 import { readNodeMemoryPauses } from '../src/run/node-memory-pauses.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 import {
   createIsolatedManagedNode,
   createUnmanagedNodeRoot,
@@ -252,7 +253,7 @@ describe('SIGKILL crash lifecycle and CLI surfaces', () => {
 
     for (const badArgs of [
       ['--records-directory', '/tmp'],
-      ['--profile', '/etc/stitchdevkit/apps-profile.json'],
+      ['--profile', '/etc/stitchdevkit/profile.json'],
       ['--hours', '0'],
     ]) {
       errors.length = 0;
@@ -284,12 +285,9 @@ describe('SIGKILL crash lifecycle and CLI surfaces', () => {
       reason: 'record-invalid',
     });
 
-    /* Corrupt release-memory.json fails closed with policy-unreadable and exit 1. */
+    /* A setting nobody can read fails closed with policy-unreadable and exit 1. */
     const badPolicyNode = await createIsolatedManagedNode();
-    await writeFile(
-      path.join(badPolicyNode.policyDirectory, 'release-memory.json'),
-      JSON.stringify({ schema: 'release-memory/v1', pauseSystemd: [] }),
-    );
+    await writeNodeSettings(badPolicyNode.policyDirectory, { 'pause-stands': 'broken' });
     const badPolicyOut: string[] = [];
     expect(
       await runNodeStandPausesRead({

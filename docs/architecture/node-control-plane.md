@@ -4,7 +4,7 @@ description: Canonical model for node-local releases, immutable serving, environ
 type: architecture
 status: active
 created: 2026-08-23
-updated: 2026-12-20 16:38 +04:00
+updated: 2026-12-26 13:58 +04:00
 ---
 
 # Symmetric node control plane
@@ -937,13 +937,18 @@ The border with retention is written the same way on both sides: retention owns 
 
 ### Certificate ownership
 
-Every route with a TLS listener names an owner: `node-owned`, `external`, or `none`. `none` is a
+Every route with a TLS listener names an owner: `node-owned`, `external`, `node-issued`, or `none`. `none` is a
 statement that the route serves no TLS; a TLS listener without a declared owner is *undeclared* and
 is refused rather than resolved.
 
 `node-owned` claims the fact, not the issuance. DevKit does not become an ACME client: it owns
 knowing that a certificate exists and when it stops being valid, and obtaining one stays outside
 this boundary.
+
+`node-issued` names no file. `devkit setup` has certbot of the node issue the certificate by the names of the
+route ([small-apps.md](small-apps.md#the-address)), and the route finds it by them, in
+`/etc/letsencrypt/live/<name>`. certbot stays the ACME client: it holds the account and renews by its own timer.
+The files are the node's own choice, so `credentialRoots` need not name them.
 
 Existence and expiry are checked **before** `nginx -t`, because a fragment naming a certificate that
 is not there fails the test for the whole tree and takes the neighbours' reload down with it.

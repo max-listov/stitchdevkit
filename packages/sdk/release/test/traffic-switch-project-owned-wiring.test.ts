@@ -16,12 +16,10 @@ import { readNodeTrafficSwitch } from '../src/node/read/traffic-switch-read.ts';
 import { NodeRouteDomainPolicySchema } from '../src/node/route/domain-policy.ts';
 import { placementsFromPassport } from '../src/release/passport-read.ts';
 import { createProductionRuntimeManifest } from '../src/runtime/manifest-build.ts';
-import {
-  TRAFFIC_SWITCH_POLICY_SCHEMA,
-  trafficSwitchNodeLayout,
-} from '../src/traffic-switch/node-layout.ts';
+import { trafficSwitchNodeLayout } from '../src/traffic-switch/node-layout.ts';
 import { readNodeSwitchRoutes } from '../src/traffic-switch/node-routes.ts';
 import { readExpectedSwitchServices } from '../src/traffic-switch/node-services.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 import {
   CANONICAL_PORTS,
   HandoffSystemdDriver,
@@ -133,7 +131,7 @@ describe('project-owned vhost wiring across handoff, CLI, readNodeTrafficSwitch,
       'zero-downtime-systemd-primary-production-api': '127.0.0.1:4000',
     });
     let currentUpstream = 'http://127.0.0.1:8080';
-    const profileFile = path.join(runtimeRoot, 'apps-profile.json');
+    const profileFile = path.join(runtimeRoot, 'profile.json');
     await writeFile(
       profileFile,
       JSON.stringify({
@@ -304,7 +302,7 @@ describe('project-owned vhost wiring across handoff, CLI, readNodeTrafficSwitch,
   test('catalog.json default v1 vs v2, apps CLI, readNodeTrafficSwitch, readNodeSwitchRoutes, and routes.json precedence', async () => {
     const dir = await roots.shortRoot('vhost-wire-');
     const stateRoot = path.join(dir, 'var/lib/stitchdevkit/apps');
-    const profileFile = path.join(dir, 'etc/stitchdevkit/apps-profile.json');
+    const profileFile = path.join(dir, 'etc/stitchdevkit/profile.json');
     await mkdir(path.dirname(profileFile), { recursive: true });
     await writeFile(
       profileFile,
@@ -366,11 +364,10 @@ describe('project-owned vhost wiring across handoff, CLI, readNodeTrafficSwitch,
     /* Real Unix-socket switch + readNodeTrafficSwitch (memoized nginx) + readNodeSwitchRoutes. */
     const baseLayout = trafficSwitchNodeLayout({ targetRoot: dir });
     const layout = { ...baseLayout, controlSocket: path.join(dir, 'run/control.sock') };
-    await mkdir(path.dirname(layout.policyFile), { recursive: true });
-    await writeFile(
-      layout.policyFile,
-      JSON.stringify({ schema: TRAFFIC_SWITCH_POLICY_SCHEMA, listen: LISTEN }),
-    );
+    await mkdir(layout.settingsDirectory, { recursive: true });
+    await writeNodeSettings(layout.settingsDirectory, {
+      'traffic-switch': { listen: LISTEN },
+    });
     await mkdir(path.dirname(layout.serviceUnitFile), { recursive: true });
     await writeFile(layout.serviceUnitFile, '[Service]\n');
     await mkdir(path.dirname(layout.controlSocket), { recursive: true });

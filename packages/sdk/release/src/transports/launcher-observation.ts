@@ -5,13 +5,14 @@ import {
   LauncherObservationSchema,
 } from '../artifact/launcher-evidence.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
+import { ReleaseInvocationIdSchema } from '../contract/observation.ts';
 import { isReleaseRefusal } from '../contract/release-refusal.ts';
 import {
   type DeploymentLauncherRead,
   DeploymentLauncherReadSchema,
   LAUNCHER_OBSERVATION_MAX_BYTES,
 } from '../deployment/deployment-launcher-read.ts';
-import { ReleaseInvocationIdSchema } from '../engine/schema-core.ts';
+import { operatorLine } from '../engine/command-output.ts';
 import { LauncherProgressReport } from './launcher-progress-report.ts';
 import { askDeploymentNode, deploymentNodeCommand } from './node-ask.ts';
 import { deploymentNodeOf } from './outcome-read.ts';
@@ -127,7 +128,7 @@ export async function observeDirectReleaseInvocation(input: {
   sleep?: (milliseconds: number) => Promise<unknown>;
   report?: (line: string) => void;
 }): Promise<LauncherObservation> {
-  const report = new LauncherProgressReport(input.report ?? console.log);
+  const report = new LauncherProgressReport(input.report ?? operatorLine);
   try {
     const verified = await observeUntilVerdict(input, report);
     report.final('verified', '✓ production verified', verified);

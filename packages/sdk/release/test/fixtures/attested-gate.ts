@@ -36,7 +36,7 @@ export async function declareGate(root: string): Promise<void> {
 }
 
 /**
- * Publishes the attestation `devkit-verify --gate` writes after a green run on the tree as it
+ * Publishes the attestation `devkit verify --gate` writes after a green run on the tree as it
  * is now: its digest, its source, this machine's runtime and a Quality witness of `devkitVersion`
  * (the running DevKit's by default). `change` alters it the way a test needs, as written.
  */

@@ -173,6 +173,7 @@ describe('lifecycle ownership fence and post-apply envFile/executable guards', (
     const otherCheckoutPlan = renderDevStandPlan({
       declaration,
       repoRoot: '/srv/other-checkout',
+      namesPlace: '/var/lib/stitchdevkit/apps',
       user: 'devuser',
       group: 'devgroup',
       resolvedExecutables: { api: crossHost.bunPath, web: crossHost.bunPath },

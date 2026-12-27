@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type { Actor } from '../../../src/actor.ts';
-import { GitShaSchema, parseJsonOrNull } from '../../../src/index.ts';
+import { parseJsonOrNull } from '../../../src/json-text.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import { resolveActorAsync } from '../actor/resolve.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
+import { ReleaseInvocationIdSchema } from '../contract/observation.ts';
 import { releaseRuntimeRoot } from '../contract/project-schema.ts';
 import { ReleaseInvocationPointerSchema } from '../engine/attempt.ts';
 import {
@@ -16,7 +18,6 @@ import { ReleaseRetentionMetadataSchema } from '../engine/evidence-schema.ts';
 import { releaseRunnersRoot } from '../engine/layout.ts';
 import { activationIsSettled } from '../engine/metadata.ts';
 import { ReleaseAttemptSchema } from '../engine/outcome-schema.ts';
-import { ReleaseInvocationIdSchema } from '../engine/schema-core.ts';
 import { activeReleaseProgress } from '../progress/progress-stream.ts';
 import type { ReleaseCommandResult } from '../release/result-schema.ts';
 import { readReleaseEvidence } from './outcome-read.ts';

@@ -8,6 +8,7 @@ import type {
   RouteLogWriterReceipt,
 } from '../../contract/route-logging.ts';
 import {
+  boundedEngineCommandPath,
   runStageCommand,
   STAGE_OUTPUT_MAX_BYTES,
   STAGE_QUERY_TIMEOUT_MS,
@@ -17,6 +18,7 @@ import {
   type NginxEffectiveConfig,
   readNginxEffectiveConfig,
 } from '../nginx/nginx-effective-config.ts';
+import { awaitWorkerTurnover } from '../nginx/worker-turnover.ts';
 import { restoreNodeRouteRegistry } from './registry.ts';
 import { nodeRouteReloadLockFile } from './render.ts';
 import { prepareRouteLogSources } from './route-log-writer.ts';
@@ -120,19 +122,27 @@ export function createDefaultNginxFragmentDriver(
         throw new Error(`nginx reopen failed: ${outcome.stderr.trim()}`);
       }
     },
+    /** Returns when the new configuration serves, not when nginx took the signal. */
     async reload() {
-      const outcome = await runStageCommand({
-        command: executable,
-        args: ['-s', 'reload'],
-        cwd: '/',
-        pathPolicy: 'bounded-system',
-        descendants: 'terminate-after-leader',
-        timeoutMs: STAGE_QUERY_TIMEOUT_MS,
-        output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
-      });
-      if (outcome.exitCode !== 0) {
-        throw new Error(`nginx reload failed: ${outcome.stderr.trim()}`);
-      }
+      const file = Bun.which(executable, { PATH: boundedEngineCommandPath() });
+      const program = file === null ? null : await realpath(file);
+      await awaitWorkerTurnover(
+        async () => {
+          const outcome = await runStageCommand({
+            command: executable,
+            args: ['-s', 'reload'],
+            cwd: '/',
+            pathPolicy: 'bounded-system',
+            descendants: 'terminate-after-leader',
+            timeoutMs: STAGE_QUERY_TIMEOUT_MS,
+            output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
+          });
+          if (outcome.exitCode !== 0) {
+            throw new Error(`nginx reload failed: ${outcome.stderr.trim()}`);
+          }
+        },
+        { program },
+      );
     },
   };
 }

@@ -1,6 +1,7 @@
 import { cp, lstat, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { presenceOf, withRunScratch } from 'stitchdevkit';
+import { presenceOf } from '../packages/sdk/src/fs-presence.ts';
+import { withRunScratch } from '../packages/sdk/src/run-scratch.ts';
 import { requireProcess } from '../test/fixtures/run-process.ts';
 import {
   bindInstalledTestImports,
@@ -346,8 +347,6 @@ export async function installLaneTests(input: {
   await mkdir(path.join(layout.consumer, SHARED_TEST_SUPPORT_DIRECTORY), {
     recursive: true,
   });
-  for (const support of shared)
-    await cp(`${support.source}.ts`, `${support.installed}.ts`);
   // Owning package support sits outside Release's domain source directory.
   // Resolve it from the author's location before rebinding domain imports.
   const operationalFixtures: readonly SharedTestSupport[] = [
@@ -371,6 +370,15 @@ export async function installLaneTests(input: {
       installed: path.join(layout.installedRelease, 'src'),
     },
   ];
+  for (const support of shared)
+    await writeFile(
+      `${support.installed}.ts`,
+      bindInstalledTestImports(
+        await readFile(`${support.source}.ts`, 'utf8'),
+        path.dirname(support.source),
+        sourceRoots,
+      ),
+    );
   const files = await laneInputs(source);
   const packageFiles = (directory: string, required: readonly string[]) => {
     const names = files

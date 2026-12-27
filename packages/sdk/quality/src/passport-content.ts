@@ -25,7 +25,7 @@ import {
 
 /**
  * One formatted cross-repository reminder for declared `pairedRepos`, shared by
- * `devkit-quality backlog` and `devkit-quality check`.
+ * `devkit quality backlog` and `devkit quality check`.
  */
 export function formatPairedReposReminder(
   pairedRepos: readonly PairedRepo[],

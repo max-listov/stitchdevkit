@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
-import { canonicalJson, durableFiles } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { durableFiles } from '../../../src/durable-file.ts';
 import { canonicalJsonForRelease } from '../release/canonical-json-refusal.ts';
 import { ReleaseUnitKeySchema } from '../release/unit-contract.ts';
 import { withKernelFileLock } from '../system/kernel-file-lock.ts';

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { canonicalDigest } from '../../../../src/index.ts';
+import { canonicalDigest } from '../../../../src/canonical-json.ts';
 import {
   type DeclaredNodeJob,
   type NodeJob,

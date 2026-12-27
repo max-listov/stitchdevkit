@@ -4,13 +4,9 @@ import path from 'node:path';
 import { z } from 'zod';
 import { AbsolutePathSchema } from '../../../src/absolute-path.ts';
 import { fileSha256 } from '../../../src/file-sha256.ts';
-import {
-  ignoreMissing,
-  lstatOrNull,
-  presenceOf,
-  Sha256HexSchema,
-} from '../../../src/index.ts';
+import { ignoreMissing, lstatOrNull, presenceOf } from '../../../src/fs-presence.ts';
 import { syncDirectory } from '../../../src/sync-directory.ts';
+import { Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import {
   BoundedStatFingerprintCache,
   regularFileFingerprint,

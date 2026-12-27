@@ -342,7 +342,7 @@ describe('a node that declares its own service', () => {
 
   test('installation publishes the declaration a profile asks for, and nothing otherwise', async () => {
     const targetRoot = await temporaryRoot();
-    const profileFile = path.join(targetRoot, 'etc/stitchdevkit/apps-profile.json');
+    const profileFile = path.join(targetRoot, 'etc/stitchdevkit/profile.json');
     await mkdir(path.dirname(profileFile), { recursive: true });
     const withoutDeclaration = await installHostApps({
       platform: 'linux',
@@ -408,7 +408,7 @@ describe('a node that declares its own service', () => {
 
   test('an unreadable configuration fails the installation rather than reporting success', async () => {
     const targetRoot = await temporaryRoot();
-    const profileFile = path.join(targetRoot, 'etc/stitchdevkit/apps-profile.json');
+    const profileFile = path.join(targetRoot, 'etc/stitchdevkit/profile.json');
     await mkdir(path.dirname(profileFile), { recursive: true });
     const first = await installHostApps({
       platform: 'linux',
@@ -443,7 +443,7 @@ describe('a node that declares its own service', () => {
   });
   test('the command publishes from the profile without waiting for a release', async () => {
     const targetRoot = await temporaryRoot();
-    const profileFile = path.join(targetRoot, 'etc/stitchdevkit/apps-profile.json');
+    const profileFile = path.join(targetRoot, 'etc/stitchdevkit/profile.json');
     await mkdir(path.dirname(profileFile), { recursive: true });
     const configFile = await wireConfiguration(targetRoot);
     const profile = {

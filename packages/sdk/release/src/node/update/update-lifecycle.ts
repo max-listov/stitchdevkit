@@ -1,7 +1,10 @@
 import { access, constants, rm } from 'node:fs/promises';
-import { type RunScratch, readConsumerOriginProfile } from '../../../../src/index.ts';
+import path from 'node:path';
+import { readConsumerOriginProfile } from '../../../../src/consumer-update/origin-profile.ts';
+import type { RunScratch } from '../../../../src/run-scratch.ts';
 import type { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
 import { readHostAppsProfile } from '../../host-apps/profile.ts';
+import { sweepProcessNames } from '../../process/run-process-names.ts';
 import { describeRunWorkloadFailure } from '../../run/workload/errors.ts';
 import { rotateAllManagedLaunchdLogs } from '../../supervisor/launchd-log-maintenance.ts';
 import type { applyTrafficSwitchNode } from '../../traffic-switch/node-install.ts';
@@ -229,6 +232,12 @@ export async function preflightNodeUpdate(input: {
       }
     } catch (error) {
       // tolerates: periodic macOS process log rotation is best-effort and must never fail a node update.
+      updateInput.onError?.(error);
+    }
+    try {
+      await sweepProcessNames({ agentsDirectory: path.dirname(paths.updateUnit) });
+    } catch (error) {
+      // tolerates: a name nobody uses takes no space, and the next update asks again.
       updateInput.onError?.(error);
     }
   }

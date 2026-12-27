@@ -264,7 +264,7 @@ does not establish a disagreement and cannot verify a binding.
 Rows also project the compact `activationSet` identity from the active manifest. The digest names
 the whole mixed-generation runtime; `binding` remains the authoritative per-target detail and is
 never reconstructed by the consumer from the aggregate digest.
-`devkit-doctor` complements the node view by reporting signed-suite adoption, observation,
+`devkit doctor` complements the node view by reporting signed-suite adoption, observation,
 runtime-manifest and host-apps declarations separately, so a dependency-green but invisible
 consumer is a typed incomplete adoption rather than an empty success.
 

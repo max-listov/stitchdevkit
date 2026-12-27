@@ -551,7 +551,7 @@ export function describePolicyProblem(problem: PolicyProblem): string {
     return `${problem.plugin} is listed as ${problem.path}: this rule does not depend on the project and is read from the installed package. List ${problem.expected} and delete the copy`;
   }
   if (problem.kind === 'unexpected-plugin') {
-    return `${problem.plugin} is a copy of a rule the package already provides: delete it, or run devkit-quality plugins to remove it`;
+    return `${problem.plugin} is a copy of a rule the package already provides: delete it, or run devkit quality plugins to remove it`;
   }
   if (problem.kind === 'deferred-plugin-declared') {
     return `${problem.plugin} is declared deferred but listed in the configuration: adopt it in the declaration or remove it from plugins`;

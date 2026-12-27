@@ -3,7 +3,8 @@ import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { commit, git } from '../../../../test/fixtures/git.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { fileSha256 } from '../../src/index.ts';
+import { fileSha256 } from '../../src/file-sha256.ts';
+import { HostAppsProfileSchema } from '../src/host-apps/profile.ts';
 import { NodeRouteDomainPolicySchema } from '../src/node/route/domain-policy.ts';
 import { initializeProductReleaseRegistry } from '../src/product/product-release-registry.ts';
 import { releaseDeployConfigOf } from '../src/release/project-declaration.ts';
@@ -45,11 +46,12 @@ function surface(input: {
   includeRoot: string | null;
   handWritten?: string;
   grant?: { predecessor?: { file: string; sha256: string } };
+  addresses?: { public?: string };
 }): SiteRouteSurface {
   return {
     ownership: {
       includeRoot: input.includeRoot,
-      exposureAddresses: {},
+      exposureAddresses: input.addresses ?? { public: '0.0.0.0' },
       domainPolicies: input.grant
         ? [
             NodeRouteDomainPolicySchema.parse({
@@ -97,6 +99,17 @@ test('a node with nothing prepared is told every gap at once, with what to run',
   expect(readiness.checks[0]?.remediation).toBe(
     `git init --bare --initial-branch=main ${runtimeRoot}/repo.git`,
   );
+  /* The whole section is given: a section without its other fields is a profile nobody reads. */
+  const grant = readiness.checks.find((check) => check.id === 'domain-grant');
+  const section = /"routes": (\{.*\})\. Make/.exec(grant?.remediation ?? '')?.[1];
+  const routes: unknown = JSON.parse(section ?? 'null');
+  expect(HostAppsProfileSchema.shape.routes.safeParse(routes)).toMatchObject({
+    success: true,
+    data: {
+      exposureAddresses: { public: '0.0.0.0' },
+      domainPolicies: [{ identity, domains: ['landing.invalid'] }],
+    },
+  });
 });
 
 test('a hand-written vhost is named with its digest, and the grant that takes it over is ready', async () => {
@@ -135,6 +148,23 @@ test('a hand-written vhost is named with its digest, and the grant that takes it
   expect(ready.checks.find((check) => check.id === 'domain-grant')?.detail).toBe(
     `landing.invalid is granted to this deployment, taking over ${handWritten} with nothing it did lost`,
   );
+});
+
+test('a granted site on a node that names no address for it is told so before anything is built', async () => {
+  const root = await tempRoot('devkit-site-first-host-');
+  const readiness = await inspectStaticSiteHost({
+    project: site(path.join(root, 'srv/landing')).project,
+    domains: ['landing.invalid'],
+    profileFile: path.join(root, 'profile.json'),
+    surface: surface({
+      includeRoot: path.join(root, 'stitchdevkit-routes'),
+      grant: {},
+      addresses: {},
+    }),
+  });
+  const check = readiness.checks.find((one) => one.id === 'domain-grant');
+  expect(check?.status).toBe('missing');
+  expect(check?.remediation).toEndWith('{"public":"0.0.0.0"}');
 });
 
 test('a directory the server cannot pass is named, with the mode that lets it', async () => {

@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { sha256Hex } from '../../../../src/canonical-json.ts';
-import { canonicalJson } from '../../../../src/index.ts';
+import { canonicalJson } from '../../../../src/canonical-serialization.ts';
 import type { ReleaseObservationIdentity } from '../../contract/observation.ts';
 import {
   acceptedRouteDomainPolicy,

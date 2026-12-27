@@ -10,6 +10,7 @@ import {
   resolveReleaseObservationIdentity,
 } from '../contract/observation.ts';
 import type { ReachableReleaseProject } from '../contract/project.ts';
+import { EPOCH_USAGE } from '../release/command-usages.ts';
 import { describeFailure } from '../terminal/failure-text.ts';
 import { adoptEpoch } from './adopt.ts';
 import { EpochCliError, EXIT_REFUSED } from './cli-error.ts';
@@ -31,6 +32,7 @@ import {
   type EpochTransport,
   sshEpochTransport,
 } from './remote.ts';
+import { isEpochHelpArgs } from './repo-args.ts';
 import { readEpochStatus, renderEpochStatus } from './status.ts';
 
 interface EpochCliInput {
@@ -63,56 +65,6 @@ const COMMAND_FLAGS: Readonly<Record<string, readonly string[]>> = {
   open: ['subject', 'cadence', 'reset', 'confirm', 'adopt', 'participant', 'project'],
   init: ['force'],
 };
-
-const EPOCH_VALUE_FLAGS: ReadonlySet<string> = new Set([
-  '--subject',
-  '--cadence',
-  '--confirm',
-  '--participant',
-  '--project',
-]);
-
-const REPOSITORY_EPOCH_SUBCOMMANDS: ReadonlySet<string> = new Set(['due', 'init']);
-
-export const EPOCH_USAGE = [
-  'Usage: devkit release epoch <status|check|context|open|due|init> [options]',
-  '',
-  '  status   read active epoch status against the bound node [--json] [--subject <name>]',
-  '  check    verify active epoch journal matches the node baseline [--json] [--subject <name>]',
-  '  context  collect active epoch audit window, logs and probe numbers [--json] [--subject <name>]',
-  '  open     open a new epoch on the bound node [--subject <name>] [--cadence <iso>] [--reset] [--confirm <digest>] [--adopt] [--participant <spec>] [--project <key>]',
-  '  due      check locally whether the active epoch slice is due [--json] [--subject <name>]',
-  '  init     create epoch journal templates locally [--force]',
-].join('\n');
-
-function isEpochHelpArgs(args: readonly string[]): boolean {
-  for (const token of args) {
-    if (token === '--') return false;
-    if (token === '--help' || token === '-h') return true;
-  }
-  return args[0] === 'help';
-}
-
-/** Whether `args` (`['epoch', ...]`) invokes a repository-local epoch command or help request that never contacts a node. */
-export function isRepositoryEpochArgs(args: readonly string[]): boolean {
-  if (args[0] !== 'epoch') return false;
-  if (isEpochHelpArgs(args.slice(1))) return true;
-  for (let i = 1; i < args.length; i += 1) {
-    const token = args[i];
-    if (!token) continue;
-    if (token === '--') {
-      const next = args[i + 1];
-      return next !== undefined && REPOSITORY_EPOCH_SUBCOMMANDS.has(next);
-    }
-    if (EPOCH_VALUE_FLAGS.has(token)) {
-      i += 1;
-      continue;
-    }
-    if (token.startsWith('-')) continue;
-    return REPOSITORY_EPOCH_SUBCOMMANDS.has(token);
-  }
-  return false;
-}
 
 function parseEpochArguments(args: readonly string[]) {
   try {

@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { canonicalDigest, isMissing } from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
+import { isMissing } from '../../../src/fs-presence.ts';
 import { ComponentReleasePlanSchema } from '../plan/component-plan-contract.ts';
 import { ReleaseMetadataSchema } from './evidence-schema.ts';
 import { assertPreparedPlanDigest } from './previous-verification.ts';

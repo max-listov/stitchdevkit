@@ -2,7 +2,7 @@ import { expect, spyOn, test } from 'bun:test';
 import { loadOnDemand } from '../../src/load-on-demand.ts';
 import { runBuildResourceCommand } from '../src/build/build-resource-command.ts';
 import { buildExecution } from '../src/build/build-resource-context.ts';
-import { BuildResourcePolicySchema } from '../src/build/build-resource-policy.ts';
+import { BuildResourcePolicySchema } from '../src/build/build-resource-contract.ts';
 import type {
   CapturedCommand,
   StageCaptureInput,

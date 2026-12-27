@@ -7,7 +7,7 @@ import {
 } from '../packages/sdk/src/deps/stable-registry.ts';
 
 /**
- * Whether the public npm registry still answers the way `devkit-deps` reads it, asked of the
+ * Whether the public npm registry still answers the way `devkit deps` reads it, asked of the
  * registry itself: the one-version document `/<name>/latest` for an unscoped and for a scoped name,
  * through the product's own reader. A package whose whole document is tens of megabytes is read
  * through that endpoint, so a registry that stopped answering it would turn every lookup of such a
@@ -28,7 +28,7 @@ interface LiveVerdict {
   readonly lines: readonly string[];
 }
 
-/** Ask `registryUrl` for the latest release of each probe, as `devkit-deps` asks. */
+/** Ask `registryUrl` for the latest release of each probe, as `devkit deps` asks. */
 export async function npmRegistryLiveVerdict(input: {
   registryUrl?: string;
   probes?: readonly string[];
@@ -56,7 +56,7 @@ export async function npmRegistryLiveVerdict(input: {
     if (metadata.complete !== false || latest === undefined) {
       ok = false;
       lines.push(
-        `npm-registry-latest-unanswered: ${host} did not answer ${name}/latest with a stable release; devkit-deps read the whole document instead`,
+        `npm-registry-latest-unanswered: ${host} did not answer ${name}/latest with a stable release; devkit deps read the whole document instead`,
       );
       continue;
     }

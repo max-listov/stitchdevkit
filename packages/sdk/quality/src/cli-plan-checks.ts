@@ -37,7 +37,7 @@ async function declared<Schema extends z.ZodType>(
   if (file === undefined || context.paths.length > 1)
     return refuse(
       context,
-      `Usage: devkit-quality ${operation} [root] --declaration <file>`,
+      `Usage: devkit quality ${operation} [root] --declaration <file>`,
       2,
     );
   const root = resolvePath(context, context.paths[0] ?? '.');
@@ -122,7 +122,7 @@ export const runRequirementsIndex: CliCommand = async (context) => {
   if (source === undefined || index === undefined || pages === undefined)
     return refuse(
       context,
-      'Usage: devkit-quality requirements-index <docx> --index <file> --pages <file> [--id-prefix <prefix>] [--trace <directory>]',
+      'Usage: devkit quality requirements-index <docx> --index <file> --pages <file> [--id-prefix <prefix>] [--trace <directory>]',
       2,
     );
   try {

@@ -1,4 +1,4 @@
-import { canonicalJson } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import type { NodeRouteDomainPolicy } from '../node/route/domain-policy.ts';
 import { describeFailure } from '../terminal/failure-text.ts';
 import {
@@ -79,7 +79,7 @@ export async function reconcileNodeTrafficSwitch(input: {
   const layout = input.layout ?? trafficSwitchNodeLayout();
   if (input.client === undefined) {
     try {
-      const policy = await readTrafficSwitchNodePolicy(layout.policyFile);
+      const policy = readTrafficSwitchNodePolicy(layout.settingsDirectory);
       if (policy === null) return { status: 'undeclared' };
     } catch (error) {
       return {

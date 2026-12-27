@@ -17,6 +17,7 @@ import { StandStateUnreadableError } from '../memory/stand-state-unreadable.ts';
 import { ObservationIndexRefusedError } from '../observation/release-state.ts';
 import type { IndexState } from '../observation/release-state-schema.ts';
 import { markValidatedNodeSnapshot } from '../resident/validated-snapshots.ts';
+import { NodeSettingsRefusal } from '../settings/node-settings.ts';
 import { NodeStateLockTimeoutError } from '../state-lock.ts';
 import {
   NODE_SNAPSHOT_SCHEMA_ID,
@@ -108,7 +109,8 @@ function classifyUnavailableReason(error: unknown): UnavailableReason {
     error instanceof PauseContextReadError ||
     error instanceof PauseHistoryReadError ||
     error instanceof ObservationIndexRefusedError ||
-    (error instanceof RunWorkloadError && error.code === 'run-envelope-unreadable')
+    error instanceof NodeSettingsRefusal ||
+    (error instanceof RunWorkloadError && error.code === 'run-node-profile-unreadable')
   ) {
     return 'corrupt-state';
   }

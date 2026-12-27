@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CodedError } from '../../../../src/index.ts';
+import { CodedError } from '../../../../src/coded-error.ts';
 import { causeTree } from '../../terminal/cause-tree.ts';
 
 /**
@@ -20,10 +20,16 @@ export const RunWorkloadErrorCodeSchema = z.enum([
   'run-admissions-migration-required',
   'run-admissions-unreadable',
   'run-waiter-unverifiable',
-  'run-priorities-unreadable',
-  'run-queue-policy-unreadable',
+  'run-out-of-turn-unreadable',
+  'run-short-place-unreadable',
+  'run-raise-source-required',
+  'run-raise-target-ambiguous',
+  'run-raise-target-not-found',
+  'run-raise-term-invalid',
+  'run-raises-unreadable',
+  'run-resource-lock-unreadable',
   'run-waiters-unreadable',
-  'run-envelope-unreadable',
+  'run-node-profile-unreadable',
   'run-workload-cache-maintenance-install-conflict',
   'run-workload-cancelled',
   'run-workload-cleanup-failed',

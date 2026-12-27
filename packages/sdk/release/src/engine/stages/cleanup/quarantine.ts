@@ -1,12 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { lstat, readdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { isMissing } from '../../../../../src/fs-presence.ts';
-import {
-  canonicalDigest,
-  mkdirExactMode,
-  readdirOrEmpty,
-} from '../../../../../src/index.ts';
+import { canonicalDigest } from '../../../../../src/canonical-json.ts';
+import { mkdirExactMode } from '../../../../../src/exact-mode-directory.ts';
+import { isMissing, readdirOrEmpty } from '../../../../../src/fs-presence.ts';
 import { ReleaseGcRemovalError } from '../../gc-control.ts';
 import type { ReleaseLayout } from '../../layout.ts';
 import type { CleanupRun, DeferredDelete } from './run.ts';

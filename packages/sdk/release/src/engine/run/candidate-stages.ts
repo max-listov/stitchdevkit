@@ -1,5 +1,6 @@
-import { canonicalJson } from '../../../../src/index.ts';
+import { canonicalJson } from '../../../../src/canonical-serialization.ts';
 import { prepareHostRequirements, runHostRequirements } from '../candidate.ts';
+import { operatorLine } from '../command-output.ts';
 import type { RehearsalReceipt } from '../evidence-schema.ts';
 import { getActiveReleaseSha } from '../layout.ts';
 import { ReleaseOptionsSchema } from '../options-schema.ts';
@@ -123,7 +124,7 @@ export function sealRehearsedCandidate(
       }),
     );
     adoptCandidateReceipt(context, receipt);
-    console.log(JSON.stringify({ rehearsalCandidate: receipt }));
+    operatorLine(JSON.stringify({ rehearsalCandidate: receipt }));
   });
 }
 

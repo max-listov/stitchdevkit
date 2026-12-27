@@ -92,7 +92,7 @@ export async function inspectTrafficSwitchNode(
   const findings: TrafficSwitchNodeReport['findings'] = [];
   let declared = false;
   try {
-    declared = (await readTrafficSwitchNodePolicy(layout.policyFile)) !== null;
+    declared = readTrafficSwitchNodePolicy(layout.settingsDirectory) !== null;
   } catch (error) {
     if (!(error instanceof TrafficSwitchInstallRefusal)) throw error;
     findings.push('declaration-unreadable');

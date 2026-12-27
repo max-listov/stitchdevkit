@@ -23,6 +23,7 @@ import { requireProcess, runProcess } from '../../../../../test/fixtures/run-pro
 import type { TemporaryRoot } from '../../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../../test/fixtures/until.ts';
 import { sha256Hex } from '../../../src/canonical-json.ts';
+import { orNullWhenAbsent, statOrNull } from '../../../src/fs-presence.ts';
 import {
   applyTrafficSwitchNode,
   type TrafficSwitchApplyOutcome,
@@ -31,10 +32,10 @@ import {
   trafficSwitchAssetName,
 } from '../../src/traffic-switch/node-install.ts';
 import {
-  TRAFFIC_SWITCH_POLICY_SCHEMA,
   type TrafficSwitchNodeLayout,
   trafficSwitchNodeLayout,
 } from '../../src/traffic-switch/node-layout.ts';
+import { writeNodeSettings } from './node-settings.ts';
 import { publishOnce } from './publish-once.ts';
 
 let switchSourceDigestPromise: Promise<string> | null = null;
@@ -179,6 +180,20 @@ interface ProbeNode {
   remove(): Promise<void>;
 }
 
+/** No run of the tests lives this long, so an older probe binary belongs to one that was killed. */
+const KILLED_RUN_AGE_MS = 60 * 60_000;
+
+/** A killed run never reaches `remove`, and its units are swept while its binary, 8 MB each, stayed. */
+async function removeBinariesOfKilledRuns(directory: string): Promise<void> {
+  for (const name of (await orNullWhenAbsent(() => readdir(directory))) ?? []) {
+    if (!/^devkit-probe-[0-9a-f]{8}(?:\.next)?$/.test(name)) continue;
+    const file = path.join(directory, name);
+    const found = await statOrNull(file);
+    if (found !== null && Date.now() - found.mtimeMs > KILLED_RUN_AGE_MS)
+      await rm(file, { force: true });
+  }
+}
+
 /**
  * A node layout under a probe unit name. The binary goes where a node keeps it, because the
  * service's private /tmp hides the run's directory from its dynamic user and /run is mounted
@@ -195,19 +210,19 @@ export async function probeNode(
   const unit = `devkit-probe-${randomBytes(4).toString('hex')}`;
   const port = chosenPort ?? (await freePort());
   const layout = {
-    ...trafficSwitchNodeLayout({ unit, unitDirectory: '/run/systemd/system' }),
-    policyFile: path.join(root, 'traffic-switch.json'),
-  };
-  await writeFile(
-    layout.policyFile,
-    JSON.stringify({
-      schema: TRAFFIC_SWITCH_POLICY_SCHEMA,
-      listen: `127.0.0.1:${port}`,
-      ...declaration,
+    ...trafficSwitchNodeLayout({
+      targetRoot: '/',
+      unit,
+      unitDirectory: '/run/systemd/system',
     }),
-  );
+    settingsDirectory: root,
+  };
+  await writeNodeSettings(layout.settingsDirectory, {
+    'traffic-switch': { listen: `127.0.0.1:${port}`, ...declaration },
+  });
   const units = [`${unit}.service`, `${unit}.socket`, `${unit}-control.socket`];
   await adoptProbeUnits(units);
+  await removeBinariesOfKilledRuns(path.dirname(layout.binary));
   return {
     unit,
     port,
@@ -220,6 +235,7 @@ export async function probeNode(
       await rm(path.join('/var/lib', unit), { force: true });
       await rm(path.join('/run', unit), { recursive: true, force: true });
       await rm(layout.binary, { force: true });
+      await rm(`${layout.binary}.next`, { force: true });
       // tolerates: a directory another switch still uses, or one already gone.
       await rmdir(path.dirname(layout.binary)).catch(() => undefined);
     },

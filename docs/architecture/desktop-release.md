@@ -13,7 +13,7 @@ A desktop application (Tauri and similar shells) often carries separate executab
 `.app`: a compiled Bun process (`bun build --compile`), helpers. Each of them is signed
 separately and with its own entitlements. DevKit owns the `codesign`, `notarytool`, `stapler`,
 `spctl`, and LaunchServices sequence once: `defineDesktopRelease` in the project's declaration and
-the `desktop` command of its runner (`devkit-release desktop …` or `scripts/release/runner.ts`).
+the `desktop` command of its runner (`devkit release desktop …` or `scripts/release/runner.ts`).
 
 ## Declaration
 

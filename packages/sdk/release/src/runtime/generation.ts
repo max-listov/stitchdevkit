@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { canonicalDigest } from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
 import type { ReleaseProcessContext } from '../contract/adapters.ts';
 import {
   assertReleaseProcessBindingEnvironment,
@@ -9,6 +9,7 @@ import {
   RELEASE_IDENTITY_FILE_ENV,
 } from '../contract/environment.ts';
 import type { ReleaseProject } from '../contract/project.ts';
+import { resolveStatePaths } from '../contract/state-path.ts';
 import { resolveProjectDeploymentStart } from '../deployment/profile.ts';
 import {
   ContentSchema,
@@ -170,7 +171,9 @@ export function generationEnvironment(
   )
     throw new Error('Managed historical release identity environment is missing');
   if (binding.releaseEnvironment)
-    for (const [key, value] of Object.entries(generation.process.statePathsEnv)) {
+    for (const [key, value] of Object.entries(
+      resolveStatePaths(context.stateRoot, generation.process.statePathsEnv),
+    )) {
       if (binding.releaseEnvironment[key] !== value)
         throw new Error(`Generation state path differs: ${key}`);
     }

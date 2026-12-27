@@ -1,7 +1,8 @@
 import { readFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
-import { isMissing, mkdirExactMode, orNullWhenAbsent } from '../../../src/index.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { isMissing, orNullWhenAbsent } from '../../../src/fs-presence.ts';
 
 export type HostAppsIdentityCutoverStateName =
   'active-manifest' | 'catalog' | 'roots' | 'reservations' | 'receipt';

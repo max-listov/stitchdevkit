@@ -46,6 +46,30 @@ export const RunTimeStepSchema = z.object({
 });
 export type RunTimeStep = z.infer<typeof RunTimeStepSchema>;
 
+const SPOKEN_WORD = {
+  words: z.string().trim().min(1).max(512),
+  source: z.string().trim().min(1).max(512),
+};
+
+/** The word a run asks to start out of turn by: what was said, and the message or recording it is in. */
+export const OutOfTurnWordSchema = z.object({
+  ...SPOKEN_WORD,
+  /** It was said of one run, not of the job the project is doing. */
+  once: z.literal(true).optional(),
+});
+export type OutOfTurnWord = z.infer<typeof OutOfTurnWordSchema>;
+
+/** The word a run did start by. */
+export const OutOfTurnGrantSchema = z.object({
+  ...SPOKEN_WORD,
+  /** Until when the project may start other runs by it; `null` for a word of one run. */
+  until: UtcInstantSchema.nullable().default(null),
+});
+export type OutOfTurnGrant = z.infer<typeof OutOfTurnGrantSchema>;
+
+export const describeOutOfTurn = ({ words, source, until }: OutOfTurnGrant): string =>
+  `out of turn on the word in ${source}, ${until === null ? 'for one run' : `good until ${until}`}: ${words}`;
+
 /**
  * One finished run. `steps` is empty for a command that declared no plan. `null` is what was not
  * measured or not named, and is every field of a run an earlier DevKit kept without it.
@@ -76,6 +100,12 @@ export const RunTimeSchema = z.object({
   usage: RunUsageSchema.nullable().default(null),
   /** The code it ran on, as it was when the run started. */
   revision: WorktreeRevisionSchema.nullable().default(null),
+  /** The digest of the command it ran, by which its other runs are told from another command of the label. */
+  command: z.string().min(1).max(200).nullable().default(null),
+  /** It ran in the place kept for short runs, beside the ordinary ones. */
+  shortPlace: z.boolean().default(false),
+  /** The word it started out of turn by; `null` for a run that took its place in turn. */
+  outOfTurn: OutOfTurnGrantSchema.nullable().default(null),
 });
 export type RunTime = z.infer<typeof RunTimeSchema>;
 

@@ -1,5 +1,5 @@
 import { sha256Hex } from '../../../../src/canonical-json.ts';
-import { writeFileExactMode } from '../../../../src/index.ts';
+import { writeFileExactMode } from '../../../../src/exact-mode-file.ts';
 import { appIconBytes } from './app-icon-bytes.ts';
 
 /** Stable SHA-256 digest of the shipped `AppIcon.icns` bytes. */

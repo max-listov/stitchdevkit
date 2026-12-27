@@ -4,9 +4,9 @@ import { sha256Hex } from '../../../../src/canonical-json.ts';
 import { isMissing, lstatOrNullSync } from '../../../../src/fs-presence.ts';
 import { loadDevStandPassportsByRoot } from '../../host-apps/dev-stand-discovery.ts';
 import { BoundedStatFingerprintCache } from '../../host-apps/stat-fingerprint-cache.ts';
+import type { DevStandCheckoutsPolicy } from '../settings/contract.ts';
 import { DevStandIdSchema, type NodeDevStandDeclaration } from './contract.ts';
 import { DevStandError } from './errors.ts';
-import type { DevStandCheckoutsPolicy } from './parking-policy.ts';
 
 /** How deep below a root a checkout is looked for: `<root>/<project>/<checkout>`. */
 const MAX_CHECKOUT_DEPTH = 2;
@@ -69,7 +69,7 @@ async function findCheckouts(roots: readonly string[]): Promise<string[]> {
       if (read > MAX_DIRECTORIES_READ)
         throw new DevStandError(
           'policy-unreadable',
-          `checkout roots ${roots.join(', ')} hold more than ${MAX_DIRECTORIES_READ} directories within ${MAX_CHECKOUT_DEPTH} levels; declare narrower roots in dev-stand-parking.json`,
+          `checkout roots ${roots.join(', ')} hold more than ${MAX_DIRECTORIES_READ} directories within ${MAX_CHECKOUT_DEPTH} levels; declare narrower roots in the setting stand-parking`,
         );
       const entries = readDirectory(next.directory);
       if (entries === null) continue;

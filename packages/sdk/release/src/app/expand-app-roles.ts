@@ -12,7 +12,8 @@ import {
   telegramBotRole,
 } from '../managed-application/role-presets.ts';
 import { partsByDir, splitWorkspaceDependencies } from './app-capabilities.ts';
-import { type AppRole, appHealthSpec } from './app-schemas.ts';
+import { type AppProcessRole, appHealthSpec, isHttpRole } from './app-schemas.ts';
+import type { LoweredApp } from './app-static-sites.ts';
 import type { AppTree } from './app-tree.ts';
 import {
   type AppPackageManifest,
@@ -20,7 +21,6 @@ import {
   requireAppScript,
   transitiveWorkspaceInputs,
 } from './app-workspace.ts';
-import type { AppDeclaration } from './define-app.ts';
 
 function roleLogs(id: string) {
   return {
@@ -32,9 +32,9 @@ function roleLogs(id: string) {
 
 /** The lower-level role a preset stands for, with the scripts its package actually holds. */
 async function lowerRole(input: {
-  app: AppDeclaration;
+  app: LoweredApp;
   id: string;
-  role: AppRole;
+  role: AppProcessRole;
   tree: AppTree;
   root: AppPackageManifest;
   singleAppRole: boolean;
@@ -168,7 +168,7 @@ async function lowerRole(input: {
  * selected and built whole.
  */
 function sharedPackageRoles(
-  app: AppDeclaration,
+  app: LoweredApp,
   roles: readonly ApplicationRole[],
 ): {
   roles: ApplicationRole[];
@@ -197,8 +197,8 @@ function sharedPackageRoles(
   };
 }
 
-function assertSingleAppRoleSupported(app: AppDeclaration, role: AppRole): void {
-  if (role.preset === 'bunApi' || role.preset === 'nextApp') {
+function assertSingleAppRoleSupported(app: LoweredApp, role: AppProcessRole): void {
+  if (isHttpRole(role)) {
     throw new ReleaseRefusal(
       'app-single-role-unsupported',
       `single-role app identity (role key "${app.id}" matching app.id) applies to non-HTTP single-package roles; name the HTTP role explicitly (for example api or web) and set unit if you need a custom systemd unit name`,
@@ -239,7 +239,7 @@ function assertSingleAppRoleSupported(app: AppDeclaration, role: AppRole): void 
  * multi-role list with shared-package component collapsing.
  */
 export async function resolveExpandedRoles(input: {
-  app: AppDeclaration;
+  app: LoweredApp;
   tree: AppTree;
   root: AppPackageManifest;
   environment: string;

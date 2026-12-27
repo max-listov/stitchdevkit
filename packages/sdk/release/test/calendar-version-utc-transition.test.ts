@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, rename, writeFile } from 'node:fs/promises';
+import { mkdir, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { git } from '../../../../test/fixtures/git.ts';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
@@ -17,7 +17,6 @@ import { packReleaseArtifact } from '../src/engine/release-artifact.ts';
 import { assignNodeIdentity } from '../src/host-apps/node-identity.ts';
 import { hostAppsPlatformPaths } from '../src/host-apps/paths.ts';
 import { HostAppsProfileSchema } from '../src/host-apps/profile.ts';
-import { NODE_PROFILE_FILE } from '../src/node/policy/node-profile-contract.ts';
 import { inspectProductRelease } from '../src/product/product-release-preflight.ts';
 import {
   initializeProductReleaseRegistry,
@@ -29,6 +28,7 @@ import {
   planCalendarVersion,
 } from '../src/product/product-version.ts';
 import { ReleaseUnitSchema } from '../src/release/unit-contract.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 import { staticSiteFixture, staticSitePlan } from './fixtures/static-site.ts';
 import { executedGatesFor } from './project-fixture.ts';
 
@@ -161,10 +161,11 @@ describe('deployment install across calendar timeZone migration', () => {
      * The install runs on the node, and the node answers where the deployment's repository and
      * registry are: under the root it registered, by the profile the node holds.
      */
-    await writeFile(
-      path.join(nodePolicyDirectory(nodeRoot), NODE_PROFILE_FILE),
-      `${JSON.stringify({ schema: 'node-profile/v1', appsRoot: path.join(root, 'assigned-deployments'), envRoot: path.join(root, 'etc'), webServer: { user: 'www-data' } })}\n`,
-    );
+    await writeNodeSettings(nodePolicyDirectory(nodeRoot), {
+      'apps-root': path.join(root, 'assigned-deployments'),
+      'env-root': path.join(root, 'etc'),
+      'web-server': { user: 'www-data' },
+    });
     const repositoryRoot = path.join(assigned.runtimeRoot, 'repo.git');
     await mkdir(assigned.runtimeRoot, { recursive: true });
     await rename(fixture.repositoryRoot, repositoryRoot);

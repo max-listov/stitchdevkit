@@ -1,4 +1,4 @@
-import { canonicalJson } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import type { ReleaseEphemeralDatabaseContext } from '../contract/database-adapters.ts';
 import type { ReleaseObservationIdentity } from '../contract/observation.ts';
 import { probeLocalPort } from '../node/local-port-ownership.ts';

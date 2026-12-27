@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { writeFileAtomic } from 'stitchkit/files';
-import { canonicalDigest } from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
 import { computeArtifactIdentity } from '../artifact/hermetic-artifact.ts';
 import { commandResourceIdentity } from '../build/build-resource-identity.ts';
 import { computeReleaseIdentity } from '../release/identity.ts';

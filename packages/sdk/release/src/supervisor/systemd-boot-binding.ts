@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { sha256Hex } from '../../../src/canonical-json.ts';
+import { roleAddressEnvironment } from '../app/role-addresses.ts';
 import type { SystemdRuntimeProcessBinding } from '../contract/adapters.ts';
 import { addressBootProbe, type ManagedBootProbe } from '../contract/boot-probe.ts';
 import { getReleaseProcessBindingEnvironment } from '../contract/environment.ts';
@@ -21,6 +22,7 @@ import { resolveProcessWireServices } from '../contract/wire-kit.ts';
 import { resolveProjectDeploymentStart } from '../deployment/profile.ts';
 import { renderUnitWireServices } from '../node/service/systemd-wire-services.ts';
 import { TRAFFIC_SWITCH_ADDRESS_ENV } from '../traffic-switch/node-layout.ts';
+import { type NamedLauncher, namedLauncher, renderExecStart } from './named-launcher.ts';
 import { systemdNodeAccess } from './systemd-node-access.ts';
 import { renderServiceConfinement } from './systemd-service-confinement.ts';
 import { standbyBindingName, standbySystemdUnit } from './systemd-standby-names.ts';
@@ -30,7 +32,6 @@ import {
 } from './systemd-unit-lifecycle.ts';
 import {
   assertSingleLine,
-  encodeArgv,
   encodeEnvironment,
   encodeScalar,
   encodeSystemdAbsolutePath,
@@ -132,6 +133,8 @@ interface RevisionBoundSystemdUnit {
   artifactRelativePath: string;
   contents: string;
   sha256: string;
+  /** The link that gives the process the name of its service; the release writes it beside the unit. */
+  named: NamedLauncher | null;
   executable: string;
   cwd: string;
   launcher: string;
@@ -303,6 +306,14 @@ export function createRevisionBoundSystemdUnit(input: {
         ...start.args,
       ];
   for (const argument of argv) assertSingleLine(argument, 'ExecStart argument');
+  /* A declared command may be a script, which would read the link as its own path. */
+  const named = start.declaredCommand
+    ? null
+    : namedLauncher(
+        path.join(releaseRoot, SYSTEMD_UNIT_ARTIFACT_DIRECTORY),
+        unitName,
+        argv[0] ?? '',
+      );
   const environmentFile = bindingEnvironmentFile(
     path.join(releaseRuntimeRoot(input.project), 'state'),
     standby ? standbyBindingName(input.processName) : input.processName,
@@ -325,6 +336,11 @@ export function createRevisionBoundSystemdUnit(input: {
       releaseProcess.portEnv.includes(name) ||
       name.startsWith('DEVKIT_RELEASE_'),
   );
+  /* A value the project sets under the same name is the project's word, and it stays. */
+  for (const [name, value] of Object.entries(
+    roleAddressEnvironment(target.id, input.project.nodeRoleAddresses ?? {}),
+  ))
+    if (!Object.hasOwn(releaseEnvironment, name)) environment.push([name, value]);
   if (input.project.nodeTrafficSwitchAddress !== undefined) {
     environment.push([
       TRAFFIC_SWITCH_ADDRESS_ENV,
@@ -399,7 +415,7 @@ export function createRevisionBoundSystemdUnit(input: {
     ...environment.map(
       ([name, value]) => `Environment=${encodeEnvironment(name, value)}`,
     ),
-    `ExecStart=${argv.map(encodeArgv).join(' ')}`,
+    `ExecStart=${renderExecStart(argv, named)}`,
     ...wire.directives,
     ...renderRestartDirectives(policy?.restart ?? UNPOLICED_RESTART),
     ...renderServiceConfinement({
@@ -423,6 +439,7 @@ export function createRevisionBoundSystemdUnit(input: {
     artifactRelativePath: path.join(SYSTEMD_UNIT_ARTIFACT_DIRECTORY, unitName),
     contents,
     sha256: sha256Hex(contents),
+    named,
     executable: releaseProcess.executable,
     cwd: releaseProcess.cwd,
     /* What the unit will actually exec, so a reader compares one thing. */

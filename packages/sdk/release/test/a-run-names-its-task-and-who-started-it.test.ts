@@ -10,20 +10,19 @@ import {
 } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
+import { NODE_RUN_QUEUE_ENVIRONMENT } from '../../src/node-run-environment.ts';
 import { NODE_ROOT_ENVIRONMENT } from '../../src/node-target-root.ts';
 import { hostAppsPlatformPaths } from '../src/host-apps/paths.ts';
-import { NODE_RUN_QUEUE_ENVIRONMENT } from '../src/node/held-run.ts';
-import { NODE_RUN_ENVELOPE_FILE } from '../src/node/run-policy.ts';
-import { NODE_RUN_QUEUE_POLICY_FILE } from '../src/node/run-queue-policy.ts';
 import { admitRun, releaseRun } from '../src/run/admission.ts';
 import {
-  ageRunWaiters,
   enterRunQueue,
-  RUN_WAITER_AGING_SECONDS,
   readRunWaiters,
+  settleRunLine,
 } from '../src/run/admission-queue.ts';
+import { RUN_WAITER_AGING_SECONDS } from '../src/run/run-line-order.ts';
 import { resolveRunActor, runInitiatorOf } from '../src/run/run-origin.ts';
 import { baseProfile, stagedProfile } from './fixtures/node-profile-file.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 import { probeWhere } from './fixtures/process-owner-probe.ts';
 
 const tempRoot = temporaryRoots();
@@ -83,16 +82,10 @@ async function identity(pid: number): Promise<ProcessInstance> {
 async function node(): Promise<{ profileFile: string; stateRoot: string }> {
   const stateRoot = await tempRoot('run-origin-state-');
   const profileFile = await stagedProfile({ ...baseProfile, stateRoot });
-  await writeFile(
-    path.join(path.dirname(profileFile), NODE_RUN_ENVELOPE_FILE),
-    JSON.stringify({
-      schema: 'node-run-envelope/v2',
-      policy: {
-        budget: { memoryMb: 512, cpuPercent: 50, scratchMb: 64 },
-        concurrentRuns: 1,
-      },
-    }),
-  );
+  await writeNodeSettings(path.dirname(profileFile), {
+    'run-budget': { memoryMb: 512, cpuPercent: 50, scratchMb: 64 },
+    places: 1,
+  });
   return { profileFile, stateRoot };
 }
 
@@ -404,17 +397,14 @@ test('readNodeQueue tolerates additive actor fields and fails closed on corrupt 
   await releaseRun({ stateRoot, admissionId: held.admissionId });
 });
 
-test('devkit-run persists actor for non-StitchMux holder and bare-shell waiter and cleans up on exit', async () => {
+test('devkit run persists actor for non-StitchMux holder and bare-shell waiter and cleans up on exit', async () => {
   const nodeRoot = await tempRoot('run-actor-cli-node-');
   const paths = hostAppsPlatformPaths({ targetRoot: nodeRoot });
   const stateRoot = path.join(nodeRoot, 'queue-state');
   const configDir = path.dirname(paths.profileFile);
   await mkdir(configDir, { recursive: true });
   await mkdir(stateRoot, { recursive: true });
-  await writeFile(
-    path.join(configDir, NODE_RUN_QUEUE_POLICY_FILE),
-    `${JSON.stringify({ schema: 'node-run-queue/v1', concurrentRuns: 1, stateRoot }, null, 2)}\n`,
-  );
+  await writeNodeSettings(configDir, { places: 1, 'queue-folder': stateRoot });
 
   const appDataDir = await tempRoot('run-actor-cli-antigravity-');
   const conversationId = 'conv-cli-e2e';
@@ -613,7 +603,7 @@ test('a run that waited the aging time is no longer passed by a higher priority'
   });
   /* Before the aging time the higher priority is first, though it came later. */
   expect(
-    (await ageRunWaiters(stateRoot, { ...probe, now: at(120) })).map(
+    (await settleRunLine(stateRoot, { ...probe, now: at(120) })).line.map(
       (waiter) => waiter.label,
     ),
   ).toEqual(['product-build', 'library-gate']);
@@ -628,9 +618,9 @@ test('a run that waited the aging time is no longer passed by a higher priority'
     ...probe,
   });
   expect(
-    (await ageRunWaiters(stateRoot, { ...probe, now: at(RUN_WAITER_AGING_SECONDS) })).map(
-      (waiter) => waiter.label,
-    ),
+    (
+      await settleRunLine(stateRoot, { ...probe, now: at(RUN_WAITER_AGING_SECONDS) })
+    ).line.map((waiter) => waiter.label),
   ).toEqual(['library-gate', 'product-build', 'product-build-next']);
   /* The file itself changed, so a reader that knows nothing of aging orders it the same way. */
   expect(

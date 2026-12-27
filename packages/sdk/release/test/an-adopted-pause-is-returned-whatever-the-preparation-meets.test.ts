@@ -4,8 +4,12 @@ import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { admitRunPlaceHeadroom } from '../src/node/memory/run-headroom.ts';
 import { StandStateUnreadableError } from '../src/node/memory/stand-state-unreadable.ts';
-import { ReleaseMemoryFileSchema } from '../src/node/policy/release-memory-contract.ts';
-import { BUDGET, fakeSystemd, GIB } from './fixtures/release-memory-systemd-fixture.ts';
+import {
+  BUDGET,
+  fakeSystemd,
+  GIB,
+  releaseMemory,
+} from './fixtures/release-memory-systemd-fixture.ts';
 
 /*
  * A run that adopts the pause of a run that died owns the return of those stands. When the
@@ -16,8 +20,7 @@ import { BUDGET, fakeSystemd, GIB } from './fixtures/release-memory-systemd-fixt
 
 const tempRoot = temporaryRoots();
 
-const memory = ReleaseMemoryFileSchema.parse({
-  schema: 'release-memory/v1',
+const memory = releaseMemory({
   pauseSystemd: [
     { unit: 'dev-api.service', reason: 'dev api' },
     { unit: 'dev-web.service', reason: 'dev web server' },

@@ -2,24 +2,22 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { createBunRuntimeAdapter } from '../src/adapters/bun-runtime.ts';
 import {
-  createBunRuntimeAdapter,
   createSystemdSupervisor,
+  createSystemdSupervisorWithHandoff,
   type SystemdSupervisorConfig,
-} from '../src/adapters/index.ts';
-import { createSystemdSupervisorWithHandoff } from '../src/adapters/systemd.ts';
+} from '../src/adapters/systemd.ts';
 import { createSwitchTargetBindingHandoff } from '../src/adapters/systemd-switch-handoff.ts';
 import { defineReleaseDeployConfig } from '../src/contract/deploy-config.ts';
 import type { ReleaseObservationIdentity } from '../src/contract/observation.ts';
 import { defineReleaseProject } from '../src/contract/project.ts';
 import { readThisNodeDeploymentTraffic } from '../src/deployment/deployment-traffic.ts';
-import { httpAvailabilityMeasurement } from '../src/index.ts';
+import { httpAvailabilityMeasurement } from '../src/release/availability-http.ts';
 import { explainedTrafficSwitching } from '../src/release/project-explain-traffic.ts';
-import {
-  TRAFFIC_SWITCH_POLICY_SCHEMA,
-  trafficSwitchNodeLayout,
-} from '../src/traffic-switch/node-layout.ts';
+import { trafficSwitchNodeLayout } from '../src/traffic-switch/node-layout.ts';
 import { bindTestNodeFacts } from './fixtures/bound-release-project.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 import { HandoffSystemdDriver, TARGET_SHA } from './fixtures/systemd-handoff-fixture.ts';
 
 const tempRoot = temporaryRoots();
@@ -217,11 +215,10 @@ describe('systemd supervisor automatic traffic-switch wiring (no public TargetBi
      * does not answer: the refusal names the control socket under that root, never the machine's.
      */
     const node = trafficSwitchNodeLayout({ targetRoot: runtimeRoot });
-    await mkdir(path.dirname(node.policyFile), { recursive: true });
-    await writeFile(
-      node.policyFile,
-      JSON.stringify({ schema: TRAFFIC_SWITCH_POLICY_SCHEMA, listen: '127.0.0.1:8080' }),
-    );
+    await mkdir(node.settingsDirectory, { recursive: true });
+    await writeNodeSettings(node.settingsDirectory, {
+      'traffic-switch': { listen: '127.0.0.1:8080' },
+    });
     const onThisNode = createSystemdSupervisorWithHandoff(
       supervisorConfig,
       createSwitchTargetBindingHandoff({ layout: node }).handoff,

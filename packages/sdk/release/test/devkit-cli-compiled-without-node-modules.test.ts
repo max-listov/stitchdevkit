@@ -1,8 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { createHash } from 'node:crypto';
-import { chmod, mkdir, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { preparedTreeDigest } from '../../../../test/fixtures/prepared-sdk.ts';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { suggestNextCommand } from '../src/cli/errors.ts';
@@ -11,47 +9,9 @@ import {
   ReleaseRunnerRefusal,
 } from '../src/runner/release-runner-bin.ts';
 import { tryDelegateDualInstalledDevkitRelease } from '../src/runner/release-runner-delegation.ts';
-import { cachedCompilation } from './fixtures/compiled-binary.ts';
-import { sourceDigest } from './fixtures/source-digest.ts';
+import { buildCompiledDevkitBinary } from './fixtures/compiled-devkit.ts';
 
 const tempRoot = temporaryRoots();
-const SDK_SRC_ROOT = path.resolve(import.meta.dir, '../..');
-const DEVKIT_CLI_ENTRY = path.resolve(import.meta.dir, '../src/devkit-cli.ts');
-
-async function devkitBinaryName(): Promise<string> {
-  const tree = await preparedTreeDigest(SDK_SRC_ROOT);
-  if (tree !== null) {
-    const digest = createHash('sha256')
-      .update(
-        ['devkit-cli', tree, Bun.version, process.platform, process.arch].join('\0'),
-      )
-      .digest('hex')
-      .slice(0, 16);
-    return `devkit-cli-${digest}`;
-  }
-  const digest = await sourceDigest(path.resolve(import.meta.dir, '../src'));
-  return `devkit-cli-${digest}`;
-}
-
-async function buildCompiledDevkitBinary(destination: string): Promise<void> {
-  await cachedCompilation({
-    name: await devkitBinaryName(),
-    destination,
-    compileInto: async (staged) => {
-      const compiled = await runProcess(
-        [process.execPath, 'build', '--compile', DEVKIT_CLI_ENTRY, '--outfile', staged],
-        SDK_SRC_ROOT,
-        { timeoutMs: 180_000 },
-      );
-      if (compiled.exitCode !== 0) {
-        throw new Error(
-          `bun build --compile devkit failed (${compiled.exitCode}):\n${compiled.stderr}\n${compiled.stdout}`,
-        );
-      }
-      await chmod(staged, 0o755);
-    },
-  });
-}
 
 async function createUninstalledReleaseProject(): Promise<{
   projectRoot: string;
@@ -133,7 +93,7 @@ describe('standalone compiled devkit without project node_modules', () => {
       },
       {
         args: ['launch-diff', '--help'],
-        expectedUsage: 'Usage: devkit-release launch-diff [options] [-e <env>]',
+        expectedUsage: 'Usage: devkit release launch-diff [options] [-e <env>]',
       },
       {
         args: ['release', '--help'],
@@ -164,6 +124,35 @@ describe('standalone compiled devkit without project node_modules', () => {
       expect(result.stderr).toContain('Next: bun install');
       expect(result.stderr).not.toContain('$bunfs');
       expect(result.stderr).not.toContain('realpath');
+    }
+  }, 240_000);
+
+  test('the compiled program answers the same when it also writes its steps', async () => {
+    const root = await realpath(await tempRoot('devkit-compiled-steps-'));
+    const devkitBin = path.join(root, 'devkit');
+    await buildCompiledDevkitBinary(devkitBin);
+    const environment = {
+      HOME: root,
+      PATH: '/usr/local/bin:/usr/bin:/bin',
+      DEVKIT_NODE_ROOT: root,
+    };
+    /* A step module that needs a package of a project loads from the sources and fails only here. */
+    for (const args of [
+      ['status', '--brief', '--json'],
+      ['quality', 'check'],
+      ['run', '--label', 'no-command'],
+    ]) {
+      const steps = path.join(root, `${args[0]}.jsonl`);
+      const plain = await runProcess([devkitBin, ...args], root, {
+        environment,
+        exact: true,
+      });
+      const observed = await runProcess([devkitBin, ...args], root, {
+        environment: { ...environment, STITCHKIT_STEPS: steps },
+        exact: true,
+      });
+      expect(observed, args.join(' ')).toEqual(plain);
+      expect((await readFile(steps, 'utf8')).trimEnd().split('\n')).toHaveLength(2);
     }
   }, 240_000);
 });

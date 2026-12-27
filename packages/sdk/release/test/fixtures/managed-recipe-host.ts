@@ -4,6 +4,7 @@ import { git } from '../../../../../test/fixtures/git.ts';
 import { requireProcess } from '../../../../../test/fixtures/run-process.ts';
 import type { TemporaryRoot } from '../../../../../test/fixtures/temp-root.ts';
 import { packDevkitArtifact } from '../../../test/fixtures/packed-devkit.ts';
+import { writeNodeSettings } from './node-settings.ts';
 import { openSshStandIn, STAND_IN_SCP } from './openssh-stand-in.ts';
 
 /*
@@ -278,7 +279,7 @@ await runReleaseProjectCommand({
   await git(root, 'clone', '--bare', upstream, path.join(runtimeRoot, 'repo.git'));
 
   await writeFile(
-    path.join(nodeRoot, 'etc/stitchdevkit/apps-profile.json'),
+    path.join(nodeRoot, 'etc/stitchdevkit/profile.json'),
     `${JSON.stringify({
       schema: 'host-apps-profile/v1',
       mode: 'systemd',
@@ -287,14 +288,11 @@ await runReleaseProjectCommand({
       stateRoot: path.join(nodeRoot, 'state'),
     })}\n`,
   );
-  await writeFile(
-    path.join(nodeRoot, 'etc/stitchdevkit/node-profile.json'),
-    `${JSON.stringify({ schema: 'node-profile/v1', appsRoot, envRoot })}\n`,
-  );
-  /* A managed application's install declares resource limits, and a node without a policy refuses it. */
-  await writeFile(
-    path.join(nodeRoot, 'etc/stitchdevkit/build-resources.json'),
-    `${JSON.stringify({
+  await writeNodeSettings(path.join(nodeRoot, 'etc/stitchdevkit'), {
+    'apps-root': appsRoot,
+    'env-root': envRoot,
+    /* A managed application's install declares resource limits, and a node without a policy refuses it. */
+    'build-resources': {
       memoryMb: 1024,
       servingMemoryMb: 512,
       cpuPercent: 200,
@@ -304,8 +302,8 @@ await runReleaseProjectCommand({
       releaseFloorBytes: 100_000_000,
       defaultClass: 'small',
       classes: { small: { memoryMb: 1024, cpuPercent: 200, tasksMax: 256, slots: 1 } },
-    })}\n`,
-  );
+    },
+  });
   await executable(path.join(binRoot, 'ssh'), MANAGED_RECIPE_SSH);
   await executable(path.join(binRoot, 'scp'), STAND_IN_SCP);
   await executable(path.join(binRoot, 'systemd-run'), MANAGED_RECIPE_SYSTEMD_RUN);

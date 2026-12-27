@@ -7,6 +7,7 @@ import { ownedByStand } from '../src/dev-stand/ownership-section.ts';
 import type { NodeDevStandDeclaration } from '../src/node/dev-stands/contract.ts';
 import { readNodeDevStands } from '../src/node/dev-stands/read.ts';
 import { createDevStandsReadCache } from '../src/node/dev-stands/read-cache.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -98,7 +99,7 @@ describe('dev stands resident read performance and shared source scans', () => {
 
     const { systemctlCommand } = await createSystemctlStub(root);
 
-    const profileFile = path.join(etcDir, 'apps-profile.json');
+    const profileFile = path.join(etcDir, 'profile.json');
     await writeFile(
       profileFile,
       `${JSON.stringify({
@@ -109,13 +110,9 @@ describe('dev stands resident read performance and shared source scans', () => {
         stateRoot,
       })}\n`,
     );
-    await writeFile(
-      path.join(etcDir, 'dev-stand-parking.json'),
-      `${JSON.stringify({
-        schema: 'dev-stand-parking/v1',
-        autoPark: { enabled: false, defaultIdleAfterSeconds: 3_600 },
-      })}\n`,
-    );
+    await writeNodeSettings(etcDir, {
+      'stand-parking': { autoPark: { enabled: false, defaultIdleAfterSeconds: 3_600 } },
+    });
 
     await writeDevStandUnit({
       unitDir,
@@ -303,7 +300,7 @@ describe('dev stands resident read performance and shared source scans', () => {
     await mkdir(path.join(projectRoot, 'node_modules/pkg'), { recursive: true });
     await writeFile(path.join(projectRoot, 'node_modules/pkg/a.js'), 'x'.repeat(64));
     const { systemctlCommand } = await createSystemctlStub(root);
-    const profileFile = path.join(etcDir, 'apps-profile.json');
+    const profileFile = path.join(etcDir, 'profile.json');
     await writeFile(
       profileFile,
       `${JSON.stringify({
@@ -393,7 +390,7 @@ describe('dev stands resident read performance and shared source scans', () => {
     );
     await chmod(inactiveSystemctl, 0o755);
 
-    const profileFile = path.join(etcDir, 'apps-profile.json');
+    const profileFile = path.join(etcDir, 'profile.json');
     await writeFile(
       profileFile,
       `${JSON.stringify({
@@ -404,13 +401,9 @@ describe('dev stands resident read performance and shared source scans', () => {
         stateRoot,
       })}\n`,
     );
-    await writeFile(
-      path.join(etcDir, 'dev-stand-parking.json'),
-      `${JSON.stringify({
-        schema: 'dev-stand-parking/v1',
-        autoPark: { enabled: false, defaultIdleAfterSeconds: 3_600 },
-      })}\n`,
-    );
+    await writeNodeSettings(etcDir, {
+      'stand-parking': { autoPark: { enabled: false, defaultIdleAfterSeconds: 3_600 } },
+    });
     await writeDevStandUnit({
       unitDir,
       unitName: 'big-dev-web.service',

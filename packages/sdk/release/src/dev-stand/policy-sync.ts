@@ -1,357 +1,117 @@
-import { unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { writeFileAtomic } from 'stitchkit/files';
-import {
-  orNullWhenAbsent,
-  readTextOrNull,
-  statOrNull,
-} from '../../../src/fs-presence.ts';
-import {
-  archivePreviousPolicy,
-  NODE_POLICY_HISTORY_DIRECTORY,
-} from '../node/policy/policy.ts';
-import {
-  judgeReleaseMemoryPolicy,
-  RELEASE_MEMORY_FILE,
-  type ReleaseMemory,
-  ReleaseMemoryFileSchema,
-  type ReleaseMemorySystemdProbe,
-} from '../node/policy/release-memory-contract.ts';
-import { NodeStateLockTimeoutError, withNodeStateLock } from '../node/state-lock.ts';
+import { SettingsError } from 'stitchkit/program';
+import { statOrNull } from '../../../src/fs-presence.ts';
+import type { ReleaseMemorySystemdProbe } from '../node/policy/release-memory-contract.ts';
+import type { OutsideQueuePolicy } from '../node/settings/contract.ts';
+import { NodeSettingsRefusal, readNodeSettings } from '../node/settings/node-settings.ts';
+import { OlderSettingsUnreadable } from '../node/settings/older-copies.ts';
+import { NODE_SETTINGS_FILE } from '../node/settings/places.ts';
+import { changeStandLists } from '../node/settings/stand-lists.ts';
 import { sliceCgroupPath } from '../run/envelope.ts';
-import {
-  OUTSIDE_QUEUE_POLICY_FILE,
-  readOutsideQueuePolicy,
-} from '../run/outside-queue.ts';
 import {
   type DevStandDeclaration,
   DevStandRunnerRefusal,
-  formatDevStandZodIssues,
   resolveDevStandRoleUnit,
 } from './contract.ts';
 
-const MAX_PAUSABLE_STANDS = 32;
-const MAX_KEEP_STANDS = 32;
-
-/** Result of synchronizing `release-memory.json` for a DEV stand apply or remove. */
+/** What registering a stand, or taking it away, did to the lists a run asks before it stops one. */
 export interface ReleaseMemorySyncResult {
-  status: 'updated' | 'unchanged' | 'removed' | 'skipped';
+  status: 'updated' | 'unchanged' | 'skipped';
   path: string;
-  archivedPath: string | null;
   reason: string | null;
   warnings: string[];
 }
 
-/** Result of verifying that `outside-queue.json` exempts the stand's slice cgroup path. */
+/** Result of verifying that the setting `outside-queue` exempts the stand's slice cgroup path. */
 export interface OutsideQueueCheckResult {
   status: 'absent' | 'exempt' | 'warning';
   expectedCgroup: string;
   warning: string | null;
 }
 
-function parseExistingReleaseMemory(target: string, raw: string): ReleaseMemory {
-  let json: unknown;
-  try {
-    json = JSON.parse(raw);
-  } catch (error) {
-    throw new DevStandRunnerRefusal(
-      'dev-stand-policy-refused',
-      `existing ${target} is not valid JSON`,
-      { cause: error },
-    );
-  }
-  const parsed = ReleaseMemoryFileSchema.safeParse(json);
-  if (!parsed.success) {
-    throw new DevStandRunnerRefusal(
-      'dev-stand-policy-refused',
-      `existing ${target} is not a valid release-memory/v1 document: ${formatDevStandZodIssues(parsed.error)}`,
-    );
-  }
-  return parsed.data;
-}
-
-function buildReleaseMemoryDocument(input: {
-  pauseSystemd: Array<{ unit: string; reason: string }>;
-  keepSystemd: Array<{ unit: string; reason: string }>;
-  systemdSlice: string | undefined;
-}): {
-  schema: 'release-memory/v1';
-  pauseSystemd: Array<{ unit: string; reason: string }>;
-  keepSystemd?: Array<{ unit: string; reason: string }>;
-  systemdSlice?: string;
-} {
-  return {
-    schema: 'release-memory/v1',
-    pauseSystemd: input.pauseSystemd,
-    ...(input.keepSystemd.length > 0 ? { keepSystemd: input.keepSystemd } : {}),
-    ...(input.systemdSlice !== undefined ? { systemdSlice: input.systemdSlice } : {}),
-  };
-}
-
 /**
- * Synchronize a DEV stand's role units into `<policyDir>/release-memory.json` under the node
- * state lock, archiving previous revisions under `<stateRoot>/node-policy-history/`.
- * Preserves all unrelated systemd entries untouched.
+ * Put the units of a stand's roles into `pause-stands` or `keep-stands` of the node, by what each role
+ * says of its memory, or take them out. Every other unit stays as it is.
  */
 export async function syncReleaseMemoryForDevStand(input: {
   action: 'apply' | 'remove';
   declaration: DevStandDeclaration;
   policyDir: string;
-  stateRoot: string;
   explicitSync: boolean;
   platform?: NodeJS.Platform;
   liveJudge?: {
     systemd?: ReleaseMemorySystemdProbe;
   };
-  now?: () => Date;
 }): Promise<ReleaseMemorySyncResult> {
-  const target = path.join(input.policyDir, RELEASE_MEMORY_FILE);
-  if (input.platform === 'darwin') {
+  const target = path.join(input.policyDir, NODE_SETTINGS_FILE);
+  const { id, slice, roles } = input.declaration;
+  if (input.platform === 'darwin')
     return {
       status: 'skipped',
       path: target,
-      archivedPath: null,
       reason: 'non-systemd-platform',
       warnings: [],
     };
-  }
-  const policyStat = await statOrNull(input.policyDir);
-  if (policyStat === null || !policyStat.isDirectory()) {
-    if (input.explicitSync) {
+  if (!(await statOrNull(input.policyDir))?.isDirectory()) {
+    if (input.explicitSync)
       throw new DevStandRunnerRefusal(
         'dev-stand-policy-refused',
-        `policy directory ${input.policyDir} does not exist; cannot synchronize ${RELEASE_MEMORY_FILE}`,
+        `settings directory ${input.policyDir} does not exist; the stands of "${id}" cannot be listed`,
       );
-    }
     return {
       status: 'skipped',
       path: target,
-      archivedPath: null,
       reason: 'unmanaged-host',
       warnings: [
-        `policy directory ${input.policyDir} is absent; skipped ${RELEASE_MEMORY_FILE} synchronization`,
+        `settings directory ${input.policyDir} is absent; the stands of "${id}" are not listed`,
       ],
     };
   }
-
-  const now = (input.now ?? (() => new Date()))();
-  const historyDir = path.join(input.stateRoot, NODE_POLICY_HISTORY_DIRECTORY);
-
   try {
-    return await withNodeStateLock(
-      { stateRoot: input.stateRoot, name: 'release-memory-policy' },
-      async (): Promise<ReleaseMemorySyncResult> => {
-        const existingText = await readTextOrNull(target);
-        const existing =
-          existingText === null ? null : parseExistingReleaseMemory(target, existingText);
-
-        const standEntries = input.declaration.roles.flatMap((role) =>
-          role.memoryPause === undefined
-            ? []
-            : [
-                {
-                  unit: resolveDevStandRoleUnit(input.declaration.id, role),
-                  mode: role.memoryPause.mode,
-                  reason: role.memoryPause.reason,
-                },
-              ],
-        );
-        const standUnitSet = new Set(standEntries.map((entry) => entry.unit));
-
-        const retainedPauseSystemd = (existing?.pauseSystemd ?? []).filter(
-          (entry) => !standUnitSet.has(entry.unit),
-        );
-        const retainedKeepSystemd = (existing?.keepSystemd ?? []).filter(
-          (entry) => !standUnitSet.has(entry.unit),
-        );
-
-        if (input.action === 'remove') {
-          if (existing === null) {
-            return {
-              status: 'unchanged',
-              path: target,
-              archivedPath: null,
-              reason: 'policy-absent',
-              warnings: [],
-            };
-          }
-          const totalPausable = retainedPauseSystemd.length;
-          const totalKept = retainedKeepSystemd.length;
-          if (totalPausable === 0 && totalKept === 0) {
-            const archivedPath =
-              existingText !== null
-                ? await archivePreviousPolicy(
-                    historyDir,
-                    RELEASE_MEMORY_FILE,
-                    existingText,
-                    now,
-                  )
-                : null;
-            await orNullWhenAbsent(() => unlink(target));
-            return {
-              status: 'removed',
-              path: target,
-              archivedPath,
-              reason: 'no-stands-remaining',
-              warnings: [],
-            };
-          }
-          if (totalPausable === 0) {
-            throw new DevStandRunnerRefusal(
-              'dev-stand-policy-refused',
-              `removing stand "${input.declaration.id}" from ${target} would leave zero pausable stands while ${totalKept} kept stand(s) remain; remove the remaining kept entries or add another pausable stand first`,
-            );
-          }
-          const nextDoc = buildReleaseMemoryDocument({
-            pauseSystemd: retainedPauseSystemd,
-            keepSystemd: retainedKeepSystemd,
-            systemdSlice: existing.systemdSlice,
-          });
-          return await validateAndWriteReleaseMemory({
-            target,
-            historyDir,
-            existingText,
-            nextDoc,
-            liveJudge: input.liveJudge,
-            now,
-          });
-        }
-
-        if (
-          existing?.systemdSlice !== undefined &&
-          existing.systemdSlice !== input.declaration.slice
-        ) {
-          throw new DevStandRunnerRefusal(
-            'dev-stand-policy-refused',
-            `existing ${target} pins systemdSlice="${existing.systemdSlice}", which conflicts with stand slice "${input.declaration.slice}"`,
-          );
-        }
-
-        const nextPauseSystemd = [...retainedPauseSystemd];
-        const nextKeepSystemd = [...retainedKeepSystemd];
-        for (const entry of standEntries) {
-          if (entry.mode === 'pausable') {
-            nextPauseSystemd.push({ unit: entry.unit, reason: entry.reason });
-          } else {
-            nextKeepSystemd.push({ unit: entry.unit, reason: entry.reason });
-          }
-        }
-
-        const totalPausable = nextPauseSystemd.length;
-        if (totalPausable > MAX_PAUSABLE_STANDS) {
-          throw new DevStandRunnerRefusal(
-            'dev-stand-policy-refused',
-            `synchronizing stand "${input.declaration.id}" would declare ${totalPausable} pausable stands, exceeding the ${MAX_PAUSABLE_STANDS}-stand cap in ${RELEASE_MEMORY_FILE}`,
-          );
-        }
-        if (nextKeepSystemd.length > MAX_KEEP_STANDS) {
-          throw new DevStandRunnerRefusal(
-            'dev-stand-policy-refused',
-            `synchronizing stand "${input.declaration.id}" would declare ${nextKeepSystemd.length} kept systemd stands, exceeding the ${MAX_KEEP_STANDS}-stand cap in ${RELEASE_MEMORY_FILE}`,
-          );
-        }
-        if (totalPausable === 0) {
-          if (input.explicitSync || existing !== null) {
-            throw new DevStandRunnerRefusal(
-              'dev-stand-policy-refused',
-              `cannot synchronize ${target}: stand "${input.declaration.id}" leaves zero pausable stands (release-memory/v1 requires at least one pausable stand)`,
-            );
-          }
-          return {
-            status: 'skipped',
-            path: target,
-            archivedPath: null,
-            reason: 'no-pausable-stands',
-            warnings: [
-              `skipped ${RELEASE_MEMORY_FILE} synchronization: stand "${input.declaration.id}" has only memoryPause.mode="keep" roles and no pausable stands exist yet`,
-            ],
-          };
-        }
-
-        const nextDoc = buildReleaseMemoryDocument({
-          pauseSystemd: nextPauseSystemd,
-          keepSystemd: nextKeepSystemd,
-          systemdSlice: existing?.systemdSlice ?? input.declaration.slice,
-        });
-        return await validateAndWriteReleaseMemory({
-          target,
-          historyDir,
-          existingText,
-          nextDoc,
-          liveJudge: input.liveJudge,
-          now,
-        });
-      },
+    const entries = roles.flatMap((role) =>
+      role.memoryPause === undefined
+        ? []
+        : [
+            {
+              unit: resolveDevStandRoleUnit(id, role),
+              list:
+                input.action === 'remove'
+                  ? null
+                  : role.memoryPause.mode === 'pausable'
+                    ? ('pause-stands' as const)
+                    : ('keep-stands' as const),
+              reason: role.memoryPause.reason,
+            },
+          ],
     );
+    const outcome = await changeStandLists({
+      settingsDirectory: input.policyDir,
+      entries,
+      ...(input.action === 'apply' && entries.length > 0 ? { slice } : {}),
+      why: `stand ${id} was ${input.action === 'apply' ? 'registered' : 'removed'}`,
+      ...(input.liveJudge?.systemd ? { systemd: input.liveJudge.systemd } : {}),
+    });
+    return {
+      status: outcome.changed.length === 0 ? 'unchanged' : 'updated',
+      path: target,
+      reason: null,
+      warnings: [...outcome.warnings],
+    };
   } catch (error) {
-    if (error instanceof NodeStateLockTimeoutError) {
-      throw new DevStandRunnerRefusal(
-        'dev-stand-policy-refused',
-        `timed out waiting for release-memory policy lock under ${input.stateRoot}`,
-        { cause: error },
-      );
-    }
+    if (
+      error instanceof SettingsError ||
+      error instanceof NodeSettingsRefusal ||
+      error instanceof OlderSettingsUnreadable
+    )
+      throw new DevStandRunnerRefusal('dev-stand-policy-refused', error.message, {
+        cause: error,
+      });
     throw error;
   }
 }
 
-async function validateAndWriteReleaseMemory(input: {
-  target: string;
-  historyDir: string;
-  existingText: string | null;
-  nextDoc: unknown;
-  liveJudge?: {
-    systemd?: ReleaseMemorySystemdProbe;
-  };
-  now: Date;
-}): Promise<ReleaseMemorySyncResult> {
-  const validated = ReleaseMemoryFileSchema.safeParse(input.nextDoc);
-  if (!validated.success) {
-    throw new DevStandRunnerRefusal(
-      'dev-stand-policy-refused',
-      `computed ${RELEASE_MEMORY_FILE} failed validation: ${formatDevStandZodIssues(validated.error)}`,
-    );
-  }
-  const nextText = `${JSON.stringify(validated.data, null, 2)}\n`;
-  if (input.existingText === nextText) {
-    return {
-      status: 'unchanged',
-      path: input.target,
-      archivedPath: null,
-      reason: null,
-      warnings: [],
-    };
-  }
-  if (input.liveJudge !== undefined) {
-    const verdict = await judgeReleaseMemoryPolicy(nextText, input.liveJudge.systemd);
-    if (verdict.verdict === 'refused') {
-      throw new DevStandRunnerRefusal('dev-stand-policy-refused', verdict.said);
-    }
-  }
-  const archivedPath =
-    input.existingText !== null
-      ? await archivePreviousPolicy(
-          input.historyDir,
-          RELEASE_MEMORY_FILE,
-          input.existingText,
-          input.now,
-        )
-      : null;
-  await writeFileAtomic(input.target, nextText, {
-    mode: 0o644,
-    durability: 'directory',
-  });
-  return {
-    status: 'updated',
-    path: input.target,
-    archivedPath,
-    reason: null,
-    warnings: [],
-  };
-}
-
 /**
- * Verify that `<policyDir>/outside-queue.json` (when present) exempts `sliceCgroupPath(slice)`
+ * Verify that the setting `outside-queue` (when it is set) exempts `sliceCgroupPath(slice)`
  * (for example `dev.slice/dev-stands.slice`, without a leading `/`).
  */
 export async function checkOutsideQueueForDevStand(input: {
@@ -363,20 +123,18 @@ export async function checkOutsideQueueForDevStand(input: {
   if (input.platform === 'darwin') {
     return { status: 'absent', expectedCgroup, warning: null };
   }
-  let policy: Awaited<ReturnType<typeof readOutsideQueuePolicy>>;
+  let policy: OutsideQueuePolicy | undefined;
   try {
-    policy = await readOutsideQueuePolicy(input.policyDir);
+    policy = readNodeSettings(input.policyDir, (settings) => settings['outside-queue']);
   } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
+    if (!(error instanceof NodeSettingsRefusal)) throw error;
     return {
       status: 'warning',
       expectedCgroup,
-      warning: `${OUTSIDE_QUEUE_POLICY_FILE} could not be parsed (${detail}); ensure exemptCgroups includes "${expectedCgroup}"`,
+      warning: `${error.message}; ensure exemptCgroups of outside-queue includes "${expectedCgroup}"`,
     };
   }
-  if (policy === null) {
-    return { status: 'absent', expectedCgroup, warning: null };
-  }
+  if (policy === undefined) return { status: 'absent', expectedCgroup, warning: null };
   const exempt = policy.exemptCgroups ?? [];
   const covered = exempt.some(
     (prefix) => expectedCgroup === prefix || expectedCgroup.startsWith(`${prefix}/`),
@@ -398,6 +156,6 @@ export async function checkOutsideQueueForDevStand(input: {
   return {
     status: 'warning',
     expectedCgroup,
-    warning: `${path.join(input.policyDir, OUTSIDE_QUEUE_POLICY_FILE)} does not exempt "${expectedCgroup}" in exemptCgroups${malformedHint}; add "${expectedCgroup}" so DEV stand activity is not flagged as outside-queue load`,
+    warning: `the setting outside-queue does not exempt "${expectedCgroup}" in exemptCgroups${malformedHint}; add "${expectedCgroup}" so DEV stand activity is not flagged as outside-queue load`,
   };
 }

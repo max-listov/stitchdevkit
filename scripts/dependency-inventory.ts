@@ -1,7 +1,7 @@
 import { readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { isMissing } from 'stitchdevkit';
 import { z } from 'zod';
+import { isMissing } from '../packages/sdk/src/fs-presence.ts';
 
 /** Filename for generated runtime third-party license notices. */
 export const THIRD_PARTY_NOTICES_FILE = 'THIRD_PARTY_NOTICES.txt';

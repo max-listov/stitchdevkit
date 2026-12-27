@@ -1,7 +1,8 @@
 import { readFile, readlink } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { parseJsonOrNull, Sha256HexSchema } from '../../../../../src/index.ts';
+import { parseJsonOrNull } from '../../../../../src/json-text.ts';
+import { Sha256HexSchema } from '../../../../../src/wire-primitives.ts';
 import {
   SystemdServiceUnitSchema,
   SystemdTimerUnitSchema,

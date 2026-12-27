@@ -1,5 +1,6 @@
 import path from 'node:path';
 
+const SHELLS = new Set(['sh', 'bash', 'zsh']);
 const ENV_ASSIGNMENT_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*=/u;
 const PROJECT_FLAG_VALUE_PATTERN = /^[a-z0-9][a-z0-9-]*$/u;
 const SHELL_C_FLAG_PATTERN = /^-[A-Za-z]*c[A-Za-z]*$/u;
@@ -13,6 +14,8 @@ export type QueueWrapperInfo = {
   wrapperTokens: string[];
   childTokens: string[];
   observeOnly: boolean;
+  /** A run of kind `wait`: it takes no place because it does no work. */
+  wait: boolean;
   project: string | null;
   compoundShellWithoutPlan: boolean;
 };
@@ -357,7 +360,28 @@ export function stripLeadingPrefixes(tokens: readonly string[]): string[] {
   return ['bun', ...afterEnv.slice(lookahead)];
 }
 
-/** Parses a `devkit-run` or `devkit run` step strictly into wrapper tokens (before `--`) and child tokens. */
+/** The script a shell is given with `-c`, `null` for any other command. */
+function shellScriptOf(command: readonly string[]): string | null {
+  const [program, ...rest] = stripEnvPrefixes([...command]);
+  if (!SHELLS.has(program ? path.basename(program) : '')) return null;
+  for (const [index, flag] of rest.entries()) {
+    if (!flag.startsWith('-') || flag === '--') return null;
+    if (SHELL_C_FLAG_PATTERN.test(flag)) return rest[index + 1] ?? null;
+  }
+  return null;
+}
+
+/** The commands a command line runs: itself, or each step of the script a shell is given. */
+export function commandsOf(command: readonly string[]): string[][] {
+  const script = shellScriptOf(command);
+  return script === null
+    ? [stripEnvPrefixes([...command])]
+    : splitTopLevelShellSteps(script).map((step) =>
+        stripLeadingPrefixes(tokenizeShellStep(step)),
+      );
+}
+
+/** Parses a `devkit run` or `devkit run` step strictly into wrapper tokens (before `--`) and child tokens. */
 export function parseQueueWrapperStep(
   tokens: readonly string[],
 ): QueueWrapperInfo | null {
@@ -377,6 +401,7 @@ export function parseQueueWrapperStep(
   const wrapperTokens = separator === -1 ? args : args.slice(0, separator);
   const childTokens = separator === -1 ? [] : args.slice(separator + 1);
   const observeOnly = wrapperTokens.includes('--observe-only');
+  const wait = wrapperTokens[wrapperTokens.indexOf('--kind') + 1] === 'wait';
 
   let project: string | null = null;
   for (let i = 0; i < wrapperTokens.length; i += 1) {
@@ -396,29 +421,16 @@ export function parseQueueWrapperStep(
   const hasPlan = wrapperTokens.some(
     (token) => token === '--plan' || token.startsWith('--plan='),
   );
-  let compoundShellWithoutPlan = false;
-  if (!hasPlan && childTokens.length > 0) {
-    const strippedChild = stripEnvPrefixes(childTokens);
-    const childBase = strippedChild[0] ? path.basename(strippedChild[0]) : '';
-    if (childBase === 'sh' || childBase === 'bash' || childBase === 'zsh') {
-      for (let i = 1; i < strippedChild.length; i += 1) {
-        const flag = strippedChild[i];
-        if (flag === undefined || !flag.startsWith('-') || flag === '--') break;
-        if (SHELL_C_FLAG_PATTERN.test(flag)) {
-          const body = strippedChild[i + 1];
-          if (body !== undefined && splitTopLevelShellSteps(body).length > 1) {
-            compoundShellWithoutPlan = true;
-          }
-          break;
-        }
-      }
-    }
-  }
+  /* A wait has no steps to plan: a loop of its shell looks for one event. */
+  const script = hasPlan || wait ? null : shellScriptOf(childTokens);
+  const compoundShellWithoutPlan =
+    script !== null && splitTopLevelShellSteps(script).length > 1;
 
   return {
     wrapperTokens,
     childTokens,
     observeOnly,
+    wait,
     project,
     compoundShellWithoutPlan,
   };

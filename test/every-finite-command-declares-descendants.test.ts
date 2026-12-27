@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   isCallExpression,
@@ -15,12 +15,15 @@ import {
   type ObjectLiteralExpression,
   type SourceFile,
 } from 'typescript/unstable/ast';
-import { API } from 'typescript/unstable/async';
+import {
+  type Finding,
+  repositoryRoot,
+  scanFixture as scanSyntaxFixture,
+  scanRepository as scanSyntaxRepository,
+} from './fixtures/syntax-scan.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
 const tempRoot = temporaryRoots();
-
-const repositoryRoot = path.resolve(import.meta.dir, '..');
 const BOUNDARIES_DOCUMENT = 'docs/architecture/package-boundaries.md';
 const EXCEPTIONS_HEADING = '### Exceptions to the single process launch';
 
@@ -46,12 +49,6 @@ interface Policy {
   nativeRunnerFiles: readonly string[];
   /** Files that may start a process without the runner: the exception table of the boundaries document. */
   rawSpawnFiles: ReadonlySet<string>;
-}
-
-interface Finding {
-  file: string;
-  line: number;
-  reason: string;
 }
 
 const RUNNERS: readonly string[] = [
@@ -182,81 +179,62 @@ function checkRunnerCall(
   return null;
 }
 
-/** Findings of one TypeScript project: calls of the runners and every raw process start. */
-async function scanProject(
-  api: API,
-  root: string,
-  configFile: string,
+/** Findings of one source file: calls of the runners and every raw process start. */
+function inspectFile(
+  relative: string,
+  sourceFile: SourceFile,
   policy: Policy,
-  scope: (relative: string) => boolean,
   rawSeen: Set<string>,
-): Promise<Finding[]> {
-  const snapshot = await api.updateSnapshot({ openProject: configFile });
-  const project = snapshot
-    .getProjects()
-    .find((entry) => entry.configFileName === configFile);
-  if (!project) throw new Error(`typescript did not open ${configFile}`);
+): Finding[] {
   const findings: Finding[] = [];
-  for (const absolute of await project.program.getSourceFileNames()) {
-    const relative = path.relative(root, absolute);
-    if (relative.startsWith('..') || !scope(relative)) continue;
-    const sourceFile = await project.program.getSourceFile(absolute);
-    if (!sourceFile) continue;
-    const found = (node: Node, reason: string) =>
-      findings.push({ file: relative, line: lineOf(sourceFile, node), reason });
-    const visit = (node: Node): undefined => {
-      if (isImportDeclaration(node) && isStringLiteral(node.moduleSpecifier)) {
-        const specifier = node.moduleSpecifier.text;
-        if (specifier === 'node:child_process' || specifier === 'child_process') {
-          rawSeen.add(relative);
-          if (!policy.rawSpawnFiles.has(relative))
-            found(
-              node,
-              `${specifier} outside the exception table of ${BOUNDARIES_DOCUMENT}`,
-            );
+  const found = (node: Node, reason: string) =>
+    findings.push({ file: relative, line: lineOf(sourceFile, node), reason });
+  const visit = (node: Node): undefined => {
+    if (isImportDeclaration(node) && isStringLiteral(node.moduleSpecifier)) {
+      const specifier = node.moduleSpecifier.text;
+      if (specifier === 'node:child_process' || specifier === 'child_process') {
+        rawSeen.add(relative);
+        if (!policy.rawSpawnFiles.has(relative))
+          found(
+            node,
+            `${specifier} outside the exception table of ${BOUNDARIES_DOCUMENT}`,
+          );
+      }
+    }
+    if (isCallExpression(node)) {
+      const callee = node.expression.getText(sourceFile);
+      if (callee === 'Bun.spawn' || callee === 'Bun.spawnSync') {
+        rawSeen.add(relative);
+        if (!policy.rawSpawnFiles.has(relative))
+          found(node, `${callee} outside the exception table of ${BOUNDARIES_DOCUMENT}`);
+      }
+      const runner = RUNNERS.find((name) => name === callee);
+      if (runner) {
+        if (runner === 'runNativeCommand' && !policy.nativeRunnerFiles.includes(relative))
+          found(
+            node,
+            'runNativeCommand is called by the one runner and the Quality sites only',
+          );
+        const argument = node.arguments[0];
+        if (argument && isObjectLiteralExpression(argument)) {
+          const reason = checkRunnerCall(
+            runner,
+            argument,
+            sourceFile,
+            runner === 'runNativeCommand' && relative === FORWARDING_RUNNER_FILE,
+          );
+          if (reason) found(node, reason);
+        } else if (runner !== 'runStageCommand') {
+          // A stage command passed on as a value was typed `StageOperatorInput`, whose
+          // `descendants`, `output` and deadline are required fields of the type.
+          found(node, `${runner} must be called with an object literal`);
         }
       }
-      if (isCallExpression(node)) {
-        const callee = node.expression.getText(sourceFile);
-        if (callee === 'Bun.spawn' || callee === 'Bun.spawnSync') {
-          rawSeen.add(relative);
-          if (!policy.rawSpawnFiles.has(relative))
-            found(
-              node,
-              `${callee} outside the exception table of ${BOUNDARIES_DOCUMENT}`,
-            );
-        }
-        const runner = RUNNERS.find((name) => name === callee);
-        if (runner) {
-          if (
-            runner === 'runNativeCommand' &&
-            !policy.nativeRunnerFiles.includes(relative)
-          )
-            found(
-              node,
-              'runNativeCommand is called by the one runner and the Quality sites only',
-            );
-          const argument = node.arguments[0];
-          if (argument && isObjectLiteralExpression(argument)) {
-            const reason = checkRunnerCall(
-              runner,
-              argument,
-              sourceFile,
-              runner === 'runNativeCommand' && relative === FORWARDING_RUNNER_FILE,
-            );
-            if (reason) found(node, reason);
-          } else if (runner !== 'runStageCommand') {
-            // A stage command passed on as a value was typed `StageOperatorInput`, whose
-            // `descendants`, `output` and deadline are required fields of the type.
-            found(node, `${runner} must be called with an object literal`);
-          }
-        }
-      }
-      node.forEachChild(visit);
-      return undefined;
-    };
-    visit(sourceFile);
-  }
+    }
+    node.forEachChild(visit);
+    return undefined;
+  };
+  visit(sourceFile);
   return findings;
 }
 
@@ -291,36 +269,20 @@ async function scanRepository(): Promise<{ findings: Finding[]; stale: string[] 
     nativeRunnerFiles: NATIVE_RUNNER_FILES,
     rawSpawnFiles: new Set(listed),
   };
-  const api = new API({ cwd: repositoryRoot });
   const rawSeen = new Set<string>();
+  const { findings, scanned } = await scanSyntaxRepository(
+    isSourceOfOurs,
+    (relative, sourceFile) => inspectFile(relative, sourceFile, policy, rawSeen),
+  );
   const scannedDomains = new Set<string>();
-  const findings: Finding[] = [];
-  try {
-    for (const config of ['tsconfig.json', 'packages/sdk/tsconfig.json'])
-      findings.push(
-        ...(await scanProject(
-          api,
-          repositoryRoot,
-          path.join(repositoryRoot, config),
-          policy,
-          (relative) => {
-            const own = isSourceOfOurs(relative);
-            if (own)
-              for (const domain of [
-                'packages/sdk/src/',
-                'packages/sdk/release/src/',
-                'packages/sdk/quality/src/',
-              ])
-                if (relative.startsWith(domain)) scannedDomains.add(domain);
-            return own;
-          },
-          rawSeen,
-        )),
-      );
-  } finally {
-    await api.close();
+  for (const relative of scanned) {
+    for (const domain of [
+      'packages/sdk/src/',
+      'packages/sdk/release/src/',
+      'packages/sdk/quality/src/',
+    ])
+      if (relative.startsWith(domain)) scannedDomains.add(domain);
   }
-  const unique = new Map(findings.map((entry) => [`${entry.file}:${entry.line}`, entry]));
   expect([...scannedDomains].sort()).toEqual(
     [
       'packages/sdk/src/',
@@ -329,7 +291,7 @@ async function scanRepository(): Promise<{ findings: Finding[]; stale: string[] 
     ].sort(),
   );
   return {
-    findings: [...unique.values()],
+    findings,
     stale: listed.filter((file) => !rawSeen.has(file)),
   };
 }
@@ -337,28 +299,14 @@ async function scanRepository(): Promise<{ findings: Finding[]; stale: string[] 
 /** A throwaway project whose only source file is `source`, scanned with the repository's own rules. */
 async function scanFixture(source: string): Promise<Finding[]> {
   const root = await tempRoot('finite-command-guard-');
-  const api = new API({ cwd: root });
-  try {
-    await mkdir(path.join(root, 'src'), { recursive: true });
-    await writeFile(
-      path.join(root, 'tsconfig.json'),
-      JSON.stringify({
-        compilerOptions: { target: 'ESNext', module: 'Preserve', types: [] },
-        include: ['src/**/*.ts'],
-      }),
-    );
-    await writeFile(path.join(root, 'src/probe.ts'), source);
-    return await scanProject(
-      api,
-      root,
-      path.join(root, 'tsconfig.json'),
+  return scanSyntaxFixture(root, source, (relative, sourceFile) =>
+    inspectFile(
+      relative,
+      sourceFile,
       { nativeRunnerFiles: [], rawSpawnFiles: new Set() },
-      (relative) => relative.startsWith('src/'),
       new Set(),
-    );
-  } finally {
-    await api.close();
-  }
+    ),
+  );
 }
 
 describe('every finite command states what it leaves behind', () => {

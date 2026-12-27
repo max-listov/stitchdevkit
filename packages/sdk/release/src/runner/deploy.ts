@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { GitShaSchema } from '../../../src/index.ts';
 import type { ReleaseTransition } from '../../../src/release-transition.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { runPrepareCandidateCli } from '../deployment/candidate.ts';
 import { runDeploymentInstallCli } from '../deployment/install-cli.ts';
@@ -13,11 +13,11 @@ import {
   pruneReleaseProgress,
 } from '../progress/progress-location.ts';
 import { ReleaseProgress, withReleaseProgress } from '../progress/progress-stream.ts';
+import { RELEASE_TERMINAL_RESULT_USAGE } from '../release/command-usages.ts';
 import type { ReleaseCommandResult } from '../release/result-schema.ts';
 import {
   formatReleaseTerminalResult,
   parseReleaseTerminalResultArguments,
-  RELEASE_TERMINAL_RESULT_USAGE,
   readReleaseTerminalResult,
 } from '../release/terminal-result.ts';
 import { withKernelFileLock } from '../system/kernel-file-lock.ts';

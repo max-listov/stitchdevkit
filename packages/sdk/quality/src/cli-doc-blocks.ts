@@ -8,7 +8,7 @@ import {
 import { readPassport } from './passport.ts';
 
 const DOC_BLOCKS_USAGE =
-  'Usage: devkit-quality doc-blocks [paths...] [--documentation-roots <a,b>] [--schemas] [--json]';
+  'Usage: devkit quality doc-blocks [paths...] [--documentation-roots <a,b>] [--schemas] [--json]';
 
 const ALLOWED_OPTIONS = new Set([
   '--help',

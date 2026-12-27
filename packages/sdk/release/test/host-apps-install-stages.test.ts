@@ -160,6 +160,7 @@ describe('the units the installer writes say what they are meant to', () => {
     const previousExecutable = path.join(previousRoot, 'node-read-service');
     await mkdir(previousRoot, { recursive: true });
     await mkdir(paths.stateRoot, { recursive: true });
+    await mkdir(path.dirname(paths.profileFile), { recursive: true });
     await mkdir(path.dirname(unit), { recursive: true });
     await mkdir(path.dirname(paths.residentReadSocket), { recursive: true });
     await symlink(previousRoot, path.join(paths.libraryRoot, 'current'));

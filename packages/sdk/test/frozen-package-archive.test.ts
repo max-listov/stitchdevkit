@@ -3,6 +3,7 @@ import {
   copyFile,
   link,
   mkdir,
+  readdir,
   readFile,
   stat,
   symlink,
@@ -11,6 +12,7 @@ import {
 import path from 'node:path';
 import { requireProcess } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
+import { sha256Hex } from '../src/canonical-json.ts';
 import { runFiniteCommand, TAR_ENVIRONMENT, TAR_EXECUTABLE } from '../src/command.ts';
 import { extractTargetUpdater } from '../src/consumer-update/bootstrap.ts';
 import { fileSha256 } from '../src/file-sha256.ts';
@@ -66,6 +68,7 @@ test('the archive is executed from a private verified copy after the shared inpu
   const source = await archive(root, 'verified', 'verified updater');
   const replacement = await archive(root, 'replacement', 'unverified updater');
   const expected = await fileSha256(source);
+  const members = sha256Hex(Bun.gunzipSync(await Bun.file(source).bytes()));
   const commands: string[] = [];
   const frozen = await extractFrozenPackageArchive(
     { archivePath: source, expectedSha256: expected, scratchBase: root },
@@ -76,14 +79,14 @@ test('the archive is executed from a private verified copy after the shared inpu
       expect(path.dirname(path.dirname(copy))).toBe(root);
       expect(copy).not.toBe(source);
       expect((await stat(copy)).mode & 0o777).toBe(0o600);
-      expect(await fileSha256(copy)).toBe(expected);
+      expect(await fileSha256(copy)).toBe(members);
       // Deterministically replace the public input after the checksum, before every tar read.
       await copyFile(replacement, source);
       return await runFiniteCommand(spec);
     },
   );
   try {
-    expect(commands).toEqual(['-tzf', '-tvzf', '-xzf']);
+    expect(commands).toEqual(['-tf', '-tvf', '-xf']);
     expect(path.dirname(frozen.scratch.root)).toBe(root);
     expect((await stat(frozen.scratch.root)).mode & 0o777).toBe(0o700);
     const updater = path.join(frozen.root, 'update.js');
@@ -91,9 +94,9 @@ test('the archive is executed from a private verified copy after the shared inpu
     expect(await requireProcess([process.execPath, '--no-install', updater], root)).toBe(
       'verified updater',
     );
-    expect(await Bun.file(path.join(frozen.scratch.root, 'approved.tgz')).exists()).toBe(
-      false,
-    );
+    expect(
+      (await readdir(frozen.scratch.root)).filter((name) => name.startsWith('approved')),
+    ).toEqual([]);
   } finally {
     await frozen.scratch.release();
   }

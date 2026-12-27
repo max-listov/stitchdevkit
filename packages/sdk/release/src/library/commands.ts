@@ -1,10 +1,10 @@
-import { BUN_INSPECTOR_STRIPPED_ENVIRONMENT } from '../../../src/command.ts';
 import {
   ambientEnvironmentWith,
+  BUN_INSPECTOR_STRIPPED_ENVIRONMENT,
   commandText,
   runFiniteCommand,
-  runTerminalCommand,
-} from '../../../src/index.ts';
+} from '../../../src/command.ts';
+import { runTerminalCommand } from '../../../src/terminal-command.ts';
 import { askIdempotentGh } from '../transports/gh-idempotent.ts';
 
 /**

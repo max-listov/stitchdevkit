@@ -8,7 +8,7 @@ import {
 import { inspectClientSourceNames } from './client-source-names.ts';
 
 const CLIENT_SOURCE_NAMES_USAGE =
-  'Usage: devkit-quality client-source-names [--root <private-dir>] [--source <client-dir>] [--private-keys <owner/repo,...>] [--json] [client-paths...]';
+  'Usage: devkit quality client-source-names [--root <private-dir>] [--source <client-dir>] [--private-keys <owner/repo,...>] [--json] [client-paths...]';
 
 const ALLOWED_OPTIONS = new Set([
   '--help',

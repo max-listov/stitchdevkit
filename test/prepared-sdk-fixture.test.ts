@@ -1,7 +1,8 @@
 import { beforeAll, expect, test } from 'bun:test';
 import { chmod, copyFile, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileSha256, gateInputDigest } from 'stitchdevkit';
+import { gateInputDigest } from '../packages/sdk/src/accountability/digests.ts';
+import { fileSha256 } from '../packages/sdk/src/file-sha256.ts';
 import { qualifiedSourceTree } from '../packages/sdk/test/fixtures/qualified-suite.ts';
 import { verifyPreparedSdk } from '../scripts/verify-sdk.ts';
 import { git } from './fixtures/git.ts';

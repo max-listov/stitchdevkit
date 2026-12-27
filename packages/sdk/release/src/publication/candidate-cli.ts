@@ -4,8 +4,9 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { type Actor, parseActorSpec } from '../../../src/actor.ts';
-import { GitShaSchema } from '../../../src/index.ts';
+import { machineFolders } from '../../../src/devkit-folders.ts';
 import { ReleaseAttemptNumberSchema } from '../../../src/release-observability.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import { runNodeCommandMain } from '../node/commands/answer.ts';
 import {
   NodeCliUsageError,
@@ -40,7 +41,10 @@ import {
 } from './github-observer.ts';
 import { defaultPublicationRoot } from './observe-cli.ts';
 
-const PUBLICATION_OBSERVER_CONFIG = '/etc/stitchdevkit/publication-observers.json';
+const PUBLICATION_OBSERVER_CONFIG = path.join(
+  machineFolders().config,
+  'publication-observers.json',
+);
 
 async function configuredObservers(): Promise<PublicationObserverDefinition[]> {
   const raw = await readFile(PUBLICATION_OBSERVER_CONFIG);

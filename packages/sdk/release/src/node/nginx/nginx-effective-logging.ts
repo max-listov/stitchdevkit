@@ -1,4 +1,5 @@
 import { servedDirectoryUrl } from '../../contract/static-site.ts';
+import { NGINX_COMBINED_FORMAT } from '../route-logs/nginx-log-format.ts';
 import {
   type NginxDirective,
   nginxDescendants,
@@ -135,6 +136,20 @@ function loggingContext(
           return [{ file, level: entry.args[1] ?? 'error' }];
         });
   return { context, access, error, unresolved };
+}
+
+/** The `log_format` of each name the configuration declares, its parts joined as nginx joins them. */
+export function effectiveNginxLogFormats(text: string): ReadonlyMap<string, string> {
+  const { directives } = parseEffectiveNginxConfig(text);
+  return new Map([
+    ['combined', NGINX_COMBINED_FORMAT],
+    ...nginxDescendants(directives, 'log_format').flatMap(
+      ({ args: [name, ...parts] }): [string, string][] =>
+        name === undefined
+          ? []
+          : [[name, parts.filter((part) => !part.startsWith('escape=')).join('')]],
+    ),
+  ]);
 }
 
 /** Resolves inheritance per final location, including named/internal redirect destinations. */

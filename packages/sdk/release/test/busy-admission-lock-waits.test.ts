@@ -11,21 +11,23 @@ import {
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
 import { kernelFlock } from '../../src/kernel-flock.ts';
-import { NODE_RUN_ENVIRONMENT } from '../../src/node-run-environment.ts';
-import { NODE_RUN_QUEUE_ENVIRONMENT } from '../src/node/held-run.ts';
+import {
+  NODE_RUN_ENVIRONMENT,
+  NODE_RUN_QUEUE_ENVIRONMENT,
+} from '../../src/node-run-environment.ts';
 import { takeNodeRunPlace } from '../src/node/run-place-acquire.ts';
 import { runNodePlaceCli } from '../src/node/run-place-cli.ts';
-import { accountRunQueueStateRoot } from '../src/node/run-queue-policy.ts';
 import { NodeStateLockTimeoutError } from '../src/node/state-lock.ts';
 import { admitRun } from '../src/run/admission.ts';
 import {
-  ageRunWaiters,
   enterRunQueue,
   preProbeQueueWaiters,
   readRunWaiters,
+  settleRunLine,
 } from '../src/run/admission-queue.ts';
 import { probeRunWaiterLease } from '../src/run/queue-lease.ts';
 import { KernelFileLockTimeoutError } from '../src/system/kernel-file-lock.ts';
+import { stageRunQueue } from './fixtures/node-settings.ts';
 import { probeWhere } from './fixtures/process-owner-probe.ts';
 
 const tempRoot = temporaryRoots();
@@ -44,13 +46,8 @@ async function createIsolatedQueueNode(): Promise<{
   lockFile: string;
 }> {
   const nodeRoot = await tempRoot('devkit-busy-lock-node-');
-  const stateRoot = await accountRunQueueStateRoot({ DEVKIT_NODE_ROOT: nodeRoot });
-  if (!stateRoot) throw new Error('test requires account-local run-queue state root');
+  const stateRoot = await stageRunQueue(nodeRoot, 2);
   await mkdir(path.join(stateRoot, 'locks'), { recursive: true });
-  await writeFile(
-    path.join(stateRoot, 'run-queue-policy.json'),
-    `${JSON.stringify({ schema: 'node-run-queue/v1', concurrentRuns: 2 })}\n`,
-  );
   return {
     nodeRoot,
     stateRoot,
@@ -225,7 +222,7 @@ describe('busy run-admissions lock waiting and pre-start exit contract', () => {
       await releaseShort();
     }
 
-    /* 2. Real >10 s lock hold with --wait 25: devkit-run reports waiting after 10 s, does not crash, and runs once released. */
+    /* 2. Real >10 s lock hold with --wait 25: devkit run reports waiting after 10 s, does not crash, and runs once released. */
     const releaseLong = await holdExclusiveLock(node.lockFile);
     try {
       const spawnEnv: Record<string, string> = {};
@@ -332,11 +329,13 @@ describe('busy run-admissions lock waiting and pre-start exit contract', () => {
     /* Direct typed pre-start refusal inside runNodePlaceCli exits 75. */
     const typedLockExit = await runNodePlaceCli(
       ['--label', 'typed-lock', '--kind', 'test', '--', 'true'],
-      async () => {
-        throw new NodeStateLockTimeoutError(
-          'run-admissions',
-          new KernelFileLockTimeoutError('/tmp/run-admissions.lock', 10_000, null),
-        );
+      {
+        run: async () => {
+          throw new NodeStateLockTimeoutError(
+            'run-admissions',
+            new KernelFileLockTimeoutError('/tmp/run-admissions.lock', 10_000, null),
+          );
+        },
       },
     );
     expect(typedLockExit).toBe(75);
@@ -366,7 +365,7 @@ describe('busy run-admissions lock waiting and pre-start exit contract', () => {
         `import { enterRunQueue } from ${JSON.stringify(import.meta.resolve('../src/run/admission-queue.ts'))};
 const w = await enterRunQueue({ stateRoot: ${JSON.stringify(stateRoot)}, label: 'doomed-waiter', waitSeconds: 300 });
 console.log(w.waitId);
-await new Promise(() => {});`,
+setInterval(() => {}, 1_000);`,
       ],
       { stdout: 'pipe', stderr: 'pipe' },
     );
@@ -385,7 +384,7 @@ await new Promise(() => {});`,
     expect(await probeRunWaiterLease(stateRoot, waiterId)).toBe('released');
     expect(await readRunWaiters(stateRoot)).toEqual([]);
 
-    /* Legacy waiters without lease files use preProbed results inside ageRunWaiters with zero in-lock probe calls. */
+    /* Legacy waiters without lease files use preProbed results inside settleRunLine with zero in-lock probe calls. */
     const legacyRoot = await tempRoot('devkit-legacy-waiters-');
     const alivePids = new Set(Array.from({ length: 13 }, (_, index) => 8_000 + index));
     const seedProbe = {
@@ -411,7 +410,7 @@ await new Promise(() => {});`,
       ]),
     );
     let inLockProbeCalls = 0;
-    const aged = await ageRunWaiters(legacyRoot, {
+    const { line: aged } = await settleRunLine(legacyRoot, {
       preProbed,
       probeOwner: async (pid, recorded) => {
         inLockProbeCalls += 1;

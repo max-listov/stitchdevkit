@@ -298,7 +298,7 @@ test('first-host names every loss of the takeover and the route logging a node t
       surface: {
         ownership: {
           includeRoot: path.join(root, 'stitchdevkit-routes'),
-          exposureAddresses: {},
+          exposureAddresses: { public: '0.0.0.0' },
           ...(owned ? { logging } : {}),
           domainPolicies: [
             NodeRouteDomainPolicySchema.parse({

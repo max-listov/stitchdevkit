@@ -3,14 +3,11 @@ import path from 'node:path';
 import { requireProcess } from '../../../../test/fixtures/run-process.ts';
 import { writeSupplyPackage } from '../../../../test/fixtures/supply-package.ts';
 import type { TemporaryRoot } from '../../../../test/fixtures/temp-root.ts';
+import type { ConsumerInstallDeclaration } from '../../src/consumer-update/install.ts';
 import { MINIMUM_CONSUMER_RELEASE } from '../../src/consumer-update/owner-protocol.ts';
-import {
-  type ConsumerInstallDeclaration,
-  createSuiteManifest,
-  DEVKIT_PACKAGE_NAME,
-  fileSha256,
-  type SuitePackage,
-} from '../../src/index.ts';
+import { fileSha256 } from '../../src/file-sha256.ts';
+import { DEVKIT_PACKAGE_NAME } from '../../src/package-identity.ts';
+import { createSuiteManifest, type SuitePackage } from '../../src/suite.ts';
 import { createTestOrigin, publishSuite, type TestOrigin } from './signed-origin.ts';
 
 function minimumParts(): [number, number] {

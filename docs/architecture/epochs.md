@@ -32,7 +32,7 @@ a heading of a single form (the `slice` label; in the `en` vocabulary
 ``### Slice N — <name>, `YYYY-MM-DDTHH:MM:SSZ` ``), and, in a closed epoch, the `epochSummary`
 section (`## Epoch summary`, or `## Final record`). There is one active epoch per subject. The
 grammar is read by one parser in `stitchdevkit/primitives` (`parseEpochJournal`); its readers are
-`epoch status|check|context|due`, `devkit-quality epochs` and `--due`.
+`epoch status|check|context|due`, `devkit quality epochs` and `--due`.
 
 **The heading words are the repository's vocabulary.** The parser takes them from the passport's
 `rules.vocabulary` (keys `slice`, `audit`, `epochSummary`, `epochReleases`, see
@@ -40,7 +40,7 @@ grammar is read by one parser in `stitchdevkit/primitives` (`parseEpochJournal`)
 and `readEpochJournals(dir, vocabulary)` receive the vocabulary from the caller, and the parser
 itself does no input or output. The canonical slice form in a refusal is built by
 `canonicalSliceHeading(vocabulary)`. For a directory of journals in a repository that declares no
-vocabulary, `devkit-quality epochs` and `--due` refuse with `vocabulary-undeclared`, giving
+vocabulary, `devkit quality epochs` and `--due` refuse with `vocabulary-undeclared`, giving
 the exact declaration line. Journal lines are compared after NFC normalization.
 
 **The baseline** is one per deployment on the host: the same `epochId`, `startedAt`, `releaseSha`,
@@ -61,9 +61,9 @@ refusal, because a window from the wrong date gives plausible numbers about the 
 (`active.json` field `openedBy`, optional for compatibility with existing baselines) and writes
 both the frontmatter `participants` entry and the `opened by` table row. `epoch init` localizes
 the `_template-journal.md` and `_template-slice.md` headings and attribution labels
-(`opened by`, `conducted by`, `closed by`) from `rules.vocabulary`. `devkit-quality stamp --participant`
+(`opened by`, `conducted by`, `closed by`) from `rules.vocabulary`. `devkit quality stamp --participant`
 appends slice (`event: slice:<N>`) and closing (`event: close`) entries with the owner timezone
-clock, and `devkit-quality epochs` enforces opening, per-slice and closing attribution from
+clock, and `devkit quality epochs` enforces opening, per-slice and closing attribution from
 `rules.epochParticipantSince` in `.passport.json` while enforcing public/client privacy rules
 against `address`, `title` and `project` leaks.
 
@@ -71,7 +71,7 @@ against `address`, `title` and `project` leaks.
 
 One CLI, started from the project repository through the project's release runner
 (`bun scripts/release/runner.ts epoch <command>` via `runReleaseProjectCommand`, or
-`devkit-release epoch <command>` for a project that keeps only its declaration), reaches the host
+`devkit release epoch <command>` for a project that keeps only its declaration), reaches the host
 over ssh to `node-epoch`.
 
 The same subpath also supplies the parsing the CLI does on the host: `readEpochWindow` (the window
@@ -149,7 +149,7 @@ name is a refusal. `previousEpochId` and `openedBy` are `—` when absent.
 Passing `--participant` to `epoch open` includes `openedBy` in the `baseline-write` request;
 because `EpochOpenRequestSchema` on the node is strict, update `node-epoch` on the target host
 to `0.294.0` or later (`devkit update`) before calling `epoch open --participant`. Older host
-baselines (`active.json`) without `openedBy` remain readable without migration. `devkit-quality
+baselines (`active.json`) without `openedBy` remain readable without migration. `devkit quality
 stamp --participant ... docs/epochs/<journal>.md` appends slice (`event=slice:<N>`) or closing
 (`event=close`) rows and stamps `updated:` in the owner's timezone.
 
@@ -166,7 +166,7 @@ flowchart LR
   R -->|runs| P[scripts/epoch-probe.ts]
   R -->|Markdown or JSON| A
   A -->|slice, tasks| J
-  Q[devkit-quality epochs] -->|reads| J
+  Q[devkit quality epochs] -->|reads| J
   T[alarm: timer] -->|epochs . --due| Q
 ```
 
@@ -393,7 +393,7 @@ is possible in principle (Node has no `unlinkat`); truncation has no such window
 `node-epoch` is a node command that runs only as root (otherwise `epoch-requires-root`): it
 changes root-owned state (the baseline, the project logs). The repository side calls it over ssh
 in `BatchMode`, through DevKit's ssh builder (no forwarding, DevKit's own connection master, the
-declaration's `sshAgent`), and the connection to the host is the node alias of the deployment binding (`devkit-release bind`);
+declaration's `sshAgent`), and the connection to the host is the node alias of the deployment binding (`devkit release bind`);
 nothing resident is started, and there is no separate writer service. The command is part of the
 node multicall and of `NODE_COMMANDS`; it is **not** part of the remote readers' read-allowlist.
 It appeared with `NodeSurface` minor 4: an older node does not have the command, and the
@@ -427,27 +427,27 @@ answer shapes (to JSON and back).
 2. The release project declares `epochs` (an optional field): `extraLogs` — logs the node does not
    own, and `probe` — the path to the script with the project's numbers. The `epoch` command of the
    project's release runner reads it from that declaration: `bun scripts/release/runner.ts epoch
-   <command>` for a project with its own runner file, `devkit-release epoch <command>` for one that
+   <command>` for a project with its own runner file, `devkit release epoch <command>` for one that
    keeps only its declaration. There is no second entry file.
 3. `package.json` scripts: `epoch:status`, `epoch:context`, `epoch:open`, `epoch:check`,
    `epoch:due` (the runner's `epoch <command>`, as above). `init` prints them for the layout it
    finds and does not edit the
    project's `package.json`: the file belongs to the project, and only the project knows where its
    scripts go in it. The journal format check is connected to the project's `lint` with the line
-   `devkit-quality epochs .`.
+   `devkit quality epochs .`.
 4. Domain probe: replace the example in `scripts/epoch-probe.ts` with the project's queries (read
    only and aggregates) or do not declare `epochs.probe`.
 5. Node: `devkit update` to surface minor 4. The first epoch is `epoch open --subject <name>`; a
    project that already has an active journal uses `epoch open --adopt` (a journal in the old form
    first gets the epoch header: `scope`, `cadence`, `auditNotBefore`).
 6. Alarm (optional): `docs/operations/epoch-alarm/` — a oneshot unit and a daily timer;
-   `devkit-quality epochs . --due` decides (`0` not due, `10` due, `2` the journal cannot be
+   `devkit quality epochs . --due` decides (`0` not due, `10` due, `2` the journal cannot be
    read), and the project's command notifies (`EPOCH_NOTIFY_COMMAND`); a delivered reminder is the
    unit's success, while an undelivered one or an unreadable journal turns it red. systemd has its
    own `PATH`: the directories of `bun` and of the notification command are given in the unit
    explicitly.
 
-The journal format is checked by `devkit-quality epochs [root]` (`--epochs-dir`,
+The journal format is checked by `devkit quality epochs [root]` (`--epochs-dir`,
 `--backlog-roots`) together with the backlog: the slice heading, the header with its required
 fields, the numbers and order of slices, the release table, and that the tasks named in the slices
 of the active journal exist (references to another repository are counted but not resolved; a

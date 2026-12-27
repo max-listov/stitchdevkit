@@ -4,7 +4,7 @@ import { mkdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import type { CommandOutcome } from '../../src/command.ts';
-import { bunApi, bunWorker, defineApp } from '../src/app/index.ts';
+import { bunApi, bunWorker, defineApp } from '../src/app/define-app.ts';
 import { parsePlistDict } from '../src/desktop/plist.ts';
 import { type DevStandRunnerRefusal, defineDevStand } from '../src/dev-stand/contract.ts';
 import { devStandFromApp } from '../src/dev-stand/from-app.ts';
@@ -15,6 +15,7 @@ import { parseDevStandOwnership } from '../src/dev-stand/ownership-section.ts';
 import { applyDevStand, explainDevStand } from '../src/dev-stand/reconcile.ts';
 import { discoverManagedSystemdDevStands } from '../src/host-apps/dev-stand-discovery.ts';
 import { discoverManagedLaunchdDevStands } from '../src/host-apps/launchd-dev-stand-discovery.ts';
+import { NODE_SETTINGS_FILE } from '../src/node/settings/places.ts';
 import { LAUNCHCTL_NO_SUCH_SERVICE } from '../src/supervisor/launchd-managed-agent.ts';
 import { parseLaunchdDevStandOwnership } from '../src/supervisor/launchd-managed-ownership.ts';
 import { devStandLaunchdPlistFilename } from '../src/supervisor/launchd-managed-plist.ts';
@@ -135,6 +136,7 @@ function createFakeDriver(input: {
       status: 'unmanaged',
       observedAt: '2026-12-19T18:00:00.000Z',
     }),
+    probePort: async () => 'free',
     listeningPorts: async () => [],
     listeningPortsForPid: async () => [],
     now: () => new Date('2026-12-19T18:00:00.000Z'),
@@ -210,6 +212,25 @@ describe('multi-profile cross-platform dev stands', () => {
         ],
       }),
     ).toThrow('processType');
+
+    // Negative: processName is at most as long as macOS shows
+    const named = (platforms: ('linux' | 'darwin')[], processName: string) => () =>
+      defineDevStand({
+        id: 'studio',
+        roles: [
+          {
+            id: 'api',
+            platforms,
+            processName,
+            cwd: '.',
+            command: { executable: 'bun', args: ['run', 'api'] },
+            memoryPause: { mode: 'keep', reason: 'test' },
+          },
+        ],
+      });
+    expect(named(['linux', 'darwin'], 'a'.repeat(31))).not.toThrow();
+    expect(named(['linux', 'darwin'], 'a'.repeat(32))).toThrow('processName');
+    expect(named(['linux'], 'api')).not.toThrow();
 
     // Negative: missing memoryPause on linux-capable role refused
     expect(() =>
@@ -367,6 +388,7 @@ describe('multi-profile cross-platform dev stands', () => {
           profiles: ['mobile'],
           dependsOn: ['shared'],
           processType: 'Interactive',
+          processName: 'mobile-short',
           cwd: '.',
           command: { executable: 'bun', args: ['run', 'mobile'] },
           memoryPause: { mode: 'pausable', reason: 'mobile' },
@@ -431,7 +453,7 @@ describe('multi-profile cross-platform dev stands', () => {
       ).isFile(),
     ).toBe(true);
     const releaseMemoryText = await readFile(
-      path.join(linuxDriver.policyDir, 'release-memory.json'),
+      path.join(linuxDriver.policyDir, NODE_SETTINGS_FILE),
       'utf8',
     );
     expect(releaseMemoryText).toContain('multi-mobile-dev.service');
@@ -460,6 +482,9 @@ describe('multi-profile cross-platform dev stands', () => {
     );
     const mobilePlistXml = await readFile(mobilePlistFile, 'utf8');
     const webPlistXml = await readFile(webPlistFile, 'utf8');
+    expect(mobilePlistXml).toMatch(
+      /<key>DEVKIT_PROCESS_NAME<\/key>\s*<string>mobile-short<\/string>/u,
+    );
     expect(parsePlistDict(mobilePlistXml).get('ProcessType')).toEqual({
       kind: 'string',
       value: 'Interactive',
@@ -571,7 +596,12 @@ describe('multi-profile cross-platform dev stands', () => {
         }),
         'mac-proxy': bunApi({
           dir: '.',
-          dev: { platforms: ['darwin'], processType: 'Interactive', boot: 'manual' },
+          dev: {
+            platforms: ['darwin'],
+            processType: 'Interactive',
+            processName: 'proxy',
+            boot: 'manual',
+          },
         }),
         worker: bunWorker({
           dir: '.',
@@ -605,6 +635,7 @@ describe('multi-profile cross-platform dev stands', () => {
     expect(macStand.declaration.roles.map((r) => r.id)).toEqual(['mac-proxy', 'worker']);
     expect(Object.keys(macStand.issuedPorts)).toEqual(['mac-proxy']);
     expect(macStand.declaration.roles[0]?.processType).toBe('Interactive');
+    expect(macStand.declaration.roles[0]?.processName).toBe('proxy');
     expect(macStand.declaration.roles[0]?.boot).toBe('manual');
     expect(macStand.declaration.roles[0]?.memoryPause).toBeUndefined();
   });

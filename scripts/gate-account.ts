@@ -1,6 +1,7 @@
 import { cp, mkdir, readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { requireExitZero, runFiniteCommand } from 'stitchdevkit';
+import { requireExitZero, runFiniteCommand } from '../packages/sdk/src/command.ts';
+import { runHomeFolder } from '../packages/sdk/src/devkit-folders.ts';
 import { readReleasePublisherProfile } from './release/publisher.ts';
 
 /**
@@ -116,7 +117,7 @@ export function asGateAccount(
     '--',
     'env',
     `HOME=${input.home}`,
-    `XDG_STATE_HOME=${path.join(input.home, '.local/state')}`,
+    `XDG_STATE_HOME=${runHomeFolder('state', { HOME: input.home })}`,
     `USER=${input.account}`,
     `LOGNAME=${input.account}`,
     ...argv,

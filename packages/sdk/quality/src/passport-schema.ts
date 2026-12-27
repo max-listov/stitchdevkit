@@ -50,6 +50,7 @@ import {
   retiredFieldOrderOwnFields,
 } from './repository-layout-schema.ts';
 import { RuleFilesDeclarationSchema } from './rule-files-declaration.ts';
+import { isReplacedTaskField, repeatsSuiteRequirement } from './task-header-fields.ts';
 import { VirtualModuleDeclarationSchema } from './virtual-module-contract.ts';
 
 /*
@@ -221,17 +222,17 @@ export const PassportRulesSchema = z.strictObject({
   writeStages: z.array(BacklogStageSchema).min(1).optional(),
   /** Rules this repository defers, by file name, each with its reason; every other shipped rule applies. */
   deferred: DeferredRulesSchema.optional(),
-  /** What `devkit-quality check` scans; declared once here instead of in a script. */
+  /** What `devkit quality check` scans; declared once here instead of in a script. */
   scan: QualityScanSchema.optional(),
   /** Workspace packages explicitly permitted to declare their own `"version"` field. */
   workspaceVersions: WorkspaceVersionsDeclarationSchema.optional(),
-  /** The module with the schemas of the document blocks this repository defines. */
+  /** The document blocks this repository defines, and the places where its program shows documents. */
   documentBlocks: DocumentBlocksDeclarationSchema.optional(),
   /** Opt-in: the scripts documents and comments are written in. */
   proseScripts: ProseScriptsSchema.optional(),
   /** Retired with the exceptions it listed; read only to be refused with the way out. */
   englishText: z.unknown().optional(),
-  /** Declarative dependency pins with mandatory reasons, enforced by quality checks and `devkit-deps upgrade`. */
+  /** Declarative dependency pins with mandatory reasons, enforced by quality checks and `devkit deps upgrade`. */
   dependencies: DependenciesPolicySchema.optional(),
   /** Optional opt-in strict-signal boundaries for external readers and collectors. */
   strictSignals: StrictSignalsProfileSchema.optional(),
@@ -287,7 +288,7 @@ const PassportShape = z.strictObject({
       documentationRoots: DeclaredDocumentationRootsSchema.optional(),
       backlogRoots: DeclaredBacklogRootsSchema.optional(),
       surfaces: z.array(RepositorySurfaceSchema).min(1).max(256).optional(),
-      /** Files of rules whose quoted paths must exist; `devkit-quality rule-links` checks them. */
+      /** Files of rules whose quoted paths must exist; `devkit quality rule-links` checks them. */
       ruleFiles: RuleFilesDeclarationSchema.optional(),
     })
     .optional(),
@@ -385,6 +386,14 @@ export const PassportSchema = PassportShape.superRefine((declaration, context) =
       code: 'custom',
       path: ['rules', 'headerFields', index, 'field'],
       message: `${field} is declared in rules.referenceFields, which already places it beside the references; remove the entry`,
+    });
+  });
+  declaration.rules?.requiredFields?.forEach((required, index) => {
+    if (!repeatsSuiteRequirement(required)) return;
+    context.addIssue({
+      code: 'custom',
+      path: ['rules', 'requiredFields', index, 'field'],
+      message: `${required.field} ${isReplacedTaskField(required.field) ? 'is a field of closed tasks only: an open one says it in description' : 'is required of every task by the suite'}; remove the entry, or let \`devkit quality backlog --write\` remove it`,
     });
   });
   if (declaration.rules?.englishText !== undefined)

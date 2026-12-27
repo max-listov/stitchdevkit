@@ -18,13 +18,15 @@ import {
 import {
   type LibraryReleaseDeclaration,
   libraryDeclarationRefusal,
-  libraryReleaseStages,
   type NodeSignedAssets,
+  type WorkflowUnsignedAssets,
+} from '../src/library/contract.ts';
+import {
   resolveLibraryTags,
   runLibraryRelease,
   runLibraryStage,
-  type WorkflowUnsignedAssets,
-} from '../src/library/index.ts';
+} from '../src/library/release.ts';
+import { libraryReleaseStages } from '../src/library/stage-plan.ts';
 import {
   type ConductedPublication,
   type ConductedTransition,

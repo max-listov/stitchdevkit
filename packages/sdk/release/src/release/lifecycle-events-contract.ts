@@ -9,11 +9,14 @@ import {
   StrictReleaseTimingBreakdownSchema,
 } from '../../../src/release-observability.ts';
 import { GitShaSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
-import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
+import {
+  ReleaseInvocationIdSchema,
+  ReleaseObservationIdentitySchema,
+} from '../contract/observation.ts';
 import { AbandonmentSchema } from '../engine/abandonment-contract.ts';
 import { ReleasePlannedStagesSchema } from '../engine/planned-stages.ts';
 import { RecordedRecoveryReasonSchema } from '../engine/recovery-reason.ts';
-import { ReleaseInvocationIdSchema, ReleaseStageSchema } from '../engine/schema-core.ts';
+import { ReleaseStageSchema } from '../engine/schema-core.ts';
 import { ReleaseLiveLogReferenceSchema } from '../node/read/read-cursors.ts';
 import { ObservationProcessActivationEvidenceSchema } from '../process/observation-process-activation.ts';
 import { ProcessActivationEvidenceSchema } from '../process/process-activation.ts';

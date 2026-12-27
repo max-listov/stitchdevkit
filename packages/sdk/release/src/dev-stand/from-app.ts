@@ -1,8 +1,14 @@
 import path from 'node:path';
 import { readTextOrNull, statOrNull } from '../../../src/fs-presence.ts';
 import { parseJsonOrNull } from '../../../src/json-text.ts';
-import { type AppRole, appHealthSpec } from '../app/app-schemas.ts';
+import {
+  type AppRole,
+  appHealthSpec,
+  isHttpRole,
+  isStaticSite,
+} from '../app/app-schemas.ts';
 import { type AppDeclaration, AppDeclarationSchema } from '../app/define-app.ts';
+import { roleAddressEnvironment } from '../app/role-addresses.ts';
 import type { ReleaseObservationIdentity } from '../contract/observation.ts';
 import {
   type DevStandCommand,
@@ -12,11 +18,14 @@ import {
   defineDevStand,
   formatDevStandZodIssues,
 } from './contract.ts';
+import { appStandAddresses } from './from-app-addresses.ts';
+import { standDatabase } from './from-app-database.ts';
 import {
   listeningPortEnvironmentName,
   resolveAppDevelopmentPorts,
 } from './from-app-ports.ts';
 import { extractDevStandLifecycle } from './lifecycle-contract.ts';
+import type { DevStandPage } from './open-page.ts';
 import {
   type DevStandDeploymentEnvironment,
   devStandRoleSupportsPlatform,
@@ -163,7 +172,7 @@ async function defaultBunSourceEntry(
   projectRoot: string,
   role: AppRole,
 ): Promise<string> {
-  if (role.entry !== undefined) {
+  if (!isStaticSite(role) && role.entry !== undefined) {
     const base = path.posix.basename(role.entry).replace(/\.(?:m?js|cjs)$/u, '.ts');
     const candidate = path.posix.join('src', base);
     const stat = await statOrNull(path.join(projectRoot, role.dir, candidate));
@@ -219,6 +228,16 @@ async function resolveRoleDevCommand(input: {
   if (role.preset === 'nextApp') {
     return { executable: 'bun', args: ['x', '--no-install', 'next', 'dev'] };
   }
+  if (isStaticSite(role)) {
+    const page = await statOrNull(path.join(projectRoot, role.dir, 'index.html'));
+    if (!page?.isFile())
+      throw new DevStandRunnerRefusal(
+        'dev-stand-declaration-invalid',
+        `site "${roleId}" has neither a "dev" script in ${role.dir}/package.json nor ${path.posix.join(role.dir, 'index.html')} for Bun to serve; add one of them`,
+      );
+    /* Bun reads the pattern itself and serves each page at its address, rebuilding it on change. */
+    return { executable: 'bun', args: ['./**/*.html', '--hostname=127.0.0.1'] };
+  }
   const sourceEntry = await defaultBunSourceEntry(projectRoot, role);
   return { executable: 'bun', args: ['--watch', sourceEntry] };
 }
@@ -226,7 +245,7 @@ async function resolveRoleDevCommand(input: {
 /**
  * Derive a full `DevStandDeclaration` directly from a `devkit.config.ts` (`defineApp`) export.
  *
- * Listening roles (`bunApi`, `nextApp`) receive node-reserved ports under `profile: 'development'`
+ * Listening roles (`bunApi`, `nextApp`, `staticSite`) receive node-reserved ports under `profile: 'development'`
  * and automatic loopback HTTP readiness checks built from the reserved port and each role's `health`.
  */
 export async function devStandFromApp(input: {
@@ -240,6 +259,7 @@ export async function devStandFromApp(input: {
   declaration: DevStandDeclaration;
   identity: ReleaseObservationIdentity;
   issuedPorts: Record<string, number>;
+  page: DevStandPage | null;
 }> {
   const parsed = AppDeclarationSchema.safeParse(input.candidate);
   if (!parsed.success) {
@@ -283,41 +303,23 @@ export async function devStandFromApp(input: {
   const rootEnvStat = await statOrNull(path.join(input.projectRoot, '.env'));
   const standEnvFile = app.dev?.envFile ?? (rootEnvStat?.isFile() ? '.env' : undefined);
   const plainEnv = app.env?.plain ?? {};
+  const addresses = await appStandAddresses({
+    projectRoot: input.projectRoot,
+    environment: deploymentEnvironment,
+    ports: issuedPorts,
+  });
 
   const roles: Parameters<typeof defineDevStand>[0]['roles'] = [];
-  const injectPrismaGenerate =
-    app.migrate !== undefined &&
-    !roleEntries.some(([roleId]) => roleId === 'prisma-generate');
-  if (injectPrismaGenerate && app.migrate !== undefined) {
-    const prismaArgs = [
-      'x',
-      '--no-install',
-      'devkit',
-      'prisma',
-      'generate',
-      ...(app.migrate.schema !== undefined
-        ? ['--schema', app.migrate.schema]
-        : app.migrate.config !== undefined
-          ? ['--config', app.migrate.config]
-          : app.migrate.dir !== '.'
-            ? ['--cwd', app.migrate.dir]
-            : []),
-      ...(app.migrate.schema !== undefined && app.migrate.config !== undefined
-        ? ['--config', app.migrate.config]
-        : []),
-    ];
-    roles.push({
-      id: 'prisma-generate',
-      cwd: '.',
-      command: { executable: 'bun', args: prismaArgs },
-      job: { timeoutMs: 120_000 },
-      memoryPause: {
-        mode: 'keep',
-        reason:
-          'One-shot Prisma client generation must not re-run when heavy runs restore paused services',
-      },
-    });
-  }
+  const database =
+    app.migrate === undefined
+      ? null
+      : standDatabase(app.migrate, input.projectRoot, plainEnv);
+  /* A role of the same name is the project's own way to do that work. */
+  const databaseJob =
+    database !== null && !roleEntries.some(([roleId]) => roleId === database.job.id)
+      ? database.job
+      : null;
+  if (databaseJob !== null) roles.push(databaseJob);
   for (const [roleId, role] of roleEntries) {
     const devConfig =
       typeof role.dev === 'string' ? { command: role.dev } : (role.dev ?? {});
@@ -327,18 +329,22 @@ export async function devStandFromApp(input: {
       role,
       declaredCommand: devConfig.command,
     });
+    const served = isStaticSite(role) ? undefined : role;
     const portVar = listeningPortEnvironmentName(role);
     const port = issuedPorts[roleId];
     const environment: Record<string, string> = {
+      ...roleAddressEnvironment(roleId, addresses),
+      ...(database?.environment ?? {}),
       ...plainEnv,
-      ...(role.env ?? {}),
+      ...(served?.env ?? {}),
       ...(devConfig.environment ?? {}),
       ...(port !== undefined && portVar !== undefined ? { [portVar]: String(port) } : {}),
     };
     let readiness: DevStandRole['readiness'];
-    const healthSpec =
-      role.preset === 'bunApi' || role.preset === 'nextApp'
-        ? appHealthSpec(role.health)
+    const healthSpec = isHttpRole(role)
+      ? appHealthSpec(role.health)
+      : isStaticSite(role)
+        ? appHealthSpec('/')
         : undefined;
     const readinessHeaders = devConfig.readiness?.headers ?? healthSpec?.headers;
     if (devConfig.readiness?.url !== undefined) {
@@ -370,7 +376,7 @@ export async function devStandFromApp(input: {
               reason: `${app.id} ${roleId} local development role`,
             };
     const dependsOn = [
-      ...(injectPrismaGenerate ? ['prisma-generate'] : []),
+      ...(databaseJob !== null ? [databaseJob.id] : []),
       ...(devConfig.after ?? []),
     ];
     roles.push({
@@ -383,13 +389,16 @@ export async function devStandFromApp(input: {
       ...(devConfig.processType !== undefined
         ? { processType: devConfig.processType }
         : {}),
+      ...(devConfig.processName !== undefined
+        ? { processName: devConfig.processName }
+        : {}),
       ...(devConfig.boot !== undefined ? { boot: devConfig.boot } : {}),
       cwd: role.dir,
       command,
       ...(devConfig.envFile !== undefined ? { envFile: devConfig.envFile } : {}),
       ...(Object.keys(environment).length > 0 ? { environment } : {}),
       ...(devConfig.memoryMb !== undefined ? { memoryMb: devConfig.memoryMb } : {}),
-      stopTimeoutMs: devConfig.stopTimeoutMs ?? role.stopMs ?? 15_000,
+      stopTimeoutMs: devConfig.stopTimeoutMs ?? served?.stopMs ?? 15_000,
       ...(dependsOn.length > 0 ? { dependsOn } : {}),
       ...(memoryPause !== undefined ? { memoryPause } : {}),
       ...(readiness !== undefined ? { readiness } : {}),
@@ -407,5 +416,23 @@ export async function devStandFromApp(input: {
     ...(lifecycle !== undefined ? lifecycle : {}),
     roles,
   });
-  return { declaration, identity, issuedPorts };
+  const listening = roleEntries.filter(([roleId]) => addresses[roleId] !== undefined);
+  /* A person opens the site; an application without one is reached at its first role. */
+  const page = (listening.find(
+    ([, role]) => role.preset === 'nextApp' || isStaticSite(role),
+  ) ?? listening[0])?.[0];
+  const address = page === undefined ? undefined : addresses[page];
+  return {
+    declaration,
+    identity,
+    issuedPorts,
+    page:
+      page === undefined || address === undefined
+        ? null
+        : {
+            roleId: page,
+            address: address.public ?? address.local,
+            local: address.local,
+          },
+  };
 }

@@ -1,7 +1,6 @@
 import { createServiceFetch, type WireClient } from '@stitchwire/client';
 import { z } from 'zod';
 import type { NodeReadDelivery } from '../read/read-only-client.ts';
-import { ResidentNodeReadWireResponseSchema } from '../resident/node-read-contract.ts';
 import { requestHostAppsSnapshot } from '../resident/node-read-snapshot-encoding.ts';
 import {
   createServiceOperationStream,
@@ -45,7 +44,8 @@ export function createNodeObservationWireDelivery(input: {
       ({ status, body }) =>
         status === 400 && OldSnapshotInputRefusalSchema.safeParse(body).success,
     );
-    return ResidentNodeReadWireResponseSchema.parse(response.body);
+    /* Read by the client, which takes a field of a later node; the schema of the node that writes does not. */
+    return response.body;
   };
   Object.defineProperty(delivery, 'maxResponseBytes', {
     value: Math.max(

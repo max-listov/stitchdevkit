@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { withSitesAsParts } from '../src/app/app-static-sites.ts';
 import { replayedAppTree } from '../src/app/app-tree.ts';
 import {
   bunApi,
@@ -24,6 +25,7 @@ function sampleTree(options?: {
 }) {
   const rootManifest = JSON.stringify({
     name: 'multi-env-app',
+    release: { kind: 'patch', audience: [], migration: '' },
     workspaces: ['packages/*'],
     scripts: options?.rootScripts ?? {
       check: 'true',
@@ -341,7 +343,7 @@ describe('defineApp multi-env parity, static parts, probes, epochs, retention, a
 
     /* Directly verify static part domain is included in derived availabilityTargets (falsifies expand-app-traffic). */
     const derived = deriveRoutesAndAvailability({
-      app,
+      app: withSitesAsParts(app),
       environment: 'production',
       placements: [
         { domain: 'api.example.com', environment: 'production', target: 'api' },
@@ -376,7 +378,7 @@ describe('defineApp multi-env parity, static parts, probes, epochs, retention, a
       ],
     });
     const staticOnlyTraffic = deriveRoutesAndAvailability({
-      app: staticOnlyApp,
+      app: withSitesAsParts(staticOnlyApp),
       environment: 'production',
       placements: [{ domain: 'example.com', environment: 'production', target: 'web' }],
       routesNotApplicable: undefined,
@@ -386,7 +388,7 @@ describe('defineApp multi-env parity, static parts, probes, epochs, retention, a
     ]);
     expect(staticOnlyTraffic.availabilityMeasurement?.probeId).toBe('public-web');
     const staticNotApplicable = deriveRoutesAndAvailability({
-      app: { ...staticOnlyApp, probes: undefined },
+      app: withSitesAsParts({ ...staticOnlyApp, probes: undefined }),
       environment: 'production',
       placements: [],
       routesNotApplicable: 'behind private mesh',

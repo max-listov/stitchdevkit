@@ -19,7 +19,7 @@ import { type CliCommand, refuse, resolvePath } from './cli-context.ts';
 export const runReplyTo: CliCommand = async (context) => {
   const file = context.paths[0];
   if (!file || context.paths.length > 1) {
-    return refuse(context, 'Usage: devkit-quality reply-to <task file>', 2);
+    return refuse(context, 'Usage: devkit quality reply-to <task file>', 2);
   }
   const source = await Bun.file(resolvePath(context, file)).text();
   const header = frontmatterHeader(source);

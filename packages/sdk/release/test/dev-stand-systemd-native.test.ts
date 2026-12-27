@@ -1,5 +1,5 @@
 import { expect } from 'bun:test';
-import { chmod, readFile, realpath, rm } from 'node:fs/promises';
+import { chmod, readFile, readlink, realpath, rm } from 'node:fs/promises';
 import path from 'node:path';
 import {
   missingFrom,
@@ -13,13 +13,15 @@ import {
 import { requireProcess, runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
-import { runFiniteCommand, writeFileExactMode } from '../../src/index.ts';
+import { runFiniteCommand } from '../../src/command.ts';
+import { writeFileExactMode } from '../../src/exact-mode-file.ts';
 import { RuntimeDefinitionSchema } from '../src/contract/runtime-owner.ts';
 import { type DevStandDeclaration, defineDevStand } from '../src/dev-stand/contract.ts';
 import { createDefaultDevStandHostDriver } from '../src/dev-stand/host-driver.ts';
 import { upDevStand } from '../src/dev-stand/lifecycle.ts';
 import { downDevStand } from '../src/dev-stand/lifecycle-down.ts';
 import { statusDevStand } from '../src/dev-stand/observe.ts';
+import { applyDevStand } from '../src/dev-stand/reconcile.ts';
 import { removeDevStand } from '../src/dev-stand/remove.ts';
 import { createDefaultHostAppsDriver } from '../src/host-apps/systemd-driver.ts';
 import { systemdDurationUsec } from '../src/host-apps/systemd-observation.ts';
@@ -34,7 +36,7 @@ import {
 } from './fixtures/real-systemd-release.ts';
 
 /*
- * A DEV stand on the host's real systemd: the units `devkit-dev` renders and starts, in the slice
+ * A DEV stand on the host's real systemd: the units `devkit dev` renders and starts, in the slice
  * they declare, running as an account without root, and brought back by the memory-pause control
  * after systemd gave up on them. The units, the slice and the repository carry `devkit-probe-`.
  */
@@ -149,10 +151,13 @@ async function probeStand(
    * The units go where systemd reads them; the node's policy and state are this run's alone,
    * because the host's are not the test's to change.
    */
+  /* The links that name the processes lie here, and the account of the stand starts through them. */
+  const stateRoot = await roots.shortRoot('devkit-probe-state-');
+  await chmod(stateRoot, 0o755);
   const driver = createDefaultDevStandHostDriver({
     systemdUnitDir: '/etc/systemd/system',
     policyDir: await roots('dev-stand-policy-'),
-    stateRoot: await roots('dev-stand-state-'),
+    stateRoot,
   });
   return {
     repo,
@@ -164,7 +169,7 @@ async function probeStand(
 }
 
 /**
- * Removes the stand through the product, then its slice, which `devkit-dev remove` keeps by
+ * Removes the stand through the product, then its slice, which `devkit dev remove` keeps by
  * design, and the parent slices systemd made for its name when nothing else lives in them.
  */
 async function removeProbeStand(stand: ProbeStand, parentsBefore: string[]) {
@@ -231,6 +236,17 @@ async function spendStartLimit(
   }
 }
 
+/** The units of every role: `up` writes only the roles it is asked for and what they need. */
+const installWholeStand = (stand: Awaited<ReturnType<typeof probeStand>>) =>
+  applyDevStand({
+    declaration: stand.declaration,
+    repoRoot: stand.repo,
+    driver: stand.driver,
+    user: PROBE_ACCOUNT.user,
+    group: PROBE_ACCOUNT.group,
+    bunPath: stand.bunPath,
+  });
+
 async function activeParents(slice: string): Promise<string[]> {
   const active: string[] = [];
   for (const parent of sliceCgroupPath(slice).split('/').slice(0, -1))
@@ -245,6 +261,7 @@ nativeTest(
     const parentsBefore = await activeParents(stand.declaration.slice);
     await adoptProbeUnits(standUnits(stand));
     try {
+      await installWholeStand(stand);
       await upDevStand({
         declaration: stand.declaration,
         repoRoot: stand.repo,
@@ -260,6 +277,12 @@ nativeTest(
         expect(await unitProperty(unit, 'ActiveState')).toBe('active');
         expect(await unitProperty(unit, 'Slice')).toBe(slice);
         expect(await unitProperty(unit, 'User')).toBe(PROBE_ACCOUNT.user);
+        /* `ps` and `top` show the name of the service; the kernel keeps its first 15 characters. */
+        const pid = await unitProperty(unit, 'MainPID');
+        expect((await readFile(`/proc/${pid}/comm`, 'utf8')).trim()).toBe(
+          unit.replace('.service', '').slice(0, 15),
+        );
+        expect(await readlink(`/proc/${pid}/exe`)).toBe(stand.bunPath);
         /* The kernel's own placement, under the nested path the name implies. */
         expect(await unitProperty(unit, 'ControlGroup')).toBe(
           `/${sliceCgroupPath(slice)}/${unit}`,
@@ -278,7 +301,7 @@ nativeTest(
 );
 
 nativeTest(
-  'a role whose unit was rewritten with another one runs the new definition at its own `up`',
+  'a role whose unit another role left behind runs the new definition at its own `up`',
   async () => {
     const stand = await probeStand();
     const parentsBefore = await activeParents(stand.declaration.slice);
@@ -327,9 +350,10 @@ nativeTest(
         'PROBE_MODE=after',
         null,
       ]);
+      /* The start of one role leaves the unit of the other as it is. */
       expect(await earlier()).toEqual([
         ['in-sync', false],
-        ['in-sync', true],
+        ['drifted', false],
       ]);
       await up(changed, ['web']);
       expect(await modeOf('web')).toBe('PROBE_MODE=after');
@@ -466,6 +490,7 @@ nativeTest(
       },
     ];
     try {
+      await installWholeStand(stand);
       await up(['api']);
       /*
        * Started without its ready marker, each unit fails at once and is restarted until systemd's

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { AtomicFilePublicationError, writeFileAtomic } from 'stitchkit/files';
 import { observeProcessInstance, probeProcessOwner } from 'stitchkit/process';
 import { sha256Hex } from '../../../src/canonical-json.ts';
-import { mkdirExactMode } from '../../../src/index.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import { withNodeStateLock } from '../node/state-lock.ts';
 import { measureRunDisk } from '../run/admission-disk.ts';
 import {

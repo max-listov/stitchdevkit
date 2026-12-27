@@ -57,12 +57,15 @@ async function controlGroupProcesses(directory: string): Promise<number[]> {
 /**
  * The TCP ports the processes of a unit's control group listen on, read from the kernel's own
  * tables: which sockets listen, and which of them a process of the group holds. A process that
- * ends while it is read is passed over; a group that is gone has no ports.
+ * ends while it is read is passed over; a group that is gone has no ports. `null` when the kernel
+ * does not show the sockets of a process to this account, as in a container without
+ * `CAP_SYS_PTRACE`: that is not the answer that it listens on none.
  */
 export async function readControlGroupListeningPorts(
   controlGroup: string,
   roots: { cgroupRoot?: string; netRoot?: string } = {},
-): Promise<number[]> {
+  descriptorsOf: typeof listProcessDescriptors = listProcessDescriptors,
+): Promise<number[] | null> {
   const directory = path.join(roots.cgroupRoot ?? '/sys/fs/cgroup', controlGroup);
   const [pids, byInode] = await Promise.all([
     controlGroupProcesses(directory),
@@ -70,10 +73,12 @@ export async function readControlGroupListeningPorts(
   ]);
   const ports = new Set<number>();
   for (const pid of pids) {
-    const descriptors = await listProcessDescriptors(pid);
+    const descriptors = await descriptorsOf(pid);
+    if (descriptors.state === 'refused') return null;
     if (descriptors.state !== 'read') continue;
     for (const descriptor of descriptors.value) {
       const target = await readDescriptorTarget(pid, descriptor);
+      if (target.state === 'refused') return null;
       if (target.state !== 'read') continue;
       const inode = SOCKET_LINK.exec(target.value)?.[1];
       const port = inode === undefined ? undefined : byInode.get(inode);
@@ -143,7 +148,8 @@ export function parseLsofListeningPorts(stdout: string): number[] {
 
 /**
  * The TCP ports a macOS process tree rooted at `rootPid` listens on, read via `ps` + `lsof`.
- * Returns `[]` cleanly when the process tree has already exited or listens on no TCP sockets.
+ * Returns `[]` when the process tree has already exited or listens on no TCP sockets, and `null`
+ * when either program did not answer.
  */
 export async function readProcessTreeListeningPortsDarwin(
   rootPid: number,
@@ -153,7 +159,7 @@ export async function readProcessTreeListeningPortsDarwin(
       pids: readonly number[],
     ) => Promise<{ readonly exitCode: number | null; readonly stdout: string }>;
   },
-): Promise<number[]> {
+): Promise<number[] | null> {
   if (!Number.isSafeInteger(rootPid) || rootPid <= 0) return [];
   let psTable: string;
   try {
@@ -167,12 +173,12 @@ export async function readProcessTreeListeningPortsDarwin(
         output: { capture: { maxBytes: DARWIN_PORT_PROBE_MAX_BYTES } },
         timeoutMs: DARWIN_PORT_PROBE_TIMEOUT_MS,
       });
-      if (outcome.exitCode !== 0) return [];
+      if (outcome.exitCode !== 0) return null;
       psTable = commandText(outcome, 'stdout', { trim: false, invalid: 'replace' });
     }
   } catch {
-    // tolerates: `ps` failed or timed out while probing transient process tree; report no ports.
-    return [];
+    // tolerates: `ps` failed or timed out, so nothing is known of the tree.
+    return null;
   }
 
   const pids = collectDarwinProcessTreePids(rootPid, psTable);
@@ -202,8 +208,8 @@ export async function readProcessTreeListeningPortsDarwin(
       lsofStdout = commandText(outcome, 'stdout', { trim: false, invalid: 'replace' });
     }
   } catch {
-    // tolerates: `lsof` failed or process tree exited while probing; report no listening ports.
-    return [];
+    // tolerates: `lsof` failed or timed out, so nothing is known of the ports.
+    return null;
   }
   if (lsofStdout.trim().length === 0) return [];
   return parseLsofListeningPorts(lsofStdout);

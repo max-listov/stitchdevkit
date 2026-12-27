@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import type { runFiniteCommand } from '../../../../src/index.ts';
-import { parseJsonOrNull } from '../../../../src/index.ts';
+import type { runFiniteCommand } from '../../../../src/command.ts';
+import { parseJsonOrNull } from '../../../../src/json-text.ts';
 import type { RuntimeTargetLogStream } from '../owner/owner-inputs.ts';
 import {
   type RuntimeTargetLogSlice,

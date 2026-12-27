@@ -4,6 +4,7 @@ import { createWireClient, WireClientError } from '@stitchwire/client';
 import { LOCAL_API_VERSION } from '@stitchwire/client/contracts';
 import { UnixClientTransportError } from 'stitchkit/server';
 import { absentPath, temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { DEV_SDK_VERSION_PATTERN } from '../../src/dev-sdk/contract.ts';
 import {
   DependencyMetadataSchema,
   installedDependency,
@@ -30,7 +31,12 @@ test('the published Door 7 client shares the SDK installation of each peer', asy
     const wirePeer = await installedDependency(name, wire.root);
     if (!range || !sdkPeer || !wirePeer) throw new Error(`Missing client peer: ${name}`);
     expect(wirePeer.root).toBe(sdkPeer.root);
-    expect(Bun.semver.satisfies(sdkPeer.metadata.version, range)).toBe(true);
+    /* A dev build stands in for the release the pin names, and no range admits its own number. */
+    const installed = sdkPeer.metadata.version;
+    const release = DEV_SDK_VERSION_PATTERN.test(installed)
+      ? (sdk.dependencies[name] ?? installed)
+      : installed;
+    expect(Bun.semver.satisfies(release, range)).toBe(true);
   }
 });
 

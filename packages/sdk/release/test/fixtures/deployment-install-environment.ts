@@ -1,5 +1,5 @@
 import { expect } from 'bun:test';
-import { mkdir, readdir, readFile, readlink, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, readlink, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { fileSha256, lstatOrNull } from 'stitchdevkit';
 import { git } from '../../../../../test/fixtures/git.ts';
@@ -21,7 +21,6 @@ import { packReleaseArtifact } from '../../src/engine/release-artifact.ts';
 import { assignNodeIdentity } from '../../src/host-apps/node-identity.ts';
 import { hostAppsPlatformPaths } from '../../src/host-apps/paths.ts';
 import { HostAppsProfileSchema } from '../../src/host-apps/profile.ts';
-import { NODE_PROFILE_FILE } from '../../src/node/policy/node-profile-contract.ts';
 import { inspectProductRelease } from '../../src/product/product-release-preflight.ts';
 import {
   initializeProductReleaseRegistry,
@@ -31,6 +30,7 @@ import { ReleaseUnitSchema } from '../../src/release/unit-contract.ts';
 import { executedGatesFor } from '../project-fixture.ts';
 import { boundReleaseProject } from './bound-release-project.ts';
 import { bundledEngine } from './loopback-engine.ts';
+import { writeNodeSettings } from './node-settings.ts';
 import { staticSiteFixture, staticSitePlan } from './static-site.ts';
 
 export const envInstallNodeId = 'env-install-node';
@@ -132,10 +132,11 @@ export async function createEnvInstallFixture() {
    * environment file under its environment root.
    */
   const envRoot = path.join(root, 'etc');
-  await writeFile(
-    path.join(nodePolicyDirectory(nodeRoot), NODE_PROFILE_FILE),
-    `${JSON.stringify({ schema: 'node-profile/v1', appsRoot: path.join(root, 'assigned-deployments'), envRoot, webServer: { user: 'www-data' } })}\n`,
-  );
+  await writeNodeSettings(nodePolicyDirectory(nodeRoot), {
+    'apps-root': path.join(root, 'assigned-deployments'),
+    'env-root': envRoot,
+    'web-server': { user: 'www-data' },
+  });
   const repositoryRoot = path.join(runtimeRoot, 'repo.git');
   await mkdir(runtimeRoot, { recursive: true });
   await rename(fixture.repositoryRoot, repositoryRoot);

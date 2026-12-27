@@ -28,7 +28,7 @@ export async function assertBoundToThisNode(input: {
   const answer = await resolveReleaseNodeFacts({
     identity,
     environmentLink: input.project.environmentLink,
-    nodeProfile: await readLocalNodeProfile(root),
+    nodeProfile: readLocalNodeProfile(root),
     stateRoot: input.nodeStateRoot ?? null,
   });
   const bound: [string, string | undefined, string][] = [

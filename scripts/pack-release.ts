@@ -1,20 +1,24 @@
 import { mkdir, readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { z } from 'zod';
 import {
-  assertPackedPackageContract,
-  buildPackageArtifact,
   commandText,
-  DEVKIT_PACKAGE_NAME,
-  DevKitPackageNameSchema,
-  fileSha256,
-  PackageArtifactManifestSchema,
   requireExitZero,
   runFiniteCommand,
-  type SuitePackage,
+} from '../packages/sdk/src/command.ts';
+import { fileSha256 } from '../packages/sdk/src/file-sha256.ts';
+import {
+  buildPackageArtifact,
+  PackageArtifactManifestSchema,
   verifyPackageArtifact,
-} from 'stitchdevkit';
-import { z } from 'zod';
+} from '../packages/sdk/src/package-artifact.ts';
+import {
+  DEVKIT_PACKAGE_NAME,
+  DevKitPackageNameSchema,
+} from '../packages/sdk/src/package-identity.ts';
+import { assertPackedPackageContract } from '../packages/sdk/src/packed-package.ts';
 import { ReleaseVersionSchema } from '../packages/sdk/src/release-version.ts';
+import type { SuitePackage } from '../packages/sdk/src/suite.ts';
 import { discoverWorkspacePackages } from './package-contract.ts';
 import { createSuiteManifest, writeSuiteManifest } from './suite-manifest.ts';
 

@@ -1,7 +1,7 @@
 import { chmod, constants, copyFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { CommandStartError } from '../../../src/command-error.ts';
-import { withRunScratch } from '../../../src/index.ts';
+import { withRunScratch } from '../../../src/run-scratch.ts';
 
 /** Whether a file is among the dependencies this update sets aside and installs again. */
 function isReplacedByUpdate(consumerRoot: string, file: string): boolean {

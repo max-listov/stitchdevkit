@@ -1,6 +1,7 @@
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { canonicalDigest, isMissing } from '../../../../../src/index.ts';
+import { canonicalDigest } from '../../../../../src/canonical-json.ts';
+import { isMissing } from '../../../../../src/fs-presence.ts';
 import type { RetentionArtifact } from '../../../release/capacity-retention-contract.ts';
 import {
   runStageCommand,

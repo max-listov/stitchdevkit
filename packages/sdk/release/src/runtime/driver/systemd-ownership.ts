@@ -1,6 +1,7 @@
 import path from 'node:path';
-import type { runFiniteCommand } from '../../../../src/index.ts';
+import type { runFiniteCommand } from '../../../../src/command.ts';
 import type { RuntimePlatformOwner } from '../../contract/runtime-attribution.ts';
+import { isProcessNameLink } from '../../supervisor/named-launcher.ts';
 import { hostOutputText, RUNTIME_HOST_OUTPUT_MAX_BYTES } from '../logs/host-output.ts';
 import type { ObservedTargetSighting } from '../target/observed-targets.ts';
 import type { PlatformPackageOwner } from './platform-ownership.ts';
@@ -41,10 +42,13 @@ type ShownUnit = {
  * `systemctl show` always prints the process's `argv[0]` first in `argv[]=`, and
  * systemd's `@` prefix lets a caller set `argv[0]` independently of `path`.
  * Replacing `argv[0]` with `command.path` guarantees an interpreter's real first
- * argument (`argv[1]`) is inspected instead of a spoofed `argv[0]`.
+ * argument (`argv[1]`) is inspected instead of a spoofed `argv[0]`. The link that names a service
+ * (`named-launcher.ts`) is read as the runtime it always leads to.
  */
 function systemdCommandProgram(command: ShownCommand): string {
-  return runtimeProgramPath(command.path, [command.path, ...command.argv.slice(1)]);
+  const program = isProcessNameLink(command.path) ? 'bun' : command.path;
+  const started = runtimeProgramPath(program, [program, ...command.argv.slice(1)]);
+  return started === program ? command.path : started;
 }
 
 /**

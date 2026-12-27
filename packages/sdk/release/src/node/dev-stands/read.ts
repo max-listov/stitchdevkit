@@ -7,6 +7,7 @@ import {
   standSourceScanKey,
 } from './activity.ts';
 import {
+  activePinOf,
   type DevStandStatusView,
   type NodeDevStandsReadResult,
   NodeDevStandsReadResultSchema,
@@ -25,9 +26,9 @@ import {
 import { observeRolesOfStands, type RoleControlOptions } from './role-control.ts';
 
 /**
- * Read-only observation of all `devkit-dev` stands installed on this node.
+ * Read-only observation of all `devkit dev` stands installed on this node.
  * Discovers stands from `[X-StitchDevKit-DevStand]` units and reads optional parking policy from
- * `dev-stand-parking.json`. Fails closed when `dev-stand-parking.json`, unit lifecycle metadata,
+ * the setting `stand-parking`. Fails closed when the setting `stand-parking`, unit lifecycle metadata,
  * or `state.json` is malformed or unreadable.
  */
 export async function readNodeDevStands(
@@ -38,6 +39,8 @@ export async function readNodeDevStands(
     cgroupRoot?: string;
     ownCgroup?: string | null;
     cache?: DevStandsReadCache;
+    /** Walk every recoverable path for its bytes when no cache keeps them: tens of seconds on a node with many stands. */
+    measureSizes?: boolean;
     roleOptions?: RoleControlOptions;
     systemdUnitDir?: string | null;
   } = {},
@@ -100,7 +103,7 @@ export async function readNodeDevStands(
         existingCount = presence.existingCount;
         if (presence.existingCount === 0) {
           reclaimableBytes = 0;
-        } else {
+        } else if (input.measureSizes) {
           const measured = await measureStandReclaimableBytes(
             stand.projectRoot,
             stand.recoverablePaths,
@@ -133,8 +136,7 @@ export async function readNodeDevStands(
       defaultIdleAfterSeconds: config.autoPark.defaultIdleAfterSeconds,
       now: nowDate,
     });
-    const activePin =
-      stored?.pin && Date.parse(stored.pin.until) > nowDate.getTime() ? stored.pin : null;
+    const activePin = activePinOf(stored, nowDate.getTime());
     stands.push({
       id: stand.id,
       projectId: stand.projectId,

@@ -11,16 +11,15 @@ import {
 } from 'node:fs';
 import { hostname } from 'node:os';
 import path from 'node:path';
+import { isProcessRunning } from 'stitchkit/process';
 import { z } from 'zod';
 import { sleepAbortable } from '../../../src/abortable-sleep.ts';
-import {
-  isMissing,
-  mkdirExactMode,
-  parseJsonOrNull,
-  UtcInstantSchema,
-} from '../../../src/index.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { isMissing } from '../../../src/fs-presence.ts';
+import { parseJsonOrNull } from '../../../src/json-text.ts';
 import { kernelFlock } from '../../../src/kernel-flock.ts';
-import { errnoCodeOf, processAlive } from '../../../src/os-errno.ts';
+import { errnoCodeOf } from '../../../src/os-errno.ts';
+import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
 
 const DEFAULT_WAIT_MS = 60_000;
 const POLL_MS = 25;
@@ -73,7 +72,7 @@ function readLockTrace(fd: number): KernelFileLockHolder | null {
     );
     const parsed = KernelFileLockTraceSchema.safeParse(parseJsonOrNull(text.trim()));
     if (!parsed.success || parsed.data.host !== hostname()) return null;
-    if (!processAlive(parsed.data.pid)) return null;
+    if (!isProcessRunning(parsed.data.pid)) return null;
     return { pid: parsed.data.pid, acquiredAt: parsed.data.acquiredAt };
   } catch {
     // tolerates: an unreadable, truncated or legacy lock trace; contention is still reported without holder attribution.

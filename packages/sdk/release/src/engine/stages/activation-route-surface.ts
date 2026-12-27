@@ -1,4 +1,4 @@
-import { isMissing } from '../../../../src/index.ts';
+import { isMissing } from '../../../../src/fs-presence.ts';
 import { readHostAppsProfile } from '../../host-apps/profile.ts';
 import {
   createDefaultNginxFragmentDriver,

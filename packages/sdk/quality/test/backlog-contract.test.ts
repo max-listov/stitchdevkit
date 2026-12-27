@@ -31,6 +31,8 @@ import {
   BACKLOG_REFERENCE_CONFORMANCE,
   BACKLOG_REFERENCE_SPLIT_CONFORMANCE,
 } from './fixtures/backlog-conformance.ts';
+import { suiteRequirements } from './fixtures/backlog-project.ts';
+import { statedTask } from './fixtures/stated-task.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -41,7 +43,7 @@ async function backlog(
   for (const [file, contents] of Object.entries(files)) {
     const target = path.join(root, file);
     await mkdir(path.dirname(target), { recursive: true });
-    await writeFile(target, contents);
+    await writeFile(target, statedTask(target, contents));
   }
   return { root, read: (file) => readFile(path.join(root, file), 'utf8') };
 }
@@ -522,7 +524,7 @@ describe('one checker, two modes', () => {
       'stage-in-reference',
       'stage-in-reference',
     ]);
-    expect(report.findings.map((finding) => finding.line)).toEqual([7, 8]);
+    expect(report.findings.map((finding) => finding.line)).toEqual([9, 10]);
     await repairBacklogContract({ root, report });
     expect(await read('docs/backlog/inbox/2026-09-01-c.md')).toContain(
       [
@@ -748,13 +750,17 @@ describe('one checker, two modes', () => {
 /*
  * The command line starts lean. `backlog` and the other cheap commands are run by every gate
  * and every stamp, so the static graph of `semantic-cli.ts` must stay clear of the core barrel
- * (`src/index.ts`, which loads the whole operational SDK); the one lane that needs it is loaded
- * on demand. Walking the static graph is the guard, because a later `import { … } from
- * '../../src/index.ts'` restores the cost silently — everything still works, only slower.
+ * (`src/index.ts`) and of the operational SDK, which updates a consumer from a release; the one
+ * lane that needs it is loaded on demand. Walking the static graph is the guard, because a later
+ * import restores the cost silently — everything still works, only slower.
  */
-test('the command line never reaches the core barrel', async () => {
+test('the command line never reaches the operational SDK', async () => {
   const source = path.join(import.meta.dir, '..', 'src');
   const barrel = path.resolve(source, '../../src/index.ts');
+  const operational = path.resolve(
+    source,
+    '../../src/consumer-update/origin-profile-write.ts',
+  );
   const staticGraph = async (entry: string): Promise<Set<string>> => {
     const seen = new Set<string>();
     const walk = async (file: string): Promise<void> => {
@@ -770,11 +776,14 @@ test('the command line never reaches the core barrel', async () => {
     await walk(entry);
     return seen;
   };
-  expect(await staticGraph(path.join(source, 'semantic-cli.ts'))).not.toContain(barrel);
+  const reached = await staticGraph(path.join(source, 'semantic-cli.ts'));
+  expect(reached).not.toContain(barrel);
+  expect(reached).not.toContain(operational);
   /* The denominator: the walk must actually reach the module that has it. */
   expect(
     await staticGraph(path.join(source, '../../release/src/node/route/registry.ts')),
-  ).toContain(barrel);
+  ).toContain(operational);
+  expect(await staticGraph(barrel)).toContain(operational);
 });
 
 /*
@@ -1181,7 +1190,7 @@ describe('a task header is the shape the repository declared', () => {
         'participants:',
         '  - role: authored',
         '    who: An author',
-        'description: One sentence',
+        'description: It is broken',
         'created: 2026-09-09 10:00 +07:00',
       ]),
       '.passport.json': declared({}),
@@ -1194,7 +1203,7 @@ describe('a task header is the shape the repository declared', () => {
     const repaired = await read('docs/backlog/inbox/2026-09-09-a.md');
     expect(repaired.split('\n').slice(1, 9)).toEqual([
       'title: A task',
-      'description: One sentence',
+      'description: It is broken',
       'status: inbox',
       'created: 2026-09-09 10:00 +07:00',
       'updated: 2026-10-01 00:00 +07:00',
@@ -1215,7 +1224,7 @@ describe('a task header is the shape the repository declared', () => {
       'docs/backlog/inbox/2026-09-09-a.md': header([
         'title: A task',
         'type: task',
-        'description: One sentence',
+        'description: It is broken',
         'status: inbox',
       ]),
       '.passport.json': declared({}),
@@ -1249,7 +1258,7 @@ describe('a task header is the shape the repository declared', () => {
   test('a field nobody declared is refused while the task is open and named once it is closed', async () => {
     const written = header([
       'title: A task',
-      'description: One sentence',
+      'description: It is broken',
       'status: STATUS',
       'effort: an evening',
     ]);
@@ -1282,12 +1291,12 @@ describe('a task header is the shape the repository declared', () => {
    * The suite order carries `voices`, so a task written from a recording passes
    * in a repository that declared nothing; a field of the repository's own is one
    * `headerFields` entry and follows the whole suite order. History needs no
-   * entry: `impact`, never declared, is refused only where it can still be fixed.
+   * entry: `impact`, which the description replaced, is refused only where it can still be fixed.
    */
   test('voices needs no declaration, and a declared field of its own follows the suite order', async () => {
     const written = header([
       'title: A task',
-      'description: One sentence',
+      'description: It is broken',
       'status: STATUS',
       'created: 2026-09-09 10:00 +07:00',
       'origin: a recording',
@@ -1306,11 +1315,9 @@ describe('a task header is the shape the repository declared', () => {
     });
     const report = await inspectBacklogContract({ root });
     expect(report.findings.map((finding) => [finding.reason, finding.token])).toEqual([
-      ['undeclared-field', 'impact'],
+      ['replaced-task-field', 'impact'],
     ]);
-    expect(
-      report.unsettleable.map((finding) => [finding.reason, finding.token, finding.file]),
-    ).toEqual([['undeclared-field', 'impact', 'docs/backlog/done/2026-09-09-closed.md']]);
+    expect(report.unsettleable).toEqual([]);
 
     /* The negative control: without the entry the same `feedback` is refused too. */
     const { root: bare } = await backlog({
@@ -1357,7 +1364,7 @@ describe('a task header is the shape the repository declared', () => {
       ]),
       'docs/backlog/inbox/2026-09-09-a.md': header([
         'title: A task',
-        'description: One sentence',
+        'description: It is broken',
         'status: inbox',
       ]),
       '.passport.json': declared({}),
@@ -1375,13 +1382,13 @@ describe('a task header is the shape the repository declared', () => {
     const { root, read } = await backlog({
       'docs/backlog/inbox/2026-09-09-a.md': header([
         'title: A task',
-        'description: One sentence',
+        'description: It is broken',
         'status: inbox',
         'depends-on: —',
       ]),
       'docs/backlog/inbox/2026-09-09-b.md': header([
         'title: Another task',
-        'description: One sentence',
+        'description: It is broken',
         'status: inbox',
         'depends-on:',
         '  - —',
@@ -1408,7 +1415,7 @@ describe('a task header is the shape the repository declared', () => {
     const { root, read } = await backlog({
       'docs/backlog/inbox/2026-09-09-root.md': header([
         'title: Independent stage',
-        'description: One sentence',
+        'description: It is broken',
         'status: inbox',
         'depends-on: —',
         'pipeline: example-program',
@@ -1416,7 +1423,7 @@ describe('a task header is the shape the repository declared', () => {
       ]),
       'docs/backlog/inbox/2026-09-09-related.md': header([
         'title: Related stage',
-        'description: One sentence',
+        'description: It is broken',
         'status: inbox',
         'related: —',
         'pipeline: example-program',
@@ -1930,16 +1937,16 @@ describe('a required field that must be an answer, not just a name', () => {
       '---',
       '',
     ].join('\n');
-  const declaration = {
-    requiredFields: [{ field: 'created', since: '2026-09-01', shape: 'timestamp' }],
-  };
+  const requiredFields = [
+    { field: 'created', since: '2026-09-01', shape: 'timestamp' as const },
+  ];
 
   test('a bare date is refused where a moment was required', async () => {
     const { root } = await backlog({
       'docs/backlog/inbox/2026-09-02-a.md': dated('2026-09-02'),
-      '.passport.json': declared(declaration),
+      '.passport.json': declared({}),
     });
-    const report = await inspectBacklogContract({ root });
+    const report = await inspectBacklogContract({ root, requiredFields });
     expect(reasons(report.findings)).toEqual(['required-field-is-not-a-timestamp']);
     expect(report.findings[0]?.hint).toContain('the day, the hour and the zone');
   });
@@ -1947,18 +1954,18 @@ describe('a required field that must be an answer, not just a name', () => {
   test('a moment with its zone satisfies it', async () => {
     const { root } = await backlog({
       'docs/backlog/inbox/2026-09-02-a.md': dated('2026-09-02 11:29 +07:00'),
-      '.passport.json': declared(declaration),
+      '.passport.json': declared({}),
     });
-    expect((await inspectBacklogContract({ root })).findings).toEqual([]);
+    expect((await inspectBacklogContract({ root, requiredFields })).findings).toEqual([]);
   });
 
   /* The threshold still applies: work written before the rule owes it nothing. */
   test('a task older than the rule keeps its bare date', async () => {
     const { root } = await backlog({
       'docs/backlog/inbox/2026-08-30-a.md': dated('2026-08-30'),
-      '.passport.json': declared(declaration),
+      '.passport.json': declared({}),
     });
-    expect((await inspectBacklogContract({ root })).findings).toEqual([]);
+    expect((await inspectBacklogContract({ root, requiredFields })).findings).toEqual([]);
   });
 });
 
@@ -2366,7 +2373,7 @@ test('a report without project requirements prints the effective suite defaults'
   const report = await inspectBacklogContract({ root });
   expect(report.findings).toEqual([]);
   expect(describeBacklogContract(report)).toContain(
-    'required from: category since 2026-11-04 00:00 +07:00 by updated, priority since 2026-11-04 00:00 +07:00 by updated',
+    'participants since 2026-11-04 00:00 +07:00 by updated, category since 2026-11-04 00:00 +07:00 by updated, priority since 2026-11-04 00:00 +07:00 by updated',
   );
 });
 
@@ -2494,7 +2501,7 @@ test('a stage path written in prose is found, and not repaired', async () => {
   const report = await inspectBacklogContract({ root });
   expect(reasons(report.findings)).toEqual(['stage-in-reference']);
   expect(report.findings[0]?.repairable).toBe(false);
-  expect(report.findings[0]?.line).toBe(7);
+  expect(report.findings[0]?.line).toBe(9);
 });
 
 /*
@@ -2594,13 +2601,13 @@ test('four-backtick and tilde fences ignore nested samples and still catch stage
   ).toEqual([
     {
       file: 'docs/backlog/inbox/2026-09-01-a.md',
-      line: 16,
+      line: 18,
       token: 'inbox/2026-09-01-after-close.md',
       reason: 'stage-in-reference',
     },
     {
       file: 'docs/backlog/inbox/2026-09-01-crlf.md',
-      line: 16,
+      line: 18,
       token: 'inbox/2026-09-01-after-close.md',
       reason: 'stage-in-reference',
     },
@@ -2658,7 +2665,7 @@ test('markdown links inside tilde, backtick and nested fences are skipped and ke
   ).toEqual([
     {
       file: docFile,
-      line: 24,
+      line: 26,
       token: 'docs/backlog/done/2026-09-01-target.md',
       reason: 'stage-in-reference',
       repairable: true,
@@ -2989,16 +2996,15 @@ test('a repository declares its contract beside its backlog', async () => {
       '',
     ].join('\n'),
     '.passport.json': declared({
-      requiredFields: [{ field: 'participants', since: '2026-09-01' }],
+      requiredFields: [{ field: 'owner', since: '2026-09-01' }],
     }),
   });
   /* The bare call, exactly as a newcomer or a CI job would make it. */
   const report = await inspectBacklogContract({ root });
   expect(reasons(report.findings)).toEqual(['missing-required-field']);
   expect(report.appliedRequirements).toEqual([
-    { field: 'participants', since: '2026-09-01', basis: 'created' },
-    { field: 'category', since: '2026-11-04 00:00 +07:00', basis: 'updated' },
-    { field: 'priority', since: '2026-11-04 00:00 +07:00', basis: 'updated' },
+    { field: 'owner', since: '2026-09-01', basis: 'created' },
+    ...suiteRequirements,
   ]);
 });
 
@@ -3014,7 +3020,7 @@ test('an explicit argument is the caller overriding, so it wins', async () => {
       '',
     ].join('\n'),
     '.passport.json': declared({
-      requiredFields: [{ field: 'participants', since: '2026-09-01' }],
+      requiredFields: [{ field: 'owner', since: '2026-09-01' }],
     }),
   });
   /*
@@ -3047,7 +3053,7 @@ test('an argument the caller did not give leaves the declaration standing', asyn
       '',
     ].join('\n'),
     '.passport.json': declared({
-      requiredFields: [{ field: 'participants', since: '2026-09-01' }],
+      requiredFields: [{ field: 'owner', since: '2026-09-01' }],
     }),
   });
 
@@ -3138,7 +3144,7 @@ test('the unexamined count asks where the target is, not where the path says', a
  */
 test('a requirement that arrived inside a day can say the hour', async () => {
   const declaration = {
-    requiredFields: [{ field: 'participants', since: '2026-09-01 14:30 +07:00' }],
+    requiredFields: [{ field: 'owner', since: '2026-09-01 14:30 +07:00' }],
   };
   const morning = await backlog({
     'docs/backlog/inbox/2026-09-01-a.md': [
@@ -3192,7 +3198,7 @@ test('an hour in the threshold never exempts a day the date included', async () 
       '',
     ].join('\n'),
     '.passport.json': declared({
-      requiredFields: [{ field: 'participants', since }],
+      requiredFields: [{ field: 'owner', since }],
     }),
   });
   const dated = await backlog(files('2026-09-01'));
@@ -3218,7 +3224,7 @@ test('a task written the day before is owed nothing under either spelling', asyn
       '',
     ].join('\n'),
     '.passport.json': declared({
-      requiredFields: [{ field: 'participants', since }],
+      requiredFields: [{ field: 'owner', since }],
     }),
   });
   const dated = await backlog(files('2026-09-01'));
@@ -3240,7 +3246,7 @@ test('an hour on both sides places a task on its own side of the rule', async ()
       '',
     ].join('\n'),
     '.passport.json': declared({
-      requiredFields: [{ field: 'participants', since: '2026-09-01 14:30 +07:00' }],
+      requiredFields: [{ field: 'owner', since: '2026-09-01 14:30 +07:00' }],
     }),
   });
   const before = await backlog(files('2026-09-01 14:29 +07:00'));
@@ -3330,9 +3336,9 @@ describe('the lifecycle a task states twice', () => {
  * real backlog whose generator quotes timestamps.
  */
 describe('a quoted frontmatter value is the value, not the quotes', () => {
-  const requirement = {
-    requiredFields: [{ field: 'updated', since: '2026-09-01', shape: 'timestamp' }],
-  };
+  const requiredFields = [
+    { field: 'updated', since: '2026-09-01', shape: 'timestamp' as const },
+  ];
   const dated = (line: string) =>
     [
       '---',
@@ -3353,22 +3359,26 @@ describe('a quoted frontmatter value is the value, not the quotes', () => {
   test('a quoted timestamp satisfies the shape', async () => {
     const { root } = await backlog({
       'docs/backlog/inbox/2026-09-02-a.md': dated('updated: "2026-09-02 09:53 +07:00"'),
-      '.passport.json': declared(requirement),
+      '.passport.json': declared({}),
     });
 
     expect(
-      reasons(await inspectBacklogContract({ root }).then((r) => r.findings)),
+      reasons(
+        await inspectBacklogContract({ root, requiredFields }).then((r) => r.findings),
+      ),
     ).toEqual(['redundant-quotes']);
   });
 
   test('single quotes are the same', async () => {
     const { root } = await backlog({
       'docs/backlog/inbox/2026-09-02-a.md': dated("updated: '2026-09-02 09:53 +07:00'"),
-      '.passport.json': declared(requirement),
+      '.passport.json': declared({}),
     });
 
     expect(
-      reasons(await inspectBacklogContract({ root }).then((r) => r.findings)),
+      reasons(
+        await inspectBacklogContract({ root, requiredFields }).then((r) => r.findings),
+      ),
     ).toEqual(['redundant-quotes']);
   });
 
@@ -3379,11 +3389,13 @@ describe('a quoted frontmatter value is the value, not the quotes', () => {
   test('a quoted bare date is still refused', async () => {
     const { root } = await backlog({
       'docs/backlog/inbox/2026-09-02-a.md': dated('updated: "2026-09-02"'),
-      '.passport.json': declared(requirement),
+      '.passport.json': declared({}),
     });
 
     expect(
-      reasons(await inspectBacklogContract({ root }).then((r) => r.findings)),
+      reasons(
+        await inspectBacklogContract({ root, requiredFields }).then((r) => r.findings),
+      ),
     ).toEqual(['redundant-quotes', 'required-field-is-not-a-timestamp']);
   });
 
@@ -3395,13 +3407,16 @@ describe('a quoted frontmatter value is the value, not the quotes', () => {
   test('an unmatched quote is left alone, and the document is called broken', async () => {
     const { root } = await backlog({
       'docs/backlog/inbox/2026-09-02-a.md': dated('updated: "2026-09-02 09:53 +07:00'),
-      '.passport.json': declared(requirement),
+      '.passport.json': declared({}),
     });
 
     expect(
-      reasons(await inspectBacklogContract({ root }).then((r) => r.findings)),
+      reasons(
+        await inspectBacklogContract({ root, requiredFields }).then((r) => r.findings),
+      ),
     ).toEqual([
       'frontmatter-unparseable',
+      'missing-required-field',
       'missing-required-field',
       'missing-required-field',
       'required-field-is-not-a-timestamp',

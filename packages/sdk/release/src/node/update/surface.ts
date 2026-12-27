@@ -1,11 +1,9 @@
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
-import {
-  mkdirExactMode,
-  parseJsonOrNull,
-  readTextOrNull,
-} from '../../../../src/index.ts';
+import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
+import { readTextOrNull } from '../../../../src/fs-presence.ts';
+import { parseJsonOrNull } from '../../../../src/json-text.ts';
 
 /**
  * What a node promises to the projects it runs.

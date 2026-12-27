@@ -1,14 +1,12 @@
 import { z } from 'zod';
+import { ConsumerMechanicalMigrationSchema } from '../../../src/consumer-update/mechanical-migrations-schema.ts';
+import { ConsumerUpdateSuiteIdentitySchema } from '../../../src/consumer-update/owner-contract.ts';
 import {
   type ConsumerPassportMigration,
   type ConsumerVocabularyDeclaration,
   vocabularyDeclarationNotice,
 } from '../../../src/consumer-update/passport-migration-record.ts';
-import {
-  ConsumerMechanicalMigrationSchema,
-  ConsumerUpdateApplyOutcomeSchema,
-  ConsumerUpdateSuiteIdentitySchema,
-} from '../../../src/index.ts';
+import { ConsumerUpdateApplyOutcomeSchema } from '../../../src/consumer-update/schemas.ts';
 import { ReleaseVersionSchema } from '../../../src/release-version.ts';
 import { ConsumerChangesSchema } from './breaking-changes.ts';
 
@@ -160,8 +158,8 @@ export function passportNotice(outcome: {
     passport === undefined
       ? ''
       : passport.applied
-        ? `; ${passport.file}: ${passport.removed} removed, which the suite refuses (${passport.note})`
-        : `; ${passport.file} declares ${passport.removed}, which the suite refuses and an update without --align will not apply over: add --align to the same command to have it removed`;
+        ? `; ${passport.file}: ${passport.removed.join(', ')} removed, which the suite refuses (${passport.note})`
+        : `; ${passport.file} declares ${passport.removed.join(', ')}, which the suite refuses and an update without --align will not apply over: add --align to the same command to have it removed`;
   return `${removed}${vocabulary === undefined ? '' : `; ${vocabularyDeclarationNotice(vocabulary)}`}`;
 }
 

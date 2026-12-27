@@ -20,6 +20,7 @@ import {
   DevStandBootPolicySchema,
   DevStandDeploymentEnvironmentSchema,
   DevStandPlatformsListSchema,
+  DevStandProcessNameSchema,
   DevStandProcessTypeSchema,
   DevStandProfilesListSchema,
   LoopbackReadinessUrlSchema,
@@ -84,6 +85,8 @@ export const DevStandRefusalCodeSchema = z.enum([
   'dev-stand-dependency-refused',
   'dev-stand-readiness-failed',
   'dev-stand-job-failed',
+  'dev-stand-page-failed',
+  'dev-stand-port-taken',
   'dev-stand-command-failed',
   'dev-stand-args-invalid',
   'dev-stand-logs-output-budget-exceeded',
@@ -266,7 +269,7 @@ export const DevStandCommandSchema = z.strictObject({
 });
 export type DevStandCommand = z.infer<typeof DevStandCommandSchema>;
 
-/** Policy entry synced into the host's `release-memory.json` for a DEV stand role. */
+/** Policy entry put into the node's `pause-stands` or `keep-stands` for a DEV stand role. */
 export const DevStandMemoryPauseSchema = z.strictObject({
   mode: z.enum(['pausable', 'keep']),
   reason: z
@@ -298,6 +301,8 @@ export const DevStandRoleSchema = z
     profiles: DevStandProfilesListSchema.optional(),
     /** Optional macOS `launchd` `ProcessType`; refused on linux-only roles. */
     processType: DevStandProcessTypeSchema.optional(),
+    /** The name `ps`, `top` and Activity Monitor show for the role, when its unit is too long to be one: Linux keeps 15 characters. */
+    processName: DevStandProcessNameSchema.optional(),
     /** Whether the role starts automatically at host boot / login (`auto`) or only on explicit `up` (`manual`). */
     boot: DevStandBootPolicySchema.default('auto'),
     cwd: RelativeCwdSchema.default('.'),

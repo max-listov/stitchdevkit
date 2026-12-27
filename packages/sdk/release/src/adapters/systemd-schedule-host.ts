@@ -1,7 +1,7 @@
 import { unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
-import { isMissing } from '../../../src/index.ts';
+import { isMissing } from '../../../src/fs-presence.ts';
 import { refuseHostUnitHidingItsPaths } from '../supervisor/unit-hidden-paths.ts';
 import { hostCapture, hostRun, type SystemdHostRuntime } from './systemd-host-runtime.ts';
 import { readUnitFile } from './systemd-host-unit-files.ts';

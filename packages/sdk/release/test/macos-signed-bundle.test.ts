@@ -15,7 +15,7 @@ import { runProcess, spawnUnderTest } from '../../../../test/fixtures/run-proces
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
 import { sha256Hex } from '../../src/canonical-json.ts';
-import type { runFiniteCommand } from '../../src/index.ts';
+import type { runFiniteCommand } from '../../src/command.ts';
 import { appIconIcns } from '../../src/package-app-icon.ts';
 import { waitForResidentReader } from '../src/host-apps/install/resident-reader.ts';
 import { parseHostAppsInstallOptions } from '../src/host-apps/install-cli-options.ts';

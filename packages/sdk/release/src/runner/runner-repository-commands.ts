@@ -1,15 +1,10 @@
 import { z } from 'zod';
-import { withDiagnosticCommandOutput } from '../engine/command-output.ts';
-import { isRepositoryEpochArgs, runRepositoryEpochCli } from '../epochs/repo-cli.ts';
-import { RELEASE_CHECK_USAGE, runReleaseCheck } from '../release/check.ts';
-import { runExplainCommand } from '../release/project-explain-cli.ts';
-import { explainedTrafficSwitching } from '../release/project-explain-traffic.ts';
-import { readExecutionCapability } from '../system/execution-capability.ts';
+import { loadOnDemand } from '../../../src/load-on-demand.ts';
+import { isRepositoryEpochArgs } from '../epochs/repo-args.ts';
+import { RELEASE_CHECK_USAGE } from '../release/command-usages.ts';
 import { releaseRunnerProgram } from './release-runner-program.ts';
 import { ReleaseUsageError } from './release-usage-error.ts';
 import { type RepositoryRunnerContext, runnerOfContext } from './runner-command.ts';
-import { runRepositoryGate } from './runner-gate.ts';
-import { withRunnerNodeRunPlace } from './runner-run-place.ts';
 
 export const DevkitCheckOutputSchema = z.strictObject({
   schema: z.literal('devkit-check/v1'),
@@ -27,20 +22,29 @@ type RepositoryRunnerCommand = (context: RepositoryRunnerContext) => Promise<voi
  * a node. Their context holds the repository half of the project, so the compiler, not a review,
  * says that none of them reads a fact only the node can answer.
  */
+// load-on-demand: repository command handlers load only when called so `repositoryCommandOf` stays lightweight in `project-command-half.ts`.
 export const REPOSITORY_COMMANDS = {
   explain: async ({ project, projectRoot, args, capabilities }) => {
     const wantsHelp = args.includes('--help') || args.includes('-h');
+    const { runExplainCommand } = await loadOnDemand(
+      () => import('../release/project-explain-cli.ts'),
+    );
+    const extras = wantsHelp
+      ? {}
+      : {
+          capability: await (
+            await loadOnDemand(() => import('../system/execution-capability.ts'))
+          ).readExecutionCapability({ project }),
+          trafficSwitching: await (
+            await loadOnDemand(() => import('../release/project-explain-traffic.ts'))
+          ).explainedTrafficSwitching({ project }),
+        };
     await runExplainCommand({
       args,
       project,
       projectRoot,
       componentGraph: capabilities.componentGraph,
-      ...(wantsHelp
-        ? {}
-        : {
-            capability: await readExecutionCapability({ project }),
-            trafficSwitching: await explainedTrafficSwitching({ project }),
-          }),
+      ...extras,
       write: capabilities.write,
     });
   },
@@ -59,6 +63,10 @@ export const REPOSITORY_COMMANDS = {
         RELEASE_CHECK_USAGE,
       );
     const runner = runnerOfContext(context);
+    const [{ runReleaseCheck }, { withRunnerNodeRunPlace }] = await Promise.all([
+      loadOnDemand(() => import('../release/check.ts')),
+      loadOnDemand(() => import('./runner-run-place.ts')),
+    ]);
     const execute = () =>
       withRunnerNodeRunPlace({
         projectId: project.id,
@@ -72,6 +80,9 @@ export const REPOSITORY_COMMANDS = {
       return;
     }
     try {
+      const { withDiagnosticCommandOutput } = await loadOnDemand(
+        () => import('../engine/command-output.ts'),
+      );
       await withDiagnosticCommandOutput(execute);
       const payload: DevkitCheckOutput = DevkitCheckOutputSchema.parse({
         schema: 'devkit-check/v1',
@@ -95,8 +106,14 @@ export const REPOSITORY_COMMANDS = {
       process.exitCode = 1;
     }
   },
-  gate: runRepositoryGate,
+  gate: async (context) => {
+    const { runRepositoryGate } = await loadOnDemand(() => import('./runner-gate.ts'));
+    await runRepositoryGate(context);
+  },
   epoch: async ({ projectRoot, args, capabilities }) => {
+    const { runRepositoryEpochCli } = await loadOnDemand(
+      () => import('../epochs/repo-cli.ts'),
+    );
     process.exitCode = await runRepositoryEpochCli({
       projectRoot,
       args: args.slice(1),

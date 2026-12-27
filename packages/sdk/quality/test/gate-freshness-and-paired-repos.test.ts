@@ -17,6 +17,7 @@ import { runSemanticCli } from '../src/cli-run.ts';
 import { parsePassportForCatalog } from '../src/passport.ts';
 import { PairedRepoSchema } from '../src/passport-declared-schema.ts';
 import { PassportCatalogSchema, PassportSchema } from '../src/passport-schema.ts';
+import { statedTask } from './fixtures/stated-task.ts';
 import { typecheckedBy } from './fixtures/typescript-project.ts';
 
 const tempRoot = temporaryRoots();
@@ -31,7 +32,7 @@ async function createGitRepo(
   for (const [relative, content] of Object.entries(files)) {
     const full = path.join(root, relative);
     await mkdir(path.dirname(full), { recursive: true });
-    await writeFile(full, content);
+    await writeFile(full, statedTask(full, content));
   }
   const git = (...args: string[]) =>
     requireProcessSync(['git', '-C', root, ...args], process.cwd());
@@ -726,10 +727,15 @@ describe('pairedRepos in .passport.json', () => {
       path.join(root, 'docs/backlog/planned/2026-11-24-task.md'),
       `---
 title: Example task
-description: Fixture description
+description: It is broken
 status: planned
 created: 2026-11-24 10:00 +08:00
 updated: 2026-11-24 10:00 +08:00
+participants:
+  - role: authored
+    harness: Harness
+    model: Model
+    at: 2026-11-24 10:00 +08:00
 category: improvement
 priority: normal
 ---

@@ -20,6 +20,7 @@
     "test/**/*.ts",
     "release/src/**/*.ts",
     "release/test/**/*.ts",
+    "release/templates/**/*.ts",
     "quality/src/**/*.ts",
     "quality/test/**/*.ts"
   ]

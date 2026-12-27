@@ -1,5 +1,4 @@
-import path from 'node:path';
-import { DevStandRunnerRefusal, formatDevStandZodIssues } from '../dev-stand/contract.ts';
+import { DevStandRunnerRefusal } from '../dev-stand/contract.ts';
 import {
   readDevStandHostDefaults,
   resolveEffectiveDevStandOptions,
@@ -10,12 +9,8 @@ import {
   type DevStandResolvedIdentity,
   resolveDevStandIdentity,
 } from '../dev-stand/host-driver.ts';
-import { readBoundedRegularFileNoFollow } from '../dev-stand/ownership.ts';
-import {
-  NODE_PROFILE_FILE,
-  type NodeProfile,
-  NodeProfileSchema,
-} from '../node/policy/node-profile-contract.ts';
+import { type NodeProfile, readNodeProfile } from '../node/settings/node-profile.ts';
+import { NodeSettingsRefusal } from '../node/settings/node-settings.ts';
 import {
   DEFAULT_QUICK_RUN_CPU_PERCENT,
   DEFAULT_QUICK_RUN_MEMORY_MB,
@@ -31,51 +26,15 @@ interface ResolvedQuickRunDefaults {
   preferredBinDirs?: readonly string[];
 }
 
-/**
- * Read `<policyDir>/node-profile.json` fail-closed with `O_RDONLY | O_NOFOLLOW` and strict UTF-8.
- * Absent returns `null`; symlinks, unreadable files, or schema errors throw `quick-run-policy-refused`.
- */
-async function readQuickRunNodeProfile(policyDir: string): Promise<NodeProfile | null> {
-  const filePath = path.join(policyDir, NODE_PROFILE_FILE);
-  const read = await readBoundedRegularFileNoFollow(filePath);
-  if (read.status === 'absent') return null;
-  if (read.status === 'refused') {
-    throw new QuickRunRefusal(
-      'quick-run-policy-refused',
-      `${filePath} cannot be read safely: ${read.detail}`,
-    );
-  }
-  let rawText: string;
+function readQuickRunNodeProfile(settingsDirectory: string): NodeProfile {
   try {
-    rawText = new TextDecoder('utf-8', { fatal: true }).decode(read.bytes);
+    return readNodeProfile(settingsDirectory);
   } catch (error) {
-    throw new QuickRunRefusal(
-      'quick-run-policy-refused',
-      `${filePath} is not valid UTF-8`,
-      {
-        cause: error,
-      },
-    );
+    if (!(error instanceof NodeSettingsRefusal)) throw error;
+    throw new QuickRunRefusal('quick-run-policy-refused', error.message, {
+      cause: error,
+    });
   }
-  let parsedJson: unknown;
-  try {
-    parsedJson = JSON.parse(rawText);
-  } catch (error) {
-    throw new QuickRunRefusal(
-      'quick-run-policy-refused',
-      `${filePath} is not valid JSON: ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error },
-    );
-  }
-  const parsed = NodeProfileSchema.safeParse(parsedJson);
-  if (!parsed.success) {
-    throw new QuickRunRefusal(
-      'quick-run-policy-refused',
-      `${filePath} is not a valid node-profile/v1 document: ${formatDevStandZodIssues(parsed.error)}`,
-      { cause: parsed.error },
-    );
-  }
-  return parsed.data;
 }
 
 function mapDevStandIdentityError(error: unknown): never {
@@ -101,7 +60,7 @@ function mapDevStandIdentityError(error: unknown): never {
 
 /**
  * Resolve runtime identity, resource limits, and Bun lookup defaults from CLI overrides,
- * `dev-stand-defaults.json`, and `node-profile.json`, refusing root by default.
+ * the settings `stand-defaults`, `app-account` and `app-budget`, refusing root by default.
  */
 export async function resolveQuickRunDefaults(input: {
   canonicalCwd: string;
@@ -115,11 +74,11 @@ export async function resolveQuickRunDefaults(input: {
 }): Promise<ResolvedQuickRunDefaults> {
   let hostDefaults: DevStandHostDefaults | null;
   try {
-    hostDefaults = await readDevStandHostDefaults(input.driver.policyDir);
+    hostDefaults = readDevStandHostDefaults(input.driver.policyDir);
   } catch (error) {
     mapDevStandIdentityError(error);
   }
-  const nodeProfile = await readQuickRunNodeProfile(input.driver.policyDir);
+  const nodeProfile = readQuickRunNodeProfile(input.driver.policyDir);
 
   const profileService =
     nodeProfile?.service !== undefined && nodeProfile.service !== 'dynamic'

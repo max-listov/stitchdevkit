@@ -1,12 +1,12 @@
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileSha256 } from 'stitchdevkit';
 import { z } from 'zod';
 import {
   NODE_MULTICALL_BINARY,
   NODE_MULTICALL_SOURCE,
 } from '../../packages/sdk/release/src/host-apps/install.ts';
 import { cachedCompilation } from '../../packages/sdk/release/test/fixtures/compiled-binary.ts';
+import { fileSha256 } from '../../packages/sdk/src/file-sha256.ts';
 import type { PackageRegistry, PackedArchive } from './package-registry.ts';
 import { installFromRegistry } from './packed-consumer.ts';
 import { requireProcess } from './run-process.ts';

@@ -7,8 +7,7 @@ import {
   type StageOperatorInput,
 } from '../engine/command.ts';
 
-/** Where macOS keeps `launchctl`; every caller names it through this constant. */
-export const LAUNCHCTL = '/bin/launchctl';
+import { LAUNCHCTL } from './launchctl.ts';
 
 /** What a caller that must answer faster than the stage defaults bounds a `launchctl` call with. */
 type LaunchctlBounds = { timeoutMs: number; maxOutputBytes: number };

@@ -23,12 +23,14 @@ import { readNodeSnapshot } from '../src/node/read/node-contract-client.ts';
 import { createNodeReadOnlyClient } from '../src/node/read/read-only-client.ts';
 import type { ResidentNodeReadHandlers } from '../src/node/resident/node-read-dispatch.ts';
 import { createResidentNodeReadProcessor } from '../src/node/resident/node-read-processor.ts';
+import { NODE_SETTINGS_FILE } from '../src/node/settings/places.ts';
 import { assembleNodeSnapshot } from '../src/node/snapshot/assemble.ts';
 import { NODE_SNAPSHOT_GZIP_SCHEMA_ID } from '../src/node/snapshot/contract.ts';
 import {
   appendPublicationEvent,
   type PublicationRunDeclaration,
 } from '../src/publication/observation.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 
 const tempRoot = temporaryRoots();
 const SAMPLE_SHA = 'a'.repeat(40);
@@ -52,7 +54,7 @@ async function buildSnapshotFixture(
     `${JSON.stringify({ sha: SAMPLE_SHA })}\n`,
   );
 
-  const profileFile = path.join(etcDir, 'apps-profile.json');
+  const profileFile = path.join(etcDir, 'profile.json');
   await writeFile(
     profileFile,
     JSON.stringify({
@@ -64,21 +66,15 @@ async function buildSnapshotFixture(
     }),
   );
 
-  const runEnvelopeFile = path.join(etcDir, 'run-envelope.json');
+  const runEnvelopeFile = path.join(etcDir, NODE_SETTINGS_FILE);
   if (options.corruptRunEnvelope) {
     await writeFile(runEnvelopeFile, '{ not valid json');
   } else {
-    await writeFile(
-      runEnvelopeFile,
-      JSON.stringify({
-        schema: 'node-run-envelope/v2',
-        policy: {
-          concurrentRuns: 1,
-          budget: { memoryMb: 9216, cpuPercent: 200, scratchMb: 2048 },
-          admissionRoot: stateRoot,
-        },
-      }),
-    );
+    await writeNodeSettings(etcDir, {
+      places: 1,
+      'run-budget': { memoryMb: 9216, cpuPercent: 200, scratchMb: 2048 },
+      'queue-folder': stateRoot,
+    });
   }
 
   const catalogFile = path.join(stateRoot, 'catalog.json');
@@ -666,7 +662,7 @@ describe('node-snapshot-read contract, isolation, negotiation and capabilities',
     ]);
   });
 
-  test('fault isolation: corrupt run-envelope.json degrades runs/memory to unavailable while sibling sections stay ok', async () => {
+  test('fault isolation: corrupt settings degrade runs/memory to unavailable while sibling sections stay ok', async () => {
     const fixture = await buildSnapshotFixture({ corruptRunEnvelope: true });
 
     const res = await readNodeSnapshot(fixture.client);

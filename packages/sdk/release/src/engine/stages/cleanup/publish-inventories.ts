@@ -1,8 +1,9 @@
 import path from 'node:path';
-import { canonicalDigest } from '../../../../../src/index.ts';
+import { canonicalDigest } from '../../../../../src/canonical-json.ts';
 import { resolveReleaseObservationIdentity } from '../../../contract/observation.ts';
 import { convergeHostAppsDeploymentReleases } from '../../../host-apps/catalog.ts';
 import type { CleanupReport } from '../../cleanup-schema.ts';
+import { operatorLine } from '../../command-output.ts';
 import { createReleaseLayout, getActiveReleaseSha } from '../../layout.ts';
 import type { ReleaseOptions } from '../../options-schema.ts';
 import {
@@ -104,7 +105,7 @@ export async function convergeHostAppsCatalog(
     retainedReleaseShas: [...retainedIds],
   });
   if (convergence.removedReleaseShas.length > 0) {
-    console.log(
+    operatorLine(
       `✓ retired ${convergence.removedReleaseShas.length} removed release row(s) from host apps catalog`,
     );
   }

@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { withRunScratch } from '../../../../src/index.ts';
+import { withRunScratch } from '../../../../src/run-scratch.ts';
 import type { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
 import {
   applyTrafficSwitchNode,
@@ -56,7 +56,10 @@ export async function reconcileCurrentTrafficSwitch(input: {
   } = input;
   const layout =
     where.platform === 'linux'
-      ? (hooks?.layout ?? (where.targetRoot === '/' ? trafficSwitchNodeLayout() : null))
+      ? (hooks?.layout ??
+        (where.targetRoot === '/'
+          ? trafficSwitchNodeLayout({ targetRoot: where.targetRoot })
+          : null))
       : null;
   if (layout === null) return null;
   const drift = await assessTrafficSwitchDrift({

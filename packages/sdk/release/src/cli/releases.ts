@@ -1,15 +1,13 @@
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import { isMissing, lstatOrNull, readTextOrNull } from '../../../src/fs-presence.ts';
+import { parseJsonOrNull } from '../../../src/json-text.ts';
 import {
   GitShaSchema,
   isGitSha,
-  isMissing,
-  lstatOrNull,
-  parseJsonOrNull,
-  readTextOrNull,
   UtcInstantSchema,
-} from '../../../src/index.ts';
+} from '../../../src/wire-primitives.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import {
   type ReleaseObservationIdentity,
@@ -24,6 +22,7 @@ import { ReleaseRetentionMetadataSchema } from '../engine/evidence-schema.ts';
 import { getActiveReleaseSha, releaseRunnersRoot } from '../engine/layout.ts';
 import { activationIsSettled } from '../engine/metadata.ts';
 import { ReleaseLifecycleReceiptSchema } from '../engine/outcome-schema.ts';
+import { DEVKIT_RELEASES_USAGE } from '../release/command-usages.ts';
 import {
   deploymentIdentityOf,
   type ReleaseNodeBindingContext,
@@ -344,18 +343,6 @@ export function formatDevkitReleasesTable(output: DevkitReleasesOutput): string 
   }
   return lines.join('\n');
 }
-
-export const DEVKIT_RELEASES_USAGE = [
-  'Usage: devkit releases [options]',
-  '',
-  'List active and retained releases for this project deployment.',
-  '',
-  'Options:',
-  '  --local                Read releases from this machine (local runtime root)',
-  '  --runtime-root <dir>   Explicit local runtime root',
-  '  -e <env>               Target deployment environment',
-  '  --json                 Print structured JSON (devkit-releases/v1)',
-].join('\n');
 
 /** Execute `devkit releases [--local] [--runtime-root <dir>] [--json]`. */
 export async function runDevkitReleasesCommand(input: {

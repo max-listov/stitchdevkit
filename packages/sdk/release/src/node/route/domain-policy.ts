@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { canonicalDigest, canonicalJson } from '../../../../src/index.ts';
+import { canonicalDigest } from '../../../../src/canonical-json.ts';
+import { canonicalJson } from '../../../../src/canonical-serialization.ts';
 import type { ReleaseObservationIdentity } from '../../contract/observation.ts';
 import { ReleaseObservationIdentitySchema } from '../../contract/observation.ts';
 import {

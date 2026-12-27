@@ -1,9 +1,11 @@
 import { lstat, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { ambientEnvironmentWithoutInspector } from '../../../src/command.ts';
+import {
+  ambientEnvironmentWithoutInspector,
+  signalExitStatus,
+} from '../../../src/command.ts';
 import { devkitVersion } from '../../../src/devkit-version.ts';
-import { signalExitStatus } from '../../../src/index.ts';
 import { verifyInstalledRelease } from '../../../src/installed-release.ts';
 import { devkitPackageRoot, isVirtualPackageRoot } from '../../../src/package-root.ts';
 import {
@@ -33,7 +35,7 @@ export interface DevkitReleasePinVerification {
 
 /**
  * Synchronous structural check used by `releaseDeployConfigOf` to decide whether an exported
- * `releaseDeployConfig` can accept `devkit-release`'s generated runner beside `declaration`.
+ * `releaseDeployConfig` can accept `devkit release`'s generated runner beside `declaration`.
  */
 export function isCanonicalGeneratedReleaseDeployConfigSync(
   config: unknown,
@@ -90,7 +92,7 @@ export async function isCanonicalGeneratedReleaseDeployConfig(
 }
 
 /**
- * Safely delegate `devkit-release` to the declaration's own verified npm installation when a
+ * Safely delegate `devkit release` to the declaration's own verified npm installation when a
  * monorepo installs the exact same pinned `stitchdevkit` version at both the repository root and
  * beside its release declaration (for example `scripts/release/node_modules/stitchdevkit`).
  *

@@ -193,7 +193,7 @@ const PassportShapeSchema = z.looseObject({
 });
 
 /**
- * Whether the last complete gate run on this machine ran `devkit-quality check` to exit 0 at the
+ * Whether the last complete gate run on this machine ran `devkit quality check` to exit 0 at the
  * consumer root. The answer is the run's own witness, written by Quality into the gate attestation;
  * nothing of the gate's commands is read, so the shape of the gate (a script, a task runner, a nested
  * shell) does not matter. Which tree that run proved is the dependency state's word, not this check's.

@@ -1,5 +1,4 @@
 import path from 'node:path';
-import { commandText, requireExitZero, runFiniteCommand } from 'stitchdevkit';
 import { z } from 'zod';
 import {
   hostTrafficSwitchArchitecture,
@@ -10,6 +9,11 @@ import {
   targetScp,
   targetSsh,
 } from '../../packages/sdk/release/src/transports/target-ssh.ts';
+import {
+  commandText,
+  requireExitZero,
+  runFiniteCommand,
+} from '../../packages/sdk/src/command.ts';
 import { shellQuote } from '../../packages/sdk/src/shell-quote.ts';
 import { OUTPUT_LIMIT } from './output-limit.ts';
 import {
@@ -214,6 +218,7 @@ export async function deliverDevBuildViaSsh(
   } & SshTransportOptions,
 ): Promise<Record<string, unknown>> {
   const host = assertSafeSshHost(input.host);
+  const treePackages = input.build.treePackages ?? [];
   return await withRemoteRunnerStaging(
     { ...input, host },
     async ({ remoteDir, sshCommand, scpCommand, environment }) => {
@@ -228,7 +233,6 @@ export async function deliverDevBuildViaSsh(
             remoteDir,
             version: input.build.version,
             buildHash: input.build.buildHash,
-            generationName: input.build.generationName,
             allowProduction: input.allowProduction,
             dryRun: true,
             ...(input.targetRoot ? { targetRoot: input.targetRoot } : {}),
@@ -253,6 +257,16 @@ export async function deliverDevBuildViaSsh(
           environment,
           label: `scp dev tarball to ${host}`,
         });
+        for (const archive of treePackages) {
+          await copyFileToRemote({
+            scpCommand,
+            host,
+            localPath: archive,
+            remotePath: `${remoteDir}/${path.basename(archive)}`,
+            environment,
+            label: `scp ${path.basename(archive)} to ${host}`,
+          });
+        }
         if (trafficSwitch !== undefined) {
           await copyFileToRemote({
             scpCommand,
@@ -273,7 +287,12 @@ export async function deliverDevBuildViaSsh(
           : `ssh dry-run dev build on ${host}`,
         script: buildSshDeliverScript({
           remoteDir,
-          ...(input.confirm ? { tarballName: input.build.tarballName } : {}),
+          ...(input.confirm
+            ? {
+                tarballName: input.build.tarballName,
+                treePackageNames: treePackages.map((archive) => path.basename(archive)),
+              }
+            : {}),
           ...(trafficSwitch !== undefined
             ? {
                 trafficSwitchAssetName: path.basename(trafficSwitch.path),
@@ -282,7 +301,6 @@ export async function deliverDevBuildViaSsh(
             : {}),
           version: input.build.version,
           buildHash: input.build.buildHash,
-          generationName: input.build.generationName,
           allowProduction: input.allowProduction,
           dryRun: !input.confirm,
           ...(input.targetRoot ? { targetRoot: input.targetRoot } : {}),

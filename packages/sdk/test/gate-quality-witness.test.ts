@@ -22,6 +22,18 @@ const PASSPORT = `${JSON.stringify({
   identity: { repositoryId: 'owner/fixture' },
   rules: { noBiomeProfile: 'a fixture', scan: { roots: ['src'] } },
 })}\n`;
+/** The passport of a root that holds `packages/app`, a workspace judged by its own passport. */
+const ROOT_PASSPORT = `${JSON.stringify({
+  schemaVersion: 1,
+  identity: { repositoryId: 'owner/fixture' },
+  rules: {
+    noBiomeProfile: 'a fixture',
+    scan: {
+      roots: ['src'],
+      outside: [{ path: 'packages/app', reason: 'its own passport judges it' }],
+    },
+  },
+})}\n`;
 /** A rules-bearing passport that declares nothing to scan, which `check` refuses with exit 1. */
 const UNSCANNED_PASSPORT = `${JSON.stringify({
   schemaVersion: 1,
@@ -101,7 +113,7 @@ async function gateConsumer(input: {
   );
   await qualityProject(value.root, {
     biome: true,
-    ...(input.rootPassport === undefined ? {} : { passport: input.rootPassport }),
+    passport: input.rootPassport ?? ROOT_PASSPORT,
   });
   const app = path.join(value.root, 'packages/app');
   await qualityProject(app);
@@ -140,7 +152,7 @@ describe('the gate run witnesses Quality at the consumer root', () => {
       witnessed: true,
       cwd: await realpath(value.root),
       version: metadata.version,
-      passportDigest: createHash('sha256').update(PASSPORT).digest('hex'),
+      passportDigest: createHash('sha256').update(ROOT_PASSPORT).digest('hex'),
     });
     expect(await doctorQualityGate(value)).toMatchObject({
       status: 'passed',
@@ -284,14 +296,14 @@ describe('the gate run witnesses Quality at the consumer root', () => {
     expect(await witnessOf(value)).toEqual({ witnessed: false });
   }, 60_000);
 
-  test('a minimal client passport passes doctor quality-gate once devkit-verify passes, while own-private and rules-bearing passports still fail without a Quality witness', async () => {
+  test('a minimal client passport passes doctor quality-gate once devkit verify passes, while own-private and rules-bearing passports still fail without a Quality witness', async () => {
     const minimal = await gateConsumer({
       commands: ['echo client gate'],
       scripts: { verify: 'devkit-verify --gate .' },
       rootPassport: MINIMAL_CLIENT_PASSPORT,
     });
     await writeFile(path.join(minimal.root, 'bun.lock'), '{}\n');
-    /* Before devkit-verify runs, even a minimal passport fails quality-gate because no current attestation exists. */
+    /* Before devkit verify runs, even a minimal passport fails quality-gate because no current attestation exists. */
     const beforeVerify = await doctorConsumer({
       root: minimal.root,
       publicKeyPem: minimal.publicKeyPem,
@@ -403,7 +415,7 @@ describe('the gate run witnesses Quality at the consumer root', () => {
     const withRules = await gateConsumer({
       commands: ['echo rules gate without quality'],
       scripts: { verify: 'devkit-verify --gate .' },
-      rootPassport: PASSPORT,
+      rootPassport: ROOT_PASSPORT,
     });
     await writeFile(path.join(withRules.root, 'bun.lock'), '{}\n');
     await git(withRules.root, 'add', '-A', '--', '.', ':(exclude).devkit/gates.json*');

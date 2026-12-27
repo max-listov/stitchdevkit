@@ -1,7 +1,8 @@
-import { canonicalJson } from '../../../../src/index.ts';
+import { canonicalJson } from '../../../../src/canonical-serialization.ts';
 import type { ReleaseRouteUpstreams } from '../../contract/adapters.ts';
 import type { ReleaseObservationIdentity } from '../../contract/observation.ts';
 import { scopedPortVariableKey } from '../../contract/port-variable.ts';
+import { installedRouteLogging } from '../../contract/route-logging.ts';
 import type { DeploymentRouteRole, RuntimeRoute } from '../../contract/routing.ts';
 import { servedDirectory } from '../../contract/static-site-contract.ts';
 import { acceptedRouteDomainPolicy } from '../../node/route/domain-policy.ts';
@@ -31,6 +32,7 @@ function servingRoot(runtimeRoot: string | undefined): string {
 export function activationRoutePlanner(input: {
   identity: ReleaseObservationIdentity;
   issuedPorts: Readonly<Record<string, string>>;
+  nodeOwnsRouteLogs: boolean;
   runtimeRoot?: string;
   /** Routes the supervisor moves through one address of its own, the node's traffic switch. */
   upstreams?: ReleaseRouteUpstreams;
@@ -49,13 +51,14 @@ export function activationRoutePlanner(input: {
           scopedPortVariableKey(route.targetId, route.upstreamPortEnvironmentName)
         ] ?? input.issuedPorts[route.upstreamPortEnvironmentName])
       : undefined;
+    const logging = installedRouteLogging(route.logging, input.nodeOwnsRouteLogs);
     const role: DeploymentRouteRole = {
       id: route.id,
       targetId: route.targetId,
       pathPrefix: route.pathPrefix,
       exposure: route.exposure,
       tls: route.tls,
-      ...(route.logging ? { logging: route.logging } : {}),
+      ...(logging ? { logging } : {}),
     };
     return planDeploymentRoute({
       identity: input.identity,
@@ -168,4 +171,36 @@ export function groupActivationRoutes(input: {
     }
   }
   return { groups };
+}
+
+/**
+ * The names a release declares and this node grants to no deployment of it, each with the grant to add.
+ *
+ * It is said and refuses nothing: a server written by hand or a proxy on another machine may answer
+ * for the name. Unsaid, a release ends green while the name shows the default page of nginx. A node
+ * that writes no routes has nothing to grant.
+ */
+export function ungrantedRouteNotices(input: {
+  /** The names of each route, as the passport places them. */
+  names: readonly (readonly string[])[];
+  identity: ReleaseObservationIdentity | null;
+  ownership: NodeRouteOwnership;
+}): string[] {
+  const { identity, ownership } = input;
+  if (identity === null || !ownership.includeRoot) return [];
+  const notices = new Map<string, string>();
+  for (const names of input.names) {
+    const domains = [...names].sort();
+    const granted = acceptedRouteDomainPolicy({
+      identity,
+      domains,
+      ...(ownership.domainPolicies ? { domainPolicies: ownership.domainPolicies } : {}),
+    });
+    if (domains.length === 0 || granted !== null) continue;
+    notices.set(
+      domains.join(', '),
+      `no route is written for ${domains.join(', ')}: this node grants the name to no deployment of this project. To have it written, add to routes.domainPolicies of the node profile: ${JSON.stringify({ identity, domains })}`,
+    );
+  }
+  return [...notices.values()];
 }

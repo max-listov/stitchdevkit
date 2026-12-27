@@ -1,4 +1,4 @@
-import { copyFile, mkdir, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { requireProcess } from '../../../../test/fixtures/run-process.ts';
 import {
@@ -7,7 +7,6 @@ import {
 } from '../../src/consumer-update/install.ts';
 import { writeConsumerOriginProfile } from '../../src/consumer-update/origin-profile-write.ts';
 import { mkdirExactMode } from '../../src/exact-mode-directory.ts';
-import { fileSha256 } from '../../src/file-sha256.ts';
 import { DEVKIT_PACKAGE_NAME } from '../../src/package-identity.ts';
 import { releaseOriginPublicKey } from '../../src/release-origin-identity.ts';
 import {
@@ -56,7 +55,7 @@ export async function createNativeOwnerFixture(
   const consumerRoot = path.join(root, 'consumer');
   const stateRoot = path.join(root, 'owner');
   const profileRoot = path.join(root, 'machine');
-  const controllerBin = path.join(root, 'devkit');
+  const controllerBin = inputs.controllerBin;
   const context = {
     stateRoot,
     controllerBin,
@@ -142,15 +141,14 @@ export async function createNativeOwnerFixture(
     publicKeyPath,
     targetRoot: profileRoot,
   });
-  await copyFile(inputs.controllerBin, controllerBin);
   await writeFile(
     path.join(stateRoot, 'controller.json'),
     JSON.stringify({
       schema: 'consumer-update-controller/v1',
       executable: controllerBin,
-      digest: await fileSha256(controllerBin),
-      workerExecutable: await realpath(process.execPath),
-      workerExecutableDigest: await fileSha256(process.execPath),
+      digest: inputs.controllerBinDigest,
+      workerExecutable: inputs.workerExecutable,
+      workerExecutableDigest: inputs.workerExecutableDigest,
       version: (await readSuiteManifest(target.manifestPath)).version,
     }),
   );

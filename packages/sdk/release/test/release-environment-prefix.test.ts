@@ -13,11 +13,13 @@ describe('release-environment-prefix', () => {
       root: 'DEVKIT_RELEASE_ROOT',
       stateRoot: 'DEVKIT_RELEASE_STATE_ROOT',
       identityFile: 'DEVKIT_RELEASE_IDENTITY_FILE',
+      gateHandoffDir: 'DEVKIT_RELEASE_GATE_HANDOFF_DIR',
       all: [
         'DEVKIT_RELEASE_SHA',
         'DEVKIT_RELEASE_ROOT',
         'DEVKIT_RELEASE_STATE_ROOT',
         'DEVKIT_RELEASE_IDENTITY_FILE',
+        'DEVKIT_RELEASE_GATE_HANDOFF_DIR',
       ],
     });
   });

@@ -8,7 +8,7 @@ import {
   SuiteVerificationResultSchema,
 } from 'stitchdevkit';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { until } from '../../../../test/fixtures/until.ts';
+import { until, untilPid } from '../../../../test/fixtures/until.ts';
 import { CONSUMER_BREAKING_CHANGES_FILE } from '../src/consumer-update/breaking-changes.ts';
 import { startConsumerUpdateChild } from '../src/consumer-update/child.ts';
 import { runConsumerUpdate } from '../src/consumer-update/run.ts';
@@ -31,13 +31,8 @@ setInterval(() => {}, 1000);
 
 async function descendantPid(root: string): Promise<number> {
   const file = path.join(root, 'descendant.pid');
-  await until(
-    () => Bun.file(file).exists(),
-    3_000,
-    'the worker published its descendant pid',
-  );
-  const pid = Number((await readFile(file, 'utf8')).trim());
-  expect(Number.isSafeInteger(pid) && pid > 1).toBe(true);
+  const pid = await untilPid(file, 3_000);
+  expect(pid).toBeGreaterThan(1);
   return pid;
 }
 

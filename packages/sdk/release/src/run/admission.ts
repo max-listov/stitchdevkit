@@ -1,12 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { WorkOwner } from 'stitchkit/service-host/work';
 import { z } from 'zod';
 import type { Actor } from '../../../src/actor.ts';
-import { isMissing } from '../../../src/fs-presence.ts';
 import type { RunProgressKind } from '../../../src/run-progress-contract.ts';
+import type { OutOfTurnGrant } from '../../../src/run-times.ts';
 import {
   measureRunCache,
   measureRunDisk,
@@ -20,18 +19,18 @@ import {
   type StopRunPlaceScope,
 } from './admission-liveness.ts';
 import { withAdmissionLock } from './admission-lock.ts';
-import { type RunMemoryRequest, runMemoryRefusal } from './admission-memory.ts';
+import type { RunMemoryRequest } from './admission-memory.ts';
 import {
   admissionProcessIsHeld,
   observeAdmissionProcess,
   type ProcessInstanceProbe,
 } from './admission-process.ts';
-import { ageRunWaiters, preProbeQueueWaiters } from './admission-queue.ts';
+import { preProbeQueueWaiters, settleRunLine } from './admission-queue.ts';
+import { memoryBesideHolders, refusalInTurn } from './admission-refusal.ts';
 import {
-  parseRegistry,
   type RunAdmissionRegistry,
   RunAdmissionSchema,
-  runAdmissionsFile,
+  readRunAdmissions,
   writeRunAdmissions,
 } from './admission-registry.ts';
 import { recordRunArrival } from './queue-arrivals.ts';
@@ -40,6 +39,16 @@ import {
   probeRunHolderLease,
   removeRunHolderLease,
 } from './queue-lease.ts';
+import { NOTHING_EXPECTED, type RunExpected, writeRunExpected } from './run-expected.ts';
+import { passedByShort } from './run-line-order.ts';
+import {
+  describeBusyResource,
+  type ExternalResourceLockProbe,
+  findBusyResource,
+  findBusyWaiterIds,
+  probeBusyExternalResources,
+  readAllRunNeeds,
+} from './run-needs.ts';
 import {
   hasRunOrigin,
   type RunInitiator,
@@ -47,38 +56,32 @@ import {
   runInitiatorOf,
 } from './run-origin.ts';
 import {
+  judgeWord,
+  type OutOfTurnRequest,
+  outOfTurnMemoryRefusal,
+  RUNS_ABOVE_LIMIT,
+  readUsedWords,
+  returnWord,
+  sourcesHeld,
+  spendWord,
+} from './run-out-of-turn.ts';
+import {
   type RunPlaceOwner,
   removeRunLauncherRecord,
   removeRunPlaceRecord,
   writeRunLauncherRecord,
   writeRunPlaceRecord,
 } from './run-place-record.ts';
+import { carryRaiseToHolder, standsBehindRaised, writeRunRaises } from './run-raises.ts';
+import {
+  askShortPlace,
+  readShortPlace,
+  type ShortRunRequest,
+  shortPlacesOf,
+  writeShortPlace,
+} from './short-place.ts';
 import { RunWorkloadError } from './workload/errors.ts';
 import { closeRunWorkloadScope, type RunWorkloadScope } from './workload/scope.ts';
-
-export async function readRunAdmissions(
-  stateRoot: string,
-): Promise<RunAdmissionRegistry> {
-  // Synchronous: the node event indexer reads it every two seconds, and a pool round trip costs more.
-  let raw: string | null;
-  try {
-    raw = readFileSync(runAdmissionsFile(stateRoot), 'utf8');
-  } catch (error) {
-    if (!isMissing(error))
-      throw new RunWorkloadError('run-admissions-unreadable', 'registry IO failed', {
-        cause: error,
-      });
-    raw = null;
-  }
-  if (raw === null) return { schema: 'run-admissions/v2', admissions: [] };
-  /*
-   * A damaged registry is not an empty one, and reading it as empty would admit
-   * every run on the machine at once — the exact state this exists to prevent,
-   * reached through the failure of the thing preventing it. Unparseable bytes
-   * and bytes that parse into the wrong shape are the same fact here.
-   */
-  return parseRegistry(raw, runAdmissionsFile(stateRoot));
-}
 
 const RELEASE_LOCK_WAIT_MS = 30_000;
 
@@ -112,9 +115,192 @@ export type RunAdmissionOutcome =
       admissionId: string;
       held: number;
       limit: number;
-      release: () => Promise<void>;
+      /** The word it started by, when it asked out of turn. */
+      outOfTurn: OutOfTurnGrant | null;
+      /** It has the place kept for short runs, beside the ordinary ones. */
+      shortPlace: boolean;
+      /** `unstarted`: the place goes back before its run began, and the word it was given by with it. */
+      release: (options?: { unstarted: boolean }) => Promise<void>;
     }
-  | { status: 'refused'; reason: string; detail: string };
+  | {
+      status: 'refused';
+      reason: string;
+      detail: string;
+      /** The run waits longer because others were raised before it (`standsBehindRaised`). */
+      behindRaised?: boolean;
+    };
+
+/** Whom the place is given to and what is known of the run, beside the admission, for whoever reads it. */
+async function writePlaceRecords(
+  input: Parameters<typeof admitRun>[0],
+  admissionId: string,
+): Promise<void> {
+  if (input.place) await writeRunPlaceRecord(input.stateRoot, admissionId, input.place);
+  const launcherProject = input.place ? undefined : input.project;
+  const origin: RunOrigin = {
+    task: input.task ?? null,
+    initiator:
+      input.initiator === undefined
+        ? runInitiatorOf(input.launchedBy, {})
+        : input.initiator,
+    actor: input.actor ?? null,
+  };
+  await writeRunLauncherRecord(input.stateRoot, admissionId, {
+    ...(launcherProject === undefined ? {} : { project: launcherProject }),
+    ...(input.launchedBy ? { launchedBy: input.launchedBy } : {}),
+    ...(input.kind ? { kind: input.kind } : {}),
+    ...(hasRunOrigin(origin) ? { origin } : {}),
+    ...(input.expected ? { expected: { ...NOTHING_EXPECTED, ...input.expected } } : {}),
+    ...(input.needs && input.needs.length > 0 ? { needs: input.needs } : {}),
+  });
+}
+
+/** Check whether the caller's or waiting runs' declared shared resources are currently held. */
+async function evaluateRunNeeds(input: {
+  stateRoot: string;
+  needs?: readonly string[];
+  resourceLocks?: Readonly<Record<string, string>>;
+  probeResourceLock?: ExternalResourceLockProbe;
+  living: RunAdmissionRegistry['admissions'];
+  line: readonly { waitId: string }[];
+}): Promise<{
+  refusal: { reason: string; detail: string } | null;
+  busyWaiters: Set<string>;
+}> {
+  const [holderNeeds, waiterNeeds] = await Promise.all([
+    readAllRunNeeds(
+      input.stateRoot,
+      input.living.map((entry) => entry.admissionId),
+    ),
+    readAllRunNeeds(
+      input.stateRoot,
+      input.line.map((waiter) => waiter.waitId),
+    ),
+  ]);
+  const referenced = new Set<string>(input.needs ?? []);
+  for (const list of waiterNeeds.values()) {
+    for (const resource of list) referenced.add(resource);
+  }
+  const externallyBusy = await probeBusyExternalResources({
+    resources: referenced,
+    ...(input.resourceLocks === undefined ? {} : { resourceLocks: input.resourceLocks }),
+    ...(input.probeResourceLock === undefined ? {} : { probe: input.probeResourceLock }),
+  });
+  const holders = input.living.map((entry) => ({
+    id: entry.admissionId,
+    label: entry.label,
+    pid: entry.pid,
+  }));
+  const busy =
+    input.needs && input.needs.length > 0
+      ? findBusyResource({
+          needs: input.needs,
+          holders,
+          holderNeeds,
+          externallyBusy,
+        })
+      : null;
+  if (busy !== null) {
+    return {
+      refusal: {
+        reason: 'run-admission-resource-busy',
+        detail: describeBusyResource(busy),
+      },
+      busyWaiters: new Set(),
+    };
+  }
+  return {
+    refusal: null,
+    busyWaiters: findBusyWaiterIds({
+      line: input.line,
+      waiterNeeds,
+      holders,
+      holderNeeds,
+      externallyBusy,
+    }),
+  };
+}
+
+async function checkAdmissionCapacity(input: {
+  stateRoot: string;
+  managedWorkload: boolean;
+  taken: number;
+  concurrentRuns: number;
+  living: RunAdmissionRegistry['admissions'];
+  memory?: RunMemoryRequest;
+  outOfTurn?: OutOfTurnRequest;
+  disk?: RunDiskRequest;
+  measureDisk?: typeof measureRunDisk;
+  cache?: { root: string; mode: RunCacheAccess['mode'] };
+}): Promise<
+  | { status: 'refused'; reason: string; detail: string; writeLiving: boolean }
+  | {
+      status: 'ok';
+      measured: Awaited<ReturnType<typeof measureRunDisk>> | undefined;
+      cache: Awaited<ReturnType<typeof measureRunCache>> | undefined;
+    }
+> {
+  const measured = input.disk
+    ? await (input.measureDisk ?? measureRunDisk)(input.disk.scratchRoot)
+    : undefined;
+  /* A run alone on the node is judged by its own gate; only a shared node has reservations to weigh. */
+  if (input.memory && (input.managedWorkload || input.living.length > 0)) {
+    const refusal = await memoryBesideHolders(
+      input.stateRoot,
+      input.memory,
+      input.living,
+    );
+    if (refusal) return { status: 'refused', ...refusal, writeLiving: true };
+  }
+  if (input.outOfTurn && input.taken >= input.concurrentRuns) {
+    const refusal = await outOfTurnMemoryRefusal(input.outOfTurn);
+    if (refusal) return { status: 'refused', ...refusal, writeLiving: true };
+  }
+  if (input.disk && measured) {
+    const refusal = runDiskRefusal({
+      request: input.disk,
+      measured,
+      held: input.living,
+    });
+    if (refusal) return { status: 'refused', ...refusal, writeLiving: true };
+  }
+  const cache = input.cache ? await measureRunCache(input.cache) : undefined;
+  if (cache) {
+    if (!measured || cache.filesystem !== measured.filesystem)
+      throw new RunWorkloadError(
+        'run-admission-cache-filesystem-mismatch',
+        'cache writes are outside the reserved filesystem',
+      );
+    if (
+      input.living.some(
+        (entry) =>
+          entry.cache?.root === cache.root ||
+          (entry.cache?.filesystem === cache.filesystem &&
+            entry.cache.inode === cache.inode),
+      )
+    )
+      return {
+        status: 'refused',
+        reason: 'run-admission-cache-busy',
+        detail: `Cache ${cache.root} has an active writer or maintenance scope.`,
+        writeLiving: false,
+      };
+  }
+  return { status: 'ok', measured, cache };
+}
+
+/** One more short run took an ordinary place before the long run that is next. */
+async function countPassed(
+  stateRoot: string,
+  next: ReturnType<typeof passedByShort>,
+): Promise<void> {
+  if (next === null) return;
+  const { waitId, expected } = next;
+  await writeRunExpected(stateRoot, waitId, {
+    ...expected,
+    passed: expected.passed + 1,
+  });
+}
 
 /**
  * Take one of the node's places, or be told there is none.
@@ -152,6 +338,15 @@ export async function admitRun(input: {
   cache?: { root: string; mode: RunCacheAccess['mode'] };
   measureDisk?: typeof measureRunDisk;
   memory?: RunMemoryRequest;
+  /**
+   * Ask out of turn (`run-out-of-turn.ts`): pass the line and, when every place is taken, start as the
+   * one run above `concurrentRuns`. Memory and disk are judged as ever.
+   */
+  outOfTurn?: OutOfTurnRequest;
+  /** Take the place kept for short runs (`short-place.ts`) when no ordinary one is to be had. */
+  short?: ShortRunRequest;
+  /** What the node knows of its length, for whoever reads the queue. */
+  expected?: Omit<RunExpected, 'passed'>;
   /** Whom the place is given to, written beside the admission for observers (`run-place-record.ts`). */
   place?: RunPlaceOwner;
   /** Project attribution for queue-only places without a systemd scope (`run-launcher/v1`). */
@@ -170,6 +365,12 @@ export async function admitRun(input: {
   actor?: Actor | null;
   /** Test override for stopping an orphaned `run-places` scope when its owner PID has died. */
   stopRunPlaceScope?: StopRunPlaceScope;
+  /** Exclusive shared resources the run declares with `--needs`. */
+  needs?: readonly string[];
+  /** Node setting `resource-locks` mapping resource names to external `flock` lock file paths. */
+  resourceLocks?: Readonly<Record<string, string>>;
+  /** Test override for probing external `flock` lock files. */
+  probeResourceLock?: ExternalResourceLockProbe;
 }): Promise<RunAdmissionOutcome> {
   input.signal?.throwIfAborted();
   z.number().int().positive().parse(input.concurrentRuns);
@@ -203,83 +404,98 @@ export async function admitRun(input: {
     );
     input.signal?.throwIfAborted();
     const scopes = (input.liveScopes ?? []).filter((unit) => !reclaimedScopes.has(unit));
-    if (living.length >= input.concurrentRuns || scopes.length >= input.concurrentRuns) {
-      await writeRunAdmissions(input.stateRoot, living);
-      const unregistered =
-        living.length < input.concurrentRuns
-          ? ` The registry holds ${living.length} living run(s); the rest is alive in ${scopes.join(', ')}. A scope whose run is gone keeps its memory limit and its place until it is stopped: systemctl stop ${scopes.join(' ')}`
-          : '';
-      const holders = living.map(
-        (entry) =>
-          `PID ${entry.pid}: ${JSON.stringify(entry.label)}${entry.workload ? ` in ${entry.workload.unit}` : ''}`,
-      );
-      const occupied = [
-        ...(holders.length ? [`Registered holders: ${holders.join('; ')}.`] : []),
-        ...(scopes.length && !unregistered ? [`Live scopes: ${scopes.join(', ')}.`] : []),
-      ].join(' ');
-      return {
-        status: 'refused',
-        reason: 'run-admission-full',
-        detail: `this node admits ${input.concurrentRuns} concurrent run(s) and is holding that many; the policy that names the number is the same one that sizes each run's budget. ${occupied}${unregistered}`,
-      } satisfies RunAdmissionOutcome;
-    }
-    const line = await ageRunWaiters(input.stateRoot, {
+    const { line, raises, expected } = await settleRunLine(input.stateRoot, {
       ...input,
       preProbed: preProbedWaiters,
+      holders: new Set(living.map((entry) => entry.admissionId)),
     });
-    const first = line[0];
-    if (first && first.waitId !== input.waitId) {
+    const used = input.outOfTurn
+      ? await readUsedWords(input.stateRoot)
+      : // tolerates: a run in turn asks the words only whose wait to lengthen; a broken file stops nobody but a run that names a word.
+        await readUsedWords(input.stateRoot).catch(() => []);
+    const holders = new Set(living.map((entry) => entry.admissionId));
+    const busyWords = sourcesHeld(used, holders);
+    const project = input.place?.project ?? input.project ?? null;
+    const judged = input.outOfTurn
+      ? judgeWord({ used, word: input.outOfTurn.word, project, now: now(), holders })
+      : null;
+    if (judged !== null && 'reason' in judged) {
       await writeRunAdmissions(input.stateRoot, living);
-      const position = line.findIndex((waiter) => waiter.waitId === input.waitId);
-      return {
-        status: 'refused',
-        reason: 'run-admission-queued',
-        detail: `the place goes to the first in line: ${describeWaiter(first)}${position > 0 ? `; this run is number ${position + 1} of ${line.length}` : `; ${line.length} run(s) wait before this one`}.`,
-      } satisfies RunAdmissionOutcome;
+      return { status: 'refused', ...judged } satisfies RunAdmissionOutcome;
     }
-    const measured = input.disk
-      ? await (input.measureDisk ?? measureRunDisk)(input.disk.scratchRoot)
-      : undefined;
-    /* A run alone on the node is judged by its own gate; only a shared node has reservations to weigh. */
-    if (input.memory && (managedWorkload || living.length > 0)) {
-      const refusal = runMemoryRefusal({
-        request: input.memory.budget,
-        availableBytes: await input.memory.measureAvailableBytes(),
-        held: living,
-      });
-      if (refusal) {
+    const needsCheck = await evaluateRunNeeds({
+      stateRoot: input.stateRoot,
+      ...(input.needs === undefined ? {} : { needs: input.needs }),
+      ...(input.resourceLocks === undefined
+        ? {}
+        : { resourceLocks: input.resourceLocks }),
+      ...(input.probeResourceLock === undefined
+        ? {}
+        : { probeResourceLock: input.probeResourceLock }),
+      living,
+      line,
+    });
+    if (needsCheck.refusal !== null) {
+      await writeRunAdmissions(input.stateRoot, living);
+      return { status: 'refused', ...needsCheck.refusal } satisfies RunAdmissionOutcome;
+    }
+    /* A run above the limit holds the next place to be freed, so others wait longer for it too. */
+    const behindRaised =
+      standsBehindRaised(raises, input.waitId) ||
+      (input.outOfTurn === undefined && busyWords.size > 0);
+    const limit = input.concurrentRuns + (input.outOfTurn ? RUNS_ABOVE_LIMIT : 0);
+    const shortPlaces = shortPlacesOf({
+      living,
+      held: await readShortPlace(input.stateRoot),
+      concurrentRuns: input.concurrentRuns,
+      now: now(),
+    });
+    const taken = Math.max(living.length, scopes.length) - shortPlaces.within.length;
+    const refusedInTurn = refusalInTurn({
+      ...input,
+      living,
+      scopes,
+      limit,
+      taken,
+      line,
+      raises,
+      busyWords,
+      busyWaiters: needsCheck.busyWaiters,
+    });
+    if (refusedInTurn !== null) {
+      const waitsFor = input.short ? await askShortPlace(input.short, shortPlaces) : '';
+      if (waitsFor !== null) {
         await writeRunAdmissions(input.stateRoot, living);
-        return { status: 'refused', ...refusal } satisfies RunAdmissionOutcome;
-      }
-    }
-    if (input.disk && measured) {
-      const refusal = runDiskRefusal({ request: input.disk, measured, held: living });
-      if (refusal) {
-        await writeRunAdmissions(input.stateRoot, living);
-        return { status: 'refused', ...refusal } satisfies RunAdmissionOutcome;
-      }
-    }
-    const cache = input.cache ? await measureRunCache(input.cache) : undefined;
-    if (cache) {
-      if (!measured || cache.filesystem !== measured.filesystem)
-        throw new RunWorkloadError(
-          'run-admission-cache-filesystem-mismatch',
-          'cache writes are outside the reserved filesystem',
-        );
-      if (
-        living.some(
-          (entry) =>
-            entry.cache?.root === cache.root ||
-            (entry.cache?.filesystem === cache.filesystem &&
-              entry.cache.inode === cache.inode),
-        )
-      )
+        const { reason, detail } = refusedInTurn;
         return {
           status: 'refused',
-          reason: 'run-admission-cache-busy',
-          detail: `Cache ${cache.root} has an active writer or maintenance scope.`,
+          reason,
+          detail: waitsFor === '' ? detail : `${detail} It is short, and ${waitsFor}.`,
+          behindRaised,
         } satisfies RunAdmissionOutcome;
+      }
     }
+    const capacity = await checkAdmissionCapacity({
+      stateRoot: input.stateRoot,
+      managedWorkload,
+      taken,
+      concurrentRuns: input.concurrentRuns,
+      living,
+      ...(input.memory ? { memory: input.memory } : {}),
+      ...(input.outOfTurn ? { outOfTurn: input.outOfTurn } : {}),
+      ...(input.disk ? { disk: input.disk } : {}),
+      ...(input.measureDisk ? { measureDisk: input.measureDisk } : {}),
+      ...(input.cache ? { cache: input.cache } : {}),
+    });
+    if (capacity.status === 'refused') {
+      if (capacity.writeLiving) await writeRunAdmissions(input.stateRoot, living);
+      return {
+        status: 'refused',
+        reason: capacity.reason,
+        detail: capacity.detail,
+      } satisfies RunAdmissionOutcome;
+    }
+    const { measured, cache } = capacity;
     const processIdentity = await observeAdmissionProcess(pid, input);
     if (!processIdentity)
       throw new RunWorkloadError(
@@ -311,26 +527,29 @@ export async function admitRun(input: {
       releaseLease = await acquireRunHolderLease(input.stateRoot, admissionId);
     }
     try {
-      if (input.place)
-        await writeRunPlaceRecord(input.stateRoot, admissionId, input.place);
-      const launcherProject = input.place ? undefined : input.project;
-      const origin: RunOrigin = {
-        task: input.task ?? null,
-        initiator:
-          input.initiator === undefined
-            ? runInitiatorOf(input.launchedBy, {})
-            : input.initiator,
-        actor: input.actor ?? null,
-      };
-      await writeRunLauncherRecord(input.stateRoot, admissionId, {
-        ...(launcherProject === undefined ? {} : { project: launcherProject }),
-        ...(input.launchedBy ? { launchedBy: input.launchedBy } : {}),
-        ...(input.kind ? { kind: input.kind } : {}),
-        ...(hasRunOrigin(origin) ? { origin } : {}),
-      });
+      await writePlaceRecords(input, admissionId);
+      if (judged)
+        await spendWord(input.stateRoot, used, {
+          ...judged.grant,
+          admissionId,
+          label: entry.label,
+          project,
+          actor: input.actor ?? null,
+          startedAt: entry.admittedAt,
+        });
+      if (refusedInTurn !== null)
+        await writeShortPlace(input.stateRoot, [
+          ...shortPlaces.given.map((run) => run.admissionId),
+          admissionId,
+        ]);
       await writeRunAdmissions(input.stateRoot, [...living, entry]);
+      if (refusedInTurn === null && input.short)
+        await countPassed(input.stateRoot, passedByShort(line, expected));
+      const carried = carryRaiseToHolder(raises, input.waitId, admissionId);
+      if (carried !== null) await writeRunRaises(input.stateRoot, carried);
       if (input.signal?.aborted) {
         await writeRunAdmissions(input.stateRoot, living);
+        if (input.outOfTurn) await returnWord(input.stateRoot, admissionId);
         await removeRunPlaceRecord(input.stateRoot, admissionId);
         await removeRunLauncherRecord(input.stateRoot, admissionId);
         await releaseLease?.();
@@ -345,7 +564,12 @@ export async function admitRun(input: {
         kind: input.kind ?? null,
         memoryMb: entry.budget?.memoryMb ?? null,
       });
-      return { held: living.length + 1, releaseLease };
+      return {
+        held: living.length + 1,
+        releaseLease,
+        outOfTurn: judged?.grant ?? null,
+        shortPlace: refusedInTurn !== null,
+      };
     } catch (error) {
       await releaseLease?.();
       throw error;
@@ -357,9 +581,15 @@ export async function admitRun(input: {
     admissionId,
     held: admitted.held,
     limit: input.concurrentRuns,
-    release: async () => {
+    outOfTurn: admitted.outOfTurn,
+    shortPlace: admitted.shortPlace,
+    release: async (options) => {
       try {
-        await releaseRun({ stateRoot: input.stateRoot, admissionId });
+        await releaseRun({
+          stateRoot: input.stateRoot,
+          admissionId,
+          unstarted: options?.unstarted === true,
+        });
       } finally {
         await admitted.releaseLease?.();
       }
@@ -371,6 +601,8 @@ export async function admitRun(input: {
 export async function releaseRun(input: {
   stateRoot: string;
   admissionId: string;
+  /** The run never began: the word it was given its place by is good again. */
+  unstarted?: boolean;
   signal?: AbortSignal;
   waitMs?: number;
 }): Promise<void> {
@@ -399,6 +631,7 @@ export async function releaseRun(input: {
         input.stateRoot,
         registry.admissions.filter((entry) => entry.admissionId !== input.admissionId),
       );
+      if (input.unstarted) await returnWord(input.stateRoot, input.admissionId);
       await removeRunPlaceRecord(input.stateRoot, input.admissionId);
       await removeRunLauncherRecord(input.stateRoot, input.admissionId);
       await removeRunHolderLease(input.stateRoot, input.admissionId);
@@ -406,21 +639,9 @@ export async function releaseRun(input: {
   );
 }
 
-function describeWaiter(waiter: {
-  label: string;
-  pid: number;
-  project: string | null;
-  priority: number;
-  waitingSince: string;
-}): string {
-  const project = waiter.project === null ? '' : ` of ${waiter.project}`;
-  const priority = waiter.priority > 0 ? `, priority ${waiter.priority}` : '';
-  return `PID ${waiter.pid}: ${JSON.stringify(waiter.label)}${project}, waiting since ${waiter.waitingSince}${priority}`;
-}
-
 /** What an operator reads when the node had no place to give. */
 export function describeRunAdmission(outcome: RunAdmissionOutcome): string {
   return outcome.status === 'admitted'
-    ? `admitted: ${outcome.held} of ${outcome.limit} run place(s) on this node are held`
+    ? `admitted: ${outcome.held} of ${outcome.limit} run place(s) on this node are held${outcome.shortPlace ? ', this run in the short place' : outcome.held > outcome.limit ? ', this run above the limit' : ''}`
     : `${outcome.reason}: ${outcome.detail}`;
 }

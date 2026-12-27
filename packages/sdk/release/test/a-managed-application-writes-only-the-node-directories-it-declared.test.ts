@@ -21,7 +21,7 @@ async function temporary(prefix: string): Promise<string> {
 
 async function nodeProfile(directories: Record<string, string> | null): Promise<string> {
   const root = await temporary('devkit-node-profile-');
-  const target = path.join(root, 'apps-profile.json');
+  const target = path.join(root, 'profile.json');
   await writeFile(
     target,
     `${JSON.stringify({

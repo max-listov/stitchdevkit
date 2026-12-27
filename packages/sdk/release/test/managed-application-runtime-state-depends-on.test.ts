@@ -3,13 +3,13 @@ import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { z } from 'zod';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import type { ManagedBootProbe } from '../src/contract/boot-probe.ts';
+import { ManagedApplicationRuntimeDeclarationSchema } from '../src/contract/managed-application-runtime.ts';
 import {
   DEFAULT_MANAGED_LOG_LIFECYCLE,
   type ManagedLogLifecycle,
   ManagedLogLifecycleSchema,
-} from '../src/adapters/index.ts';
-import type { ManagedBootProbe } from '../src/contract/boot-probe.ts';
-import { ManagedApplicationRuntimeDeclarationSchema } from '../src/contract/managed-application-runtime.ts';
+} from '../src/contract/managed-log-lifecycle.ts';
 import { hostAppsPlatformPaths } from '../src/host-apps/paths.ts';
 import {
   type ApplicationRole,

@@ -10,6 +10,7 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
 import { writeFileExactMode } from '../../src/exact-mode-file.ts';
 import { runStageCommand } from '../src/engine/command.ts';
+import { writeNamedLauncher } from '../src/supervisor/named-launcher-files.ts';
 import { createRevisionBoundSystemdUnit } from '../src/supervisor/systemd-boot-binding.ts';
 import { boundManagedApplicationRelease } from './fixtures/bound-release-project.ts';
 
@@ -158,6 +159,7 @@ testRequiring(
             await mkdir(path.dirname(line.slice('StandardOutput=append:'.length)), {
               recursive: true,
             });
+        if (artifact.named) await writeNamedLauncher(artifact.named);
         await install(unit, artifact.contents);
       }
       await control(['daemon-reload']);

@@ -170,6 +170,7 @@ export async function tailOfScan(
   let tail = '';
   await scan((page) => {
     tail = (tail + page).slice(-maxBytes);
+    return undefined;
   });
   return tail;
 }

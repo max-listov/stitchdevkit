@@ -8,13 +8,13 @@ import {
 import { ReleaseProbePhaseSchema } from '../contract/probe-phase.ts';
 import { ReleaseProcessSchema } from '../contract/release-process.ts';
 import { DeploymentRouteLoggingPolicySchema } from '../contract/route-logging.ts';
-import { RouteExposureSchema } from '../contract/routing.ts';
+import { RouteExposureSchema, RouteTlsDeclarationSchema } from '../contract/routing.ts';
 import { SingleInstanceSchema } from '../contract/single-instance.ts';
 import { TrafficSwitchingExplanationSchema } from '../contract/traffic-switching.ts';
 import { DeploymentFactsReadSchema } from '../deployment/node-facts.ts';
 import { ExecutionCapabilitySchema } from '../system/execution-capability.ts';
 
-/** Canonical schema identifier for `devkit-release explain --json` output. */
+/** Canonical schema identifier for `devkit release explain --json` output. */
 export const RELEASE_EXPLAIN_SCHEMA = 'release-explain/v1';
 
 /** The fields of a bound project only its node answers, as `explain` names them. */
@@ -83,27 +83,13 @@ export const ReleaseExplainProbeSchema = z.looseObject({
 });
 export type ReleaseExplainProbe = z.infer<typeof ReleaseExplainProbeSchema>;
 
-const ReleaseExplainRouteTlsSchema = z.discriminatedUnion('owner', [
-  z.strictObject({ owner: z.literal('none') }),
-  z.strictObject({
-    owner: z.literal('node-owned'),
-    certificateFile: z.string().min(1),
-    keyFile: z.string().min(1),
-  }),
-  z.strictObject({
-    owner: z.literal('external'),
-    certificateFile: z.string().min(1),
-    keyFile: z.string().min(1),
-  }),
-]);
-
 /** One declared route role in the resolved release plan. */
 export const ReleaseExplainRouteSchema = z.strictObject({
   id: z.string().min(1),
   targetId: z.string().min(1),
   pathPrefix: z.string().min(1),
   exposure: RouteExposureSchema.nullable(),
-  tls: ReleaseExplainRouteTlsSchema,
+  tls: RouteTlsDeclarationSchema,
   logging: DeploymentRouteLoggingPolicySchema.optional(),
 });
 export type ReleaseExplainRoute = z.infer<typeof ReleaseExplainRouteSchema>;
@@ -137,7 +123,7 @@ const ReleaseExplainMigrationsSchema = z.strictObject({
 });
 
 /**
- * Producer schema for `devkit-release explain --json` (`release-explain/v1`).
+ * Producer schema for `devkit release explain --json` (`release-explain/v1`).
  *
  * Canonical sections (`roles`, `components`, `universalGates`, `universalProbes`, `commands`,
  * `componentCommands`, `processes`, `probes`, `routes`, `environmentNames`, `migrations`,

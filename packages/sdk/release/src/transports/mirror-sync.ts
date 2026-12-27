@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { GitShaSchema, UtcInstantSchema } from '../../../src/index.ts';
+import { GitShaSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import {
   DeploymentAttemptsReadSchema,

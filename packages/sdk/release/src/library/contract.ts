@@ -1,10 +1,11 @@
 import { MAX_COMMAND_TIMEOUT_MS } from '../../../src/command.ts';
 import {
   isValidGithubRepositorySlug,
+  NpmPackageNameSchema,
+  type TrustedNpmPackageSubject,
   type TrustedNpmSourceOverride,
   TrustedNpmSourceOverrideSchema,
 } from '../npm/contracts.ts';
-import { NpmPackageNameSchema, type TrustedNpmPackageSubject } from '../npm/index.ts';
 import type { PublicationConductorIdentity } from '../publication/conductor.ts';
 import type { ReleaseContext } from './commands.ts';
 

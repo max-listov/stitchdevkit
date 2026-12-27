@@ -56,6 +56,8 @@ export interface AutoShardBudgetInput {
   readonly shardMemory: ShardMemoryNeed;
   /** The test files the command runs, when they can be counted: a shard past the last has nothing to run. */
   readonly testFiles?: number | null;
+  /** The most shards the project lets run beside each other, whatever the machine could hold. */
+  readonly maxShards?: number | undefined;
 }
 
 /** Pure shard-count decision for `--shards auto`, bounded by CPU, the memory envelope, concurrency and the files. */
@@ -83,7 +85,13 @@ export function computeAutoShardCount(input: AutoShardBudgetInput): number {
   const files = input.testFiles ?? AUTO_SHARD_CAP;
   return Math.max(
     1,
-    Math.min(AUTO_SHARD_CAP, unfinished, files, Math.floor(base / wave)),
+    Math.min(
+      AUTO_SHARD_CAP,
+      input.maxShards ?? AUTO_SHARD_CAP,
+      unfinished,
+      files,
+      Math.floor(base / wave),
+    ),
   );
 }
 
@@ -93,6 +101,7 @@ interface AutoShardDecision {
   memoryLimitMb: number | null;
   shardMemory: ShardMemoryNeed;
   testFiles: number | null;
+  maxShards?: number | undefined;
 }
 
 /** Resolve `--shards auto` from cgroup limits, held scope budget, queue policy, wave concurrency and shard weight. */
@@ -102,6 +111,7 @@ export async function resolveAutoShardCount(input: {
   grantedMemoryMb?: number | null;
   shardMemory: ShardMemoryNeed;
   testFiles?: number | null;
+  maxShards?: number | undefined;
   environment?: Readonly<Record<string, string | undefined>>;
   profileFile?: string;
   availableParallelism?: number;
@@ -118,10 +128,10 @@ export async function resolveAutoShardCount(input: {
   // tolerates: absent or unreadable queue policy falls back to single-run shard sizing.
   const queue =
     memoryLimitMb === null && cpuPercent === null
-      ? await (input.readQueuePolicy ?? readNodeRunQueuePolicy)({
-          profileFile: input.profileFile,
-          environment: env,
-        }).catch(() => null)
+      ? await (input.readQueuePolicy ?? readNodeRunQueuePolicy)(
+          input.profileFile,
+          env,
+        ).catch(() => null)
       : null;
   const rawWave = env[WAVE_CONCURRENCY_ENV]?.trim() ?? '';
   return {
@@ -133,10 +143,12 @@ export async function resolveAutoShardCount(input: {
       waveConcurrency: /^[1-9]\d*$/u.test(rawWave) ? Number(rawWave) : 1,
       shardMemory: input.shardMemory,
       testFiles: input.testFiles ?? null,
+      maxShards: input.maxShards,
     }),
     memoryLimitMb,
     shardMemory: input.shardMemory,
     testFiles: input.testFiles ?? null,
+    maxShards: input.maxShards,
   };
 }
 
@@ -159,10 +171,12 @@ export function describeAutoShardDecision(decision: AutoShardDecision): string {
       : `, fewer than its ${decision.shardMemory.belowShards}`;
   const files =
     decision.testFiles === null ? '' : `, ${testFilesWords(decision.testFiles)}`;
-  return `→ shards: ${decision.shards} (${envelope}, per shard ${decision.shardMemory.mb} MiB ${SOURCE_WORDS[decision.shardMemory.source]}${below}${files})`;
+  const most =
+    decision.maxShards === undefined ? '' : `, at most ${decision.maxShards} asked`;
+  return `→ shards: ${decision.shards} (${envelope}, per shard ${decision.shardMemory.mb} MiB ${SOURCE_WORDS[decision.shardMemory.source]}${below}${files}${most})`;
 }
 
-const testFilesWords = (files: number): string =>
+export const testFilesWords = (files: number): string =>
   `${files} test file${files === 1 ? '' : 's'}`;
 
 /**

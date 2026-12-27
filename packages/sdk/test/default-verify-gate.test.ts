@@ -283,15 +283,15 @@ describe('default verify gate without .devkit/gate.json', () => {
       'devkit quality check',
       'bun devkit quality check',
       'biome check . && ./node_modules/.bin/devkit quality check',
-      'devkit-quality check',
+      'devkit quality check',
       'bun devkit-quality check',
     ])
       expect(lintScriptInvokesQualityCheck(yes), yes).toBe(true);
     for (const no of [
       'biome check .',
       'devkit quality plugins',
-      'devkit-quality plugins',
-      'devkit-quality check-extra',
+      'devkit quality plugins',
+      'devkit quality check-extra',
       'my-devkit-quality check',
     ])
       expect(lintScriptInvokesQualityCheck(no), no).toBe(false);
@@ -449,9 +449,9 @@ describe('default verify gate without .devkit/gate.json', () => {
     const missingCases: ReadonlyArray<
       readonly [Record<string, string>, readonly string[], string]
     > = [
-      [{ check: 'true', 'devkit:verify': 'devkit-verify --gate .' }, ['test'], 'test'],
-      [{ test: 'true', 'devkit:verify': 'devkit-verify --gate .' }, ['check'], 'check'],
-      [{ 'devkit:verify': 'devkit-verify --gate .' }, ['check', 'test'], 'check, test'],
+      [{ check: 'true', 'devkit:verify': 'devkit verify --gate .' }, ['test'], 'test'],
+      [{ test: 'true', 'devkit:verify': 'devkit verify --gate .' }, ['check'], 'check'],
+      [{ 'devkit:verify': 'devkit verify --gate .' }, ['check', 'test'], 'check, test'],
     ];
     for (const [scripts, missing, text] of missingCases) {
       const root = await createConsumer({ scripts });

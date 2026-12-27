@@ -14,6 +14,7 @@ import {
 } from '../abandoned-attempt.ts';
 import { describeAttemptFailure } from '../attempt.ts';
 import { strayStateIn, strayStateRefusal } from '../candidate-state.ts';
+import { operatorLine } from '../command-output.ts';
 import {
   type ActiveReleaseControl,
   assertReleaseNotCancelled,
@@ -175,7 +176,7 @@ export async function openRunRecords(input: {
   const setup = await createReleaseStageLog(options, layout, attemptId, sourceReady);
   const abandoned = await closeAbandonedAttempts({ layout, currentAttemptId: attemptId });
   const abandonedNotice = describeAbandonedAttempts(abandoned);
-  if (abandonedNotice) console.log(abandonedNotice);
+  if (abandonedNotice) operatorLine(abandonedNotice);
   const activeControl = await writeActiveReleaseControl(layout, {
     attemptId,
     sha: options.sha,
@@ -270,7 +271,7 @@ export async function runStage<T>(
   );
   await writeAttempt(context, 'running');
   if (name !== 'cleanup') await assertReleaseNotCancelled(layout, context.activeControl);
-  console.log(
+  operatorLine(
     `\n━━ ${context.stageNumber}/${context.plannedStages.length} · ${label} ━━`,
   );
   stageLog?.stageStarted(name, label, context.stageNumber);

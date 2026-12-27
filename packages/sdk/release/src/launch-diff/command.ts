@@ -8,6 +8,7 @@ import {
   type RepositoryReleaseProject,
 } from '../contract/project.ts';
 import { readThisNodeDeploymentFacts } from '../deployment/node-facts.ts';
+import { LAUNCH_DIFF_USAGE } from '../release/command-usages.ts';
 import {
   deploymentIdentityOf,
   type ReleaseNodeBindingContext,
@@ -33,22 +34,6 @@ import {
 } from './read-live.ts';
 
 const MAX_LEGACY_DUMP_BYTES = 4 * 1_048_576;
-
-export const LAUNCH_DIFF_USAGE = [
-  'Usage: devkit-release launch-diff [options] [-e <env>]',
-  '',
-  'Compare declared process launch definitions against the live node before release (read-only).',
-  '',
-  '  --json                  emit a machine-readable launch-diff-report/v1 JSON document',
-  '  --legacy-dump <file>    compare against a legacy process-manager JSON snapshot instead of systemd',
-  '  --local                 query systemd on this machine without SSH',
-  '  -h, --help              show this help',
-  '',
-  'Exit codes:',
-  '  0  unchanged  live launch matches the release declaration',
-  '  2  changed    one or more launch fields or processes differ',
-  '  3  unknown    node unreachable or a live process definition could not be read',
-].join('\n');
 
 export interface LaunchDiffOptions {
   readonly json: boolean;
@@ -344,7 +329,7 @@ export async function evaluateLaunchDiff(
   });
 }
 
-/** Run the `devkit-release launch-diff` CLI command and return its exit code (`0`, `2`, or `3`). */
+/** Run the `devkit release launch-diff` CLI command and return its exit code (`0`, `2`, or `3`). */
 export async function runLaunchDiffCommand(input: {
   readonly config: ReleaseDeployConfig<RepositoryReleaseProject>;
   readonly args: readonly string[];

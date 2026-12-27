@@ -3,6 +3,7 @@ import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import type { ReleaseObservationIdentity } from '../src/contract/observation.ts';
 import { releaseRuntimeRoot } from '../src/contract/project-schema.ts';
+import { installedRouteLogging } from '../src/contract/route-logging.ts';
 import type { RouteTlsDeclaration } from '../src/contract/routing.ts';
 import { readDeploymentReservations } from '../src/deployment/reservation-registry.ts';
 import { runDeploymentRetireCli } from '../src/deployment/retire-cli.ts';
@@ -19,6 +20,7 @@ import {
   describeActivationRouteRefusal,
   installActivationRoutes,
 } from '../src/engine/stages/activate-routes.ts';
+import { ungrantedRouteNotices } from '../src/engine/stages/activation-route-plan.ts';
 import { effectiveNginxServers } from '../src/node/nginx/nginx-effective-logging.ts';
 import { readObservationJournal } from '../src/node/observation/observation-journal.ts';
 import { NodeRouteDomainPolicySchema } from '../src/node/route/domain-policy.ts';
@@ -349,6 +351,61 @@ describe('activation installs the route it declared', () => {
     expect(outcomes[0]).toMatchObject({ status: 'installed' });
     expect(host.calls).toContain('reload');
     expect([...host.files.values()][0]).toContain('shop.example.invalid');
+  });
+
+  test('a name the node grants to no deployment of the project is said, with the grant to add', () => {
+    const domains = [...route(41_000).domains].sort();
+    const asked = { names: [domains], identity, ownership };
+    expect(ungrantedRouteNotices(asked)).toEqual([]);
+    const [notice, ...others] = ungrantedRouteNotices({
+      ...asked,
+      names: [domains, [...domains].reverse()],
+      ownership: { ...ownership, domainPolicies: [] },
+    });
+    /* Two routes of one server are one name. */
+    expect(others).toEqual([]);
+    expect(notice).toContain(`no route is written for ${domains.join(', ')}`);
+    expect(notice).toEndWith(JSON.stringify({ identity, domains }));
+    /* A node that writes no routes has nothing to grant. */
+    expect(
+      ungrantedRouteNotices({
+        ...asked,
+        ownership: { includeRoot: null, exposureAddresses: {} },
+      }),
+    ).toEqual([]);
+  });
+
+  test('a route that would like the logs of the node goes without them where the node keeps none', async () => {
+    const logging = {
+      owner: 'node-owned',
+      ordinary: { errorLevel: 'warn' },
+      security: 'node-owned',
+    } as const;
+    const install = async (
+      policy: NonNullable<Parameters<typeof installedRouteLogging>[0]>,
+    ) => {
+      const host = nginx();
+      const [outcome] = await installActivationRoutes({
+        identity,
+        manifest: { routes: [{ ...route(41_000), logging: policy }] },
+        issuedPorts: {},
+        ownership,
+        driver: host.driver,
+        stateRoot: await nodeStateRoot(),
+      });
+      return { outcome, text: [...host.files.values()][0] };
+    };
+    const wished = await install({ ...logging, optional: true });
+    expect(wished.outcome).toMatchObject({ status: 'installed' });
+    expect(wished.text).not.toContain('access_log');
+    /* Asked for outright, the logs are a condition of the route. */
+    expect((await install(logging)).outcome).toMatchObject({
+      status: 'refused',
+      detail: 'route logging requires node ownership',
+    });
+    /* Where the node keeps them, the route is installed with what it asked, without the asking. */
+    expect(installedRouteLogging({ ...logging, optional: true }, true)).toEqual(logging);
+    expect(installedRouteLogging(logging, false)).toEqual(logging);
   });
 
   /* The reservation is the authority on the port, when the node issued one. */

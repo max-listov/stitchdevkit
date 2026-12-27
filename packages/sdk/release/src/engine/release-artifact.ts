@@ -1,12 +1,9 @@
 import { lstat, mkdir, realpath, rm, symlink } from 'node:fs/promises';
 import path from 'node:path';
-import {
-  canonicalDigest,
-  mkdirExactMode,
-  orNullWhenAbsent,
-  readTextOrNull,
-  writeFileExactMode,
-} from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { writeFileExactMode } from '../../../src/exact-mode-file.ts';
+import { orNullWhenAbsent, readTextOrNull } from '../../../src/fs-presence.ts';
 import { checkArtifactCaseCollisions } from '../artifact/artifact-case-collisions.ts';
 import {
   type ArtifactGateReceipt,

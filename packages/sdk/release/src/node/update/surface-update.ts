@@ -1,17 +1,16 @@
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
-import type { ReleaseOriginReadOutcome, RunScratch } from '../../../../src/index.ts';
-import {
-  materializeReleaseOriginSuite,
-  mkdirExactMode,
-  readConsumerOriginProfile,
-  readReleaseOrigin,
-  UtcInstantSchema,
-  withRunScratch,
-} from '../../../../src/index.ts';
+import { readConsumerOriginProfile } from '../../../../src/consumer-update/origin-profile.ts';
+import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
 import { nodeTargetRoot } from '../../../../src/node-target-root.ts';
+import type { ReleaseOriginReadOutcome } from '../../../../src/release-origin-contract.ts';
+import { materializeReleaseOriginSuite } from '../../../../src/release-origin-materialize.ts';
+import { readReleaseOrigin } from '../../../../src/release-origin-read.ts';
 import { ReleaseVersionSchema } from '../../../../src/release-version.ts';
+import type { RunScratch } from '../../../../src/run-scratch.ts';
+import { withRunScratch } from '../../../../src/run-scratch.ts';
+import { UtcInstantSchema } from '../../../../src/wire-primitives.ts';
 import { inspectNodeConsumerUpdateController } from '../../consumer-update/controller-install.ts';
 import { describeOriginBinding } from '../../host-apps/origin-binding.ts';
 import { hostAppsPlatformPaths } from '../../host-apps/paths.ts';

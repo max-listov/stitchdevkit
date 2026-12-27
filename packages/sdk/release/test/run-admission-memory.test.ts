@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { admitRun, readRunAdmissions } from '../src/run/admission.ts';
-import type { RunBudget } from '../src/run/envelope.ts';
+import { admitRun } from '../src/run/admission.ts';
+import { readRunAdmissions } from '../src/run/admission-registry.ts';
+import type { RunBudget } from '../src/run/envelope-contract.ts';
 import type { RunWorkloadScope } from '../src/run/workload/scope.ts';
 
 const temporary = temporaryRoots();

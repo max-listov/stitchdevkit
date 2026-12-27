@@ -1,7 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
-import { canonicalJson, isMissing, mkdirExactMode } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { isMissing } from '../../../src/fs-presence.ts';
 import { withKernelFileLock } from '../system/kernel-file-lock.ts';
 import {
   EPOCH_BASELINE_SCHEMA,

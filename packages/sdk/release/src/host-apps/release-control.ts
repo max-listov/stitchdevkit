@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { canonicalJson } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import { createActiveRuntimeManifestInventoryReader } from '../read-only/active-runtime-manifest-inventory.ts';
 import { readHostAppsCatalog, withHostAppsCatalogLock } from './catalog.ts';
 import type { HostAppRow, HostAppsSnapshot } from './contract.ts';

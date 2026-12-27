@@ -113,8 +113,12 @@ export async function readNamedRunRecord(
     (metadata.mode & 0o777) !== RECORD_MODE
   )
     throw new NamedRunFailure('store-unreadable');
+  /*
+   * `writeFileAtomic(..., { replace: false })` publishes by linking the staged file and then
+   * unlinking it; that unlink moves `ctime` without touching a byte, so compare size and mtime.
+   */
   const bytes = await orNullWhenAbsent(() =>
-    readBoundedRegularBytes(file, RECORD_LIMIT_BYTES),
+    readBoundedRegularBytes(file, RECORD_LIMIT_BYTES, { sharedInode: true }),
   );
   if (bytes === null) return null;
   try {

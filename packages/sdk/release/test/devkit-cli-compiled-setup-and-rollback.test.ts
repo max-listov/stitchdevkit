@@ -1,5 +1,4 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { createHash } from 'node:crypto';
 import { chmod, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { commit, git } from '../../../../test/fixtures/git.ts';
@@ -11,67 +10,26 @@ import {
   installConsumer,
   packedDevkit,
 } from '../../../../test/fixtures/packed-consumer.ts';
-import { preparedTreeDigest } from '../../../../test/fixtures/prepared-sdk.ts';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { NODE_ROOT_ENVIRONMENT } from '../../src/node-target-root.ts';
-import {
-  DevkitEnvOutputSchema,
-  DevkitReleasesOutputSchema,
-  DevkitRollbackOutputSchema,
-  DevkitSetupOutputSchema,
-} from '../src/cli/index.ts';
+import { DevkitEnvOutputSchema } from '../src/cli/env-contract.ts';
+import { DevkitReleasesOutputSchema } from '../src/cli/releases.ts';
+import { DevkitRollbackOutputSchema } from '../src/cli/rollback.ts';
+import { DevkitSetupOutputSchema } from '../src/cli/setup-contract.ts';
 import { nodePolicyDirectory } from '../src/deployment/node-facts.ts';
 import { getActiveReleaseSha } from '../src/engine/layout.ts';
-import { NODE_PROFILE_FILE } from '../src/node/policy/node-profile-contract.ts';
-import { cachedCompilation } from './fixtures/compiled-binary.ts';
+import { buildCompiledDevkitBinary } from './fixtures/compiled-devkit.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 import { retainAnOlderRunner } from './fixtures/older-retained-runner.ts';
-import { sourceDigest } from './fixtures/source-digest.ts';
 
 const tempRoot = temporaryRoots();
-const SDK_SRC_ROOT = path.resolve(import.meta.dir, '../..');
-const DEVKIT_CLI_ENTRY = path.resolve(import.meta.dir, '../src/devkit-cli.ts');
 const CANARY_SECRET = 'CANARY_SECRET_VALUE_9911';
 const COMMAND_TIMEOUT_MS = 240_000;
 
 let registry: PackageRegistry | undefined;
 
 afterAll(() => registry?.close());
-
-async function devkitBinaryName(): Promise<string> {
-  const tree = await preparedTreeDigest(SDK_SRC_ROOT);
-  if (tree !== null) {
-    const digest = createHash('sha256')
-      .update(
-        ['devkit-cli', tree, Bun.version, process.platform, process.arch].join('\0'),
-      )
-      .digest('hex')
-      .slice(0, 16);
-    return `devkit-cli-${digest}`;
-  }
-  const digest = await sourceDigest(path.resolve(import.meta.dir, '../src'));
-  return `devkit-cli-${digest}`;
-}
-
-async function buildCompiledDevkitBinary(destination: string): Promise<void> {
-  await cachedCompilation({
-    name: await devkitBinaryName(),
-    destination,
-    compileInto: async (staged) => {
-      const compiled = await runProcess(
-        [process.execPath, 'build', '--compile', DEVKIT_CLI_ENTRY, '--outfile', staged],
-        SDK_SRC_ROOT,
-        { timeoutMs: 180_000 },
-      );
-      if (compiled.exitCode !== 0) {
-        throw new Error(
-          `bun build --compile devkit failed (${compiled.exitCode}):\n${compiled.stderr}\n${compiled.stdout}`,
-        );
-      }
-      await chmod(staged, 0o755);
-    },
-  });
-}
 
 const DECLARATION_SOURCE = `import path from 'node:path';
 import {
@@ -289,10 +247,7 @@ describe('compiled devkit binary: setup, releases, argumentless rollback and env
     // 2. Prepare clean node profile ONLY (no binding, no runtimeRoot, no bare repo, no env file)
     const policyDir = nodePolicyDirectory(nodeRoot);
     await mkdir(policyDir, { recursive: true });
-    await writeFile(
-      path.join(policyDir, NODE_PROFILE_FILE),
-      `${JSON.stringify({ schema: 'node-profile/v1', appsRoot, envRoot })}\n`,
-    );
+    await writeNodeSettings(policyDir, { 'apps-root': appsRoot, 'env-root': envRoot });
 
     // 3. Install packed stitchdevkit into a clean project checkout
     const archive = await packedDevkit(path.join(root, 'archives'));
@@ -383,6 +338,16 @@ describe('compiled devkit binary: setup, releases, argumentless rollback and env
       'env:succeeded',
       'deploy:succeeded',
     ]);
+
+    /* The command is repeated without a commit in between: the release stands, and it says so. */
+    const repeated = await runCompiled(['setup', '--local', '--json']);
+    expect(repeated.exitCode, repeated.stderr).toBe(0);
+    const repeatedJson = DevkitSetupOutputSchema.parse(JSON.parse(repeated.stdout));
+    expect(repeatedJson.activeSha).toBe(sha1);
+    expect(repeatedJson.stages.at(-1)).toMatchObject({
+      stage: 'deploy',
+      status: 'skipped',
+    });
 
     const runtimeRoot = path.join(appsRoot, 'compiled-setup-demo-primary-production');
     const activeAfterSetup = await getActiveReleaseSha({

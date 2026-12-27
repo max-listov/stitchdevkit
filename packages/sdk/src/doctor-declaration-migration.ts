@@ -243,10 +243,10 @@ async function isNonAppReleaseRepository(
 }
 
 /**
- * Advisory migration helper in `devkit-doctor`: detects legacy release declaration layouts
+ * Advisory migration helper in `devkit doctor`: detects legacy release declaration layouts
  * (`scripts/release(s)/project-config.ts`, `declaration.ts`, `prepare-config.ts`, `runner.ts`,
  * `package.json`, `deploy.ts`, `bundle.ts`) and emits a concrete migration patch to the canonical
- * root `devkit.config.ts` (`defineApp` from `stitchdevkit/app`) + `devkit-release`.
+ * root `devkit.config.ts` (`defineApp` from `stitchdevkit/app`) + `devkit release`.
  *
  * Returns `null` when no legacy release declaration files exist or when the repository declares
  * a library release (`stitchdevkit/release/library`) or a static-site release

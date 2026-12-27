@@ -2,7 +2,7 @@
 
 import { readFile } from 'node:fs/promises';
 import { writeFileAtomic } from 'stitchkit/files';
-import { createDirectoryByteMeasurement } from '../../../../src/index.ts';
+import { createDirectoryByteMeasurement } from '../../../../src/directory-bytes.ts';
 import {
   type RunWorkloadExit,
   RunWorkloadExitSchema,

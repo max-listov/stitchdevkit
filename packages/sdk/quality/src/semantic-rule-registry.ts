@@ -127,6 +127,24 @@ export const SEMANTIC_RULES = [
     summary: 'app(s) of a background service in an Applications folder',
     hint: 'A service has no window but is listed as an app there: keep it in ~/.local/libexec, or document // service-app-place: <reason>.',
   },
+  {
+    id: 'program-folder-by-hand',
+    severity: 'error',
+    summary: 'folder(s) of the program put together by hand',
+    hint: 'Take it from programFolders of stitchkit/program, so that the command and the service work with the same files; the folder of another program needs // program-folder: <reason>.',
+  },
+  {
+    id: 'forgotten-assertion-await',
+    severity: 'error',
+    summary: 'asynchronous assertion(s) without await',
+    hint: 'Await the assertion: since Bun 1.5 the lines below it run first.',
+  },
+  {
+    id: 'endless-top-level-await',
+    severity: 'error',
+    summary: 'wait(s) without an end that nothing visible keeps alive',
+    hint: 'Since Bun 1.5 the process ends there with code 13: hold it with a timer, or document // held-open: <reason>.',
+  },
 ] satisfies readonly SemanticRule[];
 
 export type SemanticRuleId = (typeof SEMANTIC_RULES)[number]['id'];

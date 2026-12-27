@@ -1,7 +1,10 @@
 #!/usr/bin/env -S bun --no-env-file
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
+import path from 'node:path';
 import type { z } from 'zod';
+import { lstatOrNull } from '../../../src/fs-presence.ts';
+import { underNodeRoot } from '../../../src/node-target-root.ts';
 import { devkitPackageRoot } from '../../../src/package-root.ts';
 import { ConsumerUpdateIssuerProfileSchema } from '../consumer-update/issuer-contract.ts';
 import { withDiagnosticCommandOutput } from '../engine/command-output.ts';
@@ -20,6 +23,7 @@ import {
   installFailureCodeOf,
   NodeUpdateFailedInstallSchema,
 } from '../node/update/install-terminal.ts';
+import { registerInstalledDevkit } from '../node/update/program-registration.ts';
 import { normalizeGithubRepository } from '../node/update/source-github-releases.ts';
 import { RuntimeOwnerServiceSchema } from '../runtime/owner/owner-declaration.ts';
 import {
@@ -53,9 +57,28 @@ export async function runHostAppsInstallCli(input: {
     (input.write ?? console.log)(formatHostAppsInstallUsage());
     return 0;
   }
+  if (parsed.registerProgram) {
+    const homeDirectory = parsed.homeDirectory ?? input.homeDirectory ?? homedir();
+    const targetRoot = path.resolve(parsed.targetRoot ?? '/');
+    const rootedHome = underNodeRoot(targetRoot, path.resolve(homeDirectory));
+    const commandPath = path.join(rootedHome, '.local', 'bin', 'devkit');
+    if ((await lstatOrNull(commandPath)) === null) {
+      throw new Error(
+        `devkit apps-install: --register-program command does not exist: ${commandPath}`,
+      );
+    }
+    const status = registerInstalledDevkit({
+      commandPath,
+      homeDirectory,
+      targetRoot,
+      scope: 'standalone',
+    });
+    (input.write ?? console.log)(JSON.stringify({ status, command: commandPath }));
+    return 0;
+  }
   const effectiveUid = input.uid ?? process.getuid?.();
   if (platform !== 'darwin' && effectiveUid !== 0) {
-    throw new Error('devkit-apps-install requires the host root privilege boundary');
+    throw new Error('devkit apps-install requires the host root privilege boundary');
   }
   const expectedAuthority = parsed.expectedAuthority
     ? NodeUpdateAuthoritySchema.parse(

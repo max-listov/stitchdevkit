@@ -1,7 +1,6 @@
 import { copyFile, lstat, mkdir, readdir, readlink, symlink } from 'node:fs/promises';
 import path from 'node:path';
-import { isMissing } from '../../../src/fs-presence.ts';
-import { orNullWhenAbsent } from '../../../src/index.ts';
+import { isMissing, orNullWhenAbsent } from '../../../src/fs-presence.ts';
 import {
   isInvalidOrAbsoluteSymlinkTarget,
   isPathWithinDeclaredOutputs,

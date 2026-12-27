@@ -223,6 +223,8 @@ describe('Actor parsing and resolution', () => {
       [
         '#!/usr/bin/env sh',
         'printf "%s\\n" "$*" >> "$STUB_MARKER"',
+        /* As the program does it: a line of steps where the agent keeps them, when it is told where. */
+        'if [ -n "$STITCHKIT_STEPS" ]; then echo asked >> "$STITCHKIT_STEPS"; fi',
         'if [ -n "$STUB_INSPECT_LOG" ]; then printf "%s" "$BUN_INSPECT_CONNECT_TO" > "$STUB_INSPECT_LOG"; fi',
         'if [ "$STUB_MODE" = "timeout" ]; then sleep 5; exit 0; fi',
         'if [ "$STUB_MODE" = "fail" ]; then exit 1; fi',
@@ -251,10 +253,12 @@ describe('Actor parsing and resolution', () => {
     await chmod(stubPath, 0o755);
 
     /* Self-whois via STITCHMUX_SESSION resolves provider, model, full address and title. */
+    const steps = path.join(dir, 'steps.jsonl');
     expect(
       await resolveActorAsync({
         env: {
           PATH: pathWithStub,
+          STITCHKIT_STEPS: steps,
           STITCHMUX_SESSION: 'worker-a',
           STUB_MARKER: markerFile,
         },
@@ -268,6 +272,8 @@ describe('Actor parsing and resolution', () => {
       title: 'node-a-worker',
     });
     expect((await readFile(markerFile, 'utf8')).trim()).toBe('whois --local --json');
+    /* The question is DevKit's own, not a step of the agent. */
+    expect(await Bun.file(steps).exists()).toBe(false);
 
     /* Address-only environment queries whois with positional address and clamps >128 char model. */
     const longModel = `model-${'x'.repeat(180)}`;

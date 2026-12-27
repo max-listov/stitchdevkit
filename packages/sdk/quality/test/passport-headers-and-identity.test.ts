@@ -58,7 +58,7 @@ describe('the header order is the suite order, and a repository only adds to it'
 
   test('an entry that adds nothing is refused by name', () => {
     expect(messages({ headerFields: [{ field: 'voices', reason: 'x' }] })).toEqual([
-      'rules.headerFields.0.field: voices is already in the suite order; remove the entry',
+      'rules.headerFields.0.field: voices is already in the suite order; remove the entry, or let `devkit quality backlog --write` remove it',
     ]);
     expect(
       messages({
@@ -116,7 +116,7 @@ describe('the header order is the suite order, and a repository only adds to it'
     expect(three).toHaveLength(1);
     expect(three[0]).toContain('move target, feedback into rules.headerFields');
     expect(three[0]).toContain('footprint is back in the order once the key goes');
-    expect(three[0]).toContain('devkit-quality backlog --write');
+    expect(three[0]).toContain('devkit quality backlog --write');
     expect(three[0]).not.toContain('differs from the suite order');
 
     const moved = messages({ fieldOrder: ['status', 'title', 'type'] });

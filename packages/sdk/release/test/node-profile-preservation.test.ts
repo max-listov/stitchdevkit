@@ -10,6 +10,7 @@ import {
 import { installHostApps } from '../src/host-apps/install.ts';
 import { readHostAppsProfile } from '../src/host-apps/profile.ts';
 import { nodeRouteOwnership } from '../src/node/route/plan.ts';
+import { readNodeProfile } from '../src/node/settings/node-profile.ts';
 import { cachedBuildBinary } from './fixtures/compiled-binary.ts';
 
 const tempRoot = temporaryRoots();
@@ -29,7 +30,7 @@ async function writeOperatorProfile(
   targetRoot: string,
   sections: Record<string, unknown>,
 ): Promise<string> {
-  const profileFile = path.join(targetRoot, 'etc/stitchdevkit/apps-profile.json');
+  const profileFile = path.join(targetRoot, 'etc/stitchdevkit/profile.json');
   await mkdir(path.dirname(profileFile), { recursive: true });
   await writeFile(
     profileFile,
@@ -111,7 +112,7 @@ describe('installing a surface preserves what the operator declared', () => {
       'project-metrics': '/run/metrics-agent/project-metrics.sock',
     });
     const written = await readHostAppsProfile({
-      profileFile: path.join(targetRoot, 'etc/stitchdevkit/apps-profile.json'),
+      profileFile: path.join(targetRoot, 'etc/stitchdevkit/profile.json'),
     });
     expect(written.sockets).toEqual({
       'project-metrics': '/run/metrics-agent/project-metrics.sock',
@@ -185,6 +186,21 @@ describe('installing a surface preserves what the operator declared', () => {
     expect(Object.hasOwn(installed, 'nodeWorkerCaller')).toBe(false);
     expect(installed.directories).toEqual(directories);
   }, 120_000);
+
+  test('a profile with a mistake is refused by the place of the mistake, not as an internal error', async () => {
+    const targetRoot = await nodeRoot();
+    const profileFile = await writeOperatorProfile(targetRoot, {
+      routes: { includeRoot: '/etc/nginx/routes' },
+    });
+    const refusal = await readHostAppsProfile({ profileFile }).catch(
+      (error: unknown) => error,
+    );
+    expect(refusal).toMatchObject({ code: 'node-profile-unreadable', status: 409 });
+    expect(String(refusal)).toContain(profileFile);
+    expect(String(refusal)).toContain('routes.exposureAddresses');
+    await writeFile(profileFile, '{');
+    await expect(readHostAppsProfile({ profileFile })).rejects.toThrow('it is not JSON');
+  });
 
   /* An explicit flag still wins: preservation is a default, not a lock. */
   test('an explicitly passed section replaces the installed one', async () => {
@@ -285,24 +301,31 @@ describe('the missing-socket refusal says what it can see', () => {
 });
 
 /*
- * A node that predates node-profile/v1 is given the profile it already lives by when DevKit is
- * installed or updated on it, so the runner on the node can read its layout from one file. The
- * write is data migration: once, from the base the node has always issued roots under, and never
- * over a profile the operator wrote.
+ * The layout of a node lay in `node-profile.json` before its settings. An installation or an update moves
+ * it once, and what the owner said there afterwards stays through the next one.
  */
-describe('installing a surface gives a node its node profile once', () => {
-  test("writes node-profile.json on a node without one and keeps the operator's own on the next install", async () => {
+describe('an installation keeps where the applications of a node live', () => {
+  test('a node that says nothing has the ordinary folders, and one with a file of its own keeps them as settings', async () => {
     const targetRoot = await nodeRoot();
-    const nodeProfile = path.join(targetRoot, 'etc/stitchdevkit/node-profile.json');
-    await installHostApps({ packageRoot, targetRoot, nodeId: 'node-delta', buildBinary });
-    expect(JSON.parse(await readFile(nodeProfile, 'utf8'))).toEqual({
-      schema: 'node-profile/v1',
-      appsRoot: '/srv',
-      envRoot: '/etc',
-    });
-    const own = `${JSON.stringify({ schema: 'node-profile/v1', appsRoot: '/data/apps', envRoot: '/etc/apps' }, null, 2)}\n`;
-    await writeFile(nodeProfile, own);
-    await installHostApps({ packageRoot, targetRoot, nodeId: 'node-delta', buildBinary });
-    expect(await readFile(nodeProfile, 'utf8')).toBe(own);
+    const directory = path.join(targetRoot, 'etc/stitchdevkit');
+    const install = () =>
+      installHostApps({ packageRoot, targetRoot, nodeId: 'node-delta', buildBinary });
+    await install();
+    expect(readNodeProfile(directory)).toEqual({ appsRoot: '/srv', envRoot: '/etc' });
+    await writeFile(
+      path.join(directory, 'node-profile.json'),
+      JSON.stringify({
+        schema: 'node-profile/v1',
+        appsRoot: '/data/apps',
+        envRoot: '/etc/apps',
+      }),
+    );
+    for (const _ of ['moved', 'kept']) {
+      await install();
+      expect(readNodeProfile(directory)).toEqual({
+        appsRoot: '/data/apps',
+        envRoot: '/etc/apps',
+      });
+    }
   }, 180_000);
 });

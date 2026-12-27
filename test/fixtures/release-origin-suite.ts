@@ -1,15 +1,14 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fileSha256 } from '../../packages/sdk/src/file-sha256.ts';
+import { DEVKIT_PACKAGE_NAME } from '../../packages/sdk/src/package-identity.ts';
 import {
-  createSuiteManifest,
-  DEVKIT_PACKAGE_NAME,
-  fileSha256,
   generateReleaseOriginIdentity,
   readReleaseOriginPrivateKey,
   readReleaseOriginPublicKey,
-  type SuitePackage,
-  stageReleaseOrigin,
-} from 'stitchdevkit';
+} from '../../packages/sdk/src/release-origin-identity.ts';
+import { stageReleaseOrigin } from '../../packages/sdk/src/release-origin-publish.ts';
+import { createSuiteManifest, type SuitePackage } from '../../packages/sdk/src/suite.ts';
 import { temporaryRoots } from './temp-root.ts';
 
 /*

@@ -19,19 +19,21 @@ import {
   extractAllManifestDependencySpecs,
 } from '../src/consumer-dev-delivery-spec.ts';
 import {
-  clearDevSdk,
   DEV_SDK_MANIFEST_SCHEMA_VERSION,
   DevSdkRefusal,
   defaultDevSdkDir,
   devSdkTarballFilename,
-  ensurePrivateDevSdkDir,
   formatDevSdkVersion,
-  inspectDevSdkStatus,
   isDevSdkTarballFilename,
+} from '../src/dev-sdk/contract.ts';
+import { restampArchiveVersion } from '../src/dev-sdk/restamp.ts';
+import { inspectDevSdkStatus } from '../src/dev-sdk/status.ts';
+import {
+  clearDevSdk,
+  ensurePrivateDevSdkDir,
   publishDevSdk,
   readDevSdkManifest,
-  restampArchiveVersion,
-} from '../src/dev-sdk/index.ts';
+} from '../src/dev-sdk/store.ts';
 
 const tempRoot = temporaryRoots();
 const HASH_A = sha256Hex('fixture-sdk-source-a');

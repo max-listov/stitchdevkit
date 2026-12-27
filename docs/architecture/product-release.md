@@ -4,7 +4,7 @@ description: The release unit version, immutable delivery and observable placeme
 type: architecture
 status: active
 created: 2026-09-12 17:12 +07:00
-updated: 2026-12-08 16:33 +04:00
+updated: 2026-12-26 05:40 +04:00
 ---
 
 # Product release
@@ -32,7 +32,7 @@ When `timeZone` is omitted it defaults to `UTC`. `UTC` is the convention across 
 family: a release version date is a machine-ordered identifier, not human display time, so
 moving the operator's time zone never alters version dates or requires editing product
 repositories (document stamps read the operator's zone separately from the owner file).
-`devkit-quality check` enforces this convention through the `non-utc-release-version-zone`
+`devkit quality check` enforces this convention through the `non-utc-release-version-zone`
 rule (ceiling 0), flagging any non-`UTC` calendar `versionStrategy.timeZone` literal and any
 secondary non-`UTC` release/version-day timezone literal written outside the release engine.
 
@@ -141,7 +141,7 @@ calendar unit whose manifest version has a tag and whose delivery changed since 
 in the delivery also counts), notes under `## Unreleased` pass as `unreleased`; when `## Unreleased` is empty
 but the superseded version section holds carriable notes (`canCarryVersionNotes`), the offline check returns
 `superseded` with a warning (`⚠`) explaining that `deploy` will carry those notes only if the target
-deployment proves the superseded version failed and never served, so `devkit-verify --gate .` on a post-failure
+deployment proves the superseded version failed and never served, so `devkit verify --gate .` on a post-failure
 fix commit does not block without manual changelog edits; when neither `## Unreleased` nor the superseded
 section holds carriable notes (missing section, placeholder, synthetic `Publish selected components:` stub,
 unclosed code fence, or duplicate `release-tasks` blocks inside the superseded section), `release:check`
@@ -154,9 +154,9 @@ Only a commit that has proven the consumer's own gate gets a name. Before the fi
 `candidateGateProof` (`accountability/attestation-check.ts`) with the version of the executing DevKit (the same
 function `checkerVersion` with which Quality writes its witness). The proof is an attestation at the path
 `attestationPath` of the gate declaration (by default
-`.devkit/gates.json`), written by `devkit-verify --gate .`: either a Quality witness of the same DevKit version
+`.devkit/gates.json`), written by `devkit verify --gate .`: either a Quality witness of the same DevKit version
 is recorded, or — when the candidate commit's own `.passport.json` blob is classified as a minimal
-identity/presentation passport (the same classifier `devkit-doctor` uses, read from the commit object rather
+identity/presentation passport (the same classifier `devkit doctor` uses, read from the commit object rather
 than the working tree) — the attestation records a single verified non-`unknown` DevKit version matching the
 executing DevKit across `stepResults` and `devkitVersion`; plus the currently declared commands and runtime,
 a stable source, and a `gateDigest` equal to the digest of the commit's own checkout (`commitGateDigest`: the
@@ -320,11 +320,12 @@ The canonical application manifest is root `package.json`:
 Both semantic (`1.0.0`) and calendar (`YYYY.MM.DD.N`) versions live in root `package.json`, keeping
 one version source for the product. Private internal workspace subpackages keep no `"version"`
 field unless explicitly declared as independent release lines under `rules.workspaceVersions.allow`
-in `.passport.json` (`devkit-quality workspace-versions`). `ReleaseUnitSchema` requires
+in `.passport.json` (`devkit quality workspace-versions`). `ReleaseUnitSchema` requires
 `manifest: 'package.json'` for every `kind: 'application'` unit and refuses any other manifest
 path at declaration time. Applications and static sites with a `runtimeManifest` that omit
 `productRelease` receive a `release:check` warning unless they declare
-`productReleaseNotApplicable` with a reason.
+`productReleaseNotApplicable` with a reason. A `defineApp` project declares neither: without `release` in
+`package.json` and without `CHANGELOG.md` it is released by its commit ([small-apps.md](small-apps.md#the-version-of-a-release)).
 
 An unversioned application may enable the calendar strategy with the next committed release without
 rewriting history. A prepared but unpublished SemVer candidate is not a registry
@@ -433,11 +434,19 @@ declared unit. Optional old fields stay readable.
 
 ### Plain-text changelog summary (`summary` and `summaryPolicy`)
 
-Each changelog version section may open with a single plain-text summary paragraph (10–160 characters,
+Each changelog version section may open with a single plain-text summary paragraph (10–300 characters,
 no markdown links, raw URLs, backticks, headings, lists or placeholders) before the detailed bullet
 list, optionally preceded by a fenced `release-tasks` metadata block. `readChangelogSections` extracts
 this paragraph into `ChangelogSection.summary` while preserving the full section body in `notes`, and
 `ReleaseUnitContentSchema` carries it as an optional `summary` field.
+
+The paragraph says why the release happened: what was wrong or missing, and what a person has now. One
+to three sentences are enough, without file names or internal terms, because it is read aloud when the
+release goes out. The bounds are `CHANGELOG_SUMMARY_MIN_CHARS` and `CHANGELOG_SUMMARY_MAX_CHARS`
+(`packages/sdk/release/src/release/changelog-summary.ts`); a short paragraph that says this is complete.
+
+A reader older than 0.334.0 refuses a record whose paragraph is longer than its own bound, so readers of
+release records are updated before a project writes a longer one.
 
 `ReleaseUnit.summaryPolicy` defaults to `'required'` across the fleet and may be set to `'optional'`
 per release unit. Under `'required'`, `assertReleaseContentNotes`, `assertProductReleaseTreeReady`,

@@ -1,11 +1,15 @@
 import {
+  describeOutOfTurn,
   formatRunSeconds,
   type RunTime,
   slowerSteps,
   type UsualRunTime,
 } from '../../../src/run-times.ts';
+import type { StepOutputObserver } from '../../../src/step-output.ts';
 import { passportProjectOf } from '../product/passport-project.ts';
 import { type NodeRunHistory, readNodeRunHistory } from '../run/run-history.ts';
+import { sanitizeTerminalText } from '../terminal/terminal-presentation.ts';
+import { actorName, minuteOf, rows } from './history-table.ts';
 import { RunLabelSchema, RunProjectSchema } from './run-place-args.ts';
 
 const DEFAULT_LIMIT = 10;
@@ -23,7 +27,7 @@ interface HistoryArguments {
   json: boolean;
 }
 
-function parseHistoryArguments(args: readonly string[]): HistoryArguments {
+export function parseHistoryArguments(args: readonly string[]): HistoryArguments {
   const parsed: HistoryArguments = {
     allProjects: false,
     limit: DEFAULT_LIMIT,
@@ -56,37 +60,8 @@ function parseHistoryArguments(args: readonly string[]): HistoryArguments {
   return parsed;
 }
 
-function rows(cells: readonly (readonly string[])[]): string[] {
-  const widths = (cells[0] ?? []).map((_, column) =>
-    Math.max(...cells.map((row) => (row[column] ?? '').length)),
-  );
-  return cells.map((row) =>
-    row
-      .map((cell, column) => cell.padEnd(widths[column] ?? 0))
-      .join('  ')
-      .trimEnd(),
-  );
-}
-
-const minuteOf = (instant: string): string =>
-  `${instant.slice(0, 16).replace('T', ' ')}Z`;
-
 const outcomeOf = ({ status, failedStep }: RunTime): string =>
   status === 'failed' && failedStep !== null ? `failed at ${failedStep}` : status;
-
-/** Who started a run, by the shortest name that tells one from another. */
-function starterOf({ actor }: RunTime): string {
-  switch (actor?.kind) {
-    case 'agent':
-      return actor.address ?? actor.title ?? actor.harness;
-    case 'human':
-      return actor.name;
-    case 'ci':
-      return actor.workflow ?? actor.provider;
-    default:
-      return actor?.kind ?? '-';
-  }
-}
 
 /** The longest steps of a run, the ones that are slower than usual with their usual time. */
 function stepsOf(run: RunTime, usual: UsualRunTime | null): string {
@@ -125,10 +100,17 @@ function describeLabel(history: NodeRunHistory): string[] {
         minuteOf(run.finishedAt),
         formatRunSeconds(run.durationMs),
         outcomeOf(run),
-        starterOf(run),
+        actorName(run.actor),
         stepsOf(run, usual),
       ]),
     ]),
+    ...runs.flatMap((run) =>
+      run.outOfTurn === null
+        ? []
+        : [
+            `${minuteOf(run.finishedAt)} ${sanitizeTerminalText(describeOutOfTurn(run.outOfTurn))}`,
+          ],
+    ),
     ...(unreadable > 0 ? [`${unreadable} kept line(s) could not be read`] : []),
   ];
 }
@@ -161,6 +143,7 @@ export async function runHistoryCli(
     writeError: (line: string) => void;
     cwd?: string;
     progressRoot?: string;
+    onStepOutput?: StepOutputObserver;
   },
 ): Promise<number> {
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
@@ -181,6 +164,15 @@ export async function runHistoryCli(
     ...(project === undefined ? {} : { project }),
     ...(io.progressRoot === undefined ? {} : { progressRoot: io.progressRoot }),
     limit: parsed.limit,
+  });
+  io.onStepOutput?.({
+    labels: histories.length,
+    runs: histories.reduce((sum, entry) => sum + entry.totalRuns, 0),
+    items: histories.map((entry) => ({
+      label: entry.label,
+      runs: entry.totalRuns,
+      lastStatus: entry.runs[0]?.status ?? 'none',
+    })),
   });
   if (parsed.json) {
     io.write(JSON.stringify({ schema: 'run-history/v1', histories }, null, 2));

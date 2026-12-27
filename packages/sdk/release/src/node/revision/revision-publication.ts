@@ -1,15 +1,17 @@
 import { z } from 'zod';
+import { canonicalDigest } from '../../../../src/canonical-json.ts';
+import { canonicalJson } from '../../../../src/canonical-serialization.ts';
 import {
-  canonicalDigest,
-  canonicalJson,
   GitShaSchema,
   Sha256HexSchema,
   UtcInstantSchema,
-} from '../../../../src/index.ts';
-import { ReleaseObservationIdentitySchema } from '../../contract/observation.ts';
+} from '../../../../src/wire-primitives.ts';
+import {
+  ReleaseInvocationIdSchema,
+  ReleaseObservationIdentitySchema,
+} from '../../contract/observation.ts';
 import { KebabIdentifierSchema } from '../../contract/primitives.ts';
 import { ReleaseLifecycleReceiptSchema } from '../../engine/outcome-schema.ts';
-import { ReleaseInvocationIdSchema } from '../../engine/schema-core.ts';
 import { ComponentReleasePlanSchema } from '../../plan/component-plan-contract.ts';
 import {
   type VerifiedReleaseReceiptReader,

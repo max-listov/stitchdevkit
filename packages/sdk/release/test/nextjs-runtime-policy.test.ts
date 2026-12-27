@@ -94,7 +94,7 @@ describe('inspectNextjsRuntimePolicy', () => {
   });
 });
 
-describe('devkit-doctor and release:check Next.js runtime contract integration', () => {
+describe('devkit doctor and release:check Next.js runtime contract integration', () => {
   test('operationalChecks emits non-blocking warning for misconfigured Next.js process and passes when fixed', async () => {
     const root = await tempRoot('nextjs-doctor-');
     await mkdir(path.join(root, 'scripts/release'), { recursive: true });

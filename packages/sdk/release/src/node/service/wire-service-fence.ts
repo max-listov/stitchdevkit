@@ -2,7 +2,9 @@ import path from 'node:path';
 import { ServiceDescriptorSchema } from '@stitchwire/client/contracts';
 import { createManagedFileBoundary, ManagedFileError } from 'stitchkit/files';
 import { z } from 'zod';
-import { canonicalDigest, lstatOrNull, Sha256HexSchema } from '../../../../src/index.ts';
+import { canonicalDigest } from '../../../../src/canonical-json.ts';
+import { lstatOrNull } from '../../../../src/fs-presence.ts';
+import { Sha256HexSchema } from '../../../../src/wire-primitives.ts';
 import { withNodeStateLock } from '../state-lock.ts';
 
 /**

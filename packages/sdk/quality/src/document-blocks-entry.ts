@@ -125,6 +125,12 @@ export {
   readRecords,
 } from './document-blocks/records.ts';
 export {
+  DOCUMENT_BLOCK_SAMPLES,
+  type DocumentBlockSample,
+  documentBlockSample,
+  type SampledBlock,
+} from './document-blocks/sample.ts';
+export {
   type Callout,
   CalloutSchema,
   type DataBlockTone,
@@ -166,3 +172,9 @@ export {
   type TextBenchModeStats,
   TextBenchModeStatsSchema,
 } from './document-blocks/text-bench.ts';
+export {
+  type DocumentViewDeclaration,
+  type DocumentViewFinding,
+  documentViewAnswers,
+  judgeDocumentView,
+} from './document-blocks/views.ts';

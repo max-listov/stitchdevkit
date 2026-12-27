@@ -5,8 +5,9 @@ import {
   UtcInstantSchema,
 } from '../../../src/wire-primitives.ts';
 import { BuildAdmissionContextSchema } from '../build/build-admission-contract.ts';
+import { ReleaseInvocationIdSchema } from '../contract/observation.ts';
 import { CommandDiagnosticSchema } from '../engine/command-diagnostic.ts';
-import { ReleaseInvocationIdSchema, ReleaseStageSchema } from '../engine/schema-core.ts';
+import { ReleaseStageSchema } from '../engine/schema-core.ts';
 import {
   MAX_RELEASE_LOG_SLICE_BYTES,
   MAX_RELEASE_LOG_SLICE_LINES,

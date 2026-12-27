@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { mapConcurrently } from 'stitchkit/primitives';
 import { moduleSpecifiers } from '../packages/sdk/src/module-specifiers.ts';
 import { TRANSIENT_FIXTURE_DIRECTORY } from './fixtures/transient-fixtures.ts';
 
@@ -38,20 +39,47 @@ export function importsNotNamingTheirFile(
     .map((edge) => edge.value);
 }
 
-test('every relative import of the repository is the exact path of a file on disk', async () => {
-  const offenders: string[] = [];
-  let checked = 0;
-  for (const top of ['packages', 'scripts', 'test'])
-    for (const file of await typescriptFiles(path.join(ROOT, top))) {
-      checked++;
-      for (const specifier of importsNotNamingTheirFile(
-        file,
-        await readFile(file, 'utf8'),
-      ))
-        offenders.push(`${path.relative(ROOT, file)}: ${specifier}`);
-    }
-  expect(offenders).toEqual([]);
-  expect(checked).toBeGreaterThan(1500);
+/**
+ * An `index.ts` is the list the package publishes: importing one function through it loads every
+ * module the list names, in each test and at each start of a command. Inside the repository a
+ * module names the file that declares what it uses, and only a list may read another list.
+ */
+export function importsThroughPublicList(file: string, source: string): string[] {
+  if (path.basename(file) === 'index.ts') return [];
+  return moduleSpecifiers(file, source)
+    .map((edge) => edge.value)
+    .filter((value) => value.startsWith('.') && path.basename(value) === 'index.ts');
+}
+
+test('every relative import of the repository is the exact path of a file on disk, and none goes through a public list', async () => {
+  const allFiles = (
+    await Promise.all(
+      ['packages', 'scripts', 'test'].map((top) => typescriptFiles(path.join(ROOT, top))),
+    )
+  ).flat();
+  const knownTs = new Set(allFiles);
+  const exists = (target: string) => knownTs.has(target) || existsSync(target);
+  const perFile = await mapConcurrently(allFiles, {
+    limit: 32,
+    run: async (file) => {
+      const source = await readFile(file, 'utf8');
+      const relativeEdges = moduleSpecifiers(file, source).filter((edge) =>
+        edge.value.startsWith('.'),
+      );
+      const isIndex = path.basename(file) === 'index.ts';
+      const dir = path.dirname(file);
+      const bad: string[] = [];
+      for (const edge of relativeEdges) {
+        if (!exists(path.resolve(dir, edge.value)))
+          bad.push(`${path.relative(ROOT, file)}: ${edge.value}`);
+        if (!isIndex && path.basename(edge.value) === 'index.ts')
+          bad.push(`${path.relative(ROOT, file)}: ${edge.value}`);
+      }
+      return bad;
+    },
+  });
+  expect(perFile.flat()).toEqual([]);
+  expect(allFiles.length).toBeGreaterThan(1500);
 });
 
 test('the check refuses an emitted-name, an extensionless and a directory specifier', () => {
@@ -72,4 +100,19 @@ test('the check refuses an emitted-name, an extensionless and a directory specif
     './dir',
     './missing.ts',
   ]);
+});
+
+test('the check refuses a module that reads a public list, static or lazy, and lets a list read another', () => {
+  const source = [
+    "import { a } from '../src/index.ts';",
+    "import type { B } from './index.ts';",
+    "const lazy = () => import('../src/adapters/index.ts');",
+    "import { route } from './route-index.ts';",
+  ].join('\n');
+  expect(importsThroughPublicList('/p/entry.ts', source)).toEqual([
+    '../src/index.ts',
+    './index.ts',
+    '../src/adapters/index.ts',
+  ]);
+  expect(importsThroughPublicList('/p/index.ts', source)).toEqual([]);
 });

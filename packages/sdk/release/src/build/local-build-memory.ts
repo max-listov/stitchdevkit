@@ -9,9 +9,9 @@ import {
   measureCgroupMemoryRoom,
   ownCgroup,
 } from '../system/cgroup-memory.ts';
+import type { BuildResourcePolicy } from './build-resource-contract.ts';
 import { BuildResourceLimitsSchema } from './build-resource-limits.ts';
 import {
-  type BuildResourcePolicy,
   readBuildResourcePolicy,
   resolveBuildResourceLimits,
 } from './build-resource-policy.ts';
@@ -213,7 +213,7 @@ export function createLocalBuildMemoryAdmission(
     nodeRunPlace?: { memoryLimitBytes: number | null } | null;
     /**
      * Optional callback invoked outside a node run place before refusing an idle command for
-     * insufficient memory (for example pausing `release-memory.json` stands). Returns `true`
+     * insufficient memory (for example pausing the stands of `pause-stands`). Returns `true`
      * when memory was reclaimed and admission should re-measure; `false` proceeds to refusal.
      */
     reclaimMemory?: LocalBuildMemoryReclaim;

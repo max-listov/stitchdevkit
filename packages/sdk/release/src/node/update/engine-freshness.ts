@@ -1,15 +1,12 @@
 import path from 'node:path';
 import { createManagedFileBoundary } from 'stitchkit/files';
 import { z } from 'zod';
-import {
-  compareSemanticVersions,
-  readConsumerOriginProfile,
-  readReleaseOrigin,
-  Sha256HexSchema,
-  UtcInstantSchema,
-} from '../../../../src/index.ts';
+import { readConsumerOriginProfile } from '../../../../src/consumer-update/origin-profile.ts';
 import { nodeTargetRoot } from '../../../../src/node-target-root.ts';
+import { readReleaseOrigin } from '../../../../src/release-origin-read.ts';
 import { ReleaseVersionSchema } from '../../../../src/release-version.ts';
+import { compareSemanticVersions } from '../../../../src/semantic-version.ts';
+import { Sha256HexSchema, UtcInstantSchema } from '../../../../src/wire-primitives.ts';
 import { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
 import { readHostAppsProfile } from '../../host-apps/profile.ts';
 import {

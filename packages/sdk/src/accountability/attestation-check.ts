@@ -269,7 +269,7 @@ export async function candidateGateProof(input: {
     if (!passport.minimalIdentityPassport)
       return refused(
         'devkit-unknown',
-        'the gate run left no Quality witness, so the DevKit it ran on is unknown; the gate declares `devkit-quality check` among its commands',
+        'the gate run left no Quality witness, so the DevKit it ran on is unknown; the gate declares `devkit quality check` among its commands',
       );
     const recorded = recordedGateDevkitVersion(attestation);
     if (input.devkitVersion === 'unknown') {

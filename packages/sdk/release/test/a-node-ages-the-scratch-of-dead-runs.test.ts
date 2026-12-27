@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { chown, mkdir, readFile, rmdir, stat, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { lstatOrNull } from '../../src/index.ts';
+import { lstatOrNull } from '../../src/fs-presence.ts';
 import {
   installScratchRetention,
   nodeScratchRoots,

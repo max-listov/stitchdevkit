@@ -6,9 +6,11 @@ import {
   stagedOrigin,
 } from '../../../test/fixtures/release-origin-suite.ts';
 import { fetchSuite } from '../src/consumer-update/fetch.ts';
-import { createSuiteManifest, fileSha256, promoteReleaseOrigin } from '../src/index.ts';
+import { fileSha256 } from '../src/file-sha256.ts';
 import { materializeReleaseOriginSuite } from '../src/release-origin-materialize.ts';
+import { promoteReleaseOrigin } from '../src/release-origin-publish.ts';
 import { readReleaseOrigin } from '../src/release-origin-read.ts';
+import { createSuiteManifest } from '../src/suite.ts';
 
 async function fixture(sourceSha?: string, suiteManifestName?: string) {
   const value = await releaseOriginFixture();

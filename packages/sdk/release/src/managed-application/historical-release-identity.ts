@@ -1,6 +1,7 @@
 import { lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { canonicalJson, orNullWhenAbsent } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { orNullWhenAbsent } from '../../../src/fs-presence.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
 import type { ReleaseProject } from '../contract/project.ts';
 import { ProductionRuntimeManifestSchema } from '../contract/runtime-manifest.ts';

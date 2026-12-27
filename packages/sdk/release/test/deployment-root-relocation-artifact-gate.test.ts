@@ -24,7 +24,7 @@ import { relocateDeploymentRoot } from '../src/deployment/root-relocation.ts';
 import { assignDeploymentRoot } from '../src/deployment/roots.ts';
 import { registerHostAppsDeployment } from '../src/host-apps/catalog.ts';
 import { hostAppsPlatformPaths } from '../src/host-apps/paths.ts';
-import { registerNodeReleaseObservationSource } from '../src/node/observation/release-exporter.ts';
+import { registerNodeReleaseObservationSource } from '../src/node/observation/register-source.ts';
 import {
   executeEveryReleaseGate,
   executeReleaseGates,

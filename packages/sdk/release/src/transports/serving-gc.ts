@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { GitShaSchema, parseJsonOrNull } from '../../../src/index.ts';
+import { parseJsonOrNull } from '../../../src/json-text.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { childFailureText } from './child-failure-text.ts';
 import { runServingRunner } from './serving-runner.ts';

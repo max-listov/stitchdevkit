@@ -7,7 +7,8 @@ import {
 } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
-import { admitRun, readRunAdmissions } from '../src/run/admission.ts';
+import { admitRun } from '../src/run/admission.ts';
+import { readRunAdmissions } from '../src/run/admission-registry.ts';
 
 const tempRoot = temporaryRoots();
 async function stateRoot() {

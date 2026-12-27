@@ -2,12 +2,10 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
-import {
-  canonicalDigest,
-  canonicalJson,
-  GitShaSchema,
-  mkdirExactMode,
-} from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import {
   ReleaseObservationIdentitySchema,
   resolveReleaseObservationIdentity,

@@ -5,11 +5,11 @@ import { canonicalJson } from 'stitchdevkit';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import type { ReleaseObservationIdentity } from '../src/contract/observation.ts';
 import { HostAppsCatalogSchema } from '../src/host-apps/contract.ts';
-import { verifyNodeSourceEvidence } from '../src/index.ts';
 import type { ObservationEventInput } from '../src/node/observation/observation-event-input.ts';
 import { appendObservationEvent } from '../src/node/observation/observation-journal.ts';
 import { createNodeReleaseObservationExporter } from '../src/node/observation/release-exporter.ts';
 import { digest } from '../src/node/observation/release-identity.ts';
+import { verifyNodeSourceEvidence } from '../src/node/observation/source-evidence-verification.ts';
 import { ReleaseVerifiedEventV4Schema } from '../src/release/verified-release-event-contract.ts';
 
 const tempRoot = temporaryRoots();

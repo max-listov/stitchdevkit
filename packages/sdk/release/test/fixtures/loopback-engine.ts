@@ -104,6 +104,7 @@ async function buildEngine(sourceRoot: string, scratch: string): Promise<void> {
   const buildScript = [
     "import path from 'node:path';",
     `import { buildRuntimeProgram } from ${JSON.stringify(artifactModule)};`,
+    `import { packagingOnDemand } from ${JSON.stringify(path.join(import.meta.dir, 'packaging-on-demand.ts'))};`,
     'const [scratch, entry, entrySource, packagingPath, originProbe] = Bun.argv.slice(1);',
     "const virtualEntry = path.join(scratch, '__loopback-engine-entry.ts');",
     'await buildRuntimeProgram({',
@@ -112,15 +113,8 @@ async function buildEngine(sourceRoot: string, scratch: string): Promise<void> {
     '  root: scratch,',
     '  entry,',
     '  minify: true,',
-    '  plugins: [{',
-    "    name: 'external-stitchkit-packaging',",
-    '    setup(build) {',
-    '      build.onResolve({ filter: /^stitchkit\\/files\\/packaging$/ }, () => ({',
-    '        path: packagingPath,',
-    '        external: true,',
-    '      }));',
-    '    },',
-    '  }],',
+    "  ...(process.platform === 'linux' ? { targets: ['linux-x64'], splitting: true } : {}),",
+    '  plugins: [packagingOnDemand(packagingPath)],',
     '});',
     'const probe = await Bun.build({',
     '  entrypoints: [originProbe],',
@@ -151,6 +145,7 @@ async function buildEngine(sourceRoot: string, scratch: string): Promise<void> {
     await Promise.all([
       mkdir(path.join(scratch, 'runtime'), { recursive: true }),
       mkdir(path.join(scratch, 'artifact'), { recursive: true }),
+      mkdir(path.join(scratch, 'runtime-assets'), { recursive: true }),
     ]);
     await Promise.all([
       copyFile(
@@ -165,8 +160,20 @@ async function buildEngine(sourceRoot: string, scratch: string): Promise<void> {
         path.join(sourceRoot, 'artifact/release-launcher.sh'),
         path.join(scratch, 'artifact/release-launcher.sh'),
       ),
+      copyFile(
+        path.join(sourceRoot, 'artifact/release-launcher.sh'),
+        path.join(scratch, 'runtime-assets/release-launcher.sh'),
+      ),
+      copyFile(
+        path.join(scratch, 'engine/target-origin-probe-cli.js'),
+        path.join(scratch, 'runtime-assets/target-origin-probe-cli.js'),
+      ),
       writeFile(
         path.join(scratch, 'engine/launcher-guardian.js'),
+        `import ${JSON.stringify(sourceLauncherGuardian)};\n`,
+      ),
+      writeFile(
+        path.join(scratch, 'runtime-assets/launcher-guardian.js'),
         `import ${JSON.stringify(sourceLauncherGuardian)};\n`,
       ),
       writeFile(
@@ -205,7 +212,7 @@ export function bundledEngine(): Promise<string> {
       `devkit-loopback-engine-${process.getuid?.() ?? 'shared'}`,
     );
     const locationKey = createHash('sha256')
-      .update(['v4', sourceRoot].join('\0'))
+      .update(['v6', sourceRoot].join('\0'))
       .digest('hex')
       .slice(0, 8);
     const graphRoot = path.join(

@@ -1,10 +1,13 @@
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { ProcessInstanceSchema } from 'stitchkit/process';
 import { z } from 'zod';
-import { mkdirExactMode, UtcInstantSchema } from '../../../src/index.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { isMissing } from '../../../src/fs-presence.ts';
+import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import { RunCacheAccessSchema, RunDiskReservationSchema } from './admission-disk.ts';
-import { RunBudgetSchema } from './envelope.ts';
+import { RunBudgetSchema } from './envelope-contract.ts';
 import { RunWorkloadError } from './workload/errors.ts';
 import { RunWorkloadScopeSchema } from './workload/scope.ts';
 
@@ -73,7 +76,7 @@ export function runAdmissionsFile(stateRoot: string): string {
  * (with the parser's own failure as the cause); a v1 registry that still lists participants
  * is a migration the operator must finish, a different refusal reached without a catch.
  */
-export function parseRegistry(raw: string, file: string): RunAdmissionRegistry {
+function parseRegistry(raw: string, file: string): RunAdmissionRegistry {
   const unreadable = (cause: unknown) =>
     new RunWorkloadError(
       'run-admissions-unreadable',
@@ -139,4 +142,29 @@ export async function writeRunAdmissions(
     )}\n`,
     { mode: 0o640, durability: 'directory' },
   );
+}
+
+/** The living and the dead of the registry, as written; a node without one holds nobody. */
+export async function readRunAdmissions(
+  stateRoot: string,
+): Promise<RunAdmissionRegistry> {
+  // Synchronous: the node event indexer reads it every two seconds, and a pool round trip costs more.
+  let raw: string | null;
+  try {
+    raw = readFileSync(runAdmissionsFile(stateRoot), 'utf8');
+  } catch (error) {
+    if (!isMissing(error))
+      throw new RunWorkloadError('run-admissions-unreadable', 'registry IO failed', {
+        cause: error,
+      });
+    raw = null;
+  }
+  if (raw === null) return { schema: 'run-admissions/v2', admissions: [] };
+  /*
+   * A damaged registry is not an empty one, and reading it as empty would admit
+   * every run on the machine at once — the exact state this exists to prevent,
+   * reached through the failure of the thing preventing it. Unparseable bytes
+   * and bytes that parse into the wrong shape are the same fact here.
+   */
+  return parseRegistry(raw, runAdmissionsFile(stateRoot));
 }

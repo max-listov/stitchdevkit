@@ -4,8 +4,8 @@ import {
   ambientEnvironmentWith,
   commandText,
   runFiniteCommand,
-  withRunScratch,
-} from '../../../src/index.ts';
+} from '../../../src/command.ts';
+import { withRunScratch } from '../../../src/run-scratch.ts';
 
 /**
  * The candidate of a release that is proved before it is committed.

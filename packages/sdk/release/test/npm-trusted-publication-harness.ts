@@ -4,17 +4,15 @@ import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import {
-  formatNpmPurl,
   GITHUB_HOSTED_BUILDER_ID,
   IN_TOTO_PAYLOAD_TYPE,
   NpmPublicationError,
   type NpmPublicationErrorCode,
   SLSA_PROVENANCE_PREDICATE_TYPE,
-  sha512Hex,
-  sha512Integrity,
   type TrustedNpmPackageSubject,
   type TrustedNpmSource,
-} from '../src/npm/index.ts';
+} from '../src/npm/contracts.ts';
+import { formatNpmPurl, sha512Hex, sha512Integrity } from '../src/npm/package-archive.ts';
 
 const temp = temporaryRoots();
 

@@ -1,17 +1,17 @@
 import { describe, expect, test } from 'bun:test';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { readNodeQueue } from 'stitchdevkit/release/run-observation';
 import { observeProcessInstance, type ProcessInstance } from 'stitchkit/process';
 import { WORK_ORIGIN_ENV, type WorkOwner } from 'stitchkit/service-host/work';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { NODE_RUN_ENVELOPE_FILE } from '../src/node/run-policy.ts';
 import { admitRun } from '../src/run/admission.ts';
 import { enterRunQueue, runQueueFile } from '../src/run/admission-queue.ts';
 import { runAdmissionsFile } from '../src/run/admission-registry.ts';
 import { resolveVerifiedRunLauncher } from '../src/run/launcher-origin.ts';
 import { readRunLauncherRecord, readRunWaiterMeta } from '../src/run/run-place-record.ts';
 import { baseProfile, stagedProfile } from './fixtures/node-profile-file.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 import { probeWhere } from './fixtures/process-owner-probe.ts';
 
 const tempRoot = temporaryRoots();
@@ -141,16 +141,10 @@ describe('every run records its boundary-verified launcher', () => {
   test('persists launchedBy in run-places sidecars (leaving run-admissions/v2 and run-queue/v1 0.290.1-compatible), exposes it in readNodeQueue and cleans up on exit', async () => {
     const stateRoot = await tempRoot('run-launcher-queue-');
     const profileFile = await stagedProfile({ ...baseProfile, stateRoot });
-    await writeFile(
-      path.join(path.dirname(profileFile), NODE_RUN_ENVELOPE_FILE),
-      JSON.stringify({
-        schema: 'node-run-envelope/v2',
-        policy: {
-          budget: { memoryMb: 512, cpuPercent: 50, scratchMb: 64 },
-          concurrentRuns: 1,
-        },
-      }),
-    );
+    await writeNodeSettings(path.dirname(profileFile), {
+      'run-budget': { memoryMb: 512, cpuPercent: 50, scratchMb: 64 },
+      places: 1,
+    });
     const alive = new Set([process.pid, 9_101]);
     const probe = {
       probeOwner: probeWhere((pid) => alive.has(pid)),

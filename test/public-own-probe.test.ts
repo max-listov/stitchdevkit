@@ -1,7 +1,10 @@
 import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { packedFixtureConsumer } from './fixtures/packed-fixture-consumer.ts';
+import {
+  bindFixtureToPackage,
+  packedFixtureConsumer,
+} from './fixtures/packed-fixture-consumer.ts';
 import { requireProcess } from './fixtures/run-process.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
@@ -37,9 +40,7 @@ test("a project's own probe reports its failure through the public export and th
   expect(runner.split(ENGINE_IN_SOURCE)).toHaveLength(2);
   await writeFile(
     path.join(consumer, 'own-probe-runner.ts'),
-    runner
-      .replaceAll(ENGINE_IN_SOURCE, ENGINE_INSTALLED)
-      .replaceAll("'../../src/index.ts'", "'stitchdevkit/release'"),
+    bindFixtureToPackage(runner.replaceAll(ENGINE_IN_SOURCE, ENGINE_INSTALLED)),
   );
 
   /* The compilation that makes `release-runner.js`, run from the installed package. */
@@ -56,7 +57,7 @@ test("a project's own probe reports its failure through the public export and th
   );
   const bundle = await readFile(path.join(artifactRoot, 'release-runner.js'), 'utf8');
   /* One class in the runner: a second copy would be bundled under a numbered name. */
-  expect(bundle.match(/^class ReleaseProbeFailure\w* extends Error/gmu)).toEqual([
+  expect(bundle.match(/\bclass ReleaseProbeFailure\w* extends Error\b/gu)).toEqual([
     'class ReleaseProbeFailure extends Error',
   ]);
 

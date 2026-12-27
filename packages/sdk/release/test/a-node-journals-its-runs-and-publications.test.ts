@@ -1,12 +1,9 @@
 import { expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
-import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { createNodeEventIndexer } from '../src/node/events/indexer.ts';
 import { createNodeEventJournal } from '../src/node/events/journal.ts';
-import { NODE_RUN_ENVELOPE_FILE } from '../src/node/run-policy.ts';
-import { NODE_RUN_QUEUE_POLICY_FILE } from '../src/node/run-queue-policy.ts';
 import {
   appendPublicationEvent,
   type PublicationRunDeclaration,
@@ -14,6 +11,7 @@ import {
 import { admitRun, releaseRun } from '../src/run/admission.ts';
 import { enterRunQueue } from '../src/run/admission-queue.ts';
 import { baseProfile, stagedProfile } from './fixtures/node-profile-file.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -27,16 +25,10 @@ test('a run and a publication each reach the journal, with where to read them', 
   const stateRoot = await tempRoot('node-events-runs-state-');
   const publicationRoot = await tempRoot('node-events-publications-');
   const profileFile = await stagedProfile({ ...baseProfile, stateRoot });
-  await writeFile(
-    path.join(path.dirname(profileFile), NODE_RUN_ENVELOPE_FILE),
-    JSON.stringify({
-      schema: 'node-run-envelope/v2',
-      policy: {
-        budget: { memoryMb: 512, cpuPercent: 50, scratchMb: 64 },
-        concurrentRuns: 1,
-      },
-    }),
-  );
+  await writeNodeSettings(path.dirname(profileFile), {
+    'run-budget': { memoryMb: 512, cpuPercent: 50, scratchMb: 64 },
+    places: 1,
+  });
   const history = publicationRun('0.9.0');
   await appendPublicationEvent({
     root: publicationRoot,
@@ -165,10 +157,10 @@ function publicationRun(version: string): PublicationRunDeclaration {
 test('a wait and a run wholly between two reads reach the stream exactly once', async () => {
   const stateRoot = await tempRoot('between-reads-state-');
   const profileFile = await stagedProfile({ ...baseProfile, stateRoot });
-  await writeFile(
-    path.join(path.dirname(profileFile), NODE_RUN_QUEUE_POLICY_FILE),
-    JSON.stringify({ schema: 'node-run-queue/v1', concurrentRuns: 1, stateRoot }),
-  );
+  await writeNodeSettings(path.dirname(profileFile), {
+    places: 1,
+    'queue-folder': stateRoot,
+  });
   const journal = createNodeEventJournal({ stateRoot });
   const reader = () =>
     createNodeEventIndexer({

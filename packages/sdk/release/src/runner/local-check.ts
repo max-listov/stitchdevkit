@@ -1,13 +1,11 @@
 import { lstat, mkdir, readlink, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { assertNoConsumerDevDeliveryForRelease } from '../../../src/consumer-dev-delivery.ts';
-import {
-  acquireRunScratch,
-  describeSweptRunScratch,
-  mkdirExactMode,
-  restoreDevkitArchive,
-} from '../../../src/index.ts';
+import { restoreDevkitArchive } from '../../../src/devkit-restore.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import { openRunProgress } from '../../../src/run-progress.ts';
+import { acquireRunScratch } from '../../../src/run-scratch.ts';
+import { describeSweptRunScratch } from '../../../src/run-scratch-sweep.ts';
 import { runLocalBuildResourceCheck } from '../build/build-resource-context.ts';
 import { withLocalBuildFrame } from '../build/build-resource-stage.ts';
 import { runDisposableInstall } from '../build/managed-install.ts';
@@ -22,6 +20,7 @@ import {
   STAGE_OUTPUT_MAX_BYTES,
   STAGE_QUERY_TIMEOUT_MS,
 } from '../engine/command.ts';
+import { operatorLine } from '../engine/command-output.ts';
 import { pathExists } from '../engine/layout.ts';
 import { restorePrepareCache } from '../engine/prepare-cache.ts';
 import { prunePrepareCache, savePrepareCache } from '../engine/prepare-cache-save.ts';
@@ -124,18 +123,18 @@ export async function runLocalReleaseCheck(input: {
     ...observed.value,
     reviewBufferChangedDuringCheck: observed.changed,
   };
-  console.log(
+  operatorLine(
     `✓ local release check: tracked=${result.trackedChanges} untracked=${result.untrackedFiles} cache=${result.cache.decision}${result.cache.decision === 'not-configured' ? ' (the declaration names no prepareCache)' : ''}`,
   );
   if (result.reviewBufferChangedDuringCheck)
-    console.log(
+    operatorLine(
       '⚠ what is staged changed while the check ran; this result is about the working tree as it was when the check began',
     );
   if (result.untrackedFiles > 0)
-    console.log(
+    operatorLine(
       `⚠ green includes ${result.untrackedFiles} untracked file(s); these bytes are not published`,
     );
-  console.log(JSON.stringify(result));
+  operatorLine(JSON.stringify(result));
   return result;
 }
 
@@ -146,7 +145,7 @@ async function checkLocalCandidate(
   const ownerRoot = path.resolve(input.projectRoot);
   const scratchRun = await acquireRunScratch({
     prefix: SCRATCH_PREFIX,
-    onSweep: (swept) => console.log(`→ ${describeSweptRunScratch(swept)}`),
+    onSweep: (swept) => operatorLine(`→ ${describeSweptRunScratch(swept)}`),
   });
   const scratch = scratchRun.root;
   const candidate = path.join(scratch, 'candidate');
@@ -215,7 +214,7 @@ async function checkLocalCandidate(
     trackedChanges = status.filter((line) => !line.startsWith('?? ')).length;
     untrackedFiles = status.filter((line) => line.startsWith('?? ')).length;
     dirty = trackedChanges + untrackedFiles > 0;
-    console.log(
+    operatorLine(
       `→ local source: tracked=${trackedChanges} untracked=${untrackedFiles} dirty=${dirty}`,
     );
     const sourceTree = await captureTree(ownerRoot, gitEnvironment, 'git');
@@ -370,7 +369,7 @@ async function checkLocalCandidate(
       projectFloorBytes,
       requiredFreeBytes: candidateBytes + (projectFloorBytes ?? 0),
     };
-    console.log(formatReleaseSpaceLine(releaseSpace));
+    operatorLine(formatReleaseSpaceLine(releaseSpace));
     const result: LocalCheckResult = {
       kind: 'local-check',
       transferable: false,

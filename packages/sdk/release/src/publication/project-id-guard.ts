@@ -4,9 +4,10 @@ import path from 'node:path';
 import { z } from 'zod';
 import { repositoryIdFromRemote } from '../../../quality/src/passport-repository-verification.ts';
 import { readBoundedRegularBytes } from '../../../src/bounded-file.ts';
+import { commandText } from '../../../src/command.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
-import { commandText, GitShaSchema } from '../../../src/index.ts';
 import { PassportRepositoryIdentitySchema } from '../../../src/passport-repository-identity.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import { ProjectIdSchema } from '../contract/observation.ts';
 import {
   runIsolatedGit,

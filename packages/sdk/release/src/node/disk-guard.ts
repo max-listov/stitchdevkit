@@ -3,8 +3,8 @@ import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
 import { sha256Hex } from '../../../src/canonical-json.ts';
+import { commandText, runFiniteCommand } from '../../../src/command.ts';
 import { orNullWhenAbsent } from '../../../src/fs-presence.ts';
-import { commandText, runFiniteCommand } from '../../../src/index.ts';
 import {
   type EntryWriteAge,
   type EntryWriteAgeOptions,
@@ -12,9 +12,8 @@ import {
 } from './build-directory-age.ts';
 import { resolveBuildDirectory, userCacheRoots } from './build-directory-target.ts';
 import { FRESH_BUILD_ENTRY_MS, trimBuildDirectory } from './build-directory-trim.ts';
+import { readNodeSettings } from './settings/node-settings.ts';
 
-/** The file beside the node's run policy that names how full its disk may get. */
-export const NODE_DISK_GUARD_FILE = 'disk-guard.json';
 /** The directory of a project's DevKit declarations and receipts, relative to its root. */
 const PROJECT_DEVKIT_DIRECTORY = '.devkit';
 /** Where a project declares the directories its builds fill, relative to its root. */
@@ -22,40 +21,30 @@ export const PROJECT_BUILD_DIRECTORIES_FILE = path.join(
   PROJECT_DEVKIT_DIRECTORY,
   'build-directories.json',
 );
-/** The quota of a build directory when neither the project nor the node names one. */
-const DEFAULT_BUILD_DIRECTORY_QUOTA_GB = 20;
 
 const GIB = 1024 ** 3;
 /** Projects one refusal names. */
 const NAMED_DIRECTORIES = 8;
 const MEASURE_TIMEOUT_MS = 120_000;
 
-/**
- * How full a node's disk may get before a heavy run is refused.
- *
- * A file of its own beside the run policy, as every later addition there is: the policy files are
- * read strictly by every DevKit installed on the node, and a key an older one does not know would
- * make its runs refuse the whole policy.
- */
-const NodeDiskGuardSchema = z.strictObject({
-  schema: z.literal('node-disk-guard/v1'),
+/** How full the disk of a node may get before a heavy run is refused, by its settings. */
+export interface NodeDiskGuard {
   /** Free space on the filesystem a run works in, below which the run is not started. */
-  minFreeGb: z.number().int().min(1),
+  readonly minFreeGb: number;
   /** The quota of a build directory whose project names none. */
-  buildDirectoryQuotaGb: z.number().int().min(1).optional(),
-});
-type NodeDiskGuard = z.infer<typeof NodeDiskGuardSchema>;
+  readonly buildDirectoryQuotaGb: number;
+}
 
-async function readNodeDiskGuard(policyDirectory: string): Promise<NodeDiskGuard | null> {
-  const file = path.join(policyDirectory, NODE_DISK_GUARD_FILE);
-  const raw = await orNullWhenAbsent(() => readFile(file, 'utf8'));
-  if (raw === null) return null;
-  const parsed = NodeDiskGuardSchema.safeParse(JSON.parse(raw));
-  if (!parsed.success)
-    throw new Error(
-      `disk-guard-unreadable: ${file} is not a node-disk-guard/v1 document: ${issuesOf(parsed.error)}`,
-    );
-  return parsed.data;
+/** The node's disk guard, or `null` on a node that names no free space. */
+export function readNodeDiskGuard(settingsDirectory: string): NodeDiskGuard | null {
+  return readNodeSettings(settingsDirectory, (settings) =>
+    settings['free-disk'] === undefined
+      ? null
+      : {
+          minFreeGb: settings['free-disk'],
+          buildDirectoryQuotaGb: settings['build-directory-quota'],
+        },
+  );
 }
 
 const RelativeDirectorySchema = z
@@ -188,7 +177,8 @@ interface DiskGuardDeps {
   cacheRoots?: readonly string[];
 }
 
-async function freeBytesOf(directory: string): Promise<number> {
+/** Free bytes an ordinary account may still write on the filesystem of `directory`. */
+export async function diskFreeBytes(directory: string): Promise<number> {
   const capacity = await statfs(directory, { bigint: true });
   return Number(capacity.bavail * capacity.bsize);
 }
@@ -229,9 +219,9 @@ export async function diskGuardRefusal(
   input: { policyDirectory: string; stateRoot: string; directory: string },
   deps: DiskGuardDeps = {},
 ): Promise<string | null> {
-  const guard = await readNodeDiskGuard(input.policyDirectory);
+  const guard = readNodeDiskGuard(input.policyDirectory);
   if (guard === null) return null;
-  const free = await (deps.freeBytes ?? freeBytesOf)(input.directory);
+  const free = await (deps.freeBytes ?? diskFreeBytes)(input.directory);
   if (free >= guard.minFreeGb * GIB) return null;
   const known = (await readNodeBuildDirectories(input.stateRoot))
     .flatMap((project) =>
@@ -246,7 +236,7 @@ export async function diskGuardRefusal(
       (entry) =>
         `${entry.project} ${entry.path} ${entry.sizeBytes === null ? 'not measured yet' : `${gib(entry.sizeBytes)} at ${entry.measuredAt}`}`,
     );
-  return `run-disk-guard-refused: ${gib(free)} free on the filesystem of ${input.directory}, and this node starts a heavy run with ${guard.minFreeGb} GiB or more (${path.join(input.policyDirectory, NODE_DISK_GUARD_FILE)}). ${
+  return `run-disk-guard-refused: ${gib(free)} free on the filesystem of ${input.directory}, and this node starts a heavy run with ${guard.minFreeGb} GiB or more (the setting free-disk). ${
     known.length === 0
       ? `No project on this node has declared build directories (${PROJECT_BUILD_DIRECTORIES_FILE}).`
       : `Build directories by project, largest first: ${known.join('; ')}.`
@@ -273,13 +263,21 @@ export async function enforceBuildDirectoryQuotas(
     project: string;
     root: string;
     declared: ProjectBuildDirectories;
+    /**
+     * Bytes the disk still lacks, asked before each directory: it is trimmed by that much below what
+     * it holds even within its quota. A run that only keeps the quotas passes none.
+     */
+    shortfall?: (directory: string) => Promise<number>;
     /** Whether another run of this project holds a place now; asked before each removal. */
     busy: () => Promise<boolean>;
     report: (line: string) => void;
   },
   deps: DiskGuardDeps = {},
 ): Promise<void> {
-  const guard = await readNodeDiskGuard(input.policyDirectory);
+  const quotaGb = readNodeSettings(
+    input.policyDirectory,
+    (settings) => settings['build-directory-quota'],
+  );
   const measure = deps.measure ?? measureWithDu;
   const entryWriteAge = deps.entryWriteAge ?? latestEntryWriteAge;
   const clock = deps.clock ?? (() => performance.now());
@@ -298,10 +296,7 @@ export async function enforceBuildDirectoryQuotas(
       continue;
     }
     const directory = target.path;
-    const quotaBytes =
-      (declared.quotaGb ??
-        guard?.buildDirectoryQuotaGb ??
-        DEFAULT_BUILD_DIRECTORY_QUOTA_GB) * GIB;
+    const quotaBytes = (declared.quotaGb ?? quotaGb) * GIB;
     const names = await orNullWhenAbsent(() => readdir(directory));
     if (names === null) {
       directories.push({ path: directory, quotaBytes, sizeBytes: 0, measuredAt });
@@ -315,17 +310,20 @@ export async function enforceBuildDirectoryQuotas(
       }));
     const sizes = await measure(namedEntries.map((item) => item.entry));
     let sizeBytes = [...sizes.values()].reduce((sum, kib) => sum + kib * 1024, 0);
-    if (sizeBytes > quotaBytes && (await input.busy()))
+    const lacking = Math.max(0, (await input.shortfall?.(directory)) ?? 0);
+    const limitBytes =
+      lacking > 0 ? Math.min(quotaBytes, Math.max(0, sizeBytes - lacking)) : quotaBytes;
+    if (sizeBytes > limitBytes && (await input.busy()))
       input.report(
-        `→ build directory ${directory} holds ${gib(sizeBytes)} of ${gib(quotaBytes)}; left as it is, another run of ${input.project} holds a place`,
+        `→ build directory ${directory} holds ${gib(sizeBytes)} of ${gib(limitBytes)}; left as it is, another run of ${input.project} holds a place`,
       );
-    else if (sizeBytes > quotaBytes) {
+    else if (sizeBytes > limitBytes) {
       sizeBytes = await trimBuildDirectory({
         directory,
         entries: namedEntries,
         sizes,
         sizeBytes,
-        quotaBytes,
+        quotaBytes: limitBytes,
         project: input.project,
         busy: input.busy,
         freshAfterMs: now.getTime() - FRESH_BUILD_ENTRY_MS,
@@ -359,13 +357,15 @@ function issuesOf(error: z.ZodError): string {
 export interface RunDiskGuard {
   /** The refusal of a full disk, or `null`. */
   refusal(): Promise<string | null>;
+  /** Free what builds write again; asked only by a run the disk is about to refuse. */
+  reclaim(report: (line: string) => void): Promise<void>;
   /** Bring the project's build directories under their quotas; `busy` when another run of it holds a place. */
   afterRun(report: (line: string) => void): Promise<void>;
 }
 
 /**
  * The disk guard of a run started in `directory`, on a node whose run policy lives in
- * `policyDirectory`. A node without `disk-guard.json` refuses nothing; a project without a
+ * `policyDirectory`. A node without `free-disk` refuses nothing; a project without a
  * declaration has nothing to measure.
  */
 export function runDiskGuard(
@@ -376,11 +376,13 @@ export function runDiskGuard(
     project: string | null;
     /** Whether another run of this project holds a place now. */
     busy: (project: string) => Promise<boolean>;
+    reclaim: RunDiskGuard['reclaim'];
   },
   deps: DiskGuardDeps = {},
 ): RunDiskGuard {
   return {
     refusal: () => diskGuardRefusal(input, deps),
+    reclaim: input.reclaim,
     async afterRun(report) {
       const found = await projectBuildDirectoriesOf(input.directory);
       if (found === null) return;

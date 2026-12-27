@@ -4,7 +4,8 @@ import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
 import { readBoundedRegularFile } from '../../../../src/bounded-file.ts';
 import { sha256Hex } from '../../../../src/canonical-json.ts';
-import { DEVKIT_PACKAGE_NAME, packageArchiveName } from '../../../../src/index.ts';
+import { packageArchiveName } from '../../../../src/package-artifact.ts';
+import { DEVKIT_PACKAGE_NAME } from '../../../../src/package-identity.ts';
 import { RELEASE_PUBLIC_KEY_PEM } from '../../../../src/product-entry.ts';
 import { ReleaseVersionSchema } from '../../../../src/release-version.ts';
 import {

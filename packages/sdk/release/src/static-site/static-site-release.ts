@@ -69,9 +69,7 @@ function siteGateDeclaration(
   });
 }
 
-/** The one target of a site, and the id of its one route and its one probe. */
-const SITE_TARGET = 'site';
-const SITE_ROUTE = 'web';
+/** The one probe of a site. */
 const SITE_PROBE = 'site-pages';
 
 /** The state directories every release writes under: its reports, and the logs of its run. */
@@ -82,11 +80,13 @@ const STATE_DIRECTORIES = ['logs', 'runtime'];
  *
  * What the site is made from and by which scripts, which directory the build leaves, how that
  * directory is served, on what certificate, and which addresses prove it after the switch. Nothing
- * here says where the site answers: its names are the passport's (`domain.sites[]`, a site with a
- * `target` of `site` and no port), and the server in front of it is the node's.
+ * here says where the site answers: its names are the passport's (`domain.sites[]`, a site with this
+ * `target` and no port), and the server in front of it is the node's.
  */
 const StaticSiteDeclarationSchema = z.strictObject({
   id: KebabIdentifierSchema,
+  /** The site as its passport names it: the `target` of its `domain.sites[]`. */
+  target: KebabIdentifierSchema.default('site'),
   /** The directory of the repository the scripts run in. */
   packageRoot: z.string().min(1).default('.'),
   /** The paths a change to which is a change to the site. */
@@ -113,7 +113,8 @@ const StaticSiteDeclarationSchema = z.strictObject({
   /** How the site's one route is exposed and whose certificate it carries; the route itself is implied. */
   route: DeploymentRouteRoleSchema.pick({ exposure: true, tls: true, logging: true })
     .partial()
-    .default({}),
+    .extend({ id: DeploymentRouteRoleSchema.shape.id.default('web') })
+    .prefault({}),
   /**
    * What proves the site after the switch, asked of the node's own listener: the name to ask
    * under, the pages (a list, a sitemap in the site, or both) and a sample of files held to the
@@ -236,7 +237,7 @@ export function defineStaticSiteRelease(
   const verification: StaticSiteProbeInput = {
     id: SITE_PROBE,
     phase: 'post-activation',
-    targetId: SITE_TARGET,
+    targetId: site.target,
     domain: site.verification.domain,
     tls,
     pages: site.verification.pages,
@@ -321,14 +322,14 @@ export function defineStaticSiteRelease(
       targets: [
         {
           kind: 'static',
-          id: SITE_TARGET,
+          id: site.target,
           lifecycle: 'continuous',
           criticality: 'critical',
           probes: [SITE_PROBE],
           serving: site.serving,
         },
       ],
-      routes: [{ id: SITE_ROUTE, targetId: SITE_TARGET, ...site.route }],
+      routes: [{ targetId: site.target, ...site.route }],
     },
     hostApps: { enabled: true },
     probes,

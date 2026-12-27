@@ -2,10 +2,13 @@ import { constants } from 'node:fs';
 import { access, lstat, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { fileSha256, orNullWhenAbsent, UtcInstantSchema } from '../../../src/index.ts';
+import { fileSha256 } from '../../../src/file-sha256.ts';
+import { orNullWhenAbsent } from '../../../src/fs-presence.ts';
+import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
 import type { ReleaseProject } from '../contract/project.ts';
 import { releaseRuntimeRoot } from '../contract/project-schema.ts';
+import type { RouteExposure } from '../contract/routing.ts';
 import { staticServingOf } from '../contract/static-site.ts';
 import {
   runStageCommand,
@@ -18,7 +21,7 @@ import {
   auditFirstHostRuntimeLayout,
   formatLegacyRuntimeLayoutConflict,
 } from '../node/first-host-runtime-layout.ts';
-import { effectiveNginxServers } from '../node/nginx/nginx-effective-logging.ts';
+import { foreignServerFiles } from '../node/nginx/foreign-servers.ts';
 import { acceptedRouteDomainPolicy } from '../node/route/domain-policy.ts';
 import type { NginxFragmentDriver } from '../node/route/driver.ts';
 import type { NodeRouteOwnership } from '../node/route/plan.ts';
@@ -222,28 +225,14 @@ function routeLoggingCheck(
       };
 }
 
-/** The hand-written servers answering for these names: files outside the node's own directory. */
-async function handWrittenServers(
-  surface: SiteRouteSurface,
-  effectiveText: string,
-  includeRoot: string,
-  domains: readonly string[],
-): Promise<string[]> {
-  const onDisk = async (file: string) =>
-    surface.driver.canonicalFile
-      ? await surface.driver.canonicalFile(file)
-      : path.resolve(file);
-  const owned = await onDisk(includeRoot);
-  const files = new Set<string>();
-  for (const server of effectiveNginxServers(effectiveText)) {
-    if (!server.domains.some((domain) => domains.includes(domain))) continue;
-    const file = await onDisk(server.file);
-    const inside = path.relative(owned, file);
-    if (inside === '' || inside.startsWith('..') || path.isAbsolute(inside))
-      files.add(file);
-  }
-  return [...files].sort();
-}
+/** Where a node with no fragments of its own is advised to keep them: beside a packaged nginx. */
+const SUGGESTED_FRAGMENT_DIRECTORY = '/etc/nginx/stitchdevkit-routes';
+/** The address of a private network is known to its owner alone. */
+const SUGGESTED_ADDRESSES: Record<RouteExposure, string> = {
+  public: '0.0.0.0',
+  tailnet: '<the address of this node in the private network>',
+  localhost: '127.0.0.1',
+};
 
 async function domainGrantCheck(input: {
   project: ReleaseProject;
@@ -258,12 +247,20 @@ async function domainGrantCheck(input: {
     );
   const names = input.domains.join(', ');
   const { ownership } = input.surface;
+  const exposure = resolveRouteExposure({
+    environment: identity.environment,
+    declared: input.project.runtimeManifest?.routes[0]?.exposure ?? null,
+  });
   if (!ownership.includeRoot)
     return {
       id: 'domain-grant',
       status: 'missing',
       detail: `this node's profile (${input.profileFile}) names no directory of server fragments it owns, so it installs no route`,
-      remediation: `Declare routes.includeRoot in ${input.profileFile}, and include that directory from the nginx configuration`,
+      remediation: `Add to ${input.profileFile}: "routes": ${JSON.stringify({
+        includeRoot: SUGGESTED_FRAGMENT_DIRECTORY,
+        exposureAddresses: { [exposure]: SUGGESTED_ADDRESSES[exposure] },
+        domainPolicies: [{ identity, domains: input.domains }],
+      })}. Make that directory, and include it from the http block of the nginx configuration: include ${SUGGESTED_FRAGMENT_DIRECTORY}/*.conf;`,
     };
   /* nginx prints its configuration once for the check: the servers and what one of them includes. */
   const effective = await input.surface.driver.effectiveConfig();
@@ -276,12 +273,12 @@ async function domainGrantCheck(input: {
       remediation:
         'Run the release as the account the node installs routes with, or let it run `nginx -T`',
     };
-  const servers = await handWrittenServers(
-    input.surface,
-    effective.text,
-    ownership.includeRoot,
-    input.domains,
-  );
+  const servers = await foreignServerFiles({
+    driver: input.surface.driver,
+    effectiveText: effective.text,
+    includeRoot: ownership.includeRoot,
+    domains: input.domains,
+  });
   const [file, ...others] = servers;
   if (others.length > 0)
     return {
@@ -325,12 +322,18 @@ async function domainGrantCheck(input: {
     null,
     2,
   );
+  const issuedByNode = (input.project.runtimeManifest?.routes ?? []).some(
+    (route) => route.tls.owner === 'node-issued',
+  );
   if (granted === null)
     return {
       id: 'domain-grant',
       status: 'missing',
       detail: `this node's profile grants ${names} to no deployment, or to another one${predecessor ? `, and ${predecessor.file} answers for it today` : ''}`,
-      remediation: `Add to routes.domainPolicies in ${input.profileFile}:\n${entry}`,
+      remediation:
+        predecessor === null && issuedByNode
+          ? 'devkit setup'
+          : `Add to routes.domainPolicies in ${input.profileFile}:\n${entry}`,
     };
   if (
     predecessor &&
@@ -350,13 +353,7 @@ async function domainGrantCheck(input: {
           reading,
           grant: granted,
           routeLogging: routeDeclaresLogging(input.project),
-          bindAddress:
-            ownership.exposureAddresses[
-              resolveRouteExposure({
-                environment: identity.environment,
-                declared: input.project.runtimeManifest?.routes[0]?.exposure ?? null,
-              })
-            ] ?? null,
+          bindAddress: ownership.exposureAddresses[exposure] ?? null,
         });
   if (losses.length > 0 && predecessor)
     return {
@@ -364,6 +361,13 @@ async function domainGrantCheck(input: {
       status: 'conflicting',
       detail: `${predecessor.file} does what the node's fragment under this grant would not: ${losses.join('; ')}`,
       remediation: `Set the entry for ${names} in routes.domainPolicies of ${input.profileFile} to:\n${entry}`,
+    };
+  if (!ownership.exposureAddresses[exposure])
+    return {
+      id: 'domain-grant',
+      status: 'missing',
+      detail: `the site is ${exposure}, and this node's profile names no address nginx listens on for ${exposure} sites`,
+      remediation: `Add to routes.exposureAddresses in ${input.profileFile}: ${JSON.stringify({ [exposure]: SUGGESTED_ADDRESSES[exposure] })}`,
     };
   return {
     id: 'domain-grant',

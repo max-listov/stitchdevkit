@@ -1,7 +1,7 @@
 import { readdir, readFile, readlink, realpath } from 'node:fs/promises';
 import path from 'node:path';
+import { commandText, runFiniteCommand } from '../../../../src/command.ts';
 import { isMissing } from '../../../../src/fs-presence.ts';
-import { commandText, runFiniteCommand } from '../../../../src/index.ts';
 import { errnoCodeOf } from '../../../../src/os-errno.ts';
 import { READ_SERVICE } from '../../host-apps/install/linux-units.ts';
 import { readRuntimeOwnerLaunchAgent } from '../../host-apps/launchd.ts';

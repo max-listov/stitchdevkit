@@ -15,7 +15,7 @@ import type { Passport } from './passport-schema.ts';
 import { backlogRootValues } from './repository-layout-schema.ts';
 
 const OWNER_LEAKS_USAGE =
-  'Usage: devkit-quality owner-leaks [--root <dir>] [--private-names <file>] [--json] [paths...]\n' +
+  'Usage: devkit quality owner-leaks [--root <dir>] [--private-names <file>] [--json] [paths...]\n' +
   `Environment: ${DEVKIT_PRIVATE_NAMES_ENV}=<file> supplies an external private-names dictionary when --private-names is omitted.`;
 
 const ALLOWED_OPTIONS = new Set(['--help', '--json', '--root', '--private-names']);

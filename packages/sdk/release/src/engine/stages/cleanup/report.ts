@@ -13,6 +13,7 @@ import {
   CleanupReportSchema,
   type CleanupRetentionVerdict,
 } from '../../cleanup-schema.ts';
+import { operatorLine } from '../../command-output.ts';
 import type { PrepareCachePrune } from './removal-accounting.ts';
 import type { CleanupRun } from './run.ts';
 import type { RuntimeStatePrune } from './runtime-state.ts';
@@ -129,7 +130,7 @@ function printCleanupSummary(report: CleanupReport): void {
     },
     { measured: 0, 'durable-index': 0 },
   );
-  console.log(
+  operatorLine(
     JSON.stringify({
       releaseCleanup: {
         mode: report.mode,
@@ -252,18 +253,18 @@ export function announceCleanup(
     );
   }
   if (report.reclaimedUnservedReleases.length > 0) {
-    console.log(
+    operatorLine(
       `✓ reclaimed ${report.reclaimedUnservedReleases.length} release root(s) nothing ever served: ${report.reclaimedUnservedReleases.map((sha) => sha.slice(0, 12)).join(', ')}`,
     );
   }
-  if (shortfall) console.log(shortfall);
+  if (shortfall) operatorLine(shortfall);
   if (
     retentionVerdict.nodeCeiling != null &&
     retentionVerdict.nodeCeiling < retentionVerdict.declaredGenerations
   )
-    console.log(describeNodeCeiling(retentionVerdict, outcome.takenByNodeCeiling));
+    operatorLine(describeNodeCeiling(retentionVerdict, outcome.takenByNodeCeiling));
   if (retentionVerdict.status === 'exceeded')
-    console.log(describeRetentionExcess(retentionVerdict));
-  if (outcome.unjudged.length > 0) console.log(describeUnjudged(outcome.unjudged));
-  console.log('✓ release cleanup complete');
+    operatorLine(describeRetentionExcess(retentionVerdict));
+  if (outcome.unjudged.length > 0) operatorLine(describeUnjudged(outcome.unjudged));
+  operatorLine('✓ release cleanup complete');
 }

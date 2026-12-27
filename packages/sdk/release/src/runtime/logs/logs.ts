@@ -1,7 +1,7 @@
 import { open, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { orNullWhenAbsent } from '../../../../src/index.ts';
+import { orNullWhenAbsent } from '../../../../src/fs-presence.ts';
 import { RuntimeIdSchema } from '../../contract/runtime-owner.ts';
 import { RuntimeLogSliceSchema } from '../owner/owner-outcomes.ts';
 import { redactRuntimeText } from '../target/endpoints.ts';

@@ -41,9 +41,9 @@ export async function assessTrafficSwitchDrift(input: {
 }): Promise<TrafficSwitchDrift> {
   const { layout, expectedSha256, signal } = input;
   signal?.throwIfAborted();
-  let policy: Awaited<ReturnType<typeof readTrafficSwitchNodePolicy>>;
+  let policy: ReturnType<typeof readTrafficSwitchNodePolicy>;
   try {
-    policy = await readTrafficSwitchNodePolicy(layout.policyFile);
+    policy = readTrafficSwitchNodePolicy(layout.settingsDirectory);
   } catch (error) {
     if (!(error instanceof TrafficSwitchInstallRefusal)) throw error;
     return {

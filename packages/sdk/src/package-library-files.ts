@@ -1,27 +1,22 @@
 import { chmod, copyFile, mkdir, readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { mapConcurrently } from 'stitchkit/primitives';
 import { sha256Hex } from './canonical-json.ts';
 
 /**
  * Files read, hashed or copied at once. A library tree is thousands of small files, and handled
  * one after another it is round trips to the file system: measured on the SDK (1,681 source files,
- * 3,274 emitted), `cp` of the kept compilation took 2.0–2.3 s where batched copies take 0.1 s, and
- * the digests of the staged tree 0.3–0.7 s where batched reads take 0.1 s.
+ * 3,274 emitted), `cp` of the kept compilation took 2.0–2.3 s where copies side by side take 0.1 s,
+ * and the digests of the staged tree 0.3–0.7 s where such reads take 0.1 s.
  */
-const LIBRARY_FILE_BATCH = 64;
+const LIBRARY_FILES_AT_ONCE = 64;
 
-/** Run `action` over every item, a batch at a time; the first failure in order is the one raised. */
-export async function inLibraryBatches<T>(
+/** Run `action` over every item; the first failure in order is the one raised. */
+export async function forEachLibraryFile<T>(
   items: readonly T[],
   action: (item: T) => Promise<void>,
 ): Promise<void> {
-  for (let offset = 0; offset < items.length; offset += LIBRARY_FILE_BATCH) {
-    const outcomes = await Promise.allSettled(
-      items.slice(offset, offset + LIBRARY_FILE_BATCH).map(action),
-    );
-    for (const outcome of outcomes)
-      if (outcome.status === 'rejected') throw outcome.reason;
-  }
+  await mapConcurrently(items, { limit: LIBRARY_FILES_AT_ONCE, run: action });
 }
 
 /** Every regular file below `root`, relative to it and sorted; an entry of another kind is refused. */
@@ -40,7 +35,7 @@ export async function libraryTreeFiles(root: string): Promise<string[]> {
 export async function libraryTreeDigests(root: string): Promise<Map<string, string>> {
   const files = await libraryTreeFiles(root);
   const digests = new Map<string, string>();
-  await inLibraryBatches(files, async (file) => {
+  await forEachLibraryFile(files, async (file) => {
     digests.set(file, sha256Hex(await readFile(path.join(root, file))));
   });
   return digests;
@@ -59,7 +54,7 @@ export async function copyLibraryFiles(
     ...new Set(files.map((file) => path.dirname(path.join(to, file)))),
   ];
   for (const directory of directories.sort()) await mkdir(directory, { recursive: true });
-  await inLibraryBatches(files, (file) =>
+  await forEachLibraryFile(files, (file) =>
     copyFile(path.join(from, file), path.join(to, file)),
   );
 }
@@ -80,10 +75,10 @@ export async function copyLibraryTree(from: string, to: string): Promise<void> {
   }
   await mkdir(to);
   for (const directory of directories.sort()) await mkdir(path.join(to, directory));
-  await inLibraryBatches(files, (file) =>
+  await forEachLibraryFile(files, (file) =>
     copyFile(path.join(from, file), path.join(to, file)),
   );
-  await inLibraryBatches(['', ...directories], async (directory) =>
+  await forEachLibraryFile(['', ...directories], async (directory) =>
     chmod(
       path.join(to, directory),
       (await stat(path.join(from, directory))).mode & 0o7777,

@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../../test/fixtures/temp-root.ts';
-import { writeFileExactMode } from '../../../src/index.ts';
+import { writeFileExactMode } from '../../../src/exact-mode-file.ts';
 import {
   ActiveRuntimeManifestSetSchema,
   type ProductionRuntimeManifest,

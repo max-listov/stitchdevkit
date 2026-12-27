@@ -1,11 +1,12 @@
 import { chown, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { mkdirExactMode, writeFileExactMode } from '../../../src/index.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { writeFileExactMode } from '../../../src/exact-mode-file.ts';
 import type { ProductionRuntimeTargetSchema } from '../../src/contract/runtime-manifest.ts';
 import type { SystemdScheduleBindingInput } from '../../src/contract/systemd-schedule.ts';
 import type { ReleaseLayout } from '../../src/engine/layout.ts';
-import { revisionBoundSystemdUnitArtifactPath } from '../../src/supervisor/systemd-boot-binding.ts';
+import { writeReleaseUnit } from '../../src/runtime/manifest-build.ts';
 import { createScheduledSystemdUnitsOf } from '../../src/supervisor/systemd-schedule-units.ts';
 
 /**
@@ -125,14 +126,8 @@ export async function writeProbeSchedules(
     project: deployment.project,
     releaseSha: sha,
   }))
-    for (const unit of [units.service, units.timer]) {
-      const artifact = revisionBoundSystemdUnitArtifactPath(
-        layout.releaseRoot,
-        unit.unit,
-      );
-      await mkdirExactMode(path.dirname(artifact), { mode: 0o755, recursive: true });
-      await writeFileExactMode(artifact, unit.contents, { mode: 0o644 });
-    }
+    for (const unit of [units.service, units.timer])
+      await writeReleaseUnit(layout.releaseRoot, unit);
 }
 
 const ScheduleLineSchema = z.strictObject({

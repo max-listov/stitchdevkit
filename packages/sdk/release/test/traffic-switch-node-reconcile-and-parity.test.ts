@@ -19,12 +19,10 @@ import {
   trafficSwitchClient,
 } from '../src/traffic-switch/client.ts';
 import { inspectTrafficSwitchNode } from '../src/traffic-switch/node-inspect.ts';
-import {
-  TRAFFIC_SWITCH_POLICY_SCHEMA,
-  trafficSwitchNodeLayout,
-} from '../src/traffic-switch/node-layout.ts';
+import { trafficSwitchNodeLayout } from '../src/traffic-switch/node-layout.ts';
 import { readExpectedSwitchServices } from '../src/traffic-switch/node-services.ts';
 import { switchOwnerOf, switchServiceName } from '../src/traffic-switch/service-name.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 import { switchInMemory } from './fixtures/traffic-switch-in-memory.ts';
 
 const roots = temporaryRoots({ lifetime: 'file' });
@@ -404,14 +402,10 @@ describe('node-wide devkit-switch reconciliation, sibling invariant, and nginx i
       const layoutDir = await roots.shortRoot('inspect-parity-');
       const baseLayout = trafficSwitchNodeLayout({ targetRoot: layoutDir });
       const layout = { ...baseLayout, controlSocket: started.controlSocket };
-      await mkdir(path.dirname(layout.policyFile), { recursive: true });
-      await writeFile(
-        layout.policyFile,
-        JSON.stringify({
-          schema: TRAFFIC_SWITCH_POLICY_SCHEMA,
-          listen: started.address,
-        }),
-      );
+      await mkdir(layout.settingsDirectory, { recursive: true });
+      await writeNodeSettings(layout.settingsDirectory, {
+        'traffic-switch': { listen: started.address },
+      });
       await mkdir(path.dirname(layout.serviceUnitFile), { recursive: true });
       await writeFile(layout.serviceUnitFile, '[Service]\n');
 

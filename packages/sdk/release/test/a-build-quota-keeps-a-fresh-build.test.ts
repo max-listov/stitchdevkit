@@ -5,9 +5,9 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { FRESH_BUILD_ENTRY_MS } from '../src/node/build-directory-trim.ts';
 import {
   enforceBuildDirectoryQuotas,
-  NODE_DISK_GUARD_FILE,
   type ProjectBuildDirectories,
 } from '../src/node/disk-guard.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 
 const tempRoot = temporaryRoots();
 const GIB = 1024 ** 3;
@@ -30,10 +30,7 @@ async function buildDirectory(entries: Record<string, { writtenAt: Date; gib: nu
     sizes.set(path.join(build, name), (gib * GIB) / 1024);
   }
   const policyDirectory = await tempRoot('fresh-build-policy-');
-  await writeFile(
-    path.join(policyDirectory, NODE_DISK_GUARD_FILE),
-    JSON.stringify({ schema: 'node-disk-guard/v1', minFreeGb: 1 }),
-  );
+  await writeNodeSettings(policyDirectory, { 'free-disk': 1 });
   return {
     root,
     build,

@@ -84,7 +84,7 @@ const DELEGATED_HELP_ENTRIES: ReadonlyArray<{
   {
     name: 'installable',
     description:
-      'Seal a release an application installs, verify it, or prove its install.sh (seal|verify|prove).',
+      'Notarize, seal, prove and publish a release an application installs (seal|verify|prove|script|notarize|publish|new-key|identity).',
   },
   {
     name: 'quality',
@@ -125,6 +125,11 @@ const DELEGATED_HELP_ENTRIES: ReadonlyArray<{
       'Watch-safe Prisma client generation with a gitignored fingerprint inside the output directory (generate [--check] [--force] [--json]).',
   },
   {
+    name: 'sqlite',
+    description:
+      'The one SQLite file of an application: apply its migrations, copy it, check it (<migrate|copy|check>) [--json].',
+  },
+  {
     name: 'apps',
     description:
       'Observe and control host applications, declared dev stands, and ad-hoc processes on a node (<list|status|top|start|stop|restart|logs|doctor>).',
@@ -135,11 +140,26 @@ const DELEGATED_HELP_ENTRIES: ReadonlyArray<{
       'Install or reconcile host apps binaries and node services on a Linux/macOS host.',
   },
   {
-    name: 'node-policy',
+    name: 'queue',
     description:
-      'Show, validate, write, or adjust machine-local /etc/stitchdevkit policy files [--json].',
+      'Show who holds and who waits for a run place, or put a project or one run first for a time (<show|raise|lower>) [--json].',
+  },
+  {
+    name: 'release-history',
+    description:
+      'Every release this machine made, deployments and publications, found by project, outcome and date (<list|show|accept>) [--json].',
+  },
+  {
+    name: 'settings',
+    description:
+      'Show the settings of this node, or change one: settings [name] [key] [value] --why "…" [--reset] [--dry-run] [--json].',
   },
 ];
+
+/** Every top-level subcommand handled by `dispatch.ts` (derived from `DELEGATED_HELP_ENTRIES`). */
+export const DELEGATED_COMMAND_NAMES: ReadonlySet<string> = new Set(
+  DELEGATED_HELP_ENTRIES.map((entry) => entry.name),
+);
 
 /** Help command descriptors registered on `runTerminalCli` so `devkit --help` lists every command. */
 export function delegatedHelpCommands() {

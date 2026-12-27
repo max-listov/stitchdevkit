@@ -3,7 +3,7 @@
  * alone, with no import at all, so a settings screen carries it as well as an installer does.
  */
 
-/** The key every public release is signed with; `contrib/install.sh` holds the same one. */
+/** The key every public release is signed with; the `install.sh` of a release holds the same one. */
 export const RELEASE_KEY_ID = 'stitchdevkit-release-2026-ed25519';
 
 /** Its public half, as SPKI PEM. */

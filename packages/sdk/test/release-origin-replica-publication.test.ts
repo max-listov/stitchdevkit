@@ -2,8 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync, renameSync } from 'node:fs';
 import path from 'node:path';
 import { durableFiles } from '../src/durable-file.ts';
-import { readReleaseOrigin, replicateReleaseOrigin } from '../src/index.ts';
 import { revokeReleaseOrigin } from '../src/release-origin-publish.ts';
+import { readReleaseOrigin } from '../src/release-origin-read.ts';
+import { replicateReleaseOrigin } from '../src/release-origin-replica.ts';
 import {
   originReplicaReceiptPath,
   readOriginReplicaReceipt,

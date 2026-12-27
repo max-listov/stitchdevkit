@@ -1,5 +1,5 @@
+import { isProcessRunning } from 'stitchkit/process';
 import { sleepAbortable } from '../../../src/abortable-sleep.ts';
-import { processAlive } from '../../../src/os-errno.ts';
 import {
   type AppProcess,
   listAppProcessesByBundleId,
@@ -203,7 +203,7 @@ export function createDesktopDevControl(
   const holderPid = resolvedOptions.holderPid ?? process.pid;
   const now = ports.now ?? (() => performance.now());
   const sleep = ports.sleep ?? ((ms) => sleepAbortable(ms));
-  const isPidAlive = ports.isPidAlive ?? processAlive;
+  const isPidAlive = ports.isPidAlive ?? isProcessRunning;
   const log = ports.log ?? ((message) => console.error(`[desktop-dev] ${message}`));
 
   const manager =

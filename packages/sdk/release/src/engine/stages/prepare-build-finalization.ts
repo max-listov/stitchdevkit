@@ -21,6 +21,7 @@ import {
   assertBuildInputFingerprints,
   resolveBuildInputFingerprints,
 } from '../build-inputs.ts';
+import { operatorLine } from '../command-output.ts';
 import type { ArtifactOperationEvidence } from '../evidence-schema.ts';
 import type { ReleaseLayout } from '../layout.ts';
 import { createReleaseMetadata, writeReleaseMetadata } from '../metadata.ts';
@@ -175,7 +176,7 @@ export async function finalizePreparedBuild({
   if (declaredInputs.status === 'refused') {
     throw new Error(`build-input-refused: ${describeBuildInputVerdict(declaredInputs)}`);
   }
-  console.log(`→ build inputs: ${describeBuildInputVerdict(declaredInputs)}`);
+  operatorLine(`→ build inputs: ${describeBuildInputVerdict(declaredInputs)}`);
   /*
    * The node fills the name; this asks whether the role can read it. A role
    * that takes its port from a supervision argument instead comes up on the
@@ -327,6 +328,6 @@ export async function finalizePreparedBuild({
   await bindPreparedRelease(options, layout);
   /* Last, once nothing of the preparation writes into the root, and before anything runs from it. */
   await writePreparedIgnoredInventory(layout.releaseRoot);
-  console.log(`✓ prepared ${options.sha}`);
+  operatorLine(`✓ prepared ${options.sha}`);
   return sources.gateEvidence;
 }

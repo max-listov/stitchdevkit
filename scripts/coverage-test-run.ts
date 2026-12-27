@@ -1,6 +1,5 @@
 import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { declaredEnvironment, type RunScratch, runTerminalCommand } from 'stitchdevkit';
 import {
   describeRunScopeStop,
   type HeldNodeRun,
@@ -13,7 +12,10 @@ import {
   COMPILER_PROFILE_CWD_ENVIRONMENT,
 } from '../packages/sdk/release/src/node/run-compiler-places.ts';
 import { NAMED_RUN_ENVIRONMENT } from '../packages/sdk/release/src/run/named-run.ts';
-import { BUN_INSPECTOR_STRIPPED_ENVIRONMENT } from '../packages/sdk/src/command.ts';
+import {
+  BUN_INSPECTOR_STRIPPED_ENVIRONMENT,
+  declaredEnvironment,
+} from '../packages/sdk/src/command.ts';
 import {
   COMPILER_SLOT_LOG_ENVIRONMENT,
   COMPILER_SLOTS_ENVIRONMENT,
@@ -25,6 +27,8 @@ import {
   RUN_PROGRESS_ACTOR_ENVIRONMENT,
   RUN_PROGRESS_ENVIRONMENT,
 } from '../packages/sdk/src/run-progress-contract.ts';
+import type { RunScratch } from '../packages/sdk/src/run-scratch.ts';
+import { runTerminalCommand } from '../packages/sdk/src/terminal-command.ts';
 import { timedFixture } from '../test/fixtures/fixture-timing.ts';
 import { failedTestDiagnostics } from './coverage-failures.ts';
 import {

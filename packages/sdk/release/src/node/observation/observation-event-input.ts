@@ -1,7 +1,9 @@
 import { z } from 'zod';
 import { GitShaSchema, UtcInstantSchema } from '../../../../src/wire-primitives.ts';
-import { ReleaseRunIdentitySchema } from '../../contract/observation.ts';
-import { ReleaseInvocationIdSchema } from '../../engine/schema-core.ts';
+import {
+  ReleaseInvocationIdSchema,
+  ReleaseRunIdentitySchema,
+} from '../../contract/observation.ts';
 import { ObservationJournalCursorSchema } from './journal-cursor.ts';
 
 export const ObservationEventInputSchema = z.object({

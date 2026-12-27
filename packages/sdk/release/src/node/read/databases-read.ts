@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { UtcInstantSchema } from '../../../../src/index.ts';
+import { UtcInstantSchema } from '../../../../src/wire-primitives.ts';
 import { ReleaseObservationIdentitySchema } from '../../contract/observation.ts';
 import { readDeploymentDatabases } from '../../deployment/database-registry.ts';
 

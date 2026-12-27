@@ -1,6 +1,7 @@
 import { lstat, readdir, readlink } from 'node:fs/promises';
 import path from 'node:path';
-import { isGitSha, orNullWhenAbsent } from '../../../src/index.ts';
+import { orNullWhenAbsent } from '../../../src/fs-presence.ts';
+import { isGitSha } from '../../../src/wire-primitives.ts';
 
 export interface FirstHostRuntimeLayoutAudit {
   readonly issues: readonly string[];

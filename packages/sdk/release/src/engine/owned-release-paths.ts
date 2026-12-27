@@ -1,4 +1,5 @@
 import { MANAGED_APPLICATION_RUNTIME_IDENTITY_RELATIVE_PATH } from '../contract/environment.ts';
+import { processNameLink } from '../supervisor/named-launcher.ts';
 import { SYSTEMD_UNIT_ARTIFACT_DIRECTORY } from '../supervisor/systemd-boot-binding.ts';
 import { PREPARED_IGNORED_RELATIVE_PATH } from './prepared-ignored.ts';
 
@@ -28,9 +29,10 @@ export function createEngineOwnedReleasePaths(
 ): ReadonlySet<string> {
   return new Set([
     ...FIXED_ENGINE_OWNED_UNTRACKED_PATHS,
-    ...[...managedSystemdUnits].map(
-      (unit) => `${SYSTEMD_UNIT_ARTIFACT_DIRECTORY}/${unit}`,
-    ),
+    ...[...managedSystemdUnits].flatMap((unit) => [
+      `${SYSTEMD_UNIT_ARTIFACT_DIRECTORY}/${unit}`,
+      processNameLink(SYSTEMD_UNIT_ARTIFACT_DIRECTORY, unit),
+    ]),
     ...[...managedJournalUnits].map(
       (unit) => `${SYSTEMD_UNIT_ARTIFACT_DIRECTORY}/${unit}.journal.conf`,
     ),

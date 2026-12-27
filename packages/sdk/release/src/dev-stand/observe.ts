@@ -22,6 +22,7 @@ import {
   assertSupportedHost,
   createDefaultDevStandHostDriver,
   type DevStandHostDriver,
+  journalSearchFoundNothing,
   requireSystemctlZero,
   resolveDevStandIdentity,
 } from './host-driver.ts';
@@ -182,6 +183,7 @@ export async function computeDesiredDevStandPlan(input: {
       ? { selectedRoleIds: input.selectedRoleIds }
       : {}),
     repoRoot: input.canonicalRepoRoot,
+    namesPlace: input.driver.stateRoot,
     user: identity.user,
     group: identity.group,
     resolvedExecutables,
@@ -541,7 +543,8 @@ export async function logsDevStand(input: {
     String(lines),
     ...unitArgs,
   ]);
-  requireSystemctlZero(outcome, `journalctl ${unitArgs.join(' ')}`);
+  if (match === undefined || !journalSearchFoundNothing(outcome))
+    requireSystemctlZero(outcome, `journalctl ${unitArgs.join(' ')}`);
   const parsed = parseJournalJsonOutput(
     commandText(outcome, 'stdout', { trim: false, invalid: 'replace' }),
   );

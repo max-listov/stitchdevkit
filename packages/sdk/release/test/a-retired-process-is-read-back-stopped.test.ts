@@ -27,7 +27,7 @@ async function node(target: Record<string, unknown>) {
   const root = await tempRoot('devkit-retire-barrier-');
   const stateRoot = path.join(root, 'state');
   await mkdir(stateRoot, { recursive: true });
-  const profileFile = path.join(root, 'apps-profile.json');
+  const profileFile = path.join(root, 'profile.json');
   await writeFile(
     profileFile,
     `${JSON.stringify({

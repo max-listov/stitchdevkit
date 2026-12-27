@@ -11,7 +11,7 @@ import type { AppsCommandContext } from './command-context.ts';
 import type { AppsUnitController } from './console-control.ts';
 import type { AppsPeerFetcher } from './console-nodes.ts';
 import type { AppsReleaseEntry } from './console-releases.ts';
-import type { AppsHostMetrics, AppsNodeActivity } from './console-telemetry.ts';
+import type { AppsNodeActivity } from './console-telemetry.ts';
 import type { DeploymentRootCommandLocation } from './deployment-root-commands.ts';
 import type { AppsResidentCall } from './resident-authority.ts';
 
@@ -196,7 +196,6 @@ export async function runHostAppsCli(input: {
   columns?: () => number;
   rows?: () => number;
   residentRead?: AppsResidentCall;
-  readHostMetrics?: () => Promise<AppsHostMetrics | undefined>;
   readNodeActivity?: (
     options?: HostAppsReadOptions,
   ) => Promise<AppsNodeActivity | undefined>;
@@ -272,14 +271,6 @@ export async function runHostAppsCli(input: {
       : {}),
   });
   const useLiveTelemetry = input.operator === undefined;
-  const readHostMetrics =
-    input.readHostMetrics ??
-    (useLiveTelemetry
-      ? async () =>
-          (
-            await loadOnDemand(() => import('./console-telemetry.ts'))
-          ).readAppsHostMetrics()
-      : undefined);
   const readNodeActivity =
     input.readNodeActivity ??
     (useLiveTelemetry
@@ -323,7 +314,6 @@ export async function runHostAppsCli(input: {
     write,
     interactive: capabilities.interactive,
     operator: () => (operatorPromise ??= resolveOperator()),
-    ...(readHostMetrics ? { readHostMetrics } : {}),
     ...(readNodeActivity ? { readNodeActivity } : {}),
     ...(peerFetcher ? { peerFetcher } : {}),
     ...(readLocalDomains ? { readLocalDomains } : {}),
@@ -413,6 +403,7 @@ export async function runHostAppsCli(input: {
   );
   await runTerminalCli({
     name: 'apps',
+    title: 'DevKit',
     version: packageMetadata.version,
     argv: input.args,
     stdout: write,

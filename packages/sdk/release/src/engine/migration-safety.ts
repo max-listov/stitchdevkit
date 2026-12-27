@@ -1,4 +1,5 @@
 import type { ReleaseProject } from '../contract/project.ts';
+import { operatorLine } from './command-output.ts';
 import { assertIncomingMigrationsSafe } from './incoming-migrations.ts';
 
 export async function refuseUnsafeIncomingMigrations(input: {
@@ -14,6 +15,6 @@ export async function refuseUnsafeIncomingMigrations(input: {
     repositoryRoot: input.repositoryRoot,
     sha: input.sha,
     previousSha: input.previousSha,
-    announce: (message) => console.log(message),
+    announce: (message) => operatorLine(message),
   });
 }

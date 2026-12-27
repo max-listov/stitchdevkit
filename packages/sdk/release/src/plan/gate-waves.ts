@@ -16,6 +16,7 @@ import {
   StageCommandFailed,
   type StageOperatorInput,
 } from '../engine/command.ts';
+import { operatorLine } from '../engine/command-output.ts';
 import {
   commandWasExecuted,
   type ExecutedCommandWitness,
@@ -32,6 +33,12 @@ import {
 } from '../system/command-memory-peaks.ts';
 import type { GateMeasurement } from './gate-measurement-contract.ts';
 import { recordGateMeasurement } from './gate-measurements.ts';
+
+/** A step of the gates said without a stream to put it in; what a person has no use for says nothing. */
+function sayProgress(event: Parameters<typeof renderReleaseProgress>[0]): void {
+  const line = renderReleaseProgress(event);
+  if (line !== null) operatorLine(line);
+}
 
 /** Bytes of a failed gate's output its event points at: the end of it, where a runner reports. */
 const GATE_FAILURE_TAIL_BYTES = 16_384;
@@ -130,7 +137,7 @@ export async function runGateWaves(input: {
       gates: (input.batches[wave] ?? []).map((step) => step.id),
     } satisfies ReleaseProgressBody;
     if (progress) progress.emit(started);
-    else console.log(renderReleaseProgress(started));
+    else sayProgress(started);
   };
   const reportWaveFinished = (wave: number): void => {
     const report = waves[wave];
@@ -333,7 +340,7 @@ async function runGate(
       durationMs: 0,
     } satisfies ReleaseProgressBody;
     if (progress) progress.emit(satisfied);
-    else console.log(renderReleaseProgress(satisfied));
+    else sayProgress(satisfied);
     return { error: null };
   }
   /* Update in-memory progress and flush asynchronously so disk I/O never serializes a concurrent wave. */

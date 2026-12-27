@@ -3,12 +3,10 @@ import path from 'node:path';
 import { canonicalDigest } from 'stitchdevkit';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
-import {
-  createJsonProbe,
-  DatabaseMaintenanceOperatorValidationSchema,
-  type ReleaseDatabaseCapability,
-  type ReleaseProcessSupervisor,
-} from '../../src/index.ts';
+import type { ReleaseProcessSupervisor } from '../../src/contract/adapters.ts';
+import type { ReleaseDatabaseCapability } from '../../src/contract/database-adapters.ts';
+import { DatabaseMaintenanceOperatorValidationSchema } from '../../src/deployment/database-maintenance-recovery-contract.ts';
+import { createJsonProbe } from '../../src/probes/http.ts';
 import { ProcessActivationFailure } from '../../src/process/process-activation.ts';
 import { runReleaseEngineCli } from '../../src/runner/runner.ts';
 import { boundReleaseProject } from './bound-release-project.ts';

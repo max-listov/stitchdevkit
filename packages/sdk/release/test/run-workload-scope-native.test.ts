@@ -18,7 +18,8 @@ import { untilRead } from '../../../../test/fixtures/until.ts';
 import { runShardedBunTestInNodePlace } from '../src/node/bun-test-shards.ts';
 import type { NodeRunPlace } from '../src/node/run-place-acquire.ts';
 import { runInNodePlace } from '../src/node/run-place-command.ts';
-import { admitRun, readRunAdmissions, releaseRun } from '../src/run/admission.ts';
+import { admitRun, releaseRun } from '../src/run/admission.ts';
+import { readRunAdmissions } from '../src/run/admission-registry.ts';
 import { runEnvelopeCommand } from '../src/run/envelope.ts';
 import {
   closeRunWorkloadScope,

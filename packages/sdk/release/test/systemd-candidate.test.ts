@@ -49,7 +49,7 @@ async function grantingNode(): Promise<{ profileFile: string; socket: string }> 
   const server = net.createServer();
   servers.push(server);
   await new Promise<void>((resolve) => server.listen(socket, resolve));
-  const profileFile = path.join(root, 'apps-profile.json');
+  const profileFile = path.join(root, 'profile.json');
   await writeFile(
     profileFile,
     `${JSON.stringify({

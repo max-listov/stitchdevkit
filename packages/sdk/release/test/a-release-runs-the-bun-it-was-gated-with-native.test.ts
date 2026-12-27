@@ -7,6 +7,7 @@ import {
   mkdir,
   open,
   readdir,
+  readFile,
   realpath,
   rename,
   rm,
@@ -82,6 +83,13 @@ async function expectUnitRunningWith(
   const pid = Number(scalarProperty(properties, 'MainPID'));
   expect(pid).toBeGreaterThan(0);
   expect(await realpath(`/proc/${pid}/exe`)).toBe(expectedLauncher);
+  /* The kernel names the process after its service and keeps 15 characters; its command line names the Bun. */
+  const [comm, argv] = await Promise.all([
+    readFile(`/proc/${pid}/comm`, 'utf8'),
+    readFile(`/proc/${pid}/cmdline`, 'utf8'),
+  ]);
+  expect(comm.trim()).toBe(unit.replace(/\.service$/, '').slice(0, 15));
+  expect(argv.split('\0')[0]).toBe(expectedLauncher);
 }
 
 async function createPeerDeploymentHoldingRuntime(input: {

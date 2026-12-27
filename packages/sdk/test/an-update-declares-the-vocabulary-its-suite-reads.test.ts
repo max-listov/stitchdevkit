@@ -213,7 +213,7 @@ describe('an update declares the vocabulary the suite it installs reads', () => 
     });
     const aligned = await plan(root, true);
     expect(aligned.passport).toMatchObject({
-      removed: 'rules.fieldOrder',
+      removed: ['rules.fieldOrder'],
       applied: true,
     });
     expect(aligned.vocabulary).toMatchObject({ vocabulary: 'ru', applied: true });

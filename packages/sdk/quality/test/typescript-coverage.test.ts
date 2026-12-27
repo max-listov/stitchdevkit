@@ -43,6 +43,7 @@ describe('every TypeScript file under the scan roots is typechecked by a tsconfi
     expect(await inspectTypeScriptCoverage(root, ['scripts'])).toEqual({
       files: 1,
       configs: ['tsconfig.json'],
+      typeChecks: [],
       findings: [],
     });
   });
@@ -99,6 +100,7 @@ describe('every TypeScript file under the scan roots is typechecked by a tsconfi
         'packages/web/tsconfig.app.json',
         'packages/web/tsconfig.json',
       ],
+      typeChecks: [],
       findings: [],
     });
   });
@@ -130,6 +132,7 @@ describe('every TypeScript file under the scan roots is typechecked by a tsconfi
     expect(await inspectTypeScriptCoverage(root, ['docs'])).toEqual({
       files: 0,
       configs: [],
+      typeChecks: [],
       findings: [],
     });
   });
@@ -191,6 +194,7 @@ console.log(path.resolve(process.cwd(), 'src/index.ts'));
     expect(await inspectTypeScriptCoverage(direct, ['src'])).toEqual({
       files: 1,
       configs: ['tsconfig.json'],
+      typeChecks: [],
       findings: [],
     });
     expect(await readFile(directLog, 'utf8')).toContain('--runExternalCode');
@@ -224,6 +228,7 @@ console.log(path.resolve(process.cwd(), 'src/index.ts'));
     expect(await inspectTypeScriptCoverage(inherited, ['src'])).toEqual({
       files: 1,
       configs: ['tsconfig.json'],
+      typeChecks: [],
       findings: [],
     });
     expect(await readFile(inheritedLog, 'utf8')).toContain('--runExternalCode');
@@ -243,6 +248,7 @@ console.log(path.resolve(process.cwd(), 'src/index.ts'));
     expect(await inspectTypeScriptCoverage(cleared, ['src'])).toEqual({
       files: 1,
       configs: ['tsconfig.json'],
+      typeChecks: [],
       findings: [],
     });
 

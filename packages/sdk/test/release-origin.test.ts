@@ -9,22 +9,21 @@ import {
   sourceSha,
   stagedOrigin,
 } from '../../../test/fixtures/release-origin-suite.ts';
-import { resolveLatestOriginSuiteTag } from '../src/consumer-update/fetch.ts';
+import { fetchSuite, resolveLatestOriginSuiteTag } from '../src/consumer-update/fetch.ts';
 import {
-  fetchSuite,
   generateReleaseOriginIdentity,
-  materializeReleaseOriginSource,
-  promoteReleaseOrigin,
-  readReleaseOrigin,
   readReleaseOriginPublicKey,
-  stageReleaseOrigin,
-  verifyDevKitSuite,
-} from '../src/index.ts';
+} from '../src/release-origin-identity.ts';
+import { materializeReleaseOriginSource } from '../src/release-origin-materialize.ts';
 import {
+  promoteReleaseOrigin,
   publishReleaseOriginVersion,
   revokeReleaseOrigin,
+  stageReleaseOrigin,
 } from '../src/release-origin-publish.ts';
+import { readReleaseOrigin } from '../src/release-origin-read.ts';
 import { originReleaseManifestPath } from '../src/release-origin-storage.ts';
+import { verifyDevKitSuite } from '../src/suite.ts';
 import { withFileFence } from './fixtures/file-fence.ts';
 import { updateReleaseOriginChannel } from './fixtures/release-origin-channel.ts';
 

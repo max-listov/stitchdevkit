@@ -3,18 +3,17 @@ import { lstat, readdir, readFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import type { z } from 'zod';
 import { sha256Hex } from '../../../src/canonical-json.ts';
-import {
-  GitShaSchema,
-  lstatOrNull,
-  mkdirExactMode,
-  writeFileExactMode,
-} from '../../../src/index.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { writeFileExactMode } from '../../../src/exact-mode-file.ts';
+import { lstatOrNull } from '../../../src/fs-presence.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import {
   type PreviousBuildAssetsManifest,
   PreviousBuildAssetsManifestSchema,
   previousBuildAssetsManifestPath,
 } from '../contract/previous-build-assets-contract.ts';
 import type { ReleaseProcessSchema } from '../contract/release-process.ts';
+import { operatorLine } from './command-output.ts';
 import { createReleaseLayout } from './layout.ts';
 import { readReleaseMetadata } from './metadata.ts';
 import type { ReleaseOptions } from './options-schema.ts';
@@ -263,7 +262,7 @@ export async function keepPreviousBuildAssetsOfRelease(input: {
     builtOutputs: input.builtOutputs,
   });
   for (const one of kept)
-    console.log(
+    operatorLine(
       `✓ previous build assets: ${one.assets} keeps ${one.files} file(s), ${one.bytes} bytes, of ${one.from.slice(0, 12)}${one.notFiles > 0 ? `; ${one.notFiles} entr(ies) that are not files were not carried` : ''}`,
     );
   return kept;

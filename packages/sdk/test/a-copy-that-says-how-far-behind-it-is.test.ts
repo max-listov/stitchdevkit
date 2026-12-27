@@ -2,12 +2,12 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
+import { readReleaseOrigin } from '../src/release-origin-read.ts';
 import {
   describeOriginFreshness,
   readOriginFreshness,
-  readReleaseOrigin,
   replicateReleaseOrigin,
-} from '../src/index.ts';
+} from '../src/release-origin-replica.ts';
 import {
   originReplicaReceiptPath,
   readOriginReplicaReceipt,

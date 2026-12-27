@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { canonicalJson } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import { MANAGED_APPLICATION_RUNTIME_IDENTITY_RELATIVE_PATH } from '../contract/environment.ts';
 import type { ProductionRuntimeManifest } from '../contract/runtime-manifest.ts';
 import type { ReleaseLayout } from '../engine/layout.ts';

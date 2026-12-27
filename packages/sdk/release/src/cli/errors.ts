@@ -84,18 +84,13 @@ export function suggestNextCommand(command: string, error: unknown): string {
   if (code === 'rollback-unfinished' || code === 'fresh-verification-failed') {
     return 'devkit deploy verify';
   }
-  if (code === 'node-profile-missing' || code === 'node-profile-invalid') {
-    return 'devkit node-policy write --file node-profile.json';
+  if (code === 'node-profile-invalid' || code === 'node-settings-not-moved') {
+    return 'devkit settings';
   }
   if (code === 'release-declaration-missing') {
     return 'devkit doctor';
   }
-  if (
-    code === 'release-project-install-required' ||
-    code === 'quality-project-install-required' ||
-    code === 'land-project-install-required' ||
-    code === 'installable-project-install-required'
-  ) {
+  if (code.endsWith('-project-install-required')) {
     return 'bun install';
   }
   if (code === 'dev-stand-declaration-missing') {

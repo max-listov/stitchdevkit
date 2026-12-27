@@ -41,6 +41,7 @@ async function createMultiEnvProject(root: string): Promise<string> {
     path.join(root, 'package.json'),
     JSON.stringify({
       name: 'multi-env-demo',
+      release: { kind: 'patch', audience: [], migration: '' },
       private: true,
       workspaces: ['packages/*'],
       scripts: { check: 'true', test: 'true', build: 'true' },
@@ -409,7 +410,6 @@ describe('generated runner pins target environment and isolates artifact roots',
     await mkdir(conventional, { recursive: true });
     await mkdir(stateRoot, { recursive: true });
     const nodeProfile: Parameters<typeof resolveReleaseNodeFacts>[0]['nodeProfile'] = {
-      schema: 'node-profile/v1',
       appsRoot,
       envRoot: path.join(root, 'etc'),
     };

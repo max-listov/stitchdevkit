@@ -2,12 +2,10 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
-import {
-  canonicalJson,
-  mkdirExactMode,
-  parseJsonOrNull,
-  presenceOf,
-} from '../../../../src/index.ts';
+import { canonicalJson } from '../../../../src/canonical-serialization.ts';
+import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
+import { presenceOf } from '../../../../src/fs-presence.ts';
+import { parseJsonOrNull } from '../../../../src/json-text.ts';
 import {
   type ReleaseObservationIdentity,
   ReleaseObservationIdentitySchema,

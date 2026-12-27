@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { readNodeQueue } from 'stitchdevkit/release/run-observation';
 import {
@@ -10,18 +10,16 @@ import {
 import { z } from 'zod';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { takeNodeRunPlace } from '../src/node/run-place-acquire.ts';
-import {
-  enterNodeRunQueue,
-  NODE_RUN_ENVELOPE_FILE,
-  nodeRunAdmission,
-} from '../src/node/run-policy.ts';
-import { admitRun, readRunAdmissions } from '../src/run/admission.ts';
+import { enterNodeRunQueue, nodeRunAdmission } from '../src/node/run-policy.ts';
+import { admitRun } from '../src/run/admission.ts';
 import { enterRunQueue, runQueueFile } from '../src/run/admission-queue.ts';
-import { runAdmissionsFile } from '../src/run/admission-registry.ts';
-import { RunBudgetSchema, resolveRunEnvelope } from '../src/run/envelope.ts';
+import { readRunAdmissions, runAdmissionsFile } from '../src/run/admission-registry.ts';
+import { resolveRunEnvelope } from '../src/run/envelope.ts';
+import { RunBudgetSchema } from '../src/run/envelope-contract.ts';
 import { readRunPlaceRecord, readRunWaiterMeta } from '../src/run/run-place-record.ts';
 import { RunScopeUnitSchema, RunWorkloadScopeSchema } from '../src/run/workload/scope.ts';
 import { baseProfile, stagedProfile } from './fixtures/node-profile-file.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 import { probeWhere } from './fixtures/process-owner-probe.ts';
 
 /** Exact 0.290.1 strict schema for `run-admissions/v2` (no `launchedBy`, only `devkit-workload-*` in `workload.unit`). */
@@ -70,16 +68,10 @@ const tempRoot = temporaryRoots();
 async function managedNode(): Promise<{ profileFile: string; stateRoot: string }> {
   const stateRoot = await tempRoot('declare-scope-state-');
   const profileFile = await stagedProfile({ ...baseProfile, stateRoot });
-  await writeFile(
-    path.join(path.dirname(profileFile), NODE_RUN_ENVELOPE_FILE),
-    JSON.stringify({
-      schema: 'node-run-envelope/v2',
-      policy: {
-        budget: { memoryMb: 512, cpuPercent: 100, scratchMb: 64 },
-        concurrentRuns: 1,
-      },
-    }),
-  );
+  await writeNodeSettings(path.dirname(profileFile), {
+    'run-budget': { memoryMb: 512, cpuPercent: 100, scratchMb: 64 },
+    places: 1,
+  });
   return { profileFile, stateRoot };
 }
 

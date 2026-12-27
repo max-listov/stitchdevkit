@@ -1,3 +1,5 @@
+import { isAbsolutePath } from '../../../src/absolute-path.ts';
+import { roleAddressNames } from '../app/role-addresses.ts';
 import type { ReleaseProject, RepositoryReleaseProject } from '../contract/project.ts';
 import { effectiveSystemdRestartBackoff } from '../contract/systemd-policy.ts';
 import { resolveProjectDeploymentStart } from '../deployment/profile.ts';
@@ -98,6 +100,9 @@ export function extractDesiredLaunchDefinitions(
   const definitions: LaunchDefinition[] = [];
   const nodeManagedEnvNames = new Map<string, ReadonlySet<string>>();
   const nodeManagedLauncherProcesses = new Set<string>();
+  const addressNames = roleAddressNames(
+    (project.runtimeManifest?.targets ?? []).map(({ id }) => id),
+  );
 
   const processes = [...project.processes].sort((left, right) =>
     left.name.localeCompare(right.name),
@@ -221,8 +226,10 @@ export function extractDesiredLaunchDefinitions(
       };
     })();
 
+    /* A path relative to the state root is completed by the node, so the declaration has no value to compare. */
+    const statePaths = Object.entries(releaseProcess.statePathsEnv);
     const staticEnvironment = sortEnvironmentRecord({
-      ...releaseProcess.statePathsEnv,
+      ...Object.fromEntries(statePaths.filter(([, value]) => isAbsolutePath(value))),
       ...(releaseProcess.environment ?? {}),
     });
 
@@ -235,8 +242,10 @@ export function extractDesiredLaunchDefinitions(
     const managedEnv = new Set<string>([
       ...releaseProcess.portEnv,
       ...releaseProcess.stateRootEnv,
+      ...statePaths.filter(([, value]) => !isAbsolutePath(value)).map(([name]) => name),
       ...wireEnvNames,
       TRAFFIC_SWITCH_ADDRESS_ENV,
+      ...addressNames.filter((name) => !Object.hasOwn(staticEnvironment, name)),
     ]);
     nodeManagedEnvNames.set(releaseProcess.name, managedEnv);
 

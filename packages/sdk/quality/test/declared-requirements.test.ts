@@ -59,22 +59,22 @@ async function repository(declaration: Record<string, unknown> | null): Promise<
 describe('a declared requirement is load-bearing', () => {
   test('a requirement that bites on its day and not before is reported holding', async () => {
     const root = await repository({
-      requiredFields: [{ field: 'participants', since: '2026-09-01' }],
+      requiredFields: [{ field: 'owner', since: '2026-09-01' }],
     });
     const report = await inspectDeclaredRequirements(root);
     expect(report.loadBearing).toBe(true);
     expect(report.outcomes).toEqual([
       {
-        field: 'participants',
+        field: 'owner',
         since: '2026-09-01',
-        named: ['participants'],
+        named: ['owner'],
         namedTheDayBefore: [],
         failure: null,
         unexamined: false,
       },
     ]);
     expect(describeDeclaredRequirements(report)).toContain(
-      'participants bites from 2026-09-01 and not the day before',
+      'owner bites from 2026-09-01 and not the day before',
     );
   });
 
@@ -92,14 +92,14 @@ describe('a declared requirement is load-bearing', () => {
      */
     const root = await repository({
       requiredFields: [
-        { field: 'participants', since: '2026-09-01' },
+        { field: 'owner', since: '2026-09-01' },
         { field: 'implementation-repository', since: '2026-09-01' },
       ],
     });
     const report = await inspectDeclaredRequirements(root);
     expect(report.loadBearing).toBe(true);
     expect(report.outcomes.map((outcome) => outcome.named)).toEqual([
-      ['participants'],
+      ['owner'],
       ['implementation-repository'],
     ]);
   });
@@ -115,7 +115,7 @@ describe('a declared requirement is load-bearing', () => {
     const root = await repository({
       backlogRoots: ['data/docs/backlog', 'data/projects/one/docs/backlog'],
       documentationRoots: ['data/docs'],
-      requiredFields: [{ field: 'participants', since: '2026-09-01' }],
+      requiredFields: [{ field: 'owner', since: '2026-09-01' }],
     });
     const report = await inspectDeclaredRequirements(root);
     expect(report.outcomes.map((outcome) => outcome.unexamined)).toEqual([false]);
@@ -130,11 +130,13 @@ describe('a declared requirement is load-bearing', () => {
    */
   test('a declared shape is examined by shape, not by absence', async () => {
     const root = await repository({
-      requiredFields: [{ field: 'created', since: '2026-09-01', shape: 'timestamp' }],
+      requiredFields: [
+        { field: 'participants', since: '2026-09-01', shape: 'timestamp' },
+      ],
     });
     const report = await inspectDeclaredRequirements(root);
     expect(report.outcomes.map((outcome) => outcome.failure)).toEqual([null]);
-    expect(report.outcomes[0]?.named).toEqual(['created']);
+    expect(report.outcomes[0]?.named).toEqual(['participants']);
     expect(report.outcomes[0]?.namedTheDayBefore).toEqual([]);
     expect(report.loadBearing).toBe(true);
   });
@@ -153,7 +155,7 @@ describe('a declared requirement is load-bearing', () => {
   test('a field read only in a closed record is probed where it is read', async () => {
     const root = await repository({
       requiredFields: [
-        { field: 'created', since: '2026-09-01', shape: 'timestamp' },
+        { field: 'participants', since: '2026-09-01', shape: 'timestamp' },
         {
           field: 'completed',
           since: '2026-09-01',
@@ -218,7 +220,7 @@ describe('a declared requirement is load-bearing', () => {
    */
   test('a threshold reaching past its day is named as the failure it is', async () => {
     const root = await repository({
-      requiredFields: [{ field: 'participants', since: '2026-09-01' }],
+      requiredFields: [{ field: 'owner', since: '2026-09-01' }],
     });
     const report = await inspectDeclaredRequirements(root);
     expect(report.outcomes[0]?.namedTheDayBefore).toEqual([]);
@@ -227,11 +229,11 @@ describe('a declared requirement is load-bearing', () => {
       declaration: report.declaration,
       outcomes: [
         {
-          field: 'participants',
+          field: 'owner',
           since: '2026-09-01',
-          named: ['participants'],
-          namedTheDayBefore: ['participants'],
-          failure: 'a task dated 2026-08-31 was answered with [participants]',
+          named: ['owner'],
+          namedTheDayBefore: ['owner'],
+          failure: 'a task dated 2026-08-31 was answered with [owner]',
           unexamined: false,
         },
       ],
@@ -252,11 +254,11 @@ describe('a case that could not be examined is its own outcome', () => {
     declaration: {
       schemaVersion: 1,
       identity: { repositoryId: 'owner/fixture' },
-      rules: { requiredFields: [{ field: 'participants', since: '2026-09-01' }] },
+      rules: { requiredFields: [{ field: 'owner', since: '2026-09-01' }] },
     },
     outcomes: [
       {
-        field: 'participants',
+        field: 'owner',
         since: '2026-09-01',
         named: [],
         namedTheDayBefore: [],
@@ -284,10 +286,10 @@ describe('a case that could not be examined is its own outcome', () => {
  */
 describe('what makes one requirement fail its case', () => {
   const held: Parameters<typeof requirementFailure>[0] = {
-    field: 'participants',
+    field: 'owner',
     day: '2026-09-01',
     dayBefore: '2026-08-31',
-    boundary: { named: ['participants'], tasks: 1 },
+    boundary: { named: ['owner'], tasks: 1 },
     earlier: { named: [], tasks: 1 },
   };
 
@@ -309,15 +311,14 @@ describe('what makes one requirement fail its case', () => {
     expect(
       requirementFailure({
         ...held,
-        boundary: { named: ['participants', 'implementation-repository'], tasks: 1 },
+        boundary: { named: ['owner', 'implementation-repository'], tasks: 1 },
       })?.message,
     ).toContain('does not name what it is about');
   });
 
   test('a threshold answering the day before reaches past the day it declares', () => {
     expect(
-      requirementFailure({ ...held, earlier: { named: ['participants'], tasks: 1 } })
-        ?.message,
+      requirementFailure({ ...held, earlier: { named: ['owner'], tasks: 1 } })?.message,
     ).toContain('reaches past the day it declares');
   });
 });
@@ -385,7 +386,7 @@ describe('the copy made for a fixture carries only what the fixture needs', () =
       documentationRoot: 'docs',
     },
     layout: { backlogRoots: ['data/backlog'], documentationRoots: ['data/docs'] },
-    rules: { requiredFields: [{ field: 'participants', since: '2026-09-01' }] },
+    rules: { requiredFields: [{ field: 'owner', since: '2026-09-01' }] },
     domain: {
       client: { key: 'a-client', contact: 'a-contact' },
       finance: { accounted: true, beneficiary: 'a-beneficiary', evidence: 'an-invoice' },
@@ -395,7 +396,7 @@ describe('the copy made for a fixture carries only what the fixture needs', () =
 
   test('the requirements travel', () => {
     expect(portableDeclaration(declaration).rules.requiredFields).toEqual([
-      { field: 'participants', since: '2026-09-01' },
+      { field: 'owner', since: '2026-09-01' },
     ]);
   });
 
@@ -430,64 +431,25 @@ describe('the copy made for a fixture carries only what the fixture needs', () =
   });
 });
 
-/**
- * A requirement the fixture could not withhold read as a broken rule.
- *
- * The fixture always wrote `title`, `description`, `type`, `status`, `created`
- * and `updated`, and could withhold only the fields appended after them — so a
- * repository declaring one of the six got `[]` back and was told its rule does
- * not hold. Reported by a consumer on 0.86.0: three of four declared
- * requirements read as broken, and all three were fields the header wrote
- * unconditionally.
- */
-describe('a requirement the lane cannot exercise is not a requirement that failed', () => {
-  test('a field the header used to write unconditionally is exercised now', async () => {
-    const root = await repository({
-      requiredFields: [{ field: 'description', since: '2026-09-01' }],
-    });
-
-    const report = await inspectDeclaredRequirements(root);
-
-    expect(report.outcomes).toHaveLength(1);
-    expect(report.outcomes[0]?.failure).toBeNull();
-    expect(report.loadBearing).toBe(true);
+/** A field the fixture writes by itself has to be withheld too, or its rule reads as broken. */
+test('a required field the header of the fixture always writes is exercised', async () => {
+  const root = await repository({
+    requiredFields: [{ field: 'status', since: '2026-09-01' }],
   });
 
-  test('so is updated', async () => {
-    const root = await repository({
-      requiredFields: [{ field: 'updated', since: '2026-09-01' }],
-    });
+  const report = await inspectDeclaredRequirements(root);
 
-    expect((await inspectDeclaredRequirements(root)).loadBearing).toBe(true);
+  expect(report.outcomes.map((outcome) => outcome.named)).toEqual([['status']]);
+  expect(report.outcomes[0]?.failure).toBeNull();
+  expect(report.loadBearing).toBe(true);
+});
+
+/** The suite asks its own fields of the fixture as well, from an hour a new requirement is past. */
+test('a requirement declared after the ones of the suite is answered alone', async () => {
+  const root = await repository({
+    requiredFields: [{ field: 'owner', since: '2026-12-01' }],
   });
-
-  test('a presence requirement on created bites without reaching before its day', async () => {
-    const root = await repository({
-      requiredFields: [{ field: 'created', since: '2026-09-01' }],
-    });
-
-    const report = await inspectDeclaredRequirements(root);
-
-    expect(report.outcomes[0]?.named).toEqual(['created']);
-    expect(report.outcomes[0]?.namedTheDayBefore).toEqual([]);
-    expect(report.outcomes[0]?.unexamined).toBe(false);
-    expect(report.outcomes[0]?.failure).toBeNull();
-    expect(report.loadBearing).toBe(true);
-  });
-
-  /*
-   * The control that keeps that narrow: a shape requirement on the same field is
-   * exercised by shape rather than by withholding, so it stays examinable. A
-   * check written one word wider would have made this unknown too.
-   */
-  test('a shape requirement on created is still exercised', async () => {
-    const root = await repository({
-      requiredFields: [{ field: 'created', since: '2026-09-01', shape: 'timestamp' }],
-    });
-
-    const report = await inspectDeclaredRequirements(root);
-
-    expect(report.outcomes[0]?.unexamined).toBe(false);
-    expect(report.outcomes[0]?.failure).toBeNull();
-  });
+  const report = await inspectDeclaredRequirements(root);
+  expect(report.outcomes[0]?.named).toEqual(['owner']);
+  expect(report.loadBearing).toBe(true);
 });

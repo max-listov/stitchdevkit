@@ -1,3 +1,4 @@
+import { loadOnDemand } from '../../../src/load-on-demand.ts';
 import {
   LAUNCHER_REFUSAL_FILE_ENVIRONMENT,
   leaveLauncherRefusal,
@@ -6,23 +7,49 @@ import type { ReleaseProject } from '../contract/project.ts';
 import { ReleaseCommandSchema } from '../engine/schema-core.ts';
 import { withReleaseUmask } from './release-umask.ts';
 import type { RunnerCommand, RunnerContext } from './runner-command.ts';
-import { runGate } from './runner-gate.ts';
-import { runGc } from './runner-gc.ts';
-import { INSPECTION_COMMANDS } from './runner-inspection-commands.ts';
-import { runManualRollback } from './runner-manual-rollback.ts';
 import { projectWithNodeRuntimeRoot } from './runner-node-context.ts';
-import { OPERATOR_COMMANDS } from './runner-operator-commands.ts';
-import { runReleaseCommand } from './runner-run.ts';
-import { VERIFICATION_COMMANDS } from './runner-verification-commands.ts';
 
-/** Every command the runner names; anything else is a release run. */
-const COMMANDS: ReadonlyMap<string, RunnerCommand> = new Map<string, RunnerCommand>([
-  ...Object.entries(OPERATOR_COMMANDS),
-  ...Object.entries(INSPECTION_COMMANDS),
-  ...Object.entries(VERIFICATION_COMMANDS),
-  ['gate', runGate],
-  ['gc', runGc],
-  ['manual-rollback', runManualRollback],
+const OPERATOR_COMMAND_NAMES: ReadonlySet<string> = new Set([
+  'read-deployment-reservation-recovery',
+  'recover-deployment-reservations',
+  'recover-database-maintenance',
+  'discard-candidate',
+  'recover-unsettled-activation',
+  'explain',
+  'check',
+]);
+
+const INSPECTION_COMMAND_NAMES: ReadonlySet<string> = new Set([
+  'lock-file',
+  'lock-wait-seconds',
+  'runtime-root',
+  'launcher-settings',
+  'active-runtime-manifest-read',
+  'observation-read',
+  'observation-receipt-read',
+  'release-log-read',
+  'observation-append',
+  'observation-operator-record',
+  'observation-compact',
+  'observation-reconcile',
+  'cancel',
+  'artifact-held',
+  'site-readiness',
+  'site-address',
+  'install-environment',
+  'prepare-first-host',
+  'control-status',
+]);
+
+const VERIFICATION_COMMAND_NAMES: ReadonlySet<string> = new Set([
+  'verify',
+  'verify-evidence',
+]);
+
+const DIRECT_ENGINE_COMMANDS: ReadonlySet<string> = new Set([
+  'gate',
+  'gc',
+  'manual-rollback',
 ]);
 
 /**
@@ -30,7 +57,45 @@ const COMMANDS: ReadonlyMap<string, RunnerCommand> = new Map<string, RunnerComma
  * (`auto`, `rollback`, …). Anything else reaching the engine is a typing error, not a release run.
  */
 export function isReleaseEngineCommand(name: string): boolean {
-  return COMMANDS.has(name) || ReleaseCommandSchema.safeParse(name).success;
+  return (
+    OPERATOR_COMMAND_NAMES.has(name) ||
+    INSPECTION_COMMAND_NAMES.has(name) ||
+    VERIFICATION_COMMAND_NAMES.has(name) ||
+    DIRECT_ENGINE_COMMANDS.has(name) ||
+    ReleaseCommandSchema.safeParse(name).success
+  );
+}
+
+// load-on-demand: each engine command family loads only when invoked so hot launcher commands (`launcher-settings`, `control-status`, `gc`) skip the full release engine graph.
+async function resolveEngineCommand(name: string | undefined): Promise<RunnerCommand> {
+  if (name === 'gate')
+    return (await loadOnDemand(() => import('./runner-gate.ts'))).runGate;
+  if (name === 'gc') return (await loadOnDemand(() => import('./runner-gc.ts'))).runGc;
+  if (name === 'manual-rollback')
+    return (await loadOnDemand(() => import('./runner-manual-rollback.ts')))
+      .runManualRollback;
+  if (name !== undefined && INSPECTION_COMMAND_NAMES.has(name)) {
+    const { INSPECTION_COMMANDS } = await loadOnDemand(
+      () => import('./runner-inspection-commands.ts'),
+    );
+    const handler = INSPECTION_COMMANDS[name];
+    if (handler) return handler;
+  }
+  if (name !== undefined && OPERATOR_COMMAND_NAMES.has(name)) {
+    const { OPERATOR_COMMANDS } = await loadOnDemand(
+      () => import('./runner-operator-commands.ts'),
+    );
+    const handler = OPERATOR_COMMANDS[name];
+    if (handler) return handler;
+  }
+  if (name !== undefined && VERIFICATION_COMMAND_NAMES.has(name)) {
+    const { VERIFICATION_COMMANDS } = await loadOnDemand(
+      () => import('./runner-verification-commands.ts'),
+    );
+    const handler = VERIFICATION_COMMANDS[name];
+    if (handler) return handler;
+  }
+  return (await loadOnDemand(() => import('./runner-run.ts'))).runReleaseCommand;
 }
 
 export async function runReleaseEngineCli(
@@ -39,16 +104,17 @@ export async function runReleaseEngineCli(
   args: string[],
   capabilities: RunnerContext['capabilities'] = {},
 ): Promise<void> {
-  const command = args[0] === undefined ? undefined : COMMANDS.get(args[0]);
+  const commandName = args[0];
   try {
     const inspectedProject =
-      args[0] &&
-      args[0] !== 'lock-wait-seconds' &&
-      Object.hasOwn(INSPECTION_COMMANDS, args[0])
+      commandName !== undefined &&
+      commandName !== 'lock-wait-seconds' &&
+      INSPECTION_COMMAND_NAMES.has(commandName)
         ? await projectWithNodeRuntimeRoot(project, {}, capabilities.targetRoot)
         : project;
+    const command = await resolveEngineCommand(commandName);
     await withReleaseUmask(() =>
-      (command ?? runReleaseCommand)({
+      command({
         project: inspectedProject,
         projectRoot,
         args,

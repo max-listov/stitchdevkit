@@ -1,12 +1,14 @@
 import { realpath } from 'node:fs/promises';
-import { isolatedGitEnvironment } from '../../../src/git-environment.ts';
+import path from 'node:path';
 import {
   type CommandEnvironment,
   commandText,
-  GitShaSchema,
   requireExitZero,
   runFiniteCommand,
-} from '../../../src/index.ts';
+} from '../../../src/command.ts';
+import { isolatedGitEnvironment } from '../../../src/git-environment.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
+import { BUN_TEST_FILE } from '../node/bun-test-files.ts';
 import type { ComponentGraph } from '../plan/component-plan.ts';
 
 const GIT_COMMAND_TIMEOUT_MS = 30_000;
@@ -94,6 +96,54 @@ function parseLines(text: string): string[] {
     .filter((line) => line.length > 0);
 }
 
+/** A quoted string that ends in the name of a test: an import of it, a file read by name, an entry of a manifest. */
+const QUOTED_TEST_NAME = '[\'"`][^\'"`]*[._](test|spec)([.][cm]?[jt]sx?)?[\'"`]';
+
+const withoutSourceExtension = (file: string): string =>
+  path.posix.basename(file).replace(/\.[cm]?[jt]sx?$/u, '');
+
+/** The tests that a file which is not a test names, by their names without the extension. */
+async function testsNamedByProgram(
+  cwd: string,
+  environment: CommandEnvironment,
+  paths: readonly string[],
+): Promise<Set<string>> {
+  const outcome = await runFiniteCommand({
+    argv: [
+      'git',
+      '--no-optional-locks',
+      '-c',
+      'core.quotepath=false',
+      'grep',
+      '--untracked',
+      '-I',
+      '-z',
+      '--no-color',
+      '--only-matching',
+      '-E',
+      '-e',
+      QUOTED_TEST_NAME,
+      '--',
+      ...paths,
+    ],
+    cwd,
+    environment,
+    descendants: 'terminate-after-leader',
+    output: { capture: { maxBytes: GIT_OUTPUT_MAX_BYTES } },
+    timeoutMs: GIT_COMMAND_TIMEOUT_MS,
+  });
+  /* `git grep` ends with 1 when nothing matched. */
+  if (outcome.exitCode !== 1) requireExitZero(outcome, 'git grep');
+  const named = new Set<string>();
+  for (const line of parseLines(
+    commandText(outcome, 'stdout', { trim: true, invalid: 'replace' }),
+  )) {
+    const [file = '', match = ''] = line.split('\0');
+    if (!BUN_TEST_FILE.test(file)) named.add(withoutSourceExtension(match.slice(1, -1)));
+  }
+  return named;
+}
+
 /**
  * List repository paths under `paths` that changed since `sinceCommit` (staged, unstaged,
  * or untracked non-ignored files), without touching `.git/index`. Verifies `repositoryRoot`
@@ -101,6 +151,9 @@ function parseLines(text: string): string[] {
  * `GIT_DIR`/`GIT_WORK_TREE`/`GIT_INDEX_FILE` variables, refuses magic pathspecs,
  * unsupported brace/negation globs and traversal segments, and throws on non-zero git exit
  * (fail closed on missing commits, non-commit SHAs, or shallow checkouts).
+ *
+ * A changed test (`*.test.*`, `*.spec.*`, `*_test.*`, `*_spec.*`) is no part of what ships and is left
+ * out, unless a file under `paths` that is not a test names it: then the program may take it.
  */
 export async function changedPathsSince(
   repositoryRoot: string,
@@ -174,7 +227,12 @@ export async function changedPathsSince(
       commandText(untrackedOutcome, 'stdout', { trim: true, invalid: 'replace' }),
     ),
   ]);
-  return [...combined].sort();
+  const changed = [...combined].sort();
+  if (!changed.some((file) => BUN_TEST_FILE.test(file))) return changed;
+  const named = await testsNamedByProgram(worktreeRoot, environment, validatedPaths);
+  return changed.filter(
+    (file) => !BUN_TEST_FILE.test(file) || named.has(withoutSourceExtension(file)),
+  );
 }
 
 /**

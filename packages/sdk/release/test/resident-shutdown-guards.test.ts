@@ -430,7 +430,7 @@ describe('deterministic resident socket and shutdown guards', () => {
     expect(indexerClosed).toBe(true);
 
     // (b) installedNodeReadHandlers forwards `{ signal: lifetime }` to snapshot/failures and exposes close().
-    const profileFile = path.join(root, 'apps-profile.json');
+    const profileFile = path.join(root, 'profile.json');
     await writeFile(
       profileFile,
       JSON.stringify({

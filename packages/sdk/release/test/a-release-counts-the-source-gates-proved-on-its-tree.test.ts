@@ -4,10 +4,12 @@ import { readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { commit, git } from '../../../../test/fixtures/git.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { canonicalDigest } from '../../src/index.ts';
+import { canonicalDigest } from '../../src/canonical-json.ts';
 import { defineReleaseProject, repositoryHalf } from '../src/contract/project.ts';
 import { runLocalReleaseCheck } from '../src/runner/local-check.ts';
 import {
+  carrySourceGateProof,
+  describeSourceGateProofLookup,
   findSourceGateProof,
   recordSourceGateProof,
 } from '../src/transports/source-gate-proof.ts';
@@ -95,7 +97,7 @@ describe('a direct release counts the green source-gate run of its tree', () => 
 });
 
 /** A repository with one commit and a project whose one source gate is declared as given. */
-async function bench(gate: { args?: string[]; reads?: ['network'] } = {}) {
+async function bench(gate: { args?: string[]; reads?: ['network' | 'version'] } = {}) {
   const root = await tempRoot('source-gate-proof-');
   const repository = path.join(root, 'repository');
   await git(root, 'init', '--quiet', '-b', 'main', repository);
@@ -301,6 +303,82 @@ describe('a recorded green run stands for a release only when its whole key matc
       status: 'miss',
       reason: 'service-gate reads the network, so no earlier run stands for it',
     });
+  });
+});
+
+describe('a green run stands for the commit that only writes the version into its tree', () => {
+  /** A repository whose second commit is the first with a version, and what a release finds for it. */
+  async function named(gate: { reads?: ['version'] } = {}) {
+    const b = await bench(gate);
+    const next = async (text: string) => {
+      await writeFile(path.join(b.repository, 'a.txt'), text);
+      await git(b.repository, 'add', 'a.txt');
+      await commit(b.repository, text);
+      return await git(b.repository, 'rev-parse', 'HEAD');
+    };
+    const version = await next('version 2\n');
+    const common = { stateRoot: b.stateRoot, repositoryRoot: b.repository };
+    return {
+      next,
+      version,
+      record: () =>
+        recordSourceGateProof({
+          ...common,
+          project: b.project,
+          sha: b.sha,
+          gates: ['service-gate'],
+          fromScratch: true,
+          runId: 'release-check-1',
+          ambient,
+        }),
+      carry: () =>
+        carrySourceGateProof({
+          ...common,
+          source: b.sha,
+          named: version,
+          version: '2026.12.26.1',
+        }),
+      find: async (sha: string) =>
+        describeSourceGateProofLookup(
+          await findSourceGateProof({
+            ...common,
+            project: b.project,
+            sha,
+            plan: loopbackReleasePlan,
+            ambient,
+          }),
+        ),
+    };
+  }
+
+  test('it is counted and the line says so; one more commit is another tree', async () => {
+    const { record, carry, find, version, next } = await named();
+    await record();
+    expect(await find(version)).toStartWith(
+      '→ source gates: run (no green run of the source gates is recorded for tree',
+    );
+    await carry();
+    expect(await find(version)).toMatch(
+      /^→ source gates: counted the green run release-check-1 recorded \S+ on this tree before version 2026\.12\.26\.1 was written; not run again$/,
+    );
+    expect(await find(await next('version 2 and more\n'))).toContain(
+      'no green run of the source gates is recorded',
+    );
+  });
+
+  test('without a green run of the source nothing is carried', async () => {
+    const { carry, find, version } = await named();
+    await carry();
+    expect(await find(version)).toContain('no green run of the source gates is recorded');
+  });
+
+  test('a gate that reads the version runs on the commit that has it', async () => {
+    const { record, carry, find, version } = await named({ reads: ['version'] });
+    await record();
+    await carry();
+    expect(await find(version)).toBe(
+      '→ source gates: run (service-gate reads the version, and the recorded run is from before 2026.12.26.1 was written)',
+    );
   });
 });
 

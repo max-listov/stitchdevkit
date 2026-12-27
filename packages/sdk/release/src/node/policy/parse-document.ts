@@ -6,7 +6,7 @@ export interface PolicyVerdict {
   said: string;
 }
 
-export function parsedJson(text: string): { json: unknown } | { notJson: string } {
+function parsedJson(text: string): { json: unknown } | { notJson: string } {
   try {
     return { json: JSON.parse(text) };
   } catch (error) {

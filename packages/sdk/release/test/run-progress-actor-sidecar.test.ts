@@ -25,6 +25,7 @@ import { sweepExpiredRunProgress } from '../../src/run-progress-files.ts';
 import { Sha256HexSchema, UtcInstantSchema } from '../../src/wire-primitives.ts';
 import { runStepPlanInNodePlace } from '../src/node/run-step-plan.ts';
 import { readNodeRunProgress } from '../src/run/node-progress.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -88,7 +89,7 @@ async function createProgressNodeFixture(): Promise<{
   const progressRoot = path.join(stateRoot, 'run-progress');
   await mkdir(etcDir, { recursive: true });
   await mkdir(progressRoot, { recursive: true });
-  const profileFile = path.join(etcDir, 'apps-profile.json');
+  const profileFile = path.join(etcDir, 'profile.json');
   await writeFile(
     profileFile,
     `${JSON.stringify({
@@ -99,17 +100,11 @@ async function createProgressNodeFixture(): Promise<{
       stateRoot,
     })}\n`,
   );
-  await writeFile(
-    path.join(etcDir, 'run-envelope.json'),
-    `${JSON.stringify({
-      schema: 'node-run-envelope/v2',
-      policy: {
-        budget: { memoryMb: 2048, cpuPercent: 400, scratchMb: 512 },
-        concurrentRuns: 1,
-        admissionRoot: stateRoot,
-      },
-    })}\n`,
-  );
+  await writeNodeSettings(etcDir, {
+    'run-budget': { memoryMb: 2048, cpuPercent: 400, scratchMb: 512 },
+    places: 1,
+    'queue-folder': stateRoot,
+  });
   return { root, profileFile, progressRoot };
 }
 

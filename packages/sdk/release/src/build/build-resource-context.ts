@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { BuildResourcePolicy } from './build-resource-policy.ts';
+import type { BuildResourcePolicy } from './build-resource-contract.ts';
 import {
   createLocalBuildMemoryAdmission,
   type LocalBuildMemoryAdmission,

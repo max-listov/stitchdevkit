@@ -9,18 +9,27 @@ import {
 
 const tempRoot = temporaryRoots();
 
-async function mutateDirectoryUntilStopped(
-  directory: string,
-  running: () => boolean,
-): Promise<void> {
-  let sequence = 0;
-  while (running()) {
-    const target = path.join(directory, `runtime-${sequence}`);
-    await writeFile(target, String(sequence));
-    sequence += 1;
-    // sleeps: yields between churn writes while the inventory is being read.
-    await Bun.sleep(0);
-  }
+/**
+ * A tree whose `runtime-cache` gains a file at every step of its own measurement. The step after the
+ * folder was listed is always one of them, so the change falls inside the walk on any machine.
+ */
+async function treeThatGrowsWhileMeasured(prefix: string) {
+  const root = await tempRoot(prefix);
+  const cache = path.join(root, 'runtime-cache');
+  await mkdir(cache);
+  for (const name of ['sealed-0', 'sealed-1', 'sealed-2'])
+    await writeFile(path.join(cache, name), 'x');
+  let added = 0;
+  return {
+    root,
+    growing: {
+      batchEntries: 1,
+      assertContinue: async () => {
+        await writeFile(path.join(cache, `runtime-${added}`), 'x');
+        added += 1;
+      },
+    },
+  };
 }
 
 describe('release retention tree inventory', () => {
@@ -39,43 +48,25 @@ describe('release retention tree inventory', () => {
   });
 
   test('records live pinned tree churn without converting it into a path authority', async () => {
-    const root = await tempRoot('devkit-live-retention-inventory-');
-    const cache = path.join(root, 'runtime-cache');
-    await mkdir(cache);
-    for (let index = 0; index < 2_000; index += 1) {
-      await writeFile(path.join(cache, `sealed-${index}`), 'x');
-    }
-    let running = true;
-    const mutation = mutateDirectoryUntilStopped(cache, () => running);
-    try {
-      const inventory = await measureReleaseTree(root, 'live-pinned');
-      expect(inventory.status).toBe('live-tree-churn');
-      expect(inventory.entries).toBeGreaterThan(0);
-      expect(inventory.bytes).toBeGreaterThan(0);
-    } finally {
-      running = false;
-      await mutation;
-    }
+    const { root, growing } = await treeThatGrowsWhileMeasured('devkit-live-inventory-');
+    const inventory = await measureReleaseTree(root, 'live-pinned', growing);
+    expect(inventory.status).toBe('live-tree-churn');
+    expect(inventory.entries).toBeGreaterThan(0);
+    expect(inventory.bytes).toBeGreaterThan(0);
   });
 
   test('keeps the same concurrent mutation fail-closed for a deletion candidate', async () => {
-    const root = await tempRoot('devkit-strict-retention-inventory-');
-    const cache = path.join(root, 'runtime-cache');
-    await mkdir(cache);
-    for (let index = 0; index < 2_000; index += 1) {
-      await writeFile(path.join(cache, `sealed-${index}`), 'x');
-    }
-    let running = true;
-    const mutation = mutateDirectoryUntilStopped(cache, () => running);
-    try {
-      const error = await measureReleaseTree(root, 'strict').catch((cause) => cause);
-      expect(releaseRetentionInventoryFailureCode(error)).toBe(
-        'tree-changed-during-inventory',
-      );
-    } finally {
-      running = false;
-      await mutation;
-    }
+    const { root, growing } = await treeThatGrowsWhileMeasured(
+      'devkit-strict-inventory-',
+    );
+    const error = await measureReleaseTree(root, 'strict', growing).catch(
+      (cause) => cause,
+    );
+    expect(releaseRetentionInventoryFailureCode(error)).toBe(
+      'tree-changed-during-inventory',
+    );
+    /* The same tree at rest is measured: the refusal above is about the change alone. */
+    expect((await measureReleaseTree(root, 'strict')).status).toBe('measured');
   });
 });
 

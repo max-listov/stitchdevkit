@@ -123,7 +123,7 @@ test('a long output gives way from its front; the refusal and the command to run
 test('a passport key the update removes, or would remove under --align, is said in the verdict', () => {
   const passport: Omit<ConsumerPassportMigration, 'applied'> = {
     file: '.passport.json',
-    removed: 'rules.fieldOrder',
+    removed: ['rules.fieldOrder'],
     note: 'rules.fieldOrder is removed: …; nothing here needs an entry of its own, so delete the key',
   };
   expect(passportNotice({ passport: { ...passport, applied: true } })).toBe(
@@ -188,7 +188,7 @@ test('a vocabulary the update declares, would declare under --align, or leaves t
 
 const passportKey: Omit<ConsumerPassportMigration, 'applied'> = {
   file: '.passport.json',
-  removed: 'rules.fieldOrder',
+  removed: ['rules.fieldOrder'],
   note: 'rules.fieldOrder is removed',
 };
 

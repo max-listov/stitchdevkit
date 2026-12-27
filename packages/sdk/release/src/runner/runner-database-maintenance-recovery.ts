@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { z } from 'zod';
-import { GitShaSchema, Sha256HexSchema } from '../../../src/index.ts';
+import { GitShaSchema, Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import type { ReleaseProject } from '../contract/project.ts';
 import { recoverDatabaseMaintenanceCommandRefusal } from '../deployment/database-maintenance-command-refusal.ts';
 import { acknowledgeDatabaseMaintenanceOperatorRecovery } from '../deployment/database-maintenance-operator-recovery.ts';

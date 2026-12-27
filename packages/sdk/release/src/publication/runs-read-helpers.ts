@@ -1,3 +1,4 @@
+import { knownActor } from '../../../src/actor.ts';
 import type { ReleaseTimingBreakdown } from '../../../src/release-observability.ts';
 import { ReleasePublicationIdentitySchema } from '../contract/observation.ts';
 import type { ObservationJournalRecord } from '../node/observation/observation-event-input.ts';
@@ -59,21 +60,6 @@ function mergePublicationReleaseContent(
 ): NonNullable<PublicationRun['releaseContent']> {
   if (incoming === undefined) return existing ?? producerNotDeclared();
   if (existing?.status === 'declared' && incoming.status !== 'declared') {
-    return existing;
-  }
-  return incoming;
-}
-
-function mergePublicationActor(
-  existing: PublicationRun['actor'],
-  incoming: PublicationRun['actor'],
-): PublicationRun['actor'] {
-  if (incoming === undefined) return existing;
-  if (
-    existing !== undefined &&
-    existing.kind !== 'unknown' &&
-    incoming.kind === 'unknown'
-  ) {
     return existing;
   }
   return incoming;
@@ -162,7 +148,7 @@ export function foldPublicationRecord(input: {
     runState: value.payload.state,
     currentStage: value.payload.stage,
   });
-  const actor = mergePublicationActor(existing?.actor, value.payload.actor);
+  const actor = knownActor(existing?.actor, value.payload.actor);
   const attemptNumber = value.payload.attemptNumber ?? existing?.attemptNumber;
   return {
     key,

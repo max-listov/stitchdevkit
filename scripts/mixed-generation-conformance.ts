@@ -2,20 +2,19 @@
 
 import path from 'node:path';
 import {
-  acquireRunScratch,
-  commandText,
-  declaredEnvironment,
-  describeSweptRunScratch,
-  fileSha256,
-  type RunScratch,
-  runFiniteCommand,
-} from 'stitchdevkit';
-import {
   createMixedGenerationConformanceReceipt,
   MixedGenerationLifecycleEvidenceSchema,
   type MixedGenerationRestartProof,
 } from 'stitchdevkit/release';
 import { z } from 'zod';
+import {
+  commandText,
+  declaredEnvironment,
+  runFiniteCommand,
+} from '../packages/sdk/src/command.ts';
+import { fileSha256 } from '../packages/sdk/src/file-sha256.ts';
+import { acquireRunScratch, type RunScratch } from '../packages/sdk/src/run-scratch.ts';
+import { describeSweptRunScratch } from '../packages/sdk/src/run-scratch-sweep.ts';
 import { isolatedTestEnvironment } from './coverage-test-run.ts';
 import { enterGateRun } from './gate-run-admission.ts';
 

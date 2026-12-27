@@ -15,12 +15,12 @@ import {
 } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { runFiniteCommand } from '../../src/command.ts';
+import { postgresClient } from '../src/adapters/postgres-connection.ts';
 import {
   createPostgresMaintenance,
   type PostgresMaintenanceDeclaration,
-  type PostgresMigrationPrecondition,
-} from '../src/adapters/index.ts';
-import { postgresClient } from '../src/adapters/postgres-connection.ts';
+} from '../src/adapters/postgres-maintenance.ts';
+import type { PostgresMigrationPrecondition } from '../src/adapters/postgres-preconditions.ts';
 import { verifyPostgresRecovery } from '../src/adapters/postgres-recovery.ts';
 import { codeOf } from './postgres-stand-in.ts';
 

@@ -107,7 +107,7 @@ may depart from it:
 
 The timestamp is ISO-8601 in UTC, in backticks. Numbers run 1, 2, 3 in the order written,
 timestamps strictly increase and are not earlier than the start of the epoch. A "Slice" or "Audit"
-heading that does not read in this form is a `devkit-quality epochs` error naming the
+heading that does not read in this form is a `devkit quality epochs` error naming the
 canonical form, not a silent fallback to the start of the epoch.
 
 The rest of the slice body follows the skeleton [`_template-slice.md`](./_template-slice.md): a
@@ -116,7 +116,7 @@ header table, Numbers, Classification (current / historical / expected noise), F
 changed in five days" is a result, and the next slice is compared with exactly that.
 
 A finding names its task by file name (`2026-10-05-name.md`), or `owner/repo:file.md` for another
-repository. `devkit-quality epochs` checks that a task of this repository exists in one of
+repository. `devkit quality epochs` checks that a task of this repository exists in one of
 the backlog stages.
 
 ## Lifecycle
@@ -126,7 +126,7 @@ the backlog stages.
 On the owner's word "we start a new epoch":
 
 1. Close the current journal: `status: closed` in the header, record the closing participant
-   (`devkit-quality stamp --participant 'role=edited,event=close,...' docs/epochs/<journal>.md`),
+   (`devkit quality stamp --participant 'role=edited,event=close,...' docs/epochs/<journal>.md`),
    and add a `## Epoch summary` section — the summary of the **whole** epoch, not of its last
    window. Until the previous epoch is closed (and carries valid participant attribution when
    `rules.epochParticipantSince` is set), `epoch open` refuses.
@@ -153,9 +153,9 @@ from the journal alone.
 ### Close
 
 Only on the owner's word: `status: closed`, a closing participant entry (`event=close` via
-`devkit-quality stamp --participant`), and a `## Epoch summary` section (`## Final record` is
+`devkit quality stamp --participant`), and a `## Epoch summary` section (`## Final record` is
 accepted too). Each slice likewise records its conductor (`event=slice:<N>` via
-`devkit-quality stamp --participant`).
+`devkit quality stamp --participant`).
 
 ### Logical boundary and physical reset
 
@@ -180,7 +180,7 @@ neither "audit" nor "new epoch" implies it.
 ### Who remembers the due date
 
 An optional alarm (`../operations/epoch-alarm/`): a daily timer asks
-`devkit-quality epochs . --due` and on exit code `10` calls the project's notification
+`devkit quality epochs . --due` and on exit code `10` calls the project's notification
 command. The alarm never runs an audit itself and never starts an LLM; silence is its only real
 failure, so it reports exit code `2` (the journal cannot be read) as well.
 
@@ -206,8 +206,8 @@ the answer to "a month clean already". Records older than `startedAt` are not co
 | `epoch init` | lays these templates into the project |
 
 They run through the project scripts `epoch:status`, `epoch:context`, `epoch:open`, `epoch:check`,
-`epoch:due` (`bun scripts/release/runner.ts epoch <command>`, or `devkit-release epoch <command>`
-for a project that keeps only its declaration). `devkit-quality epochs .` checks the
+`epoch:due` (`bun scripts/release/runner.ts epoch <command>`, or `devkit release epoch <command>`
+for a project that keeps only its declaration). `devkit quality epochs .` checks the
 format of the journals.
 
 ## Epochs

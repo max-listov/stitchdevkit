@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { renderLaunchdPlist } from 'stitchkit/service-host';
-import { mkdirExactMode, writeFileExactMode } from '../../../../src/index.ts';
+import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
+import { writeFileExactMode } from '../../../../src/exact-mode-file.ts';
 import { NODE_ROOT_ENVIRONMENT } from '../../../../src/node-target-root.ts';
 import { CONSUMER_UPDATE_AUTHORITY_SOCKET_ENVIRONMENT } from '../../consumer-update/authority-policy.ts';
 import { NODE_OBSERVATION_SOCKET_ENV } from '../../node/observation/policy.ts';

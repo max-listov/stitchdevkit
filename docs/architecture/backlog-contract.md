@@ -263,15 +263,13 @@ It does not turn into a category automatically. The only known replacement is `f
 
 `category` is a top-level YAML string, in the default header order after `order` and before `tags`.
 In `inbox`, `planned`, `in-progress` and `icebox` a present value is always checked;
-`done` is excluded from this check. The suite by default requires `category` and `priority` from
-`2026-11-04 00:00 +07:00` by `updated`: the rule applies without a passport and without `requiredFields`.
-A repository's own `requiredFields: [{ field, since, basis }]` replaces the default of its own field only
-([below](#what-a-repository-requires-it-declares)). The finding
+`done` is excluded from this check. Every open task carries both
+([below](#what-every-task-carries)). The finding
 `missing-required-field` for `category` or `priority` names the vocabulary, and `--write` does not
 choose a value. An untouched old backlog is filled in at its next edit; `done` does not require
 these fields. An unreadable or missing date does not prove that a task is older than the threshold.
 
-`devkit-doctor --backlogs <project-root...> [--json]` reads only the explicitly passed
+`devkit doctor --backlogs <project-root...> [--json]` reads only the explicitly passed
 roots and their declared backlog layouts, sorts projects by the number of open tasks without
 a category or priority, and shows the numbers for each field and for both at once. This overview
 also counts historical gaps before the first edit, not only the current gate findings.
@@ -532,21 +530,61 @@ both rules is the `at` of the NEW row: before the threshold the row enters the a
 as `enforced`; the threshold is printed in the `participant identity` line of the report. A row with any
 remark enters `incomplete`.
 
-`devkit-quality backlog . --audit-participants` is the read-only JSON
+`devkit quality backlog . --audit-participants` is the read-only JSON
 `participant-identity-audit/v1`: complete/incomplete/unknown counts and issues with file, entry,
 field, disposition. A repeated run over the same bytes gives the same result. History is not
 repaired and gets no guessed identity. `--write` with the audit is forbidden. Exit 0 means no
 enforced violations, 1 a violation after the threshold, 2 an unknown policy or an unreadable input.
 
+## What every task carries
+
+An open task (`inbox`, `planned`, `in-progress`) and a draft in `outbox/<recipient>/` say two things,
+in this order, at the top of the header:
+
+| Field | What it says |
+|---|---|
+| `title` | what to do |
+| `description` | why the task is there and what is left of it, in plain words, up to 250 characters |
+
+```yaml
+title: Open source files where they are read
+description: A click on a source file opens the media player, so changes are read in another program. Not started.
+```
+
+The description does not repeat the title, and what nobody has checked is not told as done. A machine
+cannot judge that, nor whether the words are plain; the author does.
+
+They are asked of every open task at once, with no threshold, because a person chooses between tasks by
+them. A closed record and a task in `icebox` keep the header they were written with. The rule has five
+refusals:
+
+| Reason | When |
+|---|---|
+| `missing-task-statement` | the title or the description is absent or empty; one finding names both |
+| `replaced-task-field` | the open task has `now`, `future`, `impact` or `because`: each says a part of the description beside it |
+| `task-description-too-long` | the description is over 250 characters; the details go to the text of the task |
+| `task-description-repeats-title` | the description is the title word for word |
+| `task-description-names-code` | the description holds a span in backticks or a path of a file |
+
+`--write` writes no description: the words are the author's.
+
+The suite also requires, from `2026-11-04 00:00 +07:00`:
+
+| Field | Of which tasks |
+|---|---|
+| `created`, `updated`, `category`, `priority` | open and `icebox` tasks edited since then |
+| `participants` | `inbox`, `planned` and `in-progress` tasks edited since then |
+
+`updated` carries the day, the hour and the zone, and so does `created` of an open task written since
+then. None of this is declared in a passport,
+and an entry that repeats it is refused ([passport.md](passport.md)).
+
 ## What a repository requires, it declares
 
 `requiredFields: [{ field, since, basis? }]`, in the CLI `--require participants:2026-09-01`.
-The declaration supplements the shared classification requirements and replaces the rule for the same `field`,
-keeping its own `since`, `basis`, `shape` and `stages`, without a second default for that field.
-An optional non-empty `reason` explains its threshold or scope in the text and JSON report;
-an override is visible in any case by the rule actually applied.
-An empty list does not turn off the shared requirements. The package does not infer from privacy that
-`participants` is required: that, like other additional fields, remains the repository's declaration.
+The declaration adds to what the suite asks of every task; an entry that repeats it is refused.
+An optional non-empty `reason` explains its threshold or scope in the text and JSON report.
+An empty list does not turn off the shared requirements.
 
 `completed` on a closed task is also a declaration, not a built-in rule: `{ field: completed, since, shape: timestamp, stages: [done] }`
 refuses on `done/` without the field or with a date lacking an hour and a zone. Evidence under `[x]` (the `done`/`verified` fields)
@@ -699,7 +737,7 @@ second reader as a specification.
 
 ## Epoch journals — a neighbouring mode
 
-`devkit-quality epochs [root]` checks the journals of `docs/epochs/` with the same parse the
+`devkit quality epochs [root]` checks the journals of `docs/epochs/` with the same parse the
 other journal readers use (`stitchdevkit/primitives`), and adds the one
 rule that needs the repository around it: a task named in a slice of the active journal exists in
 one of the backlog's stages (the reference is parsed by this contract's grammar; a task of another
@@ -754,7 +792,7 @@ with exact `path` and `sha256`. The boundary is drawn apart on purpose: `validat
 
 Each registered file must be an ordinary `.md` in the immediate set
 `<declared-documentation-root>/sources/<name>.md` or
-`<declared-documentation-root>/sources/<slug>/<name>.md`, outside the backlog (`<declared-documentation-root>/evidence/` is reserved for version 3 task evidence manifests checked by `devkit-quality evidence` and is refused here). The check rejects
+`<declared-documentation-root>/sources/<slug>/<name>.md`, outside the backlog (`<declared-documentation-root>/evidence/` is reserved for version 3 task evidence manifests checked by `devkit quality evidence` and is refused here). The check rejects
 duplicates, traversal, wildcards, a symlink of the file or of a parent, a missing file and a mismatched
 SHA-256 before giving a result. All entries are checked, even outside the actual markdown scan;
 the registry adds no right to read new documentation roots. A repeated read of the bytes

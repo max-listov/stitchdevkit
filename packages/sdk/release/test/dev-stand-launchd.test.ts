@@ -1,9 +1,18 @@
 import { describe, expect, test } from 'bun:test';
-import { chmod, mkdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  mkdir,
+  readdir,
+  readFile,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import type { CommandOutcome } from '../../src/command.ts';
 import { statOrNull } from '../../src/fs-presence.ts';
+import { PROCESS_NAMES_PLACE } from '../../src/process-names.ts';
 import { parsePlistDict } from '../src/desktop/plist.ts';
 import { runDevkitDev } from '../src/dev-stand/bin.ts';
 import {
@@ -83,6 +92,8 @@ async function createDarwinStandHost(options?: {
   guiAvailable?: boolean;
   uid?: number;
   probeHttp?: DevStandHostDriver['probeHttp'];
+  /** The ports somebody on the machine listens on. */
+  takenPorts?: readonly number[];
   onBootstrap?: (label: string, plistPath: string) => Partial<FakeJobState>;
   onKickstart?: (label: string, job: FakeJobState, allocate: () => number) => void;
 }) {
@@ -115,7 +126,8 @@ async function createDarwinStandHost(options?: {
   const jobs = new Map<string, FakeJobState>();
   const launchctlCalls: string[][] = [];
   const followCalls: Array<{ logPaths: string[]; lines: number }> = [];
-  const pidPorts = new Map<number, number[]>();
+  /* 9101 is the process a test of launchd's states names by hand. */
+  const pidPorts = new Map<number, number[]>([[9101, [3001]]]);
   const pidMetrics = new Map<
     number,
     {
@@ -174,6 +186,8 @@ async function createDarwinStandHost(options?: {
     listeningPorts: async () => {
       throw new Error('Linux cgroup listeningPorts must never run on darwin');
     },
+    probePort: async (port) =>
+      options?.takenPorts?.includes(port) ? 'occupied' : 'free',
     listeningPortsForPid: async (pid) => pidPorts.get(pid) ?? [],
     readLaunchdProcessMetrics: async (pid) =>
       pidMetrics.get(pid) ?? {
@@ -614,15 +628,80 @@ describe('devkit dev native macOS launchd backend', () => {
       'its timer is not armed',
     );
 
-    // 8. remove: unlinks all owned plists without touching policyDir
+    // 8. remove: unlinks all owned plists without touching policyDir, and the names of the jobs
+    const names = path.join(host.driver.homeDir, PROCESS_NAMES_PLACE);
+    for (const label of [
+      'com.stitchdevkit.dev.mac-demo-api-dev',
+      'com.stitchdevkit.dev.other',
+    ])
+      await mkdir(path.join(names, label, 'bun'), { recursive: true });
     const removed = await removeDevStand({
       declaration,
       repoRoot: host.repoRoot,
       driver: host.driver,
     });
     expect(removed.removedUnits).toHaveLength(4);
+    expect(await readdir(names)).toEqual(['com.stitchdevkit.dev.other']);
     expect(await statOrNull(apiPlistPath)).toBeNull();
     expect(await statOrNull(host.policyDir)).toBeNull();
+  });
+
+  test('one named role is installed with what it needs, and removed without the rest', async () => {
+    const declaration = defineDevStand({
+      id: 'two-sides',
+      roles: (
+        [
+          ['api', 'server', []],
+          ['web', 'server', ['api']],
+          ['keys', 'mac', []],
+          ['watch', 'mac', ['keys']],
+          ['sync', 'mac', []],
+        ] as const
+      ).map(([id, profile, dependsOn]) => ({
+        id,
+        profiles: [profile],
+        dependsOn: [...dependsOn],
+        command: { executable: 'bun', args: ['run', id] },
+        memoryPause: { mode: 'pausable' as const, reason: 'A role of the fixture' },
+      })),
+    });
+    const host = await createDarwinStandHost();
+    const input = { declaration, repoRoot: host.repoRoot, driver: host.driver };
+    const installed = async () =>
+      (await readdir(host.launchdAgentsDir))
+        .map((name) => /two-sides-(.+)-dev\.plist$/u.exec(name)?.[1])
+        .sort();
+
+    /* A job that is written starts at the next login, so only what was asked for is. */
+    await upDevStand({ ...input, roles: ['watch'] });
+    expect(await installed()).toEqual(['keys', 'watch']);
+    await restartDevStand({ ...input, roles: ['sync'] });
+    expect(await installed()).toEqual(['keys', 'sync', 'watch']);
+    await upDevStand({ ...input, profile: 'server' });
+    expect(await installed()).toEqual(['api', 'keys', 'sync', 'watch', 'web']);
+
+    const log = path.join(host.launchdLogRoot, 'dev-stand/two-sides/web.log');
+    await writeFile(log, 'started\n');
+    const removed = await removeDevStand({ ...input, profile: 'server' });
+    expect(removed.removedUnits.sort()).toEqual([
+      'two-sides-api-dev.service',
+      'two-sides-web-dev.service',
+    ]);
+    expect(await statOrNull(log)).toBeNull();
+    expect(await installed()).toEqual(['keys', 'sync', 'watch']);
+
+    await expectRefusalCode(
+      () => removeDevStand({ ...input, roles: ['keys'] }),
+      'dev-stand-dependency-refused',
+    );
+    expect(await installed()).toEqual(['keys', 'sync', 'watch']);
+    await removeDevStand({ ...input, roles: ['watch'] });
+    expect(await installed()).toEqual(['keys', 'sync']);
+    await removeDevStand({ ...input, roles: ['keys'] });
+    expect(await installed()).toEqual(['sync']);
+    await removeDevStand(input);
+    expect(await installed()).toEqual([]);
+    expect(await statOrNull(path.dirname(log))).toBeNull();
   });
 
   test('fails closed on job non-zero exit, spawn failure, and job timeout with log tail', async () => {
@@ -1366,7 +1445,7 @@ describe('devkit dev native macOS launchd backend', () => {
   });
 });
 
-test('a role whose plist was rewritten with another one is loaded from it at its own turn', async () => {
+test('a role whose plist was rewritten without a start is loaded from it at its own turn', async () => {
   const host = await createDarwinStandHost();
   const stand = (mode: string) =>
     defineDevStand({
@@ -1398,10 +1477,16 @@ test('a role whose plist was rewritten with another one is loaded from it at its
   const plist = (role: string) =>
     devStandLaunchdPlistFilename(`two-roles-${role}-dev.service`);
 
-  /* Restarting one role writes the plists of both. */
+  /* Restarting one role writes its own plist; the other keeps its file and is shown as behind. */
   expect(
     await loads(() => restartDevStand({ ...base, declaration, roles: ['hub'] })),
   ).toEqual([['bootstrap', plist('hub')]]);
+  expect(await earlier()).toEqual([
+    ['hub', 'in-sync', false],
+    ['frontend', 'drifted', false],
+  ]);
+  /* `apply` writes the plists of both and starts nothing. */
+  await applyDevStand({ ...base, declaration });
   expect(await earlier()).toEqual([
     ['hub', 'in-sync', false],
     ['frontend', 'in-sync', true],
@@ -1463,4 +1548,42 @@ test('a rewritten plist leaves a role that was turned off at login turned off', 
   expect(
     await bootCalls(() => upDevStand({ ...base, declaration: stand('two') })),
   ).toEqual(['enable']);
+});
+
+test('a port of another program refuses up and restart before launchd is told anything, and a port of the role does not', async () => {
+  const held: number[] = [];
+  const host = await createDarwinStandHost({ takenPorts: held });
+  const declaration = defineDevStand({
+    id: 'mac-demo',
+    roles: [
+      {
+        id: 'api',
+        command: { executable: 'bun', args: ['run', 'api'] },
+        environment: { PORT: '3001' },
+        memoryPause: { mode: 'pausable', reason: 'api' },
+        readiness: { kind: 'http', url: 'http://127.0.0.1:3001', timeoutMs: 5_000 },
+      },
+    ],
+  });
+  const request = { declaration, repoRoot: host.repoRoot, driver: host.driver };
+  const changes = () =>
+    host.launchctlCalls.filter(([command]) =>
+      ['bootstrap', 'bootout', 'kickstart'].includes(command ?? ''),
+    );
+
+  held.push(3001);
+  for (const run of [upDevStand, restartDevStand]) {
+    const refused = await run(request).catch((error: unknown) => error);
+    expect(refused).toMatchObject({ code: 'dev-stand-port-taken' });
+    expect(String(refused)).toContain('port 3001 of role "api"');
+    expect(String(refused)).toContain('lsof -nP -iTCP:3001');
+  }
+  expect(changes()).toEqual([]);
+
+  /* The stranger is gone; from now on the port is held by the job itself. */
+  held.pop();
+  expect((await upDevStand(request)).readyRoles).toEqual(['api']);
+  held.push(3001);
+  expect((await upDevStand(request)).readyRoles).toEqual(['api']);
+  expect((await restartDevStand(request)).up.readyRoles).toEqual(['api']);
 });

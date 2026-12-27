@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { chmod, chown, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { isProcessRunning } from 'stitchkit/process';
 import {
   type HeldNodeRun,
   heldNodeRun,
@@ -10,9 +11,9 @@ import {
   nodeRunHeadroomRefusal,
   takeNodeRunPlace,
 } from '../packages/sdk/release/src/node/run-place-acquire.ts';
-import { readRunAdmissions } from '../packages/sdk/release/src/run/admission.ts';
+import { readRunAdmissions } from '../packages/sdk/release/src/run/admission-registry.ts';
+import { writeNodeSettings } from '../packages/sdk/release/test/fixtures/node-settings.ts';
 import { NODE_RUN_ENVIRONMENT } from '../packages/sdk/src/node-run-environment.ts';
-import { processAlive } from '../packages/sdk/src/os-errno.ts';
 import {
   enterGateRun,
   GATE_WAIT_ENVIRONMENT,
@@ -351,7 +352,7 @@ async function fixtureNode(base: string) {
   await mkdir(etc, { recursive: true });
   await mkdir(admissionRoot);
   await writeFile(
-    path.join(etc, 'apps-profile.json'),
+    path.join(etc, 'profile.json'),
     JSON.stringify({
       schema: 'host-apps-profile/v1',
       mode: 'systemd',
@@ -360,18 +361,12 @@ async function fixtureNode(base: string) {
       stateRoot: path.join(base, 'state'),
     }),
   );
-  await writeFile(
-    path.join(etc, 'run-envelope.json'),
-    JSON.stringify({
-      schema: 'node-run-envelope/v2',
-      policy: {
-        budget: { memoryMb: 256, cpuPercent: 100, scratchMb: 8 },
-        concurrentRuns: 4,
-        admissionRoot,
-        placement: { manager: 'system', slice: 'system.slice' },
-      },
-    }),
-  );
+  await writeNodeSettings(etc, {
+    'run-budget': { memoryMb: 256, cpuPercent: 100, scratchMb: 8 },
+    places: 4,
+    'queue-folder': admissionRoot,
+    'run-slice': { slice: 'system.slice' },
+  });
   return { nodeRoot, admissionRoot };
 }
 
@@ -479,7 +474,7 @@ async function cgls(unit: string): Promise<string> {
 
 describe('a stage entered alone takes the same place for itself', () => {
   managedTest(
-    'its work runs in a devkit-run scope with one admission held, both gone after it',
+    'its work runs in a devkit run scope with one admission held, both gone after it',
     async () => {
       const base = await tempRoot('devkit-gate-stage-');
       const { nodeRoot, admissionRoot } = await fixtureNode(base);
@@ -489,7 +484,7 @@ describe('a stage entered alone takes the same place for itself', () => {
         entry,
         [
           `import { enterGateRun } from ${JSON.stringify(path.join(REPOSITORY, 'scripts/gate-run-admission.ts'))};`,
-          `import { readRunAdmissions } from ${JSON.stringify(path.join(REPOSITORY, 'packages/sdk/release/src/run/admission.ts'))};`,
+          `import { readRunAdmissions } from ${JSON.stringify(path.join(REPOSITORY, 'packages/sdk/release/src/run/admission-registry.ts'))};`,
           'process.exit(',
           "  await enterGateRun({ label: 'fixture-stage', script: import.meta.path, run: async () => {",
           '    const cgroup = await Bun.file("/proc/self/cgroup").text();',
@@ -524,7 +519,7 @@ describe('a stage entered alone takes the same place for itself', () => {
 
 describe('the whole of bun run gates is one run in one scope', () => {
   managedTest(
-    'a green run: every stage ran in the same devkit-run scope, one place was taken, and nothing is left',
+    'a green run: every stage ran in the same devkit run scope, one place was taken, and nothing is left',
     async () => {
       const { gate, records, admissionRoot } = await startGates(false);
       const { exitCode, stdout, stderr } = await collectProcess(gate);
@@ -607,11 +602,15 @@ describe('the whole of bun run gates is one run in one scope', () => {
         gate.kill('SIGTERM');
         await gate.exited;
 
-        await until(() => !processAlive(daemon), 10_000, 'the daemon outlived the run');
+        await until(
+          () => !isProcessRunning(daemon),
+          10_000,
+          'the daemon outlived the run',
+        );
         expect(await unitState(String(unit))).toContain('LoadState=not-found');
         expect((await readRunAdmissions(admissionRoot)).admissions).toEqual([]);
       } finally {
-        if (processAlive(daemon)) process.kill(daemon, 'SIGKILL');
+        if (isProcessRunning(daemon)) process.kill(daemon, 'SIGKILL');
       }
     },
     240_000,

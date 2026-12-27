@@ -2,7 +2,9 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../../test/fixtures/temp-root.ts';
 import { runSemanticCli } from '../../src/cli-run.ts';
+import { SUITE_TASK_REQUIREMENTS } from '../../src/task-header-fields.ts';
 import { ownerEnvironment } from './owner-zone.ts';
+import { statedTask } from './stated-task.ts';
 
 const roots = temporaryRoots();
 
@@ -12,7 +14,7 @@ export async function backlogProject(rules: Record<string, unknown> = {}) {
   const put = async (file: string, text: string) => {
     const target = path.join(root, file);
     await mkdir(path.dirname(target), { recursive: true });
-    await writeFile(target, text);
+    await writeFile(target, statedTask(target, text));
   };
   await put(
     '.passport.json',
@@ -45,23 +47,12 @@ export async function backlogProject(rules: Record<string, unknown> = {}) {
   };
 }
 
-/** Category required of unclosed tasks from a threshold, the way a repository declares it. */
-export function categoryRequired(
-  since: string,
-  basis: 'created' | 'updated' = 'created',
-) {
-  return {
-    requiredFields: [
-      {
-        field: 'category',
-        since,
-        basis,
-        stages: ['inbox', 'planned', 'in-progress', 'icebox'],
-      },
-    ],
-  };
-}
+/** What a report says it applied when the passport asks nothing of its own. */
+export const suiteRequirements = SUITE_TASK_REQUIREMENTS.map(
+  ({ field, since, basis = 'created' }) => ({ field, since, basis }),
+);
 
+/** A task with a journal and every date, so what a test leaves out of the rest is what it is about. */
 export function categoryTask(
   input: {
     category?: string;
@@ -77,10 +68,16 @@ export function categoryTask(
   return [
     '---',
     'title: A task result',
+    'description: The result is not there',
     `status: ${stage}`,
     ...(created === null ? [] : [`created: ${created}`]),
     `updated: ${input.updated ?? '2026-11-04 18:00 +07:00'}`,
     ...(stage === 'done' ? ['completed: 2026-11-04 18:00 +07:00'] : []),
+    'participants:',
+    '  - role: authored',
+    '    harness: Harness',
+    '    model: Model',
+    '    at: 2026-11-04 18:00 +07:00',
     ...(input.category === undefined ? [] : [`category: ${input.category}`]),
     ...(input.extra === undefined ? [] : [input.extra]),
     ...(input.priority === null ? [] : [`priority: ${input.priority ?? 'normal'}`]),

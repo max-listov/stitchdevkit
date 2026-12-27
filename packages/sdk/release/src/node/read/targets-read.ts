@@ -5,9 +5,9 @@ import {
   isCompletedDeploymentRetirement,
   readDeploymentRetirement,
 } from '../../deployment/retirement.ts';
+import { deploymentRootRegistryFile } from '../../deployment/root-registry-file.ts';
 import {
   type DeploymentRootRegistry,
-  deploymentRootRegistryFile,
   readDeploymentRootRegistry,
 } from '../../deployment/roots.ts';
 import { readHostAppsCatalog, withHostAppsCatalogLock } from '../../host-apps/catalog.ts';

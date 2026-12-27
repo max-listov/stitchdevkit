@@ -24,6 +24,7 @@ import { nextAppRole } from '../src/managed-application/role-presets.ts';
 import { runReleaseProjectCommand } from '../src/release/project-command.ts';
 import type { ReleaseNodeBindingContext } from '../src/release/project-node-binding.ts';
 import { runDevkitRelease } from '../src/runner/release-runner-bin.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 
 const tempRoot = temporaryRoots();
 const RELEASE_INDEX = path.resolve(import.meta.dir, '../src/index.ts');
@@ -42,7 +43,7 @@ const DECLARATION: DefineManagedApplicationReleaseInput = {
     scripts: { check: 'check', test: 'test' },
     gateExecution: 'source',
     resourceBudget: { memoryMb: 512, cpuPercent: 100 },
-    runtime: { launcher: '/usr/local/bin/bun', user: 'app', group: 'app' },
+    runtime: { launcher: '/usr/local/bin/bun', user: 'root', group: 'root' },
     roles: [nextAppRole({ id: 'web' })],
     routes: [{ id: 'web', targetId: 'web', tls: { owner: 'none' } }],
   },
@@ -173,10 +174,7 @@ async function machine(input: { profile: boolean }): Promise<{
   if (input.profile) {
     const configDir = path.dirname(hostAppsPlatformPaths({ targetRoot }).profileFile);
     await mkdir(configDir, { recursive: true });
-    await writeFile(
-      path.join(configDir, 'node-profile.json'),
-      `${JSON.stringify({ schema: 'node-profile/v1', appsRoot, envRoot })}\n`,
-    );
+    await writeNodeSettings(configDir, { 'apps-root': appsRoot, 'env-root': envRoot });
   }
   const asked: string[] = [];
   const node: ReleaseNodeBindingContext = {
@@ -307,17 +305,18 @@ describe('a managed application declared without node facts, released from one m
     expect(asked).toEqual(['ssh:self', 'local']);
   }, 180_000);
 
-  test('a node without a profile is refused by name with the command that writes it', async () => {
+  test('a node that sets nothing issues under the layout of a new one', async () => {
     const { root } = await checkout();
     const devkit = await kit();
     const { node } = await machine({ profile: false });
     const run = (args: string[]) =>
       runDevkitRelease({ cwd: root, program: RELEASE_CLI, args, devkit, node });
     await captured(() => run(['bind', 'production', '--node', 'self']));
-    for (const args of [['explain', '--node'], ['first-host'], ['lock-file']])
-      expect(await refused(() => run(args))).toMatch(
-        /^error: node-profile-missing: this node holds no .*\/node-profile\.json; write it from the layout the node already uses: printf .* && node-policy write --file node-profile\.json\nNext: devkit node-policy write --file node-profile\.json$/,
-      );
+    const { nodeFacts } = JSON.parse(await captured(() => run(['explain', '--node'])));
+    expect(nodeFacts).toMatchObject({
+      appsRoot: '/srv',
+      facts: { environmentFile: '/etc/shop/production.env' },
+    });
   }, 180_000);
 });
 

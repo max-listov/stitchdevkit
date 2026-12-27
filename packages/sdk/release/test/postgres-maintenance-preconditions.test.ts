@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { PostgresMigrationPrecondition } from '../src/adapters/index.ts';
+import type { PostgresMigrationPrecondition } from '../src/adapters/postgres-preconditions.ts';
 import {
   codeOf,
   dumpTarget,

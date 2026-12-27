@@ -2,6 +2,7 @@ import type { ReleaseRouteUpstreams } from '../../contract/adapters.ts';
 import type { ReleaseObservationIdentity } from '../../contract/observation.ts';
 import type { RuntimeRoute } from '../../contract/routing.ts';
 import { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
+import { foreignServerFiles } from '../../node/nginx/foreign-servers.ts';
 import { applyDeploymentRoute } from '../../node/route/apply.ts';
 import { acceptedRouteDomainPolicy } from '../../node/route/domain-policy.ts';
 import {
@@ -9,6 +10,7 @@ import {
   restoreDeploymentRoute,
 } from '../../node/route/driver.ts';
 import { foreignConfigFingerprint } from '../../node/route/fingerprint.ts';
+import { routeCertificateFiles } from '../../node/route/issued-certificate.ts';
 import type {
   DeploymentRouteOutcome,
   NodeRouteOwnership,
@@ -17,16 +19,15 @@ import { nodeRouteReloadLockFile } from '../../node/route/render.ts';
 import { certificatePathsExpectedToChange } from '../../node/route/route-tls.ts';
 import type { DeploymentRouteCheckpoint } from '../../node/route/schema.ts';
 import { withKernelFileLock } from '../../system/kernel-file-lock.ts';
+import { operatorLine } from '../command-output.ts';
 import {
   type ActivationRoutePlan,
   activationRoutePlanner,
   groupActivationRoutes,
+  ungrantedRouteNotices,
 } from './activation-route-plan.ts';
 import { installedRouteSurface } from './activation-route-surface.ts';
-import {
-  servesHandWrittenVhost,
-  takeoverParityRefusal,
-} from './activation-route-takeover.ts';
+import { takeoverParityRefusal } from './activation-route-takeover.ts';
 
 /**
  * The route becomes part of the release, not a thing somebody does afterwards.
@@ -79,6 +80,12 @@ export async function installActivationRoutes(
   if (routes.length === 0 || !context.identity) return [];
   const surface = await installedRouteSurface(context.profileFile);
   const ownership = context.ownership ?? surface.ownership;
+  for (const notice of ungrantedRouteNotices({
+    names: routes.map((route) => route.domains),
+    identity: context.identity,
+    ownership,
+  }))
+    operatorLine(`→ ${notice}`);
   if (!ownership.includeRoot || !ownership.domainPolicies?.length) return [];
   const includeRoot = ownership.includeRoot;
   const driver = context.driver ?? surface.driver;
@@ -88,6 +95,7 @@ export async function installActivationRoutes(
   const plan = activationRoutePlanner({
     identity,
     issuedPorts: context.issuedPorts,
+    nodeOwnsRouteLogs: ownership.logging !== undefined,
     ...(context.runtimeRoot !== undefined ? { runtimeRoot: context.runtimeRoot } : {}),
     ...(context.upstreams ? { upstreams: context.upstreams } : {}),
   });
@@ -209,12 +217,15 @@ async function installRouteGroup(
     domainPolicies: ownership.domainPolicies,
   });
   const takeover = grant?.predecessor;
-  const handWritten = await servesHandWrittenVhost({
-    driver,
-    includeRoot: input.includeRoot,
-    effectiveText: effective.text,
-    domains: route.domains,
-  });
+  const handWritten =
+    (
+      await foreignServerFiles({
+        driver,
+        includeRoot: input.includeRoot,
+        effectiveText: effective.text,
+        domains: route.domains,
+      })
+    ).length > 0;
   if (takeover && handWritten && plan.binding.serving) {
     const refused = await takeoverParityRefusal({
       driver,
@@ -242,7 +253,9 @@ async function installRouteGroup(
     expectedForeign: foreignConfigFingerprint(
       effective.text,
       input.includeRoot,
-      certificatePathsExpectedToChange(role.tls),
+      certificatePathsExpectedToChange(
+        routeCertificateFiles(role.tls, plan.binding.domains),
+      ),
     ),
   });
 }

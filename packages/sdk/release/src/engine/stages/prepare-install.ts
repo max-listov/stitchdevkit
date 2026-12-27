@@ -1,6 +1,7 @@
 import { writeFile } from 'node:fs/promises';
 import type { z } from 'zod';
-import { canonicalDigest, restoreDevkitArchive } from '../../../../src/index.ts';
+import { canonicalDigest } from '../../../../src/canonical-json.ts';
+import { restoreDevkitArchive } from '../../../../src/devkit-restore.ts';
 import { resolveBuildMode } from '../../build/build-mode.ts';
 import { commandResourceIdentity } from '../../build/build-resource-identity.ts';
 import { runDisposableInstall } from '../../build/managed-install.ts';
@@ -15,6 +16,7 @@ import {
   resolveBuildInputFingerprints,
 } from '../build-inputs.ts';
 import { STAGE_COMMAND_CEILING_MS } from '../command.ts';
+import { operatorLine } from '../command-output.ts';
 import {
   type ExecutedCommandWitness,
   runCommandWithWitness,
@@ -277,7 +279,7 @@ export async function installReleaseSources({
     let prebuilt: PrebuiltCandidate | undefined;
     if (input.build) {
       const refusal = prebuildRefusal(options);
-      if (refusal) console.log(`→ prewarm leaves the builds to the release: ${refusal}`);
+      if (refusal) operatorLine(`→ prewarm leaves the builds to the release: ${refusal}`);
       else
         prebuilt = await measure('prewarm-build', () =>
           prebuildCandidate({

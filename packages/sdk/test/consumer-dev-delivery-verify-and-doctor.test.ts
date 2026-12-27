@@ -21,21 +21,18 @@ import { runLocalReleaseCheck } from '../release/src/runner/local-check.ts';
 import { runPreDeployChecks } from '../release/src/runner/pre-deploy-check.ts';
 import { assertReleaseRunnerDevkit } from '../release/src/runner/release-runner-bin.ts';
 import { tryDelegateDualInstalledDevkitRelease } from '../release/src/runner/release-runner-delegation.ts';
+import { inspectConsumerGateProof, inspectSelf } from '../src/accountability/inspect.ts';
+import { verifySelf } from '../src/accountability/verify.ts';
 import { sha256Hex } from '../src/canonical-json.ts';
+import { verifyInstalledConsumerRelease } from '../src/consumer-verify.ts';
 import { doctorConsumer } from '../src/doctor.ts';
 import { declarationMigrationDoctorCheck } from '../src/doctor-declaration-migration.ts';
 import {
   classifyQualityPassportText,
   qualityGateCheck,
 } from '../src/doctor-project-checks.ts';
-import {
-  InstalledReleaseRefusal,
-  inspectConsumerGateProof,
-  inspectSelf,
-  verifyInstalledConsumerRelease,
-  verifyInstalledRelease,
-  verifySelf,
-} from '../src/index.ts';
+import { verifyInstalledRelease } from '../src/installed-release.ts';
+import { InstalledReleaseRefusal } from '../src/installed-release-refusal.ts';
 import { verifySignedNpmConsumerRelease } from '../src/signed-npm-release.ts';
 import { writeInstalledSdkBoundary } from './fixtures/installed-sdk-boundary.ts';
 

@@ -114,16 +114,56 @@ journalTest(
     );
     expect(hostApps.status === 'ok' ? hostApps.lines : hostApps).toEqual([needle]);
 
-    const target = await createDefaultTargetJournalQuery()({
+    const targetMessages = async (query: {
+      reverse: boolean;
+      match?: string;
+      since?: string;
+      cursor?: string;
+    }) => {
+      const page = await createDefaultTargetJournalQuery()({
+        unit,
+        namespace: null,
+        lines: 3,
+        ...query,
+      });
+      if (page.status !== 'ok') throw new Error(page.detail);
+      return page.entries;
+    };
+    const texts = async (query: Parameters<typeof targetMessages>[0]) =>
+      (await targetMessages(query)).map((entry) => entry.message);
+    expect(await texts({ reverse: true, match: 'filler 59' })).toEqual([
+      'filler 5999',
+      'filler 5998',
+      'filler 5997',
+    ]);
+    /* The window holds more entries than the page: a read from its beginning is the first of them. */
+    expect(await texts({ reverse: false, match: 'filler 59' })).toEqual([
+      'filler 59',
+      'filler 590',
+      'filler 591',
+    ]);
+    const [first] = await targetMessages({ reverse: false, match: 'filler 1' });
+    const since = new Date(
+      Number(BigInt(first?.realtimeTimestampUsec ?? '0') / 1_000n) - 60_000,
+    ).toISOString();
+    const opening = await targetMessages({ reverse: false, since });
+    const page = opening.map((entry) => entry.message);
+    expect(await texts({ reverse: false })).toEqual(page);
+    expect(page.some((text) => text.startsWith('filler 59'))).toBe(false);
+    const next = await targetMessages({
+      reverse: false,
+      cursor: opening.at(-1)?.cursor ?? '',
+    });
+    const five = await createDefaultTargetJournalQuery()({
       unit,
       namespace: null,
       reverse: false,
-      lines: 3,
-      match: 'filler 59',
+      lines: 5,
+      since,
     });
-    expect(
-      target.status === 'ok' ? target.entries.map((entry) => entry.message) : target,
-    ).toEqual(['filler 5997', 'filler 5998', 'filler 5999']);
+    expect([...opening, ...next.slice(1)]).toEqual(
+      five.status === 'ok' ? five.entries : [],
+    );
     const found = await createDefaultTargetJournalQuery()({
       unit,
       namespace: null,
@@ -134,6 +174,30 @@ journalTest(
     expect(
       found.status === 'ok' ? found.entries.map((entry) => entry.message) : found,
     ).toEqual([needle]);
+
+    /* journalctl ends with 1 here, as it does when it cannot read the journal. */
+    const absent = `absent-${id}`;
+    const nothing = await logsDevStand({
+      declaration,
+      driver: createDefaultDevStandHostDriver(),
+      match: absent,
+      json: true,
+    });
+    expect(nothing).toMatchObject({ exitCode: 0, lines: [], entries: [] });
+    expect(
+      await createDefaultHostAppsDriver().journal(unit, 5, undefined, undefined, {
+        match: absent,
+      }),
+    ).toMatchObject({ status: 'ok', lines: [], cursor: expect.any(String) });
+    expect(
+      await createDefaultTargetJournalQuery()({
+        unit,
+        namespace: null,
+        reverse: false,
+        lines: 5,
+        match: absent,
+      }),
+    ).toEqual({ status: 'ok', entries: [] });
   },
   120_000,
 );

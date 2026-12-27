@@ -2,12 +2,12 @@ import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { createManagedFileBoundary } from 'stitchkit/files';
 import { isMissing } from '../../../../src/fs-presence.ts';
-import {
-  type ReleaseOriginChannelStatement,
-  type ReleaseOriginManifest,
-  verifyReleaseOriginChannelStatement,
-  verifyReleaseOriginManifestIdentity,
-} from '../../../../src/index.ts';
+import { verifyReleaseOriginChannelStatement } from '../../../../src/release-origin-channel-identity.ts';
+import type {
+  ReleaseOriginChannelStatement,
+  ReleaseOriginManifest,
+} from '../../../../src/release-origin-contract.ts';
+import { verifyReleaseOriginManifestIdentity } from '../../../../src/release-origin-record.ts';
 import { NodeUpdateRefusal } from './refusal.ts';
 
 export const NODE_UPDATE_METADATA_MAX_BYTES = 262_144;

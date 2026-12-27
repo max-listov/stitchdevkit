@@ -16,6 +16,7 @@ const taskName = '2020-01-01-old-task.md';
 const taskFile = `docs/backlog/planned/${taskName}`;
 const source = `---
 title: Historical work
+description: It is broken
 status: planned
 created: 2020-01-01 08:00 +07:00
 updated: 2020-01-01 08:00 +07:00

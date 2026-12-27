@@ -2,18 +2,22 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, readdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { runDesktopReleaseCommand } from '../src/desktop/desktop-release-command.ts';
 import {
   assertOfflineProfileHolds,
-  type DesktopReleaseHost,
-  type DesktopReleaseInput,
-  type DesktopStep,
-  type DesktopStepResult,
-  defineDesktopRelease,
   OFFLINE_SANDBOX_PROFILE,
   offlineSandboxArgv,
-  smokeDesktopApplication,
-} from '../src/index.ts';
+} from '../src/desktop/desktop-offline-smoke.ts';
+import { smokeDesktopApplication } from '../src/desktop/desktop-release.ts';
+import { runDesktopReleaseCommand } from '../src/desktop/desktop-release-command.ts';
+import {
+  type DesktopReleaseInput,
+  defineDesktopRelease,
+} from '../src/desktop/desktop-release-declaration.ts';
+import type {
+  DesktopReleaseHost,
+  DesktopStep,
+  DesktopStepResult,
+} from '../src/desktop/desktop-release-steps.ts';
 import { ReleaseUsageError } from '../src/runner/release-usage-error.ts';
 import { answerOfflineSandbox } from './fixtures/offline-sandbox.ts';
 

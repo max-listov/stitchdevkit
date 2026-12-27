@@ -13,7 +13,6 @@ documents, read [`llms.txt`](./llms.txt).
 - `scripts/` — gate runner, release transaction, publication pipeline (`public-source.ts`, `dependency-inventory.ts`, `publication-guard.ts`, `gen-llms.ts`);
 - `test/` — repository-wide contract tests enforcing imports, exports, English-only text, public privacy and workflow pins;
 - `examples/` — typechecked, runnable usage examples;
-- `contrib/` — standalone host installer (`install.sh`) with Ed25519 signature verification;
 - `docs/architecture/` — present-tense technical specifications indexed in [`README.md`](./README.md).
 
 ## Key commands
@@ -40,7 +39,7 @@ bun run gates
 
 Every unpublished entry in `packages/sdk/CHANGELOG.md` is validated by `bun run release:readiness` and `buildLibraryReleaseNotes`:
 
-- **Heading & summary:** `## X.Y.Z — YYYY-MM-DD`, one blank line, then one plain-text summary paragraph (10–160 characters; no backticks, markdown links, or raw URLs).
+- **Heading & summary:** `## X.Y.Z — YYYY-MM-DD`, one blank line, then one plain-text summary paragraph (10–300 characters; no backticks, markdown links, or raw URLs). It says what was wrong or missing and what a person has now, in one to three sentences without file names or internal terms: it is read aloud when the release goes out.
 - **Sections:** use `### ` headings from `⚠️ Breaking changes`, `Security`, `Highlights`, `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`. Put `### ⚠️ Breaking changes` first when present (with `**Who must act:** <audience>` and at least one bullet) and `### Security` before feature/fix sections. Group large sections with `#### <Area>` subheadings.
 - **Version calibre:** never place breaking changes or a non-empty `### Removed` section in a patch (`0.y.z` with `y >= 1` or `>= 1.0.0`) or in a `>= 1.0.0` minor release; never place `**Who must act:**` or `Breaking:` callouts outside `### ⚠️ Breaking changes`.
 - **Style & links:** keep top-level bullet headlines concise (soft warning at 300 chars excluding link URLs) and move details to indented sub-bullets; avoid blank lines between sibling top-level bullets; write in English (no Cyrillic); link local docs (`./CONSUMER_BREAKING_CHANGES.md`, `../../docs/architecture/...`) and ADRs with relative markdown links (never root-relative `/...` paths).

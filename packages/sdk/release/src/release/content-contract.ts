@@ -5,6 +5,7 @@ import { ProductVersionSchema } from '../product/product-version.ts';
 import {
   CHANGELOG_SUMMARY_MAX_CHARS,
   CHANGELOG_SUMMARY_MIN_CHARS,
+  CHANGELOG_SUMMARY_REQUEST,
   extractChangelogSummary,
   type ReleaseSummaryPolicy,
   validateChangelogSummary,
@@ -40,7 +41,7 @@ const NotDeclaredNotesShape = { status: z.literal('not-declared') };
 const ReleaseUnitContentCommonShape = {
   version: ProductVersionSchema,
   /**
-   * Leading plain-text summary paragraph (10–160 characters) extracted from the version's
+   * Leading plain-text summary paragraph (`changelog-summary.ts`) extracted from the version's
    * changelog section. Optional so historical recorded release content remains readable.
    */
   summary: z
@@ -242,7 +243,7 @@ export function assertReleaseContentNotes(
     }
     if (policy === 'required') {
       throw new Error(
-        `release-content-summary-missing: ${entry.unit.id} ${entry.version}: add a plain-text summary paragraph (${CHANGELOG_SUMMARY_MIN_CHARS}–${CHANGELOG_SUMMARY_MAX_CHARS} characters) directly under ## ${entry.version} before headings or bullet lists (or set unit.summaryPolicy to 'optional')`,
+        `release-content-summary-missing: ${entry.unit.id} ${entry.version}: add a ${CHANGELOG_SUMMARY_REQUEST} directly under ## ${entry.version} before headings or bullet lists (or set unit.summaryPolicy to 'optional')`,
       );
     }
   }

@@ -1,4 +1,4 @@
-import { unlink } from 'node:fs/promises';
+import { rm, unlink } from 'node:fs/promises';
 import { commandText } from '../../../src/command.ts';
 import { orNullWhenAbsent } from '../../../src/fs-presence.ts';
 import { startSystemdUnit } from '../adapters/systemd-unit-start.ts';
@@ -47,6 +47,7 @@ import {
   verifyQuickRunScriptFile,
 } from './preflight.ts';
 import { waitForQuickRunReadiness } from './readiness.ts';
+import { quickRunEnvironmentPlace } from './render.ts';
 import { resetFailedAndRestartSystemdUnit, startQuickRunSystemd } from './systemd.ts';
 
 /** Inputs to start, update, or preview a declaration-free ad-hoc managed process. */
@@ -381,6 +382,10 @@ export async function deleteQuickRun(input: {
     `systemctl disable ${owned.unit}`,
   );
   await orNullWhenAbsent(() => unlink(owned.path));
+  await rm(quickRunEnvironmentPlace(driver.stateRoot, owned.unit), {
+    recursive: true,
+    force: true,
+  });
   requireQuickRunSystemctlZero(
     await driver.runSystemctl(['daemon-reload']),
     'systemctl daemon-reload',

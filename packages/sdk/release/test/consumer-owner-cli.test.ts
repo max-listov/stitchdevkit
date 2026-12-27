@@ -9,7 +9,7 @@ import {
   SuiteVerificationResultSchema,
 } from 'stitchdevkit';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import type { ConsumerUpdateRunRequest } from '../../src/index.ts';
+import type { ConsumerUpdateRunRequest } from '../../src/consumer-update/owner-contract.ts';
 import { runConsumerUpdate } from '../src/consumer-update/run.ts';
 import { ConsumerUpdateRunResultSchema } from '../src/consumer-update/run-contract.ts';
 import { runDevkitCli } from '../src/devkit-cli.ts';

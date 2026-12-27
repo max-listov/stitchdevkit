@@ -1,6 +1,5 @@
 import { stat } from 'node:fs/promises';
 import { createWireClient, WireClientError } from '@stitchwire/client';
-import { z } from 'zod';
 import type { HostAppsProfile } from '../../host-apps/profile.ts';
 import type { ReleaseLifecycleNotifier } from '../../release/lifecycle-notification.ts';
 import type { NodeReleaseObservationNotification } from '../observation/release-exporter.ts';
@@ -300,17 +299,3 @@ export async function describeNodeReleaseLifecycleBinding(
     adapter: profile.releaseLifecycleTransport.kind,
   };
 }
-
-export const NodeReleaseLifecycleBindingEvidenceSchema = z
-  .strictObject({
-    status: z.enum([
-      'not-declared',
-      'not-configured',
-      'available',
-      'unavailable',
-      'topic-refused',
-    ]),
-    adapter: z.literal('stitchwire-events/v1').nullable(),
-    refusal: z.string().min(1).max(512).optional(),
-  })
-  .default({ status: 'not-configured', adapter: null });

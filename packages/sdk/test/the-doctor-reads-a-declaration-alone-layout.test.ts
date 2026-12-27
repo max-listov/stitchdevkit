@@ -6,8 +6,8 @@ import { accountabilityConsumer } from './fixtures/accountability-consumer.ts';
 
 /*
  * A project that releases from its declaration alone installs DevKit once, at its root: there is no
- * second install boundary to name its release by. `devkit-doctor` reads the layout of such a project
- * from its `release:check` (`devkit-release check`), and only then: a single-boundary project with
+ * second install boundary to name its release by. `devkit doctor` reads the layout of such a project
+ * from its `release:check` (`devkit release check`), and only then: a single-boundary project with
  * its own runner or its own check has no release layout of its own, and the doctor says nothing new
  * about it.
  */
@@ -37,7 +37,7 @@ async function singleBoundaryConsumer(scripts: Record<string, string>) {
   return { root: consumer.root, layout };
 }
 
-test('devkit-doctor reads a single install boundary with only a declaration as the canonical layout, and a runner left beside it as partial', async () => {
+test('devkit doctor reads a single install boundary with only a declaration as the canonical layout, and a runner left beside it as partial', async () => {
   const consumer = await singleBoundaryConsumer(DECLARATION_SCRIPTS);
   expect(await consumer.layout()).toEqual([
     { id: 'layout', status: 'passed', blocking: false },
@@ -51,7 +51,7 @@ test('devkit-doctor reads a single install boundary with only a declaration as t
   ]);
 }, 300_000);
 
-test('devkit-doctor names the declaration a single-boundary devkit-release check needs', async () => {
+test('devkit doctor names the declaration a single-boundary devkit release check needs', async () => {
   const consumer = await singleBoundaryConsumer(DECLARATION_SCRIPTS);
   await Bun.file(path.join(consumer.root, 'scripts/release/declaration.ts')).delete();
   expect(await consumer.layout()).toEqual([
@@ -59,7 +59,7 @@ test('devkit-doctor names the declaration a single-boundary devkit-release check
   ]);
 }, 300_000);
 
-test('a single-boundary project with its own runner or its own release:check gets no layout finding from devkit-doctor', async () => {
+test('a single-boundary project with its own runner or its own release:check gets no layout finding from devkit doctor', async () => {
   for (const check of [
     'bun run release:prepare && bun scripts/release/runner.ts check',
     'bun scripts/release/runner.ts check && bun run smoke',

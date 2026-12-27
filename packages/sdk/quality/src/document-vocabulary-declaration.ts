@@ -124,7 +124,7 @@ export function undeclaredVocabularyHint(
   const subject = options.subject ?? 'task bodies';
   const [only] = corpus.consistent;
   if (corpus.consistent.length === 1 && only !== undefined)
-    return `${subject} are read in the vocabulary the passport declares, and ${passportFile} declares none. Every label they carry belongs to the ready vocabulary «${only}»: declare ${vocabularyDeclarationLine(only)} in ${passportFile}${options.writes === false ? '' : ' (`devkit-quality backlog --write` adds it)'}`;
+    return `${subject} are read in the vocabulary the passport declares, and ${passportFile} declares none. Every label they carry belongs to the ready vocabulary «${only}»: declare ${vocabularyDeclarationLine(only)} in ${passportFile}${options.writes === false ? '' : ' (`devkit quality backlog --write` adds it)'}`;
   const found =
     corpus.labels === 0
       ? 'no label of a ready vocabulary was found in them'

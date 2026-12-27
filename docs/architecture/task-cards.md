@@ -42,6 +42,10 @@ for (const card of cards) console.log(card.title, taskExecutor(card.participants
 Moments stay as they are written. `header` holds the whole header as YAML reads it, for the fields a
 project declares for itself.
 
+An open task has `title` and `description`
+([backlog-contract.md](backlog-contract.md#what-every-task-carries)). A closed one keeps what it was
+written with, so a board shows `impact` and `because` where a card has them.
+
 The text is never refused. What cannot be read is on the card:
 
 | Damage | Where it is |

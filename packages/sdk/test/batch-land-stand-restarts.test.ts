@@ -3,13 +3,13 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { runProcess } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
+import { BatchLandReportSchema } from '../src/batch-land/contract.ts';
+import { landPreparedBatch } from '../src/batch-land/land.ts';
+import { prepareBatchLandManifest } from '../src/batch-land/prepare.ts';
 import {
-  BatchLandReportSchema,
   DESKTOP_DEV_STACK_FILE,
   DEV_STAND_DECLARATION_FILE,
-  landPreparedBatch,
-  prepareBatchLandManifest,
-} from '../src/batch-land/index.ts';
+} from '../src/batch-land/stand-contract.ts';
 import { BATCH_LAND_CLI, writeBatchTree } from './fixtures/batch-land-helpers.ts';
 
 const temp = temporaryRoots();
@@ -79,7 +79,7 @@ function buildDesktopStackSource(options: {
 }
 
 describe('batch-land stand restart discovery and warnings', () => {
-  test('devkit-land apply --check and apply read declared desktop-dev lockfiles, cargoLockFiles and restartPaths without --warn-prefix and deduplicate manual prefixes', async () => {
+  test('devkit land apply --check and apply read declared desktop-dev lockfiles, cargoLockFiles and restartPaths without --warn-prefix and deduplicate manual prefixes', async () => {
     const work = await temp('batch-land-stand-');
     const checkoutRoot = path.join(work, 'checkout');
     const stagedRoot = path.join(work, 'staged');
@@ -301,7 +301,7 @@ describe('batch-land stand restart discovery and warnings', () => {
       },
     ]);
 
-    /* 4. Real devkit-land apply (not --check) commits files and emits stand-restart warnings. */
+    /* 4. Real devkit land apply (not --check) commits files and emits stand-restart warnings. */
     const applied = await runProcess(
       [
         process.execPath,

@@ -3,7 +3,8 @@ import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { CONSUMER_UPDATE_LOCK_FILE } from '../../src/consumer-update/owner-state.ts';
-import { ACTION_REQUIRED_EXIT, DEVKIT_PACKAGE_NAME } from '../../src/index.ts';
+import { ACTION_REQUIRED_EXIT } from '../../src/consumer-update/worker-outcome.ts';
+import { DEVKIT_PACKAGE_NAME } from '../../src/package-identity.ts';
 import { releaseAfterMinimum } from '../../test/fixtures/suite-fixture.ts';
 import { presentConsumerUpdate } from '../src/consumer-update/cli.ts';
 import { runConsumerUpdate } from '../src/consumer-update/run.ts';
@@ -11,6 +12,7 @@ import type { HostAppsProfile } from '../src/host-apps/profile.ts';
 import { readNodeProfileStateRoot } from '../src/node/profile-state-root.ts';
 import { readNodeRunPolicy } from '../src/node/run-policy.ts';
 import { readNodeRunQueuePolicy } from '../src/node/run-queue-policy.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 import { startLocalNpmRegistry } from './fixtures/npm-release-registry.ts';
 
 const tempRoot = temporaryRoots();
@@ -30,7 +32,7 @@ function makeGithubHostProfile(stateRoot: string): HostAppsProfile {
 }
 
 describe('devkit consumer-update on github-releases machines without origin-profile', () => {
-  test(`migrates a legacy ${releaseAfterMinimum(0, 1)} origin-suite consumer to public npm, supports dry-run and npm->npm updates, and lets devkit-run read github-releases profile`, async () => {
+  test(`migrates a legacy ${releaseAfterMinimum(0, 1)} origin-suite consumer to public npm, supports dry-run and npm->npm updates, and lets devkit run read github-releases profile`, async () => {
     const workRoot = await tempRoot('consumer-npm-migrate-');
     const consumerRoot = path.join(workRoot, 'consumer');
     const registryRoot = path.join(workRoot, 'registry');
@@ -188,37 +190,22 @@ describe('devkit consumer-update on github-releases machines without origin-prof
       expect(downgrade.status).toBe('failed');
       expect(downgrade.detail).toContain('downgrade-refused');
 
-      // Profile forward compatibility: devkit-run policy & queue readers read profileFile with github-releases & future kinds.
+      // Profile forward compatibility: devkit run policy & queue readers read profileFile with github-releases & future kinds.
       const policyDir = path.join(workRoot, 'node-policy');
       await mkdir(policyDir, { recursive: true });
-      const profileFile = path.join(policyDir, 'apps-profile.json');
-      await writeFile(
-        path.join(policyDir, 'run-envelope.json'),
-        JSON.stringify({
-          schema: 'node-run-envelope/v2',
-          policy: {
-            budget: {
-              memoryMb: 1024,
-              cpuPercent: 200,
-              scratchMb: 512,
-            },
-            concurrentRuns: 1,
-          },
-        }),
-      );
-      await writeFile(
-        path.join(policyDir, 'run-queue-policy.json'),
-        JSON.stringify({
-          schema: 'node-run-queue/v1',
-          concurrentRuns: 1,
-        }),
-      );
+      const profileFile = path.join(policyDir, 'profile.json');
+      await writeNodeSettings(policyDir, {
+        'run-budget': {
+          memoryMb: 1024,
+          cpuPercent: 200,
+          scratchMb: 512,
+        },
+        places: 1,
+      });
       await writeFile(profileFile, JSON.stringify(makeGithubHostProfile(stateRoot)));
-      expect(await readNodeProfileStateRoot(profileFile, 'run-envelope-unreadable')).toBe(
-        stateRoot,
-      );
+      expect(await readNodeProfileStateRoot(profileFile)).toBe(stateRoot);
       expect((await readNodeRunPolicy(profileFile))?.stateRoot).toBe(stateRoot);
-      expect((await readNodeRunQueuePolicy({ profileFile }))?.stateRoot).toBe(stateRoot);
+      expect((await readNodeRunQueuePolicy(profileFile))?.stateRoot).toBe(stateRoot);
       await writeFile(
         profileFile,
         JSON.stringify({
@@ -227,7 +214,7 @@ describe('devkit consumer-update on github-releases machines without origin-prof
         }),
       );
       expect((await readNodeRunPolicy(profileFile))?.stateRoot).toBe(stateRoot);
-      expect((await readNodeRunQueuePolicy({ profileFile }))?.stateRoot).toBe(stateRoot);
+      expect((await readNodeRunQueuePolicy(profileFile))?.stateRoot).toBe(stateRoot);
     } finally {
       registry.close();
     }

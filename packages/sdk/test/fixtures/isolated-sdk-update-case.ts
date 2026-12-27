@@ -29,6 +29,7 @@ import {
   type DevKitPackageName,
 } from '../../src/package-identity.ts';
 import { buildOnceUnderHold, publishByRename } from '../../src/process-hold.ts';
+import { settleTogether } from '../../src/settle-together.ts';
 import { applyPlanUnderTest } from './apply-plan.ts';
 import { mixedRuntimeProgram } from './mixed-runtime-program.ts';
 import { archivedQualifiedSuite } from './qualified-suite.ts';
@@ -352,7 +353,7 @@ async function runMixedRootTypechecks(
   consumerRoot: string,
   prepared: { checks: string; projects: string[] },
 ): Promise<void> {
-  await Promise.all(
+  await settleTogether(
     prepared.projects.map((name) =>
       withCompilerSlot(() =>
         requireProcess(

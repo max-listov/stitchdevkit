@@ -10,8 +10,10 @@ import { inspectPriority } from './backlog-priority.ts';
 import type { BacklogStage } from './backlog-reference.ts';
 import { inspectReleaseRequirements } from './backlog-release-requirements.ts';
 import { inspectTaskFootprint } from './backlog-task-footprint.ts';
+import { inspectTaskStatement } from './backlog-task-statement.ts';
 import { declaredVocabulary } from './document-vocabulary.ts';
 import { inspectTaskBody } from './task-body-contract.ts';
+import { STATED_STAGES } from './task-header-fields.ts';
 
 type Entries = ReturnType<typeof participantsOf>;
 
@@ -81,6 +83,8 @@ export function inspectTaskObligations(scan: FileScan, reading: LifecycleReading
   }
   if (scan.isTask) scan.findings.push(...inspectTaskFootprint(file, text));
   const { stage } = reading;
+  if (stage && STATED_STAGES.includes(stage) && !brokenHeader)
+    scan.findings.push(...inspectTaskStatement(file, text));
   if (stage) {
     /* Without a declared vocabulary the body is not read; the contract names the declaration once. */
     const vocabulary = declaredVocabulary(settings.vocabulary);

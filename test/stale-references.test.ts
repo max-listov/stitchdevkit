@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { findStaleVersionReferences } from 'stitchdevkit';
 import {
   createStaleVersionReferenceFinder,
+  findStaleVersionReferences,
   scanConsumerReferences,
 } from '../packages/sdk/src/consumer-update/stale-references.ts';
 import { requireProcess } from './fixtures/run-process.ts';

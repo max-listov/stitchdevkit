@@ -5,23 +5,39 @@ const SWITCH_LOAD_CLIENTS = 16;
 export const SWITCH_RESTART_GAP_MS = 400;
 export const SWITCH_LOAD_HOST = 'api.example.invalid';
 
-/** Four distinct ports free when asked: all held at once, then let go. */
-export function freePorts(): [number, number, number, number] {
-  const held = Array.from({ length: 4 }, () =>
-    Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } }),
-  );
-  for (const one of held) one.stop(true);
-  const [a = 0, b = 0, c = 0, d = 0] = held.map((one) => one.port);
-  return [a, b, c, d];
+/** Takes a port and drops every connection to it: for a client the role behind it is down. */
+function holdPort(port: number) {
+  return Bun.listen({
+    hostname: '127.0.0.1',
+    port,
+    socket: {
+      open(socket) {
+        socket.terminate();
+      },
+      data() {},
+    },
+  });
 }
 
 /**
  * The roles' listeners by unit, each answering `GET /ready` with its configured readiness status
  * and `POST /` with its configured body while counting every `x-id`.
+ *
+ * The ports stay with this process for the whole test: held before a role starts, between its stop
+ * and its next start, and after it. On a host whose ephemeral range covers every port, one let go
+ * is taken by any outgoing connection, and the role then fails to listen.
  */
 export class SwitchListeners {
   readonly seen = new Map<string, number>();
   private readonly servers = new Map<string, ReturnType<typeof Bun.serve>>();
+  private readonly held = new Map<number, ReturnType<typeof holdPort>>();
+
+  /** A port of this test, held until a unit listens on it. */
+  issue(): number {
+    const holder = holdPort(0);
+    this.held.set(holder.port, holder);
+    return holder.port;
+  }
 
   open(
     unit: string,
@@ -36,6 +52,8 @@ export class SwitchListeners {
     const readyStatus = options.readyStatus ?? 200;
     const responseBody = options.responseBody ?? 'A';
     const customFetch = options.fetch;
+    this.held.get(port)?.stop(true);
+    this.held.delete(port);
     this.servers.set(
       unit,
       Bun.serve({
@@ -59,12 +77,19 @@ export class SwitchListeners {
   }
 
   close(unit: string): void {
-    this.servers.get(unit)?.stop(true);
+    const server = this.servers.get(unit);
+    if (server === undefined) return;
+    const { port } = server;
+    server.stop(true);
     this.servers.delete(unit);
+    if (port !== undefined) this.held.set(port, holdPort(port));
   }
 
   closeAll(): void {
-    for (const unit of [...this.servers.keys()]) this.close(unit);
+    for (const server of this.servers.values()) server.stop(true);
+    this.servers.clear();
+    for (const holder of this.held.values()) holder.stop(true);
+    this.held.clear();
   }
 }
 

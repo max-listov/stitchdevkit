@@ -1,8 +1,9 @@
 import { z } from 'zod';
 import { sha256Hex } from '../../../src/canonical-json.ts';
 import { CodedError } from '../../../src/coded-error.ts';
-import { commandText, GitShaSchema, runFiniteCommand } from '../../../src/index.ts';
+import { commandText, runFiniteCommand } from '../../../src/command.ts';
 import { PassportRepositoryIdentitySchema } from '../../../src/passport-repository-identity.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import { REPOSITORY_CONTENT_MAX_BYTES } from '../engine/command.ts';
 import { readChangelogSections } from './changelog.ts';
 import {

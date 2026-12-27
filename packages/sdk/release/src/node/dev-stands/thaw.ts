@@ -1,6 +1,7 @@
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { isMissing } from '../../../../src/index.ts';
+import { isMissing } from '../../../../src/fs-presence.ts';
+import { NODE_PROFILE_FILE } from '../settings/places.ts';
 import { verifyRegularFileInsideRoot } from './anchored-walk.ts';
 import { resolveWakeDeclaration } from './contract.ts';
 import {
@@ -46,7 +47,7 @@ export async function thawParkedStand(input: {
   if (input.platform !== 'linux') return null;
   /* The usual `up`, in a tree that has its dependencies, reads nothing of the node. */
   if ((await presentOrNull(path.join(input.cwd, 'node_modules'))) !== null) return null;
-  const profileFile = path.join(input.policyDir, 'apps-profile.json');
+  const profileFile = path.join(input.policyDir, NODE_PROFILE_FILE);
   if ((await presentOrNull(profileFile)) === null) return null;
   const stateRoot = await resolveDevStandsStateRoot({ profileFile });
   const parked = new Set(

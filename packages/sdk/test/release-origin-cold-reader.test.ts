@@ -3,7 +3,8 @@ import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { runProcess } from '../../../test/fixtures/run-process.ts';
 import { durableFiles } from '../src/durable-file.ts';
-import { ReleaseOriginReadOutcomeSchema, replicateReleaseOrigin } from '../src/index.ts';
+import { ReleaseOriginReadOutcomeSchema } from '../src/release-origin-contract.ts';
+import { replicateReleaseOrigin } from '../src/release-origin-replica.ts';
 import {
   OriginReplicaReceiptSchema,
   originReplicaReceiptPath,

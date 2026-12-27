@@ -6,8 +6,7 @@ import {
   Sha256HexSchema,
   UtcInstantSchema,
 } from '../../../src/wire-primitives.ts';
-import { ProjectIdSchema } from '../contract/observation.ts';
-import { ReleaseInvocationIdSchema } from '../engine/schema-core.ts';
+import { ProjectIdSchema, ReleaseInvocationIdSchema } from '../contract/observation.ts';
 import { ReleaseIdentitySchema } from './identity.ts';
 
 const StableIdSchema = z

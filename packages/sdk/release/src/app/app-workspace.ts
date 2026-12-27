@@ -68,13 +68,19 @@ export function requireAppScript(
 }
 
 /** Resolves a script in root `package.json`, falling back to `packageDir/package.json` when `packageDir !== '.'`. */
+/** A script, and the package that holds it when that is not the root. */
+export interface AppScriptLocation {
+  script: string;
+  cwd?: string;
+}
+
 export async function resolveAppScriptLocation(input: {
   tree: AppTree;
   root: AppPackageManifest;
   packageDir: string;
   script: string;
   why: string;
-}): Promise<{ script: string; cwd?: string }> {
+}): Promise<AppScriptLocation> {
   if (input.root.scripts?.[input.script] !== undefined) {
     return { script: input.script };
   }
@@ -153,6 +159,8 @@ export async function transitiveWorkspaceInputs(input: {
 interface AppPassportPlacements {
   readonly placements: readonly DeclaredPlacement[];
   readonly routesNotApplicable: string | undefined;
+  /** Why the passport gave nothing, when it is there and could not be read. */
+  readonly unreadable?: string;
 }
 
 /** Reads `.passport.json` placements when the file exists and parses cleanly; returns empty otherwise. */
@@ -168,8 +176,12 @@ export async function readOptionalAppPassportPlacements(
       placements: facts.placements,
       routesNotApplicable: facts.notApplicable.routes,
     };
-  } catch {
+  } catch (error) {
     // tolerates: malformed or incomplete passport is judged by pre-deploy checks; expansion keeps empty placements.
-    return { placements: [], routesNotApplicable: undefined };
+    return {
+      placements: [],
+      routesNotApplicable: undefined,
+      unreadable: error instanceof Error ? error.message : String(error),
+    };
   }
 }

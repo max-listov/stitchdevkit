@@ -18,15 +18,13 @@ import {
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { ownedByStand } from '../src/dev-stand/ownership-section.ts';
 import type { HostAppsSystemdObservation } from '../src/host-apps/driver-contract.ts';
+import { applyDevStandNextCacheRetention } from '../src/node/dev-stands/next-cache-apply.ts';
 import {
   evaluateNextCacheLiveness,
   type ProcessLivenessSample,
   readProcfsLivenessPaths,
 } from '../src/node/dev-stands/next-cache-discovery.ts';
-import {
-  applyDevStandNextCacheRetention,
-  planDevStandNextCacheRetention,
-} from '../src/node/dev-stands/next-cache-retention.ts';
+import { planDevStandNextCacheRetention } from '../src/node/dev-stands/next-cache-retention.ts';
 import {
   DEV_STAND_NEXT_CACHE_DEFAULT_MAX_AGE_MS,
   DEV_STAND_NEXT_CACHE_REMOVING_PREFIX,
@@ -105,7 +103,7 @@ async function makeFixtureNode(prefix: string) {
   const stateRoot = path.join(base, 'state');
   const policyDir = path.join(base, 'etc');
   const unitDir = path.join(base, 'units');
-  const profileFile = path.join(policyDir, 'apps-profile.json');
+  const profileFile = path.join(policyDir, 'profile.json');
   await Promise.all([
     mkdir(stateRoot, { recursive: true }),
     mkdir(policyDir, { recursive: true }),

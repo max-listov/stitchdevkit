@@ -1,13 +1,15 @@
 import { defineCliCommand } from 'stitchkit/cli';
 import { z } from 'zod';
 import { GitShaSchema } from '../../../src/wire-primitives.ts';
-import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
+import {
+  ReleaseInvocationIdSchema,
+  ReleaseObservationIdentitySchema,
+} from '../contract/observation.ts';
 import {
   DeploymentLauncherReadSchema,
   readDeploymentLauncher,
 } from '../deployment/deployment-launcher-read.ts';
 import { readThisNodeDeploymentRoot } from '../deployment/node-facts.ts';
-import { ReleaseInvocationIdSchema } from '../engine/schema-core.ts';
 import { refusedByNode } from './node-refusal.ts';
 
 /**

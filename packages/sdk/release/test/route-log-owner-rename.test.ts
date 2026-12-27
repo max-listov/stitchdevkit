@@ -521,7 +521,7 @@ describe('renameRouteLogOwner', () => {
         'node-before',
         first.profile.stateRoot,
       );
-      const profileFile = path.join(targetRoot, 'etc/stitchdevkit/apps-profile.json');
+      const profileFile = path.join(targetRoot, 'etc/stitchdevkit/profile.json');
       return { targetRoot, logBase, first, seeded, profileFile };
     };
 
@@ -641,10 +641,7 @@ describe('renameRouteLogOwner', () => {
       },
       now: () => new Date(T0),
     });
-    const unrelatedProfileFile = path.join(
-      unrelated,
-      'etc/stitchdevkit/apps-profile.json',
-    );
+    const unrelatedProfileFile = path.join(unrelated, 'etc/stitchdevkit/profile.json');
     const unrelatedProfile = JSON.parse(await readFile(unrelatedProfileFile, 'utf8'));
     await writeFile(
       unrelatedProfileFile,

@@ -1,4 +1,4 @@
-import { canonicalDigest } from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
 import { gatedOutputsDigest } from '../artifact/gated-outputs.ts';
 import type { ReleaseGateCommand } from '../contract/commands.ts';
 import {
@@ -192,7 +192,7 @@ export async function runReleaseGateBatches(input: {
   /**
    * Probe the target node for a verified retired-deployment handoff before running gates.
    * Omitted performs no node probe; `'bound'` (resolved from `devkit bind`), `'local'`, or an
-   * explicit `{ mode: 'bound' | 'ssh' | 'local', ... }` target lets local `devkit-verify --gate .`
+   * explicit `{ mode: 'bound' | 'ssh' | 'local', ... }` target lets local `devkit verify --gate .`
    * gates pass while a deployment is retired without relaxing fail-closed behavior for active
    * deployments.
    */

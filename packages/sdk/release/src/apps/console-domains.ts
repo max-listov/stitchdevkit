@@ -160,10 +160,11 @@ async function readPortsForLocalRow(
     if (platform === 'linux') {
       const cgroup = await readLinuxPidCgroup(row.pid);
       if (cgroup) {
-        for (const port of await readControlGroupListeningPorts(cgroup)) ports.add(port);
+        for (const port of (await readControlGroupListeningPorts(cgroup)) ?? [])
+          ports.add(port);
       }
     } else if (platform === 'darwin') {
-      for (const port of await readProcessTreeListeningPortsDarwin(row.pid)) {
+      for (const port of (await readProcessTreeListeningPortsDarwin(row.pid)) ?? []) {
         ports.add(port);
       }
     }

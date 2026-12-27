@@ -2,9 +2,13 @@ import { describe, expect, test } from 'bun:test';
 import { chmod, mkdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { absentPath, temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { commandText, runFiniteCommand } from '../../src/command.ts';
 import { devkitVersion } from '../../src/devkit-version.ts';
-import { commandText, runFiniteCommand } from '../../src/index.ts';
+import {
+  NODE_RUN_ENVIRONMENT,
+  NODE_RUN_QUEUE_ENVIRONMENT,
+} from '../../src/node-run-environment.ts';
 import { devkitPackageRoot } from '../../src/package-root.ts';
 import { cachedBuildBinary } from './fixtures/compiled-binary.ts';
 
@@ -118,6 +122,74 @@ describe('devkit CLI machine and workspace delegation', () => {
     );
   });
 
+  test('devkit run and queue of a project are those of the machine, unless it is older or the run has its place', async () => {
+    const root = await tempRoot('devkit-machine-run-line-');
+    const hostBin = path.join(root, 'host/bin');
+    const repoBin = path.join(root, 'repo/node_modules/.bin');
+    await mkdir(hostBin, { recursive: true });
+    await mkdir(repoBin, { recursive: true });
+    const localBin = path.join(repoBin, 'devkit');
+    await writeFile(
+      localBin,
+      [
+        `#!${process.execPath}`,
+        `import { runDevkitCli } from ${JSON.stringify(DEVKIT_CLI_SOURCE)};`,
+        'console.log(`package ${process.pid}`);',
+        'process.exit(await runDevkitCli({ args: Bun.argv.slice(2), allowMachineDelegation: true }));',
+        '',
+      ].join('\n'),
+    );
+    await chmod(localBin, 0o755);
+    const machine = async (version: string) => {
+      await writeFile(
+        path.join(hostBin, 'devkit'),
+        `#!/bin/sh\nif [ "$1" = --version ]; then echo "devkit ${version}"; exit 0; fi\necho "machine $$ $*"\nexit 7\n`,
+      );
+      await chmod(path.join(hostBin, 'devkit'), 0o755);
+    };
+    const ask = async (args: string[], held: Record<string, string> = {}) => {
+      const result = await runFiniteCommand({
+        argv: [localBin, ...args],
+        cwd: path.join(root, 'repo'),
+        environment: {
+          declared: {
+            PATH: [repoBin, hostBin, '/usr/bin', '/bin'].join(path.delimiter),
+            HOME: root,
+            ...held,
+          },
+        },
+        descendants: 'terminate-after-leader',
+        output: { capture: { maxBytes: 1024 * 1024 } },
+        timeoutMs: 30_000,
+      });
+      const [first = '', ...rest] = commandText(result, 'stdout', { trim: true }).split(
+        '\n',
+      );
+      return {
+        code: result.exitCode,
+        pid: first.replace('package ', ''),
+        said: rest.join('\n'),
+      };
+    };
+    const own = expect.stringContaining('Usage: devkit run --label');
+
+    await machine(`${devkitVersion()}-dev.0123456789ab`);
+    const run = await ask(['run', '--label', 'lint', '--', 'echo', 'a b']);
+    /* The machine's program is this very process: nothing stands between the caller and the run. */
+    expect(run.said).toBe(`machine ${run.pid} run --label lint -- echo a b`);
+    expect(run.code).toBe(7);
+    const queue = await ask(['queue', '--json']);
+    expect(queue.said).toBe(`machine ${queue.pid} queue --json`);
+
+    for (const name of [NODE_RUN_ENVIRONMENT, NODE_RUN_QUEUE_ENVIRONMENT])
+      expect(await ask(['run', '--help'], { [name]: '{}' })).toMatchObject({
+        code: 0,
+        said: own,
+      });
+    await machine('0.1.0');
+    expect(await ask(['run', '--help'])).toMatchObject({ code: 0, said: own });
+  }, 120_000);
+
   test('compiled host devkit delegates doctor to project node_modules/stitchdevkit without crashing in $bunfs', async () => {
     const root = await tempRoot('devkit-compiled-doctor-');
     const { compiledDevkit, env } = await prepareCompiledHostDevkit(root);
@@ -196,7 +268,7 @@ describe('devkit CLI machine and workspace delegation', () => {
     );
     await writeFile(
       path.join(docsRepo, 'docs/backlog/planned/2026-11-05-review.md'),
-      '---\ntitle: Review result\nstatus: planned\nupdated: 2026-11-05 12:00 +07:00\ncategory: ops\npriority: normal\nwaiting-on: [{who: owner, what: Review result}]\n---\n',
+      '---\ntitle: Review result\ndescription: Nobody has read the result\nstatus: planned\ncreated: 2026-11-05 12:00 +07:00\nupdated: 2026-11-05 12:00 +07:00\nparticipants:\n  - role: authored\n    harness: Harness\n    model: Model\n    at: 2026-11-05 12:00 +07:00\ncategory: ops\npriority: normal\nwaiting-on: [{who: owner, what: Review result}]\n---\n',
     );
 
     const qualityDelegated = await runFiniteCommand({
@@ -302,6 +374,32 @@ describe('devkit CLI machine and workspace delegation', () => {
     expect(commandText(installableStandalone, 'stderr', { trim: false })).toContain(
       'installable-project-install-required',
     );
+
+    /* The gate needs the same parsers. The rest of `verify` needs no manifest beside the program. */
+    const verifyStandalone = async (...args: string[]) =>
+      commandText(
+        await runFiniteCommand({
+          argv: [compiledDevkit, 'verify', ...args],
+          cwd: bareRepo,
+          environment: env,
+          descendants: 'terminate-after-leader',
+          output: { capture: { maxBytes: 2 * 1024 * 1024 } },
+          timeoutMs: 30_000,
+        }),
+        'stderr',
+        { trim: false },
+      );
+    const absentKey = absentPath(bareRepo, 'key.pem');
+    const [gate, installed, signed] = await Promise.all([
+      verifyStandalone('--gate'),
+      verifyStandalone(),
+      verifyStandalone('--signed-release', '--release-key', absentKey),
+    ]);
+    expect(gate).toContain('verify-project-install-required');
+    expect(installed).not.toContain('$bunfs');
+    expect(installed).toContain('bun.lock is missing');
+    expect(signed).not.toContain('$bunfs');
+    expect(signed).toContain(absentKey);
 
     /* Passport validation inside compiled $bunfs reports the real DevKit version, not "of an unknown version". */
     await writeFile(

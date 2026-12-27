@@ -3,9 +3,9 @@ import { createHash } from 'node:crypto';
 import { mkdir, realpath, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { canonicalJson } from '../../src/canonical-serialization.ts';
 import { devkitVersion } from '../../src/devkit-version.ts';
 import { operationalChecks } from '../../src/doctor-operational-checks.ts';
-import { canonicalJson } from '../../src/index.ts';
 import { devkitPackageRoot } from '../../src/package-root.ts';
 import type { SystemdSupervisorDriver } from '../src/adapters/systemd-host-driver.ts';
 import { observeAll } from '../src/adapters/systemd-observation.ts';
@@ -102,7 +102,7 @@ async function createTwoProcessNextStartRepo() {
 }
 
 describe('managed application explain, doctor, placement, routes, systemd observation and restart timeout', () => {
-  test('two-process bunApiRole + nextAppRole (bun --bun next start, no standalone) passes devkit-release explain and devkit-doctor', async () => {
+  test('two-process bunApiRole + nextAppRole (bun --bun next start, no standalone) passes devkit release explain and devkit doctor', async () => {
     const realDevkitRoot = await realpath(devkitPackageRoot);
     const version = devkitVersion();
     const root = await createTwoProcessNextStartRepo();

@@ -1,5 +1,4 @@
 import path from 'node:path';
-import { nodeTargetRoot } from '../../../../src/node-target-root.ts';
 import { readHostAppsCatalog } from '../../host-apps/catalog.ts';
 import {
   discoverManagedSystemdDevStands,
@@ -7,10 +6,14 @@ import {
   loadDevStandPassportsByRoot,
   passportOfDevStandEntry,
 } from '../../host-apps/dev-stand-discovery.ts';
+import {
+  launchdAgentsDirectory,
+  systemdUnitDirectory,
+} from '../../host-apps/job-directories.ts';
 import { discoverManagedLaunchdDevStands } from '../../host-apps/launchd-dev-stand-discovery.ts';
 import { readHostAppsFileLog } from '../../host-apps/log-file-reader.ts';
+import { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
 import { selector } from '../../host-apps/row-projection.ts';
-import { defaultDarwinLaunchdPaths } from '../../supervisor/launchd-managed-plist.ts';
 import {
   NODE_TARGET_LOG_PAGE_SCHEMA_ID,
   type NodeTargetLogLine,
@@ -26,12 +29,6 @@ import {
   targetLogBindingDigest,
 } from './target-log-cursor.ts';
 
-const PROFILE_RELATIVE_SUFFIX = '/etc/stitchdevkit/apps-profile.json';
-const DARWIN_PROFILE_RELATIVE_SUFFIXES = [
-  '/Library/Application Support/StitchDevKit/apps/profile.json',
-  '/Library/Application Support/stitchdevkit/apps-profile.json',
-];
-
 type ResolvedTargetLogBinding =
   | { readonly kind: 'journal'; readonly unit: string; readonly namespace: string | null }
   | {
@@ -40,41 +37,6 @@ type ResolvedTargetLogBinding =
       readonly namespace: null;
       readonly logPath: string;
     };
-
-function inferSystemdUnitDirForTargetLog(input: {
-  readonly profileFile?: string;
-  readonly systemdUnitDir?: string | null;
-}): string | null {
-  if (input.systemdUnitDir !== undefined) return input.systemdUnitDir;
-  if (input.profileFile === undefined) {
-    return path.join(nodeTargetRoot({}), 'etc/systemd/system');
-  }
-  const normalized = path.resolve(input.profileFile);
-  if (normalized.endsWith(PROFILE_RELATIVE_SUFFIX)) {
-    const impliedRoot =
-      normalized.slice(0, -PROFILE_RELATIVE_SUFFIX.length) || path.posix.sep;
-    return path.join(impliedRoot, 'etc/systemd/system');
-  }
-  return null;
-}
-
-function inferLaunchdAgentsDirForTargetLog(input: {
-  readonly profileFile?: string;
-  readonly launchdAgentsDir?: string | null;
-}): string | null {
-  if (input.launchdAgentsDir !== undefined) return input.launchdAgentsDir;
-  if (input.profileFile !== undefined) {
-    const normalized = path.resolve(input.profileFile);
-    for (const suffix of DARWIN_PROFILE_RELATIVE_SUFFIXES) {
-      if (normalized.endsWith(suffix)) {
-        const impliedHome = normalized.slice(0, -suffix.length) || path.posix.sep;
-        return path.join(impliedHome, 'Library/LaunchAgents');
-      }
-    }
-    return null;
-  }
-  return defaultDarwinLaunchdPaths().agentsDir;
-}
 
 function matchesDevStandSelector(
   selectorInput: NodeTargetLogSelector,
@@ -166,12 +128,7 @@ export async function resolveDeclaredTargetLogBinding(
 
   const effectivePlatform = options.platform ?? process.platform;
   if (effectivePlatform === 'darwin' || options.launchdAgentsDir !== undefined) {
-    const launchdAgentsDir = inferLaunchdAgentsDirForTargetLog({
-      ...(options.profileFile !== undefined ? { profileFile: options.profileFile } : {}),
-      ...(options.launchdAgentsDir !== undefined
-        ? { launchdAgentsDir: options.launchdAgentsDir }
-        : {}),
-    });
+    const launchdAgentsDir = launchdAgentsDirectory(options);
     if (launchdAgentsDir !== null) {
       const discovered = await discoverManagedLaunchdDevStands({ launchdAgentsDir });
       const eligible = discovered.entries.filter(
@@ -193,14 +150,10 @@ export async function resolveDeclaredTargetLogBinding(
       }
     }
   } else if (options.profileFile !== undefined || options.systemdUnitDir !== undefined) {
-    const systemdUnitDir = inferSystemdUnitDirForTargetLog({
-      ...(options.profileFile !== undefined ? { profileFile: options.profileFile } : {}),
-      ...(options.systemdUnitDir !== undefined
-        ? { systemdUnitDir: options.systemdUnitDir }
-        : {}),
-    });
+    const systemdUnitDir = systemdUnitDirectory(options);
     const discovered = await discoverManagedSystemdDevStands({
-      profileFile: options.profileFile ?? '/etc/stitchdevkit/apps-profile.json',
+      profileFile:
+        options.profileFile ?? hostAppsPlatformPaths({ platform: 'linux' }).profileFile,
       systemdUnitDir,
     });
     const eligible = discovered.entries.filter(

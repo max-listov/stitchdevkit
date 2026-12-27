@@ -40,8 +40,8 @@ describe('stand pause records, permissions and compatibility', () => {
       const policyDirectory = path.join(root, 'policy');
       await mkdir(policyDirectory, { recursive: true });
       await writeFile(
-        path.join(policyDirectory, 'release-memory.json'),
-        ${JSON.stringify(`${JSON.stringify(POLICY)}\n`)},
+        path.join(policyDirectory, 'settings.json'),
+        ${JSON.stringify(JSON.stringify({ 'pause-stands': Object.fromEntries(POLICY.pauseSystemd.map(({ unit, reason }) => [unit, reason])) }))},
       );
       const online = new Set(['dev-frontend.service']);
       const session = await pauseStandsForRun({

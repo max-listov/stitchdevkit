@@ -2,8 +2,10 @@ import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { absolutePath } from '../../../src/absolute-path.ts';
 import { ActorSchema, parseActorSpec } from '../../../src/actor.ts';
-import { canonicalDigest, GitShaSchema, Sha256HexSchema } from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
 import { ReleaseOperatorTimingSchema } from '../../../src/release-observability.ts';
+import { GitShaSchema, Sha256HexSchema } from '../../../src/wire-primitives.ts';
+import { ReleaseInvocationIdSchema } from '../contract/observation.ts';
 import { PortVariableKeySchema } from '../contract/port-variable.ts';
 import type { ReleaseProject } from '../contract/project.ts';
 import { ReleaseProjectSchema } from '../contract/project-validation.ts';
@@ -18,11 +20,7 @@ import {
   ReleaseLifecycleTopicSchema,
 } from '../release/lifecycle-notification.ts';
 import { releaseProbeDependencyClosure } from '../release/probe-selection.ts';
-import {
-  ReleaseCommandSchema,
-  ReleaseInvocationIdSchema,
-  TransportGateEvidenceSchema,
-} from './schema-core.ts';
+import { ReleaseCommandSchema, TransportGateEvidenceSchema } from './schema-core.ts';
 
 export const ReleaseOptionsSchema = z
   .object({

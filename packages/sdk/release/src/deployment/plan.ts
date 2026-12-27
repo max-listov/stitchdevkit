@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { Sha256HexSchema } from '../../../src/index.ts';
+import { Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import { resolveBuildMode } from '../build/build-mode.ts';
 import type { EnvironmentFileState } from '../build/environment-file-state.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';

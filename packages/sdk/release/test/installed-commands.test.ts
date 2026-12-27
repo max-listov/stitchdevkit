@@ -25,7 +25,7 @@ async function isolatedNode(): Promise<{ nodeRoot: string; stateRoot: string }> 
   const nodeRoot = await tempRoot('devkit-installed-commands-');
   const stateRoot = path.join(nodeRoot, 'var/lib/stitchdevkit/apps');
   await mkdir(stateRoot, { recursive: true });
-  const profileFile = path.join(nodeRoot, 'etc/stitchdevkit/apps-profile.json');
+  const profileFile = path.join(nodeRoot, 'etc/stitchdevkit/profile.json');
   await mkdir(path.dirname(profileFile), { recursive: true });
   await writeFile(
     profileFile,
@@ -131,8 +131,7 @@ describe('every installed command answers when it is run', () => {
     'node-log-rotate': [],
     /* Read-only status of dev stands: an isolated node declares none and prints JSON. */
     'node-dev-stand': ['status', '--json'],
-    /* Inspecting active node policy on an isolated node: prints absent files and writes nothing. */
-    'node-policy': ['show'],
+    'node-run-queue': [],
     /* Read-only stand pause inspection on an isolated node: reports unmanaged and writes nothing. */
     'node-stand-pauses-read': [],
     /* A read of retention state: an isolated node's catalog names no deployment, so no root is read. */
@@ -303,9 +302,7 @@ describe('every installed command answers when it is run', () => {
         '--hold and --unhold are opposites',
       ],
       ['node-unit-declare', [], 'takes exactly one of --declaration, --remove'],
-      ['node-policy', [], 'subcommand is required'],
-      ['node-policy', ['write'], 'write requires --from <directory> or --file <file>'],
-      ['node-policy', ['set'], 'set requires at least one'],
+      ['node-run-queue', ['raise'], 'name one of --project and --run'],
       [
         'node-unit-declare',
         ['--remove', 'r'.repeat(201)],
@@ -488,7 +485,7 @@ describe('the retirement command retires', () => {
   test('builds the node its own driver from the profile and the catalog', async () => {
     const node = await isolatedNode();
     const driver = await createInstalledDeploymentRetirementDriver({
-      profileFile: path.join(node.nodeRoot, 'etc/stitchdevkit/apps-profile.json'),
+      profileFile: path.join(node.nodeRoot, 'etc/stitchdevkit/profile.json'),
       stateRoot: node.stateRoot,
       capture: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
     });
@@ -555,7 +552,7 @@ describe('the retirement command retires', () => {
     );
     const commands: string[] = [];
     const driver = await createInstalledDeploymentRetirementDriver({
-      profileFile: path.join(node.nodeRoot, 'etc/stitchdevkit/apps-profile.json'),
+      profileFile: path.join(node.nodeRoot, 'etc/stitchdevkit/profile.json'),
       stateRoot: node.stateRoot,
       catalogFile,
       capture: async ({ command, args }) => {

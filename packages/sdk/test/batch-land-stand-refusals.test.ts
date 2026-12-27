@@ -4,14 +4,14 @@ import path from 'node:path';
 import { z } from 'zod';
 import { runUnprivileged } from '../../../test/fixtures/as-unprivileged.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
+import { BatchLandReportSchema } from '../src/batch-land/contract.ts';
+import { landPreparedBatch } from '../src/batch-land/land.ts';
+import { prepareBatchLandManifest } from '../src/batch-land/prepare.ts';
 import {
   BatchLandDevStandDeclarationSchema,
-  BatchLandReportSchema,
   DESKTOP_DEV_STACK_FILE,
   DEV_STAND_DECLARATION_FILE,
-  landPreparedBatch,
-  prepareBatchLandManifest,
-} from '../src/batch-land/index.ts';
+} from '../src/batch-land/stand-contract.ts';
 import { writeBatchTree } from './fixtures/batch-land-helpers.ts';
 
 const temp = temporaryRoots();

@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { GitShaSchema, Sha256HexSchema, UtcInstantSchema } from '../../../src/index.ts';
+import {
+  GitShaSchema,
+  Sha256HexSchema,
+  UtcInstantSchema,
+} from '../../../src/wire-primitives.ts';
 import { HostAppFailureEventCursorSchema } from '../node/read/read-cursors.ts';
 import { createCursorStore, MAX_CURSOR_FILES } from './cursor-store.ts';
 

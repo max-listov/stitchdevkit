@@ -1,6 +1,6 @@
 import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
-import type { runFiniteCommand } from '../../../../src/index.ts';
+import type { runFiniteCommand } from '../../../../src/command.ts';
 import type { RuntimeThirdParty } from '../../contract/runtime-attribution.ts';
 import { hostOutputText, RUNTIME_HOST_OUTPUT_MAX_BYTES } from '../logs/host-output.ts';
 

@@ -1,7 +1,17 @@
 import { describe, expect, test } from 'bun:test';
-import { chmod, mkdir, symlink, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import path from 'node:path';
 import { absentPath, temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { sha256Hex } from '../../src/canonical-json.ts';
+import { writeFileExactMode } from '../../src/exact-mode-file.ts';
 import { runHostAppsCli } from '../src/apps/cli.ts';
 import { runDevkitDev } from '../src/dev-stand/bin.ts';
 import { DevStandDeclarationSchema } from '../src/dev-stand/contract.ts';
@@ -39,6 +49,7 @@ import {
   defaultSnapshot,
   okOutcome,
 } from './fixtures/dev-stand-launcher-host.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -135,6 +146,7 @@ describe('quick-run contract, deterministic naming, and pure rendering', () => {
       group: 'devgroup',
       env: { LOG_LEVEL: 'info' },
       envFile: '/srv/demo/.env',
+      environmentPlace: '/var/lib/devkit/quick-run-environment/probe',
       port: 4010,
       memoryMb: 512,
       cpuPercent: 100,
@@ -146,9 +158,15 @@ describe('quick-run contract, deterministic naming, and pure rendering', () => {
     expect(rendered.contents).toContain('User=devuser');
     expect(rendered.contents).toContain('Group=devgroup');
     expect(rendered.contents).toContain('WorkingDirectory=/srv/demo');
-    expect(rendered.contents).toContain('EnvironmentFile=/srv/demo/.env');
-    expect(rendered.contents).toContain('Environment="PORT=4010"');
-    expect(rendered.contents).toContain('Environment="LOG_LEVEL=info"');
+    const { environmentFile } = rendered;
+    if (environmentFile === null) throw new Error('named values got no file');
+    expect(environmentFile.contents).toContain('PORT="4010"');
+    expect(environmentFile.contents).toContain('LOG_LEVEL="info"');
+    /* systemd takes the last file that names a value, and any file over `Environment=`. */
+    expect(rendered.contents).toContain(
+      `EnvironmentFile=/srv/demo/.env\nEnvironmentFile=${environmentFile.path}\n`,
+    );
+    expect(rendered.contents).not.toContain('Environment="PORT=');
     expect(rendered.contents).toContain('Restart=on-failure');
     expect(rendered.contents).toContain('RestartSteps=5');
     expect(rendered.contents).toContain('RestartMaxDelaySec=60000ms');
@@ -263,16 +281,12 @@ describe('quick-run lifecycle, node defaults, CLI dispatch, export, and host-app
     await writeFile(envFile, 'SECRET_KEY=demo\n');
     await chmod(envFile, 0o644);
 
-    await writeFile(
-      path.join(host.policyDir, 'node-profile.json'),
-      JSON.stringify({
-        schema: 'node-profile/v1',
-        appsRoot: '/srv',
-        envRoot: '/etc',
-        service: { user: 'devuser', group: 'devgroup' },
-        defaults: { memoryMb: 384, cpuPercent: 75 },
-      }),
-    );
+    await writeNodeSettings(host.policyDir, {
+      'apps-root': '/srv',
+      'env-root': '/etc',
+      'app-account': { user: 'devuser', group: 'devgroup' },
+      'app-budget': { memoryMb: 384, cpuPercent: 75 },
+    });
 
     // Start via `devkit process run` with NO devkit.dev.ts in the project
     const runOut: string[] = [];
@@ -543,7 +557,7 @@ describe('quick-run lifecycle, node defaults, CLI dispatch, export, and host-app
       readUptimeSeconds: async () => 200,
     });
     const operator = withSystemdDevStandsObservation(baseOperator, {
-      profileFile: path.join(host.policyDir, 'apps-profile.json'),
+      profileFile: path.join(host.policyDir, 'profile.json'),
       systemdUnitDir: host.unitDir,
       driver: fakeAppsDriver,
       now: () => new Date('2026-12-09T10:00:00.000Z'),
@@ -761,6 +775,55 @@ describe('quick-run lifecycle, node defaults, CLI dispatch, export, and host-app
         'quick-run-args-invalid',
       );
     }
+  });
+
+  test('the values of --env lie in a file of their own beside --env-file, through update and delete', async () => {
+    const { host } = await createQuickRunMockHost();
+    await writeFileExactMode(path.join(host.repoRoot, 'bot.ts'), 'void 0;\n', {
+      mode: 0o644,
+    });
+    await writeFileExactMode(path.join(host.repoRoot, '.env'), 'MODE=file\n', {
+      mode: 0o644,
+    });
+    const run = async (...args: string[]) =>
+      expect(
+        await runQuickRunCli({
+          cwd: host.repoRoot,
+          args,
+          driver: host.driver,
+          write: () => {},
+        }),
+      ).toBe(0);
+    const unitPath = path.join(host.unitDir, 'mode-bot.service');
+    const place = path.join(host.stateRoot, 'quick-run-environment/mode-bot');
+    const values = async () =>
+      Promise.all(
+        (await readdir(place)).map((name) => readFile(path.join(place, name), 'utf8')),
+      );
+    const start = ['run', '--name', 'mode-bot', '--user', 'devuser'];
+    await run(...start, '--env', 'MODE=named', '--env-file', '.env', './bot.ts');
+    expect(await values()).toEqual(['MODE="named"\n']);
+
+    /* A unit an earlier version wrote names the values in `Environment=`; an update moves them. */
+    const [name] = await readdir(place);
+    const current = await readFile(unitPath, 'utf8');
+    const earlier = current
+      .replace(`EnvironmentFile=${path.join(place, name ?? '')}\n`, '')
+      .replace('Environment="PATH=', 'Environment="MODE=named"\nEnvironment="PATH=')
+      .replace(/Digest=.*\n$/u, '');
+    await writeFile(unitPath, `${earlier}Digest=${sha256Hex(earlier)}\n`);
+    await rm(place, { recursive: true });
+    await run('update', 'mode-bot', '--memory-mb', '300');
+    expect(await values()).toEqual(['MODE="named"\n']);
+
+    await run('update', 'mode-bot', '--env', 'MODE=changed');
+    expect(await values()).toEqual(['MODE="changed"\n']);
+    /* Without a file of the project nothing could win over the unit, so it names them itself. */
+    await run('update', 'mode-bot', '--clear-env-file');
+    expect(await values()).toEqual([]);
+    expect(await readFile(unitPath, 'utf8')).toContain('Environment="MODE=changed"');
+    await run('delete', 'mode-bot');
+    expect(await readdir(path.dirname(place))).toEqual([]);
   });
 
   test('supports --stop-timeout-ms on Linux systemd, displays it in status, preserves it in export, and reads legacy units without StopTimeoutMs', async () => {

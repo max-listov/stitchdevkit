@@ -1220,7 +1220,7 @@ describe('host apps operator', () => {
       eventsFile,
       driver: driver(new Map([['alpha.service', 'active']]), []),
     });
-    expect(operator.restart('alpha/web')).rejects.toThrow();
+    await expect(operator.restart('alpha/web')).rejects.toThrow();
     const pending = JSON.parse(
       await readFile(path.join(root, 'pending-restarts.json'), 'utf8'),
     );

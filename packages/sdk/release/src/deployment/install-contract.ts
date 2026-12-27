@@ -1,9 +1,12 @@
 import { z } from 'zod';
 import { AbsolutePathSchema } from '../../../src/absolute-path.ts';
-import { canonicalDigest, GitShaSchema, Sha256HexSchema } from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
+import { GitShaSchema, Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import { ArtifactIdentitySchema } from '../artifact/artifact-identity-contract.ts';
-import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
-import { ReleaseInvocationIdSchema } from '../engine/schema-core.ts';
+import {
+  ReleaseInvocationIdSchema,
+  ReleaseObservationIdentitySchema,
+} from '../contract/observation.ts';
 import { ReleaseNodeIdSchema } from '../node/identity.ts';
 import { ComponentReleasePlanSchema } from '../plan/component-plan-contract.ts';
 import { ProductPublicationSchema } from '../product/product-release-contract.ts';

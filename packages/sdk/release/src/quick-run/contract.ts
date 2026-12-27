@@ -14,10 +14,10 @@ import {
   LoopbackReadinessUrlSchema,
 } from '../dev-stand/platform-schemas.ts';
 
-/** Default memory limit (MiB) when neither CLI nor `node-profile.json` sets one. */
+/** Default memory limit (MiB) when neither CLI nor the setting `app-budget` gives one. */
 export const DEFAULT_QUICK_RUN_MEMORY_MB = 512;
 
-/** Default CPU quota (%) when neither CLI nor `node-profile.json` sets one. */
+/** Default CPU quota (%) when neither CLI nor the setting `app-budget` gives one. */
 export const DEFAULT_QUICK_RUN_CPU_PERCENT = 100;
 
 /** Minimum graceful stop timeout (ms) accepted for a quick-run service. */
@@ -266,7 +266,7 @@ export function assertQuickRunName(raw: string): string {
 }
 
 /** Whether a string contains control bytes or a trailing backslash unsafe for systemd units. */
-export function hasUnsafeUnitControlChars(value: string): boolean {
+function hasUnsafeUnitControlChars(value: string): boolean {
   return /[\0\r\n]/.test(value) || value.endsWith('\\');
 }
 

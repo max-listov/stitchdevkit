@@ -9,7 +9,7 @@ import {
 } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import { until } from '../../../test/fixtures/until.ts';
-import { accountRunQueueStateRoot } from '../release/src/node/run-queue-policy.ts';
+import { stageRunQueue } from '../release/test/fixtures/node-settings.ts';
 import { createTestOrigin, signedTestRecord } from './fixtures/signed-origin.ts';
 
 const tempRoot = temporaryRoots();
@@ -94,7 +94,7 @@ test('--gate runs the declared gate once and prints the state it leaves, and a f
 
 /*
  * The gate's own tests run inside a gate, which names its held run to them, so the path outside a
- * place was never taken: there `--gate` starts itself through `devkit-run`, and on a node
+ * place was never taken: there `--gate` starts itself through `devkit run`, and on a node
  * without an envelope the copy it started did the same again, without end — the release smoke's
  * consumer hung on it for its whole deadline.
  */
@@ -115,7 +115,7 @@ test('outside a run place on a node without an envelope --gate runs the gate onc
   expect(await readFile(runs, 'utf8')).toBe('run\n');
 }, 120_000);
 
-test('--gate strips inherited Bun inspector variables both through devkit-run admission and direct execution', async () => {
+test('--gate strips inherited Bun inspector variables both through devkit run admission and direct execution', async () => {
   const workspace = await tempRoot('devkit-verify-gate-inspector-');
   const modes: readonly ('admitted-via-devkit-run' | 'direct')[] = [
     'admitted-via-devkit-run',
@@ -268,19 +268,11 @@ function outsideAnyPlace(nodeRoot: string): Record<string, string> {
 }
 
 /**
- * The node's one run place, held by a real `devkit-run` under an account queue policy until the
- * test lets it go: the policy grants one place, so whoever asks next stands in the line.
+ * The node's one run place, held by a real `devkit run` under a queue without a budget until the
+ * test lets it go: the node grants one place, so whoever asks next stands in the line.
  */
 async function holdTheOnlyPlace(nodeRoot: string) {
-  /* Where the node reads the account's policy: its passwd home, which is not `$HOME` under a gate account. */
-  const state = await accountRunQueueStateRoot({ DEVKIT_NODE_ROOT: nodeRoot });
-  if (state === null)
-    throw new Error('this account has no passwd entry for a queue policy');
-  await mkdir(state, { recursive: true });
-  await writeFile(
-    path.join(state, 'run-queue-policy.json'),
-    JSON.stringify({ schema: 'node-run-queue/v1', concurrentRuns: 1 }),
-  );
+  await stageRunQueue(nodeRoot, 1);
   const hold = await tempRoot('devkit-verify-place-hold-');
   const held = path.join(hold, 'held');
   const release = path.join(hold, 'release');
@@ -319,7 +311,7 @@ await until(() => Bun.file(${JSON.stringify(release)}).exists(), 300_000);
   };
 }
 
-/** `devkit-verify --gate` started outside any place, and whether it ended within `boundMs`. */
+/** `devkit verify --gate` started outside any place, and whether it ended within `boundMs`. */
 async function verifyWithin(consumer: string, nodeRoot: string, boundMs: number) {
   const child = spawnUnderTest([process.execPath, CLI, '--gate', consumer], {
     cwd: consumer,
@@ -382,7 +374,7 @@ test('a reused gate answers without waiting for a held place, and a changed tree
   expect(ran.exitCode, ran.stderr).toBe(0);
   expect(JSON.parse(ran.stdout).gates).toBe('executed');
   const why = ran.stderr.indexOf(
-    'devkit-verify: the gate runs: gate-impacting source changed',
+    'devkit verify: the gate runs: gate-impacting source changed',
   );
   expect(why, ran.stderr).toBeGreaterThanOrEqual(0);
   expect(ran.stderr.indexOf('waiting for a run place'), ran.stderr).toBeGreaterThan(why);

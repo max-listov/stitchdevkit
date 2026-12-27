@@ -6,8 +6,9 @@ import {
   writeFileAtomic,
 } from 'stitchkit/files';
 import { z } from 'zod';
-import { mkdirExactMode, UtcInstantSchema } from '../../../../src/index.ts';
+import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
 import { ReleaseVersionSchema } from '../../../../src/release-version.ts';
+import { UtcInstantSchema } from '../../../../src/wire-primitives.ts';
 
 export const NodeSurfaceHoldSchema = z.strictObject({
   schema: z.literal('node-surface-hold/v1'),

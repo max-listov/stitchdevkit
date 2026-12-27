@@ -26,7 +26,7 @@ records, preserve source provenance and leave append-only historical journals in
 `verifyRepositoryContentReceipt`, `derivePrivateSourceNames`, `findPairedSourceCheckout`, and
 `inspectClientSourceNames`; the passport they read comes from
 `stitchdevkit/quality/passport`, whose browser-safe schema and types also live in
-`stitchdevkit/quality/backlog/browser`. Private workspaces run `devkit-quality client-source-names`
+`stitchdevkit/quality/backlog/browser`. Private workspaces run `devkit quality client-source-names`
 to scan their paired client source checkout (or explicit client-relative paths) for private
 repository keys, `<repo>/<top>` paths, and dated document names without printing the derived list
 on clean runs or writing into the client tree.
@@ -65,13 +65,13 @@ Frontmatter parsing stays enabled, and Markdown lint is independent of formattin
 Formatting of TypeScript and other supported source languages remains enabled.
 
 ```bash
-devkit-quality policy-profile packages
+devkit quality policy-profile packages
 ```
 
 `policy-profile` is read-only unless `--write` is supplied. It names the rules added by the
 next profile, the current violation count and every affected file. To finish a core-to-strict
 migration, extend `stitchdevkit/quality/biome`, change the passport profile to `strict`, then
-delete local copies of core rules such as `useImportsFirst`; `devkit-quality policy`
+delete local copies of core rules such as `useImportsFirst`; `devkit quality policy`
 refuses a declared profile that the resolved config does not run.
 
 ### Connecting a profile
@@ -99,9 +99,10 @@ for the profile (`code-rules`).
 
 The optional Tailwind preset enables only Tailwind parsing. Consumers choose exported
 plugins explicitly and keep technology-specific paths and narrow overrides in their
-own config. The `devkit-quality` CLI judges the tree on the spot and stores no report: `check`
-runs the policy, Biome, the semantic scan over `rules.scan.roots`, the TypeScript coverage of those
-roots, the import boundary and, when the passport declares its roots, the backlog.
+own config. The `devkit quality` CLI judges the tree on the spot and stores no report: `check`
+runs the policy, Biome, the search for folders with TypeScript that `rules.scan` does not declare
+([quality-adoption.md](../../../docs/architecture/quality-adoption.md#every-folder-with-source-is-declared)), the
+semantic scan over `rules.scan.roots`, the TypeScript coverage of those roots, the import boundary and, when the passport declares its roots, the backlog.
 
 The TypeScript coverage step asks the project's own compiler (`node_modules/.bin/tsc -p <config>
 --listFilesOnly`) which files each `tsconfig.json` typechecks: every config between a file under the
@@ -111,9 +112,9 @@ runtime's types. A config the compiler refuses credits nothing, and TypeScript u
 without `typescript` installed is refused.
 
 ```bash
-devkit-quality check
-devkit-quality scan packages/backend/src packages/frontend/src
-devkit-quality policy --write   # remove the values that repeat the Biome preset
+devkit quality check
+devkit quality scan packages/backend/src packages/frontend/src
+devkit quality policy --write   # remove the values that repeat the Biome preset
 ```
 
 The CLI also carries the document tools a repository would otherwise reimplement. A
@@ -122,9 +123,9 @@ clock is read inside it, so there is nowhere for a number to be typed — and a 
 task is asked where its result goes.
 
 ```bash
-devkit-quality stamp docs/backlog/in-progress/a-task.md
-devkit-quality stamp --completed docs/backlog/done/a-task.md
-devkit-quality reply-to docs/backlog/done/a-task.md
+devkit quality stamp docs/backlog/in-progress/a-task.md
+devkit quality stamp --completed docs/backlog/done/a-task.md
+devkit quality reply-to docs/backlog/done/a-task.md
 ```
 
 `stamp` refuses rather than guesses: a repeated frontmatter key, a document with no
@@ -171,11 +172,13 @@ system or device without changing repository code. A compound task takes its mai
 category or is split. An idea's maturity belongs to its stage rather than the category.
 
 Backlog checks validate present top-level YAML category values in `inbox`, `planned`,
-`in-progress` and `icebox`; `done` is excluded. The suite requires both category and priority
-by `updated` from `2026-11-04 00:00 +07:00`, even without a passport. A project declaration
-in `rules.requiredFields` replaces only the default with the same `field`, retaining its
-own threshold, basis, shape and stages. An optional nonempty `reason` explains the override
-in both the text and JSON report. An empty list does not disable the suite defaults.
+`in-progress` and `icebox`; `done` is excluded. Every open task opens with `title` and
+`description`, at most 250 characters in the last one, and carries `created`, `updated`,
+`participants`, `category` and `priority`, even without a passport
+([what every task carries](../../../docs/architecture/backlog-contract.md#what-every-task-carries)).
+A project declares in `rules.requiredFields` only what it adds: an entry that repeats the suite is
+refused, and `backlog --write` removes it. An optional nonempty `reason` explains the entry
+in both the text and JSON report. An empty list does not disable the suite requirements.
 `created` (the default basis of an explicit declaration) asks work written from its threshold;
 `updated` asks every unclosed task edited from its threshold. A task without a readable date
 cannot prove an exemption. The finding names the vocabulary, `--write` never chooses a missing
@@ -184,7 +187,7 @@ places `category` after `order`, before `tags`.
 `backlog --write` safely replaces `fix` with `bug`; it does not infer `idea`, unknown strings
 or other YAML types, and it preserves other parsed header data.
 
-`devkit-doctor --backlogs <project-root...> [--json]` inventories missing category and
+`devkit doctor --backlogs <project-root...> [--json]` inventories missing category and
 priority across explicit roots using their declared backlog layouts. Projects are ranked by
 affected tasks; counts include old unedited tasks before their next edit and icebox, excluding
 done. JSON schema is `backlog-classification/v1`; each project has task and missing-field
@@ -274,8 +277,8 @@ the explicit empty string `model: ''`, and a missing key or a `model:` with no v
 after `rules.participantIdentitySince`.
 
 ```bash
-devkit-quality stamp --participant '{"role":"implemented","harness":"Example Harness","model":"runtime-model.42","address":"peer:session/123","title":"Example session"}' docs/backlog/in-progress/a-task.md
-devkit-quality backlog . --audit-participants
+devkit quality stamp --participant '{"role":"implemented","harness":"Example Harness","model":"runtime-model.42","address":"peer:session/123","title":"Example session"}' docs/backlog/in-progress/a-task.md
+devkit quality backlog . --audit-participants
 ```
 
 JSON input preserves punctuation in names. Simple comma-separated `key=value` input is
@@ -337,7 +340,7 @@ Markdown. Paths outside the checkout, parent components (`..`) and symbolic link
 checkout are refused. The call reads
 the checkout's declaration and layout and leaves the checkout untouched.
 
-`devkit-quality backlog` validates optional `footprint` as a single-line JSON object:
+`devkit quality backlog` validates optional `footprint` as a single-line JSON object:
 
 ```yaml
 footprint: {"paths":["packages/domain/**","scripts/check.ts"],"ignoredFiles":"exclude-git-ignored"}
@@ -353,7 +356,7 @@ The validator performs no Git or filesystem mutation. Physical-checkout symlink 
 reservations and before/after evidence belong to the consuming runtime. A declaration is not
 a sandbox, permission to commit, or proof of which actor changed a shared checkout.
 
-`devkit-quality backlog` also validates optional `release-requirements`. Every entry
+`devkit quality backlog` also validates optional `release-requirements`. Every entry
 must carry exact `task`, `project`, `registry`, `package` and SemVer `version` coordinates,
 and `task` must already be an exact `depends-on` or declared legacy `blocked-by` edge.
 The field strengthens a dependency with publication identity; it never creates an implicit edge.
@@ -403,7 +406,7 @@ topology. Distribution happens only as part of one StitchDevKit release suite.
 
 ## Runtime
 
-`devkit-quality` is a Bun command. The library entries are ES modules that load and run
+`devkit quality` is a Bun command. The library entries are ES modules that load and run
 under Node 24 as well as Bun: every `stitchdevkit/quality` module subpath imports, and
 `createQualityReport` and `verifyQualityReport` produce the same digests under both runtimes
 (the default package root is the installed one, taken from `import.meta.url`). The readers
@@ -412,15 +415,15 @@ that parse Markdown frontmatter or read files through Bun built-ins — `Bun.YAM
 
 ## Rule links
 
-`devkit-quality rule-links [root]` reads `layout.ruleFiles` from `.passport.json` — `{ "files": ["CLAUDE.md"], "linkRoots": ["docs", "src"] }` — and requires every path a rule file quotes in backticks under one of the roots to exist. A dead one is `rule-link-missing` with its file and line; a declared rule file that is gone is `rule-file-missing`. A span with a space, `*`, `<…>`, `{…}` or `$` is a template or a command, not a path; a `:line` or `#anchor` suffix names a place inside the file. A repository that declares no rule files exits 2, so a check with nothing to read is not mistaken for a clean one.
+`devkit quality rule-links [root]` reads `layout.ruleFiles` from `.passport.json` — `{ "files": ["CLAUDE.md"], "linkRoots": ["docs", "src"] }` — and requires every path a rule file quotes in backticks under one of the roots to exist. A dead one is `rule-link-missing` with its file and line; a declared rule file that is gone is `rule-file-missing`. A span with a space, `*`, `<…>`, `{…}` or `$` is a template or a command, not a path; a `:line` or `#anchor` suffix names a place inside the file. A repository that declares no rule files exits 2, so a check with nothing to read is not mistaken for a clean one.
 
 ## Unused dependencies
 
-`devkit-quality unused-deps [workspace]` reports, for each package under `packages/`, the dependencies nothing references: no import, no command the dependency installs (its `bin`, read from the installed manifest) run from a script of the package or of the root, and no mention in a script or a root config. A dependency only the workspace root imports is listed as declared in the wrong package rather than as unused.
+`devkit quality unused-deps [workspace]` reports, for each package under `packages/`, the dependencies nothing references: no import, no command the dependency installs (its `bin`, read from the installed manifest) run from a script of the package or of the root, and no mention in a script or a root config. A dependency only the workspace root imports is listed as declared in the wrong package rather than as unused.
 
 ## Workspace package versions
 
-`devkit-quality workspace-versions [root]` (also run automatically inside `devkit-quality check` for any repository with root `workspaces`) enforces a single product version across a monorepo: a private workspace subpackage (`"private": true`) declaring `"version"` fails the gate with its exact `package.json` path unless declared in `.passport.json` under `rules.workspaceVersions.allow` as `{ "path": "packages/cli", "reason": "..." }`. Stale allowlist entries matching no versioned workspace package also fail. A subpackage that is not private may carry `"version"` without an allowlist entry only when that version is the root's (it is the product) or it declares `publishConfig` (it is published on its own); any other versioned subpackage fails, `exports` notwithstanding. Members are read from the root's `workspaces`, so a member under `build/` or `dist/` is checked too.
+`devkit quality workspace-versions [root]` (also run automatically inside `devkit quality check` for any repository with root `workspaces`) enforces a single product version across a monorepo: a private workspace subpackage (`"private": true`) declaring `"version"` fails the gate with its exact `package.json` path unless declared in `.passport.json` under `rules.workspaceVersions.allow` as `{ "path": "packages/cli", "reason": "..." }`. Stale allowlist entries matching no versioned workspace package also fail. A subpackage that is not private may carry `"version"` without an allowlist entry only when that version is the root's (it is the product) or it declares `publishConfig` (it is published on its own); any other versioned subpackage fails, `exports` notwithstanding. Members are read from the root's `workspaces`, so a member under `build/` or `dist/` is checked too.
 
 ## Legacy Zod forms
 
@@ -480,21 +483,21 @@ Imports in `.vue`, `.svelte`, `.astro` and `.mdx` files count, and so do the imp
 
 ## Locale keys
 
-`locale-key-parity` runs in `devkit-quality check` for the catalogs `rules.i18n.catalogs` declares: each locale of a catalog (`<root>/<locale>/<name>.json` or `<root>/<locale>.json`) holds the keys of the reference locale, flattened to dotted paths — a key one language lacks shows the reader the raw key, and a key only one language holds is a translation nobody reads. Without `reference` each locale is compared with every key the catalog holds. A missing file is named, and a catalog of fewer than two locales is refused rather than left silent.
+`locale-key-parity` runs in `devkit quality check` for the catalogs `rules.i18n.catalogs` declares: each locale of a catalog (`<root>/<locale>/<name>.json` or `<root>/<locale>.json`) holds the keys of the reference locale, flattened to dotted paths — a key one language lacks shows the reader the raw key, and a key only one language holds is a translation nobody reads. Without `reference` each locale is compared with every key the catalog holds. A missing file is named, and a catalog of fewer than two locales is refused rather than left silent.
 
 ## Calendar release version time zone
 
-`non-utc-release-version-zone` (blocking, ceiling `0`) runs in the shared semantic scanner (`devkit-quality check` / `scan`) across `rules.scan.roots` and any `scripts/release/` directory even when `scripts/` is outside `rules.scan.roots`. It flags non-UTC `timeZone` literals in calendar `versionStrategy` / `planCalendarVersion` declarations (including local `const` bindings) and secondary non-UTC release/version day literals (`RELEASE_*TIME_?ZONE` / `VERSION_*TIME_?ZONE` or non-UTC `Intl.DateTimeFormat`/`toLocaleDateString` calls inside release/version-day files or functions), while skipping test files, test fixture directories (`test/`, `tests/`, `__tests__/`), `.d.*` declarations and unrelated business time zones.
+`non-utc-release-version-zone` (blocking, ceiling `0`) runs in the shared semantic scanner (`devkit quality check` / `scan`) across `rules.scan.roots` and any `scripts/release/` directory even when `scripts/` is outside `rules.scan.roots`. It flags non-UTC `timeZone` literals in calendar `versionStrategy` / `planCalendarVersion` declarations (including local `const` bindings) and secondary non-UTC release/version day literals (`RELEASE_*TIME_?ZONE` / `VERSION_*TIME_?ZONE` or non-UTC `Intl.DateTimeFormat`/`toLocaleDateString` calls inside release/version-day files or functions), while skipping test files, test fixture directories (`test/`, `tests/`, `__tests__/`), `.d.*` declarations and unrelated business time zones.
 
 ## CJS path globals in ESM sources
 
-`no-cjs-dirname-filename` (blocking, ceiling `0`) runs in the shared semantic scanner (`devkit-quality check` / `scan`) over ESM source modules (`.mts`/`.mjs`, `.ts`/`.tsx` unless the nearest `package.json` declares `"type": "commonjs"`, and `.js`/`.jsx` when the nearest `package.json` declares `"type": "module"`, excluding non-ESM classic browser scripts under `public/`). It flags free runtime references to `__dirname` and `__filename` (including `typeof __dirname`, which `bun build --target bun` still replaces with a literal absolute build path) while skipping `.cjs`/`.cts`, `.d.*` declarations, test and test-support files (`*.test.*`, `*.spec.*`, `test/`, `tests/`, `__tests__/`, `fixtures/`), lexically or `var`-shadowed bindings, non-computed member properties (`globalThis.__dirname`), non-computed object/class keys, string literals and pure TypeScript type positions (`type T = typeof __dirname`). Intentional exceptions require `// cjs-dirname: <reason>` attached to the reference or enclosing statement, and an idle `// cjs-dirname:` marker that excuses no reference is refused.
+`no-cjs-dirname-filename` (blocking, ceiling `0`) runs in the shared semantic scanner (`devkit quality check` / `scan`) over ESM source modules (`.mts`/`.mjs`, `.ts`/`.tsx` unless the nearest `package.json` declares `"type": "commonjs"`, and `.js`/`.jsx` when the nearest `package.json` declares `"type": "module"`, excluding non-ESM classic browser scripts under `public/`). It flags free runtime references to `__dirname` and `__filename` (including `typeof __dirname`, which `bun build --target bun` still replaces with a literal absolute build path) while skipping `.cjs`/`.cts`, `.d.*` declarations, test and test-support files (`*.test.*`, `*.spec.*`, `test/`, `tests/`, `__tests__/`, `fixtures/`), lexically or `var`-shadowed bindings, non-computed member properties (`globalThis.__dirname`), non-computed object/class keys, string literals and pure TypeScript type positions (`type T = typeof __dirname`). Intentional exceptions require `// cjs-dirname: <reason>` attached to the reference or enclosing statement, and an idle `// cjs-dirname:` marker that excuses no reference is refused.
 
 ## Owner leaks and private names
 
-`devkit-quality check` (and standalone `devkit-quality owner-leaks`) enforces two complementary leak checks without storing any private words, hostnames, device names, or LAN subnets in product repositories or in `stitchdevkit`:
+`devkit quality check` (and standalone `devkit quality owner-leaks`) enforces two complementary leak checks without storing any private words, hostnames, device names, or LAN subnets in product repositories or in `stitchdevkit`:
 
-1. **Structural `owner-home-path` (Layer 1, enabled by default with ceiling `0`):** runs automatically inside `devkit-quality check` for every repository whose `.passport.json` does not declare `identity.policy: "own-private"` (covering `public-source`, `client-source`, and product repositories that omit `identity.policy`). It scans `rules.scan.roots` plus `docs/` (when `docs/` is not a backlog root) for real OS home paths (macOS `/Users`, Windows `C:\Users`, `file:///home`, and Linux `/home` with home subdirectories), allowing synthetic placeholder usernames (`tester`, `example`, `example-user`, `fixture-user`, `someone`, `builder`, `alice`, `bob`, `user`, `dev`, `runner`, `ci`, `agent`, etc.), HTTP(S) URL pathnames, and web/API routes under `/home` (for example `/home/devices`). Genuine test fixtures for privacy scanners may attach `// owner-home-path: <reason>` on the matching line or immediately above it (an idle exemption is refused); temporary repo-level migration waivers use `rules.deferred["owner-home-path"]` in `.passport.json`.
+1. **Structural `owner-home-path` (Layer 1, enabled by default with ceiling `0`):** runs automatically inside `devkit quality check` for every repository whose `.passport.json` does not declare `identity.policy: "own-private"` (covering `public-source`, `client-source`, and product repositories that omit `identity.policy`). It scans `rules.scan.roots` plus `docs/` (when `docs/` is not a backlog root) for real OS home paths (macOS `/Users`, Windows `C:\Users`, `file:///home`, and Linux `/home` with home subdirectories), allowing synthetic placeholder usernames (`tester`, `example`, `example-user`, `fixture-user`, `someone`, `builder`, `alice`, `bob`, `user`, `dev`, `runner`, `ci`, `agent`, etc.), HTTP(S) URL pathnames, and web/API routes under `/home` (for example `/home/devices`). Genuine test fixtures for privacy scanners may attach `// owner-home-path: <reason>` on the matching line or immediately above it (an idle exemption is refused); temporary repo-level migration waivers use `rules.deferred["owner-home-path"]` in `.passport.json`.
 2. **External private dictionary `private-name` (Layer 2, opt-in via `--private-names <file>` or `DEVKIT_PRIVATE_NAMES=<file>`):** reads a newline-delimited dictionary file stored outside the product repository (for example, in the companion private `-dev` workspace):
    - Blank lines and `# ...` comments are ignored.
    - Bare entries match case-insensitively as whole words (Unicode word boundaries, so `HomeTV` matches `hometv` without matching `myhometv2`).
@@ -503,19 +506,19 @@ Imports in `.vue`, `.svelte`, `.astro` and `.mdx` files count, and so do the imp
 
 ```bash
 # Full check from a product checkout with an external dictionary stored in the private companion workspace
-DEVKIT_PRIVATE_NAMES=../my-app-dev/tools/private-names.txt devkit-quality check
-devkit-quality check --private-names ../my-app-dev/tools/private-names.txt
+DEVKIT_PRIVATE_NAMES=../my-app-dev/tools/private-names.txt devkit quality check
+devkit quality check --private-names ../my-app-dev/tools/private-names.txt
 
 # Standalone scan (whole repo or changed files from git diff)
-devkit-quality owner-leaks --root ../my-app --private-names tools/private-names.txt
-devkit-quality owner-leaks --root ../my-app --private-names tools/private-names.txt --json src/a.ts src/b.ts
+devkit quality owner-leaks --root ../my-app --private-names tools/private-names.txt
+devkit quality owner-leaks --root ../my-app --private-names tools/private-names.txt --json src/a.ts src/b.ts
 ```
 
-Projects that previously maintained local `owner-home-path` and `private-reference` counters (such as a local `scripts/code-shape-counters.ts` duplicate) can remove them once `devkit-quality check` runs on this release and point their companion `-dev` wrapper at `devkit-quality owner-leaks --private-names <file>` (or `DEVKIT_PRIVATE_NAMES=<file> devkit-quality check`).
+Projects that previously maintained local `owner-home-path` and `private-reference` counters (such as a local `scripts/code-shape-counters.ts` duplicate) can remove them once `devkit quality check` runs on this release and point their companion `-dev` wrapper at `devkit quality owner-leaks --private-names <file>` (or `DEVKIT_PRIVATE_NAMES=<file> devkit quality check`).
 
 ## The script a repository writes in
 
-DevKit has no opinion on the language of a project. A repository that wants its documents and comments kept in one script says so in `.passport.json`, and `devkit-quality check` then holds it to that:
+DevKit has no opinion on the language of a project. A repository that wants its documents and comments kept in one script says so in `.passport.json`, and `devkit quality check` then holds it to that:
 
 ```json
 { "rules": { "proseScripts": ["Latin"] } }
@@ -526,22 +529,22 @@ The names are those of Unicode scripts: `Latin`, `Han`, `Cyrillic`, `Hangul` and
 Only what a person reads is judged: a document (`.md`, `.mdx`, `.txt`, `.rst`) and a comment of a source. A line is refused when it has more words of other scripts than of the declared ones, so a sentence about a foreign word passes. A string, a label, a dictionary, a test sample, a document in a `test` or `fixtures` folder and code quoted in a document are data and may hold any letters, so there is no list of exceptions. It reads the text files Git lists, tracked or not yet.
 
 ```bash
-devkit-quality prose-scripts                    # the whole repository
-devkit-quality prose-scripts --staged           # what is staged, for a commit hook
-devkit-quality prose-scripts --json docs/a.md   # these files
+devkit quality prose-scripts                    # the whole repository
+devkit quality prose-scripts --staged           # what is staged, for a commit hook
+devkit quality prose-scripts --json docs/a.md   # these files
 ```
 
 ## Strict owner file reading
 
-`stitchdevkit/quality/backlog` exports `readOwnerFile`, `OwnerFileError`, `OwnerFileErrorCode` and `ResolvedOwnerFile` beside `ownerFilePath` and `OwnerFileSchema`. Unlike `resolveDocumentStampZone`, `readOwnerFile(environment)` never falls back to the system time zone: it resolves `$XDG_CONFIG_HOME/devkit/owner.json` (falling back to `$HOME/.config/devkit/owner.json`) and refuses missing environments, absent files (`owner-file-missing`), unreadable paths (`owner-file-unreadable`), malformed JSON, schema violations and unknown IANA zones (`owner-file-invalid`) with the exact file path and reason. `devkit-doctor` runs the matching `owner-file` check, failing blockingly on unreadable or invalid owner files and warning non-blockingly (`status: 'warning'`, `⚠`) when the file is absent or diverges from `/etc/localtime` on macOS.
+`stitchdevkit/quality/backlog` exports `readOwnerFile`, `OwnerFileError`, `OwnerFileErrorCode` and `ResolvedOwnerFile` beside `ownerFilePath` and `OwnerFileSchema`. Unlike `resolveDocumentStampZone`, `readOwnerFile(environment)` never falls back to the system time zone: it resolves `$XDG_CONFIG_HOME/devkit/owner.json` (falling back to `$HOME/.config/devkit/owner.json`) and refuses missing environments, absent files (`owner-file-missing`), unreadable paths (`owner-file-unreadable`), malformed JSON, schema violations and unknown IANA zones (`owner-file-invalid`) with the exact file path and reason. `devkit doctor` runs the matching `owner-file` check, failing blockingly on unreadable or invalid owner files and warning non-blockingly (`status: 'warning'`, `⚠`) when the file is absent or diverges from `/etc/localtime` on macOS.
 
 ## Running tests
 
 ```json
-{ "scripts": { "test": "devkit-quality test" } }
+{ "scripts": { "test": "devkit quality test" } }
 ```
 
-`devkit-quality test [paths…] [--workers N] [-- bun test arguments]` runs `bun test --parallel`
+`devkit quality test [paths…] [--workers N] [-- bun test arguments]` runs `bun test --parallel`
 with a worker count derived from the memory the command was given: the tightest `memory.max` on the
 process's cgroup path divided by a 384 MiB per-worker budget, then capped by cores and by the number
 of test files; with no memory limit the cap is 8. A release node runs gates in a scope with
@@ -555,7 +558,7 @@ four workers: 30–33 s → 11.5 s, 19.2 s → 8.5 s, 8.4 s → 3.9 s, whole-tre
 A repository bans its own imports with `rules.boundaries.restrictedImports`, not with a
 `noRestrictedImports` override in `biome.json`: Biome replaces that rule's options on the last
 override that matches a file, so the override would erase the raw-package bans of the materialised
-`restricted-imports.json` in the files it covers. `devkit-quality policy` refuses such an
+`restricted-imports.json` in the files it covers. `devkit quality policy` refuses such an
 override (`restricted-imports-overridden`).
 
 ```json
@@ -578,7 +581,7 @@ beside the DevKit ones.
 
 A repository may declare `rules.boundaries.frontendQuery` with `version: 1`, presentation and
 owner globs, exact provider/raw-owner exceptions with reasons, query package modules and API
-client modules. `devkit-quality policy` then rejects query packages, inline query keys and
+client modules. `devkit quality policy` then rejects query packages, inline query keys and
 API clients in presentation files; rejects server-state imports outside owner globs; and rejects
 missing or stale exact exceptions. Query packages are marked `owner` for reusable wrappers or
 `raw` for low-level libraries. Raw access is legal only in an exact `rawOwners` entry, so
@@ -661,6 +664,35 @@ A placeholder that is looked for passes too: the first argument of `replace`, `i
 their like, a side of `===`, a key of an object. Any other one meant as text carries
 `// not-a-template: <reason>`; a reason that explains nothing is refused.
 
+## Awaits that Bun 1.5 needs
+
+Two forms worked by accident before Bun 1.5. Both rules read the syntax tree, tests included.
+
+`forgotten-assertion-await` refuses an assertion that answers with a promise and is a statement of its own:
+
+```ts
+expect(load()).rejects.toThrow();             // the lines below run before it
+await expect(load()).rejects.toThrow();       // right
+```
+
+Bun used to block on `.rejects`, `.resolves` and `toThrow()` of an async function. Now they return a promise. The
+test still fails when the assertion does, but the code after it runs first: a cleanup, a second call, a changed
+state. An assertion that is returned, kept, or passed to `Promise.all` passes. `toThrow()` is judged only where
+the async function is written in the call.
+
+`endless-top-level-await` refuses `await new Promise(() => {})` at the top level of a program. A process with
+nothing left to do now ends there with code 13. A program written as a text, for `bun -e` or a file, is read as
+a whole, an array joined with `join()` included.
+
+```ts
+setInterval(() => {}, 1_000);                 // holds the process until it is stopped
+```
+
+The rule is silent when the program visibly opened something before the wait: a server, a socket, a timer, a
+child process, its input. They hold it even after `unref()`; a signal handler holds nothing. What an imported module keeps open is not visible: say
+it with `// held-open: <reason>`; a reason that explains nothing is refused. A wait inside a function is
+not judged, because only its caller says what else is running: check those by running the program on Bun 1.5.
+
 ## The app of a background service
 
 macOS lists every `.app` in `/Applications` and `~/Applications` as an app, also one with no window:
@@ -669,6 +701,23 @@ there is shown twice. The semantic rule `service-app-in-applications` refuses th
 `<Name> Service.app` in such a folder, written as one string or joined from parts, in product code and
 scripts. Its place is `~/.local/libexec`. Code that names the earlier place on purpose, to move a service
 out of it, carries `// service-app-place: <reason>`; a reason that explains nothing is refused.
+
+## The folders of a program
+
+A command typed in a terminal and the service beside it have different `HOME` and `XDG_*`, and a path
+written in two places is changed in one of them first. Then a command says «saved» and the service reads
+another file. `programFolders` of `stitchkit/program` answers both the same.
+
+The semantic rule `program-folder-by-hand` refuses, in product code and scripts:
+
+- a path under the home, joined or in a template: `.config`, `.cache`, `.local/share`, `.local/state`,
+  `Library/Application Support`, `Library/Caches`, `Library/Logs`;
+- `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME`, read by name;
+- `/etc/<name>`, `/var/lib/<name>` and `/var/cache/<name>`, where the name is the one of a package or a command
+  of this repository.
+
+The folder of another program, or the earlier place of one's own while its files are moved, carries
+`// program-folder: <reason>`; a reason that explains nothing is refused.
 
 ## Loading a module late
 
@@ -772,7 +821,7 @@ Three commands point at a project's own plan. Each reads one JSON declaration
 per line, 2 for a declaration or a file it could not read. What a project calls things stays
 in its declaration; these commands know no words of its documents.
 
-`devkit-quality plan-numbers [root]` recomputes what a plan writes by hand. A wave is the
+`devkit quality plan-numbers [root]` recomputes what a plan writes by hand. A wave is the
 longest path along `depends-on` through open tasks; a closed or frozen (`icebox`) task does not
 count, a task with an `owner` stands in no wave, a cycle is a finding. A done task needs `completed` and no
 `waiting-on`; an open one has no `completed`. An open task that depends on a frozen one is a finding.
@@ -801,7 +850,7 @@ extension. `count` is `total`, `open`, `children` (typed `part-of` members of `o
 (the open tasks `of` waits for). Each capture group of `pattern` is compared with the value at
 its position, and a sentence that is gone is a finding.
 
-`devkit-quality stage-scope [root]` checks that a tree stayed inside the authorized stage.
+`devkit quality stage-scope [root]` checks that a tree stayed inside the authorized stage.
 The manifest stays immutable evidence: `{ "files": [{ "path", "sha256" }] }`.
 
 ```json
@@ -829,13 +878,13 @@ unless `stage.local` calls it local (`"local": [".env", "node_modules/"]`), so e
 repository is one entry, and a link where the manifest holds a file is a change. An empty tree
 is a finding. The stage's task must be an open task of the backlog.
 
-`devkit-quality requirements-trace [root]` proves a requirements document whole: every
+`devkit quality requirements-trace [root]` proves a requirements document whole: every
 block has an entry, each entry quotes its block on the page a reader can open, and reaches a
 specification, a task and a check; each `requirements` claim of a task outside `icebox`, including
 `done`, reaches the trace. Completion preserves both directions of the check: a trace names tasks
 that claim its block, and each task's claim reaches the trace. Frozen tasks claim nothing and
 cannot cover a requirement.
-`devkit-quality requirements-index <docx> --index <file> --pages <file> [--id-prefix <prefix>] [--trace <directory>]`
+`devkit quality requirements-index <docx> --index <file> --pages <file> [--id-prefix <prefix>] [--trace <directory>]`
 writes the two source files from the DOCX: blocks are paragraphs and table rows, pages come from
 `lastRenderedPageBreak` as Word last rendered them. A break before the first character moves
 a block to the next page.
@@ -910,7 +959,7 @@ The same reads are exported on `stitchdevkit/quality/backlog` (`inspectPlanNumbe
 
 ## Diff weakening and strict signals
 
-`devkit-quality check` (and `evaluateQuality`) inspects the working-tree Git diff against `HEAD`
+`devkit quality check` (and `evaluateQuality`) inspects the working-tree Git diff against `HEAD`
 for review-only (`warning`, non-blocking, deferrable via `rules.deferred`) signals:
 
 - `test-weakening-in-diff`: reports a net increase in calls through `.skip()`, `.todo()`, `.only()`,
@@ -970,7 +1019,7 @@ Repositories that parse untrusted external payloads or run data collectors may o
 
 ## Local gate freshness and paired repositories
 
-`devkit-quality gate-status [root] [--json]` compares the Git working tree of `root`
+`devkit quality gate-status [root] [--json]` compares the Git working tree of `root`
 against its local out-of-Git gate freshness receipt (`$XDG_STATE_HOME/stitchdevkit/gate-freshness/<sha256(realRoot)>.json`
 or `$HOME/.local/state/stitchdevkit/gate-freshness/<sha256(realRoot)>.json`). Full gate runs
 (`bun run gates` in `full` mode and consumer `verifySelf`, including reused attestations) write
@@ -985,7 +1034,7 @@ using the `RepositoryRoleSchema` vocabulary: `source`, `private-workspace`, `acc
 `product-companion`) for repositories whose contracts or checks move with the declaring repository.
 A `private-workspace` pair requires `own-private` policy when specified, and public or client
 declarations cannot disclose `private-workspace` or `own-private` pairs. When declared,
-`devkit-quality backlog` and `devkit-quality check` print a non-blocking
+`devkit quality backlog` and `devkit quality check` print a non-blocking
 `paired repos:` reminder (once per run). Because `pairedRepos` is a top-level passport field
 validated strictly by `PassportCatalogSchema`, add it to a repository's `.passport.json` only after
 catalog readers run a DevKit release that recognizes it.

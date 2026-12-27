@@ -1,8 +1,10 @@
 import path from 'node:path';
 import { assertNoConsumerDevDeliveryForRelease } from '../../../src/consumer-dev-delivery.ts';
-import { acquireRunScratch, lstatOrNull } from '../../../src/index.ts';
+import { lstatOrNull } from '../../../src/fs-presence.ts';
 import { inspectNextjsRuntimePolicy } from '../../../src/nextjs-runtime-policy.ts';
 import { inspectAvailabilityMeasurementPolicy } from '../../../src/release-availability-policy.ts';
+import { acquireRunScratch } from '../../../src/run-scratch.ts';
+import type { MigrationSafetyPolicy } from '../contract/database-adapters.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
 import type { RepositoryReleaseProject } from '../contract/project.ts';
@@ -13,6 +15,7 @@ import {
   STAGE_OUTPUT_MAX_BYTES,
   STAGE_QUERY_TIMEOUT_MS,
 } from '../engine/command.ts';
+import { operatorLine } from '../engine/command-output.ts';
 import { assertIncomingMigrationsSafe } from '../engine/incoming-migrations.ts';
 import {
   describeReleaseTreeFilesMissing,
@@ -40,7 +43,7 @@ export async function runPreDeployChecks(
   > & {
     project: RepositoryReleaseProject;
   },
-  announce: (line: string) => void = (line) => console.log(line),
+  announce: (line: string) => void = operatorLine,
 ): Promise<void> {
   await assertNoConsumerDevDeliveryForRelease(config.projectRoot);
   announce(
@@ -188,11 +191,12 @@ export async function runPreDeployChecks(
   }
   const database = config.project.database;
   if (!database) return;
-  await assertSquashedMigrationsAbsentLocally(
-    config.projectRoot,
-    database.adapter.safetyPolicy(),
-    announce,
-  );
+  const policy = database.adapter.safetyPolicy();
+  if (policy === null) {
+    announce('→ incoming migration scan skipped: the application applies its own tables');
+    return;
+  }
+  await assertSquashedMigrationsAbsentLocally(config.projectRoot, policy, announce);
   const unit = config.project.productRelease?.unit;
   if (!unit) {
     announce(
@@ -242,9 +246,7 @@ export async function runPreDeployChecks(
  */
 async function assertSquashedMigrationsAbsentLocally(
   projectRoot: string,
-  policy: ReturnType<
-    NonNullable<RepositoryReleaseProject['database']>['adapter']['safetyPolicy']
-  >,
+  policy: MigrationSafetyPolicy,
   announce: (line: string) => void,
 ): Promise<void> {
   const rawSquashed = policy.squashedMigrations;

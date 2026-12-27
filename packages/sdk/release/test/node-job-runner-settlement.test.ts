@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { CommandStartError } from 'stitchdevkit';
+import { isProcessRunning } from 'stitchkit/process';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
 import type { DeclaredNodeJob } from '../src/node/job/node-job-contract.ts';
@@ -57,18 +58,7 @@ test('a job that ends on its own succeeds without a reason, and its leftover hel
   expect(await job.running).toEqual({ exitCode: 0, signal: null, reason: null });
   const pid = Number((await readFile(path.join(job.root, 'helper.pid'), 'utf8')).trim());
   expect(Number.isSafeInteger(pid) && pid > 1).toBe(true);
-  await until(
-    () => {
-      try {
-        process.kill(pid, 0);
-        return false;
-      } catch {
-        return true;
-      }
-    },
-    5_000,
-    'the helper outlived its job',
-  );
+  await until(() => !isProcessRunning(pid), 5_000, 'the helper outlived its job');
 });
 
 test('a cancelled job that leaves on TERM reports TERM as the signal that ended it', async () => {

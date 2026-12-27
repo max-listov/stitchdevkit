@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { parseCompactDurationMs } from '../../../src/compact-duration.ts';
 import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import { JOURNAL_NO_ENTRIES_LINE, journalCursorOf } from '../foreign-text/journalctl.ts';
 import type { HostAppsReadOptions } from './read-options.ts';
@@ -32,16 +33,6 @@ const ISO_INSTANT_PATTERN =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?(Z|[+-]\d{2}:\d{2})$/u;
 const LEADING_ISO_PATTERN =
   /^\[?(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2}))\]?(?:\s|$)/u;
-const DURATION_WHOLE_PATTERN = /^(?:\d+(?:ms|s|m|h|d))+$/u;
-const DURATION_PART_PATTERN = /(\d+)(ms|s|m|h|d)/gu;
-
-const DURATION_UNIT_MS: Readonly<Record<string, number>> = {
-  ms: 1,
-  s: 1_000,
-  m: 60_000,
-  h: 3_600_000,
-  d: 86_400_000,
-};
 
 const JsonLogTimestampSchema = z.object({
   ts: z.union([z.string(), z.number()]).optional(),
@@ -96,22 +87,6 @@ function parseStrictIsoInstant(raw: string): Date | null {
   return Number.isFinite(parsedMs) ? new Date(parsedMs) : null;
 }
 
-function parseCompactDurationMs(raw: string): number | null {
-  if (!DURATION_WHOLE_PATTERN.test(raw)) return null;
-  let totalMs = 0;
-  for (const part of raw.matchAll(DURATION_PART_PATTERN)) {
-    const amount = Number(part[1]);
-    const unit = part[2];
-    const multiplier = unit === undefined ? undefined : DURATION_UNIT_MS[unit];
-    if (!Number.isSafeInteger(amount) || amount <= 0 || multiplier === undefined) {
-      return null;
-    }
-    totalMs += amount * multiplier;
-    if (!Number.isSafeInteger(totalMs) || totalMs > MAX_SINCE_DURATION_MS) return null;
-  }
-  return totalMs > 0 ? totalMs : null;
-}
-
 /**
  * Parse a `--since` query value into an exact UTC `Date`, or `null` when malformed.
  *
@@ -123,7 +98,7 @@ export function parseLogSinceInstant(raw: string, now: Date = new Date()): Date 
   if (trimmed.length === 0 || trimmed.length > 128) return null;
   const iso = parseStrictIsoInstant(trimmed);
   if (iso !== null) return iso;
-  const durationMs = parseCompactDurationMs(trimmed);
+  const durationMs = parseCompactDurationMs(trimmed, MAX_SINCE_DURATION_MS);
   if (durationMs === null) return null;
   const targetMs = now.getTime() - durationMs;
   return Number.isFinite(targetMs) ? new Date(targetMs) : null;
@@ -139,17 +114,23 @@ export function isValidLogSinceQuery(raw: string): boolean {
  * message across the whole window asked for, so `--lines` bounds what is found, not what is looked
  * at. Reading the last 5,000 entries and filtering them found 22 of 210 matches in a day of a busy
  * unit, and said nothing about the rest.
+ */
+export function journalctlMatchArgs(match: string): string[] {
+  return [
+    '--case-sensitive=true',
+    `--grep=${match.replace(/[\\^$.|?*+()[\]{}]/gu, '\\$&')}`,
+  ];
+}
+
+/**
+ * The arguments that find the newest entries with `match`.
  *
  * The read runs newest first (`--reverse`), and the caller turns the answer oldest first: with
  * `--lines` and `--grep` together and no `--reverse`, `journalctl` (systemd 259) prints the newest
  * matches newest first, and entries of one burst share their millisecond, so no sort can repair it.
  */
 export function journalctlNewestMatchesArgs(match: string): string[] {
-  return [
-    '--case-sensitive=true',
-    `--grep=${match.replace(/[\\^$.|?*+()[\]{}]/gu, '\\$&')}`,
-    '--reverse',
-  ];
+  return [...journalctlMatchArgs(match), '--reverse'];
 }
 
 /** Format an instant for `journalctl --since` using an unambiguous UTC string valid on systemd 240+. */

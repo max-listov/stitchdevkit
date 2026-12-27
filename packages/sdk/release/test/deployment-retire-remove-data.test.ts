@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { lstatOrNull } from '../../src/index.ts';
+import { lstatOrNull } from '../../src/fs-presence.ts';
 import type { ReleaseObservationIdentity } from '../src/contract/observation.ts';
 import { runDeploymentRetireCli } from '../src/deployment/retire-cli.ts';
 import {
@@ -10,12 +10,17 @@ import {
   readDeploymentRetirement,
   retireDeployment,
 } from '../src/deployment/retirement.ts';
+import { removeRetiredDeploymentData } from '../src/deployment/retirement-data.ts';
 import { createInstalledDeploymentRetirementDriver } from '../src/deployment/retirement-driver.ts';
 import { assignDeploymentRoot } from '../src/deployment/roots.ts';
 import { readHostAppsCatalog } from '../src/host-apps/catalog.ts';
 import { HostAppsCatalogSchema } from '../src/host-apps/contract.ts';
-import { registerNodeReleaseObservationSource } from '../src/node/observation/release-exporter.ts';
+import { appendObservationEvent } from '../src/node/observation/observation-journal.ts';
+import { registerNodeReleaseObservationSource } from '../src/node/observation/register-source.ts';
+import { readNodeRelease } from '../src/release-history/read.ts';
+import { releaseHistoryRootOf } from '../src/release-history/store.ts';
 import { reserveFixtureDeploymentPort } from './fixtures/deployment-reservation.ts';
+import { makeLifecycleEvent } from './fixtures/observation-index-cache-fixture.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -96,6 +101,12 @@ async function createInstalledFixture(
   };
 }
 
+/** The catalog after the deployment was taken out of it, as a retirement leaves it. */
+async function unregisterFromCatalog(catalogFile: string): Promise<void> {
+  const catalog = await readHostAppsCatalog(catalogFile);
+  await writeFile(catalogFile, JSON.stringify({ ...catalog, deployments: [] }));
+}
+
 describe('deployment-retire --remove-data yes', () => {
   test('removes a DevKit runtime root cleanly under home/example-user/<app> and srv/<app> and is idempotent on repeat', async () => {
     for (const rel of ['home/example-user/example-bot', 'srv/example-bot']) {
@@ -147,6 +158,32 @@ describe('deployment-retire --remove-data yes', () => {
       });
       expect(repeatCode).toBe(0);
     }
+  });
+
+  test('the last releases are kept before the data goes, and the data stays when they cannot be', async () => {
+    const f = await createInstalledFixture();
+    const event = makeLifecycleEvent(PRIMARY, 1);
+    await appendObservationEvent(f.runtimeRoot, event);
+    const remove = () =>
+      removeRetiredDeploymentData({
+        stateRoot: f.stateRoot,
+        catalogFile: f.catalogFile,
+        observationStateRoot: f.observationStateRoot,
+        identity: PRIMARY,
+        capturedCatalogRoot: f.runtimeRoot,
+      });
+    await unregisterFromCatalog(f.catalogFile);
+    const historyRoot = releaseHistoryRootOf(f.observationStateRoot);
+    await writeFile(historyRoot, 'not a folder');
+    await expect(remove()).rejects.toThrow();
+    expect(await lstatOrNull(f.runtimeRoot)).not.toBeNull();
+
+    await rm(historyRoot);
+    await remove();
+    expect(await lstatOrNull(f.runtimeRoot)).toBeNull();
+    expect(await readNodeRelease(event.invocationId, historyRoot)).toMatchObject([
+      { outcome: 'verified', identity: PRIMARY },
+    ]);
   });
 
   test('fails closed before any mutation when driver lacks removeData', async () => {

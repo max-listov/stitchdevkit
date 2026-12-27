@@ -18,7 +18,7 @@ import {
 /** `plugins [directory]`: write the rules that depend on the project's boundaries, and the restricted-imports configuration, where the linter reads them; every other rule is read from the installed package. */
 export const runPlugins: CliCommand = async (context) => {
   if (context.options.get('--report') || context.paths.length > 1) {
-    return refuse(context, 'Usage: devkit-quality plugins [output-directory]', 2);
+    return refuse(context, 'Usage: devkit quality plugins [output-directory]', 2);
   }
   /*
    * Where this project's configuration says the rules are read from, so

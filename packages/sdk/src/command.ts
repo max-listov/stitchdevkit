@@ -54,11 +54,18 @@ type CommandGroup =
       readonly group?: 'own';
       readonly descendants: CommandDescendants;
       readonly stop?: NativeCommandStopPolicy;
+      /**
+       * `'terminate'` ends the group also when this process is killed and can run no cleanup. A
+       * guard of StitchKit then leads the group. Without it a killed caller leaves the command
+       * running.
+       */
+      readonly ownerLoss?: 'terminate';
     }
   | {
       readonly group: 'caller';
       readonly descendants?: never;
       readonly stop?: CallerGroupStopPolicy;
+      readonly ownerLoss?: never;
     };
 
 /**
@@ -112,7 +119,7 @@ export const MAX_COMMAND_TIMEOUT_MS = 86_400_000;
 /** The process-group half of the native options; a spec that cannot be run in its group is refused. */
 function groupOptions(
   spec: CommandSpec,
-): Pick<NativeCommandOptions, 'group' | 'descendants'> {
+): Pick<NativeCommandOptions, 'group' | 'descendants' | 'ownerLoss'> {
   if (spec.group === 'caller') {
     if (spec.descendants !== undefined)
       throw new Error('command-descendants-refused-in-caller-group');
@@ -126,6 +133,7 @@ function groupOptions(
   return {
     descendants:
       spec.descendants === 'terminate-after-leader' ? 'terminate-after-leader' : 'leave',
+    ...(spec.ownerLoss === undefined ? {} : { ownerLoss: spec.ownerLoss }),
   };
 }
 

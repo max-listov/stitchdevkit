@@ -1,0 +1,542 @@
+import { expect, test } from 'bun:test';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import type { ObservationEventInput } from '../src/node/observation/observation-event-input.ts';
+import {
+  appendObservationEvent,
+  compactObservationJournal,
+} from '../src/node/observation/observation-journal.ts';
+import type { NodeRelease, TransferredRelease } from '../src/release-history/contract.ts';
+import {
+  createReleaseHistoryFollower,
+  type FollowedDeployment,
+  followDeploymentReleases,
+  followingAloud,
+} from '../src/release-history/follow.ts';
+import { readNodeRelease, readNodeReleases } from '../src/release-history/read.ts';
+import {
+  acceptTransferredReleases,
+  parseTransferredReleases,
+} from '../src/release-history/transfer.ts';
+
+const tempRoot = temporaryRoots();
+const SHA = 'a'.repeat(40);
+const at = (minute: number, day = 10): string =>
+  new Date(Date.UTC(2026, 9, day, 9, minute)).toISOString();
+
+const DEPLOYMENT = {
+  schemaVersion: 1,
+  projectId: 'shop',
+  deploymentId: 'shop-web',
+  environment: 'production',
+} as const;
+const PACKAGE = {
+  schemaVersion: 1,
+  kind: 'publication',
+  projectId: 'kit',
+  registry: 'npm',
+  packageName: 'kit',
+} as const;
+
+const event = (
+  id: string,
+  occurredAt: string,
+  payload: Record<string, unknown>,
+  more: Partial<ObservationEventInput> = {},
+): ObservationEventInput => ({
+  eventId: crypto.randomUUID(),
+  eventType: 'release.lifecycle/v1',
+  occurredAt,
+  observation: DEPLOYMENT,
+  invocationId: id,
+  attemptId: null,
+  sha: SHA,
+  payload,
+  ...more,
+});
+
+interface Machine {
+  readonly root: string;
+  readonly publications: string;
+  readonly deployment: FollowedDeployment;
+  readonly said: string[];
+  follow(): Promise<number>;
+}
+
+async function machine(): Promise<Machine> {
+  const base = await tempRoot('release-history-');
+  const deployment = { identity: DEPLOYMENT, runtimeRoot: path.join(base, 'shop') };
+  const publications = path.join(base, 'publications');
+  await Promise.all([mkdir(deployment.runtimeRoot), mkdir(publications)]);
+  const root = path.join(base, 'release-history');
+  const said: string[] = [];
+  const follower = createReleaseHistoryFollower({
+    root,
+    publicationRoot: publications,
+    deployments: () => Promise.resolve([deployment]),
+    report: (line) => said.push(line),
+    now: () => new Date(at(0, 11)),
+  });
+  return { root, publications, deployment, said, follow: () => follower.follow() };
+}
+
+const only = (releases: readonly NodeRelease[]): NodeRelease => {
+  const [release] = releases;
+  if (release === undefined || releases.length !== 1)
+    throw new Error(`expected one release, got ${releases.length}`);
+  return release;
+};
+
+test('a failed deployment is kept with its reason after its journal and its attempt are gone', async () => {
+  const { root, deployment, follow } = await machine();
+  const id = crypto.randomUUID();
+  const attemptId = crypto.randomUUID();
+  const attempts = path.join(deployment.runtimeRoot, 'state/runtime/attempts');
+  await mkdir(attempts, { recursive: true });
+  await writeFile(
+    path.join(attempts, `${SHA}-${attemptId}.json`),
+    JSON.stringify({
+      failureDetail: 'the page answered 502',
+      availability: { status: 'measured', interruptionMs: 7_000, sampleCount: 9 },
+      stages: [{ id: 'activate', durationMs: 4_000 }],
+    }),
+  );
+  await appendObservationEvent(
+    deployment.runtimeRoot,
+    event(id, at(1), {
+      state: 'running',
+      operatorStage: 'gates',
+      productRelease: { release: { version: '1.4.0' } },
+      actor: { kind: 'human', name: 'Release Owner' },
+      releaseContent: {
+        units: [
+          {
+            unit: { id: 'web' },
+            version: '1.4.0',
+            summary: 'Orders open faster',
+            notes: { status: 'declared', text: '### Added\n- one page' },
+          },
+        ],
+      },
+      releaseIntent: {
+        status: 'bound',
+        declaration: {
+          purpose: { status: 'declared', text: 'Faster orders' },
+          workItems: {
+            status: 'declared',
+            items: [{ repositoryId: 'example/shop', workItemId: 'orders' }],
+          },
+        },
+      },
+    }),
+  );
+  await appendObservationEvent(
+    deployment.runtimeRoot,
+    event(
+      id,
+      at(3),
+      {
+        state: 'failed',
+        productionStage: 'verify',
+        actor: { kind: 'unknown' },
+        recovery: 'manual-required',
+        recoveryReasons: ['rollback-incomplete'],
+        migrations: { status: 'not-measured', reason: 'migration-outcome-unknown' },
+      },
+      { attemptId },
+    ),
+  );
+  expect(await follow()).toBe(2);
+  await rm(deployment.runtimeRoot, { recursive: true });
+  expect(await follow()).toBe(0);
+
+  const release = only(await readNodeRelease(id, root));
+  expect(release).toMatchObject({
+    kind: 'deployment',
+    version: '1.4.0',
+    outcome: 'failed',
+    stage: 'verify',
+    reason: 'the page answered 502',
+    actor: { kind: 'human', name: 'Release Owner' },
+    startedAt: at(1),
+    finishedAt: at(3),
+    durationMs: 120_000,
+    availability: { status: 'measured', interruptionMs: 7_000 },
+    recovery: { state: 'manual-required', reasons: ['rollback-incomplete'] },
+    migrations: {
+      status: 'not-measured',
+      count: null,
+      names: [],
+      reason: 'migration-outcome-unknown',
+    },
+    timing: null,
+    purpose: 'Faster orders',
+    contents: [
+      { unit: 'web', summary: 'Orders open faster', notes: '### Added\n- one page' },
+    ],
+    workItems: [{ repositoryId: 'example/shop', workItemId: 'orders' }],
+    node: null,
+    transferred: null,
+  });
+  expect(release.stages).toEqual([
+    { name: 'gates', state: 'passed', durationMs: null },
+    { name: 'verify', state: 'failed', durationMs: null },
+    { name: 'activate', state: 'passed', durationMs: 4_000 },
+  ]);
+  expect((await readNodeReleases({}, root)).releases[0]?.summary).toBe(
+    'Orders open faster',
+  );
+});
+
+test('what a release measured stands in its record: the interruption, the migrations and where the time went', async () => {
+  const { root, deployment, publications, follow } = await machine();
+  const [deployed, published] = [crypto.randomUUID(), crypto.randomUUID()];
+  const timing = {
+    scope: 'full-pipeline',
+    gateMs: 60_000,
+    buildMs: null,
+    publishMs: null,
+    deployMs: 9_000,
+    totalMs: 70_000,
+  };
+  await appendObservationEvent(
+    deployment.runtimeRoot,
+    event(
+      deployed,
+      at(1),
+      {
+        availability: { status: 'measured', interruptionMs: 0 },
+        migrations: { status: 'applied', count: 2, names: ['one', 'two'] },
+        timing,
+      },
+      { eventType: 'release.verified/v4' },
+    ),
+  );
+  const stages: [string, string, number][] = [
+    ['gates', 'running', 300],
+    ['assemble', 'running', 20],
+    ['npm', 'verified', 5],
+  ];
+  for (const [index, [stage, state, durationMs]] of stages.entries())
+    await appendObservationEvent(
+      publications,
+      event(
+        published,
+        at(index + 2),
+        { state, stage, durationMs, plannedStages: stages.map(([name]) => name) },
+        { eventType: 'release.publication/v1', observation: PACKAGE },
+      ),
+    );
+  await follow();
+  expect(only(await readNodeRelease(deployed, root))).toMatchObject({
+    availability: { status: 'measured', interruptionMs: 0 },
+    migrations: { status: 'applied', count: 2, names: ['one', 'two'], reason: null },
+    timing,
+    recovery: null,
+    commitSubject: null,
+  });
+  expect(only(await readNodeRelease(published, root))).toMatchObject({
+    availability: null,
+    migrations: null,
+    timing: { gateMs: 300, buildMs: 20, publishMs: 5, deployMs: null, totalMs: 325 },
+  });
+});
+
+test('a field this version cannot read costs the release that field and nothing else', async () => {
+  const { root, deployment, publications, follow } = await machine();
+  const [deployed, published] = [crypto.randomUUID(), crypto.randomUUID()];
+  await appendObservationEvent(
+    deployment.runtimeRoot,
+    event(deployed, at(1), {
+      state: 'a-later-word',
+      releaseContent: { units: 'later' },
+      migrations: { status: 'a-later-word' },
+      recovery: 'a-later-word',
+    }),
+  );
+  await appendObservationEvent(
+    deployment.runtimeRoot,
+    event(
+      deployed,
+      at(2),
+      { previousSha: 'b'.repeat(40) },
+      { eventType: 'release.verified/v9' },
+    ),
+  );
+  await appendObservationEvent(
+    publications,
+    event(
+      published,
+      at(3),
+      {
+        state: 'failed',
+        stage: 'npm',
+        version: '2.0.0',
+        tag: 'v2.0.0',
+        detail: 'no token',
+        durationMs: 5,
+      },
+      { eventType: 'release.publication/v1', observation: PACKAGE },
+    ),
+  );
+  await appendObservationEvent(
+    deployment.runtimeRoot,
+    event(crypto.randomUUID(), at(4), {}, { eventType: 'application.note/v1' }),
+  );
+  await follow();
+  expect(only(await readNodeRelease(deployed, root))).toMatchObject({
+    outcome: 'verified',
+    previousSha: 'b'.repeat(40),
+    contents: [],
+    migrations: null,
+    recovery: null,
+  });
+  expect(only(await readNodeRelease(published, root))).toMatchObject({
+    kind: 'publication',
+    reason: 'no token',
+    tag: 'v2.0.0',
+    stages: [{ name: 'npm', state: 'failed', durationMs: 5 }],
+  });
+  expect((await readNodeReleases({}, root)).total).toBe(2);
+});
+
+test('a list counts every release that answers, a page at a time, and says since when nothing is missing', async () => {
+  const { root, deployment, follow } = await machine();
+  expect(await readNodeReleases({}, root)).toMatchObject({
+    total: 0,
+    completeSince: null,
+  });
+  for (let minute = 1; minute <= 5; minute += 1)
+    await appendObservationEvent(
+      deployment.runtimeRoot,
+      event(crypto.randomUUID(), at(minute), {
+        state: minute % 2 === 0 ? 'failed' : 'verified',
+      }),
+    );
+  await follow();
+  const seen: string[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await readNodeReleases({ limit: 2, cursor }, root);
+    expect(page).toMatchObject({
+      total: 5,
+      oldestAt: at(1),
+      completeSince: at(0, 11),
+    });
+    seen.push(...page.releases.map(({ startedAt }) => startedAt));
+    cursor = page.nextCursor ?? undefined;
+  } while (cursor !== undefined);
+  expect(seen).toEqual([5, 4, 3, 2, 1].map((minute) => at(minute)));
+
+  const total = async (question: Parameters<typeof readNodeReleases>[0]) =>
+    (await readNodeReleases(question, root)).total;
+  expect(await total({ outcomes: ['failed'] })).toBe(2);
+  expect(await total({ outcomes: ['failed', 'verified'] })).toBe(5);
+  expect(await total({ project: 'shop', kind: 'deployment' })).toBe(5);
+  expect(await total({ project: 'other' })).toBe(0);
+  expect(await total({ since: at(2), until: at(4) })).toBe(2);
+  await expect(readNodeReleases({ cursor: 'rhc1_not-one' }, root)).rejects.toThrow(
+    'release-history-cursor-invalid',
+  );
+});
+
+test('records pruned before they were read move the date the history is complete from', async () => {
+  const { root, deployment, said, follow } = await machine();
+  const deploy = (minute: number) =>
+    appendObservationEvent(
+      deployment.runtimeRoot,
+      event(crypto.randomUUID(), at(minute), { state: 'verified' }),
+    );
+  const compact = (retain: number) =>
+    compactObservationJournal({ runtimeRoot: deployment.runtimeRoot, retain });
+  /* A day later: what the history says of itself then is told from what it said at its start. */
+  const later = createReleaseHistoryFollower({
+    root,
+    deployments: () => Promise.resolve([deployment]),
+    report: (line) => said.push(line),
+    now: () => new Date(at(0, 12)),
+  });
+  const started = async () => {
+    const { releases, completeSince } = await readNodeReleases({}, root);
+    return {
+      minutes: releases.map((it) => new Date(it.startedAt).getMinutes()),
+      completeSince,
+    };
+  };
+  await deploy(1);
+  await deploy(2);
+  await follow();
+  /* Pruned exactly as far as it was read: nothing is missing. */
+  await compact(0);
+  await deploy(3);
+  await later.follow();
+  expect(await started()).toEqual({ minutes: [3, 2, 1], completeSince: at(0, 11) });
+  expect(said).toEqual([]);
+
+  await deploy(4);
+  await deploy(5);
+  await compact(1);
+  await later.follow();
+  expect(await started()).toEqual({ minutes: [5, 3, 2, 1], completeSince: at(0, 12) });
+  expect(said).toEqual([expect.stringContaining('release-history-gap: ')]);
+});
+
+test('a journal begun again is read from its start', async () => {
+  const { root, deployment, follow } = await machine();
+  for (const minute of [1, 2, 3])
+    await appendObservationEvent(
+      deployment.runtimeRoot,
+      event(crypto.randomUUID(), at(minute), { state: 'verified' }),
+    );
+  await follow();
+  await rm(deployment.runtimeRoot, { recursive: true });
+  await mkdir(deployment.runtimeRoot);
+  await appendObservationEvent(
+    deployment.runtimeRoot,
+    event(crypto.randomUUID(), at(4), { state: 'verified' }),
+  );
+  await follow();
+  expect((await readNodeReleases({}, root)).total).toBe(4);
+});
+
+test('a handover is found by number, adds nothing the second time and never replaces what the machine recorded', async () => {
+  const { root, deployment, follow } = await machine();
+  const own = crypto.randomUUID();
+  await appendObservationEvent(
+    deployment.runtimeRoot,
+    event(own, at(1), {
+      state: 'failed',
+      operatorOutcome: { failure: { code: 'gate-failed', message: 'red' } },
+    }),
+  );
+  await follow();
+  const {
+    node: _node,
+    transferred: _transferred,
+    ...record
+  } = only(await readNodeRelease(own, root));
+  expect(record.reason).toBe('gate-failed: red');
+  const handed = (id: string, nodeId: string, more = {}): TransferredRelease => ({
+    ...record,
+    id,
+    nodeId,
+    startedAt: at(1, 1),
+    ...more,
+  });
+  const [older, gone] = [crypto.randomUUID(), crypto.randomUUID()];
+  const records = parseTransferredReleases(
+    [
+      handed(older, 'node-before'),
+      handed(gone, 'node-gone'),
+      handed(own, 'node-now', { reason: 'told otherwise' }),
+    ]
+      .map((line) => JSON.stringify(line))
+      .join('\n'),
+  );
+  const place = { root, ownNames: ['node-now', 'node-before'] };
+  const accept = (list: TransferredRelease[], dryRun = false) =>
+    acceptTransferredReleases(
+      { records: list, from: 'the old keeper', dryRun, now: new Date(at(0, 12)) },
+      place,
+    );
+  expect(await accept(records, true)).toMatchObject({ added: 2, known: 1, dryRun: true });
+  expect(await readNodeRelease(older, root)).toEqual([]);
+  expect(await accept(records)).toMatchObject({ added: 2, updated: 0, known: 1 });
+  expect(await accept(records)).toMatchObject({ added: 0, updated: 0, known: 3 });
+  expect(await accept([handed(gone, 'node-gone', { tag: 'v1' })])).toMatchObject({
+    updated: 1,
+  });
+
+  expect(only(await readNodeRelease(own, root))).toMatchObject({
+    reason: 'gate-failed: red',
+    transferred: null,
+  });
+  expect(only(await readNodeRelease(older, root))).toMatchObject({
+    node: null,
+    transferred: { from: 'the old keeper', at: at(0, 12) },
+  });
+  /* Another machine's release is asked for by its name and stays out of this one's list. */
+  expect((await readNodeReleases({}, root)).total).toBe(2);
+  expect((await readNodeReleases({ node: 'node-gone' }, root)).total).toBe(1);
+  expect((await readNodeReleases({ allNodes: true }, root)).total).toBe(3);
+
+  /* What the machine left unsaid is filled in once, and what it said stands. */
+  const fuller = handed(own, 'node-now', {
+    reason: 'told otherwise',
+    version: '1.4.0',
+    actor: { kind: 'human', name: 'Release Owner' },
+    availability: { status: 'measured', interruptionMs: 12 },
+    commitSubject: 'feat: one',
+  });
+  expect(await accept([fuller])).toMatchObject({ updated: 1 });
+  expect(await accept([fuller])).toMatchObject({ updated: 0, known: 1 });
+  expect(only(await readNodeRelease(own, root))).toMatchObject({
+    reason: 'gate-failed: red',
+    version: '1.4.0',
+    actor: { kind: 'human', name: 'Release Owner' },
+    availability: { status: 'measured', interruptionMs: 12 },
+    commitSubject: 'feat: one',
+    startedAt: at(1),
+    transferred: null,
+  });
+
+  /* A handed-over release becomes the machine's own once its journal tells of it. */
+  await appendObservationEvent(
+    deployment.runtimeRoot,
+    event(older, at(5), { state: 'verified' }),
+  );
+  await follow();
+  expect(only(await readNodeRelease(older, root))).toMatchObject({
+    outcome: 'verified',
+    reason: null,
+    startedAt: at(1, 1),
+    transferred: null,
+  });
+
+  expect(() => parseTransferredReleases('\n{"id":1}')).toThrow(
+    'release-transfer-record-invalid: line 2: ',
+  );
+});
+
+test('two readers of one journal take every record in once', async () => {
+  const { root, deployment, follow } = await machine();
+  const other = createReleaseHistoryFollower({
+    root,
+    deployments: () => Promise.resolve([deployment]),
+  });
+  await Promise.all([follow(), other.follow()]);
+  for (let minute = 1; minute <= 3; minute += 1)
+    await appendObservationEvent(
+      deployment.runtimeRoot,
+      event(crypto.randomUUID(), at(minute), { state: 'verified' }),
+    );
+  await follow();
+  await appendObservationEvent(
+    deployment.runtimeRoot,
+    event(crypto.randomUUID(), at(4), { state: 'verified' }),
+  );
+  /* It stands where it stood before the first three, and goes on from where the history is. */
+  expect(await other.follow()).toBe(1);
+  expect((await readNodeReleases({}, root)).total).toBe(4);
+});
+
+test('a removed deployment is read to its end, and a history that cannot be written is said once', async () => {
+  const { root, deployment } = await machine();
+  const id = crypto.randomUUID();
+  await appendObservationEvent(
+    deployment.runtimeRoot,
+    event(id, at(1), { state: 'verified' }),
+  );
+  await followDeploymentReleases(root, deployment);
+  expect(only(await readNodeRelease(id, root)).outcome).toBe('verified');
+
+  const said: string[] = [];
+  const follow = followingAloud(
+    { follow: () => Promise.reject(new Error('disk full')) },
+    (line) => said.push(line),
+  );
+  await follow();
+  await follow();
+  expect(said).toEqual(['release-history-not-followed: disk full']);
+});

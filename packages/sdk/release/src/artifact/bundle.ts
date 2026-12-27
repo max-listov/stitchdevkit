@@ -6,7 +6,6 @@ import { RELEASE_ARTIFACT_DIRECTORY } from '../../../src/accountability/schemas.
 import { sha256Hex } from '../../../src/canonical-json.ts';
 import { assertNoConsumerDevDeliveryForRelease } from '../../../src/consumer-dev-delivery.ts';
 import { targetsRequireDarwinNative } from '../../../src/darwin-native-targets.ts';
-import { fileSha256 } from '../../../src/file-sha256.ts';
 import { lstatOrNull, readDirentsOrEmpty } from '../../../src/fs-presence.ts';
 import { resolveThroughExistingAncestor } from '../../../src/path-ancestor.ts';
 import { buildOnceUnderHold, publishByRename } from '../../../src/process-hold.ts';
@@ -27,6 +26,7 @@ import {
   runtimeArtifactFiles,
   verifyRuntimeProgram,
 } from '../runtime/artifact.ts';
+import { writeArtifactChecksums } from './checksums.ts';
 import { LauncherContextSchema } from './launcher-evidence.ts';
 import { isSameOrAncestor, isStrictlyInside } from './project-containment.ts';
 
@@ -167,18 +167,6 @@ export async function assertArtifactRootSafe(
   }
 }
 
-export async function writeArtifactChecksums(
-  artifactRoot: string,
-  names: string[],
-): Promise<void> {
-  const lines = await Promise.all(
-    names.map(
-      async (name) => `${await fileSha256(path.join(artifactRoot, name))}  ${name}`,
-    ),
-  );
-  await writeFile(path.join(artifactRoot, 'checksums.sha256'), `${lines.join('\n')}\n`);
-}
-
 export async function releaseArtifactFiles(root: string): Promise<string[]> {
   return [
     ...(await runtimeArtifactFiles(root)),
@@ -214,7 +202,7 @@ async function compileLauncherGuardianInto(
       root,
       LAUNCHER_GUARDIAN_ENTRY,
       '--minify',
-      ...(darwinNative ? [] : ['--no-darwin-native']),
+      ...(darwinNative ? [] : ['--splitting', '--no-darwin-native']),
     ],
     cwd,
     descendants: 'terminate-after-leader',
@@ -243,7 +231,7 @@ function builtLauncherGuardian(cwd: string, darwinNative: boolean): Promise<stri
           guardianEntry,
           artifactCli,
           'minify',
-          darwinNative ? 'darwin-native' : 'no-darwin-native',
+          darwinNative ? 'darwin-native' : 'no-darwin-native-splitting',
         ].join('\0'),
       ).slice(0, 16);
       const target = path.join(os.tmpdir(), `devkit-launcher-guardian-${key}`);
@@ -317,6 +305,7 @@ export async function buildReleaseArtifact(
     root: config.artifactRoot,
     entry: 'release-runner.js',
     minify: true,
+    ...(darwinNative ? {} : { splitting: true }),
   });
 
   const launcherPath = path.join(config.artifactRoot, 'release-launcher.sh');

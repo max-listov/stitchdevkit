@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { SuitePackage } from 'stitchdevkit';
+import type { SuitePackage } from '../packages/sdk/src/suite.ts';
 import {
   assertSuiteManifestIntact,
   createSuiteManifest,

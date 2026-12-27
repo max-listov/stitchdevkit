@@ -1,8 +1,8 @@
 import { lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { sha256Hex } from '../../../src/canonical-json.ts';
-import { canonicalDigest, Sha256HexSchema } from '../../../src/index.ts';
+import { canonicalDigest, sha256Hex } from '../../../src/canonical-json.ts';
+import { Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import {
   collectHashableFiles,
   describeUnhashableEntry,

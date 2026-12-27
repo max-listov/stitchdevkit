@@ -1,6 +1,10 @@
 import path from 'node:path';
-import { commandText, requireExitZero, runFiniteCommand } from 'stitchdevkit';
-import { ambientEnvironmentWithoutInspector } from '../packages/sdk/src/command.ts';
+import {
+  ambientEnvironmentWithoutInspector,
+  commandText,
+  requireExitZero,
+  runFiniteCommand,
+} from '../packages/sdk/src/command.ts';
 
 /**
  * Installing must not change a single tracked file.

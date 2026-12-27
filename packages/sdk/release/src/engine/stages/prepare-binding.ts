@@ -1,5 +1,6 @@
 import { readReleasePassportFacts } from '../../release/passport-read.ts';
 import { materializeProductionRuntimeManifest } from '../../runtime/manifest-build.ts';
+import { giveApplicationItsState } from '../application-state-owner.ts';
 import { bindReleaseStateDirectories, type createReleaseLayout } from '../layout.ts';
 import { readReleaseMetadata } from '../metadata.ts';
 import type { ReleaseOptions } from '../options-schema.ts';
@@ -19,6 +20,7 @@ export async function bindPreparedRelease(
   layout: ReturnType<typeof createReleaseLayout>,
 ): Promise<void> {
   await bindReleaseStateDirectories(layout);
+  await giveApplicationItsState({ project: options.project, layout });
   await materializeProductionRuntimeManifest({
     ...(options.project.productRelease
       ? { productRelease: await retainedProductRelease(options) }

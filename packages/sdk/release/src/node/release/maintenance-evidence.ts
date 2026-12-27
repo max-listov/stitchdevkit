@@ -1,13 +1,13 @@
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
+import { canonicalDigest } from '../../../../src/canonical-json.ts';
+import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
 import {
-  canonicalDigest,
   GitShaSchema,
-  mkdirExactMode,
   Sha256HexSchema,
   UtcInstantSchema,
-} from '../../../../src/index.ts';
+} from '../../../../src/wire-primitives.ts';
 import type { CleanupReport } from '../../engine/cleanup-schema.ts';
 import { CleanupReportSchema } from '../../engine/cleanup-schema.ts';
 

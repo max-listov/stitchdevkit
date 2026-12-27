@@ -58,11 +58,14 @@ const CertificatePaths = {
  * TLS listener with no declared owner is undeclared rather than defaulted — and
  * `node-owned` claims the fact and not the issuance: the node points at these
  * bytes and reports their validity without becoming an ACME client.
+ * `node-issued` names no file: `devkit setup` asks certbot of the node for the
+ * certificate by the names of the route, and the node finds it by them.
  */
 export const RouteTlsDeclarationSchema = z.discriminatedUnion('owner', [
   z.strictObject({ owner: z.literal('none') }),
   z.strictObject({ owner: z.literal('node-owned'), ...CertificatePaths }),
   z.strictObject({ owner: z.literal('external'), ...CertificatePaths }),
+  z.strictObject({ owner: z.literal('node-issued') }),
 ]);
 export type RouteTlsDeclaration = z.infer<typeof RouteTlsDeclarationSchema>;
 

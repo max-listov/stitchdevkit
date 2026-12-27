@@ -1,15 +1,22 @@
 import { z } from 'zod';
 import { ActorSchema } from '../../../src/actor.ts';
-import { GitShaSchema, Sha256HexSchema, UtcInstantSchema } from '../../../src/index.ts';
 import { ReleaseAvailabilityEvidenceSchema } from '../../../src/release-availability.ts';
 import {
   ReleaseAttemptNumberSchema,
   ReleaseTimingBreakdownSchema,
 } from '../../../src/release-observability.ts';
 import { ReleaseTransitionSchema } from '../../../src/release-transition.ts';
+import {
+  GitShaSchema,
+  Sha256HexSchema,
+  UtcInstantSchema,
+} from '../../../src/wire-primitives.ts';
 import { SourceGateOperationSchema } from '../build/source-gate-timing.ts';
 import { FailedRoleLogTailSchema } from '../cli/failed-role-logs.ts';
-import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
+import {
+  ReleaseInvocationIdSchema,
+  ReleaseObservationIdentitySchema,
+} from '../contract/observation.ts';
 import { CleanupReportSchema } from '../engine/cleanup-schema.ts';
 import { DatabaseMutationEvidenceSchema } from '../engine/database-evidence-schema.ts';
 import {
@@ -22,7 +29,6 @@ import { RecordedRecoveryReasonSchema } from '../engine/recovery-reason.ts';
 import { RollbackEvidenceSchema } from '../engine/rollback-evidence.ts';
 import {
   BuildCacheEvidenceSchema,
-  ReleaseInvocationIdSchema,
   ReleaseStageSchema,
   ReleaseStageTimingSchema,
   SlowestCommandsSchema,

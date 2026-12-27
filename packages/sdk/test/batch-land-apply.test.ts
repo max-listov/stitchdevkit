@@ -11,12 +11,11 @@ import {
 import path from 'node:path';
 import { absentPath, temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import {
-  type BatchLandEvent,
   type BatchLandManifest,
   BatchLandReportSchema,
-  landPreparedBatch,
-  prepareBatchLandManifest,
-} from '../src/batch-land/index.ts';
+} from '../src/batch-land/contract.ts';
+import { type BatchLandEvent, landPreparedBatch } from '../src/batch-land/land.ts';
+import { prepareBatchLandManifest } from '../src/batch-land/prepare.ts';
 import { sha256Hex } from '../src/canonical-json.ts';
 import { writeFileExactMode } from '../src/exact-mode-file.ts';
 import { listBatchTempArtifacts, writeBatchTree } from './fixtures/batch-land-helpers.ts';

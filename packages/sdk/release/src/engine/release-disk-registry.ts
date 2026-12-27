@@ -7,7 +7,8 @@ import {
 } from 'stitchkit/files';
 import { ProcessInstanceSchema, probeProcessOwner } from 'stitchkit/process';
 import { z } from 'zod';
-import { GitShaSchema, isMissing, UtcInstantSchema } from '../../../src/index.ts';
+import { isMissing } from '../../../src/fs-presence.ts';
+import { GitShaSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
 
 const ReservationSchema = z.strictObject({
   schemaVersion: z.literal(3),

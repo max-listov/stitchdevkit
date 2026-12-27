@@ -1,6 +1,10 @@
 import path from 'node:path';
-import { acquireRunScratch, requireExitZero, runFiniteCommand } from 'stitchdevkit';
-import { ambientEnvironmentWithoutInspector } from '../../packages/sdk/src/command.ts';
+import {
+  ambientEnvironmentWithoutInspector,
+  requireExitZero,
+  runFiniteCommand,
+} from '../../packages/sdk/src/command.ts';
+import { acquireRunScratch } from '../../packages/sdk/src/run-scratch.ts';
 import { shellQuote } from '../../packages/sdk/src/shell-quote.ts';
 import { OUTPUT_LIMIT } from './output-limit.ts';
 import { PACK_TIMEOUT_MS, REPOSITORY_ROOT } from './pack.ts';
@@ -82,9 +86,10 @@ function sshShellPrelude(input: {
 export function buildSshDeliverScript(input: {
   remoteDir: string;
   tarballName?: string;
+  /** Names of the tree packages copied beside the tarball. */
+  treePackageNames?: readonly string[];
   version: string;
   buildHash: string;
-  generationName: string;
   allowProduction: boolean;
   dryRun?: boolean;
   runnerName?: string;
@@ -111,15 +116,10 @@ export function buildSshDeliverScript(input: {
     runnerArgs.push('--dry-run');
   } else {
     runnerArgs.push('--tarball', '"$TARBALL"');
+    for (const name of input.treePackageNames ?? [])
+      runnerArgs.push('--tree-package', shellQuote(`${input.remoteDir}/${name}`));
   }
-  runnerArgs.push(
-    '--version',
-    '"$BASE_VERSION"',
-    '--build-hash',
-    '"$BUILD_HASH"',
-    '--generation-name',
-    '"$GEN_NAME"',
-  );
+  runnerArgs.push('--version', '"$BASE_VERSION"', '--build-hash', '"$BUILD_HASH"');
   if (input.allowProduction) runnerArgs.push('--allow-production');
   if (input.targetRoot !== undefined) {
     runnerArgs.push('--target-root', shellQuote(path.resolve(input.targetRoot)));
@@ -155,7 +155,6 @@ export function buildSshDeliverScript(input: {
   lines.push(
     `BASE_VERSION=${shellQuote(input.version)}`,
     `BUILD_HASH=${shellQuote(input.buildHash)}`,
-    `GEN_NAME=${shellQuote(input.generationName)}`,
   );
   if (dryRun) {
     lines.push(`"$BUN_BIN" "$REMOTE_RUNNER" ${runnerArgs.join(' ')}`);

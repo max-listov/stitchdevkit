@@ -103,6 +103,6 @@ test('the scan finds retired layouts in ordinary modules and leaves stitchdevkit
   expect(formerNameLines('bun packages/dist/src/doctor-cli.ts\n')).toEqual([1]);
   expect(formerNameLines('bun packages/release/src/index.ts\n')).toEqual([1]);
   expect(formerNameLines("import { x } from 'stitchdevkit/release';\n")).toEqual([]);
-  expect(formerNameLines('devkit-quality check && .devkit/gate.json\n')).toEqual([]);
+  expect(formerNameLines('devkit quality check && .devkit/gate.json\n')).toEqual([]);
   expect(formerNameLines('DEVKIT_NODE_ROOT=/tmp packages/sdk/src\n')).toEqual([]);
 });

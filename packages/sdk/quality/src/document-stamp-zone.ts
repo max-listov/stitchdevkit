@@ -70,6 +70,7 @@ export type StampZone = {
  * passed over, as an empty one is. The place is the same on every platform: the file is a user's
  * configuration, not the state of a node.
  */
+// program-folder: the file of a person, read by other programs too, under the home of the one who stamps.
 export function ownerFilePath(environment: StampEnvironment): string | null {
   const xdg = environment?.XDG_CONFIG_HOME;
   if (xdg !== undefined && path.isAbsolute(xdg))
@@ -151,15 +152,19 @@ export async function resolveDocumentStampZone(input: {
 }): Promise<StampZone> {
   const { file, governing } = input;
   const declared = governing?.passport.rules?.documentTimeZone;
-  if (governing !== null && declared !== undefined)
+  if (governing !== null && declared !== undefined) {
+    const passport = path.join(governing.directory, PASSPORT_FILE);
+    /* The passport was read as a catalog reads it, which leaves the zone to whoever stamps by it. */
+    const unreadable = timeZoneProblem(declared);
+    if (unreadable !== null)
+      throw new Error(
+        `document-stamp-zone-unreadable: ${passport}: ${DOCUMENT_TIME_ZONE_FIELD}: ${unreadable}`,
+      );
     return {
       zone: declared,
-      source: {
-        kind: 'passport',
-        file: path.join(governing.directory, PASSPORT_FILE),
-        field: DOCUMENT_TIME_ZONE_FIELD,
-      },
+      source: { kind: 'passport', file: passport, field: DOCUMENT_TIME_ZONE_FIELD },
     };
+  }
   const owner = ownerFilePath(input.environment);
   const text = owner === null ? null : await readOwnerText(owner);
   if (owner !== null && text !== null)

@@ -1,4 +1,4 @@
-import { canonicalDigest } from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
 import { type ReleaseAttempt, ReleaseAttemptSchema } from '../engine/outcome-schema.ts';
 import type { ObservationJournalRecord } from '../node/observation/observation-event-input.ts';
 import { appendObservationEvent } from '../node/observation/observation-journal.ts';

@@ -4,8 +4,10 @@ import {
   Sha256HexSchema,
   UtcInstantSchema,
 } from '../../../src/wire-primitives.ts';
-import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
-import { ReleaseInvocationIdSchema } from '../engine/schema-core.ts';
+import {
+  ReleaseInvocationIdSchema,
+  ReleaseObservationIdentitySchema,
+} from '../contract/observation.ts';
 import { ProcessStartTimeSchema } from '../process/process-binding.ts';
 
 const NameSchema = z.string().min(1).max(128);

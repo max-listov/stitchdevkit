@@ -3,7 +3,7 @@ import {
   type ProcessInstance,
   probeProcessOwner,
 } from 'stitchkit/process';
-import { canonicalJson } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import { assertExactKeys } from '../process/process-activation.ts';
 import { sameProcessStartTime } from '../process/process-binding.ts';
 import type { ReleaseMetadata } from './evidence-schema.ts';

@@ -1,5 +1,6 @@
 import path from 'node:path';
-import { canonicalDigest, canonicalJson } from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import { hashIdentityFiles, hashOutputTrees } from './candidate.ts';
 import type { RehearsalReceipt, ReleaseMetadata } from './evidence-schema.ts';
 import { createReleaseLayout } from './layout.ts';

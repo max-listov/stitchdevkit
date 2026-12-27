@@ -1,7 +1,8 @@
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
-import { runFiniteCommand, writeFileExactMode } from '../../../src/index.ts';
-import { LAUNCHCTL } from '../supervisor/launchctl-stage.ts';
+import { runFiniteCommand } from '../../../src/command.ts';
+import { writeFileExactMode } from '../../../src/exact-mode-file.ts';
+import { LAUNCHCTL } from '../supervisor/launchctl.ts';
 
 /**
  * A detached release owned by launchd, as `systemd-run` owns one on Linux.

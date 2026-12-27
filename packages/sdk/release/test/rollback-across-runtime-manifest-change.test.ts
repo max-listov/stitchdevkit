@@ -188,7 +188,7 @@ describe('rollback across runtimeManifest changes between releases', () => {
     });
 
     const nodeStateRoot = path.join(fixture.root, 'node-state');
-    const nodeProfileFile = path.join(fixture.root, 'node-profile.json');
+    const nodeProfileFile = path.join(fixture.root, 'profile.json');
     await writeFile(
       nodeProfileFile,
       `${JSON.stringify({
@@ -337,7 +337,7 @@ describe('rollback across runtimeManifest changes between releases', () => {
       answersThroughSwitch: async () => true,
     }).handoff;
     const nodeStateRoot = path.join(fixture.root, 'node-state');
-    const nodeProfileFile = path.join(fixture.root, 'node-profile.json');
+    const nodeProfileFile = path.join(fixture.root, 'profile.json');
     await writeFile(
       nodeProfileFile,
       `${JSON.stringify({
@@ -468,7 +468,7 @@ describe('rollback across runtimeManifest changes between releases', () => {
       withRoute: true,
     });
 
-    const nodeProfileFile = path.join(fixture.root, 'node-profile.json');
+    const nodeProfileFile = path.join(fixture.root, 'profile.json');
     await writeFile(
       nodeProfileFile,
       `${JSON.stringify({

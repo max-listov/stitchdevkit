@@ -10,7 +10,7 @@ import { runProcess } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 
 /*
- * `devkit-deps` asks the registries `bun install` would ask for the same project: the default and
+ * `devkit deps` asks the registries `bun install` would ask for the same project: the default and
  * scoped registries and their credentials from `.npmrc` (the user's and the project's),
  * `bunfig.toml` (the user's and the project's) and the environment, in Bun's order. A value it
  * cannot read is a refusal that names it, never a quiet turn to the public registry. Every
@@ -118,7 +118,7 @@ async function plannedTargets(
 ): Promise<Record<string, string>> {
   const result = await deps(where, ['--dry-run', '--json'], environment);
   if (result.exitCode !== 0)
-    throw new Error(`devkit-deps exited ${result.exitCode}\n${result.stderr}`);
+    throw new Error(`devkit deps exited ${result.exitCode}\n${result.stderr}`);
   const report: { changes: { packageName: string; to: string }[] } = JSON.parse(
     result.stdout,
   );
@@ -129,7 +129,7 @@ async function plannedTargets(
 
 const BOTH = manifest({ 'left-pad': '^1.0.0', '@acme/kit': '^1.0.0' });
 
-describe('devkit-deps takes the registries bun install takes', () => {
+describe('devkit deps takes the registries bun install takes', () => {
   test('a scope registry in .npmrc', async () => {
     const where = await project({
       'package.json': BOTH,
@@ -194,7 +194,7 @@ describe('devkit-deps takes the registries bun install takes', () => {
   });
 });
 
-describe('devkit-deps refuses a registry value it cannot read', () => {
+describe('devkit deps refuses a registry value it cannot read', () => {
   test('a registry that names an unset variable is refused by name', async () => {
     const where = await project({
       'package.json': manifest({ 'left-pad': '^1.0.0' }),
@@ -219,7 +219,7 @@ describe('devkit-deps refuses a registry value it cannot read', () => {
   });
 });
 
-describe('devkit-deps says why it failed', () => {
+describe('devkit deps says why it failed', () => {
   test('a refusal prints the chain of causes, down to the connection', async () => {
     const where = await project({
       'package.json': manifest({ 'left-pad': '^1.0.0' }),
@@ -232,7 +232,7 @@ describe('devkit-deps says why it failed', () => {
   });
 });
 
-describe('devkit-deps leaves no aliased dependency behind', () => {
+describe('devkit deps leaves no aliased dependency behind', () => {
   test('an npm: alias is upgraded, installed and not reported as an update left over', async () => {
     const where = await project({
       'package.json': manifest({ old: 'npm:alias-target@^1.0.0' }),
@@ -250,7 +250,7 @@ describe('devkit-deps leaves no aliased dependency behind', () => {
   }, 300_000);
 });
 
-describe('devkit-deps names a dependency it leaves as written', () => {
+describe('devkit deps names a dependency it leaves as written', () => {
   test('an aliased compound range bun outdated reports is a remaining update with its reason', async () => {
     const where = await project({
       'package.json': manifest({ cmp: 'npm:left-pad@>=1.0.0 <1.3.0' }),

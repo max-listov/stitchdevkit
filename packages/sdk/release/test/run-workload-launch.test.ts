@@ -13,7 +13,7 @@ import {
   streamText,
 } from '../../../../test/fixtures/run-process.ts';
 import { until } from '../../../../test/fixtures/until.ts';
-import { readRunAdmissions } from '../src/run/admission.ts';
+import { readRunAdmissions } from '../src/run/admission-registry.ts';
 import { WorkloadLaunchResultSchema } from '../src/run/workload/launch-contract.ts';
 import { ownWorkloadLaunchLifetime } from '../src/run/workload/launch-lifetime.ts';
 import { publicWorkloadLaunchFixture } from './fixtures/public-workload-launch.ts';

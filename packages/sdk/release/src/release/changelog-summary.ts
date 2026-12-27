@@ -4,8 +4,15 @@ import { scanMarkdownFences } from '../../../src/markdown-fence.ts';
 /** Minimum character length of a release summary paragraph. */
 export const CHANGELOG_SUMMARY_MIN_CHARS = 10;
 
-/** Maximum character length of a release summary paragraph. */
-export const CHANGELOG_SUMMARY_MAX_CHARS = 160;
+/** Maximum character length of a release summary paragraph: room for up to three spoken sentences. */
+export const CHANGELOG_SUMMARY_MAX_CHARS = 300;
+
+/** What the paragraph has to say; every refusal about it and the readiness rule repeat these words. */
+const CHANGELOG_SUMMARY_GUIDANCE =
+  'say what was wrong or missing and what a person has now, in one to three sentences, without file names or internal terms: it is read aloud when the release goes out';
+
+/** The paragraph a refusal asks for: its kind, its bounds and what it says. */
+export const CHANGELOG_SUMMARY_REQUEST = `plain-text summary paragraph (${CHANGELOG_SUMMARY_MIN_CHARS}–${CHANGELOG_SUMMARY_MAX_CHARS} characters; ${CHANGELOG_SUMMARY_GUIDANCE})`;
 
 /** Canonical refusal detail when a section declares two consecutive leading summary paragraphs. */
 export const MULTIPLE_SUMMARY_PARAGRAPHS_MESSAGE =
@@ -302,7 +309,7 @@ export function extractChangelogSummary(notes: string): string | null {
 
 /**
  * Validate an extracted release summary paragraph against the deterministic release-notes
- * contract: single plain-text paragraph of 10–160 characters without markdown links, backticks,
+ * contract: single plain-text paragraph within the two bounds above, without markdown links, backticks,
  * raw URLs, headings, lists, placeholders or control characters.
  */
 export function validateChangelogSummary(
@@ -312,7 +319,7 @@ export function validateChangelogSummary(
     return {
       status: 'invalid',
       code: 'missing',
-      message: `missing leading summary paragraph (${CHANGELOG_SUMMARY_MIN_CHARS}–${CHANGELOG_SUMMARY_MAX_CHARS} characters) before headings or bullet lists`,
+      message: `missing leading ${CHANGELOG_SUMMARY_REQUEST} before headings or bullet lists`,
     };
   }
   if (CONTROL_CHARS.test(summary)) {
@@ -328,7 +335,7 @@ export function validateChangelogSummary(
     return {
       status: 'invalid',
       code: 'missing',
-      message: `missing leading summary paragraph (${CHANGELOG_SUMMARY_MIN_CHARS}–${CHANGELOG_SUMMARY_MAX_CHARS} characters) before headings or bullet lists`,
+      message: `missing leading ${CHANGELOG_SUMMARY_REQUEST} before headings or bullet lists`,
     };
   }
   if (normalized.includes('`')) {
@@ -381,14 +388,14 @@ export function validateChangelogSummary(
     return {
       status: 'invalid',
       code: 'too-short',
-      message: `summary paragraph is ${normalized.length} characters (minimum ${CHANGELOG_SUMMARY_MIN_CHARS})`,
+      message: `summary paragraph is ${normalized.length} characters (minimum ${CHANGELOG_SUMMARY_MIN_CHARS}); ${CHANGELOG_SUMMARY_GUIDANCE}`,
     };
   }
   if (normalized.length > CHANGELOG_SUMMARY_MAX_CHARS) {
     return {
       status: 'invalid',
       code: 'too-long',
-      message: `summary paragraph is ${normalized.length} characters (maximum ${CHANGELOG_SUMMARY_MAX_CHARS}); shorten it instead of truncating`,
+      message: `summary paragraph is ${normalized.length} characters (maximum ${CHANGELOG_SUMMARY_MAX_CHARS}); shorten it instead of truncating: ${CHANGELOG_SUMMARY_GUIDANCE}`,
     };
   }
   return { status: 'valid', text: normalized };

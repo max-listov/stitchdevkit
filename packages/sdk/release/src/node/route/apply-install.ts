@@ -18,6 +18,7 @@ import {
   type ForeignConfigFingerprint,
   foreignConfigFingerprint,
 } from './fingerprint.ts';
+import { routeCertificateFiles } from './issued-certificate.ts';
 import { verifyInstalledRouteLogging } from './logging.ts';
 import type { DeploymentRouteOutcome } from './plan.ts';
 import { prepareRouteCheckpoint } from './predecessor.ts';
@@ -63,7 +64,9 @@ async function fenceForeignConfig(
   const foreign = foreignConfigFingerprint(
     effective.text,
     admitted.includeRoot,
-    certificatePathsExpectedToChange(admitted.plan.role.tls),
+    certificatePathsExpectedToChange(
+      routeCertificateFiles(admitted.plan.role.tls, admitted.plan.binding.domains),
+    ),
   );
   if (expectedForeign.sha256 !== foreign.sha256)
     return refusal(

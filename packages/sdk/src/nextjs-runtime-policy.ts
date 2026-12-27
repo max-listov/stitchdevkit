@@ -124,7 +124,7 @@ export function inspectNextjsRuntimePolicy(
   });
 }
 
-/** Non-blocking `devkit-doctor` check emitted only when a project declares Next.js processes. */
+/** Non-blocking `devkit doctor` check emitted only when a project declares Next.js processes. */
 export function nextjsRuntimeDoctorCheck(
   input: NextjsRuntimePolicySubject,
 ): DoctorCheck | null {

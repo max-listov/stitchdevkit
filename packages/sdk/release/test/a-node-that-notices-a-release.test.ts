@@ -462,8 +462,8 @@ describe('what wakes up on the node', () => {
   test('the unit allows the install the time it actually takes', () => {
     const units = renderNodeSurfaceUpdateUnits({ binRoot: '/usr/local/bin' });
 
-    expect(units.service).toContain('TimeoutStartSec=5100');
-    expect(units.service).toContain('TimeoutStopSec=1140');
+    expect(units.service).toContain('TimeoutStartSec=5280');
+    expect(units.service).toContain('TimeoutStopSec=1200');
   });
 
   test('a declared interval is the interval the timer uses', () => {

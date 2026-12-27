@@ -2,12 +2,10 @@ import { expect, test } from 'bun:test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
+import { createConsumerInstallPlan } from '../src/consumer-update/install.ts';
 import { MINIMUM_CONSUMER_RELEASE } from '../src/consumer-update/owner-protocol.ts';
-import {
-  createConsumerInstallPlan,
-  InstalledReleaseRefusal,
-  verifyInstalledRelease,
-} from '../src/index.ts';
+import { verifyInstalledRelease } from '../src/installed-release.ts';
+import { InstalledReleaseRefusal } from '../src/installed-release-refusal.ts';
 import { revokeReleaseOrigin } from '../src/release-origin-publish.ts';
 import { applyPlanUnderTest } from './fixtures/apply-plan.ts';
 import {

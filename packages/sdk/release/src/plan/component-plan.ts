@@ -36,9 +36,10 @@ const ReleaseGatePhaseSchema = z.enum(['prepare', 'validate']);
  * What a gate reads beyond its tree and toolchain. `database`: the target's database, so it runs
  * once that database is prepared. `network`: a service, an external database or a registry it
  * reaches at run time, so a green run of it stands for that run only and is never counted for
- * another release of the same tree.
+ * another release of the same tree. `version`: the number the release gives itself or its notes, so
+ * a green run from before DevKit wrote them is not counted.
  */
-export const GateReadsSchema = z.enum(['database', 'network']);
+export const GateReadsSchema = z.enum(['database', 'network', 'version']);
 
 export const ReleaseGateDefinitionSchema = z
   .object({

@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { commandText, runFiniteCommand } from 'stitchdevkit';
 import { z } from 'zod';
 import { sha256Hex } from '../packages/sdk/src/canonical-json.ts';
+import { commandText, runFiniteCommand } from '../packages/sdk/src/command.ts';
 import {
   type LastWholeGate,
   readLastWholeGate,

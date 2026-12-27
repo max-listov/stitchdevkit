@@ -10,39 +10,27 @@ import {
 import { assertConsumerSdkDependencies } from '../../../src/consumer-sdk-dependencies.ts';
 import { INSTALL_COMMAND_TIMEOUT_MS } from '../../../src/consumer-update/budgets.ts';
 import {
-  followThroughUpdate,
-  shellCommandRunner,
-} from '../../../src/consumer-update/follow-through.ts';
-import {
   invalidGateDeclarationMessage,
   missingGateDeclarationMessage,
 } from '../../../src/consumer-update/install.ts';
 import { orderInstallRootsDeepestFirst } from '../../../src/consumer-update/install-order.ts';
-import {
-  diffQualityPluginSnapshot,
-  snapshotQualityPluginDirectory,
-} from '../../../src/consumer-update/mechanical-plugins-migration.ts';
+import { runConsumerMechanicalMigrations } from '../../../src/consumer-update/mechanical-migrations.ts';
 import {
   CONSUMER_UPDATE_LOCK_FILE,
   CONSUMER_UPDATE_LOCK_OPTIONS,
 } from '../../../src/consumer-update/owner-state.ts';
 import { assertConsumerPath } from '../../../src/consumer-update/paths.ts';
-import { qualityPluginsCommandIn } from '../../../src/consumer-update/plan.ts';
 import { scanConsumerReferences } from '../../../src/consumer-update/stale-references.ts';
 import { inspectConsumerUpdateAdoptionRequirement } from '../../../src/consumer-update/transaction.ts';
+import { ACTION_REQUIRED_EXIT } from '../../../src/consumer-update/worker-outcome.ts';
 import { warmWorkspaceTarballCache } from '../../../src/consumer-update/workspace-tarballs.ts';
-import { statOrNull } from '../../../src/fs-presence.ts';
-import {
-  ACTION_REQUIRED_EXIT,
-  acquireRunScratch,
-  DEVKIT_PACKAGE_NAME,
-  runConsumerMechanicalMigrations,
-  verifyInstalledRelease,
-} from '../../../src/index.ts';
+import { verifyInstalledRelease } from '../../../src/installed-release.ts';
 import {
   cleanupLegacyFormsForPackage,
   removeEmptyDir,
 } from '../../../src/legacy-consumer-cleanup.ts';
+import { DEVKIT_PACKAGE_NAME } from '../../../src/package-identity.ts';
+import { acquireRunScratch } from '../../../src/run-scratch.ts';
 import type { GithubReleasesNodeUpdateSource } from '../node/update/source-github-releases.ts';
 import { pruneDependencyStore } from './dependency-store.ts';
 import { DEFAULT_NPM_REGISTRY, verifySignedNpmArchive } from './npm-signed-archive.ts';
@@ -55,11 +43,7 @@ import {
   restoreNpmUpdateBackup,
 } from './npm-update-backup.ts';
 import { buildNpmUpdatePlan, type ConsumerNpmPlan } from './npm-update-plan.ts';
-import {
-  actionRequiredDetail,
-  type ConsumerUpdateRunResult,
-  incompleteUpdateDetail,
-} from './run-contract.ts';
+import { actionRequiredDetail, type ConsumerUpdateRunResult } from './run-contract.ts';
 import { type ConsumerUpdateRun, runResult } from './run-state.ts';
 import { atUpdateStep, withUpdateRuntime } from './update-runtime.ts';
 
@@ -390,50 +374,11 @@ async function applyPublicNpmUpdate(context: {
         })
       : { staleReferences: [] };
 
-  const pluginsCommand = await qualityPluginsCommandIn(plan.consumerRoot);
-  const hasInstalledQualityBin =
-    pluginsCommand !== null &&
-    (await statOrNull(
-      path.join(plan.consumerRoot, 'node_modules', '.bin', 'devkit-quality'),
-    )) !== null;
-
   const appliedMigrations = await runConsumerMechanicalMigrations({
     consumerRoot: plan.consumerRoot,
     mode: 'apply',
     includePassport: true,
-    includeQualityPlugins: !hasInstalledQualityBin,
   });
-
-  const pluginSnapshotBefore = hasInstalledQualityBin
-    ? await snapshotQualityPluginDirectory(plan.consumerRoot)
-    : null;
-  const followThrough =
-    hasInstalledQualityBin && pluginsCommand !== null
-      ? await followThroughUpdate({
-          commands: [pluginsCommand],
-          cwd: plan.consumerRoot,
-          progress: (line) => input.onDiagnostic?.(line),
-          run: shellCommandRunner({ bunExecutable }),
-        })
-      : null;
-
-  if (followThrough?.status === 'failed') {
-    run.appliedMigrations = appliedMigrations;
-    run.exitCode = 1;
-    return runResult(
-      run,
-      'failed',
-      incompleteUpdateDetail({ result: {}, followThrough }),
-    );
-  }
-
-  if (pluginSnapshotBefore !== null) {
-    const pluginMigration = await diffQualityPluginSnapshot(
-      plan.consumerRoot,
-      pluginSnapshotBefore,
-    );
-    if (pluginMigration !== null) appliedMigrations.push(pluginMigration);
-  }
   run.appliedMigrations = appliedMigrations;
 
   if (staleReferences.length > 0) {

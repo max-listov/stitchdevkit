@@ -2,10 +2,11 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { NODE_RUN_ENVELOPE_FILE, nodeRunAdmission } from '../src/node/run-policy.ts';
+import { nodeRunAdmission } from '../src/node/run-policy.ts';
 import { admitRun } from '../src/run/admission.ts';
 import { liveRunScopes } from '../src/run/scope-census.ts';
 import { baseProfile, stagedProfile } from './fixtures/node-profile-file.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -131,21 +132,16 @@ describe('admission counts the scopes that are alive, not only the runs that reg
 });
 
 describe("the node's own admission looks at the slice its policy names", () => {
-  const envelope = {
-    budget: { memoryMb: 1_024, cpuPercent: 100, scratchMb: 512 },
-    concurrentRuns: 1,
-  };
+  const budget = { memoryMb: 1_024, cpuPercent: 100, scratchMb: 512 };
 
   async function nodeWithSlice(): Promise<string> {
     const stateRoot = await tempRoot('run-admission-node-state-');
     const profileFile = await stagedProfile({ ...baseProfile, stateRoot });
-    await writeFile(
-      path.join(path.dirname(profileFile), NODE_RUN_ENVELOPE_FILE),
-      JSON.stringify({
-        schema: 'node-run-envelope/v2',
-        policy: { ...envelope, placement: { manager: 'system', slice: SLICE } },
-      }),
-    );
+    await writeNodeSettings(path.dirname(profileFile), {
+      places: 1,
+      'run-budget': budget,
+      'run-slice': { slice: SLICE },
+    });
     return profileFile;
   }
 

@@ -1,11 +1,11 @@
 /**
  * Reading the values of `.npmrc` and `bunfig.toml` the way `bun install` reads them, except that
- * a value `devkit-deps` cannot use is a refusal that names it. Bun leaves an unset `${NAME}` in
+ * a value `devkit deps` cannot use is a refusal that names it. Bun leaves an unset `${NAME}` in
  * place and fails later with an unrelated message, or drops an unset `$NAME` from `bunfig.toml`
  * with a warning; an upgrade must not decide anything from a value nobody meant.
  */
 
-/** A configuration value `devkit-deps` cannot use, named by the file and key that hold it. */
+/** A configuration value `devkit deps` cannot use, named by the file and key that hold it. */
 export class DepsConfigRefusal extends Error {
   readonly code = 'deps-registry-config-invalid';
   constructor(message: string, options?: ErrorOptions) {

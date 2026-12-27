@@ -6,7 +6,7 @@ import { createHttpProbe, createJsonProbe } from 'stitchdevkit/release';
 import { ReleaseTransitionSchema } from 'stitchdevkit/release-transition';
 import { applicationStateRoot } from 'stitchdevkit/runtime';
 
-export const exampleProbes = [
+const exampleProbes = [
   createHttpProbe({
     id: 'health',
     url: 'http://127.0.0.1:3000/health',
@@ -22,7 +22,7 @@ export const exampleProbes = [
   }),
 ];
 
-export const exampleStateRoot = applicationStateRoot({
+const exampleStateRoot = applicationStateRoot({
   development: '/tmp/example-api-state',
 });
 

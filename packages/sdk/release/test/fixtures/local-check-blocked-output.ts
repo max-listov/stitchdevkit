@@ -59,7 +59,7 @@ try {
         executable: process.execPath,
         args: [
           '-e',
-          `await Bun.write(${JSON.stringify(path.join(controlRoot, 'install-started'))}, String(process.pid));while(!await Bun.file(${JSON.stringify(path.join(controlRoot, 'transmit'))}).exists())await Bun.sleep(5);await Bun.write(Bun.stdout,'x'.repeat(8*1024*1024));await Bun.write(${JSON.stringify(path.join(controlRoot, 'after-output'))},'drained');await new Promise(()=>{});`,
+          `await Bun.write(${JSON.stringify(path.join(controlRoot, 'install-started'))}, String(process.pid));while(!await Bun.file(${JSON.stringify(path.join(controlRoot, 'transmit'))}).exists())await Bun.sleep(5);await Bun.write(Bun.stdout,'x'.repeat(8*1024*1024));await Bun.write(${JSON.stringify(path.join(controlRoot, 'after-output'))},'drained');setInterval(() => {}, 1_000);`,
         ],
       },
     },

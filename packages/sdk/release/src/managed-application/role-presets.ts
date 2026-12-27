@@ -21,6 +21,7 @@ import { CanonicalProcessLogsSchema } from '../contract/release-process.ts';
 import { ReleaseRefusal } from '../contract/release-refusal.ts';
 import { RuntimeResourceBudgetSchema } from '../contract/runtime-manifest.ts';
 import { SingleInstanceSchema } from '../contract/single-instance.ts';
+import { StatePathSchema } from '../contract/state-path.ts';
 import { StopTimeoutMsSchema } from '../contract/stop-timeout.ts';
 import { SuccessExitCodesSchema } from '../contract/success-exit-codes.ts';
 import { createTelegramProbe } from '../probes/telegram.ts';
@@ -135,7 +136,7 @@ const CommonRoleFields = {
   launcherArgs: z.array(z.string().min(1)).max(32).optional(),
   args: z.array(z.string()).optional(),
   environment: z.record(EnvironmentNameSchema, z.string()).optional(),
-  statePathsEnv: z.record(EnvironmentNameSchema, AbsolutePathSchema).optional(),
+  statePathsEnv: z.record(EnvironmentNameSchema, StatePathSchema).optional(),
   stopTimeoutMs: StopTimeoutMsSchema.optional(),
   successExitCodes: SuccessExitCodesSchema.optional(),
   logs: CanonicalProcessLogsSchema.optional(),

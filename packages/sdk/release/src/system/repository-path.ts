@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { GitShaSchema } from '../../../src/index.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import {
   REPOSITORY_CONTENT_MAX_BYTES,
   runStageCommand,

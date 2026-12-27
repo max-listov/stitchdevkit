@@ -1,4 +1,4 @@
-import { canonicalJson } from '../../../../src/index.ts';
+import { canonicalJson } from '../../../../src/canonical-serialization.ts';
 import type { ReleaseProject } from '../../contract/project.ts';
 import type { RuntimeRoute } from '../../contract/routing.ts';
 import type {

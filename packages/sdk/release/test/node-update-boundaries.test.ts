@@ -11,7 +11,7 @@ import { offerUpdateRelease } from './fixtures/node-update-origin.ts';
 
 test('the technical already-replicated path upgrades a profile without a delivery field', async () => {
   const node = await configured();
-  const profileFile = path.join(node.targetRoot, 'etc/stitchdevkit/apps-profile.json');
+  const profileFile = path.join(node.targetRoot, 'etc/stitchdevkit/profile.json');
   const profile = HostAppsProfileSchema.parse(
     JSON.parse(await readFile(profileFile, 'utf8')),
   );
@@ -87,7 +87,7 @@ test('an older signed source cannot erase the node highest revision even in chec
     publicKeyPem: node.publicKeyPem,
     source: 'fixture',
   });
-  const profileFile = path.join(node.targetRoot, 'etc/stitchdevkit/apps-profile.json');
+  const profileFile = path.join(node.targetRoot, 'etc/stitchdevkit/profile.json');
   const profile = HostAppsProfileSchema.parse(
     JSON.parse(await readFile(profileFile, 'utf8')),
   );

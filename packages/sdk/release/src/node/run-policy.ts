@@ -1,41 +1,29 @@
-import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { WorkOwner } from 'stitchkit/service-host/work';
-import { z } from 'zod';
 import type { Actor } from '../../../src/actor.ts';
-import { isMissing } from '../../../src/fs-presence.ts';
-import { parseJsonOrNull } from '../../../src/index.ts';
 import type {
   RunProgressKind,
   RunProgressVisibility,
 } from '../../../src/run-progress-contract.ts';
+import type { OutOfTurnWord } from '../../../src/run-times.ts';
 import { resolveHostAppsProfileFile } from '../host-apps/profile-location.ts';
 import { admitRun, type RunAdmissionOutcome } from '../run/admission.ts';
 import { enterRunQueue } from '../run/admission-queue.ts';
-import {
-  type RunEnvelopePolicy,
-  RunEnvelopePolicySchema,
-  type RunEnvelopeResolution,
-  resolveRunEnvelope,
-} from '../run/envelope.ts';
+import { type RunEnvelopeResolution, resolveRunEnvelope } from '../run/envelope.ts';
+import type { RunBudget, RunEnvelopePolicy } from '../run/envelope-contract.ts';
 import { resolveVerifiedRunLauncher } from '../run/launcher-origin.ts';
+import type { RunExpected } from '../run/run-expected.ts';
 import { resolveRunActor, runInitiatorOf } from '../run/run-origin.ts';
 import { liveRunScopes } from '../run/scope-census.ts';
+import type { ShortRunRequest } from '../run/short-place.ts';
 import { RunWorkloadError } from '../run/workload/errors.ts';
-import { measureWorkloadMemory } from '../run/workload/headroom.ts';
+import { workloadMemoryRequest } from '../run/workload/headroom.ts';
 import { ownCgroup } from '../system/cgroup-memory.ts';
-import { formatPolicyIoDetail, readNodeProfileStateRoot } from './profile-state-root.ts';
-import { readNodeRunPriorities, runPriorityOf } from './run-priorities.ts';
+import { readNodeProfileStateRoot } from './profile-state-root.ts';
+import { readNodeRunPriority } from './run-priorities.ts';
 import { type NodeRunQueuePolicy, readNodeRunQueuePolicy } from './run-queue-policy.ts';
-
-/** The file beside the node profile that carries the full run policy. */
-export const NODE_RUN_ENVELOPE_FILE = 'run-envelope.json';
-
-/** The run policy file; any other schema, `node-run-envelope/v1` included, is refused by name. */
-export const NodeRunEnvelopeFileSchema = z.strictObject({
-  schema: z.literal('node-run-envelope/v2'),
-  policy: RunEnvelopePolicySchema,
-});
+import { runEnvelopePolicyOf } from './settings/checks.ts';
+import { readNodeSettings } from './settings/node-settings.ts';
 
 /** The node's run policy, its config directory and the state root its runs register under by default. */
 interface NodeRunPolicy {
@@ -45,16 +33,10 @@ interface NodeRunPolicy {
 }
 
 /**
- * The node's run policy, and where its runs register.
+ * The node's run policy, and where its runs register, or `null` on a node that sets no budget.
  *
- * Beside the profile rather than inside it: the envelope file is read first so
- * unrelated or newer fields in `apps-profile.json` never blind run-policy or
- * queue observers. When `run-envelope.json` is absent, this returns `null`
- * without reading the profile; when `policy.admissionRoot` is declared, the
- * profile is not read either. Only when `policy.admissionRoot` is omitted does
- * this read `stateRoot` minimally from the sibling profile. A present policy
- * file (or needed `stateRoot`) that does not parse is refused by name with the
- * file path and failing field, never read as «no policy».
+ * Read from the settings of the node, so an unrelated or newer field of its profile never blinds a
+ * run; the profile is asked only for its state root, and only when no `queue-folder` is set.
  */
 export async function readNodeRunPolicy(
   profileFile?: string,
@@ -63,48 +45,16 @@ export async function readNodeRunPolicy(
     profileFile ? { profileFile } : {},
   );
   const policyDirectory = path.dirname(resolvedProfileFile);
-  const file = path.join(policyDirectory, NODE_RUN_ENVELOPE_FILE);
-  // Synchronous: the node event indexer reads it twice every two seconds, and a pool round trip costs more.
-  let raw: string | null;
-  try {
-    raw = readFileSync(file, 'utf8');
-  } catch (error) {
-    if (!isMissing(error))
-      throw new RunWorkloadError(
-        'run-envelope-unreadable',
-        `node policy IO failed for ${file} (${formatPolicyIoDetail(error)})`,
-        { cause: error },
-      );
-    raw = null;
-  }
-  if (raw === null) return null;
-  const parsedJson = parseJsonOrNull(raw);
-  if (parsedJson === null) {
-    throw new RunWorkloadError('run-envelope-unreadable', `${file} is not valid JSON`);
-  }
-  const parsed = NodeRunEnvelopeFileSchema.safeParse(parsedJson);
-  if (!parsed.success) {
-    throw new RunWorkloadError(
-      'run-envelope-unreadable',
-      `${file} is not a node-run-envelope/v2 document: ${parsed.error.issues
-        .map((issue) => `${issue.path.join('.') || '(root)'} ${issue.message}`)
-        .join('; ')}`,
-    );
-  }
-  const { policy } = parsed.data;
-  if (policy.admissionRoot !== undefined) {
+  const policy = readNodeSettings(policyDirectory, runEnvelopePolicyOf);
+  if (policy === null) return null;
+  if (policy.admissionRoot !== undefined)
     return { policy, stateRoot: policy.admissionRoot, policyDirectory };
-  }
-  const stateRoot = await readNodeProfileStateRoot(
-    resolvedProfileFile,
-    'run-envelope-unreadable',
-  );
-  if (stateRoot === null) {
+  const stateRoot = await readNodeProfileStateRoot(resolvedProfileFile);
+  if (stateRoot === null)
     throw new RunWorkloadError(
-      'run-envelope-unreadable',
-      `node profile ${resolvedProfileFile} is missing and ${file} declares no policy.admissionRoot`,
+      'run-node-profile-unreadable',
+      `node profile ${resolvedProfileFile} is missing and the setting queue-folder is not set`,
     );
-  }
   return { policy, stateRoot, policyDirectory };
 }
 
@@ -169,6 +119,8 @@ export async function nodeRunAdmission(
     waitId?: string;
     /** Pre-resolved bounded envelope so admission records the exact unit the caller launches. */
     envelope?: Extract<RunEnvelopeResolution, { status: 'bounded' }>;
+    /** What the run is counted at beside the others (`promisedBudget`); its whole budget by default. */
+    promised?: RunBudget;
     /** Where the cgroup hierarchy is mounted; a test points it at a fixture tree. */
     cgroupRoot?: string;
     /** This process's cgroup; defaults to the real one. */
@@ -182,6 +134,14 @@ export async function nodeRunAdmission(
     task?: string | null;
     /** Structured actor override; resolved via `resolveActorAsync()` by default. */
     actor?: Actor | null;
+    /** The word it asks to start out of turn by. */
+    outOfTurn?: OutOfTurnWord;
+    /** Take the short place when no ordinary one is to be had. */
+    short?: ShortRunRequest;
+    /** What the node knows of its length (`knownRun`). */
+    expected?: Omit<RunExpected, 'passed'>;
+    /** Shared resources the run declares with `--needs`. */
+    needs?: readonly string[];
   } = { label: 'run' },
 ): Promise<RunAdmissionOutcome | null> {
   input.signal?.throwIfAborted();
@@ -201,6 +161,10 @@ export async function nodeRunAdmission(
       ? await resolveVerifiedRunLauncher({ project: input.project ?? null })
       : input.launchedBy;
   const actor = input.actor === undefined ? await resolveRunActor() : input.actor;
+  const resourceLocks = readNodeSettings(
+    node.policyDirectory,
+    (all) => all['resource-locks'],
+  );
   return admitRun({
     stateRoot: node.policy.admissionRoot ?? node.stateRoot,
     concurrentRuns: node.policy.concurrentRuns,
@@ -209,6 +173,11 @@ export async function nodeRunAdmission(
     ...(launchedBy ? { launchedBy } : {}),
     initiator: runInitiatorOf(launchedBy),
     actor,
+    ...(input.outOfTurn ? { outOfTurn: { word: input.outOfTurn } } : {}),
+    ...(input.short ? { short: input.short } : {}),
+    ...(input.expected ? { expected: input.expected } : {}),
+    ...(input.needs && input.needs.length > 0 ? { needs: input.needs } : {}),
+    resourceLocks,
     ...(input.kind ? { kind: input.kind } : {}),
     ...(input.task ? { task: input.task } : {}),
     ...(envelope.status === 'bounded'
@@ -218,16 +187,12 @@ export async function nodeRunAdmission(
             unit: envelope.unit,
             manager: envelope.manager,
           },
-          memory: {
-            budget: envelope.budget,
-            measureAvailableBytes: () =>
-              measureWorkloadMemory({
-                scratchRoot: node.policy.admissionRoot ?? node.stateRoot,
-                unit: envelope.unit,
-                manager: envelope.manager,
-                ...(slice === undefined ? {} : { slice }),
-              }),
-          },
+          memory: workloadMemoryRequest(input.promised ?? envelope.budget, {
+            scratchRoot: node.policy.admissionRoot ?? node.stateRoot,
+            unit: envelope.unit,
+            manager: envelope.manager,
+            ...(slice === undefined ? {} : { slice }),
+          }),
         }
       : {}),
     ...(slice === undefined
@@ -264,8 +229,8 @@ type ResolvedNodeQueueState =
     };
 
 /**
- * Resolve whichever run queue mode this node declares: full `run-envelope.json` first, then
- * optional lightweight `run-queue-policy.json` (used on macOS or hosts without Linux cgroups).
+ * How this node queues its runs: with a budget the system holds (`run-budget`), or by a number of
+ * places alone (`places`), which is all a node without Linux cgroups can keep.
  */
 export async function resolveNodeQueueState(
   profileFile?: string,
@@ -281,7 +246,7 @@ export async function resolveNodeQueueState(
       visibility: 'group',
     };
   }
-  const queuePolicy = await readNodeRunQueuePolicy(profileFile ? { profileFile } : {});
+  const queuePolicy = await readNodeRunQueuePolicy(profileFile);
   if (queuePolicy === null) return null;
   return {
     mode: 'queue-only',
@@ -296,7 +261,7 @@ export async function resolveNodeQueueState(
 /**
  * Stand in this node's line for a run place, where the holders are written, or `null` on a node
  * that declares no run policy and so has no line. The budget is the one the place will give, and
- * the priority is the one the node names for the project (`run-priorities.json`).
+ * the priority is the one the node names for the project (the setting `priorities`).
  */
 export async function enterNodeRunQueue(input: {
   label: string;
@@ -308,6 +273,12 @@ export async function enterNodeRunQueue(input: {
   task?: string | null;
   /** Structured actor override; resolved via `resolveActorAsync()` by default. */
   actor?: Actor | null;
+  /** The word it asks to start out of turn by: it stands first in the line. */
+  outOfTurn?: OutOfTurnWord;
+  /** What the node knows of its length (`knownRun`). */
+  expected?: Omit<RunExpected, 'passed'>;
+  /** Shared resources the run declares with `--needs`. */
+  needs?: readonly string[];
   memoryMb?: number;
   profileFile?: string;
   signal?: AbortSignal;
@@ -334,19 +305,20 @@ export async function enterNodeRunQueue(input: {
       ? await resolveVerifiedRunLauncher({ project })
       : input.launchedBy;
   const actor = input.actor === undefined ? await resolveRunActor() : input.actor;
-  const priorityProfile =
-    input.profileFile ?? path.join(node.policyDirectory, 'profile.json');
   return enterRunQueue({
     stateRoot: node.stateRoot,
     label: input.label,
     waitSeconds: input.waitSeconds,
     project,
-    priority: runPriorityOf(project, await readNodeRunPriorities(priorityProfile)),
+    priority: readNodeRunPriority(project, node.policyDirectory),
     ...(envelope?.status === 'bounded' ? { budget: envelope.budget } : {}),
     ...(input.workload ? { workload: input.workload } : {}),
     ...(launchedBy ? { launchedBy } : {}),
     initiator: runInitiatorOf(launchedBy),
     actor,
+    ...(input.outOfTurn ? { outOfTurn: input.outOfTurn } : {}),
+    ...(input.expected ? { expected: input.expected } : {}),
+    ...(input.needs && input.needs.length > 0 ? { needs: input.needs } : {}),
     ...(input.kind ? { kind: input.kind } : {}),
     ...(input.task ? { task: input.task } : {}),
     ...(input.signal ? { signal: input.signal } : {}),

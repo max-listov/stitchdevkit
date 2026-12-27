@@ -23,7 +23,7 @@ bun run deploy --json
 ## Install a published deployment on an empty node
 
 Run `deploy deployment-install` through the application's release runner (`runReleaseProjectCommand`,
-or `devkit-release deploy deployment-install`) on the target node. A machine controller can invoke it over SSH. Use the owner's trusted release checkout and
+or `devkit release deploy deployment-install`) on the target node. A machine controller can invoke it over SSH. Use the owner's trusted release checkout and
 normal `ReleaseDeployConfig`. It supplies the deployment and the component graph; the command runs on the
 node, reads no deployment binding, and takes the repository (`<root>/repo.git`, holding the published commit
 and tag), the product registry and the environment file from what the node's profile answers for the
@@ -101,20 +101,20 @@ confirmation or a failed installation, and 2 for invalid arguments.
 
 ## Bootstrap host-apps on a fresh Linux node
 
-Install the verified public release and initialize the host apps surface
-(`/etc/stitchdevkit/apps-profile.json`, `stitchdevkit-node-read.service`, update timer, and
-`/usr/local/bin/{apps,devkit,...}`) in one command without creating a temporary JSON file or editing
+As root, install the verified public release, then initialize the host apps surface
+(`/etc/stitchdevkit/profile.json`, `stitchdevkit-node-read.service`, update timer, and
+`/usr/local/bin/{apps,devkit,...}`) without creating a temporary JSON file or editing
 the profile by hand:
 
 ```bash
-curl -fsSL https://github.com/max-listov/stitchdevkit/releases/latest/download/install.sh | sh -s -- \
-  --bootstrap-host-apps \
+curl -fsSL https://github.com/max-listov/stitchdevkit/releases/latest/download/install.sh | sh
+~/.local/bin/devkit apps-install \
   --node-id example-node \
   --environment production \
   --profile systemd
 ```
 
-`devkit-apps-install --help` prints all supported options and exits `0`. `--github-releases <owner/repo>`
+`devkit apps-install --help` prints all supported options and exits `0`. `--github-releases <owner/repo>`
 (with optional `--update-public-key` or `--update-root-public-key`) writes `surfaceUpdateSource`
 inline without `--update-source-declaration`.
 
@@ -225,9 +225,9 @@ unknown socket or weaken the existing partial-start and stop-exit guards.
 
 ## Gate attestation of a candidate
 
-`deploy` and `deploy prepare` name a product release (a tag, a version commit, a push) only for a commit the consumer's own gate proved: run `devkit-verify --gate .` on the commit the release carries, with the DevKit that deploys, then deploy. Before its first write naming asks `candidateGateProof` from `stitchdevkit`; without the proof it refuses with `release-gate-unproven: <code>: <reason>` and writes nothing. `release:check` does not write the attestation. The dist README states how the proof is judged.
+`deploy` and `deploy prepare` name a product release (a tag, a version commit, a push) only for a commit the consumer's own gate proved: run `devkit verify --gate .` on the commit the release carries, with the DevKit that deploys, then deploy. Before its first write naming asks `candidateGateProof` from `stitchdevkit`; without the proof it refuses with `release-gate-unproven: <code>: <reason>` and writes nothing. `release:check` does not write the attestation. The dist README states how the proof is judged.
 
-A calendar release whose delivery changed since the tag of its manifest version takes its notes from `## Unreleased` (shared text and the `### <component>` parts of what it delivers, judged as the node judges notes). When the target deployment does not contain the superseded tag (`lacks` or `none`), naming performs one bounded read-only check against the deployment's registry, lifecycle receipt, active control and archived attempts: if those four records prove the superseded version attempted deployment and failed before serving (`failed-unserved`), naming automatically carries its notes forward into the next calendar version (merging preambles and deduplicating `### <component>` sections while removing the dead version heading) and records `carriedNotesFrom` on `PreparedProductReleaseSchema` and the `release.named` progress event. Otherwise — including rolled-back (`verified`) versions, in-flight runs, `abandoned` attempts, `manual-required` or `unavailable` recoveries, `attempted`/`published`/`unknown` runtime publication, pre-admission failures with no recorded attempt, `actions` mode, unreadable node state, unclosed code fences, synthetic `Publish selected components:` sections or duplicate `release-tasks` blocks — naming refuses fail-closed with `product-notes-missing-or-ambiguous: <next> — …` before the first write and before the gate is asked. Offline `release:check` warns (`⚠`, `notes: 'superseded'`) when `## Unreleased` is empty and the superseded section holds carriable notes so `devkit-verify --gate .` does not block a post-failure fix commit, and refuses when no carriable notes exist; it has no component selection, so it judges the whole `## Unreleased` section. The same composition over an unchanged delivery is `unchanged` on the tagged commit; only another composition of the same delivery may be named with a `Publish selected components` section.
+A calendar release whose delivery changed since the tag of its manifest version takes its notes from `## Unreleased` (shared text and the `### <component>` parts of what it delivers, judged as the node judges notes). When the target deployment does not contain the superseded tag (`lacks` or `none`), naming performs one bounded read-only check against the deployment's registry, lifecycle receipt, active control and archived attempts: if those four records prove the superseded version attempted deployment and failed before serving (`failed-unserved`), naming automatically carries its notes forward into the next calendar version (merging preambles and deduplicating `### <component>` sections while removing the dead version heading) and records `carriedNotesFrom` on `PreparedProductReleaseSchema` and the `release.named` progress event. Otherwise — including rolled-back (`verified`) versions, in-flight runs, `abandoned` attempts, `manual-required` or `unavailable` recoveries, `attempted`/`published`/`unknown` runtime publication, pre-admission failures with no recorded attempt, `actions` mode, unreadable node state, unclosed code fences, synthetic `Publish selected components:` sections or duplicate `release-tasks` blocks — naming refuses fail-closed with `product-notes-missing-or-ambiguous: <next> — …` before the first write and before the gate is asked. Offline `release:check` warns (`⚠`, `notes: 'superseded'`) when `## Unreleased` is empty and the superseded section holds carriable notes so `devkit verify --gate .` does not block a post-failure fix commit, and refuses when no carriable notes exist; it has no component selection, so it judges the whole `## Unreleased` section. The same composition over an unchanged delivery is `unchanged` on the tagged commit; only another composition of the same delivery may be named with a `Publish selected components` section.
 
 If a calendar release stopped before it served without recorded deployment attempts (or under `--actions`), moving its complete tagged notes back under `## Unreleased` and committing the edit still lets the next deploy name a new version, even when no shipping files changed. Run the consumer gate on that commit. The next version takes the notes for its selected components. The original tag keeps its commit.
 
@@ -411,7 +411,7 @@ owner-owned file to the private Unix HTTP ingress at
 access. The same resident process serves it and the local reader, so five equivalent remote reads
 share one owner operation instead of spawning readers or multiplying collection.
 
-Derived files are judged by `devkit-quality check` in the gate rather than rebuilt by the release;
+Derived files are judged by `devkit quality check` in the gate rather than rebuilt by the release;
 `generatedEvidence` and `snapshot.refresh` are refused with `generated-evidence-retired`.
 
 The consumer owns `package.json`, a thin `deploy.ts`, and declarative project topology. DevKit
@@ -988,7 +988,12 @@ await publisher.close();
 Activation injects the fixed `DEVKIT_RELEASE_IDENTITY_FILE` together with release SHA/root and state
 root. `DEVKIT_RELEASE_STATE_ROOT` names the runtime `state` directory itself for the processes a release
 starts; the gates it runs on a candidate get `<runtime>/candidate-state/<sha>` under the same name, and an
-application reads either through `applicationStateRoot()` from `stitchdevkit/runtime`. The publisher appends
+application reads either through `applicationStateRoot()` from `stitchdevkit/runtime`. Projects that
+declare at least one database-reading gate (`reads: ['database']`) also receive
+`DEVKIT_RELEASE_GATE_HANDOFF_DIR` pointing at `<runtime>/candidate-handoff/<sha>` (writable during
+`database-gates`, read-only to candidate processes during `activate` under `ProtectSystem=strict`, and
+removed once verification completes; read through `releaseGateHandoffDir()` from `stitchdevkit/runtime`
+or `stitchdevkit/release`). The publisher appends
 only the fixed `operations/managed-application-runtime-state.json` suffix, so it converges on the same
 `state/operations/...` file read by the operator surface. The publisher validates that immutable
 passport and subscribes to the structural v1 source (`id`, `getSnapshot`, `subscribe`),
@@ -1199,8 +1204,9 @@ release. See [selective publication](../../../docs/architecture/selective-public
 
 `apps occupant-transition --request /absolute/request.json` retires a measured stopped
 external occupant or transfers it atomically to a declared deployment. The request binds
-its UUID to the complete expected occupant snapshot. It does not stop a listener, accept
-stale ownership or retire a permanent occupant. Transfer preserves its assigned port even
+its UUID to the complete expected occupant snapshot. It does not stop a listener or accept
+stale ownership. A permanent occupant is retired only with `--permanent`, when its service is gone
+for good and nothing listens on the port, and it is never transferred. Transfer preserves its assigned port even
 when the following adoption fails.
 
 Node-owned routing is accepted per deployment and exact domain set through the node profile's
@@ -1361,8 +1367,8 @@ result mappings never enter shipped package bytes. See the
 
 A development node can park, wake, pin and automatically sweep idle development stands discovered
 directly from installed `[X-StitchDevKit-DevStand]` systemd units, using optional node-wide
-parking defaults (`autoPark`, `permanentServices`) in `dev-stand-parking.json` beside
-`apps-profile.json`, without widening the strict profile or host-defaults schemas. `node-dev-stand` exposes `status`, `park`, `wake`,
+parking defaults (`autoPark`, `permanentServices`) in the setting
+`stand-parking`. `node-dev-stand` exposes `status`, `park`, `wake`,
 `pin`, `unpin`, `extend` and `sweep` (also wired into Linux `stitchdevkit-apps-update.service`
 `ExecStartPost`). Read-only status is served through the
 resident read socket (`node-dev-stands-read`), and remote holds go through the runtime-owner service

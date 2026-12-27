@@ -1,7 +1,6 @@
 #!/usr/bin/env bun
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { isMissing, runTerminalCommand } from 'stitchdevkit';
 import {
   ReleaseWorkItemReferenceSchema,
   sealReleaseIntentDeclaration,
@@ -20,7 +19,9 @@ import type {
 } from 'stitchdevkit/release/publication';
 import { z } from 'zod';
 import { ambientEnvironmentWithoutInspector } from '../packages/sdk/src/command.ts';
+import { isMissing } from '../packages/sdk/src/fs-presence.ts';
 import { RELEASE_VERSION_PATTERN } from '../packages/sdk/src/release-version.ts';
+import { runTerminalCommand } from '../packages/sdk/src/terminal-command.ts';
 import { treePackages } from './gate-tree-packages.ts';
 import { DEVKIT_LIBRARY } from './release/devkit.ts';
 import {

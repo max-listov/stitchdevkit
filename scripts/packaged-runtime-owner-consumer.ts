@@ -1,5 +1,6 @@
-import { stat } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { type IncomingMessage, request } from 'node:http';
+import { dirname } from 'node:path';
 import { isMissing } from 'stitchdevkit';
 import {
   createRuntimeOwnerWireClient,
@@ -56,6 +57,34 @@ function ingressPayload(input: {
   });
 }
 
+/** Where a service that never became ready stands: the sockets it has made and what each thread waits in. */
+async function whereItStands(pid: number): Promise<string> {
+  const said = (read: Promise<string>) =>
+    read.then(
+      (text) => text.trim(),
+      (error: unknown) => (isMissing(error) ? 'absent' : String(error)),
+    );
+  const made = async (folder: string) =>
+    `${folder}: ${await said(readdir(folder).then((names) => names.join(', ') || 'empty'))}`;
+  const tasks = `/proc/${pid}/task`;
+  // tolerates: a system without /proc, or a service that ended meanwhile; the folders still say how far it came.
+  const threads = await readdir(tasks).catch(() => []);
+  return [
+    ...(await Promise.all(
+      [residentSocket, ownerSocket].map((file) => made(dirname(file))),
+    )),
+    ...(await Promise.all(
+      threads.map(async (thread) => {
+        const [name, waits] = await Promise.all([
+          said(readFile(`${tasks}/${thread}/comm`, 'utf8')),
+          said(readFile(`${tasks}/${thread}/wchan`, 'utf8')),
+        ]);
+        return `thread ${thread} ${name}: ${waits}`;
+      }),
+    )),
+  ].join('\n');
+}
+
 async function waitForSocket(file: string, child: ReturnType<typeof Bun.spawn>) {
   const deadline = Date.now() + 10_000;
   while (Date.now() < deadline) {
@@ -65,7 +94,9 @@ async function waitForSocket(file: string, child: ReturnType<typeof Bun.spawn>) 
       throw new Error(`packaged resident service exited before ${file} was ready`);
     await Bun.sleep(20);
   }
-  throw new Error(`packaged resident service did not create ${file}`);
+  throw new Error(
+    `packaged resident service did not create ${file}\n${await whereItStands(child.pid)}`,
+  );
 }
 
 function definition(revision: number, desired: 'running' | 'stopped'): RuntimeDefinition {
@@ -430,7 +461,7 @@ try {
   );
   service.kill('SIGTERM');
   const exitCode = await service.exited;
-  const [, stderr] = await Promise.all([serviceOutput, serviceErrors]);
+  const [stdout, stderr] = await Promise.all([serviceOutput, serviceErrors]);
   const retainedSockets: string[] = [];
   for (const socketPath of [ownerSocket, residentSocket, observationSocket]) {
     /* A socket that cannot be inspected is not a socket that is gone: only ENOENT is gone. */
@@ -446,7 +477,7 @@ try {
   if (cleanupFailure !== null && failure === null) failure = cleanupFailure;
   if (exitCode !== 0) {
     failure = new Error(
-      `${failure instanceof Error ? `${failure.message}\n` : ''}packaged resident service exited ${exitCode}: ${stderr.trim().slice(-2_000)}`,
+      `${failure instanceof Error ? `${failure.message}\n` : ''}packaged resident service exited ${exitCode}: ${`${stdout}\n${stderr}`.trim().slice(-2_000)}`,
       failure === null ? undefined : { cause: failure },
     );
   }

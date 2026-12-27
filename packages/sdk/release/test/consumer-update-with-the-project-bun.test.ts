@@ -4,7 +4,7 @@ import path from 'node:path';
 import { requireProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { CommandStartError } from '../../src/command-error.ts';
-import { DEVKIT_PACKAGE_NAME } from '../../src/index.ts';
+import { DEVKIT_PACKAGE_NAME } from '../../src/package-identity.ts';
 import { runConsumerUpdate } from '../src/consumer-update/run.ts';
 import {
   atUpdateStep,

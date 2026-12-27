@@ -75,6 +75,43 @@ test('packed direct refusal retains correlated terminal attempt instead of empty
   }
 }, 300_000);
 
+test('a local release that failed names the stage and the reason its attempt kept', async () => {
+  const fixture = await createLoopbackDeployFixture({ failGate: true });
+  const invocationId = randomUUID();
+  const startedAt = new Date();
+  const error = await executeDeployTransport({
+    config: fixture.config,
+    sha: fixture.sha,
+    invocationId,
+    activeSha: null,
+    plan: loopbackReleasePlan,
+    mode: 'local',
+    startedAt,
+    orchestration: [],
+    executables: fixture.executables,
+  }).then(
+    () => null,
+    (failure: unknown) => failure,
+  );
+  if (!(error instanceof ReleaseInvocationFailure)) throw error;
+  const attempt = error.outcome?.attempt;
+  if (!attempt?.failureDetail) throw new Error('Expected correlated failed attempt');
+  const result = failedReleaseResult({
+    command: 'deploy',
+    sha: fixture.sha,
+    invocationId,
+    transport: 'local',
+    startedAt,
+    error,
+  });
+  expect(result.attemptId).toBe(attempt.attemptId);
+  expect(result.failure).toMatchObject({
+    stage: 'prepare',
+    detail: `the release failed at prepare: ${attempt.failureDetail}`,
+  });
+  expect(result.failure?.detail).not.toContain('release-launcher.sh');
+}, 300_000);
+
 test('missing terminal identity never becomes negative activation or proved rollback', () => {
   const facts = {
     invocationId: 'unknown',

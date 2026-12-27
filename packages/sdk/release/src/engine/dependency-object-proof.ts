@@ -2,12 +2,9 @@ import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { z } from 'zod';
-import {
-  canonicalJson,
-  orNullWhenAbsent,
-  readdirOrEmpty,
-  Sha256HexSchema,
-} from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { orNullWhenAbsent, readdirOrEmpty } from '../../../src/fs-presence.ts';
+import { Sha256HexSchema } from '../../../src/wire-primitives.ts';
 
 /**
  * What a content-store object looked like when its bytes were last proven.

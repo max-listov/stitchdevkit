@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { isMissing, runFiniteCommand } from '../../../../src/index.ts';
+import { runFiniteCommand } from '../../../../src/command.ts';
+import { isMissing } from '../../../../src/fs-presence.ts';
 import { parseProperties, scalarProperty } from '../../foreign-text/systemctl.ts';
 import { userManagerPrefix } from '../envelope-stop.ts';
 import { RunWorkloadError } from './errors.ts';

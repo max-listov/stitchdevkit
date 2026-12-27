@@ -222,6 +222,11 @@ export function formatReleaseResult(result: ReleaseCommandResult): string {
     ...(result.publication?.publishDeferred
       ? [`  publication deferred (${result.publication.targetRef})`]
       : []),
+    ...(result.publication?.status === 'no-remote'
+      ? [
+          '  publication none: the repository names no origin, the node alone keeps the source',
+        ]
+      : []),
     `  verify      ${probeCount}/${Object.keys(result.probes).length} passed`,
     `  verify-ops  ${result.verificationOperations.map((operation) => `${operation.id}=${(operation.durationMs / 1000).toFixed(1)}s`).join(' · ')}`,
     ...(result.unattributedOrchestration.length > 0

@@ -1,5 +1,4 @@
 import path from 'node:path';
-import { nodeTargetRoot } from '../../../src/node-target-root.ts';
 import { readNodePlaneManifest } from '../node/read/plane-manifest.ts';
 import {
   asValidatedHostAppsSnapshot,
@@ -12,10 +11,10 @@ import {
 } from '../runtime/node-runtime-inventory.ts';
 import type { LaunchctlRunner } from '../supervisor/launchd-managed-agent.ts';
 import type { LaunchdProcessMetrics } from '../supervisor/launchd-managed-inspect.ts';
-import { defaultDarwinLaunchdPaths } from '../supervisor/launchd-managed-plist.ts';
 import { type HostAppsSnapshot, HostAppsSnapshotSchema } from './contract.ts';
 import { withSystemdDevStandsObservation } from './dev-stand-observation.ts';
 import type { HostAppsDriver } from './driver-contract.ts';
+import { launchdAgentsDirectory, systemdUnitDirectory } from './job-directories.ts';
 import { withLaunchdDevStandsObservation } from './launchd-dev-stand-observation.ts';
 import { createHostAppsOperator } from './operator.ts';
 import { readHostAppsProfile } from './profile.ts';
@@ -27,11 +26,6 @@ import {
 } from './read-options.ts';
 
 const SYSTEMD_CPU_SAMPLE_INTERVAL_MS = 250;
-const PROFILE_RELATIVE_SUFFIX = '/etc/stitchdevkit/apps-profile.json';
-const DARWIN_PROFILE_RELATIVE_SUFFIXES = [
-  '/Library/Application Support/StitchDevKit/apps/profile.json',
-  '/Library/Application Support/stitchdevkit/apps-profile.json',
-];
 
 function needsCpuWarmup(snapshot: HostAppsSnapshot): boolean {
   return snapshot.rows.some(
@@ -58,55 +52,6 @@ export function withHostAppsCpuWarmup<
       return operator.snapshot(options);
     },
   };
-}
-
-function resolveDevStandSystemdUnitDir(input: {
-  explicitProfileFile?: string;
-  resolvedProfileFile: string;
-  targetRoot?: string;
-  systemdUnitDir?: string | null;
-}): string | null {
-  if (input.systemdUnitDir !== undefined) return input.systemdUnitDir;
-  if (input.targetRoot !== undefined) {
-    return path.join(path.resolve(input.targetRoot), 'etc/systemd/system');
-  }
-  if (input.explicitProfileFile === undefined) {
-    return path.join(nodeTargetRoot({}), 'etc/systemd/system');
-  }
-  const normalized = path.resolve(input.resolvedProfileFile);
-  if (normalized.endsWith(PROFILE_RELATIVE_SUFFIX)) {
-    const impliedRoot =
-      normalized.slice(0, -PROFILE_RELATIVE_SUFFIX.length) || path.posix.sep;
-    return path.join(impliedRoot, 'etc/systemd/system');
-  }
-  return null;
-}
-
-function resolveLaunchdAgentsDir(input: {
-  explicitProfileFile?: string;
-  resolvedProfileFile: string;
-  targetRoot?: string;
-  launchdAgentsDir?: string | null;
-  launchdHomeDir?: string;
-}): string | null {
-  if (input.launchdAgentsDir !== undefined) return input.launchdAgentsDir;
-  if (input.launchdHomeDir !== undefined || input.targetRoot !== undefined) {
-    return defaultDarwinLaunchdPaths({
-      ...(input.launchdHomeDir !== undefined ? { homeDir: input.launchdHomeDir } : {}),
-      ...(input.targetRoot !== undefined ? { targetRoot: input.targetRoot } : {}),
-    }).agentsDir;
-  }
-  if (input.explicitProfileFile !== undefined) {
-    const normalized = path.resolve(input.resolvedProfileFile);
-    for (const suffix of DARWIN_PROFILE_RELATIVE_SUFFIXES) {
-      if (normalized.endsWith(suffix)) {
-        const impliedHome = normalized.slice(0, -suffix.length) || path.posix.sep;
-        return path.join(impliedHome, 'Library/LaunchAgents');
-      }
-    }
-    return null;
-  }
-  return defaultDarwinLaunchdPaths().agentsDir;
 }
 
 function withInstalledNodePlane<
@@ -177,34 +122,13 @@ export async function createInstalledHostAppsOperator(
   const devStandObservationOptions = observeSystemdDevStands
     ? {
         profileFile: resolvedProfileFile,
-        systemdUnitDir: resolveDevStandSystemdUnitDir({
-          ...(input.profileFile !== undefined
-            ? { explicitProfileFile: input.profileFile }
-            : {}),
-          resolvedProfileFile,
-          ...(input.targetRoot !== undefined ? { targetRoot: input.targetRoot } : {}),
-          ...(input.systemdUnitDir !== undefined
-            ? { systemdUnitDir: input.systemdUnitDir }
-            : {}),
-        }),
+        systemdUnitDir: systemdUnitDirectory(input),
         ...(input.systemdDriver !== undefined ? { driver: input.systemdDriver } : {}),
       }
     : null;
   const launchdObservationOptions = observeLaunchdDevStands
     ? {
-        launchdAgentsDir: resolveLaunchdAgentsDir({
-          ...(input.profileFile !== undefined
-            ? { explicitProfileFile: input.profileFile }
-            : {}),
-          resolvedProfileFile,
-          ...(input.targetRoot !== undefined ? { targetRoot: input.targetRoot } : {}),
-          ...(input.launchdAgentsDir !== undefined
-            ? { launchdAgentsDir: input.launchdAgentsDir }
-            : {}),
-          ...(input.launchdHomeDir !== undefined
-            ? { launchdHomeDir: input.launchdHomeDir }
-            : {}),
-        }),
+        launchdAgentsDir: launchdAgentsDirectory(input),
         ...(input.launchdDomain !== undefined ? { domain: input.launchdDomain } : {}),
         ...(input.launchdUid !== undefined ? { uid: input.launchdUid } : {}),
         ...(input.launchdRunLaunchctl !== undefined

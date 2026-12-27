@@ -3,7 +3,7 @@ import {
   releaseHeadroomRefusal,
   releaseHeadroomRequirement,
 } from '../../release/headroom.ts';
-import type { RunBudget } from '../../run/envelope.ts';
+import type { RunBudget } from '../../run/envelope-contract.ts';
 import {
   type ReleaseMemory,
   releaseMemoryListDrift,
@@ -76,8 +76,8 @@ function describeNonWaitableMemoryRefusal(input: {
 }): string {
   if (input.nonPausable.length > 0) {
     const policyNote = input.hasPolicy
-      ? 'not declared pausable in release-memory.json'
-      : 'no release-memory.json allows pausing them';
+      ? 'not in pause-stands'
+      : 'pause-stands names none of them';
     const pausedNote =
       input.paused.length > 0 ? ` (after pausing ${input.paused.join(', ')})` : '';
     return `${input.refusal} No other run holds a place on this node; non-pausable stand(s) remain online${pausedNote}: ${input.nonPausable.join(', ')} (${policyNote}). Waiting will not free this memory.`;

@@ -1,18 +1,16 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { sha256Hex } from '../../../src/canonical-json.ts';
-import {
-  canonicalDigest,
-  canonicalJson,
-  GitShaSchema,
-  gateToolIdentity,
-} from '../../../src/index.ts';
+import { canonicalDigest, sha256Hex } from '../../../src/canonical-json.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { gateToolIdentity } from '../../../src/gate-attestation.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import type { RepositoryReleaseProject } from '../contract/project.ts';
 import {
   runStageCommand,
   STAGE_OUTPUT_MAX_BYTES,
   STAGE_QUERY_TIMEOUT_MS,
 } from '../engine/command.ts';
+import { operatorLine } from '../engine/command-output.ts';
 import {
   type TransportGateEvidence,
   TransportGateEvidenceSchema,
@@ -157,7 +155,7 @@ export async function writeTransportGateEvidence(input: {
   const outputPath = path.resolve(input.outputPath);
   await mkdir(path.dirname(outputPath), { recursive: true });
   await writeFile(outputPath, `${canonicalJson(evidence)}\n`);
-  console.log(`✓ transport gate evidence written: ${outputPath}`);
+  operatorLine(`✓ transport gate evidence written: ${outputPath}`);
   return evidence;
 }
 

@@ -25,11 +25,11 @@ deployment's domains, DevKit does not write nginx files or `routes.json` entries
 deployment. Follow this order so nginx never forwards to a service the switch has not registered
 yet:
 
-1. **Declare and install `devkit-switch` on the node.** Create `/etc/stitchdevkit/traffic-switch.json`
-   with a loopback `listen` address (see [`traffic-switch.md`](./traffic-switch.md#node-installation)):
+1. **Declare and install `devkit-switch` on the node.** Name a loopback
+   address in the setting `traffic-switch` (see [`traffic-switch.md`](./traffic-switch.md#node-installation)):
 
-   ```json
-   { "schema": "node-traffic-switch/v1", "listen": "127.0.0.1:8080" }
+   ```bash
+   sudo devkit settings traffic-switch listen 127.0.0.1:8080 --why "the node runs the switch"
    ```
 
    Run `devkit update` on the node (or, on a node running a working-tree dev build where `devkit update`
@@ -182,7 +182,7 @@ only for ungranted routes absent from `routes.json`:
 | Config readability | Clean parse with zero unresolved entries | Missing `nginx`, timeout, parse error, or unresolved `nginx -T` |
 
 **Alternative — node-owned domain grant:** configure `routes.includeRoot` and a matching entry in
-`routes.domainPolicies` inside `apps-profile.json` so DevKit generates and owns the nginx fragment.
+`routes.domainPolicies` inside `profile.json` so DevKit generates and owns the nginx fragment.
 For any route present in `routes.json` or covered by a domain grant, `routes.json` remains
 authoritative over `nginx -T`. Keep a project-owned vhost when your config relies on custom
 directives not represented in grant fields (such as `proxy_cache` zones).

@@ -15,6 +15,7 @@ import type { UnexaminedProse } from './backlog-file-scan.ts';
 import { markdownTree } from './backlog-files.ts';
 import { effectiveDocumentParticipantPolicy } from './backlog-outbox.ts';
 import type { BacklogStage } from './backlog-reference.ts';
+import { inspectTaskStatement } from './backlog-task-statement.ts';
 import {
   inspectParticipantIdentity,
   type ParticipantIdentityAudit,
@@ -148,7 +149,10 @@ function inspectDocument(
     kind: inspected.isTask ? 'task' : 'document',
     relations: inspected.relations,
   };
-  if (outboxDraft) relationDocument.outboxDraft = true;
+  if (outboxDraft) {
+    relationDocument.outboxDraft = true;
+    scan.findings.push(...inspectTaskStatement(file, text));
+  }
   scan.relationDocuments.push(relationDocument);
   scan.findings.push(...inspected.findings);
   scan.unsettleable.push(...inspected.unsettleable);

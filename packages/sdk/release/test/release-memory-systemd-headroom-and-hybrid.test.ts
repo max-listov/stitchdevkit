@@ -16,6 +16,7 @@ import {
 } from '../src/node/memory/stand-pause.ts';
 import type { ReleaseMemory } from '../src/node/policy/release-memory-contract.ts';
 import { unresolvedLeftDownStands } from '../src/run/node-memory-pauses.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 import {
   BUDGET,
   fakeSystemd,
@@ -29,7 +30,6 @@ describe('release-memory/v1 systemd stand headroom, recovery, and adoption orche
   test('systemd headroom, local reclaimer, recovery, and settling always write standKinds and handle slice drift', async () => {
     const root = await tempRoot('systemd-only-headroom-');
     const systemdPolicy: ReleaseMemory = {
-      schema: 'release-memory/v1',
       pauseSystemd: [
         { unit: 'dev-web.service', reason: 'dev web 3 GiB' },
         { unit: 'dev-api.service', reason: 'dev api 1 GiB' },
@@ -37,10 +37,14 @@ describe('release-memory/v1 systemd stand headroom, recovery, and adoption orche
       keepSystemd: [{ unit: 'dev-kept.service', reason: 'interactive' }],
       systemdSlice: 'dev-stands.slice',
     };
-    await writeFile(
-      path.join(root, 'release-memory.json'),
-      JSON.stringify(systemdPolicy),
-    );
+    await writeNodeSettings(root, {
+      'pause-stands': {
+        'dev-web.service': 'dev web 3 GiB',
+        'dev-api.service': 'dev api 1 GiB',
+      },
+      'keep-stands': { 'dev-kept.service': 'interactive' },
+      'stand-slice': 'dev-stands.slice',
+    });
     const recordsDirectory = path.join(root, 'pauses');
     const sys = fakeSystemd({
       online: ['dev-web.service', 'dev-api.service', 'dev-kept.service'],
@@ -145,11 +149,12 @@ describe('release-memory/v1 systemd stand headroom, recovery, and adoption orche
   test('preserves standKinds on narrow, excludes left-systemd from unresolvedLeftDownStands, and adopts matching orphans', async () => {
     const root = await tempRoot('systemd-narrow-adopt-');
     const policy: ReleaseMemory = {
-      schema: 'release-memory/v1',
       pauseSystemd: [
         { unit: 'sys-web.service', reason: 'systemd frontend' },
         { unit: 'sys-api.service', reason: 'systemd backend' },
       ],
+      keepSystemd: [],
+      systemdSlice: null,
     };
     const records = path.join(root, 'pauses');
     const order: string[] = [];

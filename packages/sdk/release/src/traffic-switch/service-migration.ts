@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { canonicalJson } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import { readDeploymentReservations } from '../deployment/reservation-registry.ts';
 import { standbyReservationOf } from '../deployment/standby-reservation.ts';
 import { readHostAppsCatalog } from '../host-apps/catalog.ts';

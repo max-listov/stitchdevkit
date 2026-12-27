@@ -47,15 +47,23 @@ export function encodeArgv(value: string): string {
     .replaceAll('%', '%%')}"`;
 }
 
+/** What the one `ExecStart=` of a unit starts: the link of a named start (`named-launcher.ts`) and the argv. */
+interface UnitStart {
+  readonly link: string | null;
+  readonly argv: string[];
+}
+
 /**
- * The argv of the one `ExecStart=` a unit holds, read back from `encodeArgv`'s grammar, or `null` when
- * the unit holds no such line, several, or one this encoder did not write.
+ * The start of a unit read back from `encodeArgv`'s grammar, or `null` when the unit holds no
+ * `ExecStart=`, several, or one this encoder did not write.
  */
-export function decodeExecStartArgv(unitContents: string): string[] | null {
+export function decodeExecStart(unitContents: string): UnitStart | null {
   const lines = unitContents.split('\n').filter((line) => line.startsWith('ExecStart='));
   const [line] = lines;
   if (lines.length !== 1 || line === undefined) return null;
-  const words = line.slice('ExecStart='.length);
+  const value = line.slice('ExecStart='.length);
+  const named = value.startsWith('@');
+  const words = named ? value.slice(1) : value;
   const argv: string[] = [];
   const word = /"((?:[^"\\$%]|\\[\\"]|\$\$|%%)*)"(?: |$)/y;
   while (word.lastIndex < words.length) {
@@ -68,9 +76,23 @@ export function decodeExecStartArgv(unitContents: string): string[] | null {
       ),
     );
   }
-  return argv.length > 0 ? argv : null;
+  const link = named ? (argv.shift() ?? null) : null;
+  return argv.length > 0 ? { link, argv } : null;
 }
 
 export function encodeEnvironment(name: string, value: string): string {
   return encodeScalar(`${name}=${value}`, 'Environment');
+}
+
+/** The text of an `EnvironmentFile=` systemd reads back as these values: no `%` and no `$` is expanded in it. */
+export function encodeEnvironmentFile(
+  environment: Readonly<Record<string, string>>,
+): string {
+  return `${Object.entries(environment)
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([name, value]) => {
+      const line = assertSingleLine(value, `EnvironmentFile ${name}`);
+      return `${name}="${line.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
+    })
+    .join('\n')}\n`;
 }

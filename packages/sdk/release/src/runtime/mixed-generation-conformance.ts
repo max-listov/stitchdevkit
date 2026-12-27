@@ -1,10 +1,7 @@
 import { z } from 'zod';
-import {
-  canonicalDigest,
-  Sha256HexSchema,
-  UtcInstantSchema,
-} from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
 import { ReleaseAvailabilityEvidenceSchema } from '../../../src/release-availability.ts';
+import { Sha256HexSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import { ActivationSetIdentitySchema } from '../process/process-binding.ts';
 
 const MeasuredAvailabilitySchema = ReleaseAvailabilityEvidenceSchema.refine(

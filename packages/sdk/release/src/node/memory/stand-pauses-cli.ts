@@ -76,8 +76,8 @@ export function renderStandPauses(
         (entry) => entry.name === options.stand,
       );
       return configured
-        ? `No active hold or pause history in the last ${options.hours}h for ${safeStand} (configured in release-memory.json: ${sanitizeTerminalText(configured.reason)}).\n`
-        : `No active hold or pause history in the last ${options.hours}h for ${safeStand} (not configured as a pausable stand in release-memory.json).\n`;
+        ? `No active hold or pause history in the last ${options.hours}h for ${safeStand} (in pause-stands: ${sanitizeTerminalText(configured.reason)}).\n`
+        : `No active hold or pause history in the last ${options.hours}h for ${safeStand} (not in pause-stands).\n`;
     }
     if (snapshot.configuredStands.length > 0) {
       const names = snapshot.configuredStands
@@ -85,7 +85,7 @@ export function renderStandPauses(
         .join(', ');
       return `No active stand pauses or history in the last ${options.hours}h.\nConfigured pausable stands: ${names}.\n`;
     }
-    return `No active stand pauses or history in the last ${options.hours}h (no pausable stands configured in release-memory.json).\n`;
+    return `No active stand pauses or history in the last ${options.hours}h (pause-stands names none).\n`;
   }
 
   const lines: string[] = [];

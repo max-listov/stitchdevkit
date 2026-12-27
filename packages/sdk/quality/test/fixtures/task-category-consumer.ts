@@ -38,14 +38,14 @@ console.log('packed-browser-category-ok');
       schemaVersion: 1,
       identity: { repositoryId: 'example/consumer' },
       rules: {
-        requiredFields: [{ field: 'category', since: '2026-11-04', basis: 'updated' }],
+        requiredFields: [{ field: 'owner', since: '2027-01-01' }],
       },
     }),
   );
   await mkdir(path.join(consumer, 'docs/backlog/planned'), { recursive: true });
   const file = path.join(consumer, 'docs/backlog/planned/2026-11-04-result.md');
   const original =
-    '---\ntitle: A consumer task\nstatus: planned\ncreated: 2026-11-04 18:00 +07:00\nupdated: 2026-11-04 18:00 +07:00\ncategory: fix\npriority: normal\n---\n\nThe authored body.\n';
+    '---\ntitle: A consumer task\ndescription: It is broken\nstatus: planned\ncreated: 2026-11-04 18:00 +07:00\nupdated: 2026-11-04 18:00 +07:00\nparticipants:\n  - role: authored\n    harness: Harness\n    model: Model\n    at: 2026-11-04 18:00 +07:00\ncategory: fix\npriority: normal\n---\n\nThe authored body.\n';
   await writeFile(file, original);
   const run = (...args: string[]) =>
     runProcess(

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { sha256Hex } from '../../../src/canonical-json.ts';
 import { processStopWaves } from '../process/process-stop-order.ts';
+import { removeEarlierServiceEnvironmentFiles } from '../supervisor/service-environment-files.ts';
 import { refuseHostUnitHidingItsPaths } from '../supervisor/unit-hidden-paths.ts';
 import { type DevStandDeclaration, DevStandRunnerRefusal } from './contract.ts';
 import type { DevStandHostDefaults } from './host-defaults-contract.ts';
@@ -13,6 +14,7 @@ import {
   type DevStandHostDriver,
   requireSystemctlZero,
 } from './host-driver.ts';
+import { writeLaunchFiles } from './launch-files.ts';
 import { renderDevStandLaunchdPlan, toExplainRenderedPlan } from './launchd-plan.ts';
 import { applyLaunchdDevStand } from './launchd-reconcile.ts';
 import {
@@ -33,6 +35,7 @@ import {
   selectDevStandRoleIdsForProfile,
 } from './profile-selection.ts';
 import {
+  devStandNamePlace,
   devStandUnitFiles,
   type RenderedDevStandPlan,
   renderDevStandPlan,
@@ -134,6 +137,7 @@ export async function explainDevStand(input: {
           declaration: osDeclaration,
           selectedRoleIds: selectedIds,
           repoRoot: canonicalRepoRoot,
+          namesPlace: driver.stateRoot,
           user: identity.user,
           group: identity.group,
           resolvedExecutables,
@@ -154,7 +158,7 @@ export async function explainDevStand(input: {
 /**
  * Preflight every ownership, shadowing, `envFile`, and executable guard across all roles before
  * writing a single file, then atomically reconcile units, reload systemd, enable units, sync
- * `release-memory.json`, and check `outside-queue.json`.
+ * the settings `pause-stands` and `keep-stands`, and check `outside-queue`.
  */
 export async function applyDevStand(input: {
   declaration: DevStandDeclaration;
@@ -212,6 +216,7 @@ export async function applyDevStand(input: {
     declaration: osDeclaration,
     selectedRoleIds: selectedIds,
     repoRoot: canonicalRepoRoot,
+    namesPlace: driver.stateRoot,
     user: identity.user,
     group: identity.group,
     resolvedExecutables,
@@ -277,6 +282,7 @@ export async function applyDevStand(input: {
     });
   }
 
+  await writeLaunchFiles(driver.stateRoot, plan.units);
   const appliedUnits: AppliedDevStandUnit[] = [];
   for (const unitPlan of unitFiles) {
     const unitPath = path.join(driver.systemdUnitDir, unitPlan.unit);
@@ -311,6 +317,11 @@ export async function applyDevStand(input: {
     await driver.runSystemctl(['daemon-reload']),
     'systemctl daemon-reload',
   );
+  for (const { unit, environmentFile } of plan.units)
+    await removeEarlierServiceEnvironmentFiles(
+      devStandNamePlace(driver.stateRoot, unit),
+      environmentFile,
+    );
   /*
    * A unit installed now starts at boot; one that was there keeps what it had, so a role
    * `down --persist` left off is not turned back on by reconciling its stand. A scheduled role's
@@ -366,13 +377,11 @@ export async function applyDevStand(input: {
     action: 'apply',
     declaration: osDeclaration,
     policyDir: driver.policyDir,
-    stateRoot: driver.stateRoot,
     explicitSync: Boolean(input.syncMemoryPolicy),
     platform: driver.platform,
     ...(driver.releaseMemoryJudges !== undefined
       ? { liveJudge: driver.releaseMemoryJudges }
       : {}),
-    ...(driver.now !== undefined ? { now: driver.now } : {}),
   });
 
   const outsideQueue = await checkOutsideQueueForDevStand({

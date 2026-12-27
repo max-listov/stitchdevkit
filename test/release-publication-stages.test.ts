@@ -3,10 +3,13 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { chmod, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { commandText, runFiniteCommand } from 'stitchdevkit';
 import type { ReleaseCommands } from 'stitchdevkit/release/library';
 import { NPM_VISIBILITY_TIMEOUT_MS } from '../packages/sdk/release/src/library/npm-registry-wait.ts';
-import { trafficSwitchReleaseArtifacts } from '../scripts/publication-guard.ts';
+import { commandText, runFiniteCommand } from '../packages/sdk/src/command.ts';
+import {
+  INSTALLED_SYSTEMS,
+  installedProgramName,
+} from '../scripts/release/installed-program.ts';
 import { HOST_DEVKIT_LOOKUP_SCRIPT, readNodeHold } from '../scripts/release/node-hold.ts';
 import { publishSignedArchive } from '../scripts/release/npm-publish.ts';
 import {
@@ -17,6 +20,7 @@ import {
   releaseNotes,
 } from '../scripts/release/publication-stages.ts';
 import { runReleaseStage } from '../scripts/release/stage.ts';
+import { trafficSwitchReleaseArtifacts } from '../scripts/release/traffic-switch-assets.ts';
 import {
   githubReleaseStage,
   npmStage,
@@ -57,6 +61,7 @@ const ASSETS = [
   'manifest.json',
   'stitchdevkit-1.0.1.tgz',
   ...trafficSwitchReleaseArtifacts('1.0.1').map((artifact) => artifact.name),
+  ...INSTALLED_SYSTEMS.map((system) => installedProgramName('1.0.1', system)),
 ].sort();
 const body = (name: string, generation = 1) => `${name} generation ${generation}\n`;
 const digest = (text: string) =>

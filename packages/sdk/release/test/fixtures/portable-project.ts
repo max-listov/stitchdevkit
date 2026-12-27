@@ -1,23 +1,19 @@
-import {
-  createBunRuntimeAdapter,
-  createCommandMigrationAdapter,
-  createSystemdSupervisor,
-} from '../../src/adapters/index.ts';
+import { createBunRuntimeAdapter } from '../../src/adapters/bun-runtime.ts';
+import { createCommandMigrationAdapter } from '../../src/adapters/command-migrations.ts';
+import { createSystemdSupervisor } from '../../src/adapters/systemd.ts';
+import type { ReleaseNodeFacts } from '../../src/contract/node-facts-schema.ts';
 import {
   bindReleaseProject,
-  createChromiumPageProbe,
-  createCorsProbe,
-  createHttpProbe,
-  createJsonProbe,
-  createNextAssetProbe,
-  createSocketIoProbe,
-  createTelegramProbe,
   defineReleaseProject,
   type ReachableReleaseProject,
-  type ReleaseNodeFacts,
   type RepositoryReleaseProjectInput,
   reachableReleaseProject,
-} from '../../src/index.ts';
+} from '../../src/contract/project.ts';
+import { createChromiumPageProbe } from '../../src/probes/chromium.ts';
+import { createHttpProbe, createJsonProbe } from '../../src/probes/http.ts';
+import { createSocketIoProbe } from '../../src/probes/socket-io.ts';
+import { createTelegramProbe } from '../../src/probes/telegram.ts';
+import { createCorsProbe, createNextAssetProbe } from '../../src/probes/web.ts';
 
 /*
  * This fixture is also copied into a consumer of the packed archive, so it reaches only the public

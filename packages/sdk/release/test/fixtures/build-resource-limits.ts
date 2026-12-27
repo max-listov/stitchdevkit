@@ -1,10 +1,7 @@
 import path from 'node:path';
 import { temporaryRoots } from '../../../../../test/fixtures/temp-root.ts';
+import { BuildResourcePolicySchema } from '../../src/build/build-resource-contract.ts';
 import { buildSliceName, buildSystemctl } from '../../src/build/build-resource-host.ts';
-import {
-  BuildResourcePolicySchema,
-  buildResourcePolicyFile,
-} from '../../src/build/build-resource-policy.ts';
 import { withBuildResources } from '../../src/build/build-resource-stage.ts';
 import {
   runStageCommand,
@@ -16,6 +13,7 @@ import {
   deactivateStageLog,
   StageLog,
 } from '../../src/engine/stage-log.ts';
+import { writeNodeSettings } from './node-settings.ts';
 
 const tempRoot = temporaryRoots({
   beforeRemoval: async (root) => {
@@ -49,7 +47,7 @@ export async function buildLimitsFixture(slots = 1) {
       stateRoot,
     }),
   );
-  await Bun.write(buildResourcePolicyFile(profileFile), JSON.stringify(policy));
+  await writeNodeSettings(path.dirname(profileFile), { 'build-resources': policy });
   const run = async (
     code: string,
     input: Partial<StageOperatorInput> = {},

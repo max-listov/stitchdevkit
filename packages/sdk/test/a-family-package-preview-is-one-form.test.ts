@@ -13,8 +13,8 @@ import {
   previewVersionAgreesWithPin,
 } from '../src/consumer-dependency-overrides.ts';
 import { assertNoConsumerDevDeliveryForRelease } from '../src/consumer-dev-delivery.ts';
+import { verifyInstalledConsumerRelease } from '../src/consumer-verify.ts';
 import { doctorConsumer } from '../src/doctor.ts';
-import { verifyInstalledConsumerRelease } from '../src/index.ts';
 import {
   installedDependencyMatchesPin,
   installedPeerMatchesRange,
@@ -442,13 +442,13 @@ describe('one unified vendor/ preview form for every family package including De
   }, 180_000);
 
   test('admits publishDevSdk prereleases (X.Y.Z-dev.s<12hex>) matching or above pin base version, and refuses older or invalid previews', async () => {
-    const devSame = '0.146.0-dev.s0123456789ab';
-    const devNewer = '0.146.1-dev.s0123456789ab';
-    const devOlder = '0.145.9-dev.s0123456789ab';
-    expect(previewVersionAgreesWithPin(devSame, '0.146.0')).toBe(true);
-    expect(previewVersionAgreesWithPin(devSame, '>=0.146.0 <1')).toBe(true);
-    expect(previewVersionAgreesWithPin(devNewer, '0.146.0')).toBe(true);
-    expect(previewVersionAgreesWithPin(devOlder, '0.146.0')).toBe(false);
+    const devSame = '0.152.0-dev.s0123456789ab';
+    const devNewer = '0.152.1-dev.s0123456789ab';
+    const devOlder = '0.151.9-dev.s0123456789ab';
+    expect(previewVersionAgreesWithPin(devSame, '0.152.0')).toBe(true);
+    expect(previewVersionAgreesWithPin(devSame, '>=0.152.0 <1')).toBe(true);
+    expect(previewVersionAgreesWithPin(devNewer, '0.152.0')).toBe(true);
+    expect(previewVersionAgreesWithPin(devOlder, '0.152.0')).toBe(false);
 
     const fakeRoot = await tempRoot('pin-check-');
     const archive = path.join(
@@ -466,17 +466,17 @@ describe('one unified vendor/ preview form for every family package including De
         manifestFile: path.join(fakeRoot, 'package.json'),
         name: 'stitchkit',
         spec: 'file:./vendor/stitchkit/stitchkit-preview-0123456789ab.tgz',
-        pin: '0.146.0',
+        pin: '0.152.0',
         previews: intact,
       }),
     ).toBe(true);
-    expect(installedDependencyMatchesPin('stitchkit', devSame, '0.146.0', intact)).toBe(
+    expect(installedDependencyMatchesPin('stitchkit', devSame, '0.152.0', intact)).toBe(
       true,
     );
-    expect(installedDependencyMatchesPin('stitchkit', devSame, '0.146.0', invalid)).toBe(
+    expect(installedDependencyMatchesPin('stitchkit', devSame, '0.152.0', invalid)).toBe(
       false,
     );
-    expect(installedPeerMatchesRange('stitchkit', devSame, '>=0.146.0 <1', intact)).toBe(
+    expect(installedPeerMatchesRange('stitchkit', devSame, '>=0.152.0 <1', intact)).toBe(
       true,
     );
 

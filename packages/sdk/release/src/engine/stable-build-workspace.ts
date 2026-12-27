@@ -10,11 +10,14 @@ import {
   symlink,
 } from 'node:fs/promises';
 import path from 'node:path';
-import { lstatOrNull, mkdirExactMode } from '../../../src/index.ts';
+import { mapConcurrently } from 'stitchkit/primitives';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { lstatOrNull } from '../../../src/fs-presence.ts';
 import { normalizePosixPath } from '../../../src/posix-path.ts';
 import { resolveReleaseBuildBatches } from '../contract/commands.ts';
 import { withKernelFileLock } from '../system/kernel-file-lock.ts';
 import { findOverlappingReusedOutput } from './build-cache.ts';
+import { operatorLine } from './command-output.ts';
 import {
   buildWorkspaceLockFile,
   buildWorkspaceRoot,
@@ -26,8 +29,8 @@ import { measureStageOperation } from './stage-operations.ts';
 import { builtOutputsOf } from './stages/prepare-candidate.ts';
 
 const PRESERVED_CACHE_DIR_NAME = '.build-workspace-preserved';
-const FILE_LINK_CONCURRENCY = 64;
-const DIR_WALK_CONCURRENCY = 8;
+const FILES_PLACED_AT_ONCE = 64;
+const DIRECTORIES_WALKED_AT_ONCE = 8;
 
 interface StableBuildPlan {
   workspaceRoot: string;
@@ -233,18 +236,14 @@ async function linkOrCopyTree(input: {
       }
     }
 
-    for (let index = 0; index < files.length; index += FILE_LINK_CONCURRENCY) {
-      await Promise.all(
-        files.slice(index, index + FILE_LINK_CONCURRENCY).map((task) => task()),
-      );
-    }
-    for (let index = 0; index < subdirs.length; index += DIR_WALK_CONCURRENCY) {
-      await Promise.all(
-        subdirs
-          .slice(index, index + DIR_WALK_CONCURRENCY)
-          .map((sub) => walk(sub.from, sub.to, sub.rel)),
-      );
-    }
+    await mapConcurrently(files, {
+      limit: FILES_PLACED_AT_ONCE,
+      run: (place) => place(),
+    });
+    await mapConcurrently(subdirs, {
+      limit: DIRECTORIES_WALKED_AT_ONCE,
+      run: (sub) => walk(sub.from, sub.to, sub.rel),
+    });
   };
 
   const rootStat = await lstat(input.source);
@@ -379,7 +378,7 @@ export async function withStableBuildWorkspace<T>(
   return await withKernelFileLock(
     input.plan.lockFile,
     async () => {
-      console.log(`→ stable build workspace: ${input.plan.workspaceRoot}`);
+      operatorLine(`→ stable build workspace: ${input.plan.workspaceRoot}`);
       await measureStageOperation('build-workspace-sync', () =>
         syncCandidateIntoWorkspace(
           input.layout.releaseRoot,

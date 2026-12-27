@@ -9,21 +9,22 @@ import {
   startTrafficSwitch,
 } from '../../../../test/fixtures/traffic-switch-binary.ts';
 import { until } from '../../../../test/fixtures/until.ts';
-import {
-  createBunRuntimeAdapter,
-  createSystemdSupervisor,
-} from '../src/adapters/index.ts';
+import { createBunRuntimeAdapter } from '../src/adapters/bun-runtime.ts';
+import { createSystemdSupervisor } from '../src/adapters/systemd.ts';
 import { withResolvedNodeTrafficSwitchAddress } from '../src/engine/node-traffic-switch.ts';
-import { httpAvailabilityMeasurement, TRAFFIC_SWITCH_ADDRESS_ENV } from '../src/index.ts';
+import { withReleaseRoleAddresses } from '../src/engine/role-addresses.ts';
 import type { LaunchDefinition } from '../src/launch-diff/contract.ts';
 import { extractDesiredLaunchDefinitions } from '../src/launch-diff/desired.ts';
 import { diffLaunchDefinitions } from '../src/launch-diff/diff.ts';
+import { NODE_SETTINGS_FILE } from '../src/node/settings/places.ts';
+import { httpAvailabilityMeasurement } from '../src/release/availability-http.ts';
 import { createRevisionBoundSystemdUnits } from '../src/supervisor/systemd-boot-binding.ts';
 import { createScheduledSystemdUnitsOf } from '../src/supervisor/systemd-schedule-units.ts';
 import { createStandbySystemdUnits } from '../src/supervisor/systemd-standby-units.ts';
 import { trafficSwitchClient } from '../src/traffic-switch/client.ts';
-import { TRAFFIC_SWITCH_POLICY_SCHEMA } from '../src/traffic-switch/node-layout.ts';
+import { TRAFFIC_SWITCH_ADDRESS_ENV } from '../src/traffic-switch/node-layout.ts';
 import { boundReleaseProject } from './fixtures/bound-release-project.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 
 const roots = temporaryRoots({ lifetime: 'file' });
 const SHA = 'a'.repeat(40);
@@ -264,12 +265,101 @@ function httpGet(
   });
 }
 
+describe('the addresses of the roles in a release', () => {
+  const issuedPorts = { WEB_PORT: '4101', API_PORT: '4102' };
+  const site = (domain: string, target: string, environment = 'production') => ({
+    domain,
+    target,
+    environment,
+    servedPort: null,
+  });
+  const unitsOf = (project: ReturnType<typeof makeProject>) => [
+    ...createRevisionBoundSystemdUnits({ project, releaseSha: SHA, issuedPorts }),
+    ...createStandbySystemdUnits({
+      project,
+      releaseSha: SHA,
+      issuedPorts,
+      standbyPorts: { WEB_PORT: '4103' },
+    }),
+    ...createScheduledSystemdUnitsOf({ project, releaseSha: SHA }).map(
+      (entry) => entry.service,
+    ),
+  ];
+
+  test('every unit is told the canonical ports and the names of its environment, and a value of the project stays', async () => {
+    const root = await roots('role-addresses-');
+    const project = withReleaseRoleAddresses(
+      makeProject(root, { API_URL: 'https://elsewhere.example.invalid' }),
+      {
+        placements: [
+          site('example.invalid', 'web'),
+          site('www.example.invalid', 'web'),
+          site('stage.example.invalid', 'api', 'staging'),
+        ],
+        issuedPorts,
+      },
+    );
+    const told = Object.fromEntries(
+      unitsOf(project).map((unit) => [
+        unit.unit,
+        [
+          'PUBLIC_URL',
+          'WEB_URL',
+          'WEB_PUBLIC_URL',
+          'API_URL',
+          'API_PUBLIC_URL',
+          'WORKER_URL',
+        ].map((name) => readUnitEnv(unit.contents, name)),
+      ]),
+    );
+    const web = ['http://127.0.0.1:4101', 'https://example.invalid'];
+    const others = [null, ...web, 'http://127.0.0.1:4102', null, null];
+    const own = [
+      'https://example.invalid',
+      ...web,
+      'https://elsewhere.example.invalid',
+      null,
+      null,
+    ];
+    expect(told).toEqual({
+      'role-switch-web.service': own,
+      'role-switch-web-standby.service': own,
+      'role-switch-api.service': others,
+      'role-switch-worker.service': others,
+      'role-switch-cleanup.service': others,
+    });
+
+    /* The node writes them, so a live unit that carries them has not drifted from the declaration. */
+    const { nodeManagedEnvNames } = extractDesiredLaunchDefinitions(project);
+    expect(nodeManagedEnvNames.get('api')?.has('WEB_PUBLIC_URL')).toBe(true);
+    expect(nodeManagedEnvNames.get('web')?.has('API_URL')).toBe(false);
+  });
+
+  test('two names for one role leave it without an address for a browser, and no ports leave no addresses', async () => {
+    const root = await roots('role-addresses-none-');
+    const two = withReleaseRoleAddresses(makeProject(root), {
+      placements: [
+        site('one.example.invalid', 'web'),
+        site('two.example.invalid', 'web'),
+      ],
+      issuedPorts,
+    });
+    expect(two.nodeRoleAddresses?.web).toEqual({ local: 'http://127.0.0.1:4101' });
+    const unplaced = withReleaseRoleAddresses(makeProject(root), {
+      placements: [],
+      issuedPorts: undefined,
+    });
+    expect(unplaced.nodeRoleAddresses).toBeUndefined();
+    for (const unit of unitsOf(unplaced)) expect(unit.contents).not.toContain('WEB_URL');
+  });
+});
+
 describe('traffic switch address for role-to-role calls', () => {
   test('injects DEVKIT_TRAFFIC_SWITCH_ADDRESS only when the node declares a switch, forbids hardcoding, and is node-managed in launch-diff', async () => {
     const root = await roots('switch-role-addr-unit-');
     const etcDir = path.join(root, 'etc', 'stitchdevkit');
-    const profileFile = path.join(etcDir, 'apps-profile.json');
-    const policyFile = path.join(etcDir, 'traffic-switch.json');
+    const profileFile = path.join(etcDir, 'profile.json');
+    const settingsFile = path.join(etcDir, NODE_SETTINGS_FILE);
     await mkdir(etcDir, { recursive: true });
     await writeFile(profileFile, '{}\n');
 
@@ -308,10 +398,7 @@ describe('traffic switch address for role-to-role calls', () => {
 
     /* With traffic-switch.json (IPv4 and IPv6 loopback), every managed unit receives listen. */
     for (const listen of ['127.0.0.1:18080', '[::1]:18081']) {
-      await writeFile(
-        policyFile,
-        JSON.stringify({ schema: TRAFFIC_SWITCH_POLICY_SCHEMA, listen }),
-      );
+      await writeNodeSettings(etcDir, { 'traffic-switch': { listen } });
       const resolved = await withResolvedNodeTrafficSwitchAddress(project, profileFile);
       expect(resolved.nodeTrafficSwitchAddress).toBe(listen);
       const canonical = createRevisionBoundSystemdUnits({
@@ -337,8 +424,8 @@ describe('traffic switch address for role-to-role calls', () => {
       }
     }
 
-    /* Unreadable or invalid traffic-switch.json refuses fail-closed. */
-    await writeFile(policyFile, '{not-json');
+    /* Unreadable or invalid settings refuse fail-closed. */
+    await writeFile(settingsFile, '{not-json');
     await expect(
       withResolvedNodeTrafficSwitchAddress(project, profileFile),
     ).rejects.toThrow(/traffic-switch-policy-unreadable/);
@@ -386,13 +473,10 @@ describe('traffic switch address for role-to-role calls', () => {
     let apiV2: ReturnType<typeof startApi> | null = null;
     try {
       const etcDir = path.join(root, 'etc', 'stitchdevkit');
-      const profileFile = path.join(etcDir, 'apps-profile.json');
+      const profileFile = path.join(etcDir, 'profile.json');
       await mkdir(etcDir, { recursive: true });
       await writeFile(profileFile, '{}\n');
-      await writeFile(
-        path.join(etcDir, 'traffic-switch.json'),
-        JSON.stringify({ schema: TRAFFIC_SWITCH_POLICY_SCHEMA, listen: started.address }),
-      );
+      await writeNodeSettings(etcDir, { 'traffic-switch': { listen: started.address } });
 
       const resolved = await withResolvedNodeTrafficSwitchAddress(
         makeProject(root),

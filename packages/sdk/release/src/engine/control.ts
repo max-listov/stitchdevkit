@@ -7,21 +7,14 @@ import {
   probeProcessOwner,
 } from 'stitchkit/process';
 import { z } from 'zod';
-import { isMissing } from '../../../src/fs-presence.ts';
-import {
-  GitShaSchema,
-  mkdirExactMode,
-  parseJsonOrNull,
-  readTextOrNull,
-  UtcInstantSchema,
-} from '../../../src/index.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { isMissing, readTextOrNull } from '../../../src/fs-presence.ts';
+import { parseJsonOrNull } from '../../../src/json-text.ts';
+import { GitShaSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
+import { ReleaseInvocationIdSchema } from '../contract/observation.ts';
 import { holderIsGone, type ProcessOwnerProbe } from '../process/process-owner-probe.ts';
 import type { ReleaseLayout } from './layout.ts';
-import {
-  ReleaseCommandSchema,
-  ReleaseInvocationIdSchema,
-  ReleaseStageSchema,
-} from './schema-core.ts';
+import { ReleaseCommandSchema, ReleaseStageSchema } from './schema-core.ts';
 
 export const ActiveReleaseControlSchema = z.object({
   schemaVersion: z.literal(1),

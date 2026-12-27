@@ -1,5 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { mapConcurrently } from 'stitchkit/primitives';
 import type { SourceFile } from 'typescript/unstable/ast';
 import { API } from 'typescript/unstable/async';
 
@@ -21,6 +22,7 @@ type Inspect = (file: string, sourceFile: SourceFile) => Finding[];
 export const repositoryRoot = path.resolve(import.meta.dir, '..', '..');
 
 const PROJECTS: readonly string[] = ['tsconfig.json', 'packages/sdk/tsconfig.json'];
+const SOURCE_FILE_FETCH_CONCURRENCY = 32;
 
 async function scanProject(
   api: API,
@@ -35,16 +37,22 @@ async function scanProject(
     .getProjects()
     .find((entry) => entry.configFileName === configFile);
   if (!project) throw new Error(`typescript did not open ${configFile}`);
-  const findings: Finding[] = [];
+  const targets: Array<{ absolute: string; relative: string }> = [];
   for (const absolute of await project.program.getSourceFileNames()) {
     const relative = path.relative(root, absolute);
-    if (relative.startsWith('..') || !scope(relative)) continue;
-    const sourceFile = await project.program.getSourceFile(absolute);
-    if (!sourceFile) continue;
+    if (relative.startsWith('..') || scanned.has(relative) || !scope(relative)) continue;
     scanned.add(relative);
-    findings.push(...inspect(relative, sourceFile));
+    targets.push({ absolute, relative });
   }
-  return findings;
+  const perFile = await mapConcurrently(targets, {
+    limit: SOURCE_FILE_FETCH_CONCURRENCY,
+    run: async ({ absolute, relative }) => {
+      const sourceFile = await project.program.getSourceFile(absolute);
+      if (!sourceFile) return [];
+      return inspect(relative, sourceFile);
+    },
+  });
+  return perFile.flat();
 }
 
 /** Every file of this repository `scope` accepts, inspected once, with the set of files read. */

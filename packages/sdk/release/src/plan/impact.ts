@@ -1,4 +1,4 @@
-import { GitShaSchema } from '../../../src/index.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import type { ReleaseImpactPolicy } from '../contract/adapters.ts';
 import {
   REPOSITORY_CONTENT_MAX_BYTES,

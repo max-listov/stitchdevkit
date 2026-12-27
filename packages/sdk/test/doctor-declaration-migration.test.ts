@@ -9,7 +9,7 @@ import { accountabilityConsumer } from './fixtures/accountability-consumer.ts';
 
 const tempRoot = temporaryRoots();
 
-describe('devkit-doctor canonical devkit.config.ts layout and legacy declaration migration', () => {
+describe('devkit doctor canonical devkit.config.ts layout and legacy declaration migration', () => {
   test('returns null on a clean root devkit.config.ts repository with no legacy release files', async () => {
     const root = await tempRoot('doctor-clean-decl-');
     await writeFile(

@@ -1,5 +1,5 @@
 /**
- * The shape of a dependency range `devkit-deps` rewrites, so that the rewrite keeps it: `^1.2.3`
+ * The shape of a dependency range `devkit deps` rewrites, so that the rewrite keeps it: `^1.2.3`
  * stays a caret range, `~1.2` a tilde range of two parts, `1.x` an x-range, `1` a major-only
  * range and `1.2.3` an exact pin. A compound range (`>=1 <2`), a tag (`latest`) and a bare
  * wildcard (`*`) have no such shape, and are left as written.
@@ -19,7 +19,7 @@ const WILDCARD = /^[xX*]$/u;
 const NUMBER = /^(?:0|[1-9]\d*)$/u;
 const PRERELEASE = /^[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*$/u;
 
-/** Read the form of `spec`, or `null` when it has none `devkit-deps` keeps. */
+/** Read the form of `spec`, or `null` when it has none `devkit deps` keeps. */
 export function parseRangeForm(spec: string): RangeForm | null {
   const trimmed = spec.trim();
   const first = trimmed.charAt(0);

@@ -9,7 +9,7 @@ import { readPassport } from './passport.ts';
 import { inspectProseScripts, type ProseScriptsReport } from './prose-scripts.ts';
 
 const USAGE =
-  'Usage: devkit-quality prose-scripts [--root <dir>] [--staged] [--json] [paths...]\n' +
+  'Usage: devkit quality prose-scripts [--root <dir>] [--staged] [--json] [paths...]\n' +
   'Refuses documents and comments that are not in the scripts rules.proseScripts of .passport.json declares; without the declaration nothing is checked. --staged reads the index, for a commit hook.';
 
 const ALLOWED_OPTIONS = new Set(['--help', '--json', '--root', '--staged']);

@@ -57,7 +57,7 @@ async function createDotenvProject(
         name: 'dotenv-isolation-fixture',
         private: true,
         scripts: {
-          probe: `devkit-run --observe-only --label probe --kind verify -- sh -c '${PRINT_ENV_SHELL}'`,
+          probe: `devkit run --observe-only --label probe --kind verify -- sh -c '${PRINT_ENV_SHELL}'`,
         },
       },
       null,
@@ -75,7 +75,7 @@ async function createDotenvProject(
   return { root, home, project, binDir, localRunBin };
 }
 
-describe('devkit run and devkit-run do not autoload <cwd>/.env', () => {
+describe('devkit run and devkit run do not autoload <cwd>/.env', () => {
   test('negative control: bare bun in the fixture directory autoloads .env and bunfig.toml preload', async () => {
     const markerName = 'bunfig-preload-ran.txt';
     const { home, project } = await createDotenvProject({
@@ -181,7 +181,7 @@ describe('devkit run and devkit-run do not autoload <cwd>/.env', () => {
     expect([childBunNoEnv.exitCode, childBunNoEnv.stdout]).toEqual([0, 'unset|unset|1']);
   }, 180_000);
 
-  test('local devkit-run does not autoload <cwd>/.env directly, via bun x, or via bun run with bunfig env=false', async () => {
+  test('local devkit run does not autoload <cwd>/.env directly, via bun x, or via bun run with bunfig env=false', async () => {
     const { home, project, binDir, localRunBin } = await createDotenvProject();
 
     const direct = await runProcess(

@@ -9,7 +9,7 @@ import type {
 import { upgradeDependencies } from '../src/deps/upgrade.ts';
 
 /*
- * What `devkit-deps upgrade` plans for a dependency, judged from the plan alone (`--dry-run`): the
+ * What `devkit deps upgrade` plans for a dependency, judged from the plan alone (`--dry-run`): the
  * version it writes is never below the one the project has, the form of the range it rewrites is
  * the form it found, and an aliased dependency is upgraded under its alias.
  */
@@ -89,7 +89,7 @@ function changeOf(
   return result.changes.find((change) => change.packageName === packageName);
 }
 
-describe('devkit-deps never plans a version below the current one', () => {
+describe('devkit deps never plans a version below the current one', () => {
   test('a prerelease pin above the latest stable release keeps its version', async () => {
     const result = await plan(
       { next: '^8.0.0-rc.2' },
@@ -119,7 +119,7 @@ describe('devkit-deps never plans a version below the current one', () => {
   });
 });
 
-describe('devkit-deps keeps the form of the range it rewrites', () => {
+describe('devkit deps keeps the form of the range it rewrites', () => {
   test('a major-only and an x-range stay a major-only and an x-range', async () => {
     const versions = { '1.4.0': {}, '2.3.1': {} };
     const result = await plan(
@@ -137,7 +137,7 @@ describe('devkit-deps keeps the form of the range it rewrites', () => {
   });
 });
 
-describe('devkit-deps upgrades an aliased dependency under its alias', () => {
+describe('devkit deps upgrades an aliased dependency under its alias', () => {
   test('an npm: alias is planned from the package it names', async () => {
     const result = await plan(
       { pad: 'npm:left-pad@^1.0.0' },

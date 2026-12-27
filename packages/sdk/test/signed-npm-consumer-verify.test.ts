@@ -210,7 +210,7 @@ function startSignedReleaseServer(options: {
   };
 }
 
-describe('hosted CI signed npm release verification (devkit-verify --signed-release)', () => {
+describe('hosted CI signed npm release verification (devkit verify --signed-release)', () => {
   test('positive control: accepts a multi-boundary npm consumer via API and CLI (env key and --release-key file)', async () => {
     const keys = generateEd25519KeyPair();
     const server = startSignedReleaseServer({ privateKey: keys.privateKey });

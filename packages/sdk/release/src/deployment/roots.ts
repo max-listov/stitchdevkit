@@ -12,6 +12,10 @@ import {
   ReleaseObservationIdentitySchema,
 } from '../contract/observation.ts';
 import { withNodeStateLock } from '../node/state-lock.ts';
+import {
+  DEFAULT_ISSUED_DEPLOYMENT_BASE,
+  deploymentRootRegistryFile,
+} from './root-registry-file.ts';
 
 /**
  * Which deployment owns which release root on this node.
@@ -66,10 +70,6 @@ const EMPTY: DeploymentRootRegistry = {
   deployments: [],
 };
 
-export function deploymentRootRegistryFile(stateRoot: string): string {
-  return path.join(stateRoot, 'deployment-roots.json');
-}
-
 export async function readDeploymentRootRegistry(
   stateRoot: string,
 ): Promise<DeploymentRootRegistry> {
@@ -110,15 +110,6 @@ export async function readAssignedDeploymentRoot(
  * Derived from the deployment key alone, so the same deployment lands in the same place
  * on every node and two deployments of one project can never collide.
  */
-/**
- * Where a node puts deployments it was not told about.
- *
- * A default, not a law: the node says where its own runtime lives, and a node
- * that says nothing lands on the conventional place. It was previously the only
- * possible answer, which made every issued root a statement about one machine's
- * layout written into generic code.
- */
-export const DEFAULT_ISSUED_DEPLOYMENT_BASE = '/srv';
 
 /** Where, under a deployment's root, the node keeps the registry of the products it published. */
 export const PRODUCT_REGISTRY_RELATIVE_SEGMENTS: readonly string[] = [

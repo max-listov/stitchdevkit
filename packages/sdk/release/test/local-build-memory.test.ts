@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test';
 import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { isProcessRunning } from 'stitchkit/process';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { until } from '../../../../test/fixtures/until.ts';
+import { until, untilPid } from '../../../../test/fixtures/until.ts';
 import { runLocalBuildResourceCheck } from '../src/build/build-resource-context.ts';
 import {
   createLocalBuildMemoryAdmission,
@@ -408,7 +409,7 @@ test('cancelling an active admitted native process stops its process group and q
             command: process.execPath,
             args: [
               '-e',
-              `await Bun.write(${JSON.stringify(ready)}, String(process.pid));await new Promise(()=>{});`,
+              `await Bun.write(${JSON.stringify(ready)}, String(process.pid));setInterval(() => {}, 1_000);`,
             ],
             cwd: root,
             buildResourceLimits: { memoryMb: 64 },
@@ -431,15 +432,13 @@ test('cancelling an active admitted native process stops its process group and q
         ]),
       { measure, nodeRunPlace: null, signal: controller.signal },
     );
-    await until(() => Bun.file(ready).exists(), 5_000);
-    expect(await Bun.file(ready).exists()).toBe(true);
-    const pid = Number(await readFile(ready, 'utf8'));
+    const pid = await untilPid(ready, 5_000);
     controller.abort(new Error('fixture-active-cancelled'));
     expect((await promise).map((outcome) => outcome.status)).toEqual([
       'rejected',
       'rejected',
     ]);
-    expect(() => process.kill(pid, 0)).toThrow();
+    expect(isProcessRunning(pid)).toBe(false);
     expect(await Bun.file(path.join(root, 'peer')).exists()).toBe(false);
   }));
 

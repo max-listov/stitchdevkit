@@ -3,6 +3,10 @@ import {
   type HostAppPresentationAssetRead,
 } from '../../host-apps/presentation-contract.ts';
 import { validatePendingCatalog } from '../../read-only/catalog-reader-compatibility.ts';
+import {
+  NODE_RELEASE_HISTORY_READ,
+  type NodeReleaseHistoryReadInput,
+} from '../../release-history/contract.ts';
 import { NODE_TRAFFIC_SWITCH_READ } from '../../traffic-switch/node-report.ts';
 import { NODE_DEV_STANDS_READ } from '../dev-stands/contract.ts';
 import { NODE_EVENTS_READ, type NodeEventsReadParsedInput } from '../events/contract.ts';
@@ -65,6 +69,7 @@ export type ResidentNodeReadHandlers = {
     input: NodeRouteLogsReadParsedInput,
     options?: { signal?: AbortSignal },
   ) => Promise<unknown>;
+  nodeReleaseHistory?: (input: NodeReleaseHistoryReadInput) => Promise<unknown>;
 };
 
 export type ResidentNodeReadDispatch = {
@@ -208,6 +213,17 @@ export async function dispatchResidentNodeRead(
       includeMetrics: request.includeMetrics,
       windowMinutes: request.windowMinutes,
     });
+  }
+  if (request.operation === NODE_RELEASE_HISTORY_READ) {
+    if (!input.handlers.nodeReleaseHistory)
+      throw new Error('node-release-history-read is not served by this reader');
+    const {
+      schema: _schema,
+      requestId: _requestId,
+      operation: _operation,
+      ...question
+    } = request;
+    return input.handlers.nodeReleaseHistory(question);
   }
   return input.handlers.observations({
     after: request.after,

@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { GitShaSchema, Sha256HexSchema } from '../../../src/index.ts';
 import { SemanticVersionSchema } from '../../../src/semantic-version.ts';
+import { GitShaSchema, Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import { RelativePathSchema } from '../contract/paths.ts';
 import { LeadingAlnumIdentifierSchema } from '../contract/primitives.ts';
 

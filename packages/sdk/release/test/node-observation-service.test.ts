@@ -235,6 +235,7 @@ describe('contract-derived node observation service', () => {
           'node-events-read',
           'node-target-log-read',
           'node-route-logs-read',
+          'node-release-history-read',
         ].map((id) => ({
           id,
           path: `/v1/node-observation/${id}`,
@@ -823,8 +824,8 @@ test('the ingress envelope accepts exactly the operations the contract declares'
       )
     ).status === 200;
 
-  /* The denominator: nineteen, not the four this list used to be frozen at (node-publications-read retired, node-route-logs-read added). */
-  expect(declared).toHaveLength(19);
+  /* The denominator: twenty, not the four this list used to be frozen at. */
+  expect(declared).toHaveLength(20);
   const refused: string[] = [];
   for (const operation of declared)
     if (!(await envelope(operation))) refused.push(operation);

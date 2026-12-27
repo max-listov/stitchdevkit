@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { z } from 'zod';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
-import { canonicalJson, GitShaSchema } from '../../../src/index.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import type { ReleaseProject } from '../contract/project.ts';
 import { releaseRuntimeRoot } from '../contract/project-schema.ts';
 import { describeAttemptFailure } from '../engine/attempt.ts';

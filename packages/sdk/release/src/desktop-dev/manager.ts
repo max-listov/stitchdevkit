@@ -5,9 +5,9 @@ import {
   commandText,
   runFiniteCommand,
 } from '../../../src/command.ts';
+import { LAUNCHCTL } from '../supervisor/launchctl.ts';
 import {
   isLaunchdBootstrapTransitionRace,
-  LAUNCHCTL,
   waitUntilLaunchdReleased,
 } from '../supervisor/launchctl-stage.ts';
 import type { DesktopDevLaunchdManager } from './contract.ts';

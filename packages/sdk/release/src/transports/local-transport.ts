@@ -1,8 +1,13 @@
 import { chmod, copyFile, cp, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { Actor } from '../../../src/actor.ts';
-import { mkdirExactMode } from '../../../src/index.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import type { ReleaseOperatorTiming } from '../../../src/release-observability.ts';
+import {
+  LAUNCHER_REFUSAL_FILE,
+  LAUNCHER_REFUSAL_FILE_ENVIRONMENT,
+  readLauncherRefusal,
+} from '../artifact/launcher-refusal.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { releaseRuntimeRoot } from '../contract/project-schema.ts';
 import { runStageCommand, STAGE_COMMAND_CEILING_MS } from '../engine/command.ts';
@@ -166,10 +171,22 @@ export async function runLocal(input: {
           : []),
       ],
       cwd: input.config.projectRoot,
+      env: {
+        [LAUNCHER_REFUSAL_FILE_ENVIRONMENT]: path.join(
+          stagingRoot,
+          LAUNCHER_REFUSAL_FILE,
+        ),
+      },
       descendants: 'terminate-after-leader',
       output: 'operator',
       timeoutMs: STAGE_COMMAND_CEILING_MS,
-    }).finally(() => stages?.finish());
+    })
+      .catch(async (error: unknown) => {
+        /* A run refused before the engine admitted it leaves no attempt; its runner left the words. */
+        const refusal = await readLauncherRefusal(stagingRoot);
+        throw refusal ? new Error(refusal.detail, { cause: error }) : error;
+      })
+      .finally(() => stages?.finish());
   } finally {
     await rm(stagingRoot, { recursive: true, force: true });
   }

@@ -1,11 +1,8 @@
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { isMissing } from '../../../../src/fs-presence.ts';
-import {
-  lstatOrNull,
-  mkdirExactMode,
-  writeFileExactMode,
-} from '../../../../src/index.ts';
+import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
+import { writeFileExactMode } from '../../../../src/exact-mode-file.ts';
+import { isMissing, lstatOrNull } from '../../../../src/fs-presence.ts';
 
 /** Where the node keeps its rule, beside the system's own tmpfiles configuration. */
 export const SCRATCH_RETENTION_FILE = 'etc/tmpfiles.d/stitchdevkit-scratch.conf';

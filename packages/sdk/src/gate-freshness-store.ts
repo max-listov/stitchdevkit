@@ -4,6 +4,7 @@ import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { RELEASE_STATE_ROOT_ENV } from './application-state-root.ts';
 import { sha256Hex } from './canonical-json.ts';
+import { accountFolders, runHomeFolder } from './devkit-folders.ts';
 import { mkdirExactMode } from './exact-mode-directory.ts';
 import { isMissing, lstatOrNull } from './fs-presence.ts';
 import { type OsAccountLookup, osAccountOf } from './os-account.ts';
@@ -12,8 +13,8 @@ import { type OsAccountLookup, osAccountOf } from './os-account.ts';
  * Where the gate freshness receipt of a checkout lives, and whose it is.
  *
  * A receipt belongs to the account that owns the checkout: the one that edits it and asks
- * `gate-status` about it. Every writer (`bun run gates`, `devkit-verify --gate`) and every
- * reader (`devkit-quality gate-status`) finds it by the same rule, from facts all of them
+ * `gate-status` about it. Every writer (`bun run gates`, `devkit verify --gate`) and every
+ * reader (`devkit quality gate-status`) finds it by the same rule, from facts all of them
  * see — the checkout and its owner — so a gate started through `sudo` and a status asked by the
  * owner, or by root, name one file:
  *
@@ -74,14 +75,6 @@ export function wholeGateReceiptPathOf(receiptPath: string): string {
   return receiptPath.replace(/\.json$/u, '.whole.json');
 }
 
-function declaredStateHome(environment: NonNullable<GateFreshnessEnvironment>) {
-  const { XDG_STATE_HOME: xdgState, HOME: home } = environment;
-  if (xdgState !== undefined && path.isAbsolute(xdgState)) return xdgState;
-  if (home !== undefined && path.isAbsolute(home))
-    return path.join(home, '.local', 'state');
-  return null;
-}
-
 /**
  * The store of `root`'s receipt, or `null` when this process is the owner and its environment
  * declares no absolute `XDG_STATE_HOME` or `HOME` (or no environment at all).
@@ -96,14 +89,17 @@ export async function resolveGateFreshnessStore(input: {
   const ownerUid = (await stat(input.root)).uid;
   const processUid = process.geteuid?.();
   if (processUid === undefined || processUid === ownerUid) {
-    const stateHome = declaredStateHome(environment);
+    const stateHome = runHomeFolder('state', environment);
     return stateHome === null
       ? null
       : { receiptPath: receiptFile(stateHome, input.root), foreignOwner: null };
   }
   const account = await (input.accountOf ?? osAccountOf)(ownerUid);
   return {
-    receiptPath: receiptFile(path.join(account.home, '.local', 'state'), input.root),
+    receiptPath: receiptFile(
+      path.dirname(accountFolders(account.home).state),
+      input.root,
+    ),
     foreignOwner: { uid: ownerUid, gid: account.gid },
   };
 }

@@ -1,5 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
+import { operatorLine } from '../engine/command-output.ts';
 import type { ReleaseMemoryPauseRunContext } from '../node/memory/pause-records.ts';
 import {
   describePauseInterruption,
@@ -51,11 +52,11 @@ export interface LocalReleaseMemoryReclaimer {
 }
 
 /**
- * Pause development stands declared in `release-memory.json` when a local deploy gate
+ * Pause development stands the setting `pause-stands` names when a local deploy gate
  * running outside a node run place would otherwise be refused for insufficient memory.
  *
  * Restores every stand it paused when `restore()` runs (on completion, refusal or failure),
- * mirroring `admitRunPlaceHeadroom`. When no `release-memory.json` exists or no declared
+ * mirroring `admitRunPlaceHeadroom`. When the setting names none or no declared
  * stand is online, returns `false` so local build admission refuses honestly.
  */
 export function createLocalReleaseMemoryReclaimer(input: {
@@ -63,7 +64,7 @@ export function createLocalReleaseMemoryReclaimer(input: {
   runContext?: ReleaseMemoryPauseRunContext;
   deps?: LocalReleaseMemoryReclaimerDeps;
 }): LocalReleaseMemoryReclaimer {
-  const report = input.report ?? ((line: string) => console.log(line));
+  const report = input.report ?? ((line: string) => operatorLine(line));
   const measure = input.deps?.measure ?? measureLocalBuildMemory;
   const systemd = input.deps?.systemd ?? systemSystemd;
   let recovered = false;

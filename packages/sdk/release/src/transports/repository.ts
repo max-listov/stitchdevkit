@@ -1,7 +1,8 @@
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { canonicalJson, isMissing, orNullWhenAbsent } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { isMissing, orNullWhenAbsent } from '../../../src/fs-presence.ts';
 import {
   type EnvironmentFileState,
   EnvironmentFileStateSchema,

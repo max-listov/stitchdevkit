@@ -1,6 +1,8 @@
 import { z } from 'zod';
-import type { runFiniteCommand } from '../../../../src/index.ts';
-import { overranCommandBound, parseJsonOrNull } from '../../../../src/index.ts';
+import type { runFiniteCommand } from '../../../../src/command.ts';
+import { overranCommandBound } from '../../../../src/command-error.ts';
+import { parseJsonOrNull } from '../../../../src/json-text.ts';
+import { isJournalctlNoMatchExit } from '../../foreign-text/journalctl.ts';
 import {
   type RuntimeTargetLogSlice,
   RuntimeTargetLogSliceSchema,
@@ -86,6 +88,8 @@ async function journalEntries(
   entries: z.infer<typeof EntrySchema>[];
   stderr: string;
   invalid: number;
+  /** It ended without an entry and without a word: nothing matched, and nothing was refused. */
+  quiet: boolean;
 }> {
   const result = await query.command({
     argv: [
@@ -123,6 +127,11 @@ async function journalEntries(
     entries,
     stderr: hostOutputText(result, 'stderr'),
     invalid,
+    quiet: isJournalctlNoMatchExit({
+      exitCode: result.exitCode,
+      stdout: hostOutputText(result, 'stdout'),
+      stderr: hostOutputText(result, 'stderr'),
+    }),
   };
 }
 
@@ -170,13 +179,18 @@ function pageLine(message: string, maxBytes: number): string {
 }
 
 /**
- * The cursor of the oldest entry the journal still holds for the unit: `--lines +1` (systemd 255
- * and later) is the oldest entry, where `--lines 1` is the newest. Only the cursor is read, so the
+ * The cursor of the oldest entry the journal still holds for the unit: `--lines +1` is the oldest
+ * entry, where `--lines 1` is the newest. Before systemd 254 the sign is not read, and the journal is
+ * walked from a start it is given (`--since`), so the same line answers there too. Only the cursor is read, so the
  * entry's fields are shortened and an entry of any size is one short line. A journalctl that does
  * not take `+1` answers null, and the reader starts again from the journal's tail.
  */
 async function oldestJournalCursor(query: SystemdJournalQuery): Promise<string | null> {
-  const first = await journalEntries(query, ['--lines', '+1'], 'shortened');
+  const first = await journalEntries(
+    query,
+    ['--since', '@0', '--lines', '+1'],
+    'shortened',
+  );
   return first.exitCode === 0 ? (first.entries[0]?.__CURSOR ?? null) : null;
 }
 
@@ -218,7 +232,8 @@ export async function readSystemdJournalLog(input: {
     input.maxLines,
     requested === null ? [] : ['--after-cursor', requested],
   );
-  if (page.exitCode !== 0) {
+  const nothingNew = requested !== null && page.entries.length === 0 && page.quiet;
+  if (page.exitCode !== 0 && !nothingNew) {
     /*
      * A cursor the journal will not seek to is the rotation case of this kind:
      * `vacuum` and `SystemMaxUse` discard old entries, and the position a reader

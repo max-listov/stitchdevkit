@@ -19,7 +19,7 @@ import { runProcess } from './fixtures/run-process.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
 /*
- * `devkit-release` and `devkit-doctor` as a project meets them: the packed release installed from a
+ * `devkit release` and `devkit doctor` as a project meets them: the packed release installed from a
  * registry twice, at the project root and beside the release declaration that imports
  * `stitchdevkit/release` (a monorepo that installs its release engine apart from the application),
  * with no runner file of its own. Every command is the project's `node_modules/.bin` entry, run as
@@ -211,8 +211,8 @@ beforeAll(async () => {
 
 afterAll(() => registry?.close());
 
-describe('devkit-release and devkit-doctor from the packed release in a dual-install project', () => {
-  test('devkit-release explain and the release:check script run from the declaration alone', async () => {
+describe('devkit release and devkit doctor from the packed release in a dual-install project', () => {
+  test('devkit release explain and the release:check script run from the declaration alone', async () => {
     const explained = await inConsumer([
       consumerBin(consumer, 'devkit'),
       'release',
@@ -237,7 +237,7 @@ describe('devkit-release and devkit-doctor from the packed release in a dual-ins
     ]);
   }, 300_000);
 
-  test('devkit-doctor finds the verified project ready, and refuses a leftover runner file', async () => {
+  test('devkit doctor finds the verified project ready, and refuses a leftover runner file', async () => {
     const verified = await inConsumer(['bun', 'run', 'devkit:verify']);
     if (verified.exitCode !== 0)
       throw new Error(

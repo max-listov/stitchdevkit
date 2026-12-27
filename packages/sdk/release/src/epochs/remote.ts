@@ -1,4 +1,5 @@
-import { overranCommandBound, parseJsonOrNull } from '../../../src/index.ts';
+import { overranCommandBound } from '../../../src/command-error.ts';
+import { parseJsonOrNull } from '../../../src/json-text.ts';
 import type { ReleaseObservationIdentity } from '../contract/observation.ts';
 import { type CapturedCommand, runStageCommand } from '../engine/command.ts';
 import { describeFailure } from '../terminal/failure-text.ts';

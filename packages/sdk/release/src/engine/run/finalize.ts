@@ -1,3 +1,4 @@
+import { operatorLine } from '../command-output.ts';
 import { verifyCurrentReleaseEvidence } from '../current-verification.ts';
 import { readDatabaseMaintenanceEvidence } from '../database-maintenance-state.ts';
 import { scheduleReleaseGc } from '../gc.ts';
@@ -8,6 +9,7 @@ import type { ReleaseOptions } from '../options-schema.ts';
 import type { ReleaseFinalization } from '../release.ts';
 import {
   describeCandidateGateState,
+  removeCandidateGateHandoff,
   removeCandidateGateState,
 } from '../release-binding.ts';
 import { cleanupReleases } from '../stages/cleanup.ts';
@@ -166,6 +168,7 @@ async function finalizeVerifiedRelease(
   const [cleanupOutcome, verificationOutcome] = await Promise.allSettled([
     runStage(context, 'cleanup', 'Schedule release cleanup', async () => {
       await removeCandidateGateState(options);
+      await removeCandidateGateHandoff(options);
       return scheduleReleaseGc(options);
     }),
     verifyFresh(),
@@ -220,14 +223,19 @@ async function finalizeCleanupOnly(context: ReleaseRunContext): Promise<void> {
   try {
     const failed = context.failures.length > 0;
     const gateState = failed ? await describeCandidateGateState(options) : null;
-    if (gateState) console.log(gateState);
+    if (gateState) operatorLine(gateState);
     const abandonedSha = failed ? await abandonedReleaseSha(options, layout) : undefined;
     context.cleanupReport = await runStage(
       context,
       'cleanup',
       failed ? 'Schedule release cleanup' : 'Release cleanup',
-      () =>
-        failed ? scheduleReleaseGc(options, abandonedSha) : cleanupReleases(options),
+      async () => {
+        if (!failed && options.command === 'bootstrap')
+          await removeCandidateGateHandoff(options);
+        return failed
+          ? scheduleReleaseGc(options, abandonedSha)
+          : cleanupReleases(options);
+      },
     );
   } catch (error) {
     if (!context.failedStage) context.failedStage = 'cleanup';

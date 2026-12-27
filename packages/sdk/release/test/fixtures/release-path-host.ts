@@ -19,9 +19,11 @@ import { commit, git } from '../../../../../test/fixtures/git.ts';
 import { preparedTreeDigest } from '../../../../../test/fixtures/prepared-sdk.ts';
 import { runProcess } from '../../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../../test/fixtures/temp-root.ts';
-import { mkdirExactMode, writeFileExactMode } from '../../../src/index.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { writeFileExactMode } from '../../../src/exact-mode-file.ts';
 import { systemdBindingEnvironmentFile } from '../../src/adapters/systemd-host-driver.ts';
 import { verifyRuntimeProgram } from '../../src/runtime/artifact.ts';
+import { writeNodeSettings } from './node-settings.ts';
 import { publishOnce } from './publish-once.ts';
 import {
   copyNotifyHelper,
@@ -54,6 +56,7 @@ const RUNNER_FIXTURE_FILES: readonly string[] = [
   'real-systemd-release-run.ts',
   'real-systemd-managed-project.ts',
   'bound-release-project.ts',
+  'packaging-on-demand.ts',
 ];
 
 const TEMPLATE_PACKAGE_NAME = 'devkit-probe-template';
@@ -151,6 +154,7 @@ async function buildReleasePathRunner(
   const buildScript = [
     "import path from 'node:path';",
     `import { buildRuntimeProgram } from ${JSON.stringify(artifactModule)};`,
+    `import { packagingOnDemand } from ${JSON.stringify(path.join(import.meta.dir, 'packaging-on-demand.ts'))};`,
     'const [scratch, entry, entrySource, packagingPath] = Bun.argv.slice(1);',
     "const virtualEntry = path.join(scratch, '__release-path-runner-entry.ts');",
     'await buildRuntimeProgram({',
@@ -158,15 +162,8 @@ async function buildReleasePathRunner(
     '  files: { [virtualEntry]: entrySource },',
     '  root: scratch,',
     '  entry,',
-    '  plugins: [{',
-    "    name: 'external-stitchkit-packaging',",
-    '    setup(build) {',
-    '      build.onResolve({ filter: /^stitchkit\\/files\\/packaging$/ }, () => ({',
-    '        path: packagingPath,',
-    '        external: true,',
-    '      }));',
-    '    },',
-    '  }],',
+    '  minify: true,',
+    '  plugins: [packagingOnDemand(packagingPath)],',
     '});',
   ].join('\n');
   await timedFixture('release-path-runner-build', async () => {
@@ -460,7 +457,7 @@ export async function releasePathHost(
       runtimeRoot,
       repositoryRoot,
       environmentFile,
-      nodeProfileFile: path.join(root, 'node-profile.json'),
+      nodeProfileFile: path.join(root, 'profile.json'),
       nodeStateRoot,
       port,
       ...(options.preset ? { preset: true } : {}),
@@ -503,11 +500,10 @@ export async function releasePathHost(
       ? [
           /*
            * A managed application's install and build declare resource limits, which a node
-           * enforces only under a build policy of its own; it sits beside the node profile.
+           * enforces only under a build policy of its own; one of its settings.
            */
-          writeFile(
-            path.join(path.dirname(host.config.nodeProfileFile), 'build-resources.json'),
-            `${JSON.stringify({
+          writeNodeSettings(path.dirname(host.config.nodeProfileFile), {
+            'build-resources': {
               memoryMb: 1024,
               servingMemoryMb: 512,
               cpuPercent: 200,
@@ -518,8 +514,8 @@ export async function releasePathHost(
               classes: {
                 small: { memoryMb: 512, cpuPercent: 100, tasksMax: 128, slots: 2 },
               },
-            })}\n`,
-          ),
+            },
+          }),
         ]
       : []),
   ]);

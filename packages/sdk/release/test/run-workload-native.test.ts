@@ -15,7 +15,8 @@ import {
 } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
-import { admitRun, readRunAdmissions, releaseRun } from '../src/run/admission.ts';
+import { admitRun, releaseRun } from '../src/run/admission.ts';
+import { readRunAdmissions } from '../src/run/admission-registry.ts';
 import {
   RunWorkloadExitSchema,
   RunWorkloadManifestSchema,
@@ -26,6 +27,7 @@ import {
 } from '../src/run/workload/scope.ts';
 import { runNodeWorkload } from '../src/run/workload.ts';
 import { cachedCompilation } from './fixtures/compiled-binary.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 import { sourceDigest } from './fixtures/source-digest.ts';
 
 const SOURCE_GUARD = path.resolve(import.meta.dir, '../src/run/workload/guard-cli.ts');
@@ -79,17 +81,11 @@ async function fixture() {
       stateRoot,
     }),
   );
-  await writeFile(
-    path.join(root, 'run-envelope.json'),
-    JSON.stringify({
-      schema: 'node-run-envelope/v2',
-      policy: {
-        budget: { memoryMb: 256, cpuPercent: 100, scratchMb: 8 },
-        concurrentRuns: 1,
-        placement: { manager: 'system', slice: 'system.slice' },
-      },
-    }),
-  );
+  await writeNodeSettings(root, {
+    'run-budget': { memoryMb: 256, cpuPercent: 100, scratchMb: 8 },
+    places: 1,
+    'run-slice': { slice: 'system.slice' },
+  });
   return { root, profileFile, scratchRoot, stateRoot };
 }
 function options(context: Awaited<ReturnType<typeof fixture>>) {

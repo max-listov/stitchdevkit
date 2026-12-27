@@ -3,13 +3,11 @@ import { readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { requireProcess, runProcess } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
+import { createConsumerInstallPlan } from '../src/consumer-update/install.ts';
 import { MINIMUM_CONSUMER_RELEASE } from '../src/consumer-update/owner-protocol.ts';
+import { restoreDevkitArchive } from '../src/devkit-restore.ts';
 import { doctorConsumer } from '../src/doctor.ts';
-import {
-  createConsumerInstallPlan,
-  restoreDevkitArchive,
-  verifyInstalledRelease,
-} from '../src/index.ts';
+import { verifyInstalledRelease } from '../src/installed-release.ts';
 import { revokeReleaseOrigin } from '../src/release-origin-publish.ts';
 import { originObjectPath } from '../src/release-origin-storage.ts';
 import { applyPlanUnderTest } from './fixtures/apply-plan.ts';

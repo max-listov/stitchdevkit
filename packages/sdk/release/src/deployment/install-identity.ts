@@ -1,4 +1,4 @@
-import { canonicalDigest } from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
 import type { ReleaseProject } from '../contract/project.ts';
 
 /** Capture the resolved data declaration. The runner checksum separately binds its code. */

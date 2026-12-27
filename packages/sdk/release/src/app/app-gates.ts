@@ -10,13 +10,13 @@ import type {
   ManagedApplicationUniversalGate,
   ManagedGateOverrides,
 } from '../managed-application/managed-application-universal-gates.ts';
+import type { LoweredApp } from './app-static-sites.ts';
 import type { AppTree } from './app-tree.ts';
 import {
   type AppPackageManifest,
   readAppManifest,
   requireAppScript,
 } from './app-workspace.ts';
-import type { AppDeclaration } from './define-app.ts';
 
 function sourceGateId(script: string): string {
   const sanitized = script
@@ -32,7 +32,7 @@ function sourceGateId(script: string): string {
  * runtime passport and adoption check read.
  */
 export async function appGates(input: {
-  app: AppDeclaration;
+  app: LoweredApp;
   root: AppPackageManifest;
   tree: AppTree;
   roles: readonly ApplicationRole[];

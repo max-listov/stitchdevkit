@@ -1,4 +1,4 @@
-import { canonicalJson } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import type { PlacementNotApplicable } from '../contract/placement-applicability.ts';
 import type { ReleaseProject } from '../contract/project.ts';
 import {

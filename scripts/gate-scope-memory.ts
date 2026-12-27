@@ -1,5 +1,5 @@
-import { commandText, runFiniteCommand } from 'stitchdevkit';
 import { z } from 'zod';
+import { commandText, runFiniteCommand } from '../packages/sdk/src/command.ts';
 import type { GateScope } from './gate-scope.ts';
 
 /*

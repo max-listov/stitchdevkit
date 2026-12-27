@@ -1,7 +1,7 @@
 import type { Stats } from 'node:fs';
 import { chmod } from 'node:fs/promises';
 import path from 'node:path';
-import { lstatOrNull } from '../../../../src/index.ts';
+import { lstatOrNull } from '../../../../src/fs-presence.ts';
 
 /**
  * Whether the writer account may search a directory, proven by its owner or other bits.

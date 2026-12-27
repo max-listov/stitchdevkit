@@ -15,12 +15,12 @@ import {
   COMPILER_SLOTS_ENVIRONMENT,
   COMPILER_WEIGHT_LOG_ENVIRONMENT,
 } from '../../../src/compiler-admission.ts';
+import { runHomeFolder } from '../../../src/devkit-folders.ts';
 import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
 import { parseJsonOrNull } from '../../../src/json-text.ts';
 import { acquireRunScratch } from '../../../src/run-scratch.ts';
 import type { RunScratchAccount } from '../../../src/run-scratch-root.ts';
-import { resolveCacheBaseDirectory } from './bun-test-timings.ts';
 
 /*
  * The compiler places of one run. Every process a run starts (the workers of `bun test
@@ -177,7 +177,7 @@ export function resolveCompilerPlaceProfilePath(
   const overrideDir = environment[COMPILER_PLACE_CACHE_DIR_ENVIRONMENT]?.trim();
   if (overrideDir && path.isAbsolute(overrideDir))
     return path.join(overrideDir, compilerPlaceProfileFileName(profileCwd, argv));
-  const cacheBase = resolveCacheBaseDirectory(environment);
+  const cacheBase = runHomeFolder('cache', environment);
   return cacheBase === null
     ? null
     : compilerPlaceProfilePath(cacheBase, profileCwd, argv);

@@ -2,12 +2,14 @@ import { describe, expect, test } from 'bun:test';
 import { createPublicKey, generateKeyPairSync } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { renderProductInstaller } from 'stitchdevkit/release/installable';
 import {
   product,
   RELEASE_KEY_ID,
   RELEASE_PUBLIC_KEY_PEM,
 } from '../packages/sdk/src/product-entry.ts';
 import { PUBLIC_RELEASE_KEY_ROTATION_POLICY } from '../scripts/publication-guard.ts';
+import { devkitInstaller } from '../scripts/release/installed-program.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
 const REPOSITORY_ROOT = path.resolve(import.meta.dir, '..');
@@ -15,7 +17,6 @@ const tempRoot = temporaryRoots();
 
 const PINNED_FILES = {
   readme: 'README.md',
-  installScript: 'contrib/install.sh',
   product: 'packages/sdk/src/product-entry.ts',
   publicationDoc: 'docs/architecture/publication.md',
   publicationGuard: 'scripts/publication-guard.ts',
@@ -103,14 +104,12 @@ function assertEd25519SpkiPem(pem: string, label: string, failures: string[]): v
 
 export async function inspectReleaseSigningKeyPins(root: string): Promise<string[]> {
   const failures: string[] = [];
-  const [readme, installScript, productSource, publicationDoc, publicationGuard] =
-    await Promise.all([
-      readFile(path.join(root, PINNED_FILES.readme), 'utf8'),
-      readFile(path.join(root, PINNED_FILES.installScript), 'utf8'),
-      readFile(path.join(root, PINNED_FILES.product), 'utf8'),
-      readFile(path.join(root, PINNED_FILES.publicationDoc), 'utf8'),
-      readFile(path.join(root, PINNED_FILES.publicationGuard), 'utf8'),
-    ]);
+  const [readme, productSource, publicationDoc, publicationGuard] = await Promise.all([
+    readFile(path.join(root, PINNED_FILES.readme), 'utf8'),
+    readFile(path.join(root, PINNED_FILES.product), 'utf8'),
+    readFile(path.join(root, PINNED_FILES.publicationDoc), 'utf8'),
+    readFile(path.join(root, PINNED_FILES.publicationGuard), 'utf8'),
+  ]);
 
   const productKeyId = extractSingleMatch(
     productSource,
@@ -137,20 +136,6 @@ export async function inspectReleaseSigningKeyPins(root: string): Promise<string
   if (sourcePem !== null) {
     assertEd25519SpkiPem(sourcePem, `${PINNED_FILES.product} PEM`, failures);
   }
-
-  const installKeyId = extractSingleMatch(
-    installScript,
-    /^DEFAULT_RELEASE_KEY_ID=["']([^"']+)["']$/m,
-    `${PINNED_FILES.installScript} DEFAULT_RELEASE_KEY_ID`,
-    failures,
-  );
-  const installPemRaw = extractSingleMatch(
-    installScript,
-    /^DEFAULT_RELEASE_PUBLIC_KEY_PEM='(-----BEGIN PUBLIC KEY-----[\s\S]*?-----END PUBLIC KEY-----)'$/m,
-    `${PINNED_FILES.installScript} DEFAULT_RELEASE_PUBLIC_KEY_PEM`,
-    failures,
-  );
-  const installPem = installPemRaw !== null ? normalizePemBlock(installPemRaw) : null;
 
   const publicationKeyId = extractSingleMatch(
     publicationDoc,
@@ -197,7 +182,6 @@ export async function inspectReleaseSigningKeyPins(root: string): Promise<string
     for (const token of [
       'stitch-release-keys/v1',
       'release-keys.json',
-      '--root-pubkey',
       '--root-public-key',
     ]) {
       if (!readmeSection.includes(token)) {
@@ -211,7 +195,6 @@ export async function inspectReleaseSigningKeyPins(root: string): Promise<string
   if (productKeyId !== null) {
     const keyIdChecks: ReadonlyArray<readonly [string, string | null]> = [
       [PINNED_FILES.readme, readmeKeyId],
-      [PINNED_FILES.installScript, installKeyId],
       [PINNED_FILES.publicationDoc, publicationKeyId],
     ];
     for (const [label, value] of keyIdChecks) {
@@ -226,7 +209,6 @@ export async function inspectReleaseSigningKeyPins(root: string): Promise<string
   if (sourcePem !== null) {
     const pemChecks: ReadonlyArray<readonly [string, string | null]> = [
       [PINNED_FILES.readme, readmePem],
-      [PINNED_FILES.installScript, installPem],
       [PINNED_FILES.publicationDoc, publicationPem],
     ];
     for (const [label, value] of pemChecks) {
@@ -272,14 +254,19 @@ describe('release signing key pin consistency', () => {
     expect(source).not.toMatch(/^\s*(?:import|export .* from)\b|\bimport\(/mu);
   });
 
-  test('README.md, contrib/install.sh, product-entry.ts, publication.md and publication-guard.ts agree on keyId, SPKI PEM and rotation policy', async () => {
+  test('install.sh of a release holds the same key', () => {
+    const [, body = ''] = RELEASE_PUBLIC_KEY_PEM.split('\n');
+    expect(renderProductInstaller(devkitInstaller())).toContain(`release_keys='${body}'`);
+  });
+
+  test('README.md, product-entry.ts, publication.md and publication-guard.ts agree on keyId, SPKI PEM and rotation policy', async () => {
     expect(createPublicKey(RELEASE_PUBLIC_KEY_PEM).asymmetricKeyType).toBe('ed25519');
     expect(PUBLIC_RELEASE_KEY_ROTATION_POLICY).toContain('README.md');
     expect(PUBLIC_RELEASE_KEY_ROTATION_POLICY).toContain('stitchdevkit/product');
     expect(await inspectReleaseSigningKeyPins(REPOSITORY_ROOT)).toEqual([]);
   });
 
-  test('refuses any mutated copy where README, install.sh, product-entry.ts, publication.md or publication-guard.ts disagree', async () => {
+  test('refuses any mutated copy where README, product-entry.ts, publication.md or publication-guard.ts disagree', async () => {
     const root = await tempRoot('release-key-pin-');
     const canonicalPem = normalizePemBlock(RELEASE_PUBLIC_KEY_PEM);
     const alternatePem = generateAlternateEd25519Pem();
@@ -327,19 +314,6 @@ describe('release signing key pin consistency', () => {
             'Immediate key swap without overlap',
           ),
         expectedPattern: /README\.md: Release signing key rotation policy does not match/,
-      },
-      {
-        name: 'install-mutated-key-id',
-        file: PINNED_FILES.installScript,
-        mutate: (source) =>
-          source.replace(RELEASE_KEY_ID, 'stitchdevkit-release-2099-ed25519'),
-        expectedPattern: /contrib\/install\.sh: keyId .* disagrees/,
-      },
-      {
-        name: 'install-mutated-pem',
-        file: PINNED_FILES.installScript,
-        mutate: (source) => source.replace(canonicalBase64, alternateBase64),
-        expectedPattern: /contrib\/install\.sh: SPKI PEM disagrees/,
       },
       {
         name: 'source-mutated-pem',

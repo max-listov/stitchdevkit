@@ -30,7 +30,7 @@ describe('the sectioned declaration becomes the checker settings', () => {
         documentationRoots: pinnedDocumentationRoots,
       },
       rules: {
-        requiredFields: [{ field: 'participants', since: '2026-09-01' }],
+        requiredFields: [{ field: 'owner', since: '2026-09-01' }],
         referenceFields: ['related'],
       },
     });
@@ -40,7 +40,7 @@ describe('the sectioned declaration becomes the checker settings', () => {
       backlogRoots: ['docs/backlog'],
       documentationRoots: ['docs'],
       referenceFields: ['related'],
-      requiredFields: [{ field: 'participants', since: '2026-09-01' }],
+      requiredFields: [{ field: 'owner', since: '2026-09-01' }],
     });
   });
 

@@ -1,15 +1,14 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
+import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
 import { isMissing, lstatOrNullSync } from '../../../../src/fs-presence.ts';
-import {
-  mkdirExactMode,
-  parseJsonOrNull,
-  UtcInstantSchema,
-} from '../../../../src/index.ts';
+import { parseJsonOrNull } from '../../../../src/json-text.ts';
+import { UtcInstantSchema } from '../../../../src/wire-primitives.ts';
 import { isReservedInfrastructureName } from '../../contract/reserved-names.ts';
 import type { DevStandLifecycle } from '../../dev-stand/lifecycle-contract.ts';
 import { loadDevStandPassportsByRoot } from '../../host-apps/dev-stand-discovery.ts';
+import { systemdUnitDirectory } from '../../host-apps/job-directories.ts';
 import { readHostAppsProfile } from '../../host-apps/profile.ts';
 import { resolveHostAppsProfileFile } from '../../host-apps/profile-location.ts';
 import { NodeStateLockTimeoutError, withNodeStateLock } from '../state-lock.ts';
@@ -26,11 +25,7 @@ import {
 } from './contract.ts';
 import { DevStandError } from './errors.ts';
 import { readDevStandParkingPolicy } from './parking-policy.ts';
-import {
-  DEFAULT_SYSTEMD_UNIT_DIR,
-  type DiscoveredUnitRole,
-  scanDevStandUnitRoles,
-} from './unit-roles.ts';
+import { type DiscoveredUnitRole, scanDevStandUnitRoles } from './unit-roles.ts';
 
 const DEFAULT_IDLE_AFTER_SECONDS = 3_600;
 const MAX_ROLES_PER_STAND = 32;
@@ -86,18 +81,19 @@ interface GroupedStand {
 }
 
 /**
- * Discover all installed `devkit-dev` stands on this node from `[X-StitchDevKit-DevStand]` units,
+ * Discover all installed `devkit dev` stands on this node from `[X-StitchDevKit-DevStand]` units,
  * enriched with `.passport.json` project identity and optional parking policy from
- * `dev-stand-parking.json` (`autoPark`, `permanentServices`, `checkouts`), followed by the
+ * `stand-parking` (`autoPark`, `permanentServices`, `checkouts`), followed by the
  * checkouts that policy names as stands without roles (`checkouts.ts`).
- * Fails closed on malformed `dev-stand-parking.json`, unreadable unit directory, invalid unit
+ * Fails closed on malformed `stand-parking`, unreadable unit directory, invalid unit
  * `Lifecycle=` metadata, or conflicting roots/lifecycle metadata for the same stand id.
  */
 export async function discoverNodeDevStands(
   profileFile?: string,
   options: { systemdUnitDir?: string | null } = {},
 ): Promise<NodeDevStandsConfig> {
-  const config = await discoverNodeUnitStands(profileFile, options);
+  const unitDir = systemdUnitDirectory({ ...options, profileFile });
+  const config = await discoverNodeUnitStands(profileFile, { systemdUnitDir: unitDir });
   if (config.checkouts === null) return config;
   return {
     ...config,
@@ -106,12 +102,7 @@ export async function discoverNodeDevStands(
       ...(await discoverCheckoutStands({
         policy: config.checkouts,
         stands: config.stands,
-        usedPaths:
-          options.systemdUnitDir === null
-            ? []
-            : await unitReferencedPaths(
-                options.systemdUnitDir ?? DEFAULT_SYSTEMD_UNIT_DIR,
-              ),
+        usedPaths: unitDir === null ? [] : await unitReferencedPaths(unitDir),
       })),
     ],
   };
@@ -138,7 +129,8 @@ export async function discoverNodeUnitStands(
   const parkingPolicyConfigured = parkingPolicy !== null;
   const checkouts = parkingPolicy?.checkouts ?? null;
 
-  if (options.systemdUnitDir === null) {
+  const unitDir = systemdUnitDirectory({ ...options, profileFile });
+  if (unitDir === null) {
     return {
       parkingPolicyConfigured,
       autoPark,
@@ -147,7 +139,6 @@ export async function discoverNodeUnitStands(
       stands: [],
     };
   }
-  const unitDir = options.systemdUnitDir ?? DEFAULT_SYSTEMD_UNIT_DIR;
   const discovered = await scanDevStandUnitRoles(unitDir);
   if (discovered.length === 0) {
     return {

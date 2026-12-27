@@ -2,7 +2,11 @@ import { expect, test } from 'bun:test';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { inspectBacklogContract } from '../src/backlog-contract.ts';
-import { backlogProject, categoryTask } from './fixtures/backlog-project.ts';
+import {
+  backlogProject,
+  categoryTask,
+  suiteRequirements,
+} from './fixtures/backlog-project.ts';
 
 const file = 'docs/backlog/planned/2026-08-01-result.md';
 const since = '2026-11-04 00:00 +07:00';
@@ -21,10 +25,7 @@ test.each([false, true])(
       ['missing-required-field', 'category'],
       ['missing-required-field', 'priority'],
     ]);
-    expect(report.appliedRequirements).toEqual([
-      { field: 'category', since, basis: 'updated' },
-      { field: 'priority', since, basis: 'updated' },
-    ]);
+    expect(report.appliedRequirements).toEqual(suiteRequirements);
     expect(report.findings[0]?.hint).toContain(
       'bug, feature, improvement, research, ops',
     );
@@ -58,61 +59,51 @@ test.each(['2026-11-03 99:99 +07:00', '2026-02-30', ''])(
   async (updated) => {
     const p = await backlogProject();
     await p.put(file, absent(updated));
-    expect((await inspectBacklogContract({ root: p.root })).findings).toMatchObject([
-      { reason: 'missing-required-field', token: 'category' },
-      { reason: 'missing-required-field', token: 'priority' },
-    ]);
+    const { findings } = await inspectBacklogContract({ root: p.root });
+    expect(findings.map(({ token }) => token)).toEqual(
+      expect.arrayContaining(['category', 'priority']),
+    );
   },
 );
 
-test('each project field replaces only its own default, retaining its basis and stages', async () => {
-  const p = await backlogProject({
-    requiredFields: [{ field: 'category', since: '2027-01-01', stages: ['inbox'] }],
-  });
-  await p.put(file, absent());
-  const report = await inspectBacklogContract({ root: p.root });
-  expect(report.findings.map((finding) => finding.token)).toEqual(['priority']);
-  expect(report.appliedRequirements).toEqual([
-    { field: 'category', since: '2027-01-01', basis: 'created' },
-    { field: 'priority', since, basis: 'updated' },
-  ]);
-  await p.put(
-    '.passport.json',
-    JSON.stringify({
-      schemaVersion: 1,
-      identity: { repositoryId: 'example/project' },
-      rules: {
-        requiredFields: [
-          { field: 'category', since: '2027-01-01' },
-          { field: 'priority', since: '2027-01-01' },
-        ],
-      },
-    }),
-  );
-  expect((await p.run()).code).toBe(0);
-});
-
-test('a project explains its override in both the text and JSON reports', async () => {
-  const reason = 'triage applies classification after an idea is accepted';
+test('a requirement the suite already makes is refused in a passport, and --write removes it', async () => {
+  const reason = 'the board shows who asked';
   const p = await backlogProject({
     requiredFields: [
-      { field: 'category', since: '2027-01-01', reason },
-      { field: 'priority', since: '2027-01-01', reason },
+      { field: 'category', since: '2027-01-01', stages: ['inbox'] },
+      { field: 'owner', since: '2027-01-01', reason },
+    ],
+    headerFields: [
+      { field: 'description', reason: 'a copy of the suite' },
+      { field: 'impact', reason: 'a field the description replaced' },
+      { field: 'feedback', reason: 'reports closed with the task' },
     ],
   });
-  await p.put(file, absent());
-  const result = await p.run(['--report', 'report.json']);
-  expect(result.code).toBe(0);
-  expect(result.out).toContain(`by created (${reason})`);
+  await p.put(file, absent('2026-11-03 23:59 +07:00'));
+  const refused = await p.run();
+  expect(refused.code).toBe(2);
+  expect(refused.err).toContain('category is required of every task by the suite');
+  expect(refused.err).toContain('description is already in the suite order');
+  expect(refused.err).toContain('impact is a field of closed tasks only');
+
+  const written = await p.run(['--write', '--report', 'report.json']);
+  expect(written.code).toBe(0);
+  expect(written.out).toContain('removed rules.requiredFields category');
+  expect(JSON.parse(await p.read('.passport.json')).rules).toEqual({
+    vocabulary: 'ru',
+    requiredFields: [{ field: 'owner', since: '2027-01-01', reason }],
+    headerFields: [{ field: 'feedback', reason: 'reports closed with the task' }],
+  });
+  expect(written.out).toContain(`by created (${reason})`);
   expect(JSON.parse(await p.read('report.json')).appliedRequirements).toEqual([
-    { field: 'category', since: '2027-01-01', basis: 'created', reason },
-    { field: 'priority', since: '2027-01-01', basis: 'created', reason },
+    { field: 'owner', since: '2027-01-01', basis: 'created', reason },
+    ...suiteRequirements,
   ]);
 });
 
-test('a supplied override reason must explain something', async () => {
+test('a supplied requirement reason must explain something', async () => {
   const p = await backlogProject({
-    requiredFields: [{ field: 'category', since: '2027-01-01', reason: '   ' }],
+    requiredFields: [{ field: 'owner', since: '2027-01-01', reason: '   ' }],
   });
   const refusal = await p.run();
   expect(refusal.code).toBe(2);

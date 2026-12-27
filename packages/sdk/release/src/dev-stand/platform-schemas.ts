@@ -1,5 +1,6 @@
 import { LaunchdPlistConfigSchema } from 'stitchkit/service-host';
 import { z } from 'zod';
+import { PROCESS_NAME_LIMIT } from '../../../src/process-names.ts';
 
 const PROFILE_SLUG_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
@@ -16,6 +17,12 @@ export const DevStandDeploymentEnvironmentSchema = z.enum(['development', 'local
 export type DevStandDeploymentEnvironment = z.infer<
   typeof DevStandDeploymentEnvironmentSchema
 >;
+
+/** The name macOS shows for the processes of a role, when its unit is too long to be one. */
+export const DevStandProcessNameSchema = z
+  .string()
+  .regex(/^[a-z0-9][a-z0-9._-]*$/u)
+  .max(PROCESS_NAME_LIMIT);
 
 /** Optional macOS `launchd` `ProcessType` supported on darwin DEV stand roles. */
 export const DevStandProcessTypeSchema = LaunchdPlistConfigSchema.shape.processType;

@@ -1,7 +1,9 @@
 import { lstat, readlink } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { fileSha256, orNullWhenAbsent, Sha256HexSchema } from '../../../src/index.ts';
+import { fileSha256 } from '../../../src/file-sha256.ts';
+import { orNullWhenAbsent } from '../../../src/fs-presence.ts';
+import { Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import { canonicalDigestForRelease } from '../release/canonical-json-refusal.ts';
 import type { ReleaseIdentity } from '../release/identity.ts';
 import {

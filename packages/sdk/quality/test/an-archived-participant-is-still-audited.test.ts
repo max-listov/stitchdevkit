@@ -4,6 +4,7 @@ import path from 'node:path';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { inspectBacklogContract } from '../src/backlog-contract.ts';
+import { statedTask } from './fixtures/stated-task.ts';
 
 const temporary = temporaryRoots();
 const at = '2026-10-07 12:00 +07:00';
@@ -23,7 +24,7 @@ const validRow = `  - role: authored
 function document(status: string, row = invalidRow): string {
   return `---
 title: Example task
-description: Validate the original participant journal.
+description: It is broken
 status: ${status}
 created: ${at}
 updated: ${at}
@@ -82,7 +83,7 @@ async function fixture(files: Record<string, string>, backlogRoot = 'docs/backlo
   for (const [file, text] of Object.entries(files)) {
     const absolute = path.join(root, file);
     await mkdir(path.dirname(absolute), { recursive: true });
-    await writeFile(absolute, text);
+    await writeFile(absolute, statedTask(absolute, text));
   }
   return root;
 }

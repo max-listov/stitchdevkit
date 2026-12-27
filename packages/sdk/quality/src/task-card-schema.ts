@@ -71,6 +71,7 @@ export const TaskCardSchema = z.strictObject({
   outboxRecipient: TextSchema,
   /** The header's title, else the first `#` heading, else the file name without `.md`. */
   title: z.string().min(1),
+  /** Why the task is there and what is left of it, in plain words. */
   description: TextSchema,
   type: TextSchema,
   /** The stage the header claims; the directory decides. */

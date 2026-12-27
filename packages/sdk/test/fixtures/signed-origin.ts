@@ -2,16 +2,18 @@ import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { canonicalDigest } from '../../src/canonical-json.ts';
 import {
-  canonicalDigest,
   generateReleaseOriginIdentity,
-  promoteReleaseOrigin,
   readReleaseOriginPrivateKey,
   readReleaseOriginPublicKey,
   releaseOriginKeyId,
+  signReleaseOriginValue,
+} from '../../src/release-origin-identity.ts';
+import {
+  promoteReleaseOrigin,
   stageReleaseOrigin,
-} from '../../src/index.ts';
-import { signReleaseOriginValue } from '../../src/release-origin-identity.ts';
+} from '../../src/release-origin-publish.ts';
 import type { ReleaseBinding } from '../../src/signed-release-record.ts';
 
 const tempRoot = temporaryRoots();

@@ -1,6 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { isMissing } from '../../../src/index.ts';
+import { isMissing } from '../../../src/fs-presence.ts';
 import { heldRunScope, sliceCgroupPath } from './envelope.ts';
 
 const RUN_SCOPE_NAME = /^devkit-run-[0-9a-f]{12}\.scope$/;

@@ -1,6 +1,6 @@
 import { lstat } from 'node:fs/promises';
 import path from 'node:path';
-import { canonicalJson } from '../../../../src/index.ts';
+import { canonicalJson } from '../../../../src/canonical-serialization.ts';
 import { readHostAppsCatalog } from '../../host-apps/catalog.ts';
 import { pruneNodeReleaseSourceArtifacts } from '../release/source-artifacts.ts';
 import {
@@ -8,7 +8,7 @@ import {
   observationLineages,
   readIdentityCutoverReceipts,
 } from './cutover/observation-cutover-history.ts';
-import { observationJournalRegression } from './journal-regression.ts';
+import { observationJournalRegression } from './journal-regression-read.ts';
 import { readObservationJournal } from './observation-journal.ts';
 import { observationSourceEvidence } from './observation-source-evidence.ts';
 import { identityKey } from './release-identity.ts';

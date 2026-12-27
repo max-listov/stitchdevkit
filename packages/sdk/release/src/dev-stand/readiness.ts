@@ -1,6 +1,7 @@
 import { systemdUnitAwaitsRestart } from '../supervisor/systemd-unit-lifecycle.ts';
 import { type DevStandRole, DevStandRunnerRefusal } from './contract.ts';
 import type { DevStandHostDriver, DevStandSystemdUnitSnapshot } from './host-driver.ts';
+import { strangerHoldsReadinessPort } from './role-listening-ports.ts';
 
 const READINESS_POLL_INTERVAL_MS = 200;
 const READINESS_PROBE_REQUEST_CAP_MS = 5_000;
@@ -50,12 +51,14 @@ export async function waitForDevStandRoleReadiness(
       Math.min(READINESS_PROBE_REQUEST_CAP_MS, remaining > 0 ? remaining : 1),
     );
     const probe = await driver.probeHttp(readiness.url, probeTimeout, readiness.headers);
-    if (probe.ok) return;
+    if (probe.ok && !(await strangerHoldsReadinessPort(role, state, driver))) return;
     const afterRemaining = deadline - nowMs();
     if (afterRemaining <= 0) {
       throw new DevStandRunnerRefusal(
         'dev-stand-readiness-failed',
-        `role "${role.id}" (${unit}) did not pass readiness probe ${readiness.url} within ${readiness.timeoutMs}ms`,
+        probe.ok
+          ? `${readiness.url} is answered by another program, not by role "${role.id}" (${unit}), after ${readiness.timeoutMs}ms`
+          : `role "${role.id}" (${unit}) did not pass readiness probe ${readiness.url} within ${readiness.timeoutMs}ms`,
       );
     }
     await sleep(Math.min(READINESS_POLL_INTERVAL_MS, afterRemaining));

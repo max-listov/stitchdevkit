@@ -25,6 +25,7 @@ import {
 } from '../src/runtime/owner/owner-policy.ts';
 import { createRuntimeOwnerWireClient } from '../src/runtime/wire/owner-wire-client.ts';
 import { NO_PROCESSES } from './fixtures/no-processes.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -71,7 +72,7 @@ async function postRuntimeIngress(
 }
 
 describe('dev stands resident read API and runtime-owner pin/unpin command', () => {
-  test('production startResidentNodeReadService wires discovered devkit-dev units, dev-stand-parking.json, live roles and the pin/unpin grants of a remote caller', async () => {
+  test('production startResidentNodeReadService wires discovered devkit dev units, dev-stand-parking.json, live roles and the pin/unpin grants of a remote caller', async () => {
     const root = await tempRoot('dev-stands-resident-');
     const etcDir = path.join(root, 'etc');
     const stateRoot = path.join(root, 'state');
@@ -110,6 +111,7 @@ describe('dev stands resident read API and runtime-owner pin/unpin command', () 
         ],
       }),
       repoRoot: projectRoot,
+      namesPlace: '/var/lib/stitchdevkit/apps',
       user: 'devuser',
       group: 'devgroup',
       resolvedExecutables: { web: process.execPath },
@@ -133,8 +135,7 @@ describe('dev stands resident read API and runtime-owner pin/unpin command', () 
     );
     await chmod(fakeSystemctl, 0o755);
 
-    const profileFile = path.join(etcDir, 'apps-profile.json');
-    const parkingFile = path.join(etcDir, 'dev-stand-parking.json');
+    const profileFile = path.join(etcDir, 'profile.json');
     await writeFile(
       profileFile,
       `${JSON.stringify({
@@ -170,13 +171,9 @@ describe('dev stands resident read API and runtime-owner pin/unpin command', () 
         },
       })}\n`,
     );
-    await writeFile(
-      parkingFile,
-      `${JSON.stringify({
-        schema: 'dev-stand-parking/v1',
-        autoPark: { enabled: true, defaultIdleAfterSeconds: 3_600 },
-      })}\n`,
-    );
+    await writeNodeSettings(etcDir, {
+      'stand-parking': { autoPark: { enabled: true, defaultIdleAfterSeconds: 3_600 } },
+    });
 
     // No manually injected runtimeOwner: exercises real node-read-service -> createInstalledRuntimeOwner wiring.
     const service = await startResidentNodeReadService({
@@ -483,7 +480,7 @@ describe('dev stands resident read API and runtime-owner pin/unpin command', () 
     await mkdir(etcDir, { recursive: true });
     await mkdir(stateRoot, { recursive: true });
     await mkdir(emptyUnitDir, { recursive: true });
-    const profileFile = path.join(etcDir, 'apps-profile.json');
+    const profileFile = path.join(etcDir, 'profile.json');
     await writeFile(
       profileFile,
       `${JSON.stringify({

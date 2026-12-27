@@ -15,10 +15,8 @@ import {
   readNodeSurfaceHold,
 } from '../packages/sdk/release/src/node/update/hold.ts';
 import { trafficSwitchAssetName } from '../packages/sdk/release/src/traffic-switch/node-install.ts';
-import {
-  TRAFFIC_SWITCH_POLICY_SCHEMA,
-  trafficSwitchNodeLayout,
-} from '../packages/sdk/release/src/traffic-switch/node-layout.ts';
+import { trafficSwitchNodeLayout } from '../packages/sdk/release/src/traffic-switch/node-layout.ts';
+import { writeNodeSettings } from '../packages/sdk/release/test/fixtures/node-settings.ts';
 import { sha256Hex } from '../packages/sdk/src/canonical-json.ts';
 import {
   deliverDevBuildLocally,
@@ -80,7 +78,6 @@ describe('dev delivery SSH single implementation', () => {
       tarballName: 'stitchdevkit-0.297.0.tgz',
       version: '0.297.0',
       buildHash: hash,
-      generationName: formatDevGenerationName('0.297.0', hash),
       allowProduction: false,
     });
     const restoreScript = buildSshRestoreScript({
@@ -506,7 +503,6 @@ describe('dev delivery SSH single implementation', () => {
         tarballName: build.tarballName,
         version: build.version,
         buildHash: build.buildHash,
-        generationName: build.generationName,
         allowProduction: false,
         trafficSwitchAssetName: trafficSwitchAssetName(build.version, 'amd64'),
       }),
@@ -544,14 +540,10 @@ describe('dev delivery SSH single implementation', () => {
 
       /* Positive control: declaring traffic-switch.json transfers the asset on Linux. */
       if (process.platform === 'linux') {
-        await mkdir(path.dirname(layout.policyFile), { recursive: true });
-        await writeFile(
-          layout.policyFile,
-          JSON.stringify({
-            schema: TRAFFIC_SWITCH_POLICY_SCHEMA,
-            listen: '127.0.0.1:8080',
-          }),
-        );
+        await mkdir(layout.settingsDirectory, { recursive: true });
+        await writeNodeSettings(layout.settingsDirectory, {
+          'traffic-switch': { listen: '127.0.0.1:8080' },
+        });
         const withSwitch = await deliverDevBuildViaSsh({
           host: 'fixture-host',
           build,

@@ -22,7 +22,7 @@ function resolveRunCliPrefix(): [string, ...string[]] {
 }
 
 /**
- * Build argv that re-enters `devkit-run` / `devkit run` once inside a granted scope wrapper so
+ * Build argv that re-enters `devkit run` / `devkit run` once inside a granted scope wrapper so
  * parallel wave steps or test shards share one systemd scope unit without unit-name collisions.
  */
 export function buildScopeReentryArgv(

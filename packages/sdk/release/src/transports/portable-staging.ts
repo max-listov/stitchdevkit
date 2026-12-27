@@ -1,6 +1,6 @@
 import { rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { orNullWhenAbsent } from '../../../src/index.ts';
+import { orNullWhenAbsent } from '../../../src/fs-presence.ts';
 import { releaseArtifactTransferFiles } from '../artifact/bundle.ts';
 import { runStageCommand, STAGE_COMMAND_CEILING_MS } from '../engine/command.ts';
 import { TRANSPORT_ARTIFACT_DIRECTORY } from './artifact-channel.ts';

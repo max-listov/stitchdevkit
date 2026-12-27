@@ -1,11 +1,6 @@
 import { readFileSync } from 'node:fs';
-import {
-  heldNodeRun,
-  parseHeldQueueRun,
-} from '../packages/sdk/release/src/node/held-run.ts';
-import { readNodeRunPolicy } from '../packages/sdk/release/src/node/run-policy.ts';
-import { readNodeRunQueuePolicy } from '../packages/sdk/release/src/node/run-queue-policy.ts';
-import { commandText, runFiniteCommand } from '../packages/sdk/src/index.ts';
+import { commandText, runFiniteCommand } from '../packages/sdk/src/command.ts';
+import { loadOnDemand } from '../packages/sdk/src/load-on-demand.ts';
 
 /** `bun test` flags that take their value as the next word. */
 const VALUE_FLAGS = new Set([
@@ -86,30 +81,35 @@ export async function readProcessCmdline(options?: {
 }
 
 /**
- * Whether this node queues heavy runs: it declares a run policy, it declares none, or a policy file
- * is there and cannot be read, which says nothing about whether the node has a queue.
+ * Whether this node queues heavy runs: its settings say so, they do not, or they are there and cannot
+ * be read, which says nothing about whether the node has a queue.
  */
 type NodeRunQueueState = 'present' | 'absent' | { unreadable: string };
 
+/*
+ * load-on-demand: the preload evaluates this module again before every isolated test file, and only
+ * a run of the whole suite asks for the node's queue. The reader brings four hundred modules, which
+ * cost each of the sixteen hundred files a fifth of a second.
+ */
+const nodeQueue = async (): Promise<unknown> => {
+  const { resolveNodeQueueState } = await loadOnDemand(
+    () => import('../packages/sdk/release/src/node/run-policy.ts'),
+  );
+  return resolveNodeQueueState();
+};
+
 /**
- * The node's queue as its two policies say it: either one read is a queue, both absent is none, and
- * a policy that cannot be read when no other names a queue is unknown, never "no queue".
+ * The node's queue as its settings say it. Settings that cannot be read are an unknown queue, never
+ * "no queue".
  */
 export async function nodeRunQueueState(
-  readers: readonly (() => Promise<unknown>)[] = [
-    readNodeRunPolicy,
-    readNodeRunQueuePolicy,
-  ],
+  read: () => Promise<unknown> = nodeQueue,
 ): Promise<NodeRunQueueState> {
-  const unread: string[] = [];
-  for (const read of readers) {
-    try {
-      if ((await read()) !== null) return 'present';
-    } catch (error) {
-      unread.push(error instanceof Error ? error.message : String(error));
-    }
+  try {
+    return (await read()) === null ? 'absent' : 'present';
+  } catch (error) {
+    return { unreadable: error instanceof Error ? error.message : String(error) };
   }
-  return unread.length === 0 ? 'absent' : { unreadable: unread.join('; ') };
 }
 
 /**
@@ -125,11 +125,11 @@ export function placeRefusal(input: {
 }): string | null {
   if (input.holdsAPlace || input.nodeQueue === 'absent') return null;
   if (typeof input.nodeQueue === 'object')
-    return `test-run-policy-unreadable: the node's run policy cannot be read (${input.nodeQueue.unreadable}), so whether this node queues a whole \`bun test\` is unknown and it does not start outside a run place; repair the policy (\`node-policy check\` names what is wrong), or name the files you mean`;
+    return `test-run-policy-unreadable: the node's run policy cannot be read (${input.nodeQueue.unreadable}), so whether this node queues a whole \`bun test\` is unknown and it does not start outside a run place; repair the settings (\`devkit settings\` names what is wrong), or name the files you mean`;
   if (input.cmdline === null)
     return 'test-run-command-line-unknown: `ps` could not read this `bun test` command line, so whether it is the whole suite is unknown and it starts only with a run place; run it through `devkit-run --label <name> --kind test -- bun test …`';
   if (!asksForTheWholeSuite(input.cmdline)) return null;
-  return 'test-suite-outside-the-queue: a whole `bun test` takes this node for minutes and starts only with a run place; run `bun run test`, or `devkit-run --label <name> --kind test -- bun test …`, or name the files you mean';
+  return 'test-suite-outside-the-queue: a whole `bun test` takes this node for minutes and starts only with a run place; run `bun run test`, or `devkit run --label <name> --kind test -- bun test …`, or name the files you mean';
 }
 
 /**
@@ -144,7 +144,11 @@ export function placeRefusal(input: {
 export async function refuseTheWholeSuiteOutsideAPlace(): Promise<void> {
   const cmdline = await readProcessCmdline();
   if (cmdline !== null && !asksForTheWholeSuite(cmdline)) return;
-  /* Inside a run place, as `devkit-run` itself decides it: the variable names the run, the cgroup proves it. */
+  // load-on-demand: only a run of the whole suite gets here (`nodeQueueReaders`).
+  const { heldNodeRun, parseHeldQueueRun } = await loadOnDemand(
+    () => import('../packages/sdk/release/src/node/held-run.ts'),
+  );
+  /* Inside a run place, as `devkit run` itself decides it: the variable names the run, the cgroup proves it. */
   const holdsAPlace = heldNodeRun() !== null || parseHeldQueueRun() !== null;
   const refusal = placeRefusal({
     cmdline,

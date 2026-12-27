@@ -105,7 +105,7 @@ async function explain(root: string): Promise<Record<string, unknown>> {
 }
 
 describe('a project is declared in a dozen lines of devkit.config.ts', () => {
-  test('devkit-release explain reads the short declaration and derives the rest from the repository', async () => {
+  test('devkit release explain reads the short declaration and derives the rest from the repository', async () => {
     expect(DECLARATION.trim().split('\n')).toHaveLength(12);
     const explained = await explain(await checkout({}));
     expect(explained).toMatchObject({
@@ -153,15 +153,15 @@ describe('a project is declared in a dozen lines of devkit.config.ts', () => {
   }, 120_000);
 
   /*
-   * The node does not run `devkit-release`: it runs the bundle of the runner DevKit generates from
+   * The node does not run `devkit release`: it runs the bundle of the runner DevKit generates from
    * the declaration, which imports the module as it is and hands it to `runReleaseProjectCommand`.
    * A short declaration once reached the node unexpanded there, and every deploy of a project on
    * `devkit.config.ts` stopped with "exports none of managedApplicationRelease, staticSiteRelease
    * and releaseDeployConfig" after the local half had passed.
    */
-  test('the runner generated for the node releases the short declaration as devkit-release does', async () => {
+  test('the runner generated for the node releases the short declaration as devkit release does', async () => {
     const root = await checkout({});
-    /* devkit-release refuses a checkout that keeps a runner file, so it reads the tree first. */
+    /* devkit release refuses a checkout that keeps a runner file, so it reads the tree first. */
     const fromDevkitRelease = await explain(root);
     const runner = path.join(root, 'runner.ts');
     await writeFile(
@@ -319,7 +319,7 @@ describe('a project is declared in a dozen lines of devkit.config.ts', () => {
     expect(bunWorker().preset).toBe('bunWorker');
   });
 
-  test('devkit-doctor reads the short declaration the way devkit-release does, and names one that does not expand', async () => {
+  test('devkit doctor reads the short declaration the way devkit release does, and names one that does not expand', async () => {
     const read = await operationalChecks(await checkout({}), undefined);
     const byId = new Map(read.map((check) => [check.id, check]));
     /* Expanded, the declaration is a release project: the manifest is there, not "does not load". */
@@ -341,7 +341,7 @@ describe('a project is declared in a dozen lines of devkit.config.ts', () => {
     ]);
   }, 120_000);
 
-  test('a declaration that still imports the release profile reader is refused by devkit-release before it loads', async () => {
+  test('a declaration that still imports the release profile reader is refused by devkit release before it loads', async () => {
     const declaration = `import { loadReleaseProfile } from 'stitchdevkit/release';\n${DECLARATION}`;
     await expect(explain(await checkout({ declaration }))).rejects.toThrow(
       'release-profile-removed: the declaration imports loadReleaseProfile',

@@ -1,4 +1,4 @@
-import type { RunProgressKind } from '../../../src/run-progress-contract.ts';
+import type { RunWorkKind } from '../../../src/run-progress-contract.ts';
 import { verifyHeldQueueRun } from '../run/held-queue-run.ts';
 import { heldNodeRun } from './held-run.ts';
 import { RUN_WAIT_SECONDS_MAX } from './run-place-args.ts';
@@ -10,7 +10,7 @@ import { runInNodePlace } from './run-place-command.ts';
  */
 export const RUN_REFUSED_EXIT = 75;
 /**
- * Leading stderr prefix emitted by `devkit-run` / `devkit run` and remote SSH wrappers when a run
+ * Leading stderr prefix emitted by `devkit run` / `devkit run` and remote SSH wrappers when a run
  * is refused or DevKit is unavailable before the user command starts.
  */
 export const COMMAND_NOT_STARTED_PREFIX = 'command not started: ';
@@ -43,13 +43,13 @@ export const RUN_RUNTIME_MAX_SECONDS = 7_200;
  *
  * `inside` means the process is already in a place and goes on with its work there. Its `args` are
  * the script's arguments without `--wait <seconds>` in either case: a script started by hand inside
- * a place (`devkit-run … -- bun run screens --wait 60`) keeps the flag in its own argument list,
+ * a place (`devkit run … -- bun run screens --wait 60`) keeps the flag in its own argument list,
  * and a script that reads that list strictly would refuse a flag it never declared.
  */
 export async function admitScriptRun(
   input: {
     label: string;
-    kind: RunProgressKind;
+    kind: RunWorkKind;
     /** The task the run is for, as the caller names it; written beside the place for observers. */
     task?: string;
     /** Optional smaller memory ceiling in MiB (bounded by the node envelope policy). */

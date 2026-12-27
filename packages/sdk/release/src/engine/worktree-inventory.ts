@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { z } from 'zod';
-import { GitShaSchema } from '../../../src/index.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import {
   runStageCommand,
   STAGE_OUTPUT_MAX_BYTES,

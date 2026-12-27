@@ -1,4 +1,4 @@
-import { canonicalJson } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import type { ComponentReleasePlan } from '../plan/component-plan-contract.ts';
 import type { ProcessActivationEvidence } from '../process/process-activation.ts';
 import { assertBindingRoot } from '../process/process-binding-runtime.ts';

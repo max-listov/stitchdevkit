@@ -10,10 +10,8 @@ import {
 import type { runConsumerUpdate } from '../consumer-update/run.ts';
 import { hostAppsPlatformPaths } from '../host-apps/paths.ts';
 import { readInstalledAppsVersion } from '../node/commands/export-inventory.ts';
-import {
-  applyDevStandNextCacheRetention,
-  planDevStandNextCacheRetention,
-} from '../node/dev-stands/next-cache-retention.ts';
+import { applyDevStandNextCacheRetention } from '../node/dev-stands/next-cache-apply.ts';
+import { planDevStandNextCacheRetention } from '../node/dev-stands/next-cache-retention.ts';
 import {
   type DevStandNextCachePlan,
   DevStandNextCachePlanSchema,
@@ -435,6 +433,7 @@ export async function runDevkitNodeTerminalCli(input: {
   try {
     await runTerminalCli({
       name: 'devkit',
+      title: 'DevKit',
       version: packageMetadata.version,
       commands,
       argv:

@@ -2,13 +2,11 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
-import {
-  mkdirExactMode,
-  parseJsonOrNull,
-  Sha256HexSchema,
-  UtcInstantSchema,
-} from '../../../src/index.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { parseJsonOrNull } from '../../../src/json-text.ts';
+import { Sha256HexSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import type { ReleasePrepareCache } from '../contract/adapters.ts';
+import { operatorLine } from './command-output.ts';
 import { evidence } from './prepare-cache.ts';
 import type {
   PrepareCacheEvidence,
@@ -145,7 +143,7 @@ export async function abandonPublication(input: {
   spentBeforeDeadlineMs: number;
   operations: PrepareCacheOperationTiming[];
 }): Promise<PrepareCacheEvidence> {
-  console.log(
+  operatorLine(
     `→ ${input.cache.id}: prepare cache skipped after ${input.stage} exceeded cold cost (${input.spentBeforeDeadlineMs}ms against ${input.coldPreparationDurationMs}ms)`,
   );
   await writePublicationVerdict({
@@ -159,7 +157,7 @@ export async function abandonPublication(input: {
       measuredAt: new Date().toISOString(),
     },
   }).catch((error: unknown) => {
-    console.log(
+    operatorLine(
       `→ ${input.cache.id}: prepare cache verdict not recorded: ${error instanceof Error ? error.message : String(error)}`,
     );
   });

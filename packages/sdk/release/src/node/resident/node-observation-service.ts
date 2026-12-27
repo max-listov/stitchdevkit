@@ -1,5 +1,6 @@
 import { serviceCaller } from '@stitchwire/client';
 import { implement } from 'stitchkit/server';
+import { NODE_RELEASE_HISTORY_READ } from '../../release-history/contract.ts';
 import { NODE_TRAFFIC_SWITCH_READ } from '../../traffic-switch/node-report.ts';
 import { NODE_DEV_STANDS_READ } from '../dev-stands/contract.ts';
 import { NODE_EVENTS_READ } from '../events/contract.ts';
@@ -174,6 +175,16 @@ export function residentNodeObservationService(input: {
         {
           schema: 'resident-node-read-request/v1',
           operation: NODE_ROUTE_LOGS_READ,
+          ...request,
+        },
+        'observation',
+      ),
+    [NODE_RELEASE_HISTORY_READ]: ({ input: request, req }) =>
+      processRequest(
+        callerOf(req),
+        {
+          schema: 'resident-node-read-request/v1',
+          operation: NODE_RELEASE_HISTORY_READ,
           ...request,
         },
         'observation',

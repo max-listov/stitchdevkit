@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { chmod, mkdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, symlink, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   spawnUnderTest,
@@ -24,8 +24,10 @@ import {
 import { readNodeDevStands } from '../src/node/dev-stands/read.ts';
 import { validateRecoverablePath } from '../src/node/dev-stands/recoverable-path-validation.ts';
 import { NodeCliUsageError } from '../src/node/release/cli-arguments.ts';
+import { NODE_SETTINGS_FILE } from '../src/node/settings/places.ts';
 import { admitRun } from '../src/run/admission.ts';
 import { NO_PROCESSES } from './fixtures/no-processes.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 import { restoreSealedFixtureDirectories } from './fixtures/sealed-fixture.ts';
 
 const tempRoot = temporaryRoots({ beforeRemoval: restoreSealedFixtureDirectories });
@@ -50,7 +52,6 @@ async function createNodeFixture(input: {
 }): Promise<{
   root: string;
   profileFile: string;
-  parkingFile: string;
   unitDir: string;
   stateRoot: string;
   projectRoot: string;
@@ -137,8 +138,7 @@ async function createNodeFixture(input: {
   );
   await chmod(fakeSystemctl, 0o755);
 
-  const profileFile = path.join(etcDir, 'apps-profile.json');
-  const parkingFile = path.join(etcDir, 'dev-stand-parking.json');
+  const profileFile = path.join(etcDir, 'profile.json');
   await writeFile(
     profileFile,
     `${JSON.stringify({
@@ -149,22 +149,15 @@ async function createNodeFixture(input: {
       stateRoot,
     })}\n`,
   );
-  await writeFile(
-    parkingFile,
-    `${JSON.stringify(
-      {
-        schema: 'dev-stand-parking/v1',
-        autoPark: { enabled: true, defaultIdleAfterSeconds: 60 },
-        ...input.parkingPolicy,
-      },
-      null,
-      2,
-    )}\n`,
-  );
+  await writeNodeSettings(etcDir, {
+    'stand-parking': {
+      autoPark: { enabled: true, defaultIdleAfterSeconds: 60 },
+      ...input.parkingPolicy,
+    },
+  });
   return {
     root,
     profileFile,
-    parkingFile,
     unitDir,
     stateRoot,
     projectRoot,
@@ -310,7 +303,7 @@ describe('dev stands path safety and fail-closed guards', () => {
     await mkdir(path.join(f3Root, 'etc'), { recursive: true });
     await mkdir(path.join(f3Root, 'state'), { recursive: true });
     await mkdir(f3UnitDir, { recursive: true });
-    const f3Profile = path.join(f3Root, 'etc/apps-profile.json');
+    const f3Profile = path.join(f3Root, 'etc/profile.json');
     await writeFile(
       f3Profile,
       `${JSON.stringify({
@@ -638,7 +631,7 @@ describe('dev stands path safety and fail-closed guards', () => {
     ).toBe(true);
   });
 
-  test('corrupt dev-stand-parking.json and corrupt state.json fail closed and never overwrite corrupt state', async () => {
+  test('corrupt settings and corrupt state.json fail closed and never overwrite corrupt state', async () => {
     const root = await tempRoot('dev-stands-corrupt-');
     const projectRoot = path.join(root, 'demo-stand');
     const fixture = await createNodeFixture({ projectRoot });
@@ -683,34 +676,21 @@ describe('dev stands path safety and fail-closed guards', () => {
     ).rejects.toMatchObject({ code: 'state-unreadable' });
     expect(await readFile(stateFile, 'utf8')).toBe(corruptBytes);
 
-    // Corrupt parking policy file fails closed too.
-    await writeFile(fixture.parkingFile, '{"schema":"wrong/v9"}\n');
+    // A setting nobody can read fails closed too, and so does a file that is no settings at all.
+    await writeNodeSettings(path.dirname(fixture.profileFile), {
+      'stand-parking': { unknownField: true },
+    });
     await expect(
       discoverNodeDevStands(fixture.profileFile, { systemdUnitDir: fixture.unitDir }),
-    ).rejects.toMatchObject({
-      code: 'policy-unreadable',
-    });
-
-    // Symlinked dev-stand-parking.json fails closed through discoverNodeDevStands.
-    const outsideParking = path.join(root, 'outside-parking.json');
-    await writeFile(
-      outsideParking,
-      `${JSON.stringify({ schema: 'dev-stand-parking/v1' })}\n`,
-    );
-    await rm(fixture.parkingFile);
-    await symlink(outsideParking, fixture.parkingFile);
+    ).rejects.toMatchObject({ code: 'policy-unreadable' });
+    const settingsFile = path.join(path.dirname(fixture.profileFile), NODE_SETTINGS_FILE);
+    await writeFile(settingsFile, '{ broken');
     await expect(
       discoverNodeDevStands(fixture.profileFile, { systemdUnitDir: fixture.unitDir }),
-    ).rejects.toMatchObject({
-      code: 'policy-unreadable',
-    });
+    ).rejects.toMatchObject({ code: 'policy-unreadable' });
 
     // Unreadable / non-directory systemdUnitDir fails closed with policy-unreadable.
-    await rm(fixture.parkingFile);
-    await writeFile(
-      fixture.parkingFile,
-      `${JSON.stringify({ schema: 'dev-stand-parking/v1' })}\n`,
-    );
+    await writeFile(settingsFile, '{}\n');
     const notADir = path.join(root, 'not-a-unit-dir');
     await writeFile(notADir, 'plain-file\n');
     await expect(

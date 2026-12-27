@@ -4,7 +4,7 @@ description: Unified multi-section node snapshot, segmented event stream, statel
 type: architecture
 status: active
 created: 2026-12-09
-updated: 2026-12-20 18:45 +04:00
+updated: 2026-12-26 23:20 +04:00
 ---
 
 # Node Observation Contract
@@ -13,7 +13,7 @@ A single, versioned read contract for external fleet observers reading a node ov
 socket (`/run/stitchdevkit/node-read.sock`) or the StitchWire observation service
 (`stitchdevkit.node-observation`).
 
-## Four operations and versioned capabilities
+## Five operations and versioned capabilities
 
 1. **`node-snapshot-read` (`node-snapshot/v1`)** — multi-section state snapshot across ten
    independent sections (`node`, `apps`, `releases`, `runs`, `memory`, `gate`, `stands`,
@@ -28,6 +28,11 @@ socket (`/run/stitchdevkit/node-read.sock`) or the StitchWire observation servic
 3. **`node-target-log-read` (`node-target-log-page/v1`)** — journald log reader for declared DevKit
    targets using stateless cursors (`tl1_<base64url>`), byte budgets (`maxBytes <= 1 MiB`), and
    `not-found` refusal for undeclared host units.
+   `from: 'tail'` answers with the last lines of the log or of its `since` window. `from: 'head'` and
+   `from: <instant>` answer with the first ones, of the whole log or from that moment on, and
+   `newerCursor` goes on from there. A log file on macOS is searched by the times of its lines
+   (`log-file-instant.ts`), so the moment is found in a file of any size; a file without times is read
+   from its beginning.
    The byte limit starts at the requested boundary. Tail and older reads keep the newest
    adjacent entries, head and newer reads keep the oldest. All pages return lines in chronological
    order. Only an oversized first entry is marked `truncated`. The page's `omittedBytes` counts
@@ -49,12 +54,21 @@ socket (`/run/stitchdevkit/node-read.sock`) or the StitchWire observation servic
      `routes.json` without manual dictionaries. Query strings, fragments, headers and unsafe request
      IDs are stripped; `durationMs` and latency quantiles stay `null` (never fabricated `0`) when a
      plain `combined`/`vhost_combined` nginx format omits `$request_time`.
+   - A log is read by the `log_format` the nginx configuration declares for it, whatever its keys are called.
+     A log written in a format nobody declares is not guessed at: `detail` names the format. The reader is
+     `nginxLineReader(format)` of `stitchdevkit/release/read-only`; it answers for one line with `at`, `status`,
+     `method`, `path`, `host`, `requestId`, `agent` and `durationMs`, `null` for what the format does not write,
+     and with `null` for a line the format could not have written. `path` there is the target as it was asked
+     for: `node-route-logs-read` removes its query, and a program that shows it has to do the same.
    - **Honest status:** returns `status: 'not-configured'` when neither switch nor project nginx
      access logs exist on the node, `status: 'unavailable'` when configured sources cannot be read,
      `status: 'gap'` on switch restart/handover (`switch-restarted`), ring eviction (`ring-evicted`),
      log rotation (`log-rotated`) or invalid cursor (`cursor-invalid`), and `events` / `idle`
      otherwise.
-5. **Capabilities** — `node.capabilities` lists versioned `{ id, version }` pairs (including
+5. **`node-release-history-read` (`release-history/v1`)** — every release the machine made, deployments and
+   publications, as a page of the list or as what changed since a mark
+   ([release-history.md](./release-history.md#reading-it-from-another-machine)).
+6. **Capabilities** — `node.capabilities` lists versioned `{ id, version }` pairs (including
    `node-route-logs-read` v1) so observers check explicit capability declarations instead of
    inferring support from package versions or error strings.
 
@@ -83,7 +97,7 @@ health accurately when a newer node introduces a new state value.
 - An unrecognized `operation` on the resident socket returns `status: 'refused'` with
   `reason: 'unsupported-operation'` instead of `invalid-request`.
 - Unknown top-level request fields on `node-snapshot-read`, `node-events-read`,
-  `node-target-log-read`, and `node-route-logs-read` are stripped and echoed back in
+  `node-target-log-read`, `node-route-logs-read` and `node-release-history-read` are stripped and echoed back in
   `ignoredFields: string[]`.
 - Adding a new operation to `stitchdevkit.node-observation` does not bump
   `NODE_OBSERVATION_REVISION` (`'4'`); only breaking changes to an existing operation bump the
@@ -93,8 +107,8 @@ health accurately when a newer node introduces a new state value.
 
 - Each section of `node-snapshot/v1` is wrapped in a `SectionEnvelope` with closed status
   `ok | unchanged | unavailable | not-applicable | unsupported` and `majors: { served, supported, retiring }`.
-- Section providers execute in isolated error boundaries: a corrupt policy file (for example
-  `run-envelope.json`) degrades only the affected section to `unavailable` while sibling sections
+- Section providers execute in isolated error boundaries: a setting that cannot be read (for example
+  `run-budget`) degrades only the affected section to `unavailable` while sibling sections
   return `ok`.
 - When `accept` omits a section, the node serves the oldest supported major (`1`).
 - Passing previously observed section SHA-256 digests in `known` yields `status: 'unchanged'`
@@ -226,4 +240,4 @@ under its own root. An explicit socket path is used as given.
   (`deployment-install-result/v1`, `local-check-cache-plan/v1`, `local-check-cache-receipt/v1`,
   `dev-stand-next-cache-plan/v1`, `dev-stand-next-cache-receipt/v1`, memory pause snapshots).
 - `stitchdevkit/release/read-only`: `readNodeSnapshot`, `readNodeEvents`, `followNodeEvents`,
-  `readTargetLog`, and `readRouteLogs` helpers built over `createNodeReadOnlyClient`.
+  `readTargetLog`, `readRouteLogs`, and `readReleaseHistoryPage` helpers built over `createNodeReadOnlyClient`.

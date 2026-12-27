@@ -1,26 +1,17 @@
 import { unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { writeFileAtomic } from 'stitchkit/files';
 import { commandText, runFiniteCommand } from '../../../src/command.ts';
-import {
-  orNullWhenAbsent,
-  readTextOrNull,
-  statOrNull,
-} from '../../../src/fs-presence.ts';
+import { orNullWhenAbsent } from '../../../src/fs-presence.ts';
 import { readBoundedRegularFileNoFollow } from '../dev-stand/ownership.ts';
 import { parseDevStandOwnership } from '../dev-stand/ownership-section.ts';
 import { hostAppsPlatformPaths } from '../host-apps/paths.ts';
-import {
-  archivePreviousPolicy,
-  NODE_POLICY_HISTORY_DIRECTORY,
-} from '../node/policy/policy.ts';
-import {
-  RELEASE_MEMORY_FILE,
-  ReleaseMemoryFileSchema,
-} from '../node/policy/release-memory-contract.ts';
-import { withNodeStateLock } from '../node/state-lock.ts';
+import { changeStandLists } from '../node/settings/stand-lists.ts';
 import { parseQuickRunOwnership } from '../quick-run/ownership.ts';
-import { LAUNCHCTL } from '../supervisor/launchctl-stage.ts';
+import { LAUNCHCTL } from '../supervisor/launchctl.ts';
+import {
+  DEV_STAND_LAUNCHD_LABEL_PREFIX,
+  QUICK_RUN_LAUNCHD_LABEL_PREFIX,
+} from '../supervisor/launchd-labels.ts';
 import {
   type LaunchctlRunner,
   resolveLaunchdUserDomain,
@@ -30,11 +21,7 @@ import {
   parseLaunchdDevStandOwnership,
   parseLaunchdQuickRunOwnership,
 } from '../supervisor/launchd-managed-ownership.ts';
-import {
-  DEV_STAND_LAUNCHD_LABEL_PREFIX,
-  defaultDarwinLaunchdPaths,
-  QUICK_RUN_LAUNCHD_LABEL_PREFIX,
-} from '../supervisor/launchd-managed-plist.ts';
+import { defaultDarwinLaunchdPaths } from '../supervisor/launchd-managed-plist.ts';
 
 /** Structured result returned by a host service control or delete operation. */
 export interface AppsUnitControlResult {
@@ -152,107 +139,10 @@ function isOwnedDarwinPlist(bytes: Uint8Array): boolean {
   );
 }
 
-function parseReleaseMemoryText(text: string) {
-  let json: unknown;
-  try {
-    json = JSON.parse(text);
-  } catch {
-    // tolerates: corrupt release-memory.json is left untouched rather than crashing post-delete cleanup.
-    return null;
-  }
-  const parsed = ReleaseMemoryFileSchema.safeParse(json);
-  return parsed.success ? parsed.data : null;
-}
-
-async function preflightReleaseMemoryRemoval(input: {
-  readonly policyDir: string;
-  readonly removedUnits: ReadonlySet<string>;
-}): Promise<string | null> {
-  const target = path.join(input.policyDir, RELEASE_MEMORY_FILE);
-  const existingText = await readTextOrNull(target);
-  const existing = existingText === null ? null : parseReleaseMemoryText(existingText);
-  if (!existing) return null;
-  const nextPause = existing.pauseSystemd.filter(
-    (entry) => !input.removedUnits.has(entry.unit),
-  );
-  const nextKeep = (existing.keepSystemd ?? []).filter(
-    (entry) => !input.removedUnits.has(entry.unit),
-  );
-  if (nextPause.length === 0 && nextKeep.length > 0) {
-    return `Refused to delete: removing units would leave zero pausable stands in ${RELEASE_MEMORY_FILE} while ${nextKeep.length} kept stand(s) remain; remove the remaining kept entries or keep another pausable stand first`;
-  }
-  return null;
-}
-
-async function pruneReleaseMemoryUnits(input: {
-  readonly policyDir: string;
-  readonly stateRoot: string;
-  readonly removedUnits: ReadonlySet<string>;
-}): Promise<void> {
-  const target = path.join(input.policyDir, RELEASE_MEMORY_FILE);
-  const preText = await readTextOrNull(target);
-  const preDoc = preText === null ? null : parseReleaseMemoryText(preText);
-  if (
-    !preDoc ||
-    (!preDoc.pauseSystemd.some((entry) => input.removedUnits.has(entry.unit)) &&
-      !(preDoc.keepSystemd ?? []).some((entry) => input.removedUnits.has(entry.unit)))
-  ) {
-    return;
-  }
-  const update = async () => {
-    const currentText = await readTextOrNull(target);
-    const current = currentText === null ? null : parseReleaseMemoryText(currentText);
-    if (!current || currentText === null) return;
-    const nextPause = current.pauseSystemd.filter(
-      (entry) => !input.removedUnits.has(entry.unit),
-    );
-    const nextKeep = (current.keepSystemd ?? []).filter(
-      (entry) => !input.removedUnits.has(entry.unit),
-    );
-    if (nextPause.length === 0 && nextKeep.length > 0) {
-      throw new Error(
-        `removing units leaves zero pausable stands in ${RELEASE_MEMORY_FILE} while ${nextKeep.length} kept stand(s) remain`,
-      );
-    }
-    const historyDir = path.join(input.stateRoot, NODE_POLICY_HISTORY_DIRECTORY);
-    // tolerates: policy history archive dir unavailable on an unmanaged host; policy file still updates safely.
-    await archivePreviousPolicy(
-      historyDir,
-      RELEASE_MEMORY_FILE,
-      currentText,
-      new Date(),
-    ).catch(() => undefined);
-    if (nextPause.length === 0 && nextKeep.length === 0) {
-      await orNullWhenAbsent(() => unlink(target));
-      return;
-    }
-    const nextDoc = ReleaseMemoryFileSchema.parse({
-      schema: 'release-memory/v1',
-      pauseSystemd: nextPause,
-      ...(nextKeep.length > 0 ? { keepSystemd: nextKeep } : {}),
-      ...(current.systemdSlice !== undefined
-        ? { systemdSlice: current.systemdSlice }
-        : {}),
-    });
-    await writeFileAtomic(target, `${JSON.stringify(nextDoc, null, 2)}\n`, {
-      mode: 0o644,
-    });
-  };
-  const stateStat = await statOrNull(input.stateRoot);
-  if (stateStat?.isDirectory()) {
-    await withNodeStateLock(
-      { stateRoot: input.stateRoot, name: 'release-memory-policy' },
-      update,
-    );
-    return;
-  }
-  await update();
-}
-
 /**
  * Preflight DevKit DEV-stand/quick-run ownership on every target Linux unit (and any owned
  * companion `.timer`), stop, disable, unlink, reload systemd, reset-failed, and prune
- * `release-memory.json`. Refuses fail-closed before mutating anything if any unit is foreign.
+ * the lists of stands a run may pause. Refuses fail-closed before mutating anything if any unit is foreign.
  */
 export async function runLinuxUnitRemove(
   units: readonly string[],
@@ -263,7 +153,6 @@ export async function runLinuxUnitRemove(
   const systemdUnitDir = options.systemdUnitDir ?? '/etc/systemd/system';
   const platformPaths = hostAppsPlatformPaths({ platform: 'linux' });
   const policyDir = options.policyDir ?? path.dirname(platformPaths.profileFile);
-  const stateRoot = options.stateRoot ?? platformPaths.stateRoot;
   const runSystemctl = options.runSystemctl ?? defaultSystemctlRunner;
   const signal = options.signal;
 
@@ -313,15 +202,6 @@ export async function runLinuxUnitRemove(
     verifiedPaths.push(unitPath);
   }
 
-  const removedSet = new Set(verifiedUnits);
-  const memoryRefusal = await preflightReleaseMemoryRemoval({
-    policyDir,
-    removedUnits: removedSet,
-  });
-  if (memoryRefusal) {
-    return { status: 'failed', detail: memoryRefusal };
-  }
-
   try {
     if (verifiedUnits.length > 0) {
       const failure = await removeVerifiedUnitFiles({
@@ -333,15 +213,15 @@ export async function runLinuxUnitRemove(
       if (failure) return failure;
     }
     try {
-      await pruneReleaseMemoryUnits({
-        policyDir,
-        stateRoot,
-        removedUnits: removedSet,
+      await changeStandLists({
+        settingsDirectory: policyDir,
+        entries: verifiedUnits.map((unit) => ({ unit, list: null, reason: '' })),
+        why: 'its unit was removed from this node',
       });
     } catch (policyError) {
       return {
         status: 'failed',
-        detail: `Units removed, but failed to update ${RELEASE_MEMORY_FILE}: ${policyError instanceof Error ? policyError.message : String(policyError)}`,
+        detail: `Units removed, but the lists of stands were not updated: ${policyError instanceof Error ? policyError.message : String(policyError)}`,
       };
     }
     return { status: 'ok' };

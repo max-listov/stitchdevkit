@@ -6,6 +6,7 @@ import {
   type ReleaseDeployConfig,
 } from '../contract/deploy-config.ts';
 import { resolveDeploymentPlan } from '../deployment/plan.ts';
+import { operatorLine } from '../engine/command-output.ts';
 import type { ComponentReleasePlan } from '../plan/component-plan-contract.ts';
 import { selectReleaseComponents } from '../plan/component-selection.ts';
 import { sealed } from '../plan/gate-execution.ts';
@@ -339,7 +340,7 @@ export async function deployProject(
         })
       : [];
   if (replacedPaths.length > 0) {
-    console.log(
+    operatorLine(
       `→ returns from a hot snapshot, replacing ${replacedPaths.length} path(s) production is serving`,
     );
   }

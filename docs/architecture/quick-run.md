@@ -4,7 +4,7 @@ description: Single-command ad-hoc process launcher backed by Linux systemd and 
 type: architecture
 status: active
 created: 2026-12-09 13:52 +04:00
-updated: 2026-12-19 23:30 +04:00
+updated: 2026-12-25 12:01 +04:00
 ---
 
 # Running a process without a declaration file
@@ -48,6 +48,46 @@ interpreter's signer and share its row and grants.
   ([node-update.md](./node-update.md#moving-out-of-applications)).
 - **Refusal.** A plist that names the bundle without starting the launcher, or starts the launcher
   under another identifier, is refused with the reason instead of rewritten (`launchdJobLaunch`).
+
+### The name a process is shown under on macOS
+
+macOS shows a process under the name of the file it runs, so every job used to be one more `bun`. A
+job of `devkit process` and of `devkit dev` runs under its own name, together with everything it
+starts as `bun`, `bunx` or `node`: `api-live` for Bun and `api-live-node` for Node.
+
+- **How.** The signed launcher names the job at every start. It clones Bun and Node into
+  `~/.local/state/stitchdevkit/process-names/<label>/` under the name of the job and puts them first in
+  `PATH`. On APFS a clone takes no space, and the signature stays valid. The runtime itself is never
+  touched: a hard link would change its metadata while an update verifies it.
+- **An existing job** needs a restart and nothing else: its plist does not change, because launchd
+  tells the launcher the label. A project does not have to upgrade its DevKit.
+- **The name** is the launchd label without `com.stitchdevkit.dev.` or `com.stitchdevkit.process.`. macOS
+  shows the first 31 characters of a longer one. Activity Monitor takes a name of 15 characters or more from
+  the path the process was started by, when that is a full path, so the launcher starts the job by the path of the
+  named file. `process.argv0` is that path. A role of a stand sets a shorter name with
+  `processName`. Bun decides by the end of its name what it is, so a name that ends in `node` or
+  `bunx` gets `-bun`. Node always ends in `-node`, because its tools ask for that: a longer name is cut
+  before it, and a dot becomes a dash.
+- **Beside the named file** lie `bun` and `bunx`, or `node`, `npm` and `npx`. A program that puts the directory
+  of `process.execPath` on `PATH` finds them there, and what it starts has the name of the job too.
+- **An upgrade** of Bun or Node is followed at the next start, also when launchd restarts the job by
+  itself. A process that runs keeps its runtime.
+- **A name never stops a start.** When one cannot be made, the log of the job says why and the job runs
+  as `bun`.
+- **`devkit run`** shows its command under the project and the label of the run. A name longer than 31
+  characters keeps its beginning and ends in four characters of its digest, so two long labels stay two names.
+- **Removal.** Removing a job removes its name. `devkit update` removes what was left: the name of a job
+  whose plist is gone, and of a run not started for a day, once no process runs under it.
+- **What stays `bun`:** a program started by a full path, also when a wrapper script holds it, and one started through a login shell that
+  sets `PATH` anew. For a name of 15 characters or more it is also one whose starter looks up the full path of `bun`
+  itself, as `Bun.which` and `Bun.$` do: `ps` has the name there and Activity Monitor does not. `devkit doctor --processes [--json]` lists them with the job and the reason, and
+  exits 1.
+
+In a named job `process.execPath` is the clone. Code that asks whether it runs in Bun reads
+`process.versions.bun`, not the name of the file.
+
+Linux names a process by the word it was started with, and there nothing changes: systemd and the
+cgroup already say whose it is.
 
 ### A product application as the job
 
@@ -140,15 +180,14 @@ is passed verbatim to the process:
 - `--cwd <dir>`: working directory (defaults to the caller's current directory). On Linux, paths under `/tmp`
   or `/var/tmp` are refused before writing a unit because `PrivateTmp=true` hides them at runtime.
 - `--env KEY=VALUE`: repeatable single-line environment variable.
-- `--env-file <path>`: regular, non-symlink file verified readable by the target POSIX account (passed via `EnvironmentFile=` on Linux; merged into `0o600` plist `EnvironmentVariables` on macOS).
+- `--env-file <path>`: regular, non-symlink file verified readable by the target POSIX account (passed via `EnvironmentFile=` on Linux; merged into `0o600` plist `EnvironmentVariables` on macOS). A name that `--env` or `--port` also gives has the value of the option on both systems: on Linux those values are then loaded last, from a `0600` file in the state folder of the node.
 - `--port <1..65535>`: injects `PORT=<port>` into the service environment and records it in
   ownership metadata.
 - `--memory-mb <n>` / `--cpu-percent <n>`: cgroup limits (`MemoryMax=`, `CPUQuota=` on Linux; recorded in ownership metadata for `export` on macOS). When omitted,
-  values come from `/etc/stitchdevkit/node-profile.json` (`defaults.memoryMb` /
-  `defaults.cpuPercent`), falling back to `512` MiB and `100%`.
+  values come from the setting `app-budget`, falling back to `512` MiB and `100%`.
 - `--user <name>` / `--group <name>` / `--allow-root`: POSIX identity on Linux (`gui/<uid>` runs as the invoking user without `sudo` on macOS). On Linux, precedence is explicit CLI
-  flags, then `/etc/stitchdevkit/dev-stand-defaults.json`, then `/etc/stitchdevkit/node-profile.json`
-  `service`, then the owner of `cwd`. Root (`uid 0`) is refused unless explicitly requested.
+  flags, then the setting `stand-defaults`, then `app-account`,
+  then the owner of `cwd`. Root (`uid 0`) is refused unless explicitly requested.
 - `--bun-path <path>`: explicit absolute Bun binary path (otherwise resolved through the shared
   `dev-stand` host executable lookup, preferring shared system bin directories over `/root`).
 - `--restart <on-failure|always|no>`: restart policy (default `on-failure` with 2 s base delay and

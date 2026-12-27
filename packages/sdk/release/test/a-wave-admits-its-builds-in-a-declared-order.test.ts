@@ -12,17 +12,15 @@ import {
   describeWaveAdmission,
   orderWaveAdmission,
 } from '../src/build/build-admission-order.ts';
+import { BuildResourcePolicySchema } from '../src/build/build-resource-contract.ts';
 import { buildSliceName, buildSystemctl } from '../src/build/build-resource-host.ts';
-import {
-  BuildResourcePolicySchema,
-  buildResourcePolicyFile,
-} from '../src/build/build-resource-policy.ts';
 import { withBuildResources } from '../src/build/build-resource-stage.ts';
 import { runReleaseBuildWaves } from '../src/build/release-build-waves.ts';
 import type { ReleaseCommand } from '../src/contract/command-schema.ts';
 import { batchReleaseBuilds } from '../src/plan/component-plan.ts';
 import { ReleaseProgressEventSchema } from '../src/progress/progress-contract.ts';
 import { ReleaseProgress, withReleaseProgress } from '../src/progress/progress-stream.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 
 const tempRoot = temporaryRoots({
   beforeRemoval: async (root) => {
@@ -166,10 +164,7 @@ describe('a wave admits its builds in a declared order', () => {
         }),
       );
       const waitSeconds = 6;
-      await Bun.write(
-        buildResourcePolicyFile(profileFile),
-        JSON.stringify({ ...policy, waitSeconds }),
-      );
+      await writeNodeSettings(root, { 'build-resources': { ...policy, waitSeconds } });
       const started = path.join(root, 'holder-started');
       const release = path.join(root, 'holder-release');
       const frame = () => ({ profileFile, assertNotCancelled: async () => {} });
@@ -255,7 +250,7 @@ describe('a wave admits its builds in a declared order', () => {
           stateRoot: path.join(root, 'state'),
         }),
       );
-      await Bun.write(buildResourcePolicyFile(profileFile), JSON.stringify(policy));
+      await writeNodeSettings(path.dirname(profileFile), { 'build-resources': policy });
       const trail = path.join(root, 'trail');
       const build = (name: string, memoryMb?: number): ReleaseCommand => ({
         executable: process.execPath,

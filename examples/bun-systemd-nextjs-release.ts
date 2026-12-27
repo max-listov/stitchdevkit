@@ -24,6 +24,7 @@ import {
 } from 'stitchdevkit/release/adapters';
 
 /** Path 1: golden `defineManagedApplicationRelease` declaration with multi-role systemd. */
+// unused-export: a project exports its declaration from a file like this one
 export const managedRelease = defineManagedApplicationRelease({
   application: {
     id: 'example-shop',
@@ -99,6 +100,7 @@ export const managedRelease = defineManagedApplicationRelease({
 });
 
 /** Path 2: lower-level `defineReleaseProject` + `createSystemdSupervisor`. */
+// unused-export: a project exports its declaration from a file like this one
 export const rawProject = defineReleaseProject({
   id: 'raw-shop',
   branch: 'main',

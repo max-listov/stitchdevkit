@@ -4,8 +4,12 @@ import { writeFileAtomic } from 'stitchkit/files';
 import { isLaunchdStartingState, parseLaunchctlPrint } from 'stitchkit/service-host';
 import { z } from 'zod';
 import { commandText } from '../../../src/command.ts';
-import { readTextOrNull } from '../../../src/index.ts';
+import { readTextOrNull } from '../../../src/fs-presence.ts';
 import { readBoundedRegularFileNoFollow } from '../dev-stand/ownership.ts';
+import {
+  DEV_STAND_LAUNCHD_LABEL_PREFIX,
+  QUICK_RUN_LAUNCHD_LABEL_PREFIX,
+} from './launchd-labels.ts';
 import {
   type LaunchctlRunner,
   loadAndStartLaunchdAgent,
@@ -22,11 +26,7 @@ import {
   parseLaunchdDevStandOwnership,
   parseLaunchdQuickRunOwnership,
 } from './launchd-managed-ownership.ts';
-import {
-  DEV_STAND_LAUNCHD_LABEL_PREFIX,
-  type ManagedLaunchdLauncher,
-  QUICK_RUN_LAUNCHD_LABEL_PREFIX,
-} from './launchd-managed-plist.ts';
+import type { ManagedLaunchdLauncher } from './launchd-managed-plist.ts';
 import {
   type ReadProgramFiles,
   runsFromReplacedLauncher,

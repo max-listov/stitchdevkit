@@ -1,7 +1,7 @@
 import { lstat, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { orNullWhenAbsent } from '../../../src/index.ts';
+import { orNullWhenAbsent } from '../../../src/fs-presence.ts';
 import type { ReleaseProject } from '../contract/project.ts';
 import { releaseRuntimeRoot } from '../contract/project-schema.ts';
 import {
@@ -17,6 +17,11 @@ import {
   assertGitVersionSupported,
   readGitVersionOutput,
 } from '../system/git-version.ts';
+import {
+  type AccountCommand,
+  ensureUnitAccounts,
+  FirstHostAccountSchema,
+} from './first-host-accounts.ts';
 
 const ProvisionStatusSchema = z.enum(['created', 'unchanged']);
 
@@ -42,6 +47,8 @@ export const FirstHostPrepareResultSchema = z.strictObject({
       status: ProvisionStatusSchema,
     })
     .nullable(),
+  /** The accounts the units run as; empty when nothing of the deployment runs under systemd. */
+  accounts: z.array(FirstHostAccountSchema),
 });
 export type FirstHostPrepareResult = z.infer<typeof FirstHostPrepareResultSchema>;
 
@@ -127,8 +134,8 @@ async function ensureProductReleaseRegistry(
 
 /**
  * Provision the node prerequisites for a project's first release in one
- * idempotent step: runtime/state roots, the trusted bare repository and
- * (when declared) an empty `product-release-registry/v1`.
+ * idempotent step: the accounts its units run as, runtime/state roots, the trusted bare
+ * repository and (when declared) an empty `product-release-registry/v1`.
  *
  * Refuses if `git` is below `MINIMUM_GIT_VERSION` or if any target path already
  * exists in a conflicting state. Repeating on an already prepared node changes
@@ -137,11 +144,13 @@ async function ensureProductReleaseRegistry(
 export async function prepareFirstHostNode(input: {
   project: ReleaseProject;
   gitVersion?: () => Promise<string | null>;
+  accountCommand?: AccountCommand;
 }): Promise<FirstHostPrepareResult> {
   await assertGitVersionSupported(input.gitVersion ?? (() => readGitVersionOutput()));
   const runtimeRootPath = path.resolve(releaseRuntimeRoot(input.project));
   const stateRootPath = path.join(runtimeRootPath, 'state');
   const repositoryPath = path.resolve(input.project.repositoryRoot);
+  const accounts = await ensureUnitAccounts(input.project, input.accountCommand);
   const runtimeRootStatus = await ensureDirectory(
     runtimeRootPath,
     'first-host-runtime-root-conflict',
@@ -173,5 +182,6 @@ export async function prepareFirstHostNode(input: {
       status: repositoryStatus,
     },
     productReleaseRegistry,
+    accounts,
   });
 }

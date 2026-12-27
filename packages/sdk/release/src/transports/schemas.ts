@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { type Actor, ActorSchema, parseActorSpec } from '../../../src/actor.ts';
-import { GitShaSchema } from '../../../src/index.ts';
-import { ReleaseInvocationIdSchema } from '../engine/schema-core.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
+import { ReleaseInvocationIdSchema } from '../contract/observation.ts';
 import { RequestedComponentsSchema } from '../plan/component-selection.ts';
 import { SiteAddressSchema } from '../probes/static-site.ts';
 import { ReleaseUsageError } from '../runner/release-usage-error.ts';

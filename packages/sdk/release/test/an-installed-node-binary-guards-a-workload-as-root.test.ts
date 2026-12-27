@@ -1,11 +1,13 @@
 import { describe, expect } from 'bun:test';
-import { readlink } from 'node:fs/promises';
+import { readFile, readlink, realpath } from 'node:fs/promises';
 import path from 'node:path';
+import { z } from 'zod';
 import {
   missingFrom,
   needs,
   testRequiring,
 } from '../../../../test/fixtures/native-required.ts';
+import { requireProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { installHostApps } from '../src/host-apps/install.ts';
 import { cachedBuildBinary } from './fixtures/compiled-binary.ts';
@@ -54,6 +56,40 @@ describe('an installed node binary guards a workload', () => {
         expect([...workload.stdout]).toEqual([0, 128, 255]);
         expect(new TextDecoder().decode(workload.stderr)).toBe('error');
       }
+    },
+  );
+
+  nativeTest(
+    'a program a person installed prepares an empty node with itself, without a package or a Bun',
+    async () => {
+      const home = await tempRoot('ha-person-');
+      const targetRoot = await tempRoot.shortRoot('ha-itself-');
+      const program = path.join(home, 'devkit');
+      await buildBinary(
+        path.resolve(import.meta.dir, '../src/node/commands/multicall-cli.ts'),
+        program,
+      );
+      const prepared = await requireProcess(
+        [
+          program,
+          'apps-install',
+          '--target-root',
+          targetRoot,
+          '--node-id',
+          'node-example',
+        ],
+        home,
+        { environment: { PATH: '/usr/bin:/bin', HOME: home } },
+      );
+      const { version } = z.object({ version: z.string() }).parse(JSON.parse(prepared));
+      const installed = path.join(targetRoot, 'usr/local/bin/devkit');
+      expect(await realpath(installed)).toBe(
+        path.join(
+          await realpath(targetRoot),
+          `usr/local/lib/stitchdevkit/apps/${version}/stitchdevkit-node`,
+        ),
+      );
+      expect((await readFile(installed)).equals(await readFile(program))).toBe(true);
     },
   );
 });

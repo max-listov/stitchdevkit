@@ -4,7 +4,7 @@ import {
   forgetRegistration,
   type MacosCommandRunner,
 } from 'stitchkit/service-host/macos';
-import { orNullWhenAbsent } from '../../../src/index.ts';
+import { orNullWhenAbsent } from '../../../src/fs-presence.ts';
 import type { DesktopStepRunner } from './desktop-release-steps.ts';
 
 const LAUNCHSERVICES_TIMEOUT_MS = 60_000;

@@ -5,14 +5,27 @@ import type {
   RunProgressKind,
   RunProgressVisibility,
 } from '../../../src/run-progress-contract.ts';
+import type { OutOfTurnGrant, OutOfTurnWord } from '../../../src/run-times.ts';
+import { operatorLine } from '../engine/command-output.ts';
 import { passportProjectOf } from '../product/passport-project.ts';
 import { measureReleaseHeadroom } from '../release/headroom.ts';
-import { admitRun, describeRunAdmission } from '../run/admission.ts';
+import {
+  admitRun,
+  describeRunAdmission,
+  type RunAdmissionOutcome,
+} from '../run/admission.ts';
 import { describeRunEnvelope } from '../run/envelope.ts';
 import { resolveVerifiedRunLauncher } from '../run/launcher-origin.ts';
 import { resolveRunActor, runInitiatorOf } from '../run/run-origin.ts';
-import { ownCgroup } from '../system/cgroup-memory.ts';
+import { measureAvailableMemory, ownCgroup } from '../system/cgroup-memory.ts';
 import type { HeldNodeRun, HeldQueueRun } from './held-run.ts';
+import {
+  type KnownRun,
+  knownRun,
+  promisedBudget,
+  shortRunByBudget,
+  shortRunByItsMemory,
+} from './known-run.ts';
 import type { ReleaseMemoryPauseRestoreOptions } from './memory/pause-restore.ts';
 import {
   admitRunPlaceHeadroom,
@@ -34,6 +47,7 @@ import {
   readNodeRunPolicy,
 } from './run-policy.ts';
 import { readNodeRunQueuePolicy } from './run-queue-policy.ts';
+import { readNodeSettings } from './settings/node-settings.ts';
 import { NodeStateLockTimeoutError } from './state-lock.ts';
 
 export type NodeRunPlace =
@@ -60,6 +74,10 @@ export type NodeRunPlace =
       project?: string | null;
       /** Structured actor resolved once for this place, forwarded via `DEVKIT_RUN_PROGRESS_ACTOR`. */
       actor?: Actor | null;
+      /** The word it was given out of turn by. */
+      outOfTurn?: OutOfTurnGrant | null;
+      /** It has the place kept for short runs. */
+      shortPlace?: boolean;
       release: (options?: ReleaseMemoryPauseRestoreOptions) => Promise<void>;
     };
 
@@ -93,6 +111,29 @@ const busyPlace = (message: string, waitsFor?: string): BusyAttempt => ({
   ...(waitsFor === undefined ? {} : { waitsFor }),
 });
 
+/** An admission the run waits out, or the refusal it ends with. */
+const refusedPlace = (
+  admission: Extract<RunAdmissionOutcome, { status: 'refused' }>,
+): BusyAttempt | { status: 'refused'; message: string } =>
+  admissionWaitsOut(admission.reason)
+    ? {
+        ...busyPlace(describeRunAdmission(admission)),
+        ...(admission.behindRaised ? { behindRaised: true } : {}),
+      }
+    : { status: 'refused', message: describeRunAdmission(admission) };
+
+/** How long it usually takes and whether it is short, as the line and the place say it. */
+const expectedOf = (known: KnownRun | undefined) =>
+  known
+    ? {
+        expected: {
+          usualMs: known.usualMs,
+          short: known.short !== null,
+          whyLong: known.whyLong,
+        },
+      }
+    : {};
+
 const withRuntime = (runtimeMaxSeconds?: number) =>
   runtimeMaxSeconds === undefined ? {} : { runtimeMaxSeconds };
 
@@ -116,6 +157,12 @@ async function askForNodeRunPlace(input: {
   task?: string | null;
   /** Structured actor override; resolved once via `resolveActorAsync()` by default. */
   actor?: Actor | null;
+  /** The word the run asks to start out of turn by (`devkit run --out-of-turn`). */
+  outOfTurn?: OutOfTurnWord;
+  /** Shared resources the run declares with `--needs`. */
+  needs?: readonly string[];
+  /** What its earlier runs say of it (`knownRun`), asked where the runs are kept. */
+  loadKnown?: (node: { stateRoot: string; policyDirectory: string }) => Promise<KnownRun>;
   /** Lazy memoized actor resolver shared across queue entry and poll retries. */
   loadActor?: () => Promise<Actor | null>;
   /** Optional profile file override; defaults to the host's ambient node profile. */
@@ -132,10 +179,15 @@ async function askForNodeRunPlace(input: {
     ...(input.unit === undefined ? {} : { unit: input.unit }),
   });
   if (envelope === null) {
-    const queuePolicy = await readNodeRunQueuePolicy(
-      input.profileFile ? { profileFile: input.profileFile } : {},
-    );
+    const queuePolicy = await readNodeRunQueuePolicy(input.profileFile);
     if (queuePolicy === null) return { status: 'unmanaged' };
+    const { outOfTurn, memoryMb } = input;
+    if (outOfTurn && memoryMb === undefined)
+      return {
+        status: 'refused',
+        message:
+          'run-out-of-turn-memory-unknown: this node does not know what a run needs; name it with --memory-mb, and the run starts beside the others when it fits',
+      };
     const project = input.project ?? null;
     const launchedBy = await resolveVerifiedRunLauncher({ project });
     const actor =
@@ -144,9 +196,18 @@ async function askForNodeRunPlace(input: {
         : input.loadActor
           ? await input.loadActor()
           : await resolveRunActor();
+    const known = await input.loadKnown?.(queuePolicy);
+    const resourceLocks = readNodeSettings(
+      queuePolicy.policyDirectory,
+      (all) => all['resource-locks'],
+    );
     let admission: Awaited<ReturnType<typeof admitRun>>;
     try {
       admission = await admitRun({
+        ...expectedOf(known),
+        ...(known?.short && !outOfTurn
+          ? { short: shortRunByItsMemory(known.short, known.shortPlaces, memoryMb) }
+          : {}),
         stateRoot: queuePolicy.stateRoot,
         concurrentRuns: queuePolicy.concurrentRuns,
         label: input.label,
@@ -156,6 +217,19 @@ async function askForNodeRunPlace(input: {
         ...(launchedBy ? { launchedBy } : {}),
         initiator: runInitiatorOf(launchedBy),
         actor,
+        ...(input.needs && input.needs.length > 0 ? { needs: input.needs } : {}),
+        resourceLocks,
+        ...(outOfTurn && memoryMb !== undefined
+          ? {
+              outOfTurn: {
+                word: outOfTurn,
+                memory: {
+                  bytes: memoryMb * 1_024 * 1_024,
+                  measureAvailableBytes: () => measureAvailableMemory(),
+                },
+              },
+            }
+          : {}),
         ...(input.kind ? { kind: input.kind } : {}),
         ...(input.task ? { task: input.task } : {}),
         ...(input.lockWaitMs === undefined ? {} : { waitMs: input.lockWaitMs }),
@@ -170,11 +244,7 @@ async function askForNodeRunPlace(input: {
       }
       throw error;
     }
-    if (admission.status === 'refused') {
-      return admissionWaitsOut(admission.reason)
-        ? busyPlace(describeRunAdmission(admission))
-        : { status: 'refused', message: describeRunAdmission(admission) };
-    }
+    if (admission.status === 'refused') return refusedPlace(admission);
     input.report(`→ run queue: ${describeRunAdmission(admission)} (no cgroup limits)`);
     return {
       status: 'granted',
@@ -192,7 +262,9 @@ async function askForNodeRunPlace(input: {
       progressVisibility: queuePolicy.visibility,
       project,
       actor,
-      release: admission.release,
+      outOfTurn: admission.outOfTurn,
+      shortPlace: admission.shortPlace,
+      release: () => admission.release(),
     };
   }
   /* A node that cannot hold a run to its declared budget does not run it anyway. */
@@ -210,15 +282,29 @@ async function askForNodeRunPlace(input: {
       : input.loadActor
         ? await input.loadActor()
         : await resolveRunActor();
+  const node = await readNodeRunPolicy(input.profileFile);
+  const known = node === null ? undefined : await input.loadKnown?.(node);
+  const promised = promisedBudget(
+    input.outOfTurn ? null : known?.short,
+    envelope.budget,
+    input.memoryMb,
+  );
   try {
     admission = await nodeRunAdmission({
       label: input.label,
       envelope,
+      promised,
+      ...expectedOf(known),
+      ...(known?.short && !input.outOfTurn
+        ? { short: shortRunByBudget(known.shortPlaces) }
+        : {}),
       ...(input.profileFile === undefined ? {} : { profileFile: input.profileFile }),
       ...(input.project === undefined ? {} : { project: input.project }),
       ...(input.kind ? { kind: input.kind } : {}),
       ...(input.task ? { task: input.task } : {}),
       ...(actor === undefined ? {} : { actor }),
+      ...(input.outOfTurn ? { outOfTurn: input.outOfTurn } : {}),
+      ...(input.needs && input.needs.length > 0 ? { needs: input.needs } : {}),
       ...(input.waitId === undefined ? {} : { waitId: input.waitId }),
       ...(input.lockWaitMs === undefined ? {} : { waitMs: input.lockWaitMs }),
       ...(input.signal ? { signal: input.signal } : {}),
@@ -232,21 +318,17 @@ async function askForNodeRunPlace(input: {
     }
     throw error;
   }
-  if (admission?.status === 'refused')
-    return admissionWaitsOut(admission.reason)
-      ? busyPlace(describeRunAdmission(admission))
-      : { status: 'refused', message: describeRunAdmission(admission) };
-  const policy = await readNodeRunPolicy(input.profileFile);
-  const stateRoot = policy ? (policy.policy.admissionRoot ?? policy.stateRoot) : null;
+  if (admission?.status === 'refused') return refusedPlace(admission);
+  const stateRoot = node?.stateRoot ?? null;
   let restoreStands: (options?: ReleaseMemoryPauseRestoreOptions) => Promise<void> =
     async () => {};
   if (input.headroom !== 'caller' && envelope.wrapper.length > 0) {
     let outcome: Awaited<ReturnType<typeof admitRunPlaceHeadroom>>;
     try {
-      const slice = policy?.policy.placement?.slice;
+      const slice = node?.policy.placement?.slice;
       outcome = await admitRunPlaceHeadroom({
-        budget: envelope.budget,
-        policyDirectory: policy?.policyDirectory ?? os.tmpdir(),
+        budget: promised,
+        policyDirectory: node?.policyDirectory ?? os.tmpdir(),
         recordsDirectory: path.join(stateRoot ?? os.tmpdir(), RELEASE_MEMORY_PAUSES),
         otherRunsActive: (admission?.held ?? 0) > 1,
         report: input.report,
@@ -259,22 +341,26 @@ async function askForNodeRunPlace(input: {
           kind: input.kind ?? null,
         },
         ...(input.signal ? { signal: input.signal } : {}),
-        ...(input.headroomDeps ? { deps: input.headroomDeps } : {}),
+        deps: {
+          ...input.headroomDeps,
+          /* Nobody's stand is stopped for a run of two minutes: it waits for memory instead. */
+          ...(admission?.shortPlace ? { readMemory: () => null } : {}),
+        },
       });
     } catch (error) {
       /* The place was taken to ask about memory; a question that failed gives the place back. */
-      await admission?.release?.().catch((releaseError: unknown) => {
+      await admission?.release?.({ unstarted: true }).catch((releaseError: unknown) => {
         throw combineFailure(error, releaseError, 'The run place was not given back');
       });
       throw error;
     }
     if (outcome.status === 'busy') {
       /* Memory other runs use is given back when they end, so a run waits for it as for the place. */
-      await admission?.release?.();
+      await admission?.release?.({ unstarted: true });
       return busyPlace(outcome.message, outcome.waitsFor);
     }
     if (outcome.status === 'refused') {
-      await admission?.release?.();
+      await admission?.release?.({ unstarted: true });
       return { status: 'refused', message: outcome.message };
     }
     restoreStands = outcome.restore;
@@ -295,6 +381,8 @@ async function askForNodeRunPlace(input: {
     ...(stateRoot ? { progressRoot: path.join(stateRoot, 'run-progress') } : {}),
     project: input.project ?? null,
     actor,
+    outOfTurn: admission?.outOfTurn ?? null,
+    shortPlace: admission?.shortPlace ?? false,
     release: async (options) => {
       let restoreError: unknown;
       let releaseError: unknown;
@@ -344,6 +432,12 @@ export async function takeNodeRunPlace(input: {
   task?: string | null;
   /** Structured actor override; resolved once via `resolveActorAsync()` by default. */
   actor?: Actor | null;
+  /** The word the run asks to start out of turn by: at once, above the node's number of runs. */
+  outOfTurn?: OutOfTurnWord;
+  /** Shared resources the run declares with `--needs`. */
+  needs?: readonly string[];
+  /** The digest of its command, by which the node knows whether it is short (`run/short-place.ts`). */
+  command?: string;
   /**
    * `caller`: the place is taken without asking the machine's memory, which the caller judges
    * itself once it holds the place — a release frees memory by pausing stands, and may pause them
@@ -371,21 +465,35 @@ export async function takeNodeRunPlace(input: {
       input.actor !== undefined ? Promise.resolve(input.actor) : resolveRunActor();
     return actorPromise;
   };
+  let known: Promise<KnownRun> | undefined;
+  const { command, label } = input;
+  const loadKnownOnce = ({
+    stateRoot,
+    policyDirectory,
+  }: {
+    stateRoot: string;
+    policyDirectory: string;
+  }) => {
+    known ??= knownRun({ label, project, command, stateRoot, policyDirectory });
+    return known;
+  };
   let plannedScope: { unit: string; manager: 'user' | 'system' } | undefined;
   return standInNodeLine<NodeRunPlace>({
     label: input.label,
     ...(input.wait ? { wait: input.wait } : {}),
-    report: input.report ?? ((line: string) => console.log(line)),
+    report: input.report ?? operatorLine,
     ...(input.signal ? { signal: input.signal } : {}),
     ask: (waitId, lockWaitMs) =>
       (input.ask ?? askForNodeRunPlace)({
         label: input.label,
-        report:
-          input.wait?.report ?? input.report ?? ((line: string) => console.log(line)),
+        report: input.wait?.report ?? input.report ?? operatorLine,
         ...(waitId === undefined ? {} : { waitId }),
         project,
         ...(input.kind ? { kind: input.kind } : {}),
         ...(input.task ? { task: input.task } : {}),
+        ...(input.outOfTurn ? { outOfTurn: input.outOfTurn } : {}),
+        ...(input.needs && input.needs.length > 0 ? { needs: input.needs } : {}),
+        loadKnown: loadKnownOnce,
         ...(input.actor === undefined
           ? { loadActor: loadActorOnce }
           : { actor: input.actor }),
@@ -409,6 +517,9 @@ export async function takeNodeRunPlace(input: {
         project,
         ...(input.kind ? { kind: input.kind } : {}),
         ...(input.task ? { task: input.task } : {}),
+        ...(input.outOfTurn ? { outOfTurn: input.outOfTurn } : {}),
+        ...(input.needs && input.needs.length > 0 ? { needs: input.needs } : {}),
+        ...expectedOf(await known),
         ...(input.queue === undefined
           ? { actor: await loadActorOnce() }
           : input.actor === undefined

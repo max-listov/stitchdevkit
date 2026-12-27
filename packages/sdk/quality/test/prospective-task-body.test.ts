@@ -19,7 +19,7 @@ function task(
   return [
     '---',
     'title: A prospective task',
-    'description: Demonstrate the body policy.',
+    'description: It is broken',
     `status: ${stage}`,
     `created: ${created}`,
     `updated: ${at}`,

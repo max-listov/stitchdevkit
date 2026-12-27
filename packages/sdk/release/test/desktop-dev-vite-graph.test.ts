@@ -3,18 +3,20 @@ import { mkdir, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import {
-  classifyAnswer,
   detectStaleModuleExports,
-  diskScriptFileForUrl,
   extractRuntimeExports,
   extractStaticImports,
+} from '../src/desktop-dev/vite-exports.ts';
+import {
+  classifyAnswer,
+  diskScriptFileForUrl,
   fileOf,
   httpPageWalkPorts,
   type ModuleImportCache,
   type PageWalkPorts,
   STALE_MODULE_SETTLE_MS,
   walkPage,
-} from '../src/desktop-dev/index.ts';
+} from '../src/desktop-dev/vite-graph.ts';
 
 const tempRoot = temporaryRoots();
 const BASE = 'http://127.0.0.1:5173/';

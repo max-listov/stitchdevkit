@@ -19,7 +19,7 @@ isolation and verifiable rollback.
 
 | Layer | Command | What is built and installed |
 |---|---|---|
-| Local or remote node surface / CLI (and `devkit-switch` on Linux) | `bun run dev:deliver --local --confirm` or `--ssh <alias> --confirm` | Packs `packages/sdk` from the working tree, computes a SHA-256 `buildHash`, compiles into a dedicated `<libraryRoot>/<version>-dev.<shortHash>` generation slot (leaving the signed `<libraryRoot>/<version>` directory untouched), records `<stateRoot>/dev-build.json`, places an automatic update hold (when no manual hold existed), and verifies the active `buildHash` via `devkit status --json`. On Linux, when `/etc/stitchdevkit/traffic-switch.json` is present, builds `devkit-switch-<version>-linux-<arch>` from `traffic-switch/` (matching the target node's architecture via the pinned Go toolchain, cached once per architecture per run), passes it to `apps-install` (`--traffic-switch-asset` / `--traffic-switch-sha256`), and reconciles the running switch (or removes its units and binary when the declaration is absent), failing with `dev-delivery-traffic-switch-failed` if the switch refused or remains drifted (after recording `dev-build.json` so `dev:restore` stays available) |
+| Local or remote node surface / CLI (and `devkit-switch` on Linux) | `bun run dev:deliver --local --confirm` or `--ssh <alias> --confirm` | Packs `packages/sdk` from the working tree, computes a SHA-256 `buildHash`, compiles into a dedicated `<libraryRoot>/<version>-dev.<shortHash>` generation slot (leaving the signed `<libraryRoot>/<version>` directory untouched), records `<stateRoot>/dev-build.json`, places an automatic update hold (when no manual hold existed), and verifies the active `buildHash` via `devkit status --json`. On Linux, when the setting `traffic-switch` is set, builds `devkit-switch-<version>-linux-<arch>` from `traffic-switch/` (matching the target node's architecture via the pinned Go toolchain, cached once per architecture per run), passes it to `apps-install` (`--traffic-switch-asset` / `--traffic-switch-sha256`), and reconciles the running switch (or removes its units and binary when the declaration is absent), failing with `dev-delivery-traffic-switch-failed` if the switch refused or remains drifted (after recording `dev-build.json` so `dev:restore` stays available) |
 | Family package in a consumer (including `stitchdevkit`) | `devkit preview add <package-dir \| archive.tgz> [project-root] [--sha256 <hex>] --confirm` (see [A family package from a working tree in a consumer](#a-family-package-from-a-working-tree-in-a-consumer)) | Writes `vendor/<slug>/<slug>-preview-<12hex>.tgz`, points every declaring manifest at it with canonical `fileSpec` (`file:./vendor/...` at root, `file:../../vendor/...` nested), pins every copy across every install root via `overrides.<name>`, records `.devkit/previews/<slug>.json` (`package-preview/v1`), and installs boundaries deepest first. Leave uncommitted for a local trial; commit only when releasing on an unpublished version. Return to npm with `devkit preview retire <name> [--version <version>] --confirm` (or `devkit consumer-update .` for `stitchdevkit`). Maintainer batch helper from the DevKit checkout: `bun run dev:deliver --consumer <dir>... --preview --confirm` |
 | Read-only status | `bun run dev:status [--local] [--consumer <dir>...]` / `devkit status --json` / `devkit preview [project-root] [--json]` | Surfaces `devBuild` (`node-dev-delivery/v1`: `buildHash`, `generationName`, `previousReleaseVersion`, `holdCreatedByDevDelivery`) alongside `installedVersion` and `hold`; for each `--consumer`, the previews it holds (`target: consumer`, `previews`) |
 
@@ -27,7 +27,24 @@ Before packing, the SDK sets executable files to `0755` and all other files to `
 generated files, bundled dependencies and files restored from the build cache. The archive hash
 therefore preserves the executable bit across hosts with different umasks.
 
+A package this checkout takes from its tree (`file:` in the root `overrides`) is not on npm, so a node
+could not install a build that needs it. `dev:deliver` takes the archives of such packages with the
+build, locally and over `--ssh`, and the node installs exactly those. The packed build pins the version its
+archive has, so a project that has another build of that package is told so by `devkit doctor`. A build that is already packed
+names them itself: `dev-delivery-remote.mjs deliver --tarball <archive> --tree-package <archive> …`,
+once for each. A signed release never carries one: it refuses until the package is published.
+
 Without `--confirm`, `dev:deliver` and `dev:restore` perform a read-only dry-run and modify nothing.
+A delivery needs the folders of the node to be writable by the account that runs it: settings, state,
+commands and installed versions. The dry run asks the same and refuses with
+`dev-delivery-folder-not-writable`, naming the folder.
+
+A delivery to a machine ends by asking the login shell of the account which `devkit` it starts, and
+answers `delivered` only when that is the command it installed. Another program under the name,
+found earlier on `PATH`, refuses with `dev-delivery-command-shadowed` and both paths: the node is
+installed, and people would still type the other one. The command of the earlier `install.sh` is
+removed before that by the installation itself ([node-update.md](./node-update.md)).
+
 The host is entered like a release target, through DevKit's ssh builder: no agent, X11 or port
 forwarding, DevKit's own connection master, `BatchMode` and a 20 s connection bound
 (`managed-deployment.md`, «How DevKit enters a host over ssh»); the remote scripts reach no other host
@@ -42,7 +59,7 @@ the staging directory on exit.
 
 - **Unsigned by construction:** tree dev builds never receive an Ed25519 release signature, never
   touch `SHA256SUMS.sig`, `release-keys.json`, npm registries or GitHub Releases, and cannot satisfy
-  `contrib/install.sh` or `devkit update`.
+  the `install.sh` of a release or `devkit update`.
 - **Zone-marked fleet nodes:** the machine's zone is read from its shared zone mark
   `<targetRoot>/etc/stitch/zone`, one word, `inner` or `outer` (`readNodeZone`,
   `packages/sdk/release/src/node/zone.ts`). The zone is assigned by the owner and written onto the
@@ -85,7 +102,7 @@ bun run dev:restore --ssh <alias> --confirm
    even when `installedVersion === targetVersion`, restoring commands, `controller.json`, node plane,
    the resident service and — on Linux via GitHub Releases — the declared `devkit-switch` binary
    from that signed release (or removing `devkit-switch` units and binary when
-   `/etc/stitchdevkit/traffic-switch.json` has been removed).
+   the setting `traffic-switch` was taken back).
 4. Removes `<stateRoot>/dev-build.json` and all `*-dev.*` generation directories, checks on Linux
    that a declared `devkit-switch` answers with the restored signed version and an undeclared node
    has no leftover switch units or binary (`dev-restore-traffic-switch-failed` otherwise), and leaves
@@ -158,6 +175,12 @@ checkout to `previewPackage`. For a package whose owner publishes a local dev ar
    the package are refused before writing (`package-preview-override-foreign`). After installing
    boundaries deepest first, `bun.lock` is checked to confirm zero stray copies remain
    (`package-preview-mixed`).
+   - A package that no manifest declares but a `bun.lock` holds through another package is previewed by its
+     override alone, and no declaration is added. So a consumer of `stitchdevkit` alone takes a StitchKit
+     archive too: preview StitchKit first and then the `stitchdevkit` archive that asks for its unpublished
+     version, and retire them in the opposite order.
+   - A package neither declared nor locked is refused (`package-preview-undeclared`), and so is
+     `stitchdevkit` without a declaration of its own.
 4. **Receipt:** One receipt per package is written (mode `0644`) at
    `.devkit/previews/<slug>.json` (`package-preview/v1`), recording `name`, `version`, `archive`,
    `sha256`, `npmVersion` (the exact npm version before the first preview, or `null`),
@@ -167,6 +190,14 @@ checkout to `previewPackage`. For a package whose owner publishes a local dev ar
    single-copy check succeed, keeping `npmVersion` and `declaredSpecs`. Any write, install, or
    `package-preview-mixed` failure rolls back the snapshotted manifests, lockfiles, archive, and
    receipt (`packages/sdk/src/file-rollback.ts`).
+
+5. **Linter rules:** The rules that depend on the boundaries of a project are files of the project
+   (`.devkit/plugins`), so another DevKit leaves those of the one before, and the policy is no longer
+   active. After `add` and `retire` of `stitchdevkit` the DevKit just installed writes them again with its
+   `quality plugins`, and the command names the files that changed
+   (`packages/sdk/src/package-preview-rules.ts`). When it refuses, for example because a new rule is
+   neither adopted nor deferred, the package stays in place, the reason is printed and the exit code is 1.
+   A project without such a folder gets none.
 
 Leave the archive and receipt uncommitted in `vendor/` and `.devkit/previews/` for a local trial.
 Commit `vendor/`, `.devkit/previews/`, the updated manifests, and `bun.lock` only when releasing
@@ -266,7 +297,7 @@ Then, inside `<app-dir>`:
 
 ### 2. Declare `devkit-switch` on the target node (Linux `zero-downtime` only)
 
-Skip this step for `disruptive` releases or when `/etc/stitchdevkit/traffic-switch.json` is
+Skip this step for `disruptive` releases or when the setting `traffic-switch` is
 already present on the node. Otherwise write it on the target node (mode `0644`, picking a free
 loopback port):
 
@@ -301,7 +332,7 @@ Expect `selfVerification: "verified"`, `installedVersion` equal to the tree's `p
 version (`<version>`), `devBuild.generationName` equal to `<version>-dev.<12hex>`, and
 `hold.reason` naming the active dev build.
 
-When `/etc/stitchdevkit/traffic-switch.json` is present on Linux, `dev:deliver` probes the target
+When a Linux node sets `traffic-switch`, `dev:deliver` probes the target
 node's OS and architecture, compiles `devkit-switch-<version>-linux-<arch>` from `traffic-switch/`
 on the controller host using the pinned Go toolchain (including `linux/arm64` cross-compilation),
 transfers it to the node, hands it to `apps-install`, and checks after installation that the
@@ -394,8 +425,8 @@ Once `<version>` is published to GitHub Releases and npm:
 To roll back a node **before** `<version>` is published, run `bun run dev:restore --ssh <node-alias> --confirm`
 (which returns the node and any declared `devkit-switch` to the latest published release, such as
 the previous minor version; wait until `<version>` is published if the node must stay on `<version>`
-features). To remove `devkit-switch` as well when leaving a node that should not run it, delete
-`/etc/stitchdevkit/traffic-switch.json` on the node before running `dev:restore` — the restore
+features). To remove `devkit-switch` as well when leaving a node that should not run it, run
+`devkit settings traffic-switch --reset --why "…"` on the node before running `dev:restore` — the restore
 disables and removes the switch units and binary (keeping systemd's state directory) and checks that none remain. In `<app-dir>`, run `devkit preview retire stitchdevkit --confirm`
 (which restores `declaredSpecs`, strips `overrides.stitchdevkit`, runs `bun install`, and removes
 the archive and `.devkit/previews/stitchdevkit.json`), then commit.

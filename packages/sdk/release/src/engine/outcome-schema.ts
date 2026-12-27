@@ -1,13 +1,20 @@
 import { z } from 'zod';
 import { ActorSchema } from '../../../src/actor.ts';
-import { GitShaSchema, Sha256HexSchema, UtcInstantSchema } from '../../../src/index.ts';
 import { ReleaseAvailabilityEvidenceSchema } from '../../../src/release-availability.ts';
 import {
   ReleaseAttemptNumberSchema,
   ReleaseOperatorTimingSchema,
 } from '../../../src/release-observability.ts';
+import {
+  GitShaSchema,
+  Sha256HexSchema,
+  UtcInstantSchema,
+} from '../../../src/wire-primitives.ts';
 import { FailedRoleLogTailSchema } from '../cli/failed-role-logs.ts';
-import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
+import {
+  ReleaseInvocationIdSchema,
+  ReleaseObservationIdentitySchema,
+} from '../contract/observation.ts';
 import { RevisionPublicationReceiptContextSchema } from '../node/revision/revision-contract.ts';
 import { ComponentReleasePlanSchema } from '../plan/component-plan-contract.ts';
 import { ProcessActivationEvidenceSchema } from '../process/process-activation.ts';
@@ -38,7 +45,6 @@ import {
   GateCacheEvidenceSchema,
   ReleaseCommandSchema,
   ReleaseGateEvidenceSchema,
-  ReleaseInvocationIdSchema,
   ReleaseStageSchema,
   ReleaseStageTimingSchema,
   SlowestCommandsSchema,

@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { DESKTOP_RELEASE_USAGE } from '../release/command-usages.ts';
 import { ReleaseUsageError } from '../runner/release-usage-error.ts';
 import {
   prepareDesktopUpdate,
@@ -8,20 +9,6 @@ import {
 } from './desktop-release.ts';
 import type { DesktopRelease } from './desktop-release-declaration.ts';
 import type { DesktopReleaseHost } from './desktop-release-steps.ts';
-
-export const DESKTOP_RELEASE_USAGE = [
-  'Usage: bun scripts/release/runner.ts desktop <command> [options]',
-  '',
-  '  prepare --channel <name> --version <x.y.z> --notes <text> --output <directory> [--signed-only]',
-  '            build, sign every declared binary, notarize, verify, pack and sign the update;',
-  '            writes the package and prepared-update.json, publishes nothing',
-  '  verify --app <path.app> [--signed-only]',
-  '            the signatures, entitlements, stapled ticket and Gatekeeper verdict of a bundle',
-  '  smoke --app <path.app>',
-  '            prove the offline sandbox profile and run the declared smoke over a bundle',
-  '  publish --receipt <prepared-update.json>',
-  '            re-hash the prepared package and hand it to the declared publisher',
-].join('\n');
 
 interface ParsedOptions {
   values: Map<string, string>;

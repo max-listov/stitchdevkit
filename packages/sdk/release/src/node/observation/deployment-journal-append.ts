@@ -2,13 +2,13 @@ import type { ReleaseObservationIdentity } from '../../contract/observation.ts';
 import {
   deploymentJournalRegression,
   type ObservationJournalRegression,
-} from './journal-regression.ts';
+} from './journal-regression-read.ts';
 import type {
   ObservationEventInput,
   ObservationJournalRecord,
 } from './observation-event-input.ts';
 import { appendObservationEventOutcome } from './observation-journal.ts';
-import { registerNodeReleaseObservationSource } from './release-exporter.ts';
+import { registerNodeReleaseObservationSource } from './register-source.ts';
 
 /** How the node's lane took the deployment: registered now, already known, held by another root, or not a node at all. */
 type DeploymentJournalRegistration =

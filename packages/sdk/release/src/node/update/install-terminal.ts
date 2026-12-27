@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CodedError } from '../../../../src/index.ts';
+import { CodedError } from '../../../../src/coded-error.ts';
 import { causeTree } from '../../terminal/cause-tree.ts';
 import { NodeUpdateRefusal } from './refusal.ts';
 
@@ -48,8 +48,14 @@ const SYSTEM_ERROR_CODE = /^E[A-Z0-9]{2,31}$/;
 
 /** The code an error states, when it is one of the two kinds that are identifiers and not text. */
 function statedCode(error: unknown): string | undefined {
-  if (error instanceof CodedError)
-    return MACHINE_WORD.test(error.code) ? error.code : undefined;
+  if (error instanceof CodedError) {
+    /* The qualifier says how it failed (`exit-1-…`): without it the machine that asked knows only where. */
+    const narrowed =
+      error instanceof NodeUpdateRefusal && error.qualifier !== null
+        ? `${error.code}-${error.qualifier}`
+        : error.code;
+    return [narrowed, error.code].find((word) => MACHINE_WORD.test(word));
+  }
   if (
     error instanceof Error &&
     'code' in error &&

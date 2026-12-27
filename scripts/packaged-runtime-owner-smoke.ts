@@ -1,9 +1,13 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { commandText, declaredEnvironment, runFiniteCommand } from 'stitchdevkit';
 import { z } from 'zod';
 import { hostAppsPlatformPaths } from '../packages/sdk/release/src/host-apps/paths.ts';
+import {
+  commandText,
+  declaredEnvironment,
+  runFiniteCommand,
+} from '../packages/sdk/src/command.ts';
 import {
   type SmokeLaunchAgent,
   withSmokeLaunchAgent,

@@ -133,7 +133,7 @@ describe('a scheduled role of a managed application', () => {
     ]);
     expect(units[0]?.service.contents).toContain('Type=oneshot');
     expect(units[0]?.service.contents).toContain(
-      `ExecStart="/usr/bin/bun" "/srv/shop/releases/${'a'.repeat(40)}/build-output/tick.js" "--once"`,
+      `ExecStart=@"/srv/shop/releases/${'a'.repeat(40)}/.release/systemd/process-names/shop-tick" "/usr/bin/bun" "/srv/shop/releases/${'a'.repeat(40)}/build-output/tick.js" "--once"`,
     );
     /* The run is held to the application's policy and writes into its first role's journal namespace. */
     const service = units[0]?.service.contents.split('\n') ?? [];

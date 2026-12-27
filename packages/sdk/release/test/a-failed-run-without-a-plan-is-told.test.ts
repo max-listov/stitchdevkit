@@ -37,8 +37,7 @@ async function observed(root: string, ...command: string[]): Promise<number> {
       ...['--label', 'failure-probe', '--kind', 'quality', '--project', 'probe'],
       ...['--observe-only', '--', ...command],
     ],
-    undefined,
-    path.join(root, 'named-runs'),
+    { namedRunDirectory: path.join(root, 'named-runs') },
   );
 }
 

@@ -370,7 +370,7 @@ describe('devkit apps logs for Linux systemd dev-stand and quick-run targets', (
     await mkdir(unitDir, { recursive: true });
 
     const catalogFile = path.join(stateRoot, 'catalog.json');
-    const profileFile = path.join(etcDir, 'apps-profile.json');
+    const profileFile = path.join(etcDir, 'profile.json');
     const projectRoot = await createProjectWithPassport(root, 'voice-lab');
     const quickRunDir = path.join(root, 'quick-runner');
     await mkdir(quickRunDir, { recursive: true });
@@ -391,6 +391,7 @@ describe('devkit apps logs for Linux systemd dev-stand and quick-run targets', (
       args: ['run', 'sync'],
       env: {},
       envFile: null,
+      environmentPlace: '/var/lib/devkit/quick-run-environment/probe',
       port: null,
       user: 'fixture-user',
       group: 'fixture-user',
@@ -880,6 +881,7 @@ describe('devkit dev logs --since --match --json', () => {
         status: 'unmanaged',
         observedAt: '2026-12-11T12:00:00.000Z',
       }),
+      probePort: async () => 'free',
       listeningPorts: async () => [],
       listeningPortsForPid: async () => [],
       probeHttp: async () => ({ ok: true, status: 200 }),

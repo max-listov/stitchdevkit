@@ -9,7 +9,6 @@ import {
   runFiniteCommand,
 } from '../../../src/command.ts';
 import { isMissing, statOrNull } from '../../../src/fs-presence.ts';
-import { nodeTargetRoot } from '../../../src/node-target-root.ts';
 import { withRunScratch } from '../../../src/run-scratch.ts';
 import {
   DevStandRefusalCodeSchema,
@@ -146,12 +145,12 @@ async function isUsableBunExecutable(
 /**
  * The bun that evaluates a repository's `devkit.dev.ts`: the first usable one of the list a role's
  * `bun` is chosen from (`rankedBunCandidates`), so the declaration and its units run the same
- * runtime. The compiled `devkit-dev` itself is never taken for bun, and a named bun that cannot
+ * runtime. The compiled `devkit dev` itself is never taken for bun, and a named bun that cannot
  * run is refused by name instead of quietly replaced.
  */
 export async function resolveBunForDeclarationLoader(input: {
   bunPath?: string;
-  policyDir?: string;
+  policyDir: string;
   pathEnv?: string;
   which?: (name: string) => string | null;
   whichAll?: (name: string) => readonly string[];
@@ -167,10 +166,9 @@ export async function resolveBunForDeclarationLoader(input: {
     }
   }
 
-  const policyDir = input.policyDir ?? path.join(nodeTargetRoot(), 'etc/stitchdevkit');
   let hostDefaults: Awaited<ReturnType<typeof readDevStandHostDefaults>> = null;
   try {
-    hostDefaults = await readDevStandHostDefaults(policyDir);
+    hostDefaults = await readDevStandHostDefaults(input.policyDir);
   } catch {
     // tolerates: malformed host defaults are refused by the command's own policy check, while down/logs still need bun to load the declaration.
     hostDefaults = null;
@@ -205,8 +203,8 @@ export async function resolveBunForDeclarationLoader(input: {
   throw new DevStandRunnerRefusal(
     'dev-stand-executable-unsafe',
     bunPath !== undefined
-      ? `bun ${bunPath} cannot run devkit.dev.ts: it is not an executable file, or it is this devkit-dev`
-      : 'cannot find a bun executable to load devkit.dev.ts from the global host command; install bun on PATH, pass --bun-path, or configure bunPath in dev-stand-defaults.json',
+      ? `bun ${bunPath} cannot run devkit.dev.ts: it is not an executable file, or it is this devkit dev`
+      : 'cannot find a bun executable to load devkit.dev.ts from the global host command; install bun on PATH, pass --bun-path, or set it with `devkit settings stand-defaults bunPath <file>`',
   );
 }
 

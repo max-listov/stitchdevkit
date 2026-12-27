@@ -32,6 +32,10 @@ export {
   applicationStateRoot,
   RELEASE_STATE_ROOT_ENV,
 } from '../../src/application-state-root.ts';
+export {
+  RELEASE_GATE_HANDOFF_DIR_ENV,
+  releaseGateHandoffDir,
+} from '../../src/release-gate-handoff.ts';
 export { assertApplicationMatchesRelease } from './adapters/managed-application-runtime-identity.ts';
 export {
   type ApplicationRuntimeContext,

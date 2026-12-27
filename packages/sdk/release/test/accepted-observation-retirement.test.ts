@@ -8,10 +8,8 @@ import { createInstalledDeploymentRetirementDriver } from '../src/deployment/ret
 import { HostAppsCatalogSchema } from '../src/host-apps/contract.ts';
 import { runObservationJournalResealCli } from '../src/node/observation/journal-reseal-cli.ts';
 import { appendObservationEvent } from '../src/node/observation/observation-journal.ts';
-import {
-  createNodeReleaseObservationExporter,
-  registerNodeReleaseObservationSource,
-} from '../src/node/observation/release-exporter.ts';
+import { registerNodeReleaseObservationSource } from '../src/node/observation/register-source.ts';
+import { createNodeReleaseObservationExporter } from '../src/node/observation/release-exporter.ts';
 import { digest } from '../src/node/observation/release-identity.ts';
 import { readState } from '../src/node/observation/release-state.ts';
 import { retireNodeReleaseObservationSource } from '../src/node/observation/source-retirement.ts';

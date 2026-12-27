@@ -1,15 +1,19 @@
 import { randomUUID } from 'node:crypto';
-import { chmod, readlink, rename, rm, symlink } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { chmod, copyFile, readlink, rename, rm, symlink } from 'node:fs/promises';
 import path from 'node:path';
-import { ambientEnvironmentWithoutInspector } from '../../../../src/command.ts';
 import {
+  ambientEnvironmentWithoutInspector,
   commandText,
+  runFiniteCommand,
+} from '../../../../src/command.ts';
+import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
+import {
   lstatOrNull,
-  mkdirExactMode,
   readDirentsOrEmpty,
   readlinkOrNull,
-  runFiniteCommand,
-} from '../../../../src/index.ts';
+} from '../../../../src/fs-presence.ts';
+import { isVirtualPackageRoot } from '../../../../src/package-root.ts';
 import { NODE_COMMANDS } from '../../node/commands/commands.ts';
 import {
   INTERNAL_NODE_MULTICALL_COMMAND,
@@ -84,7 +88,11 @@ export function currentCommandNames(): Set<string> {
   return new Set(['apps', ...Object.values(NODE_COMMANDS).map((entry) => entry.command)]);
 }
 
-/** Compiles `entrypoint` to `output`, through the caller's builder or the node's own compiler program. */
+/**
+ * Writes the node's program to `output`: compiled from `entrypoint`, through the caller's builder or the node's own
+ * compiler program. An installation asked for by the compiled program itself has nothing to compile: that program is
+ * the one the node runs, so it is copied.
+ */
 async function compileBinary(
   installer: HostAppsInstallInput,
   surface: SurfaceBinary,
@@ -93,6 +101,10 @@ async function compileBinary(
 ): Promise<void> {
   if (installer.buildBinary) {
     await installer.buildBinary(entrypoint, output);
+    return;
+  }
+  if (isVirtualPackageRoot(installer.packageRoot)) {
+    await copyFile(process.execPath, output, constants.COPYFILE_FICLONE);
     return;
   }
   const built = await runFiniteCommand({

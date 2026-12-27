@@ -2,6 +2,7 @@ import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { resolveBacklogContractSettings } from './backlog-contract-settings.ts';
+import { readPassportForCatalog } from './passport.ts';
 import { readPlanTasks } from './plan-tasks.ts';
 import { resolveBacklogRoots } from './repository-layout.ts';
 
@@ -37,7 +38,10 @@ async function inspectProject(root: string): Promise<Project> {
   let repositoryKey: string | null = null;
   try {
     await realpath(root);
-    const settings = await resolveBacklogContractSettings({ root });
+    const settings = await resolveBacklogContractSettings(
+      { root },
+      readPassportForCatalog,
+    );
     repositoryKey = settings.repositoryKey ?? null;
     const resolved = await resolveBacklogRoots(root, settings.backlogRoots);
     const read = await readPlanTasks(root, resolved.roots);

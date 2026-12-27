@@ -169,6 +169,13 @@ describe('a dev stand answers whether it is ready, where it listens and what hel
         cgroupRoot: path.join(root, 'cgroup'),
       });
       expect(none).toEqual([]);
+      /* A container without `CAP_SYS_PTRACE` lists the process and refuses its descriptors. */
+      const hidden = await readControlGroupListeningPorts(
+        '/stand.slice/web.service',
+        { cgroupRoot: path.join(root, 'cgroup') },
+        async () => ({ state: 'refused', code: 'EACCES' }),
+      );
+      expect(hidden).toBeNull();
     } finally {
       server.stop(true);
     }

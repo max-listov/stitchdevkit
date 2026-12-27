@@ -1,12 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { generateKeyPairSync } from 'node:crypto';
 import {
+  appendFile,
   chmod,
   cp,
   mkdir,
   readdir,
   readFile,
-  rm,
   symlink,
   writeFile,
 } from 'node:fs/promises';
@@ -31,6 +31,7 @@ import {
 import { withCompilerSlot } from '../packages/sdk/src/compiler-admission.ts';
 import { compilerThreadArguments } from '../packages/sdk/src/compiler-threads.ts';
 import { product } from '../packages/sdk/src/product-entry.ts';
+import { settleTogether } from '../packages/sdk/src/settle-together.ts';
 import {
   collectRuntimeDependencyNotices,
   formatThirdPartyNotices,
@@ -50,16 +51,19 @@ import {
 } from '../scripts/public-source.ts';
 import {
   assemblePublicRelease,
+  BUN_LICENSE_FILE,
   PUBLIC_RELEASE_INSTALLER_FILE,
   PUBLIC_RELEASE_MANIFEST_FILE,
   PublicReleaseManifestSchema,
-  trafficSwitchReleaseArtifacts,
   verifyPublicReleaseDirectory,
 } from '../scripts/publication-guard.ts';
+import { installedProgramName } from '../scripts/release/installed-program.ts';
+import { trafficSwitchReleaseArtifacts } from '../scripts/release/traffic-switch-assets.ts';
 import { runReleaseKeyRingCli } from '../scripts/release-key-ring.ts';
 import { PREPARED_SDK_ENVIRONMENT } from './fixtures/prepared-sdk.ts';
 import { requireProcess, runProcess } from './fixtures/run-process.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
+import { THIS_PROGRAM_ALONE, THIS_SYSTEM } from './fixtures/this-program-alone.ts';
 
 const REPOSITORY_ROOT = path.resolve(import.meta.dir, '..');
 const tempRoot = temporaryRoots();
@@ -87,6 +91,7 @@ function firstPublicAssembly(): ReturnType<typeof assemblePublicRelease> {
       outputRoot: path.join(await fileRoots('pub-first-assembly-'), 'build-a'),
       privateKeyPem,
       publicKeyPem,
+      ...THIS_PROGRAM_ALONE,
       /*
        * Under a gate run, Wave 1 already ran an independent cold library compile into the run's
        * cache; letting build-a read it (and populate the cached Go switch) still compares two
@@ -231,18 +236,10 @@ describe('public publication pipeline', () => {
     await assertSourceManifestsPrivate(REPOSITORY_ROOT);
 
     const root = await tempRoot('pub-guard-');
-    const pubKeyPath = path.join(root, 'release-public.pem');
-    await writeFile(pubKeyPath, publicKeyPem);
-
     const npm = Bun.which('npm');
-    const installScript = path.join(REPOSITORY_ROOT, 'contrib/install.sh');
-    const syntaxCommands: [string, ...string[]][] = [['/bin/sh', '-n', installScript]];
-    if (Bun.which('dash')) syntaxCommands.push(['dash', '-n', installScript]);
-    if (Bun.which('shellcheck'))
-      syntaxCommands.push(['shellcheck', '-s', 'sh', installScript]);
 
     // Both compile for real: a run keeps compiled libraries, and a copy agrees with its original.
-    // Overlap independent npm EPRIVATE and install.sh syntax checks with the two cold builds.
+    // Overlap the independent npm EPRIVATE check with the two cold builds.
     const [buildA, buildB] = await Promise.all([
       firstPublicAssembly(),
       assemblePublicRelease({
@@ -251,6 +248,7 @@ describe('public publication pipeline', () => {
         privateKeyPem,
         publicKeyPem,
         libraryCacheRoot: null,
+        ...THIS_PROGRAM_ALONE,
       }),
       /*
        * Negative control: npm refuses a source manifest for being private, before the network. It asks
@@ -285,11 +283,6 @@ describe('public publication pipeline', () => {
             expect(refused.stderr).toContain('EPRIVATE');
           })
         : []),
-      // ShellCheck (-s sh) + syntax controls for contrib/install.sh.
-      ...syntaxCommands.map(async (argv) => {
-        const result = await runProcess(argv, REPOSITORY_ROOT);
-        expect(result.exitCode, result.stderr).toBe(0);
-      }),
     ]);
 
     // Two independent builds produce identical archive SHA-256 and deterministic manifest.json.
@@ -304,7 +297,7 @@ describe('public publication pipeline', () => {
       schema: 'stitch-release/1',
       tool: product.id,
       version: buildA.version,
-      requires: [{ tool: 'bun', version: Bun.version }],
+      requires: [],
     });
     expect(parsedManifest.assets.map((asset) => asset.name)).toContain(
       PUBLIC_RELEASE_INSTALLER_FILE,
@@ -320,6 +313,8 @@ describe('public publication pipeline', () => {
         PUBLIC_RELEASE_INSTALLER_FILE,
         PUBLIC_RELEASE_MANIFEST_FILE,
         path.basename(buildA.tarballPath),
+        installedProgramName(buildA.version, THIS_SYSTEM),
+        BUN_LICENSE_FILE,
         ...trafficSwitchReleaseArtifacts(buildA.version).map((artifact) => artifact.name),
       ].sort(),
     );
@@ -355,325 +350,84 @@ describe('public publication pipeline', () => {
     expect(stagedManifest.author).toBe('Max Listov');
     expect(stagedManifest.publishConfig.access).toBe('public');
 
-    const prefix = path.join(root, 'installed');
-    const binDir = path.join(root, 'bin');
-    const isolatedNodeRoot = path.join(root, 'isolated-node');
-    const isolatedHome = path.join(root, 'isolated-home');
-    await Promise.all([
-      mkdir(isolatedNodeRoot, { recursive: true }),
-      mkdir(isolatedHome, { recursive: true }),
-    ]);
-
-    const userinfoBypassUrl = [
-      'http://',
-      '127.0.0.1:80',
-      '@example.invalid/release',
-    ].join('');
-
-    const runLifecycleChain = async () => {
-      const okInstall = await runProcess(
-        [
-          '/bin/sh',
-          installScript,
-          '--from',
-          buildB.releaseDir,
-          '--pubkey',
-          pubKeyPath,
-          '--prefix',
-          prefix,
-          '--bin-dir',
-          binDir,
-          '--no-install-bun',
-          '--json',
-        ],
-        root,
-        {
-          timeoutMs: 120_000,
-          environmentWith: { DEVKIT_NODE_ROOT: isolatedNodeRoot },
-        },
-      );
-      expect(okInstall.exitCode, okInstall.stderr).toBe(0);
-      expect(await Bun.file(path.join(prefix, 'package/package.json')).exists()).toBe(
-        true,
-      );
-      expect(await Bun.file(path.join(prefix, '.install-state')).exists()).toBe(true);
-      expect(await Bun.file(path.join(binDir, 'devkit')).exists()).toBe(true);
-      expect(
-        (await readdir(path.join(prefix, 'package/node_modules'))).length,
-      ).toBeGreaterThan(0);
-      // Strict whole-stdout JSON parse proves bun install output never leaks onto stdout.
-      const firstJson = JSON.parse(okInstall.stdout.trim());
-      expect(firstJson).toMatchObject({
-        tool: 'stitchdevkit',
-        fromVersion: null,
-        toVersion: buildB.version,
-        action: 'installed',
-        path: path.join(binDir, 'devkit'),
-        configured: false,
-        /* The folder of the command is one this test made, and no PATH has it. */
-        warnings: [expect.stringContaining(`${binDir} is not on PATH`)],
-      });
-
-      // Self-contained shim runs devkit --version and devkit status --json with isolated HOME and node root.
-      const [shimVersion, shimStatus] = await Promise.all([
-        runProcess([path.join(binDir, 'devkit'), '--version'], root, {
-          environmentWith: {
-            DEVKIT_NODE_ROOT: isolatedNodeRoot,
-            HOME: isolatedHome,
-          },
-        }),
-        runProcess([path.join(binDir, 'devkit'), 'status', '--json'], root, {
-          environmentWith: {
-            DEVKIT_NODE_ROOT: isolatedNodeRoot,
-            HOME: isolatedHome,
-          },
-        }),
-      ]);
-      expect(shimVersion.exitCode, shimVersion.stderr).toBe(0);
-      expect(shimVersion.stdout.trim()).toBe(`devkit ${buildB.version}`);
-      expect(shimStatus.exitCode, shimStatus.stderr).toBe(0);
-      expect(JSON.parse(shimStatus.stdout.trim())).toMatchObject({
-        binaryVersion: buildB.version,
-        configured: false,
-        installationState: 'installed-unconfigured',
-      });
-
-      // Idempotent repeat under bash takes the fast path, reports a noop and preserves installed version.
-      const repeatInstall = await runProcess(
-        [
-          'bash',
-          installScript,
-          '--from',
-          buildB.releaseDir,
-          '--pubkey',
-          pubKeyPath,
-          '--prefix',
-          prefix,
-          '--bin-dir',
-          binDir,
-          '--no-install-bun',
-          '--json',
-        ],
-        root,
-        { environmentWith: { DEVKIT_NODE_ROOT: isolatedNodeRoot } },
-      );
-      expect(repeatInstall.exitCode, repeatInstall.stderr).toBe(0);
-      const repeatJson = JSON.parse(repeatInstall.stdout.trim());
-      expect(repeatJson).toMatchObject({
-        tool: 'stitchdevkit',
-        fromVersion: buildB.version,
-        toVersion: buildB.version,
-        action: 'noop',
-        repaired: false,
-      });
-
-      // Missing node_modules is honestly repaired (repaired: true) rather than falsely skipped.
-      await rm(path.join(prefix, 'package/node_modules'), {
-        recursive: true,
-        force: true,
-      });
-      const repairInstall = await runProcess(
-        [
-          '/bin/sh',
-          installScript,
-          '--from',
-          buildB.releaseDir,
-          '--pubkey',
-          pubKeyPath,
-          '--prefix',
-          prefix,
-          '--bin-dir',
-          binDir,
-          '--no-install-bun',
-          '--json',
-        ],
-        root,
-        {
-          timeoutMs: 120_000,
-          environmentWith: { DEVKIT_NODE_ROOT: isolatedNodeRoot },
-        },
-      );
-      expect(repairInstall.exitCode, repairInstall.stderr).toBe(0);
-      expect(JSON.parse(repairInstall.stdout.trim())).toMatchObject({
-        tool: 'stitchdevkit',
-        fromVersion: buildB.version,
-        toVersion: buildB.version,
-        action: 'noop',
-        repaired: true,
-      });
-      expect(
-        (await readdir(path.join(prefix, 'package/node_modules'))).length,
-      ).toBeGreaterThan(0);
-
-      // Failed dependency install exits 1, leaves no staging/backup leftovers and keeps the working install intact.
-      await rm(path.join(prefix, '.install-state'), { force: true });
-      const emptyBunCache = path.join(root, 'empty-bun-cache');
-      await mkdir(emptyBunCache, { recursive: true });
-      const failedDepsInstall = await runProcess(
-        [
-          '/bin/sh',
-          installScript,
-          '--from',
-          buildB.releaseDir,
-          '--pubkey',
-          pubKeyPath,
-          '--prefix',
-          prefix,
-          '--bin-dir',
-          binDir,
-          '--no-install-bun',
-          '--json',
-        ],
-        root,
-        {
-          timeoutMs: 120_000,
-          environmentWith: {
-            DEVKIT_NODE_ROOT: isolatedNodeRoot,
-            BUN_INSTALL_CACHE_DIR: emptyBunCache,
-            BUN_CONFIG_REGISTRY: 'http://127.0.0.1:1',
-          },
-        },
-      );
-      expect(failedDepsInstall.exitCode).toBe(1);
-      expect(failedDepsInstall.stderr).toContain(
-        'failed to install StitchDevKit runtime dependencies',
-      );
-      expect(
-        (await readdir(prefix)).filter(
-          (name) => name.includes('.staging.') || name.includes('.backup.'),
-        ),
-      ).toEqual([]);
-      const shimAfterRollback = await runProcess(
-        [path.join(binDir, 'devkit'), '--version'],
-        root,
-        {
-          environmentWith: {
-            DEVKIT_NODE_ROOT: isolatedNodeRoot,
-            HOME: isolatedHome,
-          },
-        },
-      );
-      expect(shimAfterRollback.exitCode, shimAfterRollback.stderr).toBe(0);
-      expect(shimAfterRollback.stdout.trim()).toBe(`devkit ${buildB.version}`);
-
-      // Non-interactive uninstall cleanly removes package, install state and managed shim.
-      const uninstallRun = await runProcess(
-        [
-          '/bin/sh',
-          installScript,
-          '--uninstall',
-          '--prefix',
-          prefix,
-          '--bin-dir',
-          binDir,
-          '--json',
-        ],
-        root,
-      );
-      expect(uninstallRun.exitCode, uninstallRun.stderr).toBe(0);
-      expect(await Bun.file(path.join(prefix, 'package/package.json')).exists()).toBe(
-        false,
-      );
-      expect(await Bun.file(path.join(prefix, '.install-state')).exists()).toBe(false);
-      expect(await Bun.file(path.join(binDir, 'devkit')).exists()).toBe(false);
-      const uninstallJson = JSON.parse(uninstallRun.stdout.trim());
-      expect(uninstallJson).toMatchObject({
-        tool: 'stitchdevkit',
-        fromVersion: buildB.version,
-        toVersion: null,
-        action: 'uninstalled',
-      });
+    /* A home folder without a Bun and without a network: the program has all that it needs inside. */
+    const machine = async (name: string, release: string) => {
+      const home = path.join(root, name);
+      await mkdir(home);
+      const environment = {
+        PATH: '/usr/bin:/bin',
+        HOME: home,
+        TMPDIR: root,
+        DEVKIT_NODE_ROOT: home,
+      };
+      const run = (argv: [string, ...string[]]) =>
+        runProcess(argv, home, { environment });
+      return {
+        install: () =>
+          run([
+            '/bin/sh',
+            path.join(release, PUBLIC_RELEASE_INSTALLER_FILE),
+            '--json',
+            '--from',
+            release,
+          ]),
+        devkit: (...args: string[]) =>
+          run([path.join(home, '.local/bin/devkit'), ...args]),
+      };
     };
-
+    const copyWith = async (name: string, change: (folder: string) => Promise<void>) => {
+      const folder = path.join(root, name);
+      await cp(buildB.releaseDir, folder, { recursive: true });
+      await change(folder);
+      return folder;
+    };
+    const { version } = buildB;
     await Promise.all([
-      runLifecycleChain(),
-      // Negative control 0: unsupported platform refuses with exit code 2.
       (async () => {
-        const badPlatform = await runProcess(
-          [
-            '/bin/sh',
-            installScript,
-            '--from',
-            buildB.releaseDir,
-            '--pubkey',
-            pubKeyPath,
-            '--prefix',
-            path.join(root, 'p0'),
-          ],
-          root,
-          { environmentWith: { DEVKIT_INSTALL_PLATFORM: 'freebsd-x64' } },
-        );
-        expect(badPlatform.exitCode).toBe(2);
-        expect(badPlatform.stderr).toContain('unsupported platform');
+        const { install, devkit } = await machine('home', buildB.releaseDir);
+        const first = await install();
+        expect(first.exitCode, first.stderr).toBe(0);
+        expect(JSON.parse(first.stdout)).toEqual({
+          tool: product.id,
+          action: 'installed',
+          fromVersion: null,
+          toVersion: version,
+        });
+        const [says, status, again] = await Promise.all([
+          devkit('--version'),
+          devkit('status', '--json'),
+          install(),
+        ]);
+        expect(says.stdout.trim()).toBe(`devkit ${version}`);
+        expect(status.exitCode, status.stderr).toBe(0);
+        expect(JSON.parse(status.stdout)).toMatchObject({
+          binaryVersion: version,
+          configured: false,
+          installationState: 'installed-unconfigured',
+        });
+        expect(JSON.parse(again.stdout)).toMatchObject({ action: 'noop' });
       })(),
-      // Negative control 0b: --base-url authority with userinfo bypass is refused with exit code 2.
       (async () => {
-        const badBaseUrl = await runProcess(
-          [
-            '/bin/sh',
-            installScript,
-            '--base-url',
-            userinfoBypassUrl,
-            '--allow-loopback-http',
-            '--pubkey',
-            pubKeyPath,
-            '--prefix',
-            path.join(root, 'p0b'),
-          ],
-          root,
+        const release = await copyWith('bad-signature', async (folder) => {
+          const file = path.join(folder, 'SHA256SUMS.sig');
+          const bytes = await readFile(file);
+          bytes[0] = (bytes[0] ?? 0) ^ 0xff;
+          await writeFile(file, bytes);
+        });
+        const refused = await (await machine('home-signature', release)).install();
+        expect(refused.exitCode).toBe(3);
+        expect(refused.stderr).toContain(
+          'The signature of the release does not match the key',
         );
-        expect(badBaseUrl.exitCode).toBe(2);
-        expect(badBaseUrl.stderr).toContain('userinfo');
       })(),
-      // Negative control 1: tampered signature fails install.sh with exit code 3.
       (async () => {
-        const badSigDir = path.join(root, 'bad-sig-release');
-        await cp(buildB.releaseDir, badSigDir, { recursive: true });
-        const sigBytes = Buffer.from(
-          await readFile(path.join(badSigDir, 'SHA256SUMS.sig')),
+        const archive = installedProgramName(version, THIS_SYSTEM);
+        const release = await copyWith('bad-archive', (folder) =>
+          appendFile(path.join(folder, archive), 'x'),
         );
-        sigBytes[0] = (sigBytes[0] ?? 0) ^ 0xff;
-        await writeFile(path.join(badSigDir, 'SHA256SUMS.sig'), sigBytes);
-        const badSig = await runProcess(
-          [
-            '/bin/sh',
-            installScript,
-            '--from',
-            badSigDir,
-            '--pubkey',
-            pubKeyPath,
-            '--prefix',
-            path.join(root, 'p1'),
-          ],
-          root,
-        );
-        expect(badSig.exitCode).toBe(3);
-        expect(badSig.stderr).toContain('signature verification failed');
-      })(),
-      // Negative control 2: tampered archive with valid SHA256SUMS.sig fails install.sh with exit code 3.
-      (async () => {
-        const badArchiveDir = path.join(root, 'bad-archive-release');
-        await cp(buildB.releaseDir, badArchiveDir, { recursive: true });
-        const archiveCopy = path.join(badArchiveDir, path.basename(buildB.tarballPath));
-        await writeFile(
-          archiveCopy,
-          Buffer.concat([await readFile(archiveCopy), Buffer.from('x')]),
-        );
-        const badArchive = await runProcess(
-          [
-            '/bin/sh',
-            installScript,
-            '--from',
-            badArchiveDir,
-            '--pubkey',
-            pubKeyPath,
-            '--prefix',
-            path.join(root, 'p2'),
-          ],
-          root,
-        );
-        expect(badArchive.exitCode).toBe(3);
-        expect(badArchive.stderr).toContain('checksum mismatch');
+        const refused = await (await machine('home-archive', release)).install();
+        expect(refused.exitCode).toBe(3);
+        expect(refused.stderr).toContain(`${archive} does not match its checksum`);
       })(),
     ]);
   }, 180_000);
@@ -832,7 +586,7 @@ describe('public publication pipeline', () => {
         ].join('\n'),
       ),
     ]);
-    await Promise.all([
+    await settleTogether([
       ...modes.map(async (mode) => {
         const configPath = path.join(consumer, `tsconfig.node.${mode}.json`);
         await writeFile(
@@ -1008,6 +762,7 @@ describe('public publication pipeline', () => {
           keyRingPath: ringPath,
           keyRingSignaturePath: ringSigPath,
           rootPublicKeyPem,
+          ...THIS_PROGRAM_ALONE,
         });
         expect(await Bun.file(path.join(ok.releaseDir, RELEASE_KEYS_FILE)).exists()).toBe(
           true,

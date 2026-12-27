@@ -2,13 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { observeProcessInstance, type ProcessInstance } from 'stitchkit/process';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import {
-  admitRun,
-  describeRunAdmission,
-  readRunAdmissions,
-  releaseRun,
-} from '../src/run/admission.ts';
-import { runAdmissionsFile } from '../src/run/admission-registry.ts';
+import { admitRun, describeRunAdmission, releaseRun } from '../src/run/admission.ts';
+import { readRunAdmissions, runAdmissionsFile } from '../src/run/admission-registry.ts';
 import { probeWhere } from './fixtures/process-owner-probe.ts';
 
 const tempRoot = temporaryRoots();

@@ -1,4 +1,4 @@
-import { canonicalJson } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import { readDeploymentReservations } from '../deployment/reservation-registry.ts';
 import { standbyReservationOf } from '../deployment/standby-reservation.ts';
 import type { NodeRouteDomainPolicy } from '../node/route/domain-policy.ts';
@@ -47,9 +47,9 @@ export async function readNodeSwitchRoutes(input: {
   effectiveNginx?: EffectiveNginxReader;
 }): Promise<NodeSwitchRoutes> {
   const layout = input.layout ?? trafficSwitchNodeLayout();
-  let declared: Awaited<ReturnType<typeof readTrafficSwitchNodePolicy>>;
+  let declared: ReturnType<typeof readTrafficSwitchNodePolicy>;
   try {
-    declared = await readTrafficSwitchNodePolicy(layout.policyFile);
+    declared = readTrafficSwitchNodePolicy(layout.settingsDirectory);
   } catch (error) {
     return { status: 'unavailable', reason: 'policy-unreadable', detail: message(error) };
   }

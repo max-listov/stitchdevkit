@@ -171,11 +171,13 @@ describe('HTTP probe headers across boot probes, release readiness, and DEV stan
                 activeState: 'active',
                 subState: 'running',
                 fragmentPath: `/etc/systemd/system/${unit}`,
+                controlGroup: `/dev-stands.slice/${unit}`,
                 mainPid: 4242,
                 memoryCurrentBytes: 1024,
               },
             ]),
           ),
+        listeningPorts: async () => [Number(new URL(server.url).port)],
         sleep: async () => undefined,
       });
       const declaration = defineDevStand({

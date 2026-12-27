@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { z } from 'zod';
-import { Sha256HexSchema, UtcInstantSchema } from '../../../../src/index.ts';
 import { ReleaseVersionSchema } from '../../../../src/release-version.ts';
+import { Sha256HexSchema, UtcInstantSchema } from '../../../../src/wire-primitives.ts';
 
 export const NodeUpdateAbsolutePathSchema = z
   .string()

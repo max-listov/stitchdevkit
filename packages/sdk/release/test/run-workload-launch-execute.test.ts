@@ -54,6 +54,7 @@ function machine(
         calls.push('lifetime');
         return {
           signal: lifetime.signal,
+          extend: () => {},
           close: async () => {
             calls.push('close');
           },
@@ -114,20 +115,28 @@ describe('a runnable request owns the supervisor lifetime for the span of the ru
   test('a request that names a wait stands in the line for it, and its lifetime grows by the wait, not into the payload', async () => {
     const host = machine();
     const lifetimes: number[] = [];
+    const extensions: number[] = [];
     const request = launchRequest({ waitSeconds: 600 });
     await executeLaunch(request, {
       ...host.deps,
       ownLifetime: async (ms) => {
         lifetimes.push(ms);
-        return { signal: host.lifetime.signal, close: async () => {} };
+        return {
+          signal: host.lifetime.signal,
+          extend: (ms) => extensions.push(ms),
+          close: async () => {},
+        };
       },
     });
     expect(lifetimes).toEqual([request.timeoutMs + 600_000]);
-    expect(host.runs[0]?.wait).toEqual({ seconds: 600 });
+    expect(host.runs[0]?.wait).toMatchObject({ seconds: 600 });
+    /* A wait that grew behind raised runs grows the launch, so the payload keeps its time. */
+    host.runs[0]?.wait?.extended?.(5_000);
+    expect(extensions).toEqual([5_000]);
 
     const unnamed = machine();
     await executeLaunch(launchRequest({}), unnamed.deps);
-    expect(unnamed.runs[0]?.wait).toEqual({ seconds: 0 });
+    expect(unnamed.runs[0]?.wait).toMatchObject({ seconds: 0 });
   });
 
   test('lifetime, stdin and guard are resolved in that order, then the run, then the close', async () => {

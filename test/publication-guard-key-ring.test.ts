@@ -13,11 +13,11 @@ import { product, RELEASE_KEY_ID } from '../packages/sdk/src/product-entry.ts';
 import { THIRD_PARTY_NOTICES_FILE } from '../scripts/dependency-inventory.ts';
 import {
   assemblePublicRelease,
+  BUN_LICENSE_FILE,
   PUBLIC_RELEASE_INSTALLER_FILE,
   PUBLIC_RELEASE_REPOSITORY,
   publicReleaseDeclaration,
   runPublicationGuardCli,
-  trafficSwitchReleaseArtifacts,
   verifyPublicReleaseDirectory,
 } from '../scripts/publication-guard.ts';
 import {
@@ -28,9 +28,11 @@ import {
   githubRepositoryFromUrl,
   verifyReleaseKeyRingAssets,
 } from '../scripts/publication-release-verification.ts';
+import { trafficSwitchReleaseArtifacts } from '../scripts/release/traffic-switch-assets.ts';
 import { runReleaseKeyRingCli } from '../scripts/release-key-ring.ts';
 import { runProcess } from './fixtures/run-process.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
+import { THIS_PROGRAM_ALONE } from './fixtures/this-program-alone.ts';
 
 const REPOSITORY_ROOT = path.resolve(import.meta.dir, '..');
 const GUARD_SCRIPT = path.join(REPOSITORY_ROOT, 'scripts/publication-guard.ts');
@@ -114,6 +116,7 @@ async function writeMinimalReleaseDirectory(input: {
     path.join(input.releaseDir, THIRD_PARTY_NOTICES_FILE),
     'Third-party notices\n',
   );
+  await writeFile(path.join(input.releaseDir, BUN_LICENSE_FILE), 'the license of Bun\n');
   /* The switch binaries a DevKit release carries, here as synthetic bytes. */
   const absent = trafficSwitchReleaseArtifacts('0.297.0')
     .filter((artifact) => artifact.arch === input.withoutSwitch)
@@ -128,7 +131,6 @@ async function writeMinimalReleaseDirectory(input: {
     version: '0.297.0',
     tarballName,
     builtAt: '2026-01-01T00:00:00Z',
-    bunVersion: '1.4.5',
   });
   const { signingPrivateKeyPem } = input;
   await sealInstallableRelease({
@@ -146,7 +148,7 @@ async function writeMinimalReleaseDirectory(input: {
           },
     release: {
       ...declaration,
-      assets: declaration.assets.filter((asset) => !absent.includes(asset.name)),
+      assets: declaration.assets?.filter((asset) => !absent.includes(asset.name)),
     },
     ...(signingPrivateKeyPem === undefined
       ? {}
@@ -635,6 +637,7 @@ describe('publication guard release key ring verification', () => {
       assemblePublicRelease({
         repositoryRoot: REPOSITORY_ROOT,
         outputRoot: path.join(root, 'signed-out'),
+        ...THIS_PROGRAM_ALONE,
         privateKeyPem: activePair.privateKeyPem,
         keyRingPath: ringPath,
         keyRingSignaturePath: sigPath,
@@ -644,6 +647,7 @@ describe('publication guard release key ring verification', () => {
       assemblePublicRelease({
         repositoryRoot: REPOSITORY_ROOT,
         outputRoot: path.join(root, 'unsigned-out'),
+        ...THIS_PROGRAM_ALONE,
         keyRingPath: ringPath,
         keyRingSignaturePath: sigPath,
         rootPublicKeyPem: rootPair.publicKeyPem,
@@ -776,6 +780,8 @@ describe('publication guard release key ring verification', () => {
         repositoryRoot: REPOSITORY_ROOT,
         stdout: (line) => cliOut.push(line),
         stderr: (line) => cliErr.push(line),
+        assemble: async (input) =>
+          assemblePublicRelease({ ...input, ...THIS_PROGRAM_ALONE }),
       },
     );
     expect(cliAssembleOk, cliErr.join('\n')).toBe(0);

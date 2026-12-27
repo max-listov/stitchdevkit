@@ -2,7 +2,8 @@ import {
   realCommands,
   startsWith,
 } from '../../../../test/fixtures/release-stage-world.ts';
-import type { LibraryReleaseDeclaration, ReleaseCommands } from '../src/library/index.ts';
+import type { ReleaseCommands } from '../src/library/commands.ts';
+import type { LibraryReleaseDeclaration } from '../src/library/contract.ts';
 import { declaration, fresh, REPOSITORY } from './fixtures/library-declaration.ts';
 
 interface WorkflowRunFixture {

@@ -11,6 +11,7 @@ import {
   STAGE_OUTPUT_MAX_BYTES,
   STAGE_QUERY_TIMEOUT_MS,
 } from '../engine/command.ts';
+import { operatorLine } from '../engine/command-output.ts';
 import type { ComponentReleasePlan } from '../plan/component-plan-contract.ts';
 import {
   type ReleaseIntentDeclaration,
@@ -263,7 +264,7 @@ export function withOneShotRetiredAddresses(
   const mergedRetired = [
     ...new Set([...config.siteAddresses.retiredAddresses, ...retiredAddresses]),
   ].sort();
-  console.log(`→ one-shot retired site address(es): ${retiredAddresses.join(', ')}`);
+  operatorLine(`→ one-shot retired site address(es): ${retiredAddresses.join(', ')}`);
   return {
     ...config,
     siteAddresses: { retiredAddresses: mergedRetired },

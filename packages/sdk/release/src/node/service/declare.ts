@@ -2,7 +2,7 @@ import path from 'node:path';
 import type { ServiceDeclaration } from '@stitchwire/client/contracts';
 import { writeFileAtomic } from 'stitchkit/files';
 import { sha256Hex } from '../../../../src/canonical-json.ts';
-import { mkdirExactMode } from '../../../../src/index.ts';
+import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
 
 /**
  * Write the descriptor and the declaration that binds it, then list it.

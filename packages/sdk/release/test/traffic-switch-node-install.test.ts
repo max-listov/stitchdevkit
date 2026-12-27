@@ -14,12 +14,12 @@ import {
   renderTrafficSwitchServiceUnit,
   renderTrafficSwitchSocketUnit,
   renderTrafficSwitchUnits,
-  TRAFFIC_SWITCH_POLICY_SCHEMA,
   type TrafficSwitchNodePolicy,
   TrafficSwitchNodePolicySchema,
   trafficSwitchNodeLayout,
 } from '../src/traffic-switch/node-layout.ts';
 import { TrafficSwitchInstallRefusal } from '../src/traffic-switch/node-systemctl.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 import { trafficSwitchAssets } from './fixtures/traffic-switch-node.ts';
 
 /*
@@ -39,11 +39,8 @@ beforeAll(async () => {
 
 async function declaredLayout(root: string, listen: string) {
   const layout = trafficSwitchNodeLayout({ targetRoot: root, unit: 'devkit-switch' });
-  await mkdir(path.dirname(layout.policyFile), { recursive: true });
-  await writeFile(
-    layout.policyFile,
-    JSON.stringify({ schema: TRAFFIC_SWITCH_POLICY_SCHEMA, listen }),
-  );
+  await mkdir(layout.settingsDirectory, { recursive: true });
+  await writeNodeSettings(layout.settingsDirectory, { 'traffic-switch': { listen } });
   return layout;
 }
 
@@ -158,11 +155,8 @@ describe('an asset that is not the signed one for this machine is never installe
     const root = await roots('traffic-switch-node-');
     for (const listen of ['80', '0.0.0.0:80', ['127.0.0.1:80', '[::1]:80']]) {
       const layout = trafficSwitchNodeLayout({ targetRoot: root });
-      await mkdir(path.dirname(layout.policyFile), { recursive: true });
-      await writeFile(
-        layout.policyFile,
-        JSON.stringify({ schema: TRAFFIC_SWITCH_POLICY_SCHEMA, listen }),
-      );
+      await mkdir(layout.settingsDirectory, { recursive: true });
+      await writeNodeSettings(layout.settingsDirectory, { 'traffic-switch': { listen } });
       expect(await refusalOf(applyTrafficSwitchNode({ layout, asset: null }))).toBe(
         'traffic-switch-policy-unreadable',
       );
@@ -173,7 +167,6 @@ describe('an asset that is not the signed one for this machine is never installe
 test('a declaration names a loopback listen address and only real networks for its targets', () => {
   const accepted = (fields: Record<string, unknown>) =>
     TrafficSwitchNodePolicySchema.safeParse({
-      schema: TRAFFIC_SWITCH_POLICY_SCHEMA,
       listen: '127.0.0.1:8080',
       ...fields,
     }).success;
@@ -250,9 +243,8 @@ test('a declaration names a loopback listen address and only real networks for i
 });
 
 test('the units hold both sockets in systemd and run the switch unprivileged in a sandbox', () => {
-  const layout = trafficSwitchNodeLayout();
+  const layout = trafficSwitchNodeLayout({ targetRoot: '/' });
   const policy: TrafficSwitchNodePolicy = {
-    schema: TRAFFIC_SWITCH_POLICY_SCHEMA,
     listen: '127.0.0.1:8080',
     controlGroup: 'deploy',
   };
@@ -269,7 +261,6 @@ test('the units hold both sockets in systemd and run the switch unprivileged in 
     expect(control).toContain(line);
   expect(
     renderTrafficSwitchControlSocketUnit(layout, {
-      schema: policy.schema,
       listen: policy.listen,
     }),
   ).toContain('SocketGroup=root\n');
@@ -289,7 +280,7 @@ test('the units hold both sockets in systemd and run the switch unprivileged in 
 });
 
 test('a layout under another root asks the control socket under that root, and its units name the runtime socket', async () => {
-  const live = trafficSwitchNodeLayout();
+  const live = trafficSwitchNodeLayout({ targetRoot: '/' });
   expect(live.controlSocket).toBe('/run/devkit-switch/control.sock');
   expect(live.runtimeControlSocket).toBe('/run/devkit-switch/control.sock');
 
@@ -298,7 +289,6 @@ test('a layout under another root asks the control socket under that root, and i
   expect(layout.controlSocket).toBe(path.join(root, 'run/devkit-switch/control.sock'));
   expect(layout.runtimeControlSocket).toBe('/run/devkit-switch/control.sock');
   const policy: TrafficSwitchNodePolicy = {
-    schema: TRAFFIC_SWITCH_POLICY_SCHEMA,
     listen: '127.0.0.1:8080',
   };
   const units = renderTrafficSwitchUnits(layout, policy);
@@ -312,8 +302,10 @@ test('a layout under another root asks the control socket under that root, and i
   ).toContain('ListenStream=/run/devkit-switch/control.sock\n');
   expect(units.some(({ text }) => text.includes(layout.controlSocket))).toBe(false);
 
-  await mkdir(path.dirname(layout.policyFile), { recursive: true });
-  await writeFile(layout.policyFile, JSON.stringify(policy));
+  await mkdir(layout.settingsDirectory, { recursive: true });
+  await writeNodeSettings(layout.settingsDirectory, {
+    'traffic-switch': { listen: '127.0.0.1:8080' },
+  });
   await mkdir(path.dirname(layout.controlSocket), { recursive: true });
   const status: TrafficSwitchStatus = {
     schema: 'traffic-switch-status/v1',

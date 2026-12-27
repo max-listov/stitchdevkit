@@ -122,6 +122,34 @@ test('a release project is judged on its port names, its sites and its route rol
       notApplicable: {},
     }),
   ).toThrow(/no ports are declared/);
+  /* Files listen on nothing, whatever the passport says or leaves out. */
+  const files = {
+    ...project,
+    runtimeManifest: normalizeDeclaredRuntimeManifest(
+      ProductionRuntimeManifestDeclarationSchema.parse({
+        policy,
+        targets: [
+          {
+            id: 'web',
+            kind: 'static',
+            lifecycle: 'continuous',
+            criticality: 'critical',
+            serving: { root: 'dist', cleanUrls: true, immutablePrefixes: [] },
+          },
+        ],
+      }),
+      fixture.project.id,
+    ),
+  };
+  for (const notApplicable of [{}, { ports: 'the site is files' }])
+    assertReleasePlacementComplete({
+      project: files,
+      placements: [{ environment: 'production' }],
+      notApplicable,
+    });
+  expect(() =>
+    assertReleasePlacementComplete({ project: files, placements: [], notApplicable: {} }),
+  ).toThrow(/^application-passport-incomplete: no routes are declared/);
 });
 
 test('the release reads the reasons its passport owner reads', async () => {

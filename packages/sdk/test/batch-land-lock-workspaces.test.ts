@@ -9,16 +9,16 @@ import {
 } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import { untilRead } from '../../../test/fixtures/until.ts';
+import type { BatchLandCheckSpec } from '../src/batch-land/checks.ts';
+import { BatchLandReportSchema } from '../src/batch-land/contract.ts';
+import { landPreparedBatch } from '../src/batch-land/land.ts';
 import {
   acquireBatchLandLock,
-  type BatchLandCheckSpec,
-  BatchLandReportSchema,
-  landPreparedBatch,
-  prepareBatchLandManifest,
-  resolveAffectedWorkspaces,
   resolveDefaultBatchLandLockDir,
-} from '../src/batch-land/index.ts';
+} from '../src/batch-land/lock.ts';
+import { prepareBatchLandManifest } from '../src/batch-land/prepare.ts';
 import { expandWorkspaceDirectories } from '../src/batch-land/workspace.ts';
+import { resolveAffectedWorkspaces } from '../src/batch-land/workspaces.ts';
 import { sha256Hex } from '../src/canonical-json.ts';
 import { CodedError } from '../src/coded-error.ts';
 import {
@@ -69,7 +69,7 @@ describe('batch-land exclusive checkout lock, workspaces and client-source-names
     expect(badLock.ok).toBe(false);
     if (!badLock.ok) expect(badLock.code).toBe('lock-unavailable');
 
-    /* Holder subprocess runs devkit-land apply with a post-land check that waits on releaseFile. */
+    /* Holder subprocess runs devkit land apply with a post-land check that waits on releaseFile. */
     const holdCheckSpec = JSON.stringify({
       name: 'hold-until-release',
       argv: [
@@ -316,7 +316,7 @@ describe('batch-land exclusive checkout lock, workspaces and client-source-names
     ]);
   });
 
-  test('postLandChecks integrates end-to-end with devkit-quality client-source-names and rolls back leaked private references', async () => {
+  test('postLandChecks integrates end-to-end with devkit quality client-source-names and rolls back leaked private references', async () => {
     const work = await temp('batch-land-client-names-');
     const privateRoot = path.join(work, 'acme-app-dev');
     const clientRoot = path.join(work, 'acme-app');

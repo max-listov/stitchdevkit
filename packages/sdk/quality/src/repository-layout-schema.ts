@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { RepositoryRelativePathSchema } from './repository-content-contract.ts';
+import { isReplacedTaskField } from './task-header-fields.ts';
 
 /*
  * The declared layout as shape alone, with nothing that touches a filesystem.
@@ -30,10 +31,13 @@ export const DEFAULT_REFERENCE_FIELDS: readonly string[] = ['related', 'depends-
  * repository writes only what it adds.
  *
  * The order is measured rather than preferred. Across two and a half thousand
- * tasks in one fleet these are the fields that occur; the six that open the
+ * tasks in one fleet these are the fields that occur; the ones that open the
  * header are the ones a reader looks for first, and the rest are grouped by
  * what they answer: references, then the conveyor, then labels, then who asked,
  * then what is being waited for, then the ids a handoff mechanism issues.
+ *
+ * `title` and `description` are what a list of tasks shows. The fields that said a part of the
+ * description beside it have no place here (`task-header-fields.ts`).
  *
  * Two measured fields are deliberately absent, and their absence is the check.
  * `type` repeats the directory a task sits in — two thousand and fourteen tasks
@@ -42,12 +46,15 @@ export const DEFAULT_REFERENCE_FIELDS: readonly string[] = ['related', 'depends-
  * exactly because nothing looked at the shape of a header.
  *
  * What earns a place here is occurrence in records that can still be written,
- * not occurrence. A field that only one or two repositories ever wrote — a
- * `target`, a `because`, an `impact` — is a local habit, and promoting it would
+ * not occurrence. A field that only one or two repositories ever wrote, such as
+ * a `target`, is a local habit, and promoting it would
  * make the shared shape the union of every local habit. Most such fields sit
  * only in `done/`, where an undeclared field is named rather than refused
  * (`backlog-file-header.ts`), so history keeps its words without a repository
  * widening anything.
+ *
+ * `requirements` is here because this package reads it: the requirements trace
+ * joins a task to the requirements it claims by that field.
  *
  * `voices` passes that bar. It names the voice recordings a task came from, a
  * fleet-wide rule tells every task written from a recording to carry it, and
@@ -72,6 +79,7 @@ export const DEFAULT_FIELD_ORDER: readonly string[] = [
   'related',
   'depends-on',
   'release-requirements',
+  'requirements',
   'footprint',
   'pipeline',
   'order',
@@ -191,7 +199,13 @@ export const DeclaredHeaderFieldsSchema = z
         context.addIssue({
           code: 'custom',
           path: [index, 'field'],
-          message: `${field} is already in the suite order; remove the entry`,
+          message: `${field} is already in the suite order; remove the entry, or let \`devkit quality backlog --write\` remove it`,
+        });
+      } else if (isReplacedTaskField(field)) {
+        context.addIssue({
+          code: 'custom',
+          path: [index, 'field'],
+          message: `${field} is a field of closed tasks only: an open one says it in description. Remove the entry, or let \`devkit quality backlog --write\` remove it`,
         });
       }
       const earlier = first.get(field);
@@ -295,7 +309,7 @@ export function retiredFieldOrderMessage(
           `${returning.join(', ')} ${returning.length === 1 ? 'is' : 'are'} back in the order once the key goes`,
         ]
       : []),
-    `${reordered ? 'the listed order differs from the suite order; ' : ''}run \`devkit-quality backlog --write\` on the open stages to rearrange headers`,
+    `${reordered ? 'the listed order differs from the suite order; ' : ''}run \`devkit quality backlog --write\` on the open stages to rearrange headers`,
   ].join('; ');
 }
 

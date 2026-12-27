@@ -26,12 +26,12 @@ import {
   DeploymentBindingSchema,
   deploymentBindCommand,
   deploymentBindingRelativePath,
+  judgeDeploymentBindingText,
 } from '../node/policy/deployment-binding-contract.ts';
-import { judgeDeploymentBindingText } from '../node/policy/judge.ts';
 import {
-  installNodePolicyFile,
-  NODE_POLICY_HISTORY_DIRECTORY,
-} from '../node/policy/policy.ts';
+  installNodeFile,
+  NODE_FILE_HISTORY_DIRECTORY,
+} from '../node/policy/install-file.ts';
 import { askNodeDeploymentFacts, type NodeAsk } from '../transports/node-ask.ts';
 
 const MAX_BINDING_BYTES = 65_536;
@@ -91,7 +91,7 @@ function historyDirectory(context: ReleaseNodeBindingContext): string {
     hostAppsPlatformPaths(
       context.targetRoot === undefined ? {} : { targetRoot: context.targetRoot },
     ).stateRoot,
-    NODE_POLICY_HISTORY_DIRECTORY,
+    NODE_FILE_HISTORY_DIRECTORY,
   );
 }
 
@@ -245,7 +245,7 @@ export async function runBindCommand(input: {
   if (verdict.verdict === 'refused') {
     const refusedLines = [
       verdict.said,
-      `node-policy-refused: nothing was written to ${configDir}`,
+      `deployment-binding-refused: nothing was written to ${configDir}`,
     ];
     if (json) {
       const payload: DevkitBindOutput = DevkitBindOutputSchema.parse({
@@ -263,8 +263,8 @@ export async function runBindCommand(input: {
     }
     return 1;
   }
-  const lines = await installNodePolicyFile(
-    { name, sourcePath: 'devkit bind', text, ...verdict },
+  const lines = await installNodeFile(
+    { name, text },
     configDir,
     historyDirectory(input.context),
     (input.context.now ?? (() => new Date()))(),

@@ -3,11 +3,8 @@ import path from 'node:path';
 import type { Actor } from '../../../src/actor.ts';
 import type { ReleaseOperatorTiming } from '../../../src/release-observability.ts';
 import type { ArtifactIdentity } from '../artifact/artifact-identity-contract.ts';
-import {
-  buildReleaseArtifact,
-  releaseArtifactFiles,
-  writeArtifactChecksums,
-} from '../artifact/bundle.ts';
+import { buildReleaseArtifact, releaseArtifactFiles } from '../artifact/bundle.ts';
+import { writeArtifactChecksums } from '../artifact/checksums.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import {
   runStageCommand,
@@ -15,6 +12,7 @@ import {
   STAGE_OUTPUT_MAX_BYTES,
   STAGE_QUERY_TIMEOUT_MS,
 } from '../engine/command.ts';
+import { operatorLine } from '../engine/command-output.ts';
 import { ReleaseControlStatusSchema } from '../engine/control.ts';
 import type { RevisionPublicationReceiptContext } from '../node/revision/revision-contract.ts';
 import type { ComponentReleasePlan } from '../plan/component-plan-contract.ts';
@@ -283,12 +281,12 @@ export async function runDirect(input: {
           `Release already in flight: ${control.sha} attempt=${control.attemptId} pid=${control.pid} stage=${control.stage}`,
         );
       }
-      console.log(
+      operatorLine(
         `→ waiting for active release ${control.sha} attempt=${control.attemptId} stage=${control.stage}`,
       );
     } else if (controlStatusEvidence.status === 'publisher-gone') {
       const control = controlStatusEvidence.control;
-      console.log(
+      operatorLine(
         `→ prior publisher is gone: ${control.sha} attempt=${control.attemptId} stage=${control.stage} last-progress=${controlStatusEvidence.lastProgressAt}`,
       );
     }
@@ -367,7 +365,7 @@ export async function runDirect(input: {
         throw new Error('A direct release requires an invocation ID');
       }
       productionOwnsStaging = true;
-      console.log(`→ production accepted release invocation ${input.invocationId}`);
+      operatorLine(`→ production accepted release invocation ${input.invocationId}`);
       const invocationId = input.invocationId;
       await steps.time('node release', () =>
         observeDirectReleaseInvocation({
@@ -397,6 +395,6 @@ export async function runDirect(input: {
         console.error(`Remote artifact cleanup failed: ${cleanup.stderr}`);
     }
     const said = steps.describe();
-    if (said !== null) console.log(said);
+    if (said !== null) operatorLine(said);
   }
 }

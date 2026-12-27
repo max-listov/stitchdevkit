@@ -22,6 +22,10 @@ import {
   dependencyCondition,
   dependencyRoleIds,
 } from './role-dependencies.ts';
+import {
+  roleListeningPorts,
+  strangerHoldsReadinessPort,
+} from './role-listening-ports.ts';
 import { devStandInstalledUnit } from './role-units.ts';
 
 const READY_POLL_INTERVAL_MS = 500;
@@ -89,6 +93,10 @@ async function roleReadiness(
     READY_PROBE_TIMEOUT_MS,
     role.readiness.headers,
   );
+  if (probe.ok && (await strangerHoldsReadinessPort(role, snapshot, driver)))
+    return answer(
+      `${role.readiness.url} is answered by another program, not by the role`,
+    );
   return answer(
     probe.ok
       ? null
@@ -163,7 +171,8 @@ export async function readyDevStand(input: {
 /** Result of `portsDevStand`: the TCP ports each role's processes listen on now. */
 export interface DevStandPortsResult {
   id: string;
-  roles: Array<{ id: string; unit: string; state: string; ports: number[] }>;
+  /** `ports` is `null` when the machine does not show them to this account. */
+  roles: Array<{ id: string; unit: string; state: string; ports: number[] | null }>;
 }
 
 /** The listening TCP ports of each selected role, read from its cgroup (Linux) or process tree (macOS). */
@@ -201,21 +210,11 @@ export async function portsDevStand(input: {
         const unit = units[index] ?? resolveDevStandRoleUnit(declaration.id, role);
         const snapshot =
           snapshotsByRole !== null ? snapshotsByRole.get(role.id) : snapshots?.get(unit);
-        let ports: number[];
-        if (isDarwin) {
-          ports =
-            snapshot?.mainPid !== null && snapshot?.mainPid !== undefined
-              ? await driver.listeningPortsForPid(snapshot.mainPid)
-              : [];
-        } else {
-          const group = snapshot?.controlGroup;
-          ports = group === undefined ? [] : await driver.listeningPorts(group);
-        }
         return {
           id: role.id,
           unit,
           state: `${snapshot?.activeState ?? 'unknown'}/${snapshot?.subState ?? 'unknown'}`,
-          ports,
+          ports: await roleListeningPorts(snapshot, driver),
         };
       }),
     ),

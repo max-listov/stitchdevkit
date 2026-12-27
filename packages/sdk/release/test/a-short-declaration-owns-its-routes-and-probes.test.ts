@@ -26,7 +26,7 @@ const tree = replayedAppTree(
         domain: { sites },
       }),
     },
-    globs: {},
+    globs: { 'CHANGELOG.md': [] },
     shippingPaths: ['packages'],
   },
   import.meta.dir,

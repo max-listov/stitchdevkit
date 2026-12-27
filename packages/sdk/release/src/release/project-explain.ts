@@ -250,11 +250,7 @@ function deriveExplainMigrations(project: RepositoryReleaseProject):
       ? { ...project.migrations, squashedMigrations }
       : project.migrations;
   }
-  if (
-    squashedMigrations !== undefined &&
-    project.database !== undefined &&
-    policy !== undefined
-  ) {
+  if (squashedMigrations !== undefined && project.database !== undefined && policy) {
     return {
       engine: project.database.adapter.id,
       root: policy.migrationsRoot,

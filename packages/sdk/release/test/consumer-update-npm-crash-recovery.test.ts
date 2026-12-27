@@ -11,7 +11,7 @@ import {
 } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { DEVKIT_PACKAGE_NAME } from '../../src/index.ts';
+import { DEVKIT_PACKAGE_NAME } from '../../src/package-identity.ts';
 import { releaseAfterMinimum } from '../../test/fixtures/suite-fixture.ts';
 import { createNpmUpdateBackup } from '../src/consumer-update/npm-update-backup.ts';
 import {

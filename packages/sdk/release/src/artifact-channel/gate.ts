@@ -1,12 +1,8 @@
 import path from 'node:path';
 import { type CliBuildManifest, compareCliVersions } from 'stitchkit/cli';
+import { commandText, requireExitZero, runFiniteCommand } from '../../../src/command.ts';
 import { isolatedGitEnvironment } from '../../../src/git-environment.ts';
-import {
-  commandText,
-  GitShaSchema,
-  requireExitZero,
-  runFiniteCommand,
-} from '../../../src/index.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import { isStrictlyInside } from '../artifact/project-containment.ts';
 import {
   type RetiredDeploymentHandoff,

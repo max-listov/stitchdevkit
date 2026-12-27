@@ -1,6 +1,10 @@
 import { stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { ignoreMissing, orNullWhenAbsent, readdirOrEmpty } from '../../../src/index.ts';
+import {
+  ignoreMissing,
+  orNullWhenAbsent,
+  readdirOrEmpty,
+} from '../../../src/fs-presence.ts';
 
 /**
  * Delete opaque-cursor files that are past their life, judging each one by the age of its own

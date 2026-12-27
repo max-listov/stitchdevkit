@@ -62,6 +62,13 @@ import type {
   UnitsSectionDataWriter,
 } from '../src/node/snapshot/section-contracts-extra.ts';
 
+import {
+  NodeReleaseHistoryPageContract,
+  NodeReleaseHistoryPageSchema,
+  type NodeReleaseHistoryPageWriter,
+  NodeReleaseHistoryPageWriterSchema,
+} from '../src/release-history/contract.ts';
+
 const CONTRACTS_DIR = path.resolve(import.meta.dir, '../../../../contracts/node');
 const SAMPLE_SHA = 'a'.repeat(40);
 const SAMPLE_DIGEST = 'b'.repeat(64);
@@ -106,6 +113,63 @@ interface SampleSectionPayloads {
   scheduled: ScheduledSectionDataWriter;
   units: UnitsSectionDataWriter;
 }
+
+const releasesPage = (): NodeReleaseHistoryPageWriter =>
+  NodeReleaseHistoryPageWriterSchema.parse({
+    schema: 'release-history/v1',
+    releases: [
+      {
+        id: '0b79d089-178c-46dd-b310-a8241ac19bed',
+        kind: 'publication',
+        identity: {
+          schemaVersion: 1,
+          kind: 'publication',
+          projectId: 'kit',
+          registry: 'npm',
+          packageName: 'kit',
+        },
+        version: '1.4.0',
+        tag: 'v1.4.0',
+        sha: SAMPLE_SHA,
+        previousSha: null,
+        command: null,
+        attemptNumber: null,
+        outcome: 'failed',
+        stage: 'npm',
+        reason: 'no token',
+        actor: { kind: 'human', name: 'Release Owner' },
+        startedAt: SAMPLE_NOW,
+        updatedAt: SAMPLE_NOW,
+        finishedAt: SAMPLE_NOW,
+        durationMs: 5,
+        stages: [{ name: 'npm', state: 'failed', durationMs: 5 }],
+        availability: { status: 'measured', interruptionMs: 0 },
+        timing: {
+          scope: 'full-pipeline',
+          gateMs: 1,
+          buildMs: null,
+          publishMs: 5,
+          deployMs: null,
+          totalMs: 6,
+        },
+        migrations: { status: 'none', count: 0, names: [], reason: null },
+        recovery: { state: 'not-needed', reasons: [] },
+        commitSubject: 'feat: one',
+        node: null,
+        transferred: { from: 'the old keeper', at: SAMPLE_NOW },
+        summary: null,
+        purpose: null,
+        contents: [{ unit: 'kit', version: '1.4.0', summary: null, notes: '- one' }],
+        workItems: [{ repositoryId: 'owner/kit', workItemId: 'one' }],
+      },
+    ],
+    total: 1,
+    nextCursor: null,
+    mark: 'rhm1_bWFyaw',
+    continued: true,
+    completeSince: SAMPLE_NOW,
+    oldestAt: SAMPLE_NOW,
+  });
 
 function sampleSections() {
   const cursor = formatNodeEventCursor(SAMPLE_EPOCH, 12);
@@ -272,6 +336,10 @@ function sampleSections() {
               memoryCurrentBytes: { status: 'available', reason: 'systemd-cgroup' },
             },
           },
+          raised: null,
+          shortPlace: false,
+          usualMs: null,
+          outOfTurn: null,
         },
       ],
       queued: [],
@@ -648,6 +716,44 @@ describe('node contract dual-projection evolution rules', () => {
     ).toEqual([]);
     expect(validateAgainstReaderJsonDocument(frozenRouteLogs, routeLogsPage)).toEqual([]);
     expect(NodeRouteLogsPageSchema.safeParse(routeLogsPage).success).toBe(true);
+
+    const frozenReleases = await loadFrozenSchema('release-history.v1.reader.json');
+    expect(
+      checkReaderSchemaEvolution(
+        frozenReleases,
+        freezeReaderJsonDocument('release-history/v1', NodeReleaseHistoryPageContract),
+      ),
+    ).toEqual([]);
+    expect(validateAgainstReaderJsonDocument(frozenReleases, releasesPage())).toEqual([]);
+  });
+
+  test('a page of releases from a later node is read: its outcomes, its actors and its fields are open', () => {
+    const page = releasesPage();
+    const [release] = page.releases;
+    const later = NodeReleaseHistoryPageSchema.parse({
+      ...page,
+      tide: 'high',
+      releases: [
+        {
+          ...release,
+          outcome: 'handed-back',
+          actor: { kind: 'robot', name: 'one' },
+          stages: [{ name: 'npm', state: 'skipped', durationMs: null, why: 'none' }],
+          recovery: { state: 'handed-over', reasons: ['a-later-reason'] },
+        },
+      ],
+    });
+    expect(later.releases).toMatchObject([
+      {
+        outcome: { value: 'unknown', raw: 'handed-back' },
+        actor: { kind: 'unknown' },
+        stages: [{ name: 'npm', state: { value: 'unknown', raw: 'skipped' } }],
+        recovery: { state: { value: 'unknown', raw: 'handed-over' } },
+      },
+    ]);
+    expect(
+      NodeReleaseHistoryPageWriterSchema.safeParse({ ...page, tide: 1 }).success,
+    ).toBe(false);
   });
 
   test('additive field and new openEnum value pass old reader, while removing a field or expanding closed condition fails', async () => {

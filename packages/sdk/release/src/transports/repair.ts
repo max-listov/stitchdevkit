@@ -1,6 +1,8 @@
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import { canonicalJson, fileSha256, GitShaSchema } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { fileSha256 } from '../../../src/file-sha256.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { releaseRuntimeRoot } from '../contract/project-schema.ts';
 import {
@@ -9,6 +11,7 @@ import {
   STAGE_OUTPUT_MAX_BYTES,
   STAGE_QUERY_TIMEOUT_MS,
 } from '../engine/command.ts';
+import { operatorLine } from '../engine/command-output.ts';
 import { DEPLOY_LOCK_NAME } from '../engine/layout.ts';
 import { assertReleaseMovesForward } from '../product/production-forwardness.ts';
 import {
@@ -339,7 +342,7 @@ export async function repairProjectHistory(
       `⚠ origin/${branch} is ${originSha ? originSha.slice(0, 7) : 'unreadable'}, not ${source.sha.slice(0, 7)} — publish the rewrite with: git push --force-with-lease origin ${branch}`,
     );
   }
-  console.log(`✓ production mirror realigned: ${branch} → ${source.sha.slice(0, 7)}`);
+  operatorLine(`✓ production mirror realigned: ${branch} → ${source.sha.slice(0, 7)}`);
   return { branch, sha: source.sha, originAligned };
 }
 
@@ -431,7 +434,7 @@ export async function reanchorEquivalentProductionHistory(
   if (realignedSha !== source.sha) {
     throw new Error(`Equivalent-history re-anchor moved mirror to ${realignedSha}`);
   }
-  console.log(
+  operatorLine(
     `✓ production lineage re-anchored: runtime ${identity.runtimeSha.slice(0, 7)} → history ${replacementSha.slice(0, 7)}`,
   );
   return {

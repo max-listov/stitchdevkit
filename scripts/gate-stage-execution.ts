@@ -4,7 +4,7 @@ import {
   type ambientEnvironmentWith,
   runFiniteCommand,
   signalExitStatus,
-} from 'stitchdevkit';
+} from '../packages/sdk/src/command.ts';
 import { copyLooseObjects, handToGateAccount } from './gate-account.ts';
 import { captureRunProof } from './gate-freshness-receipt.ts';
 import { readGateRuntime } from './gate-runtime.ts';

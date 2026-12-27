@@ -171,7 +171,7 @@ describe('packed apps-install entrypoint: argv, uid boundary and fail-closed aut
         timeoutMs: COMMAND_TIMEOUT_MS,
       });
       expect(help.exitCode, `${label} --help failed:\n${help.stderr}`).toBe(0);
-      expect(help.stdout, label).toContain('Usage: devkit-apps-install');
+      expect(help.stdout, label).toContain('Usage: devkit apps-install');
       expect(help.stdout, label).toContain('--target-root');
       expect(help.stdout, label).toContain('--expected-authority');
       expect(help.stdout, label).toContain('--node-id');
@@ -199,7 +199,7 @@ describe('packed apps-install entrypoint: argv, uid boundary and fail-closed aut
         timeoutMs: COMMAND_TIMEOUT_MS,
       });
       expect(bareBogus.exitCode, label).toBe(1);
-      expect(bareBogus.stderr, label).toContain('Usage: devkit-apps-install');
+      expect(bareBogus.stderr, label).toContain('Usage: devkit apps-install');
 
       const badAuthorityPath = await runProcess(
         [
@@ -307,7 +307,7 @@ describe('packed apps-install entrypoint: argv, uid boundary and fail-closed aut
         expect(run.stderr).toContain('"revision"');
       } else {
         expect(run.stderr).toContain(
-          'devkit-apps-install requires the host root privilege boundary',
+          'devkit apps-install requires the host root privilege boundary',
         );
       }
     }

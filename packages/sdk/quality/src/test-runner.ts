@@ -82,7 +82,7 @@ export async function countTestFiles(roots: readonly string[]): Promise<number> 
 }
 
 /**
- * `devkit-quality test [paths…] [--workers N] [-- bun test arguments]`.
+ * `devkit quality test [paths…] [--workers N] [-- bun test arguments]`.
  *
  * Always `--parallel=N`, even for one worker, so a file runs in the same kind of
  * isolated worker whatever the machine: a suite that passes on a large host and

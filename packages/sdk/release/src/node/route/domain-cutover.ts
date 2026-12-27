@@ -1,4 +1,4 @@
-import { canonicalJson } from '../../../../src/index.ts';
+import { canonicalJson } from '../../../../src/canonical-serialization.ts';
 import { nginxFileDirectives } from '../nginx/nginx-grammar.ts';
 
 /** Remove exact accepted server names, preserving global directives and every unrelated raw byte. */

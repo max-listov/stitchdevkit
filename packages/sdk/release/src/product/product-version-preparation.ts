@@ -2,7 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { CONSUMER_RECEIPT_PATH } from '../../../src/accountability/schemas.ts';
-import { canonicalJson } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import { parseJsonOrNull } from '../../../src/json-text.ts';
 import { RequestedComponentsSchema } from '../plan/component-selection.ts';
 import {
@@ -57,6 +57,8 @@ type ProductVersionPreparation = { components?: string[] } & (
       sha: string;
       previousVersion: string;
       carriedNotesFrom?: string;
+      /** The commit this one is but for the version and its notes; absent when it holds anything else. */
+      namedSource?: string;
     }
 );
 
@@ -114,6 +116,38 @@ function withVersion(text: string, from: string, to: string): string {
   const pattern = new RegExp(`("version"\\s*:\\s*")${from.replaceAll('.', '\\.')}(")`);
   if (!pattern.test(text)) throw new Error('product-version-manifest-unwritable');
   return text.replace(pattern, `$1${to}$2`);
+}
+
+/** Whether `sha` is `head` with exactly these files written: a commit hook may have changed more. */
+async function holdsOnlyTheWrites(
+  root: string,
+  head: string,
+  sha: string,
+  writes: readonly (readonly [string, string])[],
+): Promise<boolean> {
+  const changes = await productVersionGit(root, [
+    '--no-replace-objects',
+    'diff',
+    '--no-ext-diff',
+    '--no-renames',
+    '--raw',
+    '-z',
+    head,
+    sha,
+  ]);
+  const texts = new Map(writes.map(([file, text]) => [path.relative(root, file), text]));
+  const fields = changes.split('\0').filter(Boolean);
+  for (let at = 0; at < fields.length; at += 2) {
+    const file = fields[at + 1] ?? '';
+    const [mode, newMode, , , change] = (fields[at] ?? '').slice(1).split(' ');
+    const committed = async () =>
+      productVersionGit(root, ['--no-replace-objects', 'show', `${sha}:${file}`], {
+        trim: false,
+      });
+    if (change !== 'M' || mode !== newMode) return false;
+    if (!texts.has(file) || texts.get(file) !== (await committed())) return false;
+  }
+  return true;
 }
 
 export async function prepareProductReleaseVersion(input: {
@@ -370,5 +404,6 @@ export async function prepareProductReleaseVersion(input: {
     sha,
     previousVersion: version,
     ...(carriedNotesFrom ? { carriedNotesFrom } : {}),
+    ...((await holdsOnlyTheWrites(root, head, sha, writes)) ? { namedSource: head } : {}),
   };
 }

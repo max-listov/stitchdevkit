@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { cp, lstat, mkdir, open, realpath, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { lstatOrNull } from '../../../../src/index.ts';
+import { lstatOrNull } from '../../../../src/fs-presence.ts';
+import { operatorLine } from '../command-output.ts';
 import type { ArtifactOperationEvidence } from '../evidence-schema.ts';
 import { createReleaseLayout, type ReleaseLayout } from '../layout.ts';
 import { readReleaseMetadata } from '../metadata.ts';
@@ -190,7 +191,7 @@ export async function reusePreparedOutputs({
         }
         await parent.close();
       }
-      console.log(`✓ materialized reusable build output: ${output}`);
+      operatorLine(`✓ materialized reusable build output: ${output}`);
       artifactOperations.push({
         id: 'reused-output-copy',
         durationMs: Date.now() - copyStartedAt,

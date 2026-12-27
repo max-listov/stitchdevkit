@@ -8,13 +8,9 @@ import {
   FileDigestNonRegularError,
   fileSha256WithStats,
 } from '../../../src/file-sha256.ts';
-import {
-  isMissing,
-  lstatOrNull,
-  orNullWhenAbsent,
-  Sha256HexSchema,
-} from '../../../src/index.ts';
+import { isMissing, lstatOrNull, orNullWhenAbsent } from '../../../src/fs-presence.ts';
 import { errnoCodeOf } from '../../../src/os-errno.ts';
+import { Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import { inspectEntriesWithPool } from './release-retention-pool.ts';
 
 const MAX_DIRECTORY_DEPTH = 1_024;

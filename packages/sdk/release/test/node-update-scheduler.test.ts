@@ -430,8 +430,8 @@ test('Linux keeps its bounded oneshot, cadence, randomized delay and the log rot
   );
   expect(nodeUpdateExitCode({ status: 'held' })).toBe(3);
   expect(nodeUpdateExitCode({ status: 'busy' })).toBe(4);
-  expect(units.service).toContain('TimeoutStartSec=5100');
-  expect(units.service).toContain('TimeoutStopSec=1140');
+  expect(units.service).toContain('TimeoutStartSec=5280');
+  expect(units.service).toContain('TimeoutStopSec=1200');
   /* The rotation of owner logs follows every update run, and its failure is reported by itself, never as the update's. */
   expect(units.service).toContain('ExecStartPost=-/usr/local/bin/node-log-rotate');
   expect(units.service).toContain('ExecStartPost=-/usr/local/bin/node-dev-stand sweep');

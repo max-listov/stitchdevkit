@@ -20,7 +20,7 @@ import {
 import { navigateAppsConsole } from './console-navigation.ts';
 import type { AppsPeerFetcher } from './console-nodes.ts';
 import type { AppsReleaseEntry } from './console-releases.ts';
-import type { AppsHostMetrics, AppsNodeActivity } from './console-telemetry.ts';
+import type { AppsNodeActivity } from './console-telemetry.ts';
 import { createDefaultAppsUnitController } from './console-unit-controller.ts';
 import type { AppsOperator } from './resident-authority.ts';
 import { createAppsTerminalSession } from './terminal-session.ts';
@@ -220,7 +220,6 @@ export async function runAppsConsole(input: {
   readKey?: () => string | null;
   refreshMs?: number;
   maxRefreshes?: number;
-  readHostMetrics?: () => Promise<AppsHostMetrics | undefined>;
   readNodeActivity?: (
     options?: HostAppsReadOptions,
   ) => Promise<AppsNodeActivity | undefined>;
@@ -373,20 +372,12 @@ export async function runAppsConsole(input: {
       ? // tolerates: optional node-activity telemetry failure never blocks primary inventory display.
         input.readNodeActivity({ signal, timeoutMs: 3_500 }).catch(() => undefined)
       : Promise.resolve(undefined);
-    const hostTask = input.readHostMetrics
-      ? // tolerates: optional host telemetry failure leaves host strip omitted without failing inventory.
-        input.readHostMetrics().catch(() => undefined)
-      : Promise.resolve(undefined);
-    void Promise.all([snapshotTask, activityTask, hostTask])
-      .then(([snapshot, activity, hostMetrics]) => {
+    void Promise.all([snapshotTask, activityTask])
+      .then(([snapshot, activity]) => {
         if (done || signal.aborted) return;
         if (input.readNodeActivity) {
           if (activity !== undefined) model.nodeActivity = activity;
           else delete model.nodeActivity;
-        }
-        if (input.readHostMetrics) {
-          if (hostMetrics !== undefined) model.hostMetrics = hostMetrics;
-          else delete model.hostMetrics;
         }
         syncDimensions();
         reconcileAppsCollection(model, snapshot);

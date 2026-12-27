@@ -1,12 +1,11 @@
 import { z } from 'zod';
-import { MAX_COMMAND_TIMEOUT_MS } from '../../../src/command.ts';
 import {
-  CommandStartError,
   declaredEnvironment,
-  overranCommandBound,
-  parseJsonOrNull,
+  MAX_COMMAND_TIMEOUT_MS,
   runFiniteCommand,
-} from '../../../src/index.ts';
+} from '../../../src/command.ts';
+import { CommandStartError, overranCommandBound } from '../../../src/command-error.ts';
+import { parseJsonOrNull } from '../../../src/json-text.ts';
 import { commandEnvironment } from '../engine/command.ts';
 import {
   isJournalctlEmptyNamespaceExit,

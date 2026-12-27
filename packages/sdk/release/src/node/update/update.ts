@@ -2,13 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
+import { nodeTargetRoot } from '../../../../src/node-target-root.ts';
 import {
-  compareSemanticVersions,
   readOriginRevisionFloor,
   replicateReleaseOrigin,
-  withRunScratch,
-} from '../../../../src/index.ts';
-import { nodeTargetRoot } from '../../../../src/node-target-root.ts';
+} from '../../../../src/release-origin-replica.ts';
+import { withRunScratch } from '../../../../src/run-scratch.ts';
+import { compareSemanticVersions } from '../../../../src/semantic-version.ts';
 import { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
 import { NodeStateLockTimeoutError, withNodeStateLock } from '../state-lock.ts';
 import {

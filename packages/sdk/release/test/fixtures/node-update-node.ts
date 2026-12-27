@@ -35,7 +35,7 @@ export async function configured(version = '1.0.0') {
     publicKeyPath: node.publicKeyPath,
   });
   await writeFile(
-    path.join(node.targetRoot, 'etc/stitchdevkit/apps-profile.json'),
+    path.join(node.targetRoot, 'etc/stitchdevkit/profile.json'),
     JSON.stringify(
       HostAppsProfileSchema.parse({
         schema: 'host-apps-profile/v1',

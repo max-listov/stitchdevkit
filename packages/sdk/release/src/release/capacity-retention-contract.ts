@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Sha256HexSchema, UtcInstantSchema } from '../../../src/index.ts';
+import { Sha256HexSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
 
 export const RetentionArtifactClassSchema = z.enum([
   'release',
@@ -50,26 +50,6 @@ const ByteBudgetSchema = z
   .refine((budget) => budget.lowBytes <= budget.highBytes, {
     error: 'retention low byte budget must not exceed high byte budget',
   });
-
-/**
- * What a node lets any project keep of its releases, whatever the project declares.
- *
- * The number a project declares is its wish; a node's disk is a fact. Where both speak the smaller
- * stands, so a project that declares four on a node that holds two keeps two, and the report says so.
- * One means the window holds the serving release alone; a generation a pin holds (a rollback target the
- * runtime manifest names, a process bound to it) stays and is reported.
- *
- * The node states it in `release-retention.json` beside its profile, not in the profile: every engine of
- * every project on the node reads the profile strictly, and a field only the newest engine knows would
- * stop the releases of the rest.
- */
-export const NodeReleaseRetentionSchema = z.strictObject({
-  schema: z.literal('release-retention/v1'),
-  maxGenerations: z.number().int().min(1).max(10),
-});
-
-/** The file beside the node profile that holds it. */
-export const NODE_RELEASE_RETENTION_FILE = 'release-retention.json';
 
 export const CapacityRetentionPolicySchema = z
   .strictObject({

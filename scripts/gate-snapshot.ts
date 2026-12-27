@@ -3,14 +3,16 @@ import type { Stats } from 'node:fs';
 import { chmod, copyFile, cp, lstat, mkdir, readFile, readlink } from 'node:fs/promises';
 import path from 'node:path';
 import {
-  commandText,
   gateInputDigest,
-  isMissing,
+  trackedFiles,
+} from '../packages/sdk/src/accountability/digests.ts';
+import {
+  ambientEnvironmentWithoutInspector,
+  commandText,
   requireExitZero,
   runFiniteCommand,
-} from 'stitchdevkit';
-import { trackedFiles } from '../packages/sdk/src/accountability/digests.ts';
-import { ambientEnvironmentWithoutInspector } from '../packages/sdk/src/command.ts';
+} from '../packages/sdk/src/command.ts';
+import { isMissing } from '../packages/sdk/src/fs-presence.ts';
 import { withGateUmask } from './gate-umask.ts';
 
 /**

@@ -68,7 +68,7 @@ describe('host devkit run subcommand', () => {
     expect(code).toBe(64);
   });
 
-  test('parses --memory-mb for devkit-run and rejects invalid or --observe-only combinations', () => {
+  test('parses --memory-mb for devkit run and rejects invalid or --observe-only combinations', () => {
     const parsed = parseRunArguments([
       '--label',
       'quick-check',

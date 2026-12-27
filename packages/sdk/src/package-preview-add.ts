@@ -60,7 +60,9 @@ import {
   pinOverride,
   rootsResolving,
   strayCopiesOf,
+  unreadableLocksOf,
 } from './package-preview-pins.ts';
+import { type PreviewedRules, rebuildPreviewedRules } from './package-preview-rules.ts';
 import { withRunScratch } from './run-scratch.ts';
 import { SemanticVersionSchema } from './semantic-version.ts';
 
@@ -242,8 +244,8 @@ async function assertNotSymlink(file: string, label: string): Promise<void> {
 /**
  * Install the archive of any family package (including `stitchdevkit`) into the consumer at
  * `consumerRoot`, packed from its working tree or handed over as a `.tgz`: under `vendor/<slug>/`,
- * every manifest that declares the package pointed at it, `overrides.<name>` pinning every copy in
- * each install root, and `.devkit/previews/<slug>.json` naming its bytes and source.
+ * every manifest that declares the package pointed at it (none, when it only comes through another
+ * package), `overrides.<name>` pinning every copy in each install root, and `.devkit/previews/<slug>.json` naming its bytes and source.
  */
 export async function previewPackage(input: {
   consumerRoot: string;
@@ -264,6 +266,8 @@ export async function previewPackage(input: {
   warnings: string[];
   /** Manifests that declare the package and that nothing installs: left as they are. */
   skipped: string[];
+  /** The linter rules of the project, written again when the package is DevKit. */
+  rules: PreviewedRules | null;
 }> {
   const root = path.resolve(input.consumerRoot);
   return withRunScratch({ prefix: 'devkit-package-preview' }, async (scratch) => {
@@ -277,16 +281,27 @@ export async function previewPackage(input: {
     const { name } = archived;
     const declarations = await declarationsOf(root, name);
     const skipped = await skippedDeclarationsOf(root, name);
-    if (declarations.length === 0)
-      throw new Error(
-        `package-preview-undeclared: no manifest of ${root} declares ${name}${skipped.length === 0 ? '' : ` except ${skipped.join(', ')}, which is no workspace member and has no bun.lock`}`,
-      );
-    const slug = packagePreviewSlug(name);
     const pinned = await rootsResolving(
       root,
       name,
       declarations.map((one) => one.file),
     );
+    /* A package nobody declares still arrives through another one, and then its override is the whole preview.
+     * A consumer runs DevKit by its own declaration, so DevKit needs one. */
+    if (
+      declarations.length === 0 &&
+      (pinned.length === 0 || name === DEVKIT_PACKAGE_NAME)
+    )
+      throw new Error(
+        `package-preview-undeclared: no manifest of ${root} declares ${name}${name === DEVKIT_PACKAGE_NAME ? '' : ' and no bun.lock of it holds a copy'}${skipped.length === 0 ? '' : ` except ${skipped.join(', ')}, which is no workspace member and has no bun.lock`}`,
+      );
+    /* Said before anything is installed, and by a run without `--confirm` as well. */
+    const unreadable = await unreadableLocksOf(root, name);
+    if (unreadable.length > 0)
+      throw new Error(
+        `package-preview-lock-unreadable: ${unreadable.join('; ')}; restore it, or delete it and run bun install, then preview again. Nothing was changed`,
+      );
+    const slug = packagePreviewSlug(name);
     const foreign = (
       await Promise.all(
         pinned.map((installRoot) =>
@@ -330,7 +345,8 @@ export async function previewPackage(input: {
       source: archived.source,
       installedAt: new Date().toISOString(),
     });
-    if (!input.confirm) return { status: 'dry-run', receipt, warnings, skipped };
+    if (!input.confirm)
+      return { status: 'dry-run', receipt, warnings, skipped, rules: null };
 
     const directory = path.join(root, VENDOR_DIR_REL, slug);
     const previewsDir = path.join(root, PACKAGE_PREVIEW_DIR_REL);
@@ -489,6 +505,7 @@ export async function previewPackage(input: {
       }
     }
     await cleanupLegacyFormsForPackage(root, name);
-    return { status: 'previewed', receipt, warnings, skipped };
+    const rules = await rebuildPreviewedRules(root, name);
+    return { status: 'previewed', receipt, warnings, skipped, rules };
   });
 }

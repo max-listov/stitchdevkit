@@ -11,6 +11,7 @@ import type { ReleaseProject, RepositoryReleaseProject } from '../contract/proje
 import { releaseRuntimeRoot } from '../contract/project-schema.ts';
 import { assertBindingRoot } from '../process/process-binding-runtime.ts';
 import { describeAttemptFailure } from './attempt.ts';
+import { operatorLine } from './command-output.ts';
 import type { RehearsalReceipt } from './evidence-schema.ts';
 import { createReleaseLayout } from './layout.ts';
 import type { ReleaseOptions } from './options-schema.ts';
@@ -231,7 +232,7 @@ export async function prepareHostRequirements(
           { cause: error },
         );
       }
-      console.log(
+      operatorLine(
         `→ optional host capability ${requirement.id} could not be prepared: ${describeAttemptFailure(error)}`,
       );
     }

@@ -1,12 +1,9 @@
 import { appendFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
-import {
-  canonicalDigest,
-  lstatOrNull,
-  mkdirExactMode,
-  readTextOrNull,
-} from '../../../../src/index.ts';
+import { canonicalDigest } from '../../../../src/canonical-json.ts';
+import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
+import { lstatOrNull, readTextOrNull } from '../../../../src/fs-presence.ts';
 import { underNodeRoot } from '../../../../src/node-target-root.ts';
 import type { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
 import type { HostAppsProfile } from '../../host-apps/profile.ts';

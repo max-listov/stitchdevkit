@@ -36,7 +36,7 @@ import { readNodeRunPolicy } from '../node/run-policy.ts';
 import { readNodeRunProgress } from './node-progress.ts';
 import { type NodeQueueHolder, readNodeQueue } from './node-queue.ts';
 
-/** A development stand declared pausable in `release-memory.json`, with the machine's stated reason. */
+/** A development stand declared pausable in `pause-stands`, with the machine's stated reason. */
 export const NodeMemoryPauseConfiguredStandSchema =
   NodeMemoryPauseConfiguredStandContract.writer;
 export type NodeMemoryPauseConfiguredStand = z.infer<

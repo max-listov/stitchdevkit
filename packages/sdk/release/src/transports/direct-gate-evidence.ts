@@ -1,14 +1,12 @@
 import { statfs } from 'node:fs/promises';
 import path from 'node:path';
-import {
-  canonicalDigest,
-  describeSweptRunScratch,
-  fileSha256,
-  type GateToolIdentity,
-  gateToolIdentity,
-  mkdirExactMode,
-  withRunScratch,
-} from '../../../src/index.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { fileSha256 } from '../../../src/file-sha256.ts';
+import { gateToolIdentity } from '../../../src/gate-attestation.ts';
+import type { GateToolIdentity } from '../../../src/gate-tool-identity.ts';
+import { withRunScratch } from '../../../src/run-scratch.ts';
+import { describeSweptRunScratch } from '../../../src/run-scratch-sweep.ts';
 import { runLocalBuildResourceCheck } from '../build/build-resource-context.ts';
 import { createLocalReleaseMemoryReclaimer } from '../build/local-memory-pause.ts';
 import {
@@ -24,6 +22,7 @@ import {
   STAGE_OUTPUT_MAX_BYTES,
   STAGE_QUERY_TIMEOUT_MS,
 } from '../engine/command.ts';
+import { operatorLine } from '../engine/command-output.ts';
 import { gateStateEnvironment } from '../engine/gate-state.ts';
 import {
   type TransportGateEvidence,
@@ -173,7 +172,7 @@ export async function executeDirectSourceGateRun(input: {
             withRunScratch(
               {
                 prefix: DIRECT_GATE_SCRATCH_PREFIX,
-                onSweep: (swept) => console.log(`→ ${describeSweptRunScratch(swept)}`),
+                onSweep: (swept) => operatorLine(`→ ${describeSweptRunScratch(swept)}`),
                 onCleanupOperation: (operation) => operations.push(operation),
               },
               (scratch) => {

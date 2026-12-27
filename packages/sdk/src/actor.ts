@@ -50,6 +50,25 @@ export const StrictActorSchema = z.discriminatedUnion('kind', [
   z.strictObject(UnknownActorShape),
 ]);
 
+/** The actor of a record after one more word about it: a named actor is not forgotten for an unknown one. */
+export function knownActor(
+  earlier: Actor | undefined,
+  later: Actor | undefined,
+): Actor | undefined {
+  if (later === undefined) return earlier;
+  return earlier !== undefined && earlier.kind !== 'unknown' && later.kind === 'unknown'
+    ? earlier
+    : later;
+}
+
+/** Where an actor is found, for a line that names it: its address before its kind; `null` when nothing identified it. */
+export function actorAddress(actor: Actor | null): string | null {
+  if (actor === null || actor.kind === 'unknown') return null;
+  if (actor.kind === 'human') return actor.name;
+  if (actor.kind === 'ci') return actor.actor ?? actor.provider;
+  return actor.address ?? actor.title ?? actor.harness;
+}
+
 const ALLOWED_SPEC_KEYS = new Set([
   'kind',
   'harness',

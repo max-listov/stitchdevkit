@@ -1,12 +1,10 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
 import { copyFile, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import {
-  ConsumerReceiptSchema,
-  fileSha256,
-  PackageArtifactManifestSchema,
-} from 'stitchdevkit';
+import { ConsumerReceiptSchema } from '../packages/sdk/src/accountability/schemas.ts';
 import { createConsumerUpdatePlan } from '../packages/sdk/src/consumer-update/plan.ts';
+import { fileSha256 } from '../packages/sdk/src/file-sha256.ts';
+import { PackageArtifactManifestSchema } from '../packages/sdk/src/package-artifact.ts';
 import {
   createTestOrigin,
   type TestOrigin,

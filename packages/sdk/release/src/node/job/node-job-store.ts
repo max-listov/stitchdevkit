@@ -2,8 +2,8 @@ import { readdir, readFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
-import { isMissing } from '../../../../src/fs-presence.ts';
-import { ignoreMissing, mkdirExactMode, readdirOrEmpty } from '../../../../src/index.ts';
+import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
+import { ignoreMissing, isMissing, readdirOrEmpty } from '../../../../src/fs-presence.ts';
 import { withKernelFileLock } from '../../system/kernel-file-lock.ts';
 import { type NodeJob, NodeJobSchema } from './node-job-contract.ts';
 

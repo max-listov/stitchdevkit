@@ -1,4 +1,4 @@
-import { canonicalJson } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import type { BuildResourceLimits } from '../build/build-resource-limits.ts';
 import type { ReleaseGateCommand } from '../contract/commands.ts';
 import {

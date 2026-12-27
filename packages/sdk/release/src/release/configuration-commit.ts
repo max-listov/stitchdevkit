@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { sha256Hex } from '../../../src/canonical-json.ts';
-import { GitShaSchema } from '../../../src/index.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import {
   REPOSITORY_CONTENT_MAX_BYTES,
   runStageCommand,
@@ -57,7 +57,7 @@ async function runnerProjectFiles(input: { runner: ReleaseRunnerSource; sha?: st
  * A runner generated from the declaration stands where a runner file would. A commit that still
  * holds that file releases, from a clean checkout of itself, through the file; deleted only in the
  * working tree, the deploy would ship the generated runner as the behaviour of a commit that names
- * another one, and `devkit-release` would refuse a clean checkout of it.
+ * another one, and `devkit release` would refuse a clean checkout of it.
  */
 async function assertCommitKeepsNoRunnerFile(context: {
   git: (args: string[]) => Promise<{ stdout: string }>;

@@ -3,13 +3,11 @@ import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
 import { AbsolutePathSchema, isAbsolutePath } from '../../../src/absolute-path.ts';
-import {
-  canonicalJson,
-  GitShaSchema,
-  mkdirExactMode,
-  parseJsonOrNull,
-  withRunScratch,
-} from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { parseJsonOrNull } from '../../../src/json-text.ts';
+import { withRunScratch } from '../../../src/run-scratch.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import {
   type ReleaseObservationIdentity,
   ReleaseObservationIdentitySchema,

@@ -1,7 +1,10 @@
 import { rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { commandText, runFiniteCommand } from 'stitchdevkit';
-import { ambientEnvironmentWithoutInspector } from '../packages/sdk/src/command.ts';
+import {
+  ambientEnvironmentWithoutInspector,
+  commandText,
+  runFiniteCommand,
+} from '../packages/sdk/src/command.ts';
 import { runPackagedRuntimeOwnerSmoke } from './packaged-runtime-owner-smoke.ts';
 
 /** Every command of the packaged smoke finishes inside its own deadline; an install and a build are the longest. */

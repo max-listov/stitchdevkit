@@ -1,15 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import {
   artifactTargetMismatch,
   computeArtifactIdentity,
 } from '../src/artifact/hermetic-artifact.ts';
-import {
-  BUILD_RESOURCE_POLICY_FILE,
-  BuildResourcePolicySchema,
-} from '../src/build/build-resource-policy.ts';
+import { BuildResourcePolicySchema } from '../src/build/build-resource-contract.ts';
 import type { ReleaseCommand } from '../src/contract/command-schema.ts';
 import type { ReleaseProject } from '../src/contract/project.ts';
 import { assertAnchoredCopySupported } from '../src/engine/stages/prepare-tree.ts';
@@ -28,6 +25,7 @@ import {
   readNodeExecutionCapability,
 } from '../src/system/execution-capability.ts';
 import { boundReleaseProject } from './fixtures/bound-release-project.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 const tempRoot = temporaryRoots();
@@ -355,23 +353,20 @@ describe('reading the capability of this host', () => {
     const profile = path.join(root, 'profile.json');
     await mkdir(root, { recursive: true });
     if (policy)
-      await writeFile(
-        path.join(root, BUILD_RESOURCE_POLICY_FILE),
-        JSON.stringify(
-          BuildResourcePolicySchema.parse({
-            memoryMb: 512,
-            servingMemoryMb: 512,
-            cpuPercent: 100,
-            tasksMax: 32,
-            waitSeconds: 1,
-            runSeconds: 1,
-            defaultClass: 'small',
-            classes: {
-              small: { memoryMb: 512, cpuPercent: 100, tasksMax: 32, slots: 1 },
-            },
-          }),
-        ),
-      );
+      await writeNodeSettings(root, {
+        'build-resources': BuildResourcePolicySchema.parse({
+          memoryMb: 512,
+          servingMemoryMb: 512,
+          cpuPercent: 100,
+          tasksMax: 32,
+          waitSeconds: 1,
+          runSeconds: 1,
+          defaultClass: 'small',
+          classes: {
+            small: { memoryMb: 512, cpuPercent: 100, tasksMax: 32, slots: 1 },
+          },
+        }),
+      });
     return profile;
   }
 
@@ -506,21 +501,18 @@ describe('what a node states about itself when no project asks', () => {
       (await readNodeExecutionCapability({ profileFile, host: LINUX })).nodeBuildPolicy,
     ).toBe('not-configured');
     await mkdir(root, { recursive: true });
-    await writeFile(
-      path.join(root, BUILD_RESOURCE_POLICY_FILE),
-      JSON.stringify(
-        BuildResourcePolicySchema.parse({
-          memoryMb: 512,
-          servingMemoryMb: 512,
-          cpuPercent: 100,
-          tasksMax: 32,
-          waitSeconds: 1,
-          runSeconds: 1,
-          defaultClass: 'small',
-          classes: { small: { memoryMb: 512, cpuPercent: 100, tasksMax: 32, slots: 1 } },
-        }),
-      ),
-    );
+    await writeNodeSettings(root, {
+      'build-resources': BuildResourcePolicySchema.parse({
+        memoryMb: 512,
+        servingMemoryMb: 512,
+        cpuPercent: 100,
+        tasksMax: 32,
+        waitSeconds: 1,
+        runSeconds: 1,
+        defaultClass: 'small',
+        classes: { small: { memoryMb: 512, cpuPercent: 100, tasksMax: 32, slots: 1 } },
+      }),
+    });
     expect(
       (await readNodeExecutionCapability({ profileFile, host: LINUX })).nodeBuildPolicy,
     ).toBe('declared');

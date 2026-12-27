@@ -2,7 +2,7 @@ import { constants } from 'node:fs';
 import { open, opendir } from 'node:fs/promises';
 import path from 'node:path';
 import type { z } from 'zod';
-import { lstatOrNull } from '../../../../../src/index.ts';
+import { lstatOrNull } from '../../../../../src/fs-presence.ts';
 import type { ReleaseObservationIdentity } from '../../../contract/observation.ts';
 import type { HostAppsCatalog } from '../../../host-apps/contract.ts';
 import {

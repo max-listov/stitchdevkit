@@ -8,6 +8,7 @@ import {
 } from '../../../src/command.ts';
 import { nodeTargetRoot } from '../../../src/node-target-root.ts';
 import { runTerminalCommand } from '../../../src/terminal-command.ts';
+import { isJournalctlNoMatchExit } from '../foreign-text/journalctl.ts';
 import {
   parsePropertyRecords,
   parseSystemdRealtimeTimestamp,
@@ -16,7 +17,9 @@ import {
 import { ensureSignedBundle } from '../host-apps/macos-bundle/bundle.ts';
 import { retirePreviousBundle } from '../host-apps/macos-bundle/move.ts';
 import { previousDevkitBundlePaths } from '../host-apps/macos-bundle/paths.ts';
+import { probeLocalPort } from '../node/local-port-ownership.ts';
 import type { ReleaseMemorySystemdProbe } from '../node/policy/release-memory-contract.ts';
+import { NODE_PROFILE_FILE } from '../node/settings/places.ts';
 import {
   type NodeMemoryPauseSnapshot,
   readNodeMemoryPauses,
@@ -41,6 +44,7 @@ import {
   readControlGroupListeningPorts,
   readProcessTreeListeningPortsDarwin,
 } from './listening-ports.ts';
+import { standNodePlaces } from './node-places.ts';
 import type { PosixAccessIdentity } from './ownership.ts';
 import { assertValidPosixIdentitySyntax } from './render.ts';
 
@@ -50,8 +54,6 @@ const DEFAULT_VENDOR_UNIT_DIRS: readonly string[] = [
   '/usr/lib/systemd/system',
   '/lib/systemd/system',
 ];
-const DEFAULT_POLICY_DIR = '/etc/stitchdevkit';
-const DEFAULT_STATE_ROOT = '/var/lib/stitchdevkit/apps';
 
 /** Live systemd properties queried for a DEV stand unit. */
 export interface DevStandSystemdUnitSnapshot {
@@ -81,6 +83,14 @@ export interface DevStandResolvedIdentity extends PosixAccessIdentity {
 }
 
 /** Injectable host seam for systemd/launchd, POSIX identity, policy files, probes, and clocks. */
+/** What an address answered: `status` is `null` when nobody did. */
+interface HttpProbeAnswer {
+  ok: boolean;
+  status: number | null;
+  /** Where a redirect points. */
+  location?: string | null;
+}
+
 export interface DevStandHostDriver {
   platform: NodeJS.Platform;
   homeDir: string;
@@ -120,12 +130,14 @@ export interface DevStandHostDriver {
     url: string,
     timeoutMs: number,
     headers?: Readonly<Record<string, string>>,
-  ) => Promise<{ ok: boolean; status: number | null }>;
+  ) => Promise<HttpProbeAnswer>;
   readMemoryPauses: () => Promise<NodeMemoryPauseSnapshot>;
-  /** The TCP ports the processes of a unit's control group listen on (Linux). */
-  listeningPorts: (controlGroup: string) => Promise<number[]>;
-  /** The TCP ports a process tree rooted at `pid` listens on (macOS). */
-  listeningPortsForPid: (pid: number) => Promise<number[]>;
+  /** Whether anyone on this machine listens on a TCP port. */
+  probePort: (port: number) => Promise<'free' | 'occupied'>;
+  /** The TCP ports the processes of a unit's control group listen on (Linux); `null` when they cannot be seen. */
+  listeningPorts: (controlGroup: string) => Promise<number[] | null>;
+  /** The TCP ports a process tree rooted at `pid` listens on (macOS); `null` when they cannot be seen. */
+  listeningPortsForPid: (pid: number) => Promise<number[] | null>;
   releaseMemoryJudges?: {
     systemd?: ReleaseMemorySystemdProbe;
   };
@@ -198,6 +210,17 @@ export function requireSystemctlZero(outcome: CommandOutcome, label: string): vo
   );
 }
 
+/** Whether a `runJournalctlCapture` that searched the journal found nothing, rather than failed. */
+export function journalSearchFoundNothing(outcome: CommandOutcome): boolean {
+  const text = (channel: 'stdout' | 'stderr') =>
+    commandText(outcome, channel, { trim: false, invalid: 'replace' });
+  return isJournalctlNoMatchExit({
+    exitCode: outcome.exitCode,
+    stdout: text('stdout'),
+    stderr: text('stderr'),
+  });
+}
+
 function rootedDefaultPath(relativePath: string, fallback: string): string {
   const root = nodeTargetRoot({});
   return root === '/' ? fallback : path.join(root, relativePath);
@@ -207,7 +230,7 @@ async function defaultProbeHttp(
   url: string,
   timeoutMs: number,
   headers?: Readonly<Record<string, string>>,
-): Promise<{ ok: boolean; status: number | null }> {
+): Promise<HttpProbeAnswer> {
   try {
     const response = await fetch(url, {
       method: 'GET',
@@ -218,6 +241,7 @@ async function defaultProbeHttp(
     return {
       ok: response.status >= 200 && response.status < 400,
       status: response.status,
+      location: response.headers.get('location'),
     };
   } catch {
     // tolerates: endpoint is still starting; caller retries until readiness timeout expires.
@@ -231,26 +255,19 @@ function resolveDriverPlatformPaths(
   overrides: Partial<DevStandHostDriver>,
 ) {
   const isDarwin = platform === 'darwin';
+  const places = () => standNodePlaces({ platform, homeDir });
   const darwin =
-    overrides.launchdAgentsDir === undefined ||
-    overrides.launchdLogRoot === undefined ||
-    (isDarwin && (overrides.policyDir === undefined || overrides.stateRoot === undefined))
+    overrides.launchdAgentsDir === undefined || overrides.launchdLogRoot === undefined
       ? defaultDarwinLaunchdPaths({ homeDir, ...(isDarwin ? {} : { targetRoot: '/' }) })
       : undefined;
   return {
-    policyDir:
-      overrides.policyDir ??
-      (isDarwin ? darwin?.policyDir : undefined) ??
-      rootedDefaultPath('etc/stitchdevkit', DEFAULT_POLICY_DIR),
+    policyDir: overrides.policyDir ?? places().policyDir,
     systemdUnitDir:
       overrides.systemdUnitDir ??
       (isDarwin
         ? DEFAULT_SYSTEMD_UNIT_DIR
         : rootedDefaultPath('etc/systemd/system', DEFAULT_SYSTEMD_UNIT_DIR)),
-    stateRoot:
-      overrides.stateRoot ??
-      (isDarwin ? darwin?.stateRoot : undefined) ??
-      rootedDefaultPath('var/lib/stitchdevkit/apps', DEFAULT_STATE_ROOT),
+    stateRoot: overrides.stateRoot ?? places().stateRoot,
     launchdAgentsDir: overrides.launchdAgentsDir ?? darwin?.agentsDir ?? '',
     launchdLogRoot: overrides.launchdLogRoot ?? darwin?.logRoot ?? '',
   };
@@ -365,6 +382,7 @@ export function createDefaultDevStandHostDriver(
       overrides.readLaunchdProcessMetrics ?? readLaunchdProcessMetrics,
     followLogFiles: overrides.followLogFiles ?? followLaunchdLogFiles,
     showUnits,
+    probePort: overrides.probePort ?? ((port) => probeLocalPort(port)),
     listeningPorts: overrides.listeningPorts ?? readControlGroupListeningPorts,
     listeningPortsForPid:
       overrides.listeningPortsForPid ?? readProcessTreeListeningPortsDarwin,
@@ -373,10 +391,7 @@ export function createDefaultDevStandHostDriver(
       overrides.readMemoryPauses ??
       (() =>
         readNodeMemoryPauses({
-          profileFile: path.join(
-            policyDir,
-            platform === 'darwin' ? 'profile.json' : 'apps-profile.json',
-          ),
+          profileFile: path.join(policyDir, NODE_PROFILE_FILE),
         })),
     ...(overrides.releaseMemoryJudges !== undefined
       ? { releaseMemoryJudges: overrides.releaseMemoryJudges }
@@ -391,7 +406,7 @@ export function assertSupportedHost(driver: DevStandHostDriver, command: string)
   if (driver.platform !== 'linux' && driver.platform !== 'darwin') {
     throw new DevStandRunnerRefusal(
       'dev-stand-linux-required',
-      `devkit-dev ${command} requires Linux systemd or macOS launchd (current platform: ${driver.platform}); use \`devkit-dev explain\` on unsupported hosts`,
+      `devkit dev ${command} requires Linux systemd or macOS launchd (current platform: ${driver.platform}); use \`devkit dev explain\` on unsupported hosts`,
     );
   }
 }
@@ -408,7 +423,7 @@ export function assertRootForSystemUnitDir(
   ) {
     throw new DevStandRunnerRefusal(
       'dev-stand-root-required',
-      `devkit-dev ${command} requires root privileges to manage units in ${driver.systemdUnitDir}; re-run with sudo`,
+      `devkit dev ${command} requires root privileges to manage units in ${driver.systemdUnitDir}; re-run with sudo`,
     );
   }
 }

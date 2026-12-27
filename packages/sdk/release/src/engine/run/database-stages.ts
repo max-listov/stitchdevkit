@@ -1,4 +1,4 @@
-import { canonicalJson } from '../../../../src/index.ts';
+import { canonicalJson } from '../../../../src/canonical-serialization.ts';
 import { runReleaseGateBatches } from '../../plan/gate-execution.ts';
 import { ReleaseAvailabilityObserver } from '../../release/availability.ts';
 import { withStateLinksAt } from '../candidate-state.ts';
@@ -12,6 +12,7 @@ import { recordDatabaseGates } from '../metadata.ts';
 import type { ReleaseRecoveryReason } from '../recovery-reason.ts';
 import {
   candidateGateStateRoot,
+  databaseGateHandoffEnvironmentFor,
   databaseInspectionContextFor,
   gateEnvironmentFor,
 } from '../release-binding.ts';
@@ -221,6 +222,7 @@ export async function databaseGateStage(
       const evidence = context.gateEvidence;
       const env = {
         ...(await gateEnvironmentFor(options)),
+        ...(await databaseGateHandoffEnvironmentFor(options)),
         ...context.gateProgressEnvironment,
       };
       return withStateLinksAt(layout, candidateGateStateRoot(options), () =>

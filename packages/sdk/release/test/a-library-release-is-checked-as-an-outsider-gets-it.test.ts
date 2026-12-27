@@ -13,9 +13,9 @@ import { sha256Hex } from '../../src/canonical-json.ts';
 import {
   type LibraryReleaseDeclaration,
   libraryDeclarationRefusal,
-  libraryReleaseStages,
-  runLibraryStage,
-} from '../src/library/index.ts';
+} from '../src/library/contract.ts';
+import { runLibraryStage } from '../src/library/release.ts';
+import { libraryReleaseStages } from '../src/library/stage-plan.ts';
 import { sha512Hex, sha512Integrity } from '../src/npm/package-archive.ts';
 import { verifyTrustedNpmPackages } from '../src/npm/verify.ts';
 import {

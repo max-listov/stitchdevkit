@@ -1,9 +1,9 @@
 import { gateAttestationNotice } from '../../../src/consumer-update/gate-attestation-state.ts';
-import { ConsumerUpdateWorkerOutputSchema } from '../../../src/consumer-update/worker-outcome.ts';
+import { requestConsumerUpdateCancellation } from '../../../src/consumer-update/owner-admission.ts';
 import {
   ACTION_REQUIRED_EXIT,
-  requestConsumerUpdateCancellation,
-} from '../../../src/index.ts';
+  ConsumerUpdateWorkerOutputSchema,
+} from '../../../src/consumer-update/worker-outcome.ts';
 import { bunFailureDetail } from '../terminal/bun-failure-detail.ts';
 import {
   actionRequiredDetail,

@@ -1,12 +1,12 @@
 import path from 'node:path';
 import { z } from 'zod';
-import { UtcInstantSchema } from '../../../../src/index.ts';
-import type { RouteTlsDeclaration } from '../../contract/routing.ts';
+import { UtcInstantSchema } from '../../../../src/wire-primitives.ts';
 import {
   runStageCommand,
   STAGE_OUTPUT_MAX_BYTES,
   STAGE_QUERY_TIMEOUT_MS,
 } from '../../engine/command.ts';
+import type { RouteCertificateFiles } from './issued-certificate.ts';
 
 /**
  * The one fact the route contract carried about TLS was `listeners[].tls: true`.
@@ -23,7 +23,12 @@ import {
  * see. Our neighbour fence would fire on a perfectly legitimate renewal unless it
  * is taught which changes are expected.
  */
-const TlsCertificateOwnerSchema = z.enum(['node-owned', 'external', 'none']);
+const TlsCertificateOwnerSchema = z.enum([
+  'node-owned',
+  'external',
+  'node-issued',
+  'none',
+]);
 
 /*
  * The declaration shape lives with every other declaration, in `contract/routing`;
@@ -36,9 +41,10 @@ const TlsCertificateOwnerSchema = z.enum(['node-owned', 'external', 'none']);
  * DevKit does not become an ACME client here. It owns knowing that a certificate
  * exists and when it stops being valid; obtaining one stays outside this
  * boundary, and a node that says `node-owned` is saying "these bytes are mine to
- * point at", not "I will go and get them". The three owners:
+ * point at", not "I will go and get them". The owners:
  *  - node-owned: the node points at these files and reports their validity; it does not issue them;
  *  - external: a renewer owns the bytes and their schedule; the node reads them and expects them to change;
+ *  - node-issued: certbot of the node holds them, asked for by `devkit setup` and renewed by its own timer;
  *  - none: this route serves no TLS, which is a declaration and not an omission.
  */
 
@@ -113,11 +119,26 @@ export function createOpensslCertificateReader(): CertificateReader {
   };
 }
 
+/** Whether the certificate in a file stands for a name. */
+export async function certificateCovers(file: string, domain: string): Promise<boolean> {
+  const outcome = await runStageCommand({
+    command: 'openssl',
+    args: ['x509', '-in', file, '-noout', '-checkhost', domain],
+    cwd: '/',
+    pathPolicy: 'bounded-system',
+    descendants: 'terminate-after-leader',
+    timeoutMs: STAGE_QUERY_TIMEOUT_MS,
+    output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
+  });
+  /* Older openssl exits 0 whatever it found, so the words decide. */
+  return / does match certificate/.test(outcome.stdout);
+}
+
 const DAY_MS = 24 * 60 * 60 * 1_000;
 
 /** Read the certificate a route names, before anything is written. */
 export async function inspectRouteCertificate(input: {
-  tls: RouteTlsDeclaration;
+  tls: RouteCertificateFiles;
   requiresTls: boolean;
   reader?: CertificateReader;
   warningDays?: number;
@@ -168,7 +189,7 @@ export async function inspectRouteCertificate(input: {
  * outside the owned include root stays foreign, and still blocks the reload.
  */
 export function certificatePathsExpectedToChange(
-  tls: RouteTlsDeclaration | null | undefined,
+  tls: RouteCertificateFiles | null | undefined,
 ): string[] {
   if (!tls || tls.owner === 'none') return [];
   return [

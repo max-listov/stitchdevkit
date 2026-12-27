@@ -15,16 +15,15 @@ import {
   streamText,
 } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { until } from '../../../../test/fixtures/until.ts';
+import { until, untilPid } from '../../../../test/fixtures/until.ts';
 import { runtimeBudgetRefusal } from '../src/build/build-resource-command.ts';
 import { buildExecution } from '../src/build/build-resource-context.ts';
+import { BuildResourcePolicySchema } from '../src/build/build-resource-contract.ts';
 import { BUILD_RESOURCE_GUARD } from '../src/build/build-resource-guard.ts';
 import { buildSliceName, buildSystemctl } from '../src/build/build-resource-host.ts';
 import {
-  BuildResourcePolicySchema,
   buildAdmissionFloorMb,
   buildOvercommitMb,
-  buildResourcePolicyFile,
   readBuildResourcePolicy,
 } from '../src/build/build-resource-policy.ts';
 import { withBuildResources } from '../src/build/build-resource-stage.ts';
@@ -45,6 +44,7 @@ import {
   StageLog,
 } from '../src/engine/stage-log.ts';
 import { HostAppsProfileSchema } from '../src/host-apps/profile.ts';
+import { writeNodeSettings } from './fixtures/node-settings.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 const tempRoot = temporaryRoots({
@@ -80,10 +80,9 @@ async function fixture(waitSeconds = 5) {
       stateRoot: path.join(root, 'state'),
     }),
   );
-  await Bun.write(
-    buildResourcePolicyFile(profileFile),
-    JSON.stringify({ ...policy, waitSeconds }),
-  );
+  await writeNodeSettings(path.dirname(profileFile), {
+    'build-resources': { ...policy, waitSeconds },
+  });
   return { root, profileFile };
 }
 
@@ -320,10 +319,9 @@ describe('node build resources', () => {
         () => null,
         (error: unknown) => error,
       );
-      await until(() => Bun.file(childPid).exists());
+      const pid = await untilPid(childPid);
       cancelled = true;
       expect(String(await result)).toContain('cancel-intent');
-      const pid = Number(await readFile(childPid, 'utf8'));
       await until(async () => {
         try {
           const stat = await readFile(`/proc/${pid}/stat`, 'utf8');
@@ -519,9 +517,11 @@ describe('build policy placement', () => {
   test('a node declaring nothing has no policy, and an unreadable one is not silence', async () => {
     const root = await tempRoot('devkit-build-resource-absent-');
     const profileFile = path.join(root, 'profile.json');
-    expect(await readBuildResourcePolicy(profileFile)).toBeNull();
-    await Bun.write(buildResourcePolicyFile(profileFile), '{"memoryMb": 1}');
-    await expect(readBuildResourcePolicy(profileFile)).rejects.toThrow();
+    expect(readBuildResourcePolicy(profileFile)).toBeNull();
+    await writeNodeSettings(root, { 'build-resources': { memoryMb: 1 } });
+    expect(() => readBuildResourcePolicy(profileFile)).toThrow(
+      'node-settings-unreadable',
+    );
   });
 });
 
@@ -585,17 +585,16 @@ describe('admission floor apart from the kill ceiling', () => {
      * requirement it can. Welded, this could never be admitted; separated, it
      * is admitted and still capped at the ceiling.
      */
-    await Bun.write(
-      buildResourcePolicyFile(profileFile),
-      JSON.stringify({
+    await writeNodeSettings(path.dirname(profileFile), {
+      'build-resources': {
         ...policy,
         memoryMb: 8192,
         admitMemoryMb: 64,
         servingMemoryMb: 64,
         waitSeconds: 3,
         classes: { build: { memoryMb: 8192, cpuPercent: 100, tasksMax: 96, slots: 1 } },
-      }),
-    );
+      },
+    });
     const seen = await engineEvidence(() =>
       withBuildResources({ profileFile, assertNotCancelled: async () => {} }, () =>
         runStageCommand({
@@ -630,17 +629,16 @@ describe('a Go runtime inside the frame is told its limit', () => {
           stateRoot: path.join(root, 'state'),
         }),
       );
-      await Bun.write(
-        buildResourcePolicyFile(profileFile),
-        JSON.stringify({
+      await writeNodeSettings(path.dirname(profileFile), {
+        'build-resources': {
           ...policy,
           memoryMb: 1000,
           admitMemoryMb: 64,
           servingMemoryMb: 64,
           waitSeconds: 3,
           classes: { build: { memoryMb: 1000, cpuPercent: 100, tasksMax: 96, slots: 1 } },
-        }),
-      );
+        },
+      });
       const seen = path.join(root, 'seen');
       const framed = (env?: Record<string, string>) =>
         withBuildResources({ profileFile, assertNotCancelled: async () => {} }, () =>
@@ -678,17 +676,16 @@ describe('a run started inside a build scope is counted once', () => {
           stateRoot: path.join(root, 'state'),
         }),
       );
-      await Bun.write(
-        buildResourcePolicyFile(profileFile),
-        JSON.stringify({
+      await writeNodeSettings(path.dirname(profileFile), {
+        'build-resources': {
           ...policy,
           memoryMb: 1000,
           admitMemoryMb: 64,
           servingMemoryMb: 64,
           waitSeconds: 3,
           classes: { build: { memoryMb: 1000, cpuPercent: 100, tasksMax: 96, slots: 1 } },
-        }),
-      );
+        },
+      });
       const seen = path.join(root, 'held.json');
       const probe = `const { heldNodeRun } = await import(${JSON.stringify(import.meta.resolve('../src/node/held-run.ts'))}); await Bun.write(${JSON.stringify(seen)}, JSON.stringify(heldNodeRun()));`;
       await engineEvidence(() =>
