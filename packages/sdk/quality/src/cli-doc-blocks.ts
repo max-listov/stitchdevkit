@@ -18,8 +18,8 @@ const ALLOWED_OPTIONS = new Set([
 ]);
 
 /**
- * `doc-blocks [paths...]`: validate every `base-*` fenced data block in Markdown documents,
- * or emit the canonical JSON Schema catalogue with `--schemas`.
+ * `doc-blocks [paths...]`: validate every built-in and declared fenced data block in Markdown documents
+ * (and refuse retired `base-*` blocks), or emit the canonical JSON Schema catalogue with `--schemas`.
  */
 export const runDocBlocks: CliCommand = async (context) => {
   if (context.options.has('--help') || context.paths.includes('--help')) {

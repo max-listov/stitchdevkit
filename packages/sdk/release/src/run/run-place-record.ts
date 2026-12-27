@@ -9,6 +9,7 @@ import {
   type RunProgressKind,
   RunProgressKindSchema,
 } from '../../../src/run-progress-contract.ts';
+import { removeRunCwd, writeRunCwd } from './run-cwd.ts';
 import { type RunExpected, removeRunExpected, writeRunExpected } from './run-expected.ts';
 import { removeRunNeeds, writeRunNeeds } from './run-needs.ts';
 import { type RunOrigin, removeRunOrigin, writeRunOrigin } from './run-origin.ts';
@@ -139,6 +140,7 @@ export async function writeRunLauncherRecord(
   admissionId: string,
   meta: {
     project?: string | null;
+    cwd?: string | null;
     launchedBy?: WorkOwner;
     kind?: RunProgressKind;
     origin?: RunOrigin;
@@ -148,6 +150,7 @@ export async function writeRunLauncherRecord(
 ): Promise<void> {
   if (
     meta.project === undefined &&
+    !meta.cwd &&
     meta.launchedBy === undefined &&
     meta.kind === undefined &&
     meta.origin === undefined &&
@@ -160,6 +163,7 @@ export async function writeRunLauncherRecord(
     mode: runPlacesDirMode(),
     recursive: true,
   });
+  if (meta.cwd) await writeRunCwd(stateRoot, admissionId, meta.cwd);
   if (meta.origin) await writeRunOrigin(stateRoot, admissionId, meta.origin);
   if (meta.expected) await writeRunExpected(stateRoot, admissionId, meta.expected);
   if (meta.needs && meta.needs.length > 0)
@@ -201,6 +205,7 @@ export async function removeRunLauncherRecord(
   admissionId: string,
 ): Promise<void> {
   await rm(runLauncherFile(stateRoot, admissionId), { force: true });
+  await removeRunCwd(stateRoot, admissionId);
   await removeRunOrigin(stateRoot, admissionId);
   await removeRunExpected(stateRoot, admissionId);
   await removeRunNeeds(stateRoot, admissionId);
@@ -212,6 +217,7 @@ export async function writeRunWaiterMeta(
   waitId: string,
   meta: {
     scope?: z.input<typeof RunWaiterScopeSchema>;
+    cwd?: string | null;
     launchedBy?: WorkOwner;
     kind?: RunProgressKind;
     origin?: RunOrigin;
@@ -225,6 +231,7 @@ export async function writeRunWaiterMeta(
     mode: runPlacesDirMode(),
     recursive: true,
   });
+  if (meta.cwd) await writeRunCwd(stateRoot, waitId, meta.cwd);
   if (meta.origin) await writeRunOrigin(stateRoot, waitId, meta.origin);
   await writeRunExpected(stateRoot, waitId, meta.expected);
   if (meta.needs && meta.needs.length > 0)
@@ -273,6 +280,7 @@ export async function removeRunWaiterMeta(
   waitId: string,
 ): Promise<void> {
   await rm(runWaiterMetaFile(stateRoot, waitId), { force: true });
+  await removeRunCwd(stateRoot, waitId);
   await removeRunOrigin(stateRoot, waitId);
   await removeRunExpected(stateRoot, waitId);
   await removeRunNeeds(stateRoot, waitId);

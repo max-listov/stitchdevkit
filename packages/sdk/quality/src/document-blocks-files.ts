@@ -97,8 +97,8 @@ export function formatDocumentBlockFinding(finding: DocumentBlockFileFinding): s
 
 /**
  * Scan Markdown documents under explicit file/directory targets or a repository's documentation roots
- * and validate every `base-*` fenced block, by the built-in schemas and by `extraSchemas`, which are
- * the ones the repository's passport declares unless given.
+ * and validate every built-in document data block, any retired `base-*` fence (always refused), and
+ * `extraSchemas`, which are the ones the repository's passport declares unless given.
  */
 export async function inspectDocumentBlocks(input: {
   readonly root: string;

@@ -72,6 +72,11 @@ const DELEGATED_HELP_ENTRIES: ReadonlyArray<{
     description: 'Inspect consumer readiness, backlogs, and run-queue scripts [--json].',
   },
   {
+    name: 'doc',
+    description:
+      'Check Markdown document blocks, inline media, and local links, or attach media into <docs>/assets/<doc>/ (<check|attach>) [--json].',
+  },
+  {
     name: 'verify',
     description:
       'Verify installed DevKit release, signed release, or run declared gates [--gate].',

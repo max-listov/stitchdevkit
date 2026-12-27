@@ -3,8 +3,11 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import { loadOnDemand } from '../../src/load-on-demand.ts';
-import { isBaseBlock, isKnownDocumentBlock } from './document-blocks/check.ts';
+import { isKnownDocumentBlock } from './document-blocks/check.ts';
 import { PASSPORT_FILE, type Passport } from './passport-schema.ts';
+
+const CUSTOM_BLOCK_NAME_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+const RETIRED_BASE_PREFIX = 'base-';
 
 /** What a schema is asked for. The project parses with its own copy of Zod, so no class is compared. */
 const SchemaShape = z.custom<z.ZodType>(
@@ -18,15 +21,33 @@ const DeclaredModuleSchema = z.object({
   documentBlockSchemas: z
     .record(z.string(), SchemaShape)
     .superRefine((schemas, context) => {
-      for (const name of Object.keys(schemas))
-        if (!isBaseBlock(name) || isKnownDocumentBlock(name))
+      for (const name of Object.keys(schemas)) {
+        if (name.startsWith(RETIRED_BASE_PREFIX)) {
           context.addIssue({
             code: 'custom',
             path: [name],
-            message: isKnownDocumentBlock(name)
-              ? 'is a block this package defines'
-              : 'is not a base-* block',
+            message: 'must not use the retired "base-" prefix',
           });
+        } else if (isKnownDocumentBlock(name)) {
+          context.addIssue({
+            code: 'custom',
+            path: [name],
+            message: 'is a block this package defines',
+          });
+        } else if (name === 'records') {
+          context.addIssue({
+            code: 'custom',
+            path: [name],
+            message: 'is reserved for generic hyphenated records blocks',
+          });
+        } else if (!CUSTOM_BLOCK_NAME_PATTERN.test(name)) {
+          context.addIssue({
+            code: 'custom',
+            path: [name],
+            message: 'must be lowercase ASCII letters, digits, and single hyphens',
+          });
+        }
+      }
     }),
 });
 
@@ -60,7 +81,7 @@ export async function declaredDocumentBlocks(
   const parsed = DeclaredModuleSchema.safeParse(loaded);
   if (!parsed.success)
     throw new Error(
-      `${said} must export documentBlockSchemas, a record of base-* names to Zod schemas: ${z.prettifyError(parsed.error)}`,
+      `${said} must export documentBlockSchemas, a record of lowercase block names (without the retired "base-" prefix) to Zod schemas: ${z.prettifyError(parsed.error)}`,
     );
   return parsed.data.documentBlockSchemas;
 }

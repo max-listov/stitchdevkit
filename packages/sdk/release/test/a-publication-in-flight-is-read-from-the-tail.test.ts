@@ -10,6 +10,10 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { roots } from '../src/node/observation/observation-journal-layout.ts';
 import { declarePublicationCandidateLocked } from '../src/publication/candidate-observer.ts';
 import {
+  conductPublication,
+  publicationObserveArgv,
+} from '../src/publication/conductor.ts';
+import {
   appendPublicationEvent,
   type PublicationRunDeclaration,
   type PublicationTransition,
@@ -17,6 +21,7 @@ import {
 import { runPublicationObserve } from '../src/publication/observe-cli.ts';
 import type { PublicationPublisher } from '../src/publication/publisher-contract.ts';
 import { publisherEnvironment } from '../src/publication/publisher-process.ts';
+import { readPublicationRuns } from '../src/publication/runs-read.ts';
 import {
   AGENT_ACTOR,
   makeDeclaration,
@@ -301,5 +306,99 @@ describe('a journal that cannot be read is not an empty one', () => {
       status: 'unavailable',
       reason: 'journal-unreadable',
     });
+  });
+
+  test('carries checkout cwd from conductPublication and publication-observe --cwd, and reads older records without cwd as null', async () => {
+    const root = await tempRoot('node-publications-cwd-');
+    const repoDir = await tempRoot('node-publications-repo-');
+
+    /* Legacy record without cwd reads cleanly with cwd: null. */
+    const legacy = declared({ version: '1.0.0', sha: 'f'.repeat(40) });
+    await record(root, legacy, 'gate', '10:00:00');
+    const legacyShown = await read(root, '10:01:00');
+    expect(legacyShown[0]?.cwd).toBeNull();
+
+    /* New publication conducted with explicit cwd propagates --cwd through publication-observe into readNodePublications and readPublicationRuns. */
+    const conductedId = crypto.randomUUID();
+    const recordedArgvs: string[][] = [];
+    const outcome = await conductPublication({
+      publication: {
+        identity: {
+          projectId: 'example-package',
+          registry: 'npm',
+          packageName: 'example-package',
+        },
+        id: conductedId,
+        version: '1.2.4',
+        sha: SHA,
+        tag: 'v1.2.4',
+        cwd: repoDir,
+        stages: ['gate', 'npm'],
+        ciUrl: null,
+        releaseUrl: null,
+      },
+      stages: [
+        { name: 'gate', run: async () => {} },
+        { name: 'npm', run: async () => {} },
+      ],
+      journal: async (current, transition) => {
+        const argv = publicationObserveArgv(current, transition);
+        recordedArgvs.push(argv);
+        const exitCode = await runPublicationObserve({
+          args: ['--root', root, ...argv.slice(1)],
+          now: new Date(at('10:02:00')),
+          write: () => {},
+        });
+        return exitCode === 0 ? null : `exit ${exitCode}`;
+      },
+      report: () => {},
+      clock: () => 0,
+    });
+    expect(outcome.state).toBe('verified');
+    expect(recordedArgvs[0]).toEqual(
+      expect.arrayContaining(['--cwd', path.resolve(repoDir)]),
+    );
+
+    const shown = await read(root, '10:03:00');
+    const published = shown.find((entry) => entry.invocationId === conductedId);
+    expect(published?.cwd).toBe(path.resolve(repoDir));
+
+    const page = await readPublicationRuns({ root, strict: true });
+    expect(page.status).toBe('ok');
+    if (page.status === 'ok') {
+      const folded = page.runs.find((entry) => entry.invocationId === conductedId);
+      const foldedLegacy = page.runs.find(
+        (entry) => entry.invocationId === legacy.invocationId,
+      );
+      expect(folded?.cwd).toBe(path.resolve(repoDir));
+      expect(foldedLegacy?.cwd).toBeUndefined();
+    }
+
+    /* Without repositoryRoot or cwd, conductPublication defaults cwd to process.cwd(). */
+    const defaultArgvs: string[][] = [];
+    await conductPublication({
+      publication: {
+        identity: {
+          projectId: 'example-package',
+          registry: 'npm',
+          packageName: 'example-package',
+        },
+        id: crypto.randomUUID(),
+        version: '1.2.5',
+        sha: SHA,
+        tag: null,
+        stages: ['gate'],
+        ciUrl: null,
+        releaseUrl: null,
+      },
+      stages: [{ name: 'gate', run: async () => {} }],
+      journal: async (current, transition) => {
+        defaultArgvs.push(publicationObserveArgv(current, transition));
+        return null;
+      },
+      report: () => {},
+      clock: () => 0,
+    });
+    expect(defaultArgvs[0]).toEqual(expect.arrayContaining(['--cwd', process.cwd()]));
   });
 });

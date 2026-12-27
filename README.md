@@ -15,7 +15,7 @@
   <img src="https://img.shields.io/badge/Node-%E2%89%A524-339933?labelColor=18181b&logo=nodedotjs&logoColor=6cc24a" alt="Node >= 24" />
   <img src="https://img.shields.io/badge/TypeScript-strict-3178c6?labelColor=18181b&logo=typescript&logoColor=3178c6" alt="TypeScript strict" />
   <a href="./llms.txt"><img src="https://img.shields.io/badge/AI--Ready-llms.txt-0f766e?labelColor=18181b" alt="AI-Ready llms.txt" /></a>
-  <img src="https://img.shields.io/badge/Entrypoints-45-0f766e?labelColor=18181b" alt="45 package entrypoints" />
+  <img src="https://img.shields.io/badge/Entrypoints-47-0f766e?labelColor=18181b" alt="47 package entrypoints" />
 </p>
 
 <p align="center">
@@ -37,7 +37,7 @@ Adopt StitchDevKit in this repository: read https://raw.githubusercontent.com/ma
 ```
 
 > [!TIP]
-> **LLM-native by design:** [`llms.txt`](./llms.txt) maps all 45 entrypoints, 1 CLI and 58 architecture specs · [`AGENTS.md`](./AGENTS.md) & [`CLAUDE.md`](./CLAUDE.md) encode every invariant · `devkit doctor --json` returns machine-readable diagnostics.
+> **LLM-native by design:** [`llms.txt`](./llms.txt) maps all 47 entrypoints, 1 CLI and 60 architecture specs · [`AGENTS.md`](./AGENTS.md) & [`CLAUDE.md`](./CLAUDE.md) encode every invariant · `devkit doctor --json` returns machine-readable diagnostics.
 
 ---
 
@@ -248,10 +248,12 @@ Compiled `.js` + strict `.d.ts` (`Bundler` & `NodeNext`, `skipLibCheck: false`).
 | `stitchdevkit/release/artifacts/browser` | **Browser-safe** | Release content contracts & changelog parser (zero `node:` / `oxc-parser`) |
 | `stitchdevkit/release/contracts` | **Browser-safe** | Release, node-observation, publication, receipt & source-evidence contracts + pure sync verifiers |
 | `stitchdevkit/product` | **Browser-safe** | StitchDevKit described for an installer of products: repository, command & release keys |
+| `stitchdevkit/evidence` | **Browser-safe** | Task evidence v3 schemas, folder/layout/proves helpers & byte-signature verification |
+| `stitchdevkit/document-media` | **Browser-safe** | Markdown inline media path containment, unified SVG refusal, mention parser & comparison titles |
 | `stitchdevkit/project` | Node / Bun | From a directory to its project, checkouts & declared face; the picture's bytes by digest |
 | `stitchdevkit/project/browser` | **Browser-safe** | Schemas of that answer: project, checkouts, face & picture |
 | `stitchdevkit/quality/backlog/browser` | **Browser-safe** | Backlog, participant, relation, research, passport & waiting-on contracts |
-| `stitchdevkit/quality/document-blocks` | **Browser-safe** | Document data block schemas (`base-*`, records), strict validator & JSON Schema exporter |
+| `stitchdevkit/quality/document-blocks` | **Browser-safe** | Document data block schemas (`callout`, `metrics`, `flow`, `timeline`, `graph`, `offers`, `benchmark`, `bench`, records), strict validator & JSON Schema exporter |
 | `stitchdevkit/quality/requirements` | **Browser-safe** | Release requirements, conformance corpus & task-result proof contracts |
 | `stitchdevkit/release/run-observation` | Node / Bun | Live node queue, named runs, progress, publications in flight, memory pauses & workload runner |
 | `stitchdevkit/release/read-only` | Node / Bun | Lightweight read-only node observation contracts, client & local delivery |
@@ -259,11 +261,11 @@ Compiled `.js` + strict `.d.ts` (`Bundler` & `NodeNext`, `skipLibCheck: false`).
 | `stitchdevkit/release/artifacts` | Node / Bun | Changelog, release content, task-result builds, consumer updates & maintenance |
 
 <details>
-<summary>All 45 subpaths and 1 CLI binary</summary>
+<summary>All 47 subpaths and 1 CLI binary</summary>
 
 **Remaining subpaths:** `stitchdevkit/canonical-json-web`, `stitchdevkit/program-stitchkit`, `stitchdevkit/darwin-native-packaging`, `stitchdevkit/vendored-archives`, `stitchdevkit/batch-land`, `stitchdevkit/release/adapters`, `stitchdevkit/release/epochs`, `stitchdevkit/release/read-only/wire-client`, `stitchdevkit/release/probes/mcp`, `stitchdevkit/release/library`, `stitchdevkit/release/npm`, `stitchdevkit/release/installable`, `stitchdevkit/release/publication`, `stitchdevkit/release/desktop-dev`, `stitchdevkit/release/dev-stand`, `stitchdevkit/quality/biome`, `stitchdevkit/quality/biome-core`, `stitchdevkit/quality/biome-tailwind`, `stitchdevkit/quality/plugins/*`, `stitchdevkit/quality/passport`, `stitchdevkit/quality/backlog`, `stitchdevkit/quality/policy`.
 
-**CLI binary:** `devkit` (subcommands: `setup`, `deploy`, `releases`, `rollback`, `env`, `bind`, `explain`, `check`, `launch-diff`, `release`, `dev`, `process`, `run`, `doctor`, `verify`, `quality`, `installable`, `projects`, `vendored`, `artifact-gate`, `land`, `deps`, `prisma`, `status`, `update`, `settings`, `queue`, `apps`, `apps-install`, `source`, `hold`, `resume`, `stand-pauses`).
+**CLI binary:** `devkit` (subcommands: `setup`, `deploy`, `releases`, `rollback`, `env`, `bind`, `explain`, `check`, `launch-diff`, `release`, `dev`, `process`, `run`, `doctor`, `doc`, `verify`, `quality`, `installable`, `projects`, `vendored`, `artifact-gate`, `land`, `deps`, `prisma`, `sqlite`, `status`, `update`, `settings`, `queue`, `release-history`, `apps`, `apps-install`, `source`, `hold`, `resume`, `stand-pauses`).
 
 </details>
 
@@ -322,14 +324,16 @@ Signed release: [`docs/architecture/publication.md`](docs/architecture/publicati
 | **Operating & hacking** | [Vision](./docs/VISION.md) · [Boundaries](docs/architecture/package-boundaries.md) · [Release Engine](docs/architecture/release-engine.md) · [Control Plane](docs/architecture/node-control-plane.md) · [`CONTRIBUTING.md`](./CONTRIBUTING.md) · [`CLAUDE.md`](./CLAUDE.md) |
 
 <details>
-<summary>Full architecture &amp; decision reference (58 architecture docs + ADR)</summary>
+<summary>Full architecture &amp; decision reference (60 architecture docs + ADR)</summary>
 
 #### Quality, passports & repository contracts
 - [`passport.md`](docs/architecture/passport.md) — Current shape of `.passport.json`, naming history and schema/reader boundary
 - [`quality-adoption.md`](docs/architecture/quality-adoption.md) — Biome, GritQL plugins, semantic policy and quality evidence
 - [`backlog-contract.md`](docs/architecture/backlog-contract.md) — Task-link grammar, checker with repair mode and conformance corpus
 - [`task-cards.md`](docs/architecture/task-cards.md) — A task as a card, who does it and what still holds it, read by one function
-- [`document-data-blocks.md`](docs/architecture/document-data-blocks.md) — Browser-safe schemas, strict parser, Markdown checker, JSON Schema export and CLI gate for `base-*` and hyphenated records blocks
+- [`document-data-blocks.md`](docs/architecture/document-data-blocks.md) — Browser-safe schemas, strict parser, Markdown checker, JSON Schema export and CLI gate for built-in and hyphenated records blocks
+- [`task-evidence.md`](docs/architecture/task-evidence.md) — Browser-safe Task Evidence v3 schemas, layout/path/proves helpers, byte-signature checks and strict evidence folder gate
+- [`document-media.md`](docs/architecture/document-media.md) — Browser-safe Markdown inline media contract (`<docs>/assets/<doc>/`, unified SVG refusal, comparison titles) and `devkit doc check` / `devkit doc attach`
 - [`repository-content-evidence.md`](docs/architecture/repository-content-evidence.md) — Versioned quality declarations and bounded read-only checkout receipts
 - [`epochs.md`](docs/architecture/epochs.md) — Observation epochs as Markdown journals in the repository
 - [`consumer-accountability.md`](docs/architecture/consumer-accountability.md) — Receipt, gate attestation and self-verification

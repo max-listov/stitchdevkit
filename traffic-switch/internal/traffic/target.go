@@ -43,10 +43,14 @@ type Target struct {
 	proxy     *httputil.ReverseProxy
 	options   *Options
 
-	mu       sync.Mutex
-	closed   bool
-	inflight map[*flight]struct{}
-	idle     chan struct{}
+	mu           sync.Mutex
+	closed       bool
+	draining     bool
+	drainStarted time.Time
+	drainEnded   time.Time
+	drainInitial int
+	inflight     map[*flight]struct{}
+	idle         chan struct{}
 }
 
 func newTarget(address string, maxConns int, options *Options, counters *counters) *Target {
@@ -91,9 +95,32 @@ func (t *Target) leave(f *flight) {
 	defer t.mu.Unlock()
 	f.cancel(nil)
 	delete(t.inflight, f)
-	if len(t.inflight) == 0 && t.idle != nil {
-		close(t.idle)
-		t.idle = nil
+	if len(t.inflight) == 0 {
+		if t.draining && t.drainEnded.IsZero() {
+			t.drainEnded = time.Now()
+		}
+		if t.idle != nil {
+			close(t.idle)
+			t.idle = nil
+		}
+	}
+}
+
+// beginDrain stops the target from admitting new requests and snapshots how many in-flight
+// requests were active when traffic switched away, so requests finishing before settle begins
+// are still counted as completed by the drain.
+func (t *Target) beginDrain() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.draining {
+		return
+	}
+	t.closed = true
+	t.draining = true
+	t.drainStarted = time.Now()
+	t.drainInitial = len(t.inflight)
+	if t.drainInitial == 0 {
+		t.drainEnded = t.drainStarted
 	}
 }
 
@@ -169,13 +196,24 @@ func (t *Target) flights() []*flight {
 // stream after) and a WebSocket gets a close frame 1001 on both sides. With close, the target stops
 // taking new requests first and its idle connections are closed at the end.
 func (t *Target) settle(timeout time.Duration, close bool) wire.DrainOutcome {
-	started := time.Now()
 	if close {
-		t.mu.Lock()
-		t.closed = true
-		t.mu.Unlock()
+		t.beginDrain()
 	}
-	idle, initial := t.idleSignal()
+	t.mu.Lock()
+	started := t.drainStarted
+	initial := t.drainInitial
+	var idle chan struct{}
+	if !t.draining {
+		started = time.Now()
+		initial = len(t.inflight)
+	}
+	if len(t.inflight) > 0 {
+		if t.idle == nil {
+			t.idle = make(chan struct{})
+		}
+		idle = t.idle
+	}
+	t.mu.Unlock()
 	forced := 0
 	if idle != nil {
 		timer := time.NewTimer(timeout)
@@ -194,11 +232,17 @@ func (t *Target) settle(timeout time.Duration, close bool) wire.DrainOutcome {
 	if close {
 		t.transport.CloseIdleConnections()
 	}
+	t.mu.Lock()
+	ended := t.drainEnded
+	t.mu.Unlock()
+	if ended.IsZero() {
+		ended = time.Now()
+	}
 	return wire.DrainOutcome{
 		Target:     t.address,
 		Completed:  max(initial-forced, 0),
 		Forced:     forced,
-		DurationMs: time.Since(started).Milliseconds(),
+		DurationMs: max(ended.Sub(started).Milliseconds(), 0),
 	}
 }
 

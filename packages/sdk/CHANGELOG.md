@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.335.0 — 2026-12-27
+
+Document evidence, inline media, and structured data blocks were split across tools with old prefixes and stub checks, and external release waits had no live progress. DevKit now owns the full document layer under clean names and shows live job progress while waiting on external workflows.
+
+### ⚠️ Breaking changes
+
+**Who must act:** Document viewers and repositories using fenced data blocks, custom `rules.documentBlocks.schemas` modules, task evidence folders under `<docs>/evidence/`, or inline Markdown images under `<docs>/`.
+
+- Remove the `base-` prefix from all eight built-in document data blocks and refuse legacy `base-*` fences with no fallback ([document-data-blocks.md](../../docs/architecture/document-data-blocks.md), [CONSUMER_BREAKING_CHANGES.md](./CONSUMER_BREAKING_CHANGES.md)).
+  - Built-in block names in `stitchdevkit/quality/document-blocks` are now `callout`, `metrics`, `flow`, `timeline`, `graph`, `offers`, `benchmark`, and `bench`.
+  - Removes `isBaseBlock` and refuses `base-*` names in `readDocumentBlock`, `checkDocumentBlocks`, `devkit quality doc-blocks`, and custom `rules.documentBlocks.schemas` modules.
+- Validate `<docs>/evidence/<task>/evidence.json` against the full `EvidenceManifestSchema` version 3 contract in `devkit quality evidence` and `devkit quality check` ([task-evidence.md](../../docs/architecture/task-evidence.md)).
+  - Verifies every referenced `shots[].file` exists as a regular file, fits within its `EVIDENCE_MEDIA` byte ceiling, and matches its extension's leading byte signature.
+- Run the new `document media` step automatically during `devkit quality check` ([document-media.md](../../docs/architecture/document-media.md)).
+  - Enforces `<docs>` path containment, regular non-symlink files, byte ceilings, leading byte signatures, and unified SVG refusal across Markdown documents.
+
+### Added
+
+- Export the browser-safe Task Evidence v3 contract at `stitchdevkit/evidence` ([task-evidence.md](../../docs/architecture/task-evidence.md)).
+  - Exports `EVIDENCE_DIR`, `EVIDENCE_MANIFEST`, `EVIDENCE_VERSION`, `EVIDENCE_MEDIA`, strict Zod schemas, `evidenceDirOf`, `evidenceShape`, `evidenceFiles`, `evidenceMatchText`, `evidenceProves`, `evidenceManifestProblems`, `mediaBytesMatch`, and `sniffMediaBytes`.
+- Export the browser-safe inline document media contract at `stitchdevkit/document-media` with unified SVG refusal ([document-media.md](../../docs/architecture/document-media.md)).
+  - Exports `DOCUMENT_ASSETS_DIR`, `DOCUMENT_MEDIA_EXTENSIONS`, `resolveDocumentMedia`, `documentMediaMentions`, `documentMediaState`, `DocumentMediaQuerySchema`, and shared byte-signature checks.
+- Add `devkit doc check` and `devkit doc attach` CLI commands ([document-media.md](../../docs/architecture/document-media.md), [devkit-cli.md](../../docs/architecture/devkit-cli.md)).
+  - `devkit doc check` validates document data blocks, inline media, and local relative Markdown links in one pass; `devkit doc attach` copies verified media into `<docs>/assets/<doc>/` with `--compare` and SHA-256 reuse.
+- Publish live `kind: 'wait'` progress to `run-progress/.waits/` from `watchWorkflowRun` and external release waits without holding a queue place, and display active waits in `devkit queue` ([release-library.md](../../docs/architecture/release-library.md), [shared-run-admission.md](../../docs/architecture/shared-run-admission.md)).
+- Export `readCiRun` from `stitchdevkit/release/run-observation` and browser-safe CI run schemas from `stitchdevkit/release/contracts` ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md#waiting-without-holding-a-place)).
+  - Reads and caches live or historical GitHub Actions runs by `runId` (`15 s` active / `24 h` completed), correlates optional `releaseId`, exposes additive-tolerant `CiRunSummarySchema` and `NodeCiRunSnapshotSchema` for browser clients, and falls back to active `kind: 'wait'` progress or `unavailable` without fabricated zeroes.
+- Carry checkout working directory `cwd` across publication, queue, run-history, and release-history observations ([release-observation.md](../../docs/architecture/release-observation.md#publications-in-flight), [shared-run-admission.md](../../docs/architecture/shared-run-admission.md#what-a-run-says-about-itself), [release-history.md](../../docs/architecture/release-history.md#what-a-record-holds)).
+  - Propagates `cwd` from `conductPublication` (`repositoryRoot` or `process.cwd()`), `runLibraryRelease`, and `publication-observe --cwd` into `NodePublication`, `PublicationRun`, and `NodeReleaseSummary`.
+  - Stores holder and waiter `cwd` in sibling `run-places/cwd-<id>.json` (`run-cwd/v1`) sidecars without modifying strict `run-admissions/v2` or `run-queue/v1` files, and persists `StartedRun.cwd` in `RunTimeSchema` (`readNodeRunHistory`).
+
+### Fixed
+
+- Snapshot draining target state when `traffic-switch` swaps away from a target so requests finishing before `settle` starts remain counted in `DrainOutcome.Completed`.
+- Stop a lingering active or activating standby unit before starting the new candidate in `systemd-switch-overlap` so an interrupted prior release cannot turn `systemctl start` into a no-op and fail binding readback.
+
 ## 0.334.1 — 2026-12-27
 
 Older releases failed to start when a project had a database check, upgrades could break Prisma pairs or overwrite formatting, and deploy checks repeated work. Releases now start cleanly, upgrades preserve formatting and lockstep pairs, and verified source checks carry over into deploy.

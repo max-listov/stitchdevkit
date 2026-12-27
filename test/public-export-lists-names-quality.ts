@@ -462,7 +462,6 @@ export const QUALITY_SUBPATH_NAMES: SubpathNames = {
     'documentBlockSample',
     'documentViewAnswers',
     'exportDocumentBlockJsonSchemas',
-    'isBaseBlock',
     'isDataRecordsBlock',
     'isKnownDocumentBlock',
     'judgeDocumentView',

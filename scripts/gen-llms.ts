@@ -68,6 +68,10 @@ const SUBPATH_DESCRIPTIONS: Readonly<Record<string, string>> = {
     'Desktop development stack supervisor: process-group lifecycle, Vite silence/page-walk self-healing, macOS app-bundle staging/swapping, launchd management and restart gates',
   './product':
     'StitchDevKit described as a product for an installer: id, label, repository, command and release public keys (data alone, zero imports)',
+  './evidence':
+    'Browser-safe Task Evidence v3 Zod schemas, folder/layout/proves helpers and byte-signature verification (zero node: imports)',
+  './document-media':
+    'Browser-safe Markdown inline media path containment, unified SVG refusal, mention parser, comparison titles and byte-signature verification (zero node: imports)',
   './project':
     'From a directory to its project, repository, checkouts and declared face (describeProject), and the bytes of its picture by digest (readProjectPicture)',
   './project/browser':

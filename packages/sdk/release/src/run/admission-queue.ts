@@ -342,6 +342,8 @@ export async function enterRunQueue(
     budget?: z.input<typeof RunBudgetSchema>;
     workload?: { unit: z.input<typeof RunScopeUnitSchema>; manager: 'user' | 'system' };
     project?: string | null;
+    /** Working directory (checkout root) the waiting run was started in (`run-cwd/v1`). */
+    cwd?: string | null;
     priority?: number;
     launchedBy?: WorkOwner | null;
     kind?: RunProgressKind | null;
@@ -407,6 +409,7 @@ export async function enterRunQueue(
       };
       await writeRunWaiterMeta(input.stateRoot, waiter.waitId, {
         ...(input.workload ? { scope: input.workload } : {}),
+        ...(input.cwd ? { cwd: input.cwd } : {}),
         ...(input.launchedBy ? { launchedBy: input.launchedBy } : {}),
         ...(input.kind ? { kind: input.kind } : {}),
         ...(hasRunOrigin(origin) ? { origin } : {}),

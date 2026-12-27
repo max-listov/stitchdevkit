@@ -13,6 +13,7 @@ import {
 import { readRunWaiters } from './admission-queue.ts';
 import { readRunAdmissions } from './admission-registry.ts';
 import { probeRunHolderLease } from './queue-lease.ts';
+import { readRunCwd } from './run-cwd.ts';
 import { type RunExpected, readLineExpected, readRunExpected } from './run-expected.ts';
 import {
   findBusyResource,
@@ -55,6 +56,8 @@ export const NodeQueueHolderSchema = z.strictObject({
   memoryMb: z.int().positive().nullable(),
   /** The project the place was given for; `null` when none was named or the place records none. */
   project: z.string().min(1).nullable(),
+  /** Working directory (checkout root) the run was started in, or `null` when unrecorded. */
+  cwd: z.string().min(1).max(4096).nullable().optional(),
   /**
    * The scope the run's processes live in, which is where an observer finds its load: the process
    * holding the place is outside it. `null` for a place taken outside a bounded envelope or by a
@@ -95,6 +98,8 @@ export const NodeQueueWaiterSchema = z.strictObject({
   label: z.string().min(1),
   pid: z.int().positive(),
   project: z.string().min(1).nullable(),
+  /** Working directory (checkout root) the waiting run was started in, or `null` when unrecorded. */
+  cwd: z.string().min(1).max(4096).nullable().optional(),
   priority: z.int().min(0),
   waitingSince: UtcInstantSchema,
   /** How long it waits before it gives up; it grows while the run stands behind raised ones. */
@@ -242,11 +247,13 @@ export async function readResolvedNodeQueue(
     if (!(await admissionProcessIsHeld(entry, input))) continue;
     let place: Awaited<ReturnType<typeof readRunPlaceRecord>>;
     let launcher: Awaited<ReturnType<typeof readRunLauncherRecord>>;
+    let cwd: string | null;
     let origin: RunOrigin;
     let usualMs: number | null;
     try {
       place = await readRunPlaceRecord(stateRoot, entry.admissionId);
       launcher = await readRunLauncherRecord(stateRoot, entry.admissionId);
+      cwd = await readRunCwd(stateRoot, entry.admissionId);
       origin = await readRunOrigin(stateRoot, entry.admissionId);
       usualMs = (await readRunExpected(stateRoot, entry.admissionId))?.usualMs ?? null;
     } catch (error) {
@@ -259,6 +266,7 @@ export async function readResolvedNodeQueue(
       admittedAt: entry.admittedAt,
       memoryMb: entry.budget?.memoryMb ?? null,
       project: place?.project ?? launcher?.project ?? null,
+      cwd,
       scope: place
         ? { unit: place.unit, manager: place.manager }
         : entry.workload
@@ -319,9 +327,11 @@ export async function readResolvedNodeQueue(
   const queueWaiters: NodeQueueWaiter[] = [];
   for (const [index, waiter] of waiters.entries()) {
     let meta: Awaited<ReturnType<typeof readRunWaiterMeta>>;
+    let cwd: string | null;
     let origin: RunOrigin;
     try {
       meta = await readRunWaiterMeta(stateRoot, waiter.waitId);
+      cwd = await readRunCwd(stateRoot, waiter.waitId);
       origin = await readRunOrigin(stateRoot, waiter.waitId);
     } catch (error) {
       return queueUnavailable(observedAt, 'queue-unreadable', error);
@@ -337,6 +347,7 @@ export async function readResolvedNodeQueue(
       label: waiter.label,
       pid: waiter.pid,
       project: waiter.project,
+      cwd,
       priority: waiter.priority,
       waitingSince: waiter.waitingSince,
       waitSeconds: waiter.waitSeconds,

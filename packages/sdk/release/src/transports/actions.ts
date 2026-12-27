@@ -90,6 +90,9 @@ export async function dispatchActions(input: {
     runId,
     cwd: input.config.projectRoot,
     gh: input.executables.gh,
+    workflow,
+    stage: 'deploy',
+    project: input.config.project.id,
   });
   return runId;
 }

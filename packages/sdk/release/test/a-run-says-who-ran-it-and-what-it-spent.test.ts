@@ -108,6 +108,7 @@ test('a run says who started it, for what task, how long it waited and what it s
     parentId: null,
     releaseId,
     label: 'suite',
+    cwd: process.cwd(),
     status: 'passed',
     actor: ACTOR,
     task: 'task-7',
@@ -303,6 +304,7 @@ test('the runs of a period are read at once, a line of an earlier DevKit among t
   /* What was not measured then is not a zero. */
   expect(read[0]?.runs[0]).toMatchObject({
     startedAt: '2026-12-01T12:00:00.000Z',
+    cwd: null,
     actor: null,
     queuedAt: null,
     usage: null,

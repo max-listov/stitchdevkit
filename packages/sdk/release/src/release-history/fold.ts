@@ -87,6 +87,7 @@ const PayloadSchema = z.object({
   migrations: optional(ReleaseMigrationsAuditSchema),
   timing: optional(ReleaseTimingBreakdownSchema),
   plannedStages: optional(z.array(z.string().min(1))),
+  cwd: optional(z.string().min(1).max(4096)),
 });
 type Payload = z.infer<typeof PayloadSchema>;
 
@@ -254,6 +255,9 @@ export function fillInRelease(
     migrations: own.migrations ?? handed.migrations,
     recovery: own.recovery ?? handed.recovery,
     commitSubject: own.commitSubject ?? handed.commitSubject,
+    ...(own.cwd !== undefined || handed.cwd !== undefined
+      ? { cwd: own.cwd ?? handed.cwd ?? null }
+      : {}),
     purpose: own.purpose ?? handed.purpose,
     contents: either(own.contents, handed.contents),
     workItems: either(own.workItems, handed.workItems),
@@ -351,6 +355,7 @@ export function foldReleaseEvent(
         ? (previous?.recovery ?? null)
         : { state: payload.recovery, reasons: payload.recoveryReasons ?? [] },
     commitSubject: previous?.commitSubject ?? null,
+    cwd: payload.cwd ?? previous?.cwd ?? null,
     ...texts,
   };
 }

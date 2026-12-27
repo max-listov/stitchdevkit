@@ -12,7 +12,6 @@ import {
   DEFAULT_BENCH_OUTCOME_WORDS,
   DOCUMENT_BLOCK_SCHEMAS,
   exportDocumentBlockJsonSchemas,
-  isBaseBlock,
   isDataRecordsBlock,
   isKnownDocumentBlock,
   offerActionLabel,
@@ -190,43 +189,47 @@ function validBenchPayload() {
 }
 
 describe('document data blocks schemas and strict parser', () => {
-  test('parses all eight built-in base-* blocks with defaults and discriminated narrowing', () => {
-    expect(Object.keys(DOCUMENT_BLOCK_SCHEMAS)).toHaveLength(8);
-    expect(isBaseBlock('base-callout')).toBe(true);
-    expect(isBaseBlock('base-unknown')).toBe(true);
-    expect(isBaseBlock('acme-claims')).toBe(false);
-    expect(isKnownDocumentBlock('base-callout')).toBe(true);
-    expect(isKnownDocumentBlock('base-unknown')).toBe(false);
+  test('parses all eight built-in document data blocks with defaults and discriminated narrowing', () => {
+    expect(Object.keys(DOCUMENT_BLOCK_SCHEMAS)).toEqual([
+      'callout',
+      'metrics',
+      'flow',
+      'timeline',
+      'graph',
+      'offers',
+      'benchmark',
+      'bench',
+    ]);
+    expect(isKnownDocumentBlock('callout')).toBe(true);
+    expect(isKnownDocumentBlock('base-callout')).toBe(false);
+    expect(isKnownDocumentBlock('unknown-block')).toBe(false);
 
-    const callout = readDocumentBlock(
-      'base-callout',
-      JSON.stringify({ body: 'Heads up' }),
-    );
+    const callout = readDocumentBlock('callout', JSON.stringify({ body: 'Heads up' }));
     expect(callout.ok).toBe(true);
-    if (callout.ok && callout.lang === 'base-callout') {
+    if (callout.ok && callout.lang === 'callout') {
       expect(callout.data).toEqual({ tone: 'neutral', body: 'Heads up' });
     }
 
     const metrics = readDocumentBlock(
-      'base-metrics',
+      'metrics',
       JSON.stringify({ items: [{ label: 'Latency', value: '12 ms', tone: 'success' }] }),
     );
     expect(metrics.ok).toBe(true);
-    if (metrics.ok && metrics.lang === 'base-metrics') {
+    if (metrics.ok && metrics.lang === 'metrics') {
       expect(metrics.data.items).toHaveLength(1);
     }
 
     const flow = readDocumentBlock(
-      'base-flow',
+      'flow',
       JSON.stringify({ steps: [{ label: 'Build', state: 'done' }, { label: 'Verify' }] }),
     );
     expect(flow.ok).toBe(true);
-    if (flow.ok && flow.lang === 'base-flow') {
+    if (flow.ok && flow.lang === 'flow') {
       expect(flow.data.steps[1]?.state).toBe('wait');
     }
 
     const timeline = readDocumentBlock(
-      'base-timeline',
+      'timeline',
       JSON.stringify({
         legend: [{ tone: 'accent', label: 'Milestone' }],
         events: [{ date: '2026-12-20 05:00', title: 'Released', tone: 'accent' }],
@@ -235,7 +238,7 @@ describe('document data blocks schemas and strict parser', () => {
     expect(timeline.ok).toBe(true);
 
     const graph = readDocumentBlock(
-      'base-graph',
+      'graph',
       JSON.stringify({
         nodes: [
           { id: 'a', label: 'Source', col: 0, row: 0 },
@@ -245,41 +248,61 @@ describe('document data blocks schemas and strict parser', () => {
       }),
     );
     expect(graph.ok).toBe(true);
-    if (graph.ok && graph.lang === 'base-graph') {
+    if (graph.ok && graph.lang === 'graph') {
       expect(graph.data.edges[0]?.dashed).toBe(false);
     }
 
-    const offers = readDocumentBlock('base-offers', JSON.stringify(validOffersPayload()));
+    const offers = readDocumentBlock('offers', JSON.stringify(validOffersPayload()));
     expect(offers.ok).toBe(true);
 
     const benchmark = readDocumentBlock(
-      'base-benchmark',
+      'benchmark',
       JSON.stringify(validBenchmarkPayload()),
     );
     expect(benchmark.ok).toBe(true);
 
-    const bench = readDocumentBlock('base-bench', JSON.stringify(validBenchPayload()));
+    const bench = readDocumentBlock('bench', JSON.stringify(validBenchPayload()));
     expect(bench.ok).toBe(true);
-    if (bench.ok && bench.lang === 'base-bench') {
+    if (bench.ok && bench.lang === 'bench') {
       expect(bench.data.outcomes).toEqual(DEFAULT_BENCH_OUTCOME_WORDS);
       expect(bench.data.timing).toEqual({ label: 'time', hint: null });
     }
   });
 
-  test('rejects unknown blocks, malformed JSON, invalid tone, and dropped extra fields at any nesting depth', () => {
-    const unknown = readDocumentBlock('base-mystery', '{}');
+  test('rejects retired base-* names without fallback, unknown blocks, malformed JSON, invalid tone, and dropped extra fields', () => {
+    const retiredCallout = readDocumentBlock(
+      'base-callout',
+      JSON.stringify({ body: 'Should not fall back' }),
+    );
+    expect(retiredCallout.ok).toBe(false);
+    if (!retiredCallout.ok) {
+      expect(retiredCallout.kind).toBe('unknown');
+      expect(retiredCallout.reason).toBe(
+        'retired block name "base-callout" — use "callout" instead',
+      );
+    }
+
+    const retiredUnknown = readDocumentBlock('base-mystery', '{}');
+    expect(retiredUnknown.ok).toBe(false);
+    if (!retiredUnknown.ok) {
+      expect(retiredUnknown.kind).toBe('unknown');
+      expect(retiredUnknown.reason).toContain('retired "base-" prefix on "base-mystery"');
+      expect(retiredUnknown.reason).toContain('callout');
+    }
+
+    const unknown = readDocumentBlock('mystery', '{}');
     expect(unknown.ok).toBe(false);
     if (!unknown.ok) {
       expect(unknown.kind).toBe('unknown');
-      expect(unknown.reason).toContain('base-callout');
+      expect(unknown.reason).toContain('callout');
     }
 
-    const badJson = readDocumentBlock('base-callout', '{body: "not-json"}');
+    const badJson = readDocumentBlock('callout', '{body: "not-json"}');
     expect(badJson.ok).toBe(false);
     if (!badJson.ok) expect(badJson.kind).toBe('not-json');
 
     const badTone = readDocumentBlock(
-      'base-callout',
+      'callout',
       JSON.stringify({ body: 'Hi', tone: 'positive' }),
     );
     expect(badTone.ok).toBe(false);
@@ -289,7 +312,7 @@ describe('document data blocks schemas and strict parser', () => {
     }
 
     const topDropped = readDocumentBlock(
-      'base-callout',
+      'callout',
       JSON.stringify({ body: 'Hi', text: 'Typo' }),
     );
     expect(topDropped.ok).toBe(false);
@@ -299,7 +322,7 @@ describe('document data blocks schemas and strict parser', () => {
     }
 
     const nestedDropped = readDocumentBlock(
-      'base-timeline',
+      'timeline',
       JSON.stringify({
         events: [{ date: '2026-12-20', title: 'Launch', text: 'Should be body' }],
       }),
@@ -314,21 +337,19 @@ describe('document data blocks schemas and strict parser', () => {
 
     // Extension schemas are supported while built-ins remain authoritative
     const customSchema = z.object({ heading: z.string() });
-    const extraOk = readDocumentBlock(
-      'base-custom',
-      JSON.stringify({ heading: 'Hello' }),
-      { 'base-custom': customSchema },
-    );
+    const extraOk = readDocumentBlock('custom', JSON.stringify({ heading: 'Hello' }), {
+      custom: customSchema,
+    });
     expect(extraOk).toEqual({
       ok: true,
-      lang: 'base-custom',
+      lang: 'custom',
       data: { heading: 'Hello' },
     });
 
     const extraDropped = readDocumentBlock(
-      'base-custom',
+      'custom',
       JSON.stringify({ heading: 'Hello', extra: true }),
-      { 'base-custom': customSchema },
+      { custom: customSchema },
     );
     expect(extraDropped.ok).toBe(false);
     if (!extraDropped.ok) {
@@ -336,34 +357,34 @@ describe('document data blocks schemas and strict parser', () => {
     }
   });
 
-  test('enforces all base-offers refinements and freshness/action label helpers', () => {
+  test('enforces all offers refinements and freshness/action label helpers', () => {
     const expiredBeforeCheck = validOffersPayload();
     expiredBeforeCheck.expiresAt = '2026-12-19T10:00:00Z';
-    const r1 = readDocumentBlock('base-offers', JSON.stringify(expiredBeforeCheck));
+    const r1 = readDocumentBlock('offers', JSON.stringify(expiredBeforeCheck));
     expect(r1.ok).toBe(false);
     if (!r1.ok) expect(r1.detail).toContain('expiresAt must be later than checkedAt');
 
     const dupId = validOffersPayload();
     if (dupId.items[1]) dupId.items[1].id = 'acme-pro';
-    const r2 = readDocumentBlock('base-offers', JSON.stringify(dupId));
+    const r2 = readDocumentBlock('offers', JSON.stringify(dupId));
     expect(r2.ok).toBe(false);
     if (!r2.ok) expect(r2.detail).toContain('duplicate offer id');
 
     const unknownBrand = validOffersPayload();
     if (unknownBrand.items[0]) unknownBrand.items[0].brand = 'missing-brand';
-    const r3 = readDocumentBlock('base-offers', JSON.stringify(unknownBrand));
+    const r3 = readDocumentBlock('offers', JSON.stringify(unknownBrand));
     expect(r3.ok).toBe(false);
     if (!r3.ok) expect(r3.detail).toContain('offer brand must be declared in brands');
 
     const twoRecommended = validOffersPayload();
     if (twoRecommended.items[1]) twoRecommended.items[1].recommended = true;
-    const r4 = readDocumentBlock('base-offers', JSON.stringify(twoRecommended));
+    const r4 = readDocumentBlock('offers', JSON.stringify(twoRecommended));
     expect(r4.ok).toBe(false);
     if (!r4.ok) expect(r4.detail).toContain('at most one offer can be recommended');
 
     const missingUsd = validOffersPayload();
     if (missingUsd.items[0]) delete missingUsd.items[0].price.usdEquivalent;
-    const r5 = readDocumentBlock('base-offers', JSON.stringify(missingUsd));
+    const r5 = readDocumentBlock('offers', JSON.stringify(missingUsd));
     expect(r5.ok).toBe(false);
     if (!r5.ok) expect(r5.detail).toContain('usdEquivalent is required');
 
@@ -372,20 +393,20 @@ describe('document data blocks schemas and strict parser', () => {
     credUrl.password = 'secret';
     const withCreds = validOffersPayload();
     if (withCreds.items[0]) withCreds.items[0].action.url = credUrl.toString();
-    const r6 = readDocumentBlock('base-offers', JSON.stringify(withCreds));
+    const r6 = readDocumentBlock('offers', JSON.stringify(withCreds));
     expect(r6.ok).toBe(false);
     if (!r6.ok)
       expect(r6.detail).toContain('Expected an HTTP(S) URL without credentials');
 
     const badZone = validOffersPayload();
     badZone.timeZone = 'Mars/Olympus_Mons';
-    const r7 = readDocumentBlock('base-offers', JSON.stringify(badZone));
+    const r7 = readDocumentBlock('offers', JSON.stringify(badZone));
     expect(r7.ok).toBe(false);
     if (!r7.ok) expect(r7.detail).toContain('Unknown IANA time zone');
 
-    const parsed = readDocumentBlock('base-offers', JSON.stringify(validOffersPayload()));
+    const parsed = readDocumentBlock('offers', JSON.stringify(validOffersPayload()));
     expect(parsed.ok).toBe(true);
-    if (parsed.ok && parsed.lang === 'base-offers') {
+    if (parsed.ok && parsed.lang === 'offers') {
       expect(offerFreshness(parsed.data, Date.parse('2026-12-19T00:00:00Z'))).toBe(
         'future',
       );
@@ -473,21 +494,21 @@ describe('document data blocks schemas and strict parser', () => {
     expect(readRecords('acme-claims', 'not json')).toBeNull();
   });
 
-  test('checkDocumentBlocks skips nested 4-backtick examples, handles tildes/CRLF, and catches unclosed fences', () => {
+  test('checkDocumentBlocks skips nested 4-backtick examples, handles tildes/CRLF, catches unclosed fences, and refuses retired base-* blocks', () => {
     const cleanDoc = [
       '# Syntax guide',
       '',
       '````markdown',
-      '```base-callout',
+      '```callout',
       '{"body": "broken example", "text": "ignored because nested"}',
       '```',
       '````',
       '',
-      '```base-callout',
+      '```callout',
       '{"body": "Real block"}',
       '```',
       '',
-      '~~~base-metrics',
+      '~~~metrics',
       '{"items": [{"label": "Pass", "value": "100%"}]}',
       '~~~',
     ].join('\r\n');
@@ -496,22 +517,31 @@ describe('document data blocks schemas and strict parser', () => {
     const brokenDoc = [
       '# Broken',
       '',
-      '```base-callout',
+      '```callout',
       '{"body": "ok", "extra": 1}',
       '```',
       '',
       '```base-metrics',
+      '{"items": [{"label": "Legacy", "value": "1"}]}',
+      '```',
+      '',
+      '```metrics',
       '{"items": [{"label": "Unclosed", "value": "1"}]}',
     ].join('\n');
     expect(checkDocumentBlocks(brokenDoc)).toEqual([
       {
         line: 3,
-        lang: 'base-callout',
+        lang: 'callout',
         message: 'does not match the block schema: extra — unknown field in block schema',
       },
       {
         line: 7,
         lang: 'base-metrics',
+        message: 'retired block name "base-metrics" — use "metrics" instead',
+      },
+      {
+        line: 11,
+        lang: 'metrics',
         message: 'unclosed block fence',
       },
     ]);
@@ -545,7 +575,7 @@ describe('devkit quality doc-blocks CLI and quality check integration', () => {
     await mkdir(path.join(root, 'docs'), { recursive: true });
     await writeFile(
       path.join(root, 'docs/clean.md'),
-      '# Clean\n\n```base-callout\n{"body":"All good"}\n```\n',
+      '# Clean\n\n```callout\n{"body":"All good"}\n```\n',
     );
 
     const ok = await runCli(root, ['doc-blocks', 'docs/clean.md']);
@@ -562,12 +592,15 @@ describe('devkit quality doc-blocks CLI and quality check integration', () => {
 
     await writeFile(
       path.join(root, 'docs/broken.md'),
-      '# Broken\n\n```base-callout\n{"body":"Oops","text":"typo"}\n```\n',
+      '# Broken\n\n```callout\n{"body":"Oops","text":"typo"}\n```\n\n```base-metrics\n{"items":[{"label":"Old","value":"1"}]}\n```\n',
     );
     const failed = await runCli(root, ['doc-blocks', 'docs']);
     expect(failed.code).toBe(1);
     expect(failed.err).toContain(
-      'docs/broken.md:3 base-callout — does not match the block schema: text — unknown field in block schema',
+      'docs/broken.md:3 callout — does not match the block schema: text — unknown field in block schema',
+    );
+    expect(failed.err).toContain(
+      'docs/broken.md:7 base-metrics — retired block name "base-metrics" — use "metrics" instead',
     );
 
     const failedJson = await runCli(root, ['doc-blocks', 'docs', '--json']);
@@ -579,7 +612,12 @@ describe('devkit quality doc-blocks CLI and quality check integration', () => {
         {
           file: 'docs/broken.md',
           line: 3,
-          lang: 'base-callout',
+          lang: 'callout',
+        },
+        {
+          file: 'docs/broken.md',
+          line: 7,
+          lang: 'base-metrics',
         },
       ],
     });
@@ -589,7 +627,7 @@ describe('devkit quality doc-blocks CLI and quality check integration', () => {
     expect((await runCli(root, ['doc-blocks', 'docs/missing.md'])).code).toBe(2);
   });
 
-  test('devkit quality check fails on a broken base-* block under docs/ and passes once fixed', async () => {
+  test('devkit quality check fails on a broken or retired block under docs/ and passes once fixed', async () => {
     const root = await tempRoot('doc-blocks-quality-check-');
     await mkdir(path.join(root, 'src'), { recursive: true });
     await mkdir(path.join(root, 'docs'), { recursive: true });
@@ -626,16 +664,26 @@ describe('devkit quality doc-blocks CLI and quality check integration', () => {
 
     await writeFile(
       path.join(root, 'docs/report.md'),
-      '# Report\n\n```base-callout\n{"body":"Bad","tone":"positive"}\n```\n',
+      '# Report\n\n```callout\n{"body":"Bad","tone":"positive"}\n```\n',
     );
     const red = await runCli(root, ['check']);
     expect(red.code).toBe(1);
-    expect(red.err).toContain('docs/report.md:3 base-callout');
+    expect(red.err).toContain('docs/report.md:3 callout');
     expect(red.err).toContain('❌ quality: document blocks failed');
 
     await writeFile(
       path.join(root, 'docs/report.md'),
-      '# Report\n\n```base-callout\n{"body":"Good","tone":"success"}\n```\n',
+      '# Report\n\n```base-callout\n{"body":"Retired"}\n```\n',
+    );
+    const retired = await runCli(root, ['check']);
+    expect(retired.code).toBe(1);
+    expect(retired.err).toContain(
+      'docs/report.md:3 base-callout — retired block name "base-callout" — use "callout" instead',
+    );
+
+    await writeFile(
+      path.join(root, 'docs/report.md'),
+      '# Report\n\n```callout\n{"body":"Good","tone":"success"}\n```\n',
     );
     const green = await runCli(root, ['check']);
     expect(green.code).toBe(0);
@@ -664,35 +712,40 @@ describe('devkit quality doc-blocks CLI and quality check integration', () => {
     const zod = JSON.stringify(Bun.resolveSync('zod', import.meta.dir));
     await writeFile(
       path.join(root, 'src/blocks.ts'),
-      `import { z } from ${zod};\nexport const documentBlockSchemas = { 'base-screenplay': z.object({ title: z.string() }) };\n`,
+      `import { z } from ${zod};\nexport const documentBlockSchemas = { screenplay: z.object({ title: z.string() }) };\n`,
     );
-    await document('base-screenplay', { title: 'Diner' });
-    expect((await runCli(root, ['doc-blocks'])).err).toContain('unknown block');
+    await document('screenplay', { title: 'Diner' });
+    expect((await runCli(root, ['doc-blocks'])).code).toBe(0);
 
     await declare('src/blocks.ts');
     expect(await runCli(root, ['doc-blocks'])).toMatchObject({ code: 0, err: '' });
-    expect((await runCli(root, ['doc-blocks', '--schemas'])).out).toContain(
-      'base-screenplay',
-    );
-    await document('base-screenplay', { title: 'Diner', scenes: 3 });
+    expect((await runCli(root, ['doc-blocks', '--schemas'])).out).toContain('screenplay');
+    await document('screenplay', { title: 'Diner', scenes: 3 });
     expect((await runCli(root, ['doc-blocks'])).err).toContain(
-      'docs/story.md:3 base-screenplay — does not match the block schema: scenes',
+      'docs/story.md:3 screenplay — does not match the block schema: scenes',
     );
-    await document('base-unheard-of', {});
-    expect((await runCli(root, ['doc-blocks'])).err).toContain('unknown block');
+    await document('base-screenplay', { title: 'Diner' });
+    expect((await runCli(root, ['doc-blocks'])).err).toContain(
+      'retired block name "base-screenplay" — use "screenplay" instead',
+    );
 
     /* A declaration that cannot be followed is refused and never read as no declaration. */
     const refusals: ReadonlyArray<readonly [string, string, string]> = [
       ['absent.ts', '', 'cannot be loaded'],
       ['src/empty.ts', 'export const other = 1;\n', 'must export documentBlockSchemas'],
       [
+        'src/retired.ts',
+        "export const documentBlockSchemas = { 'base-screenplay': { safeParse() {} } };\n",
+        'must not use the retired "base-" prefix',
+      ],
+      [
         'src/theirs.ts',
-        "export const documentBlockSchemas = { 'base-callout': { safeParse() {} } };\n",
+        'export const documentBlockSchemas = { callout: { safeParse() {} } };\n',
         'is a block this package defines',
       ],
       [
         'src/shape.ts',
-        "export const documentBlockSchemas = { 'base-own': { title: 'string' } };\n",
+        "export const documentBlockSchemas = { own: { title: 'string' } };\n",
         'is not a Zod schema',
       ],
     ];

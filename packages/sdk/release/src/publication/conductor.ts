@@ -16,6 +16,7 @@ import {
   type ReleaseContent,
 } from '../release/content-contract.ts';
 import type { ReleaseIntentDeclaration } from '../release/intent-evidence.ts';
+import { resolveRunCwd } from '../run/run-cwd.ts';
 import { PublicationPlannedStagesSchema } from './observation-contract.ts';
 import { assertPublicationProjectMatchesRepository } from './project-id-guard.ts';
 import { publicationFailureDetail } from './projection.ts';
@@ -84,6 +85,8 @@ export type PublicationConductorIdentity = z.infer<
 export type ConductedPublication = {
   /** Capture the owner's declared units at `sha` before the first stage. */
   readonly repositoryRoot?: string;
+  /** Working directory (checkout root) the publication is conducted from; defaults to `repositoryRoot` or `process.cwd()`. */
+  readonly cwd?: string | null;
   /** Optional `owner/repo` fallback when `repositoryRoot` has no committed `.passport.json`. */
   readonly repositoryId?: string;
   readonly releaseContent?: ReleaseContent;
@@ -144,11 +147,22 @@ export type ConductedOutcome = {
  * Separate from the spawning so a caller can see what would be written, and so
  * the flags are provable without a child process.
  */
+function explicitPublicationCwd(
+  publication: Pick<ConductedPublication, 'cwd' | 'repositoryRoot'>,
+): string | null {
+  if (publication.cwd === null) return null;
+  if (publication.cwd !== undefined) return resolveRunCwd(publication.cwd);
+  if (publication.repositoryRoot !== undefined)
+    return resolveRunCwd(publication.repositoryRoot);
+  return null;
+}
+
 export function publicationObserveArgv(
   publication: ConductedPublication,
   transition: ConductedTransition,
   command = 'publication-observe',
 ): string[] {
+  const cwd = explicitPublicationCwd(publication);
   return [
     command,
     '--project',
@@ -180,6 +194,7 @@ export function publicationObserveArgv(
     ...(publication.attemptNumber === undefined
       ? []
       : ['--attempt-number', String(publication.attemptNumber)]),
+    ...(cwd === null ? [] : ['--cwd', cwd]),
     '--stage',
     transition.stage,
     '--state',
@@ -334,11 +349,20 @@ export async function conductPublication(input: {
       'a publication declares exactly the stages it runs, and at least one',
     );
   const actor = publication.actor ?? (await resolveActorAsync());
+  const cwd =
+    publication.cwd === null
+      ? null
+      : (explicitPublicationCwd(publication) ?? resolveRunCwd());
   let journalFailures = 0;
   const durations: Record<string, number> = {};
   const record = async (transition: ConductedTransition) => {
     const failure = await journal(
-      { ...publication, actor, ...(releaseContent ? { releaseContent } : {}) },
+      {
+        ...publication,
+        actor,
+        ...(cwd === null ? {} : { cwd }),
+        ...(releaseContent ? { releaseContent } : {}),
+      },
       transition,
     );
     if (failure === null) return;

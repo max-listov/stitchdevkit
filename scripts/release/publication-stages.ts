@@ -11,6 +11,11 @@ import {
 import { z } from 'zod';
 import { fileSha256 } from '../../packages/sdk/src/file-sha256.ts';
 import { RELEASE_KEY_ID } from '../../packages/sdk/src/product-entry.ts';
+import {
+  openRunProgress,
+  type RunProgressSession,
+} from '../../packages/sdk/src/run-progress.ts';
+import { refusesRealNodeRoot } from '../../packages/sdk/src/run-progress-store.ts';
 import { withRunScratch } from '../../packages/sdk/src/run-scratch.ts';
 import {
   PUBLIC_RELEASE_REPOSITORY,
@@ -202,6 +207,7 @@ interface NodeUpdateRetryPolicy {
   maxAttempts?: number;
   delayMs?: number;
   wait?: (delayMs: number) => Promise<void>;
+  progressRoot?: string;
 }
 
 /** Whether `installed` is a valid semantic version strictly older than `target`. */
@@ -267,31 +273,92 @@ export async function nodeUpdateStage(
         `release-node-dev-restore-failed: ${DEV_RESTORE_COMMAND.join(' ')} exited ${restored}`,
       );
   }
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    const exitCode = await context.commands.terminal([hostDevkit, 'update']);
-    if (exitCode !== 0)
-      throw new Error(`release-node-update-failed: devkit update exited ${exitCode}`);
-    const status = NodeStatusSchema.parse(
-      JSON.parse(await releaseAnswer(context, [hostDevkit, 'status', '--json'])),
-    );
-    if (
-      status.installedVersion === context.version &&
-      status.selfVerification === 'verified'
-    ) {
-      context.say(`✓ node-update: this node runs ${context.version}, self-verified`);
-      return;
-    }
-    const canRetry =
-      attempt < maxAttempts &&
-      status.selfVerification === 'verified' &&
-      isOlderSemanticVersion(status.installedVersion, context.version);
-    if (!canRetry)
-      throw new Error(
-        `release-node-update-unconfirmed: this node reports ${status.installedVersion ?? 'no version'} (${status.selfVerification ?? 'unverified'}) after the update to ${context.version}`,
+  let waitSession: RunProgressSession | null = null;
+  let waitOutcome: 'passed' | 'failed' | 'expired' = 'failed';
+  const canOpenWait = retry?.progressRoot !== undefined || !refusesRealNodeRoot();
+  try {
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      const exitCode = await context.commands.terminal([hostDevkit, 'update']);
+      if (exitCode !== 0)
+        throw new Error(`release-node-update-failed: devkit update exited ${exitCode}`);
+      const status = NodeStatusSchema.parse(
+        JSON.parse(await releaseAnswer(context, [hostDevkit, 'status', '--json'])),
       );
-    context.say(
-      `… node-update: this node still reports ${status.installedVersion} after attempt ${attempt}/${maxAttempts} (waiting ${Math.round(delayMs / 1000)}s for GitHub /releases/latest to serve ${context.version})`,
-    );
-    await wait(delayMs);
+      if (
+        status.installedVersion === context.version &&
+        status.selfVerification === 'verified'
+      ) {
+        if (waitSession !== null) {
+          await waitSession.updateSteps([
+            {
+              name: `GitHub /releases/latest served ${context.version}`,
+              wave: 1,
+              status: 'passed',
+            },
+          ]);
+        }
+        waitOutcome = 'passed';
+        context.say(`✓ node-update: this node runs ${context.version}, self-verified`);
+        return;
+      }
+      const canRetry =
+        attempt < maxAttempts &&
+        status.selfVerification === 'verified' &&
+        isOlderSemanticVersion(status.installedVersion, context.version);
+      if (!canRetry) {
+        if (
+          attempt === maxAttempts &&
+          status.selfVerification === 'verified' &&
+          isOlderSemanticVersion(status.installedVersion, context.version)
+        ) {
+          waitOutcome = 'expired';
+        }
+        throw new Error(
+          `release-node-update-unconfirmed: this node reports ${status.installedVersion ?? 'no version'} (${status.selfVerification ?? 'unverified'}) after the update to ${context.version}`,
+        );
+      }
+      if (waitSession === null && canOpenWait) {
+        const remainingWaitMs = Math.max(
+          1_000,
+          (maxAttempts - attempt) * delayMs + 60_000,
+        );
+        waitSession = await openRunProgress({
+          kind: 'wait',
+          label: `node-update · release ${context.version}`,
+          project: PACKAGE_NAME,
+          cwd: context.root,
+          deadlineAt: new Date(Date.now() + remainingWaitMs),
+          steps: Array.from({ length: maxAttempts }, (_, index) => ({
+            name: `attempt ${index + 1}/${maxAttempts}`,
+            wave: 1,
+          })),
+          ...(retry?.progressRoot === undefined
+            ? {}
+            : { progressRoot: retry.progressRoot }),
+        });
+      }
+      if (waitSession !== null) {
+        await waitSession.updateSteps(
+          Array.from({ length: maxAttempts }, (_, index) => ({
+            name: `attempt ${index + 1}/${maxAttempts}`,
+            wave: 1,
+            status:
+              index + 1 < attempt
+                ? 'passed'
+                : index + 1 === attempt
+                  ? 'running'
+                  : 'pending',
+          })),
+        );
+      }
+      context.say(
+        `… node-update: this node still reports ${status.installedVersion} after attempt ${attempt}/${maxAttempts} (waiting ${Math.round(delayMs / 1000)}s for GitHub /releases/latest to serve ${context.version})`,
+      );
+      await wait(delayMs);
+    }
+  } finally {
+    if (waitSession !== null) {
+      await waitSession.finish(waitOutcome);
+    }
   }
 }

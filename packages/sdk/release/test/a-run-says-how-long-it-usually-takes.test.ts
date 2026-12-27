@@ -54,6 +54,7 @@ function run(
     outOfTurn: null,
     label: 'deliver',
     project: 'example',
+    cwd: null,
     kind: 'release',
     status: 'passed',
     startedAt: new Date(startedMs).toISOString(),

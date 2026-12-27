@@ -56,6 +56,9 @@ class SwitchedDriver extends HandoffSystemdDriver {
     const target = ['api', 'web'].find((name) => unit === `${name}-standby.service`);
     if (!target || !this.standbyContext) return super.start(unit);
     this.calls.push(`start:${unit}`);
+    const existing = this.units.get(unit);
+    /* Model real `systemctl start`: an already-active or activating unit is a no-op. */
+    if (existing?.state === 'active' || existing?.state === 'activating') return;
     seedStandbyUnits({
       driver: this,
       ...this.standbyContext,
@@ -224,6 +227,8 @@ async function release(options: {
     routing,
     through,
     installed,
+    prev,
+    stateRoot,
   };
 }
 
@@ -543,5 +548,67 @@ describe('a release through the switch moves its routes', () => {
     const { project, upstreams } = await release({ probe: 'http', node });
     expect(await project.processSupervisor.placesStandbyPorts?.()).toBeFalse();
     expect(await upstreams()).toBeNull();
+  });
+
+  test('stops a lingering active or activating standby unit before starting the new candidate', async () => {
+    const { activate, driver, prev, stateRoot } = await release({ probe: 'http' });
+    /* Seed lingering standby processes left behind on the previous SHA by an aborted release. */
+    driver.seed('web-standby.service', {
+      state: 'active',
+      pid: 9001,
+      restartCount: 1,
+      startedAt: 400_001,
+      env: {
+        DEVKIT_RELEASE_SHA: PREVIOUS_SHA,
+        DEVKIT_RELEASE_ROOT: prev.releaseRoot,
+        DEVKIT_RELEASE_STATE_ROOT: stateRoot,
+        WEB_PORT: STANDBY_PORTS.WEB_PORT,
+      },
+      cwd: prev.releaseRoot,
+      executable: '/usr/bin/env',
+      argv: ['/usr/bin/env', path.join(prev.releaseRoot, 'dist/web.js')],
+      unitBytes: new TextEncoder().encode(prev.unitShaByProcess.web ?? ''),
+    });
+    driver.seed('api-standby.service', {
+      state: 'activating',
+      pid: 9002,
+      restartCount: 2,
+      startedAt: 400_002,
+      env: {
+        DEVKIT_RELEASE_SHA: PREVIOUS_SHA,
+        DEVKIT_RELEASE_ROOT: prev.releaseRoot,
+        DEVKIT_RELEASE_STATE_ROOT: stateRoot,
+        API_PORT: STANDBY_PORTS.API_PORT,
+      },
+      cwd: prev.releaseRoot,
+      executable: '/usr/bin/env',
+      argv: ['/usr/bin/env', path.join(prev.releaseRoot, 'dist/api.js')],
+      unitBytes: new TextEncoder().encode(prev.unitShaByProcess.api ?? ''),
+    });
+
+    const result = await activate();
+    expect(result.servingGeneration).toBe('target');
+    expect(result.after.api?.releaseSha).toBe(TARGET_SHA);
+    expect(result.after.web?.releaseSha).toBe(TARGET_SHA);
+
+    for (const unit of ['api-standby.service', 'web-standby.service']) {
+      const installIndex = driver.calls.indexOf(`installUnit:${unit}`);
+      const stopBeforeStart = driver.calls.indexOf(`stop:${unit}`);
+      const startIndex = driver.calls.indexOf(`start:${unit}`);
+      expect(installIndex).toBeGreaterThanOrEqual(0);
+      expect(stopBeforeStart).toBeGreaterThan(installIndex);
+      expect(startIndex).toBeGreaterThan(stopBeforeStart);
+    }
+
+    /* Negative control: a clean release with inactive standby units issues no pre-start stop. */
+    const clean = await release({ probe: 'http' });
+    const cleanResult = await clean.activate();
+    expect(cleanResult.servingGeneration).toBe('target');
+    for (const unit of ['api-standby.service', 'web-standby.service']) {
+      const startIndex = clean.driver.calls.indexOf(`start:${unit}`);
+      const firstStop = clean.driver.calls.indexOf(`stop:${unit}`);
+      expect(startIndex).toBeGreaterThanOrEqual(0);
+      expect(firstStop).toBeGreaterThan(startIndex);
+    }
   });
 });

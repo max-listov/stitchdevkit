@@ -5,7 +5,7 @@ import {
   BenchWorkspaceFileSchema,
 } from './bench-primitives.ts';
 
-/** One evaluated example inside a `base-benchmark` text benchmark block. */
+/** One evaluated example inside a `benchmark` text benchmark block. */
 export const TextBenchExampleSchema = z.object({
   task: z.string(),
   mode: z.string(),
@@ -31,7 +31,7 @@ export const TextBenchModeStatsSchema = z.object({
 });
 export type TextBenchModeStats = z.output<typeof TextBenchModeStatsSchema>;
 
-/** Model entry inside a `base-benchmark` text benchmark block. */
+/** Model entry inside a `benchmark` text benchmark block. */
 export const TextBenchModelSchema = z.object({
   id: z.string(),
   resourceCost: BenchResourceCostSchema.optional(),
@@ -47,7 +47,7 @@ export const TextBenchModelSchema = z.object({
 });
 export type TextBenchModel = z.output<typeof TextBenchModelSchema>;
 
-/** Text model benchmark block (`base-benchmark`). */
+/** Text model benchmark block (`benchmark`). */
 export const TextBenchBlockSchema = z.object({
   title: z.string(),
   subtitle: z.string(),

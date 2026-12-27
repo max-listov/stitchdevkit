@@ -102,33 +102,30 @@ describe('a program that shows documents', () => {
 
   test('is red by the name of the block it says nothing of', async () => {
     const root = await program({
-      draws: EVERY.filter((block) => block !== 'base-bench'),
+      draws: EVERY.filter((block) => block !== 'bench'),
     });
     const { code, err } = await views(root);
     expect(code).toBe(1);
-    expect(err).toStartWith('  window: base-bench — it does not say whether it draws');
+    expect(err).toStartWith('  window: bench — it does not say whether it draws');
     expect(err.split('\n')).toHaveLength(2);
   });
 
   test('is red when a block it draws is absent or shown as its code', async () => {
-    const root = await program(
-      { draws: EVERY },
-      { cards: 'base-graph', raw: 'base-metrics' },
-    );
+    const root = await program({ draws: EVERY }, { cards: 'graph', raw: 'metrics' });
     const { code, err } = await views(root);
     expect(code).toBe(1);
-    expect(err).toContain('window: base-graph — it does not show «Pier seven»');
-    expect(err).toContain('window: base-metrics — it shows the code of the block, not');
+    expect(err).toContain('window: graph — it does not show «Pier seven»');
+    expect(err).toContain('window: metrics — it shows the code of the block, not');
     expect(err.split('\n')).toHaveLength(3);
   });
 
   test('may leave a block with a reason, and shows a card with its name in place of the code', async () => {
     const view = {
-      draws: EVERY.filter((block) => block !== 'base-offers'),
-      leaves: { 'base-offers': 'no prices on paper' },
+      draws: EVERY.filter((block) => block !== 'offers'),
+      leaves: { offers: 'no prices on paper' },
     };
-    expect((await views(await program(view, { cards: 'base-offers' }))).code).toBe(0);
-    const { code, err } = await views(await program(view, { raw: 'base-offers' }));
+    expect((await views(await program(view, { cards: 'offers' }))).code).toBe(0);
+    const { code, err } = await views(await program(view, { raw: 'offers' }));
     expect(code).toBe(1);
     expect(err).toContain('show a card with its name, and the code when it is opened');
   });
@@ -142,7 +139,7 @@ describe('a program that shows documents', () => {
   });
 
   test('a window of another system is judged by what it says, and that it was not shown is said', async () => {
-    const root = await program({ draws: ['base-callout'], on: ['darwin'] });
+    const root = await program({ draws: ['callout'], on: ['darwin'] });
     const [report] = await inspectDocumentViews({
       root,
       passport: await readPassport(root),
@@ -166,15 +163,15 @@ describe('a program that shows documents', () => {
   });
 
   test('answers for the blocks its repository defines, once each, and for no others', () => {
-    const own = ['base-storyboard'];
+    const own = ['storyboard'];
     expect(documentViewAnswers({ draws: [...EVERY, ...own] }, own)).toEqual([]);
     expect(
       documentViewAnswers(
-        { draws: [...EVERY, 'base-old'], leaves: { records: 'x' } },
+        { draws: [...EVERY, 'old-block'], leaves: { records: 'x' } },
         own,
       )
         .map(({ block }) => block)
         .toSorted(),
-    ).toEqual(['base-old', 'base-storyboard', 'records']);
+    ).toEqual(['old-block', 'records', 'storyboard']);
   });
 });

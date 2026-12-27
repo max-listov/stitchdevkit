@@ -77,6 +77,7 @@ export async function runPublicationObserve(input: {
     '--release-intent': 'string',
     '--actor': 'string',
     '--attempt-number': 'measured-integer',
+    '--cwd': 'string',
   });
   const write = input.write ?? console.log;
   const root = path.resolve(
@@ -129,6 +130,10 @@ export async function runPublicationObserve(input: {
     options['--attempt-number'] === undefined
       ? undefined
       : nodeOption(ReleaseAttemptNumberSchema, options, '--attempt-number');
+  const cwd =
+    options['--cwd'] === undefined
+      ? undefined
+      : path.resolve(nodeOption(z.string().min(1).max(4096), options, '--cwd'));
   const publisher = publisherFromEnvironment(input.environment ?? Bun.env);
   const record = await appendPublicationEvent({
     root,
@@ -166,6 +171,7 @@ export async function runPublicationObserve(input: {
       ...(actor === undefined ? {} : { actor }),
       ...(attemptNumber === undefined ? {} : { attemptNumber }),
       ...(publisher === undefined ? {} : { publisher }),
+      ...(cwd === undefined ? {} : { cwd }),
       evidence: {
         ci: options['--ci-url'] === undefined ? null : String(options['--ci-url']),
         release:

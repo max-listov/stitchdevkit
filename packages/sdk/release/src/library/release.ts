@@ -113,6 +113,10 @@ export interface LibraryStageSeams {
   npmVisibilityTimeoutMs?: number;
   npmVisibilityPollIntervalMs?: number;
   verifyNpm?: typeof verifyTrustedNpmPackages;
+  /** Explicit run-progress root for isolated tests observing `kind: 'wait'` records. */
+  progressRoot?: string;
+  /** Environment used to resolve progress store and actor. */
+  environment?: Readonly<Record<string, string | undefined>>;
 }
 
 /**
@@ -170,6 +174,13 @@ export async function runLibraryStage(
     return await workflowRunSettleStage(context, {
       repository,
       proof: planned.proof,
+      project: declaration.journal.projectId,
+      ...(resolvedSeams.progressRoot === undefined
+        ? {}
+        : { progressRoot: resolvedSeams.progressRoot }),
+      ...(resolvedSeams.environment === undefined
+        ? {}
+        : { environment: resolvedSeams.environment }),
       ...expectedSha,
       ...(branchPrefix === undefined ? {} : { branchPrefix }),
       ...git,
@@ -195,6 +206,13 @@ export async function runLibraryStage(
       repository,
       tags: tags.map((tag) => ({ name: tag.name, message: declaration.tagMessage(tag) })),
       proofs: declaration.proofs,
+      project: declaration.journal.projectId,
+      ...(resolvedSeams.progressRoot === undefined
+        ? {}
+        : { progressRoot: resolvedSeams.progressRoot }),
+      ...(resolvedSeams.environment === undefined
+        ? {}
+        : { environment: resolvedSeams.environment }),
       ...expectedSha,
       ...(branchPrefix === undefined ? {} : { branchPrefix }),
       ...watch,
@@ -357,6 +375,7 @@ export async function runLibraryRelease(
       ? null
       : `https://github.com/${declaration.forge.repository}/releases/tag/${encodeURIComponent(tag)}`;
   const publication: ConductedPublication = {
+    cwd: path.resolve(input.root),
     identity: declaration.journal,
     id: publicationId,
     version: input.version,

@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { parseJsonOrNull } from '../../../src/json-text.ts';
+import { openRunProgress, type RunProgressSession } from '../../../src/run-progress.ts';
+import { refusesRealNodeRoot } from '../../../src/run-progress-store.ts';
 import {
   DEFAULT_NPM_REGISTRY,
   NpmPublicationError,
@@ -184,59 +186,113 @@ export async function waitForAcceptedRegistryArchives(input: {
   timeoutMs: number;
   pollIntervalMs: number;
   workflowError: unknown;
+  project?: string;
+  cwd?: string;
+  progressRoot?: string;
+  environment?: Readonly<Record<string, string | undefined>>;
 }): Promise<void> {
   const startedAt = input.now();
   let attempts = 0;
   let lastReason = 'archive visibility check did not start';
   const list = namedLibraryPackages(input.packages);
+  const stepNameOf = (item: ResolvedLibraryPackage) =>
+    `npm archive ${item.name}@${item.version}`;
+  const servedPackages = new Set<string>();
+  const canOpenWait =
+    input.progressRoot !== undefined || !refusesRealNodeRoot(input.environment);
+  const waitSession: RunProgressSession | null =
+    canOpenWait && input.packages.length > 0
+      ? await openRunProgress({
+          kind: 'wait',
+          label: `npm · archive visibility (${list})`.slice(0, 200),
+          project: input.project ?? null,
+          ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
+          deadlineAt: new Date(startedAt + input.timeoutMs),
+          steps: input.packages.map((item) => ({ name: stepNameOf(item), wave: 1 })),
+          ...(input.progressRoot === undefined
+            ? {}
+            : { progressRoot: input.progressRoot }),
+          ...(input.environment === undefined ? {} : { environment: input.environment }),
+          now: () => new Date(input.now()),
+        })
+      : null;
+  let waitOutcome: 'passed' | 'failed' | 'expired' = 'failed';
+  let activePackageStep: string | null = null;
+  if (waitSession !== null && input.packages[0] !== undefined) {
+    activePackageStep = stepNameOf(input.packages[0]);
+    await waitSession.startStep(activePackageStep);
+  }
 
-  for (;;) {
-    const elapsed = Math.max(0, input.now() - startedAt);
-    if (elapsed >= input.timeoutMs) {
-      throw new NpmPublicationError(
-        'visibility-timeout',
-        `npm accepted ${list}, but its archive was not served within ${input.timeoutMs} ms (${lastReason}); re-run the release once the archive is served (elapsed ${elapsed} ms, ${attempts} attempt(s))`,
-        {
-          cause: input.workflowError,
-          details: {
-            timeoutMs: input.timeoutMs,
-            elapsedMs: elapsed,
-            attempts,
-            acceptedByRegistry: true,
-            lastReason,
+  try {
+    for (;;) {
+      const elapsed = Math.max(0, input.now() - startedAt);
+      if (elapsed >= input.timeoutMs) {
+        waitOutcome = 'expired';
+        throw new NpmPublicationError(
+          'visibility-timeout',
+          `npm accepted ${list}, but its archive was not served within ${input.timeoutMs} ms (${lastReason}); re-run the release once the archive is served (elapsed ${elapsed} ms, ${attempts} attempt(s))`,
+          {
+            cause: input.workflowError,
+            details: {
+              timeoutMs: input.timeoutMs,
+              elapsedMs: elapsed,
+              attempts,
+              acceptedByRegistry: true,
+              lastReason,
+            },
           },
-        },
-      );
-    }
-    attempts += 1;
-    let pending: string | null = null;
-    for (const item of input.packages) {
-      const probe = await probeRegistryArchiveServed(item, input.fetchImpl);
-      if (!probe.served) {
-        pending = probe.reason;
-        break;
+        );
       }
-    }
-    if (pending === null) return;
-    lastReason = pending;
-    const afterElapsed = Math.max(0, input.now() - startedAt);
-    const remaining = input.timeoutMs - afterElapsed;
-    if (remaining <= 0) {
-      throw new NpmPublicationError(
-        'visibility-timeout',
-        `npm accepted ${list}, but its archive was not served within ${input.timeoutMs} ms (${lastReason}); re-run the release once the archive is served (elapsed ${afterElapsed} ms, ${attempts} attempt(s))`,
-        {
-          cause: input.workflowError,
-          details: {
-            timeoutMs: input.timeoutMs,
-            elapsedMs: afterElapsed,
-            attempts,
-            acceptedByRegistry: true,
-            lastReason,
+      attempts += 1;
+      let pending: string | null = null;
+      for (const item of input.packages) {
+        const key = `${item.name}@${item.version}`;
+        if (servedPackages.has(key)) continue;
+        const step = stepNameOf(item);
+        if (waitSession !== null && activePackageStep !== step) {
+          activePackageStep = step;
+          await waitSession.startStep(step);
+        }
+        const probe = await probeRegistryArchiveServed(item, input.fetchImpl);
+        if (!probe.served) {
+          pending = probe.reason;
+          break;
+        }
+        servedPackages.add(key);
+        await waitSession?.finishStep(step, 'passed');
+      }
+      if (pending === null) {
+        waitOutcome = 'passed';
+        return;
+      }
+      lastReason = pending;
+      const afterElapsed = Math.max(0, input.now() - startedAt);
+      const remaining = input.timeoutMs - afterElapsed;
+      if (remaining <= 0) {
+        waitOutcome = 'expired';
+        throw new NpmPublicationError(
+          'visibility-timeout',
+          `npm accepted ${list}, but its archive was not served within ${input.timeoutMs} ms (${lastReason}); re-run the release once the archive is served (elapsed ${afterElapsed} ms, ${attempts} attempt(s))`,
+          {
+            cause: input.workflowError,
+            details: {
+              timeoutMs: input.timeoutMs,
+              elapsedMs: afterElapsed,
+              attempts,
+              acceptedByRegistry: true,
+              lastReason,
+            },
           },
-        },
+        );
+      }
+      await input.sleep(Math.min(input.pollIntervalMs, remaining));
+    }
+  } finally {
+    if (waitSession !== null) {
+      await waitSession.finish(
+        waitOutcome,
+        waitOutcome === 'failed' ? activePackageStep : null,
       );
     }
-    await input.sleep(Math.min(input.pollIntervalMs, remaining));
   }
 }

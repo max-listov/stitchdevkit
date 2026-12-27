@@ -39,6 +39,7 @@ export const ProjectReleaseCommands: ReadonlySet<string> = new Set([
 
 const ProjectWorkspaceCommands: ReadonlySet<string> = new Set([
   'doctor',
+  'doc',
   'quality',
   'verify',
   'land',
@@ -93,6 +94,10 @@ function extractWorkspaceCandidatePaths(
         continue;
       }
       push(arg);
+    }
+  } else if (subcommand === 'doc') {
+    for (const arg of args.slice(1)) {
+      if (!arg.startsWith('-')) push(arg);
     }
   } else if (subcommand === 'land') {
     for (let i = 0; i < args.length; i += 1) {

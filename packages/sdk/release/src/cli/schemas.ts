@@ -1,6 +1,7 @@
 import { SettingsCommandOutputSchema } from 'stitchkit/cli';
 import { z } from 'zod';
 import { BacklogClassificationSchema } from '../../../quality/src/backlog-classification.ts';
+import { DevkitDocOutputSchema } from '../../../quality/src/doc-cli.ts';
 import { MachineProjectsOutputSchema } from '../../../quality/src/project/machine-cli.ts';
 import {
   BatchLandManifestSchema,
@@ -146,6 +147,7 @@ export const DevkitHostedArchiveOutputSchema = z.strictObject({
  */
 export const DevkitCliOutputSchemas = {
   doctor: DevkitDoctorOutputSchema,
+  doc: DevkitDocOutputSchema,
   verify: DevkitVerifyOutputSchema,
   site: SiteOutputSchema,
   installable: InstallableReleaseOutputSchema,
@@ -202,6 +204,7 @@ export type DevkitSubcommandName = keyof typeof DevkitCliOutputSchemas;
 
 export const DEVKIT_SUBCOMMANDS: readonly DevkitSubcommandName[] = Object.freeze([
   'doctor',
+  'doc',
   'verify',
   'site',
   'installable',

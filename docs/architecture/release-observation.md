@@ -4,7 +4,7 @@ description: Stable identity, durable journal, lifecycle events, verified verdic
 type: architecture
 status: active
 created: 2026-08-22
-updated: 2026-12-18 17:25 +04:00
+updated: 2026-12-27 14:27 +04:00
 ---
 
 # Release observation
@@ -234,6 +234,7 @@ if (snapshot.status === 'ok')
 | Field | Meaning |
 |---|---|
 | `state` | `running`, `verified`, `failed`, or `aborted`: the publisher is gone and never said how the run ended |
+| `cwd` | checkout root the publication was conducted from (`--cwd` / `ConductedPublication.repositoryRoot` / `process.cwd()`), or `null` when unrecorded |
 | `stage`, `completedStages`, `plannedStages` | the stage the run is in or stopped at, how many are behind, the declared plan |
 | `stages` | every planned stage: `name`, `number`, `status`, `startedAt`, `finishedAt`, `durationMs` |
 | `startedAt` | `null` when the first record on file is not of the first stage |

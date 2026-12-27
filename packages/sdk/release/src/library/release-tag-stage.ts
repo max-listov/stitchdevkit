@@ -43,6 +43,9 @@ export async function runTagStage(
       trigger: npm,
       packages: tag.packages,
       directory,
+      project: declaration.journal.projectId,
+      ...(seams.progressRoot === undefined ? {} : { progressRoot: seams.progressRoot }),
+      ...(seams.environment === undefined ? {} : { environment: seams.environment }),
       githubRelease: declaration.githubRelease,
       ...(seams.published === undefined ? {} : { published: seams.published }),
       ...(seams.watch === undefined ? {} : { watch: seams.watch }),
@@ -84,6 +87,9 @@ export async function runTagStage(
       ...(defaultArchiveEvent === undefined ? {} : { defaultArchiveEvent }),
       archives,
       verify: assets.verify ?? null,
+      project: declaration.journal.projectId,
+      ...(seams.progressRoot === undefined ? {} : { progressRoot: seams.progressRoot }),
+      ...(seams.environment === undefined ? {} : { environment: seams.environment }),
       ...(declaration.candidate === undefined
         ? {}
         : { branchPrefix: declaration.candidate.branchPrefix }),

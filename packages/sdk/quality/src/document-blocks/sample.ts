@@ -17,8 +17,8 @@ const instant = '2026-01-10T09:00:00+00:00';
 
 const SAMPLES: { readonly [Block in SampledBlock]: Omit<DocumentBlockSample, 'block'> } =
   {
-    'base-callout': {
-      lang: 'base-callout',
+    callout: {
+      lang: 'callout',
       data: {
         tone: 'warning',
         title: 'The harbour office moves',
@@ -26,8 +26,8 @@ const SAMPLES: { readonly [Block in SampledBlock]: Omit<DocumentBlockSample, 'bl
       },
       words: ['The harbour office moves', 'Letters go to the blue door from Monday.'],
     },
-    'base-metrics': {
-      lang: 'base-metrics',
+    metrics: {
+      lang: 'metrics',
       data: {
         items: [
           { label: 'Boats moored', value: '37 boats', tone: 'success' },
@@ -36,8 +36,8 @@ const SAMPLES: { readonly [Block in SampledBlock]: Omit<DocumentBlockSample, 'bl
       },
       words: ['Boats moored', '37 boats', 'Free berths', '5 berths', 'counted at noon'],
     },
-    'base-flow': {
-      lang: 'base-flow',
+    flow: {
+      lang: 'flow',
       data: {
         steps: [
           { label: 'Weigh the catch', sub: 'on the pier', state: 'done' },
@@ -47,8 +47,8 @@ const SAMPLES: { readonly [Block in SampledBlock]: Omit<DocumentBlockSample, 'bl
       },
       words: ['Weigh the catch', 'on the pier', 'Pack it in ice', 'Load the van'],
     },
-    'base-timeline': {
-      lang: 'base-timeline',
+    timeline: {
+      lang: 'timeline',
       data: {
         legend: [{ tone: 'danger', label: 'storm warning' }],
         events: [
@@ -67,8 +67,8 @@ const SAMPLES: { readonly [Block in SampledBlock]: Omit<DocumentBlockSample, 'bl
         'Wind turned north',
       ],
     },
-    'base-graph': {
-      lang: 'base-graph',
+    graph: {
+      lang: 'graph',
       data: {
         nodes: [
           { id: 'pier', label: 'Pier seven', sub: 'landing', col: 0, row: 0 },
@@ -78,8 +78,8 @@ const SAMPLES: { readonly [Block in SampledBlock]: Omit<DocumentBlockSample, 'bl
       },
       words: ['Pier seven', 'landing', 'Cold store', 'by handcart'],
     },
-    'base-offers': {
-      lang: 'base-offers',
+    offers: {
+      lang: 'offers',
       data: {
         title: 'Two rope makers',
         checkedAt: instant,
@@ -114,8 +114,8 @@ const SAMPLES: { readonly [Block in SampledBlock]: Omit<DocumentBlockSample, 'bl
         'Tarred line, sixty metres',
       ],
     },
-    'base-benchmark': {
-      lang: 'base-benchmark',
+    benchmark: {
+      lang: 'benchmark',
       data: {
         title: 'Who writes the tide table best',
         subtitle: 'The numbers are made up',
@@ -145,8 +145,8 @@ const SAMPLES: { readonly [Block in SampledBlock]: Omit<DocumentBlockSample, 'bl
       },
       words: ['Who writes the tide table best', 'Gull model', 'Heron model'],
     },
-    'base-bench': {
-      lang: 'base-bench',
+    bench: {
+      lang: 'bench',
       data: {
         subject: 'text',
         title: 'Answers of the night watch',
@@ -175,14 +175,14 @@ const SAMPLES: { readonly [Block in SampledBlock]: Omit<DocumentBlockSample, 'bl
 
 /** The names a view has to answer for, in the order of the sample. */
 export const SAMPLED_BLOCKS: readonly SampledBlock[] = [
-  'base-callout',
-  'base-metrics',
-  'base-flow',
-  'base-timeline',
-  'base-graph',
-  'base-offers',
-  'base-benchmark',
-  'base-bench',
+  'callout',
+  'metrics',
+  'flow',
+  'timeline',
+  'graph',
+  'offers',
+  'benchmark',
+  'bench',
   'records',
 ];
 

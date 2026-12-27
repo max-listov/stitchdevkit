@@ -25,6 +25,7 @@ import { runNamedEnvironment } from '../process/run-process-names.ts';
 import type { RunScopeStop } from '../run/envelope-stop.ts';
 import { verifyHeldQueueRun } from '../run/held-queue-run.ts';
 import { type UnmanagedNodeRun, withNamedRun } from '../run/named-run.ts';
+import { resolveRunCwd } from '../run/run-cwd.ts';
 import type { RunDiskGuard } from './disk-guard.ts';
 import { type HeldNodeRun, type HeldQueueRun, heldNodeRun } from './held-run.ts';
 import {
@@ -161,6 +162,50 @@ function progressOfOuterRun(environment: Readonly<Record<string, string | undefi
   }
 }
 
+function grantedRunEnvironmentAdditions(input: {
+  taken: Extract<NodeRunPlace, { status: 'granted' }>;
+  outerProgress: ReturnType<typeof progressOfOuterRun>;
+  label: string;
+  needs?: readonly string[];
+}): Record<string, string> {
+  const { taken, outerProgress } = input;
+  return {
+    ...(taken.held !== null
+      ? { [NODE_RUN_ENVIRONMENT]: JSON.stringify(taken.held) }
+      : {}),
+    ...(taken.queueHeld !== undefined
+      ? { [NODE_RUN_QUEUE_ENVIRONMENT]: JSON.stringify(taken.queueHeld) }
+      : {}),
+    ...(input.needs && input.needs.length > 0
+      ? { [NODE_RUN_NEEDS_ENVIRONMENT]: input.needs.join(',') }
+      : {}),
+    ...(taken.admissionId && taken.progressRoot
+      ? {
+          [RUN_PROGRESS_ENVIRONMENT]: formatRunProgressEnvironment({
+            root: taken.progressRoot,
+            runId: outerProgress?.parentId ? null : taken.admissionId,
+            parentId: outerProgress?.parentId ?? null,
+            admissionId: taken.admissionId,
+            namedRunId: outerProgress?.namedRunId ?? null,
+            label: input.label,
+            project: taken.project ?? outerProgress?.project ?? null,
+            scope: taken.held
+              ? { unit: taken.held.unit, manager: taken.held.manager }
+              : null,
+            visibility: taken.progressVisibility ?? 'group',
+          }),
+        }
+      : {}),
+    ...(taken.actor !== undefined && taken.actor !== null
+      ? {
+          [RUN_PROGRESS_ACTOR_ENVIRONMENT]: formatRunProgressActorEnvironment(
+            taken.actor,
+          ),
+        }
+      : {}),
+  };
+}
+
 /** How paused stands are given back: said to be after an interrupted run, by a signal or by the work itself. */
 function restoreAfter(
   signal: AbortSignal,
@@ -176,6 +221,8 @@ export async function withNodeRunPlace<T>(input: {
   label: string;
   /** Project of an unmanaged run, when the current checkout does not supply a passport. */
   projectId?: string;
+  /** Working directory (checkout root) the run was started in; defaults to `process.cwd()`. */
+  cwd?: string | null;
   /** Typed workload kind (`gate`, `build`, `test`, `acceptance`, `verify`, `quality`, `release`). */
   kind?: RunWorkKind;
   /** The task the run is for, as the caller names it. */
@@ -223,6 +270,7 @@ export async function withNodeRunPlace<T>(input: {
       needs?: readonly string[];
       command?: string;
       project?: string | null;
+      cwd?: string | null;
       kind?: RunWorkKind | null;
       task?: string | null;
       profileFile?: string;
@@ -285,6 +333,7 @@ export async function withNodeRunPlace<T>(input: {
     const full = await diskRefusalAfterReclaim(disk, input.reclaim, report);
     if (full) return { status: 'refused', message: full };
     const queuedAt = new Date();
+    const cwd = resolveRunCwd(input.cwd);
     const command = input.argv === undefined ? null : canonicalDigest(input.argv);
     const taken = await (input.deps?.take ?? takeNodeRunPlace)({
       label: input.label,
@@ -297,6 +346,7 @@ export async function withNodeRunPlace<T>(input: {
       ...(input.needs && input.needs.length > 0 ? { needs: input.needs } : {}),
       ...(command === null ? {} : { command }),
       ...(input.projectId ? { project: input.projectId } : {}),
+      ...(cwd === null ? {} : { cwd }),
       ...(input.kind ? { kind: input.kind } : {}),
       ...(input.task ? { task: input.task } : {}),
       ...(input.deps?.profileFile === undefined
@@ -339,43 +389,12 @@ export async function withNodeRunPlace<T>(input: {
           ? { unit: taken.held.unit, manager: taken.held.manager }
           : null;
       const outerProgress = progressOfOuterRun(input.deps?.ambientEnvironment ?? Bun.env);
-      const progressEnvironment =
-        taken.admissionId && taken.progressRoot
-          ? {
-              [RUN_PROGRESS_ENVIRONMENT]: formatRunProgressEnvironment({
-                root: taken.progressRoot,
-                runId: outerProgress?.parentId ? null : taken.admissionId,
-                parentId: outerProgress?.parentId ?? null,
-                admissionId: taken.admissionId,
-                namedRunId: outerProgress?.namedRunId ?? null,
-                label: input.label,
-                project: taken.project ?? outerProgress?.project ?? null,
-                scope: taken.held
-                  ? { unit: taken.held.unit, manager: taken.held.manager }
-                  : null,
-                visibility: taken.progressVisibility ?? 'group',
-              }),
-            }
-          : {};
-      const progressActorEnvironment: Record<string, string> =
-        taken.actor !== undefined && taken.actor !== null
-          ? {
-              [RUN_PROGRESS_ACTOR_ENVIRONMENT]: formatRunProgressActorEnvironment(
-                taken.actor,
-              ),
-            }
-          : {};
-      const runMarkerEnvironment: Record<string, string> = {
-        ...(taken.held !== null
-          ? { [NODE_RUN_ENVIRONMENT]: JSON.stringify(taken.held) }
-          : {}),
-        ...(taken.queueHeld !== undefined
-          ? { [NODE_RUN_QUEUE_ENVIRONMENT]: JSON.stringify(taken.queueHeld) }
-          : {}),
-        ...(input.needs && input.needs.length > 0
-          ? { [NODE_RUN_NEEDS_ENVIRONMENT]: input.needs.join(',') }
-          : {}),
-      };
+      const grantedAdditions = grantedRunEnvironmentAdditions({
+        taken,
+        outerProgress,
+        label: input.label,
+        ...(input.needs === undefined ? {} : { needs: input.needs }),
+      });
       const startedAt = new Date();
       let measured: { startedAt: Date; finishedAt: Date } | null = null;
       const work = async () => {
@@ -392,15 +411,7 @@ export async function withNodeRunPlace<T>(input: {
             wrapper: taken.wrapper,
             scope,
             memoryMb: taken.memoryMb,
-            environment: runPlaceEnvironment(
-              taken.held,
-              {
-                ...runMarkerEnvironment,
-                ...progressEnvironment,
-                ...progressActorEnvironment,
-              },
-              named,
-            ),
+            environment: runPlaceEnvironment(taken.held, grantedAdditions, named),
             signal: interrupted.signal,
           });
         } finally {
@@ -423,7 +434,7 @@ export async function withNodeRunPlace<T>(input: {
               task: input.task ?? null,
               queuedAt,
               environment: input.deps?.ambientEnvironment ?? Bun.env,
-              cwd: process.cwd(),
+              cwd,
               scopeUnit: scope?.unit ?? null,
               command,
               shortPlace: taken.shortPlace ?? false,

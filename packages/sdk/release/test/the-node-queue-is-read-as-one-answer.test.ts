@@ -6,8 +6,9 @@ import { observeProcessInstance, type ProcessInstance } from 'stitchkit/process'
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { renderNodeQueue } from '../src/node/run-queue-cli.ts';
 import { admitRun } from '../src/run/admission.ts';
-import { enterRunQueue } from '../src/run/admission-queue.ts';
+import { enterRunQueue, runQueueFile } from '../src/run/admission-queue.ts';
 import { runAdmissionsFile } from '../src/run/admission-registry.ts';
+import { readRunCwd } from '../src/run/run-cwd.ts';
 import { readRunPlaceRecord } from '../src/run/run-place-record.ts';
 import { baseProfile, stagedProfile } from './fixtures/node-profile-file.ts';
 import { writeNodeSettings } from './fixtures/node-settings.ts';
@@ -96,6 +97,7 @@ describe('the node queue is read as one answer', () => {
           admittedAt: expect.any(String),
           memoryMb: null,
           project: 'app-alpha',
+          cwd: null,
           scope: { unit: 'devkit-run-0123456789ab.scope', manager: 'system' },
           launchedBy: null,
           kind: null,
@@ -115,6 +117,7 @@ describe('the node queue is read as one answer', () => {
           label: 'app-alpha-gate',
           pid: 8_002,
           project: 'app-alpha',
+          cwd: null,
           priority: 10,
           waitingSince: '2026-11-28T00:01:00.000Z',
           waitSeconds: 7_200,
@@ -137,6 +140,7 @@ describe('the node queue is read as one answer', () => {
           label: 'devkit-gates',
           pid: 8_001,
           project: 'stitchdevkit',
+          cwd: null,
           priority: 0,
           waitingSince: '2026-11-28T00:00:00.000Z',
           waitSeconds: 7_200,
@@ -208,6 +212,7 @@ describe('the node queue is read as one answer', () => {
         admittedAt: expect.any(String),
         memoryMb: null,
         project: null,
+        cwd: null,
         scope: null,
         launchedBy: null,
         kind: null,
@@ -236,5 +241,69 @@ describe('the node queue is read as one answer', () => {
       status: 'unavailable',
       reason: 'registry-unreadable',
     });
+  });
+
+  test('persists cwd in run-places/cwd-<id>.json beside holders and waiters without modifying shared v1/v2 files, cleans up on exit, and fails closed on corrupt sidecars', async () => {
+    const { profileFile, stateRoot } = await node();
+    const alive = new Set([process.pid, 8_011]);
+    const probe = {
+      probeOwner: probeWhere((pid) => alive.has(pid)),
+      readProcessIdentity: identity,
+    };
+    const holderDir = await tempRoot('node-queue-holder-cwd-');
+    const waiterDir = await tempRoot('node-queue-waiter-cwd-');
+    const held = await admitRun({
+      stateRoot,
+      concurrentRuns: 1,
+      label: 'holder-with-cwd',
+      project: 'app-alpha',
+      cwd: holderDir,
+      ...probe,
+    });
+    if (held.status !== 'admitted') throw new Error('expected holder admission');
+    const waiting = await enterRunQueue({
+      stateRoot,
+      label: 'waiter-with-cwd',
+      waitSeconds: 600,
+      pid: 8_011,
+      project: 'app-beta',
+      cwd: waiterDir,
+      now: () => new Date('2026-11-28T00:00:00Z'),
+      ...probe,
+    });
+
+    /* Shared run-admissions/v2, run-queue/v1, and strict launcher/waiter sidecars carry no cwd key. */
+    const rawAdmissions = await Bun.file(runAdmissionsFile(stateRoot)).json();
+    const rawQueue = await Bun.file(runQueueFile(stateRoot)).json();
+    const rawLauncher = await Bun.file(
+      path.join(stateRoot, 'run-places', `launcher-${held.admissionId}.json`),
+    ).json();
+    expect('cwd' in rawAdmissions.admissions[0]).toBe(false);
+    expect('cwd' in rawQueue.waiters[0]).toBe(false);
+    expect('cwd' in rawLauncher).toBe(false);
+    expect(await readRunCwd(stateRoot, held.admissionId)).toBe(path.resolve(holderDir));
+    expect(await readRunCwd(stateRoot, waiting.waitId)).toBe(path.resolve(waiterDir));
+
+    const snapshot = await readNodeQueue({ profileFile, ...probe });
+    expect(snapshot).toMatchObject({
+      status: 'ok',
+      holders: [{ id: held.admissionId, cwd: path.resolve(holderDir) }],
+      waiters: [{ waitId: waiting.waitId, cwd: path.resolve(waiterDir) }],
+    });
+
+    /* Corrupt waiter cwd sidecar fails closed as queue-unreadable rather than silently returning null. */
+    await writeFile(
+      path.join(stateRoot, 'run-places', `cwd-${waiting.waitId}.json`),
+      '{ broken',
+    );
+    expect(await readNodeQueue({ profileFile, ...probe })).toMatchObject({
+      status: 'unavailable',
+      reason: 'queue-unreadable',
+    });
+
+    await waiting.leave();
+    await held.release();
+    expect(await readRunCwd(stateRoot, waiting.waitId)).toBeNull();
+    expect(await readRunCwd(stateRoot, held.admissionId)).toBeNull();
   });
 });

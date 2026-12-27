@@ -550,3 +550,19 @@ export {
   type NodeReleaseSummary,
   NodeReleaseSummarySchema,
 } from './release-history/contract.ts';
+export {
+  CI_RUN_ACTIVE_CACHE_TTL_MS,
+  CI_RUN_COMPLETED_CACHE_TTL_MS,
+  type CiRunConclusion,
+  CiRunConclusionSchema,
+  type CiRunObservationSource,
+  CiRunObservationSourceSchema,
+  type CiRunStatus,
+  CiRunStatusSchema,
+  type CiRunSummary,
+  CiRunSummarySchema,
+  type CiRunUnavailableReason,
+  CiRunUnavailableReasonSchema,
+  type NodeCiRunSnapshot,
+  NodeCiRunSnapshotSchema,
+} from './run/ci-run-contract.ts';

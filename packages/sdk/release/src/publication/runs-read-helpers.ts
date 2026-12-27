@@ -150,6 +150,7 @@ export function foldPublicationRecord(input: {
   });
   const actor = knownActor(existing?.actor, value.payload.actor);
   const attemptNumber = value.payload.attemptNumber ?? existing?.attemptNumber;
+  const cwd = value.payload.cwd ?? existing?.cwd;
   return {
     key,
     nextRun: PublicationRunSchema.parse({
@@ -174,6 +175,7 @@ export function foldPublicationRecord(input: {
       ...(timing ? { timing } : {}),
       ...(actor ? { actor } : {}),
       ...(attemptNumber !== undefined ? { attemptNumber } : {}),
+      ...(cwd !== undefined ? { cwd } : {}),
       ...((value.payload.releaseIntent ?? existing?.releaseIntent)
         ? { releaseIntent: value.payload.releaseIntent ?? existing?.releaseIntent }
         : {}),

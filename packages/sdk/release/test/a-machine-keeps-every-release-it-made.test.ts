@@ -224,7 +224,13 @@ test('what a release measured stands in its record: the interruption, the migrat
       event(
         published,
         at(index + 2),
-        { state, stage, durationMs, plannedStages: stages.map(([name]) => name) },
+        {
+          state,
+          stage,
+          durationMs,
+          plannedStages: stages.map(([name]) => name),
+          cwd: '/srv/checkouts/kit',
+        },
         { eventType: 'release.publication/v1', observation: PACKAGE },
       ),
     );
@@ -235,12 +241,17 @@ test('what a release measured stands in its record: the interruption, the migrat
     timing,
     recovery: null,
     commitSubject: null,
+    cwd: null,
   });
   expect(only(await readNodeRelease(published, root))).toMatchObject({
     availability: null,
     migrations: null,
+    cwd: '/srv/checkouts/kit',
     timing: { gateMs: 300, buildMs: 20, publishMs: 5, deployMs: null, totalMs: 325 },
   });
+  const publishedSummary = (await readNodeReleases({ kind: 'publication' }, root))
+    .releases[0];
+  expect(publishedSummary?.cwd).toBe('/srv/checkouts/kit');
 });
 
 test('a field this version cannot read costs the release that field and nothing else', async () => {
@@ -462,6 +473,12 @@ test('a handover is found by number, adds nothing the second time and never repl
   expect((await readNodeReleases({ allNodes: true }, root)).total).toBe(3);
 
   /* What the machine left unsaid is filled in once, and what it said stands. */
+  const { cwd: _omittedCwd, ...legacyRecordWithoutCwd } = record;
+  expect(
+    parseTransferredReleases(
+      JSON.stringify({ ...legacyRecordWithoutCwd, nodeId: 'node-legacy' }),
+    )[0]?.cwd,
+  ).toBeUndefined();
   const fuller = handed(own, 'node-now', {
     reason: 'told otherwise',
     version: '1.4.0',

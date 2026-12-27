@@ -2,10 +2,15 @@
 
 import { z } from 'zod';
 import { parseCompactDurationMs } from '../../../src/compact-duration.ts';
+import {
+  type NodeRunProgress,
+  summarizeRunProgress,
+} from '../../../src/run-progress-contract.ts';
 import { describeOutOfTurn, formatRunSeconds } from '../../../src/run-times.ts';
 import type { StepOutputObserver } from '../../../src/step-output.ts';
 import { resolveActorAsync } from '../actor/resolve.ts';
 import { hostAppsPlatformPaths } from '../host-apps/paths.ts';
+import { readNodeRunProgress } from '../run/node-progress.ts';
 import {
   type NodeQueueHolder,
   type NodeQueueSnapshot,
@@ -127,9 +132,34 @@ const waiterNeedsOf = (waiter: NodeQueueWaiter): string => {
     : '';
 };
 
-/** The line as a person reads it: holders, then the waiters in the order they get a place. */
-export function renderNodeQueue(queue: NodeQueueSnapshot): string[] {
-  if (queue.status === 'unmanaged') return ['this machine declares no run places'];
+const activeWaitLine = (run: NodeRunProgress, observedAt: string): string => {
+  const summary = summarizeRunProgress(run, new Date(observedAt));
+  const named = `${run.label}${run.project === null ? '' : ` (${run.project})`}, PID ${run.pid}`;
+  const stepPart = summary.activeStepName === null ? '' : ` · ${summary.activeStepName}`;
+  const progressPart = `, ${summary.completedSteps}/${summary.totalSteps} (${summary.percent}%)${stepPart}`;
+  const deadlinePart =
+    run.deadlineAt === undefined || run.deadlineAt === null
+      ? ''
+      : `, until ${run.deadlineAt}`;
+  return `  waits  ${named}${progressPart}, since ${run.startedAt}${deadlinePart}`;
+};
+
+const activeTopLevelWaits = (waits: readonly NodeRunProgress[]): NodeRunProgress[] =>
+  waits.filter(
+    (run) => run.kind === 'wait' && run.status === 'running' && run.parentId === null,
+  );
+
+/** The line as a person reads it: holders, then the waiters in the order they get a place, plus active waits that hold no place. */
+export function renderNodeQueue(
+  queue: NodeQueueSnapshot,
+  waits: readonly NodeRunProgress[] = [],
+): string[] {
+  const waitLines = activeTopLevelWaits(waits).map((run) =>
+    activeWaitLine(run, queue.observedAt),
+  );
+  if (queue.status === 'unmanaged') {
+    return ['this machine declares no run places', ...waitLines];
+  }
   if (queue.status === 'unavailable')
     return [`the queue cannot be read: ${queue.reason} ${queue.detail ?? ''}`.trim()];
   const named = (run: { label: string; project: string | null; pid: number }) =>
@@ -150,6 +180,7 @@ export function renderNodeQueue(queue: NodeQueueSnapshot): string[] {
     ...idle.map(
       (raise) => `  raised ${targetName(raise.target)}, ${describeRunRaise(raise)}`,
     ),
+    ...waitLines,
   ];
 }
 
@@ -182,6 +213,7 @@ export async function runNodeRunQueueCli(input: {
   args: readonly string[];
   targetRoot?: string;
   profileFile?: string;
+  progressRoot?: string;
   write?: (line: string) => void;
   env?: Readonly<Record<string, string | undefined>>;
   onStepOutput?: StepOutputObserver;
@@ -212,7 +244,14 @@ export async function runNodeRunQueueCli(input: {
         : { status: queue.status },
     );
     if (options['--json'] === true) write(JSON.stringify(queue));
-    else for (const line of renderNodeQueue(queue)) write(sanitizeTerminalText(line));
+    else {
+      const progressTarget =
+        input.progressRoot !== undefined ? { progressRoot: input.progressRoot } : located;
+      // tolerates: active-wait lookup is observational and never breaks displaying the run queue.
+      const progress = await readNodeRunProgress(progressTarget).catch(() => null);
+      const waits = progress !== null && progress.status === 'ok' ? progress.runs : [];
+      for (const line of renderNodeQueue(queue, waits)) write(sanitizeTerminalText(line));
+    }
     return queue.status === 'unavailable' ? 1 : 0;
   }
   if (subcommand !== 'raise' && subcommand !== 'lower')

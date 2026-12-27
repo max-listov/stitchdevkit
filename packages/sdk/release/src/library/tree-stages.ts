@@ -179,6 +179,9 @@ export async function tagStage(
     repository: string;
     tags: readonly { name: string; message: string }[];
     proofs: readonly LibraryProof[];
+    project?: string;
+    progressRoot?: string;
+    environment?: Readonly<Record<string, string | undefined>>;
     expectedSha?: string;
     branchPrefix?: string;
     /** What the repository refuses to tag, asked once before new tags are made. */
@@ -216,6 +219,9 @@ export async function tagStage(
         sha: head,
         ...(event === undefined ? {} : { event }),
         ...(branch === undefined ? {} : { branch }),
+        ...(input.project === undefined ? {} : { project: input.project }),
+        ...(input.progressRoot === undefined ? {} : { progressRoot: input.progressRoot }),
+        ...(input.environment === undefined ? {} : { environment: input.environment }),
         ...(proof.watchTimeoutMs === undefined
           ? {}
           : { watchTimeoutMs: proof.watchTimeoutMs }),

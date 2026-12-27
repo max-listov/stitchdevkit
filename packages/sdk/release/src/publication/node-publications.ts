@@ -296,6 +296,7 @@ async function readShownPublications(
       publication: {
         invocationId: last.invocationId,
         projectId,
+        cwd: latest((payload) => payload.cwd ?? undefined),
         registry,
         packageName,
         version: last.payload.version,

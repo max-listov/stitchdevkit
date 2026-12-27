@@ -2,6 +2,17 @@
 
 This register records every breaking change between published minor versions of `stitchdevkit`.
 
+## 0.334.1 → 0.335.0
+
+Drops the retired `base-` prefix from document data blocks with no fallback, enforces full Evidence v3 and inline document media validation during `devkit quality check`, and publishes `stitchdevkit/evidence`, `stitchdevkit/document-media`, and `devkit doc`.
+
+| Area | Now | What to do when upgrading |
+|---|---|---|
+| Built-in document data block names (`stitchdevkit/quality/document-blocks`) | Renamed to `callout`, `metrics`, `flow`, `timeline`, `graph`, `offers`, `benchmark`, and `bench`. `isBaseBlock` is removed, `readDocumentBlock('base-*', ...)` returns `kind: 'unknown'` with no fallback, and `checkDocumentBlocks` / `devkit quality doc-blocks` refuse every `base-*` fence naming its replacement. | Migrate Markdown documents, renderers, and `.passport.json` `rules.documentBlocks.views` entries from `base-*` names to the unprefixed names; remove imports of `isBaseBlock`. |
+| Custom `rules.documentBlocks.schemas` modules | Must export lowercase block names without the retired `base-` prefix (and not colliding with built-in blocks or `records`). | Rename custom block keys in the declared schemas module and in Markdown documents to drop `base-`. |
+| `devkit quality evidence` and `devkit quality check` (`evidence` step) | Validates full `EvidenceManifestSchema` v3 (rounds, items, shots, unique IDs, comparison shot rules, flat filenames) plus regular shot file existence, `EVIDENCE_MEDIA` byte ceilings, and leading byte signatures (`mediaBytesMatch`). | Fix any stub, incomplete, missing-shot, oversized, or mismatched-extension evidence folders; import shared schemas from `stitchdevkit/evidence`. |
+| `devkit quality check` (`document media` step) | Automatically checks inline Markdown images and videos across documentation roots for `<docs>` containment, regular non-symlink files, byte ceilings, magic-byte signatures, and unified SVG refusal. | Replace local `.svg` or broken inline Markdown images with raster formats under `<docs>/assets/<doc>/` (using `devkit doc attach` and `devkit doc check`). |
+
 ## 0.333.0 → 0.334.0
 
 Asks every open task for one description, gives the processes of a job on macOS and of a released service on Linux their own name, a wait a kind of its own, refuses source no check reads, and two forms that Bun 1.5 changes.

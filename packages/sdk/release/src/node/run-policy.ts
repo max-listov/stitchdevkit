@@ -12,6 +12,7 @@ import { enterRunQueue } from '../run/admission-queue.ts';
 import { type RunEnvelopeResolution, resolveRunEnvelope } from '../run/envelope.ts';
 import type { RunBudget, RunEnvelopePolicy } from '../run/envelope-contract.ts';
 import { resolveVerifiedRunLauncher } from '../run/launcher-origin.ts';
+import { resolveRunCwd } from '../run/run-cwd.ts';
 import type { RunExpected } from '../run/run-expected.ts';
 import { resolveRunActor, runInitiatorOf } from '../run/run-origin.ts';
 import { liveRunScopes } from '../run/scope-census.ts';
@@ -127,6 +128,8 @@ export async function nodeRunAdmission(
     ownCgroup?: string | null;
     /** The project the place is given for, written beside the admission with the run's scope. */
     project?: string | null;
+    /** Working directory (checkout root) the run was started in; defaults to `process.cwd()`. */
+    cwd?: string | null;
     /** Boundary-verified launcher override; resolved from the caller's environment and cgroup by default. */
     launchedBy?: WorkOwner | null;
     /** Typed workload kind declared by the run. */
@@ -161,6 +164,7 @@ export async function nodeRunAdmission(
       ? await resolveVerifiedRunLauncher({ project: input.project ?? null })
       : input.launchedBy;
   const actor = input.actor === undefined ? await resolveRunActor() : input.actor;
+  const cwd = resolveRunCwd(input.cwd);
   const resourceLocks = readNodeSettings(
     node.policyDirectory,
     (all) => all['resource-locks'],
@@ -169,6 +173,7 @@ export async function nodeRunAdmission(
     stateRoot: node.policy.admissionRoot ?? node.stateRoot,
     concurrentRuns: node.policy.concurrentRuns,
     label: input.label,
+    ...(cwd === null ? {} : { cwd }),
     ...(input.waitId === undefined ? {} : { waitId: input.waitId }),
     ...(launchedBy ? { launchedBy } : {}),
     initiator: runInitiatorOf(launchedBy),
@@ -267,6 +272,8 @@ export async function enterNodeRunQueue(input: {
   label: string;
   waitSeconds: number;
   project?: string | null;
+  /** Working directory (checkout root) the waiting run was started in; defaults to `process.cwd()`. */
+  cwd?: string | null;
   workload?: { unit: string; manager: 'user' | 'system' };
   launchedBy?: WorkOwner | null;
   kind?: RunProgressKind | null;
@@ -305,11 +312,13 @@ export async function enterNodeRunQueue(input: {
       ? await resolveVerifiedRunLauncher({ project })
       : input.launchedBy;
   const actor = input.actor === undefined ? await resolveRunActor() : input.actor;
+  const cwd = resolveRunCwd(input.cwd);
   return enterRunQueue({
     stateRoot: node.stateRoot,
     label: input.label,
     waitSeconds: input.waitSeconds,
     project,
+    ...(cwd === null ? {} : { cwd }),
     priority: readNodeRunPriority(project, node.policyDirectory),
     ...(envelope?.status === 'bounded' ? { budget: envelope.budget } : {}),
     ...(input.workload ? { workload: input.workload } : {}),

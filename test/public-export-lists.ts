@@ -318,6 +318,8 @@ export const CORE_SUBPATHS: PublicList = {
   './node': null,
   './release': null,
   './product': null,
+  './evidence': null,
+  './document-media': null,
   './project': null,
   './project/browser': null,
   './quality': null,

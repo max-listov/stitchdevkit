@@ -16,6 +16,7 @@ import {
 } from '../run/admission.ts';
 import { describeRunEnvelope } from '../run/envelope.ts';
 import { resolveVerifiedRunLauncher } from '../run/launcher-origin.ts';
+import { resolveRunCwd } from '../run/run-cwd.ts';
 import { resolveRunActor, runInitiatorOf } from '../run/run-origin.ts';
 import { measureAvailableMemory, ownCgroup } from '../system/cgroup-memory.ts';
 import type { HeldNodeRun, HeldQueueRun } from './held-run.ts';
@@ -152,6 +153,8 @@ async function askForNodeRunPlace(input: {
   headroomDeps?: RunPlaceHeadroomDeps;
   /** The project the place is given for, written beside the admission for observers. */
   project?: string | null;
+  /** Working directory (checkout root) the run was started in. */
+  cwd?: string | null;
   /** Typed workload kind (`gate`, `build`, `test`, `acceptance`, `verify`, `quality`, `release`). */
   kind?: RunProgressKind | null;
   task?: string | null;
@@ -212,6 +215,7 @@ async function askForNodeRunPlace(input: {
         concurrentRuns: queuePolicy.concurrentRuns,
         label: input.label,
         project,
+        ...(input.cwd ? { cwd: input.cwd } : {}),
         holderLease: true,
         ...(input.waitId === undefined ? {} : { waitId: input.waitId }),
         ...(launchedBy ? { launchedBy } : {}),
@@ -300,6 +304,7 @@ async function askForNodeRunPlace(input: {
         : {}),
       ...(input.profileFile === undefined ? {} : { profileFile: input.profileFile }),
       ...(input.project === undefined ? {} : { project: input.project }),
+      ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
       ...(input.kind ? { kind: input.kind } : {}),
       ...(input.task ? { task: input.task } : {}),
       ...(actor === undefined ? {} : { actor }),
@@ -427,6 +432,8 @@ export async function takeNodeRunPlace(input: {
   wait?: NodeRunWait;
   /** The project the run stands in line for, by which the node orders it; the passport of the working directory when not named. */
   project?: string | null;
+  /** Working directory (checkout root) the run was started in; defaults to `process.cwd()`. */
+  cwd?: string | null;
   /** Typed workload kind declared by the run. */
   kind?: RunProgressKind | null;
   task?: string | null;
@@ -457,8 +464,11 @@ export async function takeNodeRunPlace(input: {
   queue?: typeof enterNodeRunQueue;
 }): Promise<NodeRunPlace> {
   /* One answer for the line and for the place, so the holder is attributed as its waiter was. */
+  const cwd = resolveRunCwd(input.cwd);
   const project =
-    input.project === undefined ? await passportProjectOf(process.cwd()) : input.project;
+    input.project === undefined
+      ? await passportProjectOf(cwd ?? process.cwd())
+      : input.project;
   let actorPromise: Promise<Actor | null> | undefined;
   const loadActorOnce = (): Promise<Actor | null> => {
     actorPromise ??=
@@ -489,6 +499,7 @@ export async function takeNodeRunPlace(input: {
         report: input.wait?.report ?? input.report ?? operatorLine,
         ...(waitId === undefined ? {} : { waitId }),
         project,
+        cwd,
         ...(input.kind ? { kind: input.kind } : {}),
         ...(input.task ? { task: input.task } : {}),
         ...(input.outOfTurn ? { outOfTurn: input.outOfTurn } : {}),
@@ -515,6 +526,7 @@ export async function takeNodeRunPlace(input: {
         label: input.label,
         waitSeconds,
         project,
+        cwd,
         ...(input.kind ? { kind: input.kind } : {}),
         ...(input.task ? { task: input.task } : {}),
         ...(input.outOfTurn ? { outOfTurn: input.outOfTurn } : {}),

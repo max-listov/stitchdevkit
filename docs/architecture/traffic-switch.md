@@ -4,7 +4,7 @@ description: The node component between the front proxy and the roles that moves
 type: architecture
 status: active
 created: 2026-12-08 13:00 +04:00
-updated: 2026-12-21 11:25 +04:00
+updated: 2026-12-27 15:31 +04:00
 ---
 
 # Node traffic switch
@@ -755,9 +755,10 @@ then final on the deployment's own port. What of that path is in the package so 
   automatically inside `createSystemdSupervisor`). Each route of the release's manifest that runs a
   process is a switch service named after the deployment and the route, with the route's domains and
   path prefix, the role's readiness path as its health check and its stop timeout as its drain.
-  Dual-slot roles start standby units on standby ports, move traffic to standby once ready, stop the
-  previous units, start the canonical units, move traffic back and retire the standby units (a
-  standby retirement failure after final is already serving warns via `cleanupFailure` and never
+  Dual-slot roles stop any lingering active or activating standby unit left behind by an earlier
+  aborted release, start fresh standby units on standby ports, move traffic to standby once ready,
+  stop the previous units, start the canonical units, move traffic back and retire the standby units
+  (a standby retirement failure after final is already serving warns via `cleanupFailure` and never
   stops or rolls back the serving final generation; handoff leaves `interruptionMs: null` because
   route continuity is measured externally). Single-instance roles (`singleInstance: true` or
   `singleInstance: { maxPauseMs }`) hold incoming requests under a bounded switch pause while the

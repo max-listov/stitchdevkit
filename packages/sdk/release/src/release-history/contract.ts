@@ -171,6 +171,8 @@ const COMMON_FIELDS = {
   recovery: contractNullable(NodeReleaseRecoveryContract),
   /** The first line of the commit, when the keeper of the record knew it: DevKit does not write one itself. */
   commitSubject: contractNullable(contractText()),
+  /** Working directory (checkout root) the release was conducted from, when recorded. */
+  cwd: contractOptional(contractNullable(contractString({ min: 1, max: 4096 }))),
 };
 
 const TEXT_FIELDS = {

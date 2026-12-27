@@ -32,7 +32,7 @@ export const OfferLogoSourceSchema = z.union([
 ]);
 export type OfferLogoSource = z.output<typeof OfferLogoSourceSchema>;
 
-/** Declared brand entry in `base-offers`. */
+/** Declared brand entry in `offers`. */
 export const OfferBrandSchema = z.discriminatedUnion('status', [
   z.object({
     status: z.literal('known'),
@@ -80,7 +80,7 @@ export const OfferActionSchema = z.object({
 });
 export type OfferAction = z.output<typeof OfferActionSchema>;
 
-/** One comparable offer card inside `base-offers`. */
+/** One comparable offer card inside `offers`. */
 export const OfferSchema = z.object({
   id: z.string().min(1).max(100),
   brand: z.string().min(1).max(100),
@@ -96,7 +96,7 @@ export const OfferSchema = z.object({
 });
 export type Offer = z.output<typeof OfferSchema>;
 
-/** Verified offers comparison block (`base-offers`). */
+/** Verified offers comparison block (`offers`). */
 export const OffersBlockSchema = z
   .object({
     title: z.string().max(200).optional(),
@@ -156,7 +156,7 @@ export const OffersBlockSchema = z
   });
 export type OffersBlock = z.output<typeof OffersBlockSchema>;
 
-/** Freshness state of a `base-offers` snapshot relative to a timestamp. */
+/** Freshness state of an `offers` snapshot relative to a timestamp. */
 export type OfferFreshness = 'checked' | 'expired' | 'future';
 
 /** Optional UI copy overrides for `offerActionLabel`. */

@@ -81,7 +81,7 @@ export const BenchMeasurementKindSchema = z.enum([
 ]);
 export type BenchMeasurementKind = z.output<typeof BenchMeasurementKindSchema>;
 
-/** Declared measurement column for attempts or variants in `base-bench`. */
+/** Declared measurement column for attempts or variants in `bench`. */
 export const BenchMeasurementSchema = z.object({
   aggregate: z.enum(['sum', 'none']).optional(),
   key: z.string().min(1).max(80),
@@ -188,7 +188,7 @@ export const BenchOutcomeWordsSchema = z.object({
 });
 export type BenchOutcomeWords = z.output<typeof BenchOutcomeWordsSchema>;
 
-/** Default English outcome labels for `base-bench`. */
+/** Default English outcome labels for `bench`. */
 export const DEFAULT_BENCH_OUTCOME_WORDS: BenchOutcomeWords = {
   passed: 'passed',
   failed: 'failed',

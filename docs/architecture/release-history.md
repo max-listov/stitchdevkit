@@ -4,7 +4,7 @@ description: Every release a machine made, kept without a term in one short reco
 type: architecture
 status: active
 created: 2026-12-26 18:19 +00:00
-updated: 2026-12-26 23:20 +04:00
+updated: 2026-12-27 14:27 +04:00
 ---
 
 # Release history
@@ -112,6 +112,7 @@ The number is the invocation of the release, the one its journal, log and receip
 | `migrations` | `status`, `count` and `names` of what the database was given; `reason` when they were not counted |
 | `recovery` | what was done after a failure, such as `rolled-back` or `manual-required`, and the `reasons` |
 | `commitSubject` | the first line of the commit, in a record whose keeper knew it |
+| `cwd` | checkout root the release was conducted from, when recorded |
 | `purpose`, `contents`, `workItems` | what it was for, the changelog of each unit and the tasks |
 | `node`, `transferred` | another machine's name, and who handed the record over |
 

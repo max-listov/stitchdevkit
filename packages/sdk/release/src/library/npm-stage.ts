@@ -51,6 +51,9 @@ export async function npmStage(
     packages: readonly ResolvedLibraryPackage[];
     /** The tag's assets on the node, relative to the checkout, when the node built them. */
     directory: string | null;
+    project?: string;
+    progressRoot?: string;
+    environment?: Readonly<Record<string, string | undefined>>;
     githubRelease?: LibraryGithubRelease;
     published?: RegistryHasVersion;
     watch?: (runId: number) => Promise<void>;
@@ -91,6 +94,9 @@ export async function npmStage(
       event: trigger.kind === 'tag-push' ? 'push' : 'workflow_dispatch',
       branch: tag,
       awaitListing: true,
+      ...(input.project === undefined ? {} : { project: input.project }),
+      ...(input.progressRoot === undefined ? {} : { progressRoot: input.progressRoot }),
+      ...(input.environment === undefined ? {} : { environment: input.environment }),
       ...(trigger.watchTimeoutMs === undefined
         ? {}
         : { watchTimeoutMs: trigger.watchTimeoutMs }),
@@ -124,6 +130,9 @@ export async function npmStage(
         event: 'push',
         branch: tag,
         awaitListing: true,
+        ...(input.project === undefined ? {} : { project: input.project }),
+        ...(input.progressRoot === undefined ? {} : { progressRoot: input.progressRoot }),
+        ...(input.environment === undefined ? {} : { environment: input.environment }),
         ...(trigger.watchTimeoutMs === undefined
           ? {}
           : { watchTimeoutMs: trigger.watchTimeoutMs }),
@@ -163,6 +172,14 @@ export async function npmStage(
           runId: id,
           cwd: context.root,
           repository: input.repository,
+          workflow: trigger.workflow,
+          stage: 'npm',
+          ...(input.project === undefined ? {} : { project: input.project }),
+          ...(input.progressRoot === undefined
+            ? {}
+            : { progressRoot: input.progressRoot }),
+          ...(input.environment === undefined ? {} : { environment: input.environment }),
+          report: context.say,
           ...(trigger.watchTimeoutMs === undefined
             ? {}
             : { timeoutMs: trigger.watchTimeoutMs }),
@@ -203,6 +220,10 @@ export async function npmStage(
       pollIntervalMs:
         input.visibilityPollIntervalMs ?? DEFAULT_NPM_VISIBILITY_POLL_INTERVAL_MS,
       workflowError,
+      ...(input.project === undefined ? {} : { project: input.project }),
+      cwd: context.root,
+      ...(input.progressRoot === undefined ? {} : { progressRoot: input.progressRoot }),
+      ...(input.environment === undefined ? {} : { environment: input.environment }),
     });
     context.say(
       `✓ npm: ${packagesLabel} was accepted by npm and its archive is now served`,

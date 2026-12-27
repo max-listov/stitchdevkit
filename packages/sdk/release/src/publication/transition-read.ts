@@ -36,6 +36,7 @@ const TransitionRecordSchema = z.object({
     attemptNumber: z.int().min(1).optional(),
     actor: ActorSchema.optional(),
     publisher: PublicationPublisherSchema.optional(),
+    cwd: z.string().min(1).max(4096).nullable().optional(),
     /** Only whether an observer of the registry wrote it: its content is the ledger's. */
     evidence: z.object({ coordination: z.unknown().optional() }).optional(),
   }),

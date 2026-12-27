@@ -23,7 +23,7 @@ import {
 
 const BenchValuesSchema = z.record(z.string(), BenchValueSchema).default({});
 
-/** Evaluated model or system variant in `base-bench`. */
+/** Evaluated model or system variant in `bench`. */
 export const BenchVariantSchema = z.object({
   id: z.string().min(1).max(300),
   resourceCost: BenchResourceCostSchema.optional(),
@@ -44,7 +44,7 @@ export const BenchVariantSchema = z.object({
 });
 export type BenchVariant = z.output<typeof BenchVariantSchema>;
 
-/** Task definition inside `base-bench`. */
+/** Task definition inside `bench`. */
 export const BenchTaskSchema = z.object({
   id: z.string().min(1).max(200),
   title: z.string().min(1).max(200),
@@ -52,7 +52,7 @@ export const BenchTaskSchema = z.object({
 });
 export type BenchTask = z.output<typeof BenchTaskSchema>;
 
-/** Invocation mode / method dimension inside `base-bench`. */
+/** Invocation mode / method dimension inside `bench`. */
 export const BenchWaySchema = z.object({
   id: z.string().min(1).max(120),
   label: z.string().min(1).max(120),
@@ -176,7 +176,7 @@ export const BenchSeriesSchema = z.object({
 export type BenchSeries = z.output<typeof BenchSeriesSchema>;
 export type BenchSeriesInput = z.input<typeof BenchSeriesSchema>;
 
-/** Document-embedded benchmark block (`base-bench`): series payload without host-added fields. */
+/** Document-embedded benchmark block (`bench`): series payload without host-added fields. */
 export const BenchBlockSchema = BenchSeriesSchema.omit({
   id: true,
   source: true,

@@ -15,28 +15,28 @@ import {
 } from './schemas.ts';
 import { type TextBenchBlock, TextBenchBlockSchema } from './text-bench.ts';
 
-/** Canonical map from built-in `base-*` fence language to its Zod schema. */
+/** Canonical map from built-in document data block fence language to its Zod schema. */
 export const DOCUMENT_BLOCK_SCHEMAS: {
-  readonly 'base-callout': typeof CalloutSchema;
-  readonly 'base-metrics': typeof MetricsSchema;
-  readonly 'base-flow': typeof FlowSchema;
-  readonly 'base-timeline': typeof TimelineSchema;
-  readonly 'base-graph': typeof GraphSchema;
-  readonly 'base-offers': typeof OffersBlockSchema;
-  readonly 'base-benchmark': typeof TextBenchBlockSchema;
-  readonly 'base-bench': typeof BenchBlockSchema;
+  readonly callout: typeof CalloutSchema;
+  readonly metrics: typeof MetricsSchema;
+  readonly flow: typeof FlowSchema;
+  readonly timeline: typeof TimelineSchema;
+  readonly graph: typeof GraphSchema;
+  readonly offers: typeof OffersBlockSchema;
+  readonly benchmark: typeof TextBenchBlockSchema;
+  readonly bench: typeof BenchBlockSchema;
 } = {
-  'base-callout': CalloutSchema,
-  'base-metrics': MetricsSchema,
-  'base-flow': FlowSchema,
-  'base-timeline': TimelineSchema,
-  'base-graph': GraphSchema,
-  'base-offers': OffersBlockSchema,
-  'base-benchmark': TextBenchBlockSchema,
-  'base-bench': BenchBlockSchema,
+  callout: CalloutSchema,
+  metrics: MetricsSchema,
+  flow: FlowSchema,
+  timeline: TimelineSchema,
+  graph: GraphSchema,
+  offers: OffersBlockSchema,
+  benchmark: TextBenchBlockSchema,
+  bench: BenchBlockSchema,
 };
 
-/** Union of all eight built-in `base-*` document data block fence names. */
+/** Union of all eight built-in document data block fence names. */
 export type DocumentBlockName = keyof typeof DOCUMENT_BLOCK_SCHEMAS;
 
 /** Failure payload returned when a document data block cannot be parsed or validated. */
@@ -47,16 +47,16 @@ export interface DocumentBlockFailure {
   readonly reason: string;
 }
 
-/** Narrowed success union for the eight built-in `base-*` document data blocks. */
+/** Narrowed success union for the eight built-in document data blocks. */
 export type BuiltinDocumentBlockSuccess =
-  | { readonly ok: true; readonly lang: 'base-callout'; readonly data: Callout }
-  | { readonly ok: true; readonly lang: 'base-metrics'; readonly data: Metrics }
-  | { readonly ok: true; readonly lang: 'base-flow'; readonly data: Flow }
-  | { readonly ok: true; readonly lang: 'base-timeline'; readonly data: Timeline }
-  | { readonly ok: true; readonly lang: 'base-graph'; readonly data: Graph }
-  | { readonly ok: true; readonly lang: 'base-offers'; readonly data: OffersBlock }
-  | { readonly ok: true; readonly lang: 'base-benchmark'; readonly data: TextBenchBlock }
-  | { readonly ok: true; readonly lang: 'base-bench'; readonly data: BenchBlock };
+  | { readonly ok: true; readonly lang: 'callout'; readonly data: Callout }
+  | { readonly ok: true; readonly lang: 'metrics'; readonly data: Metrics }
+  | { readonly ok: true; readonly lang: 'flow'; readonly data: Flow }
+  | { readonly ok: true; readonly lang: 'timeline'; readonly data: Timeline }
+  | { readonly ok: true; readonly lang: 'graph'; readonly data: Graph }
+  | { readonly ok: true; readonly lang: 'offers'; readonly data: OffersBlock }
+  | { readonly ok: true; readonly lang: 'benchmark'; readonly data: TextBenchBlock }
+  | { readonly ok: true; readonly lang: 'bench'; readonly data: BenchBlock };
 
 /** Success payload for a caller-supplied extra block schema. */
 export interface ExtraDocumentBlockSuccess {
@@ -79,12 +79,9 @@ export interface DocumentBlockFinding {
   readonly message: string;
 }
 
-/** Whether a fence language belongs to the `base-*` document data block namespace. */
-export function isBaseBlock(lang: string): boolean {
-  return lang.startsWith('base-');
-}
+const RETIRED_BASE_PREFIX = 'base-';
 
-/** Whether a fence language is one of the eight built-in `base-*` blocks. */
+/** Whether a fence language is one of the eight built-in document data blocks. */
 export function isKnownDocumentBlock(lang: string): lang is DocumentBlockName {
   return Object.hasOwn(DOCUMENT_BLOCK_SCHEMAS, lang);
 }
@@ -145,21 +142,21 @@ function parseBuiltinBlock(
   raw: unknown,
 ): BuiltinDocumentBlockSuccess | DocumentBlockFailure {
   switch (lang) {
-    case 'base-callout':
+    case 'callout':
       return parseRawWithSchema(lang, CalloutSchema, raw);
-    case 'base-metrics':
+    case 'metrics':
       return parseRawWithSchema(lang, MetricsSchema, raw);
-    case 'base-flow':
+    case 'flow':
       return parseRawWithSchema(lang, FlowSchema, raw);
-    case 'base-timeline':
+    case 'timeline':
       return parseRawWithSchema(lang, TimelineSchema, raw);
-    case 'base-graph':
+    case 'graph':
       return parseRawWithSchema(lang, GraphSchema, raw);
-    case 'base-offers':
+    case 'offers':
       return parseRawWithSchema(lang, OffersBlockSchema, raw);
-    case 'base-benchmark':
+    case 'benchmark':
       return parseRawWithSchema(lang, TextBenchBlockSchema, raw);
-    case 'base-bench':
+    case 'bench':
       return parseRawWithSchema(lang, BenchBlockSchema, raw);
   }
 }
@@ -214,6 +211,20 @@ export function readDocumentBlock(
         )),
   ];
   const detail = knownNames.join(', ');
+  if (lang.startsWith(RETIRED_BASE_PREFIX)) {
+    const replacement = lang.slice(RETIRED_BASE_PREFIX.length);
+    const knownReplacement =
+      isKnownDocumentBlock(replacement) ||
+      (extraSchemas !== undefined && Object.hasOwn(extraSchemas, replacement));
+    return {
+      ok: false,
+      kind: 'unknown',
+      detail,
+      reason: knownReplacement
+        ? `retired block name "${lang}" — use "${replacement}" instead`
+        : `retired "base-" prefix on "${lang}" — remove the "base-" prefix (known blocks: ${detail})`,
+    };
+  }
   return {
     ok: false,
     kind: 'unknown',
@@ -230,7 +241,8 @@ function closingFencePattern(marker: string): RegExp {
 }
 
 /**
- * Scan a Markdown document for `base-*` (and any `extraSchemas`) fenced blocks.
+ * Scan a Markdown document for built-in document data blocks, any declared `extraSchemas`
+ * blocks, and retired `base-*` fences (which are always refused with their replacement name).
  * Fences nested inside a longer outer fence (such as 4-backtick documentation examples) are skipped.
  */
 export function checkDocumentBlocks(
@@ -249,11 +261,21 @@ export function checkDocumentBlocks(
     const closing = closingFencePattern(marker);
     let end = index + 1;
     while (end < lines.length && !closing.test(lines[end] ?? '')) end += 1;
+    const isRetiredPrefix = lang.startsWith(RETIRED_BASE_PREFIX);
     const shouldCheck =
-      isBaseBlock(lang) ||
+      isKnownDocumentBlock(lang) ||
+      isRetiredPrefix ||
       (extraSchemas !== undefined && Object.hasOwn(extraSchemas, lang));
     if (shouldCheck) {
-      if (end >= lines.length) {
+      if (isRetiredPrefix) {
+        const verdict =
+          extraSchemas === undefined
+            ? readDocumentBlock(lang, '')
+            : readDocumentBlock(lang, '', extraSchemas);
+        if (!verdict.ok) {
+          findings.push({ line: index + 1, lang, message: verdict.reason });
+        }
+      } else if (end >= lines.length) {
         findings.push({ line: index + 1, lang, message: 'unclosed block fence' });
       } else {
         const body = lines.slice(index + 1, end).join('\n');
@@ -271,7 +293,7 @@ export function checkDocumentBlocks(
   return findings;
 }
 
-/** Export JSON Schema definitions for every built-in `base-*` block (plus optional extra schemas). */
+/** Export JSON Schema definitions for every built-in document data block (plus optional extra schemas). */
 export function exportDocumentBlockJsonSchemas(
   extraSchemas?: Readonly<Record<string, z.ZodType>>,
 ): Record<string, Record<string, unknown>> {

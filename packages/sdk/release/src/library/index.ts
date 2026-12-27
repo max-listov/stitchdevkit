@@ -13,6 +13,7 @@ export {
   type WorkflowRun,
   watchWorkflowRun,
 } from '../transports/workflow-run.ts';
+export type { WorkflowRunProgress } from '../transports/workflow-run-progress.ts';
 export type { ReleaseGit } from './candidate.ts';
 export {
   checkoutCommands,

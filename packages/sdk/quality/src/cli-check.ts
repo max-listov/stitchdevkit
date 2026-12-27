@@ -31,6 +31,10 @@ import {
 import { runPolicy } from './cli-policy.ts';
 import { sayProseScripts } from './cli-prose-scripts.ts';
 import { runWorkspaceVersions } from './cli-workspace-versions.ts';
+import {
+  formatDocumentMediaFinding,
+  inspectDocumentMedia,
+} from './document-media-files.ts';
 import { inspectOwnerLeaks } from './owner-leaks.ts';
 import { readPassport } from './passport.ts';
 import { formatPairedReposReminder } from './passport-content.ts';
@@ -251,6 +255,32 @@ export const runCheck: CliCommand = async (context) => {
   steps.push({
     name: 'document blocks',
     run: (inner) => asStep(runDocBlocks, inner, { paths: [] }),
+  });
+  steps.push({
+    name: 'document media',
+    run: async (inner) => {
+      try {
+        const report = await inspectDocumentMedia({ root: inner.cwd });
+        if (report.findings.length > 0) {
+          for (const finding of report.findings) {
+            inner.err(formatDocumentMediaFinding(finding));
+          }
+          inner.err(
+            `❌ document media: ${report.findings.length} finding(s) across ${report.checkedFiles} file(s)`,
+          );
+          return 1;
+        }
+        inner.out(
+          report.checkedFiles === 0
+            ? '✅ document media: no markdown files found'
+            : `✅ document media: ${report.checkedFiles} file(s) verified`,
+        );
+        return 0;
+      } catch (error) {
+        inner.err(describeFailure(error));
+        return 1;
+      }
+    },
   });
   if (declared.rules?.documentBlocks?.views === undefined)
     skipped.push('document views — rules.documentBlocks.views is not declared');

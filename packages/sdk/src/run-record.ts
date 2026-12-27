@@ -245,6 +245,7 @@ export async function recordRun(
       releaseId: release.success ? release.data : null,
       label: run.label,
       project: run.project,
+      cwd: run.cwd,
       kind: run.kind,
       status,
       actor: run.actor,

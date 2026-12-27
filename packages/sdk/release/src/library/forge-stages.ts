@@ -2,8 +2,11 @@ import { mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { fileSha256 } from '../../../src/file-sha256.ts';
+import { openRunProgress, type RunProgressSession } from '../../../src/run-progress.ts';
+import { refusesRealNodeRoot } from '../../../src/run-progress-store.ts';
 import { withRunScratch } from '../../../src/run-scratch.ts';
 import {
+  NpmPublicationError,
   type TrustedNpmPackageSubject,
   type TrustedNpmSourceOverride,
   TrustedNpmSourceOverrideSchema,
@@ -380,6 +383,9 @@ export async function verifyStage(
     verify: VerifyAssets | null;
     /** The prefix of the candidate branch whose run built a workflow artifact. */
     branchPrefix?: string;
+    project?: string;
+    progressRoot?: string;
+    environment?: Readonly<Record<string, string | undefined>>;
     verifyNpm?: typeof verifyTrustedNpmPackages;
   },
 ): Promise<void> {
@@ -448,17 +454,74 @@ export async function verifyStage(
         ...(sourceOverride === undefined ? {} : { source: sourceOverride }),
       });
     }
-    const verified = await (input.verifyNpm ?? verifyTrustedNpmPackages)({
-      packages,
-      source: {
-        repository: input.repository,
-        tag,
-        sha,
-        workflowPath: `.github/workflows/${input.workflow}`,
-      },
-      waitForVisibility: true,
-      visibilityTimeoutMs: NPM_VISIBILITY_TIMEOUT_MS,
-    });
+    const packagesLabel = packages
+      .map((item) => `${item.name}@${item.version}`)
+      .join(', ');
+    const canOpenVisibilityWait =
+      input.verifyNpm === undefined &&
+      (input.progressRoot !== undefined || !refusesRealNodeRoot(input.environment));
+    const visibilityWait: RunProgressSession | null = canOpenVisibilityWait
+      ? await openRunProgress({
+          kind: 'wait',
+          label: `verify · npm visibility (${packagesLabel})`.slice(0, 200),
+          project: input.project ?? null,
+          cwd: context.root,
+          deadlineAt: new Date(Date.now() + NPM_VISIBILITY_TIMEOUT_MS),
+          steps: [{ name: `waiting for npm visibility (${packagesLabel})`, wave: 1 }],
+          ...(input.progressRoot === undefined
+            ? {}
+            : { progressRoot: input.progressRoot }),
+          ...(input.environment === undefined ? {} : { environment: input.environment }),
+        })
+      : null;
+    if (visibilityWait !== null) {
+      await visibilityWait.startStep(`waiting for npm visibility (${packagesLabel})`);
+    }
+    let visibilityOutcome: 'passed' | 'failed' | 'expired' = 'failed';
+    let verified: Awaited<ReturnType<typeof verifyTrustedNpmPackages>>;
+    try {
+      verified = await (input.verifyNpm ?? verifyTrustedNpmPackages)({
+        packages,
+        source: {
+          repository: input.repository,
+          tag,
+          sha,
+          workflowPath: `.github/workflows/${input.workflow}`,
+        },
+        waitForVisibility: true,
+        visibilityTimeoutMs: NPM_VISIBILITY_TIMEOUT_MS,
+        ...(visibilityWait === null
+          ? {}
+          : {
+              dependencies: {
+                onProgress: (line) => {
+                  process.stderr.write(`${line}\n`);
+                  // tolerates: observational progress update never interrupts npm verification.
+                  void visibilityWait
+                    .updateSteps([
+                      {
+                        name:
+                          line.trim() || `waiting for npm visibility (${packagesLabel})`,
+                        wave: 1,
+                        status: 'running',
+                      },
+                    ])
+                    .catch(() => undefined);
+                },
+              },
+            }),
+      });
+      visibilityOutcome = 'passed';
+    } catch (error) {
+      if (error instanceof NpmPublicationError && error.code === 'visibility-timeout') {
+        visibilityOutcome = 'expired';
+      }
+      throw error;
+    } finally {
+      if (visibilityWait !== null) {
+        await visibilityWait.finish(visibilityOutcome);
+      }
+    }
     if (verified.length !== packages.length)
       throw new Error(
         `release-npm-unverified: the npm verification returned ${verified.length} record(s) for ${packages.length} package(s)`,

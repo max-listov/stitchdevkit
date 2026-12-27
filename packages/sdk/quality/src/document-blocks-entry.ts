@@ -1,4 +1,4 @@
-/** Browser-safe document data block schemas (`base-*` and generic hyphenated records), validator and JSON Schema exporter. */
+/** Browser-safe document data block schemas (built-in blocks and generic hyphenated records), validator and JSON Schema exporter. */
 export {
   type BenchAttempt,
   BenchAttemptSchema,
@@ -88,7 +88,6 @@ export {
   type DocumentBlockVerdict,
   type ExtendedDocumentBlockVerdict,
   exportDocumentBlockJsonSchemas,
-  isBaseBlock,
   isKnownDocumentBlock,
   readDocumentBlock,
 } from './document-blocks/check.ts';

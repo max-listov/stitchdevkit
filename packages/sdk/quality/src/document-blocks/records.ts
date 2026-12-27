@@ -31,7 +31,7 @@ function isFlatRecord(value: unknown): value is DataRecord {
   );
 }
 
-/** Whether a fenced block language matches the generic hyphenated records block convention (excluding `base-*`). */
+/** Whether a fenced block language matches the generic hyphenated records block convention (excluding retired `base-*` fences). */
 export function isDataRecordsBlock(lang: string): boolean {
   return DATA_RECORDS_LANG_PATTERN.test(lang) && !lang.startsWith('base-');
 }

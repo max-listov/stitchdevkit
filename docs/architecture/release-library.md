@@ -4,7 +4,7 @@ description: One declaration of tags, packages, proofs, signer and order, and th
 type: architecture
 status: active
 created: 2026-12-03
-updated: 2026-12-09 19:54 +04:00
+updated: 2026-12-27 13:54 +04:00
 ---
 
 # Library publication primitive
@@ -148,6 +148,16 @@ single-query timeout, and status-less Go/`gh` network transport errors (`i/o tim
 attempt and watch budgets, while failing closed immediately on non-retryable HTTP statuses,
 CLI/authentication errors, TLS certificate errors, `no such host`, and non-idempotent creation calls
 (`gh release create`, `gh workflow run`).
+
+While watching external forge or registry progress, `watchWorkflowRun`, `requireGreenWorkflowRun`,
+`npmStage`, `waitForAcceptedRegistryArchives`, and `verifyStage` publish live `kind: 'wait'`
+records into the node's shared `run-progress/.waits/` store (taking no queue place). Workflow
+watches poll `/actions/runs/<runId>/jobs?per_page=100&filter=latest` fail-open whenever
+observation is active, updating per-job steps (`completedJobs`/`totalJobs`, active running job,
+and exact failing job name on red conclusions) and closing cleanly as `passed`, `failed`,
+`expired` (on watch/visibility deadline), or `aborted` (on caller cancellation). `devkit queue`
+renders active top-level waits alongside queue holders and waiters without counting them against
+`places`, and `readNodeRunProgress()` exposes them to monitoring and session observers.
 
 `conductPublication` records each completed intermediate stage with its measured `durationMs` under
 `state: 'running'` and `transitionKey: 'stage-completed'`, keeping the four-state journal vocabulary

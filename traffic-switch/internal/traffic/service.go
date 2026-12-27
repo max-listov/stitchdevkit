@@ -113,6 +113,7 @@ func (s *Service) install(d Deploy, options *Options, now time.Time) *Target {
 	s.active = newTarget(d.Target, d.MaxConns, options, &s.counters)
 	s.lastSwitch = now
 	if previous != nil {
+		previous.beginDrain()
 		s.draining[previous] = struct{}{}
 	}
 	return previous
@@ -131,6 +132,7 @@ func (s *Service) detach() *Target {
 	t := s.active
 	s.active = nil
 	if t != nil {
+		t.beginDrain()
 		s.draining[t] = struct{}{}
 	}
 	return t

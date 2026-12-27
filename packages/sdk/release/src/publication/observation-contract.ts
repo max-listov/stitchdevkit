@@ -103,6 +103,8 @@ const ReleasePublicationEventPayloadCommonShape = {
   attemptNumber: ReleaseAttemptNumberSchema.optional(),
   /** The process that conducts the run, when the conductor named itself. */
   publisher: PublicationPublisherSchema.optional(),
+  /** Working directory (checkout root) the publication was conducted from, when known. */
+  cwd: z.string().min(1).max(4096).nullable().optional(),
 };
 
 function refinePublicationEventPayload(
@@ -224,6 +226,8 @@ export const PublicationRunSchema = z.object({
   timing: ReleaseTimingBreakdownSchema.optional(),
   actor: ActorSchema.optional(),
   attemptNumber: ReleaseAttemptNumberSchema.optional(),
+  /** Working directory (checkout root) the publication was conducted from, when known. */
+  cwd: z.string().min(1).max(4096).nullable().optional(),
   evidence: PublicationEvidenceSchema,
   releaseIntent: ReleaseIntentDeclarationSchema.optional(),
   stages: z.array(

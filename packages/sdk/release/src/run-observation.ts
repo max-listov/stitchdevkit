@@ -10,6 +10,7 @@ export {
   type OpenRunProgressInput,
   openRunProgress,
   type RunProgressSession,
+  type RunProgressStepUpdate,
 } from '../../src/run-progress.ts';
 export {
   type NodeRunProgress,
@@ -105,6 +106,23 @@ export {
 } from './release-history/contract.ts';
 export { readNodeRelease, readNodeReleases } from './release-history/read.ts';
 export { acceptTransferredReleases } from './release-history/transfer.ts';
+export { type ReadCiRunInput, readCiRun } from './run/ci-run.ts';
+export {
+  CI_RUN_ACTIVE_CACHE_TTL_MS,
+  CI_RUN_COMPLETED_CACHE_TTL_MS,
+  type CiRunConclusion,
+  CiRunConclusionSchema,
+  type CiRunObservationSource,
+  CiRunObservationSourceSchema,
+  type CiRunStatus,
+  CiRunStatusSchema,
+  type CiRunSummary,
+  CiRunSummarySchema,
+  type CiRunUnavailableReason,
+  CiRunUnavailableReasonSchema,
+  type NodeCiRunSnapshot,
+  NodeCiRunSnapshotSchema,
+} from './run/ci-run-contract.ts';
 export {
   type NamedRunUnavailableReason,
   type NodeNamedRun,

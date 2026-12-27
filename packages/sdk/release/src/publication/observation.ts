@@ -125,6 +125,8 @@ export interface PublicationRunDeclaration {
   actor?: Actor;
   attemptNumber?: ReleaseAttemptNumber;
   publisher?: PublicationPublisher;
+  /** Working directory (checkout root) the publication is conducted from, when known. */
+  cwd?: string | null;
 }
 
 export function publicationEvent(input: {
@@ -185,6 +187,7 @@ export function publicationEvent(input: {
         ? { attemptNumber: input.run.attemptNumber }
         : {}),
       ...(input.run.publisher ? { publisher: input.run.publisher } : {}),
+      ...(input.run.cwd ? { cwd: input.run.cwd } : {}),
       evidence: input.run.evidence ?? { ci: null, release: null },
     },
   });
@@ -305,6 +308,7 @@ async function supersedeStaleRunningPublications(input: {
         ...(stale.attemptNumber !== undefined
           ? { attemptNumber: stale.attemptNumber }
           : {}),
+        ...(stale.cwd ? { cwd: stale.cwd } : {}),
         evidence: stale.evidence,
       },
       transition: {

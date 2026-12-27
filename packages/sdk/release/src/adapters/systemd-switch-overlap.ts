@@ -18,7 +18,10 @@ import {
   type SystemdTargetBindingHandoffContext,
   systemdHandoffLifecycle,
 } from './systemd-handoff.ts';
-import type { SystemdUnitInstallCheckpoint } from './systemd-host-driver.ts';
+import type {
+  SystemdUnitInstallCheckpoint,
+  SystemdUnitObservation,
+} from './systemd-host-driver.ts';
 import { observeAll } from './systemd-observation.ts';
 import type { SystemdRuntime } from './systemd-runtime.ts';
 import {
@@ -32,6 +35,21 @@ import {
   type SwitchTrafficMove,
   switchTrafficCapabilities,
 } from './systemd-switch-traffic.ts';
+
+/**
+ * Whether a standby unit still holds a lingering process or live systemd job from a prior
+ * interrupted activation, so a plain `systemctl start` would be a no-op or race the old binding.
+ */
+function isLingeringStandbyUnit(observation: SystemdUnitObservation): boolean {
+  if (observation.pid > 0) return true;
+  if (observation.state === 'active' || observation.state === 'activating') return true;
+  return (
+    observation.activeState === 'active' ||
+    observation.activeState === 'activating' ||
+    observation.activeState === 'reloading' ||
+    observation.activeState === 'deactivating'
+  );
+}
 
 /**
  * Run a dual-slot overlap handoff (plus any co-deployed single-instance pause roles) through the
@@ -189,6 +207,9 @@ export async function runOverlapSwitchHandoff(input: {
             standbyBindingName(name),
             environment,
           );
+          if (isLingeringStandbyUnit(await driver.observe(role.standbyUnit))) {
+            await driver.stop(role.standbyUnit);
+          }
           const processBinding = runtime.processes[name];
           if (processBinding?.boot?.logLifecycle && driver.captureJournalCursor) {
             const cursor = await driver

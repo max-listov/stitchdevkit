@@ -335,6 +335,7 @@ describe('node run progress observation (run-progress/v1)', () => {
       'import boundary',
       'evidence',
       'document blocks',
+      'document media',
       'changelog',
     ]);
 
@@ -367,6 +368,7 @@ describe('node run progress observation (run-progress/v1)', () => {
       'import boundary',
       'evidence',
       'document blocks',
+      'document media',
       'changelog',
     ]);
 

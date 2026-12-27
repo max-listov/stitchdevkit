@@ -21,6 +21,7 @@ import {
   type RunProgressPlanStep,
   type RunProgressPreviousSuccess,
   type RunProgressStep,
+  type RunProgressStepStatus,
   type RunProgressVisibility,
 } from './run-progress-contract.ts';
 import {
@@ -38,13 +39,24 @@ import {
 import { type RunRecorder, recordRun, runTimeSteps } from './run-record.ts';
 import { keepRunTime, type RunTime } from './run-times.ts';
 
+export interface RunProgressStepUpdate {
+  readonly name: string;
+  readonly wave?: number;
+  readonly status: RunProgressStepStatus;
+  readonly startedAt?: string | null;
+  readonly finishedAt?: string | null;
+  readonly durationMs?: number | null;
+}
+
 export interface RunProgressSession {
   readonly id: string | null;
   readonly root: string | null;
   startStep(name: string): Promise<void>;
   finishStep(name: string, status: 'passed' | 'failed' | 'skipped'): Promise<void>;
+  updateSteps(steps: readonly RunProgressStepUpdate[]): Promise<void>;
+  setLabel(label: string): Promise<void>;
   finish(
-    status: 'passed' | 'failed' | 'expired',
+    status: 'passed' | 'failed' | 'expired' | 'aborted',
     failedStep?: string | null,
   ): Promise<void>;
   childEnvironment(): Record<string, string>;
@@ -55,6 +67,8 @@ const NOOP_SESSION: RunProgressSession = {
   root: null,
   startStep: async () => {},
   finishStep: async () => {},
+  updateSteps: async () => {},
+  setLabel: async () => {},
   finish: async () => {},
   childEnvironment: () => ({}),
 };
@@ -212,6 +226,7 @@ function runTimeOf(
     releaseId: null,
     label: state.label,
     project,
+    cwd: state.cwd ?? null,
     kind: state.kind,
     status,
     actor,
@@ -250,10 +265,95 @@ async function readLastSuccess(
   }
 }
 
-/** Name the step a failed run stopped at; what an expired wait waited for has not happened yet. */
+function sanitizeProgressName(raw: string, fallback: string, maxLength = 200): string {
+  let out = '';
+  let previousSpace = false;
+  for (const ch of raw) {
+    const code = ch.codePointAt(0) ?? 0;
+    const isSpaceOrControl = code <= 0x20 || code === 0x7f;
+    if (isSpaceOrControl) {
+      if (!previousSpace && out.length > 0) {
+        out += ' ';
+        previousSpace = true;
+      }
+    } else {
+      out += ch;
+      previousSpace = false;
+    }
+  }
+  const cleaned = out.trim();
+  const base = cleaned.length > 0 ? cleaned : fallback;
+  return base.slice(0, maxLength);
+}
+
+function normalizeUtcInstant(raw: string | null | undefined): string | null {
+  if (raw === undefined || raw === null) return null;
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : null;
+}
+
+function normalizeStepUpdates(
+  rawSteps: readonly RunProgressStepUpdate[],
+  nowInstant: string,
+): { steps: RunProgressStep[]; totalWaves: number } | null {
+  if (rawSteps.length === 0) return null;
+  let totalWaves = 1;
+  const seenNames = new Map<string, number>();
+  const steps: RunProgressStep[] = rawSteps.map((step, index) => {
+    const wave = Math.max(1, Math.trunc(step.wave ?? 1));
+    if (wave > totalWaves) totalWaves = wave;
+    const baseName = sanitizeProgressName(step.name, `step ${index + 1}`);
+    const count = (seenNames.get(baseName) ?? 0) + 1;
+    seenNames.set(baseName, count);
+    const suffix = count === 1 ? '' : ` #${count}`;
+    const name = `${baseName.slice(0, 200 - suffix.length)}${suffix}`;
+    if (step.status === 'pending') {
+      return {
+        name,
+        number: index + 1,
+        wave,
+        status: 'pending',
+        startedAt: null,
+        finishedAt: null,
+        durationMs: null,
+      };
+    }
+    if (step.status === 'running') {
+      return {
+        name,
+        number: index + 1,
+        wave,
+        status: 'running',
+        startedAt: normalizeUtcInstant(step.startedAt) ?? nowInstant,
+        finishedAt: null,
+        durationMs: null,
+      };
+    }
+    const finishedAt = normalizeUtcInstant(step.finishedAt) ?? nowInstant;
+    const startedAt = normalizeUtcInstant(step.startedAt) ?? finishedAt;
+    const durationMs =
+      step.durationMs !== undefined &&
+      step.durationMs !== null &&
+      Number.isFinite(step.durationMs)
+        ? Math.max(0, Math.round(step.durationMs))
+        : Math.max(0, Math.round(Date.parse(finishedAt) - Date.parse(startedAt)));
+    return {
+      name,
+      number: index + 1,
+      wave,
+      status: step.status,
+      startedAt,
+      finishedAt,
+      durationMs,
+    };
+  });
+  return { steps, totalWaves };
+}
+
+/** Name the step a failed run stopped at; what an expired or aborted wait waited for has not happened yet. */
 function settleSteps(
   state: NodeRunProgress,
-  outcome: 'passed' | 'failed' | 'expired',
+  outcome: 'passed' | 'failed' | 'expired' | 'aborted',
   failedStep: string | null | undefined,
 ): void {
   state.failedStep =
@@ -264,7 +364,7 @@ function settleSteps(
         state.steps.find((step) => step.status === 'running')?.name ??
         null)
       : null;
-  if (outcome !== 'expired') return;
+  if (outcome !== 'expired' && outcome !== 'aborted') return;
   for (const step of state.steps)
     if (step.status === 'running') {
       step.status = 'pending';
@@ -308,6 +408,209 @@ async function keepLastSuccess(
       `→ run progress history write failed: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
+}
+
+function createRunProgressHandle(input: {
+  readonly id: string;
+  readonly root: string;
+  readonly visibility: RunProgressVisibility;
+  readonly processInstance: ProcessInstance;
+  readonly state: NodeRunProgress;
+  readonly context: RunProgressEnvironment;
+  readonly project: string | null;
+  readonly actor: Actor | null;
+  readonly isWait: boolean;
+  readonly startedDate: Date;
+  readonly startedMs: number;
+  readonly recorder: RunRecorder | null;
+  readonly maintenance: Promise<void>;
+  readonly now: () => Date;
+  readonly report: (line: string) => void;
+}): RunProgressSession {
+  const {
+    id,
+    root,
+    visibility,
+    processInstance,
+    state,
+    context,
+    project,
+    actor,
+    isWait,
+    startedDate,
+    startedMs,
+    recorder,
+    maintenance,
+    now,
+    report,
+  } = input;
+  let closed = false;
+  let pendingWrite: Promise<void> = Promise.resolve();
+  let dirty = false;
+
+  const flush = (): Promise<void> => {
+    dirty = true;
+    const next = pendingWrite.then(async () => {
+      if (!dirty) return;
+      dirty = false;
+      const snapshot: NodeRunProgress = {
+        ...state,
+        steps: state.steps.map((step) => ({ ...step })),
+      };
+      try {
+        await writeRunProgressFile(
+          root,
+          { schema: RUN_PROGRESS_SCHEMA, process: processInstance, progress: snapshot },
+          visibility,
+        );
+      } catch (error) {
+        report(
+          `→ run progress update failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    });
+    pendingWrite = next;
+    return next;
+  };
+
+  const childEnvValue = formatRunProgressEnvironment({
+    root,
+    runId: null,
+    parentId: id,
+    admissionId: context.admissionId,
+    namedRunId: context.namedRunId,
+    label: null,
+    project,
+    scope: context.scope,
+    visibility,
+  });
+  const childActorEnvValue =
+    actor === null ? null : formatRunProgressActorEnvironment(actor);
+
+  return {
+    id,
+    root,
+    async startStep(name: string): Promise<void> {
+      if (closed) return;
+      const step = state.steps.find(
+        (candidate) => candidate.name === name && candidate.status === 'pending',
+      );
+      if (step === undefined) return;
+      const instant = now().toISOString();
+      step.status = 'running';
+      step.startedAt = instant;
+      state.updatedAt = instant;
+      state.currentStep = activeCurrentStep(state.steps);
+      await flush();
+    },
+    async finishStep(
+      name: string,
+      outcome: 'passed' | 'failed' | 'skipped',
+    ): Promise<void> {
+      if (closed) return;
+      const step =
+        state.steps.find(
+          (candidate) => candidate.name === name && candidate.status === 'running',
+        ) ??
+        state.steps.find(
+          (candidate) => candidate.name === name && candidate.status === 'pending',
+        );
+      if (step === undefined) return;
+      const finishedDate = now();
+      const instant = finishedDate.toISOString();
+      if (step.startedAt === null) step.startedAt = instant;
+      step.status = outcome;
+      step.finishedAt = instant;
+      step.durationMs = Math.max(
+        0,
+        Math.round(finishedDate.getTime() - Date.parse(step.startedAt)),
+      );
+      if (outcome === 'failed' && state.failedStep === null) {
+        state.failedStep = step.name;
+      }
+      state.updatedAt = instant;
+      state.completedSteps = completedCount(state.steps);
+      state.currentStep = activeCurrentStep(state.steps);
+      await flush();
+    },
+    async updateSteps(rawSteps: readonly RunProgressStepUpdate[]): Promise<void> {
+      if (closed) return;
+      const instant = now().toISOString();
+      const normalized = normalizeStepUpdates(rawSteps, instant);
+      if (normalized === null) return;
+      state.steps = normalized.steps;
+      state.totalSteps = normalized.steps.length;
+      state.totalWaves = normalized.totalWaves;
+      state.planDigest = computeRunPlanDigest(
+        state.kind,
+        normalized.steps.map(({ name, wave }) => ({ name, wave })),
+      );
+      state.completedSteps = completedCount(state.steps);
+      state.currentStep = activeCurrentStep(state.steps);
+      state.failedStep =
+        state.steps.find((step) => step.status === 'failed')?.name ?? null;
+      state.updatedAt = instant;
+      await flush();
+    },
+    async setLabel(nextLabel: string): Promise<void> {
+      if (closed) return;
+      const sanitized = sanitizeProgressName(nextLabel, '');
+      if (sanitized === '' || sanitized === state.label) return;
+      state.label = sanitized;
+      state.updatedAt = now().toISOString();
+      await flush();
+    },
+    async finish(
+      outcome: 'passed' | 'failed' | 'expired' | 'aborted',
+      failedStep?: string | null,
+    ): Promise<void> {
+      if (closed) return;
+      closed = true;
+      const finishedDate = now();
+      const instant = finishedDate.toISOString();
+      state.status = outcome;
+      state.updatedAt = instant;
+      state.finishedAt = instant;
+      state.durationMs = Math.max(0, Math.round(finishedDate.getTime() - startedMs));
+      state.completedSteps = completedCount(state.steps);
+      state.currentStep = null;
+      settleSteps(state, outcome, failedStep);
+      await flush();
+      if (isWait || outcome === 'expired' || outcome === 'aborted') {
+        await maintenance;
+        return;
+      }
+      if (outcome === 'passed')
+        await keepLastSuccess({ root, visibility }, state, report);
+      try {
+        /* A plan that is the whole of a named run stands with the other runs of that name. */
+        if (recorder === null)
+          await keepRunTime(
+            root,
+            runTimeOf(state, outcome, context.project ?? project, actor),
+            visibility,
+          );
+        else
+          await recorder.end(outcome, {
+            startedAt: startedDate,
+            finishedAt: finishedDate,
+          });
+      } catch (error) {
+        report(
+          `→ the time of the run was not kept: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      await maintenance;
+    },
+    childEnvironment(): Record<string, string> {
+      return {
+        [RUN_PROGRESS_ENVIRONMENT]: childEnvValue,
+        ...(childActorEnvValue !== null
+          ? { [RUN_PROGRESS_ACTOR_ENVIRONMENT]: childActorEnvValue }
+          : {}),
+      };
+    },
+  };
 }
 
 /**
@@ -455,144 +758,21 @@ export async function openRunProgress(
     ...(input.retentionMs === undefined ? {} : { retentionMs: input.retentionMs }),
   }).catch(() => undefined);
 
-  let closed = false;
-  let pendingWrite: Promise<void> = Promise.resolve();
-  let dirty = false;
-
-  const flush = (): Promise<void> => {
-    dirty = true;
-    const next = pendingWrite.then(async () => {
-      if (!dirty) return;
-      dirty = false;
-      const snapshot: NodeRunProgress = {
-        ...state,
-        steps: state.steps.map((step) => ({ ...step })),
-      };
-      try {
-        await writeRunProgressFile(
-          root,
-          { schema: RUN_PROGRESS_SCHEMA, process: processInstance, progress: snapshot },
-          visibility,
-        );
-      } catch (error) {
-        report(
-          `→ run progress update failed: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      }
-    });
-    pendingWrite = next;
-    return next;
-  };
-
-  const childEnvValue = formatRunProgressEnvironment({
-    root,
-    runId: null,
-    parentId: id,
-    admissionId: context.admissionId,
-    namedRunId: context.namedRunId,
-    label: null,
-    project,
-    scope: context.scope,
-    visibility,
-  });
-  const childActorEnvValue =
-    actor === null ? null : formatRunProgressActorEnvironment(actor);
-
-  return {
+  return createRunProgressHandle({
     id,
     root,
-    async startStep(name: string): Promise<void> {
-      if (closed) return;
-      const step = state.steps.find(
-        (candidate) => candidate.name === name && candidate.status === 'pending',
-      );
-      if (step === undefined) return;
-      const instant = now().toISOString();
-      step.status = 'running';
-      step.startedAt = instant;
-      state.updatedAt = instant;
-      state.currentStep = activeCurrentStep(state.steps);
-      await flush();
-    },
-    async finishStep(
-      name: string,
-      outcome: 'passed' | 'failed' | 'skipped',
-    ): Promise<void> {
-      if (closed) return;
-      const step =
-        state.steps.find(
-          (candidate) => candidate.name === name && candidate.status === 'running',
-        ) ??
-        state.steps.find(
-          (candidate) => candidate.name === name && candidate.status === 'pending',
-        );
-      if (step === undefined) return;
-      const finishedDate = now();
-      const instant = finishedDate.toISOString();
-      if (step.startedAt === null) step.startedAt = instant;
-      step.status = outcome;
-      step.finishedAt = instant;
-      step.durationMs = Math.max(
-        0,
-        Math.round(finishedDate.getTime() - Date.parse(step.startedAt)),
-      );
-      if (outcome === 'failed' && state.failedStep === null) {
-        state.failedStep = step.name;
-      }
-      state.updatedAt = instant;
-      state.completedSteps = completedCount(state.steps);
-      state.currentStep = activeCurrentStep(state.steps);
-      await flush();
-    },
-    async finish(
-      outcome: 'passed' | 'failed' | 'expired',
-      failedStep?: string | null,
-    ): Promise<void> {
-      if (closed) return;
-      closed = true;
-      const finishedDate = now();
-      const instant = finishedDate.toISOString();
-      state.status = outcome;
-      state.updatedAt = instant;
-      state.finishedAt = instant;
-      state.durationMs = Math.max(0, Math.round(finishedDate.getTime() - startedMs));
-      state.completedSteps = completedCount(state.steps);
-      state.currentStep = null;
-      settleSteps(state, outcome, failedStep);
-      await flush();
-      if (isWait || outcome === 'expired') {
-        await maintenance;
-        return;
-      }
-      if (outcome === 'passed')
-        await keepLastSuccess({ root, visibility }, state, report);
-      try {
-        /* A plan that is the whole of a named run stands with the other runs of that name. */
-        if (recorder === null)
-          await keepRunTime(
-            root,
-            runTimeOf(state, outcome, context.project ?? project, actor),
-            visibility,
-          );
-        else
-          await recorder.end(outcome, {
-            startedAt: startedDate,
-            finishedAt: finishedDate,
-          });
-      } catch (error) {
-        report(
-          `→ the time of the run was not kept: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      }
-      await maintenance;
-    },
-    childEnvironment(): Record<string, string> {
-      return {
-        [RUN_PROGRESS_ENVIRONMENT]: childEnvValue,
-        ...(childActorEnvValue !== null
-          ? { [RUN_PROGRESS_ACTOR_ENVIRONMENT]: childActorEnvValue }
-          : {}),
-      };
-    },
-  };
+    visibility,
+    processInstance,
+    state,
+    context,
+    project,
+    actor,
+    isWait,
+    startedDate,
+    startedMs,
+    recorder,
+    maintenance,
+    now,
+    report,
+  });
 }

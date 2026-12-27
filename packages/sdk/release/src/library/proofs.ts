@@ -1,3 +1,6 @@
+import type { RunProgressSession } from '../../../src/run-progress.ts';
+import { refusesRealNodeRoot } from '../../../src/run-progress-store.ts';
+import { TerminalCommandSignal } from '../../../src/terminal-command.ts';
 import {
   findWorkflowRun,
   parseWorkflowRunId,
@@ -7,6 +10,11 @@ import {
   WorkflowWatchError,
   watchWorkflowRun,
 } from '../transports/workflow-run.ts';
+import {
+  buildWorkflowWaitLabel,
+  openWorkflowWaitSession,
+  resolveWorkflowWaitProject,
+} from '../transports/workflow-run-progress.ts';
 import {
   candidateBranch,
   checkoutGit,
@@ -154,6 +162,45 @@ function redWorkflowError(input: {
   );
 }
 
+async function openRequiredWorkflowWait(input: {
+  readonly context: ReleaseContext;
+  readonly repository: string;
+  readonly workflow: string;
+  readonly voice: string;
+  readonly runId?: number;
+  readonly project?: string;
+  readonly progressRoot?: string;
+  readonly environment?: Readonly<Record<string, string | undefined>>;
+  readonly watchDeadline: number;
+  readonly now: () => number;
+}): Promise<RunProgressSession | null> {
+  if (input.progressRoot === undefined && refusesRealNodeRoot(input.environment)) {
+    return null;
+  }
+  const project = await resolveWorkflowWaitProject({
+    ...(input.project === undefined ? {} : { project: input.project }),
+    cwd: input.context.root,
+    repository: input.repository,
+  });
+  return await openWorkflowWaitSession({
+    label: buildWorkflowWaitLabel({
+      stage: input.voice,
+      workflow: input.workflow,
+      ...(input.runId === undefined ? {} : { runId: input.runId }),
+    }),
+    initialStep:
+      input.runId === undefined
+        ? `waiting for ${input.workflow} run to appear`
+        : `${input.workflow} (watching)`,
+    project,
+    cwd: input.context.root,
+    deadlineAt: new Date(input.watchDeadline),
+    ...(input.progressRoot === undefined ? {} : { progressRoot: input.progressRoot }),
+    ...(input.environment === undefined ? {} : { environment: input.environment }),
+    now: input.now,
+  });
+}
+
 /** The workflow run of this commit, waited for to its end; anything but green refuses. */
 export async function requireGreenWorkflowRun(
   context: ReleaseContext,
@@ -167,6 +214,12 @@ export async function requireGreenWorkflowRun(
     event?: string;
     /** Only runs of this head branch count (the tag or candidate branch). */
     branch?: string;
+    /** Owning project id for node wait progress. */
+    project?: string;
+    /** Explicit progress store root for isolated tests. */
+    progressRoot?: string;
+    /** Environment used to resolve progress store and actor. */
+    environment?: Readonly<Record<string, string | undefined>>;
     watch?: (runId: number) => Promise<void>;
     /** Maximum total watch duration across attempts before refusing, in milliseconds. */
     watchTimeoutMs?: number;
@@ -195,172 +248,239 @@ export async function requireGreenWorkflowRun(
   };
   let run = await workflowRunOf(context, query);
   const listingWait = input.awaitListing === true ? CI_RUN_LISTING_WAIT_MS : 0;
-  for (
-    let waited = 0;
-    run === null && waited < listingWait;
-    waited += CI_RUN_LISTING_POLL_MS
-  ) {
-    await sleep(CI_RUN_LISTING_POLL_MS);
-    run = await workflowRunOf(context, query);
-  }
-  if (run === null)
-    throw new Error(
-      `release-ci-evidence-missing: no ${input.workflow} run exists for ${input.sha.slice(0, 12)}${listingWait > 0 ? ` after ${listingWait / 1000} s` : ''}; run the release again to start one`,
-    );
-  const watchBudgetError = (runId: number, cause?: unknown) =>
-    new WorkflowWatchError(
+  const willWait =
+    run === null
+      ? listingWait > 0
+      : !settled(run) || ((input.retryWaitMs ?? 0) > 0 && !green(run));
+  const waitSession = willWait
+    ? await openRequiredWorkflowWait({
+        context,
+        repository: input.repository,
+        workflow: input.workflow,
+        voice: input.voice,
+        ...(run === null ? {} : { runId: run.id }),
+        ...(input.project === undefined ? {} : { project: input.project }),
+        ...(input.progressRoot === undefined ? {} : { progressRoot: input.progressRoot }),
+        ...(input.environment === undefined ? {} : { environment: input.environment }),
+        watchDeadline,
+        now,
+      })
+    : null;
+  let waitOutcome: 'passed' | 'failed' | 'expired' | 'aborted' = 'failed';
+  let waitFailedStep: string | null = null;
+  const watchBudgetError = (runId: number, cause?: unknown) => {
+    waitOutcome = 'expired';
+    return new WorkflowWatchError(
       runId,
       `release-ci-watch-failed: ${input.workflow} run ${runId} of ${input.sha.slice(0, 12)} in ${input.repository} exceeded watch budget of ${totalWatchBudgetMs} ms`,
       cause === undefined ? undefined : { cause },
     );
-  const watchAttempt = async (runId: number): Promise<void> => {
-    const remainingMs = watchDeadline - now();
-    if (remainingMs <= 0) throw watchBudgetError(runId);
-    if (input.watch !== undefined) {
-      await input.watch(runId);
-      return;
-    }
-    await watchWorkflowRun({
-      runId,
-      cwd: context.root,
-      repository: input.repository,
-      timeoutMs: remainingMs,
-      now,
-      sleep,
-      execute: async (spec) =>
-        await context.commands.capture(
-          [spec.command, ...spec.args],
-          spec.timeoutMs === undefined ? undefined : { timeoutMs: spec.timeoutMs },
-        ),
-    });
   };
-  const readRun = (runId: number) =>
-    readWorkflowRun({
-      repository: input.repository,
-      runId,
-      cwd: context.root,
-      execute: async (spec) =>
-        await context.commands.capture([spec.command, ...spec.args]),
-    });
-  const retryWaitMs = input.retryWaitMs ?? 0;
-  const retryPollMs = input.retryPollMs ?? CI_RETRY_POLL_MS;
-  let current = run;
-  let watchedAttempts = 0;
-  while (true) {
-    let watchError: WorkflowWatchError | null = null;
-    if (!settled(current)) {
-      watchedAttempts += 1;
-      try {
-        await watchAttempt(current.id);
-      } catch (cause) {
-        const wrapped =
-          cause instanceof WorkflowWatchError && cause.runId === current.id
-            ? cause
-            : new WorkflowWatchError(
-                current.id,
-                `release-ci-watch-failed: ${input.workflow} run ${current.id} of ${input.sha.slice(0, 12)} in ${input.repository}: ${cause instanceof Error ? cause.message : String(cause)}`,
-                { cause },
-              );
-        if (retryWaitMs <= 0) throw wrapped;
-        watchError = wrapped;
+  try {
+    for (
+      let waited = 0;
+      run === null && waited < listingWait;
+      waited += CI_RUN_LISTING_POLL_MS
+    ) {
+      await sleep(CI_RUN_LISTING_POLL_MS);
+      run = await workflowRunOf(context, query);
+    }
+    if (run === null) {
+      waitFailedStep = `waiting for ${input.workflow} run to appear`;
+      throw new Error(
+        `release-ci-evidence-missing: no ${input.workflow} run exists for ${input.sha.slice(0, 12)}${listingWait > 0 ? ` after ${listingWait / 1000} s` : ''}; run the release again to start one`,
+      );
+    }
+    if (waitSession !== null) {
+      await waitSession.setLabel(
+        buildWorkflowWaitLabel({
+          stage: input.voice,
+          workflow: input.workflow,
+          runId: run.id,
+        }),
+      );
+    }
+    const watchAttempt = async (runId: number): Promise<void> => {
+      const remainingMs = watchDeadline - now();
+      if (remainingMs <= 0) throw watchBudgetError(runId);
+      if (input.watch !== undefined) {
+        await input.watch(runId);
+        return;
       }
-      if (watchError !== null && now() >= watchDeadline) {
-        throw watchBudgetError(current.id, watchError);
-      }
-      let latest: WorkflowRun;
-      try {
-        latest = await readRun(current.id);
-      } catch (readError) {
-        if (watchError !== null) throw watchError;
-        throw readError;
-      }
-      if (green(latest)) {
+      await watchWorkflowRun({
+        runId,
+        cwd: context.root,
+        repository: input.repository,
+        workflow: input.workflow,
+        stage: input.voice,
+        ...(input.project === undefined ? {} : { project: input.project }),
+        timeoutMs: remainingMs,
+        now,
+        sleep,
+        ...(waitSession === null
+          ? {}
+          : { progressSession: waitSession, report: context.say }),
+        execute: async (spec) =>
+          await context.commands.capture(
+            [spec.command, ...spec.args],
+            spec.timeoutMs === undefined ? undefined : { timeoutMs: spec.timeoutMs },
+          ),
+      });
+    };
+    const readRun = (runId: number) =>
+      readWorkflowRun({
+        repository: input.repository,
+        runId,
+        cwd: context.root,
+        execute: async (spec) =>
+          await context.commands.capture([spec.command, ...spec.args]),
+      });
+    const retryWaitMs = input.retryWaitMs ?? 0;
+    const retryPollMs = input.retryPollMs ?? CI_RETRY_POLL_MS;
+    let current = run;
+    let watchedAttempts = 0;
+    while (true) {
+      let watchError: WorkflowWatchError | null = null;
+      if (!settled(current)) {
+        watchedAttempts += 1;
+        try {
+          await watchAttempt(current.id);
+        } catch (cause) {
+          if (cause instanceof TerminalCommandSignal) {
+            waitOutcome = 'aborted';
+            throw cause;
+          }
+          const wrapped =
+            cause instanceof WorkflowWatchError && cause.runId === current.id
+              ? cause
+              : new WorkflowWatchError(
+                  current.id,
+                  `release-ci-watch-failed: ${input.workflow} run ${current.id} of ${input.sha.slice(0, 12)} in ${input.repository}: ${cause instanceof Error ? cause.message : String(cause)}`,
+                  { cause },
+                );
+          if (retryWaitMs <= 0) throw wrapped;
+          watchError = wrapped;
+        }
+        if (watchError !== null && now() >= watchDeadline) {
+          throw watchBudgetError(current.id, watchError);
+        }
+        let latest: WorkflowRun;
+        try {
+          latest = await readRun(current.id);
+        } catch (readError) {
+          if (watchError !== null) throw watchError;
+          throw readError;
+        }
+        if (green(latest)) {
+          current = latest;
+          break;
+        }
+        if (!settled(latest)) {
+          if (
+            (latest.runAttempt ?? 1) > (current.runAttempt ?? 1) &&
+            watchedAttempts < MAX_WATCHED_ATTEMPTS
+          ) {
+            context.say(
+              `→ ${input.voice}: run ${latest.id} entered attempt ${latest.runAttempt}; watching again`,
+            );
+            current = latest;
+            continue;
+          }
+          if (watchError !== null) throw watchError;
+          throw redWorkflowError({
+            workflow: input.workflow,
+            repository: input.repository,
+            sha: input.sha,
+            run: latest,
+          });
+        }
         current = latest;
+      } else if (green(current)) {
         break;
       }
-      if (!settled(latest)) {
-        if (
-          (latest.runAttempt ?? 1) > (current.runAttempt ?? 1) &&
-          watchedAttempts < MAX_WATCHED_ATTEMPTS
-        ) {
-          context.say(
-            `→ ${input.voice}: run ${latest.id} entered attempt ${latest.runAttempt}; watching again`,
-          );
-          current = latest;
-          continue;
-        }
-        if (watchError !== null) throw watchError;
+      const attempt = current.runAttempt ?? 1;
+      const retryable =
+        retryWaitMs > 0 &&
+        attempt === 1 &&
+        watchedAttempts < MAX_WATCHED_ATTEMPTS &&
+        current.conclusion !== null &&
+        RETRYABLE_CONCLUSIONS.has(current.conclusion);
+      if (!retryable) {
+        waitFailedStep = `${input.workflow} (${current.conclusion ?? current.status})`;
         throw redWorkflowError({
           workflow: input.workflow,
           repository: input.repository,
           sha: input.sha,
-          run: latest,
+          run: current,
         });
       }
-      current = latest;
-    } else if (green(current)) {
-      break;
-    }
-    const attempt = current.runAttempt ?? 1;
-    const retryable =
-      retryWaitMs > 0 &&
-      attempt === 1 &&
-      watchedAttempts < MAX_WATCHED_ATTEMPTS &&
-      current.conclusion !== null &&
-      RETRYABLE_CONCLUSIONS.has(current.conclusion);
-    if (!retryable)
-      throw redWorkflowError({
-        workflow: input.workflow,
-        repository: input.repository,
-        sha: input.sha,
-        run: current,
-      });
-    const retryStart = now();
-    const remainingBudgetMs = watchDeadline - retryStart;
-    if (remainingBudgetMs <= 0) {
-      throw watchBudgetError(current.id, watchError ?? undefined);
-    }
-    const retryWindowMs = Math.min(retryWaitMs, remainingBudgetMs);
-    const retryDeadline = Math.min(retryStart + retryWaitMs, watchDeadline);
-    context.say(
-      `→ ${input.voice}: run ${current.id} attempt ${attempt} ended ${current.conclusion}; waiting up to ${Math.round(retryWindowMs / 1000)} s for an automatic retry`,
-    );
-    const retried = await waitForRetryAttempt({
-      readRun: () => readRun(current.id),
-      attemptBefore: attempt,
-      deadline: retryDeadline,
-      watchDeadline,
-      maxSleepMs: retryWindowMs,
-      retryPollMs,
-      now,
-      sleep,
-    });
-    if (now() >= watchDeadline) {
-      throw watchBudgetError(current.id, watchError ?? undefined);
-    }
-    if (retried === null)
-      throw redWorkflowError({
-        workflow: input.workflow,
-        repository: input.repository,
-        sha: input.sha,
-        run: current,
-      });
-    if (green(retried)) {
-      current = retried;
-      break;
-    }
-    if (!settled(retried)) {
+      const retryStart = now();
+      const remainingBudgetMs = watchDeadline - retryStart;
+      if (remainingBudgetMs <= 0) {
+        throw watchBudgetError(current.id, watchError ?? undefined);
+      }
+      const retryWindowMs = Math.min(retryWaitMs, remainingBudgetMs);
+      const retryDeadline = Math.min(retryStart + retryWaitMs, watchDeadline);
       context.say(
-        `→ ${input.voice}: run ${retried.id} entered attempt ${retried.runAttempt}; watching again`,
+        `→ ${input.voice}: run ${current.id} attempt ${attempt} ended ${current.conclusion}; waiting up to ${Math.round(retryWindowMs / 1000)} s for an automatic retry`,
       );
+      if (waitSession !== null) {
+        await waitSession.updateSteps([
+          {
+            name: `${input.workflow} attempt ${attempt} ${current.conclusion}; waiting for retry`,
+            wave: 1,
+            status: 'running',
+            startedAt: new Date(retryStart).toISOString(),
+          },
+        ]);
+      }
+      const retried = await waitForRetryAttempt({
+        readRun: () => readRun(current.id),
+        attemptBefore: attempt,
+        deadline: retryDeadline,
+        watchDeadline,
+        maxSleepMs: retryWindowMs,
+        retryPollMs,
+        now,
+        sleep,
+      });
+      if (now() >= watchDeadline) {
+        throw watchBudgetError(current.id, watchError ?? undefined);
+      }
+      if (retried === null) {
+        waitFailedStep = `${input.workflow} (${current.conclusion ?? current.status})`;
+        throw redWorkflowError({
+          workflow: input.workflow,
+          repository: input.repository,
+          sha: input.sha,
+          run: current,
+        });
+      }
+      if (green(retried)) {
+        current = retried;
+        break;
+      }
+      if (!settled(retried)) {
+        context.say(
+          `→ ${input.voice}: run ${retried.id} entered attempt ${retried.runAttempt}; watching again`,
+        );
+        current = retried;
+        continue;
+      }
       current = retried;
-      continue;
     }
-    current = retried;
+    waitOutcome = 'passed';
+    context.say(
+      `✓ ${input.voice}: run ${current.id} proved ${input.sha.slice(0, 12)} on a clean runner`,
+    );
+  } finally {
+    if (waitSession !== null) {
+      await waitSession.finish(
+        waitOutcome,
+        waitOutcome === 'failed' ? waitFailedStep : null,
+      );
+    }
   }
-  context.say(
-    `✓ ${input.voice}: run ${current.id} proved ${input.sha.slice(0, 12)} on a clean runner`,
-  );
 }
 
 /** The workflow-run proof's start stage: its run is dispatched on the candidate branch. */
@@ -392,6 +512,9 @@ export async function workflowRunSettleStage(
   input: {
     repository: string;
     proof: WorkflowRunProof;
+    project?: string;
+    progressRoot?: string;
+    environment?: Readonly<Record<string, string | undefined>>;
     expectedSha?: string;
     branchPrefix?: string;
     git?: ReleaseGit;
@@ -417,6 +540,9 @@ export async function workflowRunSettleStage(
     sha: candidate.sha,
     ...(event === undefined ? {} : { event }),
     ...(branch === undefined ? {} : { branch }),
+    ...(input.project === undefined ? {} : { project: input.project }),
+    ...(input.progressRoot === undefined ? {} : { progressRoot: input.progressRoot }),
+    ...(input.environment === undefined ? {} : { environment: input.environment }),
     ...(input.proof.watchTimeoutMs === undefined
       ? {}
       : { watchTimeoutMs: input.proof.watchTimeoutMs }),

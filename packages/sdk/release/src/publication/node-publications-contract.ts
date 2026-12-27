@@ -65,6 +65,8 @@ export type NodePublicationStage = z.infer<typeof NodePublicationStageSchema>;
 export const NodePublicationSchema = z.strictObject({
   invocationId: z.uuid(),
   projectId: z.string().min(1),
+  /** Working directory (checkout root) the publication was conducted from; `null` when unrecorded. */
+  cwd: z.string().min(1).max(4096).nullable().optional(),
   registry: z.string().min(1),
   packageName: z.string().min(1),
   version: z.string().min(1),

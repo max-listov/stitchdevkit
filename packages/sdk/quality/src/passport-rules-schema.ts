@@ -111,7 +111,7 @@ const DocumentViewSchema = z.strictObject({
 
 /** The document blocks of a repository: the ones it defines itself, and the places that show them. */
 export const DocumentBlocksDeclarationSchema = z.strictObject({
-  /** A module that exports `documentBlockSchemas`: `base-*` names to Zod schemas. */
+  /** A module that exports `documentBlockSchemas`: lowercase block fence names to Zod schemas. */
   schemas: RepositoryRelativePathSchema.optional(),
   /** Every place where this program shows documents, by a name of its own. */
   views: z.record(z.string().min(1), DocumentViewSchema).optional(),

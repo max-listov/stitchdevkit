@@ -226,6 +226,17 @@ async function dispatchRepositoryToolSubcommand(input: {
     });
   }
 
+  if (command === 'doc') {
+    const { runDocCli } = await loadOnDemand(
+      () => import('../../../quality/src/doc-cli.ts'),
+    );
+    return await runDocCli(rest, {
+      cwd,
+      stdout: writeLine(dispatch.stdout),
+      stderr: writeLine(dispatch.stderr),
+    });
+  }
+
   if (command === 'projects') {
     const { runMachineProjectsCli } = await loadOnDemand(
       () => import('../../../quality/src/project/machine-cli.ts'),

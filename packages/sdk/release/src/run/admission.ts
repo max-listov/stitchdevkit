@@ -147,6 +147,7 @@ async function writePlaceRecords(
   };
   await writeRunLauncherRecord(input.stateRoot, admissionId, {
     ...(launcherProject === undefined ? {} : { project: launcherProject }),
+    ...(input.cwd ? { cwd: input.cwd } : {}),
     ...(input.launchedBy ? { launchedBy: input.launchedBy } : {}),
     ...(input.kind ? { kind: input.kind } : {}),
     ...(hasRunOrigin(origin) ? { origin } : {}),
@@ -351,6 +352,8 @@ export async function admitRun(input: {
   place?: RunPlaceOwner;
   /** Project attribution for queue-only places without a systemd scope (`run-launcher/v1`). */
   project?: string | null;
+  /** Working directory (checkout root) the run was started in (`run-cwd/v1`). */
+  cwd?: string | null;
   /** Hold a live kernel `flock` beside the admission so SIGKILL releases the slot immediately. */
   holderLease?: boolean;
   /** Boundary-verified launcher (`WorkOwner`) when proven for the launching process. */

@@ -83,6 +83,8 @@ export const RunTimeSchema = z.object({
   releaseId: z.uuid().nullable().default(null),
   label: z.string().min(1).max(200),
   project: z.string().min(1).max(200).nullable(),
+  /** Working directory (checkout root) the run was started in, or `null` when unrecorded. */
+  cwd: z.string().min(1).max(4096).nullable().default(null),
   kind: RunProgressKindSchema.nullable(),
   /** `aborted`: stopped from outside before it ended, by its operator, a signal or a kill. */
   status: z.enum(['passed', 'failed', 'aborted']),

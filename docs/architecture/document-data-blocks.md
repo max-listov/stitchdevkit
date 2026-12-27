@@ -1,15 +1,15 @@
 ---
 title: Document data blocks
-description: The schemas of `base-*` and records blocks, the check of documents by them, and what every program that shows documents says of the blocks it draws.
+description: The schemas of built-in and records document data blocks, the check of documents by them, and what every program that shows documents says of the blocks it draws.
 type: architecture
 status: active
 created: 2026-12-20 05:15 +04:00
-updated: 2026-12-20 05:15 +04:00
+updated: 2026-12-27 14:07 +04:00
 ---
 
 # Document data blocks
 
-Structured Markdown documents carry machine-readable fenced JSON blocks under the `base-*` namespace and project-owned hyphenated record fences. `stitchdevkit/quality/document-blocks` is the single browser-safe TypeScript + Zod contract shared by viewers, renderers, document checkers and `devkit quality`.
+Structured Markdown documents carry machine-readable fenced JSON blocks under the eight built-in block names and project-owned hyphenated record fences. `stitchdevkit/quality/document-blocks` is the single browser-safe TypeScript + Zod contract shared by viewers, renderers, document checkers and `devkit quality`.
 
 ## Export surface
 
@@ -17,21 +17,21 @@ Structured Markdown documents carry machine-readable fenced JSON blocks under th
 
 | Block fence | Schema | Purpose |
 |---|---|---|
-| `base-callout` | `CalloutSchema` | Highlighted note with `tone`, optional `title`, and `body` |
-| `base-metrics` | `MetricsSchema` | 1–12 metric tiles (`label`, `value`, optional `hint`, `tone`) |
-| `base-flow` | `FlowSchema` | 2–12 sequential steps (`label`, optional `sub`, `state`) |
-| `base-timeline` | `TimelineSchema` | 1–24 chronological events with optional `legend` |
-| `base-graph` | `GraphSchema` | Author-positioned grid graph (`nodes` on `col`/`row`, `edges`) |
-| `base-offers` | `OffersBlockSchema` | Comparable offers with brand registry, currency USD-equivalent check, HTTP(S) credential-free URLs, IANA time zone and freshness helpers (`offerFreshness`, `offerActionLabel`) |
-| `base-benchmark` | `TextBenchBlockSchema` | Legacy text model benchmark table plus sidecar `TextBenchDetailsSchema` and `BenchArtifactFileSchema` |
-| `base-bench` | `BenchBlockSchema` | General multi-modality benchmark series (`BenchSeriesSchema`, variants, tasks, attempts, measurements, gaps and summary helpers) |
+| `callout` | `CalloutSchema` | Highlighted note with `tone`, optional `title`, and `body` |
+| `metrics` | `MetricsSchema` | 1–12 metric tiles (`label`, `value`, optional `hint`, `tone`) |
+| `flow` | `FlowSchema` | 2–12 sequential steps (`label`, optional `sub`, `state`) |
+| `timeline` | `TimelineSchema` | 1–24 chronological events with optional `legend` |
+| `graph` | `GraphSchema` | Author-positioned grid graph (`nodes` on `col`/`row`, `edges`) |
+| `offers` | `OffersBlockSchema` | Comparable offers with brand registry, currency USD-equivalent check, HTTP(S) credential-free URLs, IANA time zone and freshness helpers (`offerFreshness`, `offerActionLabel`) |
+| `benchmark` | `TextBenchBlockSchema` | Text model benchmark table plus sidecar `TextBenchDetailsSchema` and `BenchArtifactFileSchema` |
+| `bench` | `BenchBlockSchema` | General multi-modality benchmark series (`BenchSeriesSchema`, variants, tasks, attempts, measurements, gaps and summary helpers) |
 | `<owner>-<name>` (non-`base-*`) | `readRecords` | Generic hyphenated JSON array of non-empty flat objects with scalar or scalar-array values |
 
 ## Strict parsing and Markdown checking
 
-- `DOCUMENT_BLOCK_SCHEMAS` maps each of the eight built-in `base-*` fence names to its Zod schema (`DocumentBlockName`, `isBaseBlock`, `isKnownDocumentBlock`).
-- `readDocumentBlock(lang, code, extraSchemas?)` parses strict JSON, runs Zod validation and inspects the parsed output against raw input keys (`droppedFields`) so mistyped or unknown fields (such as `text` instead of `body`) always return `{ ok: false, kind: 'invalid' }` naming the dotted path.
-- `checkDocumentBlocks(markdown, extraSchemas?)` walks CommonMark fenced code blocks (3+ backticks or tildes), skips nested fences inside longer outer example fences (4+ backticks/tildes), reports unclosed `base-*` fences and returns `{ line, lang, message }[]`.
+- `DOCUMENT_BLOCK_SCHEMAS` maps each of the eight built-in fence names to its Zod schema (`DocumentBlockName`, `isKnownDocumentBlock`).
+- `readDocumentBlock(lang, code, extraSchemas?)` parses strict JSON, runs Zod validation and inspects the parsed output against raw input keys (`droppedFields`) so mistyped or unknown fields (such as `text` instead of `body`) always return `{ ok: false, kind: 'invalid' }` naming the dotted path. Retired `base-*` names return `{ ok: false, kind: 'unknown' }` naming the replacement without `base-`, with no fallback.
+- `checkDocumentBlocks(markdown, extraSchemas?)` walks CommonMark fenced code blocks (3+ backticks or tildes), skips nested fences inside longer outer example fences (4+ backticks/tildes), reports unclosed built-in/declared fences, refuses any retired `base-*` fence naming its replacement, and returns `{ line, lang, message }[]`.
 - `exportDocumentBlockJsonSchemas(extraSchemas?)` emits plain JSON Schema objects generated from the Zod contracts.
 
 ## Blocks of a repository's own
@@ -44,13 +44,13 @@ A repository that draws a block of its own names the module with its schemas in 
 
 ```ts
 export const documentBlockSchemas = {
-  'base-storyboard': z.strictObject({ scenes: z.array(SceneSchema) }),
+  storyboard: z.strictObject({ scenes: z.array(SceneSchema) }),
 };
 ```
 
 `doc-blocks` and the `document blocks` step of `check` then read these blocks as strictly as the built-in ones:
-a field the schema does not have is refused, and a `base-*` block nobody declared stays unknown. A name
-this package defines cannot be redefined. The module is run, so it belongs to the repository: a path that
+a field the schema does not have is refused, and any retired `base-*` name is refused. A name this package
+defines (or `records`) cannot be redefined. The module is run, so it belongs to the repository: a path that
 leaves it is refused, and so is a module that does not load or exports something else. The schemas are
 the project's own Zod objects; the version of Zod need not be this package's.
 
@@ -64,11 +64,11 @@ A program that shows documents says in `.passport.json` what it does with every 
     "documentBlocks": {
       "views": {
         "window": {
-          "draws": ["base-callout", "base-metrics", "base-flow", "base-timeline", "base-graph", "records"],
+          "draws": ["callout", "metrics", "flow", "timeline", "graph", "records"],
           "leaves": {
-            "base-offers": "the window has no price cards yet",
-            "base-benchmark": "read in the browser",
-            "base-bench": "read in the browser"
+            "offers": "the window has no price cards yet",
+            "benchmark": "read in the browser",
+            "bench": "read in the browser"
           },
           "prints": ["swift", "run", "document-text"],
           "on": ["darwin"]

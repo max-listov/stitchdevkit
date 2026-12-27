@@ -1,6 +1,6 @@
 {
   "name": "stitchdevkit",
-  "version": "0.334.1",
+  "version": "0.335.0",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -42,6 +42,8 @@
     "./release/desktop-dev": "./release/src/desktop-dev/index.ts",
     "./release/dev-stand": "./release/src/dev-stand/index.ts",
     "./product": "./src/product-entry.ts",
+    "./evidence": "./quality/src/evidence-entry.ts",
+    "./document-media": "./quality/src/document-media-entry.ts",
     "./project": "./quality/src/project-entry.ts",
     "./project/browser": "./quality/src/project-browser-entry.ts",
     "./quality": "./quality/src/verdict.ts",
@@ -97,7 +99,7 @@
   },
   "dependencies": {
     "yaml": "2.9.1",
-    "stitchkit": "0.152.0",
+    "stitchkit": "0.152.2",
     "@stitchwire/client": "0.39.0",
     "ky": "2.3.0",
     "oxc-parser": "0.164.0",

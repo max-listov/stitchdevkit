@@ -4,7 +4,7 @@ description: One node slot, workload lifetime and enforcement envelope for all c
 type: architecture
 status: active
 created: 2026-10-01 22:54 +07:00
-updated: 2026-12-27 00:08 +04:00
+updated: 2026-12-27 16:27 +04:00
 ---
 
 # Shared admission of resource-bounded runs
@@ -198,7 +198,10 @@ continue parsing `run-origin/v1` strictly while `readNodeQueue()` exposes `actor
 both `NodeQueueHolderSchema` and `NodeQueueWaiterSchema` (with `Actor` and `ActorSchema` re-exported
 from `stitchdevkit/release/run-observation`). Malformed `DEVKIT_ACTOR` overrides degrade to `null`
 instead of blocking admission; corrupt `run-actor/v1` sidecars fail `readNodeQueue()` closed as
-`unavailable`.
+`unavailable`. The checkout working directory (`cwd`) travels in its own sibling `run-cwd/v1`
+sidecar (`run-places/cwd-<id>.json`) so older DevKit versions continue reading shared queue and
+launcher records strictly, while `readNodeQueue()` exposes `cwd` on both `NodeQueueHolderSchema`
+and `NodeQueueWaiterSchema` and `readNodeRunHistory()` persists `StartedRun.cwd` on `RunTimeSchema`.
 
 ### The compilers of a run share its places
 
@@ -894,6 +897,9 @@ The command ends when what it waits for has happened. How it ended is its status
   `--observe-only` are refused with it.
 - The record is `run-progress/.waits/<id>.json`. An older DevKit on the node reads the progress folder strictly and
   would refuse a kind it does not know; it passes over names that begin with a dot.
+- `devkit queue` renders active top-level waits (`waits  <label> (<project>), PID <pid>, <done>/<total> (<percent>%) [· <step>], since <startedAt>[, until <deadlineAt>]`) beside queue holders and waiters without counting them against `places`, while `devkit queue --json` keeps `NodeQueueSnapshotSchema` strictly unchanged.
+- In-process external release waits (`watchWorkflowRun`, `requireGreenWorkflowRun`, `npmStage`, `waitForAcceptedRegistryArchives`, `verifyStage`) write directly to the same `run-progress/.waits/` contract through `openRunProgress({ kind: 'wait', ... })` using `updateSteps`, `setLabel`, and `finish('passed' | 'failed' | 'expired' | 'aborted')` so GitHub Actions job progress (`done/total`) and npm visibility waits appear live in `devkit queue` and `readNodeRunProgress()`.
+- Once a GitHub Actions wait finishes (or when a viewer inspects any historical `runId`), `readCiRun({ runId, repository?, project?, cwd? })` from `stitchdevkit/release/run-observation` queries GitHub Actions through DevKit's shared bounded `gh` transport (`runReadOnlyGhApi` + `readWorkflowRunJobs`), correlates optional `releaseId` from DevKit's local publications and release history, and caches snapshots atomically under `<devkit state>/ci-runs/` (`15 s` TTL for `queued`/`in_progress`, `24 h` TTL for `completed`, mode `0o700`/`0o600`). The pure browser-safe wire schemas (`CiRunSummarySchema`, `NodeCiRunSnapshotSchema`, and their enums/TTL constants, using additive-tolerant `z.object` for `N-1` clients) are exported from `stitchdevkit/release/contracts` (as well as `stitchdevkit/release/run-observation`). When `gh` is unavailable, `readCiRun` falls back to a matching running `kind: 'wait'` record (`source: 'live-wait'`) if one exists, or returns `{ status: 'unavailable', reason, detail }` honestly without fabricating zeroes (`a-ci-run-is-read-and-cached-by-id.test.ts`).
 
 ### How long the runs of a label take
 
