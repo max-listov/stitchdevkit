@@ -2,7 +2,7 @@
 
 This register records every breaking change between published minor versions of `stitchdevkit`.
 
-## 0.334.1 → 0.335.0
+## 0.334.1 → 0.336.0
 
 Drops the retired `base-` prefix from document data blocks with no fallback, enforces full Evidence v3 and inline document media validation during `devkit quality check`, and publishes `stitchdevkit/evidence`, `stitchdevkit/document-media`, and `devkit doc`.
 
@@ -12,6 +12,7 @@ Drops the retired `base-` prefix from document data blocks with no fallback, enf
 | Custom `rules.documentBlocks.schemas` modules | Must export lowercase block names without the retired `base-` prefix (and not colliding with built-in blocks or `records`). | Rename custom block keys in the declared schemas module and in Markdown documents to drop `base-`. |
 | `devkit quality evidence` and `devkit quality check` (`evidence` step) | Validates full `EvidenceManifestSchema` v3 (rounds, items, shots, unique IDs, comparison shot rules, flat filenames) plus regular shot file existence, `EVIDENCE_MEDIA` byte ceilings, and leading byte signatures (`mediaBytesMatch`). | Fix any stub, incomplete, missing-shot, oversized, or mismatched-extension evidence folders; import shared schemas from `stitchdevkit/evidence`. |
 | `devkit quality check` (`document media` step) | Automatically checks inline Markdown images and videos across documentation roots for `<docs>` containment, regular non-symlink files, byte ceilings, magic-byte signatures, and unified SVG refusal. | Replace local `.svg` or broken inline Markdown images with raster formats under `<docs>/assets/<doc>/` (using `devkit doc attach` and `devkit doc check`). |
+| StitchKit floor of entrypoints that bundle `stitchdevkit/release` | `>=0.153.0 <1` (was `>=0.152.0 <1`): `@stitchwire/client` 0.40.0 and `stitchkit/program` require StitchKit 0.153.0 or later. A runner built on an older StitchKit is refused with `runtime-program-stitchkit-unsupported`. | Upgrade the project's `stitchkit` to `0.153.0` or later together with DevKit. |
 
 ## 0.333.0 → 0.334.0
 
@@ -22,7 +23,7 @@ Asks every open task for one description, gives the processes of a job on macOS 
 | Open tasks (`inbox`, `planned`, `in-progress`) and drafts in `outbox` | `title` and `description` are required, the description up to 250 characters, not the title again and without code and file paths; `now`, `future`, `impact` and `because` are refused. Closed and frozen tasks are not asked. | Say in the description why the task is there and what is left, put details into the text of the task and remove the other lines. `devkit quality backlog` lists the tasks. |
 | `created`, `updated` and `participants` of a task edited since `2026-11-04 00:00 +07:00` | Required without a declaration, the dates with the hour and the zone; `created` of a task written earlier may stay a day. | `devkit quality stamp`. |
 | `rules.requiredFields` and `rules.headerFields` of `.passport.json` | An entry that repeats the suite is refused. | `devkit quality backlog --write`, or `devkit consumer-update --align`. |
-| StitchKit floor of entrypoints that bundle `stitchdevkit/release` | `>=0.153.0 <1` (was `>=0.152.0 <1`): `@stitchwire/client` 0.40.0 and `stitchkit/program` require StitchKit 0.153.0 or later. A runner built on an older StitchKit is refused with `runtime-program-stitchkit-unsupported`. | Upgrade the project's `stitchkit` to `0.153.0` or later together with DevKit. |
+| StitchKit floor of entrypoints that bundle `stitchdevkit/release` | `>=0.152.0 <1` (was `>=0.146.0 <1`): the engine reads the settings of a node through `stitchkit/program`. A runner built on an older StitchKit is refused with `runtime-program-stitchkit-unsupported`. | Upgrade the project's `stitchkit` to `0.152.0` or later together with DevKit. |
 | `ConsumerPassportMigration.removed` | A list of strings. | Read every item, not one string. |
 | `ReleaseUnitContentSchema` and `CHANGELOG_SUMMARY_MAX_CHARS` | The summary of a release has 10–300 characters, was 10–160. A reader on `0.333.0` or older refuses a longer one. | First update every program that reads release records, then write longer summaries. |
 | `process.execPath` in a macOS job of `devkit dev`, `devkit process` and `devkit run` | Is a clone of Bun or Node under the name of the job. | Recognize Bun by `process.versions.bun`, not by the name of its file. |

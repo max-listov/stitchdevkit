@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.335.0 — 2026-12-27
+## 0.336.0 — 2026-12-27
 
 Document evidence, inline media, and structured data blocks were split across tools with old prefixes and stub checks, and external release waits had no live progress. DevKit now owns the full document layer under clean names and shows live job progress while waiting on external workflows.
 
