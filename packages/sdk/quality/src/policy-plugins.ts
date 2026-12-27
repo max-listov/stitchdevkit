@@ -1,6 +1,13 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { DEVKIT_PACKAGE_NAME } from '../../src/package-identity.ts';
+import {
+  AI_PROVIDER_MODEL_HEURISTIC_ARG_REGEX,
+  AI_PROVIDER_TEST_FILENAME_REGEX,
+  aiProviderRequireRegex,
+  aiProviderUrlRegex,
+  normalizedAiGatewayPaths,
+} from './ai-provider-boundary.ts';
 import { adoptedRules, type PolicyDeclaration } from './policy-declaration.ts';
 
 /**
@@ -9,7 +16,15 @@ import { adoptedRules, type PolicyDeclaration } from './policy-declaration.ts';
  * this package knows any project's directory names.
  */
 const MARKERS: Record<
-  'uiPrimitives' | 'mcpAdapter' | 'mcpClientAdapter' | 'mcpAppsAdapter' | 'apiPathPrefix',
+  | 'uiPrimitives'
+  | 'mcpAdapter'
+  | 'mcpClientAdapter'
+  | 'mcpAppsAdapter'
+  | 'apiPathPrefix'
+  | 'aiGatewayPaths'
+  | 'aiRequirePattern'
+  | 'aiUrlPattern'
+  | 'aiModelHeuristicArgPattern',
   string
 > = {
   uiPrimitives: '%%boundary:uiPrimitives%%',
@@ -17,6 +32,10 @@ const MARKERS: Record<
   mcpClientAdapter: '%%boundary:mcpClientAdapter%%',
   mcpAppsAdapter: '%%boundary:mcpAppsAdapter%%',
   apiPathPrefix: '%%boundary:apiPathPrefix%%',
+  aiGatewayPaths: '%%boundary:aiGatewayPaths%%',
+  aiRequirePattern: '%%aiProviders:requirePattern%%',
+  aiUrlPattern: '%%aiProviders:urlPattern%%',
+  aiModelHeuristicArgPattern: '%%aiProviders:modelHeuristicArgPattern%%',
 };
 
 function escapeForRegex(value: string): string {
@@ -36,15 +55,19 @@ function directoryClause(indent: string, directories: string[]): string | null {
 
 /**
  * A rule that only exists for a boundary a project has. A block is dropped whole
- * when its boundary is not declared: a project without a contract API should not
- * have to invent a path prefix so that a rule about it can compile.
+ * when its boundary is not declared: a project without a contract API or without
+ * `rules.aiProviders` should not have to invent placeholders so that a rule can compile.
  */
-function dropUndeclaredBlocks(template: string, declared: boolean): string {
+function dropUndeclaredBlocks(
+  template: string,
+  blocks: Readonly<Record<string, boolean>>,
+): string {
   const lines: string[] = [];
   let skipping = false;
   for (const line of template.split('\n')) {
-    if (line.includes('%%block:apiPathPrefix%%')) {
-      skipping = !declared;
+    const start = /%%block:([A-Za-z0-9_-]+)%%/u.exec(line);
+    if (start?.[1] !== undefined) {
+      skipping = blocks[start[1]] !== true;
       continue;
     }
     if (line.includes('%%endblock%%')) {
@@ -57,11 +80,14 @@ function dropUndeclaredBlocks(template: string, declared: boolean): string {
 }
 
 function materialisePlugin(template: string, declaration: PolicyDeclaration): string {
+  const ai = declaration.aiProviders;
   const lines: string[] = [];
-  const withBlocks = dropUndeclaredBlocks(
-    template,
-    declaration.boundaries.apiPathPrefix !== null,
-  );
+  const withBlocks = dropUndeclaredBlocks(template, {
+    apiPathPrefix: declaration.boundaries.apiPathPrefix !== null,
+    aiProviders: ai !== undefined,
+  });
+  const aiRequire = ai === undefined ? '' : aiProviderRequireRegex(ai.extraPackages);
+  const aiUrls = ai === undefined ? '' : aiProviderUrlRegex(ai.extraProviderUrls);
   for (const line of withBlocks.split('\n')) {
     const indent = line.slice(0, line.length - line.trimStart().length);
     if (line.includes(MARKERS.uiPrimitives)) {
@@ -87,12 +113,37 @@ function materialisePlugin(template: string, declaration: PolicyDeclaration): st
       if (clause !== null) lines.push(clause);
       continue;
     }
+    if (line.includes(MARKERS.aiGatewayPaths)) {
+      if (ai !== undefined) {
+        const exemptPaths = [
+          ...new Set([
+            ...normalizedAiGatewayPaths(ai.gatewayPaths),
+            ...normalizedAiGatewayPaths(declaration.scanOutside ?? []),
+          ]),
+        ];
+        const clause = directoryClause(indent, exemptPaths);
+        if (clause !== null) lines.push(clause);
+        if (ai.allowDirectInTests === true) {
+          lines.push(`${indent}not $filename <: r"${AI_PROVIDER_TEST_FILENAME_REGEX}",`);
+        }
+      }
+      continue;
+    }
     const prefix = declaration.boundaries.apiPathPrefix;
-    lines.push(
+    let rendered =
       prefix === null
         ? line
-        : line.replaceAll(MARKERS.apiPathPrefix, escapeForRegex(prefix)),
-    );
+        : line.replaceAll(MARKERS.apiPathPrefix, escapeForRegex(prefix));
+    if (ai !== undefined) {
+      rendered = rendered
+        .replaceAll(MARKERS.aiRequirePattern, aiRequire)
+        .replaceAll(MARKERS.aiUrlPattern, aiUrls)
+        .replaceAll(
+          MARKERS.aiModelHeuristicArgPattern,
+          AI_PROVIDER_MODEL_HEURISTIC_ARG_REGEX,
+        );
+    }
+    lines.push(rendered);
   }
   return lines.join('\n');
 }

@@ -6,6 +6,7 @@ import {
   publishInstallableRelease,
   readNotaryCredentials,
   readReleaseKeys,
+  requireNotarized,
   sealInstallableRelease,
 } from 'stitchdevkit/release/installable';
 import type { MacosCommandRunner } from 'stitchkit/service-host/macos';
@@ -22,7 +23,12 @@ import {
   forgetSigningIdentity,
   importSigningIdentity,
 } from '../src/installable-release/signing-identity.ts';
-import { demoInstaller, writePrograms } from './fixtures/installable-common.ts';
+import {
+  demoArchiveInstaller,
+  demoInstaller,
+  packArchive,
+  writePrograms,
+} from './fixtures/installable-common.ts';
 import { demoPrivateKey, demoProduct } from './fixtures/installable-demo.ts';
 
 const roots = temporaryRoots();
@@ -253,6 +259,146 @@ describe('a sealed release is published from its checkout', () => {
     });
     expect(accepted.asked.map((args) => path.basename(args.at(-1) ?? '')).sort()).toEqual(
       ['demo-tool-darwin-arm64', 'demo-tool-darwin-x64'],
+    );
+  });
+
+  test('requireNotarized and publish verify every Mach-O binary inside a multi-binary macOS archive and fail closed', async () => {
+    const work = await roots('installable-notarize-archive-');
+    // Minimal 64-bit Mach-O header (MH_CIGAM_64) for deterministic cross-platform tests.
+    const macho64 = Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0x00, 0x00, 0x01]);
+    const elf = Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01, 0x00]);
+    const tree = path.join(work, 'tree');
+    await mkdir(path.join(tree, 'bin'), { recursive: true });
+    await writeFile(path.join(tree, 'bin/demo-tool'), macho64);
+    await writeFile(path.join(tree, 'bin/demo-tool-guard'), macho64);
+    await writeFile(path.join(tree, 'README.txt'), 'plain documentation\n');
+    const archive = path.join(work, 'demo-tool-1.0.0-darwin-arm64.tar.gz');
+    await packArchive(archive, tree, ['bin', 'README.txt']);
+
+    // Positive: both Mach-O binaries are checked; plain text files are skipped.
+    const bothOk = macTools(() => ({}));
+    await requireNotarized([archive], bothOk.runner);
+    expect(bothOk.asked.map((args) => path.basename(args.at(-1) ?? '')).sort()).toEqual([
+      'demo-tool',
+      'demo-tool-guard',
+    ]);
+
+    // Red control: if the second binary (`demo-tool-guard`) is not notarized, verification fails naming it.
+    const guardRefused = macTools((args) =>
+      path.basename(args.at(-1) ?? '') === 'demo-tool-guard'
+        ? { exitCode: 3, stderr: 'test-requirement: code failed' }
+        : {},
+    );
+    await expect(requireNotarized([archive], guardRefused.runner)).rejects.toMatchObject({
+      code: 'installable-release-not-notarized',
+      message: expect.stringContaining(
+        'demo-tool-1.0.0-darwin-arm64.tar.gz (bin/demo-tool-guard)',
+      ),
+    });
+
+    // Fail-closed red control: an archive holding no Mach-O binaries (only Linux ELF + text) is refused.
+    const emptyTree = path.join(work, 'elf-tree');
+    await mkdir(path.join(emptyTree, 'bin'), { recursive: true });
+    await writeFile(path.join(emptyTree, 'bin/demo-tool'), elf);
+    await writeFile(path.join(emptyTree, 'README.txt'), 'no mac binary\n');
+    const elfArchive = path.join(work, 'demo-tool-1.0.0-darwin-x64.tar.gz');
+    await packArchive(elfArchive, emptyTree, ['bin', 'README.txt']);
+    const neverAsked = macTools(() => ({}));
+    await expect(requireNotarized([elfArchive], neverAsked.runner)).rejects.toMatchObject(
+      {
+        code: 'installable-release-not-notarized',
+        message: expect.stringContaining('holds no macOS binary or application'),
+      },
+    );
+    expect(neverAsked.asked).toEqual([]);
+
+    // End-to-end through publishInstallableRelease on macOS with `kind: 'archive'`.
+    const base = await roots('installable-publish-archive-');
+    const [root, origin] = [path.join(base, 'checkout'), path.join(base, 'origin.git')];
+    await mkdir(root);
+    await git(base, 'init', '--quiet', '--bare', '-b', 'main', origin);
+    await git(root, 'init', '--quiet', '-b', 'main');
+    await git(root, 'config', 'user.email', 'release@example.invalid');
+    await git(root, 'config', 'user.name', 'Release');
+    await git(root, 'remote', 'add', 'origin', origin);
+    await writeFile(path.join(root, '.gitignore'), 'dist/\n');
+    await git(root, 'add', '--all');
+    await git(root, 'commit', '--quiet', '-m', 'start');
+    const folder = path.join(root, 'dist/release');
+    await mkdir(folder, { recursive: true });
+    for (const system of demoArchiveInstaller.systems) {
+      await packArchive(path.join(folder, `demo-tool-1.0.0-${system}.tar.gz`), tree, [
+        'bin',
+        'README.txt',
+      ]);
+    }
+    await writeFile(path.join(folder, 'licenses.txt'), 'the licenses\n');
+    await sealInstallableRelease({
+      folder,
+      installer: demoArchiveInstaller,
+      release: demoRelease,
+      privateKeys: [demoPrivateKey],
+    });
+    const releases: GithubRelease[] = [];
+    const { commands } = realCommands(root, (argv) => {
+      if (startsWith(argv, 'git', 'remote', 'get-url'))
+        return { stdout: `https://github.com/${demoProduct.repository}.git` };
+      if (startsWith(argv, 'gh', 'api', '--method', 'POST'))
+        return { stdout: 'Archive release' };
+      if (startsWith(argv, 'gh', 'api')) return { stdout: JSON.stringify(releases) };
+      if (startsWith(argv, 'gh', 'release', 'edit')) {
+        for (const release of releases) release.draft = false;
+        return {};
+      }
+      return startsWith(argv, 'gh', 'release', 'create') ? { stdout: '' } : undefined;
+    });
+    const github: typeof commands = {
+      ...commands,
+      capture: async (argv, options) => {
+        const answer = await commands.capture(argv, options);
+        if (startsWith(argv, 'gh', 'release', 'create')) {
+          const files = argv.filter((word) => path.dirname(word) === folder);
+          releases.push({
+            tag_name: argv[3] ?? '',
+            draft: true,
+            assets: await Promise.all(
+              files.map(async (file) => ({
+                name: path.basename(file),
+                digest: `sha256:${await fileSha256(file)}`,
+              })),
+            ),
+          });
+        }
+        return answer;
+      },
+    };
+    const publishArchive = (runner: MacosCommandRunner) =>
+      publishInstallableRelease({
+        root,
+        folder: 'dist/release',
+        product: demoProduct,
+        installer: demoArchiveInstaller,
+        commands: github,
+        say: () => {},
+        platform: 'darwin',
+        runner,
+      });
+
+    // Red control: publish stops before tagging when `demo-tool-guard` inside an archive fails notarization.
+    await expect(publishArchive(guardRefused.runner)).rejects.toMatchObject({
+      code: 'installable-release-not-notarized',
+      message: expect.stringContaining('demo-tool-guard'),
+    });
+    expect(await git(origin, 'tag', '--list')).toBe('');
+
+    // Positive: publish checks both binaries inside both darwin archives (4 codesign calls total).
+    const accepted = macTools(() => ({}));
+    expect(await publishArchive(accepted.runner)).toMatchObject({
+      version: '1.0.0',
+      notarizationChecked: true,
+    });
+    expect(accepted.asked.map((args) => path.basename(args.at(-1) ?? '')).sort()).toEqual(
+      ['demo-tool', 'demo-tool', 'demo-tool-guard', 'demo-tool-guard'],
     );
   });
 });

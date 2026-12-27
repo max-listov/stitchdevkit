@@ -24,7 +24,8 @@ export interface TreeProbes {
   readMountPoints?: MountPointReader;
 }
 
-function directoryOpenFlags(): number {
+/** Open flags holding a real directory descriptor without following symbolic links. */
+export function directoryOpenFlags(): number {
   return (
     constants.O_DIRECTORY |
     constants.O_NOFOLLOW |
@@ -74,6 +75,7 @@ async function openAnchoredRoot(projectRoot: string): Promise<{
 }
 
 interface AnchoredParent {
+  canonicalRoot: string;
   parentLocation: string;
   parentFd: number;
   rootStat: Stats;
@@ -121,6 +123,7 @@ export async function walkAnchoredParent<T>(input: {
       if (!segmentStat) {
         if (input.onMissingParent === 'pass-missing') {
           return await input.action({
+            canonicalRoot,
             parentLocation: parent.location,
             parentFd: parent.handle.fd,
             rootStat,
@@ -172,6 +175,7 @@ export async function walkAnchoredParent<T>(input: {
     }
     await verifyChain();
     return await input.action({
+      canonicalRoot,
       parentLocation: parent.location,
       parentFd: parent.handle.fd,
       rootStat,

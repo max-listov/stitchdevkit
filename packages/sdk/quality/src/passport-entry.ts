@@ -65,6 +65,8 @@ export {
   verifyRepositoryIdentity,
 } from './passport-repository-verification.ts';
 export {
+  type AiProvidersPolicy,
+  AiProvidersPolicySchema,
   BiomeProfileSchema,
   DeferredRulesSchema,
   type DependenciesPolicy,

@@ -14,6 +14,7 @@ import {
   demoArchiveInstaller,
   demoData,
   demoInstaller,
+  packArchive,
 } from './fixtures/installable-common.ts';
 import { demoPrivateKey, demoProduct } from './fixtures/installable-demo.ts';
 import { installerMachine } from './fixtures/installer-machine.ts';
@@ -220,3 +221,85 @@ async function proveWithProductPause() {
   ).toBe(false);
   return proof;
 }
+
+/** A dual-binary archive where `bin/demo-tool` invokes sibling `bin/demo-tool-guard` on every command. */
+async function dualBinaryArchiveRelease(folder: string, version: string) {
+  const declaration = {
+    ...demoArchiveInstaller,
+    ...demoData,
+  } satisfies ProductInstallerDeclaration;
+  const tree = path.join(folder, 'tree');
+  await mkdir(path.join(tree, 'bin'), { recursive: true });
+  const guard = `#!/bin/sh
+if [ "$1" = "--guard-version" ]; then
+  echo "${version}"
+  exit 0
+fi
+exit 1
+`;
+  const main = `#!/bin/sh
+SELF=$0
+[ ! -L "$SELF" ] || SELF=$(readlink "$SELF")
+BIN_DIR=\${SELF%/*}
+GUARD="$BIN_DIR/demo-tool-guard"
+[ -x "$GUARD" ] || { echo "missing sibling guard: $GUARD" >&2; exit 1; }
+VERSION=$("$GUARD" --guard-version) || { echo "sibling guard failed" >&2; exit 1; }
+case "$1" in
+  --version) echo "demo-tool $VERSION" ;;
+  status)
+    printf '{"tool":"demo-tool","version":"%s","daemonVersion":null,"configured":false,"daemonState":"not-applicable","update":null}\\n' "$VERSION" ;;
+  install)
+    notes="$HOME/.local/share/demo-tool/notes.db"
+    if [ -e "$HOME/migrates-$VERSION" ]; then echo "$VERSION" >"$notes"; echo "$VERSION" >"$notes-wal"; fi
+    if [ -e "$HOME/refuses-$VERSION" ]; then echo "The port is taken." >&2; exit 1; fi
+    [ -e "$HOME/paused" ] || echo "$VERSION" >"$HOME/service" ;;
+  pause)
+    [ ! -e "$HOME/service" ] || mv "$HOME/service" "$HOME/paused" ;;
+  resume)
+    [ -e "$HOME/paused" ] || exit 0
+    installed=$("$HOME/.local/bin/demo-tool" --version)
+    installed=\${installed#* }
+    echo "$installed" >"$HOME/service"
+    rm "$HOME/paused" ;;
+esac
+`;
+  await writeFile(path.join(tree, 'bin/demo-tool-guard'), guard);
+  await chmod(path.join(tree, 'bin/demo-tool-guard'), 0o755);
+  await writeFile(path.join(tree, 'bin/demo-tool'), main);
+  await chmod(path.join(tree, 'bin/demo-tool'), 0o755);
+  for (const system of declaration.systems) {
+    await packArchive(path.join(folder, `demo-tool-${version}-${system}.tar.gz`), tree, [
+      'bin',
+    ]);
+  }
+  await rm(tree, { recursive: true });
+  await writeFile(path.join(folder, 'licenses.txt'), 'the licenses\n');
+  await sealInstallableRelease({
+    folder,
+    installer: declaration,
+    release: {
+      version,
+      assets: [{ name: 'licenses.txt', platform: 'any', arch: 'any', kind: 'licenses' }],
+    },
+    privateKeys: [demoPrivateKey],
+  });
+  return declaration;
+}
+
+test('proveProductInstaller passes all checks for a tar.gz archive with two sibling executables', async () => {
+  const root = await roots('installer-proof-dual-binary-');
+  const olderFolder = path.join(root, 'older');
+  const folder = path.join(root, 'newer');
+  const [declaration] = await Promise.all([
+    dualBinaryArchiveRelease(olderFolder, '1.0.0'),
+    dualBinaryArchiveRelease(folder, '1.1.0'),
+  ]);
+  const proof = await proveProductInstaller({
+    product: demoProduct,
+    installer: declaration,
+    folder,
+    olderFolder,
+  });
+  expect(proof.checks.filter(({ outcome }) => outcome !== 'passed')).toEqual([]);
+  expect(proof.ok).toBe(true);
+});

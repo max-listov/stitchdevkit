@@ -1,4 +1,4 @@
-import { readdirSync, realpathSync } from 'node:fs';
+import { type BigIntStats, readdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { readBoundedRegularFile } from '../../../src/bounded-file.ts';
 import { sha256Hex } from '../../../src/canonical-json.ts';
@@ -8,7 +8,7 @@ import {
   readProjectPresentationAsset,
 } from '../passport-presentation.ts';
 import { type ProjectDeclaration, parseProjectDeclaration } from './declaration.ts';
-import { createFileMemory, isDirectory, isThere } from './file-memory.ts';
+import { createFileMemory, statOf } from './file-memory.ts';
 import { namesRepository, originPath, repositoryKey } from './origin.ts';
 import type {
   ProjectCheckout,
@@ -16,12 +16,15 @@ import type {
   ProjectFace,
   ProjectPicture,
 } from './schema.ts';
+import { createProjectCache, DEFAULT_CACHE_MAX_ENTRIES } from './ttl-cache.ts';
 
 const PASSPORT = '.passport.json';
 const PASSPORT_MAX_BYTES = 1_048_576;
 /** A `gitdir:` line or a relative path. */
 const GIT_POINTER_MAX_BYTES = 65_536;
 const GIT_ORIGIN_MAX_BYTES = 65_536;
+/** Short TTL for stat, realpath, halves and locate caches to avoid repeated `statSync` bursts. */
+const DEFAULT_PROJECT_READER_TTL_MS = 5_000;
 
 /** A picture with the bytes its digest names. */
 export type ProjectPictureContent = ProjectPicture & { readonly content: Uint8Array };
@@ -34,6 +37,19 @@ export interface ProjectSource {
   /** The address of `origin` in a git configuration file, or `null` when it has none. */
   origin(config: string): Promise<string | null>;
   picture: typeof readProjectPresentationAsset;
+}
+
+export interface ProjectReaderOptions {
+  /** Positive TTL in ms for `stat`, `realpath`, `halvesIn` and `locate`. Set `0` to disable. */
+  readonly ttlMs?: number;
+  /** Negative TTL in ms for absent paths, non-checkouts and empty halves. Defaults to `ttlMs`. */
+  readonly negativeTtlMs?: number;
+  /** Maximum entries per cache table. Defaults to 4,096. */
+  readonly maxEntries?: number;
+  /** Clock used for TTL checks; defaults to `Date.now`. */
+  readonly now?: () => number;
+  /** File-metadata reader; defaults to `statOf` (`statSync`). */
+  readonly stat?: (file: string) => BigIntStats | null;
 }
 
 export const machineSource: ProjectSource = {
@@ -56,27 +72,6 @@ export const machineSource: ProjectSource = {
   },
   picture: readProjectPresentationAsset,
 };
-
-/** The directory itself with links resolved: its neighbours are those of the place it really is. */
-function realDirectory(directory: string): string | null {
-  if (!path.isAbsolute(directory) || !isDirectory(directory)) return null;
-  try {
-    return realpathSync(directory);
-  } catch {
-    // tolerates: a directory removed between the two questions; it is in no project.
-    return null;
-  }
-}
-
-const isCheckout = (directory: string): boolean => isThere(path.join(directory, '.git'));
-
-/** The root of the checkout a directory is in: the nearest one upwards that holds `.git`. */
-function checkoutRoot(directory: string): string | null {
-  for (let at = directory; ; at = path.dirname(at)) {
-    if (isCheckout(at)) return at;
-    if (path.dirname(at) === at) return null;
-  }
-}
 
 const facePlace = (checkout: ProjectCheckout): number =>
   checkout.current ? 0 : checkout.role === 'source' ? 1 : 2;
@@ -113,20 +108,49 @@ const isWorkingHalf = (
 export interface ProjectReader {
   describe(directory: string): Promise<ProjectDescription>;
   picture(directory: string, sha256: string): Promise<ProjectPictureContent | null>;
+  /** Drop cached TTL entries globally or for paths overlapping `directory`. */
+  invalidate(directory?: string): void;
 }
 
 /**
- * Reads whose a directory is, and remembers what it read by the files it read it from: a call that
- * finds them unchanged asks only `stat`.
+ * Reads whose a directory is, remembers parsed files by metadata stamp, and bounds repeated
+ * `statSync`/`realpathSync`/`halvesIn`/`locate` lookups with a short TTL and negative cache.
  */
 export function createProjectReader(
   source: ProjectSource = machineSource,
+  options: ProjectReaderOptions = {},
 ): ProjectReader {
-  const listings = createFileMemory<string[]>();
-  const declarations = createFileMemory<ProjectDeclaration>();
-  const pointers = createFileMemory<string>();
-  const origins = createFileMemory<string>();
-  const pictures = createFileMemory<ProjectPicture>();
+  const ttlMs = options.ttlMs ?? DEFAULT_PROJECT_READER_TTL_MS;
+  const negativeTtlMs = options.negativeTtlMs ?? ttlMs;
+  const maxEntries = options.maxEntries ?? DEFAULT_CACHE_MAX_ENTRIES;
+  const cache = createProjectCache<WorkingHalf, Located>({
+    ttlMs,
+    negativeTtlMs,
+    maxEntries,
+    now: options.now ?? Date.now,
+    readStat: options.stat ?? statOf,
+  });
+
+  const isCheckout = (directory: string): boolean =>
+    cache.isThere(path.join(directory, '.git'));
+
+  const checkoutRoot = (directory: string): string | null => {
+    for (let at = directory; ; at = path.dirname(at)) {
+      if (isCheckout(at)) return at;
+      if (path.dirname(at) === at) return null;
+    }
+  };
+
+  const memoryOptions = {
+    maxEntries,
+    stat: cache.stat,
+    onReadError: cache.noteReadError,
+  };
+  const listings = createFileMemory<string[]>(memoryOptions);
+  const declarations = createFileMemory<ProjectDeclaration>(memoryOptions);
+  const pointers = createFileMemory<string>(memoryOptions);
+  const origins = createFileMemory<string>(memoryOptions);
+  const pictures = createFileMemory<ProjectPicture>(memoryOptions);
 
   const directoriesIn = async (directory: string): Promise<string[]> =>
     ((await listings(directory, () => source.names(directory))) ?? []).map((name) =>
@@ -149,7 +173,7 @@ export function createProjectReader(
    */
   async function gitConfigOf(root: string): Promise<string | null> {
     const dotGit = path.join(root, '.git');
-    if (isDirectory(dotGit)) return path.join(dotGit, 'config');
+    if (cache.isDirectory(dotGit)) return path.join(dotGit, 'config');
     const own = /^gitdir:\s*(.+)$/m.exec((await pointerAt(dotGit)) ?? '')?.[1]?.trim();
     if (own === undefined) return null;
     const gitDirectory = path.resolve(root, own);
@@ -170,9 +194,13 @@ export function createProjectReader(
   }
 
   /** The declarations in a directory that speak for another repository. */
-  async function halvesIn(directory: string): Promise<WorkingHalf[]> {
-    const found = await Promise.all((await directoriesIn(directory)).map(declarationOf));
-    return found.filter(isWorkingHalf);
+  function halvesIn(directory: string): Promise<WorkingHalf[]> {
+    return cache.halves(directory, async () => {
+      const found = await Promise.all(
+        (await directoriesIn(directory)).map(declarationOf),
+      );
+      return found.filter(isWorkingHalf);
+    });
   }
 
   /** Its own `identity.project`; failing that, the one project its working halves agree on. */
@@ -209,15 +237,16 @@ export function createProjectReader(
     return project;
   }
 
-  async function locate(directory: string): Promise<Located> {
-    const real = realDirectory(directory);
-    if (real === null)
-      return { project: null, repository: null, checkouts: [], faces: [] };
+  async function computeLocated(real: string): Promise<Located> {
     const root = checkoutRoot(real);
     const repository = root === null ? null : await repositoryOf(root);
     const folder = root === null ? real : path.dirname(root);
     const halves = await halvesIn(folder);
-    const neighbours = async () => (await directoriesIn(folder)).filter(isCheckout);
+    let cachedNeighbours: Promise<string[]> | null = null;
+    const neighbours = () => {
+      cachedNeighbours ??= directoriesIn(folder).then((dirs) => dirs.filter(isCheckout));
+      return cachedNeighbours;
+    };
     const project =
       root === null
         ? await projectOfFolder(await neighbours(), halves)
@@ -239,6 +268,18 @@ export function createProjectReader(
       });
     }
     return { project, repository, checkouts, faces: faceOrder(checkouts) };
+  }
+
+  function locate(directory: string): Promise<Located> {
+    const real = cache.realDirectory(directory);
+    if (real === null)
+      return Promise.resolve({
+        project: null,
+        repository: null,
+        checkouts: [],
+        faces: [],
+      });
+    return cache.located(real, () => computeLocated(real));
   }
 
   function pictureOf(root: string, asset: string): Promise<ProjectPicture | null> {
@@ -312,5 +353,6 @@ export function createProjectReader(
       if (read === null || sha256Hex(read.bytes) !== sha256) return null;
       return { ...picture, content: read.bytes };
     },
+    invalidate: cache.invalidate,
   };
 }

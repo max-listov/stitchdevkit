@@ -194,11 +194,28 @@ function createGhExecutor(
 ): StageCapture {
   if (execute !== undefined) return execute;
   const ghEnv = githubCommandEnvironment(environment);
-  return async (command) =>
-    await runStageCommand({
-      ...command,
-      env: command.env ? { ...ghEnv, ...command.env } : ghEnv,
-    });
+  return async (command) => {
+    const env = command.env ? { ...ghEnv, ...command.env } : ghEnv;
+    if (command.timeoutMs !== undefined) {
+      return await runStageCommand({
+        ...command,
+        descendants: 'terminate-after-leader',
+        timeoutMs: command.timeoutMs,
+        output: command.output,
+        env,
+      });
+    }
+    if (command.signal !== undefined) {
+      return await runStageCommand({
+        ...command,
+        descendants: 'terminate-after-leader',
+        signal: command.signal,
+        output: command.output,
+        env,
+      });
+    }
+    throw new Error('ci-run: command requires timeoutMs or signal');
+  };
 }
 
 async function resolveRepositoryFromGitOrigin(

@@ -121,7 +121,7 @@ export const schemas = [
     } else {
       expect(built.code).toBe(1);
       expect(built.stderr).toContain('Browser polyfill for module "node:net"');
-      expect(built.stderr).toContain('matching export named "Socket"');
+      expect(built.stderr).toMatch(/matching export named "(?:Socket|connect)"/);
     }
   });
 });

@@ -495,17 +495,28 @@ Imports in `.vue`, `.svelte`, `.astro` and `.mdx` files count, and so do the imp
 
 ## Owner leaks and private names
 
-`devkit quality check` (and standalone `devkit quality owner-leaks`) enforces two complementary leak checks without storing any private words, hostnames, device names, or LAN subnets in product repositories or in `stitchdevkit`:
+`devkit quality check` (and standalone `devkit quality owner-leaks`) enforces two complementary leak checks without storing any private words, personal names, profiles, hostnames, device names, or LAN subnets in public or client repositories or in `stitchdevkit`:
 
-1. **Structural `owner-home-path` (Layer 1, enabled by default with ceiling `0`):** runs automatically inside `devkit quality check` for every repository whose `.passport.json` does not declare `identity.policy: "own-private"` (covering `public-source`, `client-source`, and product repositories that omit `identity.policy`). It scans `rules.scan.roots` plus `docs/` (when `docs/` is not a backlog root) for real OS home paths (macOS `/Users`, Windows `C:\Users`, `file:///home`, and Linux `/home` with home subdirectories), allowing synthetic placeholder usernames (`tester`, `example`, `example-user`, `fixture-user`, `someone`, `builder`, `alice`, `bob`, `user`, `dev`, `runner`, `ci`, `agent`, etc.), HTTP(S) URL pathnames, and web/API routes under `/home` (for example `/home/devices`). Genuine test fixtures for privacy scanners may attach `// owner-home-path: <reason>` on the matching line or immediately above it (an idle exemption is refused); temporary repo-level migration waivers use `rules.deferred["owner-home-path"]` in `.passport.json`.
-2. **External private dictionary `private-name` (Layer 2, opt-in via `--private-names <file>` or `DEVKIT_PRIVATE_NAMES=<file>`):** reads a newline-delimited dictionary file stored outside the product repository (for example, in the companion private `-dev` workspace):
-   - Blank lines and `# ...` comments are ignored.
-   - Bare entries match case-insensitively as whole words (Unicode word boundaries, so `HomeTV` matches `hometv` without matching `myhometv2`).
-   - `prefix:<literal>` entries match case-insensitively as substrings/prefixes inside URLs, IP addresses, paths, and suffixed hostnames (for example `prefix:198.51.100.` or `prefix:studio-box`).
-   - Passing a missing, unreadable, or invalid dictionary file fails closed (`private-names-file-missing`, `private-names-file-unreadable`, `owner-leaks-invalid-private-names`); clean runs (text and `--json`) never disclose dictionary contents.
+1. **Structural `owner-home-path` (Layer 1, enabled by default with ceiling `0`):** runs automatically inside `devkit quality check` for every repository whose `.passport.json` does not declare `identity.policy: "own-private"` (covering `public-source`, `client-source`, and product repositories that omit `identity.policy`). It scans `rules.scan.roots`, non-backlog documentation roots (defaulting to `docs/`), and root metadata/documentation files (`README.md`, `package.json`, `.passport.json`) for real OS home paths (macOS `/Users`, Windows `C:\Users`, `file:///home`, and Linux `/home` with home subdirectories), allowing synthetic placeholder usernames (`tester`, `example`, `example-user`, `fixture-user`, `someone`, `builder`, `alice`, `bob`, `user`, `dev`, `runner`, `ci`, `agent`, etc.), HTTP(S) URL pathnames, and web/API routes under `/home` (for example `/home/devices`). Genuine test fixtures for privacy scanners may attach `// owner-home-path: <reason>` on the matching line or immediately above it (an idle exemption is refused); temporary repo-level migration waivers use `rules.deferred["owner-home-path"]` in `.passport.json`.
+2. **External private dictionary `private-name` (Layer 2):** reads newline-delimited dictionary file(s) stored strictly outside the public/client repository. Dictionary sources are resolved automatically in this order:
+   - **Explicit override:** `--private-names <file>` or `DEVKIT_PRIVATE_NAMES=<file>` (fails closed when missing, unreadable, or invalid).
+   - **Automatic discovery (for non-`own-private` repositories when no explicit override is set):** merges any existing machine-level owner dictionary (`$XDG_CONFIG_HOME/devkit/private-names.txt`, falling back to `$HOME/.config/devkit/private-names.txt`) with the paired private workspace dictionary found via a sibling `own-private` checkout whose `.passport.json` declares `source.repositoryId` matching this repository:
+     - either the explicit path declared in the paired private workspace's `.passport.json` under `rules.privateNames` (fails closed when that file is missing; `rules.privateNames` is refused in public/client passports),
+     - or the conventional `.devkit/private-names.txt` inside the paired private workspace.
+   - **Clean CI machines:** when no dictionary exists on the machine and no explicit file was requested, `devkit quality check` passes safely and explicitly reports `private-name dictionary not present on this machine`.
+   - **Dictionary syntax (`private-names.txt`):**
+     - Blank lines and `# ...` comments are ignored.
+     - Bare entries match case-insensitively as whole words/phrases (Unicode-aware word boundaries, supporting Latin and Cyrillic, so `HomeTV` matches `hometv` without matching `myhometv2`).
+     - `prefix:<literal>` entries match case-insensitively as substrings/prefixes inside URLs, IP addresses, paths, profiles, and suffixed hostnames (for example `prefix:198.51.100.` or `prefix:studio-box`).
+     - `allow:<repo-relative-path-or-glob>` entries exempt legitimate repository-relative files or globs from `private-name` checks (never exempts `owner-home-path`; absolute paths, `..`, and repository-wide wildcards such as `*` or `**` are refused).
+   - **Built-in repository metadata exemption:** declared `identity.repositoryId` / `originRepositoryId` values on metadata fields in `.passport.json` (`repositoryId`, `originRepositoryId`) and `package.json` (`repository`, `url`, `homepage`, `bugs`) are masked before `private-name` matching, while descriptions, scripts, prompts, tests, comments, schemas, and docs stay strictly checked.
+   - **Actionable diagnostics and non-disclosure:** every finding names the exact file, line, match, and rule to replace it with neutral synthetic placeholder data; clean runs (text and `--json`) never disclose dictionary paths or entries.
 
 ```bash
-# Full check from a product checkout with an external dictionary stored in the private companion workspace
+# Automatic discovery in a public/client repo (uses ~/.config/devkit/private-names.txt and paired -dev/.devkit/private-names.txt)
+devkit quality check
+
+# Explicit override from a product checkout
 DEVKIT_PRIVATE_NAMES=../my-app-dev/tools/private-names.txt devkit quality check
 devkit quality check --private-names ../my-app-dev/tools/private-names.txt
 
@@ -514,7 +525,24 @@ devkit quality owner-leaks --root ../my-app --private-names tools/private-names.
 devkit quality owner-leaks --root ../my-app --private-names tools/private-names.txt --json src/a.ts src/b.ts
 ```
 
-Projects that previously maintained local `owner-home-path` and `private-reference` counters (such as a local `scripts/code-shape-counters.ts` duplicate) can remove them once `devkit quality check` runs on this release and point their companion `-dev` wrapper at `devkit quality owner-leaks --private-names <file>` (or `DEVKIT_PRIVATE_NAMES=<file> devkit quality check`).
+Example paired private workspace `.passport.json` entry (optional when `.devkit/private-names.txt` is used):
+
+```json
+{
+  "schemaVersion": 1,
+  "identity": { "repositoryId": "owner/my-app-dev", "policy": "own-private" },
+  "source": {
+    "repositoryId": "owner/my-app",
+    "policy": "client-source",
+    "documentationRoot": "docs"
+  },
+  "rules": {
+    "privateNames": "tools/private-names.txt"
+  }
+}
+```
+
+Projects that previously maintained local `owner-home-path` and `private-reference` counters (such as a local `scripts/code-shape-counters.ts` duplicate) can remove them once `devkit quality check` runs on this release and place their personal/project dictionary in `$XDG_CONFIG_HOME/devkit/private-names.txt` and/or `<paired-dev>/.devkit/private-names.txt`.
 
 ## The script a repository writes in
 

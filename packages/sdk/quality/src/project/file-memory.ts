@@ -10,7 +10,7 @@ const SETTLED_AFTER_MS = 50;
 /** Far above the checkouts of one machine; a resident program must not grow with every path asked. */
 const MAX_ENTRIES = 4_096;
 
-function statOf(file: string): BigIntStats | null {
+export function statOf(file: string): BigIntStats | null {
   try {
     return statSync(file, { bigint: true, throwIfNoEntry: false }) ?? null;
   } catch {
@@ -30,6 +30,14 @@ export function isDirectory(file: string): boolean {
   return statOf(file)?.isDirectory() === true;
 }
 
+export interface FileMemoryOptions {
+  readonly maxEntries?: number;
+  /** Reads file metadata; defaults to uncached `statOf`. */
+  readonly stat?: (file: string) => BigIntStats | null;
+  /** Called when a read throws so higher-level caches skip storing the transient fallback. */
+  readonly onReadError?: () => void;
+}
+
 export interface FileMemory<T> {
   (file: string, read: () => Promise<T | null>): Promise<T | null>;
   /** For an owner that knows which files are gone and bounds the memory by that. */
@@ -43,10 +51,16 @@ export interface FileMemory<T> {
  * one failed moment does not become the answer for the life of a daemon; a reader that has settled
  * the question returns `null` itself. Calls that ask together share one read.
  */
-export function createFileMemory<T>(maxEntries = MAX_ENTRIES): FileMemory<T> {
+export function createFileMemory<T>(
+  options: number | FileMemoryOptions = MAX_ENTRIES,
+): FileMemory<T> {
+  const resolved = typeof options === 'number' ? { maxEntries: options } : options;
+  const maxEntries = resolved.maxEntries ?? MAX_ENTRIES;
+  const readStat = resolved.stat ?? statOf;
+  const onReadError = resolved.onReadError;
   const kept = new Map<string, { stamp: string; value: Promise<T | null> }>();
   const recall = (file: string, read: () => Promise<T | null>): Promise<T | null> => {
-    const stat = statOf(file);
+    const stat = readStat(file);
     if (stat === null) {
       kept.delete(file);
       return Promise.resolve(null);
@@ -58,6 +72,7 @@ export function createFileMemory<T>(maxEntries = MAX_ENTRIES): FileMemory<T> {
     kept.delete(file);
     const value = read().catch(() => {
       // tolerates: a read that failed; the answer is not remembered and the next call reads again.
+      onReadError?.();
       if (kept.get(file)?.value === value) kept.delete(file);
       return null;
     });

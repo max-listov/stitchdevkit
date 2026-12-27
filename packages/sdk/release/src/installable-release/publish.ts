@@ -98,7 +98,8 @@ export async function publishInstallableRelease(
     );
 
   const macPrograms = assets.filter(
-    ({ platform, kind }) => platform === 'darwin' && kind === 'program',
+    ({ platform, kind }) =>
+      platform === 'darwin' && (kind === 'program' || kind === 'archive'),
   );
   const notarizationChecked = options.platform === 'darwin' && macPrograms.length > 0;
   if (notarizationChecked)

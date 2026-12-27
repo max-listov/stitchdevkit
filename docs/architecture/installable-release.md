@@ -343,7 +343,7 @@ devkit installable publish --product src/release.ts --folder dist/release --note
 It opens the GitHub Release `v<version>` for the commit of the checkout, on a Mac or in a job of a workflow, with the same checks:
 
 1. The folder verifies as an application verifies it, and it has the program of every declared system.
-2. On a Mac, Apple has notarized every Mac program. Another system cannot ask, and the command says so.
+2. On a Mac, Apple has notarized every Mac program and every Mach-O binary or `.app` bundle inside Mac archives (`.tar.gz`/`.tgz`). Another system cannot ask, and the command says so.
 3. The checkout has no open changes. The tag names its commit, and the branch and the tag are pushed together. A job that a tag
    started stands on that commit already.
 4. The files go into a draft. It opens only when GitHub holds exactly the files of the folder.

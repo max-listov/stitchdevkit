@@ -12,6 +12,7 @@ export const QUALITY_SUBPATH_NAMES: SubpathNames = {
     'ProjectPictureContent',
     'describeMachineProjects',
     'describeProject',
+    'invalidateProjectCache',
     'readProjectPicture',
     'repositoryKey',
   ],
@@ -471,6 +472,8 @@ export const QUALITY_SUBPATH_NAMES: SubpathNames = {
     'readRecords',
   ],
   './quality/passport': [
+    'AiProvidersPolicy',
+    'AiProvidersPolicySchema',
     'BiomeProfileSchema',
     'DEFAULT_BACKLOG_ROOTS',
     'DEFAULT_DOCUMENTATION_ROOTS',

@@ -4,7 +4,7 @@ description: How a consumer connects the Biome preset, GritQL plugins, semantic 
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-26 12:11 +04:00
+updated: 2026-12-27 22:59 +04:00
 ---
 
 # Quality adoption
@@ -193,6 +193,66 @@ declaration.
 Editing a generated rule by hand is an error with the file name. The command must stand in the
 gate: **a green lint does not by itself prove that the rules were executed** — a typo in a plugin path is
 enough, and Biome will run silently and cleanly.
+
+### AI provider boundary (`rules.aiProviders`)
+
+Projects that call AI or media models declare their single AI gateway directory in `.passport.json`
+under `rules.aiProviders`:
+
+```json
+{
+  "schemaVersion": 1,
+  "identity": { "repositoryId": "owner/example" },
+  "rules": {
+    "biomeProfile": "strict",
+    "scan": { "roots": ["src"] },
+    "aiProviders": {
+      "gatewayPaths": ["src/ai/**"],
+      "allowDirectInTests": true
+    }
+  }
+}
+```
+
+Then run `devkit quality connect` (or `devkit quality plugins`) to materialize the rules into
+`restricted-imports.json` and `stitchkit-consumer-contract.grit`. Repositories that omit
+`rules.aiProviders` are unaffected; enabling it activates three physical checks outside
+`gatewayPaths`:
+
+1. **Direct provider imports and `require()`:** blocks vendor SDKs (`openai`, `@anthropic-ai/sdk`,
+   `@openrouter/*`, `@ai-sdk/*`, `@google/genai`, `@google/generative-ai`, `@mistralai/*`,
+   `groq-sdk`, `cohere-ai`, `elevenlabs`, `@elevenlabs/*`, `replicate`, `@fal-ai/*`), StitchKit
+   provider leaves (`stitchkit/ai/openrouter`, `stitchkit/agent-runtime/openrouter`,
+   `stitchkit/agent-runtime/openai`, `stitchkit/agent-runtime/anthropic`,
+   `stitchkit/agent-runtime/ai-sdk`, `stitchkit/voice/elevenlabs`, `stitchkit/voice/deepgram`, and
+   sibling `stitchkit/ai/*` provider leaves), plus any project-declared `extraPackages`. Domain
+   modules continue to import neutral capability contracts (`stitchkit/ai`,
+   `stitchkit/agent-runtime`, `stitchkit/voice`, `stitchkit/spend`) or the project's own gateway
+   port.
+2. **Raw provider HTTP URLs:** blocks string and template literals containing `https?://` API
+   endpoints for `openrouter.ai/api`, `api.openai.com/v1`, `api.anthropic.com/v1`,
+   `api.elevenlabs.io/v1`, `api.replicate.com/v1`, `fal.run`, `generativelanguage.googleapis.com`,
+   plus any `extraProviderUrls`. Non-API namespace keys (such as the OIDC JWT claim key
+   `https://api.openai.com/auth`) are not flagged.
+3. **Model-name capability heuristics:** blocks string/template literal substring checks
+   (`includes`, `startsWith`, `endsWith`) on singular model receivers (`model`, `modelId`,
+   `modelName`, `*.model`, `model.toLowerCase()`, etc.) when the argument sniffs a provider, model
+   family, or capability token (`gpt`, `claude`, `sonnet`, `opus`, `haiku`, `gemini`, `whisper`,
+   `tts`, `stt`, `elevenlabs`, `mistral`, `llama`, `qwen`, `deepseek`, `grok`, `reasoning`,
+   `thinking`, `vision`, `mini`, `pro`, `flash`, `o1`/`o3`/`o4`, etc.). Format delimiter checks
+   (`'/'`, `'<'`), neutral UI labels (`'Default'`), billing markers (`'-free'`), variable search
+   queries, and plural array membership checks (`models.includes(...)`) are untouched. Legitimate
+   provider-token parsing outside the gateway can still be suppressed line-by-line with
+   `// biome-ignore lint/plugin: <reason>`.
+
+`gatewayPaths` rejects empty lists, root/global wildcards (`**`, `.`), absolute paths and `..`
+traversal so a misconfiguration cannot silently disable the gate. Setting `allowDirectInTests: true`
+lifts only the AI provider checks in test and test-helper files (`*.test.*`, `*.spec.*`,
+`*.test-support.*`, `*.fixture.*`, `__tests__/**`, `test/**`, `tests/**`) while preserving MCP and
+product-code boundaries. Directories or files declared in `rules.scan.outside` are automatically
+exempted from `rules.aiProviders` checks in both `restricted-imports.json` and
+`stitchkit-consumer-contract.grit`, so frozen or archival folders excluded from scanning do not need
+to be listed in `gatewayPaths`.
 
 ### What `no-native-inline-style` catches
 
@@ -455,6 +515,7 @@ by hand: `rm .devkit/quality.json` and `bun pm pkg delete 'scripts.quality:updat
 | `declared source` | every folder with TypeScript is under a scan root, or is left out with a reason | `rules.scan.roots`, `rules.scan.outside` |
 | `semantic scan` | blocking findings of the semantic rules | `rules.scan.roots` (mandatory; without them the refusal names the line to add) |
 | `import boundary` | every bare import is declared | the dependencies of the project's packages |
+| `owner leaks` | no real OS home paths (`owner-home-path`) or personal/private terms (`private-name`) in public/client source | default on non-`own-private` repos; auto-discovers `$XDG_CONFIG_HOME/devkit/private-names.txt` (`$HOME/.config/devkit/private-names.txt`) and paired `own-private` workspace dictionary (`rules.privateNames` or `.devkit/private-names.txt`), or `--private-names` / `DEVKIT_PRIVATE_NAMES` |
 | `evidence` | every `<docs>/evidence/<task>/` carries `evidence.json` (`version: 3`) with a matching backlog task and no legacy `<docs>/proof-of-work/` exists | `layout.documentationRoots` and `layout.backlogRoots` (defaults to `docs` and `docs/backlog`) |
 | `backlog` | the backlog contract | only if `layout.backlogRoots` is declared |
 

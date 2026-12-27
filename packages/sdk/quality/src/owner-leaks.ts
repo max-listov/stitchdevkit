@@ -5,9 +5,11 @@ import { CodedError } from '../../src/coded-error.ts';
 import { lstatOrNull, statOrNull } from '../../src/fs-presence.ts';
 import { gitQuery } from './git-query.ts';
 import {
+  compilePrivateAllowPathMatcher,
   compilePrivateNamesMatcher,
   findOwnerHomePathInLine,
-  loadPrivateNamesFile,
+  loadPrivateNamesFiles,
+  maskDeclaredRepositoryMetadata,
   OWNER_HOME_PATH_EXEMPTION,
   OWNER_HOME_PATH_EXEMPTION_ONLY_LINE,
 } from './owner-leaks-patterns.ts';
@@ -31,7 +33,7 @@ const OwnerLeakFindingSchema = z.strictObject({
   kind: OwnerLeakFindingKindSchema,
   match: z.string().min(1),
 });
-type OwnerLeakFinding = z.infer<typeof OwnerLeakFindingSchema>;
+export type OwnerLeakFinding = z.infer<typeof OwnerLeakFindingSchema>;
 
 const OwnerLeaksReportSchema = z.strictObject({
   schema: z.literal('owner-leaks/v1'),
@@ -114,8 +116,9 @@ async function collectCandidateFiles(input: {
 }
 
 /**
- * Scan repository files for structural owner home paths (`owner-home-path`) and, when an external
- * private-names file is supplied, for private words and `prefix:` substrings (`private-name`).
+ * Scan repository files for structural owner home paths (`owner-home-path`) and, when external
+ * private-names dictionaries are supplied, for private words and `prefix:` substrings
+ * (`private-name`), honoring `allow:` path rules and declared repository metadata lines.
  */
 export async function inspectOwnerLeaks(input: {
   root: string;
@@ -123,19 +126,27 @@ export async function inspectOwnerLeaks(input: {
   paths?: readonly string[];
   checkOwnerHomePath?: boolean;
   privateNamesFile?: string;
+  privateNamesFiles?: readonly string[];
+  allowedRepositoryIds?: readonly string[];
 }): Promise<OwnerLeaksReport> {
   const realRoot = await realpath(path.resolve(input.root));
   const checkOwnerHomePath = input.checkOwnerHomePath ?? true;
+  const dictionaryPaths = [
+    ...(input.privateNamesFile === undefined
+      ? []
+      : [path.resolve(input.privateNamesFile)]),
+    ...(input.privateNamesFiles ?? []).map((entry) => path.resolve(entry)),
+  ];
   const parsedPrivate =
-    input.privateNamesFile !== undefined
-      ? await loadPrivateNamesFile(path.resolve(input.privateNamesFile))
-      : null;
+    dictionaryPaths.length > 0 ? await loadPrivateNamesFiles(dictionaryPaths) : null;
   const privatePatternCount =
     parsedPrivate === null
       ? 0
       : parsedPrivate.words.length + parsedPrivate.prefixes.length;
   const matchPrivate =
     parsedPrivate === null ? null : compilePrivateNamesMatcher(parsedPrivate);
+  const isAllowedPrivatePath = compilePrivateAllowPathMatcher(parsedPrivate?.allowPaths);
+  const allowedRepositoryIds = input.allowedRepositoryIds ?? [];
 
   const files = await collectCandidateFiles({
     root: realRoot,
@@ -150,6 +161,7 @@ export async function inspectOwnerLeaks(input: {
     if (text === null) continue;
     checkedFiles += 1;
     const lines = text.split(/\r?\n/);
+    const skipPrivateForFile = matchPrivate !== null && isAllowedPrivatePath(rel);
     const exemptionLines = new Set<number>();
     const usedExemptions = new Set<number>();
     if (checkOwnerHomePath) {
@@ -182,8 +194,13 @@ export async function inspectOwnerLeaks(input: {
           }
         }
       }
-      if (matchPrivate !== null) {
-        const privateHit = matchPrivate(lineText);
+      if (matchPrivate !== null && !skipPrivateForFile) {
+        const candidateLine = maskDeclaredRepositoryMetadata(
+          rel,
+          lineText,
+          allowedRepositoryIds,
+        );
+        const privateHit = matchPrivate(candidateLine);
         if (privateHit !== null) {
           findings.push({
             file: rel,

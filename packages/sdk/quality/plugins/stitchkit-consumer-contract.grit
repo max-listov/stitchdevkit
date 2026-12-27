@@ -51,6 +51,25 @@ or {
     },
     register_diagnostic(span=$rawRequire, message=$message)
   },
+  // %%block:aiProviders%%
+  `require($source)` as $rawAiRequire where {
+    %%boundary:aiGatewayPaths%%
+    $source <: r"['\"](?:%%aiProviders:requirePattern%%)['\"]",
+    register_diagnostic(span=$rawAiRequire, message="Import AI provider SDKs and provider-specific leaves only inside declared rules.aiProviders.gatewayPaths; domain modules must depend on narrow capability ports (stitchkit/ai, stitchkit/agent-runtime, stitchkit/voice, stitchkit/spend).")
+  },
+  or { JsStringLiteralExpression(), JsTemplateChunkElement() } as $rawAiUrl where {
+    %%boundary:aiGatewayPaths%%
+    $rawAiUrl <: r"(?s).*https?://(?:[A-Za-z0-9-]+\.)?(?:%%aiProviders:urlPattern%%)(?:[/?#:'\"`\s].*|['\"`]?)$",
+    register_diagnostic(span=$rawAiUrl, message="Route AI provider HTTP calls through the declared rules.aiProviders.gatewayPaths boundary instead of hardcoding provider API URLs.")
+  },
+  `$recv.$method($arg)` as $modelHeuristic where {
+    %%boundary:aiGatewayPaths%%
+    $method <: r"^(?:includes|startsWith|endsWith)$",
+    $recv <: r"(?:.+\.)?(?:[A-Za-z_$][A-Za-z0-9_$]*M|m)odel(?:Id|Name)?(?:\.(?:toLowerCase|toUpperCase|trim)\(\))?$",
+    $arg <: r"%%aiProviders:modelHeuristicArgPattern%%",
+    register_diagnostic(span=$modelHeuristic, message="Read model capabilities and parameters from the provider catalog instead of branching on model name substrings outside rules.aiProviders.gatewayPaths.")
+  },
+  // %%endblock%%
   JsPropertyObjectMember() as $rawRenameSwap where {
     $rawRenameSwap <: r"(?s)^['\"]?renameatx_np['\"]?\s*:.*",
     register_diagnostic(span=$rawRenameSwap, message="Use replaceAppBundle or swapDirectoriesDarwin from stitchkit/service-host/macos instead of a handwritten renameatx_np FFI wrapper.")

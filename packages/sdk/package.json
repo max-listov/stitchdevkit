@@ -99,15 +99,15 @@
   },
   "dependencies": {
     "yaml": "2.9.1",
-    "stitchkit": "0.152.2",
-    "@stitchwire/client": "0.39.0",
+    "stitchkit": "0.153.0",
+    "@stitchwire/client": "0.40.0",
     "ky": "2.3.0",
     "oxc-parser": "0.164.0",
     "@modelcontextprotocol/client": "2.6.0",
     "jsonc-parser": "3.3.1"
   },
   "devDependencies": {
-    "stitchkit-tui": "0.6.3"
+    "stitchkit-tui": "0.6.4"
   },
   "optionalDependencies": {
     "@oxc-parser/binding-linux-x64-gnu": "0.164.0",

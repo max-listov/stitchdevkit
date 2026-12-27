@@ -308,7 +308,9 @@ export function readTaskCard(input: TaskCardInput): TaskCard {
     TaskPrioritySchema,
     TASK_PRIORITY_REPLACEMENTS,
   );
-  return {
+  // Detach extracted substrings from the full markdown buffer so long-lived caches
+  // (such as `createTaskCardReader`) do not retain entire `.md` files via JSC sliced strings.
+  return structuredClone({
     ...place,
     file: input.file,
     title:
@@ -353,5 +355,5 @@ export function readTaskCard(input: TaskCardInput): TaskCard {
     progress: vocabulary === null ? null : progressOf(body(), vocabulary),
     header: fields.values,
     errors: fields.errors,
-  };
+  });
 }

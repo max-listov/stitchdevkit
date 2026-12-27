@@ -55,10 +55,10 @@ export function programStitchkitProvider(entrypoint: string): BunPlugin {
 }
 
 /**
- * The StitchKit `stitchdevkit/release` needs where the entry is built. `stitchkit/program`, which holds
- * the folders and the settings of a node, is there since 0.152.0 and is the newest part it takes.
+ * The StitchKit `stitchdevkit/release` needs where the entry is built. `@stitchwire/client` 0.40.0
+ * and `stitchkit/program` require StitchKit 0.153.0 or later.
  */
-const RELEASE_STITCHKIT_RANGE = '>=0.152.0 <1';
+const RELEASE_STITCHKIT_RANGE = '>=0.153.0 <1';
 
 /**
  * Why a bundle of this entrypoint cannot be built on the StitchKit it resolves, or `null` when

@@ -103,6 +103,7 @@ const LINUX_HOME_SUBDIRS: ReadonlySet<string> = new Set([
 export interface ParsedPrivateNames {
   readonly words: readonly string[];
   readonly prefixes: readonly string[];
+  readonly allowPaths?: readonly string[];
 }
 
 function escapeRegExp(text: string): string {
@@ -209,16 +210,52 @@ export function findOwnerHomePathInLine(line: string): string | null {
   return null;
 }
 
+function parseAllowPathEntry(raw: string, lineNumber: number): string {
+  const normalized = raw.trim().replaceAll('\\', '/').replace(/^\.\//u, '');
+  if (normalized.length === 0) {
+    throw new CodedError(
+      'owner-leaks-invalid-private-names',
+      `owner-leaks-invalid-private-names: line ${lineNumber} declares an empty allow: entry`,
+    );
+  }
+  if (
+    normalized.startsWith('/') ||
+    normalized.includes('\0') ||
+    normalized.split('/').some((segment) => segment === '' || segment === '..')
+  ) {
+    throw new CodedError(
+      'owner-leaks-invalid-private-names',
+      `owner-leaks-invalid-private-names: line ${lineNumber} allow: path must be repository-relative without ".."`,
+    );
+  }
+  if (
+    normalized === '.' ||
+    normalized === '*' ||
+    normalized === '**' ||
+    normalized === '**/*' ||
+    normalized === '*/**'
+  ) {
+    throw new CodedError(
+      'owner-leaks-invalid-private-names',
+      `owner-leaks-invalid-private-names: line ${lineNumber} allow: pattern cannot exempt the entire repository`,
+    );
+  }
+  return normalized;
+}
+
 /**
  * Parse a private-names dictionary file.
  * - Blank lines and `# ...` comments are ignored.
  * - `prefix:<literal>` entries match case-insensitively as substrings/prefixes (for LAN subnets,
  *   paths, and hostnames with suffixes).
+ * - `allow:<path-or-glob>` entries exempt legitimate repository-relative files/globs from
+ *   `private-name` matching (stored outside the client repository; never exempts `owner-home-path`).
  * - Bare lines match case-insensitively as whole words (Unicode-aware word boundaries).
  */
 export function parsePrivateNamesFile(content: string): ParsedPrivateNames {
   const words = new Set<string>();
   const prefixes = new Set<string>();
+  const allowPaths = new Set<string>();
   const lines = content.split(/\r?\n/);
   for (let index = 0; index < lines.length; index += 1) {
     const trimmed = (lines[index] ?? '').trim();
@@ -234,12 +271,108 @@ export function parsePrivateNamesFile(content: string): ParsedPrivateNames {
       prefixes.add(value);
       continue;
     }
+    if (trimmed.startsWith('allow:')) {
+      allowPaths.add(parseAllowPathEntry(trimmed.slice('allow:'.length), index + 1));
+      continue;
+    }
     words.add(trimmed);
   }
   return {
     words: [...words],
     prefixes: [...prefixes],
+    ...(allowPaths.size > 0 ? { allowPaths: [...allowPaths] } : {}),
   };
+}
+
+function globToRegExp(pattern: string): RegExp {
+  let body = '';
+  for (let index = 0; index < pattern.length; index += 1) {
+    const current = pattern[index];
+    if (current === '*' && pattern[index + 1] === '*') {
+      if (pattern[index + 2] === '/') {
+        body += '(?:.+/)?';
+        index += 2;
+      } else {
+        body += '.*';
+        index += 1;
+      }
+      continue;
+    }
+    if (current === '*') {
+      body += '[^/]*';
+      continue;
+    }
+    body += escapeRegExp(current ?? '');
+  }
+  return new RegExp(`^${body}$`, 'u');
+}
+
+export function compilePrivateAllowPathMatcher(
+  allowPaths: readonly string[] | undefined,
+): (relativePath: string) => boolean {
+  if (allowPaths === undefined || allowPaths.length === 0) return () => false;
+  const matchers = allowPaths.map(globToRegExp);
+  return (relativePath: string): boolean => {
+    const normalized = relativePath.replaceAll('\\', '/');
+    return matchers.some((regex) => regex.test(normalized));
+  };
+}
+
+const PASSPORT_REPO_ID_LINE = /^\s*"(?:repositoryId|originRepositoryId)"\s*:/u;
+const PACKAGE_REPO_METADATA_LINE = /^\s*"(?:repository|url|homepage|bugs)"\s*:/u;
+
+/**
+ * Mask declared `identity.repositoryId` / `originRepositoryId` values on legitimate repository
+ * metadata lines in `.passport.json` and `package.json` so owner org/repo identifiers do not
+ * false-positive while keeping descriptions, scripts and other fields strictly checked.
+ */
+export function maskDeclaredRepositoryMetadata(
+  relativePath: string,
+  line: string,
+  allowedRepositoryIds: readonly string[],
+): string {
+  if (allowedRepositoryIds.length === 0) return line;
+  const normalized = relativePath.replaceAll('\\', '/');
+  const isPassportMeta =
+    normalized === '.passport.json' && PASSPORT_REPO_ID_LINE.test(line);
+  const isPackageMeta =
+    (normalized === 'package.json' || normalized.endsWith('/package.json')) &&
+    PACKAGE_REPO_METADATA_LINE.test(line);
+  if (!isPassportMeta && !isPackageMeta) return line;
+  let masked = line;
+  for (const repoId of allowedRepositoryIds) {
+    if (repoId.length === 0) continue;
+    masked = masked.replace(new RegExp(escapeRegExp(repoId), 'giu'), 'owner/repo');
+  }
+  return masked;
+}
+
+function mergeParsedPrivateNames(
+  dictionaries: readonly ParsedPrivateNames[],
+): ParsedPrivateNames {
+  const words = new Set<string>();
+  const prefixes = new Set<string>();
+  const allowPaths = new Set<string>();
+  for (const dict of dictionaries) {
+    for (const word of dict.words) words.add(word);
+    for (const prefix of dict.prefixes) prefixes.add(prefix);
+    for (const allow of dict.allowPaths ?? []) allowPaths.add(allow);
+  }
+  return {
+    words: [...words],
+    prefixes: [...prefixes],
+    ...(allowPaths.size > 0 ? { allowPaths: [...allowPaths] } : {}),
+  };
+}
+
+export async function loadPrivateNamesFiles(
+  filePaths: readonly string[],
+): Promise<ParsedPrivateNames> {
+  const loaded: ParsedPrivateNames[] = [];
+  for (const filePath of filePaths) {
+    loaded.push(await loadPrivateNamesFile(filePath));
+  }
+  return mergeParsedPrivateNames(loaded);
 }
 
 export function compilePrivateNamesMatcher(
@@ -266,9 +399,7 @@ export function compilePrivateNamesMatcher(
   };
 }
 
-export async function loadPrivateNamesFile(
-  filePath: string,
-): Promise<ParsedPrivateNames> {
+async function loadPrivateNamesFile(filePath: string): Promise<ParsedPrivateNames> {
   let raw: string;
   try {
     raw = await readFile(filePath, 'utf8');

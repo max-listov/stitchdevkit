@@ -15,6 +15,7 @@ Document evidence, inline media, and structured data blocks were split across to
   - Verifies every referenced `shots[].file` exists as a regular file, fits within its `EVIDENCE_MEDIA` byte ceiling, and matches its extension's leading byte signature.
 - Run the new `document media` step automatically during `devkit quality check` ([document-media.md](../../docs/architecture/document-media.md)).
   - Enforces `<docs>` path containment, regular non-symlink files, byte ceilings, leading byte signatures, and unified SVG refusal across Markdown documents.
+- Projects bundling `stitchdevkit/release` require `stitchkit` 0.153.0 or later ([CONSUMER_BREAKING_CHANGES.md](./CONSUMER_BREAKING_CHANGES.md)).
 
 ### Added
 
@@ -30,11 +31,25 @@ Document evidence, inline media, and structured data blocks were split across to
 - Carry checkout working directory `cwd` across publication, queue, run-history, and release-history observations ([release-observation.md](../../docs/architecture/release-observation.md#publications-in-flight), [shared-run-admission.md](../../docs/architecture/shared-run-admission.md#what-a-run-says-about-itself), [release-history.md](../../docs/architecture/release-history.md#what-a-record-holds)).
   - Propagates `cwd` from `conductPublication` (`repositoryRoot` or `process.cwd()`), `runLibraryRelease`, and `publication-observe --cwd` into `NodePublication`, `PublicationRun`, and `NodeReleaseSummary`.
   - Stores holder and waiter `cwd` in sibling `run-places/cwd-<id>.json` (`run-cwd/v1`) sidecars without modifying strict `run-admissions/v2` or `run-queue/v1` files, and persists `StartedRun.cwd` in `RunTimeSchema` (`readNodeRunHistory`).
+- Add the opt-in `rules.aiProviders` physical AI provider boundary gate across `devkit quality connect`, `policy`, and `check` ([quality-adoption.md](../../docs/architecture/quality-adoption.md#ai-provider-boundary-rulesaiproviders)).
+  - Exports `AiProvidersPolicySchema` and `AiProvidersPolicy` from `stitchdevkit/quality/passport`, blocks direct vendor SDK / provider-leaf imports and `require()`, raw provider HTTP API endpoints, and targeted model-name capability sniffing outside declared `gatewayPaths`.
+  - Supports `allowDirectInTests` (including `*.test-support.*` and `*.fixture.*` helpers while composing cleanly with `boundaries.restrictedImports` test globs) and automatically exempts `rules.scan.outside` paths without weakening product code.
+- Auto-discover and merge external `private-names.txt` dictionaries in `devkit quality check` and `devkit quality owner-leaks` ([quality/README.md](./quality/README.md#owner-leaks-and-private-names)).
+  - Combines `$XDG_CONFIG_HOME/devkit/private-names.txt` (`$HOME/.config/devkit/private-names.txt`) with the paired `own-private` workspace dictionary (`rules.privateNames` or `.devkit/private-names.txt`), refuses `rules.privateNames` in public/client passports, and reports explicitly when no dictionary is present on clean CI hosts.
+  - Supports `allow:<path-or-glob>` directives, masks declared `repositoryId` / `originRepositoryId` metadata lines in `.passport.json` and `package.json`, and emits synthetic-replacement guidance on every finding without disclosing dictionary contents on clean runs.
+- Add bounded TTL and negative caching with explicit `invalidateProjectCache` to `stitchdevkit/project` (`createProjectReader` and `describeProject`) to eliminate repeated `statSync` bursts in resident readers.
+
+### Changed
+
+- Update runtime and workspace dependencies to `stitchkit` (`0.153.0`), `stitchkit-tui` (`0.6.4`), and `@stitchwire/client` (`0.40.0`).
 
 ### Fixed
 
 - Snapshot draining target state when `traffic-switch` swaps away from a target so requests finishing before `settle` starts remain counted in `DrainOutcome.Completed`.
 - Stop a lingering active or activating standby unit before starting the new candidate in `systemd-switch-overlap` so an interrupted prior release cannot turn `systemctl start` into a no-op and fail binding readback.
+- Stage parked dev-stand directories outside the Git working tree using descriptor-anchored, same-mount moves so `git status` stays clean throughout parking while retaining legacy `.devkit-parking-*` cleanup ([dev-stands.md](../../docs/architecture/dev-stands.md)).
+- Detach cached task-card header strings from full Markdown buffers via `structuredClone` so resident readers do not retain whole task files through `JSSlicedString` slices.
+- Unpack and verify every Mach-O binary and `.app` bundle inside macOS `.tar.gz`/`.tgz` release archives in `requireNotarized` and `publishInstallableRelease`, failing closed when an archive contains no verifiable macOS targets ([installable-release.md](../../docs/architecture/installable-release.md)).
 
 ## 0.334.1 — 2026-12-27
 

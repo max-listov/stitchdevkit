@@ -233,3 +233,51 @@ test('an archive the program carries does not hide the packages in it', async ()
   expect(listed).toContain('zeta text');
   expect(listed).toContain('alpha text');
 });
+
+test('a tar.gz archive holding two native executables is accepted without npm packages and still refuses unlisted packages', async () => {
+  const { root, install } = await repository();
+  const zeta = await install('node_modules/zeta', 'zeta', { LICENSE: 'zeta text' });
+  const guardSource = path.join(root, 'native/demo-tool-guard.c');
+  await mkdir(path.dirname(guardSource), { recursive: true });
+  await writeFile(guardSource, 'int main(void) { return 0; }\n');
+  const dualArchive = path.join(root, 'demo-tool-linux-x64.tar.gz');
+  const macho = Uint8Array.from([0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0x00, 0x00, 0x01]);
+  await Bun.write(
+    dualArchive,
+    new Bun.Archive(
+      {
+        './bin/demo-tool': macho,
+        './bin/demo-tool-guard': macho,
+      },
+      { compress: 'gzip' },
+    ),
+  );
+  const text = await releaseLicenses({
+    product,
+    root,
+    inputs: [zeta, guardSource, dualArchive],
+    others: [{ title: 'Guard Helper (ISC)', text: 'guard helper license' }],
+  });
+  expect(text).toContain('zeta 1.0.0 (MIT)\n\nzeta text');
+  expect(text).toContain('Guard Helper (ISC)\n\nguard helper license');
+
+  // Negative control: an unlisted npm package hidden beside the two native binaries is still refused.
+  const taintedArchive = path.join(root, 'demo-tool-tainted.tar.gz');
+  await Bun.write(
+    taintedArchive,
+    new Bun.Archive(
+      {
+        './bin/demo-tool': macho,
+        './bin/demo-tool-guard': macho,
+        './node_modules/hidden/package.json': JSON.stringify({
+          name: 'hidden',
+          version: '2.0.0',
+        }),
+      },
+      { compress: 'gzip' },
+    ),
+  );
+  await expect(
+    releaseLicenses({ product, root, inputs: [zeta, taintedArchive] }),
+  ).rejects.toThrow(/hidden 2\.0\.0/);
+});
