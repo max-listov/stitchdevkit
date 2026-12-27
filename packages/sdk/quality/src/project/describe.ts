@@ -34,3 +34,11 @@ export function readProjectPicture(
 ): Promise<ProjectPictureContent | null> {
   return projectReader.picture(directory, sha256);
 }
+
+/**
+ * Drop cached project-reader TTL metadata globally or for paths overlapping `directory`, so the
+ * next `describeProject` or `readProjectPicture` call re-stats immediately.
+ */
+export function invalidateProjectCache(directory?: string): void {
+  projectReader.invalidate(directory);
+}

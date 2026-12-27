@@ -1,3 +1,9 @@
+import {
+  AI_PROVIDER_IMPORT_MESSAGE,
+  AI_PROVIDER_TEST_GLOBS,
+  aiProviderRestrictedGlobs,
+  normalizedAiGatewayPaths,
+} from './ai-provider-boundary.ts';
 import type { PolicyDeclaration } from './policy-declaration.ts';
 
 /**
@@ -116,93 +122,194 @@ function rule(patterns: RestrictedPattern[]): RestrictedRule {
  * someone else's layout again. "This path and everything under it" is true of a
  * file and of a directory alike, and needs no guess.
  */
+// Canonical form of a declared exempt path or glob. Concrete paths stay unprefixed (they expand
+// to both exact-file and under-directory globs); globs without a leading `**/` get `**/` so
+// forms like `*.test.ts` match at every depth and deduplicate cleanly with `**/*.test.ts`.
+function canonicalExemptPath(value: string): string {
+  if (!value.includes('*')) return value;
+  const trimmed = value.replace(/^\.\//u, '');
+  return trimmed.startsWith('**/') ? trimmed : `**/${trimmed}`;
+}
+
 function boundaryIncludes(value: string): string[] {
-  return [`**/${value}`, `**/${value}/**`];
+  return value.includes('*') ? [value] : [`**/${value}`, `**/${value}/**`];
+}
+
+function escapeRegexLiteral(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 }
 
 /**
- * Whether one declared value's pattern also covers another's.
- *
- * The pattern for `src` matches every file the pattern for `src/mcp` matches,
- * so two declared paths in that relation produce two overrides that both apply
- * — and Biome replaces rule options on the later match rather than merging
- * them. Segment containment is the exact relation the patterns have, because
- * both are open at each end.
+ * Whether single-segment glob `outer` (`*.test.*`) guarantees matching every filename matched by
+ * single-segment glob `inner` (`*.test.ts`). Replacing `*` in `inner` with NUL ensures literals
+ * in `outer` only match identical literals in `inner`, never wildcards.
  */
-function covers(outer: string, inner: string): boolean {
-  if (outer === inner) return false;
-  const outerParts = outer.split('/').filter(Boolean);
-  const innerParts = inner.split('/').filter(Boolean);
-  if (outerParts.length >= innerParts.length) return false;
-  return innerParts.some((_, index) =>
-    outerParts.every((part, offset) => innerParts[index + offset] === part),
+function globSegmentCovers(outer: string, inner: string): boolean {
+  const pattern = new RegExp(
+    `^${outer.split('*').map(escapeRegexLiteral).join('.*')}$`,
+    'u',
   );
+  return pattern.test(inner.replaceAll('*', '\u0000'));
 }
 
-/** A banned import and the directories that may still import it. */
+// Whether one declared exempt path/glob guarantees matching every file matched by another.
+//
+// Biome replaces `noRestrictedImports` options on the last matching override rather than merging
+// them. Recognising both concrete-path containment (`src` covers `src/mcp`) and glob containment
+// (`**/*.test.*` covers `**/*.test.ts`, `**/test/**` covers `**/app/test/foo.ts`) lets broader
+// overrides run first while narrower overrides carry the union of every covering exemption.
+function covers(outer: string, inner: string): boolean {
+  if (outer === inner) return false;
+  const outerIsGlob = outer.includes('*');
+  const innerIsGlob = inner.includes('*');
+  if (!outerIsGlob && !innerIsGlob) {
+    const outerParts = outer.split('/').filter(Boolean);
+    const innerParts = inner.split('/').filter(Boolean);
+    if (outerParts.length >= innerParts.length) return false;
+    return innerParts.some((_, index) =>
+      outerParts.every((part, offset) => innerParts[index + offset] === part),
+    );
+  }
+  if (!outerIsGlob && innerIsGlob) {
+    return (
+      inner.startsWith(`**/${outer}/`) ||
+      inner.startsWith(`${outer}/`) ||
+      inner.includes(`/${outer}/`)
+    );
+  }
+  // Single-segment filename glob (`**/*.test.*`) covering another filename glob (`**/*.test.ts`, `**/dir/*.test.ts`).
+  if (outer.startsWith('**/') && !outer.slice(3).includes('/')) {
+    const outerSegment = outer.slice(3);
+    const innerSegment = inner.includes('/') ? (inner.split('/').at(-1) ?? '') : inner;
+    if (innerSegment === '' || innerSegment === '**') return false;
+    return globSegmentCovers(outerSegment, innerSegment);
+  }
+  // Directory glob (`**/test/**`, `**/__tests__/**`) covering any path or glob beneath that segment.
+  const dirGlob = /^\*\*\/([^/*]+)\/\*\*$/u.exec(outer);
+  if (dirGlob?.[1] !== undefined) {
+    const dir = dirGlob[1];
+    const normalizedInner = innerIsGlob ? inner : `**/${inner}`;
+    const segments = normalizedInner.split('/').filter(Boolean);
+    const at = segments.indexOf(dir);
+    return at !== -1 && at < segments.length - 1;
+  }
+  return false;
+}
+
+/** A banned import and the directories or globs that may still import it. */
 interface Ban {
+  readonly kind?: 'aiProviders';
   pattern: RestrictedPattern;
   exemptPaths: readonly string[];
 }
 
 /**
  * The raw packages this package bans, each exempt where the declared boundary says, followed by
- * the repository's own bans with the exemptions they name. Both kinds compose the same way: a
- * second ban is one more pattern in each override, never a second override that would replace
- * the first.
+ * the repository's own bans with the exemptions they name and the opt-in AI provider boundary.
+ * Every kind composes the same way: a second ban is one more pattern in each override, never a
+ * second override that would replace the first.
  */
 function bansOf(declaration: PolicyDeclaration): Ban[] {
+  const ai = declaration.aiProviders;
   return [
     ...RESTRICTED_PACKAGES.map((restricted) => ({
       pattern: pattern(restricted),
-      exemptPaths: declaration.boundaries[restricted.boundary] ?? [],
+      exemptPaths: (declaration.boundaries[restricted.boundary] ?? []).map(
+        canonicalExemptPath,
+      ),
     })),
     ...(declaration.boundaries.restrictedImports ?? []).map((own) => ({
       pattern: { group: own.group, message: own.message },
-      exemptPaths: own.except ?? [],
+      exemptPaths: (own.except ?? []).map(canonicalExemptPath),
     })),
+    ...(ai === undefined
+      ? []
+      : [
+          {
+            kind: 'aiProviders' as const,
+            pattern: {
+              group: aiProviderRestrictedGlobs(ai.extraPackages),
+              message: AI_PROVIDER_IMPORT_MESSAGE,
+            },
+            exemptPaths: [
+              ...normalizedAiGatewayPaths(ai.gatewayPaths),
+              ...normalizedAiGatewayPaths(declaration.scanOutside ?? []),
+              ...(ai.allowDirectInTests ? AI_PROVIDER_TEST_GLOBS : []),
+            ].map(canonicalExemptPath),
+          },
+        ]),
   ];
 }
 
-/** Whether a ban is lifted for files under `value`: a path that names it, or one that covers it. */
+/** Whether a ban is lifted for files under `value`: a path/glob that names it, or one that covers it. */
 function exemptAt(ban: Ban, value: string): boolean {
   return ban.exemptPaths.some((exempt) => exempt === value || covers(exempt, value));
 }
 
+function testIncludesUnder(value: string): string[] {
+  return AI_PROVIDER_TEST_GLOBS.map((glob) => `**/${value}/${glob}`);
+}
+
 /**
- * The configuration a project must run for this rule to mean what it declared.
- *
- * One override per declared *path*, carrying every ban that path does not exempt. Keying by
- * boundary instead would make the fixed order `mcpAdapter → mcpClientAdapter → mcpAppsAdapter`
- * into semantics nobody declared: a directory named by two boundaries would produce two
- * overrides with the same `includes`, Biome replaces a rule's options rather than merging them,
- * and the exemption the earlier boundary granted would vanish without a message —
- * materialisation succeeds, the policy verifies, and the failure arrives from the linter
- * pointing at an import line. A directory that needs both the server and the client raw package
- * is expressed by naming it under both boundaries.
- *
- * Keyed by path, that collision cannot occur: each path appears once and its override carries
- * every ban, the repository's own included, that neither this path nor a path covering it
- * exempts. Broader paths are emitted first, so a narrower override that Biome applies last is
- * the one already holding the union.
- *
- * A ban nobody is exempt from produces no override, so it applies everywhere — the strict
- * reading, and the same fail-closed answer the plugin gives when a marker is dropped.
- *
- * The file names no `$schema`: the project's own Biome reads it through `extends`, and a schema
- * URL pinned to one Biome release makes every later patch print a version mismatch for it.
+ * Deterministic ordering of exempt paths/globs: whenever `covers(outer, inner)` holds, `outer`
+ * precedes `inner` so Biome applies the narrower union override last. Ties break by globs before
+ * concrete paths, then segment depth, then lexical order.
  */
+function orderExemptPaths(paths: readonly string[]): string[] {
+  const tieBreak = (left: string, right: string): number => {
+    const leftGlob = left.includes('*') ? 0 : 1;
+    const rightGlob = right.includes('*') ? 0 : 1;
+    if (leftGlob !== rightGlob) return leftGlob - rightGlob;
+    return (
+      left.split('/').filter(Boolean).length - right.split('/').filter(Boolean).length ||
+      left.localeCompare(right)
+    );
+  };
+  const remaining = new Set(paths);
+  const ordered: string[] = [];
+  while (remaining.size > 0) {
+    const ready = [...remaining]
+      .filter(
+        (candidate) =>
+          ![...remaining].some(
+            (other) => other !== candidate && covers(other, candidate),
+          ),
+      )
+      .sort(tieBreak);
+    const next = ready[0] ?? [...remaining].sort(tieBreak)[0];
+    if (next === undefined) break;
+    ordered.push(next);
+    remaining.delete(next);
+  }
+  return ordered;
+}
+
 export function materialiseRestrictedImports(declaration: PolicyDeclaration): unknown {
   const bans = bansOf(declaration);
-  const paths = [...new Set(bans.flatMap((ban) => ban.exemptPaths))].sort(
-    (left, right) =>
-      left.split('/').filter(Boolean).length - right.split('/').filter(Boolean).length ||
-      left.localeCompare(right),
-  );
-  const overrides = paths.map((value) => ({
-    includes: boundaryIncludes(value),
-    ...rule(bans.filter((ban) => !exemptAt(ban, value)).map((ban) => ban.pattern)),
-  }));
+  const aiBan = bans.find((ban) => ban.kind === 'aiProviders');
+  const paths = orderExemptPaths([...new Set(bans.flatMap((ban) => ban.exemptPaths))]);
+  const overrides = paths.flatMap((value) => {
+    const active = bans.filter((ban) => !exemptAt(ban, value));
+    const base = {
+      includes: boundaryIncludes(value),
+      ...rule(active.map((ban) => ban.pattern)),
+    };
+    if (
+      declaration.aiProviders?.allowDirectInTests === true &&
+      !value.includes('*') &&
+      aiBan !== undefined &&
+      active.includes(aiBan)
+    ) {
+      return [
+        base,
+        {
+          includes: testIncludesUnder(value),
+          ...rule(active.filter((ban) => ban !== aiBan).map((ban) => ban.pattern)),
+        },
+      ];
+    }
+    return [base];
+  });
   return {
     ...rule(bans.map((ban) => ban.pattern)),
     ...(overrides.length > 0 ? { overrides } : {}),

@@ -1,5 +1,9 @@
 import { z } from 'zod';
 import { isConcreteSemverPartial } from '../../src/semantic-version.ts';
+import {
+  normalizeAiGatewayPath,
+  normalizeAiProviderUrlPattern,
+} from './ai-provider-boundary.ts';
 import { BacklogStageSchema } from './backlog-reference.ts';
 import { DATE_OR_TIMESTAMP, isDocumentTime } from './document-time.ts';
 import { RepositoryRelativePathSchema } from './repository-content-contract.ts';
@@ -215,6 +219,50 @@ export const StrictSignalsProfileSchema = z
     'rules.strictSignals must declare at least one of externalReaders or collectors',
   );
 export type StrictSignalsProfile = z.infer<typeof StrictSignalsProfileSchema>;
+
+/**
+ * Opt-in physical AI provider boundary under `rules.aiProviders`.
+ *
+ * Repositories that declare `gatewayPaths` enforce three checks outside those paths:
+ * no direct vendor AI SDK or StitchKit provider-leaf imports/`require()`, no raw HTTP calls to
+ * known AI provider API URLs, and no model-name substring capability heuristics (`model.includes`,
+ * `modelId.startsWith`, etc.). Repositories that omit `rules.aiProviders` are unaffected.
+ */
+export const AiProvidersPolicySchema = z.strictObject({
+  /**
+   * Repository-relative gateway directories or files (optional trailing `/**` accepted) allowed to
+   * import AI provider SDKs/leaves, call provider HTTP endpoints, and inspect provider model IDs.
+   */
+  gatewayPaths: z
+    .array(
+      z
+        .string()
+        .min(1)
+        .refine(
+          (value) => normalizeAiGatewayPath(value) !== null,
+          'must be a concrete repository-relative path (optional trailing /** allowed; root wildcards, absolute paths and ".." are refused)',
+        ),
+    )
+    .min(1),
+  /** Allow direct AI provider imports, URLs and model checks inside test and test-helper files (`*.test.*`, `*.spec.*`, `*.test-support.*`, `*.fixture.*`, `__tests__/**`, `test/**`, `tests/**`). */
+  allowDirectInTests: z.boolean().optional(),
+  /** Extra package specifiers or scoped wildcards (e.g. `@custom-ai/*`) restricted outside `gatewayPaths`. */
+  extraPackages: z.array(z.string().trim().min(1).regex(/\S/)).min(1).optional(),
+  /** Extra provider API host or host/path patterns (e.g. `api.custom-ai.example`) forbidden outside `gatewayPaths`. */
+  extraProviderUrls: z
+    .array(
+      z
+        .string()
+        .min(1)
+        .refine(
+          (value) => normalizeAiProviderUrlPattern(value) !== null,
+          'must be a concrete provider host or host/path (such as api.example.com or example.com/api)',
+        ),
+    )
+    .min(1)
+    .optional(),
+});
+export type AiProvidersPolicy = z.infer<typeof AiProvidersPolicySchema>;
 
 /** One non-hidden directory name under `<documentationRoot>/outbox/<recipient>/`. */
 export const OutboxRecipientKeySchema = z

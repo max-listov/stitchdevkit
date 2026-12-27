@@ -4,7 +4,7 @@ description: Unified systemd development stands from devkit.config.ts or devkit.
 type: architecture
 status: active
 created: 2026-11-23 21:38 +08:00
-updated: 2026-12-26 05:40 +04:00
+updated: 2026-12-27 18:20 +04:00
 ---
 
 # Development stands (`devkit dev`) and node parking
@@ -346,11 +346,16 @@ status is the one a lone `systemctl show` gives.
   `ActiveState=active` within `startTimeoutMs`.
 - **Clearing `recoverablePaths`:** done through an anchored walk of segments (`O_DIRECTORY |
   O_NOFOLLOW`, no symlinks and no crossings between filesystems), a check that nothing is mounted in
-  the tree, an atomic rename to `.devkit-parking-<uuid>`, and the deletion that follows.
+  the tree, an atomic rename into a descriptor-pinned staging directory outside the Git working tree
+  (`<stateRoot>/dev-stands/parking/<scope>`, falling back on the same filesystem to a private
+  staging directory outside the enclosing Git root or `<gitDir>/devkit-parking/<scope>` so
+  `git status` never sees untracked `.devkit-parking-*` entries), and the mount-verified recursive
+  deletion that follows.
 - **Mount safety:** `/proc/self/mountinfo` detects mount points (including same-filesystem bind
   mounts) alongside `dev !== rootStat.dev`; an unreadable mount table on Linux is a refusal.
-- **Leftover `.devkit-parking-*`:** ignored by the activity detector after `SIGKILL`, and removed by
-  the next `park` or `sweep` under the stand's lock.
+- **Leftover `.devkit-parking-*`:** removed from external/git-dir staging locations and legacy
+  in-tree locations by the next `park` or `sweep` under the stand's lock; any legacy in-tree
+  `.devkit-parking-*` left by earlier versions is also ignored by the activity detector.
 - **One operation per stand:** `park`, `wake`, `pin`, `unpin`, and `extend` take one stand lock. A
   `pin` arriving during parking waits for its end or receives `stand-busy`.
 - **Wake as the tree's owner:** a wake started as root runs the install and the build as the owner of

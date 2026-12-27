@@ -256,10 +256,13 @@ The bytes are read separately: `readProjectPicture(directory, sha256)` answers `
 project shows another picture.
 
 **What a call costs.** A resident program may ask for every session on every pass. What was read is
-remembered by the file's device, inode, size and change times, so a call that finds nothing changed asks
-only `stat`: it reads no content and starts no `git`. A rewritten passport, a replaced picture, a new
-neighbour and a changed `origin` are seen by the next call. An answer `git` did not give in time is not
-remembered.
+remembered by the file's device, inode, size and change times, and `stat`, `realpath`, sibling halves
+and resolved locations are held in a bounded short-TTL positive and negative cache (5 seconds by
+default, capped at 4,096 entries per table) so repeated polls within the window execute zero `stat`
+calls, read no content and start no `git`. Call `invalidateProjectCache(directory?)` from
+`stitchdevkit/project` to drop cached TTL entries immediately after writing a passport, replacing a
+picture or changing a checkout, or wait for the TTL to expire. An answer `git` did not give in time
+is not remembered.
 
 The reader is lenient where the repository's own gate is strict: a field it refuses counts as not
 declared, and the rest of the passport stands. It covers checkouts only; a release tree has no `.git`,

@@ -12,7 +12,7 @@ import {
   measureStandActivity,
   standRuns,
 } from './activity.ts';
-import { verifyRegularFileInsideRoot } from './anchored-walk.ts';
+import { type TreeProbes, verifyRegularFileInsideRoot } from './anchored-walk.ts';
 import {
   activePinOf,
   type DevStandParkOutcome,
@@ -80,6 +80,8 @@ export async function parkDevStand(input: {
   roleOptions?: RoleControlOptions;
   /** Where processes are read (`/proc`); a test names its own. */
   procRoot?: string;
+  /** Optional probes for tree/mount inspection during pre-check and deletion. */
+  treeProbes?: TreeProbes;
   /** Who asks: the node CLI by default; DevKit's own sweep says `auto-park`. */
   surface?: AppsControlSurface;
   actor?: Actor;
@@ -136,7 +138,11 @@ export async function parkDevStand(input: {
           `${standRunsBefore.count} active run(s) work in the stand's tree; parking refused`,
         );
       }
-      await assertRecoverablePathsSafeOnDisk(stand.projectRoot, stand.recoverablePaths);
+      await assertRecoverablePathsSafeOnDisk(
+        stand.projectRoot,
+        stand.recoverablePaths,
+        input.treeProbes,
+      );
       refuseProcessesInTree(
         stand.projectRoot,
         await processesInTree({
@@ -182,6 +188,7 @@ export async function parkDevStand(input: {
       const { removedPaths, removedDirectoryBytes } = await removeRecoverablePaths(
         stand.projectRoot,
         stand.recoverablePaths,
+        { stateRoot, ...input.treeProbes },
       );
       const dfAfter = await measureFilesystemCapacity(stand.projectRoot);
       const completedAt = now().toISOString();
@@ -352,10 +359,14 @@ interface SweepStandAction {
 async function sweepColdStand(
   stateRoot: string,
   stand: NodeDevStandDeclaration,
+  treeProbes?: TreeProbes,
 ): Promise<SweepStandAction> {
   try {
     const removedBytes = await withDevStandLock(stateRoot, stand.id, () =>
-      removeParkingLeftovers(stand.projectRoot, stand.recoverablePaths),
+      removeParkingLeftovers(stand.projectRoot, stand.recoverablePaths, {
+        stateRoot,
+        ...treeProbes,
+      }),
     );
     return {
       standId: stand.id,
@@ -382,6 +393,8 @@ export async function sweepIdleDevStands(
     roleOptions?: RoleControlOptions;
     /** Where processes are read (`/proc`); a test names its own. */
     procRoot?: string;
+    /** Optional probes for tree/mount inspection during parking and leftover cleanup. */
+    treeProbes?: TreeProbes;
   } = {},
 ): Promise<{
   policyConfigured: boolean;
@@ -442,7 +455,7 @@ export async function sweepIdleDevStands(
     if (computed.state === 'pinned') {
       actions.push({ standId: stand.id, action: 'skipped-pinned' });
     } else if (computed.state === 'cold') {
-      actions.push(await sweepColdStand(stateRoot, stand));
+      actions.push(await sweepColdStand(stateRoot, stand, input.treeProbes));
     } else if (computed.state === 'unknown') {
       const detail = activity.reason ?? recoverableMeasureError;
       actions.push({
@@ -479,6 +492,7 @@ export async function sweepIdleDevStands(
             : {}),
           ...(input.roleOptions ? { roleOptions: input.roleOptions } : {}),
           ...(input.procRoot ? { procRoot: input.procRoot } : {}),
+          ...(input.treeProbes ? { treeProbes: input.treeProbes } : {}),
           /* DevKit parks on its own: no person or agent asked. */
           surface: 'auto-park',
           actor: { kind: 'unknown' },

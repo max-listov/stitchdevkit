@@ -24,10 +24,7 @@ import { runDocBlocks } from './cli-doc-blocks.ts';
 import { runDocViews } from './cli-doc-views.ts';
 import { runEvidence } from './cli-evidence.ts';
 import { runImports } from './cli-imports.ts';
-import {
-  resolveOwnerLeakScanRoots,
-  resolvePrivateNamesOption,
-} from './cli-owner-leaks.ts';
+import { prepareOwnerLeaksCheck } from './cli-owner-leaks.ts';
 import { runPolicy } from './cli-policy.ts';
 import { sayProseScripts } from './cli-prose-scripts.ts';
 import { runWorkspaceVersions } from './cli-workspace-versions.ts';
@@ -35,7 +32,6 @@ import {
   formatDocumentMediaFinding,
   inspectDocumentMedia,
 } from './document-media-files.ts';
-import { inspectOwnerLeaks } from './owner-leaks.ts';
 import { readPassport } from './passport.ts';
 import { formatPairedReposReminder } from './passport-content.ts';
 import { declaredRepositoryPolicy } from './passport-policy.ts';
@@ -163,60 +159,21 @@ export const runCheck: CliCommand = async (context) => {
   });
   const policyDeclaration = policyFromDeclaration(declared);
   const effectivePolicy = declaredRepositoryPolicy(declared);
-  let privateNamesFile: string | undefined;
-  try {
-    privateNamesFile = resolvePrivateNamesOption(context);
-  } catch (error) {
-    return refuse(context, describeFailure(error), 2);
+  const ownerLeaksOutcome = await prepareOwnerLeaksCheck({
+    context,
+    declared,
+    roots,
+    effectivePolicy,
+    ownerHomePathDeferred: policyDeclaration?.deferred['owner-home-path'] !== undefined,
+  });
+  if (ownerLeaksOutcome.kind === 'refuse') {
+    return refuse(context, ownerLeaksOutcome.message, ownerLeaksOutcome.code);
   }
-  const ownerHomePathEnabled =
-    effectivePolicy !== 'own-private' &&
-    policyDeclaration?.deferred['owner-home-path'] === undefined;
-  if (ownerHomePathEnabled || privateNamesFile !== undefined) {
-    const ownerLeakRoots = resolveOwnerLeakScanRoots(context.cwd, declared, roots);
-    steps.push({
-      name: 'owner leaks',
-      run: async (inner) => {
-        try {
-          const report = await inspectOwnerLeaks({
-            root: inner.cwd,
-            scanRoots: ownerLeakRoots,
-            checkOwnerHomePath: ownerHomePathEnabled,
-            ...(privateNamesFile === undefined ? {} : { privateNamesFile }),
-          });
-          if (report.status === 'clean') {
-            const parts = [
-              ...(report.ownerHomePathEnabled ? ['owner-home-path'] : []),
-              ...(privateNamesFile !== undefined
-                ? [`${report.privatePatternCount} private pattern(s)`]
-                : []),
-            ];
-            inner.out(
-              `✅ owner leaks: ${report.checkedFiles} file(s) clean (${parts.join(', ')})`,
-            );
-            return 0;
-          }
-          for (const finding of report.findings) {
-            inner.err(
-              `  ${finding.file}:${finding.line}  ${finding.kind} (${finding.match})`,
-            );
-          }
-          inner.err(
-            `❌ owner leaks: ${report.findings.length} finding(s) across ${report.checkedFiles} file(s)`,
-          );
-          return 1;
-        } catch (error) {
-          inner.err(describeFailure(error));
-          return 1;
-        }
-      },
-    });
-  } else
-    skipped.push(
-      effectivePolicy === 'own-private'
-        ? 'owner leaks — identity.policy is own-private'
-        : 'owner leaks — rules.deferred names owner-home-path',
-    );
+  if (ownerLeaksOutcome.kind === 'step') {
+    steps.push(ownerLeaksOutcome.step);
+  } else {
+    skipped.push(ownerLeaksOutcome.reason);
+  }
   const proseScripts = declared.rules?.proseScripts;
   if (proseScripts === undefined)
     skipped.push('prose scripts — rules.proseScripts is not declared');

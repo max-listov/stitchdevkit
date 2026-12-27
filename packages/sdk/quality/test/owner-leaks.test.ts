@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { devkitPackageRoot } from '../../src/package-root.ts';
 import { runSemanticCli } from '../src/cli-run.ts';
 import { DEVKIT_PRIVATE_NAMES_ENV, inspectOwnerLeaks } from '../src/owner-leaks.ts';
 import {
@@ -9,9 +10,11 @@ import {
   findOwnerHomePathInLine,
   parsePrivateNamesFile,
 } from '../src/owner-leaks-patterns.ts';
+import { parsePassport } from '../src/passport.ts';
 
 const tempRoot = temporaryRoots();
 const PACKAGE_ROOT = path.resolve(import.meta.dir, '..');
+const WORKSPACE = path.resolve(devkitPackageRoot, '../..');
 
 function macHome(login: string, tail: string): string {
   return ['/', 'Users', '/', login, '/', tail].join('');
@@ -366,5 +369,268 @@ describe('inspectOwnerLeaks and CLI integration', () => {
     );
     expect(missingInCheck.code).toBe(1);
     expect(missingInCheck.err).toContain('private-names-file-missing');
+  });
+
+  test('parses allow:<path-or-glob> directives and refuses unsafe repository-wide allow patterns', () => {
+    const parsed = parsePrivateNamesFile(
+      [
+        '# Private dictionary',
+        'SecretCodename',
+        'prefix:home-lan-',
+        'allow:.passport.json',
+        'allow:packages/*/package.json',
+      ].join('\n'),
+    );
+    expect(parsed).toEqual({
+      words: ['SecretCodename'],
+      prefixes: ['home-lan-'],
+      allowPaths: ['.passport.json', 'packages/*/package.json'],
+    });
+    for (const invalid of [
+      'allow:',
+      'allow:   ',
+      'allow:/etc/passwd',
+      'allow:../outside.ts',
+      'allow:*',
+      'allow:**',
+      'allow:**/*',
+    ]) {
+      expect(() => parsePrivateNamesFile(`${invalid}\n`)).toThrow(
+        'owner-leaks-invalid-private-names',
+      );
+    }
+  });
+
+  test('auto-discovers and merges machine-level and paired -dev dictionaries, honors metadata/allow exemptions, reports clean CI explicitly, and blocks leaks until cleaned', async () => {
+    const workspaceGroup = await tempRoot('owner-leaks-pair-');
+    const productRoot = path.join(workspaceGroup, 'client-app');
+    const devRoot = path.join(workspaceGroup, 'client-app-dev');
+    const xdgHome = await tempRoot('owner-leaks-xdg-');
+    const machineDict = path.join(xdgHome, 'devkit', 'private-names.txt');
+
+    await mkdir(path.join(productRoot, 'src/prompts'), { recursive: true });
+    await mkdir(path.join(productRoot, 'docs'), { recursive: true });
+    await mkdir(path.join(productRoot, 'node_modules/.bin'), { recursive: true });
+    await symlink(
+      path.join(WORKSPACE, 'node_modules/.bin/tsc'),
+      path.join(productRoot, 'node_modules/.bin/tsc'),
+    );
+    await symlink(
+      path.join(WORKSPACE, 'node_modules/typescript'),
+      path.join(productRoot, 'node_modules/typescript'),
+    );
+    await mkdir(path.join(devRoot, '.devkit'), { recursive: true });
+    await mkdir(path.dirname(machineDict), { recursive: true });
+
+    // Public/client passport refuses rules.privateNames directly inside the client repo.
+    expect(() =>
+      parsePassport({
+        text: JSON.stringify({
+          schemaVersion: 1,
+          identity: { repositoryId: 'jdoe-org/client-app', project: 'client-app' },
+          rules: { privateNames: 'private-names.txt' },
+        }),
+        root: productRoot,
+      }),
+    ).toThrow(/own-private/);
+
+    await writeFile(
+      path.join(productRoot, '.passport.json'),
+      `${JSON.stringify(
+        {
+          schemaVersion: 1,
+          identity: {
+            repositoryId: 'jdoe-org/client-app',
+            project: 'client-app',
+          },
+          rules: {
+            noBiomeProfile: 'a fixture',
+            scan: { roots: ['src'] },
+          },
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    await writeFile(
+      path.join(productRoot, 'package.json'),
+      `${JSON.stringify(
+        {
+          name: 'client-app',
+          type: 'module',
+          exports: { '.': './src/index.ts' },
+          repository: 'https://github.com/jdoe-org/client-app',
+          description: 'Neutral product description',
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    await writeFile(
+      path.join(productRoot, 'tsconfig.json'),
+      `${JSON.stringify({ compilerOptions: { noEmit: true }, include: ['src'] }, null, 2)}\n`,
+    );
+    await writeFile(
+      path.join(productRoot, 'src/index.ts'),
+      'import { prompt } from "./prompts/decide.ts";\nexport const greeting = `${prompt}`;\n',
+    );
+    await writeFile(
+      path.join(productRoot, 'src/prompts/decide.ts'),
+      'export const prompt = "Choose the target TV device in the living room.";\n',
+    );
+    await writeFile(
+      path.join(productRoot, 'docs/notes.md'),
+      '# Notes\n\nAll examples use neutral synthetic fixtures.\n',
+    );
+
+    // Paired own-private workspace passport (no dictionary file yet).
+    await writeFile(
+      path.join(devRoot, '.passport.json'),
+      `${JSON.stringify(
+        {
+          schemaVersion: 1,
+          identity: {
+            repositoryId: 'jdoe-org/client-app-dev',
+            project: 'client-app',
+            policy: 'own-private',
+          },
+          source: {
+            repositoryId: 'jdoe-org/client-app',
+            policy: 'client-source',
+            documentationRoot: 'docs',
+          },
+        },
+        null,
+        2,
+      )}\n`,
+    );
+
+    // 1. Clean CI machine (no machine config, no paired dictionary): passes explicitly without silent disguise.
+    const cleanCi = await runCli(['check'], productRoot, {});
+    expect(cleanCi.code, `${cleanCi.out}\n${cleanCi.err}`).toBe(0);
+    expect(cleanCi.out).toContain('private-name dictionary not present on this machine');
+
+    // 2. Machine-level dictionary + paired -dev default (.devkit/private-names.txt) auto-discovered & merged.
+    await writeFile(
+      machineDict,
+      [
+        '# Owner personal terms',
+        'jdoe-org',
+        'LivingRoomAppleTV',
+        'prefix:studio-box',
+      ].join('\n'),
+    );
+    await writeFile(
+      path.join(devRoot, '.devkit/private-names.txt'),
+      ['# Project private terms', 'SecretClientProject', 'allow:docs/exempt.md'].join(
+        '\n',
+      ),
+    );
+    // Allowed file under allow:docs/exempt.md may mention a private term without tripping private-name.
+    await writeFile(
+      path.join(productRoot, 'docs/exempt.md'),
+      '# Exempt\n\nReference to SecretClientProject.\n',
+    );
+
+    // Clean run succeeds despite jdoe-org appearing in .passport.json repositoryId and package.json repository URL.
+    const cleanMerged = await runCli(['check'], productRoot, {
+      XDG_CONFIG_HOME: xdgHome,
+    });
+    expect(cleanMerged.code, `${cleanMerged.out}\n${cleanMerged.err}`).toBe(0);
+    expect(cleanMerged.out).toContain(
+      '4 private pattern(s) from machine config + paired workspace',
+    );
+    expect(cleanMerged.out).not.toContain('LivingRoomAppleTV');
+    expect(cleanMerged.out).not.toContain('SecretClientProject');
+    expect(cleanMerged.out).not.toContain(machineDict);
+
+    // 3. Inject personal device (machine dict), private project (paired dict) and leak in package.json description -> fails with path, line and synthetic replacement rule.
+    await writeFile(
+      path.join(productRoot, 'src/prompts/decide.ts'),
+      [
+        'export const prompt = "Target LivingRoomAppleTV";',
+        'export const note = "synced with SecretClientProject";',
+      ].join('\n'),
+    );
+    await writeFile(
+      path.join(productRoot, 'package.json'),
+      `${JSON.stringify(
+        {
+          name: 'client-app',
+          type: 'module',
+          exports: { '.': './src/index.ts' },
+          repository: 'https://github.com/jdoe-org/client-app',
+          description: 'Internal tool for jdoe-org hardware',
+        },
+        null,
+        2,
+      )}\n`,
+    );
+
+    const leaked = await runCli(['check'], productRoot, {
+      XDG_CONFIG_HOME: xdgHome,
+    });
+    expect(leaked.code).toBe(1);
+    expect(leaked.err).toContain(
+      'src/prompts/decide.ts:1  private-name (LivingRoomAppleTV)',
+    );
+    expect(leaked.err).toContain(
+      'src/prompts/decide.ts:2  private-name (SecretClientProject)',
+    );
+    expect(leaked.err).toContain('package.json:8  private-name (jdoe-org)');
+    expect(leaked.err).toContain('replace with neutral synthetic placeholder data');
+
+    // 4. Clean the leaks -> devkit quality check returns green.
+    await writeFile(
+      path.join(productRoot, 'src/prompts/decide.ts'),
+      'export const prompt = "Target BedroomTV";\n',
+    );
+    await writeFile(
+      path.join(productRoot, 'package.json'),
+      `${JSON.stringify(
+        {
+          name: 'client-app',
+          type: 'module',
+          exports: { '.': './src/index.ts' },
+          repository: 'https://github.com/jdoe-org/client-app',
+          description: 'Neutral product description',
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    const cleaned = await runCli(['check'], productRoot, {
+      XDG_CONFIG_HOME: xdgHome,
+    });
+    expect(cleaned.code, `${cleaned.out}\n${cleaned.err}`).toBe(0);
+    expect(cleaned.out).toContain('✅ quality:');
+
+    // 5. Paired -dev declaring rules.privateNames to a missing file fails closed.
+    await writeFile(
+      path.join(devRoot, '.passport.json'),
+      `${JSON.stringify(
+        {
+          schemaVersion: 1,
+          identity: {
+            repositoryId: 'jdoe-org/client-app-dev',
+            project: 'client-app',
+            policy: 'own-private',
+          },
+          source: {
+            repositoryId: 'jdoe-org/client-app',
+            policy: 'client-source',
+            documentationRoot: 'docs',
+          },
+          rules: {
+            privateNames: 'tools/missing-private-names.txt',
+          },
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    const missingDeclared = await runCli(['check'], productRoot, {});
+    expect(missingDeclared.code).toBe(1);
+    expect(missingDeclared.err).toContain('private-names-file-missing');
   });
 });

@@ -1,6 +1,7 @@
 import type { z } from 'zod';
 import { readPassport } from './passport.ts';
 import type {
+  AiProvidersPolicySchema,
   BiomeProfileSchema,
   RepositoryBoundariesSchema,
 } from './passport-rules-schema.ts';
@@ -25,6 +26,10 @@ export type PolicyDeclaration = {
   /** Rule file name to the reason it is deferred; every other shipped rule applies. */
   readonly deferred: Readonly<Record<string, string>>;
   readonly boundaries: z.infer<typeof RepositoryBoundariesSchema>;
+  /** Opt-in physical AI provider boundary (`rules.aiProviders`), when declared by the repository. */
+  readonly aiProviders?: z.infer<typeof AiProvidersPolicySchema>;
+  /** Repository-relative paths declared in `rules.scan.outside`, exempted from opt-in `aiProviders` checks. */
+  readonly scanOutside?: readonly string[];
 };
 
 const NO_BOUNDARIES: z.infer<typeof RepositoryBoundariesSchema> = {
@@ -48,7 +53,8 @@ export function policyFromDeclaration(declaration: Passport): PolicyDeclaration 
   if (
     rules?.deferred === undefined &&
     rules?.boundaries === undefined &&
-    rules?.biomeProfile === undefined
+    rules?.biomeProfile === undefined &&
+    rules?.aiProviders === undefined
   )
     return null;
   if (rules?.biomeProfile === undefined) {
@@ -56,10 +62,13 @@ export function policyFromDeclaration(declaration: Passport): PolicyDeclaration 
       `${PASSPORT_FILE} declares repository policy without rules.biomeProfile. Choose core or strict.`,
     );
   }
+  const scanOutside = rules?.scan?.outside?.map((entry) => entry.path);
   return {
     biomeProfile: rules.biomeProfile,
     deferred: rules?.deferred ?? {},
     boundaries: rules?.boundaries ?? NO_BOUNDARIES,
+    ...(rules?.aiProviders === undefined ? {} : { aiProviders: rules.aiProviders }),
+    ...(scanOutside !== undefined && scanOutside.length > 0 ? { scanOutside } : {}),
   };
 }
 

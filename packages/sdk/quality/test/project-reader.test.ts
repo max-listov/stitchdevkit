@@ -1,7 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { describeProject, readProjectPicture } from 'stitchdevkit/project';
+import {
+  describeProject,
+  invalidateProjectCache,
+  readProjectPicture,
+} from 'stitchdevkit/project';
 import {
   type ProjectDescription,
   ProjectDescriptionSchema,
@@ -11,10 +15,11 @@ import { requireProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { sha256Hex } from '../../src/canonical-json.ts';
 import { moduleSpecifiers } from '../../src/module-specifiers.ts';
-import { createFileMemory } from '../src/project/file-memory.ts';
+import { createFileMemory, statOf } from '../src/project/file-memory.ts';
 import {
   createProjectReader,
   machineSource,
+  type ProjectReaderOptions,
   type ProjectSource,
 } from '../src/project/reader.ts';
 
@@ -125,6 +130,7 @@ describe('the project of a directory', () => {
     expect(await projectOf(source)).toBeNull();
     expect(await projectOf(folder)).toBeNull();
     await passport(second, declares('atlas'));
+    invalidateProjectCache(second);
     expect(await projectOf(source)).toBe('atlas');
   });
 
@@ -138,6 +144,7 @@ describe('the project of a directory', () => {
     await passport(work, {
       identity: { repositoryId: 'acme/atlas-work', project: 'atlas' },
     });
+    invalidateProjectCache(source);
     expect(await projectOf(source)).toBeNull();
   });
 
@@ -168,6 +175,7 @@ describe('the project of a directory', () => {
     const project = 'atlas';
     for (const refused of ['a/b', 'x'.repeat(201), '', '  ', 7, null]) {
       await passport(root, { identity: { repositoryId: 'acme/a', project: refused } });
+      invalidateProjectCache(root);
       expect(await describeProject(root)).toMatchObject({
         project: null,
         repository: 'acme/a',
@@ -175,12 +183,14 @@ describe('the project of a directory', () => {
     }
     for (const text of ['[]', 'null', '{ not json', '{"identity": 3}']) {
       await passport(root, text);
+      invalidateProjectCache(root);
       expect(await describeProject(root)).toEqual(NOTHING);
     }
     await passport(
       root,
       `{ // a comment\n "identity": ${JSON.stringify({ project, role: 'newer-role' })}, "rules": {"unknown": 1}, "presentation": {"version": 9} }`,
     );
+    invalidateProjectCache(root);
     expect(await describeProject(root)).toMatchObject({
       project,
       checkouts: [{ role: 'newer-role' }],
@@ -206,6 +216,7 @@ describe('the repository of a checkout', () => {
       'origin',
       'https://example.com/acme/moved',
     );
+    invalidateProjectCache(tree);
     expect((await describeProject(tree)).repository).toBe('acme/moved');
 
     const module = path.join(root, 'module');
@@ -242,6 +253,7 @@ describe('the repository of a checkout', () => {
         identity: { repositoryId: 'group/work', project: 'atlas' },
         source: { repositoryId },
       });
+      invalidateProjectCache(root);
       expect(await projectOf(source)).toBe(project);
     }
   });
@@ -386,9 +398,10 @@ describe('the face of a project', () => {
 });
 
 describe('what a second call costs and what it sees', () => {
-  /** The machine's source with every read counted. */
-  function counted() {
+  /** The machine's source with every read and stat counted. */
+  function counted(options: ProjectReaderOptions = {}) {
     const reads: string[] = [];
+    const stats: string[] = [];
     const source: ProjectSource = {
       names: (directory) => {
         reads.push(`names ${directory}`);
@@ -407,7 +420,14 @@ describe('what a second call costs and what it sees', () => {
         return machineSource.picture(input);
       },
     };
-    return { reads, reader: createProjectReader(source) };
+    const reader = createProjectReader(source, {
+      ...options,
+      stat: (file) => {
+        stats.push(file);
+        return (options.stat ?? statOf)(file);
+      },
+    });
+    return { reads, stats, reader };
   }
 
   test('a call that finds nothing changed reads nothing and starts no process', async () => {
@@ -415,22 +435,110 @@ describe('what a second call costs and what it sees', () => {
       presentation: { version: 1, asset: 'face.png' },
     });
     await writeFile(path.join(work, 'face.png'), PNG);
-    const { reads, reader } = counted();
+    const { reads, stats, reader } = counted();
     const pass = () => Promise.all([source, work, folder].map(reader.describe));
     // sleeps: the window in which a file changed this recently is read again on purpose.
     await Bun.sleep(80);
     const first = await pass();
     expect(reads.filter((read) => read.startsWith('git '))).toHaveLength(1);
     expect(reads).toContain('picture face.png');
+    expect(stats.length).toBeGreaterThan(0);
     reads.length = 0;
+    stats.length = 0;
     expect(await pass()).toEqual(first);
     expect(reads).toEqual([]);
+    expect(stats).toEqual([]);
 
-    // The control: a rewritten passport is read again, and only it.
+    // The control: after invalidation, a rewritten passport is read again, and only it.
     const declaration = path.join(work, '.passport.json');
     await writeFile(declaration, `${await readFile(declaration, 'utf8')}\n`);
+    reader.invalidate(work);
     await pass();
     expect(new Set(reads)).toEqual(new Set([`text ${declaration}`]));
+  });
+
+  test('repeated calls within TTL execute zero statSync (red control against uncached mode)', async () => {
+    const { folder, source, work } = await pair();
+    const absent = path.join(folder, 'does-not-exist');
+    // Populate sibling folders without .git or .passport.json to exercise negative caching in halvesIn/isCheckout.
+    await Promise.all(
+      Array.from({ length: 20 }, (_, i) => mkdir(path.join(folder, `plain-${i}`))),
+    );
+
+    let clock = 10_000;
+    const cached = counted({ ttlMs: 5_000, now: () => clock });
+    const first = await cached.reader.describe(source);
+    expect(first.project).toBe('atlas');
+    expect(await cached.reader.describe(absent)).toEqual(NOTHING);
+    const initialStats = cached.stats.length;
+    expect(initialStats).toBeGreaterThan(40);
+
+    // Within TTL: repeated queries to the checkout, its sibling, parent folder and absent path make zero stat calls.
+    cached.stats.length = 0;
+    for (let i = 0; i < 10; i += 1) {
+      expect((await cached.reader.describe(source)).project).toBe('atlas');
+      expect((await cached.reader.describe(absent)).project).toBeNull();
+    }
+    expect(cached.stats).toHaveLength(0);
+
+    // Negative/red control: disabling TTL repeats dozens of statSync calls on every single pass.
+    const uncached = counted({ ttlMs: 0, now: () => clock });
+    await uncached.reader.describe(source);
+    uncached.stats.length = 0;
+    for (let i = 0; i < 10; i += 1) {
+      await uncached.reader.describe(source);
+      await uncached.reader.describe(absent);
+    }
+    expect(uncached.stats.length).toBeGreaterThanOrEqual(initialStats * 5);
+
+    // After TTL expires, statSync runs again and picks up filesystem changes.
+    await passport(work, {
+      identity: { repositoryId: 'acme/atlas-work', project: 'cedar' },
+      source: { repositoryId: 'acme/atlas' },
+    });
+    clock += 5_001;
+    cached.stats.length = 0;
+    expect((await cached.reader.describe(source)).project).toBe('cedar');
+    expect(cached.stats.length).toBeGreaterThan(0);
+  });
+
+  test('scoped invalidation refreshes affected siblings without evicting unrelated projects, and cache stays bounded', async () => {
+    const root = await tempRoot('project-reader-invalidate-');
+    const alpha = await checkout(path.join(root, 'alpha/repo'), {
+      identity: { repositoryId: 'acme/alpha', project: 'alpha' },
+    });
+    const beta = await checkout(path.join(root, 'beta/repo'), {
+      identity: { repositoryId: 'acme/beta', project: 'beta' },
+    });
+
+    const clock = 20_000;
+    const { stats, reader } = counted({ ttlMs: 5_000, now: () => clock });
+    expect((await reader.describe(alpha)).project).toBe('alpha');
+    expect((await reader.describe(beta)).project).toBe('beta');
+
+    await passport(alpha, {
+      identity: { repositoryId: 'acme/alpha', project: 'alpha-two' },
+    });
+    reader.invalidate(alpha);
+    stats.length = 0;
+    expect((await reader.describe(beta)).project).toBe('beta');
+    expect(stats).toHaveLength(0);
+    expect((await reader.describe(alpha)).project).toBe('alpha-two');
+    expect(stats.length).toBeGreaterThan(0);
+
+    // Bounded size control: visiting more directories than maxEntries evicts older entries instead of growing unbounded.
+    const bounded = counted({ ttlMs: 5_000, maxEntries: 6, now: () => clock });
+    const many = Array.from({ length: 15 }, (_, i) => path.join(root, `absent-${i}`));
+    for (const dir of many) await bounded.reader.describe(dir);
+    bounded.stats.length = 0;
+    // The newest entry stays cached; the oldest entry was evicted and must re-stat.
+    const newest = many.at(-1);
+    const oldest = many[0];
+    if (newest === undefined || oldest === undefined) throw new Error('expected paths');
+    await bounded.reader.describe(newest);
+    expect(bounded.stats).toHaveLength(0);
+    await bounded.reader.describe(oldest);
+    expect(bounded.stats.length).toBeGreaterThan(0);
   });
 
   test('an answer git did not give is asked for again', async () => {
@@ -453,9 +561,10 @@ describe('what a second call costs and what it sees', () => {
     });
   });
 
-  test('a rewritten passport, picture and a new neighbour are seen by the next call', async () => {
+  test('a rewritten passport, picture and a new neighbour are seen after invalidation', async () => {
     const { folder, source, work } = await pair();
     await rm(work, { recursive: true });
+    invalidateProjectCache(folder);
     expect(await projectOf(source)).toBeNull();
     // Same size and written at once, so only the change itself can tell them apart.
     for (const project of ['atlas', 'borea', 'cedar', 'delta']) {
@@ -464,6 +573,7 @@ describe('what a second call costs and what it sees', () => {
         source: { repositoryId: 'acme/atlas' },
         presentation: { version: 1, asset: 'face.png' },
       });
+      invalidateProjectCache(work);
       expect(await projectOf(source)).toBe(project);
     }
     const picture = path.join(work, 'face.png');
@@ -471,11 +581,13 @@ describe('what a second call costs and what it sees', () => {
     for (const bytes of [PNG, OTHER, PNG]) {
       await writeFile(path.join(work, 'next.png'), bytes);
       await rename(path.join(work, 'next.png'), picture);
+      invalidateProjectCache(work);
       expect(await shown()).toBe(sha256Hex(bytes));
     }
     expect(await readProjectPicture(source, sha256Hex(OTHER))).toBeNull();
     expect(await readProjectPicture(source, sha256Hex(PNG))).not.toBeNull();
     await git('-C', source, 'remote', 'set-url', 'origin', 'git@example.com:acme/x.git');
+    invalidateProjectCache(source);
     expect(await describeProject(source)).toMatchObject({
       project: null,
       repository: 'acme/x',

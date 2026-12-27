@@ -16,6 +16,7 @@ import {
 import { ProjectPresentationSchema } from './passport-presentation-schema.ts';
 import { refinePassport } from './passport-refinements.ts';
 import {
+  AiProvidersPolicySchema,
   BiomeProfileSchema,
   DeferredRulesSchema,
   DependenciesPolicySchema,
@@ -236,6 +237,14 @@ export const PassportRulesSchema = z.strictObject({
   dependencies: DependenciesPolicySchema.optional(),
   /** Optional opt-in strict-signal boundaries for external readers and collectors. */
   strictSignals: StrictSignalsProfileSchema.optional(),
+  /** Optional opt-in physical boundary confining AI provider SDKs, URLs and model heuristics to declared gatewayPaths. */
+  aiProviders: AiProvidersPolicySchema.optional(),
+  /**
+   * Repository-relative path to a newline-delimited private-names dictionary file inside a
+   * private (`own-private`) workspace, automatically picked up when scanning its paired public
+   * or client source checkout.
+   */
+  privateNames: RepositoryRelativePathSchema.optional(),
   /** Message catalogs whose locales must hold the same keys. */
   i18n: I18nDeclarationSchema.optional(),
   biomeProfile: BiomeProfileSchema.optional(),
@@ -357,6 +366,17 @@ export const PassportSchema = PassportShape.superRefine((declaration, context) =
       path: ['identity', 'policy'],
       message:
         'cannot be client-source in a client repository passport; omit identity.policy here and declare source.policy "client-source" only in the paired private workspace passport',
+    });
+  }
+  if (
+    declaration.rules?.privateNames !== undefined &&
+    declaration.identity.policy !== 'own-private'
+  ) {
+    context.addIssue({
+      code: 'custom',
+      path: ['rules', 'privateNames'],
+      message:
+        'cannot be declared in a public or client repository passport; keep private-names dictionaries in the paired own-private workspace or in $XDG_CONFIG_HOME/devkit/private-names.txt',
     });
   }
   /*

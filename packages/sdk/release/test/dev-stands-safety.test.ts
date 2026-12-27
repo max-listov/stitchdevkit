@@ -1,7 +1,19 @@
 import { describe, expect, test } from 'bun:test';
-import { chmod, mkdir, readFile, symlink, utimes, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import {
+  chmod,
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import path from 'node:path';
 import {
+  requireProcess,
   spawnUnderTest,
   stopProcessGroup,
 } from '../../../../test/fixtures/run-process.ts';
@@ -22,7 +34,14 @@ import {
   unpinDevStand,
 } from '../src/node/dev-stands/policy-store.ts';
 import { readNodeDevStands } from '../src/node/dev-stands/read.ts';
-import { validateRecoverablePath } from '../src/node/dev-stands/recoverable-path-validation.ts';
+import {
+  DEV_STAND_PARKING_PREFIX,
+  validateRecoverablePath,
+} from '../src/node/dev-stands/recoverable-path-validation.ts';
+import {
+  removeParkingLeftovers,
+  removeRecoverablePaths,
+} from '../src/node/dev-stands/recoverable-paths.ts';
 import { NodeCliUsageError } from '../src/node/release/cli-arguments.ts';
 import { NODE_SETTINGS_FILE } from '../src/node/settings/places.ts';
 import { admitRun } from '../src/run/admission.ts';
@@ -850,5 +869,240 @@ describe('dev stands path safety and fail-closed guards', () => {
       action: 'skipped-unknown',
       detail: 'recoverable-path-symlink',
     });
+  });
+
+  test('parking in a real git repository keeps git status clean between rename and rm, across crash, and after sweep', async () => {
+    const gitStatus = (repoDir: string) =>
+      requireProcess(['git', '-C', repoDir, 'status', '--porcelain'], repoDir, {
+        exact: true,
+      });
+    const initCommittedRepo = async (repoDir: string) => {
+      await requireProcess(['git', '-C', repoDir, 'init', '-q'], repoDir);
+      await requireProcess(
+        ['git', '-C', repoDir, 'config', 'user.email', 'test@example.com'],
+        repoDir,
+      );
+      await requireProcess(
+        ['git', '-C', repoDir, 'config', 'user.name', 'Test User'],
+        repoDir,
+      );
+      await writeFile(path.join(repoDir, '.gitignore'), 'node_modules/\n');
+      await requireProcess(['git', '-C', repoDir, 'add', '.'], repoDir);
+      await requireProcess(
+        ['git', '-C', repoDir, 'commit', '-q', '-m', 'initial'],
+        repoDir,
+      );
+    };
+
+    const root = await tempRoot('dev-stands-git-clean-');
+    const projectRoot = path.join(root, 'demo-stand');
+    const fixture = await createNodeFixture({
+      projectRoot,
+      lifecycle: { recoverablePaths: ['node_modules', 'apps/web/node_modules'] },
+    });
+    await mkdir(path.join(projectRoot, 'apps/web/node_modules/nested'), {
+      recursive: true,
+    });
+    await writeFile(
+      path.join(projectRoot, 'apps/web/node_modules/nested/file.txt'),
+      'nested-payload\n',
+    );
+    await initCommittedRepo(projectRoot);
+    expect(await gitStatus(projectRoot)).toBe('');
+
+    const canonicalProject = await realpath(projectRoot);
+    const canonicalStateRoot = await realpath(fixture.stateRoot);
+    const scopeKey = createHash('sha256')
+      .update(canonicalProject)
+      .digest('hex')
+      .slice(0, 16);
+    const expectedParkingDir = path.join(
+      canonicalStateRoot,
+      'dev-stands',
+      'parking',
+      scopeKey,
+    );
+
+    const observedDuringWindow: Array<{ stagedRealPath: string; status: string }> = [];
+    const parked = await parkDevStand({
+      procRoot: NO_PROCESSES,
+      standId: 'demo-stand',
+      profileFile: fixture.profileFile,
+      systemdUnitDir: fixture.unitDir,
+      roleOptions: fixture.roleOptions,
+      treeProbes: {
+        readEntryStat: async (targetPath) => {
+          const stat = await lstat(targetPath);
+          if (
+            targetPath.includes(DEV_STAND_PARKING_PREFIX) &&
+            path.basename(targetPath).startsWith(DEV_STAND_PARKING_PREFIX)
+          ) {
+            const stagedRealPath = await realpath(targetPath);
+            observedDuringWindow.push({
+              stagedRealPath,
+              status: await gitStatus(projectRoot),
+            });
+            const rootEntries = await readdir(projectRoot);
+            expect(
+              rootEntries.some((entry) => entry.startsWith(DEV_STAND_PARKING_PREFIX)),
+            ).toBe(false);
+          }
+          return stat;
+        },
+      },
+    });
+    expect(parked.state).toBe('cold');
+    expect(observedDuringWindow).toHaveLength(2);
+    for (const observation of observedDuringWindow) {
+      expect(observation.status).toBe('');
+      expect(
+        observation.stagedRealPath.startsWith(`${expectedParkingDir}${path.sep}`),
+      ).toBe(true);
+      expect(
+        observation.stagedRealPath.startsWith(`${canonicalProject}${path.sep}`),
+      ).toBe(false);
+    }
+    expect(await gitStatus(projectRoot)).toBe('');
+    expect(await Bun.file(expectedParkingDir).exists()).toBe(false);
+
+    // Simulate an interrupted park (crash right between rename and rm): git status must stay empty
+    // and the next sweepIdleDevStands must reclaim the staged tree outside the repository.
+    await mkdir(path.join(projectRoot, 'node_modules/pkg'), { recursive: true });
+    await writeFile(
+      path.join(projectRoot, 'node_modules/pkg/data.txt'),
+      'crash-recovery-payload\n',
+    );
+    expect(await gitStatus(projectRoot)).toBe('');
+
+    let crashedStagedRealPath = '';
+    await expect(
+      parkDevStand({
+        procRoot: NO_PROCESSES,
+        standId: 'demo-stand',
+        profileFile: fixture.profileFile,
+        systemdUnitDir: fixture.unitDir,
+        roleOptions: fixture.roleOptions,
+        treeProbes: {
+          readEntryStat: async (targetPath) => {
+            if (
+              targetPath.includes(DEV_STAND_PARKING_PREFIX) &&
+              path.basename(targetPath).startsWith(DEV_STAND_PARKING_PREFIX)
+            ) {
+              crashedStagedRealPath = await realpath(targetPath);
+              expect(await gitStatus(projectRoot)).toBe('');
+              throw new Error('simulated-park-crash-before-rm');
+            }
+            return await lstat(targetPath);
+          },
+        },
+      }),
+    ).rejects.toThrow('simulated-park-crash-before-rm');
+
+    expect(crashedStagedRealPath.startsWith(`${expectedParkingDir}${path.sep}`)).toBe(
+      true,
+    );
+    expect(
+      await Bun.file(path.join(crashedStagedRealPath, 'pkg/data.txt')).exists(),
+    ).toBe(true);
+    expect(await Bun.file(path.join(projectRoot, 'node_modules')).exists()).toBe(false);
+    expect(await gitStatus(projectRoot)).toBe('');
+
+    const swept = await sweepIdleDevStands({
+      procRoot: NO_PROCESSES,
+      profileFile: fixture.profileFile,
+      systemdUnitDir: fixture.unitDir,
+      roleOptions: fixture.roleOptions,
+    });
+    expect(swept.actions).toEqual([
+      {
+        standId: 'demo-stand',
+        action: 'already-cold',
+        detail: expect.stringContaining('an interrupted park left behind'),
+      },
+    ]);
+    expect(
+      await Bun.file(path.join(crashedStagedRealPath, 'pkg/data.txt')).exists(),
+    ).toBe(false);
+    expect(await gitStatus(projectRoot)).toBe('');
+
+    // Without stateRoot: a monorepo stand stages outside the outermost Git root, and when that
+    // parent slot is blocked (e.g., pre-existing symlink/file) falls back cleanly to `.git/devkit-parking`.
+    const monoBase = await tempRoot('dev-stands-git-fallbacks-');
+    const monoRepo = path.join(monoBase, 'monorepo');
+    const appDir = path.join(monoRepo, 'apps/web');
+    await mkdir(path.join(appDir, 'node_modules/pkg'), { recursive: true });
+    await writeFile(path.join(appDir, 'index.ts'), 'export const app = 1;\n');
+    await writeFile(path.join(appDir, 'node_modules/pkg/a.txt'), 'mono-payload\n');
+    await initCommittedRepo(monoRepo);
+    expect(await gitStatus(monoRepo)).toBe('');
+
+    const canonicalApp = await realpath(appDir);
+    const canonicalMonoRepo = await realpath(monoRepo);
+    const canonicalMonoBase = await realpath(monoBase);
+    const appScopeKey = createHash('sha256')
+      .update(canonicalApp)
+      .digest('hex')
+      .slice(0, 16);
+    const parentStageDir = path.join(
+      canonicalMonoBase,
+      `.devkit-parking-stage-${appScopeKey}`,
+    );
+
+    let tier2Staged = '';
+    await removeRecoverablePaths(appDir, ['node_modules'], {
+      readEntryStat: async (targetPath) => {
+        const stat = await lstat(targetPath);
+        if (
+          targetPath.includes(DEV_STAND_PARKING_PREFIX) &&
+          path.basename(targetPath).startsWith(DEV_STAND_PARKING_PREFIX)
+        ) {
+          tier2Staged = await realpath(targetPath);
+          expect(await gitStatus(monoRepo)).toBe('');
+        }
+        return stat;
+      },
+    });
+    expect(tier2Staged.startsWith(`${parentStageDir}${path.sep}`)).toBe(true);
+    expect(tier2Staged.startsWith(`${canonicalMonoRepo}${path.sep}`)).toBe(false);
+    expect(await Bun.file(parentStageDir).exists()).toBe(false);
+    expect(await gitStatus(monoRepo)).toBe('');
+
+    // Block the parent staging slot with a regular file so staging must fall through to `.git/devkit-parking`.
+    await writeFile(parentStageDir, 'occupied\n');
+    await mkdir(path.join(appDir, 'node_modules/pkg'), { recursive: true });
+    await writeFile(path.join(appDir, 'node_modules/pkg/b.txt'), 'gitdir-payload\n');
+    const gitParkingDir = path.join(
+      canonicalMonoRepo,
+      '.git',
+      'devkit-parking',
+      appScopeKey,
+    );
+
+    let tier3Staged = '';
+    await expect(
+      removeRecoverablePaths(appDir, ['node_modules'], {
+        readEntryStat: async (targetPath) => {
+          if (
+            targetPath.includes(DEV_STAND_PARKING_PREFIX) &&
+            path.basename(targetPath).startsWith(DEV_STAND_PARKING_PREFIX)
+          ) {
+            tier3Staged = await realpath(targetPath);
+            expect(await gitStatus(monoRepo)).toBe('');
+            throw new Error('simulated-tier3-crash');
+          }
+          return await lstat(targetPath);
+        },
+      }),
+    ).rejects.toThrow('simulated-tier3-crash');
+    expect(tier3Staged.startsWith(`${gitParkingDir}${path.sep}`)).toBe(true);
+    expect(await gitStatus(monoRepo)).toBe('');
+
+    const reclaimed = await removeParkingLeftovers(appDir, ['node_modules']);
+    expect(reclaimed).toBeGreaterThan(0);
+    expect(await Bun.file(path.join(tier3Staged, 'pkg/b.txt')).exists()).toBe(false);
+    expect(
+      await Bun.file(path.join(canonicalMonoRepo, '.git/devkit-parking')).exists(),
+    ).toBe(false);
+    expect(await gitStatus(monoRepo)).toBe('');
   });
 });

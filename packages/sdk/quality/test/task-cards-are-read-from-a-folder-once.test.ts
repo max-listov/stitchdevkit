@@ -137,3 +137,63 @@ test('a repository without a backlog has no tasks', async () => {
     passportError: null,
   });
 });
+
+test('cached task cards detach sliced strings and do not retain full markdown bodies in JSC heap', async () => {
+  const root = await roots('task-cards-heap-');
+  const doneDir = path.join(root, 'docs/backlog/done');
+  await mkdir(doneDir, { recursive: true });
+  const count = 300;
+  const bodySize = 150_000;
+  const pad = 'p'.repeat(bodySize);
+  const files = Array.from(
+    { length: count },
+    (_, i) => `2026-12-01-item-${String(i).padStart(4, '0')}.md`,
+  );
+  await Promise.all(files.map((name) => Bun.write(path.join(doneDir, name), 'x')));
+
+  const measureHeap = () => {
+    Bun.gc(true);
+    Bun.gc(true);
+    return process.memoryUsage().heapUsed;
+  };
+
+  // Negative/red control: keeping short slices of 150 KB strings without detaching pins ~45 MB in JSC.
+  const controlBefore = measureHeap();
+  let pinnedSlices: string[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const raw = `title: Pinned slice entry number ${i} long enough\n${pad}${i}`;
+    pinnedSlices.push(raw.slice(7, 45));
+  }
+  const pinnedDelta = measureHeap() - controlBefore;
+  expect(pinnedSlices).toHaveLength(count);
+  pinnedSlices = [];
+  measureHeap();
+  expect(pinnedDelta).toBeGreaterThan(20 * 1024 * 1024);
+
+  // Positive check: reading 300 large markdown tasks (1-line header, body heading, and YAML header)
+  // through createTaskCardReader retains only the detached card fields, not the ~45 MB markdown bodies.
+  const reader = createTaskCardReader({
+    vocabulary: 'en',
+    readText: async (file) => {
+      const idx = Number(path.basename(file).slice(-7, -3));
+      const kind = idx % 3;
+      if (kind === 0) {
+        return `---\ntitle: Single line header title ${idx} long enough\n---\n\n${pad}${idx}\n`;
+      }
+      if (kind === 1) {
+        return `---\nstatus: done\ncreated: 2026-12-01 10:00 +04:00\n---\n\n# Body heading title ${idx} long enough\n\n${pad}${idx}\n`;
+      }
+      return `---\ntitle: "YAML header title ${idx} long enough" # comment\nstatus: done\ncreated: 2026-12-01 10:00 +04:00\ncompleted: 2026-12-01 12:00 +04:00\n---\n\n## Plan\n- [x] finished\n\n${pad}${idx}\n`;
+    },
+  });
+
+  const beforeCards = measureHeap();
+  const result = await reader.read(root, { stages: ['done'] });
+  const afterCards = measureHeap();
+  expect(result.cards).toHaveLength(count);
+  expect(result.cards[0]?.title).toBe('Single line header title 0 long enough');
+  expect(result.cards[1]?.title).toBe('Body heading title 1 long enough');
+  expect(result.cards[2]?.title).toBe('YAML header title 2 long enough');
+  expect(result.cards[2]?.completed).toBe('2026-12-01 12:00 +04:00');
+  expect(afterCards - beforeCards).toBeLessThan(12 * 1024 * 1024);
+});
