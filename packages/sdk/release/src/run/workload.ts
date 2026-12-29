@@ -9,7 +9,7 @@ import {
   commandText,
   runFiniteCommand,
 } from '../../../src/command.ts';
-import { measureDirectoryBytes } from '../../../src/directory-bytes.ts';
+import { measureLiveDirectoryBytes } from '../../../src/directory-bytes.ts';
 import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
 import type { ManagedInstall } from '../build/managed-install-contract.ts';
@@ -19,7 +19,7 @@ import {
   type NodeRunWait,
   standInNodeLine,
 } from '../node/run-line.ts';
-import { readNodeRunPolicy } from '../node/run-policy.ts';
+import { deliveryLimitMs, readNodeRunPolicy } from '../node/run-policy.ts';
 import { readNodeRunPriority } from '../node/run-priorities.ts';
 import { NodeStateLockTimeoutError } from '../node/state-lock.ts';
 import { passportProjectOf } from '../product/passport-project.ts';
@@ -262,7 +262,7 @@ export async function runNodeWorkload(
       reason: 'run-workload-cache-undeclared',
       detail: 'Cache access requires the node-owned installCacheRoot.',
     };
-  const scratchBytes = await measureDirectoryBytes(input.scratchRoot, { mode: 'live' });
+  const scratchBytes = await measureLiveDirectoryBytes(input.scratchRoot);
   if (scratchBytes > envelope.budget.scratchMb * 1024 * 1024)
     return {
       status: 'refused',
@@ -276,6 +276,7 @@ export async function runNodeWorkload(
     admitRun({
       stateRoot,
       concurrentRuns: policy.concurrentRuns,
+      deliveryLimitMs: deliveryLimitMs(node.policyDirectory),
       label: input.label,
       cwd: input.cwd,
       ...(waitId === undefined ? {} : { waitId }),

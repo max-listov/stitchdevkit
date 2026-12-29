@@ -1,7 +1,13 @@
 engine biome(1.0)
 language js(typescript, jsx)
 
-JsFormalParameter() as $parameter where {
-  $parameter <: r"[\s\S]*=\s*(?:(?:EMPTY|ZERO|FALLBACK|UNKNOWN|BLANK|NOOP|NULL)_[A-Z0-9_]+|(?:make|create|build)Empty[A-Za-z0-9_]*\([\s\S]*\))\s*$",
-  register_diagnostic(span=$parameter, message="Require the domain value instead of hiding a missing argument behind an empty default.")
+// Most files hold none of the text this rule is about, and matching the pattern against every node of a
+// file costs far more than reading the file for that text once. So the file is asked first; the text it
+// is asked for is in every place the pattern matches.
+file($body) where {
+  $body <: r"(?s).*(?:(?:EMPTY|ZERO|FALLBACK|UNKNOWN|BLANK|NOOP|NULL)_|(?:make|create|build)Empty).*",
+  $body <: contains bubble JsFormalParameter() as $parameter where {
+    $parameter <: r"[\s\S]*=\s*(?:(?:EMPTY|ZERO|FALLBACK|UNKNOWN|BLANK|NOOP|NULL)_[A-Z0-9_]+|(?:make|create|build)Empty[A-Za-z0-9_]*\([\s\S]*\))\s*$",
+    register_diagnostic(span=$parameter, message="Require the domain value instead of hiding a missing argument behind an empty default.")
+  }
 }

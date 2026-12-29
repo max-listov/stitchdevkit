@@ -2,7 +2,13 @@ import path from 'node:path';
 import type { BacklogFinding } from './backlog-contract-schema.ts';
 import { backlogFileLocation } from './backlog-file-location.ts';
 import { parseBacklogReference } from './backlog-reference.ts';
+import {
+  parentSessionAddress,
+  participantKeyOf,
+  sessionKeyOf,
+} from './participant-identity.ts';
 import { readTaskCard } from './task-card.ts';
+import { taskWorkState } from './task-check.ts';
 import { taskExecutor } from './task-executor.ts';
 import type { RelationDocument } from './task-relation-graph.ts';
 
@@ -35,6 +41,9 @@ function localRelationTargetBasename(
 }
 
 interface ActiveTask {
+  /** As the journal has it, for the report. */
+  written: string;
+  /** Who signed and its session, as keys two tasks are compared by (`sessionKeyOf`). */
   address: string;
   parent: string;
   pipeline: string | null;
@@ -100,11 +109,14 @@ export function inspectInProgressWip(input: {
     const location = backlogFileLocation(file, input.backlogRoots);
     if (location.kind !== 'task' || location.stage !== 'in-progress') continue;
     const card = readTaskCard({ file, text, vocabulary: null });
+    /* Written and waiting for a run: nobody works on it. */
+    if (taskWorkState(card) === 'checking') continue;
     const executor = taskExecutor(card.participants);
     if (executor === null) continue;
     active.set(file, {
-      address: executor.address,
-      parent: executor.session,
+      written: executor.address,
+      address: participantKeyOf(executor.address),
+      parent: sessionKeyOf(executor.address),
       pipeline: card.pipeline,
       order: card.order,
     });
@@ -163,7 +175,7 @@ export function inspectInProgressWip(input: {
   }
 
   const findings: BacklogFinding[] = [];
-  for (const [address, files] of [...byExecutor.entries()].sort(([a], [b]) =>
+  for (const [key, files] of [...byExecutor.entries()].sort(([a], [b]) =>
     a.localeCompare(b),
   )) {
     const sorted = [...files].sort();
@@ -176,7 +188,11 @@ export function inspectInProgressWip(input: {
     const ordered = [...umbrellas.slice(0, 1), ...nonUmbrella, ...umbrellas.slice(1)];
     const excess = ordered.slice(effectiveLimit);
     const first = excess[0];
-    if (first === undefined) continue;
+    const task = first === undefined ? undefined : active.get(first);
+    if (first === undefined || task === undefined) continue;
+    /* The tasks may name one session differently; the one the finding is about says how it is shown. */
+    const address =
+      key === task.parent ? parentSessionAddress(task.written) : task.written;
     findings.push({
       file: first,
       line: 1,

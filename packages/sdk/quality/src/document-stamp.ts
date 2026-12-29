@@ -9,6 +9,7 @@ import {
 } from './document-stamp-zone.ts';
 import { zoneOffset } from './document-time.ts';
 import { rewriteDocument } from './document-transaction.ts';
+import { type KeptLiveNumbers, withLiveNumbersKept } from './live-numbers.ts';
 import { declaredLayout } from './passport-content.ts';
 import { DEFAULT_FIELD_ORDER } from './repository-layout-schema.ts';
 
@@ -185,7 +186,14 @@ export async function stampDocument(input: {
   environment: StampEnvironment;
   /** Supplied by a caller that already holds it; otherwise read from the document's repository. */
   fieldOrder?: readonly string[];
-}): Promise<{ file: string; fields: StampableField[]; stamp: string; zone: StampZone }> {
+}): Promise<{
+  file: string;
+  fields: StampableField[];
+  stamp: string;
+  zone: StampZone;
+  /** What closing did with the live numbers of the document; `null` when it has none or is not closed. */
+  numbers: KeptLiveNumbers | null;
+}> {
   /* Before the document is opened: a refused name leaves the file as it was. */
   const fields = stampableFields(input.fields ?? ['updated']);
   return rewriteDocument(input, async ({ real, source }) => {
@@ -197,9 +205,13 @@ export async function stampDocument(input: {
     });
     const stamp = documentStamp(input.now ?? new Date(), zone.zone);
     const fieldOrder = input.fieldOrder ?? headerOrderOf(governing);
+    const stamped = stampFrontmatter({ source, fields, stamp, fieldOrder });
+    const { source: worded, kept: numbers } = fields.includes('completed')
+      ? await withLiveNumbersKept(stamped, input.environment)
+      : { source: stamped, kept: null };
     return {
-      source: stampFrontmatter({ source, fields, stamp, fieldOrder }),
-      result: { file: input.file, fields, stamp, zone },
+      source: worded,
+      result: { file: input.file, fields, stamp, zone, numbers },
     };
   });
 }

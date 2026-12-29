@@ -3,6 +3,7 @@ import { type BacklogStage, parseBacklogReference } from './backlog-reference.ts
 import { DATE, stampInstant } from './document-time.ts';
 import { ReleaseRequirementSchema } from './release-requirements.ts';
 import type { TaskCard } from './task-card-schema.ts';
+import { TaskCheckSchema } from './task-check.ts';
 import { TaskWaitingOnSchema } from './task-waiting-on.ts';
 
 /**
@@ -12,7 +13,7 @@ import { TaskWaitingOnSchema } from './task-waiting-on.ts';
  * names no task, or the entry cannot be read. It is neither a reason to stand nor a release.
  */
 export const TaskWaitSchema = z.strictObject({
-  source: z.enum(['depends-on', 'blocked-by', 'waiting-on']),
+  source: z.enum(['depends-on', 'blocked-by', 'waiting-on', 'checked-by']),
   state: z.enum(['holds', 'released', 'unknown']),
   reason: z.enum([
     'task-open',
@@ -25,6 +26,7 @@ export const TaskWaitSchema = z.strictObject({
     'publication-unknown',
     'declared',
     'event-passed',
+    'run-awaited',
     'unreadable',
   ]),
   /** The reference as it is written, for a dependency. */
@@ -33,6 +35,8 @@ export const TaskWaitSchema = z.strictObject({
   requirements: z.array(ReleaseRequirementSchema),
   /** The entry as it is written, for `waiting-on`. */
   waitingOn: TaskWaitingOnSchema.nullable(),
+  /** The run as it is written, for `checked-by`. */
+  check: TaskCheckSchema.nullable(),
 });
 export type TaskWait = z.infer<typeof TaskWaitSchema>;
 
@@ -56,6 +60,7 @@ export type TaskWaitSubject = Pick<
   | 'blockedBy'
   | 'waitingOn'
   | 'waitingOnErrors'
+  | 'checkedBy'
   | 'releaseRequirements'
 >;
 
@@ -85,6 +90,7 @@ function dependencyWait(
     ref,
     requirements,
     waitingOn: null,
+    check: null,
   });
   const parsed = parseBacklogReference(ref);
   const kind = parsed.ok ? parsed.reference.kind : null;
@@ -105,7 +111,7 @@ function dependencyWait(
 }
 
 /**
- * What a task waits for, in the order of its header: the tasks before it, then `waiting-on`.
+ * What a task waits for: the tasks before it, then `waiting-on`, then the runs of `checked-by`.
  *
  * A closed dependency and an event whose `until` has passed are released. A term on a person or a
  * session is a wish: they are waited for until they answer. A dependency with a release requirement is
@@ -132,6 +138,7 @@ export function taskWaits(card: TaskWaitSubject, world: TaskWaitWorld): TaskWait
         ref: null,
         requirements: [],
         waitingOn,
+        check: null,
       };
     }),
     ...[...unreadable].map(
@@ -142,7 +149,21 @@ export function taskWaits(card: TaskWaitSubject, world: TaskWaitWorld): TaskWait
         ref: null,
         requirements: [],
         waitingOn: null,
+        check: null,
       }),
     ),
+    ...card.checkedBy
+      .filter(({ passed, failed }) => passed === undefined && failed === undefined)
+      .map(
+        (check): TaskWait => ({
+          source: 'checked-by',
+          state: 'holds',
+          reason: 'run-awaited',
+          ref: null,
+          requirements: [],
+          waitingOn: null,
+          check,
+        }),
+      ),
   ];
 }

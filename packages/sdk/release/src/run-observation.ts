@@ -53,6 +53,8 @@ export {
   RunTimeSchema,
   type RunTimeStep,
   RunTimeStepSchema,
+  type UndeclaredResource,
+  UndeclaredResourceSchema,
   type UsualRunTime,
   UsualRunTimeSchema,
 } from '../../src/run-times.ts';
@@ -123,6 +125,19 @@ export {
   type NodeCiRunSnapshot,
   NodeCiRunSnapshotSchema,
 } from './run/ci-run-contract.ts';
+export {
+  type DeliverySpan,
+  DeliverySpanSchema,
+  type DeliveryStage,
+  type DeliveryStageName,
+  DeliveryStageNameSchema,
+  DeliveryStageSchema,
+  type NodeDeliveries,
+  NodeDeliveriesSchema,
+  type NodeDelivery,
+  NodeDeliverySchema,
+} from './run/delivery-contract.ts';
+export { readNodeDeliveries } from './run/delivery-store.ts';
 export {
   type NamedRunUnavailableReason,
   type NodeNamedRun,

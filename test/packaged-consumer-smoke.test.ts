@@ -1,19 +1,15 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import {
-  NODE_MULTICALL_BINARY,
-  NODE_MULTICALL_SOURCE,
-} from '../packages/sdk/release/src/host-apps/install.ts';
-import { cachedCompilation } from '../packages/sdk/release/test/fixtures/compiled-binary.ts';
+import { NODE_MULTICALL_BINARY } from '../packages/sdk/release/src/host-apps/install.ts';
 import type { ConsumerDoctorResult } from '../packages/sdk/src/doctor-schema.ts';
-import { fileSha256 } from '../packages/sdk/src/file-sha256.ts';
 import { packDevkitArtifact } from '../packages/sdk/test/fixtures/packed-devkit.ts';
 import { runPackagedCliSuiteSmoke } from '../scripts/packaged-cli-suite-smoke.ts';
 import { runPackagedConsumerSmoke } from '../scripts/packaged-consumer-smoke.ts';
 import { readInstalledDoctor } from '../scripts/packaged-suite-isolation-smoke.ts';
 import { cliSuiteFixture } from './fixtures/cli-suite.ts';
-import { requireProcess, runProcess } from './fixtures/run-process.ts';
+import { packedNodeBinary } from './fixtures/packed-node-binary.ts';
+import { runProcess } from './fixtures/run-process.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
 const tempRoot = temporaryRoots();
@@ -103,25 +99,14 @@ describe('packaged consumer smoke', () => {
       outputRoot,
       version,
       prepareNodeBinary: async ({ archivePath, packageRoot }) => {
-        const digest = (await fileSha256(archivePath)).slice(0, 16);
-        const prebuilt = path.join(smokeRoot, 'compiled', NODE_MULTICALL_BINARY);
-        await cachedCompilation({
-          name: `${NODE_MULTICALL_BINARY}-packed-${digest}-bun-${Bun.version}`,
-          destination: prebuilt,
-          compileInto: async (staged) => {
-            await requireProcess(
-              [
-                process.execPath,
-                path.join(packageRoot, 'release/src/node/commands/multicall-compile.js'),
-                path.join(packageRoot, NODE_MULTICALL_SOURCE),
-                staged,
-              ],
-              packageRoot,
-              { timeoutMs: 240_000 },
-            );
-          },
+        const destination = path.join(smokeRoot, 'compiled', NODE_MULTICALL_BINARY);
+        await packedNodeBinary({
+          archivePath,
+          installedSdkRoot: packageRoot,
+          destination,
+          onlyRun: true,
         });
-        return prebuilt;
+        return destination;
       },
     });
   }, 180_000);

@@ -32,7 +32,7 @@ export function zoneNamesIn(text: string): string[] {
 
 /**
  * The files of `packages/` the repository holds, tracked or not yet, as Git lists them: what is
- * ignored (a build a test leaves behind for a moment, `*.bun-build`) is not source, and a binary is
+ * ignored (a build a test leaves behind for a moment) is not source, and a binary is
  * not read as text.
  */
 function shippedFiles(): string[] {

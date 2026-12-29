@@ -25,14 +25,19 @@ import {
   observeAdmissionProcess,
   type ProcessInstanceProbe,
 } from './admission-process.ts';
-import { preProbeQueueWaiters, settleRunLine } from './admission-queue.ts';
-import { memoryBesideHolders, refusalInTurn } from './admission-refusal.ts';
+import {
+  keepDeliveryTurn,
+  preProbeQueueWaiters,
+  settleRunLine,
+} from './admission-queue.ts';
+import { memoryBesideHolders, readyRuns, refusalInTurn } from './admission-refusal.ts';
 import {
   type RunAdmissionRegistry,
   RunAdmissionSchema,
   readRunAdmissions,
   writeRunAdmissions,
 } from './admission-registry.ts';
+import { returnTurn, shortTurn, turnAfter, turnWithNext } from './delivery-turn.ts';
 import { recordRunArrival } from './queue-arrivals.ts';
 import {
   acquireRunHolderLease,
@@ -73,9 +78,11 @@ import {
   writeRunPlaceRecord,
 } from './run-place-record.ts';
 import { carryRaiseToHolder, standsBehindRaised, writeRunRaises } from './run-raises.ts';
+import { type WaitsOn, waitsOnHolders, waitsOnNext } from './run-waits.ts';
 import {
   askShortPlace,
   readShortPlace,
+  type ShortPlaces,
   type ShortRunRequest,
   shortPlacesOf,
   writeShortPlace,
@@ -128,6 +135,8 @@ export type RunAdmissionOutcome =
       detail: string;
       /** The run waits longer because others were raised before it (`standsBehindRaised`). */
       behindRaised?: boolean;
+      /** What it waits for, when it is a refusal the run waits out. */
+      waitsOn?: WaitsOn;
     };
 
 /** Whom the place is given to and what is known of the run, beside the admission, for whoever reads it. */
@@ -165,7 +174,7 @@ async function evaluateRunNeeds(input: {
   living: RunAdmissionRegistry['admissions'];
   line: readonly { waitId: string }[];
 }): Promise<{
-  refusal: { reason: string; detail: string } | null;
+  refusal: { reason: string; detail: string; waitsOn: WaitsOn } | null;
   busyWaiters: Set<string>;
 }> {
   const [holderNeeds, waiterNeeds] = await Promise.all([
@@ -202,10 +211,18 @@ async function evaluateRunNeeds(input: {
         })
       : null;
   if (busy !== null) {
+    const { resource, holder } = busy;
     return {
       refusal: {
         reason: 'run-admission-resource-busy',
         detail: describeBusyResource(busy),
+        waitsOn: await waitsOnHolders(
+          input.stateRoot,
+          input.living.filter(
+            ({ admissionId }) => holder.kind === 'run' && holder.id === admissionId,
+          ),
+          { resource, unregistered: holder.kind === 'external' },
+        ),
       },
       busyWaiters: new Set(),
     };
@@ -290,6 +307,68 @@ async function checkAdmissionCapacity(input: {
   return { status: 'ok', measured, cache };
 }
 
+/** The runs that can take a place now, in their order, and whose turn that makes it. */
+async function nextInLine(
+  stateRoot: string,
+  settled: Awaited<ReturnType<typeof settleRunLine>>,
+  busy: { busyWords: ReadonlySet<string>; busyWaiters: ReadonlySet<string> },
+) {
+  const { line, turn, standing } = settled;
+  const ready = readyRuns({ ...settled, ...busy });
+  const next = turnWithNext(turn, line, ready, standing);
+  return { ready, turn: await keepDeliveryTurn(stateRoot, line, turn, next) };
+}
+
+/**
+ * The refusal of a run whose turn it is not, with what it waits for: the one before it in the line, or those
+ * that hold the places. `null` when it is short and may take the place kept for such runs.
+ */
+async function refusalUnlessShort(
+  input: Pick<
+    Parameters<typeof admitRun>[0],
+    'stateRoot' | 'waitId' | 'short' | 'outOfTurn'
+  >,
+  refused: NonNullable<ReturnType<typeof refusalInTurn>>,
+  known: {
+    shortPlaces: ShortPlaces;
+    living: RunAdmissionRegistry['admissions'];
+    taken: number;
+    ready: Awaited<ReturnType<typeof nextInLine>>['ready'];
+    settled: Awaited<ReturnType<typeof settleRunLine>>;
+    busyWords: ReadonlySet<string>;
+  },
+): Promise<{
+  reason: string;
+  detail: string;
+  behindRaised: boolean;
+  waitsOn: WaitsOn;
+} | null> {
+  const { stateRoot, waitId } = input;
+  const { shortPlaces, taken, ready, settled } = known;
+  const { expected, standing } = settled;
+  const waitsFor = input.short
+    ? (shortTurn(ready, { expected, standing, waitId }) ??
+      (await askShortPlace(input.short, shortPlaces)))
+    : '';
+  if (waitsFor === null) return null;
+  const { reason, detail, next } = refused;
+  const ordinary = known.living.filter((entry) => !shortPlaces.within.includes(entry));
+  return {
+    reason,
+    detail: waitsFor === '' ? detail : `${detail} It is short, and ${waitsFor}.`,
+    /* A run above the limit holds the next place to be freed, so others wait longer for it too. */
+    behindRaised:
+      standsBehindRaised(settled.raises, waitId) ||
+      (input.outOfTurn === undefined && known.busyWords.size > 0),
+    waitsOn:
+      next === undefined
+        ? await waitsOnHolders(stateRoot, ordinary, {
+            unregistered: taken > ordinary.length,
+          })
+        : waitsOnNext(next, expected.get(next.waitId)?.deliveries ?? []),
+  };
+}
+
 /** One more short run took an ordinary place before the long run that is next. */
 async function countPassed(
   stateRoot: string,
@@ -368,6 +447,8 @@ export async function admitRun(input: {
   actor?: Actor | null;
   /** Test override for stopping an orphaned `run-places` scope when its owner PID has died. */
   stopRunPlaceScope?: StopRunPlaceScope;
+  /** How long the others let a delivery go first (the setting `delivery-wait-limit`). */
+  deliveryLimitMs?: number;
   /** Exclusive shared resources the run declares with `--needs`. */
   needs?: readonly string[];
   /** Node setting `resource-locks` mapping resource names to external `flock` lock file paths. */
@@ -407,11 +488,12 @@ export async function admitRun(input: {
     );
     input.signal?.throwIfAborted();
     const scopes = (input.liveScopes ?? []).filter((unit) => !reclaimedScopes.has(unit));
-    const { line, raises, expected } = await settleRunLine(input.stateRoot, {
+    const settled = await settleRunLine(input.stateRoot, {
       ...input,
       preProbed: preProbedWaiters,
       holders: new Set(living.map((entry) => entry.admissionId)),
     });
+    const { line, raises, expected, standing } = settled;
     const used = input.outOfTurn
       ? await readUsedWords(input.stateRoot)
       : // tolerates: a run in turn asks the words only whose wait to lengthen; a broken file stops nobody but a run that names a word.
@@ -424,7 +506,11 @@ export async function admitRun(input: {
       : null;
     if (judged !== null && 'reason' in judged) {
       await writeRunAdmissions(input.stateRoot, living);
-      return { status: 'refused', ...judged } satisfies RunAdmissionOutcome;
+      return {
+        status: 'refused',
+        ...judged,
+        waitsOn: await waitsOnHolders(input.stateRoot, living),
+      } satisfies RunAdmissionOutcome;
     }
     const needsCheck = await evaluateRunNeeds({
       stateRoot: input.stateRoot,
@@ -442,10 +528,6 @@ export async function admitRun(input: {
       await writeRunAdmissions(input.stateRoot, living);
       return { status: 'refused', ...needsCheck.refusal } satisfies RunAdmissionOutcome;
     }
-    /* A run above the limit holds the next place to be freed, so others wait longer for it too. */
-    const behindRaised =
-      standsBehindRaised(raises, input.waitId) ||
-      (input.outOfTurn === undefined && busyWords.size > 0);
     const limit = input.concurrentRuns + (input.outOfTurn ? RUNS_ABOVE_LIMIT : 0);
     const shortPlaces = shortPlacesOf({
       living,
@@ -454,6 +536,9 @@ export async function admitRun(input: {
       now: now(),
     });
     const taken = Math.max(living.length, scopes.length) - shortPlaces.within.length;
+    const { busyWaiters } = needsCheck;
+    const busy = { busyWords, busyWaiters };
+    const { ready, turn } = await nextInLine(input.stateRoot, settled, busy);
     const refusedInTurn = refusalInTurn({
       ...input,
       living,
@@ -462,20 +547,15 @@ export async function admitRun(input: {
       taken,
       line,
       raises,
-      busyWords,
-      busyWaiters: needsCheck.busyWaiters,
+      ready,
+      standing,
     });
     if (refusedInTurn !== null) {
-      const waitsFor = input.short ? await askShortPlace(input.short, shortPlaces) : '';
-      if (waitsFor !== null) {
+      const known = { shortPlaces, living, taken, ready, settled, busyWords };
+      const refusal = await refusalUnlessShort(input, refusedInTurn, known);
+      if (refusal !== null) {
         await writeRunAdmissions(input.stateRoot, living);
-        const { reason, detail } = refusedInTurn;
-        return {
-          status: 'refused',
-          reason,
-          detail: waitsFor === '' ? detail : `${detail} It is short, and ${waitsFor}.`,
-          behindRaised,
-        } satisfies RunAdmissionOutcome;
+        return { status: 'refused', ...refusal } satisfies RunAdmissionOutcome;
       }
     }
     const capacity = await checkAdmissionCapacity({
@@ -496,6 +576,7 @@ export async function admitRun(input: {
         status: 'refused',
         reason: capacity.reason,
         detail: capacity.detail,
+        waitsOn: await waitsOnHolders(input.stateRoot, living),
       } satisfies RunAdmissionOutcome;
     }
     const { measured, cache } = capacity;
@@ -546,6 +627,12 @@ export async function admitRun(input: {
           admissionId,
         ]);
       await writeRunAdmissions(input.stateRoot, [...living, entry]);
+      await keepDeliveryTurn(
+        input.stateRoot,
+        line,
+        turn,
+        turnAfter(turn, { waitId: input.waitId, admissionId, ready, standing }),
+      );
       if (refusedInTurn === null && input.short)
         await countPassed(input.stateRoot, passedByShort(line, expected));
       const carried = carryRaiseToHolder(raises, input.waitId, admissionId);
@@ -568,6 +655,7 @@ export async function admitRun(input: {
         memoryMb: entry.budget?.memoryMb ?? null,
       });
       return {
+        status: 'taken' as const,
         held: living.length + 1,
         releaseLease,
         outOfTurn: judged?.grant ?? null,
@@ -634,7 +722,10 @@ export async function releaseRun(input: {
         input.stateRoot,
         registry.admissions.filter((entry) => entry.admissionId !== input.admissionId),
       );
-      if (input.unstarted) await returnWord(input.stateRoot, input.admissionId);
+      if (input.unstarted) {
+        await returnWord(input.stateRoot, input.admissionId);
+        await returnTurn(input.stateRoot, input.admissionId);
+      }
       await removeRunPlaceRecord(input.stateRoot, input.admissionId);
       await removeRunLauncherRecord(input.stateRoot, input.admissionId);
       await removeRunHolderLease(input.stateRoot, input.admissionId);

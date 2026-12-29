@@ -27,10 +27,7 @@ export async function installedSdkConsumer(
     }),
   );
   await timedFixture('installed-sdk-install', () =>
-    requireProcess(
-      ['bun', 'install', '--ignore-scripts', '--prefer-offline', '--backend', 'copyfile'],
-      consumer,
-    ),
+    requireProcess(['bun', 'install', '--ignore-scripts', '--prefer-offline'], consumer),
   );
   return {
     root,

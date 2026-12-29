@@ -10,6 +10,7 @@ import { describeOutOfTurn, formatRunSeconds } from '../../../src/run-times.ts';
 import type { StepOutputObserver } from '../../../src/step-output.ts';
 import { resolveActorAsync } from '../actor/resolve.ts';
 import { hostAppsPlatformPaths } from '../host-apps/paths.ts';
+import { describeDeliveryName } from '../run/delivery-turn.ts';
 import { readNodeRunProgress } from '../run/node-progress.ts';
 import {
   type NodeQueueHolder,
@@ -24,6 +25,7 @@ import {
   RunRaiseSchema,
   type RunRaiseTarget,
 } from '../run/run-raises.ts';
+import { isWithinShortPlace, SHORT_RUN_SECONDS } from '../run/short-place.ts';
 import { sanitizeTerminalText } from '../terminal/terminal-presentation.ts';
 import { runNodeCommandMain } from './commands/answer.ts';
 import {
@@ -32,10 +34,11 @@ import {
   nodeOption,
   parseFixedNodeReleaseArguments,
 } from './release/cli-arguments.ts';
+import { describeRunCommand } from './run-describe-cli.ts';
 import { resolveNodeQueueState } from './run-policy.ts';
 
 const USAGE_TEXT = [
-  'usage: devkit queue [show|raise|lower] [options]    (on a node: node-run-queue)',
+  'usage: devkit queue [show|raise|lower|describe] [options]    (on a node: node-run-queue)',
   'subcommands:',
   '  show   [--json]',
   '         who holds a run place, who waits and in which order, and what is raised',
@@ -44,7 +47,9 @@ const USAGE_TEXT = [
   '         first in the line until the time is over; runs that hold a place keep it',
   '  lower  (--project <key> | --run <pid or id>) [--json]',
   '         end a raise before its time',
-  'exit: 0 done, 1 refused, 2 invalid arguments',
+  '  describe --run <pid or id> [--task <reference>]… [--steps <a,b,…>] [--json]',
+  '         say anew what a waiting run is for; what is named replaces what it named, its place in the line stays',
+  'exit: 0 done, 1 refused, 2 invalid arguments, 3 describe: the run does not wait (it has its place, or is not in the line)',
 ].join('\n');
 
 /** The answer of `node-run-queue raise|lower --json`. */
@@ -97,22 +102,33 @@ function secondsOption(options: Options): number {
 const targetName = (target: RunRaiseTarget): string =>
   target.kind === 'project' ? `project ${target.project}` : `run ${target.label}`;
 
+const elapsedOf = (holder: NodeQueueHolder, observedAt: string): number =>
+  Date.parse(observedAt) - Date.parse(holder.admittedAt);
+
+/** Whether the holder takes none of the ordinary places, as the admission counts it. */
+const isBesideOrdinary = (holder: NodeQueueHolder, observedAt: string): boolean =>
+  holder.shortPlace && isWithinShortPlace(elapsedOf(holder, observedAt));
+
 /** Why a holder did not take its place in the ordinary order, when it did not. */
-const markOf = ({ outOfTurn, raised, shortPlace }: NodeQueueHolder): string =>
-  shortPlace
-    ? ', in the short place'
+const markOf = (holder: NodeQueueHolder, observedAt: string): string => {
+  const { outOfTurn, raised, shortPlace } = holder;
+  return shortPlace
+    ? isBesideOrdinary(holder, observedAt)
+      ? ', in the short place'
+      : `, counted as a long one: it outlasted the ${SHORT_RUN_SECONDS / 60} min of the short place`
     : outOfTurn !== null
       ? `, ${describeOutOfTurn(outOfTurn)}`
       : raised !== null
         ? `, ${describeRunRaise(raised)}`
         : '';
+};
 
 const usually = (usualMs: number | null): string =>
   usualMs === null ? '' : `, usually ${formatRunSeconds(usualMs)}`;
 
 const holderUsually = (holder: NodeQueueHolder, observedAt: string): string => {
   if (holder.usualMs === null) return '';
-  const elapsedMs = Date.parse(observedAt) - Date.parse(holder.admittedAt);
+  const elapsedMs = elapsedOf(holder, observedAt);
   const pastUsual = Number.isFinite(elapsedMs) && elapsedMs >= holder.usualMs;
   return `, usually ${formatRunSeconds(holder.usualMs)}${pastUsual ? ' (past usual)' : ''}`;
 };
@@ -132,6 +148,25 @@ const waiterNeedsOf = (waiter: NodeQueueWaiter): string => {
     : '';
 };
 
+/** More names than this say less in one line; `devkit queue --json` has more. */
+const SHOWN_STEPS = 8;
+
+const stepsOf = ({
+  steps,
+  moreSteps = 0,
+}: Pick<NodeQueueWaiter, 'steps' | 'moreSteps'>): string => {
+  if (steps === undefined) return '';
+  const more = Math.max(0, steps.length - SHOWN_STEPS) + moreSteps;
+  return `: ${steps.slice(0, SHOWN_STEPS).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+};
+
+/** Whom the run is for; a run of one task says it here too, so a row answers why it is there. */
+const tasksOf = ({
+  task,
+  moreTasks = [],
+}: Pick<NodeQueueWaiter, 'task' | 'moreTasks'>): string =>
+  task === null ? '' : `, for ${[task, ...moreTasks].join(', ')}`;
+
 const activeWaitLine = (run: NodeRunProgress, observedAt: string): string => {
   const summary = summarizeRunProgress(run, new Date(observedAt));
   const named = `${run.label}${run.project === null ? '' : ` (${run.project})`}, PID ${run.pid}`;
@@ -148,6 +183,14 @@ const activeTopLevelWaits = (waits: readonly NodeRunProgress[]): NodeRunProgress
   waits.filter(
     (run) => run.kind === 'wait' && run.status === 'running' && run.parentId === null,
   );
+
+/** What a delivery that goes first changes for the run: it is its run, or waits behind one. */
+const deliveryOf = ({ goesFirstFor, behindDelivery }: NodeQueueWaiter): string =>
+  goesFirstFor !== undefined
+    ? `, goes first for ${describeDeliveryName(goesFirstFor)}`
+    : behindDelivery !== undefined
+      ? `, behind ${describeDeliveryName(behindDelivery)}: from ${behindDelivery.until} it goes before the next run of it`
+      : '';
 
 /** The line as a person reads it: holders, then the waiters in the order they get a place, plus active waits that hold no place. */
 export function renderNodeQueue(
@@ -168,14 +211,14 @@ export function renderNodeQueue(
     (raise) => !queue.waiters.some((waiter) => waiter.raised?.id === raise.id),
   );
   return [
-    `run places: ${queue.holders.filter(({ shortPlace }) => !shortPlace).length} of ${queue.concurrentRuns} held`,
+    `run places: ${queue.holders.filter((holder) => !isBesideOrdinary(holder, queue.observedAt)).length} of ${queue.concurrentRuns} held`,
     ...queue.holders.map(
       (holder) =>
-        `  runs   ${named(holder)}, since ${holder.admittedAt}${holderUsually(holder, queue.observedAt)}${holderNeedsOf(holder)}${markOf(holder)}`,
+        `  runs   ${named(holder)}${stepsOf(holder)}${tasksOf(holder)}, since ${holder.admittedAt}${holderUsually(holder, queue.observedAt)}${holderNeedsOf(holder)}${markOf(holder, queue.observedAt)}`,
     ),
     ...queue.waiters.map(
       (waiter) =>
-        `  ${String(waiter.position).padStart(2)}.    ${named(waiter)}, since ${waiter.waitingSince}${usually(waiter.usualMs)}${waiter.short ? ', short' : waiter.whyLong === null ? '' : `, long: ${waiter.whyLong}`}${waiter.expectedWaitMs === null ? '' : `, starts in about ${formatRunSeconds(waiter.expectedWaitMs)}`}, waits up to ${waiter.waitSeconds} s${waiterNeedsOf(waiter)}${waiter.earlierDevkit ? ', by the rules of an earlier DevKit' : ''}${waiter.raised ? `, ${describeRunRaise(waiter.raised)}` : ''}`,
+        `  ${String(waiter.position).padStart(2)}.    ${named(waiter)}${stepsOf(waiter)}${tasksOf(waiter)}, since ${waiter.waitingSince}${usually(waiter.usualMs)}${waiter.short ? ', short' : waiter.whyLong === null ? '' : `, long: ${waiter.whyLong}`}${waiter.expectedWaitMs === null ? '' : `, starts in about ${formatRunSeconds(waiter.expectedWaitMs)}`}, waits up to ${waiter.waitSeconds} s${waiterNeedsOf(waiter)}${waiter.earlierDevkit ? ', by the rules of an earlier DevKit' : ''}${waiter.raised ? `, ${describeRunRaise(waiter.raised)}` : ''}${deliveryOf(waiter)}`,
     ),
     ...idle.map(
       (raise) => `  raised ${targetName(raise.target)}, ${describeRunRaise(raise)}`,
@@ -215,6 +258,7 @@ export async function runNodeRunQueueCli(input: {
   profileFile?: string;
   progressRoot?: string;
   write?: (line: string) => void;
+  writeError?: (line: string) => void;
   env?: Readonly<Record<string, string | undefined>>;
   onStepOutput?: StepOutputObserver;
 }): Promise<number> {
@@ -254,6 +298,13 @@ export async function runNodeRunQueueCli(input: {
     }
     return queue.status === 'unavailable' ? 1 : 0;
   }
+  if (subcommand === 'describe')
+    return await describeRunCommand(rest, {
+      profileFile,
+      write,
+      writeError: input.writeError ?? console.error,
+      ...(input.onStepOutput ? { onStepOutput: input.onStepOutput } : {}),
+    });
   if (subcommand !== 'raise' && subcommand !== 'lower')
     throw new NodeCliUsageError(`unknown subcommand ${subcommand}\n${USAGE_TEXT}`, null);
 

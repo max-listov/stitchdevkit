@@ -8,6 +8,7 @@ import {
   UsualRunTimeSchema,
   usualRunTime,
 } from '../../../src/run-times.ts';
+import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import { resolveNodeQueueState } from '../node/run-policy.ts';
 
 /** Where the progress and the times of this node's runs are kept, for every reader of them. */
@@ -26,6 +27,10 @@ export const NodeRunHistorySchema = z.strictObject({
   runs: z.array(RunTimeSchema),
   /** Every kept run of the label, of which `runs` may be the asked part. */
   totalRuns: z.int().min(0),
+  /** When the first kept run of the label started: what ran before it is not known. */
+  oldestStartedAt: UtcInstantSchema,
+  /** The kept runs reach a bound of what is kept, so earlier ones may have been dropped. */
+  olderMayBeDropped: z.boolean(),
   /** The median of the last twenty passed runs; `null` with fewer than three. */
   usual: UsualRunTimeSchema.nullable(),
   /** Kept lines this version cannot read. */
@@ -53,6 +58,9 @@ function historyOf(
     project,
     runs: runs.reverse().slice(0, asked.limit),
     totalRuns: read.runs.length,
+    oldestStartedAt:
+      read.runs.map(({ startedAt }) => startedAt).sort()[0] ?? newest.startedAt,
+    olderMayBeDropped: read.full,
     usual: usualRunTime(read.runs),
     unreadable: read.unreadable,
   };
@@ -65,7 +73,8 @@ function historyOf(
  * and outcome of every step they declared, who started them, how long they waited and what they spent. A
  * run that was stopped or killed is among them as `aborted`; one that still runs is not. With `since` and
  * `until` an entry holds the runs of that period and an entry without one is left out. A label nobody
- * ran is an empty list; a store that cannot be read is thrown and is not an empty history.
+ * ran is an empty list; a period before every `oldestStartedAt` is not known, which is not the same as
+ * quiet, and a call without `since` tells it. A store that cannot be read is thrown and is not an empty history.
  */
 export async function readNodeRunHistory(
   input: {

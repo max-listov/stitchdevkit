@@ -5,7 +5,7 @@ import type {
   RunProgressKind,
   RunProgressVisibility,
 } from '../../../src/run-progress-contract.ts';
-import type { OutOfTurnGrant, OutOfTurnWord } from '../../../src/run-times.ts';
+import type { OutOfTurnGrant, OutOfTurnWord, RunTime } from '../../../src/run-times.ts';
 import { operatorLine } from '../engine/command-output.ts';
 import { passportProjectOf } from '../product/passport-project.ts';
 import { measureReleaseHeadroom } from '../release/headroom.ts';
@@ -17,7 +17,17 @@ import {
 import { describeRunEnvelope } from '../run/envelope.ts';
 import { resolveVerifiedRunLauncher } from '../run/launcher-origin.ts';
 import { resolveRunCwd } from '../run/run-cwd.ts';
+import {
+  firstAndMoreTasks,
+  NO_RUN_STEPS,
+  type RunDescription,
+  type RunSteps,
+  type RunTasks,
+  runTaskList,
+  writeRunDescription,
+} from '../run/run-description.ts';
 import { resolveRunActor, runInitiatorOf } from '../run/run-origin.ts';
+import { createWaitLog, type WaitsOn, waitsOnMemory } from '../run/run-waits.ts';
 import { measureAvailableMemory, ownCgroup } from '../system/cgroup-memory.ts';
 import type { HeldNodeRun, HeldQueueRun } from './held-run.ts';
 import {
@@ -42,6 +52,7 @@ import {
 } from './run-line.ts';
 import { combineFailure } from './run-place-scope.ts';
 import {
+  deliveryLimitMs,
   enterNodeRunQueue,
   nodeRunAdmission,
   nodeRunEnvelope,
@@ -79,6 +90,12 @@ export type NodeRunPlace =
       outOfTurn?: OutOfTurnGrant | null;
       /** It has the place kept for short runs. */
       shortPlace?: boolean;
+      /** What it waited for until it got this place. */
+      waited?: RunTime['waited'];
+      /** The lock files of the shared resources of the node (`resource-locks`). */
+      resourceLocks?: Readonly<Record<string, string>>;
+      /** What the run is for and will do, as it was said last while it waited. */
+      description?: RunDescription;
       release: (options?: ReleaseMemoryPauseRestoreOptions) => Promise<void>;
     };
 
@@ -104,12 +121,23 @@ export async function nodeRunHeadroomRefusal(
  * changes and once a minute, so a queue never looks like a hang.
  */
 /** One ask: a refusal that waiting can outlast (`busy`), one it cannot, or the place. */
-type PlaceAttempt = NodeRunPlace | BusyAttempt;
+type PlaceAttempt =
+  | Exclude<NodeRunPlace, { status: 'granted' }>
+  | (Extract<NodeRunPlace, { status: 'granted' }> & {
+      /** Write what the run says of itself beside its place, for whoever reads the queue. */
+      describe?: (description: RunDescription) => Promise<void>;
+    })
+  | BusyAttempt;
 
-const busyPlace = (message: string, waitsFor?: string): BusyAttempt => ({
+const busyPlace = (
+  message: string,
+  waitsFor?: string,
+  waitsOn?: WaitsOn,
+): BusyAttempt => ({
   status: 'busy',
   message,
   ...(waitsFor === undefined ? {} : { waitsFor }),
+  ...(waitsOn === undefined ? {} : { waitsOn }),
 });
 
 /** An admission the run waits out, or the refusal it ends with. */
@@ -120,17 +148,22 @@ const refusedPlace = (
     ? {
         ...busyPlace(describeRunAdmission(admission)),
         ...(admission.behindRaised ? { behindRaised: true } : {}),
+        ...(admission.waitsOn ? { waitsOn: admission.waitsOn } : {}),
       }
     : { status: 'refused', message: describeRunAdmission(admission) };
 
-/** How long it usually takes and whether it is short, as the line and the place say it. */
-const expectedOf = (known: KnownRun | undefined) =>
-  known
+/** How long it usually takes, whether it is short and what it delivers, as the line and the place say it. */
+const expectedOf = (
+  known: KnownRun | undefined,
+  deliveries: readonly string[] | undefined,
+) =>
+  known || deliveries
     ? {
         expected: {
-          usualMs: known.usualMs,
-          short: known.short !== null,
-          whyLong: known.whyLong,
+          usualMs: known?.usualMs ?? null,
+          short: (known?.short ?? null) !== null,
+          whyLong: known?.whyLong ?? null,
+          deliveries: [...(deliveries ?? [])],
         },
       }
     : {};
@@ -164,6 +197,8 @@ async function askForNodeRunPlace(input: {
   outOfTurn?: OutOfTurnWord;
   /** Shared resources the run declares with `--needs`. */
   needs?: readonly string[];
+  /** The deliveries it names, by id. */
+  deliveries?: readonly string[];
   /** What its earlier runs say of it (`knownRun`), asked where the runs are kept. */
   loadKnown?: (node: { stateRoot: string; policyDirectory: string }) => Promise<KnownRun>;
   /** Lazy memoized actor resolver shared across queue entry and poll retries. */
@@ -207,7 +242,8 @@ async function askForNodeRunPlace(input: {
     let admission: Awaited<ReturnType<typeof admitRun>>;
     try {
       admission = await admitRun({
-        ...expectedOf(known),
+        ...expectedOf(known, input.deliveries),
+        deliveryLimitMs: deliveryLimitMs(queuePolicy.policyDirectory),
         ...(known?.short && !outOfTurn
           ? { short: shortRunByItsMemory(known.short, known.shortPlaces, memoryMb) }
           : {}),
@@ -268,6 +304,9 @@ async function askForNodeRunPlace(input: {
       actor,
       outOfTurn: admission.outOfTurn,
       shortPlace: admission.shortPlace,
+      resourceLocks,
+      describe: (description) =>
+        writeRunDescription(queuePolicy.stateRoot, admission.admissionId, description),
       release: () => admission.release(),
     };
   }
@@ -298,7 +337,7 @@ async function askForNodeRunPlace(input: {
       label: input.label,
       envelope,
       promised,
-      ...expectedOf(known),
+      ...expectedOf(known, input.deliveries),
       ...(known?.short && !input.outOfTurn
         ? { short: shortRunByBudget(known.shortPlaces) }
         : {}),
@@ -359,14 +398,13 @@ async function askForNodeRunPlace(input: {
       });
       throw error;
     }
-    if (outcome.status === 'busy') {
+    if (outcome.status !== 'admitted') {
       /* Memory other runs use is given back when they end, so a run waits for it as for the place. */
+      const waitsOn = await waitsOnMemory(stateRoot, admission?.admissionId);
       await admission?.release?.({ unstarted: true });
-      return busyPlace(outcome.message, outcome.waitsFor);
-    }
-    if (outcome.status === 'refused') {
-      await admission?.release?.({ unstarted: true });
-      return { status: 'refused', message: outcome.message };
+      return outcome.status === 'busy'
+        ? busyPlace(outcome.message, outcome.waitsFor, waitsOn)
+        : { status: 'refused', message: outcome.message };
     }
     restoreStands = outcome.restore;
   }
@@ -383,11 +421,29 @@ async function askForNodeRunPlace(input: {
     wrapper: envelope.wrapper,
     memoryMb: envelope.budget.memoryMb,
     ...(admission ? { admissionId: admission.admissionId } : {}),
+    ...(admission && node
+      ? {
+          describe: (description: RunDescription) =>
+            writeRunDescription(
+              node.policy.admissionRoot ?? node.stateRoot,
+              admission.admissionId,
+              description,
+            ),
+        }
+      : {}),
     ...(stateRoot ? { progressRoot: path.join(stateRoot, 'run-progress') } : {}),
     project: input.project ?? null,
     actor,
     outOfTurn: admission?.outOfTurn ?? null,
     shortPlace: admission?.shortPlace ?? false,
+    ...(node === null
+      ? {}
+      : {
+          resourceLocks: readNodeSettings(
+            node.policyDirectory,
+            (all) => all['resource-locks'],
+          ),
+        }),
     release: async (options) => {
       let restoreError: unknown;
       let releaseError: unknown;
@@ -436,13 +492,17 @@ export async function takeNodeRunPlace(input: {
   cwd?: string | null;
   /** Typed workload kind declared by the run. */
   kind?: RunProgressKind | null;
-  task?: string | null;
+  task?: RunTasks | null;
   /** Structured actor override; resolved once via `resolveActorAsync()` by default. */
   actor?: Actor | null;
   /** The word the run asks to start out of turn by: at once, above the node's number of runs. */
   outOfTurn?: OutOfTurnWord;
   /** Shared resources the run declares with `--needs`. */
   needs?: readonly string[];
+  /** The deliveries it names, by id: one that goes first puts it before the others. */
+  deliveries?: readonly string[];
+  /** Its parts by name, which the queue shows. */
+  steps?: RunSteps;
   /** The digest of its command, by which the node knows whether it is short (`run/short-place.ts`). */
   command?: string;
   /**
@@ -488,22 +548,31 @@ export async function takeNodeRunPlace(input: {
     return known;
   };
   let plannedScope: { unit: string; manager: 'user' | 'system' } | undefined;
-  return standInNodeLine<NodeRunPlace>({
+  const said: RunDescription = {
+    tasks: runTaskList(input.task),
+    steps: input.steps ?? NO_RUN_STEPS,
+  };
+  const { task } = firstAndMoreTasks(input.task);
+  /* What was said of the run while it stood in the line, read as it leaves it. */
+  const line: { said: RunDescription | null } = { said: null };
+  const waited = createWaitLog();
+  const place = await standInNodeLine<Exclude<PlaceAttempt, BusyAttempt>>({
     label: input.label,
     ...(input.wait ? { wait: input.wait } : {}),
     report: input.report ?? operatorLine,
     ...(input.signal ? { signal: input.signal } : {}),
-    ask: (waitId, lockWaitMs) =>
-      (input.ask ?? askForNodeRunPlace)({
+    ask: async (waitId, lockWaitMs) => {
+      const attempt = await (input.ask ?? askForNodeRunPlace)({
         label: input.label,
         report: input.wait?.report ?? input.report ?? operatorLine,
         ...(waitId === undefined ? {} : { waitId }),
         project,
         cwd,
         ...(input.kind ? { kind: input.kind } : {}),
-        ...(input.task ? { task: input.task } : {}),
+        ...(task === null ? {} : { task }),
         ...(input.outOfTurn ? { outOfTurn: input.outOfTurn } : {}),
         ...(input.needs && input.needs.length > 0 ? { needs: input.needs } : {}),
+        ...(input.deliveries ? { deliveries: input.deliveries } : {}),
         loadKnown: loadKnownOnce,
         ...(input.actor === undefined
           ? { loadActor: loadActorOnce }
@@ -520,18 +589,22 @@ export async function takeNodeRunPlace(input: {
           plannedScope ??= scope;
         },
         ...(input.signal ? { signal: input.signal } : {}),
-      }),
-    enter: async (waitSeconds, lockWaitMs) =>
-      (input.queue ?? enterNodeRunQueue)({
+      });
+      if (attempt.status === 'busy') waited.waits(attempt.waitsOn);
+      return attempt;
+    },
+    enter: async (waitSeconds, lockWaitMs) => {
+      const entry = await (input.queue ?? enterNodeRunQueue)({
         label: input.label,
         waitSeconds,
         project,
         cwd,
         ...(input.kind ? { kind: input.kind } : {}),
-        ...(input.task ? { task: input.task } : {}),
+        ...(task === null ? {} : { task }),
         ...(input.outOfTurn ? { outOfTurn: input.outOfTurn } : {}),
         ...(input.needs && input.needs.length > 0 ? { needs: input.needs } : {}),
-        ...expectedOf(await known),
+        description: said,
+        ...expectedOf(await known, input.deliveries),
         ...(input.queue === undefined
           ? { actor: await loadActorOnce() }
           : input.actor === undefined
@@ -542,7 +615,15 @@ export async function takeNodeRunPlace(input: {
         ...(plannedScope === undefined ? {} : { workload: plannedScope }),
         ...(lockWaitMs === undefined ? {} : { waitMs: lockWaitMs }),
         ...(input.signal ? { signal: input.signal } : {}),
-      }),
+      });
+      if (entry === null) return null;
+      return {
+        ...entry,
+        leave: async () => {
+          line.said = await entry.leave();
+        },
+      };
+    },
     refuse: (last, waited) => ({
       status: 'refused',
       message: waited === null ? last.message : `${last.message} ${waited}`,
@@ -551,4 +632,21 @@ export async function takeNodeRunPlace(input: {
       if (outcome.status === 'granted') await outcome.release();
     },
   });
+  if (place.status !== 'granted') return place;
+  const { describe, ...granted } = { ...place, waited: waited.ended() };
+  const description = line.said ?? said;
+  if (
+    line.said !== null ||
+    description.tasks.length > 1 ||
+    description.steps.names.length > 0
+  )
+    try {
+      await describe?.(description);
+    } catch (error) {
+      await place.release().catch((releaseError: unknown) => {
+        throw combineFailure(error, releaseError, 'The run place was not given back');
+      });
+      throw error;
+    }
+  return { ...granted, description };
 }

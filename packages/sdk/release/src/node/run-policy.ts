@@ -13,6 +13,7 @@ import { type RunEnvelopeResolution, resolveRunEnvelope } from '../run/envelope.
 import type { RunBudget, RunEnvelopePolicy } from '../run/envelope-contract.ts';
 import { resolveVerifiedRunLauncher } from '../run/launcher-origin.ts';
 import { resolveRunCwd } from '../run/run-cwd.ts';
+import type { RunDescription } from '../run/run-description.ts';
 import type { RunExpected } from '../run/run-expected.ts';
 import { resolveRunActor, runInitiatorOf } from '../run/run-origin.ts';
 import { liveRunScopes } from '../run/scope-census.ts';
@@ -183,6 +184,7 @@ export async function nodeRunAdmission(
     ...(input.expected ? { expected: input.expected } : {}),
     ...(input.needs && input.needs.length > 0 ? { needs: input.needs } : {}),
     resourceLocks,
+    deliveryLimitMs: deliveryLimitMs(node.policyDirectory),
     ...(input.kind ? { kind: input.kind } : {}),
     ...(input.task ? { task: input.task } : {}),
     ...(envelope.status === 'bounded'
@@ -213,6 +215,10 @@ export async function nodeRunAdmission(
     ...(input.waitMs === undefined ? {} : { waitMs: input.waitMs }),
   });
 }
+
+/** How long a run waits before it takes the next place before a delivery (the setting `delivery-wait-limit`). */
+export const deliveryLimitMs = (policyDirectory: string): number =>
+  readNodeSettings(policyDirectory, (all) => all['delivery-wait-limit']) * 60_000;
 
 /** The active run queue configuration on this node: full Linux envelope or lightweight file-lock queue. */
 type ResolvedNodeQueueState =
@@ -286,11 +292,13 @@ export async function enterNodeRunQueue(input: {
   expected?: Omit<RunExpected, 'passed'>;
   /** Shared resources the run declares with `--needs`. */
   needs?: readonly string[];
+  /** What it is for and will do, for a caller that takes it from `leave` when the run starts. */
+  description?: RunDescription;
   memoryMb?: number;
   profileFile?: string;
   signal?: AbortSignal;
   waitMs?: number;
-}): Promise<{ waitId: string; leave: () => Promise<void> } | null> {
+}): Promise<{ waitId: string; leave: () => Promise<RunDescription | null> } | null> {
   input.signal?.throwIfAborted();
   const node = await resolveNodeQueueState(input.profileFile);
   if (!node) return null;
@@ -321,6 +329,7 @@ export async function enterNodeRunQueue(input: {
     ...(cwd === null ? {} : { cwd }),
     priority: readNodeRunPriority(project, node.policyDirectory),
     ...(envelope?.status === 'bounded' ? { budget: envelope.budget } : {}),
+    ...(input.description ? { description: input.description } : {}),
     ...(input.workload ? { workload: input.workload } : {}),
     ...(launchedBy ? { launchedBy } : {}),
     initiator: runInitiatorOf(launchedBy),

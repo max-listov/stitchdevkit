@@ -28,6 +28,19 @@ test('a test run owns a node root of its own, inside its scratch, and refuses th
   expect(root.startsWith(path.resolve(os.tmpdir()))).toBe(true);
 });
 
+test('a command with an environment of its own keeps the node root of the test', async () => {
+  const { stdout } = await runProcess(
+    [
+      'bun',
+      '-e',
+      `import { nodeTargetRoot } from ${JSON.stringify(SOURCE)}; console.log(nodeTargetRoot())`,
+    ],
+    import.meta.dir,
+    { environment: { PATH: Bun.env.PATH ?? '' } },
+  );
+  expect(stdout.trim()).toBe(nodeTargetRoot());
+});
+
 test('asking for the machine’s own root is refused when the run says so, and answered when it does not', async () => {
   expect(await resolvesIn({ refuse: true, named: null })).toBe(
     'refused=real-node-root-refused',

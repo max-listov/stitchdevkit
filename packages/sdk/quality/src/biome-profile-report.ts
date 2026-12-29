@@ -295,23 +295,25 @@ export async function inspectNextBiomeProfile(input: {
     (rule) => !rule.startsWith('preset:'),
   );
   const targetConfigPath = biomeProfileConfig(input.packageRoot, next);
-  const consumerScope = readConsumerBiomeScope(input.root, input.packageRoot);
-  let configPath = targetConfigPath;
-  let tempConfigPath: string | null = null;
+  /*
+   * The configuration stands in the project even when the project has none of its own. Biome reads the
+   * whole project around the configuration it is given: started with the one inside this package, it
+   * walked what stands around the package and failed on a directory another account keeps closed there.
+   */
+  const tempFileName = `.devkit-policy-profile-${process.pid}-${randomUUID()}.json`;
+  const configPath = join(input.root, tempFileName);
+  const document = buildProfileConfigDocument({
+    root: input.root,
+    targetConfigPath,
+    tempFileName,
+    scope: readConsumerBiomeScope(input.root, input.packageRoot) ?? {
+      files: {},
+      vcs: {},
+    },
+  });
   let result: Awaited<ReturnType<typeof runBiome>>;
   try {
-    if (consumerScope !== null) {
-      const tempFileName = `.devkit-policy-profile-${process.pid}-${randomUUID()}.json`;
-      tempConfigPath = join(input.root, tempFileName);
-      const document = buildProfileConfigDocument({
-        root: input.root,
-        targetConfigPath,
-        tempFileName,
-        scope: consumerScope,
-      });
-      await writeFile(tempConfigPath, `${JSON.stringify(document, null, 2)}\n`);
-      configPath = tempConfigPath;
-    }
+    await writeFile(configPath, `${JSON.stringify(document, null, 2)}\n`);
     result = await runBiome(
       [
         biome,
@@ -325,9 +327,7 @@ export async function inspectNextBiomeProfile(input: {
       input.root,
     );
   } finally {
-    if (tempConfigPath !== null) {
-      await rm(tempConfigPath, { force: true });
-    }
+    await rm(configPath, { force: true });
   }
   const exitCode = result.exitCode;
   const stdout = new TextDecoder().decode(result.stdout);

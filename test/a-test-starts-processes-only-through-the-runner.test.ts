@@ -9,7 +9,12 @@ import {
   type Node,
   type SourceFile,
 } from 'typescript/ast';
-import { type Finding, scanFixture, scanRepository } from './fixtures/syntax-scan.ts';
+import {
+  type Detector,
+  type Finding,
+  scanFixture,
+  scanRepository,
+} from './fixtures/syntax-scan.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
 const temp = temporaryRoots();
@@ -91,12 +96,17 @@ function inspectRawStarts(file: string, sourceFile: SourceFile): Finding[] {
   return findings;
 }
 
+const RAW_STARTING: Detector = {
+  mentions: /\bBun\b|child_process/u,
+  inspect: inspectRawStarts,
+};
+
 const scanSource = async (source: string, file?: string) =>
-  scanFixture(await temp('raw-spawn-guard-'), source, inspectRawStarts, file);
+  scanFixture(await temp('raw-spawn-guard-'), source, RAW_STARTING, file);
 
 describe('a test starts a process only through the runner', () => {
   test('no test or fixture starts a process outside the runner file', async () => {
-    const { findings, scanned } = await scanRepository(isTestFile, inspectRawStarts);
+    const { findings, scanned } = await scanRepository(isTestFile, RAW_STARTING);
     /* A guard that scanned nothing passes everything. */
     expect(scanned.size).toBeGreaterThan(500);
     expect(scanned.has(RUNNER_FILE)).toBe(true);

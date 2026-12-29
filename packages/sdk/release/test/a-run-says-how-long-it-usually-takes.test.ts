@@ -46,12 +46,18 @@ function run(
     releaseId: null,
     actor: null,
     task: null,
+    moreTasks: [],
+    deliveries: [],
     queuedAt: null,
+    waited: null,
     usage: null,
     revision: null,
     command: null,
     shortPlace: false,
     outOfTurn: null,
+    undeclaredResources: null,
+    sourcesAt: null,
+    stepsJudged: true,
     label: 'deliver',
     project: 'example',
     cwd: null,
@@ -217,12 +223,62 @@ test('a shared node keeps a file every account of its group may append to', asyn
   expect((await stat(path.join(directory, name))).mode & 0o777).toBe(0o660);
 });
 
+test('a label says since when it is kept, and whether earlier runs may have been dropped', async () => {
+  const keptAs = async (runs: RunTime[]) => {
+    const progressRoot = path.join(await tempRoot('run-times-since-'), 'run-progress');
+    const [first, ...rest] = runs;
+    if (first === undefined) throw new Error('a label has a run');
+    await keepRunTime(progressRoot, first, 'private');
+    const directory = path.join(progressRoot, 'history', 'runs');
+    const [name = ''] = await readdir(directory);
+    await appendFile(
+      path.join(directory, name),
+      rest.map((entry) => `${JSON.stringify(entry)}\n`).join(''),
+    );
+    const [history] = await readNodeRunHistory({ progressRoot, limit: 1 });
+    return [history?.oldestStartedAt, history?.olderMayBeDropped];
+  };
+  /** A run a minute, so that two thousand of them are a day and a half. */
+  const at = (minutes: number) => run(minutes / 60, { build: 1, send: 1 });
+  const since = new Date(BASE).toISOString();
+  expect(await keptAs([at(0), at(1)])).toEqual([since, false]);
+  expect(await keptAs(Array.from({ length: 1_999 }, (_, index) => at(index)))).toEqual([
+    since,
+    false,
+  ]);
+  /* Each of the three bounds: the number of runs, their bytes and their age. */
+  expect(await keptAs(Array.from({ length: 2_000 }, (_, index) => at(index)))).toEqual([
+    since,
+    true,
+  ]);
+  const long = {
+    failedStep: 'x'.repeat(200),
+    task: 'y'.repeat(200),
+    cwd: `/${'z'.repeat(4_000)}`,
+  };
+  expect(
+    await keptAs(Array.from({ length: 900 }, (_, index) => ({ ...at(index), ...long }))),
+  ).toEqual([since, true]);
+  expect(await keptAs([at(0), at(85 * 24 * 60)])).toEqual([since, true]);
+});
+
 test('the command shows the last runs of a label, or every label', async () => {
   const progressRoot = path.join(await tempRoot('run-times-cli-'), 'run-progress');
   const cwd = await tempRoot('run-times-cwd-');
   await mkdir(cwd, { recursive: true });
   for (const [index, send] of [10, 12, 11, 180].entries())
-    await keepRunTime(progressRoot, run(index, { build: 40, send }), 'private');
+    await keepRunTime(
+      progressRoot,
+      run(
+        index,
+        { build: 40, send },
+        /* The last one stood in the line for a minute and a half before it started. */
+        index === 3
+          ? { queuedAt: new Date(BASE + index * 3_600_000 - 90_000).toISOString() }
+          : {},
+      ),
+      'private',
+    );
   const ask = async (...args: string[]) => {
     const out: string[] = [];
     const errors: string[] = [];
@@ -235,11 +291,11 @@ test('the command shows the last runs of a label, or every label', async () => {
     return { code, out, errors };
   };
   expect((await ask('--label', 'deliver', '--limit', '2')).out).toEqual([
-    'deliver · example: 4 run(s)',
+    'deliver · example: 4 run(s) since 2026-12-01 10:00Z',
     'usual time: 51.5 s, the median of the last 4 passed runs',
-    'ended              time        outcome  by  longest steps',
-    '2026-12-01 13:03Z  3 min 40 s  passed   -   send 3 min 0 s (usually 11.5 s), build 40.0 s',
-    '2026-12-01 12:00Z  51.0 s      passed   -   build 40.0 s, send 11.0 s',
+    'ended              in line     time        outcome  by  longest steps',
+    '2026-12-01 13:03Z  1 min 30 s  3 min 40 s  passed   -   send 3 min 0 s (usually 11.5 s), build 40.0 s',
+    '2026-12-01 12:00Z  -           51.0 s      passed   -   build 40.0 s, send 11.0 s',
   ]);
   expect((await ask()).out).toEqual([
     'label    project  runs  usual   last        ended',

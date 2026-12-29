@@ -19,6 +19,7 @@ import {
   type RunProgressVisibility,
 } from '../../../src/run-progress-contract.ts';
 import { resolveStandaloneProgressContext } from '../../../src/run-progress-store.ts';
+import type { RunFacts } from '../../../src/run-record.ts';
 import { runNamedEnvironment } from '../process/run-process-names.ts';
 import { passportProjectOf } from '../product/passport-project.ts';
 import { NamedRunIdSchema, NodeNamedRunSchema } from './named-run-contract.ts';
@@ -32,6 +33,7 @@ import {
   registerNamedRun,
   sweepAbandonedNamedRuns,
 } from './named-run-store.ts';
+import { firstAndMoreTasks, type RunTasks } from './run-description.ts';
 import { resolveRunActor } from './run-origin.ts';
 
 export const NAMED_RUN_ENVIRONMENT = 'DEVKIT_NAMED_RUN';
@@ -90,8 +92,9 @@ export async function withNamedRun<T>(
     report?: (line: string) => void;
     ambientEnvironment?: Readonly<Record<string, string | undefined>>;
     kind?: RunProgressKind;
-    /** The task the run is for, as the caller names it. */
-    task?: string;
+    /** The task the run is for, as the caller names it, or every one of them. */
+    task?: RunTasks;
+    facts?: RunFacts;
     /** Whether the answer of the action is a failure, which its observers are then told. */
     failed?: (value: T) => boolean;
   },
@@ -213,7 +216,8 @@ export async function withNamedRun<T>(
             kind: input.kind ?? null,
             project: record.run.projectId,
             actor: progressActor,
-            task: input.task ?? null,
+            ...firstAndMoreTasks(input.task),
+            ...input.facts,
             queuedAt: null,
             environment: ambient,
             cwd: process.cwd(),

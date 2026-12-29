@@ -6,8 +6,10 @@ import { isProcessRunning } from 'stitchkit/process';
 import { runProcess, spawnUnderTest } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
+import { openRunProgress } from '../../src/run-progress.ts';
 import { readRunProgressFiles } from '../../src/run-progress-files.ts';
-import { createLineCounter, parseCountedProgress } from '../src/node/counted-progress.ts';
+import { parseCountedProgress } from '../src/node/counted-progress.ts';
+import { stepLines } from '../src/node/step-lines.ts';
 
 const tempRoot = temporaryRoots();
 const CLI = path.resolve(import.meta.dir, '../src/node/run-place-cli.ts');
@@ -56,6 +58,44 @@ test('a program that prints its frames shows them as steps, and every byte of it
   expect(kept?.steps).toHaveLength(20);
   expect(stepsOf(kept)?.[0]).toEqual(['step 1–2', 'passed']);
   expect(stepsOf(kept)?.at(-1)).toEqual(['step 39–40', 'passed']);
+});
+
+test('a step that failed is kept as failed when the program goes on after it', async () => {
+  const flags = [
+    ...['--sources-at', '2026-01-31T12:00:00+02:00', '--progress-match', '^end'],
+    ...['--progress-steps', 'names,freeze,look,last'],
+  ];
+  const script = 'echo end; echo "freeze: FAILED"; echo end; echo end; echo tail; exit 3';
+  const said = await counted([...flags, '--progress-failed', 'FAILED$'], script);
+  expect((await runProcess(said.argv, said.root)).exitCode).toBe(3);
+  const kept = await said.run();
+  expect(kept).toMatchObject({
+    status: 'failed',
+    failedStep: 'freeze',
+    sourcesAt: '2026-01-31T10:00:00.000Z',
+    stepsJudged: true,
+  });
+  expect(stepsOf(kept)).toEqual([
+    ['names', 'passed'],
+    ['freeze', 'failed'],
+    ['look', 'passed'],
+    ['last', 'skipped'],
+  ]);
+
+  /* Without the expression nobody can say it, and the record says that nobody can. */
+  const silent = await counted(flags, script);
+  await runProcess(silent.argv, silent.root);
+  expect(await silent.run()).toMatchObject({ failedStep: 'last', stepsJudged: false });
+
+  const well = await counted(
+    [...flags, '--progress-failed', 'FAILED$'],
+    'echo "end FAILED"; echo end; echo end; echo end',
+  );
+  const { exitCode, stderr } = await runProcess(well.argv, well.root);
+  expect(exitCode).toBe(1);
+  expect(stderr).toContain(
+    'run-progress-step-failed: the command exited 0 and called names failed',
+  );
 });
 
 test('a program that ends well before it did what it was to do has failed', async () => {
@@ -140,16 +180,74 @@ test('what a program leaves behind does not hold the run', async () => {
   expect((await run())?.status).toBe('passed');
 });
 
-test('lines are counted across chunks, colours and bars, and never backwards', () => {
-  const seen: number[] = [];
-  const counter = createLineCounter(/^at ([0-9]+)/u, (done) => seen.push(done));
+test('lines are counted across chunks, colours and bars, and never backwards', async () => {
+  const progress = parseCountedProgress(
+    new Map([
+      ['--progress-match', '^at ([0-9]+)'],
+      ['--progress-total', '9'],
+    ]),
+  );
+  if (progress === null) throw new Error('the flags declare a count');
+  const progressRoot = await tempRoot('run-lines-');
+  const session = await openRunProgress({
+    ...{ kind: 'build', label: 'film', progressRoot, environment: {} },
+    steps: progress.steps.map(({ name }) => ({ name, wave: 1 })),
+  });
+  const lines = stepLines(progress, session);
   const bytes = new TextEncoder();
-  counter.write(bytes.encode('at 1\nat '), 'stdout');
-  counter.write(bytes.encode('at 9'), 'stderr');
-  counter.write(bytes.encode('2\r\u001b[32mat 3\u001b[0m\r\nat 2\nnot at 8\n'), 'stdout');
-  expect(seen).toEqual([1, 2, 3]);
-  counter.end();
-  expect(seen).toEqual([1, 2, 3, 9]);
+  const seen: number[] = [];
+  const write = (text: string, channel: 'stdout' | 'stderr') => {
+    lines.write(bytes.encode(text), channel);
+    seen.push(lines.standing().done);
+  };
+  write('at 1\nat ', 'stdout');
+  write('at 9', 'stderr');
+  write('2\r\u001b[32mat 3\u001b[0m\r\nat 2\nnot at 8\n', 'stdout');
+  expect(seen).toEqual([1, 1, 3]);
+  await lines.end();
+  expect(lines.standing().done).toBe(9);
+  await session.finish('passed');
+});
+
+test('a line that names its step ends that one, and a step taken on later is kept too', async () => {
+  const flags = [
+    ...['--progress-match', '^(?:also )?done [0-9]+ (?<step>[\\w-]+)'],
+    ...['--progress-failed', '^FAIL (?<step>[\\w-]+):'],
+    ...['--progress-steps', 'names,freeze,look,last'],
+  ];
+  const said = await counted(
+    flags,
+    [
+      'echo "done 1 look"; echo "FAIL freeze: 3 s"; echo "done 2 names"; echo "done 3 freeze"',
+      'echo "also done 35 menu"; echo "FAIL sound: none"; echo "also done 36 sound"; exit 1',
+    ].join('; '),
+  );
+  expect((await runProcess(said.argv, said.root)).exitCode).toBe(1);
+  const kept = await said.run();
+  expect(kept).toMatchObject({ failedStep: 'freeze', stepsJudged: true });
+  /* The one it said nothing of is not passed, and nobody calls it failed. */
+  expect(stepsOf(kept)).toEqual([
+    ['names', 'passed'],
+    ['freeze', 'failed'],
+    ['look', 'passed'],
+    ['last', 'skipped'],
+    ['menu', 'passed'],
+    ['sound', 'failed'],
+  ]);
+
+  const short = await counted(flags, 'echo "done 1 look"; echo "also done 5 menu"');
+  const { exitCode, stderr } = await runProcess(short.argv, short.root);
+  expect(exitCode).toBe(1);
+  expect(stderr).toContain('run-progress-incomplete: the command exited 0 with 2 of 5');
+
+  const whole = await counted(
+    flags,
+    'for n in last look freeze names menu; do echo "done 1 $n"; done',
+  );
+  expect((await runProcess(whole.argv, whole.root)).exitCode).toBe(0);
+  expect(stepsOf(await whole.run())?.map(([, status]) => status)).toEqual(
+    Array.from({ length: 5 }, () => 'passed'),
+  );
 });
 
 test('half a declaration is refused before anything starts', () => {

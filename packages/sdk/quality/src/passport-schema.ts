@@ -8,6 +8,7 @@ import {
   identityRefinementProblem,
   WipLimitSchema,
 } from './participant-identity-refinements.ts';
+import { ProjectAboutSchema } from './passport-about-schema.ts';
 import {
   DeclaredDomainSchema,
   PairedRepoSchema,
@@ -303,13 +304,14 @@ const PassportShape = z.strictObject({
     .optional(),
   rules: PassportRulesSchema.optional(),
   domain: DeclaredDomainSchema.optional(),
+  /** What the project is, in one line, and its pages. A catalog reader older than 0.337.0 refuses a passport with it. */
+  about: ProjectAboutSchema.optional(),
   presentation: ProjectPresentationSchema.optional(),
   source: PairedSourceSchema.optional(),
   /**
    * Optional list of paired repositories (`owner/repo`) whose contracts or checks move
-   * with this repository. Adopt in a repository's `.passport.json` only after catalog
-   * readers (strict top-level `PassportCatalogSchema`) run a DevKit release that knows
-   * this field.
+   * with this repository. A catalog reader older than 0.337.0 refuses a passport with a field
+   * it does not know.
    */
   pairedRepos: z.array(PairedRepoSchema).min(1).max(32).optional(),
 });
@@ -436,21 +438,7 @@ export const PassportSchema = PassportShape.superRefine((declaration, context) =
 
 export type Passport = z.infer<typeof PassportSchema>;
 
-/**
- * The same declaration as an aggregator reads it: the document of a repository it does not own.
- *
- * Which keys `rules` may hold changes with every release, and the reader that collects other
- * repositories' declarations (who a repository is, where its backlog is) is never on the release
- * of the repository it reads. Refusing a key its version has not met takes a repository out of the
- * catalog the day it updates, for nothing that reader acts on. So an unknown key under `rules` is
- * passed over, and so is the retired `fieldOrder`, which only its own repository is told to migrate.
- * `headerFields` is read for its shape alone: whether an entry repeats the suite order or a
- * reference field depends on the reader's suite, and a suite that grows must not drop a
- * repository whose declaration was right when it was written. Every other key this version knows
- * is judged exactly as the repository judges it.
- * Anywhere else an unknown key is still refused: those sections are the document's shape.
- */
-export const PassportCatalogSchema = PassportShape.safeExtend({
+const CatalogShape = PassportShape.safeExtend({
   rules: PassportRulesSchema.omit({
     fieldOrder: true,
     headerFields: true,
@@ -463,6 +451,60 @@ export const PassportCatalogSchema = PassportShape.safeExtend({
     })
     .loose()
     .optional(),
-}).superRefine((declaration, context) => {
-  refinePassport(declaration, context, { allowLegacyClientSourcePolicy: true });
 });
+
+/** The sections that only show a project: nothing is found, named or judged by them. */
+const SHOWN_SECTIONS: readonly PropertyKey[] = ['about', 'presentation'];
+
+/**
+ * What was written, without what a catalog passes over: the keys this version does not know,
+ * wherever they stand, and a section that only shows the project when it is written wrong.
+ */
+function asCatalogReads(written: unknown): unknown {
+  const issues = CatalogShape.safeParse(written).error?.issues ?? [];
+  const unknown = issues.flatMap((issue) => {
+    if (issue.code === 'unrecognized_keys')
+      return [{ path: issue.path, keys: issue.keys }];
+    const section = issue.path[0];
+    return typeof section === 'string' && SHOWN_SECTIONS.includes(section)
+      ? [{ path: [], keys: [section] }]
+      : [];
+  });
+  if (unknown.length === 0) return written;
+  const known: unknown = structuredClone(written);
+  for (const { path, keys } of unknown) {
+    let owner = known;
+    for (const step of path)
+      owner =
+        typeof owner === 'object' && owner !== null
+          ? Reflect.get(owner, step)
+          : undefined;
+    if (typeof owner === 'object' && owner !== null)
+      for (const key of keys) Reflect.deleteProperty(owner, key);
+  }
+  return known;
+}
+
+/**
+ * The same declaration as an aggregator reads it: the document of a repository it does not own.
+ *
+ * The keys a passport may hold change with every release, and the reader that collects other
+ * repositories' declarations (who a repository is, where its backlog is) is never on the release
+ * of the repository it reads. Refusing a key its version has not met takes a repository out of the
+ * catalog the day it updates, for nothing that reader acts on. So an unknown key is passed over,
+ * whatever section it is in: a key that changed the meaning of the others would come with another
+ * `schemaVersion`, and that one is refused. So is the retired `fieldOrder`, which only its own
+ * repository is told to migrate.
+ * `headerFields` is read for its shape alone: whether an entry repeats the suite order or a
+ * reference field depends on the reader's suite, and a suite that grows must not drop a
+ * repository whose declaration was right when it was written. A section that only shows the project
+ * (`about`, `presentation`) and is written wrong is read as absent: a long description must not take
+ * away the name of the repository and the roots of its documents. Its own check refuses it with the
+ * cause. Every other key this version knows is judged exactly as the repository judges it.
+ */
+export const PassportCatalogSchema = z.preprocess(
+  asCatalogReads,
+  CatalogShape.superRefine((declaration, context) => {
+    refinePassport(declaration, context, { allowLegacyClientSourcePolicy: true });
+  }),
+);

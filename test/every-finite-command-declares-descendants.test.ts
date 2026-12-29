@@ -179,6 +179,10 @@ function checkRunnerCall(
   return null;
 }
 
+/** What every finding of `inspectFile` is written with. */
+const PROCESS_START =
+  /Bun\.spawn|child_process|run(?:Native|Finite|Stage|Terminal)Command/u;
+
 /** Findings of one source file: calls of the runners and every raw process start. */
 function inspectFile(
   relative: string,
@@ -270,10 +274,10 @@ async function scanRepository(): Promise<{ findings: Finding[]; stale: string[] 
     rawSpawnFiles: new Set(listed),
   };
   const rawSeen = new Set<string>();
-  const { findings, scanned } = await scanSyntaxRepository(
-    isSourceOfOurs,
-    (relative, sourceFile) => inspectFile(relative, sourceFile, policy, rawSeen),
-  );
+  const { findings, scanned } = await scanSyntaxRepository(isSourceOfOurs, {
+    mentions: PROCESS_START,
+    inspect: (relative, sourceFile) => inspectFile(relative, sourceFile, policy, rawSeen),
+  });
   const scannedDomains = new Set<string>();
   for (const relative of scanned) {
     for (const domain of [
@@ -299,14 +303,16 @@ async function scanRepository(): Promise<{ findings: Finding[]; stale: string[] 
 /** A throwaway project whose only source file is `source`, scanned with the repository's own rules. */
 async function scanFixture(source: string): Promise<Finding[]> {
   const root = await tempRoot('finite-command-guard-');
-  return scanSyntaxFixture(root, source, (relative, sourceFile) =>
-    inspectFile(
-      relative,
-      sourceFile,
-      { nativeRunnerFiles: [], rawSpawnFiles: new Set() },
-      new Set(),
-    ),
-  );
+  return scanSyntaxFixture(root, source, {
+    mentions: PROCESS_START,
+    inspect: (relative, sourceFile) =>
+      inspectFile(
+        relative,
+        sourceFile,
+        { nativeRunnerFiles: [], rawSpawnFiles: new Set() },
+        new Set(),
+      ),
+  });
 }
 
 describe('every finite command states what it leaves behind', () => {

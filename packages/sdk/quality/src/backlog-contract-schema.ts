@@ -137,6 +137,8 @@ export const BacklogContractInputSchema = z.strictObject({
   taskEvidenceSince: RuleSinceSchema.optional(),
   /** The vocabulary task bodies are written in (`rules.vocabulary`); owed wherever a body is read. */
   vocabulary: VocabularyDeclarationSchema.optional(),
+  /** What the owner is called, from the owner file: an open item may not wait for the owner to look. */
+  ownerNames: z.array(z.string().trim().min(1)).optional(),
   /**
    * Maximum active `in-progress/` tasks per executor; `wip-limit-exceeded` runs only when it
    * is declared. A board is the current state of work rather than a dated record, so the

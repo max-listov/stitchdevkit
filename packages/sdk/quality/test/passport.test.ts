@@ -119,7 +119,7 @@ describe('a version this package does not read is refused by name', () => {
  * The aggregator that collects other repositories is never on their release. A key added to `rules`
  * since its version took a repository out of the catalog the day the repository updated.
  */
-describe('a declaration read for a catalog tolerates the rule keys its reader has not met', () => {
+describe('a declaration read for a catalog tolerates the keys its reader has not met', () => {
   const future = { ...minimal, rules: { someRuleOfALaterRelease: { roots: ['src'] } } };
 
   test('the repository itself still refuses the key, and the catalog passes over it', async () => {
@@ -144,12 +144,89 @@ describe('a declaration read for a catalog tolerates the rule keys its reader ha
     expect(failure).toContain('rules.requiredFields');
   });
 
-  test('anywhere but rules an unknown key is still the shape being refused', async () => {
+  test('so it is with a section and with a key at any depth, and what it knows beside them stays', async () => {
     const root = await repository({
-      '.passport.json': JSON.stringify({ ...minimal, layout: { somethingNew: true } }),
+      '.passport.json': JSON.stringify({
+        ...minimal,
+        sectionOfALaterRelease: { any: 1 },
+        identity: { ...minimal.identity, later: true },
+        presentation: { version: 1, icon: 'lucide:box', later: true },
+        layout: {
+          surfaces: [{ path: 'docs', classification: 'internal', later: true }],
+        },
+      }),
     });
-    await expect(readPassportForCatalog(root)).rejects.toThrow(
-      /layout: Unrecognized key: "somethingNew"/,
+    await expect(readPassport(root)).rejects.toThrow(
+      /Unrecognized key: "sectionOfALaterRelease"/,
+    );
+    const read: unknown = await readPassportForCatalog(root);
+    expect(read).toEqual({
+      ...minimal,
+      presentation: { version: 1, icon: 'lucide:box' },
+      layout: { surfaces: [{ path: 'docs', classification: 'internal' }] },
+    });
+  });
+
+  test('beside an unknown key a wrong value and another version are refused as ever', async () => {
+    const wrong = await repository({
+      '.passport.json': JSON.stringify({
+        ...minimal,
+        later: true,
+        layout: { surfaces: 'docs' },
+      }),
+    });
+    await expect(readPassportForCatalog(wrong)).rejects.toThrow('layout.surfaces');
+    const next = await repository({
+      '.passport.json': JSON.stringify({ ...minimal, later: true, schemaVersion: 2 }),
+    });
+    await expect(readPassportForCatalog(next)).rejects.toThrow('Accepted: 1');
+  });
+
+  test('a section that only shows the project and is wrong is left out, and the repository stays', async () => {
+    const wrong = {
+      about: [
+        { site: 'https://example.com' },
+        { description: 'Описание' },
+        { description: 'x'.repeat(141) },
+        { description: 'A tool', site: 'http://example.com' },
+        'A tool',
+      ],
+      presentation: [{ version: 2 }, { version: 1, icon: 7 }, 'lucide:box'],
+    };
+    const layout = { surfaces: [{ path: 'docs', classification: 'internal' }] };
+    for (const [section, values] of Object.entries(wrong))
+      for (const value of values) {
+        const root = await repository({
+          '.passport.json': JSON.stringify({ ...minimal, layout, [section]: value }),
+        });
+        await expect(readPassport(root)).rejects.toThrow(section);
+        const read: unknown = await readPassportForCatalog(root);
+        expect(read).toEqual({ ...minimal, layout });
+      }
+    /* The control: one of them wrong takes away itself alone, and beside it a wrong root is refused. */
+    const about = { description: 'A tool' };
+    const face = { version: 1, icon: 'lucide:box' };
+    const both = await repository({
+      '.passport.json': JSON.stringify({
+        ...minimal,
+        about,
+        presentation: { version: 2 },
+      }),
+      'other/.passport.json': JSON.stringify({
+        ...minimal,
+        about: {},
+        presentation: face,
+      }),
+      'bad/.passport.json': JSON.stringify({ ...minimal, about: {}, layout: 'docs' }),
+    });
+    const [first, second]: unknown[] = [
+      await readPassportForCatalog(both),
+      await readPassportForCatalog(path.join(both, 'other')),
+    ];
+    expect(first).toEqual({ ...minimal, about });
+    expect(second).toEqual({ ...minimal, presentation: face });
+    await expect(readPassportForCatalog(path.join(both, 'bad'))).rejects.toThrow(
+      'layout',
     );
   });
 

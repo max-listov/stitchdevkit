@@ -93,6 +93,9 @@ export function suggestNextCommand(command: string, error: unknown): string {
   if (code.endsWith('-project-install-required')) {
     return 'bun install';
   }
+  if (code.endsWith('-project-required')) {
+    return 'cd <project>';
+  }
   if (code === 'dev-stand-declaration-missing') {
     return 'devkit dev --help';
   }

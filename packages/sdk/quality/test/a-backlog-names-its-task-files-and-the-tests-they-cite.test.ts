@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { requireProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
@@ -129,6 +129,46 @@ describe('a private workspace checks the source files its tasks cite in the pair
       ['2026-11-24-closed.md', 'test/also-never-there.test.ts'],
     ]);
     expect(reasonsOf(report.warnings, 'paired-source-unchecked')).toEqual([]);
+  });
+
+  test('a file of the workspace itself is cited as lawfully as one of its source, now or in its history, and one in neither is refused', async () => {
+    const root = await workspace({ 'test/present.test.ts': 'test("x", () => {});\n' });
+    const own = (name: string, cited: string) =>
+      tree(root, {
+        [`docs/backlog/planned/2026-11-24-${name}.md`]: taskDoc({
+          status: 'planned',
+          body: body(cited),
+        }),
+      });
+    await tree(root, {
+      'test/own.test.ts': 'test("x", () => {});\n',
+      'scripts/pictures/queue.ts': 'export {};\n',
+      'scripts/pictures/removed.ts': 'export {};\n',
+    });
+    for (const args of [
+      ['init', '-q'],
+      ['add', '-A'],
+      [
+        '-c',
+        'user.name=Example',
+        '-c',
+        'user.email=example@example.com',
+        'commit',
+        '-qm',
+        'own files',
+      ],
+    ])
+      await requireProcess(['git', '-C', root, ...args], root);
+    await rm(path.join(root, 'scripts/pictures/removed.ts'));
+    await own('own-test', 'test/own.test.ts');
+    await own('own-script', 'scripts/pictures/queue.ts');
+    await own('own-removed', 'scripts/pictures/removed.ts');
+    await own('own-absent', 'scripts/pictures/no-such-file.ts');
+    const report = await inspectBacklogContract({ root });
+    expect(reasonsOf(report.findings, 'evidence-paths-exist').toSorted()).toEqual([
+      ['2026-11-24-open.md', 'test/split-into-two.test.ts'],
+      ['2026-11-24-own-absent.md', 'scripts/pictures/no-such-file.ts'],
+    ]);
   });
 
   test('a path written from the root of one workspace package is that package, and two packages or none name the full paths', async () => {

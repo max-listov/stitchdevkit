@@ -133,6 +133,20 @@ function hasHomePathOutsideHttpUrl(line: string, pattern: RegExp): boolean {
   );
 }
 
+/**
+ * The shapes a text holds anywhere. Nearly every file holds none, and one search of the whole text
+ * answers that; only the shapes found here are looked for line by line. `m` makes `^` and `$` stand at
+ * every line, so a shape one line matches is always among them.
+ */
+function shapesPresent(
+  contents: string,
+  shapes: ReadonlyArray<{ rule: string; pattern: RegExp }>,
+) {
+  return shapes.filter(({ pattern }) =>
+    new RegExp(pattern.source, `${pattern.flags.replace(/[gmy]/g, '')}m`).test(contents),
+  );
+}
+
 export function inspectPublicationText(
   file: string,
   contents: string,
@@ -145,12 +159,14 @@ export function inspectPublicationText(
 ): PublicationPrivacyFinding[] {
   const scope = options.scope ?? 'working-tree';
   const findings: PublicationPrivacyFinding[] = [];
+  const shapes = shapesPresent(contents, options.shapes ?? PRIVATE_SHAPES);
+  if (shapes.length === 0) return findings;
   let start = 0;
   let index = 0;
   for (;;) {
     const end = contents.indexOf('\n', start);
     const line = contents.slice(start, end === -1 ? undefined : end);
-    for (const shape of options.shapes ?? PRIVATE_SHAPES) {
+    for (const shape of shapes) {
       shape.pattern.lastIndex = 0;
       if (!shape.pattern.test(line)) continue;
       if (

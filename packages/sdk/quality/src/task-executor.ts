@@ -1,30 +1,14 @@
-import { isRouteKey } from './participant-identity.ts';
+import { parentSessionAddress } from './participant-identity.ts';
 import type { TaskCardParticipant } from './task-card-schema.ts';
 
 /** The session that does a task. */
 export interface TaskExecutor {
   /** The address as the journal has it, with the marker of a subagent when one signed. */
   readonly address: string;
-  /** The session the address belongs to. */
+  /** The session the address belongs to. Two of them are compared by `sessionKeyOf`: a name may change. */
   readonly session: string;
   readonly role: 'implemented' | 'led';
   readonly at: string;
-}
-
-/**
- * The session an address belongs to: the address without its subagent marker segments.
- *
- * A marker (`<machine>:<session>/<worker>`, `<machine>:app/<uuid>/<worker>`) records provenance
- * under the parent session and is not a session of its own (`isRouteKey`). So a marker alone
- * does not make a second executor: one session signing `…/w1`, `…/w2` is still one session.
- * An address that is not a route key is its own parent.
- */
-function parentSessionAddress(address: string): string {
-  if (!isRouteKey(address)) return address;
-  const colon = address.indexOf(':');
-  const segments = address.slice(colon + 1).split('/');
-  const kept = segments[0] === 'app' ? segments.slice(0, 2) : segments.slice(0, 1);
-  return `${address.slice(0, colon + 1)}${kept.join('/')}`;
 }
 
 /**

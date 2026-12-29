@@ -110,6 +110,50 @@ test('devkit release-history lists, shows and takes releases in', async () => {
     code: 1,
     text: expect.stringContaining('release-not-in-history'),
   });
+
+  const publishedRelease: TransferredRelease = {
+    ...RELEASE,
+    id: '2c79d089-178c-46dd-b310-a8241ac19bed',
+    kind: 'publication',
+    identity: {
+      schemaVersion: 1,
+      kind: 'publication',
+      projectId: 'monitor',
+      registry: 'github',
+      packageName: 'monitor',
+    },
+    version: '0.12.0',
+    tag: 'v0.12.0',
+    command: null,
+    outcome: 'verified',
+    stage: 'publish',
+    reason: null,
+    availability: null,
+    migrations: null,
+    recovery: null,
+    repository: 'example/monitor',
+    releaseUrl: null,
+    contents: [],
+  };
+  const pubFile = path.join(root, 'published.ndjson');
+  await writeFile(pubFile, `${JSON.stringify(publishedRelease)}\n`);
+  await ask('accept', pubFile, '--from', 'the old keeper');
+
+  const pubPage = await ask('list', '--kind', 'publication', '--json');
+  expect(pubPage.code).toBe(0);
+  const parsedPubPage = NodeReleaseHistoryPageSchema.parse(JSON.parse(pubPage.text));
+  expect(parsedPubPage.releases[0]).toMatchObject({
+    id: publishedRelease.id,
+    repository: 'example/monitor',
+    releaseUrl: 'https://github.com/example/monitor/releases/tag/v0.12.0',
+  });
+
+  const shownPub = await ask('show', publishedRelease.id);
+  expect(shownPub.code).toBe(0);
+  expect(shownPub.text).toContain('example/monitor');
+  expect(shownPub.text).toContain(
+    'https://github.com/example/monitor/releases/tag/v0.12.0',
+  );
 });
 
 test('a command line it cannot take is refused with what it takes', async () => {

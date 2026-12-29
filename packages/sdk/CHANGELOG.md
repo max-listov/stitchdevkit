@@ -1,5 +1,131 @@
 # Changelog
 
+## 0.337.0 — 2026-12-29
+
+A stopped build of a compiled program left a file of about a hundred megabytes in the middle of a repository. The quality check now refuses every way to compile a program there, and the release history links each release to its page.
+
+### ⚠️ Breaking changes
+
+**Who must act:** Repositories that call `Bun.build({ compile })` or `bun build --compile` themselves, backlogs with open items that wait for the owner to look, viewers of document media, and programs that pass tasks of their own shape to `taskWaits` or write a `RunTime` by hand.
+
+- Refuse a program compiled in the working directory of the process, with the new rule `program-compiled-in-place` of `devkit quality check` ([quality/README.md](./quality/README.md#where-a-program-is-compiled), [CONSUMER_BREAKING_CHANGES.md](./CONSUMER_BREAKING_CHANGES.md)).
+  - It reads TypeScript, tests included, `scripts` of every `package.json`, and shell files.
+  - `buildBunProgram` of `stitchkit/service-host` passes, and so does a command that runs in `node_modules` or `dist`. A temporary folder passes in a test only: a program compiled there names the home folder of its builder.
+  - `// compiles-in: <reason>` explains another place.
+  - The advice names `signal` and `timeoutMs`, with which `buildBunProgram` of StitchKit 0.154.0 stops a build.
+- Refuse an open acceptance item or a wait that lasts until the owner has seen, tried or liked the result, as `owner-as-witness` of `devkit quality backlog` ([backlog-contract.md](../../docs/architecture/backlog-contract.md#the-owner-is-no-witness)).
+  - `names` of `~/.config/devkit/owner.json` says what the owner is called.
+- Answer `audio` beside `image` and `video` from `stitchdevkit/document-media`, and seven sound formats from `sniffMediaBytes` ([CONSUMER_BREAKING_CHANGES.md](./CONSUMER_BREAKING_CHANGES.md)).
+- Ask `taskWaits` for the runs a task waits for: `TaskWaitSubject` requires `checkedBy`, and a wait may have the source `checked-by` ([CONSUMER_BREAKING_CHANGES.md](./CONSUMER_BREAKING_CHANGES.md)).
+- Give `RunTime` six more fields, `waited` and `deliveries` among them: a literal of this type no longer compiles without them ([CONSUMER_BREAKING_CHANGES.md](./CONSUMER_BREAKING_CHANGES.md)).
+
+### Added
+
+- Write, take, put off, close, freeze and tick a task with one command, `devkit task`. The folder, `status`, dates and journal change together or not at all ([task-cards.md](../../docs/architecture/task-cards.md#moving-a-task)).
+  - `done` is refused with every item that is open, whatever the repository asks of its tasks, and `take` with the session that already does the task.
+  - The signature comes from the session the command runs in. The session that took a task closes it without a second row.
+- Tell a task that is being written from one that waits for a shared check, with `devkit task check` and the field `checked-by` ([task-cards.md](../../docs/architecture/task-cards.md#a-task-that-waits-for-a-run)).
+  - The run writes its result into every task that waits for it. Green ticks the items and closes the task, red returns it, and a failed part of others changes nothing.
+  - `taskWorkState` answers `writing`, `checking` or `returned`. `devkit task settle` reads runs that ended unseen.
+- Say which closed tasks are not in an installed build: an installer passes what it installed to `devkit task delivered` ([task-cards.md](../../docs/architecture/task-cards.md#what-is-installed)).
+  - A task without a `footprint` is judged by the files its text names by their whole path: `delivered` with `certain: false`.
+  - What the files do not decide is `unknown`, never delivered. A file that others changed after the task was closed is `changed-since`, not a missing task.
+- Record a delivery stage by stage with `devkit delivery start`, `end`, `stop` and `show`: waiting in line, build, first pass, repeats after red, install, and pauses in which nothing ran ([delivery-stages.md](../../docs/architecture/delivery-stages.md)).
+  - The stages add up to the time of the delivery. They stand beside those of the earlier deliveries, with the stage that lost the most.
+  - A run belongs to it by its label or by `devkit run --delivery <product>`. `--since` and `--at` record one that is over from the runs that are kept.
+  - `devkit task delivered` ends the open delivery. A program reads them through `readNodeDeliveries()` of `stitchdevkit/release/run-observation`, or `--json`.
+- Let the runs of a delivery go before those of others with `devkit delivery start <product> --first`: for a place, for a resource of `--needs` and among short runs ([delivery-stages.md](../../docs/architecture/delivery-stages.md#going-first)).
+  - It is for runs that name the delivery with `--delivery`, and ends with it. A person's word stays above it.
+  - A run of others that waited longer than the setting `delivery-wait-limit`, 20 minutes unless set, takes the next place before the delivery.
+  - `devkit queue` says for which delivery a run goes first, and until when it may pass another.
+- Say whom a delivery waited for in line: its own runs, or those of others by project, label and resource, as `waiting` of `node-deliveries/v1` ([delivery-stages.md](../../docs/architecture/delivery-stages.md#whom-it-waited-for)).
+  - Each run keeps what it waited for as `waited` in the run history. What earlier versions kept is told as unknown.
+- Keep a DEV stand answering while its code is edited, with `reload` of a stand role or `dev.reload` in `defineApp` ([dev-stands.md](../../docs/architecture/dev-stands.md#a-role-that-answers-while-its-code-is-edited)).
+  - A new copy starts beside the one that serves, and gets the requests once it is ready. Saves that follow each other are one start.
+  - Code that does not start leaves the earlier copy serving, with the error in the log of the role.
+  - Two copies run for the time of a start: `memoryMb` has to hold both.
+- Let a document carry sound: `mp3`, `m4a`, `aac`, `wav`, `flac`, `ogg` and `opus` pass `devkit doc check` and `devkit doc attach` ([document-media.md](../../docs/architecture/document-media.md)).
+  - `documentMediaOf` answers `kind: 'audio'`, and `sniffMediaBytes` tells `m4a` from `mp4`.
+- Check the names of live numbers in documents, `[4/14](live:task/shop/web/totals)`, and write them as words when a document is closed ([document-media.md](../../docs/architecture/document-media.md#live-numbers)).
+  - `devkit doc check` and `devkit quality check` ask `stitchmux live check`, and say so when there is nobody to ask.
+  - `devkit task done` and `devkit quality stamp --completed` write what each number is now and take its link away.
+  - `document-check/v1` has a new field, `liveNumbers`: `DevkitDocOutputSchema` of an earlier DevKit refuses it.
+- Limit the packages kept between local checks and release builds by size, 2 GiB unless the setting `release-install-cache-limit` says otherwise ([node-settings.md](../../docs/architecture/node-settings.md)).
+- Show numbers in a document with the block `chart`: `line`, `columns`, `bars` or `parts` ([document-data-blocks.md](../../docs/architecture/document-data-blocks.md)).
+  - A chart names its unit, what its numbers were read from and when, and says what a gap in the numbers means.
+  - A tile of `metrics` may have a small `chart`; the block then names the `source` of its numbers.
+  - `ChartSchema`, `MetricChartSchema` and `chartInstant` are exported from `stitchdevkit/quality/document-blocks`.
+- Say in the passport what a project is: `about` holds one line of English up to 140 characters, a site and a documentation address ([passport.md](../../docs/architecture/passport.md#about--what-the-project-is-in-one-line)).
+  - `describeProject` answers `about`, and `release`: the repository the project is released from and its declared visibility.
+  - `devkit quality check` offers a passport without one the description of the project's vision. `devkit quality about` names both texts when GitHub says something else.
+  - Update every reader of the passport catalog before adding the section: an older one refuses the passport.
+- Read links to a moment of a video or a sound, `[0:05, the row blinks](take.mp4#t=5)`, with `documentMediaMoments` ([document-media.md](../../docs/architecture/document-media.md)).
+  - `resolveDocumentMedia` gives the `time` of `#t=5`, `#t=5,8` and `#t=00:05`.
+  - `devkit doc check` refuses a time nobody can read and a moment past the end of the file.
+- Say when the code of a run was taken with `devkit run --sources-at`, and which of its counted steps failed with `--progress-failed` ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md#steps-of-one-long-program)).
+  - A line may name its step with the group `(?<step>…)`: steps then end in any order, and one nobody declared joins the run.
+- Say in the run history since when each label is kept, as `oldestStartedAt`, and with `olderMayBeDropped` whether earlier runs may be gone ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md#how-long-the-runs-of-a-label-take)).
+  - `NodeRunHistorySchema` of an earlier DevKit refuses the new fields: update the machine that reads another one's `devkit run history --json` first.
+- Name a run that used a shared resource without `--needs`, at its end and in `devkit run history`, with how long it was seen waiting while it held its place ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md#waiting-for-a-shared-resource-before-taking-a-place---needs)).
+  - The node must name the lock files in the setting `resource-locks`. The record keeps it as `undeclaredResources`.
+- Show in the line what a run is for and what it will do: `devkit queue` and `readNodeQueue()` have its tasks, and its `steps` from `--steps`, `--progress-steps` or `--plan` ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md#what-a-run-is-for-and-what-it-will-do)).
+  - `--steps a,b` names the parts of a command that does not count them.
+  - `--task` may stand several times: the first is `task`, the others are `moreTasks`, in the run history too.
+- Say anew what a waiting run is for with `devkit queue describe --run <pid or id>`, when a request joins it. It keeps its place in the line and starts with what was said last.
+  - `NodeQueueSnapshotSchema` of an earlier DevKit refuses the new fields: update the machine that reads another one's `devkit queue --json` first.
+- Accept the permanent id of a session in `participants[].address`: `<machine>:<session>#<id>`, and a subagent as `<machine>:<session>#<id>/<worker>` ([backlog-contract.md](../../docs/architecture/backlog-contract.md)).
+  - Two addresses with one id are one participant, whatever the names. Addresses without an id and `app/<thread>` are judged as before.
+  - Adds `sessionIdOf` and `sessionKeyOf` to `stitchdevkit/quality/backlog` and `stitchdevkit/quality/backlog/browser`. `sessionNameOf` gives the name without the id.
+  - An earlier DevKit refuses such an address: update a repository before its rows carry one.
+- Show in `devkit run history --label <name>` how long each run stood in the line.
+- Date and sign a draft that lies outside every project with one command ([quality/README.md](./quality/README.md)).
+  - `devkit quality stamp` and its `--help` run in any directory, without a project that installed DevKit.
+- Add `repository` and `releaseUrl` to the entries of the release history ([release-history.md](../../docs/architecture/release-history.md)).
+
+### Changed
+
+- Update `stitchkit` to 0.154.0 and `stitchkit-tui` to 0.6.5. A project that bundles `stitchdevkit/release` may stay on 0.153.0.
+  - The step of a refused or failed command of `devkit settings`, `apps`, `node-epoch` and the node commands of `devkit` says why, in `reason`.
+- Pass over every key a catalog reader does not know in somebody else's passport, at any depth ([passport.md](../../docs/architecture/passport.md#who-is-refused-by-a-declaration)). A new section no longer takes a repository out of the catalogs that are not updated yet.
+  - It holds for `PassportCatalogSchema`, `parsePassportForCatalog` and `readPassportForCatalog`. The repository itself is refused as before.
+  - An `about` or a `presentation` written wrong is read as absent by the same three, so a description that is too long no longer takes away the identity of a repository and the roots of its documents.
+- Give `devkit quality check` a place in the line of the node, and one answer to all who ask while the same tree is checked ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md#one-quality-check-of-a-tree)). Five checks of one tree ran in three minutes beside a full suite.
+- End a red `devkit quality backlog` with the number of findings of each kind. The kinds that matter stood among hundreds of lines of others.
+- Open only the task a `devkit task` command names. In a backlog of 2,198 tasks `hold` took 1.0 s instead of 2.8 s.
+- Write the dates too when `--created` or `--completed` stands beside `--participant` of `devkit quality stamp`. They were ignored there.
+- Name everything a `--participant` command still owes in one refusal, `participant-command-incomplete`, with the whole command to run. Each missing part used to be refused alone.
+  - A private row in a document no passport governs now needs its project, from `--project` or from the passport of the directory the command runs in.
+- Ask a file for the text a lint rule is about before its pattern is matched against every node, in six shipped rules. A lint of 4,763 files took 30 s of CPU instead of 74 s, with the same findings.
+  - `stitchkit-consumer-contract.grit` is written into the project: run `devkit quality plugins .devkit/plugins` after the update, or `devkit quality policy` refuses the copy as changed.
+- Walk the syntax trees of `devkit quality check` and `scan` without intermediate lists. A scan of 4,599 files took 21 s of CPU instead of 38 s, with the same findings.
+- List the imports of a file from what the parser has already recorded, and build the syntax tree only for a file that can hold an edge the record leaves out.
+
+### Fixed
+
+- Tell a used local-check cache from a free one on macOS, so `devkit local-check-cache-plan` and `local-check-cache-apply` clean it there ([release-engine.md](../../docs/architecture/release-engine.md)). Every entry was refused with `liveness-unmeasurable`.
+  - A process of another account is judged by its command line. A process of this account that cannot be read still refuses.
+  - A file the system keeps back even from its own account is asked of `/usr/sbin/lsof`.
+  - A cache root reached through a link is now compared by its real path too, on Linux as well.
+- Do not count an apply of `devkit local-check-cache-apply` that kept an entry as a use of it. The entry stayed for another 72 hours when no check had made its lock file before.
+- List only what changed while `commands.generate` ran when `devkit release gate` refuses with `gate-generation-changed-tracked`. It printed the whole `git status` and blamed generation for edits somebody else made meanwhile.
+- Count a run that outlasted the short place as a holder in `devkit queue` ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md)). The first line said `0 of 1 held` and the next run `starts in about 0.0 s` while that run kept it waiting.
+- Judge the value in `devkit settings … --dry-run`: a value the change would refuse is refused, where the preview showed any value as fine.
+- Do not stop a run because an installation inside it replaced a package by a link while the size of its scratch was measured ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md)). It ended with `run-scratch-ceiling-unverifiable`, far below its ceiling.
+- Answer `--help` of every `devkit quality` operation with its usage. `quality check --help` ran the whole check.
+- Tell a `devkit quality backlog` or `quality check` that ran and found something as done, with the number of findings, in the steps a terminal shows. It was told as a refused command.
+- Keep the lock and the temporary copy of a document out of the changes Git shows. While DevKit wrote a task they lay beside it as new files, and `git add --all` could take them ([backlog-contract.md](../../docs/architecture/backlog-contract.md)).
+  - No ignore rule is needed. DevKit 0.336 and this version wait for each other on one document.
+- Accept a script or a test of the private repository itself as evidence of its tasks. `evidence-paths-exist` looked for it in the paired source checkout only and refused a file that was there ([backlog-contract.md](../../docs/architecture/backlog-contract.md)).
+- Measure for 30 s more before a run is refused for memory no other run holds. A compiler outside the queue that took it for some seconds had the run refused, and the paused stands started for nothing ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md)).
+- Leave a document with its owner when root stamps, signs or repairs it. It became a file of root.
+- Read a number after `--run` of `devkit queue raise` and `lower` as a process id only. A short one could also name another run, whose id in the line began with the same digits.
+- Keep every `--task` of `devkit run`. Of several only the last was kept, without a word.
+- Read the project itself in the report about the next Biome profile when the project has no Biome configuration. Biome walked the directories around the installed DevKit instead, and failed on one it could not open.
+- Include a new checkout in its own `describeProject()` answer when its neighbours were read moments before. For five seconds the answer named the project, but left out that checkout and its icon.
+- Stop advising `bun install` for a project command that was run outside every project.
+- Keep the lock of a waiting run, a named run and `devkit land` for as long as it is held. The garbage collector could close its file, and a run that was alive then read as gone and lost its place in the line.
+- Read the Git facts of a linked worktree anew when its `.git` pointer or the shared `config` changes. Both lie outside the folder that was watched, so `devkit quality check` could go on with what it had read before.
+
 ## 0.336.0 — 2026-12-27
 
 Document evidence, inline media, and structured data blocks were split across tools with old prefixes and stub checks, and external release waits had no live progress. DevKit now owns the full document layer under clean names and shows live job progress while waiting on external workflows.

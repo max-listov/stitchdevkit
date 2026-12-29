@@ -15,6 +15,7 @@ export const QUALITY_COMMANDS = [
   'unused-deps',
   'workspace-versions',
   'rule-links',
+  'about',
   'backlog',
   'doc-blocks',
   'doc-views',

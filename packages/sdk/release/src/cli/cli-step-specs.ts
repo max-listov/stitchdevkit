@@ -300,6 +300,30 @@ export const DEVKIT_STEP_SPECS = {
       };
     },
   },
+  'quality backlog': {
+    operation: 'quality backlog',
+    effect: ({ write }) => (write === true ? 'write' : 'read'),
+    shown: {
+      name: 'Check the backlog',
+      place: '{input.root}',
+      main: '{output.said}',
+    },
+    schemas: {
+      input: z.strictObject({ root: z.string(), write: z.boolean() }),
+      output: z.strictObject({
+        findings: z.number().int().min(0),
+        said: z.string(),
+      }),
+    },
+    readInput: (rest, cwd) => {
+      const parsed = parseArguments(rest.slice(1));
+      const [root = cwd] = parsed.status === 'refused' ? [] : parsed.paths;
+      return {
+        root: path.basename(path.resolve(cwd, root)) || cwd,
+        write: parsed.status !== 'refused' && parsed.options.has('--write'),
+      };
+    },
+  },
   'quality check': {
     operation: 'quality check',
     effect: 'read',

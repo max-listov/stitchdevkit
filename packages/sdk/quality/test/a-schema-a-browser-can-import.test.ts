@@ -111,7 +111,7 @@ export const schemas = [
     /*
      * A Node builtin either remains in the output or the browser polyfill refuses
      * its native exports. Both prove the border; an unrelated build failure does
-     * not. StitchKit 0.109's filesystem chunk includes node:net native exports.
+     * not. Which builtin the refusal names first is the order of the files of StitchKit.
      */
     const built = await bundleForBrowser(
       await entry(`export { readPassport } from '${SRC}/passport';\n`),
@@ -120,8 +120,9 @@ export const schemas = [
       expect(built.output).toContain('node:');
     } else {
       expect(built.code).toBe(1);
-      expect(built.stderr).toContain('Browser polyfill for module "node:net"');
-      expect(built.stderr).toMatch(/matching export named "(?:Socket|connect)"/);
+      expect(built.stderr).toMatch(
+        /Browser polyfill for module "node:[a-z_/]+" doesn't have a matching export named "\w+"/,
+      );
     }
   });
 });

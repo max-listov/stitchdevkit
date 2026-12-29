@@ -102,6 +102,16 @@ const DELEGATED_HELP_ENTRIES: ReadonlyArray<{
       'List every project of this machine with its checkouts [--json], or name the folder its repositories are in (folder <directory>).',
   },
   {
+    name: 'task',
+    description:
+      'Write a task, take it, put it off, close it, tick its items or show it, with its folder, dates and journal together (new|take|hold|done|freeze|tick|check|settle|delivered|show|list [--json]).',
+  },
+  {
+    name: 'delivery',
+    description:
+      'Time the way of a product from the change to the machine, stage by stage beside the earlier deliveries (start|end|stop|show [--json]).',
+  },
+  {
     name: 'preview',
     description:
       'Release with an unpublished family package from its tree, then retire it to npm [add|retire].',
@@ -147,7 +157,7 @@ const DELEGATED_HELP_ENTRIES: ReadonlyArray<{
   {
     name: 'queue',
     description:
-      'Show who holds and who waits for a run place, or put a project or one run first for a time (<show|raise|lower>) [--json].',
+      'Show who holds and who waits for a run place, put a project or one run first for a time, or say anew what a waiting run is for (<show|raise|lower|describe>) [--json].',
   },
   {
     name: 'release-history',

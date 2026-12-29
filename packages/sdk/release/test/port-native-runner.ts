@@ -5,6 +5,7 @@ import path from 'node:path';
 import { preparedTreeDigest } from '../../../../test/fixtures/prepared-sdk.ts';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { compileProgram } from './fixtures/compile-program.ts';
 import { cachedCompilation } from './fixtures/compiled-binary.ts';
 import { owningPackageRoot, sourceDigest } from './fixtures/source-digest.ts';
 import type { portNativeFixture } from './port-native-fixture.ts';
@@ -50,14 +51,8 @@ beforeAll(async () => {
   await cachedCompilation({
     name: await portBinaryName(entrypoint),
     destination: binary,
-    compileInto: async (staged) => {
-      const { exitCode: code, stderr } = await runProcess(
-        [process.execPath, 'build', '--compile', entrypoint, '--outfile', staged],
-        process.cwd(),
-        { timeoutMs: 115_000 },
-      );
-      if (code !== 0) throw new Error(stderr);
-    },
+    compileInto: async (staged) =>
+      await compileProgram({ entry: entrypoint, outfile: staged, timeoutMs: 115_000 }),
   });
 }, 120_000);
 export async function runPortNative(

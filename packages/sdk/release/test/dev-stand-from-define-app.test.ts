@@ -836,4 +836,38 @@ describe('devkit dev directly from devkit.config.ts (defineApp)', () => {
     });
     expect(discovered.stands[0]?.wake?.lockfile).toBe('bun.lock');
   }, 60_000);
+
+  test('a role that reloads starts its source without a watcher and gets the variable of its port', async () => {
+    const app = (dev: string) =>
+      [
+        `import { bunApi, bunWorker, defineApp } from ${JSON.stringify(APP_INDEX)};`,
+        `export default defineApp({ id: 'shop', roles: { ${dev} } });`,
+        '',
+      ].join('\n');
+    const reload = "dev: { reload: { watch: ['apps/api/src'] } }";
+    const load = async (roles: string) => {
+      const { declaration } = await loadDevStandDeclaration({
+        cwd: await createAppRepo(app(roles)),
+        bunPath: await realpath(process.execPath),
+        policyDir: await tempRoot('dev-stand-reload-policy-'),
+        stateRoot: await tempRoot('dev-stand-reload-state-'),
+        persistReservations: false,
+        skipDevkitCheck: true,
+      });
+      return declaration.roles;
+    };
+    /* The `dev` script of this role runs `bun --watch`, which would restart the program in its port. */
+    const [api] = await load(
+      `api: bunApi({ dir: 'apps/api', portEnvironmentName: 'API_PORT', ${reload} })`,
+    );
+    expect(api?.command).toEqual({ executable: 'bun', args: ['src/index.ts'] });
+    expect(api?.reload).toEqual({
+      watch: ['apps/api/src'],
+      quietMs: 1_000,
+      portVariable: 'API_PORT',
+    });
+    await expect(
+      load(`worker: bunWorker({ dir: 'apps/worker', ${reload} })`),
+    ).rejects.toThrow('listens on no port of its own');
+  }, 60_000);
 });

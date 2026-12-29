@@ -32,11 +32,18 @@ import {
   formatDocumentMediaFinding,
   inspectDocumentMedia,
 } from './document-media-files.ts';
+import {
+  describeLiveNumbers,
+  formatLiveNumberFinding,
+  inspectLiveNumbers,
+} from './live-numbers-check.ts';
 import { readPassport } from './passport.ts';
 import { formatPairedReposReminder } from './passport-content.ts';
+import { declaredRepositoryRole } from './passport-members.ts';
 import { declaredRepositoryPolicy } from './passport-policy.ts';
 import { PASSPORT_FILE } from './passport-schema.ts';
 import { policyFromDeclaration } from './policy-declaration.ts';
+import { describeHint, descriptionHint } from './project-about.ts';
 import { inspectProseScripts } from './prose-scripts.ts';
 import { shouldCheckWorkspaceVersions } from './workspace-versions.ts';
 
@@ -239,6 +246,28 @@ export const runCheck: CliCommand = async (context) => {
       }
     },
   });
+  steps.push({
+    name: 'live numbers',
+    run: async (inner) => {
+      try {
+        const report = await inspectLiveNumbers({
+          root: inner.cwd,
+          environment: inner.environment ?? null,
+        });
+        for (const finding of report.findings)
+          inner.err(formatLiveNumberFinding(finding));
+        if (report.findings.length > 0) return 1;
+        const said = describeLiveNumbers(report);
+        inner.out(
+          `${report.notChecked === null ? '✅' : '⚠️'} ${said ?? 'live numbers: the documents have none'}`,
+        );
+        return 0;
+      } catch (error) {
+        inner.err(describeFailure(error));
+        return 1;
+      }
+    },
+  });
   if (declared.rules?.documentBlocks?.views === undefined)
     skipped.push('document views — rules.documentBlocks.views is not declared');
   else
@@ -292,6 +321,8 @@ export const runCheck: CliCommand = async (context) => {
   if (pairedReminder !== null) {
     context.out(`ℹ️  ${pairedReminder}`);
   }
+  if (declared.about === undefined && declaredRepositoryRole(declared) === 'source')
+    context.out(`ℹ️  ${describeHint(await descriptionHint(context.cwd))}`);
   for (const line of skipped) context.out(`   skipped: ${line}`);
   context.onStepOutput?.({
     passed: steps.length - failed.length,

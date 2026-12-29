@@ -1,5 +1,6 @@
 import {
   describeOutOfTurn,
+  describeUndeclaredResource,
   formatRunSeconds,
   type RunTime,
   slowerSteps,
@@ -81,6 +82,12 @@ function stepsOf(run: RunTime, usual: UsualRunTime | null): string {
     .join(', ');
 }
 
+/** How long a run stood in the line; a run that takes no place, or kept no time of it, has none. */
+const waitedOf = ({ queuedAt, startedAt }: RunTime): string =>
+  queuedAt === null
+    ? '-'
+    : formatRunSeconds(Math.max(0, Date.parse(startedAt) - Date.parse(queuedAt)));
+
 const titleOf = ({ label, project }: NodeRunHistory): string =>
   `${label} · ${project ?? 'no project'}`;
 
@@ -88,16 +95,18 @@ const usualOf = (usual: UsualRunTime | null): string =>
   usual === null ? 'too few runs' : formatRunSeconds(usual.durationMs);
 
 function describeLabel(history: NodeRunHistory): string[] {
-  const { usual, runs, totalRuns, unreadable } = history;
+  const { usual, runs, totalRuns, unreadable, oldestStartedAt, olderMayBeDropped } =
+    history;
   return [
-    `${titleOf(history)}: ${totalRuns} run(s)`,
+    `${titleOf(history)}: ${totalRuns} run(s) since ${minuteOf(oldestStartedAt)}${olderMayBeDropped ? ', earlier ones may have been dropped' : ''}`,
     usual === null
       ? 'usual time: fewer than three passed runs to say'
       : `usual time: ${formatRunSeconds(usual.durationMs)}, the median of the last ${usual.runs} passed runs`,
     ...rows([
-      ['ended', 'time', 'outcome', 'by', 'longest steps'],
+      ['ended', 'in line', 'time', 'outcome', 'by', 'longest steps'],
       ...runs.map((run) => [
         minuteOf(run.finishedAt),
+        waitedOf(run),
         formatRunSeconds(run.durationMs),
         outcomeOf(run),
         actorName(run.actor),
@@ -110,6 +119,12 @@ function describeLabel(history: NodeRunHistory): string[] {
         : [
             `${minuteOf(run.finishedAt)} ${sanitizeTerminalText(describeOutOfTurn(run.outOfTurn))}`,
           ],
+    ),
+    ...runs.flatMap((run) =>
+      (run.undeclaredResources ?? []).map(
+        (used) =>
+          `${minuteOf(run.finishedAt)} ${sanitizeTerminalText(describeUndeclaredResource(used))}`,
+      ),
     ),
     ...(unreadable > 0 ? [`${unreadable} kept line(s) could not be read`] : []),
   ];

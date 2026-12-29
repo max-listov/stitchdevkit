@@ -17,6 +17,16 @@ import {
   observeAdmissionProcess,
   type ProcessInstanceProbe,
 } from './admission-process.ts';
+import {
+  type DeliveryStanding,
+  type DeliveryTurn,
+  deliveriesFirst,
+  readDeliveryStanding,
+  readDeliveryTurn,
+  withNextFirst,
+  withOwnPriority,
+  writeDeliveryTurn,
+} from './delivery-turn.ts';
 import { RunBudgetSchema } from './envelope-contract.ts';
 import { recordRunArrival } from './queue-arrivals.ts';
 import {
@@ -24,6 +34,7 @@ import {
   probeRunWaiterLease,
   removeRunWaiterLease,
 } from './queue-lease.ts';
+import { type RunDescription, readRunDescription } from './run-description.ts';
 import { NOTHING_EXPECTED, type RunExpected, readLineExpected } from './run-expected.ts';
 import { hasAged, orderRunWaiters } from './run-line-order.ts';
 import {
@@ -89,7 +100,15 @@ export function runQueueFile(stateRoot: string): string {
   return path.join(stateRoot, 'run-queue.json');
 }
 
+/** The line with the priority each run has; the file names the highest for the one a delivery made next. */
 async function readQueue(stateRoot: string): Promise<RunWaiter[]> {
+  return withOwnPriority(
+    await readWrittenQueue(stateRoot),
+    await readDeliveryTurn(stateRoot),
+  );
+}
+
+async function readWrittenQueue(stateRoot: string): Promise<RunWaiter[]> {
   const file = runQueueFile(stateRoot);
   const raw = await readFile(file, 'utf8').catch((error: unknown) => {
     if (isMissing(error)) return null;
@@ -126,7 +145,7 @@ async function writeQueue(
     `${JSON.stringify(
       RunQueueSchema.parse({
         schema: 'run-queue/v1',
-        waiters,
+        waiters: withNextFirst(waiters, await readDeliveryTurn(stateRoot)),
       }),
       null,
       2,
@@ -212,8 +231,20 @@ export async function preProbeQueueWaiters(
  */
 export async function readRunWaiters(
   stateRoot: string,
-  probe: ProcessInstanceProbe & { now?: () => Date } = {},
+  probe: ProcessInstanceProbe & {
+    now?: () => Date;
+    /** How long the others let a delivery go first (the setting `delivery-wait-limit`). */
+    deliveryLimitMs?: number;
+  } = {},
 ): Promise<RunWaiter[]> {
+  return (await readRunLine(stateRoot, probe)).line;
+}
+
+/** The same line with what put the runs of deliveries first in it. */
+export async function readRunLine(
+  stateRoot: string,
+  probe: NonNullable<Parameters<typeof readRunWaiters>[1]>,
+): Promise<{ line: RunWaiter[]; standing: DeliveryStanding | null }> {
   const waiters = await living(await readQueue(stateRoot), probe, stateRoot);
   const now = (probe.now ?? (() => new Date()))();
   const { waiters: settled } = settleRunRaises({
@@ -222,7 +253,17 @@ export async function readRunWaiters(
     now,
   });
   const expected = await readLineExpected(stateRoot, settled);
-  return orderRunWaiters(settled, { expected, now });
+  const standing = await readDeliveryStanding(stateRoot, {
+    line: settled,
+    expected,
+    turn: await readDeliveryTurn(stateRoot),
+    now,
+    ...(probe.deliveryLimitMs === undefined ? {} : { limitMs: probe.deliveryLimitMs }),
+  });
+  return {
+    line: deliveriesFirst(orderRunWaiters(settled, { expected, now }), standing),
+    standing,
+  };
 }
 
 /** The priority an aged waiter takes: the highest a node can name (the setting `priorities`). */
@@ -241,11 +282,14 @@ export async function settleRunLine(
     preProbed?: PreProbedWaiters;
     /** The admissions alive now, so a mark of a holder that is gone goes with it. */
     holders?: ReadonlySet<string>;
+    deliveryLimitMs?: number;
   } = {},
 ): Promise<{
   line: RunWaiter[];
   raises: RunRaises;
   expected: ReadonlyMap<string, RunExpected>;
+  turn: DeliveryTurn;
+  standing: DeliveryStanding | null;
 }> {
   const now = (probe.now ?? (() => new Date()))();
   const alive = await living(
@@ -269,11 +313,34 @@ export async function settleRunLine(
   if (line.some((waiter, index) => waiter !== alive[index]))
     await writeQueue(stateRoot, line);
   const expected = await readLineExpected(stateRoot, line);
+  const turn = await readDeliveryTurn(stateRoot);
+  const standing = await readDeliveryStanding(stateRoot, {
+    line,
+    expected,
+    turn,
+    now,
+    ...(probe.deliveryLimitMs === undefined ? {} : { limitMs: probe.deliveryLimitMs }),
+  });
   return {
-    line: orderRunWaiters(line, { expected, now }),
+    line: deliveriesFirst(orderRunWaiters(line, { expected, now }), standing),
     raises: settled.raises,
     expected,
+    turn,
+    standing,
   };
+}
+
+/** Keep whose turn it is, and let the line say who is next. Called under the admission lock. */
+export async function keepDeliveryTurn(
+  stateRoot: string,
+  line: readonly RunWaiter[],
+  before: DeliveryTurn,
+  after: DeliveryTurn,
+): Promise<DeliveryTurn> {
+  if (Bun.deepEquals(before, after)) return after;
+  await writeDeliveryTurn(stateRoot, after);
+  if (!Bun.deepEquals(before.next, after.next)) await writeQueue(stateRoot, line);
+  return after;
 }
 
 /** The raises first: a queue whose raised priorities nobody explains would keep them for good. */
@@ -282,6 +349,23 @@ async function writeSettled(
   settled: { raises: RunRaises; changed: boolean },
 ): Promise<void> {
   if (settled.changed) await writeRunRaises(stateRoot, settled.raises);
+}
+
+/** Work on the line under the admission lock: the runs that wait now, without those whose process is gone. */
+export async function withRunLine<T>(
+  input: {
+    stateRoot: string;
+    signal?: AbortSignal;
+    waitMs?: number;
+  } & ProcessInstanceProbe,
+  act: (alive: RunWaiter[]) => Promise<T>,
+): Promise<T> {
+  const preProbed = await preProbeQueueWaiters(input.stateRoot, input);
+  return withAdmissionLock(input, async () =>
+    act(
+      await living(await readQueue(input.stateRoot), input, input.stateRoot, preProbed),
+    ),
+  );
 }
 
 /**
@@ -297,14 +381,7 @@ export async function changeRunRaises(
   } & ProcessInstanceProbe,
   change: (waiters: readonly RunWaiter[], raises: RunRaises) => RunRaises,
 ): Promise<{ line: RunWaiter[]; raises: RunRaises }> {
-  const preProbed = await preProbeQueueWaiters(input.stateRoot, input);
-  return withAdmissionLock(input, async () => {
-    const alive = await living(
-      await readQueue(input.stateRoot),
-      input,
-      input.stateRoot,
-      preProbed,
-    );
+  return withRunLine(input, async (alive) => {
     const now = input.now();
     const expected = await readLineExpected(input.stateRoot, alive);
     const settled = settleRunRaises({
@@ -328,7 +405,8 @@ export async function changeRunRaises(
 /** A run's own entry in the line, from the first refusal it outlasts to the end of its wait. */
 export interface RunLineEntry {
   waitId: string;
-  leave: () => Promise<void>;
+  /** Out of the line, with what was said of the run while it stood there. */
+  leave: () => Promise<RunDescription | null>;
   /** Say in the entry how long the run waits now, when a raise of others made its wait longer. */
   extend: (waitSeconds: number) => Promise<void>;
 }
@@ -358,6 +436,8 @@ export async function enterRunQueue(
     expected?: Omit<RunExpected, 'passed'>;
     /** Shared resources the run declares with `--needs`, stored beside the waiter entry. */
     needs?: readonly string[];
+    /** What it is for and will do, for a run that takes it from `leave` when it starts. */
+    description?: RunDescription;
     pid?: number;
     now?: () => Date;
     signal?: AbortSignal;
@@ -415,6 +495,7 @@ export async function enterRunQueue(
         ...(hasRunOrigin(origin) ? { origin } : {}),
         expected: { ...NOTHING_EXPECTED, ...input.expected },
         ...(input.needs && input.needs.length > 0 ? { needs: input.needs } : {}),
+        ...(input.description ? { description: input.description } : {}),
       });
       const raises = await readRunRaises(input.stateRoot);
       const settled = settleRunRaises({
@@ -454,7 +535,7 @@ export async function enterRunQueue(
       }),
     leave: async () => {
       try {
-        await leaveRunQueue({
+        return await leaveRunQueue({
           stateRoot: input.stateRoot,
           waitId: waiter.waitId,
           waitMs: LEAVE_QUEUE_LOCK_WAIT_MS,
@@ -471,8 +552,8 @@ async function leaveRunQueue(input: {
   stateRoot: string;
   waitId: string;
   waitMs?: number;
-}): Promise<void> {
-  await withAdmissionLock(
+}): Promise<RunDescription | null> {
+  return await withAdmissionLock(
     {
       stateRoot: input.stateRoot,
       waitMs: input.waitMs ?? LEAVE_QUEUE_LOCK_WAIT_MS,
@@ -485,8 +566,10 @@ async function leaveRunQueue(input: {
           waiters.filter((waiter) => waiter.waitId !== input.waitId),
         );
       }
+      const description = await readRunDescription(input.stateRoot, input.waitId);
       await removeRunWaiterMeta(input.stateRoot, input.waitId);
       await removeRunWaiterLease(input.stateRoot, input.waitId);
+      return description;
     },
   );
 }

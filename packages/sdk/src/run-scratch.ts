@@ -3,7 +3,7 @@ import { chown, mkdir, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/pr
 import os from 'node:os';
 import path from 'node:path';
 import { observeProcessInstance } from 'stitchkit/process';
-import { measureDirectoryBytes } from './directory-bytes.ts';
+import { measureLiveDirectoryBytes } from './directory-bytes.ts';
 import { presenceOf } from './fs-presence.ts';
 import { kernelFlock } from './kernel-flock.ts';
 import {
@@ -421,11 +421,11 @@ export async function acquireRunScratch(input: {
   return {
     root,
     async measure() {
-      return measureDirectoryBytes(root, { mode: 'live' });
+      return measureLiveDirectoryBytes(root);
     },
     async assertWithinCeiling() {
       if (ceilingBytes === undefined) return;
-      const written = await measureDirectoryBytes(root, { mode: 'live' });
+      const written = await measureLiveDirectoryBytes(root);
       if (written <= ceilingBytes) return;
       throw new Error(ceilingExceeded(root, written, ceilingBytes, null));
     },
@@ -445,7 +445,7 @@ export async function acquireRunScratch(input: {
         const windowMs = Math.round(startedAt - measuredAt);
         measuredAt = startedAt;
         /* A tree that cannot be measured is a ceiling that cannot be enforced, so it stops the run too. */
-        measureDirectoryBytes(root, { mode: 'live' })
+        measureLiveDirectoryBytes(root)
           .then(
             (written) => {
               if (stopped) return;

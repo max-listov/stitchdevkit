@@ -2,6 +2,22 @@
 
 This register records every breaking change between published minor versions of `stitchdevkit`.
 
+## 0.336.0 → 0.337.0
+
+Refuses programs compiled in the middle of a repository, and tells a task that waits for a run.
+
+| Area | Now | What to do when upgrading |
+|---|---|---|
+| `program-compiled-in-place` of `devkit quality check` | Refuses `Bun.build({ compile })` and `bun build --compile` in TypeScript, `package.json` and shell files, unless the command visibly runs in `node_modules` or `dist`, or in a temporary folder of a test. | Take `buildBunProgram` of `stitchkit/service-host`. For a program with several entries start the command with `cwd` in `node_modules/.cache/<name>`. Otherwise write `// compiles-in: <reason>`. Then remove `*.bun-build` from `.gitignore`. |
+| `devkit quality check` started outside a run | Stands in the line of the node, up to two hours. One known to be short goes to the short place. It ends with 75 when there is no place. | Nothing for a check inside `devkit run`, a gate or CI. A script that gives the check a time limit of its own counts the wait in. |
+| `owner-as-witness` of `devkit quality backlog`, `devkit task new` and `devkit task hold` | Refuses an open acceptance item or a wait that lasts until the owner has seen, tried or liked the result. | Write what is checked and by what, or name the act only the owner can do. Put what the owner is called into `names` of `~/.config/devkit/owner.json`. |
+| `DocumentMediaKind` (`stitchdevkit/document-media`) and `SniffedMediaExtension` | Have `audio`, and `mp3`, `m4a`, `aac`, `wav`, `flac`, `ogg`, `opus`. An M4A file without a name was `mp4`. | Show `kind: 'audio'` with a player; a viewer that takes every kind but `video` for an image would show a broken one. |
+| Built-in document data blocks (`stitchdevkit/quality/document-blocks`) and `devkit quality doc-views` | Have `chart`; the sample document has one. `DocumentBlockName` and `BuiltinDocumentBlockSuccess` have it too, and its JSON Schema is `oneOf` four objects. | In a program that shows documents, name `chart` in `draws` or, with a reason, in `leaves` of every view. Rename a block of your own called `chart`. |
+| `resolveDocumentMedia` (`stitchdevkit/document-media`) and the `document media` step of `devkit quality check` | A video or a sound with `#t=` has `time`; `DocumentMediaRefusal` has `time`. A time that cannot be read, or past the end of the file, is refused; it was passed over. | Correct the time in the document, or remove `#t=`. |
+| `taskWaits` (`stitchdevkit/quality/backlog`, `stitchdevkit/quality/backlog/browser`) | `TaskWaitSubject` requires `checkedBy`. `TaskWait` has `check`, the source `checked-by` and the reason `run-awaited`. | A card of `readTaskCard` has the field. A catalogue with a shape of its own passes the entries of `checked-by`, or `[]`. |
+| `RunTime` (`stitchdevkit/release/run-observation`) | Has `moreTasks`, `deliveries`, `waited`, `sourcesAt`, `stepsJudged` and `undeclaredResources`. | Runs that are read have them, those of earlier versions too. A program or test that writes a `RunTime` by hand passes it through `RunTimeSchema.parse`, which fills in what is not known. |
+| `DevkitDocOutputSchema` (`document-check/v1` of `devkit doc check --json`) | Has `liveNumbers`: `count`, `unknown` and `notChecked`. | A program that reads this output with the schema of an earlier DevKit updates DevKit first. |
+
 ## 0.334.1 → 0.336.0
 
 Drops the retired `base-` prefix from document data blocks with no fallback, enforces full Evidence v3 and inline document media validation during `devkit quality check`, and publishes `stitchdevkit/evidence`, `stitchdevkit/document-media`, and `devkit doc`.

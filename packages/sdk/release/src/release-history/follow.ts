@@ -1,7 +1,10 @@
 import path from 'node:path';
 import { mapConcurrently } from 'stitchkit/primitives';
+import { z } from 'zod';
 import { readBoundedRegularFileOrNull } from '../../../src/bounded-file.ts';
+import { canonicalDigest } from '../../../src/canonical-json.ts';
 import { parseJsonOrNull } from '../../../src/json-text.ts';
+import { PassportRepositoryIdentitySchema } from '../../../src/passport-repository-identity.ts';
 import type { ReleaseObservationIdentity } from '../contract/observation.ts';
 import { STAGE_OUTPUT_MAX_BYTES } from '../engine/command.ts';
 import {
@@ -22,6 +25,7 @@ import {
   type RecordedAttempt,
   RecordedAttemptSchema,
 } from './fold.ts';
+import { normalizeRepositorySlug } from './release-links.ts';
 import {
   changeReleaseHistory,
   type ReleaseHistoryWriter,
@@ -50,10 +54,72 @@ const deploymentJournal = ({ identity, runtimeRoot }: FollowedDeployment): Journ
   root: runtimeRoot,
 });
 
-/** One event with the attempt it closes, `null` for a file that is no record of a journal. */
+const PASSPORT_LIMIT_BYTES = 1_048_576;
+const SourcePassportSchema = z.object({
+  identity: PassportRepositoryIdentitySchema,
+  source: z.unknown().optional(),
+});
+
+/** One event with the attempt it closes and any passport repository verified from its checkout. */
 interface ReadEvent {
   readonly record: ObservationJournalRecord;
   readonly attempt: RecordedAttempt | null;
+  readonly repository: string | null;
+}
+
+/**
+ * Resolve a source checkout's declared `owner/repo` from `<cwd>/.passport.json` only when the
+ * passport belongs to `projectId` and is not a companion working repository.
+ */
+async function readPassportRepositoryForProject(
+  cwd: string,
+  projectId: string,
+  cache: Map<string, { readonly projectKey: string; readonly repository: string } | null>,
+): Promise<string | null> {
+  const resolved = path.resolve(cwd);
+  let entry = cache.get(resolved);
+  if (entry === undefined) {
+    entry = null;
+    const text = await readBoundedRegularFileOrNull(
+      path.join(resolved, '.passport.json'),
+      PASSPORT_LIMIT_BYTES,
+      // tolerates: missing or unreadable checkout passport never stops history following.
+    ).catch(() => null);
+    const parsed = SourcePassportSchema.safeParse(
+      text === null ? null : parseJsonOrNull(text),
+    );
+    if (parsed.success && parsed.data.source === undefined) {
+      const { project, repositoryId } = parsed.data.identity;
+      const repository = normalizeRepositorySlug(repositoryId);
+      const projectKey = project ?? repositoryId.split('/').at(-1) ?? '';
+      if (repository !== null && projectKey.length > 0) {
+        entry = { projectKey, repository };
+      }
+    }
+    cache.set(resolved, entry);
+  }
+  return entry !== null && entry.projectKey === projectId ? entry.repository : null;
+}
+
+function recordNeedsPassportRepository(record: ObservationJournalRecord): string | null {
+  const cwd = record.payload.cwd;
+  if (typeof cwd !== 'string' || cwd.trim().length === 0) return null;
+  if (
+    normalizeRepositorySlug(
+      typeof record.payload.repository === 'string' ? record.payload.repository : null,
+    ) !== null
+  )
+    return null;
+  const content = record.payload.releaseContent;
+  if (
+    content !== null &&
+    typeof content === 'object' &&
+    'repositoryId' in content &&
+    typeof content.repositoryId === 'string' &&
+    normalizeRepositorySlug(content.repositoryId) !== null
+  )
+    return null;
+  return cwd;
 }
 
 /** The attempt a failed deployment left, which says why; one that is gone leaves the reason unsaid. */
@@ -77,6 +143,10 @@ async function readEvent(
   root: string,
   layout: ObservationJournalLayout,
   name: string,
+  passportCache: Map<
+    string,
+    { readonly projectKey: string; readonly repository: string } | null
+  >,
 ): Promise<ReadEvent | null> {
   // tolerates: a record that cannot be read is counted and told; it must not stop the ones after it.
   const read = await readObservationRecordJson(layout, name.slice(0, -5)).catch(
@@ -86,7 +156,18 @@ async function readEvent(
     read?.status === 'ok' ? read.value : null,
   );
   if (!parsed.success) return null;
-  return { record: parsed.data, attempt: await attemptOf(root, parsed.data) };
+  const cwdForPassport = recordNeedsPassportRepository(parsed.data);
+  const [attempt, repository] = await Promise.all([
+    attemptOf(root, parsed.data),
+    cwdForPassport === null
+      ? Promise.resolve(null)
+      : readPassportRepositoryForProject(
+          cwdForPassport,
+          parsed.data.observation.projectId,
+          passportCache,
+        ),
+  ]);
+  return { record: parsed.data, attempt, repository };
 }
 
 /**
@@ -107,20 +188,30 @@ async function tailAfter(
 }
 
 function takeIn(history: ReleaseHistoryWriter, events: readonly ReadEvent[]): void {
+  const initial = new Map<string, NodeRelease | null>();
   const touched = new Map<string, NodeRelease>();
-  for (const { record, attempt } of events) {
+  for (const { record, attempt, repository } of events) {
     if (!isReleaseEvent(record)) continue;
     const { invocationId, observation } = record;
     const key = `${invocationId} ${releaseTarget(observation)}`;
-    const known = touched.get(key) ?? history.find(invocationId, observation);
+    let known = touched.get(key);
+    if (known === undefined) {
+      const stored = history.find(invocationId, observation);
+      initial.set(key, stored);
+      known = stored ?? undefined;
+    }
     touched.set(key, {
       /* What was handed over becomes this machine's own once its journal tells of the same release. */
-      ...foldReleaseEvent(known, record, attempt),
+      ...foldReleaseEvent(known ?? null, record, attempt, { repository }),
       node: null,
       transferred: null,
     });
   }
-  for (const release of touched.values()) history.keep(release);
+  for (const [key, release] of touched) {
+    const before = initial.get(key) ?? null;
+    if (before !== null && canonicalDigest(before) === canonicalDigest(release)) continue;
+    history.keep(release);
+  }
 }
 
 export interface ReleaseHistoryFollower {
@@ -150,6 +241,10 @@ export function createReleaseHistoryFollower(input: {
   async function takeNext(
     journal: Journal,
     cursors: Map<string, string>,
+    passportCache: Map<
+      string,
+      { readonly projectKey: string; readonly repository: string } | null
+    >,
   ): Promise<{ records: number; more: boolean }> {
     const cursor = cursors.get(journal.name) ?? null;
     const layout = roots(journal.root);
@@ -159,7 +254,7 @@ export function createReleaseHistoryFollower(input: {
     if (last === undefined) return { records: 0, more: false };
     const events = await mapConcurrently(batch, {
       limit: FILES_READ_AT_ONCE,
-      run: (name) => readEvent(journal.root, layout, name),
+      run: (name) => readEvent(journal.root, layout, name, passportCache),
     });
     const readable = events.filter((event) => event !== null);
     const taken = await changeReleaseHistory(
@@ -206,11 +301,15 @@ export function createReleaseHistoryFollower(input: {
           : [{ name: 'publications', root: input.publicationRoot }]),
         ...(await input.deployments()).map(deploymentJournal),
       ];
+      const passportCache = new Map<
+        string,
+        { readonly projectKey: string; readonly repository: string } | null
+      >();
       let read = 0;
       for (const journal of journals) {
         let more = true;
         while (more) {
-          const taken = await takeNext(journal, cursors);
+          const taken = await takeNext(journal, cursors, passportCache);
           read += taken.records;
           more = taken.more;
         }

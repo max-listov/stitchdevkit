@@ -65,6 +65,25 @@ describe('human command transport over the public CLI primitives', () => {
     return { calls, out, err, code };
   }
 
+  test('an order of fields that is not a list is refused by name', async () => {
+    const command = defineCliCommand({
+      name: 'read',
+      description: 'Read a fixture.',
+      input: z.strictObject({ target: z.string() }),
+      output: z.strictObject({ target: z.string() }),
+      handler: ({ input }) => input,
+    });
+    await expect(
+      runTerminalCli({
+        name: 'fixture',
+        version: '1.0.0',
+        commands: [command],
+        commandSettings: { read: { positionals: 'required-first' } },
+        argv: ['read', 'app'],
+      }),
+    ).rejects.toThrow('commandSettings.read.positionals');
+  });
+
   test('human results and framework errors use separate readable streams', async () => {
     expect(await invocation(['read', 'app'])).toEqual({
       calls: 1,

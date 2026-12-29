@@ -30,6 +30,20 @@ const KNOWN_SUBCOMMANDS: Readonly<Record<string, ReadonlySet<string>>> = {
   prisma: new Set(['generate']),
   site: new Set(['verify', 'compare']),
   projects: new Set(['folder']),
+  delivery: new Set(['start', 'end', 'stop', 'show']),
+  task: new Set([
+    'new',
+    'take',
+    'hold',
+    'done',
+    'freeze',
+    'tick',
+    'check',
+    'settle',
+    'delivered',
+    'show',
+    'list',
+  ]),
   'release-history': new Set(['list', 'show', 'accept']),
   installable: new Set([
     'seal',
@@ -123,9 +137,13 @@ export function buildDevkitStepOptions(
   };
 }
 
+/**
+ * The text of the error stays out: StitchKit leaves out a text that quotes an argument it knows, and `readInput`
+ * names only some of them, so the words of a command that `devkit run` starts could pass.
+ */
 function finishThrownError(step: CliStep, error: unknown, output: unknown): void {
   if (error instanceof CodedError || error instanceof InstalledReleaseRefusal) {
-    step.refuse(error.code, output);
+    step.refuse({ code: error.code, output });
     return;
   }
   if (error instanceof QuickRunRefusal) {
@@ -133,17 +151,17 @@ function finishThrownError(step: CliStep, error: unknown, output: unknown): void
       error.code === 'quick-run-command-failed' ||
       error.code === 'quick-run-readiness-failed'
     ) {
-      step.fail(error.code, output);
+      step.fail({ code: error.code, output });
     } else {
-      step.refuse(error.code, output);
+      step.refuse({ code: error.code, output });
     }
     return;
   }
   if (error instanceof NodeCliUsageError) {
-    step.refuse('INVALID_ARGUMENTS', output);
+    step.refuse({ code: 'INVALID_ARGUMENTS', output });
     return;
   }
-  step.fail('UNEXPECTED_ERROR', output);
+  step.fail({ code: 'UNEXPECTED_ERROR', output });
 }
 
 interface StepOutcome {
@@ -151,6 +169,12 @@ interface StepOutcome {
   readonly code: string;
   readonly status: 'passed' | 'failed' | 'refused' | 'interrupted' | 'expired';
 }
+
+/**
+ * Checks that say what they found. One that ran to its end did what it was asked, with an exit code of 1 when
+ * there is something to fix; `refused` is left to a command that would not do its work.
+ */
+const TELLS_FINDINGS: ReadonlySet<string> = new Set(['quality backlog', 'quality check']);
 
 /** How a step ends by the exit code of its command. */
 function outcomeOf(operation: string, exitCode: number): StepOutcome {
@@ -176,10 +200,14 @@ function finishExitCode(
   exitCode: number,
   reported: unknown,
 ): void {
+  if (exitCode === 1 && reported !== undefined && TELLS_FINDINGS.has(operation)) {
+    step.succeed(reported);
+    return;
+  }
   const { end, code, status } = outcomeOf(operation, exitCode);
   const output = operation === 'run' ? { status, exitCode } : reported;
   if (end === 'succeed') step.succeed(output);
-  else step[end](code, output);
+  else step[end]({ code, output });
 }
 
 /** Active `STITCHKIT_STEPS` handle for one dispatched `devkit` invocation. */

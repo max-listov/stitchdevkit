@@ -1,10 +1,16 @@
 engine biome(1.0)
 language js(typescript, jsx)
 
-or {
-  JsShorthandNamedImportSpecifier() as $specifier,
-  JsNamedImportSpecifier() as $specifier
-} where {
-  $specifier <: r".*\bSparkles(?:Icon)?\b.*",
-  register_diagnostic(span=$specifier, message="Use a domain-specific AI icon instead of Sparkles.")
+// Most files hold none of the text this rule is about, and matching the pattern against every node of a
+// file costs far more than reading the file for that text once. So the file is asked first; the text it
+// is asked for is in every place the pattern matches.
+file($body) where {
+  $body <: r"(?s).*(?:\bSparkles).*",
+  $body <: contains bubble or {
+    JsShorthandNamedImportSpecifier() as $specifier,
+    JsNamedImportSpecifier() as $specifier
+  } where {
+    $specifier <: r".*\bSparkles(?:Icon)?\b.*",
+    register_diagnostic(span=$specifier, message="Use a domain-specific AI icon instead of Sparkles.")
+  }
 }

@@ -6,7 +6,12 @@ import {
   type Node,
   type SourceFile,
 } from 'typescript/ast';
-import { type Finding, scanFixture, scanRepository } from './fixtures/syntax-scan.ts';
+import {
+  type Detector,
+  type Finding,
+  scanFixture,
+  scanRepository,
+} from './fixtures/syntax-scan.ts';
 import { absentPath, temporaryRoots } from './fixtures/temp-root.ts';
 
 const temp = temporaryRoots();
@@ -60,12 +65,17 @@ function inspectAbsentPaths(file: string, sourceFile: SourceFile): Finding[] {
   return findings;
 }
 
+const ABSENT_PATHS: Detector = {
+  mentions: new RegExp(MACHINE_ABSENT),
+  inspect: inspectAbsentPaths,
+};
+
 const scanFixtureSource = async (source: string) =>
-  scanFixture(await temp('absent-guard-'), source, inspectAbsentPaths);
+  scanFixture(await temp('absent-guard-'), source, ABSENT_PATHS);
 
 describe('a test owns the paths it calls absent', () => {
   test('no test or fixture spells an absent path as a machine-level literal', async () => {
-    const { findings, scanned } = await scanRepository(isTestFile, inspectAbsentPaths);
+    const { findings, scanned } = await scanRepository(isTestFile, ABSENT_PATHS);
     /* A guard that scanned nothing passes everything. */
     expect(scanned.size).toBeGreaterThan(500);
     for (const prefix of ['packages/sdk', 'packages/sdk/release', 'packages/sdk/quality'])

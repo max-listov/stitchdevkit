@@ -4,17 +4,24 @@ import path from 'node:path';
 import { readBoundedRegularFile } from '../../src/bounded-file.ts';
 import { CodedError } from '../../src/coded-error.ts';
 import { fileSha256 } from '../../src/file-sha256.ts';
-import { splitFrontmatter } from '../../src/frontmatter.ts';
 import { lstatOrNull } from '../../src/fs-presence.ts';
 import {
   DOCUMENT_MEDIA_EXTENSIONS,
+  type DocumentMediaRef,
   documentAssetsDirOf,
-  documentMediaMentions,
   documentMediaOf,
   documentRelativePath,
   type ResolveDocumentMediaOptions,
   resolveDocumentMedia,
 } from './document-media/contract.ts';
+import {
+  type DocumentLink,
+  documentLinks,
+  documentMediaMentions,
+  documentMediaMoments,
+  isDocumentMediaMoment,
+} from './document-media/mentions.ts';
+import { mediaTimeProblem } from './document-media-length.ts';
 import { mediaBytesMatch } from './media-signature.ts';
 import { readPassportForCatalog } from './passport.ts';
 import { declaredLayout } from './passport-content.ts';
@@ -256,6 +263,29 @@ async function resolveMarkdownTargets(input: {
   return [...new Set(files)].sort();
 }
 
+/** The Markdown files of targets or documentation roots with their text; an empty one has none to read. */
+export async function readMarkdownTargets(input: {
+  readonly root: string;
+  readonly targets?: readonly string[];
+  readonly documentationRoots?: readonly string[];
+}): Promise<{ absolute: string; file: string; content: string }[]> {
+  const root = path.resolve(input.root);
+  const documents: { absolute: string; file: string; content: string }[] = [];
+  for (const absolute of await resolveMarkdownTargets(input)) {
+    const stat = await lstatOrNull(absolute);
+    if (stat === null || stat.isSymbolicLink() || !stat.isFile()) continue;
+    documents.push({
+      absolute,
+      file: toPosixRelative(root, absolute),
+      content:
+        stat.size === 0
+          ? ''
+          : await readBoundedRegularFile(absolute, MAX_DOCUMENT_FILE_BYTES),
+    });
+  }
+  return documents;
+}
+
 /** Find the enclosing repository root by walking upwards for `.passport.json` or `.git`. */
 export async function findDocumentRepositoryRoot(
   startPath: string,
@@ -285,9 +315,31 @@ export function formatDocumentLinkFinding(finding: DocumentLinkFileFinding): str
   return `${finding.file}:${finding.line} ${finding.target} — ${finding.message}`;
 }
 
+/** What is wrong with the file of a reference and the moment in it; `null` for one not on this disk. */
+async function mediaProblem(
+  root: string,
+  ref: Exclude<DocumentMediaRef, { state: 'refused' }>,
+  publicMedia: DocumentMediaDiskOptions | undefined,
+): Promise<string | null> {
+  const { publicRoot, publicPrefix } = publicMedia ?? {};
+  const isPublic = ref.state === 'public';
+  if (isPublic && !(publicRoot && publicPrefix && ref.url.startsWith(publicPrefix)))
+    return null;
+  const name = isPublic ? ref.url : ref.path;
+  const media = documentMediaOf(name);
+  if (media === null) return null;
+  const inside = isPublic && publicRoot ? path.resolve(publicRoot) : root;
+  const file = path.resolve(inside, name.replace(/^\/+/u, ''));
+  const problem =
+    (await mediaFileProblem(file, media.ext, media.max, inside)) ??
+    (ref.time === undefined ? null : await mediaTimeProblem(file, ref.time));
+  return problem === null ? null : `${problem}: ${name}`;
+}
+
 /**
- * Inspect Markdown files for inline media mentions (`![alt](src)`) and verify resolution,
- * containment, file presence, non-symlink status, byte ceiling, and leading magic bytes.
+ * Inspect the inline media of Markdown files (`![alt](src)`) and their links to a moment of a video or
+ * a sound (`[0:05](take.mp4#t=5)`): resolution, containment, file presence, non-symlink status, byte
+ * ceiling, leading magic bytes, and that the file lasts as long as the moment says.
  */
 export async function inspectDocumentMedia(input: {
   readonly root: string;
@@ -307,60 +359,20 @@ export async function inspectDocumentMedia(input: {
     }
     const content = await readBoundedRegularFile(file, MAX_DOCUMENT_FILE_BYTES);
     const docPath = toPosixRelative(root, file);
-    for (const mention of documentMediaMentions(content)) {
-      const ref = resolveDocumentMedia(docPath, mention.src, publicMedia);
-      if (ref.state === 'refused') {
-        findings.push({
-          file: docPath,
-          line: mention.line,
-          src: mention.src,
-          message: ref.message,
-        });
-        continue;
-      }
-      if (ref.state === 'public') {
-        if (
-          publicMedia?.publicRoot &&
-          publicMedia.publicPrefix &&
-          ref.url.startsWith(publicMedia.publicPrefix)
-        ) {
-          const media = documentMediaOf(ref.url);
-          if (!media) continue;
-          const publicRootAbs = path.resolve(publicMedia.publicRoot);
-          const target = path.resolve(publicRootAbs, ref.url.replace(/^\/+/u, ''));
-          const problem = await mediaFileProblem(
-            target,
-            media.ext,
-            media.max,
-            publicRootAbs,
-          );
-          if (problem !== null) {
-            findings.push({
-              file: docPath,
-              line: mention.line,
-              src: mention.src,
-              message: `${problem}: ${ref.url}`,
-            });
-          }
-        }
-        continue;
-      }
-      const media = documentMediaOf(ref.path);
-      if (!media) continue;
-      const problem = await mediaFileProblem(
-        path.join(root, ref.path),
-        media.ext,
-        media.max,
-        root,
-      );
-      if (problem !== null) {
-        findings.push({
-          file: docPath,
-          line: mention.line,
-          src: mention.src,
-          message: `${problem}: ${ref.path}`,
-        });
-      }
+    const addresses = [
+      ...documentMediaMentions(content).map(({ src, line }) => ({
+        src,
+        line,
+        ref: resolveDocumentMedia(docPath, src, publicMedia),
+      })),
+      ...documentMediaMoments(docPath, content, publicMedia),
+    ].sort((left, right) => left.line - right.line);
+    for (const { src, line, ref } of addresses) {
+      const message =
+        ref.state === 'refused'
+          ? ref.message
+          : await mediaProblem(root, ref, publicMedia);
+      if (message !== null) findings.push({ file: docPath, line, src, message });
     }
   }
 
@@ -371,50 +383,16 @@ export async function inspectDocumentMedia(input: {
   };
 }
 
-const LINK_FENCE_OPEN = /^\s{0,3}(`{3,}|~{3,})([^\r\n]*)$/;
-const MARKDOWN_LINK_PATTERN =
-  /(?<!!)\[[^\]]*\]\(\s*(<[^>\n]+>|[^\s)]+)(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)/g;
-
-/** Extract non-image local Markdown link mentions with 1-based line numbers outside fences and inline code. */
-function localLinkMentions(
-  markdown: string,
-): Array<{ readonly target: string; readonly line: number }> {
-  const normalized = markdown.replaceAll('\r\n', '\n');
-  const lines = normalized.split('\n');
-  const found: Array<{ readonly target: string; readonly line: number }> = [];
-  const frontmatter = splitFrontmatter(normalized);
-  const start = frontmatter.status === 'present' ? frontmatter.end + 1 : 0;
-  let activeFence: { readonly char: string; readonly length: number } | null = null;
-  for (let index = start; index < lines.length; index += 1) {
-    const line = lines[index] ?? '';
-    if (activeFence === null) {
-      const open = LINK_FENCE_OPEN.exec(line);
-      if (open) {
-        const marker = open[1] ?? '';
-        const info = open[2] ?? '';
-        if (!(marker.startsWith('`') && info.includes('`'))) {
-          activeFence = { char: marker[0] ?? '`', length: marker.length };
-          continue;
-        }
-      }
-    } else {
-      const closePattern = new RegExp(
-        `^\\s{0,3}${activeFence.char}{${activeFence.length},}[ \\t]*$`,
-      );
-      if (closePattern.test(line)) {
-        activeFence = null;
-      }
-      continue;
-    }
-    const stripped = line.replace(/`+[^`]*`+/g, (code) => ' '.repeat(code.length));
-    for (const match of stripped.matchAll(MARKDOWN_LINK_PATTERN)) {
-      const raw = (match[1] ?? '').replace(/^<(.*)>$/, '$1').trim();
-      if (raw === '' || raw.startsWith('#') || raw.startsWith('//')) continue;
-      if (/^[a-z][a-z0-9+.-]*:/i.test(raw)) continue;
-      found.push({ target: raw, line: index + 1 });
-    }
-  }
-  return found;
+/** The links to local files that are not a moment of a video or a sound, which the media check owns. */
+function localLinkMentions(markdown: string): DocumentLink[] {
+  return documentLinks(markdown).filter(
+    ({ target }) =>
+      target !== '' &&
+      !target.startsWith('#') &&
+      !target.startsWith('//') &&
+      !/^[a-z][a-z0-9+.-]*:/i.test(target) &&
+      !isDocumentMediaMoment(target),
+  );
 }
 
 /** Inspect local relative Markdown links (`[label](target)`) inside files or documentation roots. */
@@ -498,7 +476,7 @@ function safeAssetFileName(name: string): string {
 }
 
 /**
- * Copy image or video files into `<docs>/assets/<doc-slug>/` after verifying format, size
+ * Copy image, video or sound files into `<docs>/assets/<doc-slug>/` after verifying format, size
  * ceiling, and leading magic bytes, refusing to overwrite an existing file with different bytes,
  * and return ready-to-paste Markdown image lines.
  */
@@ -518,7 +496,7 @@ export async function attachDocumentMedia(input: {
   if (input.sources.length === 0) {
     throw new DocumentMediaError(
       'document-attach-no-sources',
-      'At least one image or video file is required',
+      'At least one image, video or sound file is required',
     );
   }
   if (input.compare && input.sources.length !== 2) {

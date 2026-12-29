@@ -8,8 +8,10 @@ import { isFailedExit } from '../../../src/run-failure.ts';
 import { openRunProgress } from '../../../src/run-progress.ts';
 import type { RunProgressKind } from '../../../src/run-progress-contract.ts';
 import { TerminalCommandSignal } from '../../../src/terminal-command.ts';
+import { parseStepNames } from '../run/run-description.ts';
 import { environmentRecord, withPlacesNamed } from './run-compiler-places.ts';
 import type { runNodeRunCommand } from './run-place-command.ts';
+import { stepLines } from './step-lines.ts';
 
 /*
  * A render, an upload or a copy is one process that says how far it is in lines of its own. Such a run
@@ -22,16 +24,20 @@ export interface CountedProgress {
   /** `null` when the command is one step and its lines say nothing.
    * A line that says how much is done (the number of its first group) or, without a group, one more. */
   readonly match: RegExp | null;
+  /** A line that says the step it stands in has failed; `null` when no line does. */
+  readonly failed: RegExp | null;
   /** How much there is to do. */
   readonly total: number;
   readonly steps: readonly { readonly name: string; readonly upTo: number }[];
+  /** The line names the step it is about (`(?<step>…)`), so the order is the program's own. */
+  readonly byName: boolean;
+  /** The caller named the steps itself; those of a total are only parts of a count. */
+  readonly named: boolean;
 }
 
 /** More steps than a reader takes in at once are no more precise: a step is then several units. */
 const MOST_STEPS = 20;
 const MOST_UNITS = 10_000_000;
-/** What is kept of a line that does not end. */
-const LINE_CHARACTERS = 65_536;
 /** How long the output may stay open after the program ended: something it started still holds it. */
 const DRAIN_MS = 5_000;
 /** How long the program has to leave after the operator's SIGTERM before it is killed. */
@@ -42,6 +48,7 @@ export const PROGRESS_FLAGS: ReadonlySet<string> = new Set([
   '--progress-total',
   '--progress-name',
   '--progress-steps',
+  '--progress-failed',
 ]);
 
 function stepsOf(total: number, name: string): CountedProgress['steps'] {
@@ -51,6 +58,29 @@ function stepsOf(total: number, name: string): CountedProgress['steps'] {
     const upTo = Math.floor(((index + 1) * total) / count);
     return { name: `${name} ${from === upTo ? upTo : `${from}–${upTo}`}`, upTo };
   });
+}
+
+const NAMES_STEP = /\(\?<step>/u;
+
+/** The steps by name, each done with one more counted or by the line that names it. */
+export function countedByName(
+  match: RegExp,
+  names: readonly string[],
+  failed: RegExp | null = null,
+): CountedProgress {
+  const steps = names.map((name, index) => ({ name, upTo: index + 1 }));
+  const byName = NAMES_STEP.test(match.source);
+  return { match, failed, total: names.length, steps, byName, named: true };
+}
+
+function lineExpression(flag: string, pattern: string): RegExp {
+  try {
+    return new RegExp(pattern, 'u');
+  } catch (error) {
+    throw new Error(
+      `${flag} is no regular expression: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
 }
 
 /** The count a command line declares; `null` when it declares none. A half of one is thrown. */
@@ -70,65 +100,34 @@ export function parseCountedProgress(
     );
   if (named !== undefined && name !== undefined)
     throw new Error('--progress-name names the units of --progress-total');
-  let match: RegExp;
-  try {
-    match = new RegExp(pattern, 'u');
-  } catch (error) {
-    throw new Error(
-      `--progress-match is no regular expression: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
+  const failing = flags.get('--progress-failed');
+  if (failing !== undefined && named === undefined)
+    throw new Error('--progress-failed says which of --progress-steps failed');
+  const match = lineExpression('--progress-match', pattern);
+  if (NAMES_STEP.test(pattern) && named === undefined)
+    throw new Error('a line that names its step, (?<step>…), needs --progress-steps');
   if (named !== undefined) {
-    const names = named.split(',').map((one) => one.trim());
-    if (
-      names.some((one) => one === '' || one.length > 200) ||
-      new Set(names).size !== names.length
-    )
+    const names = parseStepNames(named);
+    if (names === null)
       throw new Error('--progress-steps are different names of 1 to 200 characters');
-    const steps = names.map((one, index) => ({ name: one, upTo: index + 1 }));
-    return { match, total: names.length, steps };
+    return countedByName(
+      match,
+      names,
+      failing === undefined ? null : lineExpression('--progress-failed', failing),
+    );
   }
   const units = Number(total);
   if (!Number.isInteger(units) || units < 1 || units > MOST_UNITS)
     throw new Error(`--progress-total is a whole number from 1 to ${MOST_UNITS}`);
   if (name !== undefined && (name.trim() === '' || name.length > 100))
     throw new Error('--progress-name is a name of 1 to 100 characters');
-  return { match, total: units, steps: stepsOf(units, name?.trim() ?? 'step') };
-}
-
-/** Counts the lines of one channel or of both; a bar redrawn with a carriage return is a line each time. */
-export function createLineCounter(
-  match: RegExp,
-  counted: (done: number) => void,
-): {
-  write: (bytes: Uint8Array, channel: 'stdout' | 'stderr') => void;
-  /** The program ended: a last line without its end is a line. */
-  end: () => void;
-} {
-  const channels = {
-    stdout: { decoder: new TextDecoder(), rest: '' },
-    stderr: { decoder: new TextDecoder(), rest: '' },
-  };
-  let done = 0;
-  const read = (line: string): void => {
-    const found = match.exec(Bun.stripANSI(line));
-    if (found === null) return;
-    const said = found[1] === undefined ? done + 1 : Number(found[1]);
-    if (!Number.isFinite(said) || said <= done) return;
-    done = said;
-    counted(done);
-  };
   return {
-    write: (bytes, name) => {
-      const channel = channels[name];
-      const text = channel.rest + channel.decoder.decode(bytes, { stream: true });
-      const lines = text.split(/[\r\n]+/u);
-      channel.rest = (lines.pop() ?? '').slice(-LINE_CHARACTERS);
-      for (const line of lines) read(line);
-    },
-    end: () => {
-      for (const channel of Object.values(channels)) read(channel.rest);
-    },
+    match,
+    failed: null,
+    byName: false,
+    total: units,
+    steps: stepsOf(units, name?.trim() ?? 'step'),
+    named: false,
   };
 }
 
@@ -200,7 +199,14 @@ const DEADLINE_LOOK_MS = 30_000;
 
 /** One step for a command whose lines count nothing: it is done when the command is. */
 export function uncountedProgress(name: string): CountedProgress {
-  return { match: null, total: 1, steps: [{ name, upTo: 1 }] };
+  return {
+    match: null,
+    failed: null,
+    byName: false,
+    total: 1,
+    steps: [{ name, upTo: 1 }],
+    named: false,
+  };
 }
 
 function startDeadline(seconds: number): {
@@ -237,7 +243,7 @@ export function countingCommand(
   },
 ): typeof runNodeRunCommand {
   return async (argv, environment, signal, cwd) => {
-    const { steps, total, match } = progress;
+    const { steps, match } = progress;
     const deadline =
       run.deadlineSeconds === undefined ? null : startDeadline(run.deadlineSeconds);
     const session = await openRunProgress({
@@ -248,39 +254,18 @@ export function countingCommand(
       report: run.report,
       ...(deadline === null ? {} : { deadlineAt: deadline.at }),
     });
-    let done = 0;
-    let at = 0;
-    let telling: Promise<void> = Promise.resolve();
-    const tell = async (): Promise<void> => {
-      for (
-        let step = steps[at];
-        step !== undefined && step.upTo <= done;
-        step = steps[at]
-      ) {
-        await session.finishStep(step.name, 'passed');
-        at += 1;
-        const next = steps[at];
-        if (next !== undefined) await session.startStep(next.name);
-      }
-    };
-    const reached = (now: number) => {
-      done = now;
-      telling = telling.then(tell);
-    };
-    const count = match === null ? null : createLineCounter(match, reached);
+    const lines = stepLines(progress, session);
     const named: CommandEnvironment = withPlacesNamed(
       environment,
       session.childEnvironment(),
     );
     const fail = async (): Promise<void> => {
-      await telling;
-      const cut = steps[at]?.name ?? null;
-      if (cut !== null) await session.finishStep(cut, 'failed');
-      await session.finish('failed', cut);
+      const blamed = await lines.fail();
+      await session.finish('failed', blamed);
     };
     const expire = async (): Promise<number> => {
-      await telling;
       await session.finish('expired');
+      const { done, total } = lines.standing();
       const counted = match === null ? '' : ` with ${done} of ${total} done`;
       run.report(
         `→ wait-expired: "${run.label}" did not happen in ${run.deadlineSeconds} s${counted}; the command was stopped`,
@@ -297,7 +282,7 @@ export function countingCommand(
         environment: named,
         ...(cwd ? { cwd } : {}),
         ...(stops.length === 0 ? {} : { signal: AbortSignal.any(stops) }),
-        read: (bytes, channel) => count?.write(bytes, channel),
+        read: lines.write,
       });
     } catch (error) {
       if (deadline?.signal.aborted && !signal?.aborted) return await expire();
@@ -313,16 +298,17 @@ export function countingCommand(
       if (isFailedExit(exitCode) && !signal?.aborted) await fail();
       return exitCode;
     }
-    if (count === null) reached(total);
-    else count.end();
-    await telling;
-    if (done >= total) {
+    await lines.end();
+    const { done, total, failed } = lines.standing();
+    if (failed.length === 0 && done >= total) {
       await session.finish('passed');
       return 0;
     }
     await fail();
     run.report(
-      `→ run-progress-incomplete: the command exited 0 with ${done} of ${total} done; the run has failed`,
+      failed.length > 0
+        ? `→ run-progress-step-failed: the command exited 0 and called ${failed.join(', ')} failed; the run has failed`
+        : `→ run-progress-incomplete: the command exited 0 with ${done} of ${total} done; the run has failed`,
     );
     return 1;
   };

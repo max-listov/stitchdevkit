@@ -4,10 +4,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
+import {
+  DirectoryBytesUnavailable,
+  measureDirectoryBytes,
+} from '../../../src/directory-bytes.ts';
 import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
 import { parseJsonOrNull } from '../../../src/json-text.ts';
 import { Sha256HexSchema } from '../../../src/wire-primitives.ts';
+import { resolveHostAppsProfileFile } from '../host-apps/profile-location.ts';
+import { readNodeSettings } from '../node/settings/node-settings.ts';
 import {
   KernelFileLockTimeoutError,
   withKernelFileLock,
@@ -19,6 +25,7 @@ import {
  * every version the project ever installed. A new cache costs one install from the network.
  */
 const LOCKFILE_GENERATIONS = 8;
+const GIB = 1024 ** 3;
 /** An install waits this long for a cache being started again: that holds the lock for one rename. */
 const RESET_WAIT_MS = 60_000;
 
@@ -64,6 +71,78 @@ async function readGenerations(file: string): Promise<readonly string[]> {
     : Array(LOCKFILE_GENERATIONS + 1).fill('');
 }
 
+async function writeGenerations(
+  file: string,
+  lockfiles: readonly string[],
+): Promise<void> {
+  await writeFileAtomic(
+    file,
+    `${JSON.stringify({ schema: 'operator-install-cache/v1', lockfiles })}\n`,
+    { mode: 0o600 },
+  );
+}
+
+/** Put the packages out of the way in one rename, so deleting them needs no lock. False when there are none. */
+async function retirePackages(root: string): Promise<boolean> {
+  try {
+    await rename(
+      layout(root).packages,
+      path.join(root, `.retired-${process.pid}-${randomUUID()}`),
+    );
+    return true;
+  } catch (error) {
+    if (isMissing(error)) return false;
+    throw error;
+  }
+}
+
+/** Run `action` with the cache held alone, or answer null at once while an install uses it. */
+async function whileIdle<T>(root: string, action: () => Promise<T>): Promise<T | null> {
+  try {
+    return await withKernelFileLock(layout(root).lock, action, undefined, 0);
+  } catch (error) {
+    if (error instanceof KernelFileLockTimeoutError) return null;
+    throw error;
+  }
+}
+
+/** The bytes this node lets the cache take, from its setting `release-install-cache-limit`. */
+async function nodeLimitBytes(): Promise<number> {
+  const profile = await resolveHostAppsProfileFile({});
+  return (
+    readNodeSettings(
+      path.dirname(profile),
+      (settings) => settings['release-install-cache-limit'],
+    ) * GIB
+  );
+}
+
+async function packagesBytes(root: string): Promise<number> {
+  try {
+    return await measureDirectoryBytes(layout(root).packages, { onDisk: true });
+  } catch (error) {
+    if (error instanceof DirectoryBytesUnavailable && error.vanished) return 0;
+    throw error;
+  }
+}
+
+/**
+ * Start the cache again when it takes more of the disk than the node allows.
+ *
+ * Asked after an install, because that is when it grew: a cache judged only before the next one would
+ * lie over its limit for as long as nobody installs. While another install uses it nothing is done, and
+ * the last one to finish finds it idle.
+ */
+async function keepWithin(root: string, limitBytes: number): Promise<void> {
+  const retired = await whileIdle(root, async () => {
+    if ((await packagesBytes(root)) <= limitBytes) return false;
+    const moved = await retirePackages(root);
+    await writeGenerations(layout(root).generations, []);
+    return moved;
+  });
+  if (retired) await removeRetired(root);
+}
+
 /**
  * Count the lockfile against the cache, and start the cache again past its generations.
  *
@@ -72,41 +151,17 @@ async function readGenerations(file: string): Promise<readonly string[]> {
  * next install that finds the cache idle. What an interrupted install left in the temporary
  * directory goes at the same moment, because nothing can be writing it.
  */
-async function account(root: string, lockfile: string): Promise<string | null> {
+async function account(root: string, lockfile: string): Promise<boolean | null> {
   const files = layout(root);
-  try {
-    return await withKernelFileLock(
-      files.lock,
-      async () => {
-        const known = await readGenerations(files.generations);
-        const counted = known.includes(lockfile) ? known : [...known, lockfile];
-        let retired: string | null = null;
-        let kept = counted;
-        if (counted.length > LOCKFILE_GENERATIONS) {
-          retired = path.join(root, `.retired-${process.pid}-${randomUUID()}`);
-          try {
-            await rename(files.packages, retired);
-          } catch (error) {
-            if (!isMissing(error)) throw error;
-            retired = null;
-          }
-          kept = [lockfile];
-        }
-        await rm(files.temporary, { recursive: true, force: true });
-        await writeFileAtomic(
-          files.generations,
-          `${JSON.stringify({ schema: 'operator-install-cache/v1', lockfiles: kept })}\n`,
-          { mode: 0o600 },
-        );
-        return retired;
-      },
-      undefined,
-      0,
-    );
-  } catch (error) {
-    if (error instanceof KernelFileLockTimeoutError) return null;
-    throw error;
-  }
+  return whileIdle(root, async () => {
+    const known = await readGenerations(files.generations);
+    const counted = known.includes(lockfile) ? known : [...known, lockfile];
+    const full = counted.length > LOCKFILE_GENERATIONS;
+    const retired = full && (await retirePackages(root));
+    await rm(files.temporary, { recursive: true, force: true });
+    await writeGenerations(files.generations, full ? [lockfile] : counted);
+    return retired;
+  });
 }
 
 /** Remove what an earlier reset renamed away and did not finish deleting, and this one's. */
@@ -133,18 +188,25 @@ async function removeRetired(root: string): Promise<void> {
  * apart with the same `bun.lock`. Bun links a package it already holds instead of downloading
  * it, and the tree it builds is still the one the frozen lockfile names. The cache is shared by
  * the user's installs as Bun's own global cache is; each one holds it shared, and only a reset,
- * which never waits for them, takes it alone.
+ * which never waits for them, takes it alone. It starts again past its lockfiles before an install, and
+ * past `limitBytes` of the disk after one, so what is left between installs is within the limit.
  */
 export async function withOperatorInstallCache<T>(
-  input: { root?: string; lockfileDigest: string; signal?: AbortSignal },
+  input: {
+    root?: string;
+    lockfileDigest: string;
+    /** What the cache may take of the disk; without it, the limit of this node. */
+    limitBytes?: number;
+    signal?: AbortSignal;
+  },
   action: (cache: { packages: string; temporary: string }) => Promise<T>,
 ): Promise<T> {
   const root = input.root ?? operatorInstallCacheRoot();
   const files = layout(root);
+  const limitBytes = input.limitBytes ?? (await nodeLimitBytes());
   await mkdirExactMode(root, { mode: 0o700, recursive: true });
-  const retired = await account(root, input.lockfileDigest);
-  if (retired !== null) await removeRetired(root);
-  return withKernelFileLock(
+  if (await account(root, input.lockfileDigest)) await removeRetired(root);
+  const install = withKernelFileLock(
     files.lock,
     async () => {
       await mkdirExactMode(files.packages, { mode: 0o700, recursive: true });
@@ -155,4 +217,14 @@ export async function withOperatorInstallCache<T>(
     RESET_WAIT_MS,
     { mode: 'shared', trace: false },
   );
+  try {
+    await install;
+  } catch (error) {
+    /* A disk this cache filled fails every install, so a failed one makes room too. */
+    // tolerates: the reason of the failed install is what the caller needs; the next install measures again.
+    await keepWithin(root, limitBytes).catch(() => undefined);
+    throw error;
+  }
+  await keepWithin(root, limitBytes);
+  return install;
 }

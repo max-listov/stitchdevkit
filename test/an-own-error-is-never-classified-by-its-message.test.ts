@@ -12,7 +12,12 @@ import {
   type SourceFile,
   SyntaxKind,
 } from 'typescript/ast';
-import { type Finding, scanFixture, scanRepository } from './fixtures/syntax-scan.ts';
+import {
+  type Detector,
+  type Finding,
+  scanFixture,
+  scanRepository,
+} from './fixtures/syntax-scan.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
 const tempRoot = temporaryRoots();
@@ -211,6 +216,11 @@ function inspectSource(file: string, sourceFile: SourceFile): Finding[] {
   return findings;
 }
 
+const CLASSIFIED_TEXT: Detector = {
+  mentions: /\b(?:message|stderr)\b/u,
+  inspect: inspectSource,
+};
+
 const isSourceOfOurs = (relative: string) =>
   /^(packages\/[^/]+\/(?:(?:release|quality)\/)?(src|scripts|templates)|scripts)\//.test(
     relative,
@@ -218,14 +228,14 @@ const isSourceOfOurs = (relative: string) =>
 
 let scannedSources: ReturnType<typeof scanRepository> | undefined;
 const scanOurSources = () =>
-  (scannedSources ??= scanRepository(isSourceOfOurs, inspectSource));
+  (scannedSources ??= scanRepository(isSourceOfOurs, CLASSIFIED_TEXT));
 
 /** A throwaway project whose only source file is `source`, read with the repository's own rules. */
 async function scanProbe(source: string, file = 'src/probe.ts'): Promise<Finding[]> {
   return scanFixture(
     await tempRoot('message-classification-guard-'),
     source,
-    inspectSource,
+    CLASSIFIED_TEXT,
     file,
   );
 }

@@ -1,5 +1,10 @@
 import path from 'node:path';
-import { lineOf, type SemanticNode, snippetAt } from './semantic-ast.ts';
+import {
+  lineOf,
+  type SemanticNode,
+  semanticChildren,
+  snippetAt,
+} from './semantic-ast.ts';
 import { TEST_DIRECTORY, TEST_FILE } from './semantic-test-weakening.ts';
 
 /**
@@ -109,14 +114,7 @@ function collectConstStrings(program: SemanticNode): Map<string, string> {
         if (value !== null) result.set(decl.id.name, value);
       }
     }
-    for (const [key, child] of Object.entries(node)) {
-      if (key === 'type' || key === 'start' || key === 'end') continue;
-      if (Array.isArray(child)) {
-        for (const item of child) visit(item);
-      } else {
-        visit(child);
-      }
-    }
+    for (const child of semanticChildren(node)) visit(child);
   };
   visit(program);
   return result;
@@ -273,14 +271,7 @@ export function findCalendarVersionZoneHits(input: {
       }
     }
 
-    for (const [key, child] of Object.entries(node)) {
-      if (key === 'type' || key === 'start' || key === 'end') continue;
-      if (Array.isArray(child)) {
-        for (const item of child) visit(item, nextReleaseContext);
-      } else {
-        visit(child, nextReleaseContext);
-      }
-    }
+    for (const child of semanticChildren(node)) visit(child, nextReleaseContext);
   };
 
   visit(program, false);

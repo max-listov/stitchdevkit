@@ -309,13 +309,12 @@ function usedSubpath(
 
 async function rootNames(relative: string): Promise<ReturnType<typeof exportedNames>> {
   let found: ReturnType<typeof exportedNames> = { names: [], opaque: [] };
-  await scanRepository(
-    (file) => file === relative,
-    (_file, sourceFile) => {
+  await scanRepository((file) => file === relative, {
+    inspect: (_file, sourceFile) => {
       found = exportedNames(sourceFile);
       return [];
     },
-  );
+  });
   return found;
 }
 
@@ -451,9 +450,11 @@ describe('the public names of the package are a deliberate list', () => {
         "export * from './z';",
         "export * as ns from './w';",
       ].join('\n'),
-      (_file, sourceFile) => {
-        names.push(exportedNames(sourceFile));
-        return [];
+      {
+        inspect: (_file, sourceFile) => {
+          names.push(exportedNames(sourceFile));
+          return [];
+        },
       },
     );
     expect(names).toEqual([

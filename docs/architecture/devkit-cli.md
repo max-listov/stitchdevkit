@@ -4,7 +4,7 @@ description: Single devkit binary replacing the 12 legacy devkit-* commands, wit
 type: architecture
 status: active
 created: 2026-12-09 20:17 +04:00
-updated: 2026-12-27 14:13 +04:00
+updated: 2026-12-28 22:14 +04:00
 ---
 
 # Unified `devkit` CLI
@@ -14,7 +14,7 @@ StitchDevKit ships a single CLI binary — `devkit` — in `packages/sdk/package
 ## Subcommands
 
 - **Project lifecycle:** `setup`, `deploy`, `releases`, `rollback`, `env`, `bind`, `explain`, `check`, `launch-diff`, `release`
-- **Local development & standalone processes:** `dev`, `process`, `run`
+- **Local development & standalone processes:** `dev`, `process`, `run`, [`delivery`](./delivery-stages.md)
 - **Repository quality & dependencies:** `doctor`, [`doc`](./document-media.md#cli-commands-devkit-doc), `verify`, [`site`](./site-verification.md), [`installable`](./installable-release.md), `quality`, [`projects`](./passport.md#from-a-machine-to-all-its-projects), `vendored`, `artifact-gate`, `land`, `deps`, [`prisma`](./prisma-generation.md)
 - **Node & consumer management:** `status`, `update`, `source`, `hold`, `resume`, `stand-pauses`, `settings`, `queue`, `release-history`, `apps`, `apps-install`, `local-check-cache-plan`, `local-check-cache-apply`, `dev-stand-next-cache-plan`, `dev-stand-next-cache-apply`, `consumer-update`, `gate-declaration`, `dependency-store`, `restore`, `hosted-archive`, `consumer-update-issuer`
 
@@ -86,10 +86,12 @@ two lines of JSON to it, one as it starts and one as it ends, through `startCliS
 which owns their format. Without the variable nothing is written, and with it the answer, stderr and the
 exit code are the same.
 
-- `run`, `run history`, `queue`, `release-history`, `quality stamp`, `quality check`, `preview add` and `process list` say what
+- `run`, `run history`, `queue`, `release-history`, `quality stamp`, `quality check`, `quality backlog`, `preview add` and `process list` say what
   they did it to and with what result (`packages/sdk/release/src/cli/cli-step-specs.ts`). Other commands
   give their name, state and time.
 - `devkit run` gives its label, never the command after `--`: that line can hold a key.
+- `quality check` and `quality backlog` that ran and found something end as `succeeded` with what they found, and exit
+  with 1. `refused` is a command that did not do its work.
 - Help, `--dry-run` and commands that follow or watch write nothing.
 
 ## Published Zod output schemas (`stitchdevkit/cli`)

@@ -34,6 +34,7 @@ import {
   readBoundedRegularFileNoFollow,
   verifyDevStandEnvFile,
 } from './ownership.ts';
+import { startOf } from './reload-contract.ts';
 import { type RenderedDevStandPlan, renderDevStandSlice } from './render.ts';
 import { dependencyRoleIds } from './role-dependencies.ts';
 
@@ -336,19 +337,20 @@ export async function renderDevStandLaunchdPlan(input: {
     const keepAlive: LaunchdPlistConfig['keepAlive'] =
       paths.kind === 'service' ? keepAliveForServiceRole(role) : false;
 
+    const start = startOf(role, canonicalRepoRoot);
     let xml: string;
     let stamped: ReturnType<typeof stampManagedLaunchdPlist>;
     try {
       xml = await renderManagedLaunchdPlist({
         label: paths.label,
-        programArguments: [executable, ...role.command.args],
+        programArguments: [executable, ...start.args],
         launcher: await launchdCommandOwner(executable, launcher),
         workingDirectory: cwd,
         homeDir: driver.homeDir,
         repoRoot: canonicalRepoRoot,
         ...(existingVerifiedPaths.length > 0 ? { envFiles: existingVerifiedPaths } : {}),
         env: {
-          ...role.environment,
+          ...start.environment,
           ...(role.processName === undefined
             ? {}
             : { [PROCESS_NAME_ENVIRONMENT]: role.processName }),
@@ -385,7 +387,7 @@ export async function renderDevStandLaunchdPlan(input: {
       ...paths,
       cwd,
       executable,
-      args: [...role.command.args],
+      args: [...start.args],
       envFiles: declaredAbsolutePaths,
       afterUnits,
       contents: stamped.contents,

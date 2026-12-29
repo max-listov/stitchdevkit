@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Stats } from 'node:fs';
-import { lstat, readdir, readlink, rename, rm } from 'node:fs/promises';
+import { lstat, readdir, readlink, realpath, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { canonicalDigest } from '../../../src/canonical-json.ts';
@@ -8,6 +8,11 @@ import { runFolder } from '../../../src/devkit-folders.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
 import { errnoCodeOf } from '../../../src/os-errno.ts';
 import { Sha256HexSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
+import {
+  darwinProcessUse,
+  loadDarwinProcessTable,
+  type ProcessUse,
+} from '../system/darwin-process-use.ts';
 import {
   KernelFileLockTimeoutError,
   kernelFileLockIsAvailable,
@@ -132,12 +137,14 @@ export class LocalCheckCachePlanRefused extends Error {
   }
 }
 
+type ReadProcessUse = () => Promise<readonly ProcessUse[] | null>;
+
 /** What a plan or an apply reads from the host; a test answers in its place. */
 interface LocalCheckCacheProbes {
   root?: string;
   now?: () => number;
-  /** The paths each other process works in or holds open; `null` where the host cannot say. */
-  processPaths?: () => Promise<string[][] | null>;
+  /** What each other process works in or holds open; `null` where the host cannot say. */
+  processPaths?: ReadProcessUse;
 }
 
 function identityOf(stats: Stats): Identity {
@@ -200,12 +207,18 @@ function latest(...instants: bigint[]): bigint {
   return found;
 }
 
-/** The last time a check took the project's lock: every holder writes its trace there. */
-async function lockTraceNs(stateRoot: string): Promise<bigint> {
+/**
+ * The project's lock: whether its file is there, and the last time a check took it. Every check writes
+ * its trace into the file, so an empty one was made by an apply that removed nothing: that is not a use.
+ */
+async function readLockTrace(
+  stateRoot: string,
+): Promise<{ exists: boolean; lastUsedNs: bigint }> {
   try {
-    return (await lstat(localCheckLockFile(stateRoot), { bigint: true })).mtimeNs;
+    const stats = await lstat(localCheckLockFile(stateRoot), { bigint: true });
+    return { exists: true, lastUsedNs: stats.size > 0n ? stats.mtimeNs : 0n };
   } catch (error) {
-    if (isMissing(error)) return 0n;
+    if (isMissing(error)) return { exists: false, lastUsedNs: 0n };
     throw error;
   }
 }
@@ -215,9 +228,8 @@ async function lockTraceNs(stateRoot: string): Promise<bigint> {
  * exits during the read has none; one whose entries this user may not read makes the whole answer
  * unknown, because the process it hides may be the one using the root.
  */
-async function procfsProcessPaths(): Promise<string[][] | null> {
-  if (process.platform !== 'linux') return null;
-  const processes: string[][] = [];
+async function procfsProcessUse(): Promise<ProcessUse[] | null> {
+  const processes: ProcessUse[] = [];
   for (const entry of await readdir('/proc')) {
     if (!/^\d+$/.test(entry) || Number(entry) === process.pid) continue;
     const home = path.join('/proc', entry);
@@ -225,7 +237,7 @@ async function procfsProcessPaths(): Promise<string[][] | null> {
       const paths = [await readlink(path.join(home, 'cwd'))];
       for (const fd of await readdir(path.join(home, 'fd')))
         paths.push(await readlink(path.join(home, 'fd', fd)).catch(gone));
-      processes.push(paths);
+      processes.push({ paths });
     } catch (error) {
       if (isMissing(error) || errnoCodeOf(error) === 'ESRCH') continue;
       if (errnoCodeOf(error) === 'EACCES' || errnoCodeOf(error) === 'EPERM') return null;
@@ -241,22 +253,40 @@ function gone(error: unknown): string {
   throw error;
 }
 
+/** What the other processes of this host use; `null` on a system whose processes DevKit cannot read. */
+async function hostProcessUse(): Promise<readonly ProcessUse[] | null> {
+  if (process.platform === 'linux') return procfsProcessUse();
+  const table = await loadDarwinProcessTable();
+  const account = process.getuid?.();
+  if (table === null || account === undefined) return null;
+  return darwinProcessUse(table, { pid: process.pid, account });
+}
+
 async function liveness(
   target: string,
-  processPaths: () => Promise<string[][] | null>,
+  processUse: ReadProcessUse,
 ): Promise<'idle' | 'live' | 'liveness-unmeasurable'> {
-  const processes = await processPaths();
+  const processes = await processUse();
   if (processes === null) return 'liveness-unmeasurable';
+  /* The system names a file by its real path, and the root may be reached through a link. */
+  const spellings = [target, await realpath(target)];
   const inside = (candidate: string) =>
-    candidate === target || candidate.startsWith(`${target}${path.sep}`);
-  return processes.some((paths) => paths.some(inside)) ? 'live' : 'idle';
+    spellings.some(
+      (spelling) =>
+        candidate === spelling || candidate.startsWith(`${spelling}${path.sep}`),
+    );
+  const uses = (use: ProcessUse) =>
+    'paths' in use
+      ? use.paths.some(inside)
+      : spellings.some((spelling) => use.command.includes(spelling));
+  return processes.some(uses) ? 'live' : 'idle';
 }
 
 async function planEntry(
   root: string,
   name: string,
   now: number,
-  processPaths: () => Promise<string[][] | null>,
+  processUse: ReadProcessUse,
 ): Promise<LocalCheckCachePlanEntry> {
   const target = path.join(root, name);
   const stats = await lstat(target);
@@ -278,23 +308,18 @@ async function planEntry(
       return refuse('unreadable');
     throw error;
   }
-  const lastUsedNs = latest(
-    measured.lastUsedNs,
-    kind === 'project' ? await lockTraceNs(target) : 0n,
-  );
+  const lock =
+    kind === 'project' ? await readLockTrace(target) : { exists: false, lastUsedNs: 0n };
+  const lastUsedNs = latest(measured.lastUsedNs, lock.lastUsedNs);
   const measuredEntry = {
     ...base,
     lastUsedAt: instantOfNs(lastUsedNs),
     bytes: measured.bytes,
   };
   /* A lock nobody created is held by nobody; probing it would create it, and the plan writes nothing. */
-  if (
-    kind === 'project' &&
-    (await lockTraceNs(target)) > 0n &&
-    !(await kernelFileLockIsAvailable(localCheckLockFile(target)))
-  )
+  if (lock.exists && !(await kernelFileLockIsAvailable(localCheckLockFile(target))))
     return { ...measuredEntry, verdict: 'refused', reason: 'occupied' };
-  const live = await liveness(target, processPaths);
+  const live = await liveness(target, processUse);
   if (live !== 'idle') return { ...measuredEntry, verdict: 'refused', reason: live };
   const expired = kind === 'interrupted-removal' || expiredAt(now, lastUsedNs);
   return { ...measuredEntry, verdict: expired ? 'expired' : 'fresh', reason: null };
@@ -311,9 +336,9 @@ export async function planLocalCheckCacheRetention(
   const root = probes.root ?? localCheckCacheRoot();
   const now = (probes.now ?? Date.now)();
   /* One reading for the whole plan: it advises, and every removal reads the processes again. */
-  const read = probes.processPaths ?? procfsProcessPaths;
-  let reading: Promise<string[][] | null> | undefined;
-  const processPaths = () => {
+  const read = probes.processPaths ?? hostProcessUse;
+  let reading: ReturnType<ReadProcessUse> | undefined;
+  const processUse = () => {
     reading ??= read();
     return reading;
   };
@@ -329,7 +354,7 @@ export async function planLocalCheckCacheRetention(
   if (rootStats)
     for (const name of (await readdir(root)).sort()) {
       if (name === LOCKS_DIRECTORY) continue;
-      entries.push(await planEntry(root, name, now, processPaths));
+      entries.push(await planEntry(root, name, now, processUse));
     }
   const body: z.infer<typeof PlanBodySchema> = {
     schema: 'local-check-cache-plan/v1',
@@ -353,7 +378,7 @@ async function applyEntry(
   root: string,
   entry: LocalCheckCachePlanEntry,
   now: number,
-  processPaths: () => Promise<string[][] | null>,
+  processUse: ReadProcessUse,
 ): Promise<ApplyEntry> {
   const target = path.join(root, entry.name);
   const result = (
@@ -366,8 +391,6 @@ async function applyEntry(
     bytes: outcome === 'removed' ? entry.bytes : 0,
   });
   if (entry.verdict !== 'expired') return result('kept', entry.reason);
-  /* Taking the lock creates its file when no check ever did; that file is the apply's, not a use. */
-  const tracedBefore = entry.kind === 'project' && (await lockTraceNs(target)) > 0n;
   const judge = async (): Promise<ApplyEntry | string> => {
     let stats: Stats;
     try {
@@ -380,15 +403,13 @@ async function applyEntry(
       return result('refused', 'identity-changed');
     if (entry.kind === 'project') {
       const measured = await measureTree(target);
-      const lastUsedNs = latest(
-        measured.lastUsedNs,
-        tracedBefore ? await lockTraceNs(target) : 0n,
-      );
+      const lock = await readLockTrace(target);
+      const lastUsedNs = latest(measured.lastUsedNs, lock.lastUsedNs);
       const planned = entry.lastUsedAt === null ? 0n : nsOfInstant(entry.lastUsedAt);
       if (lastUsedNs > planned || !expiredAt(now, lastUsedNs))
         return result('refused', 'changed-after-plan');
     }
-    const live = await liveness(target, processPaths);
+    const live = await liveness(target, processUse);
     if (live !== 'idle') return result('refused', live);
     if (entry.kind === 'interrupted-removal') return target;
     const removing = path.join(root, `${REMOVING_PREFIX}${entry.name}-${randomUUID()}`);
@@ -441,10 +462,10 @@ export async function applyLocalCheckCacheRetention(
   )
     throw new LocalCheckCachePlanRefused('the root changed after the plan');
   const now = (probes.now ?? Date.now)();
-  const processPaths = probes.processPaths ?? procfsProcessPaths;
+  const processUse = probes.processPaths ?? hostProcessUse;
   const entries: ApplyEntry[] = [];
   for (const entry of body.entries)
-    entries.push(await applyEntry(root, entry, now, processPaths));
+    entries.push(await applyEntry(root, entry, now, processUse));
   return LocalCheckCacheReceiptSchema.parse({
     schema: 'local-check-cache-receipt/v1',
     planId,

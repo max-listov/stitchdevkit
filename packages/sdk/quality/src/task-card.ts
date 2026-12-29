@@ -20,6 +20,7 @@ import {
   type TaskProgress,
 } from './task-card-schema.ts';
 import { TASK_CATEGORY_REPLACEMENTS, TaskCategorySchema } from './task-category.ts';
+import { TaskChecksSchema } from './task-check.ts';
 import { TaskFootprintSchema } from './task-footprint.ts';
 import { mendTaskHeader, type TaskHeader, taskHeaderOf } from './task-header.ts';
 import { type PlainHeader, readPlainHeader } from './task-header-plain.ts';
@@ -348,6 +349,7 @@ export function readTaskCard(input: TaskCardInput): TaskCard {
       waiting === null
         ? []
         : [...waiting.errors, ...waiting.rejected.flatMap((entry) => entry.issues)],
+    checkedBy: fields.shaped('checked-by', TaskChecksSchema) ?? [],
     releaseRequirements: release?.status === 'valid' ? release.requirements : [],
     releaseRequirementIssues: release?.status === 'invalid' ? release.issues : [],
     footprint: fields.shaped('footprint', TaskFootprintSchema),

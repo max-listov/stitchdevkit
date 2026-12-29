@@ -189,10 +189,11 @@ function validBenchPayload() {
 }
 
 describe('document data blocks schemas and strict parser', () => {
-  test('parses all eight built-in document data blocks with defaults and discriminated narrowing', () => {
+  test('parses the built-in document data blocks with defaults and discriminated narrowing', () => {
     expect(Object.keys(DOCUMENT_BLOCK_SCHEMAS)).toEqual([
       'callout',
       'metrics',
+      'chart',
       'flow',
       'timeline',
       'graph',
@@ -551,8 +552,12 @@ describe('document data blocks schemas and strict parser', () => {
       Object.keys(DOCUMENT_BLOCK_SCHEMAS).sort(),
     );
     for (const schema of Object.values(schemas)) {
-      expect(schema.type).toBe('object');
-      expect(typeof schema.properties).toBe('object');
+      /* A block of several kinds has a schema for each of them. */
+      const kinds = z.array(z.looseObject({})).parse(schema.oneOf ?? [schema]);
+      for (const kind of kinds) {
+        expect(kind.type).toBe('object');
+        expect(typeof kind.properties).toBe('object');
+      }
     }
   });
 });

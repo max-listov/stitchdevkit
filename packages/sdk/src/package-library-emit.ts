@@ -106,6 +106,7 @@ export async function emitLibrary(
     /*
      * Under single-threaded gate/test runs, cap tsgo's Go GC heap to 2200 MiB (measured: 2046 MiB
      * RSS vs 2555 MiB uncapped) so one library emit fits inside a 3-compiler-place run envelope.
+     * Under that cap the collector waits for it (`GOGC=off`), which saves an eighth of the CPU.
      * Production releases never set DEVKIT_COMPILER_THREADS=one and stay uncapped.
      */
     const emitted = await withCompilerSlot(() =>
@@ -113,7 +114,9 @@ export async function emitLibrary(
         argv: ['bun', compiler, '-p', config, ...threadArguments],
         cwd: packageRoot,
         environment: ambientEnvironmentWithoutInspector(
-          threadArguments.includes('--singleThreaded') ? { GOMEMLIMIT: '2200MiB' } : {},
+          threadArguments.includes('--singleThreaded')
+            ? { GOGC: 'off', GOMEMLIMIT: '2200MiB' }
+            : {},
         ),
         descendants: 'terminate-after-leader',
         output: { capture: { maxBytes: 4 * 1024 * 1024 } },

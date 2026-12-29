@@ -112,6 +112,11 @@ async function removeProbeJournal(
     ),
   );
   if (!present.includes(true)) return;
+  /*
+   * The sync instance stops with `journalctl --sync`, which asks the namespace's socket: stopped beside
+   * the sockets it starts one again and systemd cancels their stop. So it stops first, and alone.
+   */
+  await step(['stop', '--', `systemd-journald-sync@${namespace}.service`]);
   await step([
     'stop',
     '--',

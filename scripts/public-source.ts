@@ -59,8 +59,7 @@ const ALLOWED_HIDDEN_ROOT_FILES = new Set([
 
 const ALLOWED_HIDDEN_PREFIXES = ['.github/', '.devkit/plugins/'];
 
-const TRANSIENT_SEGMENT =
-  /^(?:\.quality-fixture-|\.\d+\.bun-build|\.DS_Store$|Thumbs\.db$)/;
+const TRANSIENT_SEGMENT = /^(?:\.quality-fixture-|\.DS_Store$|Thumbs\.db$)/;
 
 const FILES_AT_ONCE = 64;
 

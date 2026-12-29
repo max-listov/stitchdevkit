@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ChartSourceSchema, MetricChartSchema } from './chart.ts';
 
 /** Shared semantic tone vocabulary across built-in document data blocks. */
 export const DataBlockToneSchema = z
@@ -20,13 +21,25 @@ export const MetricItemSchema = z.object({
   value: z.string(),
   hint: z.string().optional(),
   tone: DataBlockToneSchema,
+  chart: MetricChartSchema.optional(),
 });
 export type MetricItem = z.output<typeof MetricItemSchema>;
 
 /** Metric strip block (`metrics`). */
-export const MetricsSchema = z.object({
-  items: z.array(MetricItemSchema).min(1).max(12),
-});
+export const MetricsSchema = z
+  .object({
+    items: z.array(MetricItemSchema).min(1).max(12),
+    /** Where the numbers come from. Needed where a tile has a chart. */
+    source: ChartSourceSchema.optional(),
+  })
+  .superRefine(({ items, source }, context) => {
+    if (source === undefined && items.some(({ chart }) => chart !== undefined))
+      context.addIssue({
+        code: 'custom',
+        path: ['source'],
+        message: 'a tile has a chart: say in source where the numbers come from and when',
+      });
+  });
 export type Metrics = z.output<typeof MetricsSchema>;
 
 /** Execution state of one step inside `flow`. */

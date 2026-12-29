@@ -3,7 +3,9 @@ import { generateKeyPairSync } from 'node:crypto';
 import {
   appendFile,
   chmod,
+  copyFile,
   cp,
+  link,
   mkdir,
   readdir,
   readFile,
@@ -60,6 +62,7 @@ import {
 import { installedProgramName } from '../scripts/release/installed-program.ts';
 import { trafficSwitchReleaseArtifacts } from '../scripts/release/traffic-switch-assets.ts';
 import { runReleaseKeyRingCli } from '../scripts/release-key-ring.ts';
+import { linkedCopy } from './fixtures/linked-copy.ts';
 import { PREPARED_SDK_ENVIRONMENT } from './fixtures/prepared-sdk.ts';
 import { requireProcess, runProcess } from './fixtures/run-process.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
@@ -285,6 +288,10 @@ describe('public publication pipeline', () => {
         : []),
     ]);
 
+    // A finished assembly keeps no folder of the compile beside the release.
+    for (const { releaseDir } of [buildA, buildB])
+      expect(await readdir(path.dirname(releaseDir))).not.toContain('program');
+
     // Two independent builds produce identical archive SHA-256 and deterministic manifest.json.
     expect(buildA.tarballSha256).toBe(buildB.tarballSha256);
     expect(await readFile(buildA.manifestPath, 'utf8')).toBe(
@@ -375,10 +382,20 @@ describe('public publication pipeline', () => {
           run([path.join(home, '.local/bin/devkit'), ...args]),
       };
     };
-    const copyWith = async (name: string, change: (folder: string) => Promise<void>) => {
+    /* The release with one file of its own; the others are the same files under a second name. */
+    const copyWith = async (
+      name: string,
+      changed: string,
+      change: (file: string) => Promise<void>,
+    ) => {
       const folder = path.join(root, name);
-      await cp(buildB.releaseDir, folder, { recursive: true });
-      await change(folder);
+      await mkdir(folder);
+      for (const file of await readdir(buildB.releaseDir))
+        await (file === changed ? copyFile : link)(
+          path.join(buildB.releaseDir, file),
+          path.join(folder, file),
+        );
+      await change(path.join(folder, changed));
       return folder;
     };
     const { version } = buildB;
@@ -408,12 +425,15 @@ describe('public publication pipeline', () => {
         expect(JSON.parse(again.stdout)).toMatchObject({ action: 'noop' });
       })(),
       (async () => {
-        const release = await copyWith('bad-signature', async (folder) => {
-          const file = path.join(folder, 'SHA256SUMS.sig');
-          const bytes = await readFile(file);
-          bytes[0] = (bytes[0] ?? 0) ^ 0xff;
-          await writeFile(file, bytes);
-        });
+        const release = await copyWith(
+          'bad-signature',
+          'SHA256SUMS.sig',
+          async (file) => {
+            const bytes = await readFile(file);
+            bytes[0] = (bytes[0] ?? 0) ^ 0xff;
+            await writeFile(file, bytes);
+          },
+        );
         const refused = await (await machine('home-signature', release)).install();
         expect(refused.exitCode).toBe(3);
         expect(refused.stderr).toContain(
@@ -422,8 +442,8 @@ describe('public publication pipeline', () => {
       })(),
       (async () => {
         const archive = installedProgramName(version, THIS_SYSTEM);
-        const release = await copyWith('bad-archive', (folder) =>
-          appendFile(path.join(folder, archive), 'x'),
+        const release = await copyWith('bad-archive', archive, (file) =>
+          appendFile(file, 'x'),
         );
         const refused = await (await machine('home-archive', release)).install();
         expect(refused.exitCode).toBe(3);
@@ -540,7 +560,7 @@ describe('public publication pipeline', () => {
     // Clone the pure-Node install (strictly without @types/bun on disk) into consumer-bun so
     // the pure-Node and Bun+Node tsc waves run in parallel under the compiler admission slots.
     const consumerBun = path.join(root, 'consumer-bun');
-    await cp(consumer, consumerBun, { recursive: true, verbatimSymlinks: true });
+    await linkedCopy(consumer, consumerBun);
     await Promise.all([
       cp(
         path.join(bunCache, atTypesBun, 'node_modules/@types/bun'),

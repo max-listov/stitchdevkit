@@ -1,24 +1,35 @@
 import { z } from 'zod';
-import { splitFrontmatter } from '../../../src/frontmatter.ts';
 import { EVIDENCE_MEDIA } from '../evidence/schema.ts';
+import { type DocumentMediaTime, documentMediaTime } from './time.ts';
 
 /**
- * Browser-safe contract for inline images and videos in Markdown documents.
+ * Browser-safe contract for inline images, videos and sounds in Markdown documents.
  *
  * Canonical illustration assets live under `<docs>/assets/<doc-slug>/` and are referenced with
  * ordinary relative Markdown image syntax (`![caption](../../assets/<doc-slug>/shot.png)`).
- * Allowed formats and byte ceilings derive directly from `EVIDENCE_MEDIA` (raster images and
- * compressed video only; SVG, HTML, and text formats are refused).
+ * Formats and byte ceilings of images and videos are those of `EVIDENCE_MEDIA`; sounds are of documents
+ * only, because evidence shows what was seen. SVG, HTML, and text formats are refused.
  */
 
 /** Canonical directory name under `<docs>/` holding document illustration assets. */
 export const DOCUMENT_ASSETS_DIR = 'assets';
 
 /** Supported displayable media categories in Markdown documents. */
-export type DocumentMediaKind = 'image' | 'video';
+export type DocumentMediaKind = 'image' | 'video' | 'audio';
 
-/** Allowed inline document media extensions, derived from the shared evidence contract (no SVG or text). */
-export const DOCUMENT_MEDIA_EXTENSIONS = [
+const SOUND_MAX_BYTES = 25 * 1024 * 1024;
+/** Content type of each sound format. Opus travels in an Ogg container and has no type of its own. */
+const DOCUMENT_SOUNDS = {
+  mp3: 'audio/mpeg',
+  m4a: 'audio/mp4',
+  aac: 'audio/aac',
+  wav: 'audio/wav',
+  flac: 'audio/flac',
+  ogg: 'audio/ogg',
+  opus: 'audio/ogg',
+} as const;
+
+const SHOWN_EXTENSIONS = [
   'png',
   'jpg',
   'jpeg',
@@ -27,6 +38,13 @@ export const DOCUMENT_MEDIA_EXTENSIONS = [
   'gif',
   'mp4',
   'webm',
+] as const;
+const SOUND_EXTENSIONS = ['mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'opus'] as const;
+
+/** Allowed inline document media extensions: images, videos and sounds (no SVG or text). */
+export const DOCUMENT_MEDIA_EXTENSIONS = [
+  ...SHOWN_EXTENSIONS,
+  ...SOUND_EXTENSIONS,
 ] as const;
 
 /** Lowercase file extension accepted for inline document media. */
@@ -45,11 +63,20 @@ function extensionOf(file: string): string {
   return name.includes('.') ? (name.split('.').at(-1)?.toLowerCase() ?? '') : '';
 }
 
-const DOCUMENT_MEDIA_BY_EXT: ReadonlyMap<string, DocumentMediaDescriptor> = new Map(
-  DOCUMENT_MEDIA_EXTENSIONS.map((ext) => {
-    const media = EVIDENCE_MEDIA[ext];
-    return [ext, { ext, kind: media.media, type: media.type, max: media.max }];
+const DOCUMENT_MEDIA: readonly DocumentMediaDescriptor[] = [
+  ...SHOWN_EXTENSIONS.map((ext) => {
+    const { media: kind, type, max } = EVIDENCE_MEDIA[ext];
+    return { ext, kind, type, max };
   }),
+  ...SOUND_EXTENSIONS.map((ext) => ({
+    ext,
+    kind: 'audio' as const,
+    type: DOCUMENT_SOUNDS[ext],
+    max: SOUND_MAX_BYTES,
+  })),
+];
+const DOCUMENT_MEDIA_BY_EXT: ReadonlyMap<string, DocumentMediaDescriptor> = new Map(
+  DOCUMENT_MEDIA.map((media) => [media.ext, media]),
 );
 
 /** Media descriptor for a file path with an allowed inline media extension, or `null`. */
@@ -111,16 +138,23 @@ export function documentRelativePath(docPath: string, filePath: string): string 
 
 /** Machine-readable reason why a document media reference was refused. */
 export type DocumentMediaRefusal =
-  'empty' | 'scheme' | 'absolute' | 'outside' | 'type' | 'name';
+  'empty' | 'scheme' | 'absolute' | 'outside' | 'type' | 'name' | 'time';
 
-/** Resolution verdict for one Markdown image/video `src` inside a document. */
+/** Resolution verdict for one Markdown image, video or sound `src` inside a document. */
 export type DocumentMediaRef =
   | {
       readonly state: 'repository';
       readonly path: string;
       readonly kind: DocumentMediaKind;
+      /** The moment `#t=` names in a video or a sound; absent when the address names none. */
+      readonly time?: DocumentMediaTime;
     }
-  | { readonly state: 'public'; readonly url: string; readonly kind: DocumentMediaKind }
+  | {
+      readonly state: 'public';
+      readonly url: string;
+      readonly kind: DocumentMediaKind;
+      readonly time?: DocumentMediaTime;
+    }
   | {
       readonly state: 'refused';
       readonly reason: DocumentMediaRefusal;
@@ -135,6 +169,17 @@ export interface ResolveDocumentMediaOptions {
 
 function refused(reason: DocumentMediaRefusal, message: string): DocumentMediaRef {
   return { state: 'refused', reason, message };
+}
+
+/** The reference with the moment its address names, or the refusal of a time nobody can read. */
+function atTime(
+  address: string,
+  ref: Exclude<DocumentMediaRef, { state: 'refused' }>,
+): DocumentMediaRef {
+  if (ref.kind === 'image') return ref;
+  const reading = documentMediaTime(address);
+  if (reading.state === 'refused') return refused('time', reading.message);
+  return reading.state === 'read' ? { ...ref, time: reading.time } : ref;
 }
 
 const SEGMENT_NAME_PATTERN = /^[\p{L}\p{N}_][\p{L}\p{N}._ ()+,=@-]*$/u;
@@ -173,7 +218,8 @@ function stripPublicOrigin(
  * Resolve one Markdown media `src` written inside `docPath` (a repository-relative path).
  *
  * Refuses path traversal outside the document's allowed `<docs>` root, hidden segments,
- * non-HTTPS URL schemes, arbitrary absolute paths, SVG files/data URLs, and unsupported formats.
+ * non-HTTPS URL schemes, arbitrary absolute paths, SVG files/data URLs, unsupported formats, and a
+ * time of a video or a sound (`#t=5`, `#t=5,8`) that cannot be read.
  */
 export function resolveDocumentMedia(
   docPath: string,
@@ -185,7 +231,7 @@ export function resolveDocumentMedia(
   if (raw === '') return refused('empty', 'Empty media address');
   if (/^https:\/\//i.test(raw)) {
     const kind = documentMediaOf(raw.split(/[?#]/)[0] ?? '')?.kind ?? 'image';
-    return { state: 'public', url: raw, kind };
+    return atTime(raw, { state: 'public', url: raw, kind });
   }
   if (/^data:image\/svg\+xml\b/i.test(raw)) {
     return refused(
@@ -222,7 +268,7 @@ export function resolveDocumentMedia(
     ) {
       const media = documentMediaOf(decodedPath);
       if (!media) return unsupportedTypeRefusal(decodedPath);
-      return { state: 'public', url: decodedPath, kind: media.kind };
+      return atTime(raw, { state: 'public', url: decodedPath, kind: media.kind });
     }
     return refused(
       'absolute',
@@ -259,7 +305,7 @@ export function resolveDocumentMedia(
   }
   const media = documentMediaOf(resolved);
   if (!media) return unsupportedTypeRefusal(resolved);
-  return { state: 'repository', path: resolved, kind: media.kind };
+  return atTime(raw, { state: 'repository', path: resolved, kind: media.kind });
 }
 
 /** Comparison role recognized from an inline Markdown image title. */
@@ -277,64 +323,6 @@ export function documentMediaState(title: string | undefined): DocumentMediaStat
   if (BEFORE_TITLES.has(word)) return 'before';
   if (AFTER_TITLES.has(word)) return 'after';
   return null;
-}
-
-/** One inline Markdown image/video mention extracted from document text. */
-export interface DocumentMediaMention {
-  readonly src: string;
-  readonly alt: string;
-  readonly title: string;
-  readonly line: number;
-}
-
-const FENCE_OPEN = /^\s{0,3}(`{3,}|~{3,})([^\r\n]*)$/;
-const IMAGE_PATTERN =
-  /!\[([^\]\n]*)\]\(\s*(<[^>\n]+>|[^\s)]+)(?:\s+(?:"([^"\n]*)"|'([^'\n]*)'))?\s*\)/g;
-
-/**
- * Extract Markdown image/video mentions (`![alt](src "title")`) in document order with 1-based
- * line numbers. Skips YAML frontmatter, fenced code blocks (respecting fence length), and
- * inline code spans so documentation examples are not treated as live media references.
- */
-export function documentMediaMentions(markdown: string): DocumentMediaMention[] {
-  const normalized = markdown.replaceAll('\r\n', '\n');
-  const lines = normalized.split('\n');
-  const found: DocumentMediaMention[] = [];
-  const frontmatter = splitFrontmatter(normalized);
-  const start = frontmatter.status === 'present' ? frontmatter.end + 1 : 0;
-  let activeFence: { readonly char: string; readonly length: number } | null = null;
-  for (let index = start; index < lines.length; index += 1) {
-    const line = lines[index] ?? '';
-    if (activeFence === null) {
-      const open = FENCE_OPEN.exec(line);
-      if (open) {
-        const marker = open[1] ?? '';
-        const info = open[2] ?? '';
-        if (!(marker.startsWith('`') && info.includes('`'))) {
-          activeFence = { char: marker[0] ?? '`', length: marker.length };
-          continue;
-        }
-      }
-    } else {
-      const closePattern = new RegExp(
-        `^\\s{0,3}${activeFence.char}{${activeFence.length},}[ \\t]*$`,
-      );
-      if (closePattern.test(line)) {
-        activeFence = null;
-      }
-      continue;
-    }
-    const text = line.replace(/`+[^`]*`+/g, (code) => ' '.repeat(code.length));
-    for (const match of text.matchAll(IMAGE_PATTERN)) {
-      found.push({
-        alt: match[1] ?? '',
-        src: (match[2] ?? '').replace(/^<(.*)>$/, '$1'),
-        title: match[3] ?? match[4] ?? '',
-        line: index + 1,
-      });
-    }
-  }
-  return found;
 }
 
 /** Request query contract for reading a document media file from a repository checkout. */

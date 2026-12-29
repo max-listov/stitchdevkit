@@ -158,7 +158,7 @@ type ExternalLockState = 'held' | 'free' | 'absent';
 export type ExternalResourceLockProbe = (lockPath: string) => Promise<ExternalLockState>;
 
 /** Resolve a `resource-locks` path entry (`$TMPDIR/<relative>` or absolute path). */
-function resolveResourceLockPath(
+export function resolveResourceLockPath(
   spec: string,
   environment: Readonly<Record<string, string | undefined>> = Bun.env,
 ): string {

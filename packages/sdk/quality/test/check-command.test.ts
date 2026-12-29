@@ -77,11 +77,12 @@ describe('check is the whole judgement of a tree, from the passport', () => {
     expect(run.out).toContain('✅ quality');
   });
 
-  test('declaration inspection shares the real check argument boundary', async () => {
+  test('help and an argument the check does not take start no step of it', async () => {
     const root = await project(CLEAN);
-    const accepted = await check(root, ['--help']);
-    expect(accepted.code).toBe(0);
-    expect(accepted.out).toContain('→ semantic scan');
+    const help = await check(root, ['--help']);
+    expect(help.code).toBe(0);
+    expect(help.out).toContain('Usage: devkit quality check');
+    expect(help.out).not.toContain('→ semantic scan');
     for (const args of [['.'], ['--report', 'old.json'], ['--receipt']]) {
       const refused = await check(root, args);
       expect(refused.code).toBe(2);

@@ -30,6 +30,7 @@ import {
 } from './contract.ts';
 import { extractDevStandLifecycle } from './lifecycle-contract.ts';
 import { ownedByStand } from './ownership-section.ts';
+import { startOf } from './reload-contract.ts';
 import { dependencyRoleIds } from './role-dependencies.ts';
 import { scheduledServiceDirectives, scheduledTimerLines } from './scheduled-role.ts';
 
@@ -202,13 +203,14 @@ function renderRoleUnit(input: {
     ),
   ].sort();
 
-  const argv = [resolvedExecutable, ...role.command.args];
+  const start = startOf(role, repoRoot);
+  const argv = [resolvedExecutable, ...start.args];
   const place = devStandNamePlace(input.namesPlace, unit);
   const named = namedLauncher(place, role.processName ?? unit, resolvedExecutable);
   for (const token of argv) assertSingleLine(token, 'ExecStart argument');
 
   const pathEnv = buildRolePathEnvironment(resolvedExecutable, roleCwd, repoRoot);
-  const environmentFile = serviceEnvironmentFile(place, role.environment ?? {});
+  const environmentFile = serviceEnvironmentFile(place, start.environment);
 
   const linesWithoutDigest: string[] = [
     '[Unit]',
@@ -244,7 +246,8 @@ function renderRoleUnit(input: {
           backoff: role.restartBackoff,
         })
       : []),
-    'KillMode=control-group',
+    /* The supervisor of a role that reloads stops its program itself: a second signal would cut its requests off. */
+    `KillMode=${role.reload === undefined ? 'control-group' : 'mixed'}`,
     `TimeoutStopSec=${role.stopTimeoutMs}ms`,
     ...(role.memoryMb !== undefined ? [`MemoryMax=${role.memoryMb}M`] : []),
     'StandardOutput=journal',
@@ -291,7 +294,7 @@ function renderRoleUnit(input: {
     unit,
     cwd: roleCwd,
     executable: resolvedExecutable,
-    args: [...role.command.args],
+    args: [...start.args],
     named,
     envFiles,
     environmentFile,

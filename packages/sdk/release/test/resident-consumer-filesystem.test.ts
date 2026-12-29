@@ -34,6 +34,7 @@ import { callResidentNodeRead } from '../src/node/resident/node-read-client.ts';
 import { RESIDENT_READ_SOCKET_ENV } from '../src/runtime/owner/owner-policy.ts';
 import { createConsumerIssuerTargetFixture } from './consumer-issuer-target-fixture.ts';
 import { consumerUpdateIssuerFixture } from './consumer-update-issuer-fixture.ts';
+import { compileProgram } from './fixtures/compile-program.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -113,21 +114,12 @@ testRequiring(
       );
       const hostFile = path.join(host, 'consumer-canary');
       await writeFile(hostFile, 'visible host consumer');
-      const { exitCode: code, stderr: error } = await runProcess(
-        [
-          process.execPath,
-          'build',
-          '--compile',
-          '--bytecode',
-          '--format=esm',
-          path.join(import.meta.dir, 'fixtures/resident-consumer-filesystem.ts'),
-          '--outfile',
-          path.join(state, 'probe'),
-        ],
-        process.cwd(),
-        { timeoutMs: 115_000 },
-      );
-      if (code !== 0) throw new Error(error);
+      await compileProgram({
+        entry: path.join(import.meta.dir, 'fixtures/resident-consumer-filesystem.ts'),
+        outfile: path.join(state, 'probe'),
+        flags: ['--bytecode', '--format=esm'],
+        timeoutMs: 115_000,
+      });
       for (const privateTmp of [true, false]) {
         const unit = `devkit-filesystem-test-${randomUUID()}`;
         const { exitCode, stdout, stderr } = await runProcess(
@@ -169,21 +161,12 @@ testRequiring(
 
       // The real multicall compatibility check must exercise its compiled native graph.
       const candidate = path.join(state, 'node-read-service');
-      const { exitCode: compiledCode, stderr: compiledError } = await runProcess(
-        [
-          process.execPath,
-          'build',
-          '--compile',
-          '--bytecode',
-          '--format=esm',
-          Bun.resolveSync('../src/node/commands/multicall-cli.ts', import.meta.dir),
-          '--outfile',
-          candidate,
-        ],
-        process.cwd(),
-        { timeoutMs: 115_000 },
-      );
-      if (compiledCode !== 0) throw new Error(compiledError);
+      await compileProgram({
+        entry: Bun.resolveSync('../src/node/commands/multicall-cli.ts', import.meta.dir),
+        outfile: candidate,
+        flags: ['--bytecode', '--format=esm'],
+        timeoutMs: 115_000,
+      });
       const catalog = path.join(state, 'catalog.json');
       await writeFile(
         catalog,

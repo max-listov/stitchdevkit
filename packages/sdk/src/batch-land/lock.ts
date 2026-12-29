@@ -11,6 +11,7 @@ import { currentProcessEnvironment } from '../command.ts';
 import { runFolder } from '../devkit-folders.ts';
 import { mkdirExactMode } from '../exact-mode-directory.ts';
 import { lstatOrNull } from '../fs-presence.ts';
+import { keepFileOpen } from '../held-file.ts';
 import { parseJsonOrNull } from '../json-text.ts';
 import { kernelFlock } from '../kernel-flock.ts';
 import { UtcInstantSchema } from '../wire-primitives.ts';
@@ -220,6 +221,7 @@ export async function acquireBatchLandLock(input: {
           checkoutRoot: input.realCheckoutRoot,
         };
         await writeHolderToHandle(handle, holder);
+        const letGo = keepFileOpen(handle);
         let released = false;
         return {
           ok: true,
@@ -228,6 +230,7 @@ export async function acquireBatchLandLock(input: {
           release: async () => {
             if (released) return;
             released = true;
+            letGo();
             try {
               flock.unlock(handle.fd);
             } finally {

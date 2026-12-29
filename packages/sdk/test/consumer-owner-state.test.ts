@@ -85,15 +85,7 @@ test('owner record preserves a foreign installation error without treating it as
     }),
   );
   await requireProcess(
-    [
-      'bun',
-      'install',
-      '--ignore-scripts',
-      '--backend',
-      'copyfile',
-      '--linker',
-      'isolated',
-    ],
+    ['bun', 'install', '--ignore-scripts', '--linker', 'isolated'],
     application,
   );
   const foreign: typeof import('stitchkit/files') = await loadOnDemand(

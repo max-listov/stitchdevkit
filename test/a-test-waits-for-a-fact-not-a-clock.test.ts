@@ -8,7 +8,12 @@ import {
   type Node,
   type SourceFile,
 } from 'typescript/ast';
-import { type Finding, scanFixture, scanRepository } from './fixtures/syntax-scan.ts';
+import {
+  type Detector,
+  type Finding,
+  scanFixture,
+  scanRepository,
+} from './fixtures/syntax-scan.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
 const temp = temporaryRoots();
@@ -117,12 +122,17 @@ function inspectWaits(file: string, sourceFile: SourceFile): Finding[] {
   return findings;
 }
 
+const WAITS: Detector = {
+  mentions: /Bun\.sleep|setTimeout|sleeps:/u,
+  inspect: inspectWaits,
+};
+
 const scanFixtureSource = async (source: string) =>
-  scanFixture(await temp('waits-guard-'), source, inspectWaits);
+  scanFixture(await temp('waits-guard-'), source, WAITS);
 
 describe('a test waits for a fact, or says what the clock is for', () => {
   test('no test or fixture waits for a duration without saying what it stands for', async () => {
-    const { findings, scanned } = await scanRepository(isTestFile, inspectWaits);
+    const { findings, scanned } = await scanRepository(isTestFile, WAITS);
     /* The scan must read every domain's tests: a guard that scanned nothing passes everything. */
     expect(scanned.size).toBeGreaterThan(500);
     for (const prefix of ['packages/sdk', 'packages/sdk/release', 'packages/sdk/quality'])

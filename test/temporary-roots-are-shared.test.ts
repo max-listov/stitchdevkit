@@ -127,6 +127,11 @@ interface NamedPlace {
  */
 const ABSOLUTE_ROOTS: readonly NamedPlace[] = [
   {
+    place: '/tmp/devkit-document-owner-',
+    because:
+      'an account without root writes the document there, and the run scratch is closed to it',
+  },
+  {
     place: '/tmp/devkit-unreadable-',
     because:
       'the proof closes a directory to its own account, and the run stops when it cannot measure its scratch',

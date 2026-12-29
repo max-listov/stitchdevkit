@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { chmod } from 'node:fs/promises';
 import path from 'node:path';
 import { preparedTreeDigest } from '../../../../../test/fixtures/prepared-sdk.ts';
-import { runProcess } from '../../../../../test/fixtures/run-process.ts';
+import { compileProgram } from './compile-program.ts';
 import { cachedCompilation } from './compiled-binary.ts';
 import { sourceDigest } from './source-digest.ts';
 
@@ -29,17 +29,13 @@ export async function buildCompiledDevkitBinary(destination: string): Promise<vo
   await cachedCompilation({
     name: await devkitBinaryName(),
     destination,
+    onlyRun: true,
     compileInto: async (staged) => {
-      const compiled = await runProcess(
-        [process.execPath, 'build', '--compile', DEVKIT_CLI_ENTRY, '--outfile', staged],
-        SDK_SRC_ROOT,
-        { timeoutMs: 180_000 },
-      );
-      if (compiled.exitCode !== 0) {
-        throw new Error(
-          `bun build --compile devkit failed (${compiled.exitCode}):\n${compiled.stderr}\n${compiled.stdout}`,
-        );
-      }
+      await compileProgram({
+        entry: DEVKIT_CLI_ENTRY,
+        outfile: staged,
+        timeoutMs: 180_000,
+      });
       await chmod(staged, 0o755);
     },
   });

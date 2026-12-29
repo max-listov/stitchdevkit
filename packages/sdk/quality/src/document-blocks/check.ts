@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { type BenchBlock, BenchBlockSchema } from './bench.ts';
+import { type Chart, ChartSchema } from './chart.ts';
 import { type OffersBlock, OffersBlockSchema } from './offers.ts';
 import {
   type Callout,
@@ -19,6 +20,7 @@ import { type TextBenchBlock, TextBenchBlockSchema } from './text-bench.ts';
 export const DOCUMENT_BLOCK_SCHEMAS: {
   readonly callout: typeof CalloutSchema;
   readonly metrics: typeof MetricsSchema;
+  readonly chart: typeof ChartSchema;
   readonly flow: typeof FlowSchema;
   readonly timeline: typeof TimelineSchema;
   readonly graph: typeof GraphSchema;
@@ -28,6 +30,7 @@ export const DOCUMENT_BLOCK_SCHEMAS: {
 } = {
   callout: CalloutSchema,
   metrics: MetricsSchema,
+  chart: ChartSchema,
   flow: FlowSchema,
   timeline: TimelineSchema,
   graph: GraphSchema,
@@ -36,7 +39,7 @@ export const DOCUMENT_BLOCK_SCHEMAS: {
   bench: BenchBlockSchema,
 };
 
-/** Union of all eight built-in document data block fence names. */
+/** Union of the built-in document data block fence names. */
 export type DocumentBlockName = keyof typeof DOCUMENT_BLOCK_SCHEMAS;
 
 /** Failure payload returned when a document data block cannot be parsed or validated. */
@@ -47,10 +50,11 @@ export interface DocumentBlockFailure {
   readonly reason: string;
 }
 
-/** Narrowed success union for the eight built-in document data blocks. */
+/** Narrowed success union for the built-in document data blocks. */
 export type BuiltinDocumentBlockSuccess =
   | { readonly ok: true; readonly lang: 'callout'; readonly data: Callout }
   | { readonly ok: true; readonly lang: 'metrics'; readonly data: Metrics }
+  | { readonly ok: true; readonly lang: 'chart'; readonly data: Chart }
   | { readonly ok: true; readonly lang: 'flow'; readonly data: Flow }
   | { readonly ok: true; readonly lang: 'timeline'; readonly data: Timeline }
   | { readonly ok: true; readonly lang: 'graph'; readonly data: Graph }
@@ -81,7 +85,7 @@ export interface DocumentBlockFinding {
 
 const RETIRED_BASE_PREFIX = 'base-';
 
-/** Whether a fence language is one of the eight built-in document data blocks. */
+/** Whether a fence language is one of the built-in document data blocks. */
 export function isKnownDocumentBlock(lang: string): lang is DocumentBlockName {
   return Object.hasOwn(DOCUMENT_BLOCK_SCHEMAS, lang);
 }
@@ -146,6 +150,8 @@ function parseBuiltinBlock(
       return parseRawWithSchema(lang, CalloutSchema, raw);
     case 'metrics':
       return parseRawWithSchema(lang, MetricsSchema, raw);
+    case 'chart':
+      return parseRawWithSchema(lang, ChartSchema, raw);
     case 'flow':
       return parseRawWithSchema(lang, FlowSchema, raw);
     case 'timeline':

@@ -17,7 +17,12 @@ import {
   type Node,
   type SourceFile,
 } from 'typescript/ast';
-import { type Finding, scanFixture, scanRepository } from './fixtures/syntax-scan.ts';
+import {
+  type Detector,
+  type Finding,
+  scanFixture,
+  scanRepository,
+} from './fixtures/syntax-scan.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
 const temp = temporaryRoots();
@@ -144,12 +149,17 @@ function inspectSkips(file: string, sourceFile: SourceFile): Finding[] {
   return findings;
 }
 
+const SKIPS: Detector = {
+  mentions: /bun:test/u,
+  inspect: inspectSkips,
+};
+
 const scanFixtureSource = async (source: string, file?: string) =>
-  scanFixture(await temp('skips-guard-'), source, inspectSkips, file);
+  scanFixture(await temp('skips-guard-'), source, SKIPS, file);
 
 describe('a test is left unrun only for what the host lacks', () => {
   test('no test or fixture skips, or defines a test under a condition, outside testRequiring', async () => {
-    const { findings, scanned } = await scanRepository(isTestFile, inspectSkips);
+    const { findings, scanned } = await scanRepository(isTestFile, SKIPS);
     /* The scan must read every domain's tests: a guard that scanned nothing passes everything. */
     expect(scanned.size).toBeGreaterThan(500);
     for (const prefix of ['packages/sdk', 'packages/sdk/release', 'packages/sdk/quality'])

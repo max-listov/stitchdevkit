@@ -109,7 +109,7 @@ describe('a released archive is prepared for real, whatever the environment keep
   test('every entry that releases, signs or delivers an archive passes `libraryCacheRoot: null`', async () => {
     const { findings, scanned } = await scanRepository(
       (relative) => relative in RELEASE_ENTRIES,
-      inspectRelease,
+      { inspect: inspectRelease },
     );
     expect([...scanned].sort()).toEqual(Object.keys(RELEASE_ENTRIES).sort());
     expect(
@@ -120,7 +120,7 @@ describe('a released archive is prepared for real, whatever the environment keep
   test('a call that leaves the cache to the environment, or a call that is gone, is refused', async () => {
     const inspect = inspectEntries([{ callee: 'packRelease', mainOnly: true }]);
     const scan = async (source: string) =>
-      (await scanFixture(await temp('release-cache-guard-'), source, inspect)).map(
+      (await scanFixture(await temp('release-cache-guard-'), source, { inspect })).map(
         (entry) => entry.reason,
       );
     const declared =

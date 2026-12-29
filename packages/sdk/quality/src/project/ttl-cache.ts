@@ -126,6 +126,8 @@ export function createProjectCache<Half, Located extends LocatedLike>(options: {
   const realDirectories = createBoundedTtlCache<string | null>({ maxEntries, now });
   const halvesCache = createBoundedTtlCache<Half[]>({ maxEntries, now });
   const locatedCache = createBoundedTtlCache<Located>({ maxEntries, now });
+  /* What a checkout is read from outside its own folder; it outlives the answers read from it. */
+  const outsideFiles = createBoundedTtlCache<readonly string[]>({ maxEntries, now });
   const inFlightHalves = new Map<string, Promise<Half[]>>();
   const inFlightLocated = new Map<string, Promise<Located>>();
   let readErrorCount = 0;
@@ -189,6 +191,9 @@ export function createProjectCache<Half, Located extends LocatedLike>(options: {
     isThere,
     isDirectory,
     realDirectory,
+    /** Name the files outside `root` its answer comes from, so forgetting `root` forgets them. */
+    readsOutside: (root: string, files: readonly string[]) =>
+      outsideFiles.set(root, files, 2 * ttlMs),
     noteReadError: () => {
       readErrorCount += 1;
     },
@@ -205,6 +210,7 @@ export function createProjectCache<Half, Located extends LocatedLike>(options: {
     invalidate(directory?: string): void {
       if (directory === undefined) {
         statCache.invalidate();
+        outsideFiles.invalidate();
         realDirectories.invalidate();
         halvesCache.invalidate();
         locatedCache.invalidate();
@@ -216,6 +222,11 @@ export function createProjectCache<Half, Located extends LocatedLike>(options: {
       const matchesAny = (key: string) =>
         scopes.some((scope) => pathMatchesScope(key, scope));
       statCache.invalidate(matchesAny);
+      outsideFiles.invalidate((root, files) => {
+        if (!matchesAny(root)) return false;
+        for (const file of files) statCache.delete(file);
+        return true;
+      });
       realDirectories.invalidate(
         (key, value) => matchesAny(key) || (value !== null && matchesAny(value)),
       );

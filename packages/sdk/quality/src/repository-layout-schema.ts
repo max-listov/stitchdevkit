@@ -89,6 +89,7 @@ export const DEFAULT_FIELD_ORDER: readonly string[] = [
   'implementation-repository',
   'owner',
   'waiting-on',
+  'checked-by',
   'defrost',
   'workItemId',
   'handoffId',

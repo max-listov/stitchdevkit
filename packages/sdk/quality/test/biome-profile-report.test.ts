@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import { mkdir, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { chmod, mkdir, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { devkitPackageRoot } from '../../src/package-root.ts';
@@ -35,6 +35,37 @@ test('the next-profile report measures strict debt without rewriting by default'
   expect(report.observedRules).toContain('suspicious/noExplicitAny');
   expect(report.files).toEqual([source]);
   expect(await readFile(source, 'utf8')).toBe(original);
+  expect(await leftoverTempConfigs(root)).toEqual([]);
+});
+
+test('a project without a Biome configuration is read by one that stands in it, not in the package', async () => {
+  const root = await tempRoot('devkit-biome-no-config-');
+  const asked = join(root, 'asked.json');
+  const biomeBinary = join(root, 'biome');
+  /* Biome reads the project around the configuration it is given, so where that stands is the subject. */
+  await writeFile(
+    biomeBinary,
+    `#!${process.execPath}
+const config = Bun.argv.find((one) => one.startsWith('--config-path='))?.slice('--config-path='.length) ?? '';
+await Bun.write(${JSON.stringify(asked)}, JSON.stringify({ config, holds: await Bun.file(config).json() }));
+console.log(JSON.stringify({ summary: { errors: 0, warnings: 0 }, diagnostics: [] }));
+`,
+  );
+  await chmod(biomeBinary, 0o755);
+  await inspectNextBiomeProfile({
+    root,
+    packageRoot: qualityPackageRoot,
+    current: 'core',
+    paths: ['.'],
+    write: false,
+    biomeBinary,
+  });
+  const { config, holds } = JSON.parse(await readFile(asked, 'utf8'));
+  expect(dirname(config)).toBe(root);
+  expect(holds.root).toBe(true);
+  expect(holds.extends.map((one: string) => resolve(root, one))).toEqual([
+    join(qualityPackageRoot, 'configs/biome.json'),
+  ]);
   expect(await leftoverTempConfigs(root)).toEqual([]);
 });
 

@@ -131,6 +131,7 @@ export const NATIVE_LANE_FILES: readonly string[] = [
   'packages/sdk/release/test/run-workload-install.test.ts',
   'packages/sdk/release/test/run-workload-scope-native.test.ts',
   'packages/sdk/test/directory-bytes.test.ts',
+  'packages/sdk/quality/test/a-document-root-writes-stays-with-its-owner.test.ts',
   'packages/sdk/test/one-scratch-root-per-account.test.ts',
   'test/gate-scope-memory.test.ts',
   'test/run-process-policy.test.ts',

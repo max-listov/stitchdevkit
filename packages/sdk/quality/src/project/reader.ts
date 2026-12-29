@@ -15,6 +15,7 @@ import type {
   ProjectDescription,
   ProjectFace,
   ProjectPicture,
+  ProjectRelease,
 } from './schema.ts';
 import { createProjectCache, DEFAULT_CACHE_MAX_ENTRIES } from './ttl-cache.ts';
 
@@ -79,6 +80,16 @@ const facePlace = (checkout: ProjectCheckout): number =>
 /** Own checkout, then the project's source, then the rest by name. */
 const faceOrder = (checkouts: readonly ProjectCheckout[]): string[] =>
   checkouts.toSorted((a, b) => facePlace(a) - facePlace(b)).map(({ dir }) => dir);
+
+/** The role a checkout declares, else the one its form gives it. */
+const roleOf = (declaration: ProjectDeclaration | null): string =>
+  declaration?.role ?? (declaration?.source == null ? 'source' : 'private-workspace');
+
+const VISIBILITY = {
+  'public-source': 'public',
+  'own-private': 'private',
+  'client-source': null,
+} as const;
 
 /** Whose a directory is, and the checkouts to ask for a face, first to last. */
 interface Located {
@@ -177,8 +188,11 @@ export function createProjectReader(
     const own = /^gitdir:\s*(.+)$/m.exec((await pointerAt(dotGit)) ?? '')?.[1]?.trim();
     if (own === undefined) return null;
     const gitDirectory = path.resolve(root, own);
-    const common = await pointerAt(path.join(gitDirectory, 'commondir'));
-    return path.join(path.resolve(gitDirectory, common?.trim() ?? '.'), 'config');
+    const pointer = path.join(gitDirectory, 'commondir');
+    const common = await pointerAt(pointer);
+    const config = path.join(path.resolve(gitDirectory, common?.trim() ?? '.'), 'config');
+    cache.readsOutside(root, [pointer, config]);
+    return config;
   }
 
   async function originOf(root: string): Promise<string | null> {
@@ -244,7 +258,11 @@ export function createProjectReader(
     const halves = await halvesIn(folder);
     let cachedNeighbours: Promise<string[]> | null = null;
     const neighbours = () => {
-      cachedNeighbours ??= directoriesIn(folder).then((dirs) => dirs.filter(isCheckout));
+      cachedNeighbours ??= directoriesIn(folder).then((dirs) => {
+        // The listing may be older than this checkout, and a checkout is always among its own.
+        const all = root === null || dirs.includes(root) ? dirs : [...dirs, root].sort();
+        return all.filter(isCheckout);
+      });
       return cachedNeighbours;
     };
     const project =
@@ -261,9 +279,7 @@ export function createProjectReader(
       checkouts.push({
         dir,
         repository: await repositoryOf(dir),
-        role:
-          declaration?.role ??
-          (declaration?.source == null ? 'source' : 'private-workspace'),
+        role: roleOf(declaration),
         current: dir === root,
       });
     }
@@ -320,10 +336,35 @@ export function createProjectReader(
     return named;
   }
 
-  async function productNameOf(roots: readonly string[]): Promise<string | null> {
+  /** The first of the checkouts to declare it. */
+  async function declaredBy<Key extends 'about' | 'productName'>(
+    roots: readonly string[],
+    key: Key,
+  ): Promise<ProjectDeclaration[Key] | null> {
     for (const dir of roots) {
-      const name = (await declarationOf(dir))?.productName ?? null;
-      if (name !== null) return name;
+      const value = (await declarationOf(dir))?.[key] ?? null;
+      if (value !== null) return value;
+    }
+    return null;
+  }
+
+  /**
+   * The source a working half speaks for, or the checkout that is a source itself, in the order given. A
+   * companion or a stand is neither, and is passed over.
+   */
+  async function releaseOf(roots: readonly string[]): Promise<ProjectRelease | null> {
+    const declared = await Promise.all(roots.map(declarationOf));
+    for (const [index, dir] of roots.entries()) {
+      const declaration = declared[index] ?? null;
+      const role = roleOf(declaration);
+      if (role !== 'source' && declaration?.source == null) continue;
+      const repository = declaration?.source ?? (await repositoryOf(dir));
+      if (repository === null) continue;
+      const policy =
+        declared.find((one) => one?.source === repository)?.sourcePolicy ??
+        declared.find((one) => one?.repository === repository)?.policy ??
+        null;
+      return { repository, visibility: policy === null ? null : VISIBILITY[policy] };
     }
     return null;
   }
@@ -331,10 +372,15 @@ export function createProjectReader(
   return {
     async describe(directory) {
       const { faces, ...found } = await locate(directory);
-      const productName = found.project === null ? null : await productNameOf(faces);
+      const productName =
+        found.project === null ? null : await declaredBy(faces, 'productName');
+      const about = await declaredBy(faces, 'about');
+      const release = await releaseOf(faces);
       return {
         ...found,
         ...(productName === null ? {} : { productName }),
+        ...(about === null ? {} : { about }),
+        ...(release === null ? {} : { release }),
         presentation: (await faceOf(faces))?.face ?? null,
       };
     },

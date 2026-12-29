@@ -112,10 +112,16 @@ export async function runTerminalCli(config: CliConfig): Promise<void> {
   if (!definition)
     return refuse(`Unknown command "${scan.command ?? ''}". See ${config.name} --help.`);
   const settings = config.commandSettings?.[definition.name];
+  const positionals = settings?.positionals;
+  /* `parseCliArgs` reads a list alone, and StitchKit gives out no function that makes one of the word. */
+  if (positionals === 'required-first')
+    throw new Error(
+      `commandSettings.${definition.name}.positionals names the fields one by one here, not 'required-first'.`,
+    );
   let parsed: ReturnType<typeof parseCliArgs>;
   try {
     parsed = parseCliArgs(scan.commandTokens, definition.input, {
-      positionals: settings?.positionals,
+      positionals,
       aliases: new Map(Object.entries(settings?.aliases ?? {})),
       separatedBefore: scan.separatedBefore,
     });
@@ -150,7 +156,9 @@ export async function runTerminalCli(config: CliConfig): Promise<void> {
     options.outputDir !== undefined
   )
     return refuse('wait and output-dir are not configured for native commands.');
-  if (options.dryRun) {
+  /* A command with a plan of its own answers with it; the others show the arguments that were read. */
+  const plan = options.dryRun ? definition.dryRun : undefined;
+  if (options.dryRun && plan === undefined) {
     const validated = definition.input.safeParse(
       coerceJsonArgs(toolArgs, definition.input),
     );
@@ -167,7 +175,8 @@ export async function runTerminalCli(config: CliConfig): Promise<void> {
   }
   const command: CliCommandDefinition = {
     ...definition,
-    handler: (context) => definition.handler({ ...context, options, stdout, stderr }),
+    handler: (context) =>
+      (plan ?? definition.handler)({ ...context, options, stdout, stderr }),
   };
   const invoker = await createCliInvoker({
     name: config.name,
@@ -175,7 +184,7 @@ export async function runTerminalCli(config: CliConfig): Promise<void> {
   });
   let step: CliStep | null = null;
   let unbindSignals: (() => void) | null = null;
-  if (currentProcessEnvironment().STITCHKIT_STEPS && !serves) {
+  if (currentProcessEnvironment().STITCHKIT_STEPS && !serves && plan === undefined) {
     step = startCliStep({
       program: { name: config.name, title: config.title ?? config.name },
       operation: definition.name,
@@ -193,7 +202,7 @@ export async function runTerminalCli(config: CliConfig): Promise<void> {
   try {
     result = await invoker.invoke(definition.name, toolArgs);
   } catch (error) {
-    step?.fail('UNEXPECTED_ERROR');
+    step?.fail({ code: 'UNEXPECTED_ERROR' });
     unbindSignals?.();
     throw error;
   }
@@ -201,8 +210,9 @@ export async function runTerminalCli(config: CliConfig): Promise<void> {
   if (!result.ok) {
     const error = result.error;
     const code = error?.code ?? 'COMMAND_FAILED';
-    if (isTerminalRefusalCode(code)) step?.refuse(code);
-    else step?.fail(code);
+    const failure = { code, reason: error?.message };
+    if (isTerminalRefusalCode(code)) step?.refuse(failure);
+    else step?.fail(failure);
     /* Input the command's schema refuses is the command line, as every node command answers it. */
     return refuse(
       `${error?.code ?? 'failed'}: ${error?.message ?? 'Command failed'}${error?.hint ? `. ${error.hint}` : ''}`,
@@ -211,7 +221,7 @@ export async function runTerminalCli(config: CliConfig): Promise<void> {
     );
   }
   if (result.exitCode === 0) step?.succeed(result.data);
-  else step?.fail(undefined, result.data);
+  else step?.fail({ output: result.data });
   if (options.view) {
     try {
       const view = renderCliView(result.data, options.view);

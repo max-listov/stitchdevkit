@@ -4,7 +4,7 @@ description: One node slot, workload lifetime and enforcement envelope for all c
 type: architecture
 status: active
 created: 2026-10-01 22:54 +07:00
-updated: 2026-12-27 16:27 +04:00
+updated: 2026-12-29 03:39 +04:00
 ---
 
 # Shared admission of resource-bounded runs
@@ -153,7 +153,7 @@ once.
 | the place is free and nobody waits | the run goes | the run goes |
 | the place is taken, or another run is before this one in line | queue: a line saying whom it waits for, when that changes and once a minute; the place goes to the first in line; when the time is up, `command not started: …` with the waiting time, code 75 | `command not started: run-admission-full` or `run-admission-queued` naming the holder or the first in line, code 75 |
 | the `run-admissions` lock is held past one write window (10 s) | treated as busy (`run-admission-lock-busy`): waits and retries both asking and queue entry within `--wait` (bounding each lock attempt to the remaining wait); when the time is up, one-line `command not started: …`, code 75 | one-line `command not started: run-admission-lock-busy: …`, code 75 |
-| no memory for the budget, stands hold it | pauses active stands incrementally in the order of `pause-stands`, stopping as soon as live headroom fits the run's memory budget, and restores them on any outcome (success, failure, signal); if still short with no other run active, refuses immediately naming online non-pausable stands | the same |
+| no memory for the budget, stands hold it | pauses active stands incrementally in the order of `pause-stands`, stopping as soon as live headroom fits the run's memory budget, and restores them on any outcome (success, failure, signal); if still short with no other run active, measures for 30 s more with the stands paused, since a compiler outside the queue takes gigabytes for some seconds, and then refuses, naming online non-pausable stands | the same |
 | no memory (held by another run) or disk for the budget | it waits for other runs to give them back, as for the place, the place returned meanwhile | refusal `run-headroom-insufficient`, code 75 |
 | the envelope is not declared | the command runs without resource limits and registers a local named run on macOS or Linux | the same |
 
@@ -183,7 +183,7 @@ this in `scripts/node-run.ts`.
 `devkit run` and `devkit run` refuse a run that names no `--kind` (`run-kind-missing`, exit 64,
 with the kinds in the message) before it stands in any line: a run without one reads as a faceless
 «run» to whoever watches the node. `--task <reference>` names the task the run is for, a reference
-without spaces that DevKit stores and never resolves. Who started the run is read, not asked: a
+without spaces that DevKit stores and never resolves; several stand one after another. Who started the run is read, not asked: a
 session whose variable names it and whose control-group scope holds the process is the initiator
 by `boundary`; where only the variable names it (a host without control groups, or a process
 outside the scope) it is the initiator by `environment`, which is what the caller says and is shown
@@ -242,6 +242,51 @@ place anew: the place goes back when the command ends, and the next attempt stan
 A script that retries inside one `devkit run` holds the place between its attempts — measured, 52
 minutes of place for 30 minutes of build while another project's gate waited 34.
 
+### What a run is for and what it will do
+
+Runs of one label look the same in the line, so a run says there whom it serves and what it does:
+
+```bash
+devkit run --label app-build --kind build --steps types,screens --task app:card-1.md --task app:card-2.md -- ./build.sh
+```
+
+```text
+   1.    app-build (app), PID 4242: types, screens, for app:card-1.md, app:card-2.md, since 2026-12-01T10:00:00.000Z, …
+```
+
+| Option | What it says |
+|---|---|
+| `--task <reference>` | a task the run is for. It stands once for each of up to 20; the same one twice is one |
+| `--steps <a,b,…>` | the parts of the run by name. Nothing counts them, and the exit code is the command's own |
+| `--progress-steps <a,b,…>` | the same names, for a command whose lines count them ([below](#steps-of-one-long-program)) |
+| `--plan <file>` | the names are those of its steps |
+
+`readNodeQueue()` gives a waiter and a holder `task`, the first one, and `moreTasks`, the others; `steps`,
+the first 64 names in their order, and `moreSteps`, how many follow them. All but `task` are absent when
+there is nothing to say: the parts of `--progress-total` are counts, not names. The words lie in
+`run-places/description-<id>.json` (`run-description/v1`), a file that older DevKit versions on the node do
+not open, and go with the run when it leaves. The run history keeps `task` and `moreTasks`.
+
+A request that comes while the run still waits joins it:
+
+```bash
+devkit queue describe --run 4242 --task app:card-1.md --task app:card-3.md --steps types,screens,sound
+```
+
+- What is named replaces what the run named; what is left out stays. The run is named by its process or by
+  its id in the line, and `--json` answers with `node-run-describe/v1`.
+- Its place, its waiting time and its budget stay. Only words change: the command is what it was, so a
+  command that serves several requests reads them from its own list when it starts.
+- The run takes the last words with it under the lock of the line. One with `--progress-steps` counts
+  against the new names, and the next attempt of `--attempts` goes on with them.
+- A run that does not wait is left as it is, and the command exits 3, which nothing else does. The word on
+  the error channel says why: `run-describe-started`, it has its place, so what came later needs a run of
+  its own; `run-describe-target-not-found`, it is not in the line. It has ended, or it was started a moment
+  ago and has not asked for its place yet, which the caller tells by whether its process lives.
+- The steps of `--plan`, `--shards` and `--progress-total` are the command's own: `run-describe-steps-fixed`.
+  A waiter of an earlier DevKit, or one of `runNodeWorkload`, would not read the change:
+  `run-describe-unsupported`.
+
 ### Waiting for a shared resource before taking a place (`--needs`)
 
 A run that requires an exclusive shared resource (such as a virtual display or a dedicated hardware
@@ -271,6 +316,26 @@ same node continue reading `run-admissions/v2` and `run-queue/v1` without unknow
   `waitingForResource` (`{ resource, holder: { kind: 'run', id, label, pid } | { kind: 'external' } }`)
   on waiters, and `devkit queue` prints both who holds a resource and what each blocked waiter is
   waiting for.
+
+- **A run that did not declare is named:** on a node that sets `resource-locks`, an admitted run is
+  watched for the lock files its `--needs` leaves out. A run that used one is told at its end, and
+  its record keeps it:
+
+  ```text
+  → used "display" without --needs display: waited for it at least 6 min 20 s while holding its place
+  ```
+
+  Only what was seen is said. A look is taken once a second (`release/src/run/shared-file-use.ts`), at
+  the processes below the run:
+
+  | System | What says the run uses the file | What says it waits |
+  |---|---|---|
+  | Linux | an exclusive `flock` of its process in `/proc/locks` | its process is blocked on that lock |
+  | macOS | its process has the file open; who holds the lock is not told | a process that had the file open before the run still has it |
+
+  A program that asks for the lock again and again is not blocked, so on Linux it is named without a
+  time. On macOS the other processes are asked once in ten seconds: a holder that came in the last
+  seconds before the run is not known to be first, and that wait is not counted.
 
 ### Built-in `bun test` file sharding (`--shards <N|auto>`)
 
@@ -459,6 +524,53 @@ A program does the same with the node command `node-run-queue raise|lower … --
 (the raise with its reason, source, actor and time, or `null`), and `raises`, everything raised now;
 the node snapshot carries `waitId`, `project` and `raised` in its runs.
 
+### A delivery goes first
+
+A delivery opened with `devkit delivery start <product> --first` puts the runs that name it before everybody nobody
+raised by word ([delivery-stages.md](./delivery-stages.md#going-first)). The order is then:
+
+1. what a person raised: a run by name or out of turn, then a project;
+2. one run of others that waited longer than the limit, when it is its turn;
+3. the runs of the delivery, the short ones first;
+4. everybody else in the order they have without a delivery.
+
+- **The limit** is the setting `delivery-wait-limit`, in minutes, 20 unless set. The run that waited longest takes the
+  next place, once, and then it is the turn of the delivery again. So a run waits no longer than the limit and the
+  release after it, and longer only while others over the limit are before it.
+- **Whose turn it is** is kept for the common place and for each resource apart. A run that waits for a compiler does
+  not lose its turn to one that took a place. A run that gave its place back before it began took no turn.
+- **The place of short runs** has no order of its own. While a short run of a delivery waits, that place goes to it
+  first, or to a short run over the limit.
+- **The right** is asked of the delivery each time a place is given, so the end of the delivery ends it for the runs that
+  wait already.
+
+`devkit queue` says of a run `goes first for the delivery of app to laptop`, and of one it passed
+`behind the delivery of app to laptop: from <instant> it goes before the next run of it`. In JSON these are
+`goesFirstFor` and `behindDelivery` with `until`; a run that names deliveries has their ids in `deliveries`.
+
+Whose turn it is lies in `run-delivery-turn.json` beside the line. An older DevKit orders the line by priority alone,
+so while a delivery goes first the run that is next has the highest one in `run-queue.json`, and `next` keeps its own.
+An older run still takes the place of short runs without asking whose turn it is.
+
+### One quality check of a tree
+
+`devkit quality check` takes its place by itself (`node/quality-check-run.ts`), as the run `quality-check` of the kind
+`quality`. Once it is known to be short it goes to the short place and does not wait for a suite.
+
+Whoever asks while the same tree is being checked waits for that check and gets its lines, its counts and its exit code.
+The tree is the same when these are: the files Git lists with their content, the index, HEAD, the arguments and the
+version of DevKit. They are compared before the check, after it, and when the answer is taken.
+
+| Case | What happens |
+|---|---|
+| the tree was edited during the check | whoever ran it gets the answer; the others check again |
+| the check had ended before the question | the tree is checked: no answer is kept for later |
+| the check was killed or interrupted | the next one that waits checks; Ctrl-C ends a check with 130, not as a red one |
+| the check is started inside a gate or another run | it starts at once, without a place and without waiting |
+| the folder is not in Git | it is checked, and nothing is shared |
+
+Answers are shared by the runs of one account, in `quality-check` of its DevKit cache folder.
+
 ### Short runs do not wait for long ones
 
 A run known to be short goes before the long ones, and one place beside the ordinary ones is kept for such
@@ -497,7 +609,8 @@ one only during the first half hour of its wait.
 - The setting `short-places` is their number, 1 unless set. With 0 short runs wait in turn like the others.
 - A run that outlasts 3 minutes there is a long one from then on. It is counted as a holder of an ordinary place,
   so the next free one is not given away, and the short runs have their place again once the machine is back to
-  its number of runs.
+  its number of runs. `devkit queue` counts it among the held places, says `counted as a long one` of it, and
+  takes it into the time it gives the waiting runs.
 - It starts when what it needs is free: what `--memory-mb` names, or a quarter more than the most its last runs were
   measured at, or a sixteenth of the machine's memory until one of them was measured. A short run that waits says
   which of these it waits for.
@@ -851,6 +964,7 @@ devkit run --label import --kind build --progress-match '^done ' --progress-step
 | `--progress-total <n>` | how much there is to do. More than 20 units are shown as 20 steps, `frame 1–18` and on |
 | `--progress-name <name>` | what the units are called, `step` by default |
 | `--progress-steps <a,b,…>` | the steps by name, in place of a total |
+| `--progress-failed <regexp>` | which line says that the step it stands in has failed, for a program that goes on after it |
 
 The run then publishes the same record as a run with `--plan`: the current step, the percent and, after one
 success, what is left. A line redrawn with a carriage return counts each time, colours are not a part of
@@ -858,6 +972,9 @@ it, and the number never goes back. Both output channels are read, and every byt
 
 - A program that exits 0 before it reached the total has failed: the run is red with
   `run-progress-incomplete` and exits 1. Any other exit code is the program's own.
+- A named step passes when the next one begins. A line of `--progress-failed` makes it `failed`, the run fails
+  even when the program exits 0, and a step the program never reached is `skipped`. The record of a run without
+  the option has `stepsJudged: false`: when the run failed, its passed steps are only steps that were got past.
 - A program that finds a part already done has to say so: print the count at the start as well, or a repeated
   run that has nothing left to do fails.
 - `completedSteps` of the record counts the steps that ended, the failed one among them; how many units were
@@ -865,6 +982,23 @@ it, and the number never goes back. Both output channels are read, and every byt
 - The program writes to a pipe and not to a terminal, so many print without colour or in larger
   portions, and it has no keyboard. When it prints late, turn its buffering off (`python -u`, `stdbuf -oL`).
 - `--plan` and `--shards` have steps of their own and are refused together with it.
+
+A program that does several steps at once, or takes more on while it runs, names the step in its line, with the
+group `(?<step>…)` in either expression:
+
+```bash
+devkit run --label app-check --kind acceptance --progress-steps names,freeze,look \
+  --progress-match '^(?:also )?done \d+ (?<step>[\w-]+)' --progress-failed '^FAIL (?<step>[\w-]+):' -- ./check.sh
+```
+
+Each step then ends by its own line, in any order, and a name that was not declared joins the steps of the run.
+A step without a line of its own is `skipped` when the run fails: it neither passed nor failed.
+
+### A run on a build made earlier
+
+`--sources-at <instant>` says when the code of the run was taken. The run history keeps it as `sourcesAt`, and
+`null` means that the run read the tree from its start on. Tasks that wait for the run and were written after
+that moment are left to the next one ([task-cards.md](./task-cards.md#a-task-that-waits-for-a-run)).
 
 ### Waiting for something that happens elsewhere
 
@@ -917,6 +1051,11 @@ than ten runs. A program reads the same through `readNodeRunHistory()` from
 `stitchdevkit/release/run-observation`; `since` and `until` give it the runs of a period, a run that only
 partly ran in it included.
 
+Each label says how far back it goes. `oldestStartedAt` is when its first kept run started, and
+`olderMayBeDropped` that its runs reach a bound of what is kept, so earlier ones may be gone. A period before
+the earliest `oldestStartedAt` of the node is not known, which is not the same as one in which nothing ran.
+What the history never holds is work outside the queue: a run names it as it ends and does not keep it.
+
 A run with a plan (`--plan`, a gate, a quality check) keeps every step with its time and outcome; a
 command without one keeps its whole time. A failed run is kept with the step it failed at. The time is the
 work's own: the wait in the line and the closing of the scope are not in it.
@@ -935,11 +1074,14 @@ Beside its time a run says who and what it was, and what it took:
 | `queuedAt` | when it asked for its place; until `startedAt` it waited |
 | `steps[].startedAt`, `steps[].finishedAt` | which steps of a wave ran beside each other |
 | `parentId` | the run it was started inside; what it spent is a part of what that one spent |
+| `waited` | what it waited for, in order and without gaps: the runs that held the place or the `resource`, or the one before it; empty when it got its place at once, `null` when that is not known |
+| `deliveries` | the [deliveries](./delivery-stages.md) it named with `--delivery`, by id |
 | `releaseId` | the publication it was a stage of, the `invocationId` of `readNodePublications()` |
 | `usage.cpuMs` | CPU time of the run and everything it started |
 | `usage.peakMemoryBytes` | the most memory a sample saw, one a second: the anonymous memory of its scope, or the resident memory of its processes on a node without budgets |
 | `command` | the digest of its command, by which it is known to be short |
 | `shortPlace` | whether it ran in [the place for short runs](#short-runs-do-not-wait-for-long-ones) |
+| `undeclaredResources` | the [shared resources](#waiting-for-a-shared-resource-before-taking-a-place---needs) it used without `--needs`, each with `waitedMs`, how long it was seen waiting inside its place; `waitedMs: null`: no wait was seen. An empty list: it was watched and used none. `null`: nobody looked |
 | `outOfTurn` | the word it [started out of turn](#start-a-run-out-of-turn) by, with where it was said |
 | `revision.commit`, `revision.tree` | the commit it ran on, and a digest of the files as they were, committed or not |
 
@@ -1430,7 +1572,9 @@ library does not create a second writer for systemd slice drop-ins.
 `measureDirectoryBytes` from the package is used for scratch admission and
 observation. One scanner ignores the directory/file links it finds and checks the directory
 identity before and after enumeration and member reads; a strict IO/type/identity failure keeps the cause
-and refuses instead of returning zero or a partial measurement. The root and the ancestors are trusted
+and refuses instead of returning zero or a partial measurement. The size of a run that is writing is
+walked again, three times at most, when an entry inside became a link under the walk: an installation
+replaces its packages that way. A change of the root and an unreadable directory refuse at once. The root and the ancestors are trusted
 capabilities: portable pathname IO is not a descriptor-isolated sandbox against hostile
 replace-and-restore races. These are logical bytes and a soft measurement, not physically reclaimable
 space and not an atomic snapshot of a changing tree.
@@ -1533,8 +1677,11 @@ again: 61 and 69 s of two releases of one consumer, 19 minutes apart, with the s
 the packages already held, Bun links them instead (the same monorepo: 13.3 s from an empty cache, 2.5 s
 from a warm one on a Linux node), and the tree it builds is still the one the frozen lockfile names.
 Installs hold the cache shared. Bun's cache only grows, so it is started again after eight distinct
-lockfiles, and only while no install holds it: the reset asks for it alone without waiting, and an
-install already running moves it to the next idle moment. The node's own release install keeps its
+lockfiles, and when it takes more of the disk than the setting `release-install-cache-limit` allows
+(2 GiB unless set). The size is measured after every install, so what lies on the disk between installs is
+within the limit. Both happen only while no install holds the cache: the reset asks for it alone without
+waiting, and the last of several installs to finish finds it idle. A project whose own packages are over the
+limit downloads them for every install; raise the limit on a node that has the room. The node's own release install keeps its
 leased cache below.
 Custom install commands keep their declared semantics; automatic prune does not extend them.
 An editable development source and an active serving workspace are not disposable boundaries.

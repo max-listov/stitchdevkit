@@ -246,9 +246,11 @@ test("a managed probe unit's journal namespace goes with it: journald's instance
   expect(existsSync(dropIn)).toBe(false);
   expect(existsSync(journal)).toBe(false);
   expect(existsSync(neighbour)).toBe(true);
-  expect(calls).toContain(
+  /* The sync instance first and alone: its own stop asks the socket, and would start it again. */
+  expect(calls.filter((call) => /^stop .*journald/u.test(call))).toEqual([
+    `stop -- systemd-journald-sync@${namespace}.service`,
     `stop -- systemd-journald@${namespace}.socket systemd-journald-varlink@${namespace}.socket systemd-journald@${namespace}.service`,
-  );
+  ]);
 
   /* Nothing of the namespace left: nothing is stopped for it. */
   calls.length = 0;

@@ -168,6 +168,8 @@ function describeRelease(release: NodeRelease): string[] {
     ['outcome', outcomeOf(release)],
     ['why', release.reason],
     ['version', release.version],
+    ['repository', release.repository ?? null],
+    ['release', release.releaseUrl ?? null],
     ['commit', release.sha],
     ['', release.commitSubject],
     ['before it', release.previousSha],

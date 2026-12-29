@@ -17,6 +17,9 @@ function distinctFindings(findings: PublicationPrivacyFinding[]) {
   });
 }
 
+/** A control character no text holds: below the space, except tab, line feed, form feed and return. */
+const BINARY_CONTROL = /[^\P{Cc}\t\n\f\r\u007f-\u009f]/u;
+
 function strictText(file: string, bytes: Uint8Array): string {
   let text: string;
   try {
@@ -25,9 +28,8 @@ function strictText(file: string, bytes: Uint8Array): string {
     throw new Error(`Publication text is not valid UTF-8: ${file}`, { cause });
   }
   // DEL is a valid UTF-8 text code point, including in JavaScript character tables.
-  for (const byte of bytes)
-    if (byte < 32 && ![9, 10, 12, 13].includes(byte))
-      throw new Error(`Publication text contains binary control bytes: ${file}`);
+  if (BINARY_CONTROL.test(text))
+    throw new Error(`Publication text contains binary control bytes: ${file}`);
   return text;
 }
 
@@ -48,11 +50,8 @@ function utf16Text(file: string, bytes: Uint8Array): string | null {
       cause,
     });
   }
-  for (const character of text) {
-    const code = character.codePointAt(0) ?? 0;
-    if (code < 32 && ![9, 10, 12, 13].includes(code))
-      throw new Error(`Publication text contains binary control bytes: ${file}`);
-  }
+  if (BINARY_CONTROL.test(text))
+    throw new Error(`Publication text contains binary control bytes: ${file}`);
   return text;
 }
 

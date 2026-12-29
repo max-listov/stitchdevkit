@@ -23,6 +23,8 @@ const RunExpectedSchema = z.object({
   whyLong: z.string().min(1).nullable().default(null),
   /** How many short runs took an ordinary place while this one was the next long one. */
   passed: z.int().min(0),
+  /** The deliveries it names (`--delivery`), by which one of them may put it first (`delivery-turn.ts`). */
+  deliveries: z.array(z.uuid()).default([]),
 });
 export type RunExpected = Omit<z.infer<typeof RunExpectedSchema>, 'schema' | 'id'>;
 
@@ -32,6 +34,7 @@ export const NOTHING_EXPECTED: RunExpected = {
   short: false,
   whyLong: null,
   passed: 0,
+  deliveries: [],
 };
 
 function expectedFile(stateRoot: string, id: string): string {
@@ -67,8 +70,8 @@ export async function readRunExpected(
   );
   const parsed = raw === null ? null : RunExpectedSchema.safeParse(parseJsonOrNull(raw));
   if (!parsed?.success) return null;
-  const { usualMs, short, whyLong, passed } = parsed.data;
-  return { usualMs, short, whyLong, passed };
+  const { usualMs, short, whyLong, passed, deliveries } = parsed.data;
+  return { usualMs, short, whyLong, passed, deliveries };
 }
 
 /** The records of a whole line, by the id of the waiter; one without a record is not in it. */

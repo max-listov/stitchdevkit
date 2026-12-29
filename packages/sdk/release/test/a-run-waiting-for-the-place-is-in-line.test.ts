@@ -134,6 +134,7 @@ describe('a run that waits stands in line', () => {
             waitId: '00000000-0000-4000-8000-000000000001',
             leave: async () => {
               events.push('leave');
+              return null;
             },
           };
         },

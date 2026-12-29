@@ -1,8 +1,13 @@
 import { z } from 'zod';
 import { PassportRepositoryIdentitySchema } from '../../../src/passport-repository-identity.ts';
 import { stripJsonc } from '../jsonc.ts';
+import { type ProjectAbout, ProjectAboutSchema } from '../passport-about-schema.ts';
 import { ProjectPresentationSchema } from '../passport-presentation-schema.ts';
-import { RepositoryIdSchema } from '../repository-content-contract.ts';
+import {
+  RepositoryIdSchema,
+  type RepositoryPolicy,
+  RepositoryPolicySchema,
+} from '../repository-content-contract.ts';
 
 /*
  * The part of a passport that says whose a checkout is and what its project looks like, read
@@ -12,6 +17,7 @@ import { RepositoryIdSchema } from '../repository-content-contract.ts';
  */
 
 const RepositoryReferenceSchema = RepositoryIdSchema.nullable().catch(null);
+const PolicySchema = RepositoryPolicySchema.nullable().catch(null);
 
 const ProjectDeclarationSchema = z.object({
   identity: z
@@ -24,10 +30,15 @@ const ProjectDeclarationSchema = z.object({
         .refine((value) => value?.trim() !== '')
         .catch(undefined),
       role: z.string().min(1).max(64).nullable().catch(null),
+      policy: PolicySchema,
     })
     .nullable()
     .catch(null),
-  source: z.object({ repositoryId: RepositoryReferenceSchema }).nullable().catch(null),
+  source: z
+    .object({ repositoryId: RepositoryReferenceSchema, policy: PolicySchema })
+    .nullable()
+    .catch(null),
+  about: ProjectAboutSchema.nullable().catch(null),
   presentation: ProjectPresentationSchema.nullable().catch(null),
 });
 
@@ -39,6 +50,10 @@ export interface ProjectDeclaration {
   readonly role: string | null;
   /** The repository this one is the private working half of. */
   readonly source: string | null;
+  readonly policy: RepositoryPolicy | null;
+  /** What it says of the repository it is the working half of. */
+  readonly sourcePolicy: RepositoryPolicy | null;
+  readonly about: ProjectAbout | null;
   readonly presentation: z.infer<typeof ProjectPresentationSchema> | null;
 }
 
@@ -53,13 +68,16 @@ export function parseProjectDeclaration(text: string): ProjectDeclaration | null
   }
   const parsed = ProjectDeclarationSchema.safeParse(written);
   if (!parsed.success) return null;
-  const { identity, source, presentation } = parsed.data;
+  const { identity, source, about, presentation } = parsed.data;
   return {
     repository: identity?.repositoryId ?? null,
     project: identity?.project ?? null,
     productName: identity?.productName ?? null,
     role: identity?.role ?? null,
     source: source?.repositoryId ?? null,
+    policy: identity?.policy ?? null,
+    sourcePolicy: source?.policy ?? null,
+    about,
     presentation,
   };
 }

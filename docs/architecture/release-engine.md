@@ -4,7 +4,7 @@ description: One-command exact-SHA state machine, immutable outputs and recovery
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-27 07:22 +04:00
+updated: 2026-12-29 03:46 +04:00
 ---
 
 # Release engine
@@ -2334,14 +2334,19 @@ after its last use, in two steps a supervisor can drive without naming a path:
 lock file either, since a lock nobody created is held by nobody. `devkit local-check-cache-apply
 --plan <file>` applies that plan unchanged and prints a `local-check-cache-receipt/v1`. The last use
 is the newest write or read of a file, the newest change of a directory or link, and the last time a
-check took the lock. The plan writes it to the nanosecond the filesystem keeps
+check took the lock; an empty lock file is an apply's own and no use. The plan writes it to the nanosecond the filesystem keeps
 (`2026-09-21T14:13:20.123456789Z`) and apply compares it exactly: a millisecond instant would round
 an unchanged use down and refuse it as used after the plan. Directories count only their change, because listing one updates its access
 time and the plan's own walk would otherwise reset the age. The plan refuses a symlink entry, a
 non-directory, a name that is not a project id, an unreadable tree, a lock a check holds and an
-entry a process works in or holds open (procfs: working directory and open descriptors). A host
-whose processes cannot all be read — no procfs, or another user's process — makes liveness
-unknown, and unknown refuses. Apply refuses a plan whose digest (`planId`) does not match, a plan
+entry a process works in or holds open (working directory and open descriptors: procfs on Linux,
+`libproc` on macOS, `system/darwin-process-use.ts`). A process that runs and cannot be read makes
+liveness unknown, and unknown refuses; so does a system that is neither. macOS shows an ordinary
+account nothing of what a process of another account holds, and some hundreds of those always run,
+so there such a process is judged by its command line: one that names the entry keeps it. Files of
+Apple's own services are kept back even from their account; `/usr/sbin/lsof` may read those and is
+asked about them alone, and a file it does not name either makes liveness unknown. A check
+another account runs on this root still keeps it by the lock. Apply refuses a plan whose digest (`planId`) does not match, a plan
 for another root, a changed root and a policy other than this version's. Every expired entry is
 judged again under the project's lock taken exclusively without waiting: the same directory
 (device and inode), not used since the plan, still old, no process inside. It is renamed to

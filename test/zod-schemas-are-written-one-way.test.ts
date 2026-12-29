@@ -6,7 +6,12 @@ import {
   type Node,
   type SourceFile,
 } from 'typescript/ast';
-import { type Finding, scanFixture, scanRepository } from './fixtures/syntax-scan.ts';
+import {
+  type Detector,
+  type Finding,
+  scanFixture,
+  scanRepository,
+} from './fixtures/syntax-scan.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
 const temp = temporaryRoots();
@@ -110,12 +115,17 @@ function inspectZodWriting(file: string, sourceFile: SourceFile): Finding[] {
   return findings;
 }
 
+const ZOD_WRITING: Detector = {
+  mentions: /\b(?:strict|regex|datetime)\b/u,
+  inspect: inspectZodWriting,
+};
+
 const scanFixtureSource = async (source: string, file = 'packages/sdk/src/probe.ts') =>
-  scanFixture(await temp('zod-writing-guard-'), source, inspectZodWriting, file);
+  scanFixture(await temp('zod-writing-guard-'), source, ZOD_WRITING, file);
 
 describe('Zod contracts are written one way', () => {
   test('no source writes `.strict()` after a z.object call, and none spells a digest or an instant inline', async () => {
-    const { findings, scanned } = await scanRepository(isTypeScript, inspectZodWriting);
+    const { findings, scanned } = await scanRepository(isTypeScript, ZOD_WRITING);
     /* A guard that scanned nothing passes everything: all four projects must have been read. */
     expect(scanned.size).toBeGreaterThan(900);
     for (const prefix of [

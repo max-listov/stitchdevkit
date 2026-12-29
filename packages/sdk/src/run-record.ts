@@ -58,8 +58,18 @@ export function releaseRunEnvironment(publicationId: string): Record<string, str
   return { [RELEASE_RUN_ENVIRONMENT]: publicationId };
 }
 
+/** What the launcher of a run knows of it and nobody can observe. */
+export interface RunFacts {
+  /** When the code it runs on was taken, for a run on a build made earlier. */
+  readonly sourcesAt?: Date;
+  /** `false` when its steps are counted by lines that do not say which of them failed. */
+  readonly stepsJudged?: false;
+  /** The deliveries it is a part of, by id. */
+  readonly deliveries?: readonly string[];
+}
+
 /** What is known of a run before it starts. */
-export interface StartedRun {
+export interface StartedRun extends RunFacts {
   readonly root: string;
   readonly visibility: RunProgressVisibility;
   readonly id: string;
@@ -70,8 +80,11 @@ export interface StartedRun {
   readonly project: string | null;
   readonly actor: Actor | null;
   readonly task: string | null;
+  readonly moreTasks?: readonly string[];
   /** When it asked for its place; `null` for a run that takes none. */
   readonly queuedAt: Date | null;
+  /** What it waited for until it got that place. */
+  readonly waited?: RunTime['waited'];
   /** The environment it was started with, which names the release it is a stage of. */
   readonly environment: Readonly<Record<string, string | undefined>>;
   /** The directory whose code it runs on. */
@@ -83,6 +96,8 @@ export interface StartedRun {
   /** The digest of its command, when it is one command. */
   readonly command?: string | null;
   readonly shortPlace?: boolean;
+  /** The shared resources it was seen using and did not declare, so far. */
+  readonly undeclaredResources?: () => RunTime['undeclaredResources'];
 }
 
 /** The plan a run followed, when it declared one: its own record says the steps. */
@@ -149,6 +164,20 @@ async function killedRuns(root: string): Promise<{ file: string; run: RunTime }[
   return killed;
 }
 
+/** The runs that go on, as if they were stopped at `now`. */
+export async function readLiveRuns(root: string, now: Date): Promise<RunTime[]> {
+  const live: RunTime[] = [];
+  for (const { open } of await openRuns(root)) {
+    // tolerates: a process that cannot be asked about; its record is still open, and an ended run has none.
+    const owner = await probeProcessOwner(open.pid, open.process).catch(() => null);
+    if (owner?.liveness === 'gone') continue;
+    const { run } = open;
+    const durationMs = Math.max(0, now.getTime() - Date.parse(run.startedAt));
+    live.push({ ...run, finishedAt: now.toISOString(), durationMs });
+  }
+  return live;
+}
+
 /** Give every killed run its line. Two that come at once: the one that removes the record keeps it. */
 async function keepKilledRuns(
   root: string,
@@ -184,13 +213,18 @@ export async function readRuns(
         ? key !== undefined
         : first.label === run.label && first.project === run.project,
     );
-    const { runs, unreadable } = reads[at] ?? { runs: [], unreadable: 0 };
+    const { runs, unreadable, full } = reads[at] ?? {
+      runs: [],
+      unreadable: 0,
+      full: false,
+    };
     if (runs.some(({ id }) => id === run.id)) continue;
     const merged = {
       runs: [...runs, run].sort((left, right) =>
         left.finishedAt.localeCompare(right.finishedAt),
       ),
       unreadable,
+      full,
     };
     if (at === -1) reads.push(merged);
     else reads[at] = merged;
@@ -250,7 +284,10 @@ export async function recordRun(
       status,
       actor: run.actor,
       task: run.task,
+      moreTasks: [...(run.moreTasks ?? [])],
+      deliveries: [...(run.deliveries ?? [])],
       queuedAt: run.queuedAt?.toISOString() ?? null,
+      waited: run.waited ?? null,
       startedAt: startedAt.toISOString(),
       finishedAt: finishedAt.toISOString(),
       durationMs: Math.max(0, finishedAt.getTime() - startedAt.getTime()),
@@ -260,6 +297,9 @@ export async function recordRun(
       command: run.command ?? null,
       shortPlace: run.shortPlace ?? false,
       outOfTurn: run.outOfTurn ?? null,
+      undeclaredResources: run.undeclaredResources?.() ?? null,
+      sourcesAt: run.sourcesAt?.toISOString() ?? null,
+      stepsJudged: run.stepsJudged ?? true,
       ...planned?.as,
       ...known,
     };

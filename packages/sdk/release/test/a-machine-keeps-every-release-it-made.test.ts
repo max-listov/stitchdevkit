@@ -1,6 +1,8 @@
+import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { z } from 'zod';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import type { ObservationEventInput } from '../src/node/observation/observation-event-input.ts';
 import {
@@ -556,4 +558,370 @@ test('a removed deployment is read to its end, and a history that cannot be writ
   await follow();
   await follow();
   expect(said).toEqual(['release-history-not-followed: disk full']);
+});
+
+test('GitHub publications surface verified repository and releaseUrl while deployments, failed runs and non-release URLs stay null', async () => {
+  const { root, deployment, publications, follow } = await machine();
+  const githubCoordId = crypto.randomUUID();
+  const githubDeclaredId = crypto.randomUUID();
+  const githubPassportId = crypto.randomUUID();
+  const githubMismatchId = crypto.randomUUID();
+  const githubFailedId = crypto.randomUUID();
+  const npmWithoutEvidenceId = crypto.randomUUID();
+  const deployedWithRepoId = crypto.randomUUID();
+
+  const monitorCheckout = await tempRoot('monitor-checkout-');
+  await writeFile(
+    path.join(monitorCheckout, '.passport.json'),
+    JSON.stringify({ identity: { repositoryId: 'example/monitor' } }),
+  );
+  const foreignCheckout = await tempRoot('foreign-checkout-');
+  await writeFile(
+    path.join(foreignCheckout, '.passport.json'),
+    JSON.stringify({ identity: { repositoryId: 'example/unrelated' } }),
+  );
+
+  const githubReleaseTarget = {
+    schemaVersion: 1,
+    kind: 'publication',
+    projectId: 'toolkit',
+    registry: 'github-release',
+    packageName: 'toolkit',
+  } as const;
+  const githubTarget = {
+    schemaVersion: 1,
+    kind: 'publication',
+    projectId: 'monitor',
+    registry: 'github',
+    packageName: 'monitor',
+  } as const;
+
+  /* 1) Coordination-observed GitHub release: Actions URL during pending never leaks as releaseUrl; published URL extracts repository. */
+  await appendObservationEvent(
+    publications,
+    event(
+      githubCoordId,
+      at(1),
+      {
+        state: 'running',
+        stage: 'publish',
+        version: '1.2.0',
+        tag: 'v1.2.0',
+        plannedStages: ['intent', 'ci', 'publish'],
+        evidence: {
+          ci: 'https://github.com/example/toolkit/actions/runs/100',
+          release: 'https://github.com/example/toolkit/actions/runs/101',
+          coordination: {
+            registry: { state: 'pending', url: null },
+          },
+        },
+      },
+      { eventType: 'release.publication/v1', observation: githubReleaseTarget },
+    ),
+  );
+  await follow();
+  expect(only(await readNodeRelease(githubCoordId, root))).toMatchObject({
+    repository: null,
+    releaseUrl: null,
+  });
+
+  await appendObservationEvent(
+    publications,
+    event(
+      githubCoordId,
+      at(2),
+      {
+        state: 'verified',
+        stage: 'publish',
+        version: '1.2.0',
+        tag: 'v1.2.0',
+        plannedStages: ['intent', 'ci', 'publish'],
+        evidence: {
+          ci: 'https://github.com/example/toolkit/actions/runs/100',
+          release: 'https://github.com/example/toolkit/releases/tag/v1.2.0',
+          coordination: {
+            registry: {
+              state: 'published',
+              url: 'https://github.com/example/toolkit/releases/tag/v1.2.0',
+            },
+          },
+        },
+      },
+      { eventType: 'release.publication/v1', observation: githubReleaseTarget },
+    ),
+  );
+
+  /* 2) Verified `github` publication with declared releaseContent.repositoryId + tag derives canonical GitHub Release URL once verified. */
+  await appendObservationEvent(
+    publications,
+    event(
+      githubDeclaredId,
+      at(3),
+      {
+        state: 'running',
+        stage: 'publish',
+        version: '0.12.0',
+        tag: 'v0.12.0',
+        plannedStages: ['publish'],
+        releaseContent: {
+          status: 'declared',
+          repositoryId: 'example/monitor',
+          units: [{ unit: { id: 'monitor' }, version: '0.12.0' }],
+        },
+        evidence: { ci: null, release: null },
+      },
+      { eventType: 'release.publication/v1', observation: githubTarget },
+    ),
+  );
+  await follow();
+  expect(only(await readNodeRelease(githubDeclaredId, root))).toMatchObject({
+    repository: 'example/monitor',
+    releaseUrl: null,
+  });
+  await appendObservationEvent(
+    publications,
+    event(
+      githubDeclaredId,
+      at(4),
+      {
+        state: 'verified',
+        stage: 'publish',
+        version: '0.12.0',
+        tag: 'v0.12.0',
+        plannedStages: ['publish'],
+        evidence: { ci: null, release: null },
+      },
+      { eventType: 'release.publication/v1', observation: githubTarget },
+    ),
+  );
+
+  /* 3) Verified `github` publication with matching cwd/.passport.json resolves repository + releaseUrl; mismatched passport stays null. */
+  await appendObservationEvent(
+    publications,
+    event(
+      githubPassportId,
+      at(5),
+      {
+        state: 'verified',
+        stage: 'publish',
+        version: '0.12.1',
+        tag: 'v0.12.1',
+        plannedStages: ['publish'],
+        cwd: monitorCheckout,
+        evidence: { ci: null, release: null },
+      },
+      { eventType: 'release.publication/v1', observation: githubTarget },
+    ),
+  );
+  await appendObservationEvent(
+    publications,
+    event(
+      githubMismatchId,
+      at(6),
+      {
+        state: 'verified',
+        stage: 'publish',
+        version: '0.12.2',
+        tag: 'v0.12.2',
+        plannedStages: ['publish'],
+        cwd: foreignCheckout,
+        evidence: {
+          ci: null,
+          release: 'http://github.com/example/monitor/releases/tag/v0.12.2',
+        },
+      },
+      { eventType: 'release.publication/v1', observation: githubTarget },
+    ),
+  );
+
+  /* 4) Negative controls: failed GitHub run, npm-only run without release evidence, and deployment with repo + tag keep releaseUrl null. */
+  await appendObservationEvent(
+    publications,
+    event(
+      githubFailedId,
+      at(7),
+      {
+        state: 'failed',
+        stage: 'publish',
+        version: '0.12.3',
+        tag: 'v0.12.3',
+        detail: 'upload failed',
+        plannedStages: ['publish'],
+        releaseContent: {
+          status: 'declared',
+          repositoryId: 'example/monitor',
+          units: [{ unit: { id: 'monitor' }, version: '0.12.3' }],
+        },
+        evidence: {
+          ci: null,
+          release: [
+            'https://',
+            'user',
+            ':',
+            'pass',
+            '@github.com/example/monitor/releases/tag/v0.12.3',
+          ].join(''),
+        },
+      },
+      { eventType: 'release.publication/v1', observation: githubTarget },
+    ),
+  );
+  await appendObservationEvent(
+    publications,
+    event(
+      npmWithoutEvidenceId,
+      at(8),
+      {
+        state: 'verified',
+        stage: 'npm',
+        version: '2.0.0',
+        tag: 'v2.0.0',
+        plannedStages: ['npm'],
+        releaseContent: {
+          status: 'declared',
+          repositoryId: 'example/kit',
+          units: [{ unit: { id: 'kit' }, version: '2.0.0' }],
+        },
+        evidence: { ci: null, release: null },
+      },
+      { eventType: 'release.publication/v1', observation: PACKAGE },
+    ),
+  );
+  await appendObservationEvent(
+    deployment.runtimeRoot,
+    event(deployedWithRepoId, at(9), {
+      state: 'verified',
+      version: '1.5.0',
+      tag: 'v1.5.0',
+      releaseContent: {
+        status: 'declared',
+        repositoryId: 'example/shop',
+        units: [{ unit: { id: 'web' }, version: '1.5.0' }],
+      },
+    }),
+  );
+
+  await follow();
+
+  const summaries = new Map(
+    (await readNodeReleases({}, root)).releases.map((entry) => [entry.id, entry]),
+  );
+  expect(summaries.get(githubCoordId)).toMatchObject({
+    repository: 'example/toolkit',
+    releaseUrl: 'https://github.com/example/toolkit/releases/tag/v1.2.0',
+  });
+  expect(summaries.get(githubDeclaredId)).toMatchObject({
+    repository: 'example/monitor',
+    releaseUrl: 'https://github.com/example/monitor/releases/tag/v0.12.0',
+  });
+  expect(summaries.get(githubPassportId)).toMatchObject({
+    repository: 'example/monitor',
+    releaseUrl: 'https://github.com/example/monitor/releases/tag/v0.12.1',
+  });
+  expect(summaries.get(githubMismatchId)).toMatchObject({
+    repository: null,
+    releaseUrl: null,
+  });
+  expect(summaries.get(githubFailedId)).toMatchObject({
+    repository: 'example/monitor',
+    releaseUrl: null,
+  });
+  expect(summaries.get(npmWithoutEvidenceId)).toMatchObject({
+    repository: 'example/kit',
+    releaseUrl: null,
+  });
+  expect(summaries.get(deployedWithRepoId)).toMatchObject({
+    kind: 'deployment',
+    repository: 'example/shop',
+    releaseUrl: null,
+  });
+});
+
+test('upgrading a format-2 history replays existing journals to backfill repository and releaseUrl without losing state', async () => {
+  const { root, publications, deployment, follow } = await machine();
+  const id = crypto.randomUUID();
+  const githubTarget = {
+    schemaVersion: 1,
+    kind: 'publication',
+    projectId: 'monitor',
+    registry: 'github',
+    packageName: 'monitor',
+  } as const;
+  await appendObservationEvent(
+    publications,
+    event(
+      id,
+      at(1),
+      {
+        state: 'running',
+        stage: 'build',
+        version: '0.12.0',
+        tag: 'v0.12.0',
+        plannedStages: ['build', 'publish'],
+        releaseContent: {
+          status: 'declared',
+          repositoryId: 'example/monitor',
+          units: [{ unit: { id: 'monitor' }, version: '0.12.0' }],
+        },
+        evidence: { ci: null, release: null },
+      },
+      { eventType: 'release.publication/v1', observation: githubTarget },
+    ),
+  );
+  await appendObservationEvent(
+    publications,
+    event(
+      id,
+      at(2),
+      {
+        state: 'verified',
+        stage: 'publish',
+        version: '0.12.0',
+        tag: 'v0.12.0',
+        plannedStages: ['build', 'publish'],
+        evidence: {
+          ci: null,
+          release: 'https://github.com/example/monitor/releases/tag/v0.12.0',
+        },
+      },
+      { eventType: 'release.publication/v1', observation: githubTarget },
+    ),
+  );
+  await follow();
+
+  /* Simulate a pre-v3 SQLite row written before repository/releaseUrl existed. */
+  const db = new Database(path.join(root, 'releases.sqlite'));
+  try {
+    const row = z
+      .object({ release: z.string() })
+      .parse(db.query('SELECT release FROM releases WHERE id = ?').get(id));
+    const legacy = z.record(z.string(), z.unknown()).parse(JSON.parse(row.release));
+    delete legacy.repository;
+    delete legacy.releaseUrl;
+    db.query('UPDATE releases SET release = ? WHERE id = ?').run(
+      JSON.stringify(legacy),
+      id,
+    );
+    db.run('PRAGMA user_version = 2');
+  } finally {
+    db.close();
+  }
+  expect(only(await readNodeRelease(id, root)).releaseUrl).toBeUndefined();
+
+  /* A fresh follower opens the format-2 store, upgrades to format 3, and replays the journal. */
+  const upgraded = createReleaseHistoryFollower({
+    root,
+    publicationRoot: publications,
+    deployments: () => Promise.resolve([deployment]),
+    now: () => new Date(at(0, 12)),
+  });
+  expect(await upgraded.follow()).toBe(2);
+  const page = await readNodeReleases({ kind: 'publication' }, root);
+  expect(page.completeSince).toBe(at(0, 11));
+  expect(page.releases[0]).toMatchObject({
+    id,
+    outcome: 'verified',
+    repository: 'example/monitor',
+    releaseUrl: 'https://github.com/example/monitor/releases/tag/v0.12.0',
+  });
 });

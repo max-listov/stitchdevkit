@@ -140,7 +140,8 @@ The zone of a stamp is declared, never compiled in, and found for each document 
 2. The owner file of the account that runs the command:
    `$XDG_CONFIG_HOME/devkit/owner.json`, or `$HOME/.config/devkit/owner.json` when
    `XDG_CONFIG_HOME` is unset or relative, on every platform. It holds
-   `{ "schema": "devkit-owner/v1", "timeZone": "<IANA zone>" }`; other keys are passed over.
+   `{ "schema": "devkit-owner/v1", "timeZone": "<IANA zone>" }`; other keys are passed over. `names` lists what
+   tasks call the owner ([The owner is no witness](../../../docs/architecture/backlog-contract.md#the-owner-is-no-witness)).
    A move of the owner is an edit of this one file. DevKit reads it and never writes it.
 3. The zone of the system the command runs on. Its line says so and names the owner file it
    looked for, so a server in UTC that stamps for somebody elsewhere shows it at once.
@@ -213,7 +214,7 @@ apply that external visibility policy to those drafts.
 
 Declare `rules.maxInProgressPerAddress` to bound active `in-progress/` tasks per executor
 (`wip-limit-exceeded`, one finding per executor naming the tasks over the limit); without the
-declaration the rule does not run. An executor is a session: a task signed under a subagent
+declaration the rule does not run. An executor is a session, known by its permanent id where the address has one: a task signed under a subagent
 marker `<address>/<worker>` counts as its own executor only when the parent session declared the
 delegation (`part-of` an active task the parent holds, or a shared `pipeline` with the parent's
 `order: 0` task), and toward the parent otherwise. One active coordinator umbrella task with live
@@ -284,6 +285,19 @@ devkit quality backlog . --audit-participants
 JSON input preserves punctuation in names. Simple comma-separated `key=value` input is
 also accepted; duplicate keys are refused. Without a passport policy, stamp requires
 explicit `--participant-policy`; it cannot override a declared policy.
+
+A task for another project is often written outside every repository. `stamp` runs there too, and one
+command dates and signs the draft: with `--created` or `--completed` beside `--participant` the row is written
+first, then the dates, by one reading of the clock.
+
+```bash
+devkit quality stamp --created --participant 'role=authored,harness=Example Harness,model=runtime-model.42,address=host-a:session-a' --project example --participant-policy own-private draft.md
+```
+
+No passport answers for such a draft, so its policy and, for a private row, its project are given by the caller.
+Whatever is missing is named in one refusal, `participant-command-incomplete`, followed by the whole command
+with what was given kept and the rest in angle brackets. The document is not touched.
+
 Set `rules.participantIdentitySince` in `.passport.json` to adopt strict backlog validation.
 Add `rules.participantSessionNameSince` to name a session once: from that hour a private AI row
 carries `address` as a route key, `title` only when `sessionNameOf(address)` is `null` (an address
@@ -291,7 +305,10 @@ such as `host-a:app/<uuid>` names no session), and `title` beside a named addres
 The threshold uses each entry's `at`, falling back to document `created` for undated history,
 never `updated`. `JournalEntry` preserves model, address, title, project, optional epoch `event` (`open` | `slice:<N>` | `close`) and human name.
 After the threshold a private row whose `address` is not a route key
-`<machine>:<session>` is refused. Machines and named sessions remain lowercase;
+`<machine>:<session>` or `<machine>:<session>#<id>` is refused. The id is the permanent one of the session:
+eight characters, a lowercase letter first, then lowercase letters and digits. `sessionNameOf` gives the name
+without it, `sessionIdOf` the id or `null`, and `sessionKeyOf` what two addresses of one session share.
+Machines and named sessions remain lowercase;
 `app/` accepts a lowercase UUID, optionally followed by subagent marker segments,
 or a case-sensitive OpenCode `ses_` ID with a non-empty
 ASCII alphanumeric suffix. An OpenCode native row requires `harness: OpenCode`; another
@@ -414,6 +431,12 @@ that parse Markdown frontmatter or read files through Bun built-ins — `Bun.YAM
 `Bun.Glob` in the backlog, document-stamp and research-contract modules — need Bun.
 
 ## Rule links
+
+`devkit quality about` says whether `.passport.json` describes the project in one line (`about.description`)
+and whether GitHub describes the repository in the same words; two texts end it with exit 1 and both of
+them, and an unanswered question with exit 2. Without the section it offers the `description` of
+`docs/VISION.md`, and so does `devkit quality check`, which asks no network and refuses nothing for it
+([passport.md](../../../docs/architecture/passport.md#about--what-the-project-is-in-one-line)).
 
 `devkit quality rule-links [root]` reads `layout.ruleFiles` from `.passport.json` — `{ "files": ["CLAUDE.md"], "linkRoots": ["docs", "src"] }` — and requires every path a rule file quotes in backticks under one of the roots to exist. A dead one is `rule-link-missing` with its file and line; a declared rule file that is gone is `rule-file-missing`. A span with a space, `*`, `<…>`, `{…}` or `$` is a template or a command, not a path; a `:line` or `#anchor` suffix names a place inside the file. A repository that declares no rule files exits 2, so a check with nothing to read is not mistaken for a clean one.
 
@@ -720,6 +743,52 @@ The rule is silent when the program visibly opened something before the wait: a 
 child process, its input. They hold it even after `unref()`; a signal handler holds nothing. What an imported module keeps open is not visible: say
 it with `// held-open: <reason>`; a reason that explains nothing is refused. A wait inside a function is
 not judged, because only its caller says what else is running: check those by running the program on Bun 1.5.
+
+## Where a program is compiled
+
+`bun build --compile` and `Bun.build({ compile })` write a file as large as the program, `.<hash>.bun-build`, into the
+working directory and not beside `--outfile`. A build that is stopped leaves it there, in the middle of a repository.
+
+`program-compiled-in-place` refuses both, tests included. Take `buildBunProgram` of `stitchkit/service-host`, which gives
+every build a folder of its own:
+
+```ts
+import { buildBunProgram } from 'stitchkit/service-host';
+
+const stop = new AbortController();
+process.once('SIGINT', () => stop.abort());
+await buildBunProgram({
+  entry: 'src/cli.ts',
+  outputPath: 'dist/tool',
+  signal: stop.signal,
+  timeoutMs: 120_000,
+});
+```
+
+`signal` and `timeoutMs` need StitchKit 0.154.0. They end a build at once with the code `CANCELLED` or `TIMEOUT`, leave nothing
+behind and keep the program that was there. So a build that has to be stopped needs no command of its own.
+
+A command passes when its working directory is visibly one of these:
+
+| Working directory | Where |
+|---|---|
+| a folder in `node_modules` or `dist`, such as `node_modules/.cache/build` | everywhere |
+| `tmpdir()`, `/tmp`, `mktemp -d` | in a test only |
+
+A program compiled outside its project carries the path from there to its sources, the home folder of its builder included, because Bun writes the
+modules by their paths from the working directory. So a temporary folder is not enough for a program that others get.
+
+- `Bun.build({ compile })` takes no working directory, so it is always refused.
+- Commands are read in lists of arguments, in `$` of Bun, in `exec` and after `sh -c`. `devkit quality check` also reads `scripts` of every
+  `package.json` and the `.sh`, `.bash` and `.zsh` files.
+- Another place needs `// compiles-in: <reason>`, in a shell file `# compiles-in: <reason>`. In TypeScript a reason that explains nothing is refused.
+- Words put together in another file or by `push` are not followed.
+
+A build for another system needs the Bun of that system. When its environment has neither `HOME` nor `BUN_INSTALL_CACHE_DIR`,
+Bun keeps the download in `.bun-cache` of the working directory, so every new folder downloads it again. Pass
+`BUN_INSTALL_CACHE_DIR` to a command that starts with a clean environment.
+
+Do not hide `*.bun-build` in `.gitignore`: a file that shows up says that something still compiles in place.
 
 ## The app of a background service
 

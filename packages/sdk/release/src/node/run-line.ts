@@ -1,4 +1,5 @@
 import { sleepAbortable } from '../../../src/abortable-sleep.ts';
+import type { WaitsOn } from '../run/run-waits.ts';
 import { NODE_STATE_LOCK_WAIT_MS, NodeStateLockTimeoutError } from './state-lock.ts';
 
 export interface NodeRunWait {
@@ -62,6 +63,8 @@ export type BusyAttempt<Detail extends object = object> = {
   waitsFor?: string;
   /** Others were raised before this run: the time it stands behind them is not of its wait. */
   behindRaised?: boolean;
+  /** Whom or what it waits for, kept with the run (`run-waits.ts`). */
+  waitsOn?: WaitsOn;
 } & Detail;
 
 const combineFailure = (first: unknown, second: unknown, detail: string) =>
@@ -74,7 +77,7 @@ const combineFailure = (first: unknown, second: unknown, detail: string) =>
 /** The run's entry in the line; `extend` writes how long it waits now, for whoever reads the line. */
 interface LineEntry {
   waitId: string;
-  leave: () => Promise<void>;
+  leave: () => Promise<unknown>;
   extend?: (waitSeconds: number) => Promise<void>;
 }
 

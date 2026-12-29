@@ -33,6 +33,8 @@ const KEPT_RUNS = 2_000;
 const KEPT_BYTES = 4 * 1_024 * 1_024;
 /** A file is rewritten once it is a half over a bound, not at every run past it. */
 const SLACK = 1.5;
+/** A file rewritten to a bound is a little short of it: the next line or run did not fit. */
+const NEARLY = 0.9;
 const MAX_FILE_BYTES = 64 * 1_024 * 1_024;
 
 export const RunTimeStepSchema = z.object({
@@ -70,6 +72,48 @@ export type OutOfTurnGrant = z.infer<typeof OutOfTurnGrantSchema>;
 export const describeOutOfTurn = ({ words, source, until }: OutOfTurnGrant): string =>
   `out of turn on the word in ${source}, ${until === null ? 'for one run' : `good until ${until}`}: ${words}`;
 
+/** A shared resource a run used and did not name with `--needs`. */
+export const UndeclaredResourceSchema = z.object({
+  resource: z.string().min(1).max(200),
+  /** How long it was seen waiting for it inside its place; `null` when no wait was seen. */
+  waitedMs: z.int().min(0).nullable(),
+});
+export type UndeclaredResource = z.infer<typeof UndeclaredResourceSchema>;
+
+export const describeUndeclaredResource = ({
+  resource,
+  waitedMs,
+}: UndeclaredResource): string =>
+  `used "${resource}" without --needs ${resource}: ${
+    waitedMs === null
+      ? 'no wait for it was seen'
+      : `waited for it at least ${formatRunSeconds(waitedMs)} while holding its place`
+  }`;
+
+/** A stretch of the time a run waited for its place, with what it waited for. */
+const RunWaitSchema = z.object({
+  startedAt: UtcInstantSchema,
+  finishedAt: UtcInstantSchema,
+  /** The shared resource it needed; `null`: a place. */
+  resource: z.string().min(1).max(200).nullable().default(null),
+  /**
+   * The runs that held it, or the one that was before this run in the line. `null`: not known, as when the
+   * memory of the machine was short. A holder without a name took it outside the line.
+   */
+  holders: z
+    .array(
+      z.object({
+        /** Its `id` as a finished run; `null` for one that had no place yet. */
+        id: z.uuid().nullable(),
+        label: z.string().min(1).max(200).nullable(),
+        project: z.string().min(1).max(200).nullable(),
+        deliveries: z.array(z.uuid()).default([]),
+      }),
+    )
+    .nullable(),
+});
+export type RunWait = z.infer<typeof RunWaitSchema>;
+
 /**
  * One finished run. `steps` is empty for a command that declared no plan. `null` is what was not
  * measured or not named, and is every field of a run an earlier DevKit kept without it.
@@ -92,8 +136,14 @@ export const RunTimeSchema = z.object({
   actor: ActorSchema.nullable().default(null),
   /** The task it was for, as the caller named it (`--task`). */
   task: z.string().min(1).max(200).nullable().default(null),
+  /** The other tasks of a run that was for several. */
+  moreTasks: z.array(z.string().min(1).max(200)).default([]),
+  /** The deliveries it named (`--delivery`), by the `id` of `readNodeDeliveries`. */
+  deliveries: z.array(z.uuid()).default([]),
   /** When it asked for its place: until `startedAt` it waited. `null` for a run that takes none. */
   queuedAt: UtcInstantSchema.nullable().default(null),
+  /** What it waited for, in order and without gaps; empty when it got its place at once, `null`: not known. */
+  waited: z.array(RunWaitSchema).nullable().default(null),
   startedAt: UtcInstantSchema,
   finishedAt: UtcInstantSchema,
   durationMs: z.int().min(0),
@@ -102,12 +152,21 @@ export const RunTimeSchema = z.object({
   usage: RunUsageSchema.nullable().default(null),
   /** The code it ran on, as it was when the run started. */
   revision: WorktreeRevisionSchema.nullable().default(null),
+  /** When the code it ran on was taken, as its launcher said; `null`: it read the tree from its start on. */
+  sourcesAt: UtcInstantSchema.nullable().default(null),
+  /**
+   * Whether a step that failed says so when the run goes on after it. `false`: in a run that failed, a step
+   * that passed is only one that was got past.
+   */
+  stepsJudged: z.boolean().default(false),
   /** The digest of the command it ran, by which its other runs are told from another command of the label. */
   command: z.string().min(1).max(200).nullable().default(null),
   /** It ran in the place kept for short runs, beside the ordinary ones. */
   shortPlace: z.boolean().default(false),
   /** The word it started out of turn by; `null` for a run that took its place in turn. */
   outOfTurn: OutOfTurnGrantSchema.nullable().default(null),
+  /** `null`: nobody looked, because the node names no shared resource or the system cannot be asked. */
+  undeclaredResources: z.array(UndeclaredResourceSchema).nullable().default(null),
 });
 export type RunTime = z.infer<typeof RunTimeSchema>;
 
@@ -121,6 +180,8 @@ export interface RunTimesRead {
   readonly runs: readonly RunTime[];
   /** Lines that hold no record this version reads. */
   readonly unreadable: number;
+  /** The kept runs reach a bound of what is kept, so older ones may have been dropped. */
+  readonly full: boolean;
 }
 
 function timesFile(root: string, { label, project }: RunTimesKey): string {
@@ -131,7 +192,7 @@ async function readTimesFile(file: string): Promise<RunTimesRead & { bytes: numb
   const bytes = await orNullWhenAbsent(() =>
     readBoundedRegularBytes(file, MAX_FILE_BYTES, { sharedInode: true }),
   );
-  if (bytes === null) return { runs: [], unreadable: 0, bytes: 0 };
+  if (bytes === null) return { runs: [], unreadable: 0, full: false, bytes: 0 };
   /* A run is kept by its plan and then by its place, which knows more of it: the last line is the run. */
   const kept = new Map<string, RunTime>();
   let unreadable = 0;
@@ -144,7 +205,16 @@ async function readTimesFile(file: string): Promise<RunTimesRead & { bytes: numb
   const runs = [...kept.values()].sort((left, right) =>
     left.finishedAt.localeCompare(right.finishedAt),
   );
-  return { runs, unreadable, bytes: bytes.byteLength };
+  const [oldest] = runs;
+  const newest = runs.at(-1);
+  /* Runs are dropped when one is kept, by its own time, so the newest says how old is too old. */
+  const full =
+    runs.length >= KEPT_RUNS ||
+    bytes.byteLength > KEPT_BYTES * NEARLY ||
+    (oldest !== undefined &&
+      newest !== undefined &&
+      Date.parse(newest.finishedAt) - Date.parse(oldest.finishedAt) > KEPT_MS * NEARLY);
+  return { runs, unreadable, full, bytes: bytes.byteLength };
 }
 
 /** The runs of one label of one project; `project: null` is the runs that belong to none. */
@@ -152,8 +222,8 @@ export async function readRunTimes(
   root: string,
   key: RunTimesKey,
 ): Promise<RunTimesRead> {
-  const { runs, unreadable } = await readTimesFile(timesFile(root, key));
-  return { runs, unreadable };
+  const { runs, unreadable, full } = await readTimesFile(timesFile(root, key));
+  return { runs, unreadable, full };
 }
 
 /**
@@ -174,13 +244,13 @@ export async function readAllRunTimes(
         const file = path.join(directory, name);
         const stats = since && (await orNullWhenAbsent(() => stat(file)));
         return since && (!stats || stats.mtimeMs < since.getTime())
-          ? { runs: [], unreadable: 0 }
+          ? { runs: [], unreadable: 0, full: false }
           : await readTimesFile(file);
       }),
   );
   return read
     .filter(({ runs, unreadable }) => runs.length > 0 || unreadable > 0)
-    .map(({ runs, unreadable }) => ({ runs, unreadable }));
+    .map(({ runs, unreadable, full }) => ({ runs, unreadable, full }));
 }
 
 /** The newest runs that fit every bound, as the lines of a file. */
@@ -232,7 +302,7 @@ export async function keepRunTime(
   }
   await appendFile(file, `${JSON.stringify(record)}\n`, { mode });
   if (fresh) await chmod(file, mode);
-  const { runs, unreadable, bytes } = await readTimesFile(file);
+  const { runs, unreadable, full, bytes } = await readTimesFile(file);
   const oldest = runs[0];
   if (
     bytes > KEPT_BYTES * SLACK ||
@@ -240,7 +310,7 @@ export async function keepRunTime(
     (oldest && nowMs - Date.parse(oldest.finishedAt) > KEPT_MS * SLACK)
   )
     await writeFileAtomic(file, keptLines(runs, nowMs), { mode, durability: 'none' });
-  return { runs, unreadable };
+  return { runs, unreadable, full };
 }
 
 /** How many of the last passed runs say what is usual. */

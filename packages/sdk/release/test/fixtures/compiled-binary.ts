@@ -1,4 +1,13 @@
-import { copyFile, mkdir, mkdtemp, readdir, rm, stat, utimes } from 'node:fs/promises';
+import {
+  copyFile,
+  link,
+  mkdir,
+  mkdtemp,
+  readdir,
+  rm,
+  stat,
+  utimes,
+} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { runProcess } from '../../../../../test/fixtures/run-process.ts';
@@ -330,12 +339,18 @@ async function compileAndPublish(root: string, compileInto: CompileInto, cached:
  * a time, so a binary of other inputs is never looked at. Several test files reach one name
  * together: the first holds it and compiles, the others wait for the published binary
  * (`buildOnceUnderHold`, the protocol of `publishOnce`, here for one file the eviction counts).
+ *
+ * `onlyRun` gives `destination` as a second name of the cached file instead of a hundred megabytes
+ * of its own. It is for a test that starts the program or reads it and does nothing else to it: the file is
+ * shared by the run, so a write through the name would change the program of every other test, and
+ * each new name moves its ctime, which a digest of the file taken meanwhile reads as a change.
  */
 export async function cachedCompilation(input: {
   name: string;
   compileInto: CompileInto;
   destination: string;
   cacheRoot?: string;
+  onlyRun?: boolean;
 }): Promise<void> {
   const root = input.cacheRoot ?? CACHE_ROOT;
   const cached = path.join(root, `${input.name}.bin`);
@@ -351,7 +366,7 @@ export async function cachedCompilation(input: {
   });
   await mkdir(path.dirname(input.destination), { recursive: true });
   await rm(input.destination, { force: true });
-  await copyFile(cached, input.destination);
+  await (input.onlyRun ? link : copyFile)(cached, input.destination);
 }
 
 /**

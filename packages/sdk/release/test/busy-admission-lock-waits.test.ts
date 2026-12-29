@@ -134,6 +134,7 @@ describe('busy run-admissions lock waiting and pre-start exit contract', () => {
           waitId: 'wait-1',
           leave: async () => {
             leftQueue = true;
+            return null;
           },
         };
       },
@@ -365,19 +366,25 @@ describe('busy run-admissions lock waiting and pre-start exit contract', () => {
         `import { enterRunQueue } from ${JSON.stringify(import.meta.resolve('../src/run/admission-queue.ts'))};
 const w = await enterRunQueue({ stateRoot: ${JSON.stringify(stateRoot)}, label: 'doomed-waiter', waitSeconds: 300 });
 console.log(w.waitId);
-setInterval(() => {}, 1_000);`,
+/* Nothing refers to the waiter any more: collecting it must not give its lease back. */
+setInterval(() => {}, 1_000);
+for (let round = 0; round < 5; round += 1) {
+  Bun.gc(true);
+  await new Promise((resolve) => setImmediate(resolve));
+}
+console.log('collected');`,
       ],
       { stdout: 'pipe', stderr: 'pipe' },
     );
     let waiterId = '';
     const reader = child.stdout.getReader();
     const decoder = new TextDecoder();
-    while (!waiterId.includes('\n')) {
+    while (!waiterId.includes('collected')) {
       const chunk = await reader.read();
       if (chunk.done) break;
       waiterId += decoder.decode(chunk.value, { stream: true });
     }
-    waiterId = waiterId.trim();
+    waiterId = waiterId.split('\n')[0] ?? '';
     expect(await probeRunWaiterLease(stateRoot, waiterId)).toBe('held');
     child.kill('SIGKILL');
     await child.exited;

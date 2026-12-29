@@ -24,7 +24,12 @@ import {
   type SourceFile,
   SyntaxKind,
 } from 'typescript/ast';
-import { type Finding, scanFixture, scanRepository } from './fixtures/syntax-scan.ts';
+import {
+  type Detector,
+  type Finding,
+  scanFixture,
+  scanRepository,
+} from './fixtures/syntax-scan.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
 const temp = temporaryRoots();
@@ -172,15 +177,17 @@ function inspectSwallowedFailures(file: string, sourceFile: SourceFile): Finding
   return findings;
 }
 
+const SWALLOWED_FAILURES: Detector = {
+  mentions: /\b(?:catch|then)\b/u,
+  inspect: inspectSwallowedFailures,
+};
+
 const scanFixtureSource = async (source: string) =>
-  scanFixture(await temp('swallowed-failure-guard-'), source, inspectSwallowedFailures);
+  scanFixture(await temp('swallowed-failure-guard-'), source, SWALLOWED_FAILURES);
 
 describe('a swallowed failure names what it tolerates', () => {
   test('no source swallows a failure into a default value without saying what it tolerates and why', async () => {
-    const { findings, scanned } = await scanRepository(
-      isSource,
-      inspectSwallowedFailures,
-    );
+    const { findings, scanned } = await scanRepository(isSource, SWALLOWED_FAILURES);
     /* The scan must read every domain: a guard that scanned nothing passes everything. */
     expect(scanned.size).toBeGreaterThan(300);
     for (const prefix of ['packages/sdk', 'packages/sdk/release', 'packages/sdk/quality'])

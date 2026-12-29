@@ -22,6 +22,11 @@ export const RunWorkloadErrorCodeSchema = z.enum([
   'run-waiter-unverifiable',
   'run-out-of-turn-unreadable',
   'run-short-place-unreadable',
+  'run-describe-started',
+  'run-describe-steps-fixed',
+  'run-describe-target-ambiguous',
+  'run-describe-target-not-found',
+  'run-describe-unsupported',
   'run-raise-source-required',
   'run-raise-target-ambiguous',
   'run-raise-target-not-found',
@@ -55,7 +60,7 @@ export const RunWorkloadErrorCodeSchema = z.enum([
   'run-workload-supervisor-unavailable',
   'run-workload-unsupported',
 ]);
-type RunWorkloadErrorCode = z.infer<typeof RunWorkloadErrorCodeSchema>;
+export type RunWorkloadErrorCode = z.infer<typeof RunWorkloadErrorCodeSchema>;
 
 const runWorkloadMessage = (code: RunWorkloadErrorCode, detail: string | undefined) =>
   detail === undefined ? code : `${code}: ${detail}`;

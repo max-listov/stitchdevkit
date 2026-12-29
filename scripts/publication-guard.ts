@@ -187,6 +187,7 @@ export async function assemblePublicRelease(input: {
     input.libraryCacheRoot !== undefined
       ? input.libraryCacheRoot
       : libraryBuildCacheRoot();
+  const programWorkRoot = path.join(outputRoot, 'program');
   const switchInputsDigest =
     effectiveCacheRoot === null ? null : await trafficSwitchBuildInputsDigest();
   const [packed] = await Promise.all([
@@ -213,7 +214,7 @@ export async function assemblePublicRelease(input: {
       repositoryRoot,
       packageDir: staged.packageDir,
       releaseDir,
-      workRoot: path.join(outputRoot, 'program'),
+      workRoot: programWorkRoot,
       version: staged.version,
       builtAt,
       systems: input.systems ?? INSTALLED_SYSTEMS,
@@ -236,6 +237,8 @@ export async function assemblePublicRelease(input: {
     ),
   ]);
   requireExitZero(packed, 'bun pm pack for public release');
+  /* The release holds the programs in their archives; what they were compiled from is a quarter of a gigabyte. */
+  await rm(programWorkRoot, { recursive: true, force: true });
   const tarballName = path.basename(commandText(packed, 'stdout', { trim: true }));
   const tarballPath = path.join(releaseDir, tarballName);
 

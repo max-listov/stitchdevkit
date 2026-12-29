@@ -5,7 +5,6 @@ export {
   type DocumentMediaDescriptor,
   type DocumentMediaExtension,
   type DocumentMediaKind,
-  type DocumentMediaMention,
   type DocumentMediaQuery,
   DocumentMediaQuerySchema,
   type DocumentMediaRef,
@@ -13,7 +12,6 @@ export {
   type DocumentMediaState,
   documentAssetsDirOf,
   documentDocsRoot,
-  documentMediaMentions,
   documentMediaOf,
   documentMediaRoots,
   documentMediaState,
@@ -22,6 +20,13 @@ export {
   type ResolveDocumentMediaOptions,
   resolveDocumentMedia,
 } from './document-media/contract.ts';
+export {
+  type DocumentMediaMention,
+  type DocumentMediaMoment,
+  documentMediaMentions,
+  documentMediaMoments,
+} from './document-media/mentions.ts';
+export type { DocumentMediaTime } from './document-media/time.ts';
 export {
   mediaBytesMatch,
   type SniffedMediaExtension,

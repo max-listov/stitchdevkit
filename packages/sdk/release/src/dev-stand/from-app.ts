@@ -186,8 +186,10 @@ async function resolveRoleDevCommand(input: {
   roleId: string;
   role: AppRole;
   declaredCommand: string | { executable: string; args: string[] } | undefined;
+  /** DevKit starts the program again itself, so the command must not watch. */
+  reloads: boolean;
 }): Promise<DevStandCommand> {
-  const { projectRoot, roleId, role, declaredCommand } = input;
+  const { projectRoot, roleId, role, declaredCommand, reloads } = input;
   const scripts = await readRolePackageScripts(projectRoot, role.dir);
   if (declaredCommand !== undefined) {
     if (typeof declaredCommand !== 'string') {
@@ -222,7 +224,11 @@ async function resolveRoleDevCommand(input: {
     }
     return command;
   }
-  if (scripts.dev !== undefined && !scriptInvokesDevkitDev(scripts.dev, scripts)) {
+  if (
+    !reloads &&
+    scripts.dev !== undefined &&
+    !scriptInvokesDevkitDev(scripts.dev, scripts)
+  ) {
     return { executable: 'bun', args: ['run', 'dev'] };
   }
   if (role.preset === 'nextApp') {
@@ -239,7 +245,7 @@ async function resolveRoleDevCommand(input: {
     return { executable: 'bun', args: ['./**/*.html', '--hostname=127.0.0.1'] };
   }
   const sourceEntry = await defaultBunSourceEntry(projectRoot, role);
-  return { executable: 'bun', args: ['--watch', sourceEntry] };
+  return { executable: 'bun', args: [...(reloads ? [] : ['--watch']), sourceEntry] };
 }
 
 /**
@@ -328,10 +334,16 @@ export async function devStandFromApp(input: {
       roleId,
       role,
       declaredCommand: devConfig.command,
+      reloads: devConfig.reload !== undefined,
     });
     const served = isStaticSite(role) ? undefined : role;
     const portVar = listeningPortEnvironmentName(role);
     const port = issuedPorts[roleId];
+    if (devConfig.reload !== undefined && (portVar === undefined || served === undefined))
+      throw new DevStandRunnerRefusal(
+        'dev-stand-declaration-invalid',
+        `role "${roleId}" reloads and listens on no port of its own; dev.reload keeps the port of an API answering`,
+      );
     const environment: Record<string, string> = {
       ...roleAddressEnvironment(roleId, addresses),
       ...(database?.environment ?? {}),
@@ -402,6 +414,9 @@ export async function devStandFromApp(input: {
       ...(dependsOn.length > 0 ? { dependsOn } : {}),
       ...(memoryPause !== undefined ? { memoryPause } : {}),
       ...(readiness !== undefined ? { readiness } : {}),
+      ...(devConfig.reload !== undefined && portVar !== undefined
+        ? { reload: { ...devConfig.reload, portVariable: portVar } }
+        : {}),
     });
   }
 

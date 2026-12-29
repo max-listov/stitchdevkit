@@ -22,6 +22,9 @@ import { RunWorkloadError } from './workload/errors.ts';
  * four, and that one run kept the next ten among the long ones.
  */
 export const SHORT_RUN_SECONDS = 180;
+/** Whether a holder of the short place still is a short run: past the limit it counts as a long one. */
+export const isWithinShortPlace = (elapsedMs: number): boolean =>
+  elapsedMs <= SHORT_RUN_SECONDS * 1_000;
 /** The runs it takes where one says too little: passed ones of a label, long ones of a command that never passed. */
 const SHORT_RUNS_TELLING = 3;
 /** How many of its last runs are looked at: most of them have to be inside the limit. */
@@ -170,9 +173,8 @@ export function shortPlacesOf(node: {
   now: Date;
 }): ShortPlaces {
   const given = node.living.filter(({ admissionId }) => node.held.includes(admissionId));
-  const within = given.filter(
-    ({ admittedAt }) =>
-      node.now.getTime() - Date.parse(admittedAt) <= SHORT_RUN_SECONDS * 1_000,
+  const within = given.filter(({ admittedAt }) =>
+    isWithinShortPlace(node.now.getTime() - Date.parse(admittedAt)),
   );
   const above = node.living.length - within.length - node.concurrentRuns;
   const outlasted = given.length - within.length;

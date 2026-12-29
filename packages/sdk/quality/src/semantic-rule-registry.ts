@@ -134,6 +134,12 @@ export const SEMANTIC_RULES = [
     hint: 'Take it from programFolders of stitchkit/program, so that the command and the service work with the same files; the folder of another program needs // program-folder: <reason>.',
   },
   {
+    id: 'program-compiled-in-place',
+    severity: 'error',
+    summary: 'program(s) compiled in the working directory of the process',
+    hint: 'Use buildBunProgram of stitchkit/service-host, or start the command in node_modules/.cache; another place needs // compiles-in: <reason>.',
+  },
+  {
     id: 'forgotten-assertion-await',
     severity: 'error',
     summary: 'asynchronous assertion(s) without await',

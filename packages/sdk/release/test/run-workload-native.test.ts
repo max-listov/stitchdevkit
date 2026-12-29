@@ -26,6 +26,7 @@ import {
   runWorkloadManagerCommand,
 } from '../src/run/workload/scope.ts';
 import { runNodeWorkload } from '../src/run/workload.ts';
+import { compileProgram } from './fixtures/compile-program.ts';
 import { cachedCompilation } from './fixtures/compiled-binary.ts';
 import { writeNodeSettings } from './fixtures/node-settings.ts';
 import { sourceDigest } from './fixtures/source-digest.ts';
@@ -38,17 +39,8 @@ async function compiledWorkloadGuard(destination: string): Promise<string> {
   await cachedCompilation({
     name: `workload-guard-${Bun.version}-${process.platform}-${process.arch}-${digest}`,
     destination,
-    compileInto: async (staged) => {
-      const built = await runProcess(
-        [process.execPath, 'build', '--compile', SOURCE_GUARD, '--outfile', staged],
-        process.cwd(),
-        { timeoutMs: 60_000 },
-      );
-      if (built.exitCode !== 0 || built.stderr !== '')
-        throw new Error(
-          `workload guard compilation failed (exit ${built.exitCode}): ${built.stderr}`,
-        );
-    },
+    compileInto: async (staged) =>
+      await compileProgram({ entry: SOURCE_GUARD, outfile: staged, timeoutMs: 60_000 }),
   });
   return destination;
 }
@@ -253,16 +245,10 @@ nativeTest(
       source,
       `import {runNodeWorkload} from ${JSON.stringify(path.resolve(import.meta.dir, '../src/run/workload.ts'))};const guard=Bun.argv[2];const result=await runNodeWorkload({...${JSON.stringify(options(context))},...(guard?{guardCommand:[guard]}:{})});console.log(JSON.stringify({status:result.status,reason:result.reason,stdout:result.status==='completed'?new TextDecoder().decode(result.stdout):null}));process.exit(0);`,
     );
-    const [, compile] = await Promise.all([
+    await Promise.all([
       compiledWorkloadGuard(guard),
-      runProcess(
-        [process.execPath, 'build', '--compile', source, '--outfile', executable],
-        process.cwd(),
-        { timeoutMs: 60_000 },
-      ),
+      compileProgram({ entry: source, outfile: executable, timeoutMs: 60_000 }),
     ]);
-    expect(compile.exitCode).toBe(0);
-    expect(compile.stderr).toBe('');
     const {
       exitCode: refusedExit,
       stdout: refusedOutput,

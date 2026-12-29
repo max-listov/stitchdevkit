@@ -44,6 +44,28 @@ export function stampInstant(value: string): number | null {
   return Number.isNaN(at) ? null : at;
 }
 
+const HOUR_MS = 3_600_000;
+const LOOSE_MOMENT =
+  /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2})(:\d{2})?(?:\.\d+)?(?: ?(Z|[+-]\d{2}:?\d{2}))?)?$/;
+
+/**
+ * Between which two instants a written moment lies, for a reader of old documents: a stamp, one with seconds
+ * or `Z`, one without its zone, a day alone. What the text leaves out makes the range wider. `null`: no moment.
+ */
+export function momentRange(value: string): { from: number; to: number } | null {
+  const [, day, minute, seconds, zone] = LOOSE_MOMENT.exec(value.trim()) ?? [];
+  if (day === undefined || !calendarDate(day)) return null;
+  const offset = zone?.replace(/^([+-]\d{2}):?(\d{2})$/, '$1:$2') ?? 'Z';
+  const at = Date.parse(`${day}T${minute ?? '00:00'}${seconds ?? ':00'}${offset}`);
+  if (Number.isNaN(at)) return null;
+  const long =
+    minute === undefined ? 24 * HOUR_MS : seconds === undefined ? 60_000 : 1_000;
+  /* The zones of the world are from +14:00 to -12:00. */
+  return zone === undefined
+    ? { from: at - 14 * HOUR_MS, to: at + long + 12 * HOUR_MS }
+    : { from: at, to: at + long };
+}
+
 /** The document grammar and the calendar must both admit a threshold or creation date. */
 export function isDocumentTime(value: string): boolean {
   return calendarDate(value) || (TIMESTAMP.test(value) && stampInstant(value) !== null);

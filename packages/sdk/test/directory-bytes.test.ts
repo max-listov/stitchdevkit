@@ -34,6 +34,19 @@ test('measurement counts logical file bytes without traversing external links', 
   expect(await measureDirectoryBytes(directory)).toBe(8);
 });
 
+test('on the disk a tree takes what du says, its small files and directories by their blocks', async () => {
+  const root = await fixture();
+  await mkdir(path.join(root, 'nested'));
+  for (let n = 0; n < 50; n += 1)
+    await writeFile(path.join(root, 'nested', String(n)), 'x'.repeat(100));
+  await link(path.join(root, 'nested/0'), path.join(root, 'again'));
+  const du = await runProcess(['du', '-sk', root], root);
+  expect(await measureDirectoryBytes(root)).toBe(5_000);
+  expect(await measureDirectoryBytes(root, { onDisk: true })).toBe(
+    Number(du.stdout.split('\t')[0]) * 1024,
+  );
+});
+
 test('a file with several names is counted once, and two files of equal size twice', async () => {
   const root = await fixture();
   const tree = path.join(root, 'tree');
@@ -86,7 +99,30 @@ for (const mode of ['stable', 'live'])
       outcome: { status: 'refused', cause: 'run-scratch-directory-changed' },
       swapped: true,
       linked: true,
+      walks: 1,
     });
+  });
+
+for (const [scenario, expected] of [
+  ['measured-again', { outcome: { status: 'measured', bytes: 8 }, walks: 2 }],
+  [
+    'replaced-at-every-walk',
+    { outcome: { status: 'refused', cause: 'run-scratch-directory-changed' }, walks: 3 },
+  ],
+] as const)
+  test(`a tree being written is walked again when an entry became a link under the walk (${scenario})`, async () => {
+    const { exitCode, stdout, stderr } = await runProcess(
+      [
+        process.execPath,
+        path.join(import.meta.dir, 'fixtures/directory-bytes-race.ts'),
+        scenario,
+      ],
+      process.cwd(),
+    );
+    expect(stderr).toBe('');
+    expect(exitCode).toBe(0);
+    /* What lies behind the link is not of this tree, and is not counted. */
+    expect(JSON.parse(stdout)).toMatchObject({ ...expected, linked: true });
   });
 
 testRequiring(

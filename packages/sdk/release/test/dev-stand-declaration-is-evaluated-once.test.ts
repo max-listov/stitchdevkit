@@ -105,6 +105,7 @@ describe('a dev stand declaration', () => {
       'release/src/dev-stand/ownership-section.ts',
       'release/src/dev-stand/platform-profiles.ts',
       'release/src/dev-stand/platform-schemas.ts',
+      'release/src/dev-stand/reload-contract.ts',
       'release/src/dev-stand/render.ts',
       'release/src/dev-stand/role-dependencies.ts',
       'release/src/dev-stand/scheduled-role.ts',

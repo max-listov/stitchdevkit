@@ -5,8 +5,8 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { untilRead } from '../../../../test/fixtures/until.ts';
 import { loadOnDemand } from '../../src/load-on-demand.ts';
 import { replaceInspectedBacklogFile } from '../src/backlog-repair-file.ts';
+import { documentLockPath } from '../src/document-lock.ts';
 import { appendParticipant } from '../src/document-participants.ts';
-import { documentLockPath } from '../src/document-transaction.ts';
 import { ownerEnvironment } from './fixtures/owner-zone.ts';
 
 const environment = await ownerEnvironment();
@@ -52,7 +52,7 @@ test('repair owns the document through rename; queued append reads its committed
     return lock(...args);
   });
   const renameSpy = spyOn(disk, 'rename').mockImplementation(async (from, to) => {
-    if (path.basename(path.dirname(String(from))).startsWith('.repair-')) {
+    if (to === file && !reached) {
       reached = true;
       await held;
     }

@@ -1,10 +1,12 @@
 import type { CommandEnvironment } from '../../../src/command.ts';
 import { isFailedExit } from '../../../src/run-failure.ts';
 import type { RunWorkKind } from '../../../src/run-progress-contract.ts';
+import type { RunFacts } from '../../../src/run-record.ts';
 import type { OutOfTurnWord } from '../../../src/run-times.ts';
 import { runTerminalCommand } from '../../../src/terminal-command.ts';
 import { operatorLine } from '../engine/command-output.ts';
 import { underRunName } from '../process/run-process-names.ts';
+import type { RunDescription, RunSteps, RunTasks } from '../run/run-description.ts';
 import {
   environmentRecord,
   withPlacesNamed,
@@ -45,8 +47,9 @@ export async function runInNodePlace(input: {
   label: string;
   projectId?: string;
   kind?: RunWorkKind;
-  /** The task the run is for, as the caller names it. */
-  task?: string;
+  /** The task the run is for, as the caller names it, or every one of them. */
+  task?: RunTasks;
+  facts?: RunFacts;
   /** Optional smaller memory ceiling in MiB (bounded by the node envelope policy). */
   memoryMb?: number;
   /** What one compiler place weighs, declared; measured by the last run of the command otherwise. */
@@ -58,6 +61,10 @@ export async function runInNodePlace(input: {
   outOfTurn?: OutOfTurnWord;
   /** Shared resources the run declares with `--needs`. */
   needs?: readonly string[];
+  /** Its parts by name, which the queue shows. */
+  steps?: RunSteps;
+  /** Told before the command starts what the run is for and will do now: it may have been said anew in the line. */
+  described?: (description: RunDescription) => void;
   report?: (line: string) => void;
   deps?: Parameters<typeof withNodeRunPlace>[0]['deps'] & {
     execute?: typeof runNodeRunCommand;
@@ -89,6 +96,7 @@ export async function runInNodePlace(input: {
     ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
     ...(input.kind === undefined ? {} : { kind: input.kind }),
     ...(input.task === undefined ? {} : { task: input.task }),
+    ...(input.facts === undefined ? {} : { facts: input.facts }),
     ...(input.memoryMb === undefined ? {} : { memoryMb: input.memoryMb }),
     ...(input.runtimeMaxSeconds === undefined
       ? {}
@@ -96,6 +104,7 @@ export async function runInNodePlace(input: {
     ...(input.wait ? { wait: input.wait } : {}),
     ...(input.outOfTurn ? { outOfTurn: input.outOfTurn } : {}),
     ...(input.needs && input.needs.length > 0 ? { needs: input.needs } : {}),
+    ...(input.steps ? { steps: input.steps } : {}),
     report,
     ...(input.deps ? { deps: input.deps } : {}),
     argv: input.argv,
@@ -114,6 +123,7 @@ export async function runInNodePlace(input: {
     granted: (run) => {
       const [head, ...rest] = [...run.wrapper, ...input.argv];
       if (head === undefined) throw new Error('node-run-empty-command');
+      if (run.description) input.described?.(run.description);
       return withPlaces(run.environment, run.memoryMb, (environment) =>
         execute([head, ...rest], environment, run.signal),
       );

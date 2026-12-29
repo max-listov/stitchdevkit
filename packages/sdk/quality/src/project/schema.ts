@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { Sha256HexSchema } from '../../../src/wire-primitives.ts';
+import { ProjectAboutSchema } from '../passport-about-schema.ts';
 import {
   MAX_PROJECT_PRESENTATION_ASSET_BYTES,
   ProjectPresentationIconSchema,
@@ -49,6 +50,17 @@ export const ProjectCheckoutSchema = z.object({
 });
 export type ProjectCheckout = z.infer<typeof ProjectCheckoutSchema>;
 
+/** The repository a project is released from. */
+export const ProjectReleaseSchema = z.object({
+  repository: RepositoryIdSchema,
+  /**
+   * As the project declares it (`identity.policy`, or `source.policy` of the working half), not as the forge
+   * answers. `null` when it does not say, and for a client's repository, whose visibility is the client's.
+   */
+  visibility: z.enum(['public', 'private']).nullable(),
+});
+export type ProjectRelease = z.infer<typeof ProjectReleaseSchema>;
+
 /** The whole answer. Every `null` and the empty list are answers: nothing here is guessed. */
 export const ProjectDescriptionSchema = z.object({
   /** The product key the repositories themselves declare. */
@@ -58,6 +70,13 @@ export const ProjectDescriptionSchema = z.object({
    * in the order the face is chosen in. Absent when none does; it is never made from the key.
    */
   productName: z.string().min(1).max(200).optional(),
+  /**
+   * What the project is, in one line, and its pages: the `about` of the first checkout to declare one, in the
+   * order the face is chosen in. Absent when none does.
+   */
+  about: ProjectAboutSchema.optional(),
+  /** Absent when no checkout here names the repository. */
+  release: ProjectReleaseSchema.optional(),
   /** The repository the directory is a checkout of; `null` for a folder that holds checkouts. */
   repository: RepositoryIdSchema.nullable(),
   /** The project's checkouts in one directory, by name; empty without a project. */

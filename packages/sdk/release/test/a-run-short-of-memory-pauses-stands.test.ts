@@ -288,7 +288,64 @@ describe('a heavy run short of memory from stands pauses them like a release', (
     }
   });
 
-  test('refuses immediately naming non-pausable stands when memory stays short and no other run holds a place', async () => {
+  test('a shortage a program outside the queue made and ended lets the run in, with each stand stopped once', async () => {
+    const shortFor = async (pausable: boolean, interrupted = false) => {
+      const root = await tempRoot('run-stand-pause-passing-');
+      await writePolicy(root);
+      const fake = fakeSystemd({
+        online: pausable
+          ? ['dev-frontend.service', 'dev-worker.service']
+          : ['dev-worker.service'],
+        held: ['dev-frontend.service', 'dev-backend.service', 'dev-worker.service'],
+      });
+      const stopping = new AbortController();
+      let asked = 0;
+      const lines: string[] = [];
+      const outcome = admitRunPlaceHeadroom({
+        budget: BUDGET,
+        policyDirectory: root,
+        recordsDirectory: path.join(root, 'release-memory-pauses'),
+        otherRunsActive: false,
+        report: (line) => lines.push(line),
+        signal: stopping.signal,
+        measure: async () => {
+          asked += 1;
+          if (interrupted && asked === 4) stopping.abort(new Error('stopped by hand'));
+          return {
+            availableMemoryBytes: (asked > 4 && !interrupted ? 40 : 1) * GIB,
+            freeDiskBytes: 20 * GIB,
+          };
+        },
+        deps: { systemd: fake.systemd, shortage: { outlastMs: 30_000, everyMs: 5 } },
+      });
+      return { outcome, fake, lines };
+    };
+    const passed = await shortFor(true);
+    const outcome = await passed.outcome;
+    expect(outcome.status).toBe('admitted');
+    expect(passed.fake.calls).toEqual(['stop:dev-frontend.service']);
+    expect(passed.lines.filter((line) => line.includes('still short'))).toHaveLength(1);
+    if (outcome.status === 'admitted') await outcome.restore();
+    expect(passed.fake.calls).toEqual([
+      'stop:dev-frontend.service',
+      'start:dev-frontend.service',
+    ]);
+
+    /* With no stand to pause the shortage passes the same way. */
+    const alone = await shortFor(false);
+    expect((await alone.outcome).status).toBe('admitted');
+    expect(alone.fake.calls).toEqual([]);
+
+    /* Ctrl-C while it is measured gives the stands back. */
+    const stopped = await shortFor(true, true);
+    await expect(stopped.outcome).rejects.toThrow('stopped by hand');
+    expect(stopped.fake.calls).toEqual([
+      'stop:dev-frontend.service',
+      'start:dev-frontend.service',
+    ]);
+  });
+
+  test('refuses naming non-pausable stands when memory stays short and no other run holds a place', async () => {
     const root = await tempRoot('run-stand-pause-refused-');
     await writePolicy(root);
     const recordsDirectory = path.join(root, 'release-memory-pauses');
@@ -312,7 +369,7 @@ describe('a heavy run short of memory from stands pauses them like a release', (
         availableMemoryBytes: 5 * GIB,
         freeDiskBytes: 20 * GIB,
       }),
-      deps: { systemd: fake.systemd },
+      deps: { systemd: fake.systemd, shortage: { outlastMs: 20, everyMs: 5 } },
     });
 
     expect(outcome.status).toBe('refused');

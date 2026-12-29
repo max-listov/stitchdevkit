@@ -6,6 +6,10 @@ import {
   commandText,
   runFiniteCommand,
 } from '../../packages/sdk/src/command.ts';
+import {
+  NODE_ROOT_ENVIRONMENT,
+  REFUSE_REAL_NODE_ROOT_ENVIRONMENT,
+} from '../../packages/sdk/src/node-target-root.ts';
 import { untilRead } from './until.ts';
 
 type CommandResult = { exitCode: number; stdout: string; stderr: string };
@@ -15,7 +19,7 @@ interface CommandCapturePolicy {
   timeoutMs?: number;
   maxOutputBytes?: number;
   signal?: AbortSignal;
-  /** The complete environment of the command; without it the caller's environment is inherited. */
+  /** The complete environment of the command, beside the node root of the test; without it the caller's environment is inherited. */
   environment?: Record<string, string>;
   /** The caller's environment with these values laid over it; `undefined` leaves a name as it is. */
   environmentWith?: Record<string, string | undefined>;
@@ -95,10 +99,25 @@ export async function collectProcessBytes(child: SpawnedProcess): Promise<{
   return { exitCode, stdout, stderr };
 }
 
+/**
+ * What a command keeps of its test whatever environment it states: the node root of the run, and that
+ * it may not touch the machine the tests run on. A test of a clean environment left both out, and each
+ * run of the suite wrote runs of its own into the history of the machine.
+ */
+function nodeOfTheTest(): Record<string, string> {
+  return Object.fromEntries(
+    [REFUSE_REAL_NODE_ROOT_ENVIRONMENT, NODE_ROOT_ENVIRONMENT].flatMap((name) => {
+      const value = Bun.env[name];
+      return value === undefined ? [] : [[name, value]];
+    }),
+  );
+}
+
 function commandEnvironment(policy: CommandCapturePolicy): CommandEnvironment {
   if (policy.environment !== undefined && policy.environmentWith !== undefined)
     throw new Error('A command states `environment` or `environmentWith`, not both');
-  if (policy.environment !== undefined) return { declared: policy.environment };
+  if (policy.environment !== undefined)
+    return { declared: { ...nodeOfTheTest(), ...policy.environment } };
   if (policy.environmentWith !== undefined)
     return ambientEnvironmentWith(policy.environmentWith);
   return 'ambient';

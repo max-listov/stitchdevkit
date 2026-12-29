@@ -4,6 +4,7 @@ import {
   lutimes,
   mkdir,
   readdir,
+  realpath,
   rename,
   symlink,
   utimes,
@@ -291,10 +292,39 @@ describe('local-check cache retention', () => {
     });
   });
 
+  test('an apply that removed nothing is not a use of the entry it looked at', async () => {
+    const { root, old } = await cacheRoot();
+    const plan = await planLocalCheckCacheRetention({ root, processPaths: idle });
+    const outcome = async (processPaths: () => Promise<never[] | null>) =>
+      (await applyLocalCheckCacheRetention(plan, { root, processPaths })).entries.find(
+        (entry) => entry.name === 'old-project',
+      )?.outcome;
+
+    expect(await outcome(async () => null)).toBe('refused');
+    expect((await lstat(localCheckLockFile(old))).size).toBe(0);
+    const again = await planLocalCheckCacheRetention({ root, processPaths: idle });
+    expect(verdicts(again)['old-project']).toEqual(['expired', null]);
+    expect(await outcome(idle)).toBe('removed');
+  });
+
+  test('a check that took the lock for the first time since the plan is a use', async () => {
+    const { root, old } = await cacheRoot();
+    const plan = await planLocalCheckCacheRetention({ root, processPaths: idle });
+    await holdLocalCheckState(old, async () => {});
+    const receipt = await applyLocalCheckCacheRetention(plan, {
+      root,
+      processPaths: idle,
+    });
+    expect(receipt.entries.find((entry) => entry.name === 'old-project')).toMatchObject({
+      outcome: 'refused',
+      reason: 'changed-after-plan',
+    });
+  });
+
   test('a process inside the entry, or a host that cannot say, keeps it', async () => {
     const { root, old } = await cacheRoot();
     const inside = async () => [
-      ['/', path.join(old, 'prepare-cache/key-a/node_modules/big')],
+      { paths: ['/', path.join(old, 'prepare-cache/key-a/node_modules/big')] },
     ];
     const unknown = async () => null;
 
@@ -319,6 +349,38 @@ describe('local-check cache retention', () => {
       reason: 'liveness-unmeasurable',
     });
     expect(await lstat(old)).toBeDefined();
+  });
+
+  test('a process of another account that names the entry in its command line keeps it', async () => {
+    const { root, old } = await cacheRoot();
+    const seen = async (command: string) =>
+      verdicts(
+        await planLocalCheckCacheRetention({
+          root,
+          processPaths: async () => [{ command }],
+        }),
+      )['old-project'];
+
+    expect(await seen(`tar -cf - ${old}/prepare-cache --quiet`)).toEqual([
+      'refused',
+      'live',
+    ]);
+    expect(await seen(`tar -cf - ${path.dirname(root)}/elsewhere`)).toEqual([
+      'expired',
+      null,
+    ]);
+  });
+
+  test('a root reached through a link is compared by the path the system names files with', async () => {
+    const { base, root, old } = await cacheRoot();
+    const link = path.join(base, 'linked');
+    await symlink(root, link);
+    const held = path.join(await realpath(old), 'prepare-cache');
+    const plan = await planLocalCheckCacheRetention({
+      root: `${link}/.`,
+      processPaths: async () => [{ paths: [held] }],
+    });
+    expect(verdicts(plan)['old-project']).toEqual(['refused', 'live']);
   });
 
   testRequiring(missingFrom(needs.linux(), needs.root()))(

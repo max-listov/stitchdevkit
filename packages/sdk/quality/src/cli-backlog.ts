@@ -14,6 +14,7 @@ import {
 } from './cli-backlog-report.ts';
 import { backlogInvocation } from './cli-backlog-settings.ts';
 import { type CliCommand, describeFailure, refuse, resolvePath } from './cli-context.ts';
+import { ownerNames } from './document-stamp-zone.ts';
 import { PASSPORT_FILE } from './passport-schema.ts';
 import { withoutSuiteCopies } from './passport-suite-copies.ts';
 
@@ -28,6 +29,11 @@ async function removeSuiteCopies(root: string): Promise<string[]> {
   await writeFileAtomic(file, copies.text);
   return copies.removed;
 }
+
+const stepOutput = (findings: number) => ({
+  findings,
+  said: `${findings} finding${findings === 1 ? '' : 's'}`,
+});
 
 /**
  * `backlog [root] [options]`: the backlog contract, as a check or with `--write` as the
@@ -71,6 +77,7 @@ export const runBacklog: CliCommand = async (context) => {
         context.out(
           `  repaired ${PASSPORT_FILE}: removed ${removed}, which the suite says`,
         );
+    settings.ownerNames = await ownerNames(context.environment ?? null);
     report = await inspectBacklogContract({ root, ...settings });
   } catch (error) {
     return refuse(context, describeFailure(error), 2);
@@ -95,10 +102,12 @@ export const runBacklog: CliCommand = async (context) => {
     await writeBacklogReport(reportPath, outcome.report);
     context.out(describeBacklogContract(outcome.report));
     if (consequence) context.out(consequence);
+    context.onStepOutput?.(stepOutput(outcome.report.findings.length));
     return outcome.report.findings.length === 0 ? 0 : 1;
   }
   await writeBacklogReport(reportPath, report);
   context.out(describeBacklogContract(report));
+  context.onStepOutput?.(stepOutput(report.findings.length));
   if (report.findings.length > 0) {
     /*
      * The summary already separates what a write fixes from what it never will. Repeating

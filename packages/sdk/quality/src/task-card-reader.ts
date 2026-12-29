@@ -24,6 +24,8 @@ import type { TaskCard } from './task-card-schema.ts';
 interface ReadTaskCardsOptions {
   /** The stages to read. Without it the answer also holds the tasks that stand outside every stage. */
   readonly stages?: readonly BacklogStage[];
+  /** Open only the tasks whose file name passes; the folders are still listed whole. */
+  readonly named?: (name: string) => boolean;
   /** Also read the drafts of `outbox/<recipient>/`. */
   readonly outbox?: boolean;
 }
@@ -146,6 +148,7 @@ export function createTaskCardReader(
         if (!present.has(file)) memory.cards.forget(path.join(root, file));
       memory.files = files;
       for (const file of files) {
+        if (wanted.named?.(path.basename(file)) === false) continue;
         const absolute = path.join(root, file);
         const card = await memory.cards(absolute, async () =>
           readTaskCard({ file, text: await readText(absolute), vocabulary }),

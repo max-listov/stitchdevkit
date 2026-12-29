@@ -1,6 +1,12 @@
 import { type RunMemoryRequest, runMemoryRefusal } from './admission-memory.ts';
 import type { RunWaiter } from './admission-queue.ts';
 import type { RunAdmissionRegistry } from './admission-registry.ts';
+import type { KeptDelivery } from './delivery-contract.ts';
+import {
+  type DeliveryStanding,
+  deliveriesFirst,
+  describeDeliveryName,
+} from './delivery-turn.ts';
 import { type OutOfTurnRequest, RUNS_ABOVE_LIMIT } from './run-out-of-turn.ts';
 import { readRunPlaceRecord } from './run-place-record.ts';
 import {
@@ -58,21 +64,23 @@ export async function memoryBesideHolders(
 }
 
 /**
- * Whose turn a free place is. A run that waits for another one of its own word (`busyWords`) or
+ * The runs that can take a free place, the one whose turn it is first. A run that waits for another one of its own word (`busyWords`) or
  * for a shared resource that is currently held (`busyWaiters`) cannot take it, so it leaves the
  * place to whoever is next.
  */
-function headOfLine(
-  line: readonly RunWaiter[],
-  raises: RunRaises,
-  busyWords: ReadonlySet<string>,
-  busyWaiters: ReadonlySet<string>,
-): RunWaiter | undefined {
-  return line.find(({ waitId }) => {
-    if (busyWaiters.has(waitId)) return false;
-    const raise = raiseOf(raises, waitId);
-    return raise?.target.kind !== 'run' || !busyWords.has(raise.source ?? '');
+export function readyRuns(node: {
+  line: readonly RunWaiter[];
+  raises: RunRaises;
+  busyWords: ReadonlySet<string>;
+  busyWaiters: ReadonlySet<string>;
+  standing: DeliveryStanding | null;
+}): RunWaiter[] {
+  const ready = node.line.filter(({ waitId }) => {
+    if (node.busyWaiters.has(waitId)) return false;
+    const raise = raiseOf(node.raises, waitId);
+    return raise?.target.kind !== 'run' || !node.busyWords.has(raise.source ?? '');
   });
+  return deliveriesFirst(ready, node.standing);
 }
 
 /** Why a run gets no ordinary place now: none is free, or another run is before it in the line. */
@@ -85,19 +93,21 @@ export function refusalInTurn(node: {
   taken: number;
   line: readonly RunWaiter[];
   raises: RunRaises;
-  busyWords: ReadonlySet<string>;
-  busyWaiters?: ReadonlySet<string>;
+  /** `readyRuns`. */
+  ready: readonly RunWaiter[];
+  standing: DeliveryStanding | null;
   waitId?: string;
-}): { reason: string; detail: string } | null {
+}): { reason: string; detail: string; next?: RunWaiter } | null {
   const { line, raises, waitId } = node;
   if (node.taken >= node.limit)
     return { reason: 'run-admission-full', detail: describeFullNode(node) };
-  const first = headOfLine(line, raises, node.busyWords, node.busyWaiters ?? new Set());
+  const [first] = node.ready;
   if (!first || first.waitId === waitId || node.outOfTurn !== undefined) return null;
   const position = line.findIndex((waiter) => waiter.waitId === waitId);
   return {
     reason: 'run-admission-queued',
-    detail: `the place goes to the first in line: ${describeWaiter(first, raiseOf(raises, first.waitId))}${position > 0 ? `; this run is number ${position + 1} of ${line.length}` : `; ${line.length} run(s) wait before this one`}.`,
+    next: first,
+    detail: `the place goes to the first in line: ${describeWaiter(first, raiseOf(raises, first.waitId), node.standing?.rights.get(first.waitId))}${position > 0 ? `; this run is number ${position + 1} of ${line.length}` : `; ${line.length} run(s) wait before this one`}.`,
   };
 }
 
@@ -110,13 +120,16 @@ function describeWaiter(
     waitingSince: string;
   },
   raise: RunRaise | null,
+  delivery: KeptDelivery | undefined,
 ): string {
   const project = waiter.project === null ? '' : ` of ${waiter.project}`;
   const priority =
     raise !== null
       ? `, ${describeRunRaise(raise)}`
-      : waiter.priority > 0
-        ? `, priority ${waiter.priority}`
-        : '';
+      : delivery !== undefined
+        ? `, first for ${describeDeliveryName(delivery)}`
+        : waiter.priority > 0
+          ? `, priority ${waiter.priority}`
+          : '';
   return `PID ${waiter.pid}: ${JSON.stringify(waiter.label)}${project}, waiting since ${waiter.waitingSince}${priority}`;
 }

@@ -23,7 +23,7 @@ import { RunWorkloadError } from './workload/errors.ts';
  * order, and that is the `priority` of each entry, so a raise writes a priority no file can name into
  * the entries it covers and keeps the one they had in `lifted`.
  */
-const RAISED_PROJECT_PRIORITY = 200;
+export const RAISED_PROJECT_PRIORITY = 200;
 /** One run raised by name stands before the runs of a raised project. */
 export const RAISED_RUN_PRIORITY = 300;
 /** The longest a raise lasts: one that needs more is an order of projects, and has its own file. */

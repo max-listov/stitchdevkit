@@ -12,6 +12,8 @@ type DirectoryByteMode = 'stable' | 'live';
  * process that walks one still answers its signals, its timers and the child it waits for.
  */
 const ENTRIES_PER_TURN = 4_096;
+/** Walks of a live tree in one measurement, when each one found an entry replaced under it. */
+const LIVE_WALKS = 3;
 
 /**
  * A measurement that could not count a tree, with the cause that stopped it. `vanished` says the
@@ -27,6 +29,9 @@ export class DirectoryBytesUnavailable extends Error {
     this.vanished = missing(cause);
   }
 }
+
+/** An entry below the root that became a symlink while the tree was walked, as an installer makes of a package. */
+class EntryReplaced extends Error {}
 
 const unavailable = (file: string, cause: unknown) =>
   new DirectoryBytesUnavailable(file, cause);
@@ -55,6 +60,11 @@ interface DirectoryByteOptions {
   yieldDelayMs?: number;
   /** Entries processed between yields; defaults to 4,096. */
   entriesPerTurn?: number;
+  /**
+   * Count what the tree takes on the disk, its directories included, as `du` does. A tree of many small
+   * files takes a fifth more than their lengths add up to.
+   */
+  onDisk?: boolean;
   /** Cancels the walk on the next turn when the owning service shuts down. */
   signal?: AbortSignal;
 }
@@ -86,7 +96,20 @@ export async function measureDirectoryBytes(
   return scanDirectoryBytes(root, options.mode ?? 'stable', undefined, options);
 }
 
-/** A repeated observation keeps the original root identity across every scan. */
+/** What `createDirectoryByteMeasurement` answers for a tree that is being written, asked once. */
+export async function measureLiveDirectoryBytes(root: string): Promise<number> {
+  const measure = await createDirectoryByteMeasurement(root, { mode: 'live' });
+  return await measure();
+}
+
+/**
+ * A repeated observation keeps the original root identity across every scan.
+ *
+ * A walk refuses an entry that became a symlink under it, because what it had counted there is no longer the
+ * tree. In a `live` tree that says the walk was late, not that the tree cannot be measured: an installation
+ * replaces package after package by a link, and a run was stopped for it with its size well below the ceiling.
+ * Such a walk is made again at once, a bounded number of times. Every other refusal stands at the first walk.
+ */
 export async function createDirectoryByteMeasurement(
   root: string,
   options: DirectoryByteOptions = {},
@@ -94,7 +117,18 @@ export async function createDirectoryByteMeasurement(
   const identity = observe(root, (cause) => unavailable(root, cause));
   if (!sameDirectory(identity, identity))
     throw unavailable(root, new Error('run-scratch-root-not-directory'));
-  return () => scanDirectoryBytes(root, options.mode ?? 'stable', identity, options);
+  const mode = options.mode ?? 'stable';
+  return async () => {
+    for (let walk = 1; ; walk += 1)
+      try {
+        return await scanDirectoryBytes(root, mode, identity, options);
+      } catch (error) {
+        const late =
+          error instanceof DirectoryBytesUnavailable &&
+          error.cause instanceof EntryReplaced;
+        if (mode !== 'live' || !late || walk === LIVE_WALKS) throw error;
+      }
+  };
 }
 
 /** What a path is, or the refusal `refuse` makes of why it cannot be observed. */
@@ -151,7 +185,9 @@ async function scanDirectoryBytes(
     // A name that is back after one miss is churn, not a failure: the next observation counts it.
     return true;
   };
-  let total = 0;
+  /* A block of `stat` is 512 bytes on every system, whatever the filesystem writes in. */
+  const taken = (entry: Stats) => (options.onDisk ? entry.blocks * 512 : entry.size);
+  let total = options.onDisk ? taken(rootMetadata) : 0;
   let observedEntries = 0;
   const counted = new Set<string>();
   const directories = [{ directory: root, metadata: rootMetadata }];
@@ -176,7 +212,12 @@ async function scanDirectoryBytes(
         queued.metadata = observed;
         return true;
       }
-      throw unavailable(directory, new Error('run-scratch-directory-changed'));
+      throw unavailable(
+        directory,
+        directory === root
+          ? new Error('run-scratch-directory-changed')
+          : new EntryReplaced('run-scratch-directory-changed'),
+      );
     };
     if (!unchanged()) continue;
     let entries: Dirent[];
@@ -198,7 +239,7 @@ async function scanDirectoryBytes(
         throw unavailable(file, cause);
       }
       if (metadata.isSymbolicLink())
-        throw unavailable(file, new Error('run-scratch-file-changed'));
+        throw unavailable(file, new EntryReplaced('run-scratch-file-changed'));
       // `stable` refuses an entry that changed kind since it was listed; `live` trusts what it sees now.
       if (
         mode === 'stable' &&
@@ -209,8 +250,11 @@ async function scanDirectoryBytes(
         const identity = `${metadata.dev}:${metadata.ino}`;
         if (metadata.nlink > 1 && counted.has(identity)) continue;
         if (metadata.nlink > 1) counted.add(identity);
-        total += metadata.size;
-      } else if (metadata.isDirectory()) directories.push({ directory: file, metadata });
+        total += taken(metadata);
+      } else if (metadata.isDirectory()) {
+        if (options.onDisk) total += taken(metadata);
+        directories.push({ directory: file, metadata });
+      }
       observedEntries += 1;
       if (observedEntries % entriesPerTurn === 0) {
         await yieldTurn();

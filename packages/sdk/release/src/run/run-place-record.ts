@@ -10,6 +10,11 @@ import {
   RunProgressKindSchema,
 } from '../../../src/run-progress-contract.ts';
 import { removeRunCwd, writeRunCwd } from './run-cwd.ts';
+import {
+  type RunDescription,
+  removeRunDescription,
+  writeRunDescription,
+} from './run-description.ts';
 import { type RunExpected, removeRunExpected, writeRunExpected } from './run-expected.ts';
 import { removeRunNeeds, writeRunNeeds } from './run-needs.ts';
 import { type RunOrigin, removeRunOrigin, writeRunOrigin } from './run-origin.ts';
@@ -209,6 +214,7 @@ export async function removeRunLauncherRecord(
   await removeRunOrigin(stateRoot, admissionId);
   await removeRunExpected(stateRoot, admissionId);
   await removeRunNeeds(stateRoot, admissionId);
+  await removeRunDescription(stateRoot, admissionId);
 }
 
 /** Written beside `run-queue/v1` so older readers of the queue never see unknown keys. */
@@ -224,6 +230,8 @@ export async function writeRunWaiterMeta(
     /** Written for every waiter: one without it was put in the line by an earlier DevKit. */
     expected: RunExpected;
     needs?: readonly string[];
+    /** What it is for and will do; absent for a waiter that does not read it again at its start. */
+    description?: RunDescription;
   },
 ): Promise<void> {
   const file = runWaiterMetaFile(stateRoot, waitId);
@@ -236,6 +244,7 @@ export async function writeRunWaiterMeta(
   await writeRunExpected(stateRoot, waitId, meta.expected);
   if (meta.needs && meta.needs.length > 0)
     await writeRunNeeds(stateRoot, waitId, meta.needs);
+  if (meta.description) await writeRunDescription(stateRoot, waitId, meta.description);
   if (
     meta.scope === undefined &&
     meta.launchedBy === undefined &&
@@ -284,4 +293,5 @@ export async function removeRunWaiterMeta(
   await removeRunOrigin(stateRoot, waitId);
   await removeRunExpected(stateRoot, waitId);
   await removeRunNeeds(stateRoot, waitId);
+  await removeRunDescription(stateRoot, waitId);
 }

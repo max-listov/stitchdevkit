@@ -9,6 +9,7 @@ import {
   documentAssetsDirOf,
   documentDocsRoot,
   documentMediaMentions,
+  documentMediaMoments,
   documentMediaOf,
   documentMediaRoots,
   documentMediaState,
@@ -35,6 +36,64 @@ const PNG_BYTES_ALT = new Uint8Array([
 const WEBP_BYTES = new Uint8Array([
   0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50,
 ]);
+
+/** The first 36 bytes of files ffmpeg wrote: a tone of a third of a second, and a video. */
+const SOUNDS = {
+  taggedMp3: Uint8Array.fromHex(
+    '49443304000000000022545353450000000e0000034c61766636322e332e313030000000',
+  ),
+  bareMp3: Uint8Array.fromHex(
+    'fffb50c40000074c0165b4308031bd9a259b3b000000005392cbbed6dc0f9f1002070b83',
+  ),
+  m4a: Uint8Array.fromHex(
+    '0000001c667479704d344120000002004d34412069736f6d69736f320000000866726565',
+  ),
+  aac: Uint8Array.fromHex(
+    'fff15040213ffcde02004c61766336322e31312e313030000260ac5ba9507226a578f5e3',
+  ),
+  wav: Uint8Array.fromHex(
+    '52494646a267000057415645666d7420100000000100010044ac00008858010002001000',
+  ),
+  flac: Uint8Array.fromHex(
+    '664c614300000022120012000004430004e30ac440f0000033ae9eee3d7b33a65acb007e',
+  ),
+  ogg: Uint8Array.fromHex(
+    '4f67675300020000000000000000089859c90000000015513476011e01766f7262697300',
+  ),
+  opus: Uint8Array.fromHex(
+    '4f67675300020000000000000000618013d200000000beb050a101134f70757348656164',
+  ),
+  mp4: Uint8Array.fromHex(
+    '000000206674797069736f6d0000020069736f6d69736f32617663316d70343100000008',
+  ),
+};
+
+/** A film of eight black seconds whose sound ends in the first one, packed; its frames are zeroed. */
+const SHORT_SOUND_FILM = Bun.gunzipSync(
+  Uint8Array.fromBase64(
+    'H4sIAAAAAAACA+1YzWsTQRR/s5vUIEGCTalIoFEq9CLYEntRIWDBHLwViwctbDKbD7qbXXYmQYvIghf/Ai8i9A8QryKC9ODNswfxVERQPOqhF41vZmebyaYt9eZhHvv2vZn3NfPmN4ENAFTb/GHYY4EPYIGQyCvOsLXsh7VlACi0I9cFKL7xqcPBkCFDhgwZMmTIkCFDhv5fyn/3g2CIiucPu3TSZn8DWKgDAfGMiWRSZMb14wva+CH1mUfOFur3+JasaU9nW5hOc5K6JcUAiy7lDGXF9RgfR4i8sYq11n3ac1Cp+jS797r43oM77+Xgcpd6UWoZ9qire27gOGg4feq5wof88Xv9NirloS+T6stcpImtQiO3rW2jOIi8aqKTd4w3PdRRMqr5vBJfnUe0Qmy6BA2UjdSjeBv9q16v+WBltXbYQZwbjfBdQ6+bhMLp0R7Md1C+/LS5uyaOJCdeheuNZ3cJzHR/fPlwcff3/r6sFTosVKsQXG7ySLXYnk2zMy7bn662oA6ojLvS5wU3WmPfU8lcnNhJHSbGB3FqPpmx1LiGuVtjmEmrlZFE2fJKFzHbWldwndZrcSIZPot8RukVxluBVucKpruGphcYe/8YaFtq+b90EJN/v1JHQFvkzalY8vFoaIsrMLtzGLRZMOjrnus4phq0YwXtEvMnkp4E1msK1o8zsO7jHynO1LZJcovVr8Cqy6gEiB3H8SXsYw7lfH1OGt8iNraf5HEmP/d04yvMoEasSVgmPqIdGiyFT04+srK9g3JJg5AOGTL2l/pSBjYIJwuvnrWJ5kfIz5H3kmtwABWMt36i6y3Uz7NOSEWiKPC8tJa8kBXW7IjLlVqIBtYbA8pFr676Lk97dkE/QDz0yAlDTz/EQs9j/C9fxN1RyhIAAA==',
+  ),
+);
+
+/** Silence of a given length: one byte a sample, a hundred samples a second. */
+function silence(seconds: number): Uint8Array {
+  const samples = seconds * 100;
+  const bytes = new Uint8Array(44 + samples).fill(128, 44);
+  const view = new DataView(bytes.buffer);
+  bytes.set(new TextEncoder().encode('RIFF'), 0);
+  view.setUint32(4, 36 + samples, true);
+  bytes.set(new TextEncoder().encode('WAVEfmt '), 8);
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, 100, true);
+  view.setUint32(28, 100, true);
+  view.setUint16(32, 1, true);
+  view.setUint16(34, 8, true);
+  bytes.set(new TextEncoder().encode('data'), 36);
+  view.setUint32(40, samples, true);
+  return bytes;
+}
 
 async function seedRepo(files: Record<string, string | Uint8Array>): Promise<string> {
   const root = await tempRoot('document-media-');
@@ -86,10 +145,23 @@ describe('stitchdevkit/document-media browser-safe contract', () => {
       'gif',
       'mp4',
       'webm',
+      'mp3',
+      'm4a',
+      'aac',
+      'wav',
+      'flac',
+      'ogg',
+      'opus',
     ]);
 
     expect(documentMediaOf('hero.webp')?.kind).toBe('image');
     expect(documentMediaOf('walkthrough.MP4')?.kind).toBe('video');
+    expect(documentMediaOf('take.mp3')).toEqual({
+      ext: 'mp3',
+      kind: 'audio',
+      type: 'audio/mpeg',
+      max: 25 * 1024 * 1024,
+    });
     expect(documentMediaOf('icon.svg')).toBeNull();
     expect(documentMediaOf('notes.txt')).toBeNull();
 
@@ -252,6 +324,120 @@ describe('stitchdevkit/document-media browser-safe contract', () => {
     });
   });
 
+  test('a sound is known by its bytes, and text or another format under its name is not', () => {
+    const headers = {
+      mp3: SOUNDS.taggedMp3,
+      m4a: SOUNDS.m4a,
+      aac: SOUNDS.aac,
+      wav: SOUNDS.wav,
+      flac: SOUNDS.flac,
+      ogg: SOUNDS.ogg,
+      opus: SOUNDS.opus,
+    } as const;
+    for (const [ext, header] of Object.entries(headers)) {
+      expect([ext, sniffMediaBytes(header)]).toEqual([ext, ext]);
+      const names = Object.keys(headers).filter((name) => mediaBytesMatch(name, header));
+      /* Opus is a stream in an Ogg file, so such a file may have either name. */
+      expect(names).toEqual(ext === 'opus' ? ['ogg', 'opus'] : [ext]);
+      expect(
+        mediaBytesMatch(ext, new TextEncoder().encode('Not a sound at all, only text')),
+      ).toBe(false);
+      expect(mediaBytesMatch(ext, new Uint8Array())).toBe(false);
+    }
+    expect(sniffMediaBytes(SOUNDS.bareMp3)).toBe('mp3');
+    expect(mediaBytesMatch('mp3', SOUNDS.bareMp3)).toBe(true);
+    /* A video of the same container stays a video, and a recorder's general brand is no obstacle to .m4a. */
+    expect(sniffMediaBytes(SOUNDS.mp4)).toBe('mp4');
+    expect(mediaBytesMatch('m4a', SOUNDS.mp4)).toBe(true);
+    /* UTF-16 text and a JPEG begin with 0xff too. */
+    expect(mediaBytesMatch('mp3', new Uint8Array([0xff, 0xfe, 0x41, 0]))).toBe(false);
+    expect(mediaBytesMatch('aac', new Uint8Array([0xff, 0xd8, 0xff, 0xe0]))).toBe(false);
+  });
+
+  test('the time of an address is read for a video and a sound, and refused when nobody can read it', () => {
+    const at = (fragment: string, file = 'take.mp4') =>
+      resolveDocumentMedia('docs/guide.md', `assets/guide/${file}${fragment}`);
+    const times = {
+      '#t=5': { start: 5, end: null },
+      '#t=5,8': { start: 5, end: 8 },
+      '#t=,8': { start: 0, end: 8 },
+      '#t=00:05': { start: 5, end: null },
+      '#t=1:02:03.5': { start: 3723.5, end: null },
+      '#t=npt:5%2C8': { start: 5, end: 8 },
+      '#t=1&t=2': { start: 2, end: null },
+    };
+    for (const [fragment, time] of Object.entries(times))
+      expect(at(fragment)).toEqual({
+        state: 'repository',
+        path: 'docs/assets/guide/take.mp4',
+        kind: 'video',
+        time,
+      });
+    expect(at('#t=5', 'take.mp3')).toMatchObject({ kind: 'audio', time: { start: 5 } });
+    expect(
+      resolveDocumentMedia('docs/guide.md', 'https://example.com/a.mp4#t=5'),
+    ).toEqual({
+      state: 'public',
+      url: 'https://example.com/a.mp4#t=5',
+      kind: 'video',
+      time: { start: 5, end: null },
+    });
+    for (const fragment of ['', '#chapter', '#xywh=1,2,3,4'])
+      expect(at(fragment)).not.toHaveProperty('time');
+    /* A picture has no time, so its fragment says nothing. */
+    expect(at('#t=x', 'shot.png')).toMatchObject({ state: 'repository', kind: 'image' });
+
+    for (const fragment of [
+      '#t=x',
+      '#t=',
+      '#t=5,',
+      '#t=,',
+      '#t=1,2,3',
+      '#t=-5',
+      '#t=0:05',
+    ])
+      expect(at(fragment)).toMatchObject({
+        state: 'refused',
+        reason: 'time',
+        message: expect.stringContaining('cannot be read'),
+      });
+    for (const fragment of ['#t=8,5', '#t=5,5', '#t=,0'])
+      expect(at(fragment)).toMatchObject({
+        state: 'refused',
+        reason: 'time',
+        message: expect.stringContaining('ends no later than it starts'),
+      });
+  });
+
+  test('a link to a moment is named with its words, apart from images and links without a time', () => {
+    const markdown = [
+      '# Guide',
+      '',
+      'See [0:05, the `row` blinks](assets/guide/take.mp4#t=5) and [all of it](assets/guide/take.mp4).',
+      '![The take](assets/guide/take.mp4#t=5) [a section](other.md#t=5) `[code](a.mp4#t=5)`',
+      '```',
+      '[fenced](a.mp4#t=5)',
+      '```',
+      '[![Poster](assets/guide/shot.png)](assets/guide/take.mp4#t=5,8) [bad](assets/guide/take.mp4#t=x)',
+    ].join('\n');
+    const moments = documentMediaMoments('docs/guide.md', markdown);
+    expect(moments.map(({ text, line }) => [text, line])).toEqual([
+      ['0:05, the `row` blinks', 3],
+      ['![Poster](assets/guide/shot.png)', 8],
+      ['bad', 8],
+    ]);
+    expect(moments[0]).toMatchObject({
+      src: 'assets/guide/take.mp4#t=5',
+      ref: { path: 'docs/assets/guide/take.mp4', time: { start: 5, end: null } },
+    });
+    expect(moments[1]?.ref).toMatchObject({ time: { start: 5, end: 8 } });
+    expect(moments[2]?.ref).toMatchObject({ state: 'refused', reason: 'time' });
+    expect(documentMediaMentions(markdown).map(({ alt }) => alt)).toEqual([
+      'The take',
+      'Poster',
+    ]);
+  });
+
   test('documentMediaMentions skips frontmatter, nested fences, and inline code spans', () => {
     const markdown = [
       '---',
@@ -289,6 +475,79 @@ describe('stitchdevkit/document-media browser-safe contract', () => {
 });
 
 describe('devkit doc check, devkit doc attach, and quality check integration', () => {
+  test('a sound of a document is accepted, attached, and refused when its bytes are not one', async () => {
+    const root = await seedRepo({
+      'docs/guide.md': '# Guide\n\n![The first take](assets/guide/take.mp3)\n',
+      'docs/assets/guide/take.mp3': SOUNDS.taggedMp3,
+      'voice.opus': SOUNDS.opus,
+    });
+    expect(await runDoc(root, ['check'])).toMatchObject({ code: 0, stderr: '' });
+    const attached = await runDoc(root, ['attach', 'docs/guide.md', 'voice.opus']);
+    expect(attached.code).toBe(0);
+    expect(attached.stdout).toContain('(assets/guide/voice.opus)');
+
+    await writeFile(path.join(root, 'docs/assets/guide/take.mp3'), 'only text');
+    const refused = await runDoc(root, ['check']);
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain('contents do not match .mp3 signature');
+  });
+
+  test('a moment past the end of its file, without a file or without a length is refused', async () => {
+    const root = await seedRepo({
+      'docs/assets/guide/take.wav': silence(8),
+      'docs/assets/guide/film.mp4': SHORT_SOUND_FILM,
+      'docs/assets/guide/cut.mp4': SOUNDS.mp4,
+      'docs/guide.md': [
+        '# Guide',
+        '',
+        '![The take](assets/guide/take.wav#t=5) [0:05](assets/guide/take.wav#t=5)',
+        /* The end is rounded up, and the film goes on after its sound. */
+        '[to the end](assets/guide/take.wav#t=5,8.4) [film](assets/guide/film.mp4#t=00:07)',
+        '[no time, no length asked](assets/guide/cut.mp4)',
+      ].join('\n'),
+    });
+    expect(await runDoc(root, ['check'])).toMatchObject({ code: 0, stderr: '' });
+
+    await writeFile(
+      path.join(root, 'docs/guide.md'),
+      [
+        '![embedded](assets/guide/take.wav#t=8)',
+        '[late](assets/guide/film.mp4#t=9)',
+        '[long](assets/guide/take.wav#t=5,60)',
+        '[absent](assets/guide/none.mp4#t=5)',
+        '[unread](assets/guide/take.wav#t=x)',
+        '[cut](assets/guide/cut.mp4#t=5)',
+      ].join('\n'),
+    );
+    const refused = await runDoc(root, ['check', '--json']);
+    expect(refused.code).toBe(1);
+    const report = DevkitCliOutputSchemas.doc.parse(JSON.parse(refused.stdout));
+    if (report.schema !== 'document-check/v1') throw new Error('not a check');
+    expect(report.links).toEqual([]);
+    expect(report.media.map(({ line, message }) => [line, message])).toEqual([
+      [
+        1,
+        'the moment 8 s is past the end, the file lasts 8 s: docs/assets/guide/take.wav',
+      ],
+      [
+        2,
+        'the moment 9 s is past the end, the file lasts 8 s: docs/assets/guide/film.mp4',
+      ],
+      [
+        3,
+        'the range ends at 60 s, past the end, the file lasts 8 s: docs/assets/guide/take.wav',
+      ],
+      [4, 'file does not exist: docs/assets/guide/none.mp4'],
+      [5, expect.stringContaining('Time #t=x cannot be read')],
+      [
+        6,
+        expect.stringContaining(
+          'length cannot be read, so the moment 5 s is not checked',
+        ),
+      ],
+    ]);
+  });
+
   test('devkit doc check validates blocks, media, and local links together and emits document-check/v1 JSON', async () => {
     const root = await seedRepo({
       'docs/other.md': '# Target\n',

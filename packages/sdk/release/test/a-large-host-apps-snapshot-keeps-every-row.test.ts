@@ -30,6 +30,12 @@ import {
   writeNodeProfile,
 } from './fixtures/host-apps-presentation.ts';
 
+/**
+ * These tests judge the size of an answer and not its speed. The two seconds a reader waits by default
+ * ran out while the whole machine stood still, and the red said nothing about a row that was lost.
+ */
+const READ_WITHIN_MS = 30_000;
+
 async function startLargeCatalog(targetCount: number) {
   const { root, catalogFile, releaseRoot } = await createPresentationNodeFixture(
     { version: 1, icon: 'lucide:rocket', asset: 'docs/face.png' },
@@ -149,12 +155,13 @@ test('HTTP reads a large catalogue in full and retains the conditional revision'
     expect(faceDigests(snapshot)).toEqual(Array(targetCount).fill(sha256(PNG)));
     const replay = await callResidentNodeRead(baseline, {
       socketPath: service.socketPath,
+      timeoutMs: READ_WITHIN_MS,
     });
     expect(replay).toMatchObject(full.response);
     expect(
       await callResidentNodeRead(
         { ...baseline, knownRevision: revision },
-        { socketPath: service.socketPath },
+        { socketPath: service.socketPath, timeoutMs: READ_WITHIN_MS },
       ),
     ).toMatchObject({ status: 'refused', reason: 'request-id-conflict' });
     expect(
@@ -182,9 +189,7 @@ test('apps list prints a full catalogue larger than a Unix response frame', asyn
       liftHostAppsSnapshotResponse(
         await readResidentSocketFrame(
           nodeReadRequest({ operation: 'host-apps-snapshot' }),
-          {
-            socketPath,
-          },
+          { socketPath, timeoutMs: READ_WITHIN_MS },
         ),
       ),
     );
@@ -203,7 +208,11 @@ test('apps list prints a full catalogue larger than a Unix response frame', asyn
         stderr += chunk;
       },
       residentRead: (request, options) =>
-        callResidentNodeRead(request, { ...options, socketPath }),
+        callResidentNodeRead(request, {
+          ...options,
+          socketPath,
+          timeoutMs: READ_WITHIN_MS,
+        }),
     });
     expect(stderr).toBe('');
     expect(exitCode).toBe(0);

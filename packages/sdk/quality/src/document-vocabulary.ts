@@ -76,6 +76,16 @@ interface EpochAttributionLabels {
   readonly closedBy: string;
 }
 
+/** Lower-cased words; a star at the end stands for any ending. */
+interface OwnerWitnessWords {
+  /** What the owner is called besides a name. */
+  readonly who: readonly string[];
+  /** Seeing, trying and being pleased, and no act only the owner can do. */
+  readonly verbs: readonly string[];
+  /** The same in forms that in an item tell what the product does: they are read in a wait alone. */
+  readonly waited?: readonly string[];
+}
+
 const DEFAULT_EPOCH_ATTRIBUTION: EpochAttributionLabels = {
   openedBy: 'opened by',
   conductedBy: 'conducted by',
@@ -94,6 +104,8 @@ export type VocabularyWords = {
   readonly absentModel?: readonly string[];
   /** Localized labels for epoch journal attribution rows. */
   readonly epochAttribution?: EpochAttributionLabels;
+  /** The words by which an item waits for the owner to look instead of for a proof. */
+  readonly ownerWitness?: OwnerWitnessWords;
 };
 
 /** The vocabularies this package ships, by the name a passport declares them with. */
@@ -170,6 +182,13 @@ export const DeclaredVocabularySchema = z
     transferStopWords: WordListSchema.optional(),
     absentModel: WordListSchema.optional(),
     epochAttribution: EpochAttributionSchema.optional(),
+    ownerWitness: z
+      .strictObject({
+        who: WordListSchema,
+        verbs: WordListSchema,
+        waited: WordListSchema.optional(),
+      })
+      .optional(),
   })
   .superRefine((words, context) => {
     const groups: [readonly VocabularyLabelKey[], (label: string) => string][] = [
@@ -209,6 +228,7 @@ export interface DocumentVocabulary {
   readonly transferStopWords: ReadonlySet<string>;
   readonly absentModel: readonly string[];
   readonly epochAttribution: EpochAttributionLabels;
+  readonly ownerWitness: Required<OwnerWitnessWords>;
 }
 
 function resolve(name: string, words: VocabularyWords): DocumentVocabulary {
@@ -240,6 +260,11 @@ function resolve(name: string, words: VocabularyWords): DocumentVocabulary {
     transferStopWords: new Set((words.transferStopWords ?? []).map(fold)),
     absentModel: (words.absentModel ?? []).map(fold),
     epochAttribution: words.epochAttribution ?? DEFAULT_EPOCH_ATTRIBUTION,
+    ownerWitness: {
+      who: (words.ownerWitness?.who ?? []).map(fold),
+      verbs: (words.ownerWitness?.verbs ?? []).map(fold),
+      waited: (words.ownerWitness?.waited ?? []).map(fold),
+    },
   };
 }
 

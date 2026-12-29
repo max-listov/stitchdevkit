@@ -66,4 +66,15 @@ export const en: VocabularyWords = {
     'null',
     'tbd',
   ],
+  ownerWitness: {
+    who: ['owner'],
+    verbs: [
+      ...['saw', 'seen', 'looked', 'tried', 'used', 'checked'],
+      ...['liked', 'happy', 'pleased', 'satisfied'],
+    ],
+    waited: [
+      ...['see', 'sees', 'look', 'looks', 'try', 'tries', 'use', 'uses'],
+      ...['like', 'likes', 'check', 'checks'],
+    ],
+  },
 };

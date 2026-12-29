@@ -22,6 +22,16 @@ import { assertPackedPackageContract } from '../../src/packed-package.ts';
 import { packDevkitArtifact } from './packed-devkit.ts';
 import { createTestOrigin, signedTestRecord } from './signed-origin.ts';
 
+/**
+ * Give an installed file other bytes as a file of its own. An installed file is a second name of
+ * the one in the install cache, and the cases of a test install from one cache: a write through the
+ * name would change the installation of the case beside it.
+ */
+async function replaceInstalled(file: string, bytes: string | Uint8Array): Promise<void> {
+  await rm(file);
+  await writeFile(file, bytes);
+}
+
 async function verifyPackedArchiveNativeContract(archivePath: string): Promise<void> {
   await assertPackedPackageContract({
     archivePath,
@@ -128,16 +138,7 @@ async function verifyConsumerLinkerCase(input: {
     if (input.waitForWarmCache) await input.waitForWarmCache;
     try {
       await requireProcess(
-        [
-          'bun',
-          'install',
-          '--ignore-scripts',
-          '--prefer-offline',
-          '--backend',
-          'copyfile',
-          '--linker',
-          linker,
-        ],
+        ['bun', 'install', '--ignore-scripts', '--prefer-offline', '--linker', linker],
         consumer,
         installPolicy,
       );
@@ -145,15 +146,7 @@ async function verifyConsumerLinkerCase(input: {
       signalWarm();
     }
     await requireProcess(
-      [
-        'bun',
-        'install',
-        '--ignore-scripts',
-        '--prefer-offline',
-        '--backend',
-        'copyfile',
-        '--frozen-lockfile',
-      ],
+      ['bun', 'install', '--ignore-scripts', '--prefer-offline', '--frozen-lockfile'],
       consumer,
       installPolicy,
     );
@@ -251,20 +244,20 @@ console.log('owned SDK graph executes');
     expect((await inspect()).status).toBe('passed');
     const ownedFile = path.join(toolkit, 'src/command-error.js');
     const ownedBytes = await readFile(ownedFile);
-    await writeFile(ownedFile, 'export {};\n');
+    await replaceInstalled(ownedFile, 'export {};\n');
     expect((await inspect()).blocking).toBe(true);
-    await writeFile(ownedFile, ownedBytes);
+    await replaceInstalled(ownedFile, ownedBytes);
     const manifest = path.join(toolkit, 'package.json');
     const manifestBytes = await readFile(manifest);
     const foreign = JSON.parse(manifestBytes.toString());
     foreign.dependencies.stitchkit = '0.108.1';
-    await writeFile(manifest, JSON.stringify(foreign));
+    await replaceInstalled(manifest, JSON.stringify(foreign));
     expect(await inspect()).toMatchObject({
       status: 'failed',
       blocking: true,
       detail: expect.stringContaining('owned-file-corrupt'),
     });
-    await writeFile(manifest, manifestBytes);
+    await replaceInstalled(manifest, manifestBytes);
     const dependencyEntry = Bun.resolveSync('stitchkit/server', toolkit);
     const entryBytes = await readFile(dependencyEntry);
     await rm(dependencyEntry);
@@ -277,16 +270,7 @@ console.log('owned SDK graph executes');
       consumerManifest.overrides = { stitchkit: application, ky: '1.10.0' };
       await writeFile(manifestPath, JSON.stringify(consumerManifest));
       await requireProcess(
-        [
-          'bun',
-          'install',
-          '--ignore-scripts',
-          '--prefer-offline',
-          '--backend',
-          'copyfile',
-          '--linker',
-          linker,
-        ],
+        ['bun', 'install', '--ignore-scripts', '--prefer-offline', '--linker', linker],
         consumer,
         installPolicy,
       );

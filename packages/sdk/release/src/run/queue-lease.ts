@@ -4,6 +4,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import { orNullWhenAbsent } from '../../../src/fs-presence.ts';
+import { keepFileOpen } from '../../../src/held-file.ts';
 import { kernelFlock } from '../../../src/kernel-flock.ts';
 
 function runPlacesDirMode(): number {
@@ -48,10 +49,12 @@ async function acquireLeaseFile(
     await handle.close();
     throw error;
   }
+  const letGo = keepFileOpen(handle);
   let closed = false;
   return async () => {
     if (closed) return;
     closed = true;
+    letGo();
     try {
       flock.unlock(handle.fd);
     } finally {

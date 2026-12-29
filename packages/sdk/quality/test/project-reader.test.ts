@@ -95,8 +95,10 @@ describe('the project of a directory', () => {
       current,
     });
     const answer = await describeProject(inside);
+    const release = { repository: 'acme/atlas', visibility: null };
     expect(answer).toEqual({
       project: 'atlas',
+      release,
       repository: 'acme/atlas',
       checkouts: [
         row(source, 'acme/atlas', 'source', true),
@@ -107,6 +109,7 @@ describe('the project of a directory', () => {
     expect(ProjectDescriptionSchema.parse(answer)).toEqual(answer);
     expect(await describeProject(folder)).toEqual({
       project: 'atlas',
+      release,
       repository: null,
       checkouts: [
         row(source, 'acme/atlas', 'source', false),
@@ -207,6 +210,9 @@ describe('the repository of a checkout', () => {
     await git('-C', main, ...identity, 'commit', '-q', '--allow-empty', '-m', 'first');
     const tree = path.join(root, 'tree');
     await git('-C', main, 'worktree', 'add', '-q', tree);
+    // sleeps: past the window in which a changed file is always read again, so only the memory answers.
+    await Bun.sleep(80);
+    invalidateProjectCache(tree);
     expect((await describeProject(tree)).repository).toBe('acme/main');
     await git(
       '-C',
@@ -350,6 +356,7 @@ describe('the face of a project', () => {
     await mkdir(inside);
     for (const directory of [alone, inside]) {
       expect(await describeProject(directory)).toEqual({
+        release: { repository: 'acme/kit', visibility: null },
         project: null,
         repository: 'acme/kit',
         checkouts: [],
@@ -390,9 +397,11 @@ describe('the face of a project', () => {
     ]) {
       await rm(picture);
       await writeFile(picture, refused);
+      invalidateProjectCache(work);
       expect((await shown())?.asset).toBeNull();
     }
     await writeFile(picture, PNG);
+    invalidateProjectCache(work);
     expect((await shown())?.asset?.sha256).toBe(sha256Hex(PNG));
   });
 });
@@ -539,6 +548,35 @@ describe('what a second call costs and what it sees', () => {
     expect(bounded.stats).toHaveLength(0);
     await bounded.reader.describe(oldest);
     expect(bounded.stats.length).toBeGreaterThan(0);
+  });
+
+  test('a checkout made beside neighbours already read is in its own answer at once', async () => {
+    const root = await tempRoot('project-reader-newcomer-');
+    const says = (repository: string, icon: string) => ({
+      identity: { repositoryId: `acme/${repository}`, project: 'atlas' },
+      presentation: { version: 1, icon },
+    });
+    const first = await checkout(
+      path.join(root, 'b-first'),
+      says('first', 'lucide:rocket'),
+    );
+    // sleeps: past the window in which a listing is not remembered; only a remembered one is old.
+    await Bun.sleep(80);
+    const clock = 30_000;
+    const reader = createProjectReader(machineSource, { ttlMs: 5_000, now: () => clock });
+    expect((await reader.describe(first)).checkouts).toHaveLength(1);
+
+    const second = await checkout(
+      path.join(root, 'a-second'),
+      says('second', 'lucide:anchor'),
+    );
+    const found = await reader.describe(second);
+    expect(found.project).toBe('atlas');
+    expect(found.presentation?.icon).toBe('lucide:anchor');
+    expect(found.checkouts.map(({ dir, current }) => ({ dir, current }))).toEqual([
+      { dir: second, current: true },
+      { dir: first, current: false },
+    ]);
   });
 
   test('an answer git did not give is asked for again', async () => {

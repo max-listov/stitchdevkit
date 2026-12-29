@@ -3,7 +3,6 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   collectProcessBytes,
-  runProcess,
   spawnUnderTest,
 } from '../../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../../test/fixtures/temp-root.ts';
@@ -15,6 +14,7 @@ import {
   type WorkloadLaunchRequest,
   WorkloadLaunchResultSchema,
 } from '../../src/run/workload/launch-contract.ts';
+import { compileProgram } from './compile-program.ts';
 import { cachedCompilation } from './compiled-binary.ts';
 import { writeNodeSettings } from './node-settings.ts';
 import { installPackedWorkloadFixture } from './packed-workload-installer.ts';
@@ -42,17 +42,9 @@ export function publicWorkloadLaunchFixture() {
     await cachedCompilation({
       name: `public-workload-consumer-${sourceDigest}`,
       destination: paths.consumer,
-      compileInto: async (staged, scratch) => {
-        const build = await runProcess(
-          [process.execPath, 'build', '--compile', source, '--outfile', staged],
-          scratch,
-          { timeoutMs: 120_000 },
-        );
-        if (build.exitCode !== 0 || build.stderr !== '')
-          throw new Error(
-            `public-consumer compile failed (exit ${build.exitCode}): ${build.stderr}`,
-          );
-      },
+      onlyRun: true,
+      compileInto: async (staged) =>
+        await compileProgram({ entry: source, outfile: staged }),
     });
     expect(() =>
       Bun.resolveSync('@stitchdevkit/release/run-workload', paths.root),

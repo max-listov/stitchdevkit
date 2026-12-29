@@ -4,7 +4,7 @@ description: Unified systemd development stands from devkit.config.ts or devkit.
 type: architecture
 status: active
 created: 2026-11-23 21:38 +08:00
-updated: 2026-12-27 18:20 +04:00
+updated: 2026-12-28 23:35 +04:00
 ---
 
 # Development stands (`devkit dev`) and node parking
@@ -43,7 +43,7 @@ Projects declared with `defineApp` from `stitchdevkit/app` need no separate `dev
 - `devStandFromApp` derives a complete `DevStandDeclaration` directly from `defineApp`'s `roles`,
   root `.env` (or `dev.envFile`), `dev.slice` (default `dev-stands.slice`), `env.plain`, and
   optional per-role `dev` overrides (`command`, `memoryMb`, `after`, `envFile`, `environment`,
-  `stopTimeoutMs`, `memoryPause`, `readiness`).
+  `stopTimeoutMs`, `memoryPause`, `readiness`, `reload`).
 - Listening presets (`bunApi`, `nextApp`) receive ports reserved from the node's reservation
   registry under `profile: 'development'` (`{ projectId: app.id, deploymentId: 'dev', environment:
   'development' }`, using the setting `app-ports` or `DEFAULT_RESERVATION_RANGE`). Ports are
@@ -116,7 +116,8 @@ declare `devkit.dev.ts` importing `defineDevStand` from `stitchdevkit/release/de
   refused), `environment` (wins over the environment files), `memoryMb` (`MemoryMax=`), `stopTimeoutMs` (default 15 s),
   `restart`/`restartSec`/`restartBackoff`, `handshake` (`Type=notify`), `readiness` (loopback HTTP
   only: `127.0.0.1`, `localhost`, or `[::1]`), `dependsOn`, `memoryPause` (`pausable` | `keep` with
-  non-empty `reason`), `job`, and `schedule`.
+  non-empty `reason`), `job`, `schedule`, and `reload`
+  ([below](#a-role-that-answers-while-its-code-is-edited)).
 
 ### Conditional `dependsOn`, oneshot `job`s, and scheduled roles
 
@@ -136,6 +137,57 @@ declare `devkit.dev.ts` importing `defineDevStand` from `stitchdevkit/release/de
 - **Scheduled roles (`schedule`, `dev-stand/scheduled-role.ts`):** rendered as a `Type=oneshot`
   service paired with `<unit>.timer`. Must declare `memoryPause.mode: 'keep'`, forbids continuous
   service fields, and cannot be depended on by another role.
+
+### A role that answers while its code is edited
+
+`bun --watch` ends the program at every saved file and starts it again in the same port. Where several
+people or agents write in one tree, a server that takes seconds to start is refusing most of the time. A
+role with `reload` goes on answering:
+
+```ts
+{
+  id: 'api',
+  cwd: 'packages/api',
+  command: { executable: 'bun', args: ['src/index.ts'] },
+  readiness: { kind: 'http', url: 'http://127.0.0.1:4100/health', timeoutMs: 30_000 },
+  reload: { watch: ['packages/api/src', 'packages/shared/src'], portVariable: 'PORT' },
+}
+```
+
+In `defineApp` it is `dev: { reload: { watch: [...] } }` of the role, and the variable of the port is the
+one of the role.
+
+| Field | What it says |
+|---|---|
+| `watch` | Directories and files, relative to the repository, whose change starts a new copy. |
+| `portVariable` | The variable the program takes its port from. |
+| `quietMs` | How long the sources stay unchanged before a copy starts; one second by default. |
+
+The unit starts a supervisor of DevKit (`dev-stand/reload-supervisor.ts`), which starts the program:
+
+1. The supervisor holds the port of the readiness address and passes each connection on byte for byte, a
+   WebSocket too. The program gets a free port of the same address in `portVariable`.
+2. When the sources have changed and rested, a second copy starts beside the one that serves. Saves that
+   follow each other are one start; after ten quiet times without a pause it starts with what is there.
+3. Once the new copy answers its readiness, new connections go to it. The earlier one is stopped when it
+   has answered what it was asked, or after `stopTimeoutMs`.
+4. A copy that ends, or is not ready within `readiness.timeoutMs`, is dropped. The earlier one goes on
+   serving, and `devkit dev logs` has the error of the program and the line `the new code did not start`.
+
+- **When nothing serves,** because the first start failed or the program ended soon after it was ready,
+  the supervisor ends with 1 and `restart` of the role applies. A program that had served for ten seconds
+  is started again at once; connections wait for it for up to 30 seconds.
+- **Two copies run for the time of a start.** `memoryMb` has to hold both. Work the program does without
+  being asked, such as a queue or a schedule, is done by both for that time: a role that may exist only
+  once cannot reload.
+- **What is watched** is compared every `quietMs` by time and size. Tests, hidden files, `node_modules`
+  and temporary files of editors are passed over. A path named in `watch` itself is always read, so
+  `packages/api/.env` can stand there: each copy reads the `.env` of its directory anew. A file named in
+  `envFile` is read by the service manager, and a change to it needs `devkit dev restart`.
+- **Refused at declaration:** no `readiness`, a command that is not `bun` with a program, `--watch` or
+  `--hot`, a package script or `bun x`, and `job`, `schedule` or `handshake`. Next.js reloads by itself.
+- **A heavy run of the node still stops the role** when it is listed in `pause-stands`
+  ([shared-run-admission.md](./shared-run-admission.md)); a reload does not change that.
 
 ## `devkit dev` CLI and introspection
 
@@ -243,7 +295,7 @@ running by `up`.
   the compiled `devkit` binary itself fails closed with `dev-stand-executable-unsafe`.
 - **Ownership fence & policy sync:** every rendered unit carries `[X-StitchDevKit-DevStand]` (`Id`,
   `Role`, canonical `Root`, optional `Lifecycle` when declared, `Digest`), `Slice=dev-stands.slice`,
-  `KillMode=control-group`, `StandardOutput=journal`/`StandardError=journal`, and workspace
+  `KillMode=control-group` (`mixed` for a role with `reload`), `StandardOutput=journal`/`StandardError=journal`, and workspace
   `node_modules/.bin` prepended to `PATH`. `apply` and `remove` open unit files with `O_NOFOLLOW`,
   refuse to shadow vendor/host units or overwrite foreign/production units, and put the units
   into the settings `pause-stands` and `keep-stands` (`--sync-memory-policy`) beside other projects' entries.

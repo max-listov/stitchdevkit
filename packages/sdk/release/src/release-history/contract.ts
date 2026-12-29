@@ -28,6 +28,7 @@ import {
   ReleaseRunIdentitySchema,
 } from '../contract/observation.ts';
 import { ReleaseNodeIdSchema } from '../node/identity.ts';
+import { HTTPS_RELEASE_URL_PATTERN, REPOSITORY_SLUG_PATTERN } from './release-links.ts';
 
 /** A read of the history over the node's read socket and StitchWire. */
 export const NODE_RELEASE_HISTORY_READ = 'node-release-history-read';
@@ -173,6 +174,18 @@ const COMMON_FIELDS = {
   commitSubject: contractNullable(contractText()),
   /** Working directory (checkout root) the release was conducted from, when recorded. */
   cwd: contractOptional(contractNullable(contractString({ min: 1, max: 4096 }))),
+  /** Repository slug (`owner/repo`) the release belongs to, when recorded or verified from release evidence. */
+  repository: contractOptional(
+    contractNullable(
+      contractString({ min: 3, max: 256, pattern: REPOSITORY_SLUG_PATTERN }),
+    ),
+  ),
+  /** Confirmed HTTPS URL of the release page (for example a GitHub Release), when recorded. */
+  releaseUrl: contractOptional(
+    contractNullable(
+      contractString({ min: 8, max: 512, pattern: HTTPS_RELEASE_URL_PATTERN }),
+    ),
+  ),
 };
 
 const TEXT_FIELDS = {

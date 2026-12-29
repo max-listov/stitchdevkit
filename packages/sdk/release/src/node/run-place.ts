@@ -18,6 +18,7 @@ import {
   RUN_PROGRESS_ENVIRONMENT,
   type RunWorkKind,
 } from '../../../src/run-progress-contract.ts';
+import type { RunFacts } from '../../../src/run-record.ts';
 import type { OutOfTurnWord } from '../../../src/run-times.ts';
 import { TerminalCommandSignal } from '../../../src/terminal-command.ts';
 import { operatorLine } from '../engine/command-output.ts';
@@ -26,6 +27,13 @@ import type { RunScopeStop } from '../run/envelope-stop.ts';
 import { verifyHeldQueueRun } from '../run/held-queue-run.ts';
 import { type UnmanagedNodeRun, withNamedRun } from '../run/named-run.ts';
 import { resolveRunCwd } from '../run/run-cwd.ts';
+import {
+  firstAndMoreTasks,
+  type RunDescription,
+  type RunSteps,
+  type RunTasks,
+} from '../run/run-description.ts';
+import { watchUndeclaredResources } from '../run/undeclared-resources.ts';
 import type { RunDiskGuard } from './disk-guard.ts';
 import { type HeldNodeRun, type HeldQueueRun, heldNodeRun } from './held-run.ts';
 import {
@@ -91,6 +99,8 @@ export interface GrantedNodeRun {
   /** The scope this process opened and will stop, or `null` when inside a scope or on queue-only hosts. */
   scope: RunScope | null;
   memoryMb: number | null;
+  /** What the run is for and will do, as it was said last while it waited; absent when nothing took it from a line. */
+  description?: RunDescription;
   /** The caller's environment with the run named in it, for the process started in the scope. */
   environment: CommandEnvironment;
   /** Aborted by Ctrl-C, so the work ends and the place still goes back. */
@@ -225,8 +235,9 @@ export async function withNodeRunPlace<T>(input: {
   cwd?: string | null;
   /** Typed workload kind (`gate`, `build`, `test`, `acceptance`, `verify`, `quality`, `release`). */
   kind?: RunWorkKind;
-  /** The task the run is for, as the caller names it. */
-  task?: string;
+  /** The task the run is for, as the caller names it, or every one of them. */
+  task?: RunTasks;
+  facts?: RunFacts;
   /** Optional smaller memory ceiling in MiB (bounded by the node envelope policy). */
   memoryMb?: number;
   runtimeMaxSeconds?: number;
@@ -238,6 +249,8 @@ export async function withNodeRunPlace<T>(input: {
   outOfTurn?: OutOfTurnWord;
   /** Shared resources the run declares with `--needs`. */
   needs?: readonly string[];
+  /** Its parts by name, which the queue shows. */
+  steps?: RunSteps;
   /** The command it runs, by which its earlier runs are known; absent for a run of several. */
   argv?: readonly string[];
   /** Where the lines about the envelope, the place and the queue go; standard output by default. */
@@ -268,11 +281,13 @@ export async function withNodeRunPlace<T>(input: {
       wait?: NodeRunWait;
       outOfTurn?: OutOfTurnWord;
       needs?: readonly string[];
+      deliveries?: readonly string[];
+      steps?: RunSteps;
       command?: string;
       project?: string | null;
       cwd?: string | null;
       kind?: RunWorkKind | null;
-      task?: string | null;
+      task?: RunTasks | null;
       profileFile?: string;
       signal?: AbortSignal;
       report?: (line: string) => void;
@@ -344,6 +359,8 @@ export async function withNodeRunPlace<T>(input: {
       ...(input.wait ? { wait: input.wait } : {}),
       ...(input.outOfTurn ? { outOfTurn: input.outOfTurn } : {}),
       ...(input.needs && input.needs.length > 0 ? { needs: input.needs } : {}),
+      ...(input.facts?.deliveries ? { deliveries: input.facts.deliveries } : {}),
+      ...(input.steps ? { steps: input.steps } : {}),
       ...(command === null ? {} : { command }),
       ...(input.projectId ? { project: input.projectId } : {}),
       ...(cwd === null ? {} : { cwd }),
@@ -369,6 +386,7 @@ export async function withNodeRunPlace<T>(input: {
             report: input.report ?? operatorLine,
             ...(input.kind === undefined ? {} : { kind: input.kind }),
             ...(input.task === undefined ? {} : { task: input.task }),
+            ...(input.facts === undefined ? {} : { facts: input.facts }),
             failed: input.failed ?? isFailedAnswer,
             ...(input.deps?.namedRunDirectory
               ? { directory: input.deps.namedRunDirectory }
@@ -396,6 +414,11 @@ export async function withNodeRunPlace<T>(input: {
         ...(input.needs === undefined ? {} : { needs: input.needs }),
       });
       const startedAt = new Date();
+      const resources = await watchUndeclaredResources({
+        resourceLocks: taken.resourceLocks,
+        needs: input.needs ?? [],
+        report,
+      });
       let measured: { startedAt: Date; finishedAt: Date } | null = null;
       const work = async () => {
         const named = await runNamedEnvironment({
@@ -411,6 +434,7 @@ export async function withNodeRunPlace<T>(input: {
             wrapper: taken.wrapper,
             scope,
             memoryMb: taken.memoryMb,
+            ...(taken.description ? { description: taken.description } : {}),
             environment: runPlaceEnvironment(taken.held, grantedAdditions, named),
             signal: interrupted.signal,
           });
@@ -431,14 +455,17 @@ export async function withNodeRunPlace<T>(input: {
               kind: input.kind ?? null,
               project: taken.project ?? outerProgress?.project ?? null,
               actor: taken.actor ?? null,
-              task: input.task ?? null,
+              ...firstAndMoreTasks(taken.description?.tasks ?? input.task),
+              ...input.facts,
               queuedAt,
+              waited: taken.waited ?? null,
               environment: input.deps?.ambientEnvironment ?? Bun.env,
               cwd,
               scopeUnit: scope?.unit ?? null,
               command,
               shortPlace: taken.shortPlace ?? false,
               outOfTurn: taken.outOfTurn ?? null,
+              undeclaredResources: () => resources?.read() ?? null,
               startedAt,
             }
           : null,
@@ -449,7 +476,7 @@ export async function withNodeRunPlace<T>(input: {
           report,
         },
         () => stopRunScopeAfter(scope, work, input.deps?.stop),
-      );
+      ).finally(() => resources?.stop());
       /* A place a test scripted has no scope systemd started: its journal is read only when asked. */
       const scopeMemory =
         input.deps?.scopeMemory ?? (input.deps?.take === undefined ? {} : null);

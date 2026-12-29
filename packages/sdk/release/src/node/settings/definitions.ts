@@ -4,9 +4,11 @@ import {
   type ProgramSettings,
 } from 'stitchkit/program';
 import { DEFAULT_ISSUED_DEPLOYMENT_BASE } from '../../deployment/root-registry-file.ts';
+import { DELIVERY_WAIT_LIMIT_MINUTES } from '../../run/delivery-turn-limit.ts';
 import { type NodeSettingChecks, UNCHECKED_NODE_SETTINGS } from './checks.ts';
 import {
   DEFAULT_BUILD_DIRECTORY_QUOTA_GB,
+  DEFAULT_RELEASE_INSTALL_CACHE_LIMIT_GB,
   NODE_SETTING_SCHEMAS,
   type NodeSettingSchemas,
   type NodeSettings,
@@ -49,6 +51,12 @@ export function defineNodeSettings(input: {
         changes:
           'How many runs known to take up to 3 minutes may work beside the full places, and go before long ones in the queue. 0: they wait in turn',
       },
+      'delivery-wait-limit': {
+        schema: NODE_SETTING_SCHEMAS['delivery-wait-limit'],
+        default: DELIVERY_WAIT_LIMIT_MINUTES,
+        changes:
+          'After how many minutes in the queue a run takes the next place before a delivery that goes first (devkit delivery start --first)',
+      },
       'run-budget': {
         schema: NODE_SETTING_SCHEMAS['run-budget'],
         changes:
@@ -72,6 +80,12 @@ export function defineNodeSettings(input: {
       'install-cache': {
         schema: NODE_SETTING_SCHEMAS['install-cache'],
         changes: 'The package cache of Bun that runs share',
+      },
+      'release-install-cache-limit': {
+        schema: NODE_SETTING_SCHEMAS['release-install-cache-limit'],
+        default: DEFAULT_RELEASE_INSTALL_CACHE_LIMIT_GB,
+        changes:
+          'Gigabytes of the disk the packages kept between local checks and release builds may take. Past it they are removed, and the next install downloads them again',
       },
       'queue-folder': {
         schema: NODE_SETTING_SCHEMAS['queue-folder'],

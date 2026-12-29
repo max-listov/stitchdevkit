@@ -122,6 +122,20 @@ function rootOfProcess(
   return null;
 }
 
+/** Those of `pids` that `root` started, itself among them, directly or through others. */
+export async function processesUnder(
+  root: number,
+  pids: readonly number[],
+): Promise<Set<number>> {
+  if (!isProcessTreeMemorySupported()) return new Set();
+  const parents =
+    process.platform === 'linux'
+      ? await linuxProcessParents()
+      : parsePsProcessTable(await readPsProcessTable()).parents;
+  const roots = new Set([root]);
+  return new Set(pids.filter((pid) => rootOfProcess(pid, roots, parents) !== null));
+}
+
 /** The processes whose parent is `parent`. */
 export async function childProcessIds(
   parent: number,

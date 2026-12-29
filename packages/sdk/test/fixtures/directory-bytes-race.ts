@@ -18,9 +18,20 @@ try {
   await native.writeFile(path.join(queued, 'two'), 'defgh');
   await native.writeFile(path.join(outside, 'external'), new Uint8Array(4096));
   let swapped = false;
+  let walks = 0;
+  /* `measured-again` replaces the directory once, `replaced-at-every-walk` puts it back before each walk. */
+  const scenario = Bun.argv[2];
   mock.module('node:fs', () => ({
     ...nativeSync,
     readdirSync: (...args: Parameters<typeof nativeSync.readdirSync>) => {
+      if (args[0] === inside) {
+        walks += 1;
+        if (swapped && scenario === 'replaced-at-every-walk') {
+          nativeSync.unlinkSync(queued);
+          nativeSync.renameSync(`${queued}.retained`, queued);
+          swapped = false;
+        }
+      }
       if (args[0] === queued && !swapped) {
         swapped = true;
         nativeSync.renameSync(queued, `${queued}.retained`);
@@ -30,16 +41,19 @@ try {
     },
   }));
   // biome-ignore lint/plugin: Isolated native race controls require owner initialization after the IO hook.
-  const { measureDirectoryBytes } = await import('../../src/directory-bytes.ts');
+  const { measureDirectoryBytes, measureLiveDirectoryBytes } = await import(
+    '../../src/directory-bytes.ts'
+  );
   let outcome:
     | { status: 'measured'; bytes: number }
     | { status: 'refused'; reason: string; cause: string };
   try {
     outcome = {
       status: 'measured',
-      bytes: await measureDirectoryBytes(inside, {
-        mode: Bun.argv[2] === 'live' ? 'live' : 'stable',
-      }),
+      bytes:
+        scenario === 'live' || scenario === 'stable'
+          ? await measureDirectoryBytes(inside, { mode: scenario })
+          : await measureLiveDirectoryBytes(inside),
     };
   } catch (error) {
     outcome = {
@@ -55,6 +69,7 @@ try {
     JSON.stringify({
       outcome,
       swapped,
+      walks,
       linked: (await native.lstat(queued)).isSymbolicLink(),
     }),
   );

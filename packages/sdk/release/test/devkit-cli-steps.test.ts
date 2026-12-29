@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { runProcess, spawnUnderTest } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
+import { taskBacklog } from '../../quality/test/fixtures/task-backlog.ts';
 import { currentProcessEnvironment } from '../../src/command.ts';
 import { DEVKIT_STEP_SPECS } from '../src/cli/cli-step-specs.ts';
 import { resolveDevkitOperation, shouldSkipDevkitStep } from '../src/cli/cli-steps.ts';
@@ -649,6 +650,34 @@ await runTerminalCli({
       state: 'refused',
       code: 'QUALITY_CHECK_FAILED',
     });
+  });
+
+  test('a backlog check that found something did its work, and one that could not run is refused', async () => {
+    const { root: dir, tasks, create } = await taskBacklog();
+    await create('one-format');
+    await writeFile(path.join(dir, 'package.json'), '{"name":"tasks","private":true}');
+    await symlink(path.join(REPO_ROOT, 'node_modules'), path.join(dir, 'node_modules'));
+    const ended = async (name: string) => {
+      const file = path.join(dir, `${name}.jsonl`);
+      const { exitCode, stdout } = await runDevkit(['quality', 'backlog'], dir, file);
+      return { exitCode, said: stdout, step: (await readStepLines(file)).at(-1) };
+    };
+    expect(await ended('clean')).toMatchObject({
+      said: expect.stringContaining('✅ backlog contract'),
+      exitCode: 0,
+      step: { state: 'succeeded', main: '0 findings' },
+    });
+
+    const task = '---\nstatus: done\ntitle: A row\n---\n';
+    await writeFile(path.join(tasks, 'inbox/2026-01-01-a-row.md'), task);
+    const found = await ended('found');
+    expect(found).toMatchObject({ exitCode: 1, step: { state: 'succeeded' } });
+    expect(String(found.step?.main)).toMatch(/^[1-9]\d* findings?$/u);
+
+    await writeFile(path.join(dir, '.passport.json'), '{');
+    const broken = await ended('broken');
+    expect(broken.exitCode).not.toBe(0);
+    expect(broken.step?.state).toBe('refused');
   });
 
   test('devkit process list writes list summary matching JSON entries', async () => {

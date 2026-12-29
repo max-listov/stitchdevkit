@@ -25,6 +25,7 @@ import {
   DevStandProfilesListSchema,
   LoopbackReadinessUrlSchema,
 } from './platform-schemas.ts';
+import { DevStandReloadSchema, reloadIssues } from './reload-contract.ts';
 import {
   DevStandDependencySchema,
   DevStandJobSchema,
@@ -331,6 +332,8 @@ export const DevStandRoleSchema = z
     dependsOn: z.array(DevStandDependencySchema).max(32).optional(),
     memoryPause: DevStandMemoryPauseSchema.optional(),
     readiness: DevStandReadinessSchema.optional(),
+    /** The role goes on answering while its code is edited (`reload-supervisor.ts`). */
+    reload: DevStandReloadSchema.optional(),
     /** The role runs to its end when the stand comes up, as a migration does (`role-dependencies.ts`). */
     job: DevStandJobSchema.optional(),
     /** The role runs on a schedule instead of running continuously (`scheduled-role.ts`). */
@@ -430,6 +433,7 @@ export const DevStandDeclarationSchema = z
       ...platformAndProfileIssues(declaration.id, declaration.roles),
       ...scheduledDevStandRoleIssues(declaration.roles),
       ...dependencyIssues(declaration.roles),
+      ...reloadIssues(declaration.roles),
     ])
       ctx.addIssue({ code: 'custom', ...issue });
 

@@ -16,6 +16,12 @@ import {
   NodeReleaseRecoverySchema,
   type NodeReleaseStage,
 } from './contract.ts';
+import {
+  deriveReleaseLinks,
+  normalizeConfirmedReleaseUrl,
+  normalizeRepositorySlug,
+  withDerivedReleaseLinks,
+} from './release-links.ts';
 
 /*
  * What a release is remembered by, read field by field. An event is read by several generations of DevKit,
@@ -27,12 +33,26 @@ const optional = <T extends z.ZodType>(schema: T) =>
 
 const NotesSchema = z.object({ status: z.literal('declared'), text: z.string().min(1) });
 const ContentSchema = z.object({
+  repositoryId: optional(z.string().min(1).max(256)),
   units: z.array(
     z.object({
       unit: z.object({ id: z.string().min(1) }),
       version: z.string().min(1),
       summary: optional(z.string().min(1)),
       notes: optional(NotesSchema),
+    }),
+  ),
+});
+const EvidenceSchema = z.object({
+  release: optional(z.string().min(1)),
+  coordination: optional(
+    z.object({
+      registry: optional(
+        z.object({
+          state: optional(z.string().min(1)),
+          url: optional(z.string().min(1)),
+        }),
+      ),
     }),
   ),
 });
@@ -88,6 +108,8 @@ const PayloadSchema = z.object({
   timing: optional(ReleaseTimingBreakdownSchema),
   plannedStages: optional(z.array(z.string().min(1))),
   cwd: optional(z.string().min(1).max(4096)),
+  repository: optional(z.string().min(1).max(256)),
+  evidence: optional(EvidenceSchema),
 });
 type Payload = z.infer<typeof PayloadSchema>;
 
@@ -228,6 +250,22 @@ function textsOf(
   };
 }
 
+function releaseUrlFromEvidence(evidence: Payload['evidence']): string | null {
+  if (evidence === null) return null;
+  if (evidence.coordination !== null) {
+    const registry = evidence.coordination.registry;
+    return registry?.state === 'published'
+      ? normalizeConfirmedReleaseUrl(registry.url)
+      : null;
+  }
+  return normalizeConfirmedReleaseUrl(evidence.release);
+}
+
+/** Additional verified context resolved alongside a journal event (for example from a checkout passport). */
+export interface FoldReleaseContext {
+  readonly repository?: string | null;
+}
+
 /**
  * A release this machine recorded, with what it did not say itself taken from a record handed over: a journal
  * may have lost its first events, or never have told why. What it did say stands.
@@ -239,7 +277,7 @@ export function fillInRelease(
   const either = <T>(said: readonly T[], told: readonly T[]): T[] => [
     ...(said.length > 0 ? said : told),
   ];
-  return {
+  return withDerivedReleaseLinks({
     ...own,
     version: own.version ?? handed.version,
     tag: own.tag ?? handed.tag,
@@ -258,10 +296,16 @@ export function fillInRelease(
     ...(own.cwd !== undefined || handed.cwd !== undefined
       ? { cwd: own.cwd ?? handed.cwd ?? null }
       : {}),
+    ...(own.repository !== undefined || handed.repository !== undefined
+      ? { repository: own.repository ?? handed.repository ?? null }
+      : {}),
+    ...(own.releaseUrl !== undefined || handed.releaseUrl !== undefined
+      ? { releaseUrl: own.releaseUrl ?? handed.releaseUrl ?? null }
+      : {}),
     purpose: own.purpose ?? handed.purpose,
     contents: either(own.contents, handed.contents),
     workItems: either(own.workItems, handed.workItems),
-  };
+  });
 }
 
 const RELEASE_EVENT = /^release\.(?:lifecycle|verified|publication)\/v[1-9][0-9]*$/u;
@@ -278,7 +322,17 @@ export function foldReleaseEvent(
   previous: NodeReleaseRecord | null,
   record: ObservationJournalRecord,
   attempt: RecordedAttempt | null = null,
+  context: FoldReleaseContext = {},
 ): NodeReleaseRecord {
+  if (
+    previous !== null &&
+    !UNFINISHED.has(previous.outcome) &&
+    Date.parse(record.occurredAt) < Date.parse(previous.updatedAt)
+  ) {
+    /* Replaying an older event of an already-finished release fills in missing metadata without regressing state. */
+    const earlier = foldReleaseEvent(null, record, attempt, context);
+    return fillInRelease(previous, earlier);
+  }
   const payload = PayloadSchema.parse(record.payload);
   const outcome = outcomeOf(record, payload, previous);
   const at = record.occurredAt;
@@ -300,6 +354,21 @@ export function foldReleaseEvent(
   const texts = textsOf(payload, previous);
   const actor = knownActor(previous?.actor ?? undefined, payload.actor ?? undefined);
   const kind = 'registry' in record.observation ? 'publication' : 'deployment';
+  const tag = payload.tag ?? previous?.tag ?? null;
+  const links = deriveReleaseLinks({
+    kind,
+    identity: record.observation,
+    outcome,
+    tag,
+    repository:
+      normalizeRepositorySlug(payload.repository) ??
+      normalizeRepositorySlug(payload.releaseContent?.repositoryId) ??
+      normalizeRepositorySlug(context.repository) ??
+      normalizeRepositorySlug(previous?.repository),
+    releaseUrl:
+      releaseUrlFromEvidence(payload.evidence) ??
+      normalizeConfirmedReleaseUrl(previous?.releaseUrl),
+  });
   const stages = measuredStages(
     stagesOf(
       previous?.stages ?? [],
@@ -319,7 +388,7 @@ export function foldReleaseEvent(
       texts.contents[0]?.version ??
       previous?.version ??
       null,
-    tag: payload.tag ?? previous?.tag ?? null,
+    tag,
     sha: record.sha,
     previousSha: payload.previousSha ?? previous?.previousSha ?? null,
     command: payload.command ?? previous?.command ?? null,
@@ -356,6 +425,8 @@ export function foldReleaseEvent(
         : { state: payload.recovery, reasons: payload.recoveryReasons ?? [] },
     commitSubject: previous?.commitSubject ?? null,
     cwd: payload.cwd ?? previous?.cwd ?? null,
+    repository: links.repository,
+    releaseUrl: links.releaseUrl,
     ...texts,
   };
 }

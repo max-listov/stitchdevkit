@@ -1,5 +1,6 @@
 import type { RunWorkKind } from '../../../src/run-progress-contract.ts';
 import { verifyHeldQueueRun } from '../run/held-queue-run.ts';
+import type { RunTasks } from '../run/run-description.ts';
 import { heldNodeRun } from './held-run.ts';
 import { RUN_WAIT_SECONDS_MAX } from './run-place-args.ts';
 import { runInNodePlace } from './run-place-command.ts';
@@ -50,8 +51,8 @@ export async function admitScriptRun(
   input: {
     label: string;
     kind: RunWorkKind;
-    /** The task the run is for, as the caller names it; written beside the place for observers. */
-    task?: string;
+    /** The task the run is for, as the caller names it, or every one of them; written beside the place for observers. */
+    task?: RunTasks;
     /** Optional smaller memory ceiling in MiB (bounded by the node envelope policy). */
     memoryMb?: number;
     /** The script to run again: usually `import.meta.path`. */

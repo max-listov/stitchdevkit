@@ -56,7 +56,7 @@ function namesOf(node: SemanticNode): Set<string> {
 }
 
 /** The children whose text is data of the program: not a key, a type, or a text being looked for. */
-function readableChildren(node: SemanticNode): SemanticNode[] {
+function readableChildren(node: SemanticNode): readonly SemanticNode[] {
   if (node.type.startsWith('TSLiteral')) return [];
   if (node.type === 'BinaryExpression' && EQUALITY.has(String(node.operator)))
     return semanticChildren(node).filter((child) => child.type !== 'Literal');

@@ -11,6 +11,7 @@ import {
   orNullWhenAbsent,
   readdirOrEmpty,
 } from '../../../src/fs-presence.ts';
+import { keepFileOpen } from '../../../src/held-file.ts';
 import { kernelFlock } from '../../../src/kernel-flock.ts';
 import { nodeTargetRoot, underNodeRoot } from '../../../src/node-target-root.ts';
 import { osAccountOf } from '../../../src/os-account.ts';
@@ -177,7 +178,9 @@ export async function registerNamedRun(
     throw error;
   }
   const held = handle;
+  const letGo = keepFileOpen(held);
   return async () => {
+    letGo();
     await held.close();
     await removeNamedRunRecord(directory, id);
   };

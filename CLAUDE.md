@@ -282,8 +282,9 @@ release.
 Memory for a heavy run belongs to the node run admission, not to the release: the gates take it like
 any heavy run (`packages/sdk/release/src/node/memory/run-headroom.ts`). A run that has the node's place
 and is short of memory pauses the systemd stands the machine names in the setting `pause-stands` and reads the node
-once more. Still short, it gives the stands back at once; it waits when another run holds the memory,
-and refuses at once when nothing waiting could free it. No setting, nothing is paused.
+once more. Still short, it gives the stands back at once and waits when another run holds the memory. When none does,
+it measures for 30 s more with the stands paused, because a compiler outside the queue gives its memory back in
+seconds, and then gives them back and refuses. No setting, nothing is paused.
 
 Paused stands start again when the run ends, whatever the outcome; each pause and return is a line
 of the run's output. Each pause is recorded under the node's run admission root before the first
@@ -427,8 +428,12 @@ from the provider status, then run the release again; the stages already done ar
 - A test that judges the content of the tree takes its file list from Git
   (`git ls-files --cached --others --exclude-standard`) and skips binaries by a NUL byte, not
   from a `readdir` walk: the gates run tests beside builds that leave ignored files in
-  `packages/` for a moment (`.<n>.bun-build`, a compiled binary with ICU data in it), and a
-  walk reads them. A zone-name scan once reddened a release that way, on a file no commit holds.
+  `packages/` for a moment, and a walk reads them. A zone-name scan once reddened a release that
+  way, on a compiled binary no commit holds.
+- A test compiles a program through `compileProgram` (`packages/sdk/release/test/fixtures/compile-program.ts`).
+  Bun writes its half-made `.<hash>.bun-build` into the working directory, so a build started where the
+  test stands leaves a hundred megabytes in the repository when it is stopped. The rule
+  `program-compiled-in-place` refuses it, and `*.bun-build` is not in `.gitignore`, so a leak shows.
 - Never assert a ratio between two live wall-clock measurements. State the absolute budget
   the assertion protects and compare against that: a warm-path gate once demanded that
   capture, restore and generate finish within 187ms because it was written as

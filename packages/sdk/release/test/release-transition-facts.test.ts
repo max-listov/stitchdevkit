@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, symlink } from 'node:fs/promises';
+import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { commit, git } from '../../../../test/fixtures/git.ts';
 import { ReleaseTransitionSchema } from '../../src/release-transition.ts';
 import { summarizeAvailabilitySamples } from '../src/release/availability.ts';
 import { failedReleaseResult } from '../src/release/result.ts';
@@ -130,16 +131,23 @@ test('operator launch evidence is fenced by invocation and exact source, never b
 
 test('a real packed source gate failure delivers candidate and the predecessor, with identical measured availability', async () => {
   const fixture = await createLoopbackDeployFixture({ failGate: true, sourceGate: true });
+  /* The plan is judged beside the source gates, so the release needs a predecessor Git knows. */
+  const before = fixture.sha;
+  await writeFile(path.join(fixture.projectRoot, 'NEXT'), 'next\n');
+  await git(fixture.projectRoot, 'add', 'NEXT');
+  await commit(fixture.projectRoot, 'next release');
+  await git(fixture.projectRoot, 'push', '-q', 'origin', 'main');
+  const sha = await git(fixture.projectRoot, 'rev-parse', 'HEAD');
   const invocationId = randomUUID();
-  await mkdir(path.join(fixture.runtimeRoot, 'releases', BEFORE), { recursive: true });
-  await symlink(path.join('releases', BEFORE), path.join(fixture.runtimeRoot, 'current'));
+  await mkdir(path.join(fixture.runtimeRoot, 'releases', before), { recursive: true });
+  await symlink(path.join('releases', before), path.join(fixture.runtimeRoot, 'current'));
   let error: unknown;
   try {
     await executeDeployTransport({
       config: fixture.config,
-      sha: fixture.sha,
+      sha,
       invocationId,
-      activeSha: BEFORE,
+      activeSha: before,
       plan: loopbackReleasePlan,
       mode: 'direct',
       startedAt: new Date(),
@@ -166,7 +174,7 @@ test('a real packed source gate failure delivers candidate and the predecessor, 
   expect(error.outcome).toBeUndefined();
   const failed = failedReleaseResult({
     command: 'deploy',
-    sha: fixture.sha,
+    sha,
     invocationId,
     transport: 'direct',
     startedAt: new Date(),
@@ -179,7 +187,7 @@ test('a real packed source gate failure delivers candidate and the predecessor, 
   const concluded = await concludeReleaseTransition({
     config,
     result: failed,
-    servingBefore: BEFORE,
+    servingBefore: before,
     executables: fixture.executables,
   });
   expect(concluded.transition?.failedStage).toBe('candidate');
@@ -200,7 +208,7 @@ test('a real packed source gate failure delivers candidate and the predecessor, 
   const delivered = await concludeReleaseTransition({
     config,
     result: { ...failed, invocationId: measuredId, serviceAvailability: measured },
-    servingBefore: BEFORE,
+    servingBefore: before,
     executables: fixture.executables,
   });
   expect(delivered.transition?.serviceAvailability).toEqual(measured);

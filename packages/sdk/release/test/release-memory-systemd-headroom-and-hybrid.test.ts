@@ -108,7 +108,7 @@ describe('release-memory/v1 systemd stand headroom, recovery, and adoption orche
       otherRunsActive: false,
       report: () => {},
       measure: async () => ({ availableMemoryBytes: 4 * GIB, freeDiskBytes: 20 * GIB }),
-      deps: { systemd: sys.systemd },
+      deps: { systemd: sys.systemd, shortage: { outlastMs: 20, everyMs: 5 } },
     });
     expect(refused.status).toBe('refused');
     if (refused.status === 'refused') {

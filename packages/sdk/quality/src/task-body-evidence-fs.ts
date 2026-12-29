@@ -259,7 +259,8 @@ export async function inspectEvidencePaths(input: {
   taskNames?: ReadonlySet<string>;
   /**
    * The checkout of the paired source repository, when it was found: a path the workspace does
-   * not own is checked there, against its tree and its history, instead of passed over.
+   * not own is checked there, against its tree and its history, and then in the workspace itself,
+   * instead of passed over.
    */
   sourceCheckout?: { readonly root: string; readonly repositoryId: string };
   vocabulary: DocumentVocabulary;
@@ -294,12 +295,15 @@ export async function inspectEvidencePaths(input: {
         }
         const resolution = await resolver.resolve(candidate);
         if (resolution.status === 'package') continue;
+        /* The workspace keeps scripts and tests of its own, under the same folder names as its source. */
+        if (await presentIn(realRoot, candidate)) continue;
+        if ((await localResolver.resolve(candidate)).status === 'package') continue;
         findings.push({
           file: input.file,
           line: field.line,
           token: candidate,
           reason: 'evidence-paths-exist',
-          hint: `\`${labelWithColon(input.vocabulary, expected)}\` cites \`${candidate}\`, which the paired source repository ${source.repositoryId} neither holds in its checkout (${source.root}) nor in its Git history${describeUnresolvedPath(resolution)}. Cite the file or test the work made, under the name it has there`,
+          hint: `\`${labelWithColon(input.vocabulary, expected)}\` cites \`${candidate}\`, which the paired source repository ${source.repositoryId} neither holds in its checkout (${source.root}) nor in its Git history${describeUnresolvedPath(resolution)}, and this repository does not hold it either. Cite the file or test the work made, under the name it has there`,
           repairable: false,
         });
         continue;

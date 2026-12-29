@@ -155,7 +155,13 @@ test('a selective run, a smaller budget and explicit worker counts retain the se
   expect(isolated.CLAUDECODE).toBeUndefined();
   expect(isolated.PATH).toBe('/usr/bin');
   const run = isolatedTestEnvironment({}, '/scratch');
-  expect([run.BUN_JSC_useFTLJIT, run.BUN_JSC_numberOfGCMarkers]).toEqual(['false', '1']);
+  expect([
+    run.BUN_JSC_useFTLJIT,
+    run.BUN_JSC_numberOfGCMarkers,
+    run.BUN_JSC_useConcurrentJIT,
+  ]).toEqual(['false', '1', 'false']);
+  // The Go collector is off only under a limit: without one a compiler would take all the memory.
+  expect([run.GOGC, run.GOMEMLIMIT]).toEqual(['off', '2200MiB']);
   // A value the operator exports is kept, and outside a run nothing is set.
   const chosen = isolatedTestEnvironment({ BUN_JSC_useFTLJIT: 'true' }, '/scratch');
   expect(chosen.BUN_JSC_useFTLJIT).toBe('true');

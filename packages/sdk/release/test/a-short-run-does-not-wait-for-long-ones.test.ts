@@ -184,6 +184,7 @@ describe('the order of the line', () => {
     short: usualSeconds !== null && usualSeconds <= SHORT_RUN_SECONDS,
     whyLong: null,
     passed,
+    deliveries: [],
   });
   const order = (
     waiters: ReturnType<typeof waiting>[],
@@ -527,6 +528,7 @@ test('a short run takes a free place before a raised project, three times at mos
     usualMs: 60_000,
     short: true,
     whyLong: null,
+    deliveries: [],
   };
   const short = { places: 0, memoryRefusal: async () => null };
   const node = { stateRoot, now, ...probe };
@@ -538,6 +540,7 @@ test('a short run takes a free place before a raised project, three times at mos
     usualMs: 1_800_000,
     short: false,
     whyLong: '3 of the last 3 runs of this command took over 3 min',
+    deliveries: [],
   });
   for (let run = 0; run < SHORT_RUNS_BEFORE_LONG; run += 1) {
     const lint = await wait('lint', 9_002 + run);
@@ -558,6 +561,65 @@ test('a short run takes a free place before a raised project, three times at mos
   granted(await ask('gate', gate.waitId));
   await gate.leave();
   expect(await readRunExpected(stateRoot, gate.waitId)).toBeNull();
+});
+
+test('the queue counts a run that outlasted the short place as the admission does', () => {
+  const minute = 60_000;
+  const holder = (label: string, elapsedMs: number, shortPlace: boolean) => ({
+    id: '00000000-0000-4000-8000-000000000000',
+    label,
+    pid: 1234,
+    project: null,
+    admittedAt: new Date(BEGAN - elapsedMs).toISOString(),
+    memoryMb: 512,
+    scope: null,
+    launchedBy: null,
+    kind: 'test',
+    initiator: null,
+    actor: null,
+    outOfTurn: null,
+    raised: null,
+    shortPlace,
+    usualMs: 30_000,
+    task: null,
+  });
+  const lines = (elapsedMs: number) =>
+    renderNodeQueue(
+      NodeQueueSnapshotSchema.parse({
+        status: 'ok',
+        observedAt: new Date(BEGAN).toISOString(),
+        concurrentRuns: 1,
+        shortPlaces: 1,
+        holders: [holder('check', elapsedMs, true)],
+        waiters: [],
+        raises: [],
+      }),
+    );
+  expect(lines(3 * minute)[0]).toBe('run places: 0 of 1 held');
+  expect(lines(3 * minute)[1]).toEndWith(', in the short place');
+  expect(lines(3 * minute + 1)[0]).toBe('run places: 1 of 1 held');
+  expect(lines(3 * minute + 1)[1]).toEndWith(
+    ', counted as a long one: it outlasted the 3 min of the short place',
+  );
+
+  const waitsOf = (
+    holders: { usualMs: number; elapsedMs: number; shortPlace: boolean }[],
+    short: boolean,
+  ) =>
+    estimateRunWaits({
+      concurrentRuns: 1,
+      shortPlaces: 1,
+      holders,
+      waiters: [{ usualMs: minute, short }],
+    });
+  const outlasted = { usualMs: 10 * minute, elapsedMs: 4 * minute, shortPlace: true };
+  const ordinary = { usualMs: 9 * minute, elapsedMs: 0, shortPlace: false };
+  /* The long run waits for it; a short one goes beside it, unless the node is over its number. */
+  expect(waitsOf([outlasted], false)).toEqual([6 * minute]);
+  expect(waitsOf([outlasted], true)).toEqual([0]);
+  expect(waitsOf([ordinary, outlasted], true)).toEqual([6 * minute]);
+  /* The control: inside the limit it holds no ordinary place. */
+  expect(waitsOf([{ ...outlasted, elapsedMs: 2 * minute }], false)).toEqual([0]);
 });
 
 test('a run that outlasts the short place is counted as a long one, and never adds to the load', async () => {

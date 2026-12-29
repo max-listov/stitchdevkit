@@ -134,11 +134,13 @@ const count = z.number().int().positive();
 export const NODE_SETTING_SCHEMAS = {
   places: count.optional(),
   'short-places': z.number().int().min(0).max(8),
+  'delivery-wait-limit': z.number().int().min(1).max(1_440),
   'run-budget': RunBudgetSchema.optional(),
   'run-slice': RunSliceSchema.optional(),
   'run-oom-score': z.number().int().min(0).max(1000).optional(),
   'run-disk-reserve': z.number().int().nonnegative().optional(),
   'install-cache': AbsolutePathSchema.optional(),
+  'release-install-cache-limit': count,
   'queue-folder': AbsolutePathSchema.optional(),
   priorities: z.record(z.string().min(1), z.number().int().min(1).max(100)),
   'resource-locks': ResourceLocksSettingSchema,
@@ -178,6 +180,12 @@ export type NodeSettingSchemas = typeof NODE_SETTING_SCHEMAS;
 export type NodeSettings = {
   readonly [N in keyof NodeSettingSchemas]: z.output<NodeSettingSchemas[N]>;
 };
+
+/**
+ * What the packages kept between disposable installs may take when the node names no limit. Seven lockfiles
+ * of different projects were measured at 2.3 GB.
+ */
+export const DEFAULT_RELEASE_INSTALL_CACHE_LIMIT_GB = 2;
 
 /** The quota of a build directory when neither the project nor the node names one. */
 export const DEFAULT_BUILD_DIRECTORY_QUOTA_GB = 20;

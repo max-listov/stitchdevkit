@@ -1,15 +1,19 @@
 ---
 title: Task cards
-description: One function that turns the text of a task into a card, a reader that takes the cards of a repository from its folder, and the rules for who does a task and what still holds it
+description: One function that turns the text of a task into a card, a reader that takes the cards of a repository from its folder, the command that moves a task, and the rules for who does a task and what still holds it
 type: architecture
 status: active
 created: 2026-12-24 17:58 +04:00
-updated: 2026-12-24 17:58 +04:00
+updated: 2026-12-29 05:52 +04:00
 participants:
   - role: authored
     harness: Claude Code
     model: Opus 5.6
     at: 2026-12-24 17:58 +04:00
+  - role: edited
+    harness: Claude Code
+    model: Opus 5.6
+    at: 2026-12-28 21:10 +04:00
 ---
 
 # Task cards
@@ -84,23 +88,151 @@ and a declared one still wins.
 The newest `implemented` or `led` row of `participants`. `authored`, `edited`, `validated` and
 `handed-over` do not make an executor. The answer is `null` when that newest row is a person or carries
 no address: an older session does not answer for work that has left it. `address` is as written, and
-`session` is it without the marker of a subagent. The limit of tasks in progress
+`session` is it without the marker of a subagent. Two sessions are compared by `sessionKeyOf`, because one
+session may be written under two names with one permanent id. The limit of tasks in progress
 (`maxInProgressPerAddress`) counts by the same function.
 
 ## What still holds the task
 
-`taskWaits` reads six fields of a card (`TaskWaitSubject`), so a catalogue that keeps tasks in a shape of
+`taskWaits` reads seven fields of a card (`TaskWaitSubject`), so a catalogue that keeps tasks in a shape of
 its own passes only those. What a card cannot know comes from the caller: `now`, `taskOf(ref)` and
 `publicationOf(requirement)`. Each wait has a `state` and the `reason` for it.
 
 | State | When |
 |---|---|
-| `holds` | the task before it is open or frozen, or what it requires is not published; an entry of `waiting-on` |
+| `holds` | the task before it is open or frozen, or what it requires is not published; an entry of `waiting-on`; a run of `checked-by` that has not answered |
 | `released` | the task before it is closed, and everything required is published; an event whose `until` has passed |
 | `unknown` | the task before it was not found, the reference names no task, the publication is not known, or the entry cannot be read |
 
 A term on a person or a session is a wish, so it releases nothing. A date in `until` lasts through that
 day in UTC. A task in `done` or `icebox` waits for nothing.
+
+## Moving a task
+
+`devkit task` changes the folder of a task, its `status`, dates, journal and items together, or nothing:
+
+| Command | What it does | Refused when |
+|---|---|---|
+| `new <name> --title … --description … --category … --priority …` | writes a dated and signed task into `inbox`, its text from `--text <file>` or `--text -` | the backlog check would refuse the text |
+| `take <task>` | → `in-progress`; its `waiting-on` goes, and so do `defrost` and `because` of a frozen task | another session does it (`--take-over` when that one gave it up) |
+| `hold <task> --for <who>:<what>` or `--after <task>` | → `planned`, with the reason in `waiting-on` or `depends-on` | no reason is given |
+| `done <task>` | → `done`, with `completed` | an item or a step under it is open, in any section; or the backlog check would refuse the closed text. Each is named |
+| `freeze <task> --reason … --until …` | → `icebox`, with `because` and `defrost` | one of the two is missing |
+| `check <task> --run <label>` | leaves it in `in-progress` and writes `checked-by`: its code is written and waits for that run | the task is not in work, or a named item is closed |
+| `settle`, `delivered` | the result of ended runs, and what is installed: the two sections below | |
+| `tick <task> <item> <evidence> …` | closes items and writes the evidence under each | the item is not open, or its evidence is a placeholder |
+| `show <task>`, `list [--all]` | the items with their names (`p1`, `a2`, and `o3` for one outside the two lists); the open tasks of this session, or of everybody | |
+
+A task is named by its file name, a part of it that one task has, or its path, and is looked for in every checkout
+of the project the command runs in. A new one goes to the private working checkout where the project has one.
+
+- **Who signs** comes from the session. What it does not say is given with `--as`; a session that says nothing is
+  refused, and an unknown model is written as unknown.
+- **The journal** gets a row when it does not say yet who does the work. The session that took a task puts it off,
+  ticks and closes it without another row; `updated` has the time.
+- **Two sessions** that take one task wait for each other on the lock of the document. The second is told who has it.
+- **The text is judged before a byte is written**, by the rules of the backlog check. A process killed during the
+  move leaves one file.
+- **Open work is refused everywhere.** A repository dates its rules (`taskBodySince`, `taskEvidenceSince`), and an
+  older task owes them nothing; `done` refuses its open items all the same. Without `rules.vocabulary` the lists
+  cannot be told apart: `show` says so, and `tick` and `done` are refused.
+- **Live numbers become words** when a task is closed: what each is now, without its link
+  ([document-media.md](./document-media.md#live-numbers)).
+- **A move puts the fields of the header** in the order the repository declares.
+- The Git index is not touched. Exit code 1 is a refusal, 2 a command that was not understood; `--json` prints
+  `devkit-task/v1`.
+
+## Written, checked, delivered
+
+Three facts of a task, and only the second is a stage:
+
+| Fact | Where it is | Who writes it |
+|---|---|---|
+| its code is written and waits for a check | `checked-by` in the header; `taskWorkState` of the card is `checking` | whoever does the task, with `devkit task check` |
+| it is done: written and checked | the folder `done` | the run that checked it, or `devkit task done` |
+| it is in what a person has installed | `docs/deliveries/<product>.<machine>.json` | the installer, with `devkit task delivered --from` |
+
+Neither a release nor an installation keeps a task open. Delivering a batch is one task of its own.
+
+### A task that waits for a run
+
+```bash
+devkit task check fix-the-row --run app-check --parts names,freeze
+```
+
+```yaml
+checked-by:
+  - run: app-check
+    parts:
+      - names
+      - freeze
+    items:
+      - The row keeps its width while the window is resized
+    since: 2026-01-31 10:00:05 +02:00
+```
+
+`run` is the label of `devkit run`. `items` are the open acceptance items unless `--item` names others.
+`taskWorkState` answers `checking` when every open item of the task waits for a run, `returned` when one of the
+runs failed, and `writing` otherwise. A task that is `checking` is outside `maxInProgressPerAddress`.
+
+When a `devkit run` of that label ends, it finds the tasks of the project it runs in that wait for it. Nobody
+lists them in `--task`.
+
+| The run | The task |
+|---|---|
+| every part of the task passed | its items are ticked, with the label, the parts, the time and the id of the run as evidence; with nothing else open it goes to `done` |
+| a part of the task failed | `failed` is written into the entry and the task is `returned`; `devkit task check` asks again |
+| only parts of others failed | the same as passed |
+| its sources are older than `since`, it was stopped, or it did not reach the part | nothing; the run's output says why |
+
+- **Sources.** A run counts when its code was taken at `since` or later. That is its start, or
+  `devkit run --sources-at <instant>` for a run on a build made earlier. Such a run has to say it.
+- **Parts** are steps of the run. One that counts its steps by lines passes a step as soon as the next begins, so a
+  program that goes on after a failure names it with `--progress-failed <regexp>`. Without it a failed run
+  proves no part.
+- **Two runs for one item** close it together: it is ticked by the last of them, with both as evidence.
+- **A run that ended unseen**, killed or started by a program and not by `devkit run`, is read by
+  `devkit task settle`. It may be called at any time and writes no answer twice.
+- The records of runs are those of the machine, so the tasks have to lie in a checkout on it.
+
+### What is installed
+
+The installer says it once, after it put the build in place:
+
+```bash
+./compare-installed | devkit task delivered --from -
+```
+
+```json
+{
+  "schema": "task-delivery/v1",
+  "product": "app", "machine": "desk", "build": "1.2.0-abc",
+  "installedAt": "2026-01-31T10:00:00+02:00",
+  "covers": ["app/Sources/**"],
+  "differs": [{ "path": "app/Sources/Row.swift", "kind": "newer", "copy": 1769846400000, "tree": 1769850000000 }]
+}
+```
+
+`differs` lists the files the build has otherwise than the tree: `newer` in the tree, `other`, `added` to it
+(`copy` is `null`) or `gone` from it (`tree` is `null`). The next delivery of the product to the machine replaces
+the file. It names a machine, so a public repository refuses it.
+
+The same call ends the delivery of the product to that machine that `devkit delivery start` opened, and shows what its
+time went to ([delivery-stages.md](./delivery-stages.md)).
+
+`devkit task delivered` names the closed tasks that are missing. `taskDelivery(card, text, delivery)` answers for one:
+
+| Answer | When |
+|---|---|
+| `not-delivered`, certain | an exact file of its `footprint` differs, and the installed one is older than the task |
+| `not-delivered`, not certain | the file may have been changed by another task: `footprint` names its directory, or only the text of the task names it |
+| `changed-since` | the installed files are from the time of the task, and the tree changed them after it was closed: mostly the work of others, and no sign that the task is missing |
+| `delivered`, certain | none of the files in its `footprint` differ, and it was closed before the build was installed |
+| `delivered`, not certain | the same of the files its text names by their whole path, when it has no `footprint`: it may have changed a file it does not name |
+| `unknown` | everything else: a task that names no file of the product, or whose times cannot be read |
+
+A path written in the text has to agree with the path of the file, directories included. A name that is `gone`
+from one place and `added` to another is one moved file, and the time of the installed one is that of the `gone`.
 
 ## Reading a repository
 

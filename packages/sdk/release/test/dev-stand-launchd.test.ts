@@ -1587,3 +1587,27 @@ test('a port of another program refuses up and restart before launchd is told an
   expect((await upDevStand(request)).readyRoles).toEqual(['api']);
   expect((await restartDevStand(request)).up.readyRoles).toEqual(['api']);
 });
+
+test('a role that reloads is started through its supervisor, which reads its settings from the plist', async () => {
+  const host = await createDarwinStandHost();
+  const declaration = defineDevStand({
+    id: 'mac-demo',
+    roles: [
+      {
+        id: 'api',
+        command: { executable: 'bun', args: ['src/index.ts'] },
+        memoryPause: { mode: 'pausable', reason: 'api' },
+        readiness: { kind: 'http', url: 'http://127.0.0.1:3001', timeoutMs: 5_000 },
+        reload: { watch: ['src'], portVariable: 'PORT' },
+      },
+    ],
+  });
+  const request = { declaration, repoRoot: host.repoRoot, driver: host.driver };
+  expect((await upDevStand(request)).readyRoles).toEqual(['api']);
+  const [file] = await readdir(host.launchdAgentsDir);
+  const plist = await readFile(path.join(host.launchdAgentsDir, file ?? ''), 'utf8');
+  expect(plist).toContain(
+    'node_modules/stitchdevkit/release/src/dev-stand/reload-cli.js</string>',
+  );
+  expect(plist).toContain('<key>DEVKIT_DEV_STAND_RELOAD</key>');
+});

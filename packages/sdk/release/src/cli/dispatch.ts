@@ -1,4 +1,6 @@
+import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
+import path from 'node:path';
 import { CodedError } from '../../../src/coded-error.ts';
 import { currentProcessEnvironment } from '../../../src/command.ts';
 import { InstalledReleaseRefusal } from '../../../src/installed-release-refusal.ts';
@@ -6,6 +8,7 @@ import { loadOnDemand } from '../../../src/load-on-demand.ts';
 import type { StepOutputObserver } from '../../../src/step-output.ts';
 import type { runNodePlaceCli } from '../node/run-place-cli.ts';
 import type { NodeUpdateInput } from '../node/update/update-lifecycle.ts';
+import { passportProjectOf } from '../product/passport-project.ts';
 import type { DevkitStepHandle } from './cli-steps.ts';
 import {
   becomeMachineRunLine,
@@ -150,15 +153,36 @@ const PROJECT_INSTALL_COMMANDS: ReadonlySet<string> = new Set([
   'verify --gate',
 ]);
 
+function insidePackage(directory: string): boolean {
+  for (let current = path.resolve(directory); ; current = path.dirname(current)) {
+    if (existsSync(path.join(current, 'package.json'))) return true;
+    if (path.dirname(current) === current) return false;
+  }
+}
+
 /**
  * The compiled program gives a command of a project to the DevKit that project installed. Asked where there is
  * none, it says so for the commands it cannot run itself, instead of failing on a file it does not carry.
+ * Outside every project there is nothing to install, so the refusal sends the caller to one.
+ *
+ * `quality stamp` needs none of the parsers and runs anywhere: a task for another project is often written
+ * outside all of them.
  */
-function refuseWithoutProjectInstall(command: string, rest: readonly string[]): void {
+function refuseWithoutProjectInstall(
+  command: string,
+  rest: readonly string[],
+  cwd: string,
+): void {
   if (!Bun.main.includes('$bunfs')) return;
+  if (command === 'quality' && rest[0] === 'stamp') return;
   const asked =
     command === 'verify' && rest.includes('--gate') ? 'verify --gate' : command;
   if (!PROJECT_INSTALL_COMMANDS.has(asked)) return;
+  if (!insidePackage(cwd))
+    throw new CodedError(
+      `${command}-project-required`,
+      `devkit ${asked} runs in a project with stitchdevkit installed, and ${cwd} is in none`,
+    );
   throw new CodedError(
     `${command}-project-install-required`,
     `devkit ${asked} runs in a project with stitchdevkit installed; run bun install in the project first`,
@@ -174,7 +198,7 @@ async function dispatchRepositoryToolSubcommand(input: {
   readonly onStepOutput?: StepOutputObserver;
 }): Promise<number | null> {
   const { command, rest, cwd, dispatch, onStepOutput } = input;
-  refuseWithoutProjectInstall(command, rest);
+  refuseWithoutProjectInstall(command, rest, cwd);
   if (command === 'doctor') {
     const { runDoctorCli } = await loadOnDemand(
       () => import('../../../src/doctor-cli.ts'),
@@ -213,16 +237,42 @@ async function dispatchRepositoryToolSubcommand(input: {
     });
   }
 
+  if (command === 'quality' && rest[0] === 'stamp') {
+    const { runStampCli } = await loadOnDemand(
+      () => import('../../../quality/src/cli-stamp.ts'),
+    );
+    return await runStampCli(rest.slice(1), {
+      cwd,
+      environment: dispatch.env ?? currentProcessEnvironment(),
+      ...(onStepOutput ? { onStepOutput } : {}),
+      out: writeLine(dispatch.stdout),
+      err: writeLine(dispatch.stderr),
+    });
+  }
+
   if (command === 'quality') {
     const { runQualityCli } = await loadOnDemand(
       () => import('../../../quality/src/semantic-cli.ts'),
     );
-    return await runQualityCli(rest, {
-      cwd,
-      ...(dispatch.env ? { environment: dispatch.env } : {}),
+    const io = {
       ...(onStepOutput ? { onStepOutput } : {}),
       out: writeLine(dispatch.stdout),
       err: writeLine(dispatch.stderr),
+    };
+    const environment = dispatch.env ?? currentProcessEnvironment();
+    const [operation, ...args] = rest;
+    if (operation !== 'check' || args.includes('--help') || args.includes('-h'))
+      return await runQualityCli(rest, { cwd, environment, ...io });
+    const { runQualityCheck } = await loadOnDemand(
+      () => import('../node/quality-check-run.ts'),
+    );
+    return await runQualityCheck({
+      ...io,
+      args,
+      cwd,
+      project: await passportProjectOf(cwd),
+      environment,
+      check: (output) => runQualityCli(rest, { cwd, environment, ...output }),
     });
   }
 
@@ -234,6 +284,28 @@ async function dispatchRepositoryToolSubcommand(input: {
       cwd,
       stdout: writeLine(dispatch.stdout),
       stderr: writeLine(dispatch.stderr),
+    });
+  }
+
+  if (command === 'task') {
+    const { runTaskCli } = await loadOnDemand(
+      () => import('../../../quality/src/task-cli.ts'),
+    );
+    return await runTaskCli(rest, {
+      cwd,
+      environment: dispatch.env ?? currentProcessEnvironment(),
+      out: writeLine(dispatch.stdout),
+      err: writeLine(dispatch.stderr),
+    });
+  }
+
+  if (command === 'delivery') {
+    const { runDeliveryCli } = await loadOnDemand(() => import('../run/delivery-cli.ts'));
+    return await runDeliveryCli(rest, {
+      cwd,
+      environment: dispatch.env ?? currentProcessEnvironment(),
+      out: writeLine(dispatch.stdout),
+      err: writeLine(dispatch.stderr),
     });
   }
 

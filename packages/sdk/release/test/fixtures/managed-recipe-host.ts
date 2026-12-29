@@ -259,11 +259,9 @@ await runReleaseProjectCommand({
         timeoutMs: 120_000,
       },
     ),
-    requireProcess(
-      ['bun', 'install', '--ignore-scripts', '--prefer-offline', '--backend', 'copyfile'],
-      release,
-      { timeoutMs: 180_000 },
-    ),
+    requireProcess(['bun', 'install', '--ignore-scripts', '--prefer-offline'], release, {
+      timeoutMs: 180_000,
+    }),
   ]);
 
   const upstream = path.join(root, 'upstream.git');

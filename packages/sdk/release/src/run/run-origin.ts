@@ -171,6 +171,17 @@ export async function readRunOrigin(stateRoot: string, id: string): Promise<RunO
   };
 }
 
+/** Another first task for a run that waits or holds a place; who started it stays. */
+export async function renameRunTask(
+  stateRoot: string,
+  id: string,
+  task: string | null,
+): Promise<void> {
+  const origin = await readRunOrigin(stateRoot, id);
+  if (origin.task === task) return;
+  await writeRunOrigin(stateRoot, id, { ...origin, task, actor: null });
+}
+
 export async function removeRunOrigin(stateRoot: string, id: string): Promise<void> {
   await Promise.all([
     rm(runOriginFile(stateRoot, id), { force: true }),

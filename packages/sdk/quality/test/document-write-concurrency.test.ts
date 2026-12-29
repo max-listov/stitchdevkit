@@ -9,7 +9,6 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
-import { withExclusiveLock } from 'stitchkit/files';
 import {
   runProcess,
   spawnUnderTest,
@@ -18,9 +17,9 @@ import {
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { untilRead } from '../../../../test/fixtures/until.ts';
 import { loadOnDemand } from '../../src/load-on-demand.ts';
+import { documentLockPath, withDocumentLock } from '../src/document-lock.ts';
 import { appendParticipant } from '../src/document-participants.ts';
 import { stampDocument } from '../src/document-stamp.ts';
-import { documentLockPath } from '../src/document-transaction.ts';
 import { ownerEnvironment } from './fixtures/owner-zone.ts';
 
 const environment = await ownerEnvironment();
@@ -165,6 +164,35 @@ test('a refused participant cannot leak into a concurrent successful write', asy
   await clean(root);
 });
 
+test('a writer whose gate another one took away before it had its mode makes it again', async () => {
+  const { root, file } = await fixture();
+  const disk = await loadOnDemand(() => import('node:fs/promises'));
+  const change = disk.chmod;
+  let visits = 0;
+  const modeSpy = spyOn(disk, 'chmod').mockImplementation(async (target, mode) => {
+    if (String(target).endsWith('.lock') && visits === 0) {
+      visits += 1;
+      expect(await withDocumentLock(file, async () => 'came and went')).toBe(
+        'came and went',
+      );
+    }
+    return change(target, mode);
+  });
+  try {
+    expect(await withDocumentLock(file, async () => 'written')).toBe('written');
+  } finally {
+    modeSpy.mockRestore();
+  }
+  expect(visits).toBe(1);
+  await clean(root);
+
+  /* A folder that is not there is an answer, not a gate in motion: nobody waits for it. */
+  const absent = path.join(root, 'absent', 'task.md');
+  await expect(withDocumentLock(absent, async () => 'written')).rejects.toMatchObject({
+    code: 'ENOENT',
+  });
+});
+
 test('invalid waits and a failed atomic publication leave the document and directory intact', async () => {
   const { root, file } = await fixture();
   const invalid = source.replace(
@@ -209,7 +237,7 @@ test('invalid waits and a failed atomic publication leave the document and direc
 test('cancelling a queued write publishes nothing and leaves the owner untouched', async () => {
   const { root, file } = await fixture();
   const controller = new AbortController();
-  await withExclusiveLock(documentLockPath(file), async (lock) => {
+  await withDocumentLock(file, async (lock) => {
     const queued = stampDocument({ environment, file, signal: controller.signal });
     controller.abort(new Error('cancel-queued-document'));
     await expect(queued).rejects.toThrow('cancel');

@@ -109,7 +109,7 @@ describe('the command line as a whole', () => {
       const result = await cli(argv, root);
       expect(result.code).toBe(2);
       expect(result.err).toContain(
-        'Usage: devkit quality <scan|check|connect|imports|policy|policy-profile|plugins|unused-deps|workspace-versions|rule-links|backlog|doc-blocks|doc-views|evidence|epochs|declared-requirements|reply-to|stamp|plan-numbers|requirements-index|requirements-trace|stage-scope|gate-status|client-source-names|owner-leaks|prose-scripts|test>',
+        'Usage: devkit quality <scan|check|connect|imports|policy|policy-profile|plugins|unused-deps|workspace-versions|rule-links|about|backlog|doc-blocks|doc-views|evidence|epochs|declared-requirements|reply-to|stamp|plan-numbers|requirements-index|requirements-trace|stage-scope|gate-status|client-source-names|owner-leaks|prose-scripts|test>',
       );
     }
   });
@@ -330,7 +330,7 @@ describe('stamp and reply-to', () => {
       'participant-field-unknown',
       'participant-policy-conflict',
       'strictly one document',
-      '`--created` and `--completed` are ignored',
+      '`--created` and `--completed` date it too',
       'ignored without --participant',
       ...PARTICIPANT_ROLES,
       ...RepositoryPolicySchema.options,

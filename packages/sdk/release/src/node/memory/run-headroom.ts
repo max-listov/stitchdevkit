@@ -1,3 +1,4 @@
+import { sleepAbortable } from '../../../../src/abortable-sleep.ts';
 import {
   type measureReleaseHeadroom,
   releaseHeadroomRefusal,
@@ -49,6 +50,38 @@ export interface RunPlaceHeadroomDeps {
   drift?: typeof releaseMemoryListDrift;
   nonPausable?: typeof onlineNonPausableStands;
   now?: () => number;
+  /** How long a shortage no other run explains is looked at again, and how often. */
+  shortage?: { readonly outlastMs: number; readonly everyMs: number };
+}
+
+/**
+ * A program outside the queue, a compiler for one, takes gigabytes for some seconds. A shortage counts as one
+ * that waiting does not end when it lasted this long, with the stands already paused.
+ */
+const SHORTAGE = { outlastMs: 30_000, everyMs: 1_000 } as const;
+
+/** The first measurement with enough memory, or the last one of the time a passing shortage is given. */
+async function outlastShortage(input: {
+  required: ReturnType<typeof releaseHeadroomRequirement>;
+  measure: () => Promise<Awaited<ReturnType<typeof measureReleaseHeadroom>>>;
+  report: (line: string) => void;
+  signal: AbortSignal | undefined;
+  times: { readonly outlastMs: number; readonly everyMs: number };
+}): Promise<Awaited<ReturnType<typeof measureReleaseHeadroom>>> {
+  const { required, measure, times } = input;
+  const until = performance.now() + times.outlastMs;
+  input.report(
+    `→ release memory: still short; a program outside the queue may give it back, so it is measured for ${Math.ceil(times.outlastMs / 1_000)} s more`,
+  );
+  for (;;) {
+    await sleepAbortable(times.everyMs, input.signal);
+    const measured = await measure();
+    if (
+      measured.availableMemoryBytes >= required.memoryBytes ||
+      performance.now() >= until
+    )
+      return measured;
+  }
 }
 
 /**
@@ -99,7 +132,8 @@ function describeNonWaitableMemoryRefusal(input: {
  * anything, and a run it does not suffice for asks the stands again to pause them, and waits as
  * `stand-state-unreadable` when they still cannot be read. When memory is short
  * (or warming stands remain online), pauses declared systemd stands incrementally (`pauseSystemd`)
- * and re-measures. Any refusal, disk-only shortage, or error immediately restores adopted and newly
+ * and re-measures. A shortage that no other run explains is measured for a while longer (`SHORTAGE`) before
+ * it is a refusal. Any refusal, disk-only shortage, or error immediately restores adopted and newly
  * paused stands so no stand is left stranded down.
  */
 export async function admitRunPlaceHeadroom(input: {
@@ -119,6 +153,26 @@ export async function admitRunPlaceHeadroom(input: {
   const memory = (
     input.deps?.readMemory ?? (() => readReleaseMemory(input.policyDirectory))
   )();
+
+  const outlast = () =>
+    outlastShortage({
+      required,
+      measure,
+      report: input.report,
+      signal: input.signal,
+      times: input.deps?.shortage ?? SHORTAGE,
+    });
+  const refusalOf = (measured: Awaited<ReturnType<typeof measureReleaseHeadroom>>) =>
+    releaseHeadroomRefusal({ measured, required, subject: 'run' });
+  /** With no stand to pause: `null` when the shortage lasted, and the run is refused. */
+  const passedShortage = async (): Promise<RunPlaceHeadroomOutcome | null> => {
+    const measured = await outlast();
+    const refusal = refusalOf(measured);
+    if (refusal === null) return { status: 'admitted', restore: activeRestore };
+    return measured.availableMemoryBytes < required.memoryBytes
+      ? null
+      : { status: 'busy', message: refusal, waitsFor: 'run-headroom-insufficient' };
+  };
 
   let adopted: string[] = [];
   let warming: string[] = [];
@@ -196,6 +250,8 @@ export async function admitRunPlaceHeadroom(input: {
         systemd,
       );
       if (nonPausable.length > 0) {
+        const passed = await passedShortage();
+        if (passed !== null) return passed;
         return {
           status: 'refused',
           message: describeNonWaitableMemoryRefusal({
@@ -247,12 +303,13 @@ export async function admitRunPlaceHeadroom(input: {
     if (drift !== null) input.report(`→ release memory: ${drift.said}`);
 
     if (session.paused.length > 0) {
-      const afterMeasured = lastMeasured ?? (await measure());
-      const afterRefusal = releaseHeadroomRefusal({
-        measured: afterMeasured,
-        required,
-        subject: 'run',
-      });
+      let afterMeasured = lastMeasured ?? (await measure());
+      if (
+        afterMeasured.availableMemoryBytes < required.memoryBytes &&
+        !input.otherRunsActive
+      )
+        afterMeasured = await outlast();
+      const afterRefusal = refusalOf(afterMeasured);
       if (afterRefusal === null) {
         return { status: 'admitted', restore: activeRestore };
       }
@@ -290,6 +347,8 @@ export async function admitRunPlaceHeadroom(input: {
         waitsFor: 'run-headroom-insufficient',
       };
     }
+    const passed = await passedShortage();
+    if (passed !== null) return passed;
     const nonPausable = await (input.deps?.nonPausable ?? onlineNonPausableStands)(
       memory,
       systemd,

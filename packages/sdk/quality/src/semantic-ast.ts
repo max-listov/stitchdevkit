@@ -32,14 +32,21 @@ export function semanticNode(value: unknown): value is SemanticNode {
   return typeof value === 'object' && value !== null && 'type' in value;
 }
 
-export function semanticChildren(node: SemanticNode): SemanticNode[] {
-  return Object.values(node).flatMap((value) =>
-    Array.isArray(value)
-      ? value.filter(semanticNode)
-      : semanticNode(value)
-        ? [value]
-        : [],
-  );
+/**
+ * The nodes directly under `node`, in the order of its fields. Some twenty rules walk every tree through
+ * this, so it makes one list and no intermediate ones. The list is not kept: a scan holds the trees of
+ * the whole repository, and a list beside every node took 3.9 GB of memory for 4,600 files instead of 1.1 GB.
+ */
+export function semanticChildren(node: SemanticNode): readonly SemanticNode[] {
+  const children: SemanticNode[] = [];
+  for (const key in node) {
+    const value = node[key];
+    if (typeof value !== 'object' || value === null) continue;
+    if (Array.isArray(value)) {
+      for (const item of value) if (semanticNode(item)) children.push(item);
+    } else if (semanticNode(value)) children.push(value);
+  }
+  return children;
 }
 
 export function identifierName(value: unknown): string | undefined {

@@ -7,6 +7,7 @@ import { writeFileExactMode } from '../../../src/exact-mode-file.ts';
 import { isFailedExit } from '../../../src/run-failure.ts';
 import { openRunProgress } from '../../../src/run-progress.ts';
 import type { RunWorkKind } from '../../../src/run-progress-contract.ts';
+import type { RunFacts } from '../../../src/run-record.ts';
 import { withRunScratch } from '../../../src/run-scratch.ts';
 import type { OutOfTurnWord } from '../../../src/run-times.ts';
 import {
@@ -16,6 +17,7 @@ import {
 } from '../../../src/wave-runner.ts';
 import { passportProjectOf } from '../product/passport-project.ts';
 import { withNamedRun } from '../run/named-run.ts';
+import { type RunTasks, runTaskList } from '../run/run-description.ts';
 import type { NodeRunWait } from './run-line.ts';
 import { runPlaceEnvironment, withNodeRunPlace } from './run-place.ts';
 import { runNodeRunCommand } from './run-place-command.ts';
@@ -204,7 +206,8 @@ export async function runStepPlanInNodePlace(input: {
   label: string;
   kind: RunWorkKind;
   projectId?: string;
-  task?: string;
+  task?: RunTasks;
+  facts?: RunFacts;
   memoryMb?: number;
   observeOnly?: true;
   wait?: NodeRunWait;
@@ -234,6 +237,7 @@ export async function runStepPlanInNodePlace(input: {
         report: input.report,
         kind: input.kind,
         ...(input.task === undefined ? {} : { task: input.task }),
+        ...(input.facts === undefined ? {} : { facts: input.facts }),
         failed: isFailedExit,
         ...(input.namedRunDirectory === undefined
           ? {}
@@ -265,11 +269,13 @@ export async function runStepPlanInNodePlace(input: {
     ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
     kind: input.kind,
     ...(input.task === undefined ? {} : { task: input.task }),
+    ...(input.facts === undefined ? {} : { facts: input.facts }),
     ...(input.memoryMb === undefined ? {} : { memoryMb: input.memoryMb }),
     runtimeMaxSeconds: input.runtimeMaxSeconds,
     ...(input.wait ? { wait: input.wait } : {}),
     ...(input.outOfTurn ? { outOfTurn: input.outOfTurn } : {}),
     ...(input.needs && input.needs.length > 0 ? { needs: input.needs } : {}),
+    steps: { names: input.plan.steps.map(({ name }) => name), fixed: true },
     argv: input.plan.steps.flatMap(({ argv }) => argv),
     report: input.report,
     ...(input.deps ? { deps: input.deps } : {}),
@@ -318,7 +324,7 @@ export async function runStepPlanInNodePlace(input: {
             const reentryArgs: string[] = ['--label', input.label, '--kind', input.kind];
             if (input.projectId !== undefined)
               reentryArgs.push('--project', input.projectId);
-            if (input.task !== undefined) reentryArgs.push('--task', input.task);
+            for (const task of runTaskList(input.task)) reentryArgs.push('--task', task);
             if (input.memoryMb !== undefined)
               reentryArgs.push('--memory-mb', String(input.memoryMb));
             reentryArgs.push('--plan', tempPlanPath);

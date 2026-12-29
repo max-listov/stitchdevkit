@@ -13,6 +13,7 @@ import {
   materialisedPolicyDirectory,
 } from './policy-config.ts';
 import { deferredRules, policyFromDeclaration } from './policy-declaration.ts';
+import { findProgramBuildScripts } from './program-build-scripts.ts';
 import { findDiffWeakeningFindings } from './semantic-diff-weakening.ts';
 import {
   collectSourceFiles,
@@ -178,6 +179,7 @@ export async function evaluateQuality(input: { root: string }): Promise<QualityV
           }),
         )),
     ...findCalendarVersionZoneFindings(extraReleaseFiles),
+    ...(await findProgramBuildScripts(root)),
   ];
   const diffFindings = await diffWeakeningOrBoundary(root);
   const findings = [...semanticFindings, ...diffFindings]

@@ -4,7 +4,7 @@ description: Single-command ad-hoc process launcher backed by Linux systemd and 
 type: architecture
 status: active
 created: 2026-12-09 13:52 +04:00
-updated: 2026-12-25 12:01 +04:00
+updated: 2026-12-28 23:35 +04:00
 ---
 
 # Running a process without a declaration file
@@ -147,7 +147,9 @@ run-queue jobs remain under `devkit run`.
 - **Schedules / cron:** periodic tasks stay in typed `devkit.dev.ts` (`schedule`) or release
   declarations where missed-run policies, timers, and failure receipts are declared explicitly.
 - **File watching:** hot-reload and watch loops belong to the native language/framework runtime
-  (`bun --watch`, `next dev`, `tauri dev`), never a second supervisor file-watcher daemon.
+  (`bun --watch`, `next dev`, `tauri dev`), never a second supervisor file-watcher daemon. A server that
+  has to answer while it is edited is a stand role with `reload`
+  ([dev-stands.md](./dev-stands.md#a-role-that-answers-while-its-code-is-edited)).
 
 ## Launch options and node defaults
 

@@ -13,13 +13,20 @@ language js(typescript, jsx)
 // Bindings only. A parameter named `process` in a domain callback carries the
 // same ambiguity and is deliberately not caught: renaming a domain word is a
 // decision about vocabulary, and this rule is about shadowing.
-or {
-  `const process = $value` as $binding,
-  `let process = $value` as $binding,
-  `var process = $value` as $binding
-} where {
-  register_diagnostic(
-    span=$binding,
-    message="Name a subprocess `child`. A binding named `process` shadows the global, so `process.stdout` in this scope reads as the global's to every reader and every search — one such line was reported as a defect before the declaration was seen."
-  )
+//
+// Most files hold none of the text this rule is about, and matching the pattern against every node of a
+// file costs far more than reading the file for that text once. So the file is asked first; the text it
+// is asked for is in every place the pattern matches.
+file($body) where {
+  $body <: r"(?s).*\b(?:const|let|var)\s[^=;]*\bprocess\b\s*[:=].*",
+  $body <: contains bubble or {
+    `const process = $value` as $binding,
+    `let process = $value` as $binding,
+    `var process = $value` as $binding
+  } where {
+    register_diagnostic(
+      span=$binding,
+      message="Name a subprocess `child`. A binding named `process` shadows the global, so `process.stdout` in this scope reads as the global's to every reader and every search — one such line was reported as a defect before the declaration was seen."
+    )
+  }
 }

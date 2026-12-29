@@ -11,6 +11,7 @@ import {
 import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import type { ReleaseRunIdentity } from '../contract/observation.ts';
 import { type NodeRelease, NodeReleaseSchema } from './contract.ts';
+import { withDerivedReleaseLinks } from './release-links.ts';
 
 /*
  * The history of a machine is one SQLite file beside its journals. The journals are read by cursor and
@@ -20,7 +21,7 @@ import { type NodeRelease, NodeReleaseSchema } from './contract.ts';
  */
 const HISTORY_FILE = 'releases.sqlite';
 /** Raised when the tables change; `createTables` then brings an older file up. */
-const HISTORY_FORMAT = 2;
+const HISTORY_FORMAT = 3;
 
 /** The history lies beside the index of the observation, which is pruned, under the same node. */
 export const releaseHistoryRootOf = (observationStateRoot: string): string =>
@@ -63,10 +64,16 @@ function createTables(database: Database, now: Date): void {
     database
       .query('INSERT INTO history (id, complete_since) VALUES (?, ?)')
       .run(crypto.randomUUID(), now.toISOString());
-  } else if (format < 2) {
-    database.run(
-      'CREATE INDEX IF NOT EXISTS releases_by_node_change ON releases (node, changed)',
-    );
+  } else {
+    if (format < 2) {
+      database.run(
+        'CREATE INDEX IF NOT EXISTS releases_by_node_change ON releases (node, changed)',
+      );
+    }
+    if (format < 3) {
+      /* Format 3 extracts repository and confirmed releaseUrl from journals still on disk. */
+      database.run('DELETE FROM followed');
+    }
   }
   database.run(`PRAGMA user_version = ${HISTORY_FORMAT}`);
 }
@@ -87,7 +94,9 @@ export function releaseTarget(identity: ReleaseRunIdentity): string {
 const RowSchema = z.object({ release: z.string() });
 
 export const parseStoredRelease = (row: unknown): NodeRelease =>
-  NodeReleaseSchema.parse(JSON.parse(RowSchema.parse(row).release));
+  withDerivedReleaseLinks(
+    NodeReleaseSchema.parse(JSON.parse(RowSchema.parse(row).release)),
+  );
 
 /** The history while one writer holds it; everything done through it is kept or dropped together. */
 export interface ReleaseHistoryWriter {

@@ -44,6 +44,8 @@ const OWNER_FILE_PLACES =
 export const OwnerFileSchema = z.looseObject({
   schema: z.literal(OWNER_FILE_SCHEMA),
   timeZone: z.string().min(1),
+  /** What the tasks call this person: a task may not wait for one of these to look at it. */
+  names: z.array(z.string().trim().min(1).max(100)).max(20).optional(),
 });
 export type OwnerFile = z.infer<typeof OwnerFileSchema>;
 
@@ -135,6 +137,15 @@ export async function readOwnerFile(
   }
   const owner = parseOwnerFileText(file, text);
   return { file, timeZone: owner.timeZone, owner };
+}
+
+/** What the owner is called, or nothing when no owner file says it. */
+export async function ownerNames(environment: StampEnvironment): Promise<string[]> {
+  const file = ownerFilePath(environment);
+  const text = file === null ? null : await readOwnerText(file);
+  return file === null || text === null
+    ? []
+    : (parseOwnerFileText(file, text).names ?? []);
 }
 
 /**

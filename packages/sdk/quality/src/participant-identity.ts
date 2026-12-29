@@ -103,7 +103,8 @@ export function participantModelStateOf(value: unknown): 'absent' | 'unknown' | 
 /**
  * A route key records a machine/session address: `<machine>:<session>`, such as
  * `host-a:session-a`, `host-b:project-x` or `host-a:app/<native-id>`. The machine and named
- * sessions are lowercase. Native app IDs are UUIDs or case-sensitive OpenCode `ses_` IDs.
+ * sessions are lowercase. A named session may carry its permanent id, `host-a:session-a#k7f3q2xd`:
+ * a name can change or pass to another session, the id does neither. Native app IDs are UUIDs or case-sensitive OpenCode `ses_` IDs.
  * A UUID may carry lowercase subagent marker segments; these record provenance under the
  * parent, not an independently addressable native child session.
  * No address carries a second `:`, so a
@@ -111,8 +112,11 @@ export function participantModelStateOf(value: unknown): 'absent' | 'unknown' | 
  * `Session worker · HOST-A`) are not route keys. The router's own name is not part of the key.
  * Shape validation does not certify a registered session or a working delivery route.
  */
-const ROUTE_KEY = /^[a-z0-9][a-z0-9_-]*:([a-zA-Z0-9][a-zA-Z0-9._/-]*)$/;
+const ROUTE_KEY = /^[a-z0-9][a-z0-9_-]*:([a-zA-Z0-9][a-zA-Z0-9._/#-]*)$/;
 const NAMED_SESSION = /^[a-z0-9][a-z0-9._/-]*$/;
+/** `<session>#<id>`, and after it the marker of a subagent, which has no id of its own. */
+const IDENTIFIED_SESSION =
+  /^([a-z0-9][a-z0-9._-]*)#([a-z][a-z0-9]{7})((?:\/[a-z0-9][a-z0-9._-]*)*)$/;
 const UUID_SESSION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const OPENCODE_SESSION = /^ses_[a-zA-Z0-9]+$/;
 const SUBAGENT_MARKER = /^[a-z0-9][a-z0-9._-]*$/;
@@ -142,15 +146,15 @@ export function isRouteKey(address: string): boolean {
   if (session === null) return false;
   const native = appSessionOf(address);
   return native === null
-    ? NAMED_SESSION.test(session)
+    ? NAMED_SESSION.test(session) || IDENTIFIED_SESSION.test(session)
     : isUuidAppSession(native) || OPENCODE_SESSION.test(native);
 }
 
 /**
  * The name of the session an address stands for, when the address itself carries one.
  *
- * The router does not rename a session and its registry returns the same string, so for a route key
- * `<machine>:<session>` the session part is the name. An address that names no session by
+ * For a route key `<machine>:<session>` the session part is the name, without the permanent id
+ * that may follow it (`sessionIdOf`). An address that names no session by
  * itself (`host-a:app/<uuid>`, `host-a:base/<uuid>`: the part after the machine is a path to a
  * thread whose name lives elsewhere and changes), a string that is not a route key and the
  * empty string have none: `null`. The one predicate that writers, readers and audit share.
@@ -158,7 +162,46 @@ export function isRouteKey(address: string): boolean {
 export function sessionNameOf(address: string): string | null {
   if (!isRouteKey(address)) return null;
   const session = address.slice(address.indexOf(':') + 1);
-  return session.includes('/') ? null : session;
+  return session.includes('/') ? null : session.replace(/#.*$/, '');
+}
+
+/**
+ * The permanent id of the session an address belongs to, or `null` when the address carries none.
+ * The address of a subagent (`host-a:session-a#k7f3q2xd/worker`) answers with the id of its session.
+ */
+export function sessionIdOf(address: string): string | null {
+  return IDENTIFIED_SESSION.exec(routeSessionOf(address) ?? '')?.[2] ?? null;
+}
+
+/**
+ * The session an address belongs to: the address without its subagent marker segments.
+ *
+ * A marker (`<machine>:<session>/<worker>`, `<machine>:app/<uuid>/<worker>`) records provenance
+ * under the parent session and is not a session of its own (`isRouteKey`). So a marker alone
+ * does not make a second executor: one session signing `…/w1`, `…/w2` is still one session.
+ * An address that is not a route key is its own parent.
+ */
+export function parentSessionAddress(address: string): string {
+  if (!isRouteKey(address)) return address;
+  const colon = address.indexOf(':');
+  const segments = address.slice(colon + 1).split('/');
+  const kept = segments[0] === 'app' ? segments.slice(0, 2) : segments.slice(0, 1);
+  return `${address.slice(0, colon + 1)}${kept.join('/')}`;
+}
+
+/**
+ * What two addresses of one session have in common: its permanent id, whatever the session was
+ * called when each was written, and the address itself where none was written. An address with an id
+ * and one without are two keys even under one name, because the name may have passed to another session.
+ */
+export function sessionKeyOf(address: string): string {
+  const id = sessionIdOf(address);
+  return id === null ? parentSessionAddress(address) : `#${id}`;
+}
+
+/** `sessionKeyOf` with the marker of a subagent kept: the one who signed, not only its session. */
+export function participantKeyOf(address: string): string {
+  return `${sessionKeyOf(address)}${address.slice(parentSessionAddress(address).length)}`;
 }
 
 /** JSON preserves punctuation in exact runtime names; simple key=value rows remain convenient. */
@@ -229,7 +272,7 @@ export function participantSchema(
     )
       issue(
         'address',
-        'address must be a route key <machine>:<session> such as host-a:session-a; a session title belongs in `title`',
+        'address must be a route key <machine>:<session> or <machine>:<session>#<id>, such as host-a:session-a or host-a:session-a#k7f3q2xd; a session title belongs in `title`',
       );
     if (policy === 'own-private' && entry.address && isRouteKey(entry.address)) {
       const native = appSessionOf(entry.address);

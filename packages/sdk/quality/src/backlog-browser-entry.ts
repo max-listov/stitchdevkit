@@ -54,6 +54,8 @@ export {
   participantForPolicy,
   participantModelStateOf,
   participantSchema,
+  sessionIdOf,
+  sessionKeyOf,
   sessionNameOf,
 } from './participant-identity.ts';
 export {
@@ -109,6 +111,19 @@ export {
   type TaskCategory,
   TaskCategorySchema,
 } from './task-category.ts';
+export {
+  judgeCheck,
+  type TaskCheck,
+  TaskCheckSchema,
+  type TaskWorkState,
+  taskWorkState,
+} from './task-check.ts';
+export {
+  type TaskDelivered,
+  type TaskDelivery,
+  TaskDeliverySchema,
+  taskDelivery,
+} from './task-delivery.ts';
 export { type TaskExecutor, taskExecutor } from './task-executor.ts';
 export {
   type TaskFootprint,

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { refuseBuildPath } from 'stitchdevkit/release/installable';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { compileProgram } from './fixtures/compile-program.ts';
 
 const roots = temporaryRoots();
 const FOLDER = '/srv/builder/checkout';
@@ -27,11 +28,7 @@ test('a program built by root does not name /root, and one that names a file the
   const root = await roots('build-path-root-');
   const program = path.join(root, 'tool');
   await writeFile(path.join(root, 'tool.ts'), 'console.log(import.meta.path);\n');
-  const built = await runProcess(
-    [process.execPath, 'build', '--compile', 'tool.ts', '--outfile', program],
-    root,
-  );
-  expect(built.exitCode, built.stderr).toBe(0);
+  await compileProgram({ entry: path.join(root, 'tool.ts'), outfile: program });
   /* Bun puts this folder into every program, so without it the test would prove nothing. */
   expect((await runProcess([program], root)).stdout).toContain('/$bunfs/root/tool');
   await refuseBuildPath({ path: program, folders: ['/root'] });

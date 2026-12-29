@@ -172,7 +172,11 @@ describe('one command for every setting', () => {
     const before = await readFile(place.file, 'utf8');
     expect((await place.set('no-such-setting', '1')).exitCode).not.toBe(0);
     expect((await place.run('free-disk', '6')).exitCode).not.toBe(0);
-    expect((await place.set('free-disk', '6', '--dry-run')).exitCode).toBe(0);
+    const planned = await place.set('free-disk', '6', '--dry-run');
+    expect(planned.exitCode).toBe(0);
+    expect(planned.said).toContain('free-disk: 10 → 6');
+    /* A plan refuses what the change itself would. */
+    expect((await place.set('free-disk', '0', '--dry-run')).exitCode).not.toBe(0);
     expect(await readFile(place.file, 'utf8')).toBe(before);
   });
 

@@ -2,6 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { withRunScratch } from 'stitchdevkit';
 import { packSdkArtifact } from '../../../../../test/fixtures/pack-sdk-artifact.ts';
+import { packedNodeBinary } from '../../../../../test/fixtures/packed-node-binary.ts';
 import { requireProcess } from '../../../../../test/fixtures/run-process.ts';
 
 /** Packaging belongs to this owner fixture; the public consumer receives only the installed entry. */
@@ -38,7 +39,15 @@ export async function installPackedWorkloadFixture(root: string, targetRoot: str
         owner,
         processPolicy,
       );
-      const installer = `import {installHostApps} from 'stitchdevkit/release';import path from 'node:path';import {realpath} from 'node:fs/promises';const entry=await realpath(Bun.resolveSync('stitchdevkit',process.cwd()));if(!entry.startsWith(path.join(process.cwd(),'node_modules')+path.sep))throw new Error('fixture resolved source instead of archive');await installHostApps({packageRoot:path.dirname(path.dirname(entry)),targetRoot:${JSON.stringify(targetRoot)},nodeId:'disposable-launch-fixture'});`;
+      const prebuilt = path.join(scratch.root, 'node-program');
+      await packedNodeBinary({
+        archivePath: artifact.archivePath,
+        installedSdkRoot: path.join(owner, 'node_modules/stitchdevkit'),
+        destination: prebuilt,
+        onlyRun: true,
+      });
+      // The installed program is only started here, so the node gets a name of the run's one file.
+      const installer = `import {installHostApps} from 'stitchdevkit/release';import path from 'node:path';import {link,realpath} from 'node:fs/promises';const entry=await realpath(Bun.resolveSync('stitchdevkit',process.cwd()));if(!entry.startsWith(path.join(process.cwd(),'node_modules')+path.sep))throw new Error('fixture resolved source instead of archive');await installHostApps({packageRoot:path.dirname(path.dirname(entry)),targetRoot:${JSON.stringify(targetRoot)},nodeId:'disposable-launch-fixture',buildBinary:(_entrypoint,output)=>link(${JSON.stringify(prebuilt)},output)});`;
       await writeFile(path.join(owner, 'install.ts'), installer);
       await requireProcess([process.execPath, 'install.ts'], owner, processPolicy);
     },

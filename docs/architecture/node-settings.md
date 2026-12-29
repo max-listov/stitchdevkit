@@ -4,7 +4,7 @@ description: One file with every setting of a machine, the command that shows an
 type: architecture
 status: active
 created: 2026-12-26 00:27 +04:00
-updated: 2026-12-27 00:08 +04:00
+updated: 2026-12-29 03:39 +04:00
 ---
 
 # Settings of a node
@@ -58,9 +58,11 @@ A file that is not JSON stops every reader by name (`node-settings-unreadable`),
 |---|---|
 | `places` | how many heavy runs work at once; without a number runs are not queued |
 | `short-places` | how many runs known to take up to 3 minutes may work beside the full places, 1 unless set; with 0 they wait in turn |
+| `delivery-wait-limit` | after how many minutes in the queue a run takes the next place before a delivery opened with `--first`, 20 unless set |
 | `run-budget` | memory, processor share and scratch space of one run, held by systemd |
 | `run-slice` | the systemd slice of the runs, and with `slicePercent` the part of it they may hold |
 | `run-oom-score`, `run-disk-reserve`, `install-cache`, `queue-folder` | how early the kernel ends a run, the bytes left free beside scratch, the shared package cache, where the queue lies |
+| `release-install-cache-limit` | gigabytes of the disk the packages kept between local checks and release builds may take, 2 unless set; past it they are removed and downloaded again |
 | `priorities` | which projects go first in the queue, 1 to 100 |
 | `resource-locks` | external `flock` lock files probed before admitting runs that declare `--needs <resource>` (absolute path or `$TMPDIR/<relative-path>`) |
 | `outside-queue` | from what load work beside the queue is named |

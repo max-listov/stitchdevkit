@@ -4,16 +4,24 @@ import { ActorSchema } from '../../../src/actor.ts';
 import { RunProgressKindSchema } from '../../../src/run-progress-contract.ts';
 import { OutOfTurnGrantSchema } from '../../../src/run-times.ts';
 import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
-import { resolveNodeQueueState } from '../node/run-policy.ts';
+import { deliveryLimitMs, resolveNodeQueueState } from '../node/run-policy.ts';
 import { readNodeSettings } from '../node/settings/node-settings.ts';
 import {
   admissionProcessIsHeld,
   type ProcessInstanceProbe,
 } from './admission-process.ts';
-import { readRunWaiters } from './admission-queue.ts';
+import { readRunLine } from './admission-queue.ts';
 import { readRunAdmissions } from './admission-registry.ts';
+import { describeDeliveryTurns, NodeQueueDeliverySchema } from './delivery-turn.ts';
 import { probeRunHolderLease } from './queue-lease.ts';
 import { readRunCwd } from './run-cwd.ts';
+import {
+  describedRow,
+  MoreRunTasksSchema,
+  type RunDescription,
+  RunStepNamesSchema,
+  readRunDescription,
+} from './run-description.ts';
 import { type RunExpected, readLineExpected, readRunExpected } from './run-expected.ts';
 import {
   findBusyResource,
@@ -44,6 +52,16 @@ import {
 } from './run-raises.ts';
 import { estimateRunWaits } from './run-wait-estimate.ts';
 import { readShortPlace } from './short-place.ts';
+
+/** What a run said it is for and will do, beside its first `task`. */
+const DESCRIBED_RUN = {
+  /** The tasks after `task` when one run is for several, omitted when there are none. */
+  moreTasks: MoreRunTasksSchema.optional(),
+  /** What it does, by the names of its steps in their order, omitted when it named none. */
+  steps: RunStepNamesSchema.optional(),
+  /** How many steps follow those, omitted when `steps` has them all. */
+  moreSteps: z.int().positive().optional(),
+};
 
 /** A run that holds one of the node's places now. */
 export const NodeQueueHolderSchema = z.strictObject({
@@ -86,6 +104,7 @@ export const NodeQueueHolderSchema = z.strictObject({
   usualMs: z.int().min(0).nullable(),
   /** Exclusive shared resources declared with `--needs`, omitted when none. */
   needs: z.array(RunResourceNameSchema).min(1).optional(),
+  ...DESCRIBED_RUN,
 });
 export type NodeQueueHolder = z.infer<typeof NodeQueueHolderSchema>;
 
@@ -135,6 +154,16 @@ export const NodeQueueWaiterSchema = z.strictObject({
   needs: z.array(RunResourceNameSchema).min(1).optional(),
   /** Shared resource this waiter is waiting for and who currently holds it, omitted when free. */
   waitingForResource: NodeQueueWaitingForResourceSchema.optional(),
+  /** The deliveries it names (`--delivery`), by id, omitted when none. */
+  deliveries: z.array(z.uuid()).min(1).optional(),
+  /** The open delivery it goes before the others for, omitted when there is none. */
+  goesFirstFor: NodeQueueDeliverySchema.optional(),
+  /**
+   * The delivery whose run passed it or stands before it though it came later, and from when this run goes
+   * before the next one of it; omitted when none did.
+   */
+  behindDelivery: NodeQueueDeliverySchema.extend({ until: UtcInstantSchema }).optional(),
+  ...DESCRIBED_RUN,
 });
 export type NodeQueueWaiter = z.infer<typeof NodeQueueWaiterSchema>;
 
@@ -210,7 +239,9 @@ export async function readResolvedNodeQueue(
   const stateRoot = node.stateRoot;
   let shortPlaces: number;
   let resourceLocks: Readonly<Record<string, string>>;
+  let limitMs: number;
   try {
+    limitMs = deliveryLimitMs(node.policyDirectory);
     shortPlaces = readNodeSettings(node.policyDirectory, (all) => all['short-places']);
     resourceLocks = readNodeSettings(
       node.policyDirectory,
@@ -225,13 +256,17 @@ export async function readResolvedNodeQueue(
   } catch (error) {
     return queueUnavailable(observedAt, 'registry-unreadable', error);
   }
-  let waiters: Awaited<ReturnType<typeof readRunWaiters>>;
+  let waiters: Awaited<ReturnType<typeof readRunLine>>['line'];
+  let standing: Awaited<ReturnType<typeof readRunLine>>['standing'];
   let raises: RunRaises;
   let used: Awaited<ReturnType<typeof readUsedWords>>;
   let inShortPlace: string[];
   let expected: ReadonlyMap<string, RunExpected>;
   try {
-    waiters = await readRunWaiters(stateRoot, input);
+    ({ line: waiters, standing } = await readRunLine(stateRoot, {
+      ...input,
+      deliveryLimitMs: limitMs,
+    }));
     raises = await readRunRaises(stateRoot);
     used = await readUsedWords(stateRoot);
     inShortPlace = await readShortPlace(stateRoot);
@@ -249,12 +284,14 @@ export async function readResolvedNodeQueue(
     let launcher: Awaited<ReturnType<typeof readRunLauncherRecord>>;
     let cwd: string | null;
     let origin: RunOrigin;
+    let described: RunDescription | null;
     let usualMs: number | null;
     try {
       place = await readRunPlaceRecord(stateRoot, entry.admissionId);
       launcher = await readRunLauncherRecord(stateRoot, entry.admissionId);
       cwd = await readRunCwd(stateRoot, entry.admissionId);
       origin = await readRunOrigin(stateRoot, entry.admissionId);
+      described = await readRunDescription(stateRoot, entry.admissionId);
       usualMs = (await readRunExpected(stateRoot, entry.admissionId))?.usualMs ?? null;
     } catch (error) {
       return queueUnavailable(observedAt, 'registry-unreadable', error);
@@ -275,6 +312,7 @@ export async function readResolvedNodeQueue(
       launchedBy: launcher?.launchedBy ?? null,
       kind: launcher?.kind ?? null,
       ...origin,
+      ...describedRow(described),
       raised: raiseOf(raises, entry.admissionId),
       outOfTurn: wordOfHolder(used, entry.admissionId),
       shortPlace: inShortPlace.includes(entry.admissionId),
@@ -324,23 +362,40 @@ export async function readResolvedNodeQueue(
     })),
     waiters: lengths,
   });
+  const waitsForResource = (waitId: string) => {
+    const needs = waiterNeeds.get(waitId);
+    return needs && needs.length > 0
+      ? findBusyResource({ needs, holders, holderNeeds, externallyBusy })
+      : null;
+  };
+  let turns: Awaited<ReturnType<typeof describeDeliveryTurns>>;
+  try {
+    turns = await describeDeliveryTurns(stateRoot, {
+      line: waiters,
+      standing,
+      waitsForResource: (waitId) => waitsForResource(waitId)?.resource ?? null,
+      limitMs,
+    });
+  } catch (error) {
+    return queueUnavailable(observedAt, 'queue-unreadable', error);
+  }
   const queueWaiters: NodeQueueWaiter[] = [];
   for (const [index, waiter] of waiters.entries()) {
     let meta: Awaited<ReturnType<typeof readRunWaiterMeta>>;
+    let described: RunDescription | null;
     let cwd: string | null;
     let origin: RunOrigin;
     try {
       meta = await readRunWaiterMeta(stateRoot, waiter.waitId);
       cwd = await readRunCwd(stateRoot, waiter.waitId);
       origin = await readRunOrigin(stateRoot, waiter.waitId);
+      described = await readRunDescription(stateRoot, waiter.waitId);
     } catch (error) {
       return queueUnavailable(observedAt, 'queue-unreadable', error);
     }
     const needs = waiterNeeds.get(waiter.waitId);
-    const waitingForResource =
-      needs && needs.length > 0
-        ? findBusyResource({ needs, holders, holderNeeds, externallyBusy })
-        : null;
+    const waitingForResource = waitsForResource(waiter.waitId);
+    const deliveries = expected.get(waiter.waitId)?.deliveries ?? [];
     queueWaiters.push({
       waitId: waiter.waitId,
       position: index + 1,
@@ -355,6 +410,7 @@ export async function readResolvedNodeQueue(
       launchedBy: meta?.launchedBy ?? null,
       kind: meta?.kind ?? null,
       ...origin,
+      ...describedRow(described),
       raised: raiseCovering(active, waiter),
       short: lengths[index]?.short ?? false,
       usualMs: lengths[index]?.usualMs ?? null,
@@ -363,6 +419,8 @@ export async function readResolvedNodeQueue(
       earlierDevkit: !expected.has(waiter.waitId),
       ...(needs && needs.length > 0 ? { needs: [...needs] } : {}),
       ...(waitingForResource === null ? {} : { waitingForResource }),
+      ...(deliveries.length > 0 ? { deliveries } : {}),
+      ...turns.get(waiter.waitId),
     });
   }
   return NodeQueueSnapshotSchema.parse({

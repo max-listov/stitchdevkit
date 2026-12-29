@@ -2,7 +2,6 @@ import { beforeAll, expect, test } from 'bun:test';
 import { lstat, mkdir, symlink, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
-  runProcess,
   spawnUnderTest,
   stopProcessGroup,
   streamText,
@@ -11,6 +10,7 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
 import { hostAppsPlatformPaths } from '../src/host-apps/paths.ts';
 import { callResidentNodeRead } from '../src/node/resident/node-read-client.ts';
+import { compileProgram } from './fixtures/compile-program.ts';
 
 const tempRoot = temporaryRoots({ lifetime: 'file' });
 
@@ -49,19 +49,11 @@ beforeAll(async () => {
     }),
   );
   const binary = path.join(root, 'stitchdevkit-node');
-  const { exitCode: exit, stderr } = await runProcess(
-    [
-      process.execPath,
-      'build',
-      '--compile',
-      path.resolve(import.meta.dir, '../src/node/commands/multicall-cli.ts'),
-      '--outfile',
-      binary,
-    ],
-    process.cwd(),
-    { timeoutMs: 55_000 },
-  );
-  if (exit !== 0) throw new Error(`multicall compilation failed: ${stderr}`);
+  await compileProgram({
+    entry: path.resolve(import.meta.dir, '../src/node/commands/multicall-cli.ts'),
+    outfile: binary,
+    timeoutMs: 55_000,
+  });
   await symlink(binary, executable);
 }, 60_000);
 

@@ -9,7 +9,7 @@ export function bindStepInterruptHandlers(
   interruptOutput?: (signal: 'SIGINT' | 'SIGTERM') => unknown,
 ): () => void {
   const onSignal = (signal: 'SIGINT' | 'SIGTERM') => {
-    step.fail('INTERRUPTED', interruptOutput?.(signal));
+    step.fail({ code: 'INTERRUPTED', output: interruptOutput?.(signal) });
     if (process.listenerCount(signal) <= 1) {
       process.off(signal, onSignal);
       process.kill(process.pid, signal);

@@ -32,7 +32,7 @@ type SplitExecutor = {
  * a label: five hundred and thirty-eight records carry one where an address
  * belongs, and calling them addresses would make them collide across machines.
  */
-const KEY_SOURCE = String.raw`[A-Za-z0-9][\w.-]*(?::[\w./-]+)+`;
+const KEY_SOURCE = String.raw`[A-Za-z0-9][\w.-]*(?::[\w./-]+)+(?:#[a-z][a-z0-9]{7})?`;
 const KEY = new RegExp(`^${KEY_SOURCE}$`);
 /**
  * A third part that routes, with the two decorations written around it.

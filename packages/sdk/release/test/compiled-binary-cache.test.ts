@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import {
   type CacheEntry,
   cachedBuildBinary,
+  cachedCompilation,
   evictionPlan,
 } from './fixtures/compiled-binary.ts';
 import { sourceDigest } from './fixtures/source-digest.ts';
@@ -367,6 +368,32 @@ describe('a hit consults the cache, not only a miss', () => {
     expect(remaining).toEqual(['entry-0123456789abcdef.bin', servedName].sort());
     await rm(root, { recursive: true, force: true });
   });
+});
+
+test('a program is a file of its own unless its caller says it only runs it', async () => {
+  const cacheRoot = await tempRoot('devkit-cache-only-run-');
+  const cached = path.join(cacheRoot, 'planted.bin');
+  await writeFile(cached, 'the program of the run');
+  const give = async (name: string, onlyRun?: boolean) => {
+    const destination = path.join(cacheRoot, 'out', name);
+    await cachedCompilation({
+      name: 'planted',
+      cacheRoot,
+      destination,
+      ...(onlyRun === undefined ? {} : { onlyRun }),
+      compileInto: async () => {
+        throw new Error('the planted program was compiled again');
+      },
+    });
+    return destination;
+  };
+  const [own, shared] = [await give('own'), await give('shared', true)];
+  const inode = async (file: string) => (await stat(file)).ino;
+  expect(await inode(own)).not.toBe(await inode(cached));
+  expect(await inode(shared)).toBe(await inode(cached));
+  /* A test that changes its own copy leaves the program of the run as it was. */
+  await writeFile(own, 'changed by one test');
+  expect(await readFile(cached, 'utf8')).toBe('the program of the run');
 });
 
 /*

@@ -1,6 +1,6 @@
-import { lstat, mkdtemp, open, readFile, realpath, rename, rm } from 'node:fs/promises';
+import { lstat, open, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { withDocumentLock } from './document-transaction.ts';
+import { publishDocument, withDocumentLock } from './document-lock.ts';
 import { assertTaskWaitingOnDocument } from './task-waiting-on-write.ts';
 
 /** Refuse stale proposals and symlinks; publish complete bytes with the original mode. */
@@ -46,10 +46,8 @@ export async function replaceInspectedBacklogFile(input: {
       }
     };
     await assertUnchanged();
-    const temporaryRoot = await mkdtemp(path.join(path.dirname(target), '.repair-'));
-    const temporary = path.join(temporaryRoot, 'content');
-    try {
-      const handle = await open(temporary, 'wx', before.mode);
+    await publishDocument(target, before, async (staged) => {
+      const handle = await open(staged, 'wx', before.mode);
       try {
         await handle.writeFile(input.contents);
         await handle.chmod(before.mode);
@@ -59,9 +57,6 @@ export async function replaceInspectedBacklogFile(input: {
       }
       await assertUnchanged();
       await lock.assertHeld();
-      await rename(temporary, target);
-    } finally {
-      await rm(temporaryRoot, { recursive: true, force: true });
-    }
+    });
   });
 }

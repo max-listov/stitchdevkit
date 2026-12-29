@@ -4,7 +4,7 @@ description: The current form of `.passport.json` — what it holds, why the doc
 type: architecture
 status: active
 created: 2026-09-15
-updated: 2026-12-25 07:55 +04:00
+updated: 2026-12-29 02:46 +04:00
 ---
 
 # Repository passport
@@ -68,7 +68,14 @@ whose document is being read.
 - **Everybody else passes over a repeated or retired rule**: `readPassportForCatalog`, the task cards, and whatever checks or
   writes one document (`inspectDocumentBody`, `inspectDocumentBlocks`, `appendParticipant`, `stampDocument`,
   `inspectBacklogClassification`). A task can be handed to a repository that has not updated yet.
-- **A declaration of the wrong shape is refused to both.** A zone nobody can read refuses the stamp and names its field.
+- **A key the reader does not know is refused by the repository itself and passed over by a catalog**, in
+  every section and at any depth (since 0.337.0). A repository adds a field the day it updates, and the
+  programs that list it stay on the version they have. A change that gives a known key another meaning
+  comes with another `schemaVersion`, and that is refused by both.
+- **An `about` or a `presentation` written wrong is refused by the repository itself and read as absent by a
+  catalog** (since 0.337.0). These two sections only show the project: a description that is too long must not
+  take away the name of the repository and the roots of its documents.
+- **Any other declaration of the wrong shape is refused to both.** A zone nobody can read refuses the stamp and names its field.
 
 ## Sections
 
@@ -125,10 +132,8 @@ would name a private repository.
 
 When `pairedRepos` is present, the `devkit quality backlog` and `devkit quality check`
 checks print a non-blocking reminder line `paired repos: …` (in `check` it is not repeated if the
-`backlog` step has already run). Since `pairedRepos` is a top-level field of `PassportShape`, the strict
-catalog reader (`PassportCatalogSchema`) of an older DevKit version rejects the unknown top-level key.
-So `pairedRepos` may be added to a repository's `.passport.json` only **after** every catalog reader
-has been updated to a DevKit version that knows the field.
+`backlog` step has already run). A catalog reader older than 0.337.0 refuses a passport with a section it
+does not know, so `pairedRepos` is added only after such a reader knows the field.
 
 ### `rules.vocabulary` — the language tasks and journals are marked up in
 
@@ -145,8 +150,8 @@ The declaration is needed wherever DevKit reads a task body or an epoch journal:
 `taskEvidenceSince` or `implementedRoleSince`, and with a journal directory. Without it the gate
 refuses with `vocabulary-undeclared` and names the exact line when the corpus labels belong to one
 ready vocabulary (`backlog --write` adds it), and the list of ready vocabularies otherwise. The key
-lives under `rules`: the `PassportCatalogSchema` of an older release reads `rules` loosely and
-rejects an unknown top-level key, so the declaration does not drop the repository from the catalog.
+lives under `rules`, which every release of the catalog reader reads loosely, so the declaration does not
+drop the repository from a catalog.
 A declaration of one's own with two keys of one group on the same spelling is rejected by
 `PassportSchema` with the path `rules.vocabulary`.
 
@@ -196,6 +201,33 @@ the header and the safe repair are described in
 of each rule. `backlogLanes` is not accepted: tasks lie directly in the five canonical
 stages, and the kind of work is expressed by the `category` field.
 
+### `about` — what the project is, in one line
+
+```json
+"about": {
+  "description": "Typed maps for small boats.",
+  "site": "https://atlas.example",
+  "documentation": "https://atlas.example/docs"
+}
+```
+
+| field | what it holds |
+| --- | --- |
+| `description` | required: one line of English, up to 140 characters |
+| `site`, `documentation` | optional `https` addresses without an account in them |
+
+The section holds only what stays true between releases. A version, its date and the machines a
+project runs on are measured, and a passport that names them is refused.
+
+A pair of repositories writes it once, in the source: the private half needs none, nor does a stand or a companion.
+`devkit quality check` offers a passport without the section the `description` of `docs/VISION.md`, or
+says why that text does not fit; it refuses nothing for it. `devkit quality about` compares the line with
+the description of the repository on GitHub and names both texts when they differ. It is a command of its
+own because it asks the network.
+
+A catalog reader (`PassportCatalogSchema`) older than 0.337.0 refuses a passport with this section. Update the readers first, then fill in the passports.
+`describeProject` passes over a section it does not know, in every version.
+
 ### `presentation` — a portable face, not identity
 
 `presentation` is optional and takes no part in `repositoryId`, in `project` or in release
@@ -236,6 +268,8 @@ A program that knows only a directory (a terminal session, a process, a run) ask
 | --- | --- |
 | `project` | the product key, or `null` |
 | `productName` | the name the product goes by, as `identity.productName` declares it: the directory's own checkout, then the project's `source`, then the first other checkout that declares one. Absent when none does; the key is not a name |
+| `about` | `description`, `site` and `documentation` of the first checkout to declare them, in the same order. Absent when none does |
+| `release` | the `repository` the project is released from, and its `visibility`: `public`, `private`, or `null` when the project does not say or the repository is a client's. It is what the passports declare (`source` of the working half, `identity.policy`), not an answer of the forge. Absent when no checkout names a source |
 | `repository` | the repository the directory is a checkout of: its declared `repositoryId`, else its `origin` as `owner/name` |
 | `checkouts` | the project's checkouts in one directory, by name: `dir`, `repository`, `role`, `current` |
 | `presentation` | `icon`, `shortName` and `asset` (`sha256`, `bytes`, `mediaType`), or `null` |
@@ -567,7 +601,7 @@ blocks `?? []`, `|| []`, `?? {}`, `|| {}` and `catch` / `.catch(...)` / `.then(.
 that collapse a failure into `[]`, `{}`, `null`, `undefined`, `void 0` or a bare `return;`. Only an
 attached `tolerates: <reason>` comment excuses it; a JSDoc, a linter directive or a `TODO` nearby is
 not a reason. A bare empty `catch {}` remains owned by `silent-catch`. The field lives inside `rules`,
-which the catalog reader (`PassportCatalogSchema`) passes through as `.loose()`.
+where the catalog reader (`PassportCatalogSchema`) passes over a key it does not know.
 
 `rules.i18n` — the message catalogs whose locales must hold the same keys
 (`{ "catalogs": [{ "root": "packages/frontend/messages", "reference": "ru" }] }`). A catalog is

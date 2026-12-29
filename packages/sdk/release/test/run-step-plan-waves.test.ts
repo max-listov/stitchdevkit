@@ -252,7 +252,7 @@ await Bun.write(${JSON.stringify(bCwd)}, process.cwd());
       }),
     );
 
-    const seenTasks: Array<string | null | undefined> = [];
+    const seenTasks: unknown[] = [];
     const seenArgvs: Array<readonly string[]> = [];
     const observed: {
       tempPlanPath: string | null;

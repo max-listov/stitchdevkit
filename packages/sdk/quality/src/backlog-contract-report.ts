@@ -237,10 +237,17 @@ export function describeBacklogContract(report: BacklogContractReport): string {
     finding.reason.endsWith('-and-dead'),
   ).length;
   const decisions = report.findings.length - repairable - dead;
+  const kinds = [...Map.groupBy(report.findings, ({ reason }) => reason)]
+    .map(([reason, found]) => ({
+      count: found.length,
+      said: `${found.length} ${reason}${found.every((one) => one.repairable) ? ' (--write repairs)' : ''}`,
+    }))
+    .sort((left, right) => right.count - left.count);
   return [
     `❌ backlog contract ${devkitVersion()}: ${report.findings.length} findings — ` +
       `${repairable} repaired by --write, ${dead} beyond repair (the target exists nowhere), ` +
       `${decisions} needing a decision${expandedRoots}${categories}${applied}${identity}${rawRootsNote}${pairedReposNote}${warningsSummary}${outside}${converted}${acceptedHistory}${prose}${unexamined}${unsettleable}${report.checkerOrigin}`,
     ...lines,
+    `${report.findings.length} findings by kind: ${kinds.map(({ said }) => said).join(', ')}`,
   ].join('\n');
 }

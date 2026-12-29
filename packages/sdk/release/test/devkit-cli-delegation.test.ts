@@ -348,6 +348,46 @@ describe('devkit CLI machine and workspace delegation', () => {
     expect(qualityBareStderr).toContain('quality-project-install-required');
     expect(qualityBareStderr).not.toContain('npm has a bug');
 
+    /* Outside every project: a draft is dated and signed there, and nobody is told to install into it. */
+    const drafts = path.join(root, 'drafts');
+    await mkdir(drafts);
+    await writeFile(path.join(drafts, 'draft.md'), '---\ntitle: A draft\n---\n\nBody.\n');
+    const outside = async (...args: string[]) => {
+      const answer = await runFiniteCommand({
+        argv: [compiledDevkit, 'quality', ...args],
+        cwd: drafts,
+        environment: env,
+        descendants: 'terminate-after-leader',
+        output: { capture: { maxBytes: 2 * 1024 * 1024 } },
+        timeoutMs: 30_000,
+      });
+      return {
+        code: answer.exitCode,
+        out: commandText(answer, 'stdout', { trim: false }),
+        err: commandText(answer, 'stderr', { trim: false }),
+      };
+    };
+    expect(await outside('stamp', '--help')).toMatchObject({ code: 0, err: '' });
+    const draftSigned = await outside(
+      'stamp',
+      '--created',
+      '--participant',
+      'role=authored,harness=Harness,model=Model,address=host-a:session-a',
+      '--project',
+      'sample',
+      '--participant-policy',
+      'own-private',
+      'draft.md',
+    );
+    expect(draftSigned.code, draftSigned.err).toBe(0);
+    expect(await Bun.file(path.join(drafts, 'draft.md')).text()).toMatch(
+      /^created: .+\nupdated: .+\nparticipants:\n {2}- role: authored$/m,
+    );
+    const nowhere = await outside('backlog', '.');
+    expect(nowhere.code).toBe(1);
+    expect(nowhere.err).toContain('quality-project-required');
+    expect(nowhere.err).not.toContain('bun install');
+
     const landStandalone = await runFiniteCommand({
       argv: [compiledDevkit, 'land', '--help'],
       cwd: bareRepo,

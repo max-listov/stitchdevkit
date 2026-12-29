@@ -4,7 +4,7 @@ description: Consumer cutover to the one-command DevKit release contract and imm
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-12 11:20 +04:00
+updated: 2026-12-29 01:51 +04:00
 ---
 
 # Release adoption
@@ -221,8 +221,10 @@ one declared release gate, local green and release green become different claims
 The same holds for what runs before the gates: the `gate` command runs the declared
 `commands.generate` (a Prisma client, for one) in the checkout first, as a node does after its
 install, so a fresh checkout is judged against the code its schema generates rather than against
-none, or against an older generation. Generation writes derived, ignored files; one that changes a
-tracked file is refused as `gate-generation-changed-tracked` before any gate runs.
+none, or against an older generation. Generation writes derived, ignored files; a
+tracked file that changes while it runs is refused as `gate-generation-changed-tracked` before any gate
+runs. The refusal lists only the lines of `git status` that differ, and says what to do when generation
+wrote them and when somebody else edited the tree meanwhile.
 Explicit `buildResourceLimits` in such a local CLI run take part in the combined
 memory admission across the host and all effective parent cgroups. Ready commands that do not
 fit together run in separate groups; budgetless commands run one at a time.

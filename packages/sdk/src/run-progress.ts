@@ -54,6 +54,8 @@ export interface RunProgressSession {
   startStep(name: string): Promise<void>;
   finishStep(name: string, status: 'passed' | 'failed' | 'skipped'): Promise<void>;
   updateSteps(steps: readonly RunProgressStepUpdate[]): Promise<void>;
+  /** One more step after the others, for a run that takes work on while it runs. */
+  addStep(name: string): Promise<void>;
   setLabel(label: string): Promise<void>;
   finish(
     status: 'passed' | 'failed' | 'expired' | 'aborted',
@@ -68,6 +70,7 @@ const NOOP_SESSION: RunProgressSession = {
   startStep: async () => {},
   finishStep: async () => {},
   updateSteps: async () => {},
+  addStep: async () => {},
   setLabel: async () => {},
   finish: async () => {},
   childEnvironment: () => ({}),
@@ -231,7 +234,10 @@ function runTimeOf(
     status,
     actor,
     task: null,
+    moreTasks: [],
+    deliveries: [],
     queuedAt: null,
+    waited: null,
     startedAt: state.startedAt,
     finishedAt: state.finishedAt ?? state.updatedAt,
     durationMs: state.durationMs ?? 0,
@@ -242,6 +248,9 @@ function runTimeOf(
     command: null,
     shortPlace: false,
     outOfTurn: null,
+    undeclaredResources: null,
+    sourcesAt: null,
+    stepsJudged: false,
   };
 }
 
@@ -532,6 +541,12 @@ function createRunProgressHandle(input: {
       state.completedSteps = completedCount(state.steps);
       state.currentStep = activeCurrentStep(state.steps);
       await flush();
+    },
+    addStep(name: string): Promise<void> {
+      return this.updateSteps([
+        ...state.steps,
+        { name, wave: state.totalWaves + 1, status: 'pending' },
+      ]);
     },
     async updateSteps(rawSteps: readonly RunProgressStepUpdate[]): Promise<void> {
       if (closed) return;

@@ -376,6 +376,7 @@ export async function runLibraryRelease(
       : `https://github.com/${declaration.forge.repository}/releases/tag/${encodeURIComponent(tag)}`;
   const publication: ConductedPublication = {
     cwd: path.resolve(input.root),
+    repositoryId: declaration.forge.repository,
     identity: declaration.journal,
     id: publicationId,
     version: input.version,

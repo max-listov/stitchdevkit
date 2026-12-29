@@ -79,6 +79,25 @@ export {
   DEFAULT_BENCH_OUTCOME_WORDS,
 } from './document-blocks/bench-primitives.ts';
 export {
+  type BarsChart,
+  BarsChartSchema,
+  type Chart,
+  ChartSchema,
+  type ChartSeries,
+  ChartSeriesSchema,
+  type ChartSource,
+  ChartSourceSchema,
+  type ColumnsChart,
+  ColumnsChartSchema,
+  chartInstant,
+  type LineChart,
+  LineChartSchema,
+  type MetricChart,
+  MetricChartSchema,
+  type PartsChart,
+  PartsChartSchema,
+} from './document-blocks/chart.ts';
+export {
   type BuiltinDocumentBlockSuccess,
   checkDocumentBlocks,
   DOCUMENT_BLOCK_SCHEMAS,

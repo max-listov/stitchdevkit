@@ -4,6 +4,7 @@ import path from 'node:path';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { runNodeServiceDeclare } from '../src/node/service/declare-cli.ts';
+import { compileProgram } from './fixtures/compile-program.ts';
 import { descriptor, node, POLICY, SERVICE } from './fixtures/wire-service-node.ts';
 
 const tempRoot = temporaryRoots();
@@ -183,19 +184,11 @@ describe('node-service-declare --kit', () => {
   test('a compiled DevKit command runs the kit with Bun, not with itself', async () => {
     const root = await stand();
     const binary = path.join(await tempRoot('kit-compiled-'), 'kit-descriptor');
-    const built = await runProcess(
-      [
-        process.execPath,
-        'build',
-        '--compile',
-        path.join(import.meta.dir, 'fixtures/kit-descriptor-compiled.fixture.ts'),
-        '--outfile',
-        binary,
-      ],
-      process.cwd(),
-      { timeoutMs: 55_000 },
-    );
-    expect(built.exitCode).toBe(0);
+    await compileProgram({
+      entry: path.join(import.meta.dir, 'fixtures/kit-descriptor-compiled.fixture.ts'),
+      outfile: binary,
+      timeoutMs: 55_000,
+    });
     /* In 0.239.1 the binary ran itself on the kit's bin: `unknown node command`. */
     const ran = await runProcess([binary, root, path.join(root, 'stand')], root, {
       timeoutMs: 30_000,

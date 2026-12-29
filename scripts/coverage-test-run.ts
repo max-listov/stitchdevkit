@@ -219,12 +219,18 @@ export function coveragePhases(
  * `bun` programs, and the optimizing compiler and the parallel collector of each cost more than
  * they return. Measured with eight workers, runs of each kind taken in turn: 273 release and
  * quality tests took 230 s of CPU against 250 s and 38.5 s of wall against 41.7 s, and 782 tests
- * that read the source tree took the same time either way. Neither setting changes what a program
+ * that read the source tree took the same time either way. Compiling on the thread that needs the code
+ * instead of beside it saves 4 to 5 % more of both kinds. The Go heap is the TypeScript compiler's: it
+ * grows to the limit an emit already has instead of being collected on the way there, 10.4 s of CPU for
+ * a typecheck against 12.0 s and 1.62 GB against 1.49 GB. None of these changes what a program
  * does, and a program a test starts with an environment of its own keeps the defaults.
  */
 const SHORT_LIVED_ENGINE: Readonly<Record<string, string>> = {
   BUN_JSC_useFTLJIT: 'false',
   BUN_JSC_numberOfGCMarkers: '1',
+  BUN_JSC_useConcurrentJIT: 'false',
+  GOGC: 'off',
+  GOMEMLIMIT: '2200MiB',
 };
 
 /** Transpiler, package cache, temporary roots and supervisors belong to the one run. */

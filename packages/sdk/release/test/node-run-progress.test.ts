@@ -336,6 +336,7 @@ describe('node run progress observation (run-progress/v1)', () => {
       'evidence',
       'document blocks',
       'document media',
+      'live numbers',
       'changelog',
     ]);
 
@@ -369,6 +370,7 @@ describe('node run progress observation (run-progress/v1)', () => {
       'evidence',
       'document blocks',
       'document media',
+      'live numbers',
       'changelog',
     ]);
 

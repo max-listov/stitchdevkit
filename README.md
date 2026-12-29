@@ -37,7 +37,7 @@ Adopt StitchDevKit in this repository: read https://raw.githubusercontent.com/ma
 ```
 
 > [!TIP]
-> **LLM-native by design:** [`llms.txt`](./llms.txt) maps all 47 entrypoints, 1 CLI and 60 architecture specs · [`AGENTS.md`](./AGENTS.md) & [`CLAUDE.md`](./CLAUDE.md) encode every invariant · `devkit doctor --json` returns machine-readable diagnostics.
+> **LLM-native by design:** [`llms.txt`](./llms.txt) maps all 47 entrypoints, 1 CLI and 61 architecture specs · [`AGENTS.md`](./AGENTS.md) & [`CLAUDE.md`](./CLAUDE.md) encode every invariant · `devkit doctor --json` returns machine-readable diagnostics.
 
 ---
 
@@ -324,7 +324,7 @@ Signed release: [`docs/architecture/publication.md`](docs/architecture/publicati
 | **Operating & hacking** | [Vision](./docs/VISION.md) · [Boundaries](docs/architecture/package-boundaries.md) · [Release Engine](docs/architecture/release-engine.md) · [Control Plane](docs/architecture/node-control-plane.md) · [`CONTRIBUTING.md`](./CONTRIBUTING.md) · [`CLAUDE.md`](./CLAUDE.md) |
 
 <details>
-<summary>Full architecture &amp; decision reference (60 architecture docs + ADR)</summary>
+<summary>Full architecture &amp; decision reference (61 architecture docs + ADR)</summary>
 
 #### Quality, passports & repository contracts
 - [`passport.md`](docs/architecture/passport.md) — Current shape of `.passport.json`, naming history and schema/reader boundary
@@ -346,6 +346,7 @@ Signed release: [`docs/architecture/publication.md`](docs/architecture/publicati
 - [`host-apps-operator.md`](docs/architecture/host-apps-operator.md) — Interactive `apps` operator surface, commands and exact restarts
 - [`quick-run.md`](docs/architecture/quick-run.md) — Single-command declaration-free systemd process launcher, export to `devkit.dev.ts` and 1-to-1 PM2 command replacement reference
 - [`dev-stands.md`](docs/architecture/dev-stands.md) — Local `devkit dev` stack orchestration (`devkit.config.ts` / `devkit.dev.ts`, conditional dependencies, oneshot jobs, readiness) node parking across hot, idle, cold and pinned states, and one journaled method to start, stop, restart and remove stands and quick runs from every surface
+- [`delivery-stages.md`](docs/architecture/delivery-stages.md) — One delivery from the finished change to the installed product, split into stages that add up to it and compared with the earlier ones (`devkit delivery`)
 - [`desktop-dev-supervisor.md`](docs/architecture/desktop-dev-supervisor.md) — Desktop development stack supervision, Vite silence/page-walk self-healing, macOS app-bundle staging and restart gates
 - [`batch-land.md`](docs/architecture/batch-land.md) — Dependency-ordered, locked, checked atomic batch landing with safe rollback and observer retouch recovery
 - [`node-control-plane.md`](docs/architecture/node-control-plane.md) — Node-local releases, immutable serving, environment placement, routing inventory and federated actions

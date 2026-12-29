@@ -1,10 +1,9 @@
-import type { StepOutputObserver } from '../../src/step-output.ts';
-import { parseArguments } from './cli-arguments.ts';
+import { runAbout } from './cli-about.ts';
 import { runBacklog } from './cli-backlog.ts';
 import { runCheck } from './cli-check.ts';
 import { runClientSourceNames } from './cli-client-source-names.ts';
 import { runConnect } from './cli-connect.ts';
-import { type CliCommand, CliExit, type ProcessEnvironment } from './cli-context.ts';
+import type { CliCommand } from './cli-context.ts';
 import { runDeclaredRequirements } from './cli-declared-requirements.ts';
 import { runDocBlocks } from './cli-doc-blocks.ts';
 import { runDocViews } from './cli-doc-views.ts';
@@ -12,6 +11,7 @@ import { runEpochs } from './cli-epochs.ts';
 import { runEvidence } from './cli-evidence.ts';
 import { runGateStatus } from './cli-gate-status.ts';
 import { runImports } from './cli-imports.ts';
+import { type CliEnvironment, invokeOperation } from './cli-invoke.ts';
 import { runOwnerLeaks } from './cli-owner-leaks.ts';
 import {
   runPlanNumbers,
@@ -31,7 +31,6 @@ import { runWorkspaceVersions } from './cli-workspace-versions.ts';
 import { type QUALITY_COMMANDS, QUALITY_OPERATIONS } from './quality-operations.ts';
 import { runTestCommand } from './test-runner.ts';
 
-/** `scan` acts on paths and refuses none; every other operation states its own arguments. */
 const OPERATIONS: Record<(typeof QUALITY_COMMANDS)[number], CliCommand> = {
   scan: runScan,
   check: runCheck,
@@ -46,6 +45,7 @@ const OPERATIONS: Record<(typeof QUALITY_COMMANDS)[number], CliCommand> = {
   backlog: runBacklog,
   'doc-blocks': runDocBlocks,
   'doc-views': runDocViews,
+  about: runAbout,
   evidence: runEvidence,
   epochs: runEpochs,
   'declared-requirements': runDeclaredRequirements,
@@ -60,29 +60,11 @@ const OPERATIONS: Record<(typeof QUALITY_COMMANDS)[number], CliCommand> = {
   'owner-leaks': runOwnerLeaks,
   'prose-scripts': runProseScripts,
 };
-const PATH_OPERATIONS = ['scan'];
-const JSON_OPERATIONS = new Set([
-  'gate-status',
-  'client-source-names',
-  'owner-leaks',
-  'prose-scripts',
-  'doc-blocks',
-  'doc-views',
-]);
 
 const COMMAND_OF: ReadonlyMap<string, CliCommand> = new Map(Object.entries(OPERATIONS));
 
 /** `test` is not in the table: its arguments after `--` belong to `bun test`, so it leaves before the flag registry reads them. */
 const USAGE = `Usage: devkit quality <${[...QUALITY_OPERATIONS].join('|')}> [paths...] [--write] [--write-stages <a,b>] [--fields <a,b>] [--keys <a,b>] [--backlog-roots <a,b>] [--documentation-roots <a,b>] [--repository-key <owner/repo>] [--require <field:date>] [--epochs-dir <path>] [--due] [--now <iso>]`;
-
-interface CliEnvironment {
-  cwd: string;
-  packageRoot: string;
-  environment?: ProcessEnvironment;
-  onStepOutput?: StepOutputObserver;
-  out(line: string): void;
-  err(line: string): void;
-}
 
 /** One invocation of the command line, as the exit code it ends with; nothing here exits the process. */
 export async function runSemanticCli(
@@ -96,27 +78,5 @@ export async function runSemanticCli(
     environment.err(USAGE);
     return 2;
   }
-  const parsed = parseArguments(operationArgs);
-  if (parsed.status === 'refused') {
-    environment.err(parsed.message);
-    return 2;
-  }
-  if (parsed.options.has('--json') && !JSON_OPERATIONS.has(operation)) {
-    environment.err(`${operation} does not accept --json`);
-    return 2;
-  }
-  if (PATH_OPERATIONS.includes(operation) && parsed.paths.length === 0) {
-    environment.err(`Usage: devkit quality ${operation} <file-or-directory> [...]`);
-    return 2;
-  }
-  try {
-    return await command({
-      ...environment,
-      options: parsed.options,
-      paths: parsed.paths,
-    });
-  } catch (error) {
-    if (error instanceof CliExit) return error.code;
-    throw error;
-  }
+  return await invokeOperation(operation, command, operationArgs, environment);
 }

@@ -1,6 +1,12 @@
 engine biome(1.0)
 language js(typescript, jsx)
 
-`$queryClient.invalidateQueries($arguments)` as $call where {
-  register_diagnostic(span=$call, message="Prefer setQueryData/setQueriesData or an optimistic update. If an authoritative refetch is required, add a targeted biome-ignore for this rule and explain why the mutation result cannot update the cache.")
+// Most files hold none of the text this rule is about, and matching the pattern against every node of a
+// file costs far more than reading the file for that text once. So the file is asked first; the text it
+// is asked for is in every place the pattern matches.
+file($body) where {
+  $body <: r"(?s).*(?:invalidateQueries).*",
+  $body <: contains bubble `$queryClient.invalidateQueries($arguments)` as $call where {
+    register_diagnostic(span=$call, message="Prefer setQueryData/setQueriesData or an optimistic update. If an authoritative refetch is required, add a targeted biome-ignore for this rule and explain why the mutation result cannot update the cache.")
+  }
 }

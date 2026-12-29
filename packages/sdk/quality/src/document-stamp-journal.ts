@@ -10,7 +10,7 @@ import {
   undeclaredVocabularyHint,
   vocabulariesOfCorpus,
 } from './document-vocabulary-declaration.ts';
-import type { Participant } from './participant-identity.ts';
+import { type Participant, participantKeyOf } from './participant-identity.ts';
 import { PASSPORT_FILE } from './passport-schema.ts';
 
 /**
@@ -135,7 +135,8 @@ export function participantEntry(identity: Participant, stamp: string): string[]
 }
 
 /**
- * The same session editing again: every identity field equal, the time aside. A public record
+ * The same session editing again: every identity field equal, the time aside, and a session known
+ * by its permanent id is the same under another name. A public record
  * keeps no address, so it cannot tell two sessions of one model apart and always gets its row;
  * so does an edit that crosses a dated rule, which reads the date of the row.
  */
@@ -155,7 +156,7 @@ export function repeatsLastEdit(
     last.name === (next.name ?? '') &&
     last.harness === (next.harness ?? '') &&
     last.model === (next.model ?? '') &&
-    last.address === (next.address ?? '') &&
+    participantKeyOf(last.address) === participantKeyOf(next.address ?? '') &&
     last.title === (next.title ?? '') &&
     last.project === (next.project ?? '')
   );

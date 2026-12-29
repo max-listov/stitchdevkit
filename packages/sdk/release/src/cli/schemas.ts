@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { BacklogClassificationSchema } from '../../../quality/src/backlog-classification.ts';
 import { DevkitDocOutputSchema } from '../../../quality/src/doc-cli.ts';
 import { MachineProjectsOutputSchema } from '../../../quality/src/project/machine-cli.ts';
+import { DevkitTaskOutputSchema } from '../../../quality/src/task-answer.ts';
 import {
   BatchLandManifestSchema,
   BatchLandReportSchema,
@@ -24,6 +25,7 @@ import {
   DevStandNextCachePlanSchema,
   DevStandNextCacheReceiptSchema,
 } from '../node/dev-stands/next-cache-schema.ts';
+import { NodeRunDescribeResultSchema } from '../node/run-describe-cli.ts';
 import { NodeRunRaiseResultSchema } from '../node/run-queue-cli.ts';
 import { DevkitBriefStatusSchema } from '../node/update/brief-status.ts';
 import { NodeUpdateSourceResultSchema } from '../node/update/configuration.ts';
@@ -37,6 +39,7 @@ import {
   NodeReleaseSchema,
   ReleaseTransferResultSchema,
 } from '../release-history/contract.ts';
+import { NodeDeliveriesSchema } from '../run/delivery-contract.ts';
 import { NodeMemoryPauseSnapshotSchema } from '../run/node-memory-pauses.ts';
 import { NodeQueueSnapshotSchema } from '../run/node-queue.ts';
 import {
@@ -156,6 +159,8 @@ export const DevkitCliOutputSchemas = {
   vendored: DevkitVendoredOutputSchema,
   preview: DevkitPreviewOutputSchema,
   projects: MachineProjectsOutputSchema,
+  task: DevkitTaskOutputSchema,
+  delivery: NodeDeliveriesSchema,
   run: DevkitRunOutputSchema,
   'apps-install': DevkitAppsInstallOutputSchema,
   apps: DevkitAppsOutputSchema,
@@ -177,7 +182,11 @@ export const DevkitCliOutputSchemas = {
   check: DevkitCheckOutputSchema,
   deploy: ReleaseCommandResultSchema,
   'launch-diff': LaunchDiffReportSchema,
-  queue: z.union([NodeQueueSnapshotSchema, NodeRunRaiseResultSchema]),
+  queue: z.union([
+    NodeQueueSnapshotSchema,
+    NodeRunRaiseResultSchema,
+    NodeRunDescribeResultSchema,
+  ]),
   'release-history': z.union([
     NodeReleaseHistoryPageSchema,
     z.array(NodeReleaseSchema),
@@ -213,6 +222,8 @@ export const DEVKIT_SUBCOMMANDS: readonly DevkitSubcommandName[] = Object.freeze
   'vendored',
   'preview',
   'projects',
+  'task',
+  'delivery',
   'run',
   'apps-install',
   'apps',

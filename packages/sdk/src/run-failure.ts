@@ -16,7 +16,11 @@ import {
 } from './run-progress-files.ts';
 import { isHostRunProgressRoot, refusesRealNodeRoot } from './run-progress-store.ts';
 import { recordRun, runTimeSteps, type StartedRun } from './run-record.ts';
-import { describeRunTime, type RunTime } from './run-times.ts';
+import {
+  describeRunTime,
+  describeUndeclaredResource,
+  type RunTime,
+} from './run-times.ts';
 import { TerminalCommandSignal } from './terminal-command.ts';
 
 /*
@@ -239,6 +243,9 @@ export async function tellingFailure<T>(
   const recorder = await recordRun(run, { planned: () => plannedRun(run), report });
   const ended = async (status: RunTime['status']): Promise<void> => {
     const kept = await recorder.end(status, options.measured?.() ?? null);
+    /* Also of a stopped run: a long wait is a reason to stop one. */
+    for (const used of run.undeclaredResources?.() ?? [])
+      report(`→ ${describeUndeclaredResource(used)}`);
     if (status === 'aborted' || run.parentId !== null) return;
     await forgetRepeatedFailures(run, report);
     if (status === 'failed') await recordUnplannedFailure(run, report);

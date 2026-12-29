@@ -295,6 +295,7 @@ describe('the waits of a task', () => {
       blockedBy: [],
       waitingOn: [],
       waitingOnErrors: [],
+      checkedBy: [],
       releaseRequirements: [],
     };
     expect(taskWaits(kept, world).map(({ reason }) => reason)).toEqual(['task-open']);

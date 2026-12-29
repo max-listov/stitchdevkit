@@ -3,7 +3,6 @@ import { chmod, readFile, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import path from 'node:path';
 import {
-  runProcess,
   spawnUnderTest,
   stopProcessGroup,
   streamText,
@@ -15,6 +14,7 @@ import {
   RUNTIME_OWNER_REVISION,
   RUNTIME_OWNER_SERVICE,
 } from '../src/runtime/owner/owner-policy.ts';
+import { compileProgram } from './fixtures/compile-program.ts';
 
 const tempRoot = temporaryRoots();
 const buildTemp = temporaryRoots({ lifetime: 'file' });
@@ -24,19 +24,11 @@ let executable: string;
 beforeAll(async () => {
   buildRoot = await buildTemp('resident-shutdown-build-');
   executable = path.join(buildRoot, 'resident-fixture');
-  const { exitCode: code, stderr } = await runProcess(
-    [
-      process.execPath,
-      'build',
-      '--compile',
-      path.resolve(import.meta.dir, 'fixtures/resident-held-read.ts'),
-      '--outfile',
-      executable,
-    ],
-    process.cwd(),
-    { timeoutMs: 55_000 },
-  );
-  if (code !== 0) throw new Error(`resident fixture compilation failed: ${stderr}`);
+  await compileProgram({
+    entry: path.resolve(import.meta.dir, 'fixtures/resident-held-read.ts'),
+    outfile: executable,
+    timeoutMs: 55_000,
+  });
 }, 60_000);
 
 async function stopManager(root: string) {

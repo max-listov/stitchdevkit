@@ -93,9 +93,10 @@ export function parsePassport(input: { text: string; root: string }): Passport {
 /**
  * The declaration of a repository the reader does not own, for the one collecting them.
  *
- * Refuses everything `parsePassport` refuses except a key under `rules` that this version has not
- * met: the aggregator's release is never the release of the repositories it reads, and a rule key
- * added since is not something it acts on.
+ * Refuses everything `parsePassport` refuses except a key that this version has not met and a wrong
+ * `about` or `presentation`: the aggregator's release is never the release of the repositories it
+ * reads, a key added since is not something it acts on, and a section that only shows the project
+ * is left out of the answer instead of the whole repository.
  */
 export function parsePassportForCatalog(input: { text: string; root: string }): Passport {
   return parseWith(PassportCatalogSchema, input);

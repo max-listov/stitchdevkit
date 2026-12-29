@@ -36,6 +36,7 @@ import {
   DevStandProcessTypeSchema,
   DevStandProfilesListSchema,
 } from '../dev-stand/platform-schemas.ts';
+import { ReloadSourcesSchema } from '../dev-stand/reload-contract.ts';
 import { ExclusiveResourceSchema } from '../managed-application/application-role.ts';
 import { ManagedApplicationResourceLimitsSchema } from '../managed-application/managed-application-universal-gates.ts';
 
@@ -121,6 +122,8 @@ const AppRoleDevConfigSchema = z.strictObject({
   /** Plain environment variables injected in the DEV stand. */
   environment: z.record(EnvironmentNameSchema, z.string()).optional(),
   stopTimeoutMs: StopMsSchema.optional(),
+  /** The role goes on answering in the DEV stand while its code is edited; the port is the one it is given. */
+  reload: ReloadSourcesSchema.optional(),
   memoryPause: z
     .union([
       z.strictObject({ mode: z.literal('pausable'), reason: z.string().min(1) }),

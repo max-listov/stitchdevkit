@@ -4,7 +4,7 @@ description: The grammar of a reference between tasks, one checker with a repair
 type: architecture
 status: active
 created: 2026-09-01
-updated: 2026-12-17 23:06 +04:00
+updated: 2026-12-28 23:13 +04:00
 ---
 
 # Backlog reference contract
@@ -442,17 +442,23 @@ held against it. The outcome of a closed record is a closed `[x]` in the plan or
 `edited` by the same session, and moves `updated` instead. A new journal row also moves `updated` to
 its own hour.
 `stampDocument`, `appendParticipant` and the publication of a backlog repair use a shared lock on the canonical real path:
-StitchKit `withExclusiveLock` on a sibling `.document-<sha256(real)>.lock`, reading and admission inside the lock,
+StitchKit `withExclusiveLock` on `.document-<sha256(real)>.lock/.git/lock` beside the document, reading and admission inside the lock,
 a unique temporary with the exact mode and an atomic rename. It is one lock for both APIs and
 independent CLI processes. Stamp/append keep a symlink; repair, by its contract,
 refuses a symlink and checks the inspected proposal inside the lock. The lock and the unique
 temporary directory have a fixed-length basename: an admissible document name
 is not narrowed by appended suffixes. The temporary content lies inside its own
-directory on the same filesystem. Ordinary completion and a refusal remove
-the temporary and the lock; a dead owner is recovered by the StitchKit mechanism on proven
+directory beside the lock, on the same filesystem. Git passes over the name `.git` at every depth, so
+neither `git status` nor `git add --all` meets a write in progress, and no project needs an ignore rule.
+Ordinary completion and a refusal remove the temporary, the lock and the folder that held them; what a killed
+writer left stays unseen by Git and is removed by the next writer of the document; a dead owner is recovered by the StitchKit mechanism on proven
 death on this machine. A lock without a proven owner is not taken by age. An optional
 `signal` cancels the wait; a transaction already started completes atomically. An arbitrary
 editor that does not use this lock takes no part in the serialization.
+A document written by root keeps its owner. DevKit 0.336 and earlier locks the file
+`.document-<sha256(real)>.lock` itself: such a file is waited for, or reclaimed from a dead writer, and the
+folder of the same name makes that writer wait, so the two versions never hold one document together. The earlier
+version cannot reclaim the folder of a killed writer: it refuses after a minute, until this version writes the document once.
 `public-source` and `client-source` admit an AI signature without `address` and `title`: the writer removes
 these fields, and the validator rejects a leak already written. The model and the title are not inferred from the address.
 The schema checks the shape, but the source of the exact model is the runtime of the calling session.
@@ -497,6 +503,10 @@ Two rules of the same threshold concern the row itself, not completeness. First,
 row an `address`, if named, has the shape of a route key `<machine>:<session>`:
 an ordinary named session consists of lowercase letters, digits and `.`, `/`, `_`, `-`;
 a machine of lowercase letters, digits, `_`, `-`, starting with a letter or a digit.
+A named session may carry its permanent id, `<machine>:<session>#<id>`: eight characters, a lowercase
+letter first, then lowercase letters and digits (`host-a:session-a#k7f3q2xd`). A name can change or pass to
+another session, the id does neither. A subagent marker stands after the id, `host-a:session-a#k7f3q2xd/worker`.
+An address without an id stays valid, and `app/` takes none.
 The native namespace `app/` accepts a UUID in the lowercase `8-4-4-4-12` form with an optional
 subagent marker path, or an OpenCode ID
 `ses_` with a non-empty ASCII alphanumeric suffix. Only this opaque suffix keeps
@@ -516,11 +526,15 @@ belong to the caller. A missing conversation mapping is not
 created by a successful shape check.
 A thread identifier (`node:thread:local:<uuid>`), prose and a router name before the key are not
 a key; the session name is written in `title`. From the hour `rules.participantSessionNameSince` (which requires
-`participantIdentitySince`) the name is written once: the router does not rename sessions, so for
-a key `<machine>:<session>` without `/` in the session part the session name is that part (`sessionNameOf`),
+`participantIdentitySince`) the name is written once: for
+a key `<machine>:<session>` without `/` in the session part the session name is that part without the id (`sessionNameOf`),
 a `title` next to such an address is refused (a duplicate or an invention), and for a nameless address
 (`<machine>:app/<uuid>` or `<machine>:app/ses_<opaque>`) `title` is required; a row without `address` or with a thread identifier is refused.
 Rows before the hour are judged by the earlier rule, and `stamp --participant` applies the same rule when writing.
+`sessionIdOf` gives the permanent id of the session or `null`. Two addresses belong to one session when
+`sessionKeyOf` gives the same for both: the id where one is written, whatever the names, and otherwise the
+address without its marker. An address with an id and one without are never held to be one session, even
+under one name, because the name may have passed on.
 The predicate `isRouteKey` is one for the writer, the consumer and the
 audit: `appendParticipant` refuses before writing, the audit names the row. Second, the journal is
 append-only in time: a row dated earlier than the row above it is refused. Moments
@@ -699,12 +713,12 @@ get no finding.
 | `open-box-in-closed-record` | a record in `done/` says "done" and "not done" at once |
 | `open-box-in-fence-of-closed-record` | a record in `done/` quotes `- [ ]` inside a fenced block: the task body does not read it, but anyone searching the archive for open items reads it as an unmet criterion of this work; a foreign list is written without the item marker or moved with an address |
 | `false-checkbox-evidence` | under `[x]` there is no field of its own list (or there is a label of the other list), the field is empty or wholly a placeholder of the vocabulary (a dash, `ok`, `TODO`, `n/a`, `see above`, invisible characters), or an outcome line of the vocabulary stands under the tick (a `moved`/`rejected` line indented or at the start of the field); applies from `rules.taskEvidenceSince` (details below) |
-| `evidence-paths-exist` | a file or test path in backticks in an evidence field is neither in the tree nor in the Git history (`git log -1 -- <path>` with a bounded runner): a path removed by the work is lawful because the history holds it, and the words around the path are not read; a backlog task path is looked up by name in any stage; in a paired private workspace with `source` the `backlogRoots` are checked, and those private subdirectories `evidence`/`research`/`decisions`/`outbox` under `source.documentationRoot` that exist in it; in a closed `done/` record the finding goes to `unsettleable`; applies from `rules.taskEvidenceSince` |
+| `evidence-paths-exist` | a file or test path in backticks in an evidence field is neither in the tree nor in the Git history (`git log -1 -- <path>` with a bounded runner): a path removed by the work is lawful because the history holds it, and the words around the path are not read; a backlog task path is looked up by name in any stage; in a paired private workspace with `source` the `backlogRoots` are checked, and those private subdirectories `evidence`/`research`/`decisions`/`outbox` under `source.documentationRoot` that exist in it, and any other path is looked for in the source checkout and then in the workspace itself, whose own scripts and tests bear the same folder names; in a closed `done/` record the finding goes to `unsettleable`; applies from `rules.taskEvidenceSince` |
 | `broken-transfer-target` | a `- Moved:` line (the `moved` outcome) names no target `.md` after `→`, refers to a missing/the same file, or the target file contains neither a reference to the source task nor the transferred condition; the target is the first arrow followed by `.md` before the next arrow; the condition is recognized by a back reference, by a code name of six characters or more, or by two shared terms; applies from `rules.taskEvidenceSince` |
 | `copy-paste-evidence` | three or more closed acceptance items of one card have a byte-identical `verified` text; applies from `rules.taskEvidenceSince` |
 | `done-without-closed-boxes` | a closed card in `done/` has no outcome (`closedRecordHasOutcome`): neither a closed `[x]` in the plan or the acceptance, nor a `moved` / `rejected` line; the hint names the heading under which ticks stand outside the two lists; applies from `rules.taskEvidenceSince` |
 | `edited-after-completed` | a non-blocking warning (`warnings`): a code file from the `done` field of a closed task in `done/`, changed in the working tree, has an `mtime` later than the minute of its `completed`; applies from `rules.taskEvidenceSince` |
-| `wip-limit-exceeded` | applies only with a declared `rules.maxInProgressPerAddress`: one implementer holds more tasks in `in-progress/` than declared — one finding per implementer listing the tasks over the limit; an implementer is a session: a subagent marker `<address>/<worker>` counts as a separate implementer only under declared delegation (`part-of` to an active task of the parent session or a shared `pipeline` with its `order: 0`), otherwise the task counts towards the parent; one active umbrella task of a coordinator with live child tasks of other implementers does not take the sequential slot |
+| `wip-limit-exceeded` | applies only with a declared `rules.maxInProgressPerAddress`: one implementer holds more tasks in `in-progress/` than declared — one finding per implementer listing the tasks over the limit; an implementer is a session, known by its permanent id where the address has one: a subagent marker `<address>/<worker>` counts as a separate implementer only under declared delegation (`part-of` to an active task of the parent session or a shared `pipeline` with its `order: 0`), otherwise the task counts towards the parent; one active umbrella task of a coordinator with live child tasks of other implementers does not take the sequential slot, and neither does a task whose open items all wait for a run (`checked-by`) |
 
 The meaning of evidence prose is not read. A placeholder is only a whole field equal to a word of the
 vocabulary's `placeholders` (after stripping backticks, invisible characters and trailing punctuation), or a
@@ -834,6 +848,13 @@ rewritten. The authority is the repository owner's declaration; SHA256 certifies
 bytes match, not a person's identity. The public schema and an example are in the quality README.
 
 
+## The run that checks a task
+
+`checked-by` is a list of runs, each with `run`, optional `project` and `parts`, `items`, `since` with its seconds, and
+`passed` or `failed` once the run has answered (`TaskCheckSchema`). An entry that cannot be read is refused as
+`task-check-invalid`. `devkit task check` writes the field and the run itself answers in it
+([task-cards.md](./task-cards.md#written-checked-delivered)).
+
 ## The task waiting contract
 
 The `waiting-on` grammar belongs to the public `stitchdevkit/quality/backlog/browser`.
@@ -855,6 +876,28 @@ replaceInspectedBacklogFile check the original and the resulting header before t
 an invalid wait cannot be saved again by a side edit of the time, the signature or the order of
 fields; the author fixes the dependency by its meaning. Handing over tasks remains the responsibility
 of the consumer that plugs in the published public contract.
+
+### The owner is no witness
+
+An open acceptance item may not say that the owner has seen, tried or liked the result, and a wait may not last
+until the owner does. Nobody else can close such an item, and the task stands open with every check green. It is
+refused as `owner-as-witness` in `inbox`, `planned` and `in-progress`, and by `devkit task new` and `devkit task hold`.
+
+| Refused | Left alone |
+|---|---|
+| `- [ ] The owner has tried it on the phone.` | `- [ ] The owner sees who holds the phone.`, which tells what the product does |
+| `who: event`, `what: Ann is happy with it` | `who: owner`, `what: the password of the signing key` |
+
+Write what is checked and by what. Wait for the owner for what nobody else can do, and name that act.
+
+The words come from the vocabulary (`ownerWitness` in a declared one; without it nothing is refused). The names come
+from `names` of the owner file, beside its `timeZone`:
+
+```json
+{ "schema": "devkit-owner/v1", "timeZone": "Europe/Berlin", "names": ["Ann"] }
+```
+
+A machine without `names` knows only the general word, so it may pass an item that another machine refuses.
 
 ## Local debt ratchet and external relation visibility
 

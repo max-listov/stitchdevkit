@@ -70,9 +70,9 @@ Public CLI and API entrypoints:
   stage, `done/` included, as `task-name-undated`, with the hint to rename it to the date of its `created:`, since a
   `related:` reference to it would be refused as `malformed-task-name`. In a private workspace whose `.passport.json`
   names a `source` repository and whose `rules.taskEvidenceSince` is set, the file and test paths that ticked plan and
-  acceptance items cite are checked in the paired source checkout, against its tree and its Git history: `--source
-  <dir>` names the checkout, otherwise it is the sibling directory named after the source repository, proved by its
-  passport or its `origin`. A path written from the root of one workspace package (`test/x.test.ts` for
+  acceptance items cite are checked in the paired source checkout, against its tree and its Git history, and then in
+  the private repository itself, which has scripts and tests of its own. `--source <dir>` names the source checkout,
+  otherwise it is the sibling directory named after the source repository, proved by its passport or its `origin`. A path written from the root of one workspace package (`test/x.test.ts` for
   `packages/sdk/test/x.test.ts`) is that package's when exactly one package holds it; otherwise it is refused as
   `evidence-paths-exist` with the full paths it most likely meant, for an open task, and named without being counted
   for a closed one. A source checkout that cannot be found or proved is the warning `paired-source-unchecked`, said

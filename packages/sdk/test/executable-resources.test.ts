@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
-import { cp, readdir, rm } from 'node:fs/promises';
+import { readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import { linkedCopy } from '../../../test/fixtures/linked-copy.ts';
 import { runProcess } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import { installedSdkConsumer } from './fixtures/installed-sdk-consumer.ts';
@@ -142,7 +143,7 @@ test('a resource that is not there is refused by name, never replaced by another
   const { consumer, sdkRoot } = await installed();
   // A copy beside the install: its dependencies still resolve through the consumer's node_modules.
   const copy = path.join(consumer, 'sdk-copy');
-  await cp(sdkRoot, copy, { recursive: true });
+  await linkedCopy(sdkRoot, copy);
   for (const { missing, action, names } of REFUSALS) {
     const file = path.join(copy, missing);
     const original = await Bun.file(file).bytes();

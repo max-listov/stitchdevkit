@@ -12,4 +12,6 @@ export {
   ProjectFaceSchema,
   type ProjectPicture,
   ProjectPictureSchema,
+  type ProjectRelease,
+  ProjectReleaseSchema,
 } from './project/schema.ts';

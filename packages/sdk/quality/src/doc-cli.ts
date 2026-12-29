@@ -14,6 +14,11 @@ import {
   inspectDocumentLinks,
   inspectDocumentMedia,
 } from './document-media-files.ts';
+import {
+  describeLiveNumbers,
+  formatLiveNumberFinding,
+  inspectLiveNumbers,
+} from './live-numbers-check.ts';
 
 const DOC_USAGE = [
   'Usage: devkit doc <check|attach> [options]',
@@ -54,6 +59,19 @@ const DevkitDocCheckOutputSchema = z.strictObject({
       message: z.string(),
     }),
   ),
+  /** Live numbers whose names nobody knows, and why the names were not checked when they were not. */
+  liveNumbers: z.strictObject({
+    count: z.number().int().nonnegative(),
+    unknown: z.array(
+      z.strictObject({
+        file: z.string(),
+        line: z.number().int().positive(),
+        name: z.string(),
+        message: z.string(),
+      }),
+    ),
+    notChecked: z.string().nullable(),
+  }),
   findingsCount: z.number().int().nonnegative(),
 });
 
@@ -265,18 +283,20 @@ async function runDocCheckCommand(
         ? { documentationRoots: parsed.documentationRoots }
         : {}),
     };
-    const [blocksReport, mediaReport, linksReport] = await Promise.all([
+    const [blocksReport, mediaReport, linksReport, liveReport] = await Promise.all([
       inspectDocumentBlocks(sharedInput),
       inspectDocumentMedia({
         ...sharedInput,
         ...(publicMedia !== undefined ? { publicMedia } : {}),
       }),
       inspectDocumentLinks(sharedInput),
+      inspectLiveNumbers({ ...sharedInput, environment: null }),
     ]);
     const findingsCount =
       blocksReport.findings.length +
       mediaReport.findings.length +
-      linksReport.findings.length;
+      linksReport.findings.length +
+      liveReport.findings.length;
     const checkedFiles = Math.max(
       blocksReport.checkedFiles,
       mediaReport.checkedFiles,
@@ -290,12 +310,18 @@ async function runDocCheckCommand(
         blocks: blocksReport.findings,
         media: mediaReport.findings,
         links: linksReport.findings,
+        liveNumbers: {
+          count: liveReport.numbers,
+          unknown: liveReport.findings,
+          notChecked: liveReport.notChecked,
+        },
         findingsCount,
       });
       io.stdout(JSON.stringify(payload, null, 2));
       return findingsCount === 0 ? 0 : 1;
     }
 
+    if (liveReport.notChecked !== null) io.stderr(`⚠️ ${describeLiveNumbers(liveReport)}`);
     if (findingsCount > 0) {
       for (const finding of blocksReport.findings) {
         io.stderr(formatDocumentBlockFinding(finding));
@@ -305,6 +331,9 @@ async function runDocCheckCommand(
       }
       for (const finding of linksReport.findings) {
         io.stderr(formatDocumentLinkFinding(finding));
+      }
+      for (const finding of liveReport.findings) {
+        io.stderr(formatLiveNumberFinding(finding));
       }
       io.stderr(
         `❌ doc check: ${findingsCount} finding(s) across ${checkedFiles} file(s)`,

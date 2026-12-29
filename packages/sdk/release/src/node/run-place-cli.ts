@@ -1,9 +1,13 @@
 #!/usr/bin/env -S bun --no-env-file
+import path from 'node:path';
 import { signalExitStatus } from '../../../src/command.ts';
 import { commandsOf } from '../../../src/doctor-run-queue-shell.ts';
+import { loadOnDemand } from '../../../src/load-on-demand.ts';
 import { isFailedExit } from '../../../src/run-failure.ts';
+import type { RunFacts } from '../../../src/run-record.ts';
 import type { StepOutputObserver } from '../../../src/step-output.ts';
 import { TerminalCommandSignal } from '../../../src/terminal-command.ts';
+import { passportProjectOf } from '../product/passport-project.ts';
 import { withNamedRun } from '../run/named-run.ts';
 import { describeOutsideQueue } from '../run/outside-queue.ts';
 import { isBuildCommand } from '../run/outside-queue-builds.ts';
@@ -12,10 +16,12 @@ import {
   type OutsideQueueWatch,
   watchOutsideQueue,
 } from '../run/outside-queue-watch.ts';
+import type { RunDescription, RunSteps, RunTasks } from '../run/run-description.ts';
+import { nodeRunProgressRoot } from '../run/run-history.ts';
 import { RunWorkloadError } from '../run/workload/errors.ts';
 import { KernelFileLockTimeoutError } from '../system/kernel-file-lock.ts';
 import { runShardedBunTest, runShardedBunTestInNodePlace } from './bun-test-shards.ts';
-import { countingCommand, uncountedProgress } from './counted-progress.ts';
+import { countedByName, countingCommand, uncountedProgress } from './counted-progress.ts';
 import { heldNodeRun } from './held-run.ts';
 import { runHistoryCli } from './run-history-cli.ts';
 import { NodeRunInterruptedError } from './run-place.ts';
@@ -66,6 +72,71 @@ export async function runNodePlaceCli(
   args: readonly string[],
   options: RunNodePlaceCliOptions = {},
 ): Promise<number> {
+  const ran: { label?: string } = {};
+  try {
+    return await runPlaceCommand(args, options, ran);
+  } finally {
+    if (ran.label !== undefined)
+      await tellWaitingTasks(ran.label, options.namedRunDirectory);
+  }
+}
+
+/** Write what the run said into the tasks that wait for it. It never changes the outcome of the run. */
+async function tellWaitingTasks(label: string, namedRuns: string | undefined) {
+  const report = (line: string) => console.error(`→ ${line}`);
+  try {
+    // load-on-demand: the reader of tasks is needed when the run has ended, not to start it.
+    const { describeSettled, tellTaskChecks } = await loadOnDemand(
+      () => import('../../../quality/src/task-check-result.ts'),
+    );
+    const settled = await tellTaskChecks({
+      cwd: process.cwd(),
+      progressRoot:
+        namedRuns === undefined
+          ? await nodeRunProgressRoot()
+          : path.join(path.dirname(namedRuns), 'run-progress'),
+      environment: Bun.env,
+      label,
+    });
+    for (const task of settled) for (const line of describeSettled(task)) report(line);
+  } catch (error) {
+    report(
+      `the tasks that wait for "${label}" were not written: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
+/** What is known of the run, with the deliveries it names; one that is not open does not stop the run. */
+async function factsWithDeliveries(
+  { facts, deliveries, projectId }: RunArguments,
+  report: (line: string) => void,
+): Promise<RunFacts | undefined> {
+  if (deliveries === undefined) return facts;
+  try {
+    // load-on-demand: most runs name no delivery.
+    const { namedDeliveries } = await loadOnDemand(
+      () => import('../run/delivery-store.ts'),
+    );
+    const { ids, notOpen } = await namedDeliveries(
+      projectId ?? (await passportProjectOf(process.cwd())),
+      deliveries,
+    );
+    for (const name of notOpen)
+      report(`→ no delivery of ${name} is open; the run is recorded without it`);
+    return ids.length === 0 ? facts : { ...facts, deliveries: ids };
+  } catch (error) {
+    report(
+      `→ the deliveries of this node were not read, and the run is recorded without one: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return facts;
+  }
+}
+
+async function runPlaceCommand(
+  args: readonly string[],
+  options: RunNodePlaceCliOptions,
+  ran: { label?: string },
+): Promise<number> {
   const { run = runInNodePlace, namedRunDirectory, onStepOutput } = options;
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
     console.log(RUN_USAGE);
@@ -88,6 +159,8 @@ export async function runNodePlaceCli(
   // The command owns stdout. Runner diagnostics go to stderr in either mode.
   const report = (line: string) => console.error(line);
   let commandStarted = false;
+  if (kind !== 'wait') ran.label = label;
+  const facts = await factsWithDeliveries(parsed, report);
   try {
     if (kind === 'wait')
       return await runWait(parsed, {
@@ -102,11 +175,20 @@ export async function runNodePlaceCli(
       ...(projectId === undefined ? {} : { projectId }),
       kind,
       ...(task === undefined ? {} : { task }),
+      ...(facts === undefined ? {} : { facts }),
       ...(memoryMb === undefined ? {} : { memoryMb }),
     };
-    const runCommand = parsed.progress
-      ? countingCommand(parsed.progress, { label, kind, report })
-      : runNodeRunCommand;
+    /* What the run is for may be said anew while it waits, and the next attempt goes on with it. */
+    let said: RunDescription | null = null;
+    const runCommand: typeof runNodeRunCommand = (...command) => {
+      const { progress } = parsed;
+      if (!progress) return runNodeRunCommand(...command);
+      const counted =
+        progress.named && progress.match && said
+          ? countedByName(progress.match, said.steps.names, progress.failed)
+          : progress;
+      return countingCommand(counted, { label, kind, report })(...command);
+    };
     if (parsed.planPath !== undefined) {
       let plan: Awaited<ReturnType<typeof readRunStepPlan>>;
       try {
@@ -126,6 +208,7 @@ export async function runNodePlaceCli(
           kind,
           ...(projectId === undefined ? {} : { projectId }),
           ...(task === undefined ? {} : { task }),
+          ...(facts === undefined ? {} : { facts }),
           ...(memoryMb === undefined ? {} : { memoryMb }),
           ...(parsed.observeOnly ? { observeOnly: true } : {}),
           ...(parsed.wait ? { wait: parsed.wait } : {}),
@@ -164,6 +247,7 @@ export async function runNodePlaceCli(
           report,
           kind,
           ...(task === undefined ? {} : { task }),
+          ...(facts === undefined ? {} : { facts }),
           failed: isFailedExit,
           ...(namedRunDirectory === undefined ? {} : { directory: namedRunDirectory }),
         },
@@ -245,6 +329,10 @@ export async function runNodePlaceCli(
           ...(parsed.wait ? { wait: parsed.wait } : {}),
           ...(parsed.outOfTurn ? { outOfTurn: parsed.outOfTurn } : {}),
           ...(parsed.needs ? { needs: parsed.needs } : {}),
+          ...describedBy(parsed, said),
+          described: (description) => {
+            said = description;
+          },
           report,
           deps: { execute },
         });
@@ -287,6 +375,21 @@ export async function runNodePlaceCli(
     }
     throw error;
   }
+}
+
+/** What a run says of itself: by its arguments, or by what was said of it in the line before. */
+function describedBy(
+  { task, steps, progress }: RunArguments,
+  said: RunDescription | null,
+): { task?: RunTasks; steps: RunSteps } {
+  if (said !== null) return { task: said.tasks, steps: said.steps };
+  return {
+    ...(task === undefined ? {} : { task }),
+    steps: {
+      names: progress?.named ? progress.steps.map(({ name }) => name) : (steps ?? []),
+      fixed: progress !== undefined && !progress.named,
+    },
+  };
 }
 
 /** Wait for what happens elsewhere: a named run with a deadline, which takes no place. */

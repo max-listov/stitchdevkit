@@ -19,6 +19,7 @@ import { createActivationSetIdentity } from '../src/process/process-binding.ts';
 import { createRuntimeGeneration } from '../src/runtime/generation.ts';
 import { RuntimeGenerationSchema } from '../src/runtime/generation-contract.ts';
 import { boundReleaseProject } from './fixtures/bound-release-project.ts';
+import { compileProgram } from './fixtures/compile-program.ts';
 import { readReleaseGcStatus } from './fixtures/release-gc-status.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
@@ -40,19 +41,9 @@ let binary: string;
 beforeAll(async () => {
   binaryRoot = await tempRoot('retained-process-gc-binary-');
   binary = path.join(binaryRoot, 'runner');
-  await runStageCommand({
-    command: process.execPath,
-    args: [
-      'build',
-      '--compile',
-      path.join(import.meta.dir, 'fixtures/retained-process-gc-cli.ts'),
-      '--outfile',
-      binary,
-    ],
-    cwd: path.join(import.meta.dir, '..'),
-    descendants: 'terminate-after-leader',
-    output: 'operator',
-    timeoutMs: STAGE_COMMAND_CEILING_MS,
+  await compileProgram({
+    entry: path.join(import.meta.dir, 'fixtures/retained-process-gc-cli.ts'),
+    outfile: binary,
   });
 }, 120_000);
 

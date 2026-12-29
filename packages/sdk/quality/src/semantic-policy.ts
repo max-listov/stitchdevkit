@@ -3,7 +3,13 @@ import { relative, resolve } from 'node:path';
 import { parseSync } from 'oxc-parser';
 import { gitQuery } from './git-query.ts';
 import type { StrictSignalsProfile } from './passport-rules-schema.ts';
-import { lineOf, type SourceComment, semanticNode, snippetAt } from './semantic-ast.ts';
+import {
+  lineOf,
+  type SourceComment,
+  semanticChildren,
+  semanticNode,
+  snippetAt,
+} from './semantic-ast.ts';
 import { attachedComments } from './semantic-attached-comments.ts';
 import { findCalendarVersionZoneHits } from './semantic-calendar-version-zone.ts';
 import { findCjsDirnameFindings } from './semantic-cjs-dirname.ts';
@@ -22,6 +28,7 @@ import { unexplainedLoads } from './semantic-load-on-demand.ts';
 import type { MarkedHit } from './semantic-marked-hits.ts';
 import { nameAliases } from './semantic-name-aliases.ts';
 import { runtimeNamespaces } from './semantic-namespaces.ts';
+import { programsCompiledInPlace } from './semantic-program-compile.ts';
 import { programFoldersByHand } from './semantic-program-folder.ts';
 import { ProgramNames } from './semantic-program-names.ts';
 import {
@@ -189,7 +196,7 @@ function holdsDomainDefaults(relative: string): boolean {
 }
 
 /** Code a product runs: a test loads late and trusts its own JSON on purpose. */
-function isProductSource(relative: string): boolean {
+export function isProductSource(relative: string): boolean {
   return holdsDomainDefaults(relative) && !TEST_DIRECTORY.test(relative);
 }
 
@@ -250,10 +257,8 @@ function inspectNode(
     });
   }
 
-  for (const key of Object.keys(node)) {
-    if (key === 'type' || key === 'start' || key === 'end') continue;
-    inspectNode(node[key], source, file, findings, scope);
-  }
+  for (const child of semanticChildren(node))
+    inspectNode(child, source, file, findings, scope);
 }
 
 /**
@@ -389,9 +394,14 @@ export function findSemanticFindings(
       findings.push(
         ...hits.map((hit) => ({ rule, severity: 'error', file, ...hit }) as const),
       );
+    const isProduct = isProductSource(root === undefined ? file : relative(root, file));
     report('forgotten-assertion-await', forgottenAssertionAwaits(program, source));
     report('endless-top-level-await', endlessTopLevelWaits(program, source, comments));
-    if (isProductSource(root === undefined ? file : relative(root, file))) {
+    report(
+      'program-compiled-in-place',
+      programsCompiledInPlace(program, source, comments, isProduct),
+    );
+    if (isProduct) {
       report('load-on-demand-reason', unexplainedLoads(program, source, comments));
       report('unchecked-json-type', uncheckedJsonTypes(program, source, comments));
       report('forgotten-backticks', forgottenBackticks(program, source, comments));

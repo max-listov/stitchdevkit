@@ -1,6 +1,6 @@
 import type { CliContext } from './cli-context.ts';
 
-/** The same argument boundary for the real check and static declaration inspection. */
+/** Why the check does not start with these arguments, or `null`. */
 export function checkArgumentRefusal(
   input: Pick<CliContext, 'options' | 'paths'>,
 ): string | null {

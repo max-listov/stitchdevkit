@@ -7,6 +7,13 @@ export {
   supersededRefusal,
 } from './passport.ts';
 export {
+  PROJECT_DESCRIPTION_MAX,
+  type ProjectAbout,
+  ProjectAboutSchema,
+  ProjectDescriptionLineSchema,
+  ProjectLinkSchema,
+} from './passport-about-schema.ts';
+export {
   backlogSettingsFromPassport,
   declaredLayout,
   repositoryContentFromPassport,

@@ -4,12 +4,12 @@ description: The schemas of built-in and records document data blocks, the check
 type: architecture
 status: active
 created: 2026-12-20 05:15 +04:00
-updated: 2026-12-27 14:07 +04:00
+updated: 2026-12-29 01:06 +04:00
 ---
 
 # Document data blocks
 
-Structured Markdown documents carry machine-readable fenced JSON blocks under the eight built-in block names and project-owned hyphenated record fences. `stitchdevkit/quality/document-blocks` is the single browser-safe TypeScript + Zod contract shared by viewers, renderers, document checkers and `devkit quality`.
+Structured Markdown documents carry machine-readable fenced JSON blocks under the built-in block names and project-owned hyphenated record fences. `stitchdevkit/quality/document-blocks` is the single browser-safe TypeScript + Zod contract shared by viewers, renderers, document checkers and `devkit quality`.
 
 ## Export surface
 
@@ -18,7 +18,8 @@ Structured Markdown documents carry machine-readable fenced JSON blocks under th
 | Block fence | Schema | Purpose |
 |---|---|---|
 | `callout` | `CalloutSchema` | Highlighted note with `tone`, optional `title`, and `body` |
-| `metrics` | `MetricsSchema` | 1–12 metric tiles (`label`, `value`, optional `hint`, `tone`) |
+| `metrics` | `MetricsSchema` | 1–12 metric tiles (`label`, `value`, optional `hint`, `tone`, and a small `chart`), with an optional `source` |
+| `chart` | `ChartSchema` | Numbers over time, compared by name, or as parts of a whole: see [A chart](#a-chart) |
 | `flow` | `FlowSchema` | 2–12 sequential steps (`label`, optional `sub`, `state`) |
 | `timeline` | `TimelineSchema` | 1–24 chronological events with optional `legend` |
 | `graph` | `GraphSchema` | Author-positioned grid graph (`nodes` on `col`/`row`, `edges`) |
@@ -29,10 +30,45 @@ Structured Markdown documents carry machine-readable fenced JSON blocks under th
 
 ## Strict parsing and Markdown checking
 
-- `DOCUMENT_BLOCK_SCHEMAS` maps each of the eight built-in fence names to its Zod schema (`DocumentBlockName`, `isKnownDocumentBlock`).
+- `DOCUMENT_BLOCK_SCHEMAS` maps each built-in fence name to its Zod schema (`DocumentBlockName`, `isKnownDocumentBlock`).
 - `readDocumentBlock(lang, code, extraSchemas?)` parses strict JSON, runs Zod validation and inspects the parsed output against raw input keys (`droppedFields`) so mistyped or unknown fields (such as `text` instead of `body`) always return `{ ok: false, kind: 'invalid' }` naming the dotted path. Retired `base-*` names return `{ ok: false, kind: 'unknown' }` naming the replacement without `base-`, with no fallback.
 - `checkDocumentBlocks(markdown, extraSchemas?)` walks CommonMark fenced code blocks (3+ backticks or tildes), skips nested fences inside longer outer example fences (4+ backticks/tildes), reports unclosed built-in/declared fences, refuses any retired `base-*` fence naming its replacement, and returns `{ line, lang, message }[]`.
 - `exportDocumentBlockJsonSchemas(extraSchemas?)` emits plain JSON Schema objects generated from the Zod contracts.
+
+## A chart
+
+`chart` holds the numbers and what they are. The program that shows the document chooses the colours, the axis and the size.
+
+| `kind` | Shows | Limits |
+|---|---|---|
+| `line` | Series over time or over ordered names, on one axis | 1–4 series, 2–400 points |
+| `columns` | A column for every point | 1 series, 2–60 points |
+| `bars` | Names compared by one number | 2–16 rows |
+| `parts` | What a whole is made of | 1–12 rows of 2–4 parts |
+
+```json
+{
+  "kind": "columns",
+  "title": "Time in the queue",
+  "hint": "median of a day",
+  "unit": "min",
+  "source": { "from": "the run log of the build server", "at": "2026-01-14 12:00 +00:00" },
+  "absent": "no record",
+  "scale": "time",
+  "x": ["2026-01-10", "2026-01-11", "2026-01-14"],
+  "series": [{ "name": "waited", "values": [4, null, 0] }]
+}
+```
+
+- **`title`, `unit` and `source` are required.** The unit stands after every number. `source` is `{ from, at }` (`ChartSourceSchema`): what was read or measured and on what machine or in what account, and the time of that reading, not of the document.
+- **A gap is not zero.** What was not measured is `null`, and `absent` says in a word what that means. Zero is a measured number. Negative numbers are refused.
+- **`scale: 'time'`** puts the points at their own time, not at even steps. All of them are written in one form, `YYYY-MM-DD` or `YYYY-MM-DD HH:MM[:SS] [+HH:MM]`, each later than the one before. `chartInstant` gives the instant of such a time, so a program that draws does not read it a second time; a time without an offset is UTC.
+- **`scale: 'names'`** puts the points evenly, in the given order.
+- **`bars` and `parts`** have `rows`: `{ name, value, note? }` for `bars`, and `{ name, values, note? }` with a value for each of `parts`.
+- **`look: 'cells'`** asks for cells that can be counted. In `bars` it needs the unit `%` and no value over 100.
+- Two series, points, rows or parts of one name are refused, and so is a whole of zeros.
+
+A tile of `metrics` may have a `chart` of its own, `{ kind, values, mark? }` (`MetricChartSchema`): the course of the number, without words. `mark` is the place of the value the tile names, counted from 0; without it that is the last one. `metrics` with such a tile must have a `source`, the same `{ from, at }`. A tile holds 120 values as `line`, 31 as `columns`, 6 as `bars` and 4 as `parts`.
 
 ## Blocks of a repository's own
 
@@ -64,7 +100,7 @@ A program that shows documents says in `.passport.json` what it does with every 
     "documentBlocks": {
       "views": {
         "window": {
-          "draws": ["callout", "metrics", "flow", "timeline", "graph", "records"],
+          "draws": ["callout", "metrics", "chart", "flow", "timeline", "graph", "records"],
           "leaves": {
             "offers": "the window has no price cards yet",
             "benchmark": "read in the browser",

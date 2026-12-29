@@ -1,7 +1,12 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { isMissing } from '../../src/fs-presence.ts';
-import { identifierName, type SemanticNode, semanticNode } from './semantic-ast.ts';
+import {
+  identifierName,
+  type SemanticNode,
+  semanticChildren,
+  semanticNode,
+} from './semantic-ast.ts';
 import {
   TEST_DIRECTORY,
   TEST_FILE,
@@ -173,11 +178,7 @@ export function collectHoistedVars(node: unknown, target: Set<string>): void {
       if (semanticNode(decl)) collectPatternBindings(decl.id, target);
     }
   }
-  for (const [key, child] of Object.entries(node)) {
-    if (key === 'type' || key === 'start' || key === 'end') continue;
-    if (key.startsWith('type')) continue;
-    collectHoistedVars(child, target);
-  }
+  for (const child of semanticChildren(node)) collectHoistedVars(child, target);
 }
 
 /**

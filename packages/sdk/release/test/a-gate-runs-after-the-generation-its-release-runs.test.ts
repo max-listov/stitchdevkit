@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { git } from '../../../../test/fixtures/git.ts';
+import { commit, git } from '../../../../test/fixtures/git.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import type { RepositoryReleaseProject } from '../src/contract/project.ts';
 import { generateBeforeGates } from '../src/runner/gate-generation.ts';
@@ -96,9 +96,42 @@ test('a generation that rewrites a tracked file is refused before any gate runs'
   );
 
   await expect(gateIn(project, root)).rejects.toThrow(
-    /gate-generation-changed-tracked: .* changed tracked files before the gates:\n ?M bun\.lock\n/,
+    /gate-generation-changed-tracked: tracked files changed while bun .*\n\+ {2}M bun\.lock\nIf generation wrote them/,
   );
 }, 300_000);
+
+test('a refusal names only what changed while generation ran, and passes over what was changed before', async () => {
+  const root = await tempRoot('gate-generation-names-');
+  await git(root, 'init', '--quiet');
+  for (const name of ['a.txt', 'b.txt', 'c.txt'])
+    await writeFile(path.join(root, name), 'committed\n');
+  await git(root, 'add', '.');
+  await commit(root, 'three files');
+  await writeFile(path.join(root, 'b.txt'), 'edited long ago\n');
+  await writeFile(path.join(root, 'c.txt'), 'edited long ago\n');
+  const generating = (script: string) =>
+    generateBeforeGates(
+      {
+        commands: {
+          gates: { executable: 'true', args: [] },
+          install: { executable: 'true', args: [] },
+          build: { executable: 'true', args: [] },
+          generate: { executable: 'bun', args: ['-e', script] },
+        },
+      },
+      root,
+    );
+  await generating('void 0');
+  const refusal = await generating(
+    "await Bun.write('a.txt', 'new\\n'); await Bun.write('c.txt', 'committed\\n')",
+  ).catch((error: unknown) => (error instanceof Error ? error.message : ''));
+  expect(refusal?.split('\n').filter((line) => /^[-+] /.test(line))).toEqual([
+    '-  M c.txt',
+    '+  M a.txt',
+  ]);
+  expect(refusal).not.toContain('b.txt');
+  expect(refusal).toContain('If somebody else edited them meanwhile, run the gate again');
+});
 
 test('a root outside Git is generated without a tracked state to compare', async () => {
   const root = await tempRoot('gate-generation-outside-git-');

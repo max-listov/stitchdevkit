@@ -6,6 +6,7 @@ import {
   ReleaseRequirementsIssueSchema,
 } from './release-requirements.ts';
 import { TaskCategorySchema } from './task-category.ts';
+import { TaskCheckSchema } from './task-check.ts';
 import { TaskFootprintSchema } from './task-footprint.ts';
 import { TaskPrioritySchema } from './task-priority.ts';
 import { TaskRelationIssueSchema, TaskRelationSchema } from './task-relations.ts';
@@ -105,6 +106,8 @@ export const TaskCardSchema = z.strictObject({
   relationIssues: z.array(TaskRelationIssueSchema),
   waitingOn: z.array(TaskWaitingOnSchema),
   waitingOnErrors: z.array(TaskWaitingOnIssueSchema),
+  /** The runs whose result the task waits for; one that cannot be read is in `errors`. */
+  checkedBy: z.array(TaskCheckSchema),
   releaseRequirements: z.array(ReleaseRequirementSchema),
   releaseRequirementIssues: z.array(ReleaseRequirementsIssueSchema),
   footprint: TaskFootprintSchema.nullable(),

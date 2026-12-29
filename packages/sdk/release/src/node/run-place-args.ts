@@ -4,8 +4,17 @@ import {
   type RunProgressKind,
   RunProgressKindSchema,
 } from '../../../src/run-progress-contract.ts';
+import type { RunFacts } from '../../../src/run-record.ts';
 import { type OutOfTurnWord, OutOfTurnWordSchema } from '../../../src/run-times.ts';
+import { OffsetInstantSchema } from '../../../src/wire-primitives.ts';
+import { DeliveryNameSchema } from '../run/delivery-contract.ts';
 import { NodeNamedRunSchema } from '../run/named-run-contract.ts';
+import {
+  MOST_RUN_TASKS,
+  parseStepNames,
+  type RunTasks,
+  runTaskList,
+} from '../run/run-description.ts';
 import { normalizeRunNeeds, RunResourceNameSchema } from '../run/run-needs.ts';
 import { RunTaskSchema } from '../run/run-origin.ts';
 import {
@@ -21,7 +30,14 @@ export interface RunArguments {
   label: string;
   projectId?: string;
   kind: RunProgressKind;
-  task?: string;
+  /** One task, or all of them when `--task` stood several times. */
+  task?: RunTasks;
+  /** When its code was taken, and whether its steps say which of them failed. */
+  facts?: RunFacts;
+  /** The deliveries it is a part of, by product or id. */
+  deliveries?: readonly string[];
+  /** The parts of the run by name; nothing counts them. */
+  steps?: readonly string[];
   memoryMb?: number;
   attempts?: number;
   shards?: ShardCountSpec;
@@ -48,10 +64,12 @@ export interface RunArguments {
 }
 
 export const RUN_USAGE =
-  'Usage: devkit run --label <name> --kind <quality|gate|verify|release|build|test|acceptance> [--project <id>] [--task <reference>] [--memory-mb <mib>] [--needs <resource>]… [--attempts <2-5>] [--shards <N|auto>] [--max-shards <N>] [--alone <test file>]… [--shard-memory-mb <mib>] [--compiler-memory-mb <mib>] [--wait <seconds> | --no-wait | --observe-only] [--out-of-turn <words> --source <message or recording> [--once]] (--plan <file.json|-> | [--progress-match <regexp> (--progress-total <n> [--progress-name <name>] | --progress-steps <a,b,…>)] -- <command> [arguments…])\n' +
-  '       devkit run --label <name> --kind wait --deadline <seconds> [--project <id>] [--task <reference>] [--progress-match …] -- <command> [arguments…]\n' +
+  'Usage: devkit run --label <name> --kind <quality|gate|verify|release|build|test|acceptance> [--project <id>] [--task <reference>]… [--delivery <product>]… [--sources-at <instant>] [--steps <a,b,…>] [--memory-mb <mib>] [--needs <resource>]… [--attempts <2-5>] [--shards <N|auto>] [--max-shards <N>] [--alone <test file>]… [--shard-memory-mb <mib>] [--compiler-memory-mb <mib>] [--wait <seconds> | --no-wait | --observe-only] [--out-of-turn <words> --source <message or recording> [--once]] (--plan <file.json|-> | [--progress-match <regexp> (--progress-total <n> [--progress-name <name>] | --progress-steps <a,b,…> [--progress-failed <regexp>])] -- <command> [arguments…])\n' +
+  '       devkit run --label <name> --kind wait --deadline <seconds> [--project <id>] [--task <reference>]… [--progress-match …] -- <command> [arguments…]\n' +
   '         — wait for what happens elsewhere: takes no place, exits 124 when the deadline comes first\n' +
   '       --out-of-turn: only by the word of the person the machine belongs to, in their words; the run starts at once, beside the others, when its memory fits. The word is good for every run of the project for 8 hours, one at a time; --once when it was said of one run\n' +
+  '       --sources-at: when the code it runs on was taken, for a run on a build made earlier (2026-01-31T10:00:00Z); tasks that wait for the run and were written later are left to the next one\n' +
+  '       --delivery: the open delivery of this product it is a part of (devkit delivery start <product>)\n' +
   '       devkit run history [--label <name>] — how long the last runs and their steps took\n' +
   'Note: omit --project inside a repository with .passport.json — DevKit reads identity.project automatically.';
 
@@ -135,7 +153,7 @@ export function formatShardReentryArgs(
     label: string;
     kind: RunProgressKind;
     projectId?: string;
-    task?: string;
+    task?: RunTasks;
     memoryMb?: number;
     shards: ShardCountSpec;
     argv: readonly [string, ...string[]];
@@ -147,7 +165,7 @@ export function formatShardReentryArgs(
     '--kind',
     input.kind,
     ...(input.projectId ? ['--project', input.projectId] : []),
-    ...(input.task ? ['--task', input.task] : []),
+    ...runTaskList(input.task).flatMap((task) => ['--task', task]),
     ...(input.memoryMb === undefined ? [] : ['--memory-mb', String(input.memoryMb)]),
     '--shards',
     String(input.shards),
@@ -190,6 +208,16 @@ function outOfTurnWord(
   );
 }
 
+function pastInstant(value: string): Date {
+  const read = OffsetInstantSchema.safeParse(value);
+  const at = new Date(value);
+  if (!read.success || at.getTime() > Date.now())
+    throw new Error(
+      `${RUN_USAGE}\n--sources-at is a past instant with its offset, not ${value}`,
+    );
+  return at;
+}
+
 /** Everything before `--` is this command's; everything after it is the run, word for word. */
 export function parseRunArguments(args: readonly string[]): RunArguments {
   const separator = args.indexOf('--');
@@ -200,7 +228,10 @@ export function parseRunArguments(args: readonly string[]): RunArguments {
   let label: string | undefined;
   let projectId: string | undefined;
   let kind: RunProgressKind | undefined;
-  let task: string | undefined;
+  const tasks: string[] = [];
+  const deliveries: string[] = [];
+  let sourcesAt: Date | undefined;
+  let steps: string[] | null | undefined;
   let memoryMb: number | undefined;
   let attempts: number | undefined;
   let shards: ShardCountSpec | undefined;
@@ -252,7 +283,15 @@ export function parseRunArguments(args: readonly string[]): RunArguments {
     else if (name === '--kind' && value && RunProgressKindSchema.safeParse(value).success)
       kind = RunProgressKindSchema.parse(value);
     else if (name === '--task' && value && RunTaskSchema.safeParse(value).success)
-      task = value;
+      tasks.push(value);
+    else if (
+      name === '--delivery' &&
+      DeliveryNameSchema.safeParse(value).success &&
+      value
+    )
+      deliveries.push(value);
+    else if (name === '--sources-at' && value) sourcesAt = pastInstant(value);
+    else if (name === '--steps' && value) steps = parseStepNames(value);
     else if (name === '--attempts' && value && /^[2-5]$/u.test(value))
       attempts = Number(value);
     else if (name === '--shards' && parseShardCount(value) !== null)
@@ -310,6 +349,22 @@ export function parseRunArguments(args: readonly string[]): RunArguments {
     }
   }
   if (label === undefined) throw new Error(`${RUN_USAGE}\n--label names the run`);
+  if (steps === null)
+    throw new Error(`${RUN_USAGE}\n--steps are different names of 1 to 200 characters`);
+  const taskList = runTaskList(tasks);
+  if (taskList.length > MOST_RUN_TASKS)
+    throw new Error(`${RUN_USAGE}\n--task names at most ${MOST_RUN_TASKS} tasks`);
+  if (steps !== undefined) {
+    const [own] = [
+      kind === 'wait' && '--kind wait takes no place',
+      observeOnly && '--observe-only takes no place',
+      planPath !== undefined && '--plan has steps of its own',
+      shards !== undefined && '--shards has steps of its own',
+      progressFlags.size > 0 && '--progress-match counts the steps it names',
+    ].filter((reason) => typeof reason === 'string');
+    if (own !== undefined)
+      throw new Error(`${RUN_USAGE}\n${own}, so --steps does not apply`);
+  }
   if (kind === undefined)
     throw new Error(
       `run-kind-missing: --kind says what the run is, one of ${RunProgressKindSchema.options.join('|')}\n${RUN_USAGE}`,
@@ -396,11 +451,19 @@ export function parseRunArguments(args: readonly string[]): RunArguments {
   }
   if (progress !== null && (planPath !== undefined || shards !== undefined))
     throw new Error(`${RUN_USAGE}\n--progress-match counts the lines of one command`);
+  const facts: RunFacts = {
+    ...(sourcesAt ? { sourcesAt } : {}),
+    ...(progress?.named && progress.failed === null ? { stepsJudged: false } : {}),
+  };
+  const [first, ...others] = taskList;
   const base: RunArguments = {
     label,
     ...(projectId ? { projectId } : {}),
     kind,
-    ...(task ? { task } : {}),
+    ...(first === undefined ? {} : { task: others.length === 0 ? first : taskList }),
+    ...(Object.keys(facts).length > 0 ? { facts } : {}),
+    ...(deliveries.length > 0 ? { deliveries } : {}),
+    ...(steps ? { steps } : {}),
     ...(memoryMb !== undefined ? { memoryMb } : {}),
     ...(observeOnly ? { observeOnly: true } : {}),
     ...(deadlineSeconds === undefined ? {} : { deadlineSeconds }),

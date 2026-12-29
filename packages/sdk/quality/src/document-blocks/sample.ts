@@ -30,11 +30,50 @@ const SAMPLES: { readonly [Block in SampledBlock]: Omit<DocumentBlockSample, 'bl
       lang: 'metrics',
       data: {
         items: [
-          { label: 'Boats moored', value: '37 boats', tone: 'success' },
+          {
+            label: 'Boats moored',
+            value: '37 boats',
+            tone: 'success',
+            chart: { kind: 'line', values: [31, null, 34, 37] },
+          },
           { label: 'Free berths', value: '5 berths', hint: 'counted at noon' },
         ],
+        source: { from: 'the book of the harbour master', at: '2026-01-10' },
       },
-      words: ['Boats moored', '37 boats', 'Free berths', '5 berths', 'counted at noon'],
+      words: [
+        'Boats moored',
+        '37 boats',
+        'Free berths',
+        '5 berths',
+        'counted at noon',
+        'the book of the harbour master',
+      ],
+    },
+    chart: {
+      lang: 'chart',
+      data: {
+        kind: 'bars',
+        title: 'Herring by boat',
+        hint: 'weight of one morning',
+        unit: 'kg',
+        source: { from: 'the scales of the fish hall', at: '2026-01-10 10:00 +00:00' },
+        absent: 'not weighed',
+        rows: [
+          { name: 'Grey Petrel', value: 48, note: 'two trips' },
+          { name: 'Little Auk', value: 31 },
+          { name: 'Old Puffin', value: null },
+        ],
+      },
+      words: [
+        'Herring by boat',
+        'weight of one morning',
+        'the scales of the fish hall',
+        'Grey Petrel',
+        'two trips',
+        'Little Auk',
+        'Old Puffin',
+        'not weighed',
+      ],
     },
     flow: {
       lang: 'flow',
@@ -177,6 +216,7 @@ const SAMPLES: { readonly [Block in SampledBlock]: Omit<DocumentBlockSample, 'bl
 export const SAMPLED_BLOCKS: readonly SampledBlock[] = [
   'callout',
   'metrics',
+  'chart',
   'flow',
   'timeline',
   'graph',

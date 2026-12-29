@@ -83,6 +83,40 @@ async function installNode(input: {
 }
 
 /**
+ * The node program of a packed archive at `destination`, compiled by the compiler program that archive
+ * ships, from its installation at `installedSdkRoot`: once for all the test files of a run, under the
+ * archive's digest and the compiling Bun. `onlyRun` as `cachedCompilation` takes it.
+ */
+export async function packedNodeBinary(input: {
+  archivePath: string;
+  installedSdkRoot: string;
+  destination: string;
+  onlyRun?: boolean;
+}): Promise<void> {
+  const digest = (await fileSha256(input.archivePath)).slice(0, 16);
+  await cachedCompilation({
+    name: `${NODE_MULTICALL_BINARY}-packed-${digest}-bun-${Bun.version}`,
+    destination: input.destination,
+    ...(input.onlyRun ? { onlyRun: true } : {}),
+    compileInto: async (staged) => {
+      await requireProcess(
+        [
+          process.execPath,
+          path.join(
+            input.installedSdkRoot,
+            'release/src/node/commands/multicall-compile.js',
+          ),
+          path.join(input.installedSdkRoot, NODE_MULTICALL_SOURCE),
+          staged,
+        ],
+        input.installedSdkRoot,
+        { timeoutMs: INSTALL_TIMEOUT_MS },
+      );
+    },
+  });
+}
+
+/**
  * A node with `archive` installed the way `devkit update` installs a release: the archive added to
  * a package root of its own (`bun add <archive>`, its dependencies from `registry`), and that
  * installation's installer laying out the node under `root` — the generation directory of the
@@ -137,24 +171,13 @@ export async function packedNodeCommands(input: {
         command: (name) => path.join(installed.binRoot, name),
       };
     }
-    const installedSdkRoot = path.join(packageRoot, 'node_modules/stitchdevkit');
-    const digest = (await fileSha256(input.archive.archivePath)).slice(0, 16);
     const prebuilt = path.join(prebuiltDir, NODE_MULTICALL_BINARY);
-    await cachedCompilation({
-      name: `${NODE_MULTICALL_BINARY}-packed-${digest}-bun-${Bun.version}`,
+    /* The installer copies it into the node: this name of it is only read. */
+    await packedNodeBinary({
+      archivePath: input.archive.archivePath,
+      installedSdkRoot: path.join(packageRoot, 'node_modules/stitchdevkit'),
       destination: prebuilt,
-      compileInto: async (staged) => {
-        await requireProcess(
-          [
-            process.execPath,
-            path.join(installedSdkRoot, 'release/src/node/commands/multicall-compile.js'),
-            path.join(installedSdkRoot, NODE_MULTICALL_SOURCE),
-            staged,
-          ],
-          installedSdkRoot,
-          { timeoutMs: INSTALL_TIMEOUT_MS },
-        );
-      },
+      onlyRun: true,
     });
     const installed = await installNode({ packageRoot, nodeRoot, prebuilt });
     return {

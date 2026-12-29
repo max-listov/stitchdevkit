@@ -17,7 +17,12 @@ import {
   type Node,
   type SourceFile,
 } from 'typescript/ast';
-import { type Finding, scanFixture, scanRepository } from './fixtures/syntax-scan.ts';
+import {
+  type Detector,
+  type Finding,
+  scanFixture,
+  scanRepository,
+} from './fixtures/syntax-scan.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
 const temp = temporaryRoots();
@@ -263,12 +268,14 @@ function inspect(file: string, sourceFile: SourceFile): Finding[] {
   return findings;
 }
 
+const SSH_BY_HAND: Detector = { mentions: /ssh|scp|sftp|rsync|rsh/iu, inspect };
+
 describe('a release target is entered only through one ssh builder', () => {
   test('the package sources and scripts start ssh, scp and rsync --rsh only through the builder', async () => {
     const { findings, scanned } = await scanRepository(
       (relative) =>
         SOURCES.test(relative) && !TESTS.test(relative) && relative !== BUILDER,
-      inspect,
+      SSH_BY_HAND,
     );
     /* The scan read the places that enter a host; a scope that matched nothing would pass. */
     for (const file of [
@@ -351,7 +358,7 @@ describe('a release target is entered only through one ssh builder', () => {
     const findings = await scanFixture(
       await temp('ssh-builder-guard-'),
       lines.map(([source]) => source).join('\n'),
-      inspect,
+      SSH_BY_HAND,
     );
     expect(findings.map((entry) => entry.line)).toEqual(
       lines.flatMap(([, count], index) => Array<number>(count).fill(index + 1)),
@@ -401,7 +408,7 @@ describe('a release target is entered only through one ssh builder', () => {
         "runStageCommand({ command: 'git', args: ['diff', `${previousSha}..${sha}`, '--'] });",
         "const sources = [{ kind: 'ssh', detail: `${remote.command} over ssh` }, String('ssh')];",
       ].join('\n'),
-      inspect,
+      SSH_BY_HAND,
     );
     expect(findings).toEqual([]);
   });

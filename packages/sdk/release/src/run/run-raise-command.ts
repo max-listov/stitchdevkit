@@ -8,7 +8,7 @@ import {
   type RunRaiseTarget,
   raiseOf,
 } from './run-raises.ts';
-import { RunWorkloadError } from './workload/errors.ts';
+import { RunWorkloadError, type RunWorkloadErrorCode } from './workload/errors.ts';
 
 /** What a caller names: a project by its key, or one waiting run by its process or its id in the line. */
 export type RunRaiseRequest = { project: string } | { run: string };
@@ -27,16 +27,28 @@ type RaiseInput = {
   waitMs?: number;
 } & ProcessInstanceProbe;
 
-function waitingRun(waiters: readonly RunWaiter[], named: string): RunWaiter {
-  const found = waiters.filter(
-    (waiter) => String(waiter.pid) === named || waiter.waitId.startsWith(named),
-  );
+/** Longer than any process id, so eight digits are the start of an id in the line. */
+const PROCESS_ID = /^\d{1,7}$/u;
+
+/** Whether a caller means this run: a process id is that and never the start of somebody's id. */
+export const isRunNamed = (
+  { pid, waitId }: Pick<RunWaiter, 'pid' | 'waitId'>,
+  named: string,
+): boolean => (PROCESS_ID.test(named) ? String(pid) === named : waitId.startsWith(named));
+
+/** The one waiting run a caller names by its process or by its id in the line. */
+export function waitingRunNamed(
+  waiters: readonly RunWaiter[],
+  named: string,
+  refusal: { absent: RunWorkloadErrorCode; several: RunWorkloadErrorCode },
+): RunWaiter {
+  const found = waiters.filter((waiter) => isRunNamed(waiter, named));
   if (found.length === 1 && found[0]) return found[0];
   const line = waiters
     .map((waiter) => `PID ${waiter.pid} ${JSON.stringify(waiter.label)}`)
     .join(', ');
   throw new RunWorkloadError(
-    found.length === 0 ? 'run-raise-target-not-found' : 'run-raise-target-ambiguous',
+    found.length === 0 ? refusal.absent : refusal.several,
     found.length === 0
       ? `no waiting run is ${named}; waiting now: ${line || 'nobody'}`
       : `${named} is ${found.length} waiting runs: name the PID`,
@@ -48,7 +60,10 @@ function targetOf(
   request: RunRaiseRequest,
 ): RunRaiseTarget {
   if ('project' in request) return { kind: 'project', project: request.project };
-  const { waitId, label } = waitingRun(waiters, request.run);
+  const { waitId, label } = waitingRunNamed(waiters, request.run, {
+    absent: 'run-raise-target-not-found',
+    several: 'run-raise-target-ambiguous',
+  });
   return { kind: 'run', waitId, label };
 }
 

@@ -132,7 +132,7 @@ test('a runner and the guardian of one root keep the addons of their own StitchK
   expect(await Bun.file(path.join(refusedRoot, 'foreign.js')).exists()).toBe(false);
 }, 90_000);
 
-test.each(['0.153.0', '0.146.0'])(
+test.each(['0.154.0', '0.153.0', '0.146.0'])(
   'release engine bundles against the entrypoint StitchKit %s when it supplies required subpaths',
   async (version) => {
     const root = await tempRoot('release-wire-provider-');

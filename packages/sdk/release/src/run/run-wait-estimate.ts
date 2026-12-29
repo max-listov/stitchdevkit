@@ -1,3 +1,5 @@
+import { isWithinShortPlace } from './short-place.ts';
+
 interface HeldPlace {
   readonly usualMs: number | null;
   readonly elapsedMs: number;
@@ -31,6 +33,9 @@ function freeAt(held: readonly HeldPlace[], places: number): number[] {
  * About how long each waiting run still waits, in the order of the line, if every run takes what it
  * usually takes. `null` where that is not known: a place held by a run of unknown length is counted on
  * by nobody, so a wait that is said is one the known runs alone make true.
+ *
+ * A run that outlasted the short place holds an ordinary one, as the admission counts it
+ * (`shortPlacesOf`); it keeps the short place from the next only while the node is over its number.
  */
 export function estimateRunWaits(node: {
   concurrentRuns: number;
@@ -38,12 +43,16 @@ export function estimateRunWaits(node: {
   holders: readonly HeldPlace[];
   waiters: readonly Awaited[];
 }): (number | null)[] {
-  const ordinary = freeAt(
-    node.holders.filter(({ shortPlace }) => !shortPlace),
-    node.concurrentRuns,
-  );
+  const isShort = (held: HeldPlace) =>
+    held.shortPlace && isWithinShortPlace(held.elapsedMs);
+  const long = node.holders.filter((held) => !isShort(held));
+  const above = Math.max(0, long.length - node.concurrentRuns);
+  const ordinary = freeAt(long, node.concurrentRuns);
   const beside = freeAt(
-    node.holders.filter(({ shortPlace }) => shortPlace),
+    [
+      ...node.holders.filter(isShort),
+      ...long.filter(({ shortPlace }) => shortPlace).slice(0, above),
+    ],
     node.shortPlaces,
   );
   return node.waiters.map(({ usualMs, short }) => {
